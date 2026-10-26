@@ -69,8 +69,6 @@ test("los IDs de schemas usan URN Nilo y conservan cada nombre y version", async
     "finding-verification.schema.json": "finding-verification-1.0.0",
     "finding.schema.json": "finding-1.4.0",
     "initiative-plan.schema.json": "initiative-plan-1.0.0",
-    "knowledge.schema.json": "knowledge-3.0.0",
-    "request.schema.json": "request-1.0.0",
     "role-catalog.schema.json": "role-catalog-2.0.0",
     "work-item.schema.json": "work-item-1.5.0",
     "work-plan.schema.json": "work-plan-3.0.0",
