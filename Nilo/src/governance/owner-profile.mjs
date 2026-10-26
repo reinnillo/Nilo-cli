@@ -6,7 +6,8 @@ import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 
 /**
- * Perfil del propietario: quién es, qué cuentas usa y qué permite de antemano.
+ * Perfil del propietario: quién es y qué cuentas Git usa (M5, 17.0.0: sólo eso;
+ * las preferencias de trabajo van en la memoria del proyecto, `--type feedback`).
  *
  * Hasta 5.11.1 `--approved-by` era un texto libre y el único gate humano real
  * era el prompt de permisos del proveedor. El perfil da una identidad estable,
@@ -16,8 +17,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
  * deriva y todo lo que dependa de él vuelve al comportamiento sin perfil.
  *
  * Dos niveles:
- *   - usuario (`~/.nilo/OWNER.md`, o `NILO_HOME`): identidad, cuentas Git,
- *     clave pública de firma y valores por defecto;
+ *   - usuario (`~/.nilo/OWNER.md`, o `NILO_HOME`): identidad y cuentas Git;
  *   - proyecto (`.Nilo/OWNER.md`): alias del propietario y cuenta del repo,
  *     sin correos ni claves (el archivo se commitea).
  *
@@ -38,13 +38,14 @@ const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/;
  * desconocido es un error de tipeo o un intento de colar algo que nadie lee.
  * `signing_public_key` lo escribía `owner:key:init` hasta 7.1.2: se sigue admitiendo
  * en un perfil existente para no rechazarlo, pero nadie lo lee ni se escribe (S1, 8.0.0). Lo mismo
- * `standing_approvals`, las aprobaciones permanentes de ejecución que 9.0.0 retira con las aprobaciones.
+ * `standing_approvals`, las aprobaciones permanentes de ejecución que 9.0.0 retira con las aprobaciones, y
+ * `defaults`, las preferencias que nadie leía y que desde 17.0.0 (M5) son de la memoria del proyecto.
  */
 const FIELDS = Object.freeze({
   user: new Set(["schema_version", "id", "name", "email", "aliases", "accounts", "rules", "signing_public_key", "defaults"]),
   project: new Set(["schema_version", "owner", "git_account", "standing_approvals"]),
 });
-const RESERVED_FIELDS = new Set(["schema_version", "signing_public_key", "standing_approvals"]);
+const RESERVED_FIELDS = new Set(["schema_version", "signing_public_key", "standing_approvals", "defaults"]);
 
 /**
  * Cuentas Git del propietario (G1): alias → cuenta, y reglas ordenadas que
@@ -236,7 +237,6 @@ export async function loadOwnerProfile(project = ".") {
       git_account: projectData.git_account ?? null,
       accounts: userData.accounts ?? {},
       rules: userData.rules ?? [],
-      defaults: userData.defaults ?? {},
     },
     // Huella de lo que respalda una decisión tomada con este perfil.
     profile_sha256: id ? sha256({ user: usable(user) ? user.sha256 : null, project: usable(projectLevel) ? projectLevel.sha256 : null }) : null,
@@ -349,7 +349,8 @@ export async function setOwnerProfile({ project = ".", scope, field, value, appl
   if (field !== undefined) {
     const topLevel = String(field).split(".")[0];
     if (RESERVED_FIELDS.has(topLevel) && !internal) {
-      const why = { signing_public_key: ": Nilo ya no usa clave del propietario", standing_approvals: ": 9.0.0 retiró las aprobaciones de ejecución; los comandos de la unit corren por su carril sin aprobación" }[topLevel] ?? "";
+      const why = { signing_public_key: ": Nilo ya no usa clave del propietario", standing_approvals: ": 9.0.0 retiró las aprobaciones de ejecución; los comandos de la unit corren por su carril sin aprobación",
+        defaults: ": el perfil es identidad y cuentas Git; una preferencia de trabajo va en la memoria del proyecto con nilo memory:add --type feedback" }[topLevel] ?? "";
       throw new Error(`OWNER-SET-FIELD-RESERVED: ${topLevel} no se escribe con owner:set${why}`);
     }
     setPath(frontmatter, String(field), parseValue(value));
@@ -371,9 +372,10 @@ export function defaultProse(scope) {
     ? [
       "# Perfil del propietario (usuario)",
       "",
-      "Identidad, cuentas Git y clave pública de firma. Sólo `nilo owner:set --scope user` lo modifica:",
-      "una edición a mano lo deja en deriva y Nilo deja de usarlo hasta que lo reconfirmes con",
-      "`nilo owner:set --scope user --apply`. Nilo no guarda tokens: siguen en el llavero de gh o de SSH.",
+      "Identidad y cuentas Git; las preferencias de trabajo van en la memoria del proyecto.",
+      "Sólo `nilo owner:set --scope user` lo modifica: una edición a mano lo deja en deriva y Nilo deja de",
+      "usarlo hasta que lo reconfirmes con `nilo owner:set --scope user --apply`. Nilo no guarda tokens:",
+      "siguen en el llavero de gh o de SSH.",
       "",
     ].join("\n")
     : [

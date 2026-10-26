@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { loadOwnerProfile, parseOwnerProfile, setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
+import { loadOwnerProfile, parseOwnerProfile, renderOwnerProfile, setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { syncAgentIntegration } from "#agents/hooks";
 import { writeDecision } from "#work/reservations";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
@@ -67,7 +67,7 @@ test("owner:show fusiona usuario y proyecto, y nunca imprime secretos", async (t
 
 test("owner:set rechaza secretos, correos en el proyecto, campos desconocidos y la clave pública", async (t) => {
   const data = await fixture("rechazos"); t.after(data.cleanup);
-  await assert.rejects(setOwnerProfile({ project: data.root, scope: "user", field: "defaults.gh_token", value: "ghp_x", apply: true }),
+  await assert.rejects(setOwnerProfile({ project: data.root, scope: "user", field: "accounts.personal.gh_token", value: "ghp_x", apply: true }),
     /OWNER-PROFILE-SECRET-FORBIDDEN/);
   await assert.rejects(setOwnerProfile({ project: data.root, scope: "project", field: "owner", value: "alex@example.invalid", apply: true }),
     /OWNER-PROFILE-PERSONAL-DATA-FORBIDDEN/);
@@ -81,6 +81,27 @@ test("owner:set rechaza secretos, correos en el proyecto, campos desconocidos y 
     /OWNER-SET-SCOPE-REQUIRED/);
   // Un rechazo no deja nada escrito.
   assert.equal((await showOwnerProfile({ project: data.root })).user.exists, false);
+});
+
+// M5 (17.0.0): el perfil es identidad y cuentas Git; las preferencias de trabajo van en la memoria del proyecto.
+test("OWNER.md se queda con identidad y cuentas Git: defaults no se escribe y un perfil que lo traía se sigue leyendo sin él", async (t) => {
+  const data = await fixture("solo-identidad"); t.after(data.cleanup);
+  await assert.rejects(setOwnerProfile({ project: data.root, scope: "user", field: "defaults.tono", value: "breve", apply: true }),
+    /OWNER-SET-FIELD-RESERVED: defaults .*memoria del proyecto con nilo memory:add --type feedback/);
+  await perfilCompleto(data.root);
+  const shown = await showOwnerProfile({ project: data.root });
+  assert.deepEqual(Object.keys(shown.effective).sort(), ["accounts", "aliases", "git_account", "id", "name", "rules"]);
+  assert.match(await readFile(join(data.home, "OWNER.md"), "utf8"), /las preferencias de trabajo van en la memoria del proyecto/);
+
+  // Un perfil de antes con defaults: se lee, se reconfirma y no aporta nada al perfil efectivo.
+  const path = join(data.home, "OWNER.md");
+  const parsed = parseOwnerProfile(await readFile(path, "utf8"));
+  await writeFile(path, renderOwnerProfile({ ...parsed.frontmatter, defaults: { tono: "breve" } }, parsed.prose), "utf8");
+  const reconfirmed = await setOwnerProfile({ project: data.root, scope: "user", apply: true });
+  assert.equal(reconfirmed.status, "reconfirmed");
+  const effective = (await loadOwnerProfile(data.root)).effective;
+  assert.equal(effective.id, "alex");
+  assert.equal(effective.defaults, undefined);
 });
 
 test("owner:set es idempotente, conserva la prosa y sin --apply no escribe", async (t) => {
