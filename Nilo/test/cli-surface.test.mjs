@@ -149,6 +149,7 @@ const RETIRED_13 = Object.freeze({
   "work:placement": /nilo work:review/,
   isolation: /en el host/, "tools:ensure": /en el host/, "tools:status": /en el host/, "quality:runner:configure": /en el host/,
   "execution:doctor": /en el host/,
+  setup: /nilo init/, "setup:plan": /nilo init/, "setup:apply": /nilo init/,
 });
 
 test("cada comando retirado en 13.0.0 sale de la ayuda y responde con la versión y su reemplazo", () => {

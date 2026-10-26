@@ -25,7 +25,7 @@ import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedba
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
 import { buildProjectIndex, findInProject, outlineFile, refreshIndexedPaths, relatedToFile, unitIndexWarnings, whereSymbol } from "#knowledge/project-index";
 import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
-import { applySetupAction, buildSetupPlan, inspectSetupEnvironment, runInteractiveSetup, setupSummary } from "#install/setup";
+import { inspectEnvironment } from "#install/environment";
 import { claimBlock, claimHook, claimPlanningContext, claimWorkItem, listClaims, releaseAgentClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
 import { generateCurrent, readContext } from "#work/handoff";
 import { recordRoleOutcome } from "#work/history";
@@ -64,12 +64,11 @@ const help = `Nilo ${VERSION}
 
 Uso:
   nilo init [--project PATH] [--name NAME] [--docs-profile standard|minimal] [--scm git|none] [--dry-run]
-  nilo setup [--project PATH] [--scope local|global] [--prefix PATH] [--non-interactive] [--json]
-  nilo setup:plan [--project PATH] [--scope local|global] [--prefix PATH] [--json]
-  nilo setup:apply --plan FILE --action ACTION_ID --apply [--project PATH]
   nilo mount [mismas opciones que init]
     Sin --scm, git si la raiz es la de un repositorio y none (instantaneas de Nilo en .Nilo/scm/) si no hay
     ninguno; dentro de un repositorio que no empieza en la raiz, se instala en su raiz o se pide --scm none.
+    Al terminar dice lo que falta del entorno (Node 20, git, GitHub CLI), para que lo usa Nilo y como tenerlo;
+    no instala herramientas.
   nilo docs:ensure [--project PATH] [--dry-run]
   nilo scm:use --provider git|none [--project PATH]
     Cambia el control de versiones del proyecto. none toma la instantanea base de lo que hay, salvo lo que
@@ -510,7 +509,7 @@ Reglas de instalacion:
 
 /** Flags sin valor: parseArgs las fija a true y checkCliCommand no les busca valor. */
 const BOOLEAN_FLAGS = Object.freeze({
-  "--dry-run": "dryRun", "--all": "all", "--non-interactive": "nonInteractive", "--json": "json", "--apply": "apply",
+  "--dry-run": "dryRun", "--all": "all", "--apply": "apply",
   // `--renew-claim` no hace nada desde 8.0.0 (esperar al propietario ya no
   // retiene claims), pero el hook de contexto que instaló 7.x lo pasa en cada
   // turno hasta que `upgrade` lo resincroniza: rechazarlo dejaría al agente sin
@@ -539,7 +538,7 @@ const COMPACT_BY_DEFAULT = new Set(["find", "outline", "related", "where"]);
  * de una instalación reciben la ruta tal cual. El resto, fuera de una, falla sin
  * escribir nada: hasta 12.1.0 dejaba un `.Nilo/runtime/` en la carpeta.
  */
-const INSTALLING = new Set(["init", "mount", "docs:ensure", "setup", "setup:plan", "setup:apply", "knowledge:init"]);
+const INSTALLING = new Set(["init", "mount", "docs:ensure", "knowledge:init"]);
 const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "owner:show", "owner:set", "git:credential",
   "git:identity:guard", "upgrade:verify"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
@@ -635,6 +634,8 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "work:migrate": "el almacén de trabajo lo sube nilo upgrade --apply, con su copia y su rollback",
   "history:migrate": "la historia la sube nilo upgrade --apply, con su copia y su rollback",
   "work:placement": "la ubicación de cada unit la dicen nilo work:review y nilo work:show --id ID; una unit sin ubicar se ubica con nilo work:update",
+  ...Object.fromEntries(["setup", "setup:plan", "setup:apply"].map((command) => [command,
+    "nilo init instala el proyecto y dice lo que falta del entorno (Node, git, GitHub CLI) con cómo tenerlo; Nilo no instala herramientas"])),
   dashboard: "el estado del proyecto lo dan nilo next y la statusline de Claude Code",
   "status:consumer": "el estado del proyecto lo dan nilo next y la statusline de Claude Code",
   "usage:import": "el uso y el coste los da el proveedor (en Claude Code, /cost y /usage); nilo metrics se queda con las métricas por rol, el enrutamiento y los subagentes",
@@ -662,7 +663,6 @@ function parseArgs(args) {
     const arg = args[index];
     if (Object.hasOwn(BOOLEAN_FLAGS, arg)) options[BOOLEAN_FLAGS[arg]] = true;
     else if (arg === "--project") options.project = args[++index];
-    else if (arg === "--prefix") options.prefix = args[++index];
     else if (arg === "--plan") options.plan = args[++index];
     else if (arg === "--action") options.action = args[++index];
     else if (arg === "--name") options.name = args[++index];
@@ -989,7 +989,7 @@ async function readProjectJsonInput(project, path, label) {
   return { value: await readJson(underRoot(root, relativePath)), relativePath };
 }
 
-function printInstall(plan, result) {
+function printInstall(plan, result, environment) {
   const verb = result.dryRun ? "CREARIA" : "CREADO";
   console.log(`${verb}: ${result.created.length}`);
   for (const path of result.created) console.log(`  + ${path}`);
@@ -1006,6 +1006,11 @@ function printInstall(plan, result) {
     console.log(`Control de versiones: ninguno (scm.provider none). Nilo mide y congela con instantáneas propias en .Nilo/scm/`
       + (result.scm ? `; base ${result.scm.head.slice(0, 12)} con ${result.scm.files} ficheros` : "") + ".");
   }
+  // Lo que falta del entorno lo dice init (R10, 13.0.0); docs:ensure no lo mide.
+  if (!environment) return;
+  const { missing } = environment;
+  console.log(`ENTORNO: ${missing.length ? `falta ${missing.length}` : "completo"}`);
+  for (const entry of missing) console.log(`  ! ${entry.tool} (${entry.state === "unsupported" ? "versión no soportada" : "no está"}): ${entry.why}; ${entry.remedy}`);
 }
 
 export async function runCli(args) {
@@ -1029,40 +1034,7 @@ export async function runCli(args) {
     const { root: project, scm } = await resolveInstallTarget(options.project ?? ".", options.scm);
     const plan = await buildInstallPlan({ ...options, project, scm });
     const result = await applyInstallPlan(plan, options);
-    printInstall(plan, result);
-    return;
-  }
-
-  if (command === "setup:plan") {
-    if (options.scope === "global" && options.project) throw new Error("SCOPE_INVALID");
-    const assessment = await inspectSetupEnvironment({ project: options.project, requestedScope: options.scope, prefix: options.prefix });
-    const plan = buildSetupPlan(assessment, { scope: options.scope, prefix: options.prefix });
-    printJson(plan);
-    return;
-  }
-
-  if (command === "setup:apply") {
-    if (!options.plan) throw new Error("PLAN_INVALID");
-    let plan;
-    try { plan = JSON.parse(await readFile(resolve(options.plan), "utf8")); }
-    catch { throw new Error("PLAN_INVALID"); }
-    printJson(await applySetupAction({ plan, project: options.project, actionId: options.action, apply: options.apply }));
-    return;
-  }
-
-  if (command === "setup") {
-    if (options.scope === "global" && options.project) throw new Error("SCOPE_INVALID");
-    if (options.nonInteractive) {
-      const selectedScope = options.scope ?? (options.project ? "local" : undefined);
-      const assessment = await inspectSetupEnvironment({ project: options.project, requestedScope: selectedScope, prefix: options.prefix });
-      let plan;
-      try { plan = buildSetupPlan(assessment, { scope: selectedScope, prefix: options.prefix }); }
-      catch (error) { printJson({ code: error.code ?? "SCOPE_INVALID", completed: [], skipped: [], cancelled: [], failed: [], next_steps: [] }); process.exitCode = 1; return; }
-      printJson({ ...setupSummary(plan, assessment), code: "SETUP_INTERACTION_REQUIRED" });
-      process.exitCode = 1;
-      return;
-    }
-    printJson(await runInteractiveSetup({ project: options.project, scope: options.scope, prefix: options.prefix }));
+    printInstall(plan, result, await inspectEnvironment({ scm: plan.scm }));
     return;
   }
 
