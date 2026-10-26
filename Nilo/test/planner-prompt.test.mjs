@@ -47,14 +47,14 @@ test("cada dato del prompt del planner tiene una única fuente y sólo cita coma
 
 // 7.0.0: el prompt enseña el contrato del árbol que el código hace cumplir. Las
 // expectativas salen del catálogo, no de una copia. Desde 9.0.0 no hay topes y
-// un bloque tiene al menos dos units (A3).
-test("el prompt del planner enseña los tipos de fase, el mínimo del bloque y que Nilo numera: sin ids elegidos por el agente", async () => {
+// desde 15.0.0 (F2) un bloque puede tener una sola unit.
+test("el prompt del planner enseña los tipos de fase, el bloque de una unit y que Nilo numera: sin ids elegidos por el agente", async () => {
   const { PHASE_KINDS } = await import("#work/phase-kinds");
   const prompt = await readFile(promptPath, "utf8");
   for (const [kind, { roles }] of Object.entries(PHASE_KINDS)) {
     assert.ok(prompt.includes(`\`${kind}\` (${roles.join(", ")}`), `el prompt no enseña la fase ${kind} con sus roles ${roles.join(", ")}`);
   }
-  assert.match(prompt, /block es coherente.*Tiene al menos dos units/);
+  assert.match(prompt, /block es coherente.*Puede tener una sola unit/);
   assert.doesNotMatch(prompt, /Tope|units por bloque/, "sin topes por nivel");
   assert.match(prompt, /Initiative → Phase → Block → Unit/);
   assert.match(prompt, /PHASE-KIND-MISMATCH/);
