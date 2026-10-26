@@ -201,11 +201,170 @@ export function scmProviderName(root) {
   return name;
 }
 
-/** El proveedor de control de versiones de `root`. */
+/** El proveedor del repo de la raíz: el que declara su configuración. */
+function rootProvider(root) {
+  const name = scmProviderName(root);
+  const provider = PROVIDERS[name];
+  if (!provider) throw new Error(`SCM-PROVIDER-INVALID: ${root}/.Nilo/config.json dice scm.provider ${JSON.stringify(name)}; los válidos son ${Object.keys(PROVIDERS).join(", ")}`);
+  return provider(root);
+}
+
+/** Los repos de la instalación, la raíz primero: `prefix` es su ruta relativa a ella ("" la raíz). */
+function repositoriesOf(root) {
+  return [{ prefix: "", provider: rootProvider(root) }];
+}
+
+/**
+ * Una revisión de varios repos: `repos:` y, por repo con revisión, su ruta
+ * (`.` la raíz, codificada para que no lleve `;` ni `@`) y su id. Con un solo
+ * repo la revisión es la suya, como siempre.
+ */
+const COMPOSITE = "repos:";
+
+function decodeComposite(revision) {
+  return new Map(revision.slice(COMPOSITE.length).split(";").filter(Boolean).map((entry) => {
+    const at = entry.indexOf("@");
+    const prefix = decodeURIComponent(entry.slice(0, at));
+    return [prefix === "." ? "" : prefix, entry.slice(at + 1)];
+  }));
+}
+
+/**
+ * El control de versiones de la instalación (R1, 16.0.0): el flujo pregunta a
+ * uno solo, con rutas relativas a la instalación, y él enruta cada ruta al repo
+ * que la contiene (el más profundo) y cada revisión a la de cada repo. Lo que un
+ * repo lista y cae en un repo anidado dentro de él no es suyo: lo mide el
+ * anidado. Con un solo repo cada operación es la suya y los ids no cambian.
+ */
+function workspaceProvider(root, repositories) {
+  const [own] = repositories;
+  const single = repositories.length === 1;
+  const deepest = [...repositories].sort((left, right) => right.prefix.length - left.prefix.length);
+  const repositoryOf = (path) => deepest.find(({ prefix }) => !prefix || path.startsWith(`${prefix}/`));
+  const inner = ({ prefix }, path) => (prefix ? path.slice(prefix.length + 1) : path);
+  const outer = ({ prefix }, path) => (prefix ? `${prefix}/${path}` : path);
+  const listed = (repository, paths) => paths.map((path) => outer(repository, path)).filter((path) => repositoryOf(path) === repository);
+  const label = ({ prefix }) => prefix || ".";
+  /** La revisión de `repository` dentro de `revision`: la de una compuesta, HEAD en todos, y una suelta es de la raíz. */
+  const revisionOf = (revision, repository) => {
+    if (typeof revision === "string" && revision.startsWith(COMPOSITE)) return decodeComposite(revision).get(repository.prefix) ?? null;
+    return !repository.prefix || revision === "HEAD" ? revision : null;
+  };
+  const compose = (ids) => {
+    if (single) return ids[0] ?? null;
+    const present = repositories.map((repository, index) => [repository.prefix, ids[index]]).filter(([, id]) => id);
+    return present.length ? `${COMPOSITE}${present.map(([prefix, id]) => `${encodeURIComponent(prefix || ".")}@${id}`).join(";")}` : null;
+  };
+  const routed = (path, operation) => {
+    const repository = repositoryOf(path);
+    return operation(repository, inner(repository, path));
+  };
+  /** Una operación sobre una revisión y una ruta: sin revisión en ese repo, `fallback`. */
+  const routedAt = (revision, path, operation, fallback = null) => routed(path, (repository, local) => {
+    const id = revisionOf(revision, repository);
+    return single || id ? operation(repository.provider, id, local) : fallback;
+  });
+  /** `paths` por repo, en el orden de los repos y con rutas relativas a cada uno. */
+  const grouped = (paths) => repositories
+    .map((repository) => [repository, paths.filter((path) => repositoryOf(path) === repository).map((path) => inner(repository, path))])
+    .filter(([, local]) => local.length);
+  return {
+    name: own.provider.name,
+    root,
+    /** Los repos de la instalación: su ruta y su proveedor. */
+    repositories: () => repositories.map((repository) => ({ path: label(repository), provider: repository.provider.name })),
+    available: () => own.provider.available(),
+    headId: () => compose(repositories.map(({ provider }) => provider.headId())),
+    candidate: (revision = "HEAD") => {
+      if (single) return own.provider.candidate(revision);
+      const parts = repositories.map((repository) => {
+        const id = revisionOf(revision, repository);
+        return !id || (id === "HEAD" && !repository.provider.headId()) ? null : repository.provider.candidate(id);
+      });
+      return { commit_sha: compose(parts.map((part) => part?.commit_sha)), tree_sha: compose(parts.map((part) => part?.tree_sha)) };
+    },
+    changedPaths: (base, head = "HEAD") => repositories.flatMap((repository) => {
+      const from = revisionOf(base, repository);
+      const to = revisionOf(head, repository);
+      if (!single && (!from || !to)) return [];
+      return repository.provider.changedPaths(from, to).map(({ status, path }) => ({ status, path: outer(repository, path) }))
+        .filter(({ path }) => repositoryOf(path) === repository);
+    }),
+    changedSince: (revision) => repositories.flatMap((repository) => listed(repository, repository.provider.changedSince(revisionOf(revision, repository)))),
+    diffStat: (base, paths) => grouped(paths).map(([repository, local]) => {
+      const stat = repository.provider.diffStat(revisionOf(base, repository), local);
+      return stat && repository.prefix ? `${repository.prefix}/:\n${stat}` : stat;
+    }).filter(Boolean).join("\n"),
+    workingTreePaths: () => repositories.flatMap((repository) => listed(repository, repository.provider.workingTreePaths())),
+    hashWorkingFile: (path) => routed(path, (repository, local) => repository.provider.hashWorkingFile(local)),
+    isAncestor: (ancestor, descendant) => {
+      if (single) return own.provider.isAncestor(ancestor, descendant);
+      if (typeof ancestor !== "string" || !ancestor) return false;
+      return repositories.every((repository) => {
+        const older = revisionOf(ancestor, repository);
+        const newer = revisionOf(descendant, repository);
+        return !older || (Boolean(newer) && repository.provider.isAncestor(older, newer));
+      });
+    },
+    blobAt: (revision, path) => routedAt(revision, path, (provider, id, local) => provider.blobAt(id, local)),
+    contentId: (revision, path) => routedAt(revision, path, (provider, id, local) => provider.contentId(id, local)),
+    revisionDate: (revision) => {
+      if (single) return own.provider.revisionDate(revision);
+      const dates = repositories.map((repository) => revisionOf(revision, repository) && repository.provider.revisionDate(revisionOf(revision, repository)));
+      return dates.filter(Boolean).sort().at(-1) ?? null;
+    },
+    hasRevision: (ref) => {
+      if (single) return own.provider.hasRevision(ref);
+      const present = repositories.filter((repository) => revisionOf(ref, repository));
+      return present.length > 0 && present.every((repository) => repository.provider.hasRevision(revisionOf(ref, repository)));
+    },
+    log: (from, to) => repositories.flatMap((repository) => {
+      const newer = revisionOf(to, repository);
+      if (!single && !newer) return [];
+      const lines = repository.provider.log(revisionOf(from, repository), newer);
+      return repository.prefix ? lines.map((line) => `${repository.prefix}: ${line}`) : lines;
+    }),
+    isIgnored: (path) => routed(path, (repository, local) => repository.provider.isIgnored(local)),
+    isTracked: (path) => routed(path, (repository, local) => repository.provider.isTracked(local)),
+    /** ¿Se puede congelar? En cada repo de `paths`, o en todos. */
+    canCommit: (paths = null) => {
+      for (const repository of paths ? grouped(paths).map(([found]) => found) : repositories) {
+        const result = repository.provider.canCommit();
+        if (!result.ok) return single ? result : { ...result, repository: label(repository), detail: `${label(repository)}: ${result.detail}` };
+      }
+      return { ok: true };
+    },
+    /**
+     * Congela `paths`: un commit por repo, en el orden de los repos, cada uno con
+     * su identidad. `commits` dice cuál hizo cada repo. Si uno rechaza, se para
+     * ahí: lo ya congelado en los anteriores queda en su historia.
+     */
+    commitPaths: (paths, messages) => {
+      // Con un repo, su operación tal cual: la que falla sin repositorio lo hace al llamarla.
+      if (single) return own.provider.commitPaths(paths, messages);
+      return (async () => {
+        const commits = [];
+        for (const [repository, local] of grouped(paths)) {
+          const result = await repository.provider.commitPaths(local, messages);
+          if (result.exit_code !== 0) return { ...result, sha: null, repository: label(repository), commits };
+          commits.push({ repository: label(repository), sha: result.sha, paths: local.map((path) => outer(repository, path)) });
+        }
+        const shas = new Map(commits.map((commit) => [commit.repository, commit.sha]));
+        return { exit_code: 0, stdout: "", stderr: "", sha: compose(repositories.map((repository) => shas.get(label(repository)))), commits };
+      })();
+    },
+    branch: () => own.provider.branch(),
+    restoreHint: (path, base = null) => routed(path, (repository, local) => {
+      const hint = repository.provider.restoreHint(local, revisionOf(base, repository));
+      return repository.prefix ? `en ${repository.prefix}: ${hint}` : hint;
+    }),
+    freezeHint: own.provider.freezeHint,
+    publish: (branch) => own.provider.publish(branch),
+  };
+}
+
+/** El control de versiones de la instalación de `root`. */
 export function scmFor(root) {
   const key = String(root);
-  const name = scmProviderName(key);
-  const provider = PROVIDERS[name];
-  if (!provider) throw new Error(`SCM-PROVIDER-INVALID: ${key}/.Nilo/config.json dice scm.provider ${JSON.stringify(name)}; los válidos son ${Object.keys(PROVIDERS).join(", ")}`);
-  return provider(key);
+  return workspaceProvider(key, repositoriesOf(key));
 }
