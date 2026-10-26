@@ -9,7 +9,8 @@
 
 /**
  * La versión del schema de la unit que escribe y lee Nilo. Una anterior la
- * convierte `upgrade` (`release-10-migration`); no hay lectura de dos formas.
+ * convertía `upgrade` hasta 12.x; desde 13.0.0 un proyecto anterior a 11.0.0 sube
+ * primero a 12.x (`UPGRADE_FROM`). No hay lectura de dos formas.
  * 1.4.0 (10.0.0): `created_by`, `changes[]` y `REMOVED`. 1.5.0 (10.1.0, E1):
  * `depends_on` admite una petición a otro servicio (`request:<servicio>/REQ-…`).
  */

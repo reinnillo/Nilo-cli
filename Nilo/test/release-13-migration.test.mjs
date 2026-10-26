@@ -121,3 +121,21 @@ test("validate rechaza un config anterior a 13.0.0 y dice cómo subirlo", async 
   assert.equal(report.ok, false);
   assert.ok(report.errors.some((error) => /^config-version: 2\.1\.0 no es 3\.0\.0; súbelo con nilo upgrade --apply$/.test(error)), report.errors.join("\n"));
 });
+
+// M2 (13.0.0): las conversiones de 8.x, 9.x y 10.x salen; un proyecto anterior a 11.0.0 sube primero a 12.x.
+test("upgrade rechaza un proyecto anterior a 11.0.0, sin escribir nada, y nombra la versión intermedia", async (t) => {
+  const { root, configPath, legacyBytes } = await proyecto12(t);
+  const manifestPath = join(root, ".Nilo", "manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  for (const version of ["8.1.0", "9.0.0", "10.1.0", undefined]) {
+    await writeFile(manifestPath, `${JSON.stringify({ ...manifest, product: { ...manifest.product, version } }, null, 2)}\n`, "utf8");
+    await assert.rejects(applyUpgrade({ project: root, apply: true }), (error) => {
+      assert.match(error.message, new RegExp(`^UPGRADE-FROM-TOO-OLD: el proyecto está en Nilo ${version ?? "anterior a 11\.0\.0"} .*sólo sube desde 11\.0\.0`));
+      assert.match(error.message, /npx -y nilo-cli@12 upgrade --apply/);
+      return true;
+    }, String(version));
+    assert.equal(await readFile(configPath, "utf8"), legacyBytes, `${version}: nada se escribe`);
+  }
+  await writeFile(manifestPath, `${JSON.stringify({ ...manifest, product: { ...manifest.product, version: "11.0.0" } }, null, 2)}\n`, "utf8");
+  assert.equal((await applyUpgrade({ project: root })).applied, false, "desde 11.0.0 sí");
+});

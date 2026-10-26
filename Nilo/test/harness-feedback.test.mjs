@@ -4,7 +4,6 @@ import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { applyUpgrade } from "#install/migrations";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
 import { commentFeedback, FEEDBACK_REPOSITORY, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
@@ -175,26 +174,6 @@ test("un informe sin relato se rechaza antes de tocar la red", async (t) => {
   await assert.rejects(() => sendFeedback({ project: data.root, title: "Algo falla", runner }), /requiere --detail/);
   await assert.rejects(() => sendFeedback({ project: data.root, title: "Algo falla", detail: "x", kind: "queja", runner }), /tipo inválido/);
   assert.equal(runner.calls.length, 0);
-});
-
-test("upgrade nombra los borradores locales de antes y sólo los retira con --apply", async (t) => {
-  const data = await fixture("borradores-antiguos"); t.after(data.cleanup);
-  const directory = join(data.root, ".Nilo", "runtime", "feedback");
-  await mkdir(directory, { recursive: true });
-  await writeFile(join(directory, "FB-20260901-aaaaaaaa.json"), JSON.stringify({ id: "FB-20260901-aaaaaaaa", title: "Nunca publicado" }));
-  await writeFile(join(directory, "FB-20260901-aaaaaaaa.md"), "# Nunca publicado\n");
-  await writeFile(join(directory, "FB-20260902-bbbbbbbb.json"), JSON.stringify({ id: "FB-20260902-bbbbbbbb", title: "Ya publicado" }));
-  await writeFile(join(directory, "FB-20260902-bbbbbbbb.published.json"), "{}");
-  const preview = await applyUpgrade({ project: data.root });
-  assert.deepEqual(preview.discarded_feedback_drafts, [
-    { id: "FB-20260901-aaaaaaaa", title: "Nunca publicado", published: false },
-    { id: "FB-20260902-bbbbbbbb", title: "Ya publicado", published: true },
-  ]);
-  assert.equal(preview.actions.filter((action) => action.action === "delete" && action.path.startsWith(".Nilo/runtime/feedback/")).length, 4);
-  assert.equal((await readdir(directory)).length, 4, "la preview no borra nada");
-  const applied = await applyUpgrade({ project: data.root, apply: true });
-  assert.equal(applied.applied, true);
-  await nothingSaved(data.root);
 });
 
 const informe = (consumer) => `# Algo\n\nDetalle.\n\n## Origen consumidor\n\n\`${consumer}\`\n`;

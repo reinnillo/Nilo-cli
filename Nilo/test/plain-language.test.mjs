@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { technicalFragments } from "#core/plain-language";
 import { addQuestions, readHumanGate } from "#work/human-gate";
-import { convertUnit } from "#install/owner-model-migration";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -80,15 +79,9 @@ test("human-gate:add rechaza una pregunta técnica en su texto, cabecera u opcio
   assert.equal((await readHumanGate(root, "fixture")).questions.length, PLAIN.length);
 });
 
-test("las preguntas que escribe Nilo (seguridad y migración) pasan el validador", async () => {
+test("la pregunta de seguridad que escribe Nilo pasa el validador", async () => {
   const { readFile } = await import("node:fs/promises");
   const security = await readFile(new URL("../src/governance/security.mjs", import.meta.url), "utf8");
   const template = security.match(/question: `(¿Autorizas[^`]+)`/)[1].replace("${environment}", "staging");
   assert.deepEqual(technicalFragments(template), [], template);
-
-  const { questions } = convertUnit({ id: "UNIT-VIEJA", status: "OPEN", human_gate: "ok", awaiting_owner: { question: "seguir" } });
-  for (const { input } of questions) {
-    assert.deepEqual([input.question, ...input.options?.flatMap((option) => [option.label, option.description]) ?? []]
-      .flatMap(technicalFragments), [], input.question);
-  }
 });
