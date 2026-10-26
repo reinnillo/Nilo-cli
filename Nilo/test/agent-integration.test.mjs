@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
@@ -106,6 +106,43 @@ test("la integración fija la sesión principal en el modelo y el esfuerzo del o
   assert.deepEqual([(await read()).model, (await read()).effortLevel, (await read()).theme], ["opus", "high", "dark"]);
   await removeAgentIntegration({ project: data.root, apply: true });
   assert.deepEqual(await read(), { model: "sonnet", effortLevel: "low", theme: "dark" });
+});
+
+/**
+ * Una sola memoria (M1, 17.0.0): la memoria automática de Claude Code vive en
+ * `.Nilo/memory/` de la instalación, donde Codex la lee por AGENTS.md. Una del
+ * propietario se guarda y `--remove` la devuelve; una ruta que ya no es la de
+ * esta instalación deja la integración desfasada.
+ */
+test("la integración lleva la memoria automática a .Nilo/memory, AGENTS.md la nombra y --remove devuelve la del propietario", async (t) => {
+  const data = await fixture("memoria"); t.after(data.cleanup);
+  const { syncAgentIntegration, removeAgentIntegration, memorySettings } = await import("#agents/hooks");
+  const directory = join(data.root, ".Nilo", "memory");
+  assert.deepEqual(memorySettings(data.root), { autoMemoryDirectory: directory });
+  const path = join(data.root, ".claude", "settings.local.json");
+  const read = async () => JSON.parse(await readFile(path, "utf8"));
+  assert.equal((await read()).autoMemoryDirectory, directory, "init la deja en el proyecto");
+  assert.equal(data.installed.agentIntegration.status, "configured");
+  assert.ok((await stat(directory)).isDirectory(), "el directorio existe");
+  assert.match(await readFile(join(data.root, "AGENTS.md"), "utf8"), /\.Nilo\/memory\/[\s\S]*MEMORY\.md/, "Codex llega al índice por AGENTS.md");
+  assert.equal((await agentIntegrationStatus(data.root)).status, "current");
+
+  // Una ruta que ya no es la de esta instalación (se movió de sitio) está desfasada.
+  await writeFile(path, JSON.stringify({ ...(await read()), autoMemoryDirectory: join(data.root, "..", "otra", ".Nilo", "memory") }), "utf8");
+  assert.equal((await agentIntegrationStatus(data.root)).status, "stale");
+
+  // Sin memoria propia, --remove la quita; con una propia, sync la reemplaza y --remove la devuelve.
+  await syncAgentIntegration({ project: data.root, apply: true });
+  await removeAgentIntegration({ project: data.root, apply: true });
+  assert.equal((await read()).autoMemoryDirectory, join(data.root, "..", "otra", ".Nilo", "memory"));
+  await writeFile(path, JSON.stringify({ autoMemoryDirectory: "~/notas", theme: "dark" }), "utf8");
+  const applied = await syncAgentIntegration({ project: data.root, apply: true });
+  assert.deepEqual(applied.memory, { directory: ".Nilo/memory", index: ".Nilo/memory/MEMORY.md", replaced: true });
+  assert.equal(applied.session.replaced, false, "la memoria propia no es un modelo propio");
+  await syncAgentIntegration({ project: data.root, apply: true });
+  assert.equal((await read()).autoMemoryDirectory, directory);
+  await removeAgentIntegration({ project: data.root, apply: true });
+  assert.deepEqual(await read(), { autoMemoryDirectory: "~/notas", theme: "dark" });
 });
 
 /**

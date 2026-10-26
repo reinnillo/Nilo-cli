@@ -169,6 +169,22 @@ export function sessionModelSettings() {
   return { model: profile.model, effortLevel: profile.thinking };
 }
 
+/** Dónde vive la memoria del proyecto, relativa a la instalación. */
+export const MEMORY_DIRECTORY = ".Nilo/memory";
+
+/**
+ * Una sola memoria (M1, 17.0.0): la memoria automática de Claude Code vive en
+ * el proyecto y no en `~/.claude/projects/…`, donde Codex no la ve. La clave
+ * sólo admite una ruta absoluta (o con `~/`), así que es de esta máquina, como
+ * el resto de la configuración local.
+ */
+export function memorySettings(root) {
+  return { autoMemoryDirectory: join(root, ...MEMORY_DIRECTORY.split("/")) };
+}
+
+/** Las claves de primer nivel que Nilo fija en la configuración local; las del propietario se guardan para `--remove`. */
+const niloSettings = (root) => ({ ...sessionModelSettings(), ...memorySettings(root) });
+
 function hookEntry(handlerPath, matcher, timeout = 15) {
   const entry = { hooks: [{ type: "command", command: `"${process.execPath}" "${handlerPath}"`, timeout }] };
   return matcher ? { matcher, ...entry } : entry;
@@ -184,7 +200,7 @@ function withoutNiloHooks(hooks = {}) {
  * Las entradas de Nilo fuera de un documento de configuración: hooks, reglas,
  * env y statusline suyos. Lo ajeno se conserva tal cual.
  */
-function withoutNiloEntries(document) {
+function withoutNiloEntries(document, root) {
   const next = { ...document };
   const hooks = withoutNiloHooks(document.hooks);
   if (Object.keys(hooks).length) next.hooks = hooks; else delete next.hooks;
@@ -200,7 +216,7 @@ function withoutNiloEntries(document) {
     if (!Object.keys(next.env).length) delete next.env;
   }
   if (isNiloStatusline(document.statusLine)) delete next.statusLine;
-  for (const [key, value] of Object.entries(sessionModelSettings())) if (document[key] === value) delete next[key];
+  for (const [key, value] of Object.entries(niloSettings(root))) if (document[key] === value) delete next[key];
   if (Array.isArray(document.enabledMcpjsonServers)) {
     next.enabledMcpjsonServers = document.enabledMcpjsonServers.filter((name) => name !== "nilo");
     if (!next.enabledMcpjsonServers.length) delete next.enabledMcpjsonServers;
@@ -286,6 +302,10 @@ export async function agentIntegrationStatus(project = ".") {
   if (!record || !hooked) {
     return { status: "missing", detail: "la integración de agente (hooks, statusline, MCP) no está instalada en .claude/settings.local.json", command: fix };
   }
+  // La memoria del proyecto (M1, 17.0.0): una ruta de esta máquina que deja de valer si la instalación se mueve.
+  if (local.autoMemoryDirectory !== memorySettings(root).autoMemoryDirectory) {
+    return { status: "stale", detail: `la memoria automática no apunta a ${MEMORY_DIRECTORY} de esta instalación`, command: fix };
+  }
   // Codex (X2, 12.0.0): sus hooks y su configuración son parte de la misma integración.
   let codexHooks;
   let codexConfig;
@@ -320,7 +340,8 @@ export async function agentIntegrationStatus(project = ".") {
  *
  * Hooks de reanclaje, gate de escritura, índice y autonomía; los perfiles nativos
  * de subagente (`.claude/agents/nilo-<rol>.md`); el modelo y el
- * esfuerzo de la sesión principal (los del orchestrator); la statusline que
+ * esfuerzo de la sesión principal (los del orchestrator); la memoria
+ * automática en `.Nilo/memory/`; la statusline que
  * mide el contexto real; el servidor MCP de sólo lectura, pre-aprobado; todos
  * los comandos de Nilo autorizados; y el env de los agentes. Todo lleva rutas de
  * esta máquina, así que va a `.claude/settings.local.json`, que no se comparte,
@@ -344,7 +365,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
 
   const local = (await readOptional(paths.local)) ?? {};
   const shared = await readOptional(paths.shared);
-  const base = withoutNiloEntries(local);
+  const base = withoutNiloEntries(local, root);
   // Se conservan los hooks del propietario y se reemplazan sólo los de Nilo,
   // para que un segundo sync no acumule copias. Un evento puede llevar varios
   // de Nilo (PreToolUse: escritura y Git), así que se agrupan por evento.
@@ -359,18 +380,19 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   const saved = await readOptional(paths.previousStatusline);
   const previous = local.statusLine && !isNiloStatusline(local.statusLine)
     ? { statusLine: local.statusLine, saved_at: new Date().toISOString() } : saved;
-  // El modelo propio del propietario en la configuración local se guarda para `--remove`, como la statusline.
+  // El modelo y la memoria propios del propietario en la configuración local se guardan para `--remove`, como la statusline.
   const savedSession = await readOptional(paths.previousSession);
-  const ownSession = Object.fromEntries(Object.keys(sessionModelSettings()).filter((key) => base[key] !== undefined).map((key) => [key, base[key]]));
+  const ownSession = Object.fromEntries(Object.keys(niloSettings(root)).filter((key) => base[key] !== undefined).map((key) => [key, base[key]]));
   const previousSession = Object.keys(ownSession).length ? { ...ownSession, saved_at: new Date().toISOString() } : savedSession;
-  const next = { ...base, ...sessionModelSettings(), hooks,
+  const replaced = (keys) => keys.some((key) => previousSession?.[key] !== undefined);
+  const next = { ...base, ...niloSettings(root), hooks,
     permissions: { ...(base.permissions ?? {}), allow: [...preservedAllow, NILO_RULE] },
     env: { ...(base.env ?? {}), ...integrationEnv() },
     // refreshInterval (s): la línea sigue a los subagentes en background mientras la
     // sesión principal espera; sin él sólo se repinta con cada evento.
     statusLine: { type: "command", command: `"${process.execPath}" "${handlers.statusline.path}"`, padding: 0, refreshInterval: STATUSLINE_REFRESH_SECONDS },
     enabledMcpjsonServers: [...(base.enabledMcpjsonServers ?? []), "nilo"] };
-  const cleanedShared = shared ? withoutNiloEntries(shared) : null;
+  const cleanedShared = shared ? withoutNiloEntries(shared, root) : null;
   const registration = await mcpRegistration(root);
   const profiles = await syncNativeProfiles(root);
 
@@ -386,7 +408,8 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     permissions: { rule: NILO_RULE },
     preserved_hooks: Object.fromEntries(events.map(({ event }) => [event, (base.hooks?.[event] ?? []).length])),
     statusline: { replaced: Boolean(previous), restore: "nilo agents:integration --remove --apply" },
-    session: { ...sessionModelSettings(), replaced: Boolean(previousSession) },
+    session: { ...sessionModelSettings(), replaced: replaced(Object.keys(sessionModelSettings())) },
+    memory: { directory: MEMORY_DIRECTORY, index: `${MEMORY_DIRECTORY}/MEMORY.md`, replaced: replaced(Object.keys(memorySettings(root))) },
     codex: { hooks: ".codex/hooks.json", config: ".codex/config.toml",
       events: codexEvents.map(({ event, matcher }) => (matcher ? { event, matcher } : { event })),
       preserved_hooks: Object.fromEntries(codexEvents.map(({ event }) => [event, withoutNiloHooks(codexCurrent.hooks)[event]?.length ?? 0])),
@@ -402,6 +425,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   for (const entry of Object.values(handlers)) await writeFile(entry.path, entry.content, "utf8");
   await mkdir(dirname(paths.local), { recursive: true });
   await writeJsonAtomic(paths.local, next);
+  await mkdir(memorySettings(root).autoMemoryDirectory, { recursive: true });
   await mkdir(dirname(paths.codexHooks), { recursive: true });
   await writeJsonAtomic(paths.codexHooks, codexHooks);
   if (codexConfig.changed) await writeFile(paths.codexConfig, codexConfig.text, "utf8");
@@ -447,9 +471,9 @@ export async function removeAgentIntegration({ project = ".", apply = false } = 
     if (cleaned) await writeFile(paths.codexConfig, cleaned, "utf8"); else await rm(paths.codexConfig, { force: true });
   }
   if (local) {
-    const cleaned = withoutNiloEntries(local);
+    const cleaned = withoutNiloEntries(local, root);
     if (previous?.statusLine) cleaned.statusLine = previous.statusLine;
-    for (const key of Object.keys(sessionModelSettings())) if (previousSession?.[key] !== undefined) cleaned[key] = previousSession[key];
+    for (const key of Object.keys(niloSettings(root))) if (previousSession?.[key] !== undefined) cleaned[key] = previousSession[key];
     await writeJsonAtomic(paths.local, cleaned);
   }
   if (mcp?.mcpServers?.nilo) {
