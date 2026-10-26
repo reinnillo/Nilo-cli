@@ -19,7 +19,7 @@ El código se separa por dominios bajo `src/`. Las importaciones internas usan e
 | `install` | Planes de montaje, entorno, upgrade, backup, rollback y desinstalación segura. |
 | `knowledge` | Localizador del proyecto y del ecosistema, índice del proyecto, exploración y contratos externos. |
 | `work` | Units y sus estados, árbol y fases, claims, reservas, lote lanzable, historia, handoff y plan de trabajo. |
-| `agents` | Perfiles de rol, sesiones, delegaciones, briefs, hooks, relevo y guías. |
+| `agents` | Perfiles de rol, sesiones, delegaciones, briefs, hooks, autonomía y guías. |
 | `execution` | Carril de ejecución (el host), flujo developer–auditor–debugger y auditoría por bloque. |
 | `quality` | Validaciones del proyecto, las que pide el riesgo en una auditoría y el candidato de una unit. |
 | `governance` | Hallazgos, evidencia, seguridad y perfil del propietario. |
@@ -37,7 +37,7 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 | ¿En qué estado está una unit y quién la mueve desde él? | `src/work/unit-states.mjs` (`UNIT_STATUSES`, `claimRule`, `requiresAudit`) | `test/state-reachability.test.mjs` | #62 |
 | ¿De quién es una ruta y quién puede escribirla? | `src/work/reservations.mjs` (`writeDecision`, `liveReservations`, `reservedChanges`) | `test/reservations.test.mjs` | #64, #65, #71, #84 |
 | ¿Qué se puede lanzar a la vez? | `src/work/launch.mjs` (`launchBatch`) | `test/launch.test.mjs` | — |
-| ¿Qué fase de una initiative está abierta? | `src/work/work-plan.mjs` (`phaseGate`, `singleUnitBlocks`) | `test/phase-order.test.mjs` y `test/tree-standard.test.mjs` | — |
+| ¿Qué fase de una initiative está abierta? | `src/work/work-plan.mjs` (`phaseGate`) | `test/phase-order.test.mjs` y `test/tree-standard.test.mjs` | — |
 | ¿Dónde corren las pruebas? | `src/execution/execution-policy.mjs` (`authorizeOperation`: el host) | `test/host-lane.test.mjs` | #42 |
 | ¿Están instaladas las dependencias que declara el lockfile? | `src/execution/dependency-drift.mjs` | `test/dependency-drift.test.mjs` | — |
 | ¿Qué corre una auditoría además de la aceptación? | `src/quality/audit-validations.mjs` (`auditCategories`, `auditValidationPlan`) | `test/block-audit.test.mjs` | — |
@@ -54,21 +54,23 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 | ¿En qué está una petición entre servicios y quién la mueve? | `src/work/requests.mjs` (ciclo de vida), `src/work/request-store.mjs` (buzón y su escritor), `src/work/request-graph.mjs` (esperas entre servicios) | `test/requests.test.mjs` | — |
 | ¿Cuándo se despierta a otro servicio? | `src/agents/wake.mjs` (`processWakes`) y `src/agents/wake-state.mjs` (la cadena de despertares) | `test/wake.test.mjs` | — |
 | ¿Sobre qué proyecto trabaja un comando o un hook? | `src/core/paths.mjs` (`containingProject`), `src/cli/cli.mjs` (`commandProject`: la resolución única antes de despachar) y las plantillas de hooks (la raíz de su instalación) | `test/project-resolution.test.mjs` y `test/hook-project.test.mjs` | — |
-| ¿Cómo se llama una sesión que Nilo abre y cuáles hay? | `src/agents/relay-state.mjs` (`sessionName`, `sessionService`), `src/agents/host-cli.mjs` (`launch`, el único que nombra) y `src/agents/sessions.mjs` (`agents:sessions`) | `test/session-names.test.mjs` y `test/agents-sessions.test.mjs` | — |
+| ¿Cómo se llama una sesión que Nilo abre? | `src/agents/relay-state.mjs` (`sessionName`, `sessionService`) y `src/agents/host-cli.mjs` (`launch`, el único que nombra) | `test/session-names.test.mjs` | — |
+| ¿Quién escribe una unit y con qué autoridad? | `src/work/planning-authority.mjs` (el planner con su claim y su delegación; el orchestrator con su sesión, sólo una unit suelta en su bloque) | `test/planning-authority.test.mjs` y `test/single-flow.test.mjs` | — |
+| ¿Qué queda por desplegar y quién lo autorizó? | `src/execution/deploy.mjs` (`.Nilo/runtime/deploy.json`, `config.deploy`, el gate del proyecto) | `test/deploy-after-pass.test.mjs` | — |
 | ¿Quién escribe el almacén de trabajo y qué cambió por fuera? | `src/work/unit-storage.mjs` (`writeUnit`, `writeTree`: único escritor) y `src/work/store-journal.mjs` (el diario y `WORK-STORE-OUT-OF-BAND`) | `test/work-store-journal.test.mjs` | #85 |
 | ¿Esta ruta es de este proyecto? | `src/core/project-boundary.mjs` (`outsideProject`, `writeOutsideProblem`: la raíz y los repos anidados) y `unitWriteOutsideProblem` en `src/work/work-items.mjs` | `test/project-boundary.test.mjs` | #86 |
 | ¿Qué control de versiones tiene el proyecto y desde qué raíz mide? | `scm.provider` de `.Nilo/config.json`, leído sólo por `src/core/scm.mjs` (`scmFor`); `src/core/git.mjs` (`assertRepositoryRoot`) con git; `init`, `mount`, `docs:ensure` y `setup` lo deciden con `resolveInstallTarget` | `test/scm.test.mjs`, `test/scm-contract.test.mjs`, `test/scm-install.test.mjs`, `test/repository-root.test.mjs` | #74, #87 |
 
 - **Estado de la unit:** los estados son `READY`, `IN_PROGRESS`, `AWAITING_AUDIT`, `AWAITING_SECURITY_RETEST`, `BLOCKED`, `DONE` y, desde 10.0.0, `REMOVED`: una unit retirada está cerrada pero no satisface a quien depende de ella, y cada lector pregunta por lo que significa (`isClosed`, `satisfiesDependency`, `isDelivered`), no por el literal. Pasa por un auditor independiente toda unit de código y toda unit de riesgo `high` o mayor (`requiresAudit`); las demás llegan a `DONE` con su entrega. Desde cada estado abierto hay un rol que puede continuar, y siguiendo sólo a `next` toda combinación llega a `DONE` o a una pregunta del propietario.
 - **Reserva:** el write-set de una unit es una reserva, no una jaula. La reserva es el write-set más sus extensiones, y está viva mientras la unit no está en `DONE` y tiene un claim de escritura vivo o ya entregó. Lo que cambió una unit es lo que su reserva cubre y difiere de la base de su candidato, commiteado o no: con reservas disjuntas el dueño de cada ruta se sabe sin medirlo.
-- **Lote:** el lote es de la initiative en foco y de su fase abierta. Entran sus units `READY` sin claim con las dependencias cumplidas (en `DONE` o, dentro de su bloque, entregadas), sin pregunta pendiente y cuyo write-set no pisa una reserva viva ni la de otra unit ya elegida; la elección es voraz en orden del árbol. Lo que espera lleva su motivo (`depends_on`, `human-gate`, `reservation`, `block-single`, `write-outside-project`).
+- **Lote:** el lote es de la initiative en foco y de su fase abierta. Entran sus units `READY` sin claim con las dependencias cumplidas (en `DONE` o, dentro de su bloque, entregadas), sin pregunta pendiente y cuyo write-set no pisa una reserva viva ni la de otra unit ya elegida; la elección es voraz en orden del árbol. Lo que espera lleva su motivo (`depends_on`, `human-gate`, `reservation`, `write-outside-project`).
 - **Carril:** el host, el único desde 13.0.0. `authorizeOperation` exige el claim de la unit y una operación contenida; no hay runner que configurar.
 - **Ayuda y parser:** la sintaxis de un comando es su línea de uso más las líneas de continuación que sólo traen flags. `checkCliCommand`, y con él cada comando que emite `next`, se valida contra eso. Un flag que el parser acepta sin estar en ningún uso figura, con su motivo, en la lista de la prueba. Un comando retirado responde con la versión que lo retiró y su reemplazo.
 - **Evidencia perdida:** lo fijado antes de 5.20.1 no tiene copia. Si su contenido ya no existe, se restaura con el que se fijó: desde 13.0.0 una pérdida no se atesta. Una atestación registrada hasta 12.x se sigue leyendo como aviso que nombra al auditor, no como verificado (#66).
 - **Evidencia de un finding:** lo que prueba es el contenido fijado, no la ruta. Al fijarlo se guarda una copia en `.Nilo/runtime/finding-evidence/<sha256>`, y la verificación lo recupera del candidato (el objeto de git o la instantánea), de su ruta o de esa copia. Una ruta cambiada con la copia intacta es un aviso; una copia alterada es un error.
 - **Control de versiones:** lo declara `scm.provider` (12.1.0, #87) y el flujo no llama a git: pide al proveedor del proyecto (`scmFor`) el candidato, lo cambiado desde una base, la historia, el contenido en una revisión y el acto de congelar.
   - **`git`:** un proyecto es la raíz de su repositorio. Las rutas de `status` y `diff` son relativas a la raíz del repositorio y cubren el repositorio entero, así que un `.Nilo` dentro de otro repositorio falla con `NILO_REPOSITORY_ROOT_REQUIRED`, que nombra la raíz real y las salidas. Un worktree vinculado es la raíz de su propio árbol. Sin repositorio, lo que mide, compara o congela falla con `SCM-REPOSITORY-MISSING` en vez de medir nada en silencio.
-  - **`none`:** instantáneas de Nilo en `.Nilo/scm/`. Una instantánea es un manifiesto con el sha256 de cada fichero, su padre y su mensaje; su id es el sha256 de ese cuerpo y hace de commit, y `HEAD` nombra la cabeza. Congelar (`scm:commit`, el PASS de un bloque, un flash) crea una nueva con sólo esas rutas como están, y guarda su contenido; la base guarda hashes, no ficheros. Se mide lo que hay bajo la raíz salvo los directorios generados (la misma lista que el índice) y los repos anidados, así que una raíz de ecosistema con sus servicios dentro sólo mide lo suyo. Dentro de un repositorio padre no se le pregunta nada a git.
+  - **`none`:** instantáneas de Nilo en `.Nilo/scm/`. Una instantánea es un manifiesto con el sha256 de cada fichero, su padre y su mensaje; su id es el sha256 de ese cuerpo y hace de commit, y `HEAD` nombra la cabeza. Congelar (`scm:commit`, el PASS de un bloque) crea una nueva con sólo esas rutas como están, y guarda su contenido; la base guarda hashes, no ficheros. Se mide lo que hay bajo la raíz salvo los directorios generados (la misma lista que el índice) y los repos anidados, así que una raíz de ecosistema con sus servicios dentro sólo mide lo suyo. Dentro de un repositorio padre no se le pregunta nada a git.
   - `init` lo decide: el que se pide con `--scm`, o git si la raíz es la de un repositorio y `none` si no hay ninguno. `scm:use` lo cambia después; pasar a `none` toma la base dejando fuera lo que reservan las units en marcha, que cuenta como cambio suyo.
 
 ## El árbol de trabajo
@@ -94,7 +96,8 @@ El árbol tiene un estándar que el código hace cumplir, con un solo validador 
 
 - **Fases como etapas** (`src/work/phase-kinds.mjs`): `exploracion`, `planeacion`, `diseno`, `desarrollo`, `verificacion` y `entrega`, cada una con su propósito, sus roles y los tipos de unit que admite. Una unit que no encaja falla con `PHASE-KIND-MISMATCH`, que nombra la fase donde cabe o cómo abrirla. Sólo `desarrollo` admite `kind: "code"`, así que sólo ella toca producto.
 - **Las fases se abren en orden** (`phaseGate`): la fase abierta de una initiative es la primera, por número, con una unit que no está en `DONE`. `claim` rechaza abrir una unit `READY` de una fase posterior (`WORK-PHASE-NOT-OPEN`) y `next` y el lote leen la misma regla. Lo que ya está abierto sigue.
-- **Sin topes, pero sin bloques de una unit:** ningún nivel tiene un máximo. Un bloque existe para correr units en paralelo y auditarlas juntas, así que un árbol escrito entero rechaza un bloque de una sola unit (`WORK-TREE-BLOCK-SINGLE`, que nombra a qué bloque sumarla o qué completar). `work:add` y `work:update` hacen crecer el árbol de a una unit; `next` no lanza un bloque de una unit y, si no queda otra cosa, delega al planner para completarlo.
+- **Sin topes ni mínimo:** ningún nivel tiene un máximo, y un bloque puede tener una sola unit (15.0.0). Hasta 14.x un bloque se lanzaba con al menos dos y el de una volvía al planner, que tenía que inventar trabajo para completarlo: un pedido suelto es un bloque de una unit, que se lanza y se audita en cuanto entrega.
+- **Una unit suelta la escribe el orchestrator (15.0.0):** con su sesión como autoridad (`work:add --from PATH --session-id`, que el hook completa), sin delegar al planner. `#work/planning-authority` exige que la unit quede sola en su bloque, comprobado sobre el árbol resultante, y que la initiative no tenga otra unit suelta abierta suya; `work:update` y `work:remove` le valen sólo sobre una unit que escribió. `created_by`, `changes[]` y `removal` guardan su `session_id` en vez de una delegación. Un pedido de varias units es un árbol, y es del planner; `next`, sin units abiertas, da el `work:add` del orchestrator y la vía del planner en las alternativas.
 - **Árbol anterior al estándar:** el upgrade renumera los árboles de 6.x y deja sus fases sin tipo, marcadas con `restructure_required`. Sus units se leen y se trabajan, pero el árbol no admite units nuevas hasta que `work:plan:write` lo reescriba tipado.
 
 `work:reconcile` inspecciona la cola, el manifiesto, cada árbol y el índice; su preview no escribe y `--apply` sólo completa datos recuperables. `work:verify` exige igualdad persistida exacta. Al llegar una unit a `DONE`, Nilo sincroniza los padres, archiva la unit y regenera las vistas automáticamente.
@@ -109,9 +112,9 @@ En modo ecosystem un servicio no construye en el repo de otro: se lo pide (10.1.
 - **El buzón.** Una petición vive en el servicio que la atiende, `.Nilo/requests/inbox/REQ-….json`, y ésa es la única fuente de verdad de su estado. El emisor guarda sólo la referencia (`outbox/`) y lee el estado del destino. La procedencia (servicio, unit que la espera, sesión, agente con claim vivo) la pone Nilo, no el fichero, y el texto se normaliza como dato no confiable. Como el almacén de trabajo, el buzón tiene diario y sólo cambia con `request:*`: lo editado a mano es `REQUEST-STORE-OUT-OF-BAND` y el gate de escritura niega `.Nilo/requests/`.
 - **Ciclo de vida.** `SENT` → `ACCEPTED` (el destino liga units que creó su planner) → `COMPLETED` (con esas units en `DONE` y evidencia que existe en su repo), o `REJECTED` por el destino, o `CANCELLED` por el emisor mientras no esté completada. Quién actúa lo dice dónde corre el comando.
 - **Esperas.** `depends_on` admite `request:SERVICIO/REQ-…` (schema de unit 1.5.0). `dependencyResolver` la lee en el buzón del destino: `COMPLETED` la satisface; `REJECTED` y `CANCELLED` no la satisfarán nunca y son `REQUEST-REJECTED` en `next`, con el paso del planner. `request-graph` recorre las esperas entre servicios —una unit espera sus dependencias y las peticiones que envió; una petición abierta, las units que la atienden— y rechaza la que cerraría un ciclo (`REQUEST-WAIT-CYCLE`). `requests.max_hops` acota cuántas peticiones encadena una petición.
-- **Despertar.** El modo de permisos de una sesión sólo llega a un hook, así que lo hace el hook PostToolUse(Bash) que sigue a `request:send`, `complete`, `reject` o `cancel`: abre el orchestrator de la otra parte con `claude --bg` en su raíz y ese modo, nunca uno más alto. No despierta con la autonomía apagada, una sesión viva o el propietario presente, ni para una respuesta que nadie espera. Una sesión despierta por servicio y `requests.max_awake` por ecosistema, en la cadena `<autoridad>/.Nilo/requests/wakes.jsonl`. La sesión despertada se llama `nilo-<servicio>-peticiones` (por su servicio y su papel, porque absorbe las peticiones siguientes) y su primer mensaje nombra emisor, destino y `request:show`. Recibe la petición con ese mensaje, por el id que lleva, dentro de `<datos-no-confiables>` (12.2.0): hasta 12.1.0 la recibía en SessionStart buscando la entrada del despertar, que se escribe después de lanzar. SessionStart la reconoce por `session_title`, el nombre con que se lanzó, y no la trata como el propietario que vuelve (no toma sus mensajes retenidos ni detiene el relevo). Su primer prompt no cuenta como presencia del propietario y `next` le da el paso de la petición antes de abrir una unit nueva. `nilo agents:sessions` lista las sesiones que Nilo abrió en todo el ecosistema con su servicio, ruta, peticiones y si siguen vivas.
+- **Despertar.** El modo de permisos de una sesión sólo llega a un hook, así que lo hace el hook PostToolUse(Bash) que sigue a `request:send`, `complete`, `reject` o `cancel`: abre el orchestrator de la otra parte con `claude --bg` en su raíz y ese modo, nunca uno más alto. No despierta con la autonomía apagada, una sesión despierta en el destino o el propietario presente, ni para una respuesta que nadie espera. Una sesión despierta por servicio y `requests.max_awake` por ecosistema, en la cadena `<autoridad>/.Nilo/requests/wakes.jsonl`. La sesión despertada se llama `nilo-<servicio>-peticiones` (por su servicio y su papel, porque absorbe las peticiones siguientes) y su primer mensaje nombra emisor, destino y `request:show`. Recibe la petición con ese mensaje, por el id que lleva, dentro de `<datos-no-confiables>` (12.2.0): hasta 12.1.0 la recibía en SessionStart buscando la entrada del despertar, que se escribe después de lanzar. SessionStart la reconoce por `session_title`, el nombre con que se lanzó, y no la trata como el propietario que vuelve. Su primer prompt no cuenta como presencia del propietario y `next` le da el paso de la petición antes de abrir una unit nueva.
 
-- **Una unit sólo escribe en su repo (11.0.0).** `#core/project-boundary` es el único dueño de «esta ruta es de este proyecto»: fuera queda lo que sale de la raíz (relativo con `..` o absoluto) y lo que cae en un repo anidado bajo ella —el primer directorio con `.git` o `.Nilo/config.json` entre la ruta y la raíz—, porque los proyectos se anidan (#86). `work:add`, `work:update` y `flash:brief` rechazan escribir fuera (`WRITE-OUTSIDE-PROJECT`, con el servicio dueño y el remedio `request:send`); el write-gate lo deniega antes de toda regla de reservas y nunca lo suma a una reserva; la auditoría juzga sólo el diff del proyecto (`--diff-project` se retiró). Leer el ecosistema sigue permitido con el `read_set`. Una unit de antes que escribe fuera se lee, pero no se reclama ni se lanza: `next` la lleva al planner (`UNIT-WRITES-OUTSIDE-PROJECT`), y `upgrade` la lista.
+- **Una unit sólo escribe en su repo (11.0.0).** `#core/project-boundary` es el único dueño de «esta ruta es de este proyecto»: fuera queda lo que sale de la raíz (relativo con `..` o absoluto) y lo que cae en un repo anidado bajo ella —el primer directorio con `.git` o `.Nilo/config.json` entre la ruta y la raíz—, porque los proyectos se anidan (#86). `work:add` y `work:update` rechazan escribir fuera (`WRITE-OUTSIDE-PROJECT`, con el servicio dueño y el remedio `request:send`); el write-gate lo deniega antes de toda regla de reservas y nunca lo suma a una reserva; la auditoría juzga sólo el diff del proyecto (`--diff-project` se retiró). Leer el ecosistema sigue permitido con el `read_set`. Una unit de antes que escribe fuera se lee, pero no se reclama ni se lanza: `next` la lleva al planner (`UNIT-WRITES-OUTSIDE-PROJECT`), y `upgrade` la lista.
 - **Esperar sin que nadie avise (12.0.0).** Despertar sólo abre una sesión que no existe; una viva quedaba `ABSORBED` y sólo veía la respuesta en un `next` que una sesión parada no pide. `nilo request:wait` bloquea como la salida de un comando hasta que hay algo para el servicio —una petición recibida sin atender, o una enviada resuelta que espera una unit sin empezar, con el mismo `dependencyResolver` de `next`— o vence su plazo (`READY` o `TIMEOUT`, siempre código 0). Mira el estado, no los cambios, y sondea el buzón cada 3 s (`fs.watch` no es fiable en OneDrive ni en Windows). El paso «Esperar» de `next` es esa espera y `next.requests.wait` dice cómo armarla: en Claude Code en segundo plano, que avisa al volver y deja el turno sin empujar; en Codex en primer plano con el plazo de su terminal, y se rearma.
 - **Sobre qué proyecto trabaja un comando (12.2.0).** La instalación que contiene `--project` (por defecto el cwd): el primer directorio, hacia arriba, con `.Nilo/config.json` (`containingProject`); un `.git` sin Nilo corta la búsqueda. El CLI la resuelve una vez antes de despachar, salvo en los comandos que instalan, y fuera de toda instalación un comando que trata del proyecto falla con `NILO-NOT-INSTALLED` sin escribir nada. Los hooks trabajan sobre la instalación de la sesión, la del propio hook, no sobre el cwd que Claude Code les manda, que sigue a cada `cd`. Así no aparecen `.Nilo/` en subcarpetas; los que dejaron versiones anteriores los retira `upgrade` si sólo tienen `runtime/`.
 - **Proyectos del ecosistema.** Un proyecto no es una hoja: la lista incluye la raíz del ecosistema si es un proyecto y los servicios anidados dentro de otro (#86).
@@ -164,7 +167,10 @@ recuperado por el runtime.
 
 Lo único que Nilo pregunta al propietario es el Human-Gate de cada initiative
 (`.Nilo/work/queue/<INITIATIVE>/human-gate.json`), y el Human-Gate es de la
-planificación. Cada pregunta tiene la forma que acepta la herramienta de opción
+planificación. Lo que se autoriza una vez para todo el proyecto, como el despliegue
+tras el PASS (15.0.0), va al gate del proyecto (`@proyecto`,
+`.Nilo/work/human-gate.json`), que no retiene units, sobrevive al archivo de una
+initiative y se pregunta en el mismo lote. Cada pregunta tiene la forma que acepta la herramienta de opción
 múltiple del agente: un `header` de hasta 12 caracteres, la pregunta, de 2 a 4
 opciones con su consecuencia, la recomendada y si admite varias. `human-gate:list`
 da los lotes en la forma del proveedor (12.0.0): AskUserQuestion en Claude Code,
@@ -292,10 +298,8 @@ statusline previa se guarda y `--remove` la restaura. Hace esto:
   cada sync las reglas por comando de versiones anteriores. Un permiso no dice si
   el código está bien: lo dicen las pruebas y la auditoría. Cada comando vuelve a
   comprobar claim, delegación y alcance, y falla cerrado si algo falta.
-- Cumple el límite de contexto (12.0.0): un hook ligero en PreToolUse, en toda
-  herramienta, carga sólo la medida y deniega las del hilo principal al 30 %.
 - Instala la statusline de Nilo (repintada cada 5 s, `refreshInterval`), registra
-  el relevo autónomo (Stop, SessionStart y UserPromptSubmit) y el registro de
+  la autonomía (Stop y UserPromptSubmit, `autonomy:hook`) y el registro de
   subagentes vivos con sus métricas y la suelta de sus claims (SubagentStart,
   SubagentStop y SessionStart), registra `nilo mcp` en `.mcp.json` y lo
   pre-aprueba (`enabledMcpjsonServers`), sólo a él, y fija el env de los agentes.
@@ -304,8 +308,8 @@ Las reglas y los hooks que el propietario ya tenía se conservan, y un segundo
 sync no acumula copias de sí mismo. Los hooks se describen una sola vez, con los
 proveedores que los instalan (`hooksFor`).
 
-Para Codex (12.0.0) escribe, desde ese mismo modelo, `.codex/hooks.json` con el
-relevo (`relay:hook --host codex`) y el límite de contexto, que va al
+Para Codex (12.0.0) escribe, desde ese mismo modelo, `.codex/hooks.json` con la
+apertura de sesión y la autonomía (`autonomy:hook`), que va al
 `.gitignore` porque lleva rutas de esta máquina, y dos claves en
 `.codex/config.toml` dentro de sus tablas, sin tocar lo ajeno:
 `[features] default_mode_request_user_input = true` (la herramienta de preguntas
@@ -314,7 +318,7 @@ también fuera del modo plan) y `[shell_environment_policy.set] NILO_PROVIDER =
 esos hooks en un proyecto de confianza y tras aprobarlos una vez en `/hooks`:
 esa confianza es del propietario y la salida lo dice.
 
-## Contexto real y relevo autónomo
+## Contexto real y autonomía
 
 Ningún hook recibe la ventana de contexto; la statusline sí. La de Nilo guarda
 por sesión la ventana y el uso del último turno que le da Claude Code en
@@ -322,73 +326,63 @@ por sesión la ventana y el uso del último turno que le da Claude Code en
 render son de `src/agents/statusline.mjs`; la plantilla instalada sólo lee stdin
 y lo importa del CLI. Pinta dos líneas: quién tiene el trabajo (los roles de los
 subagentes vivos, o el `actor_role` de `next`), la initiative y la ruta
-`P/B/U` de la unit, y el paso; y la barra de contexto (llena en el umbral del
-relevo), los tokens consumidos por la sesión y sus subagentes (sumados del
-transcript con el mismo sumador que las métricas, de forma incremental), la
-caché, los límites de 5 h y 7 d y el estado del relevo. Lo que no llega se
-omite. `next --session-id --transcript` mide con ese registro; si la
+`P/B/U` de la unit, y el paso; y la barra de contexto sobre la ventana entera
+(su color avisa de que se acerca la compactación), los tokens consumidos por la
+sesión y sus subagentes (sumados del transcript con el mismo sumador que las
+métricas, de forma incremental), la caché y los límites de 5 h y 7 d. Lo que no
+llega se omite. `next --session-id --transcript` mide con ese registro; si la
 statusline no escribió o se quedó atrás, con el `usage` del último turno
 principal del transcript y la ventana conocida o `NILO_CONTEXT_LIMIT`. En Codex,
 el `token_count` de su rollout trae el uso del último turno y la ventana del
 modelo, y `turn_context` el modelo; un `compacted` posterior anula la medida como
 `compact_boundary` en Claude. Sin datos, la sesión queda sin medir, nunca con un
-número inventado. El veredicto `session`
-dice de dónde sale la medida y sobre qué ventana: prepara el relevo al 20 % y
-releva al 30 % de la ventana real. Los subagentes tienen su propia ventana y no
-cuentan.
+número inventado. El veredicto `session` dice de dónde sale la medida y sobre qué
+ventana, y nada más. Los subagentes tienen su propia ventana y no cuentan.
 
-El límite se cumple (12.0.0). Hasta 11.x el veredicto era un consejo que sólo
-leían `next` y el Stop, y la presencia del propietario, que él renueva al
-escribir, decidía entre relevar y pedir `/clear`: mientras escribiera, el relevo
-no llegaba. `#agents/context-gate` es el único dueño de «¿esta sesión pasó el
-límite?» (medida real y veredicto), sin cargar `next`, y lo usan los tres sitios
-donde la sesión avanza:
+Desde 15.0.0 el contexto no corta nada. Hasta 14.x, al 30 % de la ventana real un
+hook negaba las herramientas de la sesión principal, el mensaje del propietario se
+retenía y el trabajo pasaba a un relevo en segundo plano (`claude --bg`, `codex
+exec`) que recibía `HANDOFF.md`. Era un corte por un estado que ya vive fuera del
+chat: la compactación es la del proveedor, el hook de contexto mete `next` en el
+resumen (PreCompact) y lo reinyecta al reabrir tras compactar (SessionStart), así
+que la sesión sigue en el mismo sitio. `HANDOFF.md` se escribe sólo al pedirlo
+(`nilo generate --handoff`) y `nilo context` lo calcula en el momento.
 
-- un mensaje del propietario (UserPromptSubmit) pasado el 30 % no llega al
-  modelo: se guarda en `.Nilo/runtime/relay/held-<sesión>.json` y el chat dice,
-  en palabras sencillas, que está guardado y cómo seguir. El primer mensaje de
-  una sesión que abrió Nilo (relevo o petición) nunca se retiene;
-- cada herramienta del hilo principal (PreToolUse) se deniega; un subagente
-  tiene su propia ventana, termina lo suyo y devuelve;
-- el fin de turno (Stop).
+Al terminar cada turno, el hook Stop (`autonomy:hook`) pide `next`. Sin trabajo en
+segundo plano, con la autonomía activa (`agent_runtime.autonomy`, `nilo
+agents:autonomy`) y un paso ejecutable (no es preguntar el Human-Gate), la sesión
+sigue con ese paso mientras el trabajo avance; dos bloqueos seguidos sin progreso
+la dejan parar; si el paso es de un subagente, lo nombra para relanzarlo en vez de
+pedir al orchestrator su comando. UserPromptSubmit registra la presencia del
+propietario con una foto del estado, y nunca bloquea su mensaje.
 
-Al terminar cada turno, el hook Stop pide `next`. Sin trabajo en segundo plano:
+A la vuelta, `nilo report` resume desde su último mensaje las units que
+cambiaron, los commits, las decisiones abiertas y el paso actual, sacado del
+estado de Nilo y de git.
 
-- por debajo del 30 %, con la autonomía activa (`agent_runtime.autonomy`, `nilo
-  agents:autonomy`) y un paso ejecutable (no es preguntar el Human-Gate), la
-  sesión sigue con ese paso mientras el trabajo avance; dos bloqueos seguidos sin
-  progreso la dejan parar; si el paso es de un subagente, el relevo lo nombra en
-  vez de pedir al orchestrator su comando;
-- al 30 %, esté o no el propietario, Nilo regenera `HANDOFF.md` y, si hay un paso
-  ejecutable o un mensaje retenido, abre en el acto una sesión nueva en segundo
-  plano con el mismo modo de permisos, nunca uno más alto, que empieza en 0 y
-  recibe el estado, el HANDOFF y el mensaje retenido al arrancar. El chat dice el
-  nombre del relevo, el comando para verlo, solo en su línea, y que `/clear` lo
-  retoma aquí. Sin relevo posible (autonomía apagada, sin paso ni mensaje, un
-  modo que no se reproduce, sin CLI) dice por qué y pide `/clear`. Un mensaje
-  retenido sin nadie que lleve el trabajo abre el relevo desde UserPromptSubmit,
-  porque un mensaje bloqueado no termina ningún turno; con un relevo vivo se
-  guarda y el chat dice dónde sigue. La relevada, si era un relevo que el
-  propietario no adoptó, se detiene; la suya nunca, pero el límite ya no la deja
-  seguir. Sólo hay un relevo vivo por proyecto, y el vigilante de 11.x
-  (`relay:watch`) se retiró. La auto-compactación del proveedor no se toca.
+Cómo se abre y se encuentra una sesión es del proveedor (`#agents/host-cli`): el
+despertar de una petición del ecosistema la abre con `claude --bg` y la ve viva
+con `claude agents`; el nombre, `nilo-<servicio>-<papel>` (12.2.0), lo arma sólo él.
 
-Cómo se abre, encuentra, detiene, nombra y retoma una sesión es del proveedor
-(`#agents/host-cli`); el nombre, `nilo-<servicio>-<papel>` (12.2.0), lo arma sólo
-él al lanzar: Claude Code con `claude --bg`, vivo según `claude agents`,
-detenido con `claude stop` y retomado con `claude attach`; Codex con `codex exec
---json -C <raíz>` desacoplado, el id de su `thread.started`, vivo mientras viva
-su proceso y retomado con `codex resume`. En Codex los permisos sólo bajan:
-`default`, `acceptEdits` y `dontAsk` al sandbox `workspace-write`, `plan` a
-`read-only`, y sólo `bypassPermissions` sin sandbox.
+## Despliegue tras el PASS
 
-A la vuelta, `nilo relay:report` resume desde su último mensaje los relevos, las
-units que cambiaron, los commits, las decisiones abiertas y el paso actual,
-sacado del estado de Nilo y de git. Un `/clear` (o una conversación nueva) detiene
-el relevo vivo y trae ese parte con los mensajes retenidos, una sola vez; escribir
-en otra sesión por debajo del límite le avisa una vez; escribir en la sesión del
-relevo la adopta, y deja de detenerse sola. `nilo relay:status` y
-`nilo relay:stop` gobiernan la cadena.
+El despliegue va detrás del juez (15.0.0). Flash desplegaba antes de que nadie
+juzgara el código y el flujo normal no desplegaba; ahora, si el proyecto declara
+`config.deploy.command` (`nilo deploy:config --command TEXT`), el PASS de un bloque
+commitea sus units y lo deja pendiente de desplegar en `.Nilo/runtime/deploy.json`,
+con la marca `deploy: pending` en su entrada de auditoría. `next` da al
+orchestrator `nilo deploy`, que ejecuta el comando una vez para todo lo pendiente,
+desde la raíz, y escribe cada intento (salida, HEAD y commits) en el registro de
+cada bloque. Un fallo no cierra nada: lo pendiente sigue y `next` lo publica como
+`DEPLOY-FAILED` en vez de repetir el paso.
+
+El comando actúa fuera de la máquina, así que el propietario lo autoriza una vez,
+en el gate del proyecto (`@proyecto`, `.Nilo/work/human-gate.json`): no en el de
+una initiative, que se archiva al cerrarse, a veces en el mismo PASS. La respuesta
+del comando vigente se copia a `config.deploy.authorized_by` con su sha256; un
+comando nuevo la vuelve a pedir y un «No autorizar» deja los PASS sin despliegue
+pendiente. Sin la autorización, `nilo deploy` no ejecuta nada y `next` lo dice
+como `DEPLOY-AUTHORIZATION-PENDING`. El dueño es `#execution/deploy`.
 
 
 ## Contexto justo a tiempo
@@ -486,9 +480,6 @@ cambian nada.
 
 La seguridad no promete controlar lo que el entorno no puede imponer. Los logs se acotan y redactan; las credenciales no se copian a registros ni a feedback. Un hallazgo de seguridad pasa por autorización, evidencia y revisión, no por una ejecución implícita.
 
-## Modo flash
-
-Una urgencia del propietario —un desarrollo, una corrección o un parche de última hora— no puede esperar al árbol, los claims y el bloque. `nilo flash:start --request TEXT` abre un flash con la petición tal como la dio. Nilo investiga y `flash:brief` deja la indicación para el developer. El developer codea y corre una prueba concreta, que `flash:deliver` registra con lo que cambió. Después el orchestrator despliega con `flash:deploy`, sin commit ni push. Todo queda documentado en `.Nilo/work/flash/FLASH-NNN.md` para retomarlo después con el flujo normal. Desplegado, el planner verifica (`flash:verify`) y, con OK, el auditor que no codeó lo juzga (`flash:audit`). Con PASS, `flash:commit` commitea exactamente lo que se probó y desplegó, citando el documento, y lo pushea; si el push falla, repetirlo sólo reintenta el push. Sin git congela lo probado en una instantánea y el flash queda cerrado: no hay a dónde publicar. Si no pasa, vuelve al developer con el motivo y, tras redesplegar, directamente al auditor. La verificación y la auditoría viven en el registro del flash: ningún paso crea, mueve ni cierra units. Mientras haya un flash abierto, `next` lo conduce antes que cualquier otro trabajo, y el gate de escritura admite sus rutas.
 
 ## Instalación, migración y recuperación
 

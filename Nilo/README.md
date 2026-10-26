@@ -5,7 +5,7 @@
 Gobernanza portable para proyectos `standalone` y raíces `ecosystem`. Este
 repositorio construye el producto; el paquete instalado lo consume.
 
-## Trabaja solo: Human-Gate, sin permisos y modo flash
+## Trabaja solo: un solo flujo, Human-Gate y sin permisos
 
 Nilo no ata al propietario a la terminal. Lo único que le pregunta es el **Human-Gate** de cada initiative: las
 decisiones que sólo él puede tomar. El Human-Gate es de la planificación: sólo el planner escribe las preguntas,
@@ -19,10 +19,13 @@ No hay permisos, firmas, propuestas ni aprobaciones. La integración autoriza `B
 cada comando vuelve a comprobar claim, delegación y alcance. Las pruebas corren en el host. La calidad la
 garantizan el contrato de la unit, las pruebas, el auditor que no codeó y los hallazgos.
 
-Una urgencia de última hora abre un **flash** (`nilo flash:start`): Nilo investiga, el developer codea con una
-prueba concreta y el orchestrator despliega sin commit ni push, dejándolo documentado. Después el planner
-verifica y el auditor lo juzga, todo en el registro del flash. Con PASS se commitea y se pushea; si no, vuelve al
-developer.
+Hay **un solo flujo**, también para una urgencia, y es rápido porque no tiene saltos de más, no porque se salte al
+juez. Un pedido de una sola unit lo escribe el orchestrator (`nilo work:add --from PATH`, con su sesión como
+autoridad), sola en un bloque nuevo, sin delegar al planner; un pedido de varias units es un árbol y lo planifica el
+planner. Un bloque de una unit se lanza y se audita en cuanto entrega. Con el PASS, Nilo commitea y, si el proyecto
+declara cómo se despliega (`nilo deploy:config --command TEXT`, autorizado una vez por el propietario en el gate del
+proyecto), `next` propone `nilo deploy`: nunca se despliega antes del auditor, y un despliegue que falla deja lo
+aprobado pendiente con su salida en el registro del bloque.
 
 ## Units en paralelo, reservas y auditoría por bloque
 
@@ -183,8 +186,8 @@ de saltos por cadena y de sesiones despiertas, y una espera circular entre
 servicios se rechaza. El texto de una petición es un dato, nunca una
 instrucción. La guía `ecosystem-requests` lo explica.
 
-11.0.0 deja una sola vía: una unit sólo escribe en su repo. Un `write_set`, un
-`code_unit` o un `flash:brief --path` fuera del proyecto, o dentro de un repo
+11.0.0 deja una sola vía: una unit sólo escribe en su repo. Un `write_set` o un
+`code_unit` fuera del proyecto, o dentro de un repo
 anidado, se rechaza con `WRITE-OUTSIDE-PROJECT`; el write-gate niega editarlo; el
 runner sólo monta un hermano en sólo lectura, y se retira
 `quality:plan --diff-project`. Lo que se construye en otro servicio se le pide
@@ -222,6 +225,14 @@ proveedor), el storage de señales y `logs:*`, `usage:*`, el catálogo de knowle
 aprovisionamiento (las pruebas corren en el host) y `setup` (lo informa `init`). Cada comando retirado responde con
 la versión y su reemplazo. `upgrade` archiva byte a byte su estado y el `config.json` de antes en
 `.Nilo/runtime/legacy-13/` y deja el config en su forma 3.0.0; un proyecto anterior a 11.0.0 sube primero con 12.x.
+
+15.0.0 deja un solo flujo. El orchestrator escribe la unit de un pedido suelto sin planner, un bloque de una unit se
+lanza y se audita, y lo aprobado se despliega después del PASS con el comando del proyecto, autorizado una vez en el
+gate del proyecto (`@proyecto`). Se retiran flash (`flash:*`), el límite del 30 % de contexto con la retención de
+mensajes del propietario, y el relevo (`relay:status|stop`, `agents:sessions`): la sesión sigue con la compactación
+del proveedor y `next` se reinyecta al compactar. Quedan la autonomía por Stop (`nilo autonomy:hook`) y el parte de
+ausencia, ahora `nilo report`; `HANDOFF.md` se escribe sólo al pedirlo (`nilo generate --handoff`). `upgrade` archiva
+los flashes, los mensajes retenidos y la cadena de relevos en `.Nilo/runtime/legacy-15/` y dice lo que quedó abierto.
 
 ## Distribución privada y actualizaciones
 
@@ -315,15 +326,12 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
   permiso paso a paso. Reinyecta el estado sólo cuando cambia, refresca el índice tras cada
   edición, mide el contexto real con su statusline, registra y pre-aprueba `nilo mcp`, guarda las métricas de
   cada subagente, fija la sesión principal en Opus 5.5 high e instala los perfiles nativos de cada rol. Va a `.claude/settings.local.json`; `nilo agents:integration --remove` la quita.
-- Nilo sigue sin el propietario: mientras haya un paso que no es preguntarle el Human-Gate, la sesión continúa.
-  Al 30 % de la ventana real la sesión no sigue: un mensaje del propietario se guarda en vez de llegar al modelo,
-  la sesión principal no ejecuta más herramientas y el trabajo pasa en el acto, esté él o no, a una sesión nueva
-  en segundo plano con contexto 0 que recibe su mensaje. El chat dice su nombre y cómo abrirla, y `/clear` la
-  detiene y retoma aquí con el mensaje. A la vuelta, `nilo relay:report` le dice qué pasó;
-  `nilo agents:autonomy --off` lo desactiva.
-- Con Codex también: `agents:integration` escribe `.codex/hooks.json` (relevo y límite de contexto) y
+- Nilo sigue sin el propietario: mientras haya un paso que no es preguntarle el Human-Gate y el trabajo avance, la
+  sesión continúa. El contexto no corta nada: la compactación es la del proveedor y `next` vuelve al compactar. A la
+  vuelta, `nilo report` le dice qué pasó; `nilo agents:autonomy --off` lo desactiva.
+- Con Codex también: `agents:integration` escribe `.codex/hooks.json` (autonomía y apertura de sesión) y
   `.codex/config.toml` (la herramienta de preguntas y el proveedor). Codex los carga en un proyecto de confianza
-  y tras aprobarlos una vez en `/hooks`; su contexto se mide con su propio registro y su relevo es `codex exec`.
+  y tras aprobarlos una vez en `/hooks`; su contexto se mide con su propio registro.
 - Los orchestrators de un ecosistema esperan las respuestas sin que nadie los avise: `nilo request:wait` vuelve
   en cuanto llega una petición o se resuelve una que se espera (en segundo plano en Claude Code; con plazo y
   rearme en Codex).

@@ -15,7 +15,7 @@ recitar. Delega las mutaciones con `delegation:add` a subagentes reales; si no p
 
 Ejecuta `nilo next`: da la unit activa, el claim, los bloqueos y el comando siguiente; si tu contexto lo
 contradice, manda `next`. Si trae `guide`, léela con `nilo guide TEMA`. Vuelve a `next` al retomar, tras
-`/clear` o una compactación; releva por `HANDOFF.md` antes de compactar. Para buscar código usa
+`/clear` o una compactación: el estado vuelve con `next`. Para buscar código usa
 `nilo find|outline|related|where`.
 
 ## Fuentes de verdad

@@ -148,7 +148,7 @@ podía fijar el esfuerzo.
 
 Codex no tiene perfiles nativos: `launch` le da `spawn_agent` con `model` y
 `reasoning_effort` exactos, siempre. La integración de Codex (`.codex/hooks.json`
-y `.codex/config.toml`) abre su sesión y lleva el relevo, pero no completa
+y `.codex/config.toml`) abre su sesión y lleva la autonomía, pero no completa
 credenciales.
 
 ## Agente UI/UX y rutas de interfaz
@@ -205,8 +205,8 @@ operativo vigente. Lo que explica cómo se llegó a él vive aquí.
   trabajo (`exploracion`, `planeacion`, `diseno`, `desarrollo`, `verificacion`,
   `entrega`), cada una con sus roles y tipos de unit, y se abren en orden: una
   unit `READY` de una fase posterior espera a que la abierta esté en `DONE`. No
-  hay topes por nivel, pero un bloque se lanza con al menos dos units
-  (`WORK-TREE-BLOCK-SINGLE`). El prompt enseña la tabla y el código la hace
+  hay topes ni mínimo por nivel: un bloque de una unit se lanza y se audita
+  (15.0.0). El prompt enseña la tabla y el código la hace
   cumplir (`src/work/phase-kinds.mjs`).
 - Un solo planner investiga y planifica: antes de fijar el write-set de una unit
   lee el código que toca. El architect se retiró en 9.0.0.

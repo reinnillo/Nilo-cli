@@ -38,7 +38,7 @@ Cada fase espera a la anterior en `DONE`. Cada una admite un solo `kind` (`PHASE
 
 Una **unit es pequeña** si cumple las cuatro: un write-set explícito, `max_files_changed` acotado, una sola entrega verificable y sus dependencias nombradas; si no, pártela.
 
-Un **block es coherente** si sus units comparten etapa, resultado esperado y dependencia de coordinación, y escriben dentro de su `scope`. Tiene al menos dos units y se audita entero. Una cadena corta va en un bloque: dentro, la entrega cumple la dependencia.
+Un **block es coherente** si sus units comparten etapa, resultado esperado y dependencia de coordinación, y escriben dentro de su `scope`. Puede tener una sola unit, y se audita entero. Una cadena corta va en un bloque: dentro, la entrega cumple la dependencia.
 
 ## Units de código
 

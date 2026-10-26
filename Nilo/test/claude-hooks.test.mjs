@@ -108,7 +108,7 @@ test("el handler responde el contrato del hook y reancla con el estado real", as
 
 // La compactación es justo lo que el propietario quiere evitar; si ocurre, el
 // estado tiene que viajar dentro del resumen y el aviso tiene que verse.
-test("PreCompact mete el estado en el resumen y avisa al propietario", async (t) => {
+test("PreCompact mete el estado en el resumen, sin avisar de un fallo: compactar es el camino normal (15.0.0)", async (t) => {
   const data = await fixture("precompact"); t.after(data.cleanup);
   await syncAgentIntegration({ project: data.root, apply: true });
   const handler = join(data.root, ".Nilo", "hooks", "claude-context-hook.mjs");
@@ -120,7 +120,7 @@ test("PreCompact mete el estado en el resumen y avisa al propietario", async (t)
   const output = JSON.parse(stdout);
   assert.equal(output.hookSpecificOutput.hookEventName, "PreCompact");
   assert.match(output.hookSpecificOutput.additionalContext, /nilo-estado-autoritativo/);
-  assert.match(output.systemMessage, /HANDOFF/);
+  assert.equal(output.systemMessage, undefined);
 });
 
 // El gate ejecutado como lo ejecuta Claude. Nunca pregunta (P3, 8.0.0) y nunca

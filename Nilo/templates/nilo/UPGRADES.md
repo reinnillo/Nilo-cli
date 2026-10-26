@@ -18,7 +18,8 @@
 - Las pruebas corren en el host por defecto; `nilo isolation docker --apply` activa el runner aislado.
 - El write-set es una reserva: fuera de él se escribe si nadie lo tiene reservado, y la reserva de otra unit se
   deniega. `next` da el lote que se puede lanzar en paralelo y todo lo que está en curso.
-- Árbol Initiative → Fase → Bloque → Unit, con fases que se abren en orden y bloques de al menos dos units.
+- Árbol Initiative → Fase → Bloque → Unit, con fases que se abren en orden; desde 15.0.0 un bloque puede tener una
+  sola unit.
 - Un solo planner, dueño del Human-Gate; el architect se retiró. El debugger se pide cuando hace falta.
 - `.Nilo/sessions/` guarda las sesiones de agente.
 

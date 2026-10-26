@@ -179,13 +179,10 @@ if (!(await writeCache(path, { hash, event, at: new Date().toISOString(),
   actor_role: payload.active?.actor_role ?? null }))) context = full;
 
 // En PreCompact el payload va al resumen, que es justo lo que el agente
-// conservará: sin esto, la compactación se lleva el estado por delante. El aviso
-// al propietario dice que se llegó a un punto que la política pedía evitar.
+// conservará: sin esto, la compactación se lleva el estado por delante. Desde
+// 15.0.0 compactar es el camino normal de una sesión larga, no un fallo: no hay
+// relevo que lo evite.
 const response = { hookSpecificOutput: { hookEventName: event, additionalContext: context } };
-if (event === "PreCompact") {
-  response.systemMessage = "Nilo: compactando. La política del proyecto es relevar por HANDOFF antes de llegar aquí; "
-    + "el estado autoritativo se reinyecta, pero la sesión ya perdió precisión.";
-}
 
 process.stdout.write(JSON.stringify(response));
 process.exit(0);
