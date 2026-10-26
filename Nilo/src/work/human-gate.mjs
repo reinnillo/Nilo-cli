@@ -49,8 +49,21 @@ const AUTHORIZATION_OPTIONS = Object.freeze([
   { label: DENY, description: "La operación no se ejecuta: las units que afecta no la harán" },
 ]);
 
+/**
+ * El gate del proyecto (F3, 15.0.0): lo que el propietario autoriza una vez para
+ * todo el proyecto, como el despliegue tras el PASS. No vive en una initiative
+ * porque la sobrevive: una initiative cerrada se archiva con su gate. Su id no
+ * puede ser el de una initiative (`@` no cabe en un slug ni en un id), no
+ * retiene units y se pregunta en el mismo lote que los demás.
+ */
+export const PROJECT_GATE = "@proyecto";
+
+/** El id de un gate: el del proyecto o el de una initiative. */
+const gateId = (value) => (value === PROJECT_GATE ? value : assertString(value, "initiative", { pattern: INITIATIVE_ID }));
+
 export function humanGatePath(root, initiativeId) {
-  return join(initiativeDirectory(root, assertString(initiativeId, "initiative", { pattern: INITIATIVE_ID })), HUMAN_GATE_FILE);
+  if (gateId(initiativeId) === PROJECT_GATE) return join(harnessPaths(root).work, HUMAN_GATE_FILE);
+  return join(initiativeDirectory(root, initiativeId), HUMAN_GATE_FILE);
 }
 
 const emptyGate = (initiativeId) => ({ schema_version: HUMAN_GATE_SCHEMA_VERSION, initiative_id: initiativeId, questions: [] });
@@ -120,6 +133,7 @@ const questionNumber = (question) => Number(String(question.id).slice(2));
 const nextId = (questions) => `Q-${String(Math.max(0, ...questions.map(questionNumber).filter(Number.isInteger)) + 1).padStart(3, "0")}`;
 
 async function initiativeUnits(root, initiativeId) {
+  if (initiativeId === PROJECT_GATE) return new Set();
   return new Set([...(await unitLocations(root)).values()].filter((entry) => entry.initiative_id === initiativeId).map((entry) => entry.item.id));
 }
 
@@ -315,7 +329,7 @@ async function activeInitiatives(root) {
 export async function listHumanGates({ project = ".", initiative, provider } = {}) {
   const root = await resolveProject(project);
   const asker = askProvider(provider);
-  const ids = initiative === undefined ? await activeInitiatives(root) : [assertString(initiative, "initiative", { pattern: INITIATIVE_ID })];
+  const ids = initiative === undefined ? [PROJECT_GATE, ...await activeInitiatives(root)] : [gateId(initiative)];
   const initiatives = [];
   for (const id of ids) {
     const pending = pendingQuestions(await readHumanGate(root, id));
@@ -372,7 +386,7 @@ const codexAnswers = (answers) => Object.values(answers).length > 0
  */
 export async function answerHumanGate({ project = ".", initiative, answers, annotations = {}, questionId, choice, other, note } = {}) {
   const root = await resolveProject(project);
-  assertString(initiative, "initiative", { pattern: INITIATIVE_ID });
+  gateId(initiative);
   if (answers === undefined) {
     const values = typeof choice === "string" && choice.includes(",") ? choice.split(/,\s*/) : choice;
     const gate = await answerQuestions(root, initiative, [{ question_id: questionId, choice: values, other, note }], { via: "cli" });

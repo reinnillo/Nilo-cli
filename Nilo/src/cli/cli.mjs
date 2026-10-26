@@ -14,6 +14,7 @@ import { readGuide } from "#agents/guides";
 import { serveMcp } from "#agents/mcp-server";
 import { removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
 import { uiPathsCommand } from "#work/ui-paths";
+import { configureDeploy, runDeploy } from "#execution/deploy";
 import { credentialsHook } from "#agents/caller-identity";
 import { absenceReport, relayHook, relayStatus, stopRelay } from "#agents/relay";
 import { listSessions } from "#agents/sessions";
@@ -181,6 +182,14 @@ Uso:
   nilo status [--project PATH]
   nilo context [--project PATH]
   nilo generate [--project PATH]
+  nilo deploy:config [--command TEXT] [--project PATH]
+    Como se despliega el proyecto tras el PASS de un bloque (config.deploy.command). Sin --command, el comando, su
+    autorizacion y lo pendiente; con el, lo fija y pregunta su autorizacion una vez en el gate del proyecto
+    (human-gate:list --initiative @proyecto). Un comando nuevo vuelve a pedirla.
+  nilo deploy [--project PATH]
+    Despliega lo aprobado y commiteado que espera (next lo propone tras el PASS), una vez y desde la raiz. Sin la
+    autorizacion del propietario no ejecuta nada (HUMAN-GATE-AUTHORIZATION-PENDING, DEPLOY-DENIED). El resultado y su
+    salida van al registro de cada bloque; un fallo (status FAILED, exit 1) deja lo pendiente como estaba.
   nilo ui:paths [--path PATTERN ...] [--project PATH]
     Rutas de interfaz (config.ui.paths): sin --path las lee; con --path las fija. Sólo el agente UI/UX las
     escribe: work:add y work:update rechazan una unit de otro rol que las toque, y el gate de escritura la edición.
@@ -1167,6 +1176,13 @@ export async function runCli(args) {
   }
   if (command === "owner:show") { printJson(await showOwnerProfile(options)); return; }
   if (command === "ui:paths") { printJson(await uiPathsCommand(options)); return; }
+  if (command === "deploy:config") { printJson(await configureDeploy({ project: options.project, command: options.command })); return; }
+  if (command === "deploy") {
+    const result = await runDeploy({ project: options.project });
+    printJson(result);
+    if (result.status !== "DEPLOYED") process.exitCode = 1;
+    return;
+  }
   if (command === "git:identity:show") { printJson(await showGitIdentity(options)); return; }
   if (command === "git:identity:apply") { printJson(await applyGitIdentity(options)); return; }
   if (command === "git:hooks:install") { printJson(await installGitHooks(options)); return; }

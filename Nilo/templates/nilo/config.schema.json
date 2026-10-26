@@ -431,6 +431,22 @@
         }
       }
     },
+    "deploy": {
+      "description": "Cómo se despliega el proyecto tras el PASS de un bloque (15.0.0) y la autorización del propietario para ese comando, copiada del gate del proyecto.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "command": { "type": ["string", "null"], "minLength": 1 },
+        "authorized_by": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "object", "additionalProperties": false, "required": ["command_sha256", "question_id", "answered_at"],
+              "properties": { "command_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }, "question_id": { "type": "string" },
+                "answered_at": { "type": "string", "format": "date-time" } } }
+          ]
+        }
+      }
+    },
     "ui": {
       "type": "object",
       "additionalProperties": false,

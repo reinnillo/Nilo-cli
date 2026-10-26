@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { runShell } from "#execution/deploy";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join, posix, relative } from "node:path";
 import { assertString, describedPattern, readJson, sha256, writeJsonAtomic } from "#core/json";
@@ -194,21 +194,6 @@ export async function readFlashes(root) {
 /** Los flashes abiertos, en orden: lo primero que `next` conduce. */
 export async function openFlashes(root) {
   return (await readFlashes(root)).filter((flash) => flash.status !== "DONE");
-}
-
-/** Ejecuta un comando del proyecto como lo escribiría el developer, con límite de tiempo. Nunca lanza. */
-export function runShell(command, { cwd, timeoutMs = 10 * 60_000 } = {}) {
-  return new Promise((resolve) => {
-    const startedAt = now();
-    const child = spawn(command, { cwd, shell: true, windowsHide: true });
-    let output = "";
-    const keep = (chunk) => { output = `${output}${chunk}`.slice(-65_536); };
-    child.stdout?.on("data", keep); child.stderr?.on("data", keep);
-    const timer = setTimeout(() => { child.kill(); resolve({ exit_code: -1, output: `${output}\ntimeout tras ${timeoutMs} ms`, started_at: startedAt, finished_at: now() }); }, timeoutMs);
-    timer.unref?.();
-    child.on("error", (error) => { clearTimeout(timer); resolve({ exit_code: -1, output: error.message, started_at: startedAt, finished_at: now() }); });
-    child.on("close", (code) => { clearTimeout(timer); resolve({ exit_code: code ?? -1, output, started_at: startedAt, finished_at: now() }); });
-  });
 }
 
 const covered = (path, paths) => paths.some((pattern) => pathMatchesPattern(path, pattern) || path.startsWith(`${pattern.replace(/\/+$/, "")}/`));

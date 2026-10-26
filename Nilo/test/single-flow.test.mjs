@@ -8,6 +8,10 @@ import { resolveProject } from "#core/paths";
 import { sessionHook } from "#agents/agents";
 import { runCli } from "#cli/cli";
 import { getWorkItem } from "#work/work-items";
+import { blockOf } from "#work/blocks";
+import { readBlockRecord } from "#work/block-record";
+import { configureDeploy, runDeploy } from "#execution/deploy";
+import { AUTHORIZE, PROJECT_GATE, answerHumanGate, readHumanGate } from "#work/human-gate";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { CODE_UNIT, ejecutar, gitIn, parsear } from "./support/code-cycle.mjs";
 
@@ -83,4 +87,30 @@ test("un pedido de una unit va del orchestrator al developer, al auditor, al com
   assert.equal(ejecutados.filter((command) => parsear(command).name === "code:block:audit").length, 1, "un solo auditor juzga la entrega");
   assert.match(gitIn(root, ["log", "--format=%B", "-1"]), new RegExp(`^feat: Añadir el helper[^]*Unit ${unit.id.replace("/", "\\/")} del bloque`),
     "el PASS deja el commit de la unit");
+});
+
+test("con despliegue autorizado, el pedido termina desplegado: commit, despliegue y registro en el bloque, sin planner", async (t) => {
+  const root = await proyecto(t);
+  await configureDeploy({ project: root, command: "node -e \"process.exit(0)\"" });
+  const [question] = (await readHumanGate(root, PROJECT_GATE)).questions;
+  await answerHumanGate({ project: root, initiative: PROJECT_GATE, questionId: question.id, choice: AUTHORIZE });
+  await writeFile(join(root, "pedido.json"), JSON.stringify(pedido()), "utf8");
+  const unit = await cli(["work:add", "--from", "pedido.json", "--session-id", SESSION, "--project", root]);
+  const block = (await blockOf(root, unit.id)).ref;
+
+  const ejecutados = [];
+  for (let paso = 0; paso < 20; paso += 1) {
+    const { next } = await nextAction({ project: root });
+    if ((await getWorkItem(root, unit.id)).item.status === "DONE" && next?.command !== "nilo deploy") break;
+    ejecutados.push(next.command);
+    if (next.command === "nilo deploy") assert.equal((await runDeploy({ project: root })).status, "DEPLOYED");
+    else await ejecutar(root, next.command);
+  }
+  const names = ejecutados.map((command) => parsear(command).name);
+  assert.deepEqual(names.slice(-2), ["code:block:audit", "deploy"], "el despliegue sigue al PASS, nunca va antes");
+  assert.ok(!ejecutados.some((command) => command.includes("--role planner")));
+  const record = (await readBlockRecord(root, block)).entries;
+  assert.deepEqual(record.map((entry) => entry.kind), ["audit", "deploy"]);
+  assert.equal(record[1].passed, true);
+  assert.equal(record[1].head, gitIn(root, ["rev-parse", "HEAD"]), "despliega lo commiteado");
 });

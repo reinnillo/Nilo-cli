@@ -27,6 +27,7 @@ import { REQUEST_STORE } from "#work/request-store";
 import { requestsOverview } from "#work/requests";
 import { RESTRUCTURE_MARK } from "#work/phase-kinds";
 import { scmFor } from "#core/scm";
+import { deployStep } from "#execution/deploy";
 import { listAgentSessions, sessionInitiative } from "#agents/agents";
 import { listDelegations } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
@@ -877,6 +878,7 @@ const COMMAND_GUIDES = Object.freeze([
   [/^nilo code:run:debug\b/, "debugging"],
   [/^nilo code:block:(?:audit|show)\b/, "audit"],
   [/^nilo human-gate:/, "human-gate"],
+  [/^nilo deploy\b/, "deploy"],
   [/^nilo flash:/, "flash"],
   [/^nilo request:/, "ecosystem-requests"],
   [/^nilo delegation:add\b/, "delegation-launch"],
@@ -1207,6 +1209,12 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     step = inboundRequestStep(unattended);
     active = null;
   }
+
+  // Lo aprobado y commiteado se despliega antes de seguir (F3, 15.0.0): es un paso
+  // del orchestrator, corto, y lo que espera la autorización o falló es un bloqueo.
+  const deploy = await deployStep(root);
+  if (deploy?.blocker) blockers.push(deploy.blocker);
+  if (deploy?.step) step = deploy.step;
 
   // Un flash abierto va primero (X5, 8.0.0): es una urgencia del propietario y
   // su siguiente paso no espera a nadie. El resto sigue cuando termine.

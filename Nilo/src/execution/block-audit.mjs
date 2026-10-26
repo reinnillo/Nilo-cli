@@ -7,6 +7,7 @@ import { auditValidationPlan, missingValidationFollowUp, preexistingFailureFollo
 import { readUnitCodeRun } from "#work/candidate";
 import { releaseBlockClaim } from "#work/claims";
 import { scmFor } from "#core/scm";
+import { deployAfterPass } from "#execution/deploy";
 import { uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { declaredFailureClass } from "#execution/failure-taxonomy";
 import { annotatePass, assertCheckCoverage, assertFindingChecks, passBlockers, splitFindingChecks, withCommitRejection, assertDiagnosis, auditTarget, failedCommandDrift, judgeDelivery,
@@ -227,7 +228,10 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
   }
   const at = new Date().toISOString();
   const opened = await openFollowUps(root, state.block, followUps);
-  const recordPath = await appendBlockEntry(root, state.block, { kind: "audit", at, auditor: agentId, model, verdict, culprits,
+  // Lo commiteado con el PASS queda pendiente de desplegar, si el proyecto despliega (F3, 15.0.0).
+  const shas = [...commits.values()].map((entry) => entry.sha).filter(Boolean);
+  const deploy = verdict === "PASS" ? await deployAfterPass(root, state.block, shas) : null;
+  const recordPath = await appendBlockEntry(root, state.block, { kind: "audit", at, auditor: agentId, model, verdict, culprits, ...(deploy ? { deploy } : {}),
     units: recorded.map(({ findings, ...entry }) => ({ ...entry, findings: findings.length })),
     findings: recorded.flatMap((entry) => entry.findings), suite: suiteSummary(suite),
     ...(diagnosis ? { diagnosis_applied: diagnosis.at } : {}), ...(opened.length ? { follow_ups: opened.map((entry) => entry.id) } : {}),
@@ -237,7 +241,7 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
   // el PASS cada unit llegó a DONE y `history` ya soltó su claim.
   if (verdict !== "PASS") await releaseBlockClaim({ project: root, block: state.block, claimId, owner: agentId, via: "code:block:audit" });
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict, culprits, units: recorded,
-    findings: recorded.flatMap((entry) => entry.findings), suite: suiteSummary(suite), follow_ups: opened,
+    findings: recorded.flatMap((entry) => entry.findings), suite: suiteSummary(suite), follow_ups: opened, ...(deploy ? { deploy } : {}),
     ...(commits.size ? { commits: Object.fromEntries([...commits].filter(([, entry]) => !entry.behind)
       .map(([unit, entry]) => [unit, entry.sha ? { sha: entry.sha, paths: entry.paths } : { rejected: true, paths: entry.paths }])) } : {}),
     record: recordPath, audited_at: at };
