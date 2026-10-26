@@ -11,7 +11,6 @@ import { archiveDoneWork, reconcileWorkTree } from "#work/work-plan";
 import { updateWorkItem } from "#work/work-items";
 import { addQualityValidation } from "#quality/quality-validations";
 import { configureAutonomy } from "#agents/relay-state";
-import { syncClaudeAdapter } from "#knowledge/knowledge";
 import { configureDockerQualityRunner } from "#execution/execution";
 import { setIsolation } from "#install/provision";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -80,10 +79,6 @@ const WRITERS = [
     assert.deepEqual(await drift(root), []);
     await configureDockerQualityRunner({ project: root, image: `nilo-test@sha256:${digest}`, apply: true, invoke: dockerInspect });
     return ".Nilo/config.json";
-  }],
-  ["agents:sync reescribe el adapter de raíz", async ({ root }) => {
-    await syncClaudeAdapter({ project: root });
-    return "CLAUDE.md";
   }],
 ];
 

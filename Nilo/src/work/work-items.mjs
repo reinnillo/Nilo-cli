@@ -374,7 +374,7 @@ async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], w
     await writeUnit(root, path, final, record);
     // Una ubicacion que el arbol rechaza no puede dejar la unit persistida sin
     // nodo que la contenga: seria una unit huerfana, invisible para el plan y
-    // para `work:placement`.
+    // para `work:review`.
     try {
       const registered = await registerInitiativeUnit(root, initiativeId, final, placement, record);
       if (registered.node?.work_item_id !== final.id) throw new Error(`UNIT-PLACEMENT-FAILED: el árbol asignó ${registered.node?.work_item_id} y la unit es ${final.id}`);
@@ -726,19 +726,6 @@ export async function addWorkItemFromSpec({ project = ".", spec, source = "--fro
   return addWorkItem({ ...options, project, dryRun, agentId, claimId, delegationId, planningContext });
 }
 
-/** Units que todavia no viven en una fase, sesion y bloque reales. */
-export async function reviewUnitPlacements(project = ".") {
-  const root = await resolveProject(project);
-  const entries = [];
-  for (const location of (await unitLocations(root)).values()) {
-    const review = await reviewUnitPlacement(root, location.initiative_id, location.item.id);
-    entries.push({ id: location.item.id, initiative_id: location.initiative_id, status: location.item.status,
-      ...review, warning: placementWarning(review) });
-  }
-  entries.sort((left, right) => left.id.localeCompare(right.id));
-  return { schema_version: "1.0.0", units: entries.length, unplaced: entries.filter((entry) => !entry.ok).length, placements: entries };
-}
-
 export async function listWorkItems(project = ".") {
   const root = await resolveProject(project);
   const items = [];
@@ -820,7 +807,7 @@ export async function reviewWorkItems(project = ".") {
     // significa lo mismo que antes de esta version. Confundir las dos cosas
     // convertiria cada proyecto en migracion en un informe lleno de ruido y
     // dejaria `clean` sin querer decir nada. La ubicacion tiene su propia
-    // superficie -`work:placement`- y su propio bloqueo -`close`-.
+    // superficie -`work:review`- y su propio bloqueo -`close`-.
     const placement = await reviewUnitPlacement(root, initiative, item.id);
     const base = missing
       ? { ...review, id: item.id, status: item.status, ok: false, blocking: [...review.blocking, `initiative no registrada: ${initiative}`] }

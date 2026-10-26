@@ -550,8 +550,8 @@ export const SESSION_RETIRED_ERROR = "UNIT-PLACEMENT-SESSION-RETIRED: la sesión
  * El diagnostico de lo que ya existe: units nacidas antes de 5.0.0.
  *
  * `work:add` ya no puede producirlas, pero el arbol de un proyecto en vuelo
- * sigue lleno de ellas, y `close` las bloquea. Esto es lo que `work:placement`
- * y `work:review` muestran para que la migracion sea recorrible.
+ * sigue lleno de ellas, y `close` las bloquea. Esto es lo que `work:review`
+ * muestra para que la migracion sea recorrible.
  */
 export function placementWarning(review) {
   if (review.ok) return null;

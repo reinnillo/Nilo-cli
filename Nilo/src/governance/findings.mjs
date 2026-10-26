@@ -7,8 +7,8 @@ import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { unitDirectory, unitFile } from "#work/unit-ref";
 import { withLock } from "#core/lock";
 import { requireApprover } from "#governance/owner-profile";
-import { evidenceAttestations, recordEvidenceAttestation } from "#governance/evidence-attestation";
-import { auditorIndependence, independentAuditor } from "#work/candidate";
+import { evidenceAttestations } from "#governance/evidence-attestation";
+import { auditorIndependence } from "#work/candidate";
 import { blockOf } from "#work/blocks";
 import { placeCommand } from "#work/unit-placement";
 import { openFollowUps } from "#work/block-record";
@@ -241,79 +241,12 @@ function copyWarning(findingId, label, ref, pinned) {
     : null;
 }
 
-/** Cola de los mensajes de evidencia irrecuperable: dónde se buscó la copia y cuál es la salida (#66). */
-function noCopy(id, findingId) {
-  return "; su contenido fijado tampoco está en .Nilo/runtime/finding-evidence (lo fijado antes de 5.20.1 no tiene copia). "
-    + `Si no se puede recuperar, el auditor independiente atesta su pérdida: nilo finding:attest-evidence --id ${id} --finding-id ${findingId} --reason TEXT --claim-id UUID --owner AUDITOR`;
-}
-
 /**
- * Toda ref que un finding fijó, con el campo donde vive y el commit en cuyo
- * blob puede seguir: la del finding, la de su resolución y su retest, y la de
- * su aceptación. Son las que lee `verifyFindings`.
+ * Cola de los mensajes de evidencia irrecuperable: dónde se buscó la copia y cuál es la salida (#66). Desde
+ * 13.0.0 una pérdida ya no se atesta: lo fijado antes de 5.20.1 lo atestó, si hacía falta, un proyecto en 12.x.
  */
-function pinnedRefs(finding) {
-  const { body, lifecycle } = finding;
-  const resolution = lifecycle?.resolution;
-  const retest = resolution && resolution.manual_override !== true
-    ? [["resolution.retest.quality_plan", resolution.retest?.quality_plan], ["resolution.retest.quality_run", resolution.retest?.quality_run]]
-    : [];
-  return [
-    ...(body?.evidence ?? []).map((ref) => ({ field: "evidence", ref, commitSha: body.candidate?.commit_sha ?? null })),
-    ...(resolution?.evidence ?? []).map((ref) => ({ field: "resolution.evidence", ref, commitSha: resolution.candidate?.commit_sha ?? null })),
-    ...retest.filter(([, ref]) => ref).map(([field, ref]) => ({ field, ref, commitSha: null })),
-    ...(lifecycle?.acceptance?.evidence ?? []).map((ref) => ({ field: "acceptance.evidence", ref, commitSha: null })),
-  ];
-}
-
-/**
- * Lo que un finding fijó y ya no se puede recuperar por ningún camino. Una copia
- * que existe con otro contenido no es una pérdida sino una alteración, y no se
- * atesta.
- */
-async function lostEvidence(root, finding) {
-  const lost = [];
-  for (const { field, ref, commitSha } of pinnedRefs(finding)) {
-    if (isDerivedView(ref.path)) continue;
-    if ((await pinnedContent(root, ref, commitSha)).state === "intact") continue;
-    const copy = pinnedCopy(root, ref.sha256);
-    if (await exists(copy)) {
-      throw new Error(`ATTEST-COPY-ALTERED: la copia de ${field} ${ref.path} en .Nilo/runtime/finding-evidence no conserva el contenido fijado; `
-        + "eso es una alteración, no una pérdida, y no se atesta");
-    }
-    lost.push({ field, path: ref.path, sha256: ref.sha256 });
-  }
-  return lost;
-}
-
-/**
- * `finding:attest-evidence` (#66, S2 de 8.0.0): el auditor independiente de la
- * unit registra, con su motivo, que la evidencia fijada de un finding se perdió.
- * Las refs las calcula Nilo, no quien atesta, y `verifyFindings` las da desde
- * entonces como aviso que nombra al auditor. Nada se re-fija ni se da por
- * verificado. Hasta 7.1.2 lo firmaba el propietario con su passphrase.
- */
-export async function attestLostEvidence({ project = ".", id, findingId, reason, claimId, owner } = {}) {
-  assertString(id, "id", { pattern: UNIT_REF });
-  assertString(findingId, "finding-id", { pattern: FINDING_ID });
-  assertString(reason, "reason", { min: 12 });
-  const root = await resolveProject(project);
-  await independentAuditor(root, id, { claimId, owner });
-  const harness = harnessPaths(root);
-  return withLock(harness.locks, "control", async () => {
-    const findingPath = join(unitDirectory(harness.findings, id), `${findingId}.json`);
-    if (!(await exists(findingPath))) throw new Error(`Finding inexistente: ${findingId}`);
-    const finding = await readJson(findingPath);
-    if (finding.body_sha256 !== sha256(finding.body) || finding.lifecycle_sha256 !== sha256(finding.lifecycle)) {
-      throw new Error("Finding no conserva sus firmas de integridad");
-    }
-    if (finding.body.source_work_item_id !== id) throw new Error(`${findingId} no es un finding de ${id}`);
-    const lost = await lostEvidence(root, finding);
-    if (!lost.length) throw new Error(`ATTEST-NOTHING-LOST: toda la evidencia que fijó ${findingId} sigue recuperable; no hay pérdida que atestar`);
-    const { attestation, path } = await recordEvidenceAttestation({ root, id, finding, lost, reason: reason.trim(), agentId: owner });
-    return { status: "recorded", attestation_id: attestation.id, path, work_item_id: id, finding_id: findingId, lost };
-  });
-}
+const NO_COPY = "; su contenido fijado tampoco está en .Nilo/runtime/finding-evidence (lo fijado antes de 5.20.1 no tiene copia). "
+  + "Restaura el fichero con el contenido que se fijó: una pérdida ya no se atesta (13.0.0)";
 
 /**
  * `finding:resolve` (9.0.0): el auditor independiente de una unit que juzga sola
@@ -489,8 +422,7 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
         || (lifecycle.status === "RESOLVED" && lifecycle.resolution)
         || (lifecycle.status === "ACCEPTED_LIMITATION" && lifecycle.resolution === null && lifecycle.acceptance));
     if (!lifecycleValid) errors.push(`${body.finding_id}: lifecycle ausente, inválido o con firma incorrecta`);
-    const NO_COPY = noCopy(id, body.finding_id);
-    // Una ref irrecuperable que el propietario atestó como perdida deja de bloquear, y se dice (#66).
+    // Una ref irrecuperable que un auditor atestó como perdida (hasta 13.0.0) deja de bloquear, y se dice (#66).
     const attestations = await evidenceAttestations(root, id, entry.finding);
     for (const rejected of attestations.rejected) {
       warnings.push(`${body.finding_id}: la atestación ${rejected.attestation_id} no vale (${rejected.reason})`);

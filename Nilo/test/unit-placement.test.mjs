@@ -5,7 +5,7 @@ import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:f
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { getWorkItem, reviewUnitPlacements, updateWorkItem } from "#work/work-items";
+import { getWorkItem, listWorkItems, updateWorkItem } from "#work/work-items";
 import { archiveDoneWork } from "#work/work-plan";
 import { normalizePlacement, reviewUnitPlacement } from "#work/unit-placement";
 import { addAuthorizedWorkItem, addWorkItemAsPlanner, placeAuthorizedUnit, writeAuthorizedWorkPlan } from "./support/planning.mjs";
@@ -128,7 +128,7 @@ test("la ubicación es todo o nada y el planner no elige ids", async (t) => {
   await assert.rejects(addWorkItemAsPlanner({ project: root, initiativeId: INITIATIVE, id: "UNIT-ELEGIDA", ...unit("con id"), ...FIRST }), /WORK-ADD-ID-ASSIGNED/);
   await assert.rejects(addWorkItemAsPlanner({ project: root, initiativeId: INITIATIVE, ...unit("code_unit con id"), ...FIRST, kind: "code",
     codeUnit: { id: "UNIT-ELEGIDA" } }), /WORK-ADD-ID-ASSIGNED: code_unit\.id/);
-  assert.equal((await reviewUnitPlacements(root)).units, 1, "un rechazo no deja units a medias");
+  assert.equal((await listWorkItems(root)).length, 1, "un rechazo no deja units a medias");
 });
 
 test("work:add rechaza una unit sin ubicación y dice cómo declararla", async (t) => {
@@ -141,7 +141,7 @@ test("work:add rechaza una unit sin ubicación y dice cómo declararla", async (
     assert.doesNotMatch(error.message, /session/);
     return true;
   });
-  assert.equal((await reviewUnitPlacements(root)).units, 0, "un rechazo no deja units a medias");
+  assert.equal((await listWorkItems(root)).length, 0, "un rechazo no deja units a medias");
 });
 
 test("un número archivado no se reutiliza, tampoco al reabrir una initiative archivada entera", async (t) => {

@@ -9,7 +9,7 @@ import { claimWorkItem, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
 import { validateProject } from "#validation/validate";
 import { generateCurrent } from "#work/handoff";
-import { acceptFindingLimitation, attestLostEvidence, createFinding, verifyFindings } from "#governance/findings";
+import { acceptFindingLimitation, createFinding, verifyFindings } from "#governance/findings";
 import { git } from "#core/git";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -325,7 +325,7 @@ test("la evidencia de runtime que fija un finding sigue verificable aunque se re
 
 /**
  * Proyecto donde el developer ya entregó WORK-001 y el auditor "aud" tiene su
- * claim: la atestación la registra el auditor independiente (S2, 8.0.0).
+ * claim, como lo dejaba el flujo cuando un auditor atestaba una pérdida (hasta 12.x).
  */
 async function conAuditor(t, name) {
   const data = await fixture(name);
@@ -363,8 +363,28 @@ async function perderSinCopia(root, paths) {
 
 const deFinding = (report, findingId) => report.errors.filter((error) => error.startsWith(`${findingId}:`));
 
-test("#66: el auditor independiente atesta la evidencia fijada que se perdió, en cada campo que la fija", async (t) => {
-  const { root, auditor } = await conAuditor(t, "atestacion-campos");
+/**
+ * Una atestación como la registraba `finding:attest-evidence` hasta 12.x (#66): el auditor independiente
+ * declaraba perdidas, con su motivo, las refs que el finding fijó. Desde 13.0.0 no se registran nuevas.
+ */
+async function atestacionPrevia(root, findingId) {
+  const finding = await readJson(join(root, ".Nilo", "runtime", "findings", "WORK-001", `${findingId}.json`));
+  const resolution = finding.lifecycle?.resolution;
+  const lost = [...(finding.body.evidence ?? []), ...(resolution?.evidence ?? []),
+    ...[resolution?.retest?.quality_plan, resolution?.retest?.quality_run].filter(Boolean), ...(finding.lifecycle?.acceptance?.evidence ?? [])]
+    .map(({ path, sha256: digest }) => ({ path, sha256: digest }));
+  const attestation = { id: `previa-${findingId}`, issuer: "nilo-auditor-evidence-attestation", decided_by: { role: "auditor", agent_id: "aud" },
+    work_item_id: "WORK-001", finding_id: findingId, finding_body_sha256: finding.body_sha256, lost,
+    reason: "Evidencia fijada antes de 5.20.1 y reescrita; atestada en 12.x", not_before: new Date().toISOString() };
+  const directory = join(root, ".Nilo", "runtime", "findings", "WORK-001", "attestations");
+  await mkdir(directory, { recursive: true });
+  const path = join(directory, `${findingId}.${attestation.id}.json`);
+  await writeJsonAtomic(path, { attestation, attestation_sha256: sha256(attestation) });
+  return path;
+}
+
+test("#66: lo fijado que se perdió no se atesta desde 13.0.0: el error dice cómo restaurarlo, y la atestación de antes sigue valiendo como aviso", async (t) => {
+  const { root } = await conAuditor(t, "atestacion-campos");
   const evidencia = await fijar(root, "a11y.json", JSON.stringify({ result_status: "FAIL" }));
   await aceptada(root, "DIRECT-001", evidencia);
 
@@ -384,54 +404,39 @@ test("#66: el auditor independiente atesta la evidencia fijada que se perdió, e
   const antes = await verifyFindings(root, "WORK-001");
   assert.equal(antes.ok, true, antes.errors.join("\n"));
 
+  await atestacionPrevia(root, "DIRECT-001");
+  await atestacionPrevia(root, "DIRECT-002");
+  // Sin pérdida, una atestación no cambia nada.
+  assert.equal((await verifyFindings(root, "WORK-001")).ok, true);
+  await rm(join(root, ".Nilo", "runtime", "findings", "WORK-001", "attestations"), { recursive: true, force: true });
+
   await perderSinCopia(root, [evidencia, `${RUNTIME}/aceptacion-DIRECT-001.json`, retest, plan, run, `${RUNTIME}/helper.json`]);
   const perdido = await verifyFindings(root, "WORK-001");
   assert.equal(perdido.ok, false);
   assert.ok(deFinding(perdido, "DIRECT-001").length >= 2 && deFinding(perdido, "DIRECT-002").length >= 2, perdido.errors.join("\n"));
-  assert.match(perdido.errors.join("\n"), /nilo finding:attest-evidence --id WORK-001 --finding-id DIRECT-001 --reason TEXT --claim-id UUID --owner AUDITOR/,
-    "el error nombra la salida");
+  assert.match(perdido.errors.join("\n"), /Restaura el fichero con el contenido que se fijó: una pérdida ya no se atesta \(13\.0\.0\)/, "el error nombra la salida");
+  assert.doesNotMatch(perdido.errors.join("\n"), /finding:attest-evidence/);
 
-  const registrada = await attestLostEvidence({ project: root, id: "WORK-001", findingId: "DIRECT-001",
-    reason: "Evidencia fijada antes de 5.20.1 y reescrita; se da por perdida", claimId: auditor.claim_id, owner: "aud" });
-  assert.equal(registrada.status, "recorded");
-  assert.deepEqual(registrada.lost.map((entry) => entry.field), ["evidence", "acceptance.evidence"]);
-  assert.deepEqual(deFinding(await verifyFindings(root, "WORK-001"), "DIRECT-001"), []);
-
-  const resuelto = await attestLostEvidence({ project: root, id: "WORK-001", findingId: "DIRECT-002",
-    reason: "El retest y su evidencia se reescribieron antes de guardar copia", claimId: auditor.claim_id, owner: "aud" });
-  assert.deepEqual(resuelto.lost.map((entry) => entry.field),
-    ["evidence", "resolution.evidence", "resolution.retest.quality_plan", "resolution.retest.quality_run"]);
+  await atestacionPrevia(root, "DIRECT-001");
+  await atestacionPrevia(root, "DIRECT-002");
   const despues = await verifyFindings(root, "WORK-001");
   assert.equal(despues.ok, true, despues.errors.join("\n"));
   assert.match(despues.warnings.join("\n"), /DIRECT-001: evidencia de aceptación .* se perdió; el auditor aud atestó la pérdida .*su contenido original no se verificó/);
   assert.match(despues.warnings.join("\n"), /DIRECT-002: plan del retest .* se perdió/);
 });
 
-test("#66: sin pérdida, con la copia alterada o sin ser el auditor independiente no se atesta, y una atestación alterada, ajena o de otro cuerpo no vale", async (t) => {
-  const { root, auditor } = await conAuditor(t, "atestacion-limites");
+test("#66: una atestación de antes no vale si se alteró, es de otro finding o de otro cuerpo, o la firmó el propietario en 7.x", async (t) => {
+  const { root } = await conAuditor(t, "atestacion-limites");
   const evidencia = await fijar(root, "a11y.json", JSON.stringify({ result_status: "FAIL" }));
   await aceptada(root, "DIRECT-001", evidencia);
   await aceptada(root, "DIRECT-002", evidencia);
-  const atestar = (findingId, who = { claimId: auditor.claim_id, owner: "aud" }) => attestLostEvidence({ project: root, id: "WORK-001", findingId,
-    reason: "Evidencia fijada antes de 5.20.1 y reescrita después", ...who });
-  await assert.rejects(atestar("DIRECT-001"), /ATTEST-NOTHING-LOST/);
-  // Sólo el titular del claim de auditor decide, y nunca quien entregó el candidato.
-  await assert.rejects(atestar("DIRECT-001", { claimId: auditor.claim_id, owner: "dev" }), /AUDITOR-CLAIM-MISMATCH/);
-  await assert.rejects(atestar("DIRECT-001", { claimId: "otro", owner: "aud" }), /AUDITOR-CLAIM-MISMATCH/);
-
-  // Una copia que existe con otro contenido es una alteración, no una pérdida.
-  const copia = join(root, ".Nilo", "runtime", "finding-evidence", sha256(await readFile(join(root, evidencia))));
-  await writeFile(join(root, evidencia), "reescrita", "utf8");
-  await writeFile(copia, "alterada", "utf8");
-  await assert.rejects(atestar("DIRECT-001"), /ATTEST-COPY-ALTERED/);
-
   await perderSinCopia(root, [evidencia, `${RUNTIME}/aceptacion-DIRECT-001.json`, `${RUNTIME}/aceptacion-DIRECT-002.json`]);
-  const registrada = await atestar("DIRECT-001");
+  const registrada = await atestacionPrevia(root, "DIRECT-001");
   assert.deepEqual(deFinding(await verifyFindings(root, "WORK-001"), "DIRECT-001"), []);
 
   // La misma atestación copiada a otro finding con la misma evidencia no lo atesta.
   const directorio = join(root, ".Nilo", "runtime", "findings", "WORK-001", "attestations");
-  await writeFile(join(directorio, "DIRECT-002.copiada.json"), await readFile(join(root, registrada.path)));
+  await writeFile(join(directorio, "DIRECT-002.copiada.json"), await readFile(registrada));
   const ajena = await verifyFindings(root, "WORK-001");
   assert.ok(deFinding(ajena, "DIRECT-002").length > 0);
   assert.match(ajena.warnings.join("\n"), /DIRECT-002: la atestación .* no vale \(ATTESTATION-FINDING-MISMATCH\)/);
@@ -447,14 +452,14 @@ test("#66: sin pérdida, con la copia alterada o sin ser el auditor independient
   await writeJsonAtomic(findingPath, finding);
 
   // Un registro editado después no conserva su hash y deja de valer.
-  const record = await readJson(join(root, registrada.path));
-  await writeJsonAtomic(join(root, registrada.path), { ...record, attestation: { ...record.attestation, reason: "otro motivo cualquiera" } });
+  const record = await readJson(registrada);
+  await writeJsonAtomic(registrada, { ...record, attestation: { ...record.attestation, reason: "otro motivo cualquiera" } });
   const alterada = await verifyFindings(root, "WORK-001");
   assert.ok(deFinding(alterada, "DIRECT-001").length > 0, "alterada, la pérdida vuelve a bloquear");
   assert.match(alterada.warnings.join("\n"), /DIRECT-001: la atestación .* no vale \(ATTESTATION-INTEGRITY\)/);
 
   // Una atestación firmada por el propietario en 7.x no vale hasta que upgrade la convierte, y se dice.
-  await writeJsonAtomic(join(root, registrada.path), { grant: { id: "legada", issuer: "nilo-owner-evidence-attestation" }, signature: "x" });
+  await writeJsonAtomic(registrada, { grant: { id: "legada", issuer: "nilo-owner-evidence-attestation" }, signature: "x" });
   assert.match((await verifyFindings(root, "WORK-001")).warnings.join("\n"), /DIRECT-001: la atestación legada no vale \(ATTESTATION-LEGACY-SIGNED/);
 });
 

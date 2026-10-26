@@ -16,7 +16,7 @@
 
 ## Fuentes de verdad
 
-Árbol: `.Nilo/work/queue/<INITIATIVE>/initiative.json`. Unit y su `code_unit`: `.Nilo/work/queue/<INITIATIVE>/units/<unit>.json`. Ubicaciones: `nilo work:placement`. Nada se edita a mano (`index.json` y `snapshot.json` son vistas derivadas): redacta los `--from` en `.Nilo/runtime/planning/`.
+Árbol: `.Nilo/work/queue/<INITIATIVE>/initiative.json`. Unit y su `code_unit`: `.Nilo/work/queue/<INITIATIVE>/units/<unit>.json`. Ubicaciones: `nilo work:review`. Nada se edita a mano (`index.json` y `snapshot.json` son vistas derivadas): redacta los `--from` en `.Nilo/runtime/planning/`.
 
 ## Inspecciona antes de planificar
 

@@ -93,23 +93,3 @@ export async function auditorIndependence(root, item, owner) {
   return { ok: true };
 }
 
-/**
- * El auditor que puede decidir sobre el candidato de una unit (S2, 8.0.0):
- * atestar una evidencia perdida o eximir lo que no aplica. Tiene el claim vivo
- * de auditor de esa unit y no entregó parte del candidato: la independencia que
- * impide eximirse de las propias pruebas es la del flujo, no una firma.
- */
-export async function independentAuditor(root, id, { claimId, owner } = {}) {
-  const claim = await readJson(unitFile(harnessPaths(root).claims, id)).catch(() => null);
-  if (!claim || !(Date.parse(claim.expires_at) > Date.now())) {
-    throw new Error(`AUDITOR-CLAIM-REQUIRED: decide el auditor con el claim vivo de ${id} (nilo claim --id ${id} --owner AGENT_ID --role auditor)`);
-  }
-  if (claim.claim_id !== claimId || claim.owner !== owner || claim.role !== "auditor") {
-    throw new Error(`AUDITOR-CLAIM-MISMATCH: el claim vivo de ${id} es de ${claim.owner} (${claim.role}), no del auditor ${owner}`);
-  }
-  const execution = candidateExecution(await readHistory(root, id), await readUnitCodeRun(root, id));
-  if (execution?.authors.includes(owner)) {
-    throw new Error(`AUDITOR-NOT-INDEPENDENT: ${owner} entregó parte del candidato de ${id} (${execution.source}) y no decide sobre él`);
-  }
-  return claim;
-}

@@ -1,7 +1,7 @@
 import { buildInstallPlan, applyInstallPlan, readHarnessConfig } from "#install/install";
 import { doctor } from "#validation/doctor";
 import { validateProject } from "#validation/validate";
-import { addWorkItem, addWorkItemFromSpec, getWorkItem, listWorkItems, reportWorkDefinition, reviewUnitPlacements, reviewWorkItems } from "#work/work-items";
+import { addWorkItem, addWorkItemFromSpec, getWorkItem, listWorkItems, reportWorkDefinition, reviewWorkItems } from "#work/work-items";
 import { showWorkItem } from "#work/work-show";
 import { nextAction } from "#work/next";
 import { writeDecision } from "#work/reservations";
@@ -25,7 +25,6 @@ import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedba
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
 import { buildProjectIndex, findInProject, outlineFile, refreshIndexedPaths, relatedToFile, unitIndexWarnings, whereSymbol } from "#knowledge/project-index";
 import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
-import { migrateHistoryEvents } from "#work/history";
 import { applySetupAction, buildSetupPlan, inspectSetupEnvironment, runInteractiveSetup, setupSummary } from "#install/setup";
 import { claimBlock, claimHook, claimPlanningContext, claimWorkItem, listClaims, releaseAgentClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
 import { generateCurrent, readContext } from "#work/handoff";
@@ -36,18 +35,17 @@ import { recordRoleDecision } from "#work/role-decision";
 import { ensureTools, setIsolation, toolsStatus } from "#install/provision";
 import { auditFlash, briefFlash, commitFlash, deliverFlash, deployFlash, listFlashes, showFlash, startFlash, verifyFlash } from "#work/flash";
 import { collectMetrics } from "#runtime/metrics";
-import { acceptFindingLimitation, attestLostEvidence, createFinding, listFindings, resolveFinding, verifyFindings } from "#governance/findings";
+import { acceptFindingLimitation, createFinding, listFindings, resolveFinding, verifyFindings } from "#governance/findings";
 import { addQualityValidation, listQualityValidations, removeQualityValidation } from "#quality/quality-validations";
 import { createSecurityAuthorization, verifySecurityAuthorization } from "#governance/security";
 import { uninstallGenerated } from "#install/uninstall";
 import { VERSION } from "#core/version";
 import { qualityDoctor } from "#quality/quality-doctor";
-import { discoverKnowledge, initializeKnowledge, syncClaudeAdapter } from "#knowledge/knowledge";
+import { discoverKnowledge, initializeKnowledge } from "#knowledge/knowledge";
 import { agentRuntimeDoctor, createDelegation, listAgentSessions, listRoles, roleMatrixDoctor, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
 import { completeDelegation, listDelegations } from "#agents/delegation-store";
 import { configureDockerQualityRunner, executionDoctor } from "#execution/execution";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
-import { migrateLegacyHarness, rollbackLegacyHarnessMigration } from "#install/legacy-migration";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
 import { auditBlock, diagnoseBlock } from "#execution/block-audit";
 import { blockAuditState } from "#work/block-state";
@@ -82,8 +80,6 @@ Uso:
     El control de versiones, su cabeza (commit o instantanea) y lo que esta sin congelar fuera de .Nilo.
   nilo scm:commit --path PATH [--path PATH] --summary TEXT [--project PATH]
     Congela esas rutas tal como estan, y solo ellas: un commit con git, una instantanea sin el.
-  nilo legacy:migrate [--project PATH] [--apply]
-  nilo legacy:migrate:rollback --backup ABSOLUTE [--project PATH] [--apply]
   nilo doctor [--project PATH]
   nilo validate [--project PATH] [--scope global-health|integrity]
   nilo agents:integration [--project PATH] [--apply] [--remove]
@@ -137,10 +133,6 @@ Uso:
     reconfirma el contenido actual: es la salida de OWNER-PROFILE-DRIFT tras revisar una edicion a mano.
     El perfil no aporta identidad a quien aprueba: sin --approved-by, la decision
     queda a nombre del agente del claim o de --agent-id (approver.source: flag|agent).
-  nilo finding:attest-evidence --id ID --finding-id ID --reason TEXT --claim-id UUID --owner AUDITOR [--project PATH]
-    El auditor independiente de la unit registra que la evidencia que fijo un finding ya no se puede recuperar
-    (fijada antes de 5.20.1, sin copia, y reescrita despues). Nilo calcula que refs se perdieron; finding:verify
-    las da como aviso que nombra al auditor, sin verificar el contenido original. Una copia alterada no se atesta.
   nilo git:identity:show [--project PATH]
     Que cuenta de GitHub es duena de este repo y por que (git_account del proyecto, o la primera regla del
     perfil de usuario por remoto, ruta o defecto), la configuracion efectiva con su ambito y si gh tiene
@@ -234,7 +226,6 @@ Uso:
   nilo work:show --id ID [--project PATH]
     Una unit entera, viva o archivada, sin escribir nada: contrato, created_by y constancias, ubicación,
     dependencias con su estado, dependientes, run, claim y reserva vivos.
-  nilo work:placement [--project PATH]
     Lista las units que todavia no viven en una fase y un bloque reales.
   nilo work:review [--project PATH]
   nilo work:definition-report [--project PATH]
@@ -262,7 +253,6 @@ Uso:
   nilo work:plan [--project PATH]
   nilo work:plan:write --plan FILE --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
     FILE es un manifiesto work-plan 2.0.0 completo, con initiatives[] y el árbol inline; Nilo escribe initiative.json y deja work-plan.json 3.0.0 con IDs.
-  nilo work:migrate [--project PATH]
   nilo work:reconcile [--project PATH] [--apply]
     Diagnostica cola, manifiesto, árboles e índice. Sin --apply no escribe;
     con --apply sólo repara jerarquía recuperable y vuelve a intentar archivo.
@@ -270,7 +260,6 @@ Uso:
     Verifica igualdad exacta de la representación persistida, y que cada unit y cada árbol sean lo que escribió
     su último comando según el diario (.Nilo/work/journal); lo cambiado por fuera es WORK-STORE-OUT-OF-BAND.
   nilo work:archive [--project PATH]
-  nilo history:migrate [--project PATH]
   nilo work:index:rebuild [--project PATH]
     No regenera el índice mientras el almacén tenga algo cambiado por fuera de sus comandos (WORK-STORE-OUT-OF-BAND).
     Nilo hace la sincronización de plan, propagación, archivo y regeneración de vistas automáticamente al terminar una unit; estos comandos sólo diagnostican o recuperan excepciones.
@@ -366,7 +355,6 @@ Uso:
   nilo request:verify [--project PATH]
     El buzón (.Nilo/requests) es lo que escribieron sus comandos según su diario; lo cambiado por fuera es
     REQUEST-STORE-OUT-OF-BAND, con el remedio de cada fichero.
-  nilo agents:sync [--project PATH] [--target PATH] [--dynamic]
   nilo agents:profiles:sync [--project PATH] [--target PATH]
     Crea perfiles Claude en .claude/agents sólo al invocarlo explícitamente; init, upgrade y las sesiones no los crean.
   nilo session:start [--project PATH] --provider claude|codex|generic [--session-id ID] [--without-subagents] [--supports-subagents] [--work-item-id ID | --planning-context CONTEXT]
@@ -561,7 +549,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   // retiene claims), pero el hook de contexto que instaló 7.x lo pasa en cada
   // turno hasta que `upgrade` lo resincroniza: rechazarlo dejaría al agente sin
   // reanclar justo entonces.
-  "--supports-subagents": "supportsSubagents", "--renew-claim": "renewClaim", "--dynamic": "dynamic",
+  "--supports-subagents": "supportsSubagents", "--renew-claim": "renewClaim",
   "--record": "record", "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--rebuild": "rebuild",
   "--without-subagents": "withoutSubagents", "--on": "on", "--off": "off", "--remove": "remove", "--open": "open",
@@ -585,8 +573,7 @@ const COMPACT_BY_DEFAULT = new Set(["find", "outline", "related", "where"]);
  * de una instalación reciben la ruta tal cual. El resto, fuera de una, falla sin
  * escribir nada: hasta 12.1.0 dejaba un `.Nilo/runtime/` en la carpeta.
  */
-const INSTALLING = new Set(["init", "mount", "docs:ensure", "setup", "setup:plan", "setup:apply", "knowledge:init",
-  "legacy:migrate", "legacy:migrate:rollback"]);
+const INSTALLING = new Set(["init", "mount", "docs:ensure", "setup", "setup:plan", "setup:apply", "knowledge:init"]);
 const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "tools:status", "owner:show", "owner:set", "git:credential",
   "git:identity:guard", "upgrade:verify"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
@@ -626,7 +613,7 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "owner:revoke": "no hay grants del propietario que revocar: las excepciones y atestaciones son registros del auditor",
   "--without-runner": HOST_DEFAULT,
   "owner:waive": CATEGORY_GAP,
-  "owner:attest-evidence": "la pérdida la atesta el auditor independiente: nilo finding:attest-evidence --id ID --finding-id ID --reason TEXT --claim-id UUID --owner AUDITOR",
+  "owner:attest-evidence": "una pérdida ya no se atesta: restaura el fichero con el contenido que se fijó (nilo finding:verify la nombra)",
 }, "9.0.0": {
   "execution:plan": `la aceptación (code:run:develop, code:block:audit) y las validaciones del proyecto (code:block:audit) ${UNIT_LANE}`,
   "execution:approve": `no hay aprobaciones de ejecución: la aceptación y las validaciones ${UNIT_LANE}`,
@@ -672,6 +659,13 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   ...Object.fromEntries(["knowledge:import", "knowledge:share", "knowledge:propose", "knowledge:approve", "knowledge:search", "knowledge:survey",
     "knowledge:reconcile", "knowledge:doctor", "knowledge:fact:publish", "knowledge:fact:list", "knowledge:fact:reconcile", "context:build",
     "memory:audit", "memory:purge"].map((command) => [command, NATIVE_MEMORY])),
+  "legacy:migrate": "Nilo sólo gestiona .Nilo/ y nunca tocó un estado anterior: lo de una versión previa de Nilo lo sube nilo upgrade --apply",
+  "legacy:migrate:rollback": "Nilo sólo gestiona .Nilo/ y nunca tocó un estado anterior: un upgrade se deshace con nilo upgrade:rollback --backup ABSOLUTE --apply",
+  "agents:sync": "CLAUDE.md y AGENTS.md los escribe init y los repone nilo upgrade --apply; el adaptador que escribía agents:sync nombraba roles y comandos retirados",
+  "finding:attest-evidence": "una pérdida ya no se atesta: restaura el fichero con el contenido que se fijó; las atestaciones registradas antes se siguen leyendo (nilo finding:verify)",
+  "work:migrate": "el almacén de trabajo lo sube nilo upgrade --apply, con su copia y su rollback",
+  "history:migrate": "la historia la sube nilo upgrade --apply, con su copia y su rollback",
+  "work:placement": "la ubicación de cada unit la dicen nilo work:review y nilo work:show --id ID; una unit sin ubicar se ubica con nilo work:update",
   dashboard: "el estado del proyecto lo dan nilo next y la statusline de Claude Code",
   "status:consumer": "el estado del proyecto lo dan nilo next y la statusline de Claude Code",
   "usage:import": "el uso y el coste los da el proveedor (en Claude Code, /cost y /usage); nilo metrics se queda con las métricas por rol, el enrutamiento y los subagentes",
@@ -1318,8 +1312,6 @@ export async function runCli(args) {
     return;
   }
 
-  if (command === "legacy:migrate") { printJson(await migrateLegacyHarness({ project: options.project, apply: options.apply })); return; }
-  if (command === "legacy:migrate:rollback") { printJson(await rollbackLegacyHarnessMigration({ project: options.project, backup: options.backup, apply: options.apply })); return; }
 
   if (command === "work:update") {
     if (options.from === undefined) throw new Error("WORK-UPDATE-INVALID: work:update exige --from FILE con los campos que cambian");
@@ -1341,7 +1333,6 @@ export async function runCli(args) {
     return;
   }
 
-  if (command === "work:placement") { printJson(await reviewUnitPlacements(options.project)); return; }
 
   if (command === "work:review") {
     printJson(await reviewWorkItems(options.project));
@@ -1364,17 +1355,9 @@ export async function runCli(args) {
     return;
   }
 
-  if (command === "work:migrate") {
-    // Kept as a compatibility spelling.  The versioned upgrade owns the
-    // snapshot/backup/rollback contract; do not run an ad-hoc local migration.
-    printJson(await applyUpgrade({ ...options, apply: true }));
-    return;
-  }
-
   if (command === "work:reconcile") { printJson(await reconcileWorkTree(options)); return; }
   if (command === "work:verify") { printJson(await verifyWorkTree(options)); return; }
   if (command === "work:archive") { if (!options.apply) throw new Error("work:archive requiere --apply"); printJson(await archiveDoneWork(options)); return; }
-  if (command === "history:migrate") { if (!options.apply) throw new Error("history:migrate requiere --apply"); printJson(await migrateHistoryEvents(options.project)); return; }
   if (command === "work:index:rebuild") { if (!options.apply) throw new Error("work:index:rebuild requiere --apply"); printJson(await rebuildWorkIndex(options.project)); return; }
 
   if (command === "work:search") {
@@ -1521,10 +1504,6 @@ export async function runCli(args) {
     return;
   }
 
-  if (command === "agents:sync") {
-    printJson(await syncClaudeAdapter(options));
-    return;
-  }
   if (command === "agents:profiles:sync") { printJson(await syncClaudeSubagentProfiles(options)); return; }
 
   if (command === "session:start") { printJson(await startAgentSession(options)); return; }
@@ -1576,12 +1555,6 @@ export async function runCli(args) {
 
   if (command === "finding:accept-limitation") {
     printJson(await acceptFindingLimitation(options));
-    return;
-  }
-
-  if (command === "finding:attest-evidence") {
-    printJson(await attestLostEvidence({ project: options.project, id: options.id, findingId: options.findingId, reason: options.reason,
-      claimId: options.claimId, owner: options.owner }));
     return;
   }
 

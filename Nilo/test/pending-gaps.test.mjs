@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { buildInstallPlan, applyInstallPlan } from "#install/install";
 import { exploreAndDocument } from "#knowledge/exploration";
-import { migrateLegacyHarness, rollbackLegacyHarnessMigration } from "#install/legacy-migration";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-gap-"));
@@ -46,10 +45,3 @@ test("exploración sin evidencia positiva no inventa vistas humanas", async (t) 
   await assert.rejects(access(join(data.root, ".Nilo", "docs", "PROJECT.md")));
 });
 
-test("la compatibilidad legacy no vuelve a introducir otro directorio de estado", async () => {
-  const preview = await migrateLegacyHarness({ project: ".", apply: true });
-  const rollback = await rollbackLegacyHarnessMigration({ project: ".", apply: true });
-  assert.equal(preview.code, "LEGACY_STATE_UNSUPPORTED");
-  assert.equal(rollback.code, "LEGACY_STATE_UNSUPPORTED");
-  assert.deepEqual(preview.actions, []);
-});

@@ -1,7 +1,6 @@
-import { randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
-import { join, relative } from "node:path";
-import { readJson, sha256, writeJsonAtomic } from "#core/json";
+import { join } from "node:path";
+import { readJson, sha256 } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { unitDirectory } from "#work/unit-ref";
 
@@ -13,10 +12,10 @@ import { unitDirectory } from "#work/unit-ref";
  * puede volver a verificarlo: el finding bloqueaba su unit para siempre. La
  * atestación no lo verifica ni pone otro contenido en su lugar. Deja dicho quién
  * decidió seguir sin él, cuándo y por qué, ligado a esas refs exactas del
- * finding. Hasta 7.1.2 la firmaba el propietario con su passphrase; desde 8.0.0
- * (S2) la registra el auditor independiente de la unit, con su motivo, y el
- * registro conserva su hash. Qué refs de un finding se perdieron lo decide
- * `findings.mjs`; este módulo sólo guarda y lee el registro.
+ * finding. Hasta 7.1.2 la firmaba el propietario con su passphrase; de 8.0.0 a
+ * 12.x la registraba el auditor independiente de la unit, con su motivo, y el
+ * registro conserva su hash. Desde 13.0.0 no se registran nuevas: las que hay se
+ * siguen leyendo, y este módulo sólo las lee.
  */
 
 export const EVIDENCE_ATTESTATION_ISSUER = "nilo-auditor-evidence-attestation";
@@ -28,18 +27,6 @@ function attestationsDirectory(root, id) {
 }
 
 const refKey = (ref) => `${ref.path}\u0000${ref.sha256}`;
-
-/** Guarda la atestación del auditor independiente. */
-export async function recordEvidenceAttestation({ root, id, finding, lost, reason, agentId }) {
-  const attestation = {
-    id: randomUUID(), issuer: EVIDENCE_ATTESTATION_ISSUER, decided_by: { role: "auditor", agent_id: agentId },
-    work_item_id: id, finding_id: finding.body.finding_id, finding_body_sha256: finding.body_sha256, lost, reason,
-    not_before: new Date().toISOString(),
-  };
-  const path = join(attestationsDirectory(root, id), `${attestation.finding_id}.${attestation.id}.json`);
-  await writeJsonAtomic(path, { attestation, attestation_sha256: sha256(attestation) });
-  return { attestation, path: relative(root, path).replaceAll("\\", "/") };
-}
 
 /**
  * Las atestaciones que valen para este finding: íntegras, del mismo finding y

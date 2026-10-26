@@ -39,6 +39,6 @@ test("help ya no expone lo retirado en 13.0.0 ni las clases de ejecución", () =
 test("help exposes verifiable reconciliation without manual maintenance", () => {
   const result = spawnSync(process.execPath, [join(root, "bin", "nilo.mjs"), "--help"], { cwd: root, encoding: "utf8" });
   assert.equal(result.status, 0);
-  for (const command of ["work:reconcile", "work:verify", "work:archive", "history:migrate", "work:index:rebuild"]) assert.match(result.stdout, new RegExp(command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  for (const command of ["work:reconcile", "work:verify", "work:archive", "work:index:rebuild"]) assert.match(result.stdout, new RegExp(command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   assert.match(result.stdout, /Nilo hace la sincronizaci.n de plan, propagaci.n, archivo y regeneraci.n de vistas autom.ticamente/);
 });
