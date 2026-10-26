@@ -25,7 +25,7 @@ import { applyGitIdentity, checkGitIdentity, gitCredential, guardGitIdentity, in
 import { unitRoleStatus } from "#agents/role-requirements";
 import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
-import { memoryStatus, writeMemory } from "#knowledge/memory";
+import { memoryStatus, removeMemory, writeMemory } from "#knowledge/memory";
 import { buildProjectIndex, findInProject, outlineFile, refreshIndexedPaths, relatedToFile, unitIndexWarnings, whereSymbol } from "#knowledge/project-index";
 import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { inspectEnvironment } from "#install/environment";
@@ -171,7 +171,10 @@ Uso:
     entrada (MEMORY-DUPLICATE) y lo que dejaria el indice por encima de 200 lineas o 25 KB (MEMORY-INDEX-FULL).
   nilo memory:list [--project PATH]
     Cada entrada con su tipo, sus fuentes y si esta obsoleta o sus fuentes cambiaron; las duplicadas y cuanto
-    ocupa el indice frente a lo que el proveedor carga.
+    ocupa el indice frente a lo que el proveedor carga. El PASS de un bloque marca obsoletas las entradas que
+    citan lo que commitea si su contenido cambio, y next propone ponerlas al dia.
+  nilo memory:remove --name SLUG [--project PATH]
+    Borra una entrada (la que se fundio en otra) y su linea de MEMORY.md.
   nilo status [--project PATH]
   nilo context [--project PATH]
     El handoff del estado actual (unit, Human-Gate, objetivo, alcance, aceptacion y pruebas), calculado al pedirlo.
@@ -1123,6 +1126,7 @@ export async function runCli(args) {
     return;
   }
   if (command === "memory:list") { printJson(await memoryStatus({ project: options.project })); return; }
+  if (command === "memory:remove") { printJson(await removeMemory({ project: options.project, name: options.name })); return; }
   if (command === "deploy:config") { printJson(await configureDeploy({ project: options.project, command: options.command })); return; }
   if (command === "deploy") {
     const result = await runDeploy({ project: options.project });

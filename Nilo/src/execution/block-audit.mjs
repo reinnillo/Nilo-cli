@@ -8,6 +8,7 @@ import { readUnitCodeRun } from "#work/candidate";
 import { releaseBlockClaim } from "#work/claims";
 import { scmFor } from "#core/scm";
 import { deployAfterPass } from "#execution/deploy";
+import { markStaleMemory } from "#knowledge/memory";
 import { uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { declaredFailureClass } from "#execution/failure-taxonomy";
 import { annotatePass, assertCheckCoverage, assertFindingChecks, passBlockers, splitFindingChecks, withCommitRejection, assertDiagnosis, auditTarget, failedCommandDrift, judgeDelivery,
@@ -237,7 +238,10 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
   // Lo commiteado con el PASS queda pendiente de desplegar, si el proyecto despliega (F3, 15.0.0).
   const shas = [...commits.values()].map((entry) => entry.sha).filter(Boolean);
   const deploy = verdict === "PASS" ? await deployAfterPass(root, state.block, shas) : null;
+  // La memoria que cita lo commiteado y ya no dice lo que hay queda obsoleta (M3, 17.0.0).
+  const memoryStale = await markStaleMemory(root, [...commits.values()].filter((entry) => entry.sha).flatMap((entry) => entry.paths), at);
   const recordPath = await appendBlockEntry(root, state.block, { kind: "audit", at, auditor: agentId, model, verdict, culprits, ...(deploy ? { deploy } : {}),
+    ...(memoryStale.length ? { memory_stale: memoryStale } : {}),
     units: recorded.map(({ findings, ...entry }) => ({ ...entry, findings: findings.length })),
     findings: recorded.flatMap((entry) => entry.findings), suite: suiteSummary(suite),
     ...(diagnosis ? { diagnosis_applied: diagnosis.at } : {}), ...(opened.length ? { follow_ups: opened.map((entry) => entry.id) } : {}),
@@ -248,6 +252,7 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
   if (verdict !== "PASS") await releaseBlockClaim({ project: root, block: state.block, claimId, owner: agentId, via: "code:block:audit" });
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict, culprits, units: recorded,
     findings: recorded.flatMap((entry) => entry.findings), suite: suiteSummary(suite), follow_ups: opened, ...(deploy ? { deploy } : {}),
+    ...(memoryStale.length ? { memory_stale: memoryStale } : {}),
     ...(commits.size ? { commits: Object.fromEntries([...commits].filter(([, entry]) => !entry.behind)
       .map(([unit, entry]) => [unit, entry.sha ? { sha: entry.sha, paths: entry.paths, ...(entry.commits ? { commits: entry.commits } : {}) }
         : { rejected: true, paths: entry.paths }])) } : {}),

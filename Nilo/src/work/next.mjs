@@ -25,6 +25,7 @@ import { driftRemedy, storeDrift } from "#work/store-journal";
 import { RESTRUCTURE_MARK } from "#work/phase-kinds";
 import { scmFor } from "#core/scm";
 import { deployStep } from "#execution/deploy";
+import { memoryCuration } from "#knowledge/memory";
 import { listAgentSessions, sessionInitiative } from "#agents/agents";
 import { listDelegations } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
@@ -820,6 +821,7 @@ const COMMAND_GUIDES = Object.freeze([
   [/^nilo code:block:(?:audit|show)\b/, "audit"],
   [/^nilo human-gate:/, "human-gate"],
   [/^nilo deploy\b/, "deploy"],
+  [/^nilo memory:/, "knowledge-placement"],
   [/^nilo delegation:add\b/, "delegation-launch"],
   [/^nilo (?:claim|release) /, "claim-handoff"],
   [/^nilo history:record\b/, "closing"],
@@ -1100,12 +1102,17 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   } else {
     step = await firstUnitStep(root, claims, agents.sessions);
   }
+  const idle = !chosen && !blockedDependencies.size && !outsideWrites.size && !restructure.length;
 
   // Lo aprobado y commiteado se despliega antes de seguir (F3, 15.0.0): es un paso
   // del orchestrator, corto, y lo que espera la autorización o falló es un bloqueo.
   const deploy = await deployStep(root);
   if (deploy?.blocker) blockers.push(deploy.blocker);
   if (deploy?.step) step = deploy.step;
+  // La memoria obsoleta, duplicada o que no cabe (M3, 17.0.0): se propone siempre y,
+  // sin otro trabajo, es el paso. Nunca bloquea lo que está en curso.
+  const memory = await memoryCuration(root);
+  if (memory && idle && !deploy?.step) step = memory.step;
 
   const guided = withGuides(step, blockers);
   // Lo que el propietario tiene que decidir, por adelantado: el orchestrator lo
@@ -1119,6 +1126,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     ...(gates.pending ? { human_gate: { pending: gates.pending, initiatives: gates.initiatives.map((entry) => entry.initiative_id),
       command: "nilo human-gate:list", guide: "human-gate" } } : {}),
     ...(restructure.length ? { restructure } : {}),
+    ...(memory ? { memory: (({ step: _step, ...proposal }) => proposal)(memory) } : {}),
     ...(launch ? { launch } : {}),
     session: contextVerdict(context),
     ...await write() };

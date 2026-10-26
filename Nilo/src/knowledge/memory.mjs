@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveProject, underRoot } from "#core/paths";
 import { sha256, writeTextAtomic } from "#core/json";
@@ -154,6 +154,16 @@ export async function writeMemoryIndex(root, entries = null) {
 
 const normalizedText = (text) => String(text ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 
+/** Las entradas que dicen lo mismo: la misma descripción, sin mayúsculas, acentos ni puntuación. */
+function duplicateGroups(entries) {
+  const groups = new Map();
+  for (const entry of entries) {
+    const key = normalizedText(entry.description);
+    groups.set(key, [...(groups.get(key) ?? []), entry.name]);
+  }
+  return [...groups.values()].filter((names) => names.length > 1);
+}
+
 function memoryError(code, detail) {
   const error = new Error(`${code}: ${detail}`);
   error.code = code;
@@ -233,6 +243,65 @@ export async function writeMemory({ project = ".", name, description, type = "pr
   return { status: previous ? "updated" : "created", entry: { name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type, sources }, index: budget };
 }
 
+/** `nilo memory:remove`: borra una entrada (la que se fundió en otra) y su línea del índice. */
+export async function removeMemory({ project = ".", name } = {}) {
+  const root = await resolveProject(project);
+  const entries = await readMemory(root);
+  const entry = entries.find((candidate) => candidate.name === name);
+  if (!entry) throw memoryError("MEMORY-NOT-FOUND", `no hay entrada ${name}; nilo memory:list da las que hay`);
+  await rm(join(memoryPaths(root).directory, entry.file), { force: true });
+  const rest = entries.filter((candidate) => candidate !== entry);
+  return { status: "removed", name, index: await writeMemoryIndex(root, rest) };
+}
+
+/**
+ * El curador (M3, 17.0.0): la memoria nativa no sabe cuándo envejece. Cuando
+ * el PASS de un bloque commitea, cada entrada que cita una ruta del commit y
+ * cuyo contenido ya no es el que citó queda marcada obsoleta, en su fichero y
+ * en su línea del índice, que el modelo ve al abrir sesión. Sólo se hashean las
+ * fuentes que el commit tocó. Reescribirla con `memory:add` la renueva.
+ */
+export async function markStaleMemory(root, paths, at = new Date().toISOString()) {
+  const touched = new Set(paths.map((path) => path.replaceAll("\\", "/")));
+  if (!touched.size) return [];
+  const entries = await readMemory(root);
+  const marked = [];
+  for (const entry of entries) {
+    const cited = entry.sources.filter((source) => touched.has(source.path));
+    if (!cited.length) continue;
+    const changed = await changedSources(root, { ...entry, sources: cited });
+    if (!changed.length) continue;
+    entry.stale = { since: entry.stale?.since ?? at, sources: [...new Set([...(entry.stale?.sources ?? []), ...changed])].sort() };
+    await writeTextAtomic(join(memoryPaths(root).directory, entry.file), renderMemoryEntry({ ...entry, type: entry.type ?? "project" }));
+    marked.push(entry.name);
+  }
+  if (marked.length) await writeMemoryIndex(root, entries);
+  return marked;
+}
+
+/**
+ * Lo que `next` propone de la memoria: refrescar las obsoletas, consolidar las
+ * duplicadas y devolver el índice a lo que el proveedor carga. `null` si no
+ * hay nada que hacer. Lee los ficheros, no hashea fuentes: eso lo hizo el
+ * curador al commitear.
+ */
+export async function memoryCuration(root) {
+  const entries = await readMemory(root);
+  const stale = entries.filter((entry) => entry.stale).map((entry) => entry.name);
+  const duplicates = duplicateGroups(entries);
+  const budget = indexBudget(entries);
+  if (!stale.length && !duplicates.length && budget.within) return null;
+  const work = [
+    ...(stale.length ? [`verificar contra el código y reescribir con nilo memory:add --name NOMBRE las obsoletas (${stale.join(", ")})`] : []),
+    ...(duplicates.length ? [`fundir las que dicen lo mismo (${duplicates.map((names) => names.join(" = ")).join("; ")}): quitar las sobrantes con nilo memory:remove y reescribir la que queda con nilo memory:add`] : []),
+    ...(budget.within ? [] : [`consolidar entradas hasta que MEMORY.md quepa en ${budget.max_lines} líneas y ${budget.max_bytes} bytes (mide ${budget.lines} y ${budget.bytes})`]),
+  ];
+  return { ...(stale.length ? { stale } : {}), ...(duplicates.length ? { duplicates } : {}), ...(budget.within ? {} : { over_budget: { lines: budget.lines, bytes: budget.bytes } }),
+    command: "nilo memory:list",
+    step: { do: "Poner al día la memoria del proyecto", command: "nilo memory:list",
+      why: `la memoria es lo que cada sesión carga del proyecto, y una entrada vieja enseña algo falso: ${work.join("; ")}` } };
+}
+
 /**
  * `nilo memory:list`: cada entrada con su estado. `stale` la marcó el curador;
  * `changed` son fuentes que cambiaron sin marcar todavía (se editaron fuera del
@@ -247,11 +316,6 @@ export async function memoryStatus({ project = "." } = {}) {
     listed.push({ name: entry.name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type: entry.type, description: entry.description,
       sources: entry.sources.length, ...(entry.stale ? { stale: entry.stale } : {}), ...(changed.length ? { changed } : {}) });
   }
-  const groups = new Map();
-  for (const entry of entries) {
-    const key = normalizedText(entry.description);
-    groups.set(key, [...(groups.get(key) ?? []), entry.name]);
-  }
   return { directory: MEMORY_DIRECTORY, index: `${MEMORY_DIRECTORY}/${MEMORY_INDEX}`, entries: listed,
-    duplicates: [...groups.values()].filter((names) => names.length > 1), budget: indexBudget(entries) };
+    duplicates: duplicateGroups(entries), budget: indexBudget(entries) };
 }

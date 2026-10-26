@@ -8,8 +8,14 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { MEMORY_INDEX_BUDGET, memoryStatus, parseMemoryEntry, readMemory, renderMemoryEntry, writeMemory } from "#knowledge/memory";
+import { MEMORY_INDEX_BUDGET, markStaleMemory, memoryCuration, memoryStatus, parseMemoryEntry, readMemory, removeMemory, renderMemoryEntry, writeMemory } from "#knowledge/memory";
+import { getWorkItem } from "#work/work-items";
+import { blockOf } from "#work/blocks";
+import { readBlockRecord } from "#work/block-record";
+import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
+import { UNIT, auditar, entregar, proyecto } from "./support/code-cycle.mjs";
 
+process.env.NILO_HOME = join(tmpdir(), `nilo-home-memoria-${process.pid}`);
 const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
 const hash = (text) => createHash("sha256").update(text).digest("hex");
 
@@ -125,4 +131,91 @@ test("memory:list dice qué fuentes cambiaron, las entradas duplicadas y el pres
   assert.deepEqual(listed.duplicates, [["copia", "despliegue"]]);
   assert.equal(listed.index, ".Nilo/memory/MEMORY.md");
   assert.equal(listed.budget.max_lines, 200);
+});
+
+/**
+ * El curador (M3, 17.0.0): al commitear el PASS de un bloque, las entradas que
+ * citan lo commiteado y ya no dicen lo que hay quedan obsoletas; `next` propone
+ * ponerlas al día y reescribirlas las renueva.
+ */
+test("markStaleMemory marca sólo las entradas cuyas fuentes del commit cambiaron, en su fichero y en el índice", async (t) => {
+  const root = await fixture(t);
+  await writeFile(join(root, "src", "otro.mjs"), "export const x = 1;\n", "utf8");
+  await writeMemory({ project: root, name: "despliegue", description: "Cómo se despliega", body: "Fly", paths: ["src/deploy.mjs", "package.json"] });
+  await writeMemory({ project: root, name: "paquete", description: "El nombre del paquete", body: "memoria", paths: ["package.json"] });
+  await writeMemory({ project: root, name: "otro", description: "Lo que exporta otro", body: "x", paths: ["src/otro.mjs"] });
+  await writeFile(join(root, "src", "deploy.mjs"), "export const target = 'render';\n", "utf8");
+  await writeFile(join(root, "src", "otro.mjs"), "export const x = 2;\n", "utf8");
+
+  // El commit tocó deploy.mjs (cambió) y package.json (igual); otro.mjs cambió pero no es del commit.
+  const marked = await markStaleMemory(root, ["src/deploy.mjs", "package.json"], "2026-10-26T10:00:00.000Z");
+  assert.deepEqual(marked, ["despliegue"]);
+  const entries = Object.fromEntries((await readMemory(root)).map((entry) => [entry.name, entry]));
+  assert.deepEqual(entries.despliegue.stale, { since: "2026-10-26T10:00:00.000Z", sources: ["src/deploy.mjs"] });
+  assert.equal(entries.paquete.stale, null);
+  assert.equal(entries.otro.stale, null, "lo que no commiteó el flujo no lo marca el curador; memory:list lo dice como changed");
+  const index = await readFile(join(memoryDir(root), "MEMORY.md"), "utf8");
+  assert.match(index, /^- \[despliegue\]\(despliegue\.md\) — Cómo se despliega · OBSOLETA/m);
+  assert.doesNotMatch(index, /\[paquete\][^\n]*OBSOLETA/);
+  assert.deepEqual(await markStaleMemory(root, []), [], "sin rutas no lee nada");
+
+  const curation = await memoryCuration(root);
+  assert.deepEqual(curation.stale, ["despliegue"]);
+  assert.equal(curation.step.command, "nilo memory:list");
+
+  // Reescribirla con memory:add renueva los hashes y le quita la marca.
+  await writeMemory({ project: root, name: "despliegue", description: "Cómo se despliega", body: "Render", paths: ["src/deploy.mjs", "package.json"] });
+  assert.equal((await readMemory(root)).find((entry) => entry.name === "despliegue").stale, null);
+  assert.equal(await memoryCuration(root), null);
+});
+
+test("memoryCuration propone fundir duplicadas y consolidar un índice que no cabe; memory:remove quita la sobrante", async (t) => {
+  const root = await fixture(t);
+  await writeMemory({ project: root, name: "uno", description: "Cómo se prueba", body: "npm test" });
+  await mkdir(memoryDir(root), { recursive: true });
+  await writeFile(join(memoryDir(root), "dos.md"), "---\nname: dos\ndescription: como se prueba\n---\nnode --test\n", "utf8");
+  const curation = await memoryCuration(root);
+  assert.deepEqual(curation.duplicates, [["dos", "uno"]]);
+  assert.match(curation.step.why, /memory:remove/);
+  const removed = await removeMemory({ project: root, name: "dos" });
+  assert.equal(removed.status, "removed");
+  assert.doesNotMatch(await readFile(join(memoryDir(root), "MEMORY.md"), "utf8"), /\[dos\]/);
+  assert.equal(await memoryCuration(root), null);
+  await assert.rejects(removeMemory({ project: root, name: "dos" }), /MEMORY-NOT-FOUND/);
+
+  // Entradas escritas por el proveedor pueden pasar del presupuesto: se propone consolidar.
+  for (let index = 0; index < MEMORY_INDEX_BUDGET.lines; index += 1) {
+    await writeFile(join(memoryDir(root), `n-${index}.md`), `---\nname: n-${index}\ndescription: Nota ${index}\n---\nx\n`, "utf8");
+  }
+  const over = await memoryCuration(root);
+  assert.ok(over.over_budget.lines > MEMORY_INDEX_BUDGET.lines);
+});
+
+test("el PASS de un bloque marca obsoleta la memoria que cita lo commiteado y next propone ponerla al día", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-memoria-pass-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "memoria");
+  await writeMemory({ project: root, name: "base", description: "Lo que exporta base", body: "base = 1", paths: ["src/base.mjs"] });
+  await writeMemory({ project: root, name: "ignorados", description: "Qué ignora git", body: ".Nilo", paths: [".gitignore"] });
+  const block = (await blockOf(root, UNIT)).ref;
+  await writeFile(join(root, "src", "base.mjs"), "export const base = 2;\n", "utf8");
+  await entregar(root);
+  const run = await auditar(root);
+  assert.equal(run.state, "COMPLETED");
+  assert.equal((await getWorkItem(root, UNIT)).item.status, "DONE");
+
+  const entries = Object.fromEntries((await readMemory(root)).map((entry) => [entry.name, entry]));
+  assert.deepEqual(entries.base.stale?.sources, ["src/base.mjs"]);
+  assert.equal(entries.ignorados.stale, null);
+  const record = (await readBlockRecord(root, block)).entries.at(-1);
+  assert.deepEqual(record.memory_stale, ["base"]);
+
+  const payload = await nextAction({ project: root });
+  assert.deepEqual(payload.memory?.stale, ["base"]);
+  assert.equal(payload.next.command, "nilo memory:list", "sin otro trabajo, poner la memoria al día es el paso");
+  assert.equal(payload.next.guide, "knowledge-placement");
+  await writeMemory({ project: root, name: "base", description: "Lo que exporta base", body: "base = 2", paths: ["src/base.mjs"] });
+  const after = await nextAction({ project: root });
+  assert.equal(after.memory, undefined);
+  assert.notEqual(after.next.command, "nilo memory:list");
 });
