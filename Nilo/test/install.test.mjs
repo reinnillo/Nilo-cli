@@ -134,6 +134,23 @@ test("guarda byte a byte las instrucciones que reemplaza y no toca la memoria de
   assert.deepEqual((await applyInstallPlan(await buildInstallPlan({ project: root }))).preservedInstructions, []);
 });
 
+// I2 (17.0.0): la memoria nativa es la memoria del proyecto; ninguna instrucción instalada la veta.
+// UPGRADES.md no es instrucción sino historia: cada sección nueva deja atrás lo que dicen las de abajo.
+test("ni el config ni las instrucciones instaladas prohíben la memoria del proveedor", async (t) => {
+  const { root, cleanup } = await fixture("memoria-nativa");
+  t.after(cleanup);
+  const result = await applyInstallPlan(await buildInstallPlan({ project: root }));
+  const config = await readFile(join(root, ".Nilo", "config.json"), "utf8");
+  assert.doesNotMatch(config, /memory_policy|harness-only|external_provider_memory/);
+  const instructions = [...result.created, ...result.replaced]
+    .filter((path) => path === "AGENTS.md" || /^\.Nilo\/(?:prompts|guides)\/.+\.md$/.test(path));
+  assert.ok(instructions.includes("AGENTS.md") && instructions.some((path) => path.startsWith(".Nilo/prompts/"))
+    && instructions.some((path) => path.startsWith(".Nilo/guides/")));
+  for (const path of instructions) {
+    assert.doesNotMatch(await readFile(join(root, path), "utf8"), /memorias? (?:privadas|paralelas)|ni memorias|memorias?[^.\n]*prohibid/i, path);
+  }
+});
+
 test("docs-only no inventa un documento faltante ni toca el harness", async (t) => {
   const { root, cleanup } = await fixture("docs-only");
   t.after(cleanup);
