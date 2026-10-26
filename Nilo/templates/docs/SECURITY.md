@@ -26,7 +26,7 @@ TODO: control, ubicación, propietario, prueba y frecuencia.
 - Red `deny`, `loopback` o `allowlist` exige enforcement verificable; sin runner compatible se falla cerrado.
 - Connectors desconocidos, modificados, revocados o con revisión vencida quedan bloqueados.
 - La detección de prompt injection es telemetría auxiliar, nunca la frontera de seguridad.
-- Rollback valida schema y containment contra el proyecto y autoridades ecosystem verificadas, incluso si
+- Rollback valida schema y containment contra la instalación y lo que hay bajo ella, incluso si
   un atacante recalcula el hash del manifest.
 - Storage aplica límites por run a registros, proyectos, directorios, queue, bytes y deadline, con
   backpressure explícito en receipts.

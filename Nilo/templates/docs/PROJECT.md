@@ -1,7 +1,7 @@
 # {{PROJECT_NAME}} — definición del proyecto
 
-Este documento describe únicamente el alcance local. En modo `ecosystem` hereda la autoridad global
-compilada por Nilo; una diferencia debe reconciliarse, no resolverse por precedencia implícita.
+Este documento describe el proyecto de esta instalación, con los repos que hay bajo su raíz; una diferencia
+con lo que dicen ellos debe reconciliarse, no resolverse por precedencia implícita.
 
 ## Problema
 

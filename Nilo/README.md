@@ -2,8 +2,9 @@
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 
-Gobernanza portable para proyectos `standalone` y raíces `ecosystem`. Este
-repositorio construye el producto; el paquete instalado lo consume.
+Gobernanza portable para cualquier proyecto: una instalación por raíz de trabajo,
+con los repos que hay bajo ella. Este repositorio construye el producto; el
+paquete instalado lo consume.
 
 ## Trabaja solo: un solo flujo, Human-Gate y sin permisos
 
@@ -41,7 +42,7 @@ es lo que cubre su reserva. Un claim vive lo que vive su subagente.
 Todo bloque se audita entero. Cuando todas sus units de código entregaron, un solo auditor lo toma
 (`claim --block`) y lo juzga con `nilo code:block:audit`, con hallazgos que nombran la unit culpable. Un FAIL
 devuelve al developer sólo esa unit; cada una tiene 3, después entra el debugger y, si sigue, el planner. Con el
-bloque en PASS, Nilo hace un commit por unit con lo de su reserva, y las units quedan en `DONE`. El debugger se
+bloque en PASS, Nilo hace un commit por unit y por repo con lo de su reserva, y las units quedan en `DONE`. El debugger se
 pide cuando hace falta, desde desarrollo o auditoría, sin gastar ronda.
 
 ## Agentes y modelos
@@ -77,7 +78,7 @@ se commitea sin datos personales. Sólo `nilo owner:set` lo escribe: el write-ga
 una edición a mano lo deja en deriva hasta reconfirmarlo. Una decisión queda a nombre del agente que actúa
 (`approver.source: agent`) o de quien nombre `--approved-by`, nunca del perfil.
 
-`nilo git:identity:apply --apply` ata cada repo a su cuenta de GitHub con configuración local, sin
+`nilo git:identity:apply --apply` ata cada repo de la instalación a su cuenta de GitHub con configuración local, sin
 `gh auth switch`; `git:hooks:install`, el hook de Claude y `next` avisan antes de que salga un commit o un
 push con la cuenta equivocada, y `git:identity:check` corrige los commits sin publicar.
 
@@ -101,10 +102,13 @@ que sigue se comenta en el mismo issue con `harness:feedback:comment`, `:show` y
 
 La aceptación y las validaciones corren sin propuesta ni aprobación. Una prueba que necesita un servicio (p. ej. PostgreSQL) lo levanta y lo para en su propio comando (p. ej. con `docker compose`). Si un claim de developer se liberó antes de registrar una ronda, use `nilo code:run:recover --id UNIT --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT`.
 
-## Auditoría con repositorios hermanos
+## Varios repos bajo una instalación
 
-Las pruebas corren en el host: una unit lee los repositorios hermanos que declara en su `read_set` tal como están en
-disco, y sólo escribe en su repo. Lo que se construye en otro servicio se le pide con `request:send`.
+Hay un solo modo: se instala Nilo una vez en la raíz de trabajo y cubre todos los repos que hay bajo ella (lo que
+distingue a cada proyecto lo descubre la exploración). Una unit lee y escribe en cualquiera de ellos; Nilo mide cada
+ruta en el repo git más cercano que la contiene (o con instantáneas en la raíz, si no es un repo), y con el PASS hace un
+commit por unit en cada repo que tocó, con la cuenta Git de ese repo. Fuera de la instalación, o dentro de otra
+instalación anidada, no se escribe. Las pruebas corren en el host.
 
 ## Distribución de una sola vía
 
@@ -234,6 +238,13 @@ del proveedor y `next` se reinyecta al compactar. Quedan la autonomía por Stop 
 ausencia, ahora `nilo report`; `HANDOFF.md` se escribe sólo al pedirlo (`nilo generate --handoff`). `upgrade` archiva
 los flashes, los mensajes retenidos y la cadena de relevos en `.Nilo/runtime/legacy-15/` y dice lo que quedó abierto.
 
+16.0.0 deja un solo modo para cualquier proyecto: sin `standalone` ni `ecosystem`, una instalación por raíz de
+trabajo y units que escriben en los repos que hay bajo ella, con un commit por unit y por repo y la cuenta de cada uno.
+Se retiran las peticiones entre servicios (`request:*`, el buzón, el despertar y `request:` en `depends_on`),
+`ecosystem:services`, `knowledge:init` y `knowledge` del config. `upgrade` archiva el buzón y el localizador en
+`.Nilo/runtime/legacy-16/` y dice las peticiones abiertas; en la raíz de un ecosistema de antes (instalada con
+`nilo init`) archiva la instalación de cada servicio y dice lo que cada uno tenía abierto.
+
 ## Distribución privada y actualizaciones
 
 La organización entrega un tarball y su checksum por un canal privado. No se
@@ -285,7 +296,7 @@ nilo validate --project /path/to/project --scope integrity
 git diff --check
 ```
 
-Un proyecto que no es un repositorio Git (la raíz de un ecosistema, código
+Un proyecto que no es un repositorio Git (la raíz que agrupa varios repos, código
 heredado que se retirará) se instala igual: `init` lo detecta y lo deja con
 `scm.provider: none`, y Nilo mide, congela y audita con instantáneas propias en
 `.Nilo/scm/`. `nilo scm:status` dice qué está sin congelar, `nilo scm:commit`
@@ -309,7 +320,7 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
   devolver una ruta a la base deja de contar. Cada unit tiene 3 FAIL de auditoría; después, el debugger
   (2 sesiones por run) y, si sigue, el planner.
 - `code:block:audit` y `code:block:show`: un auditor por bloque, checks por unit, la culpable sola de vuelta al
-  developer, las demás esperando sin gastar ronda y, con el PASS, un commit por unit.
+  developer, las demás esperando sin gastar ronda y, con el PASS, un commit por unit y por repo.
 - La evidencia que fijó un finding y ya no se puede recuperar (fijada antes de 5.20.1, sin copia) se restaura con
   el contenido que se fijó; una pérdida que un auditor atestó hasta 12.x queda como aviso que lo nombra, nunca como
   verificada.
@@ -332,9 +343,6 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
 - Con Codex también: `agents:integration` escribe `.codex/hooks.json` (autonomía y apertura de sesión) y
   `.codex/config.toml` (la herramienta de preguntas y el proveedor). Codex los carga en un proyecto de confianza
   y tras aprobarlos una vez en `/hooks`; su contexto se mide con su propio registro.
-- Los orchestrators de un ecosistema esperan las respuestas sin que nadie los avise: `nilo request:wait` vuelve
-  en cuanto llega una petición o se resuelve una que se espera (en segundo plano en Claude Code; con plazo y
-  rearme en Codex).
 
 - `claim` reserva una unit de trabajo; `claim:planning` reserva únicamente un
   contexto de planificación y no representa una unit. `nilo claims` muestra

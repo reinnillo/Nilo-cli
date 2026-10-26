@@ -17,7 +17,7 @@ comando que da el veredicto: no hay recibo ni cierre aparte.
    aprobación.
    - Si una unit reprueba, vuelve sólo ella a su developer con sus hallazgos, y Nilo suelta tu claim del bloque.
      Las demás esperan, y la siguiente auditoría del bloque las vuelve a juzgar.
-   - Con todas en PASS, Nilo hace un commit por unit con lo de su reserva, en orden de dependencias, sus units
+   - Con todas en PASS, Nilo hace un commit por unit y por repo con lo de su reserva, en orden de dependencias, sus units
      quedan en `DONE` y tu claim se suelta solo. Si un hook de git rechaza el commit de una unit, esa vuelve a su
      developer como un FAIL con la salida del hook; las que dependen de ella en el bloque esperan a juzgarse con su
      corrección, y las demás se cierran. Sin identidad de git (`BLOCK-COMMIT-FAILED`) no se registra nada:

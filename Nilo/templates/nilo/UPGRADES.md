@@ -1,5 +1,15 @@
 # {{PROJECT_NAME}} — upgrades del Harness
 
+## Nilo 16.0.0
+
+- Un solo modo: una instalación por raíz de trabajo cubre los repos que hay bajo ella. Una unit escribe en
+  cualquiera de ellos, y el PASS hace un commit por unit y por repo con la cuenta Git de cada uno. Fuera de la
+  instalación, o dentro de otra instalación anidada, no se escribe. Lo que la sección de Knowledge Registry dice
+  de los modos `standalone` y `ecosystem` describe versiones anteriores.
+- Se retiran las peticiones entre servicios (`request:*`), `ecosystem:services`, `knowledge:init` y `knowledge` del
+  config. `upgrade` archiva el buzón y el localizador en `.Nilo/runtime/legacy-16/` y dice las peticiones abiertas;
+  en la raíz de un ecosistema de antes, instalada con `nilo init`, archiva la instalación de cada servicio.
+
 ## Nilo 13.0.0
 
 - Se retira lo que el flujo no llamaba: el Quality Plan (las validaciones registradas las corre la auditoría del

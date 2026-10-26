@@ -111,7 +111,7 @@ Nilo guarda también el evento de historial y mueve la unit a
 `AWAITING_AUDIT`. Cuando todas las units de código de su bloque entregaron, el
 orchestrator delega el bloque a un solo auditor independiente
 (`delegation:add --block`), que lo reclama entero (`claim --block`). El PASS del
-bloque hace un commit por unit y las lleva a `DONE`; un FAIL devuelve sólo la
+bloque hace un commit por unit y por repo y las lleva a `DONE`; un FAIL devuelve sólo la
 culpable a su developer y, al agotar sus 3 FAIL, entra el debugger. El estado de
 la unit lo escribe el run mientras el ciclo esté abierto, así que los dos no
 pueden contradecirse.
