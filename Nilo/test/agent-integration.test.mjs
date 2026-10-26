@@ -197,3 +197,18 @@ test("agents:integration instala los hooks y la configuración de Codex sin toca
   assert.deepEqual(JSON.parse(await readFile(hooksPath, "utf8")), { hooks: { PreToolUse: [foreignHook] }, otro: true });
   assert.equal(await readFile(configPath, "utf8"), ownConfig, "--remove deja la configuración del propietario como estaba");
 });
+
+// Una instalación sin prompts (a medias, o sólo con la integración) no rompe el
+// sync: los hooks no dependen de ellos, y los perfiles que no tienen de dónde
+// salir se dicen en `missing_prompts` en vez de escribirse.
+test("la integración se instala aunque falten prompts y dice qué perfiles no pudo generar", async (t) => {
+  const data = await fixture("sin-prompts"); t.after(data.cleanup);
+  const { syncAgentIntegration } = await import("#agents/hooks");
+  await rm(join(data.root, ".Nilo", "prompts", "debugger.md"));
+  await rm(join(data.root, ".claude", "agents", "nilo-debugger.md"));
+  const synced = await syncAgentIntegration({ project: data.root, apply: true });
+  assert.equal(synced.status, "configured");
+  assert.deepEqual(synced.native_profiles.missing_prompts, [".Nilo/prompts/debugger.md"]);
+  await rm(join(data.root, ".Nilo", "prompts"), { recursive: true });
+  assert.equal((await syncAgentIntegration({ project: data.root, apply: true })).status, "configured");
+});

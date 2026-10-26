@@ -18,14 +18,23 @@ import { DELEGATE_ROLE_IDS, GENERATED_PROFILE_MARKER, isGeneratedProfile, provid
  */
 export const nativeProfileName = (role) => `nilo-${role}`;
 
+const readText = (path) => readFile(path, "utf8").catch((error) => { if (error.code === "ENOENT") return null; throw error; });
+
 export const nativeProfilePath = (root, role) => join(root, ".claude", "agents", `${nativeProfileName(role)}.md`);
 
-/** El perfil que corresponde a cada rol delegable, con el prompt instalado del proyecto. */
+/**
+ * El perfil que corresponde a cada rol delegable, con el prompt instalado del
+ * proyecto. Un rol sin prompt no tiene de dónde sacar su perfil: se dice en
+ * `missing_prompts` y no se escribe. Lo repone `nilo upgrade --apply`, y
+ * `roles:doctor` lo informa; los hooks de la integración no dependen de él.
+ */
 async function expectedProfiles(root) {
   const profiles = [];
+  const missing = [];
   for (const role of DELEGATE_ROLE_IDS) {
     const profile = providerRoleProfile("claude", role);
-    const prompt = await readFile(join(root, ".Nilo", "prompts", `${role}.md`), "utf8");
+    const prompt = await readText(join(root, ".Nilo", "prompts", `${role}.md`));
+    if (prompt === null) { missing.push(role); continue; }
     const content = [
       "---", `name: ${nativeProfileName(role)}`, `description: Rol Nilo ${role}; úsalo sólo para trabajo delegado de este rol.`,
       `model: ${profile.model}`, `effort: ${profile.thinking}`, "---", "",
@@ -33,36 +42,37 @@ async function expectedProfiles(root) {
     ].join("\n");
     profiles.push({ role, model: profile.model, effort: profile.thinking, path: nativeProfilePath(root, role), content });
   }
-  return profiles;
+  return { profiles, missing };
 }
 
-const readText = (path) => readFile(path, "utf8").catch(() => null);
-
 /**
- * Qué hay que escribir y qué es del propietario. `stale` lista los perfiles
- * generados que faltan o que ya no dicen lo que la matriz y el prompt dicen.
+ * Qué hay que escribir (`write`: los perfiles generados que faltan o que ya no
+ * dicen lo que la matriz y el prompt dicen), qué es del propietario
+ * (`preserved`) y qué rol no tiene prompt del que sacarlo (`missing`).
  */
 export async function nativeProfilesPlan(root) {
   const write = [];
   const preserved = [];
-  for (const entry of await expectedProfiles(root)) {
+  const { profiles, missing } = await expectedProfiles(root);
+  for (const entry of profiles) {
     const current = await readText(entry.path);
     if (current === entry.content) continue;
     if (current !== null && !isGeneratedProfile(current)) { preserved.push(entry); continue; }
     write.push(entry);
   }
-  return { write, preserved };
+  return { write, preserved, missing };
 }
 
 export async function syncNativeProfiles(root, { apply = false } = {}) {
-  const { write, preserved } = await nativeProfilesPlan(root);
+  const { write, preserved, missing } = await nativeProfilesPlan(root);
   if (apply && write.length) {
     await mkdir(join(root, ".claude", "agents"), { recursive: true });
     for (const entry of write) await writeFile(entry.path, entry.content, "utf8");
   }
   const relative = (role) => `.claude/agents/${nativeProfileName(role)}.md`;
   return { directory: ".claude/agents", roles: DELEGATE_ROLE_IDS.map(nativeProfileName),
-    written: write.map((entry) => relative(entry.role)), preserved: preserved.map((entry) => relative(entry.role)) };
+    written: write.map((entry) => relative(entry.role)), preserved: preserved.map((entry) => relative(entry.role)),
+    ...(missing.length ? { missing_prompts: missing.map((role) => `.Nilo/prompts/${role}.md`) } : {}) };
 }
 
 /** `--remove`: sale todo perfil que generó Nilo, de un rol vigente o retirado; los del propietario se quedan. */

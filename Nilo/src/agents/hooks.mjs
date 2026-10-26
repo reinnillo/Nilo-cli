@@ -313,8 +313,11 @@ export async function agentIntegrationStatus(project = ".") {
     return { status: "stale", detail: `los handlers citan un CLI que ya no está ahí (${record.cli})`, command: fix };
   }
   // Los perfiles nativos (M3, 14.0.0) son parte de la integración: sin ellos el lanzamiento no tiene tipo que nombrar.
-  const profiles = await nativeProfilesPlan(root).catch(() => null);
-  if (profiles?.write.length) {
+  let profiles;
+  try { profiles = await nativeProfilesPlan(root); } catch (error) {
+    return { status: "stale", detail: `los perfiles nativos no se pueden leer: ${error.message}`, command: fix };
+  }
+  if (profiles.write.length) {
     return { status: "stale", detail: `faltan o están desfasados los perfiles nativos ${profiles.write.map((entry) => `nilo-${entry.role}`).join(", ")} en .claude/agents`, command: fix };
   }
   return { status: "current" };
