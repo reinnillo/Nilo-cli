@@ -119,7 +119,7 @@ test("la sesión y la delegación transportan el modelo y el nivel del perfil", 
     assert.equal(delegation.role_profile.model, model, role);
     assert.equal(delegation.role_profile.thinking, thinking, role);
     assert.equal(delegation.model, model, role);
-    assert.equal(delegation.thinking, thinking, role);
+    assert.equal(delegation.effort, thinking, role);
   }
 });
 
@@ -373,7 +373,7 @@ test("el auditor se delega con el tier del trabajo que juzga", async (t) => {
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["npm test"], assignedRole: "ui-ux" });
   const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id: "FLOOR-GEN", role: "auditor",
     agentId: "auditor-floor", mode: "sequential", objective: "Auditar el trabajo del rol de máximo esfuerzo." });
-  assert.deepEqual([delegation.model, delegation.thinking, delegation.role_profile.tier_reason], ["opus", "max", "audited-work"]);
+  assert.deepEqual([delegation.model, delegation.effort, delegation.role_profile.tier_reason], ["opus", "max", "audited-work"]);
 });
 
 // E3 (9.0.0): una validación que falta no abre un circuito de propuesta y

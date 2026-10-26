@@ -36,33 +36,14 @@ function essentials(value, extra = []) {
   return pick(value, keys);
 }
 
-/**
- * El texto de `launch_contract.instruction` era el mismo en cada delegación del
- * mismo proveedor: aquí viaja un código estable y la guía que lo explica.
- */
-function launchCode(contract) {
-  if (contract.launcher === "Agent") return "LAUNCH-NATIVE-PROFILE";
-  if (contract.launcher === "spawn_agent") return "LAUNCH-SPAWN-AGENT-EXACT";
-  return "LAUNCH-NO-ADAPTER";
-}
-
-function compactLaunch(contract) {
-  if (!contract) return undefined;
-  return { code: launchCode(contract), launcher: contract.launcher, arguments: contract.arguments,
-    required_model: contract.required_model, required_thinking: contract.required_thinking,
-    ...(contract.thinking_policy ? { thinking_policy: contract.thinking_policy } : {}),
-    on_unavailable: contract.on_unavailable };
-}
-
 const RUNTIME = ".Nilo/runtime";
 
 /**
- * `launch_prompt` ya lleva el `brief_command`, y `launch_contract` el modelo y el
- * razonamiento requeridos: repetirlos sólo gastaba contexto (R2, 5.14.5).
+ * `launch_prompt` ya lleva el `brief_command` (R2, 5.14.5), y `launch` es la
+ * llamada exacta con el modelo y el esfuerzo que tocan (S3, 14.0.0).
  */
 function delegation(value) {
-  return { ...essentials(value, ["to_role", "agent_id", "planning_context", "block", "work_item_ids", "launch_prompt"]),
-    launch_contract: compactLaunch(value.launch_contract),
+  return { ...essentials(value, ["to_role", "agent_id", "planning_context", "block", "work_item_ids", "launch_prompt", "model", "effort", "launch"]),
     ref: `${RUNTIME}/agents/delegations/${value.delegation_id}.json` };
 }
 

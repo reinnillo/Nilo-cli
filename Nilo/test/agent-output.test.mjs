@@ -92,13 +92,22 @@ test("delegation:add y code:run:show adelgazan en modo agente lo que la prueba e
     "--agent-id", agent, "--objective", "Implementar la unit de código de la prueba"], env);
   const completa = delegar("dev-completo");
   const compacta = delegar("dev-compacto", { NILO_AGENT: "1" });
-  const ahorroDelegacion = 1 - Buffer.byteLength(compacta) / Buffer.byteLength(completa);
-  assert.ok(ahorroDelegacion >= 0.6, `delegation:add sólo baja ${Math.round(ahorroDelegacion * 100)}%`);
+  // Hasta 13.x se medía la proporción frente a la salida completa, que llevaba el
+  // launch_contract con su texto; en 14.0.0 (S3) la completa adelgazó y la
+  // proporción dejó de medir la proyección. Se mide lo que ella decide: qué deja
+  // fuera y el techo absoluto, el mismo de context-budget (delegation:add:compact).
+  assert.ok(Buffer.byteLength(compacta) <= 1_050, `delegation:add compacta mide ${Buffer.byteLength(compacta)} bytes`);
+  assert.ok(Buffer.byteLength(compacta) < Buffer.byteLength(completa));
   const proyectada = JSON.parse(compacta);
+  for (const key of ["role_profile", "read_set", "write_set", "objective", "routing", "dispatched_at"]) {
+    assert.equal(proyectada[key], undefined, `la compacta no repite ${key}`);
+  }
   assert.ok(proyectada.delegation_id);
-  assert.equal(proyectada.launch_contract.code, "LAUNCH-NATIVE-PROFILE");
-  assert.equal(proyectada.launch_contract.arguments.model, JSON.parse(completa).launch_contract.arguments.model);
-  assert.equal(proyectada.launch_contract.instruction, undefined, "el texto fijo pasa a un código estable");
+  // S3 (14.0.0): la llamada exacta, el modelo y el esfuerzo; sin contrato que interpretar.
+  assert.deepEqual(proyectada.launch, JSON.parse(completa).launch);
+  assert.equal(proyectada.launch.tool, "Agent");
+  assert.deepEqual([proyectada.model, proyectada.effort], [JSON.parse(completa).model, JSON.parse(completa).effort]);
+  assert.equal(proyectada.launch_contract, undefined);
   const entera = JSON.parse(completa);
   assert.equal(proyectada.launch_prompt, entera.launch_prompt.replaceAll("dev-completo", "dev-compacto")
     .replace(entera.delegation_id, proyectada.delegation_id), "la instrucción del subagente sobrevive a la proyección");

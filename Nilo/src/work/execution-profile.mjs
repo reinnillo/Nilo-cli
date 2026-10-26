@@ -4,8 +4,8 @@
  * El tier de quien trabaja una unit lo decidían el rol, el riesgo y el
  * `deliverable`; ninguno mira cuánto toca la unit, si su aceptación es
  * verificable ni si depende de una decisión de arquitectura. Sin eso el
- * orchestrator recibía un `launch_contract` correcto respecto de la matriz pero
- * no podía explicar por qué esa unit era rutina.
+ * orchestrator recibía un modelo correcto respecto de la matriz pero no podía
+ * explicar por qué esa unit era rutina.
  *
  * El reparto de autoría es deliberado:
  *

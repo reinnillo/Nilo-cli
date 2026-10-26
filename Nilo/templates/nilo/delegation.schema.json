@@ -14,34 +14,30 @@
     "mode": { "enum": ["background", "sequential"] },
     "objective": { "type": "string", "minLength": 12 },
     "model": { "type": ["string", "null"] },
-    "thinking": { "type": ["string", "null"] },
-    "launch_contract": {
-      "type": "object",
+    "effort": { "type": ["string", "null"] },
+    "launch_prompt": { "type": "string", "minLength": 1 },
+    "launch": {
+      "type": ["object", "null"],
       "additionalProperties": false,
-      "required": ["required_model", "required_thinking", "thinking_policy", "default_model_forbidden", "on_unavailable", "launcher", "arguments", "instruction"],
+      "required": ["tool", "arguments"],
       "properties": {
-        "required_model": { "type": ["string", "null"] },
-        "required_thinking": { "type": ["string", "null"] },
-        "thinking_policy": { "enum": ["required", "advisory"] },
-        "default_model_forbidden": { "const": true },
-        "on_unavailable": { "const": "DELEGATION-MODEL-PROFILE-BLOCKED" },
-        "launcher": { "type": ["string", "null"] },
-        "native_profile": { "type": ["string", "null"] },
-        "routing": {
-          "type": "object",
-          "required": ["route", "source", "reasons", "reasoning_tier"],
-          "properties": {
-            "route": { "enum": ["execution", "control"] },
-            "source": { "enum": ["declared", "legacy-conservative"] },
-            "reasons": { "type": "array", "items": { "type": "string" } },
-            "reasoning_tier": { "type": "string" },
-            "tier_reason": { "enum": ["basic-task", "audited-work"] }
-          }
-        },
-        "arguments": { "type": "object" },
-        "instruction": { "type": "string", "minLength": 1 }
+        "tool": { "enum": ["Agent", "spawn_agent"] },
+        "arguments": { "type": "object" }
       }
     },
+    "routing": {
+      "type": "object",
+      "required": ["route", "source", "reasons", "reasoning_tier"],
+      "properties": {
+        "route": { "enum": ["execution", "control"] },
+        "source": { "enum": ["declared", "legacy-conservative"] },
+        "reasons": { "type": "array", "items": { "type": "string" } },
+        "reasoning_tier": { "type": "string" },
+        "tier_reason": { "enum": ["basic-task", "audited-work"] }
+      }
+    },
+    "thinking": { "type": ["string", "null"], "description": "hasta 13.x: el esfuerzo; desde 14.0.0 es effort" },
+    "launch_contract": { "type": "object", "description": "hasta 13.x: el contrato de lanzamiento; desde 14.0.0 es launch" },
     "status": { "enum": ["DISPATCHED", "COMPLETED", "BLOCKED", "FAILED"] },
     "evidence": { "type": "array", "items": { "type": "string" } },
     "dispatched_at": { "type": "string", "format": "date-time" },

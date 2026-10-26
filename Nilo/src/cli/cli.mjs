@@ -351,8 +351,8 @@ Uso:
     [--model ID]
     --model debe coincidir con el modelo que el perfil del rol declara para el proveedor de la sesión;
     si se omite se registra el del perfil, y si contradice se rechaza con DELEGATION-MODEL-MISMATCH.
-    La salida incluye launch_contract: el orchestrator debe pasar sus arguments al launcher del proveedor;
-    nunca puede dejar que el subagente herede el modelo de la sesión. launch_prompt es la instrucción
+    La salida trae launch (la herramienta y sus arguments exactos), model y effort: el orchestrator crea el
+    subagente con launch tal cual y nunca deja que herede el modelo de la sesión. launch_prompt es la instrucción
     exacta del subagente: empieza con "Eres el <rol> de la unit" y nombra su prompt y su brief.
   nilo delegation:complete --delegation-id ID --outcome COMPLETED|BLOCKED|FAILED [--evidence TEXT]
   nilo delegation:list [--project PATH]
@@ -492,7 +492,7 @@ Salida para agentes:
   Con --compact o NILO_AGENT=1 (lo fijan los hooks de agents:hooks:sync) la salida JSON va en una linea.
   delegation:add, claim y code:run:*
   devuelven solo identificadores, rutas y resultado, mas ref: la ruta del documento completo.
-  launch_contract lleva un codigo estable (LAUNCH-*) en vez del texto de instruccion. --full devuelve la salida de siempre.
+  delegation:add trae launch: la herramienta y los argumentos exactos con que se crea el subagente. --full devuelve la salida de siempre.
 
 Errores:
   En texto, ERROR: ... en stderr. Con --json-errors o NILO_JSON_ERRORS=1, una linea JSON en stderr:

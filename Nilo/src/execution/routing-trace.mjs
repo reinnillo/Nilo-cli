@@ -107,7 +107,7 @@ export function buildRunTrace(document, { item = null, delegations = [] } = {}) 
     tier_decision: item && route ? tierDecision(item, route) : null,
     delegations: delegations.filter((entry) => entry.work_item_id === document.unit_id).map((entry) => ({
       delegation_id: entry.delegation_id, role: entry.to_role, status: entry.status, model: entry.model ?? null,
-      reasoning_tier: entry.role_profile?.reasoning_tier ?? null, routing: entry.launch_contract?.routing ?? null,
+      reasoning_tier: entry.role_profile?.reasoning_tier ?? null, routing: entry.routing ?? entry.launch_contract?.routing ?? null,
     })),
     rounds,
     debug_rounds: debugRounds,

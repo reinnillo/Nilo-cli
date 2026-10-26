@@ -154,12 +154,12 @@ test("la delegacion de una unit rutinaria baja a Sonnet medium y explica por que
   const data = await fixture(); t.after(data.cleanup);
   await addAuthorizedWorkItem(unitInput(data.root, "ROUTINE-UNIT"));
   const delegation = await delegateDeveloper(data.root, "ROUTINE-UNIT");
-  assert.deepEqual([delegation.model, delegation.thinking], ["sonnet", "medium"]);
-  assert.equal(delegation.launch_contract.routing.route, "execution");
-  assert.equal(delegation.launch_contract.routing.source, "declared");
-  assert.equal(delegation.launch_contract.routing.reasoning_tier, "basic");
-  assert.match(delegation.launch_contract.routing.reasons.join("\n"), /deterministic-acceptance/);
-  assert.equal(delegation.launch_contract.routing.tier_reason, "basic-task");
+  assert.deepEqual([delegation.model, delegation.effort], ["sonnet", "medium"]);
+  assert.equal(delegation.routing.route, "execution");
+  assert.equal(delegation.routing.source, "declared");
+  assert.equal(delegation.routing.reasoning_tier, "basic");
+  assert.match(delegation.routing.reasons.join("\n"), /deterministic-acceptance/);
+  assert.equal(delegation.routing.tier_reason, "basic-task");
 });
 
 test("una unit con aceptacion no determinista, ambiguedad, arquitectura o alcance excesivo se queda en Opus high", async (t) => {
@@ -173,10 +173,10 @@ test("una unit con aceptacion no determinista, ambiguedad, arquitectura o alcanc
   for (const [id, { expected, ...input }] of Object.entries(casos)) {
     await addAuthorizedWorkItem(unitInput(data.root, id, input));
     const delegation = await delegateDeveloper(data.root, id);
-    assert.deepEqual([delegation.model, delegation.thinking], ["opus", "high"], id);
-    assert.equal(delegation.launch_contract.routing.route, "control", id);
-    assert.equal(delegation.launch_contract.routing.tier_reason, undefined, id);
-    assert.match(delegation.launch_contract.routing.reasons.join("\n"), expected, id);
+    assert.deepEqual([delegation.model, delegation.effort], ["opus", "high"], id);
+    assert.equal(delegation.routing.route, "control", id);
+    assert.equal(delegation.routing.tier_reason, undefined, id);
+    assert.match(delegation.routing.reasons.join("\n"), expected, id);
   }
 });
 
@@ -197,12 +197,12 @@ test("una unit de codigo anterior al perfil se enruta a control hasta que un pla
     reasons: ["legacy-unit-without-profile: ningún planner declaró su perfil"] });
   const before = await delegateDeveloper(data.root, "LEGACY-UNIT");
   assert.equal(before.model, "opus");
-  assert.equal(before.launch_contract.routing.source, "legacy-conservative");
+  assert.equal(before.routing.source, "legacy-conservative");
 
   await updateAuthorizedUnit({ project: data.root, id: "LEGACY-UNIT", spec: { execution_profile: FIXTURE_EXECUTION_PROFILE }, reason: "El planner declara el perfil de una unit anterior" });
   const after = await delegateDeveloper(data.root, "LEGACY-UNIT", "codex");
   assert.equal(after.model, "gpt-5.6-terra");
-  assert.equal(after.launch_contract.routing.source, "declared");
+  assert.equal(after.routing.source, "declared");
 });
 
 test("una unit que no es de codigo conserva el tier de su rol y no lleva routing", async (t) => {
@@ -211,7 +211,7 @@ test("una unit que no es de codigo conserva el tier de su rol y no lleva routing
     writeSet: ["docs/flujo.md"], acceptance: ["El texto existe"], tests: ["node --version"] });
   const delegation = await delegateDeveloper(data.root, "DOCS-UNIT");
   assert.equal(delegation.model, "opus");
-  assert.equal(delegation.launch_contract.routing, undefined);
+  assert.equal(delegation.routing, undefined);
 });
 
 test("cambiar el contrato de una unit con perfil re-deriva lo observable", async (t) => {
@@ -279,7 +279,7 @@ test("los schemas instalados describen el perfil y el routing", async () => {
   assert.deepEqual(work.properties.execution_profile.properties.route.enum, ["execution", "control"]);
   assert.ok(work.properties.execution_profile.required.includes("justification"));
   const delegation = JSON.parse(await readFile(new URL("../templates/nilo/delegation.schema.json", import.meta.url), "utf8"));
-  assert.deepEqual(delegation.properties.launch_contract.properties.routing.properties.source.enum, ["declared", "legacy-conservative"]);
+  assert.deepEqual(delegation.properties.routing.properties.source.enum, ["declared", "legacy-conservative"]);
 });
 
 // 5.5.1 — las pruebas que acompañan al cambio no cuentan como otro módulo.
@@ -356,7 +356,7 @@ test("una unit con perfil 1.0.0 en disco sigue en control hasta que un planner l
   assert.equal(resolveExecutionRoute(read).route, "control");
   const before = await delegateDeveloper(data.root, "V10-UNIT");
   assert.equal(before.model, "opus");
-  assert.equal(before.launch_contract.routing.source, "declared");
+  assert.equal(before.routing.source, "declared");
 
   await updateAuthorizedUnit({ project: data.root, id: "V10-UNIT", spec: { execution_profile: FIXTURE_EXECUTION_PROFILE }, reason: "El planner declara el perfil de una unit anterior" });
   const declared = (await getWorkItem(data.root, "V10-UNIT")).item;
@@ -396,13 +396,13 @@ test("el lanzamiento nombra siempre el perfil nativo y sólo pasa model y effort
   const data = await fixture(); t.after(data.cleanup);
   await addAuthorizedWorkItem(unitInput(data.root, "NATIVE-BASIC"));
   await addAuthorizedWorkItem(unitInput(data.root, "NATIVE-CTRL", { executionProfile: { ...FIXTURE_EXECUTION_PROFILE, ambiguity: "high" } }));
-  const basica = (await delegateDeveloper(data.root, "NATIVE-BASIC")).launch_contract;
-  assert.deepEqual([basica.launcher, basica.native_profile, basica.thinking_policy], ["Agent", "nilo-developer", "required"]);
+  const basica = (await delegateDeveloper(data.root, "NATIVE-BASIC")).launch;
+  assert.equal(basica.tool, "Agent");
   assert.deepEqual(basica.arguments, { subagent_type: "nilo-developer", model: "sonnet", effort: "medium" });
-  const control = (await delegateDeveloper(data.root, "NATIVE-CTRL")).launch_contract;
+  const control = (await delegateDeveloper(data.root, "NATIVE-CTRL")).launch;
   assert.deepEqual(control.arguments, { subagent_type: "nilo-developer" }, "el frontmatter ya fija Opus high");
   // Codex no tiene perfiles nativos: recibe siempre modelo y esfuerzo.
-  assert.deepEqual((await delegateDeveloper(data.root, "NATIVE-BASIC", "codex")).launch_contract.arguments,
+  assert.deepEqual((await delegateDeveloper(data.root, "NATIVE-BASIC", "codex")).launch.arguments,
     { model: "gpt-5.6-terra", reasoning_effort: "medium" });
   // Sin el perfil nativo no hay a quién lanzar: se repone, no se cae a general-purpose.
   await rm(join(data.root, ".claude", "agents", "nilo-developer.md"));
@@ -420,8 +420,8 @@ test("una unit de código del agente UI/UX se delega, se reclama y abre su ciclo
   const session = await startAgentSession({ project: data.root, provider: "claude", sessionId: "s-ui", supportsSubagents: true, workItemId: "UI-UNIT" });
   const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id: "UI-UNIT", role: "ui-ux", agentId: "ui-1",
     mode: "sequential", objective: "Diseñar e implementar la pantalla de la unit." });
-  assert.deepEqual([delegation.model, delegation.thinking], ["opus", "max"], "el agente UI/UX no baja en una tarea básica");
-  assert.deepEqual(delegation.launch_contract.arguments, { subagent_type: "nilo-ui-ux" });
+  assert.deepEqual([delegation.model, delegation.effort], ["opus", "max"], "el agente UI/UX no baja en una tarea básica");
+  assert.deepEqual(delegation.launch, { tool: "Agent", arguments: { subagent_type: "nilo-ui-ux" } });
   assert.match(delegation.launch_prompt, /^Eres el ui-ux de la unit UI-UNIT\. Prompt: `\.Nilo\/prompts\/ui-ux\.md`\..*--role ui-ux/);
   const { startCodeRun } = await import("#execution/code-run");
   const { claimWorkItem } = await import("#work/claims");

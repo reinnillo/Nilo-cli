@@ -1,16 +1,15 @@
 # Guía: lanzar un subagente
 
-`delegation:add` devuelve `launch_prompt`, `launch_contract` y `brief_command`. Con ellos:
+`delegation:add` devuelve `launch_prompt`, `launch`, el `model` y el `effort` que tocan y, en una unit, su
+`brief_command`. Con ellos:
 
-- Crea el subagente con `launch_contract.arguments` exactamente como vienen: jamás dejes que herede el modelo
-  de la sesión. En Codex pasa también `reasoning_effort`.
-- `LAUNCH-NATIVE-PROFILE`: usa el tipo `nilo-<rol>`; su frontmatter fija modelo y esfuerzo. No lo cambies
-  por `general-purpose`. Si trae `model` y `effort`, la unit cambia el tier del rol: pásalos. Los perfiles
+- Crea el subagente con `launch.tool` y `launch.arguments` exactamente como vienen: jamás dejes que herede el
+  modelo de la sesión.
+- En Claude Code es `Agent` con el tipo nativo `nilo-<rol>`, cuyo frontmatter fija modelo y esfuerzo; no lo
+  cambies por `general-purpose`. Si trae `model` y `effort`, la unit cambia el tier del rol: pásalos. Los perfiles
   los instalan `init` y `upgrade`; si falta uno, `nilo agents:integration --apply` lo repone.
-- `LAUNCH-SPAWN-AGENT-EXACT`: `spawn_agent` con `model` y `reasoning_effort` exactos.
-- `LAUNCH-NO-ADAPTER`: no hay lanzador para este proveedor; no crees el subagente con valores heredados.
-- Con `thinking_policy: required`, si el runtime no puede aplicar el nivel de razonamiento, completa la
-  delegación como `BLOCKED` con `DELEGATION-MODEL-PROFILE-BLOCKED`.
+- En Codex es `spawn_agent` con `model` y `reasoning_effort`, siempre.
+- Si el runtime no puede aplicar el modelo o el esfuerzo, completa la delegación como `BLOCKED`.
 - Si no hay subagentes, informa `DELEGATION-BLOCKED` en una línea; no simules la delegación ni lo conviertas
   en una pregunta al propietario.
 - Pasa `launch_prompt` como instrucción del subagente, sin añadirle tu contexto. Empieza con
@@ -18,8 +17,9 @@
   su `agent_id`, la identidad con la que registra, su `brief_command` (`nilo brief --role ROL --id UNIT`) y el
   objetivo. No reclames la unit por él. El brief le da lo que necesita y le dice cómo pedir lo que omitió.
   Si escribe sin reclamar, el gate le rechaza la edición con el `nilo claim` exacto.
-- La sesión delega cualquier unit de su initiative; para otra initiative, abre su sesión
-  (`DELEGATION-OUTSIDE-SESSION` trae el comando).
+- La sesión que abre el hook de SessionStart delega cualquier unit. En Claude Code no copies credenciales: el
+  hook completa el `--session-id` de `delegation:add`, y en el subagente su `--agent-id`, `--claim-id`,
+  `--delegation-id` y `--planning-context`.
 - La auditoría de código se delega por bloque, a un solo auditor: `nilo delegation:add --session-id ID --block
   INITIATIVE/B-000 --role auditor ...`. La delegación cubre sus units, su `launch_prompt` reclama el bloque
   (`claim --block`) y trae el brief de cada unit, y se completa al cerrar la última.

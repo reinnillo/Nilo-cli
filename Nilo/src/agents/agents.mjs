@@ -29,14 +29,14 @@ const HISTORICAL_ROLES = new Set([...DELEGATE_ROLE_IDS, ...RETIRED_ROLE_IDS]);
  * La capacidad era una auto-declaración que fallaba cerrada: sin
  * `--supports-subagents` la sesión quedaba en `false`, y un agente prudente no
  * la pasaba aunque tuviera `Agent`. Un proveedor con lanzador en
- * `delegationLaunchContract` la tiene por defecto; `--without-subagents` es la
+ * `LAUNCHERS` la tiene por defecto; `--without-subagents` es la
  * declaración honesta de un runtime que no la expone.
  */
 export function providerSupportsSubagents(provider, { supportsSubagents, withoutSubagents } = {}) {
   if (supportsSubagents && withoutSubagents) throw new Error("session no puede mezclar supports-subagents y without-subagents");
   if (withoutSubagents) return false;
   if (supportsSubagents) return true;
-  return delegationLaunchContract({ provider }).launcher !== null;
+  return Object.hasOwn(LAUNCHERS, provider);
 }
 
 export async function startAgentSession({ project = ".", provider = "generic", sessionId = randomUUID(), supportsSubagents, withoutSubagents, workItemId, planningContext } = {}) {
@@ -158,56 +158,25 @@ function assertDelegationModel(profile, requested) {
   return profile.model;
 }
 
+/** El lanzador de subagentes de cada proveedor; uno sin entrada no los crea. */
+export const LAUNCHERS = Object.freeze({ claude: "Agent", codex: "spawn_agent" });
+
 /**
- * `delegation:add` no puede invocar herramientas del proveedor por sí mismo,
- * pero sí puede entregar un contrato ejecutable al orchestrator. Este objeto es
- * la única fuente para construir la llamada de lanzamiento; nunca se debe
- * sustituir por el default de la sesión.
- *
- * En Claude el lanzamiento usa siempre el tipo nativo del rol (M3, 14.0.0): su
- * frontmatter fija el modelo y el esfuerzo del rol, y sólo cuando la unit cambia
- * el tier (una tarea básica que baja, o el auditor que sube al trabajo que
- * juzga) se pasan `model` y `effort`. Hasta 13.x el perfil nativo era opt-in y
- * el camino genérico no podía fijar el esfuerzo.
+ * La llamada exacta con la que el orchestrator crea el subagente (S3, 14.0.0):
+ * la herramienta y sus argumentos, sin nada que interpretar. En Claude es
+ * siempre el tipo nativo del rol (M3), cuyo frontmatter fija modelo y esfuerzo:
+ * `model` y `effort` sólo viajan cuando la unit cambia el tier. Codex no tiene
+ * perfiles nativos y los recibe siempre. Hasta 13.x esto era un
+ * `launch_contract` con su política de razonamiento, su texto de instrucción y
+ * un código `LAUNCH-*` por caso, que el orchestrator tenía que leer.
  */
-export function delegationLaunchContract(profile, { routing = null } = {}) {
-  const common = {
-    required_model: profile.model,
-    required_thinking: profile.thinking,
-    default_model_forbidden: true,
-    on_unavailable: "DELEGATION-MODEL-PROFILE-BLOCKED",
-    // Por qué esta unit se lanzó en este tier: la señal que la llevó a
-    // rutina o a control, no sólo el resultado.
-    ...(routing ? { routing } : {}),
-  };
+export function delegationLaunch(profile) {
   if (profile.provider === "claude") {
-    const override = profile.tier_reason ? { model: profile.model, effort: profile.thinking } : {};
-    return {
-      ...common,
-      thinking_policy: "required",
-      launcher: "Agent",
-      arguments: { subagent_type: nativeProfileName(profile.role), ...override },
-      native_profile: nativeProfileName(profile.role),
-      instruction: profile.tier_reason
-        ? "Lanza el subagente Nilo nombrado con model y effort exactos: esta unit cambia el tier del rol. No lo reemplaces por general-purpose."
-        : "Lanza el subagente Nilo nombrado. Su frontmatter fija model y effort; no lo reemplaces por general-purpose ni pases otros.",
-    };
+    return { tool: LAUNCHERS.claude, arguments: { subagent_type: nativeProfileName(profile.role),
+      ...(profile.tier_reason ? { model: profile.model, effort: profile.thinking } : {}) } };
   }
-  if (profile.provider === "codex") {
-    return {
-      ...common,
-      thinking_policy: "required",
-      launcher: "spawn_agent",
-      arguments: { model: profile.model, reasoning_effort: profile.thinking },
-      instruction: "Lanza spawn_agent con model y reasoning_effort exactos; no omitas ninguno ni dependas de los valores heredados.",
-    };
-  }
-  return {
-    ...common,
-    launcher: null,
-    arguments: {},
-    instruction: "No hay adaptador de lanzamiento para este proveedor; no crees el subagente con valores heredados.",
-  };
+  if (profile.provider === "codex") return { tool: LAUNCHERS.codex, arguments: { model: profile.model, reasoning_effort: profile.thinking } };
+  return null;
 }
 
 export async function createDelegation({ project = ".", sessionId, id, planningContext, block: blockRef, role, agentId, mode = "background", objective = "", model } = {}) {
@@ -293,9 +262,10 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
     write_set: block ? block.write_set : item?.write_set ?? [],
     role_profile: roleProfile,
     model: resolvedModel,
-    thinking: roleProfile.thinking,
+    effort: roleProfile.thinking,
     launch_prompt: launchPrompt,
-    launch_contract: { ...delegationLaunchContract({ ...roleProfile, model: resolvedModel }, { routing }), prompt: launchPrompt },
+    launch: delegationLaunch({ ...roleProfile, model: resolvedModel }),
+    ...(routing ? { routing } : {}),
     ...(planningContext === undefined ? {} : { planning_projection: await buildPlanningProjection(root, planningContext) }),
     status: "DISPATCHED",
     dispatched_at: new Date().toISOString(),
@@ -344,7 +314,7 @@ function unitTierSignals(item) {
  */
 function delegationBlocked(session) {
   const prefix = `DELEGATION-BLOCKED provider=${session.provider} capability=subagents`;
-  const launcher = delegationLaunchContract({ provider: session.provider }).launcher;
+  const launcher = Object.hasOwn(LAUNCHERS, session.provider) ? LAUNCHERS[session.provider] : null;
   const message = launcher
     ? `${prefix}: esta sesión se abrió sin subagentes y ${session.provider} los crea con ${launcher}. Abre una sesión nueva (el hook de SessionStart la abre con subagentes) y delega desde ella. No es una decisión del propietario.`
     : `${prefix}: ${session.provider} no tiene lanzador de subagentes; hace falta un runtime de la familia ${PROVIDER_IDS.join(" o ")}. Informa el bloqueo en una línea: no es una decisión del propietario.`;
