@@ -5,14 +5,13 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { outsideProject } from "#core/project-boundary";
 import { getWorkItem, listWorkItems } from "#work/work-items";
-import { briefFlash, startFlash } from "#work/flash";
 import { writeDecision } from "#work/reservations";
 import { addAuthorizedWorkItem, updateAuthorizedUnit } from "./support/planning.mjs";
 import { ecosystemFixture } from "./support/ecosystem.mjs";
 import { CODE_UNIT } from "./support/code-cycle.mjs";
 
 /**
- * El límite del repo (L1, 11.0.0): una unit, su `code_unit` y un flash sólo
+ * El límite del repo (L1, 11.0.0): una unit y su `code_unit` sólo
  * escriben en su proyecto. La familia de rutas es la de cualquier escritor: una
  * relativa que sale con `..`, una absoluta de un hermano, una absoluta del propio
  * repo, `./x` y una con `..` que vuelve dentro. Leer el ecosistema sigue
@@ -90,27 +89,9 @@ test("una unit que ya escribía fuera antes de 11.0.0 se sigue leyendo", async (
   assert.equal((await listWorkItems(project)).length, 1);
 });
 
-test("flash:brief rechaza rutas fuera del proyecto y guarda las de dentro relativas y normalizadas", async (t) => {
-  const { paths, cleanup } = await eco(); t.after(cleanup);
-  const project = paths["service-a"];
-  const git = (args) => execFileSync("git", args, { cwd: project, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  git(["init"]); git(["config", "user.email", "h@e.invalid"]); git(["config", "user.name", "H"]);
-  await mkdir(join(project, "src"), { recursive: true });
-  await writeFile(join(project, "src", "precio.mjs"), "export const precio = 1;\n");
-  git(["add", "."]); git(["commit", "-m", "baseline"]);
-  const { id } = await startFlash({ project, request: "El checkout cobra mal el IVA: urge corregirlo hoy mismo" });
-  const brief = { agentId: "orq-1", instruction: "Aplicar el IVA reducido donde corresponde", test: 'node -e "process.exit(0)"', deploy: 'node -e "process.exit(0)"' };
-  for (const outside of [["../rrhh/precio.mjs"], ["src/../../rrhh/x.mjs"], [join(paths.rrhh, "x.mjs")]]) {
-    await assert.rejects(briefFlash({ project, id, ...brief, paths: outside }),
-      (error) => /^WRITE-OUTSIDE-PROJECT: flash:brief --path/.test(error.message) && /\(servicio rrhh\)/.test(error.message), JSON.stringify(outside));
-  }
-  const flash = await briefFlash({ project, id, ...brief, paths: [join(project, "src", "precio.mjs"), "./src/a.mjs", "src/../lib/b.mjs"] });
-  assert.deepEqual(flash.brief.paths, ["lib/b.mjs", "src/a.mjs", "src/precio.mjs"]);
-});
-
 // C2 (#86): los proyectos se anidan. Desde una raíz que es proyecto, un servicio
 // hijo o un repo Git anidado son otro repo aunque estén bajo ella.
-test("una ruta dentro de un repo anidado bajo el proyecto es de otro repo: work:add, el gate y flash:brief la rechazan", async (t) => {
+test("una ruta dentro de un repo anidado bajo el proyecto es de otro repo: work:add y el gate la rechazan", async (t) => {
   const { root, cleanup } = await ecosystemFixture([{ dir: ".", name: "ITResolve" }, { dir: "RRHH", name: "RRHH" }], { prefix: "nilo-nested-" });
   t.after(cleanup);
   await mkdir(join(root, "vendor", "lib", ".git"), { recursive: true });
@@ -133,7 +114,4 @@ test("una ruta dentro de un repo anidado bajo el proyecto es de otro repo: work:
     assert.match(verdict.reason, /^WRITE-OUTSIDE-PROJECT: /, path);
   }
   assert.equal((await writeDecision(root, join(root, "src", "x.mjs"), { record: true })).decision, "allow");
-  const { id } = await startFlash({ project: root, request: "El checkout cobra mal el IVA: urge corregirlo hoy mismo" });
-  await assert.rejects(briefFlash({ project: root, id, agentId: "orq-1", instruction: "Aplicar el IVA reducido donde corresponde",
-    paths: ["RRHH/precio.mjs"], test: 'node -e "process.exit(0)"', deploy: 'node -e "process.exit(0)"' }), /WRITE-OUTSIDE-PROJECT: .*\(servicio rrhh\)/);
 });

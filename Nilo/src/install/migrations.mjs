@@ -21,6 +21,7 @@ import { CANONICAL_CONFIG, HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, integration
 import { agentIntegrationStatus, syncAgentIntegration } from "#agents/hooks";
 import { openUnitsWritingOutside } from "#install/release-11-migration";
 import { config13, release13Archive } from "#install/release-13-migration";
+import { release15Archive } from "#install/release-15-migration";
 import { retiredWatchFiles } from "#install/release-12-migration";
 import { scmMigration } from "#install/release-12-1-migration";
 import { strayHarnessDirectories } from "#install/release-12-2-migration";
@@ -483,9 +484,13 @@ export async function planUpgrade({ project = "." } = {}) {
     for (const entry of archive.targets) targets.push(target(installation.root, entry.relative_path, entry.content, "runtime-state", installation.label));
     legacy13.push({ ...installation, ...archive });
   }
+  // 15.0.0: lo que retira el flujo único se archiva en `.Nilo/runtime/legacy-15/`.
+  const legacy15 = await release15Archive(discovery.project);
+  for (const entry of legacy15.targets) targets.push(target(discovery.project, entry.relative_path, entry.content, "runtime-state"));
   // 12.0.0 (G1): los ficheros del vigilante del relevo, que ya no existe.
   const retirements = [...await retiredRoleFiles(discovery.project), ...await retiredWatchFiles(discovery.project), ...stray.retirements,
-    ...legacy13.flatMap(({ label, root: owner, retirements: retired }) => retired.map((entry) => ({ label, root: owner, ...entry })))];
+    ...legacy13.flatMap(({ label, root: owner, retirements: retired }) => retired.map((entry) => ({ label, root: owner, ...entry }))),
+    ...legacy15.retirements.map((entry) => ({ label: "project", root: discovery.project, ...entry }))];
   // Lo que el upgrade escribe del almacén de trabajo queda en su diario, y un
   // proyecto sin diario (anterior a 10.0.0) lo adopta tal como queda (I1, 10.0.0).
   const work = ".Nilo/work/";
@@ -524,13 +529,14 @@ export async function planUpgrade({ project = "." } = {}) {
     ...(unitStates.length ? { unit_states: unitStates } : {}),
     ...(legacy13.some((entry) => entry.archived.length) ? { legacy_13: Object.fromEntries(legacy13.filter((entry) => entry.archived.length)
       .map((entry) => [entry.label, entry.archived])) } : {}),
+    ...(legacy15.report ? { legacy_15: legacy15.report } : {}),
     ...configReport,
     ...(scm ? { scm: scm.report } : {}),
     ...(stray.report.removed.length ? { stray_harness: stray.report } : {}),
     ...(writingOutside.length ? { units_writing_outside: { units: writingOutside,
       next: "no se reclaman ni se lanzan: el planner las replanifica con nilo work:update (write_set dentro del repo) y pide lo del otro servicio con nilo request:send" } } : {}),
     workspace_regenerated: workspaceRegenerated, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements, _preserved: preserved,
-    _directories: [...stray.directories, ...legacy13.flatMap((entry) => entry.label === "project" ? entry.directories : [])], _journaled: journal.journaled, _requestsJournaled: requests.journaled };
+    _directories: [...stray.directories, ...legacy13.flatMap((entry) => entry.label === "project" ? entry.directories : []), ...legacy15.directories], _journaled: journal.journaled, _requestsJournaled: requests.journaled };
 }
 
 async function assertQueueSnapshot(plan) {

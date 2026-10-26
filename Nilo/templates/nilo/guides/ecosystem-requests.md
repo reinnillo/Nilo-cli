@@ -3,7 +3,7 @@
 - Lo que hay que construir en otro servicio del ecosistema se le pide; no se escribe en su repo. Cada servicio
   gobierna su código con sus claims, su planner y sus auditorías. `nilo ecosystem:services` dice qué servicios
   hay (también la raíz del ecosistema y los anidados), su id y si admiten peticiones (Nilo 10.1.0 o posterior).
-- Una unit sólo escribe en su repo: un `write_set`, un `code_unit` o un `flash:brief --path` fuera de él, o dentro
+- Una unit sólo escribe en su repo: un `write_set` o un `code_unit` fuera de él, o dentro
   de un repo anidado, es `WRITE-OUTSIDE-PROJECT`; el gate niega editarlo, y el runner sólo monta un hermano
   `read-only`. Leerlo (`read_set`) sí se puede. Una unit anterior a 11.0.0 que escribía en otro servicio queda
   `UNIT-WRITES-OUTSIDE-PROJECT` en `next`: el planner la replanifica con `nilo work:update` (su `write_set` dentro

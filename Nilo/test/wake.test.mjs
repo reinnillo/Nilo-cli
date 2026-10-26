@@ -13,7 +13,6 @@ import { readPresence } from "#agents/relay-state";
 import { holdPrompt, readHeld } from "#agents/context-gate";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { claimWorkItem } from "#work/claims";
-import { startFlash } from "#work/flash";
 
 /**
  * El despertar (W1, 10.1.0): tras request:send, el hook de la sesión emisora
@@ -201,7 +200,7 @@ test("la sesión despertada recibe la petición con su primer mensaje aunque arr
   assert.doesNotMatch(plain.hookSpecificOutput?.additionalContext ?? "", /nilo-peticion/);
 });
 
-test("next da el paso de la petición antes de una unit nueva, pero no antes de una en curso ni de un flash", async (t) => {
+test("next da el paso de la petición antes de una unit nueva, pero no antes de una en curso", async (t) => {
   const { paths } = await eco(t);
   const sent = await sendRequest({ project: paths.billing, to: "core-data", spec: SPEC });
   // Cola vacía: la petición es el paso.
@@ -220,10 +219,6 @@ test("next da el paso de la petición antes de una unit nueva, pero no antes de 
   await claimWorkItem({ project: paths.core, id: ready.id, owner: "planner-1", role: "planner", ttlSeconds: 600 });
   next = await nextAction({ project: paths.core });
   assert.notEqual(next.next.command, `nilo request:show --id ${sent.id}`);
-  // Y un flash abierto va antes que todo.
-  await startFlash({ project: paths.core, request: "Arreglar el login caído ya" });
-  next = await nextAction({ project: paths.core });
-  assert.match(next.next.command, /flash/);
   // Aceptada, deja de pedir atención.
   await acceptRequest({ project: paths.core, id: sent.id, units: [ready.id] });
   assert.ok(!(await nextAction({ project: paths.core })).requests.inbound.some((entry) => entry.status === "SENT"));

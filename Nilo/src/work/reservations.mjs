@@ -10,7 +10,6 @@ import { withLock } from "#core/lock";
 import { pathMatchesPattern, pathsOverlap } from "#execution/code-unit";
 import { unitFile } from "#work/unit-ref";
 import { listWorkItems } from "#work/work-items";
-import { flashWritable, openFlashes } from "#work/flash";
 import { isOwnerAuthorityPath } from "#governance/owner-profile";
 import { WORK_STORE_DRAFTS, isStorePath, isWorkStorePath } from "#work/store-journal";
 import { REQUEST_STORE } from "#work/request-store";
@@ -262,9 +261,6 @@ export async function writeDecision(root, relativePath, { agentId = null, record
   }
   // El propio estado del arnés no es producto: reservarlo dejaría al flujo sin poder registrar nada.
   if (path.startsWith(".Nilo/") || path.startsWith(".claude/")) return { decision: "allow", reason: "estado del harness" };
-  // Un flash que se está codeando abre sus rutas: la urgencia no espera a un claim (X3, 8.0.0).
-  const flash = (await openFlashes(root)).find((entry) => flashWritable(entry, path));
-  if (flash) return { decision: "allow", reason: `dentro de las rutas del flash ${flash.id}, que se está codeando` };
 
   const units = await agentUnits(root, agentId);
   // La interfaz es del agente UI/UX (R2, 14.0.0): sólo la escribe quien trabaja una unit suya.

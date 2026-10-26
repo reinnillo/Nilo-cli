@@ -2,7 +2,7 @@ import { access } from "node:fs/promises";
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 
 /**
- * El límite del repo (L1, 11.0.0): una unit, su `code_unit`, un flash y el gate
+ * El límite del repo (L1, 11.0.0): una unit, su `code_unit` y el gate
  * de escritura sólo escriben dentro del proyecto. Hasta 11.0.0 el alcance de
  * escritura de una unit era el ecosistema (`ecosystem_root`), así que una unit
  * de A podía escribir en B fuera de los claims, el diario y las auditorías de B,

@@ -5,7 +5,6 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { unitKey } from "#work/unit-ref";
 import { getWorkItem, listWorkItems, outsideWriteRetention, unitWriteOutsideProblem } from "#work/work-items";
 import { gatePhase, listHumanGates, readHumanGate, unitHolds } from "#work/human-gate";
-import { flashStep, openFlashes } from "#work/flash";
 import { liveReservations, reservationCovers, writeDecision } from "#work/reservations";
 import { launchBatch } from "#work/launch";
 import { listClaims } from "#work/claims";
@@ -879,7 +878,6 @@ const COMMAND_GUIDES = Object.freeze([
   [/^nilo code:block:(?:audit|show)\b/, "audit"],
   [/^nilo human-gate:/, "human-gate"],
   [/^nilo deploy\b/, "deploy"],
-  [/^nilo flash:/, "flash"],
   [/^nilo request:/, "ecosystem-requests"],
   [/^nilo delegation:add\b/, "delegation-launch"],
   [/^nilo (?:claim|release) /, "claim-handoff"],
@@ -1216,11 +1214,6 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   if (deploy?.blocker) blockers.push(deploy.blocker);
   if (deploy?.step) step = deploy.step;
 
-  // Un flash abierto va primero (X5, 8.0.0): es una urgencia del propietario y
-  // su siguiente paso no espera a nadie. El resto sigue cuando termine.
-  const flashes = await openFlashes(root);
-  const flashFirst = flashes.map((flash) => ({ flash, step: flashStep(flash) })).find((entry) => entry.step);
-  if (flashFirst) step = flashFirst.step;
   const guided = withGuides(step, blockers);
   // Lo que el propietario tiene que decidir, por adelantado: el orchestrator lo
   // pregunta en lote en cuanto esté presente (H3), sin parar el resto.
@@ -1231,8 +1224,6 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     ...(awaitingRequests.size ? { awaiting_requests: Object.fromEntries(awaitingRequests) } : {}),
     ...await inFlight(root, open, { claims, agents, initiativeOf, blockStates: blocks.blockOfUnit }),
     ...(await unownedChanges(root) ?? {}),
-    ...(flashFirst ? { flash: { id: flashFirst.flash.id, status: flashFirst.flash.status, request: flashFirst.flash.requested.text,
-      open: flashes.map((flash) => flash.id) } } : {}),
     ...(gates.pending ? { human_gate: { pending: gates.pending, initiatives: gates.initiatives.map((entry) => entry.initiative_id),
       command: "nilo human-gate:list", guide: "human-gate" } } : {}),
     ...(restructure.length ? { restructure } : {}),

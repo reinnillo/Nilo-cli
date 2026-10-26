@@ -80,20 +80,31 @@ async function filesUnder(root, relativeDirectory) {
  * cual estaba.
  */
 export async function release13Archive(root, { configBytes = null } = {}) {
+  return archiveRetired(root, { archiveDirectory: LEGACY_ARCHIVE_13, directories: RETIRED_DIRECTORIES, files: RETIRED_FILES,
+    harnessFiles: RETIRED_HARNESS_FILES, configBytes });
+}
+
+/**
+ * El archivo de lo que retira una versión: el contenido de `directories` y
+ * `files` pasa byte a byte a `archiveDirectory` (con su ruta bajo `.Nilo/`) y
+ * sale de su sitio; `harnessFiles`, que instalaba el producto, se retira sin
+ * archivar. Lo usan las migraciones de 13.0.0 y 15.0.0.
+ */
+export async function archiveRetired(root, { archiveDirectory, directories = [], files = [], harnessFiles = [], configBytes = null }) {
   const targets = [];
   const retirements = [];
   const archived = [];
   const archive = async (path, bytes = null) => {
     const original = normalized(relative(root, path));
-    targets.push({ relative_path: `${LEGACY_ARCHIVE_13}/${original.replace(/^\.Nilo\//, "")}`, content: bytes ?? await readFile(path) });
+    targets.push({ relative_path: `${archiveDirectory}/${original.replace(/^\.Nilo\//, "")}`, content: bytes ?? await readFile(path) });
     if (!bytes) retirements.push({ relative_path: original, path });
     archived.push(original);
   };
-  for (const directory of RETIRED_DIRECTORIES) for (const path of await filesUnder(root, directory)) await archive(path);
-  for (const file of RETIRED_FILES) if (await exists(join(root, file))) await archive(join(root, file));
+  for (const directory of directories) for (const path of await filesUnder(root, directory)) await archive(path);
+  for (const file of files) if (await exists(join(root, file))) await archive(join(root, file));
   if (configBytes) await archive(join(root, ".Nilo", "config.json"), configBytes);
-  for (const file of RETIRED_HARNESS_FILES) if (await exists(join(root, file))) retirements.push({ relative_path: file, path: join(root, file) });
-  return { targets, retirements, archived, directories: RETIRED_DIRECTORIES };
+  for (const file of harnessFiles) if (await exists(join(root, file))) retirements.push({ relative_path: file, path: join(root, file) });
+  return { targets, retirements, archived, directories };
 }
 
 const VALIDATION_FIELDS = Object.freeze(["id", "category", "scope", "command", "cwd"]);
@@ -132,6 +143,8 @@ export function config13(config, canonical) {
     security_adversary: canonical.securityAdversary,
     // Las rutas de interfaz son del proyecto (R2, 14.0.0).
     ...(config.ui ? { ui: config.ui } : {}),
+    // Y su despliegue (F3, 15.0.0).
+    ...(config.deploy ? { deploy: config.deploy } : {}),
   };
   const report = {
     ...(config.execution?.isolation === "docker" ? { isolation: { from: "docker", to: "host",

@@ -35,7 +35,6 @@ import { recordRoleOutcome } from "#work/history";
 import { readHistory } from "#work/history-store";
 import { answerHumanGate, declareQuestions, listHumanGates } from "#work/human-gate";
 import { recordRoleDecision } from "#work/role-decision";
-import { auditFlash, briefFlash, commitFlash, deliverFlash, deployFlash, listFlashes, showFlash, startFlash, verifyFlash } from "#work/flash";
 import { collectMetrics } from "#runtime/metrics";
 import { acceptFindingLimitation, createFinding, listFindings, resolveFinding, verifyFindings } from "#governance/findings";
 import { addQualityValidation, listQualityValidations, removeQualityValidation } from "#quality/quality-validations";
@@ -426,30 +425,6 @@ Uso:
     N son los FAIL de auditoria que admite el developer (1 a 3, por defecto 3). Agotados, entra el debugger;
     si tampoco lo resuelve, el run termina FAILED y la unit va al planner con los hallazgos y el diagnostico.
   nilo code:run:show --id ID [--project PATH]
-  nilo flash:start --request TEXT [--requested-by NAME] [--project PATH]
-    Modo flash: una urgencia del propietario que no puede esperar al flujo normal. Abre FLASH-NNN; la peticion
-    autoriza desplegar sin commit ni push, y la revision posterior (planner, auditor, commit) es obligatoria.
-    Todo queda en .Nilo/work/flash/FLASH-NNN.md para retomarlo con el flujo normal.
-  nilo flash:brief --id FLASH-NNN --agent-id ID --instruction TEXT --path PATH --test COMMAND --deploy COMMAND [--project PATH]
-    La investigacion hecha indicacion para el developer: que codear, en que rutas (--path, repetible), la
-    prueba especifica y el comando de despliegue del proyecto. Abre la primera ronda de codigo.
-  nilo flash:deliver --id FLASH-NNN --agent-id ID --summary TEXT [--project PATH]
-    El developer entrega: solo cuenta lo que cambio dentro de las rutas del brief (fuera, FLASH-OUT-OF-SCOPE).
-    La prueba especifica corre en el host; en verde queda READY_TO_DEPLOY con la huella de lo probado.
-  nilo flash:deploy --id FLASH-NNN --agent-id ID --apply [--project PATH]
-    El orchestrator ejecuta el comando de despliegue del brief, sin commit ni push. Si el arbol cambio tras la
-    prueba (FLASH-TREE-CHANGED) no despliega y vuelve a codearse.
-  nilo flash:verify --id FLASH-NNN --agent-id ID --verdict OK|ISSUES --notes TEXT [--project PATH]
-    El planner verifica lo desplegado. Con OK el flash pasa a IN_REVIEW, para el auditor; con ISSUES abre otra
-    ronda de codigo. El flash no abre units: su verificacion y su auditoria viven en su registro.
-  nilo flash:audit --id FLASH-NNN --agent-id ID --verdict PASS|FAIL --notes TEXT [--project PATH]
-    El auditor, que no codeo ninguna ronda, juzga el cambio. Con FAIL vuelve al developer y, tras redesplegar,
-    directamente al auditor.
-  nilo flash:commit --id FLASH-NNN --agent-id ID --apply [--project PATH]
-    Con el PASS, commitea solo lo que se probo y desplego, lo pushea y cierra el flash. Sin push
-    sigue APPROVED y repetirlo solo reintenta el push.
-  nilo flash:show --id FLASH-NNN [--project PATH]
-  nilo flash:list [--open] [--project PATH]
   nilo guide [TEMA] [--project PATH]
     Imprime el procedimiento de un momento del ciclo (.Nilo/guides/TEMA.md, o la del paquete si falta).
     next lo nombra en guide cuando el estado lo pide. Sin TEMA, lista las guias.
@@ -535,7 +510,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--renew-claim": "renewClaim",
   "--record": "record", "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--rebuild": "rebuild",
-  "--on": "on", "--off": "off", "--remove": "remove", "--open": "open",
+  "--on": "on", "--off": "off", "--remove": "remove",
 });
 
 /**
@@ -669,6 +644,11 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "agents:profiles:sync": "los perfiles nativos .claude/agents/nilo-<rol>.md los instalan init y nilo upgrade --apply, y los repone nilo agents:integration --apply",
   ...Object.fromEntries(["security:authorize", "security:verify", "--security-authorization", "--authorized-by", "--environment", "--expires-at", "--target"].map((name) => [name,
     "la prueba activa del agente hack la autoriza el propietario en el Human-Gate de la initiative, sin recibo: su claim (nilo claim --role hack) la exige y, si falta, Nilo añade la pregunta y la unit espera"])),
+}, "15.0.0": {
+  ...Object.fromEntries(["flash:start", "flash:brief", "flash:deliver", "flash:deploy", "flash:verify", "flash:audit", "flash:commit", "flash:show",
+    "flash:list"].map((command) => [command, "hay un solo flujo: un pedido de una unit lo escribe el orchestrator (nilo work:add --from PATH) y va "
+      + "al developer y al auditor sin planner, y lo aprobado se despliega después del juez (nilo deploy:config, nilo deploy); los flashes "
+      + "que había los archivó nilo upgrade --apply en .Nilo/runtime/legacy-15"])),
 } });
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
@@ -734,11 +714,6 @@ function parseArgs(args) {
     else if (arg === "--choice") options.choice = args[++index];
     else if (arg === "--other") options.other = args[++index];
     else if (arg === "--note") options.note = args[++index];
-    else if (arg === "--request") options.request = args[++index];
-    else if (arg === "--requested-by") options.requestedBy = args[++index];
-    else if (arg === "--instruction") options.instruction = args[++index];
-    else if (arg === "--deploy") options.deploy = args[++index];
-    else if (arg === "--notes") options.notes = args[++index];
     else if (arg === "--decision") options.decision = args[++index];
     else if (arg === "--context-tokens") options.contextTokens = Number(args[++index]);
     else if (arg === "--context-limit") options.contextLimit = Number(args[++index]);
@@ -791,7 +766,6 @@ function parseArgs(args) {
     else if (arg === "--backup") options.backup = args[++index];
     else if (arg === "--tokens") options.tokens = Number(args[++index]);
     else if (arg === "--cost") options.cost = Number(args[++index]);
-    else if (arg === "--verdict") options.verdict = args[++index];
     else if (arg === "--finding-id") options.findingId = args[++index];
     else if (arg === "--classification") options.classification = args[++index];
     else if (arg === "--summary") options.summary = args[++index];
@@ -1576,35 +1550,6 @@ export async function runCli(args) {
   }
 
   // La guía es texto para leer, no un documento: se imprime tal cual.
-  if (command === "flash:start") {
-    printJson(await startFlash({ project: options.project, request: options.request, requestedBy: options.requestedBy }));
-    return;
-  }
-  if (command === "flash:brief") {
-    printJson(await briefFlash({ project: options.project, id: options.id, agentId: options.agentId, instruction: options.instruction,
-      paths: options.paths, test: options.tests.at(-1), deploy: options.deploy }));
-    return;
-  }
-  if (command === "flash:deliver") {
-    printJson(await deliverFlash({ project: options.project, id: options.id, agentId: options.agentId, summary: options.summary }));
-    return;
-  }
-  if (command === "flash:deploy") {
-    printJson(await deployFlash({ project: options.project, id: options.id, agentId: options.agentId, apply: Boolean(options.apply) }));
-    return;
-  }
-  if (command === "flash:verify" || command === "flash:audit") {
-    const review = command === "flash:verify" ? verifyFlash : auditFlash;
-    printJson(await review({ project: options.project, id: options.id, agentId: options.agentId, verdict: options.verdict, notes: options.notes }));
-    return;
-  }
-  if (command === "flash:commit") {
-    printJson(await commitFlash({ project: options.project, id: options.id, agentId: options.agentId, apply: Boolean(options.apply) }));
-    return;
-  }
-  if (command === "flash:show") { printJson(await showFlash({ project: options.project, id: options.id })); return; }
-  if (command === "flash:list") { printJson(await listFlashes({ project: options.project, open: Boolean(options.open) })); return; }
-
   if (command === "guide") {
     const guide = await readGuide({ project: options.project, topic: options.positional });
     if (guide.content) process.stdout.write(guide.content);
