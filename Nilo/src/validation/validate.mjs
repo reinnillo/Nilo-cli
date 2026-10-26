@@ -13,7 +13,6 @@ import { currentHumanGate, renderHandoff } from "#work/handoff";
 import { isActiveStatus, selectCurrent } from "#work/unit-states";
 import { verifyFindings } from "#governance/findings";
 import { agentRuntimeDoctor } from "#agents/agents";
-import { storageDoctor } from "#runtime/storage";
 import { executionDoctor } from "#execution/execution";
 
 function check(condition, id, detail, errors) {
@@ -158,13 +157,6 @@ export async function validateProject(project = ".", { scope = "global-health" }
     const agents = await agentRuntimeDoctor(root);
     errors.push(...agents.errors.map((error) => `agent-runtime: ${error}`));
   } catch (error) { errors.push(`agent-runtime: ${error.message}`); }
-  if (config.signal_storage) {
-    try {
-      const storage = await storageDoctor({ project: root });
-      errors.push(...storage.errors.map((error) => `storage: ${error}`));
-      warnings.push(...storage.warnings.map((warning) => `storage: ${warning}`));
-    } catch (error) { errors.push(`storage: ${error.message}`); }
-  }
 
   if (new Set(["2.0.0", "2.0.1", "2.0.2", "2.1.0"]).has(config.schema_version)) {
     try {

@@ -58,17 +58,6 @@ async function retiredRoleFiles(root) {
   return retirements;
 }
 
-async function storageConfig(path, scope) {
-  const current = (await exists(path)) ? await readJson(path) : {};
-  return { ...current, schema_version: TARGET_VERSION, scope,
-    intake: { enabled: true, max_signal_bytes: 1048576, deduplication: "stable-fingerprint", trust_assignment: "harness-untrusted", ...(current.intake ?? {}) },
-    investigation: { mode: "deterministic-read-only", max_scan_files: 2000, raw_content_in_context: false, ...(current.investigation ?? {}) },
-    limits: { max_records_per_run: 100, max_projects_per_run: 100, max_directories_per_run: 5000,
-      max_queue_entries_per_run: 1000, max_bytes_per_run: 10485760, deadline_ms: 30000, ...(current.limits ?? {}) },
-    automation: { enabled: false, interval_seconds: 60, ...(current.automation ?? {}) },
-    retention: { resolved_days: 90, raw_evidence_days: 30, ...(current.retention ?? {}) } };
-}
-
 // El auto-test del Harness sólo tiene sentido en el propio repositorio del
 // Harness. Sembrarlo en cualquier proyecto migrado planta una validación de
 // categoría e2e cuyo comando no existe allí, y como la selección del plan es
@@ -125,16 +114,6 @@ function transformConfig(config, { seedHarnessSelfTest = false } = {}) {
         no_new_privileges: true, cap_drop_all: true, ...(config.execution?.runners?.docker ?? {}) }).docker } }),
     connectors: { authority: "harness-only", unknown: "blocked", drift: "blocked", approval: "owner-required-expiring" },
   };
-}
-
-async function transformedIndex(path) {
-  if (!(await exists(path))) return { schema_version: TARGET_VERSION, updated_at: null, records: [] };
-  const index = await readJson(path);
-  return { ...index, schema_version: TARGET_VERSION, records: (index.records ?? []).map((entry) => {
-    const next = { ...entry, trust: entry.trust ?? "UNTRUSTED" };
-    if (next.summary !== undefined) { next.summary_sha256 = sha256(String(next.summary)); delete next.summary; }
-    return next;
-  }) };
 }
 
 async function transformedCatalog(path, scope) {
@@ -519,8 +498,6 @@ async function buildTargets(discovery, config, scm = null) {
     ...(scm?.records ?? []).map((record) => target(discovery.project, record.path, record.content, "runtime-state")),
     target(discovery.project, ".Nilo/schema/config.schema.json", await renderTemplate("nilo/config.schema.json", context)),
     target(discovery.project, ".Nilo/schema/knowledge.schema.json", await renderTemplate("nilo/knowledge.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/storage-record.schema.json", await renderTemplate("nilo/storage-record.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/storage-config.schema.json", await renderTemplate("nilo/storage-config.schema.json", context)),
     target(discovery.project, ".Nilo/schema/knowledge-catalog.schema.json", await renderTemplate("nilo/knowledge-catalog.schema.json", context)),
     target(discovery.project, ".Nilo/schema/knowledge-facts.schema.json", await renderTemplate("nilo/knowledge-facts.schema.json", context)),
     target(discovery.project, ".Nilo/schema/usage-event.schema.json", await renderTemplate("nilo/usage-event.schema.json", context)),
@@ -538,9 +515,6 @@ async function buildTargets(discovery, config, scm = null) {
     target(discovery.project, ".Nilo/schema/initiative-plan.schema.json", await renderTemplate("nilo/initiative-plan.schema.json", context)),
     target(discovery.project, ".Nilo/schema/finding.schema.json", await renderTemplate("nilo/finding.schema.json", context)),
     target(discovery.project, ".Nilo/schema/finding-verification.schema.json", await renderTemplate("nilo/finding-verification.schema.json", context)),
-    target(discovery.project, ".Nilo/storage/config.json", `${JSON.stringify(await storageConfig(join(discovery.project, ".Nilo/storage/config.json"), "PROJECT"), null, 2)}\n`),
-    target(discovery.project, ".Nilo/storage/index/records.json", `${JSON.stringify(await transformedIndex(join(discovery.project, ".Nilo/storage/index/records.json")), null, 2)}\n`),
-    target(discovery.project, ".Nilo/storage/.gitignore", "inbox/\nrecords/\nevidence/\nindex/\narchive/\nquarantine/\nautomation/\n"),
     target(discovery.project, ".Nilo/knowledge/project/catalog.json", `${JSON.stringify(await transformedCatalog(join(discovery.project, ".Nilo/knowledge/project/catalog.json"), "PROJECT"), null, 2)}\n`),
     target(discovery.project, "AGENTS.md", await renderTemplate("root/INSTRUCTIONS.md", context), "integration"),
     target(discovery.project, "CLAUDE.md", await renderTemplate("root/INSTRUCTIONS.md", context), "integration"),
@@ -566,9 +540,6 @@ async function buildTargets(discovery, config, scm = null) {
     `${JSON.stringify(await transformedKnowledgeConfig(projectKnowledgeConfig, discovery.project), null, 2)}\n`));
   if (discovery.config.mode === "ecosystem" && discovery.authority !== discovery.project) {
     targets.push(
-      target(discovery.authority, ".Nilo/storage/config.json", `${JSON.stringify(await storageConfig(join(discovery.authority, ".Nilo/storage/config.json"), "ECOSYSTEM"), null, 2)}\n`, "harness", "authority"),
-      target(discovery.authority, ".Nilo/storage/index/records.json", `${JSON.stringify(await transformedIndex(join(discovery.authority, ".Nilo/storage/index/records.json")), null, 2)}\n`, "harness", "authority"),
-      target(discovery.authority, ".Nilo/storage/.gitignore", "inbox/\nrecords/\nevidence/\nindex/\narchive/\nquarantine/\nautomation/\n", "harness", "authority"),
       target(discovery.authority, ".Nilo/knowledge/shared/catalog.json", `${JSON.stringify(await transformedCatalog(join(discovery.authority, ".Nilo/knowledge/shared/catalog.json"), "ECOSYSTEM"), null, 2)}\n`, "harness", "authority"),
     );
     const authorityKnowledgeConfig = join(discovery.authority, ".Nilo/knowledge/config.json");

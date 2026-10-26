@@ -47,12 +47,10 @@ import { qualityDoctor } from "#quality/quality-doctor";
 import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, discoverKnowledge, importKnowledge, initializeKnowledge, knowledgeDoctor, proposeKnowledge, purgeImportedMemory, shareKnowledge, reconcileKnowledge, searchKnowledge, surveyEcosystem, syncClaudeAdapter } from "#knowledge/knowledge";
 import { agentRuntimeDoctor, createDelegation, listAgentSessions, listRoles, roleMatrixDoctor, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
 import { completeDelegation, listDelegations } from "#agents/delegation-store";
-import { initializeStorage, inspectStorageRecord, listStorage, processSignals, reviewStorageRecord, storageDoctor, submitSignal, updateStorageRecord, upgradeStorage, watchSignals } from "#runtime/storage";
 import { configureDockerQualityRunner, executionDoctor } from "#execution/execution";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { migrateLegacyHarness, rollbackLegacyHarnessMigration } from "#install/legacy-migration";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
-import { discoverLogs, buildLogRequest } from "#runtime/logs";
 import { importUsage, usageReport } from "#runtime/usage";
 import { listKnowledgeFacts, publishKnowledgeFact, reconcileKnowledgeFacts } from "#knowledge/knowledge-facts";
 import { auditBlock, diagnoseBlock } from "#execution/block-audit";
@@ -402,21 +400,9 @@ Uso:
   nilo agents:doctor [--project PATH]
   nilo roles:list [--project PATH]
   nilo roles:doctor [--project PATH]
-  nilo storage:init [--project PATH]
-  nilo storage:upgrade [--project PATH] [--apply]
   nilo upgrade [--project PATH] [--apply]
   nilo upgrade:verify --backup ABSOLUTE
   nilo upgrade:rollback --backup ABSOLUTE [--apply]
-  nilo storage:submit [--project PATH] --summary TEXT [--scope PROJECT|ECOSYSTEM]
-    [--kind error|finding|investigation|log|incident|idea|observation] [--risk L1-L5]
-    [--source-kind KIND] [--source-reference REF] [--evidence PATH] [--observed-at ISO]
-  nilo storage:run [--project PATH]
-  nilo storage:watch [--project PATH] [--interval-seconds N] [--max-runs N]
-  nilo storage:list [--project PATH] [--status STATUS]
-  nilo storage:inspect [--project PATH] --id ID [--scope PROJECT|ECOSYSTEM]
-  nilo storage:review [--project PATH] --id ID --reviewed-by OWNER --apply
-  nilo storage:update [--project PATH] --id ID --status STATUS [--scope PROJECT|ECOSYSTEM] [--reason TEXT]
-  nilo storage:doctor [--project PATH]
   nilo harness:feedback --title TEXT --detail TEXT [--kind bug|regression|proposal|question]
     [--command TEXT] [--output-file PATH] [--unit ID] [--project PATH]
     Abre el issue en el tracker de Nilo en un solo paso, con la cuenta Git de este repo. No guarda nada
@@ -449,8 +435,6 @@ Uso:
     registro de subagentes vivos de la sesion y, al terminar uno, registra sus metricas y suelta los claims ligados a el.
   nilo usage:import --source ABSOLUTE --provider claude|codex|generic --source-id ID [--work-item-id ID] [--session-id ID] [--agent-id ID] [--delegation-id ID] [--model ID]
   nilo usage:report [--id ID] [--project PATH]
-  nilo logs:discover [--project PATH]
-  nilo logs:request --source-id ID --start ISO --end ISO --grant-id ID
   nilo knowledge:fact:publish --key ID --value TEXT --evidence PATH [--scope PROJECT|ECOSYSTEM] [--depends-on ID] [--supersedes ID]
     --verified-by ID --apply
   nilo knowledge:fact:list [--scope PROJECT|ECOSYSTEM] [--status STATUS]
@@ -701,6 +685,11 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
     .map((command) => [command, "ningún paso del flujo leía el catálogo de conectores: un servicio externo lo usa la prueba o el proyecto con sus propias credenciales, y lo que se construye en otro servicio se le pide con nilo request:send"])),
   ...Object.fromEntries(["skills:request", "skills:register", "skills:approve", "skills:install", "skills:list", "skills:doctor"]
     .map((command) => [command, NATIVE_SKILLS])),
+  ...Object.fromEntries(["storage:init", "storage:upgrade", "storage:submit", "storage:run", "storage:watch", "storage:list", "storage:inspect",
+    "storage:review", "storage:update", "storage:doctor"].map((command) => [command, "la cola de señales no la leía ningún paso del flujo: "
+      + "un fallo o un hallazgo de una unit es un finding (nilo finding:add), y lo que es de otro servicio se le pide con nilo request:send"])),
+  "logs:discover": "Nilo no adquiere logs: los lee el agente con las herramientas del proyecto, y lo que encuentre de una unit es un finding (nilo finding:add)",
+  "logs:request": "Nilo no adquiere logs: los lee el agente con las herramientas del proyecto, y lo que encuentre de una unit es un finding (nilo finding:add)",
   "--skill-decision": `${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
   "--skill-reason": `${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
   "--skill-id": `${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
@@ -741,9 +730,6 @@ function parseArgs(args) {
     else if (arg === "--login") options.login = args[++index];
     else if (arg === "--hook") options.hook = args[++index];
     else if (arg === "--supersedes") options.supersedes = args[++index];
-    else if (arg === "--start") options.start = args[++index];
-    else if (arg === "--end") options.end = args[++index];
-    else if (arg === "--grant-id") options.grantId = args[++index];
     else if (arg === "--session-id") options.sessionId = args[++index];
     else if (arg === "--host") options.host = args[++index];
     else if (arg === "--delegation-id") options.delegationId = args[++index];
@@ -762,15 +748,11 @@ function parseArgs(args) {
     else if (arg === "--block") options.block = args[++index];
     else if (arg === "--block-title") options.blockTitle = args[++index];
     else if (arg === "--approved-by") options.approvedBy = args[++index];
-    else if (arg === "--reviewed-by") options.reviewedBy = args[++index];
     else if (arg === "--work-item-id") options.workItemId = args[++index];
     else if (arg === "--ecosystem-id") options.ecosystemId = args[++index];
     else if (arg === "--governance-root") options.governanceRoot = args[++index];
     else if (arg === "--scope") options.scope = args[++index];
     else if (arg === "--source") options.sourcePaths.push(args[++index]);
-    else if (arg === "--source-kind") options.sourceKind = args[++index];
-    else if (arg === "--source-reference") options.sourceReference = args[++index];
-    else if (arg === "--observed-at") options.observedAt = args[++index];
     else if (arg === "--status") options.status = args[++index];
     else if (arg === "--issue") options.issue = args[++index];
     else if (arg === "--body") options.body = args[++index];
@@ -792,9 +774,7 @@ function parseArgs(args) {
     else if (arg === "--transcript") options.transcriptPath = args[++index];
     else if (arg === "--presence-minutes") options.presenceMinutes = Number(args[++index]);
     else if (arg === "--since") options.since = args[++index];
-    else if (arg === "--interval-seconds") options.intervalSeconds = Number(args[++index]);
     else if (arg === "--timeout-seconds") options.timeoutSeconds = Number(args[++index]);
-    else if (arg === "--max-runs") options.maxRuns = Number(args[++index]);
     else if (arg === "--label") options.label = args[++index];
     else if (arg === "--query") options.query = args[++index];
     else if (arg === "--max-files") options.maxFiles = Number(args[++index]);
@@ -1423,29 +1403,7 @@ export async function runCli(args) {
   }
 
   if (command === "project:explore") {
-    const report = options.record ? await exploreAndDocument(options.project) : await exploreProject(options.project);
-    if (options.record) {
-      const summary = [
-        `EXPLORACION DEL PROYECTO — ${report.project}`,
-        "",
-        "Metodo: sólo lecturas de fichero. No se ejecuto ningun comando ni hubo red.",
-        "La interpretacion corresponde al planner; esto es observacion, no analisis.",
-        "",
-        `Stack observado: ${JSON.stringify(report.stack)}`,
-        `Ficheros de prueba: ${report.observed.test_files}. Workflows CI: ${report.observed.ci_workflows}.`,
-        "",
-        `HUECOS (${report.gaps.length}):`,
-        ...report.gaps.map((entry) => `- ${entry.id}: ${entry.detail}`),
-        "",
-        `HECHOS PROPUESTOS (${report.proposed_facts.length}), pendientes de knowledge:fact:publish con aprobacion:`,
-        ...report.proposed_facts.map((entry) => `- ${entry.key} = ${JSON.stringify(entry.value)}`),
-      ].join(String.fromCharCode(10));
-      const { submitSignal } = await import("#runtime/storage");
-      const queued = await submitSignal({ project: options.project, type: "observation", sourceKind: "project-exploration", summary });
-      printJson({ ...report, recorded: queued.id });
-      return;
-    }
-    printJson(report);
+    printJson(options.record ? await exploreAndDocument(options.project) : await exploreProject(options.project));
     return;
   }
 
@@ -1716,31 +1674,15 @@ export async function runCli(args) {
   if (command === "agents:doctor") { const report = await agentRuntimeDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "roles:list") { printJson(await listRoles(options.project)); return; }
   if (command === "roles:doctor") { const report = await roleMatrixDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
-  if (command === "storage:init") { printJson(await initializeStorage(options)); return; }
-  if (command === "storage:upgrade") { printJson(await upgradeStorage(options)); return; }
   if (command === "upgrade") { printJson(await applyUpgrade(options)); return; }
   if (command === "upgrade:verify") { printJson(await verifyBackup(options.backup)); return; }
   if (command === "upgrade:rollback") { printJson(await rollbackUpgrade(options)); return; }
-  if (command === "storage:submit") {
-    printJson(await submitSignal({ ...options, type: options.kind, severity: options.risk, evidence: options.evidence }));
-    return;
-  }
-  if (command === "storage:run") { printJson(await processSignals(options)); return; }
-  if (command === "storage:watch") {
-    await watchSignals({ ...options, onRun: (result, run) => printJson({ run, completed_at: result.completed_at, local: result.local, ecosystem: result.ecosystem, receipt: result.receipt }) });
-    return;
-  }
-  if (command === "storage:list") { printJson(await listStorage(options)); return; }
-  if (command === "storage:inspect") { printJson(await inspectStorageRecord(options)); return; }
-  if (command === "storage:review") { printJson(await reviewStorageRecord(options)); return; }
-  if (command === "storage:update") { printJson(await updateStorageRecord(options)); return; }
   if (command === "harness:feedback") { printJson(await sendFeedback(options)); return; }
   if (command === "harness:feedback:publish") removedPublish();
   if (command === "harness:feedback:list") { printJson(await listFeedback({ project: options.project, state: options.state })); return; }
   if (command === "harness:feedback:show") { printJson(await showFeedback({ project: options.project, issue: options.issue })); return; }
   if (command === "harness:feedback:comment") { printJson(await commentFeedback({ project: options.project, issue: options.issue,
     body: options.body, outputFile: options.outputFile })); return; }
-  if (command === "storage:doctor") { const report = await storageDoctor(options); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "execution:doctor") { const report = await executionDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "filesystem:doctor") { const report = await filesystemDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
 
@@ -1762,8 +1704,6 @@ export async function runCli(args) {
   }
   if (command === "usage:import") { printJson(await importUsage({ ...options, source: options.sourcePaths[0] })); return; }
   if (command === "usage:report") { printJson(await usageReport(options.project, { id: options.id })); return; }
-  if (command === "logs:discover") { printJson(await discoverLogs(options)); return; }
-  if (command === "logs:request") { const sources = await discoverLogs(options); const source = sources.sources.find((entry) => entry.id === options.sourceId); if (!source) throw new Error("log source desconocido"); printJson(buildLogRequest(source, options)); return; }
   if (command === "knowledge:fact:publish") {
     const evidence = await Promise.all(options.evidence.map(async (path) => ({ path, sha256: sha256(await readFile(path)) })));
     printJson(await publishKnowledgeFact({ ...options, evidence, dependsOn: options.dependsOn })); return;

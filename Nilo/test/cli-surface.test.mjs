@@ -137,6 +137,9 @@ const RETIRED_13 = Object.freeze({
   "connectors:list": /request:send/, "connectors:doctor": /request:send/,
   "skills:request": /del proveedor/, "skills:register": /del proveedor/, "skills:approve": /del proveedor/,
   "skills:install": /del proveedor/, "skills:list": /del proveedor/, "skills:doctor": /del proveedor/,
+  ...Object.fromEntries(["init", "upgrade", "submit", "run", "watch", "list", "inspect", "review", "update", "doctor"]
+    .map((name) => [`storage:${name}`, /finding:add/])),
+  "logs:discover": /finding:add/, "logs:request": /finding:add/,
 });
 
 test("cada comando retirado en 13.0.0 sale de la ayuda y responde con la versión y su reemplazo", () => {

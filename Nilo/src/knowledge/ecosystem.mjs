@@ -6,7 +6,7 @@ import { exists } from "#core/paths";
 /**
  * Los servicios de un ecosistema (R1, 10.1.0). Un servicio es un proyecto con
  * `.Nilo/config.json` bajo `ecosystem_root`. Hasta 10.1.0 lo recorrían
- * `storage` (las bandejas de señales) y `reconcileKnowledge`, cada uno con su
+ * las bandejas de señales (hasta 13.0.0) y `reconcileKnowledge`, cada uno con su
  * búsqueda y su lista de directorios que saltar, y ninguno daba la identidad del
  * servicio: para dirigirle algo hace falta nombrarlo. Aquí se enumeran una vez.
  */
@@ -20,17 +20,14 @@ const SKIP = new Set([".git", ".svn", ".Nilo", ".claude", ".codex", ".agents", "
  * raíz si es un proyecto, y los que hay dentro de otro. Un proyecto no es una
  * hoja (#86): hasta 11.0.0 sólo la reconciliación de conocimiento buscaba
  * dentro, y una raíz que era proyecto escondía a todos los servicios.
- * `budget` (el de `storage`) acota directorios y proyectos.
  */
-export async function ecosystemProjectRoots(ecosystemRoot, { budget = null } = {}) {
+export async function ecosystemProjectRoots(ecosystemRoot) {
   const roots = [];
   const queue = [resolve(ecosystemRoot)];
   while (queue.length) {
-    if (budget && !budget.take("directories")) break;
     const directory = queue.shift();
     const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
     if (await exists(join(directory, ".Nilo", "config.json"))) {
-      if (budget && !budget.take("projects")) break;
       roots.push(directory);
     }
     for (const entry of entries) {

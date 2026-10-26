@@ -13,7 +13,6 @@ import { addQualityValidation } from "#quality/quality-validations";
 import { configureAutonomy } from "#agents/relay-state";
 import { publishKnowledgeFact } from "#knowledge/knowledge-facts";
 import { approveKnowledge, proposeKnowledge, syncClaudeAdapter } from "#knowledge/knowledge";
-import { initializeStorage, processSignals, submitSignal, updateStorageRecord } from "#runtime/storage";
 import { configureDockerQualityRunner } from "#execution/execution";
 import { setIsolation } from "#install/provision";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -99,14 +98,6 @@ const WRITERS = [
   ["agents:sync reescribe el adapter de raíz", async ({ root }) => {
     await syncClaudeAdapter({ project: root });
     return "CLAUDE.md";
-  }],
-  ["storage:init, process y update", async ({ root }) => {
-    await initializeStorage({ project: root });
-    const signal = await submitSignal({ project: root, summary: "Un fallo observado en la cola de trabajo" });
-    await processSignals({ project: root });
-    assert.deepEqual(await drift(root), []);
-    await updateStorageRecord({ project: root, id: signal.id, status: "RESOLVED", reason: "prueba de deriva completada" });
-    return ".Nilo/storage/index/records.json";
   }],
 ];
 

@@ -160,7 +160,6 @@ export function harnessPaths(root) {
     workSnapshot: join(harness, "work", "snapshot.json"),
     sessions: join(harness, "sessions"),
     runtime: join(harness, "runtime"),
-    storage: join(harness, "storage"),
     claims: join(harness, "runtime", "claims"),
     reservations: join(harness, "runtime", "reservations"),
     codeRuns: join(harness, "runtime", "code-runs"),
