@@ -44,7 +44,7 @@ test("work:add rechaza escribir fuera del proyecto con WRITE-OUTSIDE-PROJECT, el
   const project = paths["service-a"];
   for (const writeSet of [["../rrhh/src/x.mjs"], ["src/../../rrhh/x.mjs"], ["src/a.mjs", "../rrhh/**"]]) {
     await assert.rejects(unit(project, writeSet), (error) => /WRITE-OUTSIDE-PROJECT: .*sale del proyecto/.test(error.message)
-      && /\(servicio rrhh\)/.test(error.message) && /nilo request:send --to SERVICIO/.test(error.message), JSON.stringify(writeSet));
+      && /\(servicio rrhh\)/.test(error.message) && /una unit sólo escribe/.test(error.message), JSON.stringify(writeSet));
   }
   // Una ruta absoluta no es una forma de write_set, esté donde esté: tampoco abre la vía.
   await assert.rejects(unit(project, [join(paths.rrhh, "x.mjs")]), /no absoluta/);

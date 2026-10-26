@@ -1,4 +1,4 @@
-import { REQUEST_REF, UNIT_REF, assertString } from "#core/json";
+import { UNIT_REF, assertString } from "#core/json";
 import { withLock } from "#core/lock";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
@@ -10,7 +10,6 @@ import { unitLocation, unitLocations } from "#work/unit-storage";
 import { assertInitiativeTree, readInitiativeTree, removeUnitFromTree } from "#work/unit-placement";
 import { archiveRemovedUnit } from "#work/work-plan";
 import { assertStoreIntegrity } from "#work/store-journal";
-import { openRequestsFor } from "#work/request-graph";
 import { listFindings } from "#governance/findings";
 import { openBlockFollowUps } from "#work/block-follow-ups";
 import { pendingQuestions, readHumanGate } from "#work/human-gate";
@@ -83,13 +82,6 @@ async function openReferences(root, item, initiativeId) {
   for (const delegation of (await listDelegations(root)).filter((entry) => entry.status === "DISPATCHED" && delegationCovers(entry, item.id))) {
     add("delegación", delegation.delegation_id, `DISPATCHED a ${delegation.agent_id} (${delegation.to_role})`,
       `espera a que termine o ciérrala: nilo delegation:complete --delegation-id ${delegation.delegation_id} --outcome FAILED`);
-  }
-  // Una petición abierta que la unit espera o que envió para ella (E1, 10.1.0): otro servicio
-  // está trabajando para esta unit. Retirarla sin cancelar dejaría ese trabajo sin quien lo use.
-  const waited = new Set((item.depends_on ?? []).filter((ref) => REQUEST_REF.test(ref)));
-  for (const request of await openRequestsFor(root, item.id, waited)) {
-    add("petición", request.ref, `${request.status} en ${request.to}, ${waited.has(request.ref) ? "y la unit la espera" : "enviada para la unit"}`,
-      `cancélala si ya no hace falta: nilo request:cancel --id ${request.id} --reason TEXT`);
   }
   return references;
 }

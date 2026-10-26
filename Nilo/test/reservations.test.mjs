@@ -147,7 +147,7 @@ test("L2 (11.0.0): el gate deniega toda escritura fuera del proyecto, a cualquie
     for (const forma of formas) {
       const veredicto = await escribe(root, forma, agente);
       assert.equal(veredicto.decision, "deny", `${agente} escribe ${forma}`);
-      assert.match(veredicto.reason, /^WRITE-OUTSIDE-PROJECT: .*nilo request:send/, `${agente} escribe ${forma}`);
+      assert.match(veredicto.reason, /^WRITE-OUTSIDE-PROJECT: .*una unit sólo escribe/, `${agente} escribe ${forma}`);
       assert.equal(veredicto.extension, undefined);
     }
   }

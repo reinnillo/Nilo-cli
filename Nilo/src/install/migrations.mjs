@@ -14,7 +14,6 @@ import { HUMAN_GATE_FILE } from "#work/human-gate";
 import { generateCurrent } from "#work/handoff";
 import { archivedUnitLocations, storeContent, unitFileName, unitLocations } from "#work/unit-storage";
 import { assertStoreIntegrity, upgradeJournal } from "#work/store-journal";
-import { REQUEST_STORE } from "#work/request-store";
 import { NODE_LEVELS, isNodeNumber } from "#work/unit-placement";
 import { RENAMED_PHASE_KINDS, RESTRUCTURE_MARK, isMarkedForRestructure, isPhaseKind } from "#work/phase-kinds";
 import { CANONICAL_CONFIG, HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, integrationSummary, isHarnessProductRepo } from "#install/install";
@@ -22,6 +21,7 @@ import { agentIntegrationStatus, syncAgentIntegration } from "#agents/hooks";
 import { openUnitsWritingOutside } from "#install/release-11-migration";
 import { config13, release13Archive } from "#install/release-13-migration";
 import { release15Archive } from "#install/release-15-migration";
+import { release16Archive, withoutRequestDependencies } from "#install/release-16-migration";
 import { retiredWatchFiles } from "#install/release-12-migration";
 import { scmMigration } from "#install/release-12-1-migration";
 import { strayHarnessDirectories } from "#install/release-12-2-migration";
@@ -128,16 +128,22 @@ async function filesUnder(root, relativeDirectory) {
 
 /**
  * La conversión de una unit del árbol: el rol retirado pasa a su sucesor
- * (`RETIRED_ROLE_REPLACEMENT`). Las conversiones de 2.2.0 (el queue legacy),
- * 8.x, 9.x y 10.x salen en 13.0.0 (M2): un proyecto anterior a 11.0.0 no llega
- * aquí (`assertUpgradableVersion`).
+ * (`RETIRED_ROLE_REPLACEMENT`), y la petición a otro servicio que esperaba sale
+ * de su `depends_on` (U4, 16.0.0), dicha en `request_dependencies` si la unit
+ * sigue viva. Las conversiones de 2.2.0 (el queue legacy), 8.x, 9.x y 10.x salen
+ * en 13.0.0 (M2): un proyecto anterior a 11.0.0 no llega aquí
+ * (`assertUpgradableVersion`).
  */
 function unitConverter() {
+  const requestDependencies = [];
   return {
     states: [],
-    async convert(raw) {
+    requestDependencies,
+    async convert(raw, _initiative, { archived = false } = {}) {
       const replacement = RETIRED_ROLE_REPLACEMENT[raw.assigned_role];
-      return replacement ? { ...raw, assigned_role: replacement } : raw;
+      const { item, requests } = withoutRequestDependencies(replacement ? { ...raw, assigned_role: replacement } : raw);
+      if (requests.length && !archived) requestDependencies.push({ unit: raw.id, status: raw.status, requests });
+      return replacement || requests.length ? item : raw;
     },
     async targets() { return []; },
   };
@@ -158,7 +164,7 @@ async function migrateUnits(root) {
   for (const location of (await unitLocations(root)).values()) await visit(location, false);
   for (const location of (await archivedUnitLocations(root)).values()) await visit(location, true);
   targets.push(...await converter.targets());
-  return { targets, changes, states: converter.states };
+  return { targets, changes, states: converter.states, requestDependencies: converter.requestDependencies };
 }
 
 const LEVELS = Object.freeze([["phase", "phases"], ["block", "blocks"], ["unit", "units"]]);
@@ -315,7 +321,6 @@ async function buildTargets(discovery, config, scm = null) {
     target(discovery.project, ".Nilo/schema/role-catalog.schema.json", await renderTemplate("nilo/role-catalog.schema.json", context)),
     target(discovery.project, ".Nilo/schema/agent-session.schema.json", await renderTemplate("nilo/agent-session.schema.json", context)),
     target(discovery.project, ".Nilo/schema/delegation.schema.json", await renderTemplate("nilo/delegation.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/request.schema.json", await renderTemplate("nilo/request.schema.json", context)),
     target(discovery.project, ".Nilo/schema/code-unit.schema.json", await renderTemplate("nilo/code-unit.schema.json", context)),
     target(discovery.project, ".Nilo/schema/external-service-contract.schema.json", await renderTemplate("nilo/external-service-contract.schema.json", context)),
     target(discovery.project, ".Nilo/schema/work-item.schema.json", await renderTemplate("nilo/work-item.schema.json", context)),
@@ -454,11 +459,13 @@ export async function planUpgrade({ project = "." } = {}) {
   // sin destruir curacion. Se acabo la rama "workspace curado".
   const treeRenumbering = [];
   const unitStates = [];
+  const requestDependencies = [];
   const preserved = [];
   {
     const units = await migrateUnits(discovery.project);
     targets.push(...units.targets);
     unitStates.push(...units.states);
+    requestDependencies.push(...units.requestDependencies);
     // El índice se deriva de las units como quedan.
     const patched = { ...queueSnapshot, entries: queueSnapshot.entries
       .map((entry) => (units.changes.has(entry.id) ? { ...entry, ...units.changes.get(entry.id) } : entry)) };
@@ -487,10 +494,14 @@ export async function planUpgrade({ project = "." } = {}) {
   // 15.0.0: lo que retira el flujo único se archiva en `.Nilo/runtime/legacy-15/`.
   const legacy15 = await release15Archive(discovery.project);
   for (const entry of legacy15.targets) targets.push(target(discovery.project, entry.relative_path, entry.content, "runtime-state"));
+  // 16.0.0: el buzón de peticiones se archiva en `.Nilo/runtime/legacy-16/`.
+  const legacy16 = await release16Archive(discovery.project);
+  for (const entry of legacy16.targets) targets.push(target(discovery.project, entry.relative_path, entry.content, "runtime-state"));
   // 12.0.0 (G1): los ficheros del vigilante del relevo, que ya no existe.
   const retirements = [...await retiredRoleFiles(discovery.project), ...await retiredWatchFiles(discovery.project), ...stray.retirements,
     ...legacy13.flatMap(({ label, root: owner, retirements: retired }) => retired.map((entry) => ({ label, root: owner, ...entry }))),
-    ...legacy15.retirements.map((entry) => ({ label: "project", root: discovery.project, ...entry }))];
+    ...legacy15.retirements.map((entry) => ({ label: "project", root: discovery.project, ...entry })),
+    ...legacy16.retirements.map((entry) => ({ label: "project", root: discovery.project, ...entry }))];
   // Lo que el upgrade escribe del almacén de trabajo queda en su diario, y un
   // proyecto sin diario (anterior a 10.0.0) lo adopta tal como queda (I1, 10.0.0).
   const work = ".Nilo/work/";
@@ -499,10 +510,6 @@ export async function planUpgrade({ project = "." } = {}) {
     .map(({ item, sha256: digest }) => ({ path: item.relative_path.slice(work.length), sha256: digest }));
   const journal = await upgradeJournal(discovery.project, storeWrites);
   for (const file of journal.files) targets.push(target(discovery.project, `${work}${file.path}`, file.content, "runtime-state"));
-  // Y el buzón de peticiones (G1, 10.1.0), con la misma regla: lo que haya sin diario queda adoptado.
-  // Un proyecto 10.0.0 no tiene buzón: lo crea la primera petición, y ningún lector lo exige antes.
-  const requests = await upgradeJournal(discovery.project, [], REQUEST_STORE);
-  for (const file of requests.files) targets.push(target(discovery.project, `.Nilo/requests/${file.path}`, file.content, "runtime-state"));
   const projectManifest = await buildManifest(discovery.project, targets, retirements);
   targets.push(target(discovery.project, ".Nilo/manifest.json", projectManifest.content));
   if (discovery.authority !== discovery.project && await exists(join(discovery.authority, ".Nilo", "manifest.json"))) {
@@ -530,13 +537,16 @@ export async function planUpgrade({ project = "." } = {}) {
     ...(legacy13.some((entry) => entry.archived.length) ? { legacy_13: Object.fromEntries(legacy13.filter((entry) => entry.archived.length)
       .map((entry) => [entry.label, entry.archived])) } : {}),
     ...(legacy15.report ? { legacy_15: legacy15.report } : {}),
+    ...(legacy16.report || requestDependencies.length ? { legacy_16: { ...(legacy16.report ?? {}),
+      ...(requestDependencies.length ? { request_dependencies: requestDependencies,
+        request_dependencies_next: "estas units dejan de esperar la petición a otro servicio: el planner decide si su trabajo es otra unit de la que dependan (nilo work:update)" } : {}) } } : {}),
     ...configReport,
     ...(scm ? { scm: scm.report } : {}),
     ...(stray.report.removed.length ? { stray_harness: stray.report } : {}),
     ...(writingOutside.length ? { units_writing_outside: { units: writingOutside,
-      next: "no se reclaman ni se lanzan: el planner las replanifica con nilo work:update (write_set dentro del repo) y pide lo del otro servicio con nilo request:send" } } : {}),
+      next: "no se reclaman ni se lanzan: el planner las replanifica con nilo work:update (write_set dentro de la instalación)" } } : {}),
     workspace_regenerated: workspaceRegenerated, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements, _preserved: preserved,
-    _directories: [...stray.directories, ...legacy13.flatMap((entry) => entry.label === "project" ? entry.directories : []), ...legacy15.directories], _journaled: journal.journaled, _requestsJournaled: requests.journaled };
+    _directories: [...stray.directories, ...legacy13.flatMap((entry) => entry.label === "project" ? entry.directories : []), ...legacy15.directories, ...legacy16.directories], _journaled: journal.journaled };
 }
 
 async function assertQueueSnapshot(plan) {
@@ -673,7 +683,6 @@ export async function applyUpgrade({ project = ".", apply = false } = {}) {
   if (!apply) return publicPlan;
   // Con diario, el upgrade no reescribe ni adopta lo que cambió por fuera de los comandos.
   if (plan._journaled) await assertStoreIntegrity(plan.project);
-  if (plan._requestsJournaled) await assertStoreIntegrity(plan.project, { store: REQUEST_STORE });
   if (plan.idempotent) {
     const history = await migrateHistoryEvents(plan.project); const archive = await archiveDoneWork({ project: plan.project });
     const synced = integrationSummary(await syncAgentIntegration({ project: plan.project, apply: true }));

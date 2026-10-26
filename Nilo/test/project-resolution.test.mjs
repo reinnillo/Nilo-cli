@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import { PROJECT_RESOLUTION, runCli, usageEntries } from "#cli/cli";
 import { containingProject, exists } from "#core/paths";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { sendRequest } from "#work/requests";
 import { ecosystemFixture } from "./support/ecosystem.mjs";
 
 /**
@@ -65,12 +64,12 @@ test("desde cualquier subcarpeta de una instalación, el comando trabaja sobre e
   assert.deepEqual(await strayHarness(root), []);
 });
 
-// Sin la resolución, `mcp`, `dashboard` o `request:wait` arrancan de verdad y no vuelven: el plazo lo convierte en fallo.
+// Sin la resolución, `mcp` o `dashboard` arrancan de verdad y no vuelven: el plazo lo convierte en fallo.
 test("fuera de toda instalación, cada comando que trata del proyecto falla con NILO-NOT-INSTALLED y no crea .Nilo", { timeout: 60_000 }, async (t) => {
   const outside = await temporary(t, "nilo-outside-");
   const { installing, optional } = PROJECT_RESOLUTION;
   const commands = [...new Set(usageEntries().map((entry) => entry.name))].filter((name) => !installing.has(name) && !optional.has(name));
-  assert.ok(commands.length > 100, `se esperaban todos los comandos de la ayuda, hay ${commands.length}`);
+  assert.ok(commands.length > 90, `se esperaban todos los comandos de la ayuda, hay ${commands.length}`);
   const answered = [];
   for (const command of commands) {
     const error = await runCli([command, "--project", outside]).then(() => null, (failure) => failure);
@@ -112,17 +111,4 @@ test("un repo anidado sin instalar y un .Nilo sin config.json no son la instalac
   t.after(() => rm(ecosystem, { recursive: true, force: true }));
   assert.equal(await containingProject(join(ecosystem, "_governance")), null);
   assert.equal(await containingProject(join(paths.billing, "src")).catch(() => "no existe"), "no existe");
-});
-
-test("en un ecosistema, la sesión que hizo cd a una subcarpeta de su servicio lee su petición", async (t) => {
-  const { root, paths } = await ecosystemFixture([{ dir: "billing", name: "billing" }, { dir: "rrhh", name: "rrhh" }]);
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const sent = await sendRequest({ project: paths.billing, to: "rrhh",
-    spec: { kind: "feature", summary: "Alta de empleados por API", acceptance: ["POST /employees crea el empleado"] } });
-  const sub = join(paths.rrhh, "rrhh-service");
-  await mkdir(sub);
-  const result = nilo(["request:show", "--id", sent.id], sub);
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Alta de empleados por API/);
-  assert.deepEqual(await strayHarness(paths.rrhh), []);
 });

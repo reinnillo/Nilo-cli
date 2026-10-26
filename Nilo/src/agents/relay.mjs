@@ -4,8 +4,7 @@ import { exists, resolveProject } from "#core/paths";
 import { nextAction } from "#work/next";
 import { listWorkItems } from "#work/work-items";
 import { listHumanGates } from "#work/human-gate";
-import { wokenPromptContext } from "#agents/wake-state";
-import { isNiloPrompt, autonomySettings, lastPresence, readPresence, recordPresence, relayPaths } from "#agents/relay-state";
+import { autonomySettings, lastPresence, readPresence, recordPresence, relayPaths } from "#agents/relay-state";
 
 /**
  * Autonomía de la sesión (A2 y A3, 6.0.0): seguir sin el propietario y el parte
@@ -122,18 +121,15 @@ export async function absenceReport({ project = ".", since = null } = {}) {
 }
 
 /**
- * `nilo autonomy:hook`: presencia del propietario en UserPromptSubmit (y la
- * petición de una sesión que Nilo despertó, con su primer mensaje) y la
+ * `nilo autonomy:hook`: presencia del propietario en UserPromptSubmit y la
  * decisión de seguir en Stop. Nunca bloquea un mensaje del propietario.
  */
 export async function autonomyHook({ project = ".", input = {} } = {}) {
   const root = await resolveProject(project);
   const event = input.hook_event_name;
   if (event === "UserPromptSubmit") {
-    await recordPresence(root, input.session_id, input.prompt, { snapshot: isNiloPrompt(input.prompt) ? null : await stateSnapshot(root) });
-    // Una sesión que Nilo despertó para una petición (W1, 12.2.0) la recibe con su primer mensaje, que lleva su id.
-    const woken = await wokenPromptContext(root, input.prompt);
-    return woken ? { hookSpecificOutput: { hookEventName: event, additionalContext: woken } } : {};
+    await recordPresence(root, input.session_id, { snapshot: await stateSnapshot(root) });
+    return {};
   }
   if (event === "Stop") return evaluateTurnEnd({ root, input });
   return {};

@@ -12,7 +12,8 @@
  * convertía `upgrade` hasta 12.x; desde 13.0.0 un proyecto anterior a 11.0.0 sube
  * primero a 12.x (`UPGRADE_FROM`). No hay lectura de dos formas.
  * 1.4.0 (10.0.0): `created_by`, `changes[]` y `REMOVED`. 1.5.0 (10.1.0, E1):
- * `depends_on` admite una petición a otro servicio (`request:<servicio>/REQ-…`).
+ * `depends_on` admitía una petición a otro servicio (`request:<servicio>/REQ-…`);
+ * las peticiones salen en 16.0.0 (U4) y `upgrade` quita las que quedaron.
  */
 export const UNIT_SCHEMA_VERSION = "1.5.0";
 

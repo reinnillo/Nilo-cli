@@ -73,7 +73,7 @@ test("el contexto no corta nada: a cualquier medida el mensaje del propietario l
 
 test("Stop no sigue con trabajo en segundo plano ni con la autonomía desactivada", async (t) => {
   const data = await fixture("guardas"); t.after(data.cleanup);
-  await recordPresence(data.root, OWNER, "hola", { now: minutesAgo(60) });
+  await recordPresence(data.root, OWNER, { now: minutesAgo(60) });
   const cli = fakeCli();
   await measure(data.root, OWNER, 40);
   assert.deepEqual(await stop(data.root, OWNER, { cli }, { background_tasks: [{ id: "bash-1" }] }), {});
@@ -131,7 +131,7 @@ test("el parte de ausencia resume units, commits, decisiones abiertas y paso act
   await addAuthorizedWorkItem({ project: data.root, id: "UNIT-DECIDIR", goal: "Unit que espera una decision del propietario", risk: "low",
     readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
   await prompt(data.root, "me voy a una reunión", {});
-  await recordPresence(data.root, OWNER, "me voy a una reunión", { now: minutesAgo(30),
+  await recordPresence(data.root, OWNER, { now: minutesAgo(30),
     snapshot: (await readPresence(data.root))[OWNER].snapshot });
   // Mientras no está: un commit, una unit que cambia y una decisión que queda abierta.
   await writeFile(join(data.root, "nuevo.txt"), "hecho\n", "utf8");

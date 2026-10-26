@@ -1,8 +1,7 @@
 /**
- * Texto que escribió otro: una señal, un feedback, una petición de otro servicio.
- * Se guarda como dato, nunca como instrucción, y antes se le quitan secretos con
- * formato conocido y caracteres de control. Hasta 10.1.0 vivía dentro de
- * `storage`; las peticiones entre servicios (P1) necesitan la misma frontera.
+ * Texto que escribió otro: un feedback, la salida de una herramienta. Se guarda
+ * como dato, nunca como instrucción, y antes se le quitan secretos con formato
+ * conocido y caracteres de control.
  */
 
 /** Quita del texto los secretos con formato conocido. */

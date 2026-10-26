@@ -71,8 +71,8 @@ test("las dependencias llevan su estado y si ya se satisfacen", async (t) => {
   const shown = await showWorkItem({ project: root, id: dependent.id });
   // En el orden de depends_on.
   assert.deepEqual(shown.dependencies, [
-    { id: UNIT, kind: "unit", status: "IN_PROGRESS", satisfied: false, archived: false },
-    { id: sibling.id, kind: "unit", status: "DONE", satisfied: true, archived: true },
+    { id: UNIT, status: "IN_PROGRESS", satisfied: false, archived: false },
+    { id: sibling.id, status: "DONE", satisfied: true, archived: true },
   ]);
   assert.equal(shown.run, null, "sin run abierto");
   assert.equal(shown.claim, null);

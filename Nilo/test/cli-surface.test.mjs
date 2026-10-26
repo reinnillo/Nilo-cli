@@ -98,13 +98,13 @@ test("los comandos de propuestas y aprobaciones se retiraron en 9.0.0 y dicen su
 });
 
 // L4 (11.0.0): una unit sólo escribe en su repo, así que no hay candidato que medir en otro.
-test("--diff-project se retiró en 11.0.0 y remite a request:send", () => {
+test("--diff-project se retiró en 11.0.0 y dice que la auditoría juzga el diff de la instalación", () => {
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
   const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
   assert.doesNotMatch(help, /--diff-project/);
   const result = spawnSync(process.execPath, [cli, "next", "--diff-project", "../otro"], { encoding: "utf8" });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /--diff-project se retiró en 11\.0\.0: .*diff del proyecto.*nilo request:send --to SERVICIO/);
+  assert.match(result.stderr, /--diff-project se retiró en 11\.0\.0: .*diff de la instalación/);
 });
 
 // C2 (12.0.0) y 15.0.0: el relevo y sus comandos se retiraron; el parte es nilo report.
@@ -125,6 +125,19 @@ test("relay:watch, relay:status, relay:stop, relay:hook, relay:report y agents:s
   assert.match(retired("relay:hook").stderr, /relay:hook se retiró en 15\.0\.0: .*nilo autonomy:hook/);
 });
 
+// U4 (16.0.0): una instalación por raíz de trabajo; no hay otro servicio al que pedir.
+test("las peticiones entre servicios se retiraron en 16.0.0 y dicen que lo de otro repo es una unit de la instalación", () => {
+  const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  assert.doesNotMatch(help, /request:/);
+  for (const command of ["request:send", "request:show", "request:list", "request:accept", "request:reject", "request:complete",
+    "request:cancel", "request:wait", "request:verify", "request:hook"]) {
+    const result = spawnSync(process.execPath, [cli, command], { encoding: "utf8" });
+    assert.notEqual(result.status, 0, command);
+    assert.match(result.stderr, new RegExp(`${command} se retiró en 16\\.0\\.0: .*unit de la misma instalación.*nilo work:add`), command);
+  }
+});
+
 // E3 (9.0.0): una categoría sin validación no detiene nada, así que no hay
 // excepción que pedir; owner:waive (8.0.0) tampoco apunta ya a ella.
 test("quality:waive se retiró en 9.0.0 y owner:waive deja de apuntar a él", () => {
@@ -143,8 +156,8 @@ test("quality:waive se retiró en 9.0.0 y owner:waive deja de apuntar a él", ()
 // lo que lo reemplaza.
 const RETIRED_13 = Object.freeze({
   "quality:plan": /code:block:audit/, "quality:run": /code:block:audit/,
-  "connectors:register": /request:send/, "connectors:approve": /request:send/, "connectors:revoke": /request:send/,
-  "connectors:list": /request:send/, "connectors:doctor": /request:send/,
+  "connectors:register": /credenciales/, "connectors:approve": /credenciales/, "connectors:revoke": /credenciales/,
+  "connectors:list": /credenciales/, "connectors:doctor": /credenciales/,
   "skills:request": /del proveedor/, "skills:register": /del proveedor/, "skills:approve": /del proveedor/,
   "skills:install": /del proveedor/, "skills:list": /del proveedor/, "skills:doctor": /del proveedor/,
   ...Object.fromEntries(["init", "upgrade", "submit", "run", "watch", "list", "inspect", "review", "update", "doctor"]

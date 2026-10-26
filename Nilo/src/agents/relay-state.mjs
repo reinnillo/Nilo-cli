@@ -1,9 +1,8 @@
 import { mkdir } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { safeSessionName } from "#agents/session-context";
-import { serviceId } from "#knowledge/ecosystem";
 
 /**
  * Estado de la autonomía de la sesión: quién está presente y el progreso con
@@ -13,31 +12,6 @@ import { serviceId } from "#knowledge/ecosystem";
  *
  * Aquí no se decide nada; las decisiones son de `#agents/relay`.
  */
-
-/** Prefijo del prompt de una sesión despertada para atender una petición (W3, 10.1.0): no lo escribe el propietario. */
-export const REQUEST_MARKER = "[nilo-peticion]";
-
-/** Si el prompt lo escribió Nilo al despertar una sesión, no el propietario. */
-export const isNiloPrompt = (prompt) => String(prompt ?? "").startsWith(REQUEST_MARKER);
-
-/**
- * El nombre de toda sesión que Nilo abre (N1, 12.2.0): `nilo-<servicio>-<papel>`,
- * con un número detrás si lo lleva. En la lista de sesiones en segundo plano del
- * proveedor el nombre es lo único que se ve, y hasta 12.1.0 cada llamador lo
- * armaba sin el servicio: no se sabía qué repo trabajaba. Sólo lo usa el
- * adaptador del proveedor (`#agents/host-cli`) al lanzar.
- */
-export const sessionName = ({ service, role, n = null }) => ["nilo", service, role, ...(n === null ? [] : [n])].join("-");
-
-/**
- * El servicio con el que un proyecto nombra sus sesiones: el id de su
- * `project.name`, el mismo que el de un servicio de ecosistema, o el de su
- * carpeta si el nombre no da uno.
- */
-export async function sessionService(root) {
-  const config = await readJson(harnessPaths(root).config).catch(() => ({}));
-  return serviceId(config.project?.name) ?? serviceId(basename(root)) ?? "proyecto";
-}
 
 /** Por defecto: autonomía activa, y el propietario está presente si escribió hace menos de 10 minutos. */
 export const AUTONOMY_DEFAULTS = Object.freeze({ enabled: true, presence_minutes: 10 });
@@ -80,11 +54,10 @@ export async function readPresence(root) {
 
 /**
  * Registra un mensaje del propietario en una sesión, con la foto del estado en
- * ese momento: de ahí cuenta el parte de ausencia. El primer mensaje de una
- * sesión despertada lo escribe Nilo, no el propietario.
+ * ese momento: de ahí cuenta el parte de ausencia.
  */
-export async function recordPresence(root, sessionId, prompt, { now = new Date(), snapshot = null } = {}) {
-  if (!sessionId || isNiloPrompt(prompt)) return null;
+export async function recordPresence(root, sessionId, { now = new Date(), snapshot = null } = {}) {
+  if (!sessionId) return null;
   const sessions = await readPresence(root);
   const entry = { last_prompt_at: now.toISOString(), ...(snapshot ? { snapshot } : {}) };
   sessions[sessionId] = entry;

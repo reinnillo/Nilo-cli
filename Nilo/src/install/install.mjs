@@ -278,7 +278,6 @@ export async function buildInstallPlan({
       },
       { path: join(root, ".Nilo", "schema", "agent-session.schema.json"), content: await renderTemplate("nilo/agent-session.schema.json", context), kind: "harness" },
       { path: join(root, ".Nilo", "schema", "delegation.schema.json"), content: await renderTemplate("nilo/delegation.schema.json", context), kind: "harness" },
-      { path: join(root, ".Nilo", "schema", "request.schema.json"), content: await renderTemplate("nilo/request.schema.json", context), kind: "harness" },
       { path: join(root, ".Nilo", "schema", "execution-proposal.schema.json"), content: await renderTemplate("nilo/execution-proposal.schema.json", context), kind: "harness" },
       { path: join(root, ".Nilo", "schema", "execution-approval.schema.json"), content: await renderTemplate("nilo/execution-approval.schema.json", context), kind: "harness" },
       { path: join(root, ".Nilo", "schema", "backup-manifest.schema.json"), content: await renderTemplate("nilo/backup-manifest.schema.json", context), kind: "harness" },

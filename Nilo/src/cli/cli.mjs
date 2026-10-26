@@ -51,8 +51,6 @@ import { developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordD
 import { reviewCodeUnit } from "#execution/code-unit";
 import { readExternalServiceContract, recordExternalServiceContract, validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { listEcosystemServices } from "#knowledge/ecosystem";
-import { requestHook } from "#agents/wake";
-import { acceptRequest, cancelRequest, completeRequest, listRequests, rejectRequest, sendRequest, showRequest, verifyRequestStore, waitForRequests } from "#work/requests";
 import { readFile } from "node:fs/promises";
 import { readJson, sha256 } from "#core/json";
 import { containingProject, resolveInstallTarget, resolveProject, safeRelativePath, underRoot } from "#core/paths";
@@ -323,27 +321,6 @@ Uso:
   nilo ecosystem:services [--project PATH]
     Los servicios del ecosistema: id (project.name en minúsculas), ruta, versión de Nilo y si admiten peticiones
     (Nilo >= 10.1.0). Dos con el mismo id son ECOSYSTEM-SERVICE-DUPLICATE; en standalone, ECOSYSTEM-REQUIRED.
-  nilo request:send --to SERVICIO --from FILE [--unit ID] [--agent-id ID] [--project PATH]
-    Pide trabajo a otro servicio del ecosistema: deja la petición en su buzón (.Nilo/requests/inbox) y aquí sólo la
-    referencia. FILE trae kind (feature|change|fix|contract), summary, acceptance[] y context_refs[]; la procedencia
-    la pone Nilo. --unit es la unit de este servicio que espera el resultado.
-  nilo request:show --id REQ [--project PATH]
-  nilo request:list [--status SENT|ACCEPTED|REJECTED|COMPLETED|CANCELLED] [--project PATH]
-  nilo request:accept --id REQ --units UNIT[,UNIT...] [--agent-id ID] [--project PATH]
-    En el servicio que la atiende: la liga a units suyas ya creadas por su planner; otra vez sustituye la lista.
-  nilo request:reject --id REQ --reason TEXT [--agent-id ID] [--project PATH]
-  nilo request:complete --id REQ --result TEXT --evidence COMMIT|PATH [--evidence COMMIT|PATH] [--agent-id ID] [--project PATH]
-    Exige sus units en DONE y evidencia que exista en este repositorio (commits, contratos).
-  nilo request:cancel --id REQ --reason TEXT [--agent-id ID] [--project PATH]
-    En el servicio que la envió, mientras no esté completada.
-  nilo request:wait [--timeout-seconds N] [--project PATH]
-    Espera, como se espera la salida de un comando, a que haya algo para este servicio: una peticion recibida sin
-    atender o una enviada que se resolvio y que espera una unit sin empezar. Devuelve READY con lo que llego, o
-    TIMEOUT al vencer el plazo (1800 s por defecto), siempre con codigo 0. En Claude Code se lanza en segundo plano;
-    en Codex, en primer plano con el plazo de su terminal, y se rearma al vencer.
-  nilo request:verify [--project PATH]
-    El buzón (.Nilo/requests) es lo que escribieron sus comandos según su diario; lo cambiado por fuera es
-    REQUEST-STORE-OUT-OF-BAND, con el remedio de cada fichero.
   nilo credentials:hook [--project PATH]
     Uso interno del hook PreToolUse de Bash: completa --agent-id, --claim-id, --delegation-id y
     --planning-context de un comando de Nilo desde el claim vivo del agent_id que llama (y el --session-id de
@@ -387,10 +364,6 @@ Uso:
     unit escribe en su reserva y, fuera de toda reserva viva, la extiende; la reserva de otra unit se deniega con su dueno.
   nilo claim:hook [--project PATH]
     Uso interno del hook PostToolUse de Bash: liga a su agent_id el claim que un subagente acaba de tomar con nilo claim.
-  nilo request:hook [--project PATH]
-    Uso interno del hook PostToolUse de Bash: tras request:send despierta al destino, y tras complete, reject o cancel
-    a la otra parte si tiene units que esperan, con claude --bg y el modo de permisos de la sesión, salvo autonomía
-    apagada, sesión viva o propietario presente.
   nilo metrics:subagent:hook [--project PATH]
     Uso interno de los hooks SubagentStart, SubagentStop y SessionStart: lee su entrada por stdin, mantiene el
     registro de subagentes vivos de la sesion y, al terminar uno, registra sus metricas y suelta los claims ligados a el.
@@ -589,20 +562,19 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "work:plan:status": "el estado de una unit no lo escribe la planificación: lo mueven su run (nilo code:run:*), sus claims (nilo claim, nilo release) "
     + "y su historia (nilo history:record), y el de una fase, un bloque o una initiative se deriva del de sus units",
 }, "11.0.0": {
-  "--diff-project": "una unit sólo escribe en su repo, así que no hay candidato que medir en otro: la auditoría juzga el diff del proyecto, "
-    + "y lo que se construye en otro servicio se le pide con nilo request:send --to SERVICIO --from FILE (guía ecosystem-requests)",
+  "--diff-project": "la auditoría juzga el diff de la instalación, con los repos que hay bajo ella",
 }, "12.0.0": {
   "relay:watch": "no queda presencia que vigilar: desde 15.0.0 no hay relevo, y la sesión sigue con la compactación del proveedor",
 }, "13.0.0": {
   "quality:plan": `no hay plan de calidad aparte: ${PROJECT_VALIDATIONS}`,
   "quality:run": `no hay ejecución de calidad aparte: ${PROJECT_VALIDATIONS}`,
   ...Object.fromEntries(["connectors:register", "connectors:approve", "connectors:revoke", "connectors:list", "connectors:doctor"]
-    .map((command) => [command, "ningún paso del flujo leía el catálogo de conectores: un servicio externo lo usa la prueba o el proyecto con sus propias credenciales, y lo que se construye en otro servicio se le pide con nilo request:send"])),
+    .map((command) => [command, "ningún paso del flujo leía el catálogo de conectores: un servicio externo lo usa la prueba o el proyecto con sus propias credenciales"])),
   ...Object.fromEntries(["skills:request", "skills:register", "skills:approve", "skills:install", "skills:list", "skills:doctor"]
     .map((command) => [command, NATIVE_SKILLS])),
   ...Object.fromEntries(["storage:init", "storage:upgrade", "storage:submit", "storage:run", "storage:watch", "storage:list", "storage:inspect",
     "storage:review", "storage:update", "storage:doctor"].map((command) => [command, "la cola de señales no la leía ningún paso del flujo: "
-      + "un fallo o un hallazgo de una unit es un finding (nilo finding:add), y lo que es de otro servicio se le pide con nilo request:send"])),
+      + "un fallo o un hallazgo de una unit es un finding (nilo finding:add)"])),
   ...Object.fromEntries(["knowledge:import", "knowledge:share", "knowledge:propose", "knowledge:approve", "knowledge:search", "knowledge:survey",
     "knowledge:reconcile", "knowledge:doctor", "knowledge:fact:publish", "knowledge:fact:list", "knowledge:fact:reconcile", "context:build",
     "memory:audit", "memory:purge"].map((command) => [command, NATIVE_MEMORY])),
@@ -638,9 +610,14 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
       + "al developer y al auditor sin planner, y lo aprobado se despliega después del juez (nilo deploy:config, nilo deploy); los flashes "
       + "que había los archivó nilo upgrade --apply en .Nilo/runtime/legacy-15"])),
   ...Object.fromEntries(["relay:status", "relay:stop", "agents:sessions"].map((command) => [command, "no hay relevo: sin límite de contexto la sesión sigue "
-    + "con la compactación del proveedor y next se reinyecta al compactar; la sesión que Nilo despierta para una petición la dice nilo request:show"])),
+    + "con la compactación del proveedor y next se reinyecta al compactar"])),
   "relay:report": "el parte de ausencia es nilo report",
   "relay:hook": "el hook de autonomía es nilo autonomy:hook; nilo agents:integration --apply reescribe los hooks",
+}, "16.0.0": {
+  ...Object.fromEntries(["request:send", "request:show", "request:list", "request:accept", "request:reject", "request:complete", "request:cancel",
+    "request:wait", "request:verify", "request:hook"].map((command) => [command, "hay una instalación por raíz de trabajo y una unit escribe en "
+      + "cualquier repo bajo ella, así que no hay otro servicio al que pedir: lo que se construye en otro repo es una unit de la misma instalación "
+      + "(nilo work:add --from PATH); las peticiones que había las listó nilo upgrade --apply para el planner"])),
 } });
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
@@ -670,9 +647,6 @@ function parseArgs(args) {
     else if (arg === "--value") options.value = args[++index];
     else if (arg === "--field") options.field = args[++index];
     else if (arg === "--from") options.from = args[++index];
-    else if (arg === "--to") options.to = args[++index];
-    else if (arg === "--units") options.units = String(args[++index] ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
-    else if (arg === "--result") options.result = args[++index];
     else if (arg === "--login") options.login = args[++index];
     else if (arg === "--hook") options.hook = args[++index];
     else if (arg === "--session-id") options.sessionId = args[++index];
@@ -696,7 +670,6 @@ function parseArgs(args) {
     else if (arg === "--ecosystem-id") options.ecosystemId = args[++index];
     else if (arg === "--governance-root") options.governanceRoot = args[++index];
     else if (arg === "--scope") options.scope = args[++index];
-    else if (arg === "--status") options.status = args[++index];
     else if (arg === "--issue") options.issue = args[++index];
     else if (arg === "--body") options.body = args[++index];
     else if (arg === "--state") options.state = args[++index];
@@ -712,7 +685,6 @@ function parseArgs(args) {
     else if (arg === "--transcript") options.transcriptPath = args[++index];
     else if (arg === "--presence-minutes") options.presenceMinutes = Number(args[++index]);
     else if (arg === "--since") options.since = args[++index];
-    else if (arg === "--timeout-seconds") options.timeoutSeconds = Number(args[++index]);
     else if (arg === "--query") options.query = args[++index];
     else if (arg === "--max-files") options.maxFiles = Number(args[++index]);
     else if (arg === "--max-file-bytes") options.maxFileBytes = Number(args[++index]);
@@ -1097,12 +1069,6 @@ export async function runCli(args) {
     printJson({ path, ...await writeDecision(root, path, { agentId: options.agentId ?? null, record: true }) });
     return;
   }
-  if (command === "request:hook") {
-    let raw = "";
-    for await (const chunk of process.stdin) raw += chunk;
-    process.stdout.write(JSON.stringify(await requestHook({ project: options.project, input: JSON.parse(raw || "{}") })));
-    return;
-  }
   if (command === "claim:hook") {
     let raw = "";
     for await (const chunk of process.stdin) raw += chunk;
@@ -1398,54 +1364,6 @@ export async function runCli(args) {
     printJson(await listEcosystemServices(await discoverKnowledge(options.project)));
     return;
   }
-
-  if (command === "request:send") {
-    if (options.from === undefined) throw new Error("REQUEST-INVALID: request:send exige --from FILE con lo que se pide");
-    const spec = await readProjectJson(options.project, options.from, "--from");
-    printJson(await sendRequest({ project: options.project, to: options.to, spec, unit: options.unit ?? null, agentId: options.agentId ?? null }));
-    return;
-  }
-
-  if (command === "request:show") {
-    printJson(await showRequest(options));
-    return;
-  }
-
-  if (command === "request:list") {
-    printJson(await listRequests({ project: options.project, status: options.status ?? null }));
-    return;
-  }
-
-  if (command === "request:wait") {
-    printJson(await waitForRequests({ project: options.project, ...(options.timeoutSeconds === undefined ? {} : { timeoutSeconds: options.timeoutSeconds }) }));
-    return;
-  }
-
-  if (command === "request:verify") {
-    printJson(await verifyRequestStore(options));
-    return;
-  }
-
-  if (command === "request:accept") {
-    printJson(await acceptRequest({ project: options.project, id: options.id, units: options.units ?? [], agentId: options.agentId ?? null }));
-    return;
-  }
-
-  if (command === "request:reject") {
-    printJson(await rejectRequest({ project: options.project, id: options.id, reason: options.reason, agentId: options.agentId ?? null }));
-    return;
-  }
-
-  if (command === "request:complete") {
-    printJson(await completeRequest({ project: options.project, id: options.id, result: options.result, evidence: options.evidence, agentId: options.agentId ?? null }));
-    return;
-  }
-
-  if (command === "request:cancel") {
-    printJson(await cancelRequest({ project: options.project, id: options.id, reason: options.reason, agentId: options.agentId ?? null }));
-    return;
-  }
-
 
   if (command === "session:list") { printJson(await listAgentSessions(options.project)); return; }
   if (command === "delegation:add") { printJson(await createDelegation(options)); return; }

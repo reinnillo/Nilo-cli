@@ -100,14 +100,6 @@ export const UNIT_REF = describedPattern(new RegExp(`^(?:(?:${body(INITIATIVE_SL
 export const LOWER_ID = describedPattern(/^[a-z0-9][a-z0-9._-]{2,79}$/,
   "minúsculas, 3-80 caracteres de a-z, 0-9, punto, guion o guion bajo");
 
-/** Id de una petición entre servicios (10.1.0): la fecha en que se envió y 8 hex aleatorios. */
-export const REQUEST_ID = describedPattern(/^REQ-\d{8}-[0-9a-f]{8}$/,
-  "REQ-AAAAMMDD-xxxxxxxx: la fecha de envío y 8 caracteres hexadecimales");
-
-/** Referencia a una petición desde otro servicio: `request:<servicio>/REQ-…`, el servicio que la atiende y su id. */
-export const REQUEST_REF = describedPattern(new RegExp(`^request:(${body(LOWER_ID)})/(${body(REQUEST_ID)})$`),
-  "referencia de petición request:<servicio>/REQ-AAAAMMDD-xxxxxxxx (request:billing-service/REQ-20261010-0a1b2c3d)");
-
 /** Clave de fichero de una referencia de unit (`#work/unit-ref`): la barra pasa a `--`. */
 export const UNIT_KEY = describedPattern(new RegExp(UNIT_REF.source.replace("\\/", "--")),
   "clave de unit <initiative>--U-000 o id legado en MAYÚSCULAS");

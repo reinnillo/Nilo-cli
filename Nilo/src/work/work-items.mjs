@@ -1,13 +1,12 @@
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { INITIATIVE_ID, REQUEST_REF, UNIT_REF, UPPER_ID, assertObject, describePattern, assertString, assertStringArray } from "#core/json";
+import { INITIATIVE_ID, UNIT_REF, UPPER_ID, assertObject, describePattern, assertString, assertStringArray } from "#core/json";
 import { exists, harnessPaths, resolveProject, scopedRelativePath } from "#core/paths";
 import { withLock } from "#core/lock";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { ASSIGNABLE_ROLE_IDS, CODE_ROLES, DEFAULT_CODE_ROLE, isCodeRole, retiredRoleError } from "#agents/roles";
 import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, removeUnitFile, unitFileName, unitLocation, unitLocations, unregisteredInitiatives, writeUnit } from "#work/unit-storage";
 import { assertStoreIntegrity } from "#work/store-journal";
-import { requestDependencyProblem } from "#work/request-graph";
 import { SESSION_RETIRED_ERROR, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, requiredPlacementError, reviewUnitPlacement } from "#work/unit-placement";
 import { NODE_DECLARATIONS, declarationErrors, isPhaseKind, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
 import { reviewUnitDefinition } from "#work/unit-definition";
@@ -168,8 +167,7 @@ export async function unitWriteOutsideProblem(root, item, { discovery = null } =
 /** Por qué una unit abierta que escribe fuera no se abre, y lo que hace el planner (G1, 11.0.0). */
 export function outsideWriteRetention(id, problem) {
   return `UNIT-WRITES-OUTSIDE-PROJECT: ${id} no se abre hasta que el planner la replanifique. ${problem}. `
-    + `Con nilo work:update --id ${id} --from FILE su write_set (y su code_unit) vuelve al repo, y lo del otro servicio se le pide `
-    + `con nilo request:send; o nilo work:remove --id ${id} si ya no hace falta`;
+    + `Con nilo work:update --id ${id} --from FILE su write_set (y su code_unit) vuelve dentro, o nilo work:remove --id ${id} si ya no hace falta`;
 }
 
 /**
@@ -253,9 +251,13 @@ export function validateWorkItem(value) {
   if (item.assigned_role !== undefined && item.assigned_role !== null && !ASSIGNABLE_ROLES.has(item.assigned_role)) throw retiredRoleError(item.assigned_role) ?? new Error(`work-item.assigned_role desconocido: ${item.assigned_role}`);
   const dependencies = item.depends_on ?? [];
   if (!Array.isArray(dependencies)) throw new Error("work-item.depends_on debe ser una lista");
-  // Una unit de este servicio o una petición que envió a otro (E1, 10.1.0).
   for (const dependency of dependencies) {
-    if (!REQUEST_REF.test(dependency)) assertString(dependency, "work-item.depends_on", { pattern: UNIT_REF });
+    // Las peticiones entre servicios salen en 16.0.0 (U4): la que quedó la quita upgrade.
+    if (typeof dependency === "string" && dependency.startsWith("request:")) {
+      throw new Error(`REQUEST-DEPENDENCY-RETIRED: ${item.id ?? "work-item"} espera ${dependency}, una petición a otro servicio; las peticiones se retiraron en 16.0.0 `
+        + "y nilo upgrade --apply quita esa dependencia y la lista para el planner");
+    }
+    assertString(dependency, "work-item.depends_on", { pattern: UNIT_REF });
   }
   const security = normalizeSecurityProfile(item.security ?? null, item.tests ?? []);
   if (item.risk === "l5" && !security) throw new Error("work-item L5 requiere perfil security");
@@ -498,11 +500,6 @@ export async function reviewNewWorkItem(root, { goal, risk = "medium", readSet =
   if (!definition.ok) throw new Error(`UNIT-DEFINITION-INCOMPLETE: ${definition.blocking.join("; ")}`);
   for (const dependency of item.depends_on) {
     if (dependency === item.id) throw new Error("Una unit no puede depender de sí misma");
-    if (REQUEST_REF.test(dependency)) {
-      const problem = await requestDependencyProblem(root, dependency);
-      if (problem) throw new Error(`REQUEST-DEPENDENCY: ${problem}`);
-      continue;
-    }
     await getWorkItem(root, dependency);
   }
   return { item, definition, build };
@@ -635,12 +632,6 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
   if (!Array.isArray(dependencies)) fail("depends_on", "debe ser una lista de ids");
   else {
     for (const dependency of dependencies) {
-      if (typeof dependency === "string" && REQUEST_REF.test(dependency)) {
-        // Una unit nueva no tiene quién la espere: su espera no puede cerrar un ciclo.
-        const problem = await requestDependencyProblem(root, dependency);
-        if (problem) fail("depends_on", problem);
-        continue;
-      }
       if (typeof dependency !== "string" || !UNIT_REF.test(dependency)) { fail("depends_on", `id inválido: ${JSON.stringify(dependency)}`); continue; }
       await getWorkItem(root, dependency).catch(() => fail("depends_on", `no existe la unit ${dependency}`));
     }

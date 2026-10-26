@@ -56,7 +56,7 @@ test("upgrade a 11.0.0: la unit abierta que escribe fuera se lista y se retiene,
   const preview = await applyUpgrade({ project: root });
   assert.deepEqual(preview.units_writing_outside.units.map((entry) => entry.id), [UNIT]);
   assert.match(preview.units_writing_outside.units[0].problem, /^WRITE-OUTSIDE-PROJECT: .*\.\.\/otro\/db\/\*\*/);
-  assert.match(preview.units_writing_outside.next, /work:update.*request:send/);
+  assert.match(preview.units_writing_outside.next, /work:update/);
 
   await applyUpgrade({ project: root, apply: true });
   // La cerrada es historia: se lee con lo que escribió.
@@ -75,7 +75,7 @@ test("upgrade a 11.0.0: la unit abierta que escribe fuera se lista y se retiene,
   await removeAuthorizedUnit({ project: root, id: "UNIT-PROPIA", reason: "La prueba deja sólo la unit retenida" });
   const planner = await nextAction({ project: root });
   assert.match(planner.next.command, new RegExp(`^nilo work:update --id ${UNIT} --from PATH --reason TEXT`));
-  assert.ok(planner.next.alternatives.some((command) => command.startsWith("nilo request:send")));
+  assert.ok(planner.next.alternatives.some((command) => command.startsWith("nilo work:remove")));
   assert.equal(planner.active, null);
   // Idempotente: un segundo upgrade ya no convierte nada.
   assert.equal((await applyUpgrade({ project: root })).idempotent, true);

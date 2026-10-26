@@ -7,8 +7,7 @@ import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:p
  * escritura de una unit era el ecosistema (`ecosystem_root`), así que una unit
  * de A podía escribir en B fuera de los claims, el diario y las auditorías de B,
  * y cada escritor decidía por su cuenta qué ruta era «del proyecto». Aquí se
- * responde una sola vez. Leer el ecosistema sigue permitido; escribir en otro
- * servicio se le pide (`request:send`).
+ * responde una sola vez. Leer el ecosistema sigue permitido.
  */
 
 const WINDOWS_DRIVE = /^[A-Za-z]:\//;
@@ -37,9 +36,8 @@ export function projectRelative(root, path) {
   return relative(resolve(root), resolve(value)).replaceAll("\\", "/");
 }
 
-/** El remedio de una escritura fuera del repo: pedírsela al servicio que la tiene. */
-export const WRITE_OUTSIDE_REMEDY = "una unit sólo escribe en su repo; lo que se construye en otro servicio se le pide con "
-  + "nilo request:send --to SERVICIO --from FILE (guía ecosystem-requests)";
+/** El remedio de una escritura fuera del repo. */
+export const WRITE_OUTSIDE_REMEDY = "una unit sólo escribe en su repo";
 
 /** El servicio de `services` (`[{ id, path }]`) que contiene la ruta absoluta `target`, o null. */
 function owningService(services, target) {

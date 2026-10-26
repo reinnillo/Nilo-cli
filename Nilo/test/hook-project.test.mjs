@@ -66,8 +66,7 @@ test("cada hook generado, con el cwd en una subcarpeta o en un servicio anidado,
     assert.match(JSON.parse(context.stdout).hookSpecificOutput.additionalContext, /"next"/);
     const autonomy = await runHook(root, "claude-autonomy-hook.mjs", cwd, { hook_event_name: "UserPromptSubmit", prompt: "hola" });
     assert.equal(autonomy.error, null);
-    for (const [file, input] of [["claude-request-hook.mjs", { hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "ls" } }],
-      ["claude-claim-hook.mjs", { hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "ls" } }],
+    for (const [file, input] of [["claude-claim-hook.mjs", { hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "ls" } }],
       ["claude-git-guard.mjs", { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "git commit -m x" } }]]) {
       assert.equal((await runHook(root, file, cwd, input)).error, null, file);
     }
