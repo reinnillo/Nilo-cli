@@ -6,6 +6,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { mergeGitignore } from "#core/files";
 import { VERSION } from "#core/version";
 import { CODEX_SETTINGS, hasNiloSettings, withNiloSettings, withoutNiloSettings } from "#agents/codex-config";
+import { providerRoleProfile } from "#agents/roles";
 
 
 /**
@@ -164,6 +165,17 @@ function integrationEnv() {
   return { NILO_JSON_ERRORS: "1", NILO_AGENT: "1", CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: String(STOP_HOOK_BLOCK_CAP), NILO_PROVIDER: "claude" };
 }
 
+/**
+ * El modelo de la sesión principal (M2, 14.0.0). El orchestrator *es* la sesión
+ * principal, así que su modelo era el que tuviera el propietario configurado: la
+ * matriz declaraba uno que nadie aplicaba. Sale del perfil del orchestrator, la
+ * misma fuente que el resto de roles. `effortLevel` no admite `max`.
+ */
+export function sessionModelSettings() {
+  const profile = providerRoleProfile("claude", "orchestrator");
+  return { model: profile.model, effortLevel: profile.thinking };
+}
+
 function hookEntry(handlerPath, matcher, timeout = 15) {
   const entry = { hooks: [{ type: "command", command: `"${process.execPath}" "${handlerPath}"`, timeout }] };
   return matcher ? { matcher, ...entry } : entry;
@@ -195,6 +207,7 @@ function withoutNiloEntries(document) {
     if (!Object.keys(next.env).length) delete next.env;
   }
   if (isNiloStatusline(document.statusLine)) delete next.statusLine;
+  for (const [key, value] of Object.entries(sessionModelSettings())) if (document[key] === value) delete next[key];
   if (Array.isArray(document.enabledMcpjsonServers)) {
     next.enabledMcpjsonServers = document.enabledMcpjsonServers.filter((name) => name !== "nilo");
     if (!next.enabledMcpjsonServers.length) delete next.enabledMcpjsonServers;
@@ -226,7 +239,8 @@ function integrationPaths(root) {
   return { hooks: join(harness, "hooks"), local: join(root, ".claude", "settings.local.json"),
     shared: join(root, ".claude", "settings.json"), mcp: join(root, ".mcp.json"),
     codexHooks: join(root, ".codex", "hooks.json"), codexConfig: join(root, ".codex", "config.toml"),
-    record: join(agents, "integration.json"), previousStatusline: join(agents, "statusline-previous.json") };
+    record: join(agents, "integration.json"), previousStatusline: join(agents, "statusline-previous.json"),
+    previousSession: join(agents, "session-model-previous.json") };
 }
 
 /** Los hooks de Codex llevan rutas de esta máquina, como la configuración local de Claude Code. */
@@ -303,7 +317,8 @@ export async function agentIntegrationStatus(project = ".") {
 /**
  * Integración de agente de Nilo con Claude Code, en un solo sync (I1, 6.0.0).
  *
- * Hooks de reanclaje, gate de escritura, índice y relevo; la statusline que
+ * Hooks de reanclaje, gate de escritura, índice y relevo; el modelo y el
+ * esfuerzo de la sesión principal (los del orchestrator); la statusline que
  * mide el contexto real; el servidor MCP de sólo lectura, pre-aprobado; todos
  * los comandos de Nilo autorizados; y el env de los agentes. Todo lleva rutas de
  * esta máquina, así que va a `.claude/settings.local.json`, que no se comparte,
@@ -342,7 +357,11 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   const saved = await readOptional(paths.previousStatusline);
   const previous = local.statusLine && !isNiloStatusline(local.statusLine)
     ? { statusLine: local.statusLine, saved_at: new Date().toISOString() } : saved;
-  const next = { ...base, hooks,
+  // El modelo propio del propietario en la configuración local se guarda para `--remove`, como la statusline.
+  const savedSession = await readOptional(paths.previousSession);
+  const ownSession = Object.fromEntries(Object.keys(sessionModelSettings()).filter((key) => base[key] !== undefined).map((key) => [key, base[key]]));
+  const previousSession = Object.keys(ownSession).length ? { ...ownSession, saved_at: new Date().toISOString() } : savedSession;
+  const next = { ...base, ...sessionModelSettings(), hooks,
     permissions: { ...(base.permissions ?? {}), allow: [...preservedAllow, NILO_RULE] },
     env: { ...(base.env ?? {}), ...integrationEnv() },
     // refreshInterval (s): la línea sigue a los subagentes en background mientras la
@@ -364,6 +383,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     permissions: { rule: NILO_RULE },
     preserved_hooks: Object.fromEntries(events.map(({ event }) => [event, (base.hooks?.[event] ?? []).length])),
     statusline: { replaced: Boolean(previous), restore: "nilo agents:integration --remove --apply" },
+    session: { ...sessionModelSettings(), replaced: Boolean(previousSession) },
     codex: { hooks: ".codex/hooks.json", config: ".codex/config.toml",
       events: codexEvents.map(({ event, matcher }) => (matcher ? { event, matcher } : { event })),
       preserved_hooks: Object.fromEntries(codexEvents.map(({ event }) => [event, withoutNiloHooks(codexCurrent.hooks)[event]?.length ?? 0])),
@@ -386,6 +406,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   }
   await mkdir(dirname(paths.record), { recursive: true });
   if (previous && previous !== saved) await writeJsonAtomic(paths.previousStatusline, previous);
+  if (previousSession && previousSession !== savedSession) await writeJsonAtomic(paths.previousSession, previousSession);
   // Lleva rutas de esta máquina: nunca va al repositorio.
   await mergeGitignore(root, [LOCAL_SETTINGS_GITIGNORE, CODEX_HOOKS_GITIGNORE]);
   await writeJsonAtomic(paths.record, { version: VERSION, cli: cliEntry(), settings: result.settings, written_at: new Date().toISOString() });
@@ -401,6 +422,7 @@ export async function removeAgentIntegration({ project = ".", apply = false } = 
   const paths = integrationPaths(root);
   const local = await readOptional(paths.local);
   const previous = await readOptional(paths.previousStatusline);
+  const previousSession = await readOptional(paths.previousSession);
   const mcp = await readOptional(paths.mcp);
   const codexHooks = await readOptional(paths.codexHooks);
   const codexConfig = await readText(paths.codexConfig);
@@ -421,6 +443,7 @@ export async function removeAgentIntegration({ project = ".", apply = false } = 
   if (local) {
     const cleaned = withoutNiloEntries(local);
     if (previous?.statusLine) cleaned.statusLine = previous.statusLine;
+    for (const key of Object.keys(sessionModelSettings())) if (previousSession?.[key] !== undefined) cleaned[key] = previousSession[key];
     await writeJsonAtomic(paths.local, cleaned);
   }
   if (mcp?.mcpServers?.nilo) {
@@ -428,6 +451,7 @@ export async function removeAgentIntegration({ project = ".", apply = false } = 
     await writeJsonAtomic(paths.mcp, { ...mcp, mcpServers: servers });
   }
   await rm(paths.previousStatusline, { force: true });
+  await rm(paths.previousSession, { force: true });
   await rm(paths.record, { force: true });
   return result;
 }

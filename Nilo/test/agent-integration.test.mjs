@@ -78,6 +78,37 @@ test("una integración de otra versión o con un CLI que ya no existe está desf
 });
 
 /**
+ * La sesión principal es el orchestrator (M2, 14.0.0): la integración fija su
+ * modelo y su esfuerzo, los del perfil del orchestrator, y `--remove` devuelve
+ * los que el propietario tenía.
+ */
+test("la integración fija la sesión principal en el modelo y el esfuerzo del orchestrator, y --remove devuelve los del propietario", async (t) => {
+  const data = await fixture("sesion"); t.after(data.cleanup);
+  const { syncAgentIntegration, removeAgentIntegration, sessionModelSettings } = await import("#agents/hooks");
+  const { providerRoleProfile } = await import("#agents/roles");
+  const orchestrator = providerRoleProfile("claude", "orchestrator");
+  assert.deepEqual(sessionModelSettings(), { model: orchestrator.model, effortLevel: orchestrator.thinking });
+  assert.deepEqual(sessionModelSettings(), { model: "opus", effortLevel: "high" });
+  const path = join(data.root, ".claude", "settings.local.json");
+  const read = async () => JSON.parse(await readFile(path, "utf8"));
+  const installed = await read();
+  assert.deepEqual([installed.model, installed.effortLevel], ["opus", "high"], "init la deja fijada");
+
+  // Sin modelo propio, --remove los quita.
+  await removeAgentIntegration({ project: data.root, apply: true });
+  assert.deepEqual([(await read()).model, (await read()).effortLevel], [undefined, undefined]);
+
+  // Con uno propio, sync lo reemplaza, un segundo sync no pierde el guardado y --remove lo devuelve.
+  await writeFile(path, JSON.stringify({ model: "sonnet", effortLevel: "low", theme: "dark" }), "utf8");
+  const applied = await syncAgentIntegration({ project: data.root, apply: true });
+  assert.deepEqual(applied.session, { model: "opus", effortLevel: "high", replaced: true });
+  await syncAgentIntegration({ project: data.root, apply: true });
+  assert.deepEqual([(await read()).model, (await read()).effortLevel, (await read()).theme], ["opus", "high", "dark"]);
+  await removeAgentIntegration({ project: data.root, apply: true });
+  assert.deepEqual(await read(), { model: "sonnet", effortLevel: "low", theme: "dark" });
+});
+
+/**
  * Codex (X2, 12.0.0): la misma integración escribe sus hooks (relevo y límite de
  * contexto) en `.codex/hooks.json` y sus dos claves en `.codex/config.toml`,
  * conservando lo ajeno, sin duplicar en un segundo sync y quitándolo con --remove.
