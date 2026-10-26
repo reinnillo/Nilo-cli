@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
@@ -246,8 +247,8 @@ test("harness:feedback:comment redacta y sólo comenta informes propios del trac
   await nothingSaved(data.root);
 });
 
-// F1 (12.1.0): el consumidor es el origin del proyecto y, si no tiene, el de su
-// raíz de gobierno o la del ecosistema. A una raíz sin git no se le pregunta.
+// F1 (12.1.0): el consumidor es el origin de la instalación: el de su raíz y, si no
+// tiene, el del primer repo bajo ella que lo tenga (U2, 16.0.0). A una raíz sin git no se le pregunta.
 
 /** gh y git simulados: git sólo tiene origin en las raíces de `origins`. */
 function trackerByRoot(origins) {
@@ -268,6 +269,18 @@ async function withScm(root, provider) {
   const config = JSON.parse(await read(path));
   await writeFile(path, `${JSON.stringify({ ...config, scm: { ...config.scm, provider } }, null, 2)}\n`);
 }
+
+test("una raíz sin git publica con el origin del repo que hay bajo ella, sin preguntar a la raíz", async (t) => {
+  const data = await fixture("anidado"); t.after(data.cleanup);
+  await withScm(data.root, "none");
+  const billing = join(data.root, "billing");
+  await mkdir(billing);
+  execFileSync("git", ["init", "-q"], { cwd: billing });
+  const runner = trackerByRoot({ [billing]: "git@github.com:acme/billing.git\n" });
+  const result = await sendFeedback({ project: data.root, title: "Raíz sin git", detail: "El origin es el del repo anidado.", runner });
+  assert.equal(result.consumer_repository, "acme/billing");
+  assert.deepEqual(runner.calls.filter((call) => call.executable === "git").map((call) => call.cwd), [billing]);
+});
 
 test("sin origin en ninguna raíz, el error dice dónde miró y por qué no sirvió", async (t) => {
   const data = await fixture("sin-origen"); t.after(data.cleanup);

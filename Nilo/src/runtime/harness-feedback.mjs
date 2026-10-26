@@ -26,6 +26,7 @@
  */
 
 import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readJson, sha256 } from "#core/json";
@@ -35,7 +36,7 @@ import { getWorkItem } from "#work/work-items";
 import { unitRoleStatus } from "#agents/role-requirements";
 import { VERSION } from "#core/version";
 import { resolveGitAccount, runGh } from "#install/git-identity";
-import { scmProviderName } from "#core/scm";
+import { scmFor } from "#core/scm";
 
 const KINDS = new Set(["bug", "regression", "proposal", "question"]);
 /** Suficiente para un stack trace o una salida de `validate`; no para un log entero. */
@@ -238,13 +239,15 @@ async function repositoryGhIdentity(root, runner) {
 
 /**
  * El repositorio GitHub del consumidor (F1, 12.1.0): el `origin` de la
- * instalación. Sólo se le pregunta si su control de versiones es git: sin git,
- * git contestaría por un repo padre.
+ * instalación, el de su raíz y, si no lo tiene, el del primer repo bajo ella que
+ * lo tenga (U2, 16.0.0). Sólo se le pregunta a un repo git: sin git, git
+ * contestaría por un repo padre.
  */
 async function consumerRepository(root, runner) {
   const looked = [];
-  for (const candidate of [String(root)]) {
-    if (scmProviderName(candidate) !== "git") { looked.push(`${candidate} (sin git)`); continue; }
+  for (const repository of scmFor(String(root)).repositories()) {
+    const candidate = repository.path === "." ? String(root) : join(String(root), repository.path);
+    if (repository.provider !== "git") { looked.push(`${candidate} (sin git)`); continue; }
     const result = await runner("git", ["remote", "get-url", "origin"], candidate);
     if (result?.ok) return githubRepository(result.stdout);
     looked.push(`${candidate} (sin origin)`);

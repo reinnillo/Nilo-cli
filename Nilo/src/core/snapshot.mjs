@@ -21,8 +21,9 @@ import { REPO_MARKERS, SKIP_DIRECTORIES } from "#core/project-boundary";
  * contenido sólo se guarda (`objects/`) de lo que se congela: la base de un
  * proyecto entero serían sus hashes, no una copia de él.
  *
- * Se mide lo que hay bajo la raíz salvo `SKIP_DIRECTORIES` y los repos anidados
- * (un servicio con su git o su Nilo dentro de la raíz de un ecosistema).
+ * Se mide lo que hay bajo la raíz salvo `SKIP_DIRECTORIES` y los repos anidados:
+ * uno con su git lo mide su proveedor (`#core/scm`, U2 de 16.0.0), y uno con su
+ * Nilo es otra instalación.
  */
 
 const SCHEMA_VERSION = "1.0.0";

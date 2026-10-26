@@ -1,0 +1,110 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { scmFor } from "#core/scm";
+import { createBaseSnapshot } from "#core/snapshot";
+
+/**
+ * U2 (16.0.0): el control de versiones de la instalación es el de cada repo que
+ * hay bajo ella. Cada ruta se mide, se compara y se congela en el repo git más
+ * cercano que la contiene, o en las instantáneas de la raíz; una revisión es la
+ * de cada repo. Un repo anidado no es de la raíz, y una instalación anidada no
+ * es de esta.
+ */
+
+const run = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+async function write(root, path, content) {
+  await mkdir(join(root, path, ".."), { recursive: true });
+  await writeFile(join(root, path), content);
+}
+
+function gitInit(directory) {
+  run(directory, ["init", "-q"]); run(directory, ["config", "user.email", "nilo@example.invalid"]); run(directory, ["config", "user.name", "Nilo"]);
+  run(directory, ["config", "core.autocrlf", "false"]);
+  run(directory, ["add", "."]); run(directory, ["commit", "-q", "-m", "base"]);
+}
+
+async function installation(t, provider) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), `nilo-scm-path-${provider}-`)));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await write(root, ".Nilo/config.json", `${JSON.stringify({ scm: { provider } })}\n`);
+  await write(root, "README.md", "raíz\n");
+  await write(root, "servicios/billing/app.py", "billing\n");
+  await write(root, "auth/main.go", "auth\n");
+  gitInit(join(root, "servicios", "billing"));
+  gitInit(join(root, "auth"));
+  if (provider === "git") {
+    await write(root, ".gitignore", "/.Nilo/\n");
+    gitInit(root);
+  } else await createBaseSnapshot(root);
+  return root;
+}
+
+for (const provider of ["git", "none"]) {
+  test(`${provider} en la raíz: cada ruta se mide, se compara y se congela en su repo, con una revisión por repo`, async (t) => {
+    const root = await installation(t, provider);
+    const scm = scmFor(root);
+    assert.deepEqual(scm.repositories(), [{ path: ".", provider }, { path: "auth", provider: "git" }, { path: "servicios/billing", provider: "git" }]);
+    const base = scm.headId();
+    assert.match(base, /^repos:/);
+    assert.deepEqual(scm.workingTreePaths(), [], "un repo anidado no es un cambio de la raíz");
+
+    await write(root, "README.md", "raíz cambiada\n");
+    await write(root, "servicios/billing/app.py", "billing cambiado\n");
+    await write(root, "auth/nuevo.go", "nuevo\n");
+    assert.deepEqual(scm.workingTreePaths().sort(), ["README.md", "auth/nuevo.go", "servicios/billing/app.py"]);
+    assert.deepEqual(scm.changedSince(base).sort(), ["README.md", "auth/nuevo.go", "servicios/billing/app.py"]);
+    assert.equal(scm.isTracked("servicios/billing/app.py"), true);
+    assert.equal(scm.isTracked("auth/nuevo.go"), false);
+    assert.ok(scm.hashWorkingFile("auth/nuevo.go"));
+    assert.match(scm.diffStat(base, ["auth/nuevo.go"]), /^auth\/:\n.*nuevo\.go/);
+
+    // Congelar dos repos anidados: un commit en cada uno, y la raíz no recibe nada.
+    const frozen = await scm.commitPaths(["servicios/billing/app.py", "auth/nuevo.go"], ["feat: dos repos"]);
+    assert.equal(frozen.exit_code, 0);
+    assert.deepEqual(frozen.commits.map(({ repository, paths }) => [repository, paths]),
+      [["auth", ["auth/nuevo.go"]], ["servicios/billing", ["servicios/billing/app.py"]]]);
+    assert.equal(run(join(root, "auth"), ["log", "-1", "--format=%s"]), "feat: dos repos");
+    assert.equal(run(join(root, "servicios", "billing"), ["log", "-1", "--format=%s"]), "feat: dos repos");
+    assert.deepEqual(scm.workingTreePaths(), ["README.md"]);
+
+    const head = scm.candidate();
+    assert.equal(head.commit_sha, scm.headId());
+    assert.deepEqual(scm.candidate(head.commit_sha), head);
+    assert.equal(scm.isAncestor(base, "HEAD"), true);
+    assert.equal(scm.isAncestor(head.commit_sha, base), false);
+    assert.equal(scm.hasRevision(head.commit_sha), true);
+    assert.equal(String(scm.blobAt(head.commit_sha, "auth/nuevo.go")), "nuevo\n");
+    assert.equal(String(scm.blobAt(base, "servicios/billing/app.py")), "billing\n");
+    assert.equal(scm.blobAt(base, "auth/nuevo.go"), null);
+    assert.deepEqual(scm.log(base, "HEAD").map((line) => line.replace(/ \S+ /, " ")).sort(), ["auth: feat: dos repos", "servicios/billing: feat: dos repos"]);
+    assert.match(scm.restoreHint("auth/main.go", base), /^en auth: git checkout \S+ -- main\.go$/);
+    // Una revisión suelta, de cuando la raíz era el único repo medido, es la de la raíz.
+    if (provider === "git") assert.equal(scm.isAncestor(run(root, ["rev-parse", "HEAD"]), "HEAD"), true);
+  });
+}
+
+test("una instalación anidada no es un repo de esta, ni lo que hay dentro de node_modules", async (t) => {
+  const root = await installation(t, "none");
+  await write(root, "otra/.Nilo/config.json", "{}\n");
+  await write(root, "otra/x.txt", "x\n");
+  gitInit(join(root, "otra"));
+  await write(root, "node_modules/paquete/index.js", "x\n");
+  gitInit(join(root, "node_modules", "paquete"));
+  assert.deepEqual(scmFor(root).repositories().map((entry) => entry.path), [".", "auth", "servicios/billing"]);
+  assert.deepEqual(scmFor(root).workingTreePaths(), []);
+});
+
+test("sin repos anidados, la revisión es la del repo de la raíz, como siempre", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "nilo-scm-path-solo-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await write(root, ".Nilo/config.json", `${JSON.stringify({ scm: { provider: "git" } })}\n`);
+  await write(root, "a.txt", "a\n");
+  gitInit(root);
+  assert.equal(scmFor(root).headId(), run(root, ["rev-parse", "HEAD"]));
+  assert.deepEqual(scmFor(root).repositories(), [{ path: ".", provider: "git" }]);
+});

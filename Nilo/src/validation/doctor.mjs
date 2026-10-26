@@ -2,6 +2,7 @@ import { access, readFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { join, resolve } from "node:path";
 import { scmFor } from "#core/scm";
+import { headId as snapshotHead } from "#core/snapshot";
 
 async function exists(path) {
   try {
@@ -13,13 +14,20 @@ async function exists(path) {
 }
 
 /**
- * El control de versiones que declara la configuración, y si puede medir. Con
- * git sin repositorio el flujo no puede medir ni congelar: se dice la salida.
+ * El control de versiones que declara la configuración para la raíz, y si puede
+ * medir, con los repos git que hay bajo ella (U2, 16.0.0). Con git sin
+ * repositorio el flujo no puede medir ni congelar: se dice la salida.
  */
 function versionControlCheck(root) {
+  const check = rootVersionControl(root);
+  const nested = scmFor(root).repositories().filter((repository) => repository.path !== ".").map((repository) => repository.path);
+  return nested.length ? { ...check, detail: `${check.detail}; y ${nested.length} repo(s) git bajo la raíz: ${nested.join(", ")}` } : check;
+}
+
+function rootVersionControl(root) {
   const scm = scmFor(root);
   if (scm.name === "none") {
-    const head = scm.headId();
+    const head = snapshotHead(root);
     return { id: "git", status: head ? "PASS" : "WARN", detail: head
       ? `sin git (scm.provider none): Nilo mide y congela con instantáneas propias; cabeza ${head.slice(0, 12)}`
       : "sin git (scm.provider none) y sin instantánea base: nilo scm:use --provider none la crea" };

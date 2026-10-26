@@ -1,5 +1,6 @@
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { SKIP_DIRECTORIES } from "#core/project-boundary";
 import { blobAt, candidate, changedPaths, git, gitResult, hashWorkingFile, isAncestor, workingTreePaths } from "#core/git";
 import { commitSnapshot, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotLineage,
   workingHash, workingManifest } from "#core/snapshot";
@@ -209,9 +210,34 @@ function rootProvider(root) {
   return provider(root);
 }
 
+/**
+ * Los repos git anidados bajo `root` (U2, 16.0.0), por su ruta relativa y en
+ * orden: cada directorio con `.git` debajo de la raíz, también dentro de otro
+ * repo anidado. No se baja a lo que no es contenido (`SKIP_DIRECTORIES`), ni a
+ * una instalación anidada (`.Nilo/config.json`), que mide la suya.
+ */
+function nestedRepositories(root) {
+  const found = [];
+  const queue = [""];
+  while (queue.length) {
+    const current = queue.shift();
+    let entries;
+    try { entries = readdirSync(current ? join(root, current) : root, { withFileTypes: true }); } catch { continue; }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || SKIP_DIRECTORIES.has(entry.name)) continue;
+      const path = current ? `${current}/${entry.name}` : entry.name;
+      if (existsSync(join(root, path, ".Nilo", "config.json"))) continue;
+      if (existsSync(join(root, path, ".git"))) found.push(path);
+      queue.push(path);
+    }
+  }
+  return found.sort();
+}
+
 /** Los repos de la instalación, la raíz primero: `prefix` es su ruta relativa a ella ("" la raíz). */
 function repositoriesOf(root) {
-  return [{ prefix: "", provider: rootProvider(root) }];
+  return [{ prefix: "", provider: rootProvider(root) },
+    ...nestedRepositories(root).map((prefix) => ({ prefix, provider: gitProvider(join(root, prefix)) }))];
 }
 
 /**
@@ -243,7 +269,9 @@ function workspaceProvider(root, repositories) {
   const repositoryOf = (path) => deepest.find(({ prefix }) => !prefix || path.startsWith(`${prefix}/`));
   const inner = ({ prefix }, path) => (prefix ? path.slice(prefix.length + 1) : path);
   const outer = ({ prefix }, path) => (prefix ? `${prefix}/${path}` : path);
-  const listed = (repository, paths) => paths.map((path) => outer(repository, path)).filter((path) => repositoryOf(path) === repository);
+  const nested = new Set(repositories.filter(({ prefix }) => prefix).flatMap(({ prefix }) => [prefix, `${prefix}/`]));
+  const owns = (repository, path) => repositoryOf(path) === repository && !nested.has(path);
+  const listed = (repository, paths) => paths.map((path) => outer(repository, path)).filter((path) => owns(repository, path));
   const label = ({ prefix }) => prefix || ".";
   /** La revisión de `repository` dentro de `revision`: la de una compuesta, HEAD en todos, y una suelta es de la raíz. */
   const revisionOf = (revision, repository) => {
@@ -288,7 +316,7 @@ function workspaceProvider(root, repositories) {
       const to = revisionOf(head, repository);
       if (!single && (!from || !to)) return [];
       return repository.provider.changedPaths(from, to).map(({ status, path }) => ({ status, path: outer(repository, path) }))
-        .filter(({ path }) => repositoryOf(path) === repository);
+        .filter(({ path }) => owns(repository, path));
     }),
     changedSince: (revision) => repositories.flatMap((repository) => listed(repository, repository.provider.changedSince(revisionOf(revision, repository)))),
     diffStat: (base, paths) => grouped(paths).map(([repository, local]) => {
