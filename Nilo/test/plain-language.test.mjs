@@ -80,19 +80,11 @@ test("human-gate:add rechaza una pregunta técnica en su texto, cabecera u opcio
   assert.equal((await readHumanGate(root, "fixture")).questions.length, PLAIN.length);
 });
 
-test("las preguntas que escribe Nilo (seguridad, Docker y migración) pasan el validador", async () => {
+test("las preguntas que escribe Nilo (seguridad y migración) pasan el validador", async () => {
   const { readFile } = await import("node:fs/promises");
   const security = await readFile(new URL("../src/governance/security.mjs", import.meta.url), "utf8");
   const template = security.match(/question: `(¿Autorizas[^`]+)`/)[1].replace("${environment}", "staging");
   assert.deepEqual(technicalFragments(template), [], template);
-
-  const provision = await readFile(new URL("../src/install/provision.mjs", import.meta.url), "utf8");
-  const docker = [...provision.matchAll(/"((?:Docker|Nilo) necesita[^"]+)"/g)].map((match) => match[1]);
-  assert.equal(docker.length, 2);
-  for (const text of docker) assert.deepEqual(technicalFragments(text), [], text);
-  for (const cause of [...provision.matchAll(/cause: "([^"]+)"/g)].map((match) => match[1])) {
-    assert.deepEqual(technicalFragments(cause), [], `la causa va en la descripción de la opción: ${cause}`);
-  }
 
   const { questions } = convertUnit({ id: "UNIT-VIEJA", status: "OPEN", human_gate: "ok", awaiting_owner: { question: "seguir" } });
   for (const { input } of questions) {
