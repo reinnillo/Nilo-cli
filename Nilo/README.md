@@ -28,6 +28,33 @@ declara cómo se despliega (`nilo deploy:config --command TEXT`, autorizado una 
 proyecto), `next` propone `nilo deploy`: nunca se despliega antes del auditor, y un despliegue que falla deja lo
 aprobado pendiente con su salida en el registro del bloque.
 
+## Exploración: la verdad es lo que corre
+
+Una instalación nueva se explora antes de cualquier otro trabajo: `next` sólo ofrece `nilo explore` hasta que
+haya informe, y en una instalación anterior la propone sin parar lo que está en curso. La exploración es de sólo
+lectura: detecta, prueba y propone, y nada se declara muerto por su nombre o su fecha.
+
+- **Inventario.** `init` registra cada repo bajo la raíz, con su estado y su último commit, y los restos que se
+  prueban por fichero: un `.Nilo` anidado, `.env.bak` por su huella, copias `dist.prev-*`, salidas sueltas de
+  agentes y configuración local sin ignorar.
+- **Sondas.** `nilo explore:probe --type TIPO` corre una consulta fija de sólo lectura (contenedores, procesos,
+  puertos, tareas, proxy, tráfico, esquema, almacenamiento, comparación por sha256, uso, definiciones, http), en
+  la máquina o con `--host` por ssh. Queda como evidencia con su huella, y ningún secreto se guarda en claro.
+- **Hallazgos.** Un explorador por dimensión (topología, despliegue, datos, arquitectura, pruebas, prácticas,
+  metodología, seguridad, interfaz y operación), todos en paralelo. Cada conclusión es un hallazgo
+  (`nilo explore:finding`) con la prueba que exige su clase; lo que no se pudo probar queda como no verificado.
+- **Decisión.** `nilo explore:classify` lleva al Human-Gate, en un solo lote y en palabras de todos los días, lo
+  que borra datos, apaga algo vivo, toca producción o cambia un repo, y cada mejora. Para cada uno dice qué es, la
+  prueba y qué pasa si se hace.
+- **Limpieza.** Con las respuestas, `nilo explore:apply` planifica sólo lo autorizado. Lo que cambia un repo va
+  en units de código por tema, con commits por repo. Lo que necesita root, en un programa auditado con respaldo,
+  prueba, recarga y vuelta atrás. Al final, una verificación hace humo de lo afectado.
+- **Salidas.** La memoria por dimensión, el mapa del ecosistema, las validaciones, el despliegue y las rutas de
+  interfaz que se probaron, y `EXPLORACION.md`, generado de los hallazgos, con lo urgente primero. Repetir la
+  exploración marca lo resuelto.
+
+`project:explore`, `docs:ensure` y las plantillas de documentos se retiraron en 18.0.0.
+
 ## Units en paralelo, reservas y auditoría por bloque
 
 Lanzar varios agentes a la vez es el proceso normal. `next` da el lote lanzable (`launch`): las units listas de

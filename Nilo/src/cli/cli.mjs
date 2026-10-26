@@ -189,8 +189,8 @@ Uso:
     Registra un hallazgo de la exploracion (o, con --id, reescribe uno que aun no esta en el Human-Gate). FILE trae
     dimension, category, class, severity, subject, title, proof, consequence, impact, action, mutates, effect,
     deletes, paths, smoke (lo que la verificacion prueba despues), missing, discovered y evidence ([{"probe": ID} o
-    {"source": "ruta:linea"}]). Cada clase exige
-    su prueba (FINDING-EVIDENCE-MISSING): publicado-sin-registrar una sonda compare con huellas iguales,
+    {"source": "ruta:linea"}]). Cada clase exige su prueba (FINDING-EVIDENCE-MISSING): publicado-sin-registrar
+    una sonda compare con huellas iguales,
     trabajo-ajeno con huellas distintas, muerto una sonda de vida y una de trafico de 7 dias o mas sin personas,
     duplicado la vida y el trafico de cada instancia, caida-o-exposicion la ruta del proxy y su puerto,
     falsa-alarma la sonda que lo desmiente; una sonda unavailable no prueba nada. Lo que no se pudo probar va como

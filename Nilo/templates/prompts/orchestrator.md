@@ -9,6 +9,8 @@
   `session` mide la ventana real; al compactar, Nilo te devuelve el estado con `next`.
 - Una instalación cubre los repos que hay bajo su raíz: una unit escribe en cualquiera de ellos, y el PASS hace un
   commit por repo con la cuenta de cada uno. Fuera de la instalación no se escribe, ni con Bash.
+- En una instalación nueva lo primero es explorar: `next` da `nilo explore`. Lanza los exploradores a la vez; lo
+  que muta y las mejoras llegan al propietario en un solo lote, y queda `EXPLORACION.md` (guía `explore`).
 - Un pedido de una sola unit lo escribes tú, sin planner: `nilo work:add --from PATH` (Nilo pone tu sesión), sola
   en un bloque nuevo. Uno de varias units es un árbol: lo planifica el planner.
 - Interpreta la petición, selecciona o crea la unit y delega la mutación al especialista correcto con

@@ -17,7 +17,7 @@ El código se separa por dominios bajo `src/`. Las importaciones internas usan e
 | `core` | Rutas, archivos, JSON, hashes y utilidades sin dependencia de dominio. |
 | `cli` | Parseo de argumentos y presentación; coordina, no es dependencia interna. |
 | `install` | Planes de montaje, entorno, upgrade, backup, rollback y desinstalación segura. |
-| `knowledge` | Índice del proyecto, exploración y contratos externos. |
+| `knowledge` | La exploración (inventario, sondas, hallazgos, clasificación, informe y salidas), la memoria del proyecto y los contratos externos. |
 | `work` | Units y sus estados, árbol y fases, claims, reservas, lote lanzable, historia, handoff y plan de trabajo. |
 | `agents` | Perfiles de rol, sesiones, delegaciones, briefs, hooks, autonomía y guías. |
 | `execution` | Carril de ejecución (el host), flujo developer–auditor–debugger y auditoría por bloque. |
@@ -55,7 +55,11 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 | ¿Qué queda por desplegar y quién lo autorizó? | `src/execution/deploy.mjs` (`.Nilo/runtime/deploy.json`, `config.deploy`, el gate del proyecto) | `test/deploy-after-pass.test.mjs` | — |
 | ¿Quién escribe el almacén de trabajo y qué cambió por fuera? | `src/work/unit-storage.mjs` (`writeUnit`, `writeTree`: único escritor) y `src/work/store-journal.mjs` (el diario y `WORK-STORE-OUT-OF-BAND`) | `test/work-store-journal.test.mjs` | #85 |
 | ¿Esta ruta es de esta instalación? | `src/core/project-boundary.mjs` (`outsideProject`, `writeOutsideProblem`: fuera de la raíz o dentro de una instalación anidada) y `unitWriteOutsideProblem` en `src/work/work-items.mjs` | `test/project-boundary.test.mjs` y `test/multi-repo.test.mjs` | #86 |
-| ¿Qué control de versiones tiene cada ruta y en qué repo se mide? | `scm.provider` de `.Nilo/config.json` para la raíz y el `.git` de cada repo bajo ella, leídos sólo por `src/core/scm.mjs` (`scmFor`, el proveedor de la instalación); `src/core/git.mjs` (`assertRepositoryRoot`) con git; `init`, `mount`, `docs:ensure` y `setup` lo deciden con `resolveInstallTarget` | `test/scm.test.mjs`, `test/scm-contract.test.mjs`, `test/scm-per-path.test.mjs`, `test/scm-install.test.mjs`, `test/repository-root.test.mjs` | #74, #87 |
+| ¿Qué se puede preguntar a lo que corre? | `src/knowledge/probes.mjs` (`PROBE_TYPES`: catálogo cerrado con su consulta fija por plataforma; `runProbe` y `recordProbe`, con la huella de la salida y sin secretos en claro) | `test/explore-probes.test.mjs` y `test/explore-inventory.test.mjs` | — |
+| ¿Qué prueba exige cada clase de hallazgo? | `src/knowledge/findings-ledger.mjs` (`CLASS_EVIDENCE` y `normalizeFinding`) | `test/explore-findings.test.mjs` | — |
+| ¿Cuándo nace una unit de limpieza y quién la autorizó? | `src/knowledge/explore.mjs` (`classifyExploration` pregunta en un lote, `applyExploration` crea sólo lo concedido) y `src/work/human-gate.mjs` (`linkAuthorization`, `requireAuthorization`) | `test/explore-gate.test.mjs` | — |
+| ¿Qué dice el informe de la exploración? | `src/knowledge/exploration-report.mjs` (`renderReport`, `reportStatus`), generado de los hallazgos | `test/explore-report.test.mjs` | — |
+| ¿Qué control de versiones tiene cada ruta y en qué repo se mide? | `scm.provider` de `.Nilo/config.json` para la raíz y el `.git` de cada repo bajo ella, leídos sólo por `src/core/scm.mjs` (`scmFor`, el proveedor de la instalación); `src/core/git.mjs` (`assertRepositoryRoot`) con git; `init` y `mount` lo deciden con `resolveInstallTarget` | `test/scm.test.mjs`, `test/scm-contract.test.mjs`, `test/scm-per-path.test.mjs`, `test/scm-install.test.mjs`, `test/repository-root.test.mjs` | #74, #87 |
 
 - **Estado de la unit:** los estados son `READY`, `IN_PROGRESS`, `AWAITING_AUDIT`, `AWAITING_SECURITY_RETEST`, `BLOCKED`, `DONE` y, desde 10.0.0, `REMOVED`: una unit retirada está cerrada pero no satisface a quien depende de ella, y cada lector pregunta por lo que significa (`isClosed`, `satisfiesDependency`, `isDelivered`), no por el literal. Pasa por un auditor independiente toda unit de código y toda unit de riesgo `high` o mayor (`requiresAudit`); las demás llegan a `DONE` con su entrega. Desde cada estado abierto hay un rol que puede continuar, y siguiendo sólo a `next` toda combinación llega a `DONE` o a una pregunta del propietario.
 - **Reserva:** el write-set de una unit es una reserva, no una jaula. La reserva es el write-set más sus extensiones, y está viva mientras la unit no está en `DONE` y tiene un claim de escritura vivo o ya entregó. Lo que cambió una unit es lo que su reserva cubre y difiere de la base de su candidato, commiteado o no: con reservas disjuntas el dueño de cada ruta se sabe sin medirlo.
@@ -399,6 +403,41 @@ editarla con su motivo.
   presupuesto y con lo omitido declarado. Sólo cita rutas, entradas de la memoria
   y rangos dentro del alcance de la unit; nunca contenido. `delegation:add` devuelve `brief_command` para que el
   subagente pida su propio contexto.
+
+## Exploración del proyecto
+
+La verdad es lo que corre, no lo que dicen los ficheros (18.0.0). Hasta 17.0.0 el análisis tras `init` leía manifiestos
+y afirmaba lo que decían, que es justo lo que puede mentir: un compose desactualizado, un README de un flujo anterior,
+una ruta del proxy hacia un puerto que ya ocupa otro servicio. Ahora la exploración es obligatoria en una instalación
+nueva y se demuestra contra el sistema vivo, en cinco pasos:
+
+1. **Inventario** (`src/knowledge/exploration.mjs`, `inventoryProject`). Cada repo bajo la raíz con su estado y su
+   último commit, y los restos que se prueban por fichero. `init` lo registra como la primera sonda.
+2. **Sondas** (`src/knowledge/probes.mjs`, `nilo explore:probe`). Un catálogo cerrado (contenedores, procesos,
+   puertos, tareas, proxy, tráfico, esquema, almacenamiento, comparación por sha256, uso, definiciones, http). Cada
+   tipo tiene su consulta fija por plataforma, en la máquina o por ssh. El agente elige tipo y parámetros, nunca el
+   comando. Cada corrida queda con su huella, y lo que se guarda va redactado. Una sonda que no corre queda
+   `unavailable` y no prueba nada.
+3. **Hallazgos** (`src/knowledge/findings-ledger.mjs`, `nilo explore:finding`). Cada uno lleva dimensión,
+   categoría, clase, gravedad y evidencia (sondas o `ruta:línea` con hash), y cada clase exige su prueba: «muerto»,
+   por ejemplo, una sonda de vida y 7 días de tráfico sin personas. Lo que no se pudo probar queda `no-verificado` con
+   lo que faltó.
+4. **Exploradores en paralelo** (`src/knowledge/explore.mjs`, `nilo explore`). La initiative `exploracion-proyecto`
+   tiene una unit `report` por dimensión en un bloque y la unit de `planeacion` que clasifica. `writeDecision` no deja
+   a un explorador escribir fuera de `.Nilo/`.
+5. **Decisión, limpieza y verificación.** `explore:classify` lleva al Human-Gate, en un solo lote y en palabras de
+   todos los días, cada hallazgo que muta y cada mejora. `explore:apply` crea una unit sólo por cada autorización
+   concedida y la liga a su pregunta (`linkAuthorization`):
+   - lo que cambia un repo, una unit de código por tema, cuya aceptación es `explore:verify`;
+   - lo que necesita root, un programa auditado con respaldo, prueba, recarga y vuelta atrás;
+   - y una verificación del auditor con el humo de lo afectado.
+
+Las salidas llegan a donde el flujo las lee (`src/knowledge/exploration-outputs.mjs`): una entrada de memoria por
+dimensión con sus fuentes, el mapa del ecosistema, las validaciones, el despliegue y las rutas de interfaz probados.
+`EXPLORACION.md` (`src/knowledge/exploration-report.mjs`) se genera de los hallazgos, con lo urgente primero. Repetir la
+exploración lo compara con la anterior. `next` la exige mientras no haya informe en una instalación nueva
+(`exploration.mandatory`, que fija `init`), y en una anterior la propone. Con el informe escrito, la limpieza pendiente
+no retiene nada. 18.0.0 retiró `project:explore`, `docs:ensure` y las plantillas de documentos.
 
 ## Memoria del proyecto
 

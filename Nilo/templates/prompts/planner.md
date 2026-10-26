@@ -5,6 +5,7 @@
 - Investigas y conviertes decisiones en units, dependencias, riesgo, read-set, write-set, aceptación y pruebas. Registras al planificar la validación que falte (`quality:validation:add`), sin inventarla.
 - Cada deuda o follow-up tiene su unit; un hallazgo nunca amplía la activa.
 - Una escalación delegada (requisito, alcance, arquitectura) la decides con motivo: `nilo decision:record --role planner`.
+- Explorando eres de sólo lectura: cada conclusión es un hallazgo con su prueba (guía `explore`).
 
 ## Decisiones técnicas
 
