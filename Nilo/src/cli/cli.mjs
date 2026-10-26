@@ -26,6 +26,7 @@ import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedba
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
 import { memoryStatus, removeMemory, writeMemory } from "#knowledge/memory";
 import { parseProbeParams, probeCatalog, runProbe } from "#knowledge/probes";
+import { annotateExplorationFinding, listExplorationFindings, readExplorationFinding, recordExplorationFinding } from "#knowledge/findings-ledger";
 import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { inspectEnvironment } from "#install/environment";
 import { claimBlock, claimHook, claimPlanningContext, claimWorkItem, listClaims, releaseAgentClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
@@ -160,6 +161,19 @@ Uso:
     servidor Linux, y la registra en .Nilo/exploration/probes/ con su id, hora, codigo de salida y el sha256 de su
     salida. Guarda un resumen y un extracto redactados: ningun secreto en claro. Sin Docker, sin permisos o sin
     logs queda unavailable con su motivo, y no prueba nada. --param (repetible) da cada parametro del catalogo.
+  nilo explore:finding --from FILE [--id H-NNN] [--agent-id ID] [--project PATH]
+    Registra un hallazgo de la exploracion (o, con --id, reescribe uno que aun no esta en el Human-Gate). FILE trae
+    dimension, category, class, severity, subject, title, proof, consequence, impact, action, mutates, effect,
+    deletes, paths, missing, discovered y evidence ([{"probe": ID} o {"source": "ruta:linea"}]). Cada clase exige
+    su prueba (FINDING-EVIDENCE-MISSING): publicado-sin-registrar una sonda compare con huellas iguales,
+    trabajo-ajeno con huellas distintas, muerto una sonda de vida y una de trafico de 7 dias o mas sin personas,
+    duplicado la vida y el trafico de cada instancia, caida-o-exposicion la ruta del proxy y su puerto,
+    falsa-alarma la sonda que lo desmiente; una sonda unavailable no prueba nada. Lo que no se pudo probar va como
+    no-verificado con missing. title, proof y consequence los lee el propietario: sin terminos tecnicos.
+  nilo explore:finding --id H-NNN (--request SLUG|--rollback TEXT) [--project PATH]
+    Anota la initiative que llevo al flujo una mejora aprobada, o la vuelta atras que dejo su limpieza.
+  nilo explore:findings [--project PATH]
+    Los hallazgos registrados, por numero.
   nilo status [--project PATH]
   nilo context [--project PATH]
     El handoff del estado actual (unit, Human-Gate, objetivo, alcance, aceptacion y pruebas), calculado al pedirlo.
@@ -655,6 +669,7 @@ function parseArgs(args) {
     else if (arg === "--session-id") options.sessionId = args[++index];
     else if (arg === "--host") options.host = args[++index];
     else if (arg === "--param") options.params.push(args[++index]);
+    else if (arg === "--request") options.request = args[++index];
     else if (arg === "--delegation-id") options.delegationId = args[++index];
     else if (arg === "--planning-context") options.planningContext = args[++index];
     else if (arg === "--initiative") options.initiativeId = args[++index];
@@ -1112,6 +1127,22 @@ export async function runCli(args) {
   }
   if (command === "memory:list") { printJson(await memoryStatus({ project: options.project })); return; }
   if (command === "memory:remove") { printJson(await removeMemory({ project: options.project, name: options.name })); return; }
+  if (command === "explore:finding") {
+    if (options.from === undefined) {
+      if (options.id === undefined || (options.request === undefined && options.rollback === undefined)) {
+        throw new Error("FINDING-INVALID: explore:finding exige --from FILE, o --id H-NNN con --request SLUG o --rollback TEXT");
+      }
+      const root = await resolveProject(options.project);
+      await readExplorationFinding(root, options.id);
+      printJson(await annotateExplorationFinding(root, options.id, { ...(options.request !== undefined ? { request: options.request } : {}),
+        ...(options.rollback !== undefined ? { rollback: options.rollback } : {}) }));
+      return;
+    }
+    printJson(await recordExplorationFinding({ project: options.project, input: await readProjectJson(options.project, options.from, "--from"),
+      id: options.id ?? null, agentId: options.agentId ?? null }));
+    return;
+  }
+  if (command === "explore:findings") { printJson({ findings: await listExplorationFindings(await resolveProject(options.project)) }); return; }
   if (command === "explore:probe") {
     printJson(options.type === undefined ? { types: probeCatalog() }
       : await runProbe({ project: options.project, type: options.type, params: parseProbeParams(options.params), host: options.host ?? null }));

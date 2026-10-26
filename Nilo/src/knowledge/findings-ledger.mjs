@@ -1,0 +1,319 @@
+import { readdir, readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { readJson, sha256, writeJsonAtomic } from "#core/json";
+import { exists, harnessPaths, resolveProject, scopedRelativePath, underRoot } from "#core/paths";
+import { withLock } from "#core/lock";
+import { SENSITIVE_NAMES, containsSensitiveMaterial } from "#core/untrusted-text";
+import { describeFragments, technicalFragments } from "#core/plain-language";
+import { readProbe } from "#knowledge/probes";
+
+/**
+ * Los hallazgos de la exploración (E1, 18.0.0). No son los hallazgos de
+ * auditoría de `#governance/findings`, que juzgan el candidato de una unit:
+ * éstos dicen qué hay en el ecosistema y con qué prueba.
+ *
+ * Hasta 17.0.0 una conclusión no exigía prueba: «muerto», «duplicado» o
+ * «publicado sin registrar» serían prosa de un agente, y nada impedía declarar
+ * algo muerto por su nombre (`-old`) o por su fecha. Aquí cada hallazgo es
+ * estructurado y cada clase exige su evidencia: sondas registradas con
+ * resultado (una `unavailable` no prueba nada) o `ruta:línea` con el hash del
+ * fichero, como cita la memoria. Lo que no tiene la evidencia de su clase se
+ * rechaza; si no se pudo probar, se registra como `no-verificado` con lo que
+ * faltó.
+ *
+ * Lo que el propietario va a leer (qué es, la prueba y qué pasa si se quita) se
+ * escribe en palabras de todos los días y se comprueba al registrarlo: el
+ * Human-Gate lo compone de estos campos (G1) y no puede fallar después.
+ */
+
+export const FINDINGS_DIRECTORY = ".Nilo/exploration/findings";
+export const FINDING_SCHEMA_VERSION = "1.0.0";
+export const FINDING_ID = /^H-\d{3,}$/;
+
+/** Las once categorías de detección, en el orden del método. */
+export const FINDING_CATEGORIES = Object.freeze([
+  "publicado-sin-registrar", "migracion-a-mano", "ruta-del-proxy", "servicio-duplicado", "pieza-sin-uso", "definicion-que-miente",
+  "programa-cumplido", "programa-peligroso", "documentacion-que-engana", "resto", "seguridad",
+]);
+
+/** Las dimensiones de la exploración, cada una con las categorías que detecta (E2). */
+export const DIMENSIONS = Object.freeze({
+  topologia: Object.freeze({ title: "Topología: rutas del proxy y servicios duplicados", categories: ["ruta-del-proxy", "servicio-duplicado"],
+    probes: ["proxy", "ports", "containers", "processes", "traffic", "http"] }),
+  despliegue: Object.freeze({ title: "Despliegue y entornos: lo publicado sin registrar y las definiciones que mienten",
+    categories: ["publicado-sin-registrar", "definicion-que-miente"], probes: ["inventory", "containers", "compare", "definitions", "processes"] }),
+  datos: Object.freeze({ title: "Datos: migraciones aplicadas a mano", categories: ["migracion-a-mano"], probes: ["schema", "containers"] }),
+  arquitectura: Object.freeze({ title: "Arquitectura: servicios, repos y cómo se comunican", categories: [], probes: ["inventory", "containers", "ports", "proxy"] }),
+  pruebas: Object.freeze({ title: "Pruebas: qué valida el proyecto y qué le falta", categories: [], probes: ["inventory"] }),
+  practicas: Object.freeze({ title: "Prácticas: la documentación y las instrucciones que engañan", categories: ["documentacion-que-engana"],
+    probes: ["inventory", "ports"] }),
+  metodologia: Object.freeze({ title: "Metodología: cómo se trabaja y se entrega", categories: [], probes: ["inventory"] }),
+  seguridad: Object.freeze({ title: "Seguridad y dependencias: secretos y CSP", categories: ["seguridad"], probes: ["inventory", "traffic", "http", "proxy"] }),
+  interfaz: Object.freeze({ title: "Interfaz: lo que ve el usuario (UI/UX)", categories: [], probes: ["inventory", "http"] }),
+  operacion: Object.freeze({ title: "Operación: piezas sin uso, programas de una sola vez, programas peligrosos y restos",
+    categories: ["pieza-sin-uso", "programa-cumplido", "programa-peligroso", "resto"],
+    probes: ["inventory", "containers", "processes", "ports", "schedules", "storage", "traffic", "usage", "definitions"] }),
+});
+export const DIMENSION_IDS = Object.freeze(Object.keys(DIMENSIONS));
+
+export const FINDING_CLASSES = Object.freeze(["vigente", "publicado-sin-registrar", "trabajo-ajeno", "muerto", "duplicado", "caida-o-exposicion",
+  "falsa-alarma", "no-verificado", "mejora"]);
+export const FINDING_SEVERITIES = Object.freeze(["critica", "alta", "media", "baja"]);
+/** Qué toca lo que propone un hallazgo que muta: decide dónde se limpia (C1). */
+export const FINDING_EFFECTS = Object.freeze(["repositorio", "produccion", "datos", "vivo"]);
+/** La ventana de tráfico sin personas que exige «muerto». */
+export const DEAD_WINDOW_DAYS = 7;
+
+const LIFE_PROBES = new Set(["processes", "ports", "containers"]);
+/** Las clases que dicen qué limpiar: siempre de una categoría de detección. */
+const CLEANUP_CLASSES = new Set(["publicado-sin-registrar", "trabajo-ajeno", "muerto", "duplicado", "caida-o-exposicion"]);
+const PLAIN_FIELDS = ["title", "proof", "consequence"];
+
+/**
+ * La evidencia que exige cada clase, sobre las sondas con resultado que cita.
+ * Devuelve lo que falta, o `[]`. Es la única definición de la regla.
+ */
+const CLASS_EVIDENCE = Object.freeze({
+  "publicado-sin-registrar": (probes) => (probes.some((probe) => probe.type === "compare" && probe.summary?.equal === true) ? []
+    : ["una sonda compare con huellas iguales entre el repo y lo que corre"]),
+  "trabajo-ajeno": (probes) => (probes.some((probe) => probe.type === "compare" && probe.summary?.equal === false && probe.summary?.file_sha256 && probe.summary?.target_sha256) ? []
+    : ["una sonda compare con huellas distintas entre el repo y lo que corre"]),
+  muerto: (probes) => {
+    const missing = [];
+    if (!probes.some((probe) => LIFE_PROBES.has(probe.type))) missing.push("una sonda de vida (processes, ports o containers)");
+    const traffic = probes.filter((probe) => probe.type === "traffic");
+    if (!traffic.length) missing.push(`una sonda de tráfico de ${DEAD_WINDOW_DAYS} días o más`);
+    else if (!traffic.some((probe) => Number(probe.summary?.window_days) >= DEAD_WINDOW_DAYS && Number(probe.summary?.coverage?.days) >= DEAD_WINDOW_DAYS)) {
+      missing.push(`una sonda de tráfico cuyos logs cubran ${DEAD_WINDOW_DAYS} días o más (las citadas cubren menos)`);
+    } else if (!traffic.some((probe) => Number(probe.summary?.window_days) >= DEAD_WINDOW_DAYS && Number(probe.summary?.coverage?.days) >= DEAD_WINDOW_DAYS
+      && probe.summary?.people === 0)) missing.push(`una ventana de ${DEAD_WINDOW_DAYS} días sin peticiones de personas (la citada las tiene)`);
+    return missing;
+  },
+  duplicado: (probes) => {
+    const missing = [];
+    if (!probes.some((probe) => LIFE_PROBES.has(probe.type))) missing.push("una sonda de vida que muestre las dos instancias");
+    if (probes.filter((probe) => probe.type === "traffic").length < 2) missing.push("la sonda de tráfico de cada instancia (dos o más)");
+    return missing;
+  },
+  "caida-o-exposicion": (probes) => {
+    const missing = [];
+    if (!probes.some((probe) => probe.type === "proxy")) missing.push("la sonda proxy con la ruta");
+    if (!probes.some((probe) => probe.type === "ports" || probe.type === "http")) missing.push("la sonda de su puerto (ports, o http para ver quién responde)");
+    return missing;
+  },
+  "falsa-alarma": (probes) => (probes.length ? [] : ["la sonda que lo desmiente"]),
+  vigente: (probes, files) => (probes.length || files.length ? [] : ["una evidencia: una sonda o ruta:línea"]),
+  mejora: (probes, files) => (probes.length || files.length ? [] : ["una evidencia: una sonda o ruta:línea"]),
+  "no-verificado": () => [],
+});
+
+function findingError(code, detail) {
+  const error = new Error(`${code}: ${detail}`);
+  error.code = code;
+  return error;
+}
+
+const text = (value) => (typeof value === "string" ? value.trim() : "");
+
+/** `ruta:línea` dentro de la instalación, con el hash del fichero de ahora. */
+async function fileEvidence(root, raw, problems) {
+  const match = /^(.+):(\d+)$/.exec(String(raw ?? "").trim());
+  if (!match) { problems.push(`la evidencia ${JSON.stringify(raw)} no es ruta:línea`); return null; }
+  let path;
+  try { path = scopedRelativePath(match[1].replaceAll("\\", "/").replace(/^\.\//, ""), "evidencia"); } catch (error) { problems.push(error.message); return null; }
+  if (path.split("/").some((segment) => SENSITIVE_NAMES.test(segment))) {
+    problems.push(`${path} es un fichero sensible: no se cita por su contenido; prueba lo que haga falta con una sonda (su huella la da el inventario)`);
+    return null;
+  }
+  let content;
+  try {
+    const absolute = underRoot(root, path);
+    if (!(await stat(absolute)).isFile()) throw new Error("no es un fichero");
+    content = await readFile(absolute);
+  } catch { problems.push(`${path} no es un fichero de la instalación`); return null; }
+  const line = Number(match[2]);
+  const count = content.toString("utf8").split(/\r?\n/).length;
+  if (line < 1 || line > count) { problems.push(`${path} no tiene la línea ${line} (tiene ${count})`); return null; }
+  return { file: path, line, sha256: sha256(content) };
+}
+
+/**
+ * Valida un hallazgo tal como llega y lo deja en su forma guardada, o lanza con
+ * todos los problemas juntos. `input.evidence` es una lista de `{ probe }` y de
+ * `{ source: "ruta:línea" }` (o `{ file, line }`).
+ */
+export async function normalizeFinding(root, input) {
+  const problems = [];
+  const value = input && typeof input === "object" && !Array.isArray(input) ? input : {};
+  const dimension = text(value.dimension);
+  if (!DIMENSION_IDS.includes(dimension)) problems.push(`dimension es una de ${DIMENSION_IDS.join(", ")}`);
+  const kind = text(value.class);
+  if (!FINDING_CLASSES.includes(kind)) problems.push(`class es una de ${FINDING_CLASSES.join(", ")}`);
+  const category = value.category === undefined || value.category === null ? null : text(value.category);
+  if (category === null && (CLEANUP_CLASSES.has(kind) || value.mutates === true)) {
+    problems.push(`un hallazgo ${kind || "que muta"} es de una categoría de detección (${FINDING_CATEGORIES.join(", ")})`);
+  }
+  if (category !== null && !FINDING_CATEGORIES.includes(category)) problems.push(`category es una de ${FINDING_CATEGORIES.join(", ")}`);
+  else if (category !== null && DIMENSIONS[dimension] && !DIMENSIONS[dimension].categories.includes(category)) {
+    problems.push(`${category} no es una categoría de ${dimension} (${DIMENSIONS[dimension].categories.join(", ") || "no detecta ninguna: sus hallazgos van sin categoría"})`);
+  }
+  const severity = text(value.severity);
+  if (!FINDING_SEVERITIES.includes(severity)) problems.push(`severity es una de ${FINDING_SEVERITIES.join(", ")}`);
+  for (const field of ["subject", "title", "proof", "impact", "action"]) if (text(value[field]).length < 3) problems.push(`${field} es obligatorio`);
+  if (text(value.title).length > 160) problems.push("title es una frase corta (160 caracteres como mucho): el detalle va en impact");
+  const mutates = value.mutates === true;
+  const effect = value.effect === undefined || value.effect === null ? null : text(value.effect);
+  const deletes = value.deletes === true;
+  if (mutates) {
+    if (!FINDING_EFFECTS.includes(effect)) problems.push(`un hallazgo que muta declara effect: ${FINDING_EFFECTS.join(", ")}`);
+    if (text(value.consequence).length < 3) problems.push("un hallazgo que muta dice en consequence qué pasa si se quita");
+  } else if (effect !== null || deletes) problems.push("effect y deletes sólo van en un hallazgo que muta (mutates: true)");
+  if (kind === "mejora" && mutates) problems.push("una mejora no muta en la limpieza: si se aprueba, entra como pedido al flujo");
+  // Sin prueba, o desmentido, no hay nada que limpiar.
+  if (["no-verificado", "falsa-alarma"].includes(kind) && mutates) problems.push(`un hallazgo ${kind} no propone mutar nada`);
+  const paths = [];
+  for (const raw of Array.isArray(value.paths) ? value.paths : []) {
+    try { paths.push(scopedRelativePath(String(raw).replaceAll("\\", "/").replace(/^\.\//, ""), "paths")); } catch (error) { problems.push(error.message); }
+  }
+  if (mutates && effect === "repositorio" && !paths.length) problems.push("un hallazgo que cambia un repositorio nombra en paths las rutas que toca");
+  const missing = text(value.missing);
+  if (kind === "no-verificado" && missing.length < 3) problems.push("un hallazgo no-verificado dice en missing qué prueba faltó");
+
+  // Lo que el propietario lee, en palabras de todos los días: de esto se compone el Human-Gate.
+  if (mutates || kind === "mejora") {
+    const fragments = PLAIN_FIELDS.flatMap((field) => technicalFragments(text(value[field])).map((fragment) => ({ ...fragment, field })));
+    if (fragments.length) {
+      problems.push(`FINDING-PLAIN-LANGUAGE: title, proof y consequence los lee el propietario y llevan términos técnicos: ${describeFragments(fragments)}; `
+        + "el detalle técnico va en impact y action");
+    }
+  }
+  const all = ["subject", "title", "proof", "consequence", "impact", "action", "missing"].map((field) => text(value[field])).join("\n");
+  if (containsSensitiveMaterial(all)) throw findingError("FINDING-SENSITIVE", "el hallazgo lleva un secreto: nombra dónde está, nunca su valor");
+
+  const probes = []; const files = []; const evidence = []; const unavailable = [];
+  for (const entry of Array.isArray(value.evidence) ? value.evidence : []) {
+    if (entry && typeof entry === "object" && typeof entry.probe === "string") {
+      const probe = await readProbe(root, entry.probe);
+      if (!probe) { problems.push(`la sonda ${entry.probe} no está registrada (nilo explore:probe)`); continue; }
+      if (probe.status !== "ok") { unavailable.push(probe.id); continue; }
+      if (!probes.some((known) => known.id === probe.id)) { probes.push(probe); evidence.push({ probe: probe.id, type: probe.type, output_sha256: probe.output_sha256 }); }
+    } else {
+      const raw = entry && typeof entry === "object" ? entry.source ?? (entry.file ? `${entry.file}:${entry.line}` : null) : entry;
+      const file = await fileEvidence(root, raw, problems);
+      if (file) { files.push(file); evidence.push(file); }
+    }
+  }
+  if (unavailable.length && !probes.length && !files.length && kind !== "no-verificado") {
+    problems.push(`${unavailable.join(", ")} no se pudo correr (unavailable): no prueba nada`);
+  }
+  if (FINDING_CLASSES.includes(kind)) {
+    const lacking = CLASS_EVIDENCE[kind](probes, files);
+    if (lacking.length) {
+      problems.push(`FINDING-EVIDENCE-MISSING: ${kind} exige ${lacking.join("; ")}`
+        + `${unavailable.length ? ` (${unavailable.join(", ")} quedó unavailable y no cuenta)` : ""}. Si no se puede probar, regístralo como no-verificado con missing`);
+    }
+  }
+  // Antes de borrar, una sonda de uso de la ruta o del volumen (C1).
+  if (deletes && !probes.some((probe) => probe.type === "usage")) problems.push("FINDING-EVIDENCE-MISSING: lo que se borra exige una sonda usage de la ruta o del volumen");
+  if (problems.length) throw findingError("FINDING-INVALID", problems.join("; "));
+
+  const discovered = normalizeDiscovered(value.discovered, kind, problems);
+  if (problems.length) throw findingError("FINDING-INVALID", problems.join("; "));
+  return { dimension, category, class: kind, severity, subject: text(value.subject), title: text(value.title), proof: text(value.proof),
+    ...(mutates || text(value.consequence) ? { consequence: text(value.consequence) } : {}), impact: text(value.impact), action: text(value.action),
+    mutates, ...(mutates ? { effect, deletes } : {}), paths: [...new Set(paths)].sort(), evidence,
+    ...(kind === "no-verificado" ? { missing } : {}), ...(discovered ? { discovered } : {}) };
+}
+
+/**
+ * Lo que un hallazgo vigente descubrió del proyecto y el flujo debe saber (S1):
+ * una validación, el comando de despliegue o las rutas de interfaz.
+ */
+function normalizeDiscovered(value, kind, problems) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "object" || Array.isArray(value)) { problems.push("discovered es un objeto { validation, deploy_command, ui_paths }"); return null; }
+  if (kind !== "vigente") { problems.push("discovered sólo va en un hallazgo vigente: lo que el proyecto hace hoy y está probado"); return null; }
+  const out = {};
+  for (const key of Object.keys(value)) if (!["validation", "deploy_command", "ui_paths"].includes(key)) problems.push(`discovered.${key} no se lee`);
+  if (value.validation !== undefined) {
+    const validation = value.validation ?? {};
+    if (!["id", "category", "command"].every((field) => text(validation[field]))) problems.push("discovered.validation lleva id, category y command");
+    else out.validation = { id: text(validation.id), category: text(validation.category), command: text(validation.command) };
+  }
+  if (value.deploy_command !== undefined) {
+    if (!text(value.deploy_command)) problems.push("discovered.deploy_command es el comando que despliega");
+    else out.deploy_command = text(value.deploy_command);
+  }
+  if (value.ui_paths !== undefined) {
+    if (!Array.isArray(value.ui_paths) || !value.ui_paths.length || value.ui_paths.some((entry) => !text(entry))) problems.push("discovered.ui_paths es una lista de patrones");
+    else out.ui_paths = [...new Set(value.ui_paths.map((entry) => text(entry).replaceAll("\\", "/")))].sort();
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+const directory = (root) => join(harnessPaths(root).exploration, "findings");
+const findingPath = (root, id) => join(directory(root), `${id}.json`);
+const findingNumber = (id) => Number(String(id).slice(2));
+
+/** Los hallazgos registrados, por número; con `run`, sólo los de esa corrida. */
+export async function listExplorationFindings(root, { run } = {}) {
+  const names = await readdir(directory(root)).catch((error) => { if (error.code === "ENOENT") return []; throw error; });
+  const findings = [];
+  for (const name of names.filter((entry) => /^H-\d+\.json$/.test(entry))) findings.push(await readJson(join(directory(root), name)));
+  return findings.filter((finding) => run === undefined || finding.run === run).sort((left, right) => findingNumber(left.id) - findingNumber(right.id));
+}
+
+export async function readExplorationFinding(root, id) {
+  if (!FINDING_ID.test(String(id ?? ""))) throw findingError("FINDING-NOT-FOUND", `${id} no es un id de hallazgo (H-001)`);
+  const path = findingPath(root, id);
+  if (!(await exists(path))) throw findingError("FINDING-NOT-FOUND", `no hay hallazgo ${id}; nilo explore:findings da los que hay`);
+  return readJson(path);
+}
+
+/** La corrida de exploración en curso, si hay alguna: la escribe `nilo explore` (E2). */
+export async function currentRun(root) {
+  const path = join(harnessPaths(root).exploration, "runs.json");
+  const runs = (await exists(path)) ? (await readJson(path)).runs ?? [] : [];
+  return runs.at(-1) ?? null;
+}
+
+/**
+ * `nilo explore:finding --from FILE`: registra un hallazgo nuevo, o con `id`
+ * reescribe uno de la corrida en curso que todavía no se llevó al Human-Gate,
+ * validado entero otra vez. Nilo asigna el id (`H-001`…).
+ */
+export async function recordExplorationFinding({ project = ".", input, id = null, agentId = null } = {}) {
+  const root = await resolveProject(project);
+  const finding = await normalizeFinding(root, input);
+  return withLock(harnessPaths(root).locks, "exploration", async () => {
+    const run = await currentRun(root);
+    if (id !== null) {
+      const previous = await readExplorationFinding(root, id);
+      if (previous.gate) throw findingError("FINDING-ASKED", `${id} ya está en el Human-Gate (${previous.gate.question_id}): su texto es lo que respondió el propietario`);
+      const updated = { ...previous, ...finding, updated_at: new Date().toISOString(), ...(agentId ? { updated_by: agentId } : {}) };
+      await writeJsonAtomic(findingPath(root, id), updated);
+      return { status: "updated", finding: updated };
+    }
+    const existing = await listExplorationFindings(root);
+    const next = `H-${String(Math.max(0, ...existing.map((entry) => findingNumber(entry.id))) + 1).padStart(3, "0")}`;
+    const record = { schema_version: FINDING_SCHEMA_VERSION, id: next, run: run?.id ?? null, ...finding, recorded_at: new Date().toISOString(),
+      recorded_by: agentId };
+    await writeJsonAtomic(findingPath(root, next), record);
+    return { status: "created", finding: record };
+  });
+}
+
+/**
+ * Lo que se anota de un hallazgo después de registrarlo, sin tocar su prueba:
+ * la initiative que llevó una mejora aprobada al flujo (`request`), la vuelta
+ * atrás que dejó su limpieza (`rollback`), y lo que escriben `explore:classify`
+ * y `explore:apply` (`gate`, `cleanup_unit`).
+ */
+export async function annotateExplorationFinding(root, id, patch) {
+  return withLock(harnessPaths(root).locks, "exploration", async () => {
+    const finding = await readExplorationFinding(root, id);
+    const updated = { ...finding, ...patch, updated_at: new Date().toISOString() };
+    await writeJsonAtomic(findingPath(root, id), updated);
+    return updated;
+  });
+}
