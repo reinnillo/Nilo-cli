@@ -203,15 +203,21 @@ externo o una prueba de seguridad activa.
 
 ## Delegación y modelos de agentes
 
+El rol fija su tier y la unit lo puede bajar (14.0.0): Opus 5.5 high por
+defecto, Opus 5.5 max para el agente UI/UX y el hack, y en una tarea básica
+Sonnet 5.5 medium para el developer u Opus 5.5 medium para planner, auditor y
+debugger; el auditor nunca queda por debajo del trabajo que juzga. La sesión
+principal es el orchestrator, y la integración fija su modelo y esfuerzo.
+
 El perfil de un rol no es evidencia de que el proveedor haya lanzado el modelo
-correcto. Cada `delegation:add` emite un `launch_contract` con los argumentos
-que el launcher debe aplicar y una `thinking_policy`: `required` sólo cuando
-el launcher puede materializar el esfuerzo, y `advisory` cuando no lo expone.
-Claude puede usar perfiles nativos opt-in para resolver modelo y esfuerzo por
-tipo de agente; Agent genérico conserva el modelo y trata el esfuerzo como
-advisory. Codex usa parámetros explícitos en su llamada de lanzamiento. La operación, los límites y la recuperación de
-perfiles se documentan en [Delegación de agentes y perfiles de
-proveedor](agent-delegation.md).
+correcto. Cada `delegation:add` devuelve `launch`, la llamada exacta: en Claude,
+`Agent` con el tipo nativo `nilo-<rol>` (que `init` y `upgrade` instalan y cuyo
+frontmatter fija modelo y esfuerzo), con `model` y `effort` sólo cuando la unit
+cambia el tier; en Codex, `spawn_agent` con `model` y `reasoning_effort`. La
+sesión del orchestrator la abre el hook de SessionStart, y un PreToolUse sobre
+Bash completa las credenciales de los comandos de Nilo desde el claim del
+`agent_id`. La operación, los límites y la recuperación se documentan en
+[Delegación de agentes y perfiles de proveedor](agent-delegation.md).
 
 Un solo planner investiga y planifica: lee el código que una unit toca, compara
 las alternativas técnicas, enlaza los contratos externos y registra las
@@ -461,7 +467,7 @@ Nilo no alterna la cuenta global de `gh` ni de Git: `gh auth switch` afecta a to
 
 `nilo git:identity:apply --apply` (sin `--apply`, preview) escribe esa cuenta en `.git/config` del repo con `git config --local` y nada más: autor, clave de firma si existe y `commit.gpgsign` sólo si la cuenta lo pide. Con `https`, un helper de credencial para `https://github.com` que primero reinicia la lista con un helper vacío —así anula los de los ámbitos global y de sistema— y después entrega `username=LOGIN` y el token que `gh auth token --user LOGIN` tiene para esa cuenta, además de `credential.https://github.com.username`. Con `ssh`, `core.sshCommand` con la clave de la cuenta e `IdentitiesOnly=yes`. Aplicarlo dos veces deja las mismas claves. Nunca ejecuta `gh auth switch` ni escribe `--global`; si `gh` no tiene sesión con ese login, no escribe el helper y dice que el propietario ejecute `! gh auth login`.
 
-Para cuando se olvida, hay guardas. `nilo git:hooks:install --apply` (opt-in) instala `pre-commit` y `pre-push` donde Git los busca —`core.hooksPath` si existe, como el de husky— y encadena el hook que ya hubiera en vez de sustituirlo: `pre-commit` compara el autor efectivo con la cuenta del repo, y `pre-push` revisa el autor y el committer de cada commit que sale y que la credencial de `https://github.com` esté atada a esa cuenta. Si algo no coincide, bloquean con el comando que lo arregla. `agents:hooks:sync` añade la misma comprobación como `PreToolUse` de Claude sobre `Bash` ante `git commit`, `git push` y `gh`, y `next` y `session:start` publican `GIT-IDENTITY-MISMATCH` o `GIT-IDENTITY-UNASSIGNED`. `harness:feedback` ejecuta `gh` con el `GH_TOKEN` de la cuenta del repo. Sin cuentas en el perfil, ninguna guarda bloquea nada.
+Para cuando se olvida, hay guardas. `nilo git:hooks:install --apply` (opt-in) instala `pre-commit` y `pre-push` donde Git los busca —`core.hooksPath` si existe, como el de husky— y encadena el hook que ya hubiera en vez de sustituirlo: `pre-commit` compara el autor efectivo con la cuenta del repo, y `pre-push` revisa el autor y el committer de cada commit que sale y que la credencial de `https://github.com` esté atada a esa cuenta. Si algo no coincide, bloquean con el comando que lo arregla. `agents:hooks:sync` añade la misma comprobación como `PreToolUse` de Claude sobre `Bash` ante `git commit`, `git push` y `gh`, y `next` y la sesión al abrirse publican `GIT-IDENTITY-MISMATCH` o `GIT-IDENTITY-UNASSIGNED`. `harness:feedback` ejecuta `gh` con el `GH_TOKEN` de la cuenta del repo. Sin cuentas en el perfil, ninguna guarda bloquea nada.
 
 Sin git (`scm.provider: none`) no hay commits ni pushes que firmar: la identidad no se resuelve ni bloquea `next`, el guard de Claude sólo conserva la redirección al canal de feedback, y `git:identity:*` y `git:hooks:install` responden `SCM-NOT-GIT`.
 

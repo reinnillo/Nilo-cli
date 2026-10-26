@@ -41,6 +41,20 @@ devuelve al developer sólo esa unit; cada una tiene 3, después entra el debugg
 bloque en PASS, Nilo hace un commit por unit con lo de su reserva, y las units quedan en `DONE`. El debugger se
 pide cuando hace falta, desde desarrollo o auditoría, sin gastar ronda.
 
+## Agentes y modelos
+
+El orchestrator y los demás roles trabajan en Opus 5.5 high; el agente UI/UX y el hack, en Opus 5.5 max. Una
+tarea básica —una unit de código acotada, con aceptación por comando y sin ambigüedad ni decisión de
+arquitectura— baja a Sonnet 5.5 medium (developer) u Opus 5.5 medium (planner, auditor, debugger): lo deriva la
+unit, no la memoria del orchestrator, y el auditor nunca queda por debajo del trabajo que juzga.
+
+- **Agente UI/UX** (`ui-ux`): dueño de todo lo que ve el usuario, lo diseña y lo implementa con creatividad
+  desbordante. Las rutas de interfaz (`nilo ui:paths`) sólo las escribe él.
+- **Agente hack** (`hack`): el adversario L5. Su prueba activa la autoriza el propietario en el Human-Gate.
+- **Sin rituales**: el hook de SessionStart abre la sesión del orchestrator, `init` y `upgrade` instalan los
+  perfiles nativos `nilo-<rol>` de Claude Code, y un hook completa las credenciales (`--agent-id`, `--claim-id`,
+  `--delegation-id`, `--planning-context`) de cada comando de Nilo desde el claim de quien llama.
+
 ## Contexto justo a tiempo e índice del proyecto
 
 Cada agente recibe sólo lo que necesita cuando lo necesita. El hook de contexto reinyecta el estado sólo si
@@ -291,16 +305,16 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
 - Una auditoría se sostiene en los dos sentidos: un check en PASS exige `observed` y `evidence`, no sólo el
   FAIL. Los `direct_tests` del implementador se guardan como lo que son —declaración que el arnés no
   ejecutó— y se contrastan con la única ejecución real cuando declaran el mismo comando.
-- Una unit declara `deliverable: code|report`; un informe, o un riesgo alto, sube el tier de razonamiento de
-  quien la trabaje en vez de resolverse siempre por el rol.
+- Una unit declara `deliverable: code|report`; un informe, o un riesgo alto, impide que su tarea cuente como
+  básica y baje de modelo.
 - Una pregunta del Human-Gate retiene sólo las units que afecta y hasta el paso que declara; ninguna unit llega
   a `DONE` por encima de una pendiente. `next` sigue con el trabajo libre y, si todo espera, pide preguntar el
   lote.
 - La integración de agente está activa por defecto: `init` la instala y `upgrade` la activa. Instala los hooks
   de reanclaje y autoriza los comandos de Nilo con una sola regla, `Bash(nilo:*)`, para que el flujo no pida
   permiso paso a paso. Reinyecta el estado sólo cuando cambia, refresca el índice tras cada
-  edición, mide el contexto real con su statusline, registra y pre-aprueba `nilo mcp` y guarda las métricas de
-  cada subagente. Va a `.claude/settings.local.json`; `nilo agents:integration --remove` la quita.
+  edición, mide el contexto real con su statusline, registra y pre-aprueba `nilo mcp`, guarda las métricas de
+  cada subagente, fija la sesión principal en Opus 5.5 high e instala los perfiles nativos de cada rol. Va a `.claude/settings.local.json`; `nilo agents:integration --remove` la quita.
 - Nilo sigue sin el propietario: mientras haya un paso que no es preguntarle el Human-Gate, la sesión continúa.
   Al 30 % de la ventana real la sesión no sigue: un mensaje del propietario se guarda en vez de llegar al modelo,
   la sesión principal no ejecuta más herramientas y el trabajo pasa en el acto, esté él o no, a una sesión nueva
@@ -331,6 +345,6 @@ producto ni documentación distribuida por este paquete.
 - [Arquitectura del producto](docs/product-architecture.md): fronteras de
   dominios, estado, instalación, flujo de trabajo y garantías que Nilo sí y no
   ofrece.
-- [Delegación de agentes](docs/agent-delegation.md): matriz de modelos, tier
-  efectivo por unit, perfiles Claude opt-in, límites de Codex y recuperación de
-  `.claude`.
+- [Delegación de agentes](docs/agent-delegation.md): matriz de modelos, tarea
+  básica por unit, perfiles nativos, credenciales resueltas, agentes UI/UX y
+  hack, y límites de Codex.

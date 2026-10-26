@@ -1,80 +1,82 @@
 # Delegación de agentes y perfiles de proveedor
 
 Nilo separa la política de roles de la ejecución real de un subagente. La
-matriz de roles define el modelo y el esfuerzo esperados para cada proveedor;
+matriz de roles define el modelo y el esfuerzo de cada rol para cada proveedor;
 una delegación sólo es válida si su perfil coincide con esa matriz. El
-orchestrator no debe elegir el modelo por intuición ni permitir que un
-subagente herede el modelo de la conversación padre.
+orchestrator no elige el modelo por intuición ni deja que un subagente herede
+el modelo de la conversación padre: lo deriva la unit.
 
-## El tier también depende de la unit
+## La matriz de modelos (14.0.0)
 
-El rol declara su tier de razonamiento y el proveedor declara qué modelo suyo
-sirve ese tier. Eso resolvía bien el código mecánico y mal una entrega cuya
-dificultad no es la complejidad sino la honestidad: separar lo que se ejecutó
-de lo que sólo se leyó. Por eso el tier efectivo se calcula también contra la
-unit que se delega:
+Cada rol declara su tier y cada proveedor declara qué modelo suyo sirve cada
+tier. Hasta 13.x la matriz subía desde abajo: el developer trabajaba en Haiku y
+una unit exigente lo subía. Desde 14.0.0 es al revés: el tier del rol es el
+bueno y sólo una tarea básica lo baja.
 
-- `deliverable: report` sube el tier de ejecución a control. Una unit cuya
-  entrega es juicio escrito no se resuelve en el tier de ejecución.
-- Un riesgo `high`, `critical` o `l5` hace lo mismo.
-- Sólo sube el tier de ejecución: los demás roles ya están en control o por
-  encima, y bajarlos nunca fue la pregunta.
-- El perfil devuelto declara `reasoning_tier_base` y `tier_escalation` cuando
-  subió, así que la decisión es auditable y no una corazonada del orchestrator.
-- El override de rutina de Codex existe para el flujo rutinario y no se aplica a
-  una unit que subió de tier: devolvería el modelo del tier que se acaba de
-  descartar.
+| Rol | Por defecto (`standard`/`max`) | Tarea básica (`basic`) |
+|---|---|---|
+| orchestrator (sesión principal) | Opus 5.5 high | — |
+| planner, auditor, debugger | Opus 5.5 high | Opus 5.5 medium |
+| developer | Opus 5.5 high | Sonnet 5.5 medium |
+| ui-ux, hack | Opus 5.5 max | — |
 
-`delegation:add` rechaza una delegación que contradiga el perfil resultante, de
-modo que el override tiene que ser de primera clase —declarado en la unit— y no
-algo que se improvise al delegar.
+- Una tarea es **básica** cuando la unit tiene ruta `execution` en su perfil de
+  ejecución (código acotado a un módulo, aceptación por comando, especificación
+  inequívoca, sin decisión de arquitectura), no entrega un informe
+  (`deliverable: report`) y su riesgo no es `high`, `critical` ni `l5`. Ahí la
+  dificultad es de juicio, no de tamaño.
+- **El auditor nunca queda por debajo de lo que juzga**: su tier tiene como piso
+  el más alto de quienes hicieron el trabajo del bloque (o de la unit). Un
+  bloque con trabajo del agente UI/UX se audita en max; uno donde todo es
+  básico, en Opus medium, que ya está por encima del Sonnet del developer.
+- El perfil devuelto declara `reasoning_tier_base` y `tier_reason`
+  (`basic-task` cuando baja, `audited-work` cuando el piso del auditor lo sube),
+  así que la decisión es auditable y no una corazonada del orchestrator.
+- La sesión principal es el orchestrator: la integración fija su modelo y
+  esfuerzo (`model: opus`, `effortLevel: high`) en `.claude/settings.local.json`,
+  guarda los que tuviera el propietario y `--remove` los devuelve.
+  `effortLevel` no admite `max`.
+- Claude usa los alias (`opus`, `sonnet`), que hoy resuelven a Opus 5.5 y Sonnet
+  5.5: son lo que aceptan el lanzador y el frontmatter. Codex sigue la misma
+  forma con `gpt-5.6-sol` (`gpt-5.6-terra` para el developer básico).
 
-Para el rol `developer` de Codex, `execution` selecciona Luna y `control` o
-una categoría explícita seleccionan Terra. Los dos contratos usan esfuerzo
-`medium`: Terra cambia el modelo, no habilita `max` ni `ultra` para developer.
+`delegation:add` rechaza una delegación que contradiga el perfil resultante
+(`DELEGATION-MODEL-MISMATCH`).
 
 ## Flujo de delegación
 
-1. El orchestrator inicia una sesión con `nilo session:start` e indica el
-   proveedor real (`claude` o `codex`). El id nombra la familia, no la
-   superficie: `claude` vale en Claude Code, la app de escritorio o el IDE, y
-   `codex` en cualquier superficie de Codex. Un id sin perfil (p. ej.
-   `claude-code`) se acepta para runtimes genéricos, pero `session:start` lo
-   declara en `blockers` con `PROVIDER-WITHOUT-PROFILE`, porque la sesión queda
-   sin lanzador ni modelos. Los dos tienen lanzador, así que la
-   sesión declara subagentes por defecto; `--without-subagents` lo niega cuando
-   el runtime no expone `Agent`/`spawn_agent`. `generic` sólo los declara con
-   `--supports-subagents`.
-2. Crea la delegación con `nilo delegation:add`. La sesión trabaja una
-   initiative: la de su unit (`--work-item-id`) o su `--planning-context`, y
-   desde ella se delega cualquier unit de esa initiative. Una unit de otra
-   initiative se rechaza con `DELEGATION-OUTSIDE-SESSION`, que dice qué sesión
-   abrir. `next` toma como foco la initiative de la última sesión del
-   orchestrator: primero sus units, y sólo sin nada elegible en ella, las demás
-   (`active.focus.outside`).
-3. La respuesta incluye `role_profile`, `launch_contract` y `launch_prompt`. El
-   contrato declara el modelo, el esfuerzo, el launcher y los argumentos que
-   deben usarse para crear el subagente; `launch_prompt` es su instrucción
-   exacta: empieza con `Eres el <rol> de la unit`, la marca con la que el
-   subagente ignora el adaptador del orchestrator, y nombra su prompt, el claim
-   que toma él mismo con su `agent_id`, la identidad con la que registra, su
-   brief y el objetivo. El orchestrator no reclama en nombre de un rol
-   delegado: el `claim_id` es la credencial de quien trabaja y cada ronda
-   exige que el dueño del claim sea quien la registra.
-4. `thinking_policy` indica si el esfuerzo es ejecutable: `required` bloquea
-   con `DELEGATION-MODEL-PROFILE-BLOCKED` cuando el runtime no puede cumplirlo;
-   `advisory` se aplica sólo si el launcher lo expone y jamás bloquea por sí
-   solo. Registrarla no demuestra que haya sido ejecutada con el modelo correcto.
-5. La respuesta trae también `brief_command` (`nilo brief --role ROL --id UNIT`):
-   el subagente pide con él su propio contexto y el orchestrator no le copia el
-   suyo. En modo agente (`NILO_AGENT=1`), `launch_contract` lleva un código
-   estable (`LAUNCH-NATIVE-PROFILE`, `LAUNCH-AGENT-EXACT-MODEL`,
-   `LAUNCH-SPAWN-AGENT-EXACT` o `LAUNCH-NO-ADAPTER`) en vez del texto de
-   instrucción, que explica la guía `delegation-launch`.
+1. La sesión del orchestrator la abre el hook de SessionStart de cada proveedor
+   con su `session_id` y su proveedor (`nilo session:hook`), y le dice su
+   `--session-id`. Reanudar, `/clear` o compactar reutilizan la misma. Hasta
+   13.x la abría el orchestrator con `session:start` y recitaba `HARNESS-READY`.
+2. Crea la delegación con `nilo delegation:add`. La sesión que abre el hook no
+   está ligada a ninguna initiative y delega cualquier unit.
+3. La respuesta trae `launch_prompt`, `launch`, `model`, `effort` y, en una
+   unit, `brief_command`. `launch` es la llamada exacta: la herramienta
+   (`Agent` o `spawn_agent`) y sus argumentos. `launch_prompt` es la
+   instrucción del subagente: empieza con `Eres el <rol> de la unit`, la marca
+   con la que ignora el adaptador del orchestrator, y nombra su prompt, el claim
+   que toma él mismo con su `agent_id` (también el planner, su contexto de
+   planificación), la identidad con la que registra, su brief y el objetivo.
+4. El subagente pide su contexto con `brief_command` (`nilo brief --role ROL
+   --id UNIT`); el orchestrator no le copia el suyo.
 
-Claude Agent genérico recibe el modelo como argumento pero no expone un
-parámetro de esfuerzo; por eso sus contratos usan `thinking_policy: advisory`.
-Los perfiles Claude nativos y `spawn_agent` de Codex sí usan `required`.
+Hasta 13.x la respuesta llevaba un `launch_contract` con su `thinking_policy`,
+un texto de instrucción y un código `LAUNCH-*` por caso que el orchestrator
+tenía que interpretar. Con perfiles nativos siempre, sobraba.
+
+## Credenciales resueltas
+
+El claim que un subagente toma (`nilo claim`, `nilo claim:planning`) queda
+ligado a su `agent_id` por el hook PostToolUse. Desde 14.0.0 un PreToolUse sobre
+Bash (`nilo credentials:hook`) completa con ese claim, y con la delegación
+DISPATCHED de su dueño, los `--agent-id`, `--claim-id`, `--delegation-id` y
+`--planning-context` que falten en un comando de Nilo; en la sesión principal
+completa el `--session-id` de `delegation:add`. Los comandos y sus flags salen
+del uso de la ayuda. Nunca toca un comando que no es de Nilo, uno compuesto, ni
+un valor que el modelo ya pasó; los marcadores de `next` (`ID`, `UUID`, …)
+cuentan como ausentes. Como el proveedor reemplaza toda la entrada de la
+herramienta, el hook devuelve el comando entero.
 
 `roles:doctor` comprueba la matriz instalada. `agents:doctor` comprueba las
 sesiones y delegaciones persistidas. Ninguno sustituye la configuración que el
@@ -125,57 +127,61 @@ validación registrada. Nilo no inventa comandos de prueba: el planner registra
 el que el proyecto ya usa con `quality:validation:add`. Si falta al auditar, no
 detiene nada: abre un seguimiento del bloque que `next` da al planner.
 
-## Claude Code: perfiles nativos opcionales
+## Claude Code: perfiles nativos siempre
 
-Claude Code admite tipos de subagente con frontmatter propio. Nilo puede
-generar perfiles llamados `nilo-planner`, `nilo-developer`, `nilo-auditor` y
-los demás roles delegables. Cada uno fija `model` y `effort` desde la matriz
-Nilo. Por ejemplo, `nilo-planner` para Claude fija `opus` y `medium`.
+Claude Code admite tipos de subagente con frontmatter propio. La integración
+(`init`, `upgrade`, `nilo agents:integration --apply`) instala
+`.claude/agents/nilo-<rol>.md` para cada rol delegable, con el `model` y el
+`effort` del rol y su prompt. El lanzamiento usa siempre ese tipo nativo
+(`subagent_type: nilo-developer`) y sólo pasa `model` y `effort` cuando la unit
+cambia el tier. Si falta un perfil, la integración queda desfasada y
+`delegation:add` falla con `DELEGATION-NATIVE-PROFILE-MISSING` y el comando que
+lo repone, en vez de caer a `general-purpose`.
 
-Para habilitarlos, desde la raíz del proyecto ejecuta:
+Un fichero sin la marca de generado es del propietario: se conserva y se
+informa (`native_profiles.preserved`). `--remove` sólo quita los que generó
+Nilo. Claude Code carga los subagentes al iniciar la sesión. Hasta 13.x los
+perfiles eran opt-in (`agents:profiles:sync`) y sin ellos el camino genérico no
+podía fijar el esfuerzo.
 
-```text
-nilo agents:profiles:sync
-```
+## Codex: modelo y esfuerzo explícitos
 
-El comando crea `.claude/agents/` sólo en ese momento. No se crea ni se
-restaura durante `nilo init`, `nilo upgrade`, `session:start` o una delegación.
-Si borras `.claude`, Nilo no la recrea hasta que ejecutes ese comando otra vez.
-Una herramienta externa, un script de bootstrap o Claude Code mismo sí podría
-crear sus propios archivos; eso no proviene de Nilo.
+Codex no tiene perfiles nativos: `launch` le da `spawn_agent` con `model` y
+`reasoning_effort` exactos, siempre. La integración de Codex (`.codex/hooks.json`
+y `.codex/config.toml`) abre su sesión y lleva el relevo, pero no completa
+credenciales.
 
-La sincronización no pisa perfiles `nilo-*` que difieren de la versión
-generada: falla con `NILO-SUBAGENT-PROFILE-CONFLICT`. Revisa el cambio antes de
-eliminar o reemplazar un perfil. Claude Code carga archivos de subagentes al
-inicio de la sesión; reinicia la sesión después de sincronizarlos.
+## Agente UI/UX y rutas de interfaz
 
-Cuando existe el perfil del rol, `launch_contract` usa ese tipo nativo, por
-ejemplo `subagent_type: nilo-planner`, y el modelo se resuelve sin que el
-orchestrator lo pase manualmente. Si el perfil no existe, el contrato vuelve al
-launcher genérico, pero exige un override explícito de `model`.
+El agente UI/UX (`ui-ux`, 14.0.0) sustituye al product-designer, que sólo
+especificaba y dejaba que otro rol escribiera lo que se ve. Es dueño de todo lo
+que ve el usuario: lo diseña (una unit general en `diseno`) y lo implementa (una
+unit `kind: code` en `desarrollo`, con el mismo ciclo de código que el
+developer), con un prompt de creatividad desbordante, en Opus max.
 
-## Codex: contrato explícito, sin carpeta generada
+Las rutas de interfaz las declara el planner con `nilo ui:paths --path PATTERN`
+(`config.ui.paths`). Con ellas, `work:add` y `work:update` rechazan una unit de
+otro rol que las escribe (`UI-PATHS-RESERVED`), y el gate de escritura deniega
+esas rutas a quien no trabaja una unit del agente UI/UX.
 
-Nilo no crea `.codex/` ni otro directorio de Codex. El runtime de Codex usado
-por Nilo recibe `model` y `reasoning_effort` en `launch_contract` para su
-llamada a `spawn_agent`. El orchestrator debe pasar esos argumentos exactos.
+## Agente hack y prueba activa
 
-Esto no equivale a un perfil nativo: una CLI local no puede obligar por sí sola
-al host de Codex a invocar `spawn_agent` ni comprobar el modelo que el host
-terminó usando. Para enforcement automático equivalente al de Claude se
-necesita una integración del host de Codex que registre tipos de subagente y
-aplique la matriz antes de crear cada agente.
+El agente hack (`hack`, 14.0.0) sustituye al security-adversary con el mismo
+contrato L5, en Opus max. Su prueba activa la autoriza el propietario en el
+Human-Gate de la initiative: su claim lo exige, y si no hay pregunta Nilo la
+añade y la unit espera; un «No autorizar» impide la prueba. Sale el recibo
+sellado de 24 h (`security:authorize|verify`), que repetía esa autorización.
 
 ## Límites de seguridad y operación
 
 - La fuente de verdad es `.Nilo/roles/catalog.json` y la matriz del runtime,
   no una carpeta del proveedor.
-- No uses `general-purpose` para un rol Nilo si existe su perfil nativo Claude.
+- No uses `general-purpose` para un rol Nilo.
 - No declares una delegación completada sólo porque existe el archivo de
   delegación; conserva evidencia del resultado real del agente.
 - Un override global de un proveedor puede prevalecer sobre perfiles locales.
   Revísalo en la configuración del proveedor si el modelo observado no
-  coincide con `launch_contract`.
+  coincide con `model` y `effort` de la delegación.
 
 ## Planificación: árbol semántico y units de código
 
@@ -254,12 +260,10 @@ ambigüedad es baja y no depende de arquitectura. Cualquier otra señal, o su
 ausencia, la lleva a `control` y queda nombrada en `reasons`.
 
 `delegation:add` resuelve el tier con esa ruta, además del rol, el riesgo y el
-`deliverable`, y la devuelve en `launch_contract.routing` con su origen
-(`declared` o `legacy-conservative`). Una unit de código anterior a 5.5.0 no
+`deliverable`, y la devuelve en `routing` con su origen (`declared` o
+`legacy-conservative`). La ruta `execution` es la tarea básica de la matriz. Una unit de código anterior a 5.5.0 no
 tiene perfil: se enruta a control hasta que un planner lo declare con
-`nilo work:update` y `execution_profile`; no se migra en silencio. Los overrides explícitos (Terra
-por categoría de escalación, el modelo de rutina de Codex) siguen siendo
-decisiones separadas en `role_profile`.
+`nilo work:update` y `execution_profile`; no se migra en silencio.
 
 Al delegar planificación (`--planning-context`), la delegación incluye
 `planning_projection`: árbol, units, dependencias y ruta de la initiative como
@@ -353,8 +357,8 @@ aceptación: sólo elige el siguiente estado y quién actúa; los runs anteriore
 ## Trazabilidad y métricas del enrutamiento
 
 `nilo code:run:show` devuelve el documento del run y, además, `routing_trace`:
-el perfil de ejecución de la unit, la decisión de tier (`reasoning_tier`,
-escalación por perfil, riesgo o entregable), las delegaciones con su `routing`,
+el perfil de ejecución de la unit, la decisión de tier (`reasoning_tier`
+y su `reason`, `basic-task` si bajó), las delegaciones con su `routing`,
 cada ronda con la clase del fallo, su origen, las referencias a la evidencia y la
 política aplicada, las transiciones y un `outcome` (reintentos, reintento
 exitoso, escalación y su ruta, bloqueo por infraestructura). Con eso un run se
