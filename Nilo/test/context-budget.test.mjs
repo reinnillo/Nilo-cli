@@ -12,7 +12,7 @@ import { syncAgentIntegration } from "#agents/hooks";
 import { recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { DELEGATE_ROLE_IDS } from "#agents/roles";
 import { roleBrief } from "#agents/briefs";
-import { buildProjectIndex } from "#knowledge/project-index";
+import { writeMemory } from "#knowledge/memory";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 /**
@@ -42,8 +42,8 @@ const BUDGETS = Object.freeze({
   "hook:unchanged": { max: 200, reason: "la línea de un turno sin cambios de estado (X1)" },
   // Salidas compactas de los comandos que más usa un agente (X3).
   "delegation:add:compact": { max: 1_050, reason: "X3 exige bajar al menos un 60% de los 2075 bytes medidos en 5.11.0; mide ~790 con launch_prompt (R2, 5.14.5), que absorbe brief_command, y ~1000 desde que el launch_prompt trae el claim del subagente y su identidad de registro (#61, 5.20.0)" },
-  // El brief de cada rol en su momento del ciclo, con el índice construido (X4).
-  "brief:developer": { max: 2_000, reason: "prompt de la ronda más esquemas de símbolos: 1613 medidos en 5.13.0" },
+  // El brief de cada rol en su momento del ciclo, con la memoria del proyecto (X4; desde 17.0.0 sin índice).
+  "brief:developer": { max: 2_200, reason: "prompt de la ronda más esquemas de símbolos: 1613 medidos en 5.13.0; 2033 en 17.0.0 con la memoria del proyecto que cita lo que la unit lee, que sustituye a los esquemas del índice (M4)" },
   "brief:auditor": { max: 700, reason: "candidato, checks, aceptación y pruebas relacionadas: 410 medidos en 5.13.0" },
   "brief:planner": { max: 1_300, reason: "posición, units relacionadas y rutas candidatas: 438 medidos en 5.13.0; 1105 en 9.0.0 con el stack, los contratos externos y los módulos afectados del brief del architect, cuyo techo de 1100 sale (P1)" },
   "code:run:show:compact": { max: 600, reason: "X3 exige bajar al menos un 70%; una ronda entregada mide 350 compacta" },
@@ -98,7 +98,8 @@ async function medir(root) {
     "--agent-id", "dev-budget", "--objective", "Implementar la unit de código medida"], { NILO_AGENT: "1" });
   measured["delegation:add:compact"] = bytes(delegation.trim());
 
-  await buildProjectIndex({ project: root });
+  // Los briefs citan la memoria del proyecto (M4, 17.0.0), que sustituye al índice.
+  await writeMemory({ project: root, name: "base", description: "base exporta la constante del helper de rutas", body: "src/base.mjs exporta base = 1.", paths: ["src/base.mjs"] });
   const brief = async (role) => (await roleBrief({ project: root, role, id: UNIT })).budget.bytes;
   measured["brief:planner"] = await brief("planner");
   const claim = await claimWorkItem({ project: root, id: UNIT, owner: "dev-budget", role: "developer", ttlSeconds: 900 });

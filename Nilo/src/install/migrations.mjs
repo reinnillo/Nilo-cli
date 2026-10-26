@@ -21,6 +21,7 @@ import { openUnitsWritingOutside } from "#install/release-11-migration";
 import { config13, release13Archive } from "#install/release-13-migration";
 import { release15Archive } from "#install/release-15-migration";
 import { ECOSYSTEM_LOCATOR, ecosystemArchive, legacyEcosystemRoot, release16Archive, withoutRequestDependencies } from "#install/release-16-migration";
+import { release17Archive } from "#install/release-17-migration";
 import { retiredWatchFiles } from "#install/release-12-migration";
 import { scmMigration } from "#install/release-12-1-migration";
 import { strayHarnessDirectories } from "#install/release-12-2-migration";
@@ -502,6 +503,8 @@ export async function planUpgrade({ project = "." } = {}) {
   // 16.0.0: el buzón de peticiones se archiva en `.Nilo/runtime/legacy-16/`.
   const legacy16 = await release16Archive(root);
   for (const entry of legacy16.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
+  // 17.0.0 (M4): el hook del índice y el índice derivado se retiran sin archivar.
+  const legacy17 = await release17Archive(root);
   // M1: en la raíz de un ecosistema de antes, las instalaciones de sus servicios, el localizador y el gobierno.
   const ecosystem = await ecosystemArchive(root);
   for (const entry of ecosystem?.targets ?? []) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
@@ -509,7 +512,8 @@ export async function planUpgrade({ project = "." } = {}) {
   const retirements = [...await retiredRoleFiles(root), ...await retiredWatchFiles(root), ...stray.retirements,
     ...legacy13.flatMap(({ label, root: owner, retirements: retired }) => retired.map((entry) => ({ label, root: owner, ...entry }))),
     ...legacy15.retirements.map((entry) => ({ label: "project", root: root, ...entry })),
-    ...legacy16.retirements.map((entry) => ({ label: "project", root: root, ...entry })), ...(ecosystem?.retirements ?? [])];
+    ...legacy16.retirements.map((entry) => ({ label: "project", root: root, ...entry })),
+    ...legacy17.retirements.map((entry) => ({ label: "project", root: root, ...entry })), ...(ecosystem?.retirements ?? [])];
   // Lo que el upgrade escribe del almacén de trabajo queda en su diario, y un
   // proyecto sin diario (anterior a 10.0.0) lo adopta tal como queda (I1, 10.0.0).
   const work = ".Nilo/work/";

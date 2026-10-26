@@ -7,7 +7,6 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { createDelegation, startAgentSession } from "#agents/agents";
-import { createMcpServer, handleMcpMessage } from "#agents/mcp-server";
 import { nextAction } from "#work/next";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -56,7 +55,7 @@ test("next.active dice la posición completa de la unit, el tamaño de su initia
   assert.equal((await nextAction({ project: root })).active.actor_role, "planner");
 });
 
-test("el hook de contexto deja la posición, el tamaño y el rol en su caché, y la herramienta context del MCP los devuelve", async (t) => {
+test("el hook de contexto deja la posición, el tamaño y el rol en su caché", async (t) => {
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
   const first = await tree(root);
@@ -67,13 +66,4 @@ test("el hook de contexto deja la posición, el tamaño y el rol en su caché, y
   assert.deepEqual(cache.placement, { initiative: INITIATIVE, phase: "P-000", block: "B-000", unit: "U-000" });
   assert.deepEqual(cache.initiative_size, { phases: 2, blocks: 3, units: 4 });
   assert.equal(cache.actor_role, "orchestrator");
-
-  const reply = await handleMcpMessage(createMcpServer(root), { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "context", arguments: {} } });
-  const context = reply.result.structuredContent;
-  assert.match(reply.result.content[0].text,
-    /unit creacion-componente-btnSubmint\/U-000 en P-000\/B-000\/U-000 con orchestrator · initiative creacion-componente-btnSubmint: 2 phases, 3 blocks, 4 units/);
-  assert.equal(context.unit_id, first.id);
-  assert.deepEqual(context.placement, cache.placement);
-  assert.deepEqual(context.initiative_size, cache.initiative_size);
-  assert.equal(context.actor_role, "orchestrator");
 });

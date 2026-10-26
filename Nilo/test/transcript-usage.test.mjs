@@ -7,7 +7,6 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { readSessionUsage, responseUsage, totalTokens, updateSessionUsage } from "#runtime/transcript-usage";
 import { subagentMetricsPath, subagentSessionTokens, transcriptMetrics } from "#runtime/subagent-metrics";
-import { createMcpServer, handleMcpMessage } from "#agents/mcp-server";
 
 async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), "nilo-tokens-"));
@@ -58,7 +57,7 @@ test("la sesión se suma de forma incremental: un transcript que crece entre dos
   assert.equal((await updateSessionUsage(root, "sesion-1", transcript)).total, 2);
 });
 
-test("sub suma lo que consumieron los subagentes terminados de esa sesión, y context da el desglose", async (t) => {
+test("sub suma lo que consumieron los subagentes terminados de esa sesión, aparte de la sesión principal", async (t) => {
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
   await mkdir(join(root, ".Nilo", "runtime", "metrics"), { recursive: true });
@@ -71,7 +70,7 @@ test("sub suma lo que consumieron los subagentes terminados de esa sesión, y co
   const transcript = join(parent, "sesion-2.jsonl");
   await writeFile(transcript, `${response("m1", usage(5, 5))[0]}\n`);
   await updateSessionUsage(root, "sesion-2", transcript);
-  const reply = await handleMcpMessage(createMcpServer(root), { jsonrpc: "2.0", id: 1, method: "tools/call",
-    params: { name: "context", arguments: { session_id: "sesion-2" } } });
-  assert.deepEqual(reply.result.structuredContent.usage, { session: { tokens: { input: 5, output: 5, cache_creation: 0, cache_read: 0 }, total: 10 }, subagents: sub });
+  const session = await readSessionUsage(root, "sesion-2");
+  assert.deepEqual({ tokens: session.tokens, total: session.total }, { tokens: { input: 5, output: 5, cache_creation: 0, cache_read: 0 }, total: 10 });
+  assert.deepEqual(await subagentSessionTokens(root, "sesion-2"), sub, "la sesión principal no se mezcla con sus subagentes");
 });

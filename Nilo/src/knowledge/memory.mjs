@@ -243,6 +243,30 @@ export async function writeMemory({ project = ".", name, description, type = "pr
   return { status: previous ? "updated" : "created", entry: { name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type, sources }, index: budget };
 }
 
+/**
+ * Lo que la memoria sabe de unas rutas (M4, 17.0.0): las entradas que citan
+ * alguna que cumple `cited`, para el brief de quien las toca. Una entrada sin
+ * fuentes no es de ninguna ruta y no sale.
+ */
+export async function memoryFor(root, cited) {
+  return (await readMemory(root)).filter((entry) => entry.sources.some((source) => cited(source.path)))
+    .map((entry) => ({ name: entry.name, file: `${MEMORY_DIRECTORY}/${entry.file}`, description: entry.description, ...(entry.stale ? { stale: true } : {}) }));
+}
+
+/**
+ * Lo que conviene leer antes de cambiar unas rutas, según la memoria: las otras
+ * fuentes que citan las entradas que hablan de lo que se escribe. Sustituye al
+ * orden que daba el índice (imports, pruebas e importadores).
+ */
+export async function memoryReadPriority(root, written) {
+  const ordered = [];
+  for (const entry of await readMemory(root)) {
+    if (!entry.sources.some((source) => written(source.path))) continue;
+    for (const source of entry.sources) if (!written(source.path) && !ordered.includes(source.path)) ordered.push(source.path);
+  }
+  return ordered;
+}
+
 /** `nilo memory:remove`: borra una entrada (la que se fundió en otra) y su línea del índice. */
 export async function removeMemory({ project = ".", name } = {}) {
   const root = await resolveProject(project);

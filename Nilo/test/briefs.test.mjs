@@ -13,7 +13,7 @@ import { blockOf } from "#work/blocks";
 import { createDelegation, startAgentSession } from "#agents/agents";
 import { readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { DEFAULT_BRIEF_BUDGETS, roleBrief } from "#agents/briefs";
-import { buildProjectIndex } from "#knowledge/project-index";
+import { writeMemory } from "#knowledge/memory";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-briefs-${process.pid}`);
@@ -44,6 +44,7 @@ async function proyecto() {
     "src/base.mjs": "export function base(ruta) {\n  return ruta;\n}\n",
     "src/uso.mjs": "import { base } from \"./base.mjs\";\nexport const usar = () => base(\"x\");\n",
     "test/base.test.mjs": "import { base } from \"../src/base.mjs\";\n",
+    "test/aaa.test.mjs": "export const otra = 1;\n",
     "lib/fuera.mjs": "export function fueraDelAlcance() {}\n",
     "src/secrets.mjs": "export function claveMaestra() {}\n",
     "src/config.mjs": "export const conexion = 1;\n// password = \"supersecreta123\"\n",
@@ -58,7 +59,11 @@ async function proyecto() {
     kind: "code", codeUnit: CODE_UNIT, assignedRole: "developer" });
   git(root, ["init"]); git(root, ["config", "user.email", "h@e.invalid"]); git(root, ["config", "user.name", "H"]);
   git(root, ["add", "."]); git(root, ["commit", "-m", "baseline"]);
-  await buildProjectIndex({ project: root });
+  // La memoria del proyecto (M4, 17.0.0): lo que los briefs citan en vez del índice.
+  await writeMemory({ project: root, name: "base", description: "base normaliza rutas y su prueba es test/base.test.mjs",
+    body: "base(ruta) devuelve la ruta; la prueba importa base.", paths: ["src/base.mjs", "test/base.test.mjs"] });
+  await writeMemory({ project: root, name: "fuera", description: "lib queda fuera del módulo base", body: "lib/fuera.mjs", paths: ["lib/fuera.mjs"] });
+  await writeMemory({ project: root, name: "convenciones", description: "Las rutas se escriben con barra normal", body: "Sin fuentes." });
   const session = await startAgentSession({ project: root, provider: "codex", supportsSubagents: true, workItemId: UNIT });
   return { root, session, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
@@ -105,11 +110,11 @@ test("cada rol recibe lo suyo, dentro de su techo y sin salirse del alcance", as
   const planner = await roleBrief({ project: data.root, role: "planner", id: UNIT });
   assert.equal(planner.position.block.id, "B-000");
   assert.equal(planner.role_prompt, ".Nilo/prompts/planner.md", "el brief nombra el prompt del rol");
-  assert.deepEqual(planner.candidate_paths.find((entry) => entry.path === "src/base.mjs"), { path: "src/base.mjs", dependents: 2 });
+  assert.deepEqual(planner.memory, [{ name: "base", file: ".Nilo/memory/base.md", description: "base normaliza rutas y su prueba es test/base.test.mjs" }],
+    "sólo lo que cita una ruta del alcance de la unit");
   // Lo que investigaba el architect (P1, 9.0.0): el planner fija el write-set con ello.
   assert.ok(planner.stack);
   assert.deepEqual(planner.external_contracts, []);
-  assert.deepEqual(planner.affected_modules.find((entry) => entry.module === "src"), { module: "src", files: 2, used_by: ["test"] }, "lo sensible no cuenta: no está en el índice");
   assertAcotado(planner);
 
   const actor = await actuar(data, "developer", "dev-brief");
@@ -118,7 +123,10 @@ test("cada rol recibe lo suyo, dentro de su techo y sin salirse del alcance", as
   const developer = await roleBrief({ project: data.root, role: "developer", id: UNIT });
   assert.match(developer.prompt, /## Salida requerida/);
   assert.equal(developer.role_prompt, ".Nilo/prompts/developer.md");
-  assert.deepEqual(developer.outlines.find((entry) => entry.path === "src/base.mjs"), { path: "src/base.mjs", symbols: ["function base 1-3"] });
+  assert.deepEqual(developer.memory.map((entry) => entry.name), ["base"]);
+  // La lectura priorizada sale de la memoria: lo que cita junto a lo que se escribe va antes que el resto.
+  const reads = developer.context.allowed_read_files;
+  assert.ok(reads.indexOf("test/base.test.mjs") < reads.indexOf("test/aaa.test.mjs"), reads.join(", "));
   assertAcotado({ ...developer, prompt: "" });
   assert.ok(developer.budget.bytes <= DEFAULT_BRIEF_BUDGETS.developer);
 
@@ -127,7 +135,7 @@ test("cada rol recibe lo suyo, dentro de su techo y sin salirse del alcance", as
   assert.deepEqual(auditor.candidate.changed_paths, ["src/base.mjs"]);
   assert.deepEqual(auditor.checks, [CHECK]);
   assert.equal(auditor.acceptance_command, "node --version");
-  assert.deepEqual(auditor.related_tests, ["test/base.test.mjs"]);
+  assert.deepEqual(auditor.memory.map((entry) => entry.name), ["base"]);
   assert.deepEqual(auditor.direct_tests, [{ command: "node --version", exit_code: 0, verified: false }], "declaración del implementador, no prueba");
   assertAcotado(auditor);
 
@@ -148,8 +156,8 @@ test("cada rol recibe lo suyo, dentro de su techo y sin salirse del alcance", as
 test("un presupuesto corto quita secciones y declara cómo pedirlas", async (t) => {
   const data = await proyecto(); t.after(data.cleanup);
   const corto = await roleBrief({ project: data.root, role: "planner", id: UNIT, budget: 200 });
-  assert.equal(corto.candidate_paths, undefined);
-  assert.deepEqual(corto.omitted.find((entry) => entry.section === "candidate_paths"), { section: "candidate_paths", reason: "presupuesto", how: "nilo related PATH" });
+  assert.equal(corto.memory, undefined);
+  assert.deepEqual(corto.omitted.find((entry) => entry.section === "memory"), { section: "memory", reason: "presupuesto", how: "nilo memory:list" });
   await assert.rejects(() => roleBrief({ project: data.root, role: "auditor", id: UNIT }), /BRIEF-NOT-APPLICABLE/);
   await assert.rejects(() => roleBrief({ project: data.root, role: "orchestrator", id: UNIT }), /--role debe ser/);
 });
@@ -160,21 +168,21 @@ test("code:run:brief sigue siendo el brief de developer, y el modo agente quita 
   await startCodeRun({ project: data.root, workItemId: UNIT });
   const nilo = (args, env = {}) => JSON.parse(execFileSync(process.execPath, [CLI, ...args, "--project", data.root],
     { encoding: "utf8", env: { ...process.env, NILO_AGENT: "", ...env } }));
-  const sinEdad = ({ index, ...rest }) => rest;
   const alias = nilo(["code:run:brief", "--id", UNIT]);
-  assert.deepEqual(sinEdad(alias), sinEdad(nilo(["brief", "--role", "developer", "--id", UNIT])));
+  assert.deepEqual(alias, nilo(["brief", "--role", "developer", "--id", UNIT]));
   assert.ok(alias.context.allowed_read_files.includes("src/base.mjs"), "quien leía el JSON de code:run:brief conserva el contexto");
   const agente = nilo(["brief", "--role", "developer", "--id", UNIT], { NILO_AGENT: "1" });
   assert.equal(agente.context, undefined);
   assert.equal(agente.prompt, alias.prompt);
 });
 
-test("sin índice construido el brief sale igual y lo declara", async (t) => {
+test("sin memoria el brief sale igual, sin índice ni secciones que lo pidan", async (t) => {
   const data = await proyecto(); t.after(data.cleanup);
-  await rm(join(data.root, ".Nilo", "runtime", "index"), { recursive: true, force: true });
+  await rm(join(data.root, ".Nilo", "memory"), { recursive: true, force: true });
   const planner = await roleBrief({ project: data.root, role: "planner", id: UNIT });
-  assert.deepEqual(planner.index, { available: false, how: "nilo index" });
+  assert.deepEqual(planner.memory, []);
+  assert.equal(planner.index, undefined);
   assert.equal(planner.candidate_paths, undefined);
+  assert.equal(planner.affected_modules, undefined);
   assert.ok(planner.position);
-  await assert.rejects(() => readFile(join(data.root, ".Nilo", "runtime", "index", "meta.json")), "el brief no construye el índice");
 });

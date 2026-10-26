@@ -1,4 +1,4 @@
-import { open, readFile, readdir, stat } from "node:fs/promises";
+import { open, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { harnessPaths } from "#core/paths";
 
@@ -41,10 +41,6 @@ export function contextVerdict({ contextTokens, contextLimit, source = "explicit
   return { measured: true, used_pct: Math.round((contextTokens / contextLimit) * 100), used_tokens: contextTokens, window: contextLimit, source,
     ...(windowSource === source ? {} : { window_source: windowSource }) };
 }
-
-/** El veredicto de una medida de `measureSessionContext`, o el de «sin medida» si es `null`. */
-export const measuredVerdict = (measured) => contextVerdict(measured
-  ? { contextTokens: measured.tokens, contextLimit: measured.window, source: measured.source, windowSource: measured.window_source } : {});
 
 /** Hasta dónde se lee el final del transcript buscando el último turno. */
 const TRANSCRIPT_TAIL_BYTES = 512 * 1024;
@@ -137,20 +133,6 @@ export async function lastTranscriptUsage(transcriptPath) {
     }
     return null;
   } catch { return null; } finally { await handle?.close().catch(() => {}); }
-}
-
-/**
- * La sesión cuya statusline escribió la última: la que el propietario tiene
- * delante. Para quien no recibe el session_id (el servidor MCP tras un
- * `/clear`, que cambia de sesión sin reiniciarlo).
- */
-export async function latestSessionId(root) {
-  const directory = join(harnessPaths(root).runtime, "context");
-  let names;
-  try { names = (await readdir(directory)).filter((name) => /^session-.+\.json$/.test(name)); } catch { return null; }
-  const records = await Promise.all(names.map(async (name) => ({ id: name.slice("session-".length, -".json".length),
-    record: await readRecord(join(directory, name)) })));
-  return records.filter((entry) => entry.record).sort((left, right) => Date.parse(right.record.at) - Date.parse(left.record.at))[0]?.id ?? null;
 }
 
 /**

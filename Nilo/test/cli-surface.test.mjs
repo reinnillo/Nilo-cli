@@ -29,6 +29,10 @@ const NOT_IN_USAGE = Object.freeze({
   "--skill-id": "retirado en 13.0.0: el parser lo rechaza, las skills son del proveedor",
   "--image": "retirado en 13.0.0: el parser lo rechaza, no hay runner Docker",
   "--extra-mount": "retirado en 13.0.0: el parser lo rechaza, no hay runner Docker",
+  "--rebuild": "retirado en 17.0.0: el parser lo rechaza, no hay índice del proyecto",
+  "--max-files": "retirado en 17.0.0: el parser lo rechaza, no hay índice del proyecto",
+  "--max-file-bytes": "retirado en 17.0.0: el parser lo rechaza, no hay índice del proyecto",
+  "--limit": "retirado en 17.0.0: el parser lo rechaza, no hay índice del proyecto",
   "--scratch": "retirado en 13.0.0: el parser lo rechaza, no hay runner Docker",
   "--ecosystem-id": "retirado en 16.0.0: el parser lo rechaza, hay un solo modo",
   "--governance-root": "retirado en 16.0.0: el parser lo rechaza, hay un solo modo",
@@ -125,6 +129,19 @@ test("relay:watch, relay:status, relay:stop, relay:hook, relay:report y agents:s
   }
   assert.match(retired("relay:report").stderr, /relay:report se retiró en 15\.0\.0: el parte de ausencia es nilo report/);
   assert.match(retired("relay:hook").stderr, /relay:hook se retiró en 15\.0\.0: .*nilo autonomy:hook/);
+});
+
+// M4 (17.0.0): el índice del proyecto y el servidor MCP salen; la memoria del proyecto los sustituye.
+test("index, find, outline, related, where, mcp y sus flags se retiraron en 17.0.0 y dicen que la memoria los sustituye", () => {
+  const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  assert.doesNotMatch(help, /^ {2}nilo (?:index|find|outline|related|where|mcp)\b|--rebuild|--max-files|--max-file-bytes|--limit/m);
+  for (const args of [["index"], ["find", "x"], ["outline", "src/a.mjs"], ["related", "src/a.mjs"], ["where", "x"], ["mcp"],
+    ["next", "--rebuild"], ["next", "--max-files", "1"], ["next", "--max-file-bytes", "1"], ["next", "--limit", "1"]]) {
+    const result = spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
+    assert.notEqual(result.status, 0, args.join(" "));
+    assert.match(result.stderr, /se retiró en 17\.0\.0: .*memoria del proyecto .*nilo memory:add/, args.join(" "));
+  }
 });
 
 // U1 (16.0.0): hay un solo modo; no hay localizador de ecosistema ni servicios que listar.

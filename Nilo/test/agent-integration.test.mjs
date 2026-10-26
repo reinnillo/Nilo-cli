@@ -36,7 +36,7 @@ test("un proyecto nuevo sale de init con la integración instalada y al día", a
   const local = JSON.parse(await readFile(join(data.root, ".claude", "settings.local.json"), "utf8"));
   assert.ok(local.hooks.Stop?.length, "la autonomía queda registrada");
   assert.match(local.statusLine.command, /claude-statusline\.mjs/);
-  assert.deepEqual(local.enabledMcpjsonServers, ["nilo"]);
+  assert.equal(local.enabledMcpjsonServers, undefined, "sin servidor MCP desde 17.0.0");
   assert.equal(JSON.parse(await readFile(record(data.root), "utf8")).version, VERSION);
   assert.deepEqual(await agentIntegrationStatus(data.root), { status: "current" });
   assert.equal(await blocker(data.root), null);

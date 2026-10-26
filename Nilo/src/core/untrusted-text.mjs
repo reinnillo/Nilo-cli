@@ -28,9 +28,9 @@ export function normalizeUntrustedText(value, field = "contenido", { max = MAX_U
 }
 
 /**
- * Ficheros que no se leen ni se indexan por su nombre: entornos, claves, credenciales,
+ * Ficheros que no se leen ni se citan por su nombre: entornos, claves, credenciales,
  * secretos, cookies y tokens. Vivía en el catálogo de knowledge hasta 13.0.0; lo usan
- * el índice del proyecto y el brief del developer.
+ * el brief del developer y la memoria del proyecto.
  */
 export const SENSITIVE_NAMES = /(^|[._-])(\.env|id_rsa|id_ed25519|credentials?|secrets?|private[_-]?key|cookies?|tokens?)([._-]|$)/i;
 

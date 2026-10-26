@@ -26,7 +26,7 @@ import { delegationCovers } from "#agents/delegation-scope";
 import { CODE_ROLES, isCodeRole } from "#agents/roles";
 import { blockOf } from "#work/blocks";
 import { SENSITIVE_NAMES } from "#core/untrusted-text";
-import { relatedReadPaths } from "#knowledge/project-index";
+import { memoryReadPriority } from "#knowledge/memory";
 
 /**
  * Ciclo developer -> auditor -> debugger sobre una unit de código.
@@ -612,8 +612,8 @@ async function allowedReadFiles(root, patterns, limit = MAX_READ_FILES) {
  * permisos: `read_paths` sigue siendo el único límite de lectura.
  */
 export function prioritizeReadFiles(files, unit, limit = MAX_BRIEF_READ_FILES, related = []) {
-  // Con índice, entre lo que se va a modificar y el resto va lo que lo rodea:
-  // lo que importa, sus pruebas y quien lo importa, en ese orden.
+  // Entre lo que se va a modificar y el resto va lo que lo rodea: lo que la
+  // memoria cita junto a lo que se escribe, en su orden.
   const near = new Map((related ?? []).map((path, position) => [path, position]));
   const rank = (file) => {
     if (unit.implementation_guidance.references.some((reference) => pathMatchesPattern(file, reference))) return 0;
@@ -834,15 +834,16 @@ async function briefReads(root, document) {
 }
 
 /**
- * Lo que el brief da a leer se fija al abrir la ronda, con el orden que da el
- * índice: si se recalculara al registrar la entrega, un fichero que el
- * developer crea o un import que añade cambiarían el brief, y `prompt_sha256`
- * dejaría de ser el del brief que recibió. Sin índice construido la lectura se
+ * Lo que el brief da a leer se fija al abrir la ronda, con el orden que da la
+ * memoria del proyecto (M4, 17.0.0): si se recalculara al registrar la entrega,
+ * una entrada nueva cambiaría el brief, y `prompt_sha256` dejaría de ser el del
+ * brief que recibió. Sin memoria que hable de lo que se escribe, la lectura se
  * prioriza como siempre.
  */
 async function freezeBriefReads(root, document) {
-  const related = await relatedReadPaths({ project: root, writePatterns: document.unit.scope.write_paths }).catch(() => null);
-  if (related) document.read_priority = related;
+  const writePatterns = document.unit.scope.write_paths;
+  const related = await memoryReadPriority(root, (path) => writePatterns.some((pattern) => pathMatchesPattern(path, pattern)));
+  if (related.length) document.read_priority = related;
   else delete document.read_priority;
   document.read_files = await briefReads(root, document);
 }

@@ -11,7 +11,6 @@ import { agentMode, projectForAgent } from "#cli/agent-output";
 import { buildRunTrace } from "#execution/routing-trace";
 import { roleBrief } from "#agents/briefs";
 import { readGuide } from "#agents/guides";
-import { serveMcp } from "#agents/mcp-server";
 import { removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
 import { uiPathsCommand } from "#work/ui-paths";
 import { configureDeploy, runDeploy } from "#execution/deploy";
@@ -26,7 +25,6 @@ import { unitRoleStatus } from "#agents/role-requirements";
 import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
 import { memoryStatus, removeMemory, writeMemory } from "#knowledge/memory";
-import { buildProjectIndex, findInProject, outlineFile, refreshIndexedPaths, relatedToFile, unitIndexWarnings, whereSymbol } from "#knowledge/project-index";
 import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { inspectEnvironment } from "#install/environment";
 import { claimBlock, claimHook, claimPlanningContext, claimWorkItem, listClaims, releaseAgentClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
@@ -81,13 +79,12 @@ Uso:
     Integracion de agente con Claude Code, activa por defecto (init la instala y upgrade la activa): hooks que
     reinyectan el estado de next al abrir sesion (incluido tras /clear), en cada turno y antes de compactar; un
     gate que consulta el write_set al editar (deja escribir dentro y deniega fuera con el comando que lo resuelve;
-    nunca pregunta); el indice tras
-    cada edicion; la autonomia de la sesion (sigue sin el propietario mientras el trabajo avance); la statusline que mide
-    el contexto real; el servidor MCP de
-    solo lectura (nilo mcp) en .mcp.json, pre-aprobado; los comandos de Nilo autorizados con una sola regla,
-    Bash(nilo:*); y el env de los agentes. Todo va a
+    nunca pregunta); la autonomia de la sesion (sigue sin el propietario mientras el trabajo avance); la memoria
+    automatica en .Nilo/memory (autoMemoryDirectory); la statusline que mide el contexto real; los comandos de
+    Nilo autorizados con una sola regla, Bash(nilo:*); y el env de los agentes. Todo va a
     .claude/settings.local.json, que lleva rutas de esta maquina y no se comparte; de .claude/settings.json se
-    quitan las entradas de Nilo y se conserva lo ajeno. Una statusline previa se guarda y --remove la restaura.
+    quitan las entradas de Nilo y se conserva lo ajeno, y de .mcp.json el servidor nilo de antes de 17.0.0. Una
+    statusline o una memoria automatica previas se guardan y --remove las restaura.
     Para Codex escribe .codex/hooks.json (autonomia y apertura de sesion; va al .gitignore) y, en
     .codex/config.toml, [features] default_mode_request_user_input = true y [shell_environment_policy.set]
     NILO_PROVIDER = "codex", sin tocar lo ajeno. Codex los carga en un proyecto de confianza y tras aprobarlos
@@ -103,9 +100,6 @@ Uso:
   nilo autonomy:hook [--project PATH]
     Uso interno del hook de autonomia (Claude Code y Codex): lee la entrada del hook por stdin y escribe su respuesta.
     En UserPromptSubmit registra la presencia del propietario; en Stop hace seguir a la sesion con el paso de next.
-  nilo mcp [--project PATH]
-    Servidor MCP por stdio, sin red: herramientas next, brief, guide, find, outline, related y where con
-    esquemas tipados. No expone mutaciones, ejecucion ni aprobaciones; el proyecto se fija al arrancar.
   nilo owner:show [--project PATH]
     Perfil efectivo del propietario: usuario (~/.nilo/OWNER.md, o NILO_HOME) fusionado con el del
     proyecto (.Nilo/OWNER.md), su estado (absent|empty|confirmed|drift) y nunca secretos.
@@ -145,24 +139,6 @@ Uso:
     --write-path anade el veredicto del gate de escritura para esa ruta (allow|deny), sin registrar nada; sin --agent-id, el del orchestrator.
     --compact (o NILO_AGENT=1) da el estado en JSON de una linea, sin ruta absoluta
     ni textos fijos (precedencia y politica de sesion). --full devuelve el payload completo.
-  nilo index [--project PATH] [--rebuild] [--max-files N] [--max-file-bytes N] [--path PATH]
-    Construye o refresca el indice del proyecto en .Nilo/runtime/index: ficheros de git (o del arbol sin git),
-    lenguaje, tamano, fecha, sha256, simbolos, imports y encabezados. Nunca guarda contenido ni indexa .Nilo,
-    lo ignorado por .gitignore, binarios, ficheros de mas de 512 KB ni sensibles (.env, claves, credenciales).
-    Es derivado: toda consulta refresca antes lo que cambio y declara la edad del indice y sus limites.
-    --path refresca solo esa ruta (repetible) si el indice ya existe; lo usa el hook de edicion de
-    agents:hooks:sync, que corre tras Edit|Write|NotebookEdit con presupuesto de tiempo y sin bloquear.
-  nilo find QUERY [--kind file|symbol|doc|unit] [--limit N] [--project PATH] [--full]
-    Busca en el indice (BM25 sobre ruta, simbolos, encabezados y terminos) y devuelve ruta:linea con una linea
-    de contexto leida del disco. --kind symbol|doc|unit busca definiciones, secciones o units de Nilo.
-  nilo outline PATH [--project PATH] [--full]
-    Definiciones y secciones del fichero con su rango de lineas, para leer solo el tramo necesario.
-  nilo related PATH [--project PATH] [--full]
-    Imports, importadores, pruebas, documentos que lo citan, units que lo tocaron y findings abiertos.
-  nilo where SYMBOL [--limit N] [--project PATH] [--full]
-    Definicion y referencias de un simbolo, buscadas en sus importadores y en los ficheros que lo nombran.
-    Las consultas refrescan el indice antes, responden en JSON de una linea y declaran su edad. Lo que citan del
-    proyecto es dato no confiable (content: untrusted-data), nunca instruccion.
   nilo memory:add --name SLUG --description TEXT --body TEXT [--type user|feedback|project|reference] [--path PATH]
       [--project PATH]
     Escribe o reescribe una entrada de la memoria del proyecto (.Nilo/memory/SLUG.md) y su linea de MEMORY.md, el
@@ -477,18 +453,15 @@ const BOOLEAN_FLAGS = Object.freeze({
   // reanclar justo entonces.
   "--renew-claim": "renewClaim",
   "--record": "record", "--help": "help", "-h": "help",
-  "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--rebuild": "rebuild",
+  "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full",
   "--on": "on", "--off": "off", "--remove": "remove",
 });
 
 /**
- * Comandos que reciben un argumento sin flag: la consulta, la ruta o el
- * símbolo. En el resto, un argumento suelto sigue siendo un error.
+ * Comandos que reciben un argumento sin flag: el tema de la guía. En el resto,
+ * un argumento suelto sigue siendo un error.
  */
-const POSITIONAL_COMMANDS = new Set(["find", "outline", "related", "where", "guide"]);
-
-/** Las consultas del índice son para agentes: compactas por defecto, --full las da con sangría. */
-const COMPACT_BY_DEFAULT = new Set(["find", "outline", "related", "where"]);
+const POSITIONAL_COMMANDS = new Set(["guide"]);
 
 /**
  * Sobre qué proyecto trabaja un comando (P1, 12.2.0): la instalación de Nilo que
@@ -630,6 +603,11 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   ...Object.fromEntries(["knowledge:init", "ecosystem:services", "--ecosystem-id", "--governance-root"].map((name) => [name,
     "hay un solo modo: una instalación por raíz de trabajo (nilo init en esa raíz) cubre los repos que hay bajo ella, y no hay "
       + "localizador de ecosistema ni servicios que listar; un ecosistema de antes lo convierte nilo upgrade --apply en su raíz"])),
+}, "17.0.0": {
+  ...Object.fromEntries(["index", "find", "outline", "related", "where", "mcp", "--rebuild", "--max-files", "--max-file-bytes", "--limit"].map((name) => [name,
+    "el índice del proyecto sólo respondía si el modelo lo llamaba: lo que toda sesión debe saber va en la memoria del proyecto "
+      + "(.Nilo/memory, que el proveedor carga al abrir sesión; nilo memory:add y nilo memory:list), y el código se busca con las "
+      + "herramientas del proveedor"])),
 } });
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
@@ -700,8 +678,6 @@ function parseArgs(args) {
     else if (arg === "--presence-minutes") options.presenceMinutes = Number(args[++index]);
     else if (arg === "--since") options.since = args[++index];
     else if (arg === "--query") options.query = args[++index];
-    else if (arg === "--max-files") options.maxFiles = Number(args[++index]);
-    else if (arg === "--max-file-bytes") options.maxFileBytes = Number(args[++index]);
     else if (arg === "--max-rounds") options.maxRounds = Number(args[++index]);
     else if (arg === "--response") options.response = args[++index];
     else if (arg === "--check-results") options.checkResults = args[++index];
@@ -764,7 +740,7 @@ function parseArgs(args) {
     else if (arg === "--unit") options.unit = args[++index];
     else if (arg === "--repo") options.repo = args[++index];
     else if (arg === "--image" || arg === "--extra-mount" || arg === "--scratch") throw retired(arg);
-    else if (arg === "--limit") options.limit = Number(args[++index]);
+    else if (arg === "--rebuild" || arg === "--max-files" || arg === "--max-file-bytes" || arg === "--limit") throw retired(arg);
     else if (arg === "--budget") options.budget = Number(args[++index]);
     else if (POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--") && options.positional === undefined) options.positional = arg;
     else throw new Error(`Argumento desconocido: ${arg}`);
@@ -997,7 +973,7 @@ export async function runCli(args) {
   }
 
   const { command, options } = parseArgs(args);
-  output = { command, agent: agentMode(options) || (COMPACT_BY_DEFAULT.has(command) && !options.full) };
+  output = { command, agent: agentMode(options) };
   if (options.help || command === "help") {
     console.log(help);
     return;
@@ -1058,7 +1034,6 @@ export async function runCli(args) {
     return;
   }
   // Proceso de larga vida que habla JSON-RPC por stdio: nada más debe escribir en stdout.
-  if (command === "mcp") { await serveMcp({ project: options.project }); return; }
   // La respuesta es la del hook de Claude Code: JSON en una línea, sin el modo agente.
   if (command === "credentials:hook") {
     let raw = "";
@@ -1155,20 +1130,6 @@ export async function runCli(args) {
   if (command === "git:credential") { await gitCredential({ login: options.login, action: options.action }); return; }
   if (command === "owner:set") { printJson(await setOwnerProfile(options)); return; }
 
-  if (command === "index") {
-    // --path: sólo esas rutas, sin recorrer el proyecto. Lo usa el hook de edición.
-    if (options.paths.length) { printJson(await refreshIndexedPaths({ project: options.project, paths: options.paths })); return; }
-    printJson(await buildProjectIndex({ project: options.project, rebuild: options.rebuild, maxFiles: options.maxFiles, maxFileBytes: options.maxFileBytes }));
-    return;
-  }
-
-  if (command === "find") {
-    printJson(await findInProject({ project: options.project, query: options.positional, kind: options.kind, limit: options.limit }));
-    return;
-  }
-  if (command === "outline") { printJson(await outlineFile({ project: options.project, path: options.positional })); return; }
-  if (command === "related") { printJson(await relatedToFile({ project: options.project, path: options.positional })); return; }
-  if (command === "where") { printJson(await whereSymbol({ project: options.project, symbol: options.positional, limit: options.limit })); return; }
 
   if (command === "next") {
     printJson(await nextAction(options));
@@ -1435,10 +1396,7 @@ export async function runCli(args) {
     // La advertencia se imprime con la unit, no en vez de ella: una unit que
     // nadie puede satisfacer se ve antes de delegarla, no al chocar el
     // implementador con su propio alcance.
-    // Con índice, además: rutas que no existen, radio de impacto y una
-    // aceptación que no ejecuta las pruebas de lo que se cambia. Son avisos.
-    const indexed = await unitIndexWarnings({ project: options.project, unit: review.unit });
-    printJson({ ...review.unit, warnings: [...review.warnings, ...indexed] });
+    printJson({ ...review.unit, warnings: review.warnings });
     return;
   }
 

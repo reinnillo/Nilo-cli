@@ -60,8 +60,6 @@ const HOOKS = Object.freeze([
   { event: "PreToolUse", handler: "credentials", matcher: "Bash", providers: CLAUDE },
   // Identidad Git (G3): antes de git commit, git push y gh.
   { event: "PreToolUse", handler: "git", matcher: "Bash", providers: CLAUDE },
-  // Índice del proyecto (K5): tras cada edición, sólo el fichero tocado.
-  { event: "PostToolUse", handler: "index", matcher: "Edit|Write|NotebookEdit", providers: CLAUDE },
   // Reservas (9.0.0): el claim que un subagente toma con `nilo claim` se liga a su agent_id.
   { event: "PostToolUse", handler: "claim", matcher: "Bash", providers: CLAUDE },
   // Cuando un subagente devuelve (S2, 9.0.0): el estado que cambió mientras trabajaba
@@ -97,7 +95,6 @@ const HANDLERS = Object.freeze({
   context: { file: "claude-context-hook.mjs", template: "claude-context-hook.mjs", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5 },
   write: { file: "claude-write-gate.mjs", template: "claude-write-gate.mjs" },
   git: { file: "claude-git-guard.mjs", template: "claude-git-guard.mjs" },
-  index: { file: "claude-index-hook.mjs", template: "claude-index-hook.mjs" },
   claim: { file: "claude-claim-hook.mjs", template: "claude-claim-hook.mjs", timeout: 30 },
   // Stop calcula next: el margen del reanclaje.
   autonomy: { file: "claude-autonomy-hook.mjs", template: "claude-cli-hook.mjs", command: "autonomy:hook", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5 },
@@ -215,6 +212,7 @@ function withoutNiloEntries(document, root) {
   }
   if (isNiloStatusline(document.statusLine)) delete next.statusLine;
   for (const [key, value] of Object.entries(niloSettings(root))) if (document[key] === value) delete next[key];
+  // El servidor MCP se retiró en 17.0.0 (M4): su habilitación, si quedó, sale.
   if (Array.isArray(document.enabledMcpjsonServers)) {
     next.enabledMcpjsonServers = document.enabledMcpjsonServers.filter((name) => name !== "nilo");
     if (!next.enabledMcpjsonServers.length) delete next.enabledMcpjsonServers;
@@ -223,18 +221,22 @@ function withoutNiloEntries(document, root) {
 }
 
 /**
- * Registro del servidor MCP de sólo lectura en `.mcp.json`, la configuración
- * MCP del proyecto. Los servidores que el propietario ya tenía se conservan tal
- * cual; sólo la entrada `nilo` es de Nilo.
+ * El servidor MCP de Nilo se retiró en 17.0.0 (M4): la memoria nativa sustituye
+ * al índice que servía. La entrada `nilo` que registraron versiones anteriores
+ * en `.mcp.json` sale; los servidores del propietario se conservan tal cual, y
+ * un `.mcp.json` que sólo tenía el de Nilo se borra. `null` si no hay nada que
+ * quitar.
  */
-async function mcpRegistration(root) {
-  const path = join(root, ".mcp.json");
-  const current = (await exists(path)) ? await readJson(path) : {};
-  const servers = { ...(current.mcpServers ?? {}) };
-  const preserved = Object.keys(servers).filter((name) => name !== "nilo").length;
-  servers.nilo = { command: process.execPath, args: [cliEntry(), "mcp", "--project", root] };
-  return { path, document: { ...current, mcpServers: servers },
-    summary: { path: ".mcp.json", server: "nilo", preserved_servers: preserved, read_only: true, pre_approved: true } };
+function mcpWithoutNilo(document) {
+  if (!document?.mcpServers?.nilo) return null;
+  const { nilo: _nilo, ...servers } = document.mcpServers;
+  const rest = { ...document, mcpServers: servers };
+  if (!Object.keys(servers).length) delete rest.mcpServers;
+  return { document: Object.keys(rest).length ? rest : null };
+}
+
+async function writeMcpWithoutNilo(path, cleaned) {
+  if (cleaned.document) await writeJsonAtomic(path, cleaned.document); else await rm(path, { force: true });
 }
 
 /** La configuración local lleva rutas de esta máquina: nunca va al repositorio. */
@@ -298,7 +300,7 @@ export async function agentIntegrationStatus(project = ".") {
   }
   const hooked = Object.values(local?.hooks ?? {}).some((entries) => (entries ?? []).some(isNiloHook));
   if (!record || !hooked) {
-    return { status: "missing", detail: "la integración de agente (hooks, statusline, MCP) no está instalada en .claude/settings.local.json", command: fix };
+    return { status: "missing", detail: "la integración de agente (hooks, statusline, memoria) no está instalada en .claude/settings.local.json", command: fix };
   }
   // La memoria del proyecto (M1, 17.0.0): una ruta de esta máquina que deja de valer si la instalación se mueve.
   if (local.autoMemoryDirectory !== memorySettings(root).autoMemoryDirectory) {
@@ -336,11 +338,10 @@ export async function agentIntegrationStatus(project = ".") {
 /**
  * Integración de agente de Nilo con Claude Code, en un solo sync (I1, 6.0.0).
  *
- * Hooks de reanclaje, gate de escritura, índice y autonomía; los perfiles nativos
+ * Hooks de reanclaje, gate de escritura y autonomía; los perfiles nativos
  * de subagente (`.claude/agents/nilo-<rol>.md`); el modelo y el
  * esfuerzo de la sesión principal (los del orchestrator); la memoria
- * automática en `.Nilo/memory/`; la statusline que
- * mide el contexto real; el servidor MCP de sólo lectura, pre-aprobado; todos
+ * automática en `.Nilo/memory/`; la statusline que mide el contexto real; todos
  * los comandos de Nilo autorizados; y el env de los agentes. Todo lleva rutas de
  * esta máquina, así que va a `.claude/settings.local.json`, que no se comparte,
  * y no a `.claude/settings.json`: de ahí se sacan las entradas de Nilo que
@@ -388,10 +389,9 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     env: { ...(base.env ?? {}), ...integrationEnv() },
     // refreshInterval (s): la línea sigue a los subagentes en background mientras la
     // sesión principal espera; sin él sólo se repinta con cada evento.
-    statusLine: { type: "command", command: `"${process.execPath}" "${handlers.statusline.path}"`, padding: 0, refreshInterval: STATUSLINE_REFRESH_SECONDS },
-    enabledMcpjsonServers: [...(base.enabledMcpjsonServers ?? []), "nilo"] };
+    statusLine: { type: "command", command: `"${process.execPath}" "${handlers.statusline.path}"`, padding: 0, refreshInterval: STATUSLINE_REFRESH_SECONDS } };
   const cleanedShared = shared ? withoutNiloEntries(shared, root) : null;
-  const registration = await mcpRegistration(root);
+  const mcp = mcpWithoutNilo(await readOptional(paths.mcp));
   const profiles = await syncNativeProfiles(root);
 
   const result = { status: apply ? "configured" : "preview", provider: "claude", version: VERSION,
@@ -413,11 +413,11 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
       preserved_hooks: Object.fromEntries(codexEvents.map(({ event }) => [event, withoutNiloHooks(codexCurrent.hooks)[event]?.length ?? 0])),
       settings: CODEX_SETTINGS.map(({ table, key, value }) => `[${table}] ${key} = ${value}`), trust: CODEX_TRUST },
     shared_settings: shared ? { path: ".claude/settings.json", nilo_entries_removed: JSON.stringify(cleanedShared) !== JSON.stringify(shared) } : null,
-    mcp: registration.summary,
+    mcp_server_removed: Boolean(mcp),
     native_profiles: profiles };
   if (!apply) return result;
 
-  await writeJsonAtomic(registration.path, registration.document);
+  if (mcp) await writeMcpWithoutNilo(paths.mcp, mcp);
   await syncNativeProfiles(root, { apply: true });
   await mkdir(paths.hooks, { recursive: true });
   for (const entry of Object.values(handlers)) await writeFile(entry.path, entry.content, "utf8");
@@ -450,11 +450,11 @@ export async function removeAgentIntegration({ project = ".", apply = false } = 
   const local = await readOptional(paths.local);
   const previous = await readOptional(paths.previousStatusline);
   const previousSession = await readOptional(paths.previousSession);
-  const mcp = await readOptional(paths.mcp);
+  const mcp = mcpWithoutNilo(await readOptional(paths.mcp));
   const codexHooks = await readOptional(paths.codexHooks);
   const codexConfig = await readText(paths.codexConfig);
   const result = { status: apply ? "removed" : "preview", settings: ".claude/settings.local.json",
-    statusline_restored: Boolean(previous?.statusLine), mcp_server_removed: Boolean(mcp?.mcpServers?.nilo),
+    statusline_restored: Boolean(previous?.statusLine), mcp_server_removed: Boolean(mcp),
     codex_removed: Boolean(codexHooks) || hasNiloSettings(codexConfig ?? "") };
   if (!apply) return result;
   result.native_profiles_removed = (await removeNativeProfiles(root, [...DELEGATE_ROLE_IDS, ...RETIRED_ROLE_IDS])).map((role) => `nilo-${role}`);
@@ -474,10 +474,7 @@ export async function removeAgentIntegration({ project = ".", apply = false } = 
     for (const key of Object.keys(niloSettings(root))) if (previousSession?.[key] !== undefined) cleaned[key] = previousSession[key];
     await writeJsonAtomic(paths.local, cleaned);
   }
-  if (mcp?.mcpServers?.nilo) {
-    const { nilo: _nilo, ...servers } = mcp.mcpServers;
-    await writeJsonAtomic(paths.mcp, { ...mcp, mcpServers: servers });
-  }
+  if (mcp) await writeMcpWithoutNilo(paths.mcp, mcp);
   await rm(paths.previousStatusline, { force: true });
   await rm(paths.previousSession, { force: true });
   await rm(paths.record, { force: true });

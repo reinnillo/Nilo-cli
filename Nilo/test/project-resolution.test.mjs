@@ -52,7 +52,7 @@ test("desde cualquier subcarpeta de una instalación, el comando trabaja sobre e
   const deep = join(root, "rrhh-service", "src", "api");
   await mkdir(deep, { recursive: true });
   for (const cwd of [join(root, "rrhh-service"), deep]) {
-    for (const args of [["next", "--compact"], ["claims"], ["status"], ["find", "config"], ["report"]]) {
+    for (const args of [["next", "--compact"], ["claims"], ["status"], ["memory:list"], ["report"]]) {
       const result = nilo(args, cwd);
       assert.equal(result.status, 0, `${args.join(" ")} desde ${cwd}: ${result.stderr}`);
     }

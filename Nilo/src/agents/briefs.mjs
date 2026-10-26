@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { resolveProject } from "#core/paths";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { readInitiativeTree, locateUnitInTree, treeBlocks } from "#work/unit-placement";
@@ -7,7 +6,7 @@ import { listFindings } from "#governance/findings";
 import { pathMatchesPattern } from "#execution/code-unit";
 import { exploreProject } from "#knowledge/exploration";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
-import { indexPaths, indexStatus, indexedRecords, projectGraph, refreshProjectIndex } from "#knowledge/project-index";
+import { memoryFor } from "#knowledge/memory";
 import { BRIEF_ROLES, retiredRoleError } from "#agents/roles";
 import { isOpenStatus } from "#work/unit-states";
 
@@ -18,19 +17,19 @@ import { isOpenStatus } from "#work/unit-states";
  * El orchestrator copiaba su propio contexto al subagente: la unit, el estado,
  * lo que había leído. El subagente recibía más de lo que usaba y el
  * orchestrator gastaba su ventana en redactarlo. Aquí el brief sale del estado
- * persistido y del índice, acotado por un presupuesto en bytes, y declara lo
- * que dejó fuera y cómo pedirlo.
+ * persistido y de la memoria del proyecto (17.0.0, M4: sustituye al índice),
+ * acotado por un presupuesto en bytes, y declara lo que dejó fuera y cómo
+ * pedirlo.
  *
- * Un brief nombra rutas, símbolos y rangos de línea; nunca lleva contenido de
- * ficheros. Toda ruta que cita está dentro de lo que la unit deja leer o
- * escribir, y el índice ya excluye lo sensible.
+ * Un brief nombra rutas, entradas de la memoria y rangos de línea; nunca lleva
+ * contenido de ficheros. Toda ruta y toda entrada que cita está dentro de lo que
+ * la unit deja leer o escribir.
  */
 
 export { BRIEF_ROLES };
 
 export const DEFAULT_BRIEF_BUDGETS = Object.freeze({ developer: 12_000, "ui-ux": 12_000, auditor: 4_000, debugger: 4_000, planner: 3_000 });
 
-const MAX_OUTLINED_FILES = 12;
 const MAX_LISTED = 20;
 
 function scopeOf(item, run) {
@@ -47,43 +46,27 @@ function allowed(scope, path) {
 }
 
 /**
- * El índice sólo se usa si ya existe: un brief no construye diez mil ficheros
- * de índice como efecto secundario. Sin él, el brief sale igual y lo declara.
+ * Lo que la memoria del proyecto sabe de lo que la unit toca: las entradas que
+ * citan una ruta que la unit deja leer o escribir, con su fichero para leerlas
+ * enteras y si están obsoletas.
  */
-async function indexIfBuilt(root) {
-  if (!existsSync(indexPaths(root).meta)) return null;
-  return refreshProjectIndex({ project: root }).catch(() => null);
+async function memorySection(root, scope) {
+  return (await memoryFor(root, (path) => allowed(scope, path))).slice(0, MAX_LISTED);
 }
 
-function outline(record) {
-  return { path: record.path, ...(record.symbols?.length ? { symbols: record.symbols.map((symbol) => `${symbol.kind} ${symbol.name} ${symbol.line}-${symbol.end}`) } : {}),
-    ...(record.headings?.length ? { headings: record.headings.map((heading) => `${"#".repeat(heading.level)} ${heading.text} ${heading.line}-${heading.end}`) } : {}) };
-}
+const MEMORY_HOW = "nilo memory:list";
 
-function relatedTests(index, graph, paths, scope) {
-  const tests = new Set();
-  for (const path of paths) for (const test of graph.tests.get(path) ?? []) tests.add(test);
-  const all = [...tests].sort();
-  return { tests: all.filter((path) => allowed(scope, path)), outside: all.filter((path) => !allowed(scope, path)).length };
-}
-
-async function developerSections(root, item, run, index, scope) {
+async function developerSections(root, item, run, scope) {
   const brief = await developerBrief({ project: root, id: item.id });
-  const sections = { prompt: brief.prompt, context: brief.context };
-  if (index) {
-    const byPath = new Map(indexedRecords(index).map((record) => [record.path, record]));
-    const outlines = brief.context.allowed_read_files.map((path) => byPath.get(path)).filter(Boolean)
-      .filter((record) => record.symbols?.length || record.headings?.length).slice(0, MAX_OUTLINED_FILES).map(outline);
-    sections.outlines = outlines;
-  }
-  return { sections, drop: ["outlines"], how: { outlines: `nilo outline PATH` } };
+  const sections = { prompt: brief.prompt, context: brief.context, memory: await memorySection(root, scope) };
+  return { sections, drop: ["memory"], how: { memory: MEMORY_HOW } };
 }
 
 function lastDelivered(run) {
   return [...(run.rounds ?? [])].reverse().find((round) => round.developer) ?? null;
 }
 
-async function auditorSections(root, item, run, index, scope) {
+async function auditorSections(root, item, run, scope) {
   if (!run) throw new Error(`BRIEF-NOT-APPLICABLE: ${item.id} no tiene run de código que auditar`);
   const round = lastDelivered(run);
   const changed = round?.developer?.diff?.changed_paths ?? [];
@@ -106,13 +89,9 @@ async function auditorSections(root, item, run, index, scope) {
     sections.open_findings = open.map(({ body }) => ({ finding: body.finding_id, summary: body.summary, paths: body.paths,
       check: { unit: item.id, finding: body.finding_id, status: "PASS|FAIL", observed: "...", evidence: "..." } }));
   }
-  const how = { related_tests: "nilo related PATH", direct_tests: `nilo code:run:show --id ${item.id} --full` };
-  if (index) {
-    const found = relatedTests(index, projectGraph(index), changed, scope);
-    sections.related_tests = found.tests;
-    if (found.outside) sections.related_tests_outside_scope = found.outside;
-  }
-  return { sections, drop: ["related_tests", "direct_tests", "candidate"], how };
+  sections.memory = await memorySection(root, scope);
+  const how = { memory: MEMORY_HOW, direct_tests: `nilo code:run:show --id ${item.id} --full` };
+  return { sections, drop: ["memory", "direct_tests", "candidate"], how };
 }
 
 /** Rutas con línea que cita la evidencia de un fallo: `src/x.mjs:12` o `src/x.mjs line 12`. */
@@ -125,7 +104,7 @@ function lineRefs(text, scope) {
   return [...refs];
 }
 
-async function debuggerSections(root, item, run, _index, scope) {
+async function debuggerSections(root, item, run, scope) {
   if (!run) throw new Error(`BRIEF-NOT-APPLICABLE: ${item.id} no tiene run de código que depurar`);
   const failed = (run.rounds ?? []).filter((round) => round.audit && round.audit.result !== "PASS");
   const sections = {
@@ -140,15 +119,7 @@ async function debuggerSections(root, item, run, _index, scope) {
   return { sections, drop: ["hypotheses", "failed_rounds"], how: { failed_rounds: `nilo code:run:show --id ${item.id} --full`, hypotheses: `nilo code:run:log --id ${item.id}` } };
 }
 
-function candidatePaths(index, scope) {
-  if (!index) return null;
-  const graph = projectGraph(index);
-  return indexedRecords(index).filter((record) => scope.write.some((pattern) => pathMatchesPattern(record.path, pattern)))
-    .map((record) => ({ path: record.path, dependents: (graph.importers.get(record.path) ?? []).length }))
-    .sort((left, right) => right.dependents - left.dependents || left.path.localeCompare(right.path));
-}
-
-async function plannerSections(root, item, run, index, scope, initiativeId) {
+async function plannerSections(root, item, run, scope, initiativeId) {
   const found = initiativeId ? await readInitiativeTree(root, initiativeId).catch(() => null) : null;
   const placement = found ? locateUnitInTree(found.tree, item.id) : null;
   const open = (await listWorkItems(root)).filter((entry) => isOpenStatus(entry.status) && entry.id !== item.id);
@@ -162,7 +133,6 @@ async function plannerSections(root, item, run, index, scope, initiativeId) {
   }
   const related = open.filter((entry) => siblings.has(entry.id) || (item.depends_on ?? []).includes(entry.id) || (entry.depends_on ?? []).includes(item.id))
     .map((entry) => ({ id: entry.id, status: entry.status, goal: entry.goal }));
-  const candidates = candidatePaths(index, scope);
   // Lo que investigaba el architect (P1, 9.0.0): el planner fija el write-set
   // con el stack, los contratos externos y quién usa lo que la unit toca.
   const explored = await exploreProject(root).catch(() => null);
@@ -173,29 +143,9 @@ async function plannerSections(root, item, run, index, scope, initiativeId) {
     ...(explored?.gaps?.length ? { gaps: explored.gaps.slice(0, MAX_LISTED) } : {}),
     external_contracts: contracts.map((contract) => contract.error ? contract
       : { contract_id: contract.contract_id, service_id: contract.service_id, aspects: Object.keys(contract.limits ?? {}) }),
-    affected_modules: affectedModules(index, scope),
-    ...(candidates ? { candidate_paths: candidates.slice(0, MAX_LISTED) } : {}) };
-  return { sections, drop: ["gaps", "candidate_paths", "affected_modules", "related_units"],
-    how: { gaps: "nilo project:explore", candidate_paths: "nilo related PATH", affected_modules: "nilo related PATH", related_units: "nilo work:list" } };
-}
-
-/** Los módulos que toca el write-set, con cuántos ficheros y qué otros módulos los importan. */
-function affectedModules(index, scope) {
-  const modules = new Map();
-  if (index) {
-    const graph = projectGraph(index);
-    for (const record of indexedRecords(index).filter((entry) => scope.write.some((pattern) => pathMatchesPattern(entry.path, pattern)))) {
-      const module = record.path.includes("/") ? record.path.slice(0, record.path.lastIndexOf("/")) : ".";
-      const entry = modules.get(module) ?? { module, files: 0, importers_outside: new Set() };
-      entry.files += 1;
-      for (const importer of graph.importers.get(record.path) ?? []) {
-        const other = importer.includes("/") ? importer.slice(0, importer.lastIndexOf("/")) : ".";
-        if (other !== module) entry.importers_outside.add(other);
-      }
-      modules.set(module, entry);
-    }
-  }
-  return [...modules.values()].map((entry) => ({ module: entry.module, files: entry.files, used_by: [...entry.importers_outside].sort() }));
+    memory: await memorySection(root, scope) };
+  return { sections, drop: ["gaps", "memory", "related_units"],
+    how: { gaps: "nilo project:explore", memory: MEMORY_HOW, related_units: "nilo work:list" } };
 }
 
 // El agente UI/UX trabaja su unit de código con el mismo ciclo que el developer (R1, 14.0.0).
@@ -220,9 +170,8 @@ export async function roleBrief({ project = ".", role, id, budget } = {}) {
   const { item, initiative_id: initiativeId } = await getWorkItem(root, id);
   const run = await readCodeRun(root, id).catch(() => null);
   const scope = scopeOf(item, run);
-  const index = await indexIfBuilt(root);
   const limit = Number.isInteger(budget) && budget > 0 ? budget : DEFAULT_BRIEF_BUDGETS[role];
-  const built = await BUILDERS[role](root, item, run, index, scope, initiativeId);
+  const built = await BUILDERS[role](root, item, run, scope, initiativeId);
   const brief = { role, role_prompt: `.Nilo/prompts/${role}.md`, unit: { id: item.id, status: item.status, goal: item.goal, kind: item.kind ?? null }, ...built.sections };
   const omitted = [];
   for (const section of built.drop) {
@@ -231,6 +180,6 @@ export async function roleBrief({ project = ".", role, id, budget } = {}) {
     delete brief[section];
     omitted.push({ section, reason: "presupuesto", how: built.how[section] ?? `nilo brief --role ${role} --id ${id} --budget ${limit * 2}` });
   }
-  return { ...brief, index: index ? indexStatus(index) : { available: false, how: "nilo index" },
+  return { ...brief,
     ...(omitted.length ? { omitted } : {}), budget: { limit, bytes: size(brief), ...(size(brief) > limit ? { exceeded: true } : {}) } };
 }

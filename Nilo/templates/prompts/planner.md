@@ -19,7 +19,7 @@
 
 ## Inspecciona antes de planificar
 
-Lee en orden: la initiative y su árbol; las units existentes con sus dependencias; la arquitectura que el cambio toca; los conflictos y hallazgos abiertos. Antes de fijar un write-set, lee su código (`nilo brief --role planner --id ID`, `nilo related PATH`).
+Lee en orden: la initiative y su árbol; las units existentes con sus dependencias; la arquitectura que el cambio toca; los conflictos y hallazgos abiertos. Antes de fijar un write-set, lee su código y lo que la memoria dice de él (`nilo brief --role planner --id ID`).
 
 ## Árbol semántico
 

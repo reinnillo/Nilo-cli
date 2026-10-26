@@ -446,55 +446,32 @@ test("el next compacto pesa bastante menos que el completo y conserva el estado"
   assert.ok(JSON.parse(forzado).authority);
 });
 
-// K5 (5.13.0): tras cada edición, el índice recoge el fichero tocado sin esperar
-// al refresco perezoso de la próxima consulta, y un fallo nunca bloquea la edición.
-async function indexHook(root, input) {
-  const hook = join(root, ".Nilo", "hooks", "claude-index-hook.mjs");
-  return new Promise((resolve) => {
-    const child = execFile(process.execPath, [hook], { cwd: root }, (error, stdout) => resolve({ error, stdout }));
-    child.stdin.end(typeof input === "string" ? input : JSON.stringify(input));
-  });
-}
+// M4 (17.0.0): el índice y el servidor MCP se retiran. El sync quita lo que
+// dejaron versiones anteriores (el hook de edición, la habilitación y la entrada
+// de .mcp.json) y conserva lo ajeno.
+test("el sync quita el hook del índice y el servidor MCP que dejaron versiones anteriores, y conserva lo ajeno", async (t) => {
+  const data = await fixture("sin-indice"); t.after(data.cleanup);
+  await mkdir(join(data.root, ".claude"), { recursive: true });
+  const indexHook = { matcher: "Edit|Write|NotebookEdit", hooks: [{ type: "command", command: `"node" "${join(data.root, ".Nilo", "hooks", "claude-index-hook.mjs")}"` }] };
+  await writeFile(join(data.root, ".claude", "settings.local.json"), JSON.stringify({ enabledMcpjsonServers: ["otro", "nilo"],
+    hooks: { PostToolUse: [indexHook, { matcher: "Edit", hooks: [{ type: "command", command: "echo mio" }] }] } }), "utf8");
+  await writeFile(join(data.root, ".mcp.json"), JSON.stringify({ mcpServers: { otro: { command: "otro" }, nilo: { command: "node", args: ["nilo", "mcp"] } } }), "utf8");
 
-test("una edición seguida de find devuelve el cambio sin refresco perezoso", async (t) => {
-  const data = await fixture("indice-edicion"); t.after(data.cleanup);
-  const { buildProjectIndex, findInProject } = await import("#knowledge/project-index");
-  await mkdir(join(data.root, "src"), { recursive: true });
-  await writeFile(join(data.root, "src", "rutas.mjs"), "export const base = 1;\n", "utf8");
-  await buildProjectIndex({ project: data.root });
   const applied = await syncAgentIntegration({ project: data.root, apply: true });
-  assert.deepEqual(applied.events.find((entry) => entry.event === "PostToolUse"), { event: "PostToolUse", matcher: "Edit|Write|NotebookEdit" });
-  assert.match((await settingsOf(data.root)).hooks.PostToolUse[0].hooks[0].command, /claude-index-hook\.mjs/);
+  assert.equal(applied.mcp_server_removed, true);
+  assert.ok(!applied.events.some((entry) => entry.event === "PostToolUse" && entry.matcher === "Edit|Write|NotebookEdit"), "no hay hook de índice");
+  assert.equal(applied.handlers.index, undefined);
+  const local = await settingsOf(data.root);
+  assert.deepEqual(local.enabledMcpjsonServers, ["otro"]);
+  assert.ok(!JSON.stringify(local.hooks).includes("claude-index-hook"));
+  assert.ok(local.hooks.PostToolUse.some((entry) => entry.hooks[0].command === "echo mio"), "el hook del propietario se queda");
+  assert.deepEqual(JSON.parse(await readFile(join(data.root, ".mcp.json"), "utf8")), { mcpServers: { otro: { command: "otro" } } });
 
-  await writeFile(join(data.root, "src", "rutas.mjs"), "export const base = 1;\nexport function normalizarDestino() {}\n", "utf8");
-  const antes = await findInProject({ project: data.root, query: "normalizarDestino", kind: "symbol", refresh: false });
-  assert.equal(antes.results.length, 0, "sin el hook, el índice guardado aún no lo sabe");
-  const run = await indexHook(data.root, { hook_event_name: "PostToolUse", tool_name: "Edit", cwd: data.root,
-    tool_input: { file_path: join(data.root, "src", "rutas.mjs") } });
-  assert.equal(run.error, null);
-  assert.equal(run.stdout, "", "un hook posterior no tiene nada que decir");
-  const despues = await findInProject({ project: data.root, query: "normalizarDestino", kind: "symbol", refresh: false });
-  assert.equal(despues.results[0]?.at, "src/rutas.mjs:2");
-});
-
-test("un fallo del hook de índice nunca bloquea la edición", async (t) => {
-  const data = await fixture("indice-fallo"); t.after(data.cleanup);
+  // Un .mcp.json que sólo tenía el servidor de Nilo desaparece.
+  await writeFile(join(data.root, ".mcp.json"), JSON.stringify({ mcpServers: { nilo: { command: "node" } } }), "utf8");
   await syncAgentIntegration({ project: data.root, apply: true });
-  for (const input of ["no es json", {}, { tool_input: { file_path: join(tmpdir(), "fuera-del-proyecto.mjs") } },
-    { cwd: data.root, tool_input: { file_path: join(data.root, "src", "sin-indice.mjs") } }]) {
-    const run = await indexHook(data.root, input);
-    assert.equal(run.error, null, `el hook falló con ${JSON.stringify(input)}`);
-    assert.equal(run.stdout, "");
-  }
-  // Sin índice construido no lo construye en mitad de una edición.
-  await assert.rejects(() => readFile(join(data.root, ".Nilo", "runtime", "index", "meta.json"), "utf8"));
-});
-
-test("las consultas del índice se autorizan por adelantado: son de sólo lectura y no conceden autoridad", async (t) => {
-  const data = await fixture("indice-permisos"); t.after(data.cleanup);
-  await syncAgentIntegration({ project: data.root, apply: true });
-  const allow = (await settingsOf(data.root)).permissions.allow;
-  assert.ok(allow.includes(NILO_RULE), "las consultas del índice pedirían permiso en cada consulta");
+  await assert.rejects(() => readFile(join(data.root, ".mcp.json"), "utf8"));
+  assert.equal((await syncAgentIntegration({ project: data.root, apply: true })).mcp_server_removed, false);
 });
 
 // I1 (6.0.0): toda la integración lleva rutas de esta máquina y va a la
@@ -517,11 +494,10 @@ test("el sync escribe la integración en settings.local.json y saca las entradas
 
   const local = await settingsOf(data.root);
   assert.match(local.statusLine.command, /claude-statusline\.mjs/);
-  assert.deepEqual(local.enabledMcpjsonServers, ["nilo"], "Nilo pre-aprueba sólo su propio servidor");
+  assert.equal(local.enabledMcpjsonServers, undefined, "Nilo no registra servidor MCP desde 17.0.0");
   assert.equal(local.env.NILO_AGENT, "1");
   assert.deepEqual(local.permissions.allow, [NILO_RULE], "la regla por comando que dejó la versión anterior no se arrastra");
-  const mcp = JSON.parse(await readFile(join(data.root, ".mcp.json"), "utf8"));
-  assert.deepEqual(mcp.mcpServers.nilo.args.slice(1), ["mcp", "--project", data.root]);
+  await assert.rejects(() => readFile(join(data.root, ".mcp.json"), "utf8"), "sin servidor MCP no hay .mcp.json");
   assert.match(await readFile(join(data.root, ".gitignore"), "utf8"), /^\/\.claude\/settings\.local\.json$/m);
   const record = JSON.parse(await readFile(join(data.root, ".Nilo", "runtime", "agents", "integration.json"), "utf8"));
   assert.equal(record.version, applied.version);
@@ -544,7 +520,7 @@ test("una statusline previa se guarda al reemplazarla y --remove la restaura con
   const applied = await syncAgentIntegration({ project: data.root, apply: true });
   assert.equal(applied.statusline.replaced, true);
   assert.match((await settingsOf(data.root)).statusLine.command, /claude-statusline\.mjs/);
-  assert.deepEqual((await settingsOf(data.root)).enabledMcpjsonServers, ["otro", "nilo"]);
+  assert.deepEqual((await settingsOf(data.root)).enabledMcpjsonServers, ["otro"]);
   // Un segundo sync no guarda la de Nilo como «anterior».
   await syncAgentIntegration({ project: data.root, apply: true });
 
