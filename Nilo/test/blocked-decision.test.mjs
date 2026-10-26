@@ -60,7 +60,7 @@ const CASOS = [
   { label: "asignada al planner, riesgo high, tras gastar la escalación del debugger (#88)", assignedRole: "planner", risk: "high",
     executor: "planner", debugger: true, done: "DONE" },
   { label: "asignada al planner, sin pasar por el debugger", assignedRole: "planner", executor: "planner", done: "DONE" },
-  { label: "asignada al product-designer", assignedRole: "product-designer", executor: "product-designer", done: "DONE" },
+  { label: "asignada al ui-ux", assignedRole: "ui-ux", executor: "ui-ux", done: "DONE" },
   { label: "sin rol asignado, ejecutada por un developer, tras el debugger", executor: "developer", debugger: true, done: "DONE" },
   { label: "sin rol asignado, de riesgo high: la entrega va al auditor", risk: "high", executor: "developer", done: "AWAITING_AUDIT" },
 ];
@@ -101,7 +101,7 @@ test("unit BLOCKED con la decisión: sólo la reclama quien la reclamaría en RE
   const root = await fixture(t, "otros-roles", { assignedRole: "planner" });
   await devolverBloqueada(root, "planner");
   await decideAsRole(root, UNIT, "planner", "El propietario resolvió lo que faltaba: sigue el planner");
-  for (const role of ["developer", "auditor", "product-designer"]) {
+  for (const role of ["developer", "auditor", "ui-ux"]) {
     await assert.rejects(claimWorkItem({ project: root, id: UNIT, owner: actor(role), role, ttlSeconds: 900 }),
       /no puede reclamar .* desde BLOCKED/, `${role} no ejecuta una unit asignada al planner`);
   }

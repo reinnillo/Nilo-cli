@@ -409,3 +409,26 @@ test("el lanzamiento nombra siempre el perfil nativo y sólo pasa model y effort
   await addAuthorizedWorkItem(unitInput(data.root, "NATIVE-MISS"));
   await assert.rejects(() => delegateDeveloper(data.root, "NATIVE-MISS"), /DELEGATION-NATIVE-PROFILE-MISSING: .*nilo agents:integration --apply/);
 });
+
+// R1 (14.0.0): el agente UI/UX trabaja una unit de código con el mismo ciclo que
+// el developer, en Opus max aunque la unit sea básica.
+test("una unit de código del agente UI/UX se delega, se reclama y abre su ciclo como suya", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await addAuthorizedWorkItem({ ...unitInput(data.root, "UI-UNIT"), assignedRole: "ui-ux" });
+  const { item } = await getWorkItem(data.root, "UI-UNIT");
+  assert.deepEqual([item.kind, item.assigned_role, item.execution_profile.route], ["code", "ui-ux", "execution"]);
+  const session = await startAgentSession({ project: data.root, provider: "claude", sessionId: "s-ui", supportsSubagents: true, workItemId: "UI-UNIT" });
+  const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id: "UI-UNIT", role: "ui-ux", agentId: "ui-1",
+    mode: "sequential", objective: "Diseñar e implementar la pantalla de la unit." });
+  assert.deepEqual([delegation.model, delegation.thinking], ["opus", "max"], "el agente UI/UX no baja en una tarea básica");
+  assert.deepEqual(delegation.launch_contract.arguments, { subagent_type: "nilo-ui-ux" });
+  assert.match(delegation.launch_prompt, /^Eres el ui-ux de la unit UI-UNIT\. Prompt: `\.Nilo\/prompts\/ui-ux\.md`\..*--role ui-ux/);
+  const { startCodeRun } = await import("#execution/code-run");
+  const { claimWorkItem } = await import("#work/claims");
+  assert.equal((await startCodeRun({ project: data.root, workItemId: "UI-UNIT" })).state, "DEVELOPING");
+  const { nextAction } = await import("#work/next");
+  assert.match((await nextAction({ project: data.root })).next.command, /^nilo claim --id UI-UNIT --owner ui-1 --role ui-ux/);
+  await assert.rejects(() => claimWorkItem({ project: data.root, id: "UI-UNIT", owner: "dev-1", role: "developer", ttlSeconds: 60 }), /requiere rol ui-ux/);
+  // El developer no puede tomar una unit de código que no es suya, ni un rol ajeno al código asignarse una.
+  await assert.rejects(() => addAuthorizedWorkItem({ ...unitInput(data.root, "UI-BAD"), assignedRole: "auditor" }), /no admite el rol auditor|kind=code se asigna/);
+});

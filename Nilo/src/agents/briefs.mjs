@@ -28,7 +28,7 @@ import { isOpenStatus } from "#work/unit-states";
 
 export { BRIEF_ROLES };
 
-export const DEFAULT_BRIEF_BUDGETS = Object.freeze({ developer: 12_000, auditor: 4_000, debugger: 4_000, planner: 3_000 });
+export const DEFAULT_BRIEF_BUDGETS = Object.freeze({ developer: 12_000, "ui-ux": 12_000, auditor: 4_000, debugger: 4_000, planner: 3_000 });
 
 const MAX_OUTLINED_FILES = 12;
 const MAX_LISTED = 20;
@@ -198,7 +198,8 @@ function affectedModules(index, scope) {
   return [...modules.values()].map((entry) => ({ module: entry.module, files: entry.files, used_by: [...entry.importers_outside].sort() }));
 }
 
-const BUILDERS = { developer: developerSections, auditor: auditorSections, debugger: debuggerSections, planner: plannerSections };
+// El agente UI/UX trabaja su unit de código con el mismo ciclo que el developer (R1, 14.0.0).
+const BUILDERS = { developer: developerSections, "ui-ux": developerSections, auditor: auditorSections, debugger: debuggerSections, planner: plannerSections };
 
 /**
  * Lo que el brief ocupa en la ventana de quien lo lee. El `context` del de

@@ -54,7 +54,7 @@ const APPROVED_MODEL_MATRIX = {
   auditor: { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
   debugger: { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
   planner: { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
-  "product-designer": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
+  "ui-ux": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
   "security-adversary": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
 };
 
@@ -66,7 +66,7 @@ const APPROVED_BASIC_MATRIX = {
   auditor: { claude: ["opus", "medium"], codex: ["gpt-5.6-sol", "medium"] },
   debugger: { claude: ["opus", "medium"], codex: ["gpt-5.6-sol", "medium"] },
   planner: { claude: ["opus", "medium"], codex: ["gpt-5.6-sol", "medium"] },
-  "product-designer": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
+  "ui-ux": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
   "security-adversary": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
 };
 
@@ -340,7 +340,7 @@ test("el auditor nunca queda por debajo del trabajo que juzga", () => {
   assert.deepEqual(pick(providerRoleProfile("claude", "auditor", { ...basic, floor: auditFloor([basic, standard]) })), ["opus", "high", "standard"]);
   assert.equal(providerRoleProfile("claude", "auditor", { ...basic, floor: "standard" }).tier_reason, undefined);
   // El trabajo de un rol de máximo esfuerzo se juzga en max, aunque la unit sea básica.
-  for (const role of ["product-designer", "security-adversary"]) {
+  for (const role of ["ui-ux", "security-adversary"]) {
     const floor = auditFloor([basic, { ...basic, assigned_role: role }]);
     assert.equal(floor, "max", role);
     const profile = providerRoleProfile("claude", "auditor", { ...basic, floor });
@@ -370,7 +370,7 @@ test("el auditor se delega con el tier del trabajo que juzga", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const session = await startAgentSession({ project: data.root, provider: "claude", supportsSubagents: true });
   await addAuthorizedWorkItem({ project: data.root, id: "FLOOR-GEN", goal: "Unit general que juzga el auditor", risk: "medium",
-    readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["npm test"], assignedRole: "product-designer" });
+    readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["npm test"], assignedRole: "ui-ux" });
   const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id: "FLOOR-GEN", role: "auditor",
     agentId: "auditor-floor", mode: "sequential", objective: "Auditar el trabajo del rol de máximo esfuerzo." });
   assert.deepEqual([delegation.model, delegation.thinking, delegation.role_profile.tier_reason], ["opus", "max", "audited-work"]);

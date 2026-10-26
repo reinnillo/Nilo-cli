@@ -4,7 +4,7 @@ import { INITIATIVE_ID, REQUEST_REF, UNIT_REF, UPPER_ID, assertObject, describeP
 import { exists, harnessPaths, resolveProject, scopedRelativePath } from "#core/paths";
 import { withLock } from "#core/lock";
 import { discoverKnowledge } from "#knowledge/knowledge";
-import { ASSIGNABLE_ROLE_IDS, retiredRoleError } from "#agents/roles";
+import { ASSIGNABLE_ROLE_IDS, CODE_ROLES, DEFAULT_CODE_ROLE, isCodeRole, retiredRoleError } from "#agents/roles";
 import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, removeUnitFile, unitFileName, unitLocation, unitLocations, unregisteredInitiatives, writeUnit } from "#work/unit-storage";
 import { assertStoreIntegrity } from "#work/store-journal";
 import { requestDependencyProblem } from "#work/request-graph";
@@ -117,8 +117,8 @@ function assertCodeUnitAlignment(item, codeUnit) {
   if (!(item.tests ?? []).includes(codeUnit.acceptance.test_command)) {
     throw new Error("CODE-UNIT-TEST-MISMATCH: work-item.tests debe incluir code_unit.acceptance.test_command");
   }
-  if (item.assigned_role !== "developer") {
-    throw new Error("CODE-UNIT-ROLE-MISMATCH: kind=code debe asignarse a developer");
+  if (!isCodeRole(item.assigned_role)) {
+    throw new Error(`CODE-UNIT-ROLE-MISMATCH: kind=code debe asignarse a ${CODE_ROLES.join(" o ")}`);
   }
 }
 
@@ -349,7 +349,7 @@ async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], w
   const input = { goal, risk, readSet, writeSet, acceptance, tests, securityMode, securityPhase, securitySurfaces, rollback, safeTest,
     assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile, createdBy };
   // La fase decide qué trabajo admite: se le pasa lo que la unit declara.
-  const shape = { goal, kind: kind ?? "general", assigned_role: assignedRole ?? (kind === "code" ? "developer" : null), deliverable,
+  const shape = { goal, kind: kind ?? "general", assigned_role: assignedRole ?? (kind === "code" ? DEFAULT_CODE_ROLE : null), deliverable,
     write_set: normalizePaths(writeSet, "write_set") };
   const preview = await previewInitiativeUnit(root, initiativeId, shape, placement);
   const { item, definition, build } = await reviewNewWorkItem(root, input, preview.node.work_item_id);
@@ -458,7 +458,7 @@ export async function reviewNewWorkItem(root, { goal, risk = "medium", readSet =
       relations: [],
       // developer es el único rol válido para kind=code: exigirlo explícito sólo
       // añadía un rechazo. Un rol distinto declarado sigue rechazándose.
-      assigned_role: assignedRole ?? (kind === "code" ? "developer" : null),
+      assigned_role: assignedRole ?? (kind === "code" ? DEFAULT_CODE_ROLE : null),
       depends_on: [...new Set(dependsOn)].sort(),
       security: risk === "l5" ? {
         level: "L5",
@@ -645,15 +645,16 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
       for (const problem of review.errors) fail("code_unit", problem, null);
       if (review.ok) {
         derived = { read_set: review.unit.scope.read_paths, write_set: review.unit.scope.write_paths,
-          acceptance: review.unit.acceptance.checks, tests: [review.unit.acceptance.test_command], assigned_role: "developer" };
+          acceptance: review.unit.acceptance.checks, tests: [review.unit.acceptance.test_command],
+          assigned_role: isCodeRole(spec.assigned_role) ? spec.assigned_role : DEFAULT_CODE_ROLE };
         // Lo que el code_unit ya dice no se repite; si se repite, tiene que coincidir.
         for (const field of ["read_set", "write_set", "acceptance", "tests"]) {
           if (spec[field] !== undefined && (!Array.isArray(spec[field]) || !sameSet(spec[field], derived[field]))) {
             fail(field, `contradice al code_unit, que declara ${JSON.stringify(derived[field])}; omítelo y se deriva`, JSON.stringify(derived[field]));
           }
         }
-        if (spec.assigned_role !== undefined && spec.assigned_role !== null && spec.assigned_role !== "developer") {
-          fail("assigned_role", `kind=code se asigna a developer, no a ${spec.assigned_role}; omítelo`, '"developer"');
+        if (spec.assigned_role !== undefined && spec.assigned_role !== null && !isCodeRole(spec.assigned_role)) {
+          fail("assigned_role", `kind=code se asigna a ${CODE_ROLES.join(" o ")}, no a ${spec.assigned_role}; omítelo y es ${DEFAULT_CODE_ROLE}`, '"developer"');
         }
       }
     }
@@ -676,7 +677,7 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
   // deliverable desconocido o un rol que contradice al code_unit tienen su error.
   if (newNodes.phase && isPhaseKind(newNodes.phase.kind) && UNIT_KINDS.has(spec.kind)) {
     const mismatches = phaseKindMismatches(newNodes.phase.kind, { kind: spec.kind, deliverable: DELIVERABLES.has(spec.deliverable) ? spec.deliverable : null,
-      assigned_role: spec.kind === "code" ? "developer" : spec.assigned_role ?? null });
+      assigned_role: spec.kind === "code" ? (isCodeRole(spec.assigned_role) ? spec.assigned_role : DEFAULT_CODE_ROLE) : spec.assigned_role ?? null });
     if (mismatches.length) fail("placement.phase.kind", `PHASE-KIND-MISMATCH: ${newNodes.phase.kind} no admite ${mismatches.join(", ")}`, null);
   }
   const writeSet = spec.write_set ?? derived.write_set ?? [];

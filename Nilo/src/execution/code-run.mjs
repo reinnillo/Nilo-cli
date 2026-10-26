@@ -23,6 +23,7 @@ import { VERSION } from "#core/version";
 import { classifyAudit, declaredFailureClass, decisionPolicy, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
 import { dependencyDrift } from "#execution/dependency-drift";
 import { delegationCovers } from "#agents/delegation-scope";
+import { CODE_ROLES, isCodeRole } from "#agents/roles";
 import { blockOf } from "#work/blocks";
 import { SENSITIVE_NAMES } from "#core/untrusted-text";
 import { relatedReadPaths } from "#knowledge/project-index";
@@ -312,13 +313,13 @@ export async function requireRoundActor(paths, { unitId, agentId, role, claimId,
   }
   const claim = await readJson(unitFile(paths.claims, unitId)).catch(() => null);
   if (!claim || !Number.isFinite(Date.parse(claim.expires_at)) || Date.parse(claim.expires_at) <= Date.now()) {
-    const recovery = role === "developer"
+    const recovery = isCodeRole(role)
       ? `; recupera la ronda con nilo code:run:recover --id ${unitId} --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT`
       : "";
     throw new Error(`CODE-RUN-ACTOR-CLAIM-INACTIVE${recovery}`);
   }
   if (claim.claim_id !== claimId || claim.work_item_id !== unitId || claim.role !== claimRole || claim.owner !== agentId) {
-    const recovery = role === "developer"
+    const recovery = isCodeRole(role)
       ? `; si el claim anterior fue liberado, usa nilo code:run:recover --id ${unitId} --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT`
       : "";
     throw new Error(`CODE-RUN-ACTOR-CLAIM-MISMATCH${recovery}`);
@@ -372,7 +373,8 @@ async function recordCodeRunHistory(root, document, role, outcome, agentId, evid
 async function recordDeveloperHistory(root, document, actor, claimRole, evidence) {
   const { item } = await getWorkItem(root, document.unit_id);
   if (item.status !== "IN_PROGRESS") await updateWorkItem(root, document.unit_id, { status: "IN_PROGRESS" }, null, { event: "code-run", actor: actor.agent_id });
-  return recordVerifiedRoundHistory({ project: root, id: document.unit_id, role: "developer", outcome: "COMPLETED",
+  // El evento es del rol que trabaja la unit: el developer o el agente UI/UX (R1, 14.0.0).
+  return recordVerifiedRoundHistory({ project: root, id: document.unit_id, role: claimRole, outcome: "COMPLETED",
     runId: `code-run-${document.run_id}-developer-${document.round}`, agentId: actor.agent_id,
     claimId: actor.claim_id, claimRole, evidence });
 }
@@ -408,8 +410,8 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
   if (item.kind !== "code") {
     throw new Error(`CODE-RUN-WORK-ITEM-KIND-INVALID: ${workItemId} declara kind=${item.kind}; code:run exige kind=code`);
   }
-  if (item.assigned_role !== "developer") {
-    throw new Error(`CODE-RUN-WORK-ITEM-ROLE-INVALID: ${workItemId} debe estar asignado a developer`);
+  if (!isCodeRole(item.assigned_role)) {
+    throw new Error(`CODE-RUN-WORK-ITEM-ROLE-INVALID: ${workItemId} debe estar asignado a ${CODE_ROLES.join(" o ")}`);
   }
   // `getWorkItem` vuelve a validar el documento de disco. Se valida otra vez
   // aquí para que este límite no dependa de que el lector cambie en el futuro.
@@ -512,7 +514,7 @@ export async function readCodeRunLog(project = ".", id) {
 export async function tryAcceptance({ project = ".", id, agentId, claimId, delegationId, runCommand } = {}) {
   const root = await resolveProject(project);
   const { item } = await getWorkItem(root, id);
-  await requireRoundActor(harnessPaths(root), { unitId: id, agentId, role: "developer", claimId, delegationId, assignedRole: item.assigned_role });
+  await requireRoundActor(harnessPaths(root), { unitId: id, agentId, role: item.assigned_role, claimId, delegationId, assignedRole: item.assigned_role });
   const document = await loadRun(root, id);
   assertState(document, "DEVELOPING", "tryAcceptance");
   const command = await runAcceptanceCommand({ root, workItemId: id, unit: document.unit, runCommand, claimId, owner: agentId });
@@ -527,7 +529,7 @@ export async function recoverCodeRun({ project = ".", id, agentId, claimId, dele
   return mutateRun(project, id, async ({ root, paths, document, log }) => {
     assertState(document, "DEVELOPING", "recoverCodeRun");
     const { item } = await getWorkItem(root, document.unit_id);
-    const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "developer", claimId, delegationId,
+    const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: item.assigned_role, claimId, delegationId,
       assignedRole: item.assigned_role });
     const previous = [...document.transitions].reverse().find((entry) => entry.to === "DEVELOPING");
     const at = new Date().toISOString();
@@ -537,7 +539,7 @@ export async function recoverCodeRun({ project = ".", id, agentId, claimId, dele
     document.transitions.push({ from: "DEVELOPING", to: "DEVELOPING", event: "recover", actor: agentId,
       reason: `claim/delegación reasignados: ${reason.trim()}`, at });
     document.updated_at = at;
-    log({ event: "recover", agent: "developer", agentId, result: "REASSIGNED" });
+    log({ event: "recover", agent: item.assigned_role, agentId, result: "REASSIGNED" });
     return document;
   });
 }
@@ -559,10 +561,10 @@ export async function escalateCodeRun({ project = ".", id, agentId, claimId, del
   const document = await mutateRun(project, id, async ({ root, paths, document: current, log }) => {
     assertState(current, "DEVELOPING", "escalateCodeRun");
     const { item } = await getWorkItem(root, current.unit_id);
-    await requireRoundActor(paths, { unitId: current.unit_id, agentId, role: "developer", claimId, delegationId, assignedRole: item.assigned_role });
+    await requireRoundActor(paths, { unitId: current.unit_id, agentId, role: item.assigned_role, claimId, delegationId, assignedRole: item.assigned_role });
     applyTransition(current, ESCALATE_PLANNER_EVENT, { actor: agentId, reason: reason.trim() });
     current.escalation = { ...buildEscalation(current), recovery: null };
-    log({ event: ESCALATE_PLANNER_EVENT, agent: "developer", agentId, result: "FAILED" });
+    log({ event: ESCALATE_PLANNER_EVENT, agent: item.assigned_role, agentId, result: "FAILED" });
     return current;
   });
   const root = await resolveProject(project);
@@ -991,7 +993,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
   const document = await mutateRun(project, id, async ({ root, paths, document, log }) => {
     assertState(document, "DEVELOPING", "recordDeveloperRound");
     const { item } = await getWorkItem(root, document.unit_id);
-    const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "developer", claimId, delegationId, assignedRole: item.assigned_role });
+    const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: item.assigned_role, claimId, delegationId, assignedRole: item.assigned_role });
     // El prompt se re-renderiza aquí porque es una función determinista del
     // documento: persistirlo en `developerBrief` obligaría a escribir el run
     // sólo para leerlo, y dejaría un prompt guardado que nadie llegó a usar.
@@ -1027,7 +1029,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
     }
     document.rounds.push(round);
     applyTransition(document, "develop", { actor: agentId, reason: verification.ok ? "entrega dentro del alcance" : "entrega fuera del alcance" });
-    log({ event: "developer-round", agent: "developer", agentId, model, result: verification.ok ? "IN-SCOPE" : "SCOPE-VIOLATION" });
+    log({ event: "developer-round", agent: item.assigned_role, agentId, model, result: verification.ok ? "IN-SCOPE" : "SCOPE-VIOLATION" });
     await recordDeveloperHistory(root, document, actor, item.assigned_role,
       [`code-run ${document.run_id}: entrega de ronda ${document.round} lista para auditoría`]);
     return document;

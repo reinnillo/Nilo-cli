@@ -20,8 +20,8 @@ import { CODE_UNIT } from "./support/code-cycle.mjs";
 const TABLE = {
   exploracion: { roles: ["planner"], kind: "general", deliverable: "report" },
   planeacion: { roles: ["planner"], kind: "general", deliverable: "report" },
-  diseno: { roles: ["product-designer", "planner"], kind: "general", deliverable: "report" },
-  desarrollo: { roles: ["developer"], kind: "code", deliverable: "code" },
+  diseno: { roles: ["ui-ux", "planner"], kind: "general", deliverable: "report" },
+  desarrollo: { roles: ["developer", "ui-ux"], kind: "code", deliverable: "code" },
   verificacion: { roles: ["auditor", "security-adversary", "debugger"], kind: "general", deliverable: "report" },
   entrega: { roles: ["planner"], kind: "general", deliverable: "report" },
 };
@@ -87,7 +87,7 @@ test("una unit kind=code en una fase de diseño falla y el error nombra la fase 
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
 
-  await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("diseñar el contrato", "product-designer"), ...newPhase("diseno") });
+  await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("diseñar el contrato", "ui-ux"), ...newPhase("diseno") });
   // Sin fase de desarrollo todavía: el error dice cómo abrirla.
   await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...code("implementar en diseño"), phase: "P-000", block: "B-000" }),
     /PHASE-KIND-MISMATCH: diseno no admite kind=code, el rol developer, deliverable=code|PHASE-KIND-MISMATCH: diseno no admite kind=code, el rol developer.*--phase-kind desarrollo/);
@@ -97,8 +97,8 @@ test("una unit kind=code en una fase de diseño falla y el error nombra la fase 
   await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...code("otra en diseño"), phase: "P-000", block: "B-000" }),
     (error) => /PHASE-KIND-MISMATCH: diseno no admite kind=code/.test(error.message) && /P-001 \(desarrollo, --phase P-001\)/.test(error.message));
   // Y una unit de diseño no entra en la fase de desarrollo.
-  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("diseño en desarrollo", "product-designer"), phase: "P-001", block: "B-001" }),
-    /PHASE-KIND-MISMATCH: desarrollo no admite kind=general, el rol product-designer.*P-000 \(diseno, --phase P-000\)/);
+  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("diseño en desarrollo", "ui-ux"), phase: "P-001", block: "B-001" }),
+    /PHASE-KIND-MISMATCH: desarrollo no admite kind=general.*P-000 \(diseno, --phase P-000\)/);
   assert.equal(developed.ref, `${INITIATIVE}/U-001`);
 });
 
@@ -130,7 +130,7 @@ test("work:add --from exige el tipo de una fase nueva y que admita la unit, con 
   assert.ok(missing.errors.some((entry) => entry.field === "placement.phase.kind" && /declara su tipo/.test(entry.problem)), JSON.stringify(missing.errors));
   const mismatch = await reviewWorkAddSpec({ project: root, spec: spec({ title: "Análisis", kind: "planeacion" }) });
   assert.ok(mismatch.errors.some((entry) => entry.field === "placement.phase.kind" && /PHASE-KIND-MISMATCH: planeacion no admite el rol developer/.test(entry.problem)), JSON.stringify(mismatch.errors));
-  const flat = await reviewWorkAddSpec({ project: root, spec: { ...spec(undefined), assigned_role: "product-designer", placement: { initiative: INITIATIVE,
+  const flat = await reviewWorkAddSpec({ project: root, spec: { ...spec(undefined), assigned_role: "ui-ux", placement: { initiative: INITIATIVE,
     phase_title: "Diseño", phase_kind: "diseno", phase_deliverable: "El contrato decidido", phase_exit_criteria: "El contrato está aprobado",
     block_title: "Bloque", block_scope: ["docs/**"] } } });
   assert.deepEqual(flat.errors, []);

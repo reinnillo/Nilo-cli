@@ -5,7 +5,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { getWorkItem, newRunId, updateWorkItem } from "#work/work-items";
 import { runtimeTiming } from "#runtime/telemetry";
-import { ROLE_IDS, retiredRoleError } from "#agents/roles";
+import { ROLE_IDS, isCodeRole, retiredRoleError } from "#agents/roles";
 import { runContradiction } from "#execution/code-run-status";
 import { archiveDoneWork } from "#work/work-plan";
 import { unitFile } from "#work/unit-ref";
@@ -22,7 +22,7 @@ const ROLES = new Set(ROLE_IDS);
 const OUTCOMES = new Set(["COMPLETED", "PASS", "FAIL", "BLOCKED"]);
 
 function destination(item, role, outcome, counters) {
-  if (role === "developer" || role === "product-designer") {
+  if (isCodeRole(role)) {
     if (outcome === "BLOCKED") return "BLOCKED";
     if (outcome !== "COMPLETED") throw new Error(`${role} solo puede devolver COMPLETED o BLOCKED`);
     // Una code unit produce un candidato auditable aunque llegue por la ruta

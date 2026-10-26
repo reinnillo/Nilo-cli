@@ -1,4 +1,4 @@
-import { ASSIGNABLE_ROLE_IDS, retiredRoleError } from "#agents/roles";
+import { ASSIGNABLE_ROLE_IDS, CODE_ROLES, retiredRoleError } from "#agents/roles";
 import { isWholeProjectPattern } from "#execution/code-unit";
 import { scopedRelativePath } from "#core/paths";
 
@@ -32,8 +32,8 @@ export const PHASE_KINDS = Object.freeze({
   planeacion: phaseKind("decidir arquitectura, lenguaje, framework, librerías, datos, integraciones y validaciones, "
     + "y llevar al Human-Gate lo que es del propietario", ["planner"], ["general"], ["report"]),
   diseno: phaseKind("UI, UX, estilo visual, organización de las partes y recursos (imágenes, video)",
-    ["product-designer", "planner"], ["general"], ["report"]),
-  desarrollo: phaseKind("construir el producto", ["developer"], ["code"], ["code"]),
+    ["ui-ux", "planner"], ["general"], ["report"]),
+  desarrollo: phaseKind("construir el producto", [...CODE_ROLES], ["code"], ["code"]),
   verificacion: phaseKind("validar lo integrado: e2e entre bloques, rendimiento y seguridad L5",
     ["auditor", "security-adversary", "debugger"], ["general"], ["report"]),
   entrega: phaseKind("despliegue, documentación de usuario, notas y migración", ["planner"], ["general"], ["report"]),

@@ -7,13 +7,14 @@ export const ROLE_CATALOG = Object.freeze({
     [".Nilo/work/queue/**", ".Nilo/docs/**", ".Nilo/knowledge/**", ".Nilo/CURRENT.json", ".Nilo/HANDOFF.md"],
     ["product implementation", "self-approval", "scope expansion", "acceptance invention", "silent reprioritization", "unapproved stack decision"],
     "Investiga el código, las alternativas técnicas y los contratos externos, y convierte las decisiones en units, dependencias, riesgos, write-sets investigados y aceptación verificable; mantiene plan y estado."),
-  "product-designer": role("specialist", "design-contract-only", true,
-    [".Nilo/docs/**", ".Nilo/runtime/evidence/**"], ["product implementation", "self-audit", "commit", "push"],
-    "Especifica UI/UX y entrega un contrato verificable al developer."),
   developer: role("implementation", "declared-write-set", true,
     ["product paths declared by the unit"],
     ["scope expansion", "self-audit", "silent test omission", "silent design divergence"],
     "Implementa únicamente el candidato, de interfaz o de servidor, y produce evidencia de las validaciones requeridas."),
+  "ui-ux": role("implementation", "declared-write-set", true,
+    ["interface paths declared by the unit", ".Nilo/docs/**"],
+    ["generic design", "scope expansion", "self-audit", "silent test omission"],
+    "Dueño de todo lo que ve el usuario: diseña e implementa pantallas, componentes, estilos y recursos con creatividad desbordante, y produce evidencia de las validaciones requeridas."),
   auditor: role("independent-assurance", "candidate-read-and-evidence", true,
     ["candidate diff", ".Nilo/runtime/evidence/**", ".Nilo/sessions/**"],
     ["candidate implementation", "self-certification", "unscoped regression"],
@@ -50,10 +51,23 @@ export const ROLE_IDS = Object.freeze(Object.keys(ROLE_CATALOG));
  * `skill-curator` sale en 13.0.0 con el registro de skills: las skills son del
  * proveedor, y aprobar la de otro rol era una aprobación entre agentes que 8.0.0
  * y 9.0.0 ya habían retirado. Lo que hiciera falta investigar lo hace el planner.
+ *
+ * `product-designer` pasa a `ui-ux` en 14.0.0 (R1): especificaba y entregaba un
+ * contrato a otro rol, así que lo que se ve lo terminaba escribiendo el
+ * developer. El agente UI/UX diseña e implementa.
  */
-export const RETIRED_ROLE_IDS = Object.freeze(["frontend-developer", "plan-maintainer", "harness-maintainer", "architect", "skill-curator"]);
+export const RETIRED_ROLE_IDS = Object.freeze(["frontend-developer", "plan-maintainer", "harness-maintainer", "architect", "skill-curator", "product-designer"]);
 export const RETIRED_ROLE_REPLACEMENT = Object.freeze({ "frontend-developer": "developer", "plan-maintainer": "planner", "harness-maintainer": "developer",
-  architect: "planner", "skill-curator": "planner" });
+  architect: "planner", "skill-curator": "planner", "product-designer": "ui-ux" });
+
+/**
+ * Roles que trabajan una unit de código (`kind: code`): su ciclo `code:run`, su
+ * claim y su entrega. El developer es el de por defecto; el agente UI/UX, el de
+ * lo que ve el usuario. Única fuente para el work-item, el run y `next`.
+ */
+export const CODE_ROLES = Object.freeze(["developer", "ui-ux"]);
+export const DEFAULT_CODE_ROLE = "developer";
+export const isCodeRole = (role) => CODE_ROLES.includes(role);
 
 /**
  * Marca de los perfiles nativos de subagente que escribe la integración
@@ -93,7 +107,7 @@ export const ASSIGNABLE_ROLE_IDS = Object.freeze(ROLE_IDS.filter((id) => id !== 
 export const DELEGATE_ROLE_IDS = ASSIGNABLE_ROLE_IDS;
 
 /** Roles con brief propio (`nilo brief`): lo que cada uno necesita en su momento del ciclo. */
-export const BRIEF_ROLES = Object.freeze(["developer", "auditor", "debugger", "planner"]);
+export const BRIEF_ROLES = Object.freeze(["developer", "ui-ux", "auditor", "debugger", "planner"]);
 export const PROVIDER_IDS = Object.freeze(["claude", "codex"]);
 
 /**
@@ -114,7 +128,7 @@ export const ROLE_REASONING_TIER = Object.freeze({
   developer: "standard",
   auditor: "standard",
   debugger: "standard",
-  "product-designer": "max",
+  "ui-ux": "max",
   "security-adversary": "max",
 });
 
@@ -345,11 +359,12 @@ export function subagentGuardLine() {
  * rechazo de `human-gate:add`.
  */
 const BLOCKED_RESULT = "en una unit general, devuelve `BLOCKED` con el motivo (`nilo history:record --outcome BLOCKED --reason TEXT`)";
+const CODE_ESCALATION = `${BLOCKED_RESULT}; en un ciclo de código, \`nilo code:run:escalate --reason TEXT\``;
 export const ROLE_ESCALATION = Object.freeze({
-  developer: `${BLOCKED_RESULT}; en un ciclo de código, \`nilo code:run:escalate --reason TEXT\``,
+  developer: CODE_ESCALATION,
+  "ui-ux": CODE_ESCALATION,
   auditor: `en una auditoría de código, el FAIL con su \`failure_class\` (\`AMBIGUOUS_REQUIREMENT\`, \`ARCHITECTURAL_CONFLICT\` o \`CROSS_MODULE_REGRESSION\`); ${BLOCKED_RESULT}`,
   debugger: "cierra la sesión sin arreglo (`nilo code:run:debug --outcome FAILED`) con el diagnóstico",
-  "product-designer": BLOCKED_RESULT,
   "security-adversary": BLOCKED_RESULT,
 });
 

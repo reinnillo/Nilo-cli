@@ -55,7 +55,7 @@ export function requiredRolesFor(item) {
 
 /** Por que la obligacion del auditor es condicional y no absoluta. */
 export const CANDIDATE_CONDITION =
-  "solo si la unit produce un candidato auditable: un evento de developer o product-designer en el historial, o una entrega en su code-run";
+  "solo si la unit produce un candidato auditable: un evento de developer o ui-ux en el historial, o una entrega en su code-run";
 
 /** Esta unit ya no puede producir un candidato nuevo. */
 const isTerminal = (status) => isClosed(status) || status === "BLOCKED";

@@ -341,8 +341,8 @@ test("un rol sin asignar no pasa por delegation:add y uno asignado sí (#61)", a
   const data = await fixture("claim-propio"); t.after(data.cleanup);
   const general = (await nextAction({ project: data.root })).next;
   assert.equal(general.command, "nilo claim --id UNIT-NEXT --owner OWNER --role ROLE");
-  const designer = await fixture("claim-designer", { assignedRole: "product-designer" }); t.after(designer.cleanup);
-  assert.match((await nextAction({ project: designer.root })).next.command, /^nilo delegation:add .*--role product-designer /);
+  const designer = await fixture("claim-designer", { assignedRole: "ui-ux" }); t.after(designer.cleanup);
+  assert.match((await nextAction({ project: designer.root })).next.command, /^nilo delegation:add .*--role ui-ux /);
 });
 
 test("la comprobación de parseo rechaza lo que la CLI no acepta, sin ejecutar nada", () => {

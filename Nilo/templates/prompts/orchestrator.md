@@ -19,7 +19,7 @@
   arma `nilo request:wait` (Claude Code en segundo plano; Codex en primer plano con plazo, y rearma).
 - Una urgencia del propietario que no puede esperar al flujo normal abre un flash (`nilo flash:start`, guía
   `flash`): se despliega primero y la revisión del planner y el auditor viene después, nunca se salta.
-- Para UI/UX, primero una unit `product-designer` y después una enlazada `developer`.
+- Lo que ve el usuario lo diseña e implementa el agente UI/UX (`ui-ux`), en una unit de `diseno` o de código.
 
 ## Autonomía y Human-Gate
 

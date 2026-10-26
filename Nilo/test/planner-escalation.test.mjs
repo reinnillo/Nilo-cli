@@ -69,7 +69,7 @@ test("una pregunta del planner retiene sólo las units que afecta", async (t) =>
   const data = await fixture("retiene"); t.after(data.cleanup);
   for (const [id, path] of [["UNIT-PAGOS", "docs/pagos/**"], ["UNIT-UI", "docs/ui/**"]]) {
     await addAuthorizedWorkItem({ project: data.root, id, goal: `Trabajo de ${id} en la initiative`, risk: "medium", kind: "general",
-      assignedRole: "product-designer", readSet: [path], writeSet: [path], acceptance: ["ok"], tests: ["node --version"],
+      assignedRole: "ui-ux", readSet: [path], writeSet: [path], acceptance: ["ok"], tests: ["node --version"],
       initiativeId: INITIATIVE, phaseTitle: "Diseño", phaseKind: "diseno", phaseDeliverable: "El diseño", phaseExitCriteria: "Units en DONE",
       blockTitle: "Bloque", blockScope: ["docs/**"], ...(id === "UNIT-UI" ? { phase: "P-000", block: "B-000", phaseTitle: undefined,
         phaseKind: undefined, phaseDeliverable: undefined, phaseExitCriteria: undefined, blockTitle: undefined, blockScope: undefined } : {}) });
@@ -85,12 +85,12 @@ test("una pregunta del planner retiene sólo las units que afecta", async (t) =>
 test("una unit general BLOCKED va al planner, que decide con motivo, y con la decisión vuelve a su rol", async (t) => {
   const data = await fixture("bloqueada"); t.after(data.cleanup);
   await addAuthorizedWorkItem({ project: data.root, id: "UNIT-D", goal: "Diseñar el flujo de pago del checkout", risk: "medium", kind: "general",
-    assignedRole: "product-designer", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"],
+    assignedRole: "ui-ux", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"],
     initiativeId: INITIATIVE, phaseTitle: "Diseño", phaseKind: "diseno", phaseDeliverable: "El diseño", phaseExitCriteria: "Units en DONE",
     blockTitle: "Bloque", blockScope: ["docs/**"] });
   await withClosedSibling(data.root, "UNIT-D");
-  await claimWorkItem({ project: data.root, id: "UNIT-D", owner: "pd-1", role: "product-designer", ttlSeconds: 300 });
-  await recordHistory({ project: data.root, id: "UNIT-D", role: "product-designer", outcome: "BLOCKED", runId: "pd-1-r1", agentId: "pd-1",
+  await claimWorkItem({ project: data.root, id: "UNIT-D", owner: "pd-1", role: "ui-ux", ttlSeconds: 300 });
+  await recordHistory({ project: data.root, id: "UNIT-D", role: "ui-ux", outcome: "BLOCKED", runId: "pd-1-r1", agentId: "pd-1",
     reason: "El requisito no dice si el pago admite cuotas", evidence: [] });
   assert.equal((await getWorkItem(data.root, "UNIT-D")).item.status, "BLOCKED");
   let step = (await nextAction({ project: data.root })).next;
@@ -98,7 +98,7 @@ test("una unit general BLOCKED va al planner, que decide con motivo, y con la de
   assert.match(step.why, /decision:record|human-gate:add/);
   await decideAsRole(data.root, "UNIT-D", "planner", "Sin cuotas en esta versión: el contrato no las pide");
   step = (await nextAction({ project: data.root })).next;
-  assert.match(step.command, /^nilo (claim --id UNIT-D .*--role product-designer|delegation:add .*--id UNIT-D --role product-designer)/);
+  assert.match(step.command, /^nilo (claim --id UNIT-D .*--role ui-ux|delegation:add .*--id UNIT-D --role ui-ux)/);
 });
 
 test("el developer de un ciclo de código escala al planner: el run termina con su motivo y el planner decide", async (t) => {

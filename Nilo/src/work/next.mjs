@@ -32,7 +32,7 @@ import { delegationCovers } from "#agents/delegation-scope";
 import { blockContaining } from "#work/blocks";
 import { blockAuditState } from "#work/block-state";
 import { unitLocations } from "#work/unit-storage";
-import { DELEGATE_ROLE_IDS } from "#agents/roles";
+import { DEFAULT_CODE_ROLE, DELEGATE_ROLE_IDS, isCodeRole } from "#agents/roles";
 import { ownerProfileBlockers } from "#governance/owner-profile";
 import { gitIdentityBlockers } from "#install/git-identity";
 import { contextVerdict, measureSessionContext } from "#agents/session-context";
@@ -76,8 +76,13 @@ function routingBrief(run, item) {
   };
 }
 
-/** Rol que trabaja cada estado del ciclo y reclama la unit en él. */
-const ROLE_OF_STATE = { DEVELOPING: "developer", AUDITING: "auditor", DEBUGGING: "debugger" };
+/**
+ * Rol que trabaja cada estado del ciclo y reclama la unit en él. DEVELOPING es
+ * del rol de código de la unit: el developer o el agente UI/UX (R1, 14.0.0).
+ */
+const ROLE_OF_STATE = { AUDITING: "auditor", DEBUGGING: "debugger" };
+const codeRoleOf = (item) => (isCodeRole(item?.assigned_role) ? item.assigned_role : DEFAULT_CODE_ROLE);
+const roleOfState = (state, item) => (state === "DEVELOPING" ? codeRoleOf(item) : ROLE_OF_STATE[state]);
 
 /**
  * Quién ejecuta un paso que corre con el claim vivo de un rol delegado: su
@@ -93,8 +98,8 @@ function claimActor(claim) {
  * anterior lo conserve, y el error ("Conflicto con claim activo") no dice qué
  * hacer. Se anuncia el traspaso antes de que el agente choque con él.
  */
-function handoffStep(run, unitId, claim) {
-  const expected = ROLE_OF_STATE[run.state];
+function handoffStep(run, unitId, claim, item) {
+  const expected = roleOfState(run.state, item);
   if (!expected || !claim || claim.expired || claim.role === expected) return null;
   return { do: `Soltar el claim de ${claim.owner} (${claim.role}) para que ${expected} reclame la unit`,
     command: `nilo release --id ${unitId} --claim-id UUID --owner ${claim.owner}`,
@@ -236,16 +241,16 @@ function recoveryStep(run, unitId, claim, item, amendment = null, delegations = 
 /** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
 function codeRunStep(run, unitId, claim, item = null, { amendment = null, delegations = [] } = {}) {
   const identity = "--agent-id ID --claim-id UUID --delegation-id UUID";
-  const handoff = handoffStep(run, unitId, claim);
+  const handoff = handoffStep(run, unitId, claim, item);
   if (handoff) return handoff;
   const live = claim && !claim.expired;
   if (run.state === "DEVELOPING") {
     if (!live) {
-      return { do: "Reclamar la unit como developer para la ronda abierta",
-        command: `nilo claim --id ${unitId} --owner OWNER --role developer`,
-        why: `code:run está en DEVELOPING, ronda ${run.round}/${run.max_rounds}, y no hay claim vivo de developer` };
+      return { do: `Reclamar la unit como ${codeRoleOf(item)} para la ronda abierta`,
+        command: `nilo claim --id ${unitId} --owner OWNER --role ${codeRoleOf(item)}`,
+        why: `code:run está en DEVELOPING, ronda ${run.round}/${run.max_rounds}, y no hay claim vivo de ${codeRoleOf(item)}` };
     }
-    return { do: "Delegar la ronda de developer y registrarla",
+    return { do: `Delegar la ronda de ${codeRoleOf(item)} y registrarla`,
       command: `nilo code:run:develop --id ${unitId} ${identity} --response PATH`, ...claimActor(claim),
       why: `code:run está en DEVELOPING, ronda ${run.round}/${run.max_rounds}` };
   }
@@ -695,7 +700,8 @@ async function lastExpiredClaim(root, unitId) {
   return readJson(join(recovery, latest)).catch(() => null);
 }
 
-const DELEGATED_ROLE = { "code:run:develop": "developer", "code:run:debug": "debugger" };
+/** El rol cuya delegación ejecuta el comando: la ronda de código es del rol de la unit. */
+const delegatedRole = (subcommand, item) => ({ "code:run:develop": codeRoleOf(item), "code:run:debug": "debugger" })[subcommand];
 
 /** La delegación DISPATCHED más reciente del rol en la unit, de ese agente si se nombra. */
 function openDelegation(delegations, unitId, role, agentId = null) {
@@ -788,14 +794,14 @@ async function launchPayload(root, { agents, ...context }) {
 /** Comandos del planner: su claim es el de planificación, que `plannerRoute` ya escribe, no el de la unit. */
 const PLANNING_COMMANDS = new Set(["work:add", "work:update", "work:remove"]);
 
-function withKnownValues(step, claim, agents, unitId) {
+function withKnownValues(step, claim, agents, unitId, item = null) {
   if (!step?.command || PLANNING_COMMANDS.has(step.command.split(" ")[1])) return step;
   if (step.command.startsWith("nilo claim ")) return delegatedClaim(step, agents, unitId);
   let command = step.command;
   if (claim && !claim.expired && command.includes("--claim-id UUID")) {
     command = command.replace("--claim-id UUID", `--claim-id ${claim.claim_id}`).replace(/--owner OWNER(?= |$)/, `--owner ${claim.owner}`);
   }
-  const role = DELEGATED_ROLE[command.split(" ")[1]];
+  const role = delegatedRole(command.split(" ")[1], item);
   const delegation = role && openDelegation(agents.delegations, unitId, role);
   if (delegation) {
     command = command.replace("--agent-id ID", `--agent-id ${delegation.agent_id}`).replace("--delegation-id UUID", `--delegation-id ${delegation.delegation_id}`);
@@ -1135,7 +1141,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
           amendment: await amendmentContext(root, item, run, claims), delegations: agents.delegations,
           block: blocks.blockOfUnit.get(item.id) ?? null, sessions: agents.sessions, initiative, history });
     const unknown = step ? null : noPathToDone(item, run, claim);
-    step = withKnownValues(step ?? unknown.step, claim, { ...agents, initiative }, item.id);
+    step = withKnownValues(step ?? unknown.step, claim, { ...agents, initiative }, item.id, item);
     return { item, run, roles, claim, initiative, step, unknown };
   };
 

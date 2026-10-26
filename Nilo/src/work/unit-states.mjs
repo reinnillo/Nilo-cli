@@ -1,4 +1,4 @@
-import { RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT } from "#agents/roles";
+import { CODE_ROLES, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT } from "#agents/roles";
 import { decisionRecorded } from "#execution/failure-taxonomy";
 
 /**
@@ -27,7 +27,7 @@ export const CLAIM_STARTS = Object.freeze(["READY", "BLOCKED"]);
 export const CURRENT_PRIORITY = Object.freeze(["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "READY", "BLOCKED"]);
 
 /** Roles que ejecutan una unit sin `assigned_role`. */
-const UNASSIGNED_EXECUTORS = Object.freeze(["developer", "product-designer", "planner"]);
+const UNASSIGNED_EXECUTORS = Object.freeze(["developer", "ui-ux", "planner"]);
 
 /** Estados de un nodo del árbol (fase, bloque, unit en el plan). */
 export const TREE_STATUSES = Object.freeze(["READY", "ACTIVE", "BLOCKED", "DONE"]);
@@ -47,7 +47,7 @@ export function requiresAudit(item) {
  * Roles que producen un candidato auditable: los que entregan código o diseño,
  * y los retirados cuyo sucesor es uno de ellos. Una propuesta o un plan no lo son.
  */
-const PRODUCERS = new Set(["developer", "product-designer"]);
+const PRODUCERS = new Set(CODE_ROLES);
 export const CANDIDATE_ROLES = new Set([...PRODUCERS,
   ...RETIRED_ROLE_IDS.filter((role) => PRODUCERS.has(RETIRED_ROLE_REPLACEMENT[role]))]);
 
