@@ -97,13 +97,13 @@ test("los comandos que instalan trabajan en la carpeta pedida, y los que no trat
   assert.equal(await containingProject(service), service);
 });
 
-test("un repo anidado sin instalar y un .Nilo sin config.json no son la instalación de fuera", async (t) => {
+test("un repo anidado es de la instalación de fuera (U3, 16.0.0), y un .Nilo sin config.json no es una instalación", async (t) => {
   const root = await installed(t);
   const nested = join(root, "vendor-repo", "src");
   await mkdir(join(root, "vendor-repo", ".git"), { recursive: true });
   await mkdir(nested, { recursive: true });
-  assert.equal(await containingProject(nested), null);
-  assert.match(nilo(["next"], nested).stderr, /NILO-NOT-INSTALLED/);
+  assert.equal(await containingProject(nested), root);
+  assert.equal(nilo(["next", "--compact"], nested).status, 0);
   assert.equal(await exists(join(root, "vendor-repo", ".Nilo")), false);
   // Un .Nilo/ sin config.json (el estado que dejó una sesión, o la raíz de un ecosistema de antes de 16.0.0) no es una instalación.
   const bare = await temporary(t, "nilo-bare-");

@@ -113,11 +113,12 @@ Uso:
     reconfirma el contenido actual: es la salida de OWNER-PROFILE-DRIFT tras revisar una edicion a mano.
     El perfil no aporta identidad a quien aprueba: sin --approved-by, la decision
     queda a nombre del agente del claim o de --agent-id (approver.source: flag|agent).
-  nilo git:identity:show [--project PATH]
+  nilo git:identity:show [--repository PATH] [--project PATH]
+    Con varios repos bajo la instalacion, uno por repo (--repository, una ruta dentro de uno, lo acota).
     Que cuenta de GitHub es duena de este repo y por que (git_account del proyecto, o la primera regla del
     perfil de usuario por remoto, ruta o defecto), la configuracion efectiva con su ambito y si gh tiene
     sesion para ese login. Nunca imprime tokens.
-  nilo git:identity:apply [--project PATH] [--apply]
+  nilo git:identity:apply [--repository PATH] [--project PATH] [--apply]
     Fija en .git/config del repo (git config --local, nunca --global) el autor, la firma si el perfil la
     pide y la credencial de su cuenta: con https, un helper local que reinicia la lista y entrega el token
     que gh tiene para ese login; con ssh, core.sshCommand con su clave e IdentitiesOnly. Sin --apply, preview.
@@ -128,11 +129,11 @@ Uso:
     Opt-in: instala pre-commit y pre-push donde Git los busca (core.hooksPath si existe, como husky) y
     encadena el hook que ya hubiera, sin sustituirlo. Bloquean un commit o un push cuyo autor, committer o
     credencial no es la cuenta del repo, con el comando que lo arregla. Sin perfil no bloquean nada.
-  nilo git:identity:check [--project PATH] [--apply]
+  nilo git:identity:check [--repository PATH] [--project PATH] [--apply]
     Lista los commits sin publicar (@{upstream}..HEAD o, sin upstream, los que ningun remoto alcanza) cuyo
     autor o committer no es la cuenta del repo, y propone corregirlos con un rebase que los reescribe con esa
     identidad. Solo lo aplica con --apply y el arbol limpio. Los ya publicados se informan y no se tocan.
-  nilo git:identity:guard --hook pre-commit|pre-push|claude [--command TEXT] [--project PATH]
+  nilo git:identity:guard --hook pre-commit|pre-push|claude [--command TEXT] [--repository PATH] [--project PATH]
     La comprobacion que ejecutan esos hooks y el de Claude; no la invoca el agente.
   nilo next [--project PATH] [--session-id ID] [--transcript PATH] [--context-tokens N --context-limit N] [--write-path PATH [--agent-id ID]] [--compact] [--full]
     Responde "que toca ahora": unit activa, claim, bloqueos y el comando exacto
@@ -495,7 +496,7 @@ async function commandProject(command, project) {
   if (INSTALLATION_OPTIONAL.has(command)) return project;
   const path = await resolveProject(project ?? ".");
   const error = new Error(`NILO-NOT-INSTALLED: ${path} no está en ningún proyecto de Nilo (ni ella ni las carpetas que la contienen, `
-    + `hasta la raíz de su repo, tienen .Nilo/config.json); pasa --project con la raíz del proyecto, o instálalo con nilo init --project ${path}`);
+    + `tienen .Nilo/config.json); pasa --project con la raíz del proyecto, o instálalo con nilo init --project ${path}`);
   error.code = "NILO-NOT-INSTALLED";
   throw error;
 }
@@ -645,6 +646,7 @@ function parseArgs(args) {
     else if (arg === "--from") options.from = args[++index];
     else if (arg === "--login") options.login = args[++index];
     else if (arg === "--hook") options.hook = args[++index];
+    else if (arg === "--repository") options.repository = args[++index];
     else if (arg === "--session-id") options.sessionId = args[++index];
     else if (arg === "--host") options.host = args[++index];
     else if (arg === "--delegation-id") options.delegationId = args[++index];
@@ -983,6 +985,7 @@ export async function runCli(args) {
     return;
   }
   // Un comando desconocido o retirado responde por su nombre, no por la carpeta.
+  if (command === "git:identity:guard" && options.repository === undefined && options.project !== undefined) options.repository = options.project;
   if (!INSTALLING.has(command) && usageEntries().some((entry) => entry.name === command)) {
     options.project = await commandProject(command, options.project);
   }
@@ -1113,7 +1116,8 @@ export async function runCli(args) {
   if (command === "git:identity:guard") {
     let stdin = "";
     if (options.hook === "pre-push") for await (const chunk of process.stdin) stdin += chunk;
-    const verdict = await guardGitIdentity({ project: options.project, hook: options.hook, stdin, command: options.command ?? "" });
+    const verdict = await guardGitIdentity({ project: options.project, repository: options.repository ?? null, hook: options.hook, stdin,
+      command: options.command ?? "" });
     // El hook de Claude lee el veredicto; los de Git sólo miran el código de salida.
     if (options.hook === "claude") printJson(verdict);
     if (!verdict.ok) {

@@ -1,11 +1,11 @@
 import { execFile, execFileSync } from "node:child_process";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { git } from "#core/git";
 import { resolveProject } from "#core/paths";
-import { scmProviderName } from "#core/scm";
+import { scmFor, scmProviderName } from "#core/scm";
 import { loadOwnerProfile } from "#governance/owner-profile";
 
 /**
@@ -94,10 +94,51 @@ function identityError({ root, status, reason }) {
   return new Error(`GIT-IDENTITY-${status === "ambiguous" ? "AMBIGUOUS" : "UNASSIGNED"}: ${reason}`);
 }
 
-export async function resolveGitAccount(project = ".") {
+/**
+ * Los repos git de la instalación de `root` (U3, 16.0.0): cada uno firma con la
+ * cuenta que le toca. La raíz entra sólo si su control de versiones es git.
+ */
+function gitRepositories(root) {
+  return scmFor(root).repositories().filter((entry) => entry.provider === "git")
+    .map((entry) => ({ repository: entry.path, path: entry.path === "." ? root : join(root, entry.path) }));
+}
+
+/** El repo git de la instalación que contiene `path` (el más profundo), o la raíz. */
+function repositoryFor(root, path) {
+  const target = resolve(root, path);
+  const inside = gitRepositories(root).filter((entry) => {
+    const child = relative(entry.path, target);
+    return !child.startsWith("..") && !isAbsolute(child);
+  });
+  return inside.sort((left, right) => right.path.length - left.path.length)[0]?.path ?? root;
+}
+
+/**
+ * `one` por cada repo git de la instalación (U3, 16.0.0), con su ruta; con la
+ * raíz como único repo (o sin ninguno), `one(null)`, la respuesta de siempre. Lo
+ * que falla en un repo es su respuesta: no impide a los demás.
+ */
+async function forEachRepository(project, one) {
   const root = await resolveProject(project);
-  if (scmProviderName(root) === "none") return withoutGit(root);
-  const profile = await loadOwnerProfile(root);
+  const repositories = gitRepositories(root);
+  if (!repositories.length || (repositories.length === 1 && repositories[0].path === root)) return one(null);
+  const results = [];
+  for (const { repository, path } of repositories) {
+    try { results.push({ repository, ...await one(path) }); } catch (error) { results.push({ repository, status: "error", error: error.message }); }
+  }
+  return { schema_version: "1.0.0", project: root, repositories: results };
+}
+
+/**
+ * La cuenta de un repo de la instalación de `project`: `repository` (una ruta
+ * dentro de él) o, sin él, la raíz. El perfil es el de la instalación; los
+ * remotos y la ruta, los del repo.
+ */
+export async function resolveGitAccount(project = ".", { repository = null } = {}) {
+  const installation = await resolveProject(project);
+  const root = repository ? repositoryFor(installation, repository) : installation;
+  if (root === installation && scmProviderName(installation) === "none") return withoutGit(installation);
+  const profile = await loadOwnerProfile(installation);
   const accounts = profile.effective.accounts ?? {};
   const rules = profile.effective.rules ?? [];
   // Sin cuentas no se consulta nada más: next lo pregunta en cada turno.
@@ -184,8 +225,12 @@ export function identityMismatches(account, effective) {
   return differences;
 }
 
-export async function showGitIdentity({ project = "." } = {}) {
-  const resolution = await resolveGitAccount(project);
+export async function showGitIdentity({ project = ".", repository = null } = {}) {
+  return repository ? showOne(project, repository) : forEachRepository(project, (path) => showOne(project, path));
+}
+
+async function showOne(project, repository) {
+  const resolution = await resolveGitAccount(project, { repository });
   if (resolution.status === "no-git") return { schema_version: "1.0.0", project: resolution.root, status: resolution.status, reason: resolution.reason };
   const effective = effectiveGitIdentity(resolution.root);
   const session = resolution.account ? await ghSession(resolution.account.login, { cwd: resolution.root }) : null;
@@ -232,8 +277,12 @@ function sshCommand(account) {
  * dice lo que escribiría. Si `gh` no tiene sesión para ese login, no escribe el
  * helper y dice qué tiene que ejecutar el propietario.
  */
-export async function applyGitIdentity({ project = ".", apply = false } = {}) {
-  const resolution = await resolveGitAccount(project);
+export async function applyGitIdentity({ project = ".", repository = null, apply = false } = {}) {
+  return repository ? applyOne(project, repository, apply) : forEachRepository(project, (path) => applyOne(project, path, apply));
+}
+
+async function applyOne(project, repository, apply) {
+  const resolution = await resolveGitAccount(project, { repository });
   if (resolution.status !== "resolved") throw identityError(resolution);
   const { root, account, alias } = resolution;
   const writes = [["user.name", account.name], ["user.email", account.email]];
@@ -333,11 +382,11 @@ export function feedbackChannelBypass(command = "") {
   return { code: "FEEDBACK-CHANNEL-REQUIRED", reasons: [reason], fix, message: `Nilo: ${reason}. Usa \`${fix}\`.` };
 }
 
-export async function guardGitIdentity({ project = ".", hook, stdin = "", command = "" } = {}) {
+export async function guardGitIdentity({ project = ".", repository = null, hook, stdin = "", command = "" } = {}) {
   // Antes que la identidad: vale aunque el proyecto no tenga cuentas en el perfil.
   const bypass = hook === "claude" ? feedbackChannelBypass(command) : null;
   if (bypass) return { ok: false, hook, status: "feedback-channel", ...bypass };
-  const resolution = await resolveGitAccount(project);
+  const resolution = await resolveGitAccount(project, { repository });
   if (resolution.status !== "resolved") {
     return { ok: true, hook, status: resolution.status, reason: resolution.reason, blocked: [] };
   }
@@ -390,7 +439,7 @@ function hookScript(name) {
     "# y después ejecuta el hook que ya había, conservado como <hook>.nilo-chained.",
     'input=""',
     ...(name === "pre-push" ? ['input="$(cat)"'] : []),
-    `printf '%s\n' "$input" | "${node}" "${cli}" git:identity:guard --hook ${name} --project "$(git rev-parse --show-toplevel)" || exit 1`,
+    `printf '%s\n' "$input" | "${node}" "${cli}" git:identity:guard --hook ${name} --repository "$(git rev-parse --show-toplevel)" --project "$(git rev-parse --show-toplevel)" || exit 1`,
     'chained="$0.nilo-chained"',
     'if [ -f "$chained" ]; then',
     `  printf '%s\n' "$input" | "$chained" "$@"`,
@@ -407,8 +456,14 @@ function hookScript(name) {
  * ya existiera, sin sustituirlo.
  */
 export async function installGitHooks({ project = ".", apply = false } = {}) {
-  const root = await resolveProject(project);
-  if (scmProviderName(root) === "none") throw identityError(withoutGit(root));
+  return forEachRepository(project, async (repository) => {
+    const root = repository ?? await resolveProject(project);
+    if (!repository && scmProviderName(root) === "none") throw identityError(withoutGit(root));
+    return installHooksIn(root, apply);
+  });
+}
+
+async function installHooksIn(root, apply) {
   const directory = resolve(root, git(root, ["rev-parse", "--git-path", "hooks"]));
   const plan = [];
   for (const name of ["pre-commit", "pre-push"]) {
@@ -427,7 +482,19 @@ export async function installGitHooks({ project = ".", apply = false } = {}) {
 
 /** Bloqueos de identidad que publican `next` y la sesión del orchestrator al abrirse. Sin cuentas, ninguno. */
 export async function gitIdentityBlockers(project = ".") {
-  const resolution = await resolveGitAccount(project).catch(() => null);
+  const root = await resolveProject(project).catch(() => null);
+  if (!root) return [];
+  const repositories = gitRepositories(root);
+  if (!repositories.length || (repositories.length === 1 && repositories[0].path === root)) return repositoryBlockers(root, null);
+  const blockers = [];
+  for (const { repository, path } of repositories) {
+    for (const blocker of await repositoryBlockers(root, path)) blockers.push({ ...blocker, repository, detail: `${repository}: ${blocker.detail}` });
+  }
+  return blockers;
+}
+
+async function repositoryBlockers(root, repository) {
+  const resolution = await resolveGitAccount(root, { repository }).catch(() => null);
   if (!resolution || resolution.status === "no-profile" || resolution.status === "no-git") return [];
   if (resolution.status !== "resolved") {
     return [{ code: "GIT-IDENTITY-UNASSIGNED", detail: resolution.reason, command: "nilo git:identity:show", owner_decision: true }];
@@ -454,8 +521,12 @@ function commitsIn(root, account, range) {
  * o, sin upstream, lo que ningún remoto alcanza. Lo publicado se informa y no
  * se toca: reescribirlo cambiaría la historia de otros.
  */
-export async function checkGitIdentity({ project = ".", apply = false } = {}) {
-  const resolution = await resolveGitAccount(project);
+export async function checkGitIdentity({ project = ".", repository = null, apply = false } = {}) {
+  return repository ? checkOne(project, repository, apply) : forEachRepository(project, (path) => checkOne(project, path, apply));
+}
+
+async function checkOne(project, repository, apply) {
+  const resolution = await resolveGitAccount(project, { repository });
   if (resolution.status !== "resolved") throw identityError(resolution);
   const { root, account } = resolution;
   const upstream = git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], { optional: true });

@@ -2,12 +2,12 @@ import { access } from "node:fs/promises";
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 
 /**
- * El límite del repo (L1, 11.0.0): una unit, su `code_unit` y el gate
- * de escritura sólo escriben dentro del proyecto. Hasta 11.0.0 el alcance de
- * escritura de una unit era el ecosistema (`ecosystem_root`), así que una unit
- * de A podía escribir en B fuera de los claims, el diario y las auditorías de B,
- * y cada escritor decidía por su cuenta qué ruta era «del proyecto». Aquí se
- * responde una sola vez. Leer el ecosistema sigue permitido.
+ * El límite de la instalación (L1, 11.0.0; U3, 16.0.0): una unit, su
+ * `code_unit` y el gate de escritura sólo escriben dentro de su instalación, en
+ * cualquiera de los repos que hay bajo ella, porque cada uno se mide, se
+ * commitea y firma con su cuenta (`#core/scm`). Hasta 16.0.0 el límite era el
+ * repo y escribir en otro se le pedía al servicio que lo tenía. Una instalación
+ * anidada es otra: escribir en ella es salir de esta. Aquí se responde una sola vez.
  */
 
 const WINDOWS_DRIVE = /^[A-Za-z]:\//;
@@ -36,11 +36,15 @@ export function projectRelative(root, path) {
   return relative(resolve(root), resolve(value)).replaceAll("\\", "/");
 }
 
-/** El remedio de una escritura fuera del repo. */
-export const WRITE_OUTSIDE_REMEDY = "una unit sólo escribe en su repo";
+/** El remedio de una escritura fuera de la instalación. */
+export const WRITE_OUTSIDE_REMEDY = "una unit sólo escribe dentro de su instalación, en cualquier repo bajo ella; "
+  + "otra instalación anidada trabaja lo suyo desde su raíz";
 
-/** Lo que marca la raíz de otro repo: su Git o su Nilo. */
-export const REPO_MARKERS = [".git", join(".Nilo", "config.json")];
+/** Lo que marca otra instalación de Nilo. */
+export const INSTALLATION_MARKER = join(".Nilo", "config.json");
+
+/** Lo que marca la raíz de otro repo: su Git o su Nilo. Una instantánea sin git no mide dentro. */
+export const REPO_MARKERS = [".git", INSTALLATION_MARKER];
 
 /**
  * Directorios que no son contenido del proyecto: control de versiones, estado
@@ -51,21 +55,19 @@ export const SKIP_DIRECTORIES = new Set([".git", ".Nilo", ".claude", ".codex", "
   "__pycache__", ".venv", "venv", "target", ".pytest_cache", ".output"]);
 
 /**
- * El repo anidado bajo `root` que contiene `path` (C2, 11.0.0), o null. Los
- * proyectos se anidan (#86: la raíz de un ecosistema puede ser proyecto y tener
- * sus servicios dentro), así que «bajo el proyecto» no basta: la ruta es del
- * primer directorio con `.git` o `.Nilo/config.json` entre ella y `root`. De un
+ * La instalación anidada bajo `root` que contiene `path` (C2, 11.0.0), o null.
+ * Las instalaciones se anidan (#86), así que «bajo la raíz» no basta: la ruta es
+ * del primer directorio con `.Nilo/config.json` entre ella y `root`. Hasta 16.0.0
+ * un `.git` también cortaba; ahora un repo anidado es de la instalación. De un
  * patrón se mira su parte estática; lo que no existe todavía no marca nada.
  */
-async function nestedRepoOf(root, path) {
+async function nestedInstallationOf(root, path) {
   const base = resolve(root);
   const segments = projectRelative(root, path).split("/");
   const wildcard = segments.findIndex((segment) => /[*?[!{]/.test(segment));
   let directory = resolve(base, ...(wildcard < 0 ? segments : segments.slice(0, wildcard)));
   while (directory !== base && !leavesParent(relative(base, directory))) {
-    for (const marker of REPO_MARKERS) {
-      if (await access(join(directory, marker)).then(() => true, () => false)) return directory;
-    }
+    if (await access(join(directory, INSTALLATION_MARKER)).then(() => true, () => false)) return directory;
     directory = dirname(directory);
   }
   return null;
@@ -73,21 +75,12 @@ async function nestedRepoOf(root, path) {
 
 /**
  * El problema `WRITE-OUTSIDE-PROJECT` de las rutas de escritura de `paths` que
- * salen de `root` —o caen en un repo anidado bajo él—, o null si todas están
- * dentro, nombrando cada una.
+ * salen de la instalación `root` —o caen en una instalación anidada bajo ella—,
+ * o null si todas están dentro, nombrando cada una.
  */
 export async function writeOutsideProblem(root, label, paths = []) {
   const outside = [];
-  for (const path of paths) if (outsideProject(root, path) || await nestedRepoOf(root, path)) outside.push(path);
+  for (const path of paths) if (outsideProject(root, path) || await nestedInstallationOf(root, path)) outside.push(path);
   if (!outside.length) return null;
-  return `WRITE-OUTSIDE-PROJECT: ${label} sale del proyecto: ${outside.join(", ")}; ${WRITE_OUTSIDE_REMEDY}`;
-}
-
-/** Falla con el problema de `writeOutsideProblem` si lo hay: quien declara una escritura no la guarda. */
-export async function assertWritesInside(root, label, paths = []) {
-  const problem = await writeOutsideProblem(root, label, paths);
-  if (!problem) return;
-  const error = new Error(problem);
-  error.code = "WRITE-OUTSIDE-PROJECT";
-  throw error;
+  return `WRITE-OUTSIDE-PROJECT: ${label} sale de la instalación: ${outside.join(", ")}; ${WRITE_OUTSIDE_REMEDY}`;
 }

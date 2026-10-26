@@ -24,13 +24,15 @@ async function proyecto(t) {
   t.after(() => rm(root, { recursive: true, force: true }));
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "rrhh", docsProfile: "minimal" }));
   const stray = ["rrhh-service/.Nilo/runtime/context/agents-42bbc1a0.json", "rrhh-service/src/api/.Nilo/runtime/index/meta.json",
-    "rrhh-service/src/api/.Nilo/runtime/index/files.jsonl"];
+    "rrhh-service/src/api/.Nilo/runtime/index/files.jsonl", "vendor-repo/.Nilo/runtime/context/agents-1.json"];
   for (const path of stray) await put(root, path);
-  // Lo que no es disperso: un .Nilo con otra cosa, un repo anidado y lo que el proyecto no mide.
+  // Un repo anidado es de la instalación (U3, 16.0.0): lo que dejó allí una sesión también es disperso.
+  await mkdir(join(root, "vendor-repo", ".git"), { recursive: true });
+  // Lo que no es disperso: un .Nilo con otra cosa, una instalación anidada y lo que el proyecto no mide.
   await put(root, "gobierno/.Nilo/knowledge/README.md", "conocimiento\n");
   await put(root, "gobierno/.Nilo/runtime/x.json");
-  await mkdir(join(root, "vendor-repo", ".git"), { recursive: true });
-  await put(root, "vendor-repo/.Nilo/runtime/context/agents-1.json");
+  await put(root, "otra/.Nilo/config.json");
+  await put(root, "otra/.Nilo/runtime/x.json");
   await put(root, "node_modules/pkg/.Nilo/runtime/x.json");
   return { root, stray };
 }
@@ -38,14 +40,14 @@ async function proyecto(t) {
 test("upgrade retira los .Nilo dispersos que sólo tienen runtime, con backup y rollback, y deja el resto", async (t) => {
   const { root, stray } = await proyecto(t);
   const preview = await applyUpgrade({ project: root });
-  assert.deepEqual(preview.stray_harness, { removed: ["rrhh-service/.Nilo", "rrhh-service/src/api/.Nilo"] });
+  assert.deepEqual(preview.stray_harness, { removed: ["rrhh-service/.Nilo", "vendor-repo/.Nilo", "rrhh-service/src/api/.Nilo"] });
   assert.deepEqual(preview.actions.filter((action) => action.action === "delete" && action.path.includes("/.Nilo/runtime/")).map((action) => action.path).sort(),
     [...stray].sort());
   const applied = await applyUpgrade({ project: root, apply: true });
   assert.equal(await exists(join(root, "rrhh-service", ".Nilo")), false);
   assert.equal(await exists(join(root, "rrhh-service", "src", "api", ".Nilo")), false);
   assert.equal(await readFile(join(root, "gobierno", ".Nilo", "knowledge", "README.md"), "utf8"), "conocimiento\n");
-  for (const kept of ["gobierno/.Nilo/runtime/x.json", "vendor-repo/.Nilo/runtime/context/agents-1.json", "node_modules/pkg/.Nilo/runtime/x.json"]) {
+  for (const kept of ["gobierno/.Nilo/runtime/x.json", "otra/.Nilo/runtime/x.json", "node_modules/pkg/.Nilo/runtime/x.json"]) {
     assert.ok(await exists(join(root, kept)), kept);
   }
   // Un segundo upgrade ya no encuentra nada.

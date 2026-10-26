@@ -23,15 +23,13 @@ export async function resolveProject(project = ".") {
  * de la ruta hacia arriba, con `.Nilo/config.json`, o null. Hasta 12.1.0 el
  * proyecto era la carpeta que se pasara, y un comando lanzado desde una
  * subcarpeta (el cwd de una sesión que hizo `cd`) dejaba allí su propio `.Nilo/`.
- * Un `.git` sin Nilo corta la búsqueda: es la raíz de otro repo, sin instalar,
- * aunque esté dentro de una instalación. Un `.Nilo/` sin `config.json` (la raíz
- * de un ecosistema, la de gobierno) no es una instalación.
+ * Un repo bajo la instalación es suyo (U3, 16.0.0): su `.git` ya no corta la
+ * búsqueda. Un `.Nilo/` sin `config.json` no es una instalación.
  */
 export async function containingProject(path = ".") {
   let current = await resolveProject(path);
   while (true) {
     if (await exists(join(current, ".Nilo", "config.json"))) return current;
-    if (await exists(join(current, ".git"))) return null;
     const parent = dirname(current);
     if (parent === current) return null;
     current = parent;

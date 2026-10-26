@@ -66,11 +66,12 @@ function findingOf(unit, failure) {
 
 /**
  * Lo que impide commitear a cualquier unit, que no es culpa de ninguna: sin
- * identidad de git no hay commit posible. Se comprueba antes de commitear nada;
- * si falla, no se registra nada y la auditoría se repite.
+ * identidad de git no hay commit posible. Se comprueba en cada repo donde el
+ * bloque va a commitear (`paths`, U3 de 16.0.0) antes de commitear nada; si
+ * falla, no se registra nada y la auditoría se repite.
  */
-function assertCanCommit(root, block) {
-  const identity = scmFor(root).canCommit();
+function assertCanCommit(root, block, paths) {
+  const identity = scmFor(root).canCommit(paths);
   if (!identity.ok) {
     throw new Error(`BLOCK-COMMIT-FAILED: git no tiene identidad para commitear el bloque ${block} (${identity.detail}); `
       + `no se registró ningún veredicto. Configura user.name y user.email y repite nilo code:block:audit --block ${block}`);
@@ -97,27 +98,28 @@ function commitOrder(units, items) {
 }
 
 /**
- * Un commit por unit (U2, 9.0.0), en orden de dependencias (`commitOrder`): lo
- * que cubre su reserva y sigue sin commitear (L2), con su objetivo en el
- * mensaje. Los developers no commitean (U1); si alguno lo hizo, lo suyo ya está
+ * Un commit por unit (U2, 9.0.0) y por repo (U3, 16.0.0), en orden de
+ * dependencias (`commitOrder`): lo que cubre su reserva y sigue sin commitear
+ * (L2), con su objetivo en el mensaje; cada repo lo commitea con su identidad. Los developers no commitean (U1); si alguno lo hizo, lo suyo ya está
  * en HEAD y esa unit no hace commit. `--only` deja fuera lo que otra unit tenga
  * en el índice. Un commit que falla es el rechazo de un hook a esa unit: sus
  * rutas salen del índice, lo demás sigue, y su veredicto pasa a FAIL con la
  * salida del hook. Lo que depende de ella en el bloque no se commitea sin ella
  * (`behind`): espera, retenido, a juzgarse con su corrección (12.3.0).
  */
-async function commitUnits(root, block, units, items, agentId) {
+async function commitUnits(root, block, units, items, agentId, pending) {
   const commits = new Map();
   for (const unit of commitOrder(units, items)) {
     const behind = (items.get(unit).depends_on ?? []).find((ref) => commits.get(ref)?.rejected || commits.get(ref)?.behind);
     if (behind) { commits.set(unit, { behind, paths: [] }); continue; }
-    const paths = await uncommittedCandidatePaths(root, unit, await readUnitCodeRun(root, unit));
+    const paths = pending.get(unit);
     if (!paths.length) { commits.set(unit, { sha: null, paths: [] }); continue; }
     const { goal } = (await getWorkItem(root, unit)).item;
-    const { sha, command, ...result } = await scmFor(root).commitPaths(paths,
+    const { sha, command, commits: repositories, repository, ...result } = await scmFor(root).commitPaths(paths,
       [`feat: ${goal}`, `Unit ${unit} del bloque ${block}, auditado entero por ${agentId}.`]);
-    if (result.exit_code === 0) commits.set(unit, { sha, paths });
-    else commits.set(unit, { rejected: { id: "commit", category: "git", command, ...result }, paths });
+    // Con varios repos, el commit de cada uno; si uno rechaza, lo de los anteriores ya está en su historia.
+    if (result.exit_code === 0) commits.set(unit, { sha, paths, ...(repositories ? { commits: repositories } : {}) });
+    else commits.set(unit, { rejected: { id: "commit", category: "git", command, ...(repository ? { repository } : {}), ...result }, paths });
   }
   return commits;
 }
@@ -203,9 +205,12 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
     const blockers = [];
     for (const { unit, judgement } of judged) blockers.push(...await passBlockers(root, runs.get(unit).item, judgement.verifiedFindings.map((entry) => entry.finding)));
     if (blockers.length) throw new Error(`BLOCK-NOT-CLOSABLE: ${blockers.map((entry) => entry.message).join(" ")} No se commiteó ni se escribió nada.`);
-    assertCanCommit(root, state.block);
   }
-  const commits = passed ? await commitUnits(root, state.block, units, new Map(units.map((unit) => [unit, runs.get(unit).item])), agentId) : new Map();
+  // Lo de cada unit que sigue sin commitear, medido una vez: dice en qué repos se commitea.
+  const pending = new Map();
+  if (passed) for (const unit of units) pending.set(unit, await uncommittedCandidatePaths(root, unit, runs.get(unit).run));
+  if (passed) assertCanCommit(root, state.block, [...pending.values()].flat());
+  const commits = passed ? await commitUnits(root, state.block, units, new Map(units.map((unit) => [unit, runs.get(unit).item])), agentId, pending) : new Map();
   // Un hook que rechaza el commit de una unit la reprueba a ella (U2, 9.0.0), y
   // retiene sin ronda lo que se construyó sobre ella en el bloque (12.3.0).
   for (const entry of judged) {
@@ -220,7 +225,8 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
     const document = await recordJudgement({ project: root, id: unit, agentId, claimId, delegationId, model, judgement,
       block: { ref: state.block, verdict, culprits, hold: held(unit) } });
     const commit = commits.get(unit);
-    if (commit?.sha) await annotatePass({ project: root, id: unit, recordedAt: auditTarget(document).entry?.audit?.recorded_at, annotation: { unit_commit: { sha: commit.sha, paths: commit.paths } } });
+    if (commit?.sha) await annotatePass({ project: root, id: unit, recordedAt: auditTarget(document).entry?.audit?.recorded_at,
+      annotation: { unit_commit: { sha: commit.sha, paths: commit.paths, ...(commit.commits ? { commits: commit.commits } : {}) } } });
     recorded.push({ unit, result: judgement.result, state: document.state, round: document.round, max_rounds: document.max_rounds,
       ...(judgement.classification ? { class: judgement.classification.class, route: judgement.recovery?.route ?? null } : {}),
       ...(judgement.result === "PASS" && held(unit) ? { held: true } : {}),
@@ -243,7 +249,8 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict, culprits, units: recorded,
     findings: recorded.flatMap((entry) => entry.findings), suite: suiteSummary(suite), follow_ups: opened, ...(deploy ? { deploy } : {}),
     ...(commits.size ? { commits: Object.fromEntries([...commits].filter(([, entry]) => !entry.behind)
-      .map(([unit, entry]) => [unit, entry.sha ? { sha: entry.sha, paths: entry.paths } : { rejected: true, paths: entry.paths }])) } : {}),
+      .map(([unit, entry]) => [unit, entry.sha ? { sha: entry.sha, paths: entry.paths, ...(entry.commits ? { commits: entry.commits } : {}) }
+        : { rejected: true, paths: entry.paths }])) } : {}),
     record: recordPath, audited_at: at };
 }
 

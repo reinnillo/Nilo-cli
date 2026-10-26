@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
-import { REPO_MARKERS, SKIP_DIRECTORIES } from "#core/project-boundary";
+import { INSTALLATION_MARKER, SKIP_DIRECTORIES } from "#core/project-boundary";
 
 /**
  * Lo que `upgrade` hace con un proyecto 12.1.x al llevarlo a 12.2.0 (P3): hasta
@@ -14,8 +14,9 @@ import { REPO_MARKERS, SKIP_DIRECTORIES } from "#core/project-boundary";
  * contenido es `runtime/`: estado derivado, que nadie lee ya y que el backup del
  * upgrade conserva. Uno con cualquier otra cosa es de Nilo y legítimo (la raíz
  * de un ecosistema, con `ecosystem.json`; la de gobierno, con su conocimiento) y
- * no se toca. No se entra en los repos anidados (`REPO_MARKERS`): lo suyo es de
- * su instalación.
+ * no se toca. No se entra en una instalación anidada: lo suyo es de ella. Un repo
+ * anidado sí es de la instalación (U3, 16.0.0), y lo que dejó allí una sesión,
+ * también.
  */
 export async function strayHarnessDirectories(root) {
   const retirements = [];
@@ -37,7 +38,7 @@ export async function strayHarnessDirectories(root) {
         continue;
       }
       if (SKIP_DIRECTORIES.has(entry.name)) continue;
-      if (REPO_MARKERS.some((marker) => existsSync(join(root, path, marker)))) continue;
+      if (existsSync(join(root, path, INSTALLATION_MARKER))) continue;
       queue.push(path);
     }
   }

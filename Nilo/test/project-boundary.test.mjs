@@ -43,7 +43,7 @@ test("work:add rechaza escribir fuera del proyecto con WRITE-OUTSIDE-PROJECT y e
   const { paths, cleanup } = await eco(); t.after(cleanup);
   const project = paths["service-a"];
   for (const writeSet of [["../rrhh/src/x.mjs"], ["src/../../rrhh/x.mjs"], ["src/a.mjs", "../rrhh/**"]]) {
-    await assert.rejects(unit(project, writeSet), (error) => /WRITE-OUTSIDE-PROJECT: .*sale del proyecto/.test(error.message)
+    await assert.rejects(unit(project, writeSet), (error) => /WRITE-OUTSIDE-PROJECT: .*sale de la instalación/.test(error.message)
       && /una unit sólo escribe/.test(error.message), JSON.stringify(writeSet));
   }
   // Una ruta absoluta no es una forma de write_set, esté donde esté: tampoco abre la vía.
@@ -89,9 +89,9 @@ test("una unit que ya escribía fuera antes de 11.0.0 se sigue leyendo", async (
   assert.equal((await listWorkItems(project)).length, 1);
 });
 
-// C2 (#86): los proyectos se anidan. Desde una raíz que es proyecto, un servicio
-// hijo o un repo Git anidado son otro repo aunque estén bajo ella.
-test("una ruta dentro de un repo anidado bajo el proyecto es de otro repo: work:add y el gate la rechazan", async (t) => {
+// C2 (#86): las instalaciones se anidan. Una instalación hija es otra aunque esté
+// bajo la raíz; un repo Git anidado es de la instalación desde 16.0.0 (U3).
+test("una ruta dentro de una instalación anidada es de otra: work:add y el gate la rechazan; un repo anidado se escribe", async (t) => {
   const { root, cleanup } = await installationsFixture([{ dir: ".", name: "ITResolve" }, { dir: "RRHH", name: "RRHH" }], { prefix: "nilo-nested-" });
   t.after(cleanup);
   await mkdir(join(root, "vendor", "lib", ".git"), { recursive: true });
@@ -100,17 +100,18 @@ test("una ruta dentro de un repo anidado bajo el proyecto es de otro repo: work:
   git(["init"]); git(["config", "user.email", "h@e.invalid"]); git(["config", "user.name", "H"]);
   git(["add", "."]); git(["commit", "-m", "baseline"]);
   const servicio = [["RRHH/src/x.mjs"], ["./RRHH/x.mjs"], ["RRHH/**"], ["src/../RRHH/db/**"]];
-  const anidado = [["vendor/lib/x.js"], ["vendor/lib/**"]];
-  for (const writeSet of [...servicio, ...anidado]) {
+  for (const writeSet of servicio) {
     await assert.rejects(unit(root, writeSet), /WRITE-OUTSIDE-PROJECT/, JSON.stringify(writeSet));
   }
-  for (const writeSet of [["src/x.mjs"], ["vendor/propio/x.js"], ["vendor/*.js"], ["docs/**"]]) {
+  for (const writeSet of [["src/x.mjs"], ["vendor/propio/x.js"], ["vendor/*.js"], ["docs/**"], ["vendor/lib/x.js"], ["vendor/lib/**"]]) {
     assert.ok((await unit(root, writeSet)).id, JSON.stringify(writeSet));
   }
-  for (const path of [join(root, "RRHH", "src", "x.mjs"), "RRHH/x.mjs", join(root, "vendor", "lib", "x.js")]) {
+  for (const path of [join(root, "RRHH", "src", "x.mjs"), "RRHH/x.mjs"]) {
     const verdict = await writeDecision(root, path, { record: true });
     assert.equal(verdict.decision, "deny", path);
     assert.match(verdict.reason, /^WRITE-OUTSIDE-PROJECT: /, path);
   }
-  assert.equal((await writeDecision(root, join(root, "src", "x.mjs"), { record: true })).decision, "allow");
+  for (const path of [join(root, "src", "x.mjs"), join(root, "vendor", "lib", "x.js")]) {
+    assert.doesNotMatch((await writeDecision(root, path, { record: true })).reason, /WRITE-OUTSIDE-PROJECT/, path);
+  }
 });

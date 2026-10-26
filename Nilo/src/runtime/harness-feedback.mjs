@@ -224,9 +224,9 @@ function runProcess(executable, args, cwd, env = process.env) {
   });
 }
 
-/** El GH_TOKEN de la cuenta del repo, pedido a gh para ese login; nunca se guarda ni se imprime. */
-async function repositoryGhIdentity(root, runner) {
-  const resolution = await resolveGitAccount(root).catch(() => null);
+/** El GH_TOKEN de la cuenta del repo `repository` de la instalación, pedido a gh para ese login; nunca se guarda ni se imprime. */
+async function repositoryGhIdentity(root, runner, repository) {
+  const resolution = await resolveGitAccount(root, { repository }).catch(() => null);
   if (resolution?.status !== "resolved") return { login: null, env: process.env };
   const login = resolution.account.login;
   const token = await runner("gh", ["auth", "token", "--user", login], root);
@@ -249,7 +249,7 @@ async function consumerRepository(root, runner) {
     const candidate = repository.path === "." ? String(root) : join(String(root), repository.path);
     if (repository.provider !== "git") { looked.push(`${candidate} (sin git)`); continue; }
     const result = await runner("git", ["remote", "get-url", "origin"], candidate);
-    if (result?.ok) return githubRepository(result.stdout);
+    if (result?.ok) return { repository: githubRepository(result.stdout), path: candidate };
     looked.push(`${candidate} (sin origin)`);
   }
   throw new Error(`FEEDBACK-CONSUMER-ORIGIN-MISSING: ningún repositorio identifica al consumidor; se miró en ${looked.join(", ")}. `
@@ -304,10 +304,10 @@ async function buildReport(root, { title, detail, kind, command, outputFile, uni
 
 /** Quién publica y desde dónde: el origen GitHub del consumidor y la cuenta de este repo. */
 async function publisher(root, runner) {
-  const consumer = await consumerRepository(root, runner);
-  // G3: gh sale con la cuenta dueña del repo, no con la que esté activa en la
-  // máquina. Sin cuentas en el perfil, gh usa su sesión como siempre.
-  const identity = await repositoryGhIdentity(root, runner);
+  const { repository: consumer, path } = await consumerRepository(root, runner);
+  // G3: gh sale con la cuenta dueña del repo que identifica al consumidor, no con
+  // la que esté activa en la máquina. Sin cuentas en el perfil, gh usa su sesión como siempre.
+  const identity = await repositoryGhIdentity(root, runner, path);
   const auth = await runner("gh", ["auth", "status", "--hostname", "github.com"], root, identity.env);
   if (!auth?.ok) throw new Error("FEEDBACK-GITHUB-AUTH-REQUIRED: gh no tiene sesión en github.com; el propietario la abre con ! gh auth login.");
   return { consumer, identity };
