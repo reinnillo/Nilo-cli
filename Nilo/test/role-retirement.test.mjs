@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { applyUpgrade } from "#install/migrations";
-import { createDelegation, roleMatrixDoctor, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
+import { createDelegation, roleMatrixDoctor, startAgentSession } from "#agents/agents";
 import { RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS } from "#agents/roles";
 import { roleBrief } from "#agents/briefs";
 import { claimWorkItem } from "#work/claims";
@@ -82,7 +82,7 @@ test("upgrade reasigna al planner, quita el prompt y el perfil generado del arch
   const prompt = join(data.root, ".Nilo", "prompts", "architect.md");
   await writeFile(prompt, "# Architect\n");
   const agents = join(data.root, ".claude", "agents");
-  await syncClaudeSubagentProfiles({ project: data.root });
+  // init instala los perfiles nativos (M3, 14.0.0).
   const generated = join(agents, "nilo-architect.md");
   // El perfil generado por una versión que todavía tenía el rol: misma marca.
   await writeFile(generated, (await readFile(join(agents, "nilo-planner.md"), "utf8")).replaceAll("planner", "architect"));

@@ -6,7 +6,8 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { mergeGitignore } from "#core/files";
 import { VERSION } from "#core/version";
 import { CODEX_SETTINGS, hasNiloSettings, withNiloSettings, withoutNiloSettings } from "#agents/codex-config";
-import { providerRoleProfile } from "#agents/roles";
+import { DELEGATE_ROLE_IDS, RETIRED_ROLE_IDS, providerRoleProfile } from "#agents/roles";
+import { nativeProfilesPlan, removeNativeProfiles, syncNativeProfiles } from "#agents/native-profiles";
 
 
 /**
@@ -311,13 +312,19 @@ export async function agentIntegrationStatus(project = ".") {
   if (record.cli !== cliEntry() || !(await exists(record.cli))) {
     return { status: "stale", detail: `los handlers citan un CLI que ya no está ahí (${record.cli})`, command: fix };
   }
+  // Los perfiles nativos (M3, 14.0.0) son parte de la integración: sin ellos el lanzamiento no tiene tipo que nombrar.
+  const profiles = await nativeProfilesPlan(root).catch(() => null);
+  if (profiles?.write.length) {
+    return { status: "stale", detail: `faltan o están desfasados los perfiles nativos ${profiles.write.map((entry) => `nilo-${entry.role}`).join(", ")} en .claude/agents`, command: fix };
+  }
   return { status: "current" };
 }
 
 /**
  * Integración de agente de Nilo con Claude Code, en un solo sync (I1, 6.0.0).
  *
- * Hooks de reanclaje, gate de escritura, índice y relevo; el modelo y el
+ * Hooks de reanclaje, gate de escritura, índice y relevo; los perfiles nativos
+ * de subagente (`.claude/agents/nilo-<rol>.md`); el modelo y el
  * esfuerzo de la sesión principal (los del orchestrator); la statusline que
  * mide el contexto real; el servidor MCP de sólo lectura, pre-aprobado; todos
  * los comandos de Nilo autorizados; y el env de los agentes. Todo lleva rutas de
@@ -370,6 +377,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     enabledMcpjsonServers: [...(base.enabledMcpjsonServers ?? []), "nilo"] };
   const cleanedShared = shared ? withoutNiloEntries(shared) : null;
   const registration = await mcpRegistration(root);
+  const profiles = await syncNativeProfiles(root);
 
   const result = { status: apply ? "configured" : "preview", provider: "claude", version: VERSION,
     events: events.map(({ event, matcher }) => (matcher ? { event, matcher } : { event })),
@@ -389,10 +397,12 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
       preserved_hooks: Object.fromEntries(codexEvents.map(({ event }) => [event, withoutNiloHooks(codexCurrent.hooks)[event]?.length ?? 0])),
       settings: CODEX_SETTINGS.map(({ table, key, value }) => `[${table}] ${key} = ${value}`), trust: CODEX_TRUST },
     shared_settings: shared ? { path: ".claude/settings.json", nilo_entries_removed: JSON.stringify(cleanedShared) !== JSON.stringify(shared) } : null,
-    mcp: registration.summary };
+    mcp: registration.summary,
+    native_profiles: profiles };
   if (!apply) return result;
 
   await writeJsonAtomic(registration.path, registration.document);
+  await syncNativeProfiles(root, { apply: true });
   await mkdir(paths.hooks, { recursive: true });
   for (const entry of Object.values(handlers)) await writeFile(entry.path, entry.content, "utf8");
   await mkdir(dirname(paths.local), { recursive: true });
@@ -430,6 +440,7 @@ export async function removeAgentIntegration({ project = ".", apply = false } = 
     statusline_restored: Boolean(previous?.statusLine), mcp_server_removed: Boolean(mcp?.mcpServers?.nilo),
     codex_removed: Boolean(codexHooks) || hasNiloSettings(codexConfig ?? "") };
   if (!apply) return result;
+  result.native_profiles_removed = (await removeNativeProfiles(root, [...DELEGATE_ROLE_IDS, ...RETIRED_ROLE_IDS])).map((role) => `nilo-${role}`);
   if (codexHooks) {
     const hooks = withoutNiloHooks(codexHooks.hooks);
     const rest = { ...codexHooks, hooks };

@@ -109,6 +109,43 @@ test("la integración fija la sesión principal en el modelo y el esfuerzo del o
 });
 
 /**
+ * Perfiles nativos siempre (M3, 14.0.0): `init` y `upgrade` los instalan como
+ * parte de la integración, con el modelo y el esfuerzo del rol; uno del
+ * propietario se conserva, y `--remove` sólo quita los que generó Nilo.
+ */
+test("init instala los perfiles nativos de cada rol delegable, upgrade los repone y --remove sólo quita los de Nilo", async (t) => {
+  const data = await fixture("perfiles"); t.after(data.cleanup);
+  const { syncAgentIntegration, removeAgentIntegration } = await import("#agents/hooks");
+  const { DELEGATE_ROLE_IDS, providerRoleProfile } = await import("#agents/roles");
+  const agents = join(data.root, ".claude", "agents");
+  const profile = (role) => join(agents, `nilo-${role}.md`);
+  for (const role of DELEGATE_ROLE_IDS) {
+    const content = await readFile(profile(role), "utf8");
+    const { model, thinking } = providerRoleProfile("claude", role);
+    assert.match(content, new RegExp(`^---\\nname: nilo-${role}\\n.*\\nmodel: ${model}\\neffort: ${thinking}\\n---\\n`), role);
+    assert.ok(content.includes(await readFile(join(data.root, ".Nilo", "prompts", `${role}.md`), "utf8")), `${role} lleva su prompt`);
+  }
+  assert.equal((await readFile(profile("product-designer"), "utf8")).includes("effort: max"), true);
+
+  // Uno que falta deja la integración desfasada, y upgrade lo repone.
+  await rm(profile("debugger"));
+  assert.match((await blocker(data.root)).detail, /perfiles nativos nilo-debugger/);
+  await applyUpgrade({ project: data.root, apply: true });
+  assert.equal(await blocker(data.root), null);
+  assert.ok(await readFile(profile("debugger"), "utf8"));
+
+  // El del propietario (sin la marca) se conserva y se informa.
+  await writeFile(profile("auditor"), "---\nname: nilo-auditor\n---\nMío.\n", "utf8");
+  const synced = await syncAgentIntegration({ project: data.root, apply: true });
+  assert.deepEqual(synced.native_profiles.preserved, [".claude/agents/nilo-auditor.md"]);
+  assert.equal(await readFile(profile("auditor"), "utf8"), "---\nname: nilo-auditor\n---\nMío.\n");
+
+  const removed = await removeAgentIntegration({ project: data.root, apply: true });
+  assert.deepEqual(removed.native_profiles_removed.sort(), DELEGATE_ROLE_IDS.filter((role) => role !== "auditor").map((role) => `nilo-${role}`).sort());
+  assert.equal(await readFile(profile("auditor"), "utf8"), "---\nname: nilo-auditor\n---\nMío.\n");
+});
+
+/**
  * Codex (X2, 12.0.0): la misma integración escribe sus hooks (relevo y límite de
  * contexto) en `.codex/hooks.json` y sus dos claves en `.codex/config.toml`,
  * conservando lo ajeno, sin duplicar en un segundo sync y quitándolo con --remove.

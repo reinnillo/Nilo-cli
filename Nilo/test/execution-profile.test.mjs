@@ -389,3 +389,23 @@ test("la traza, los agregados y la proyeccion leen perfiles de ambas versiones",
   const agregados = routingAggregates({ documents: [documento], items: [item("1.1.0"), { ...item("1.0.0"), id: "TRACE-OLD" }] });
   assert.deepEqual(agregados.route_distribution, { execution: 1, control: 1, legacy_control: 0 });
 });
+
+// M3 (14.0.0): el lanzamiento usa siempre el tipo nativo del rol y sólo pasa
+// model y effort cuando la unit cambia su tier.
+test("el lanzamiento nombra siempre el perfil nativo y sólo pasa model y effort cuando la unit baja de tier", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await addAuthorizedWorkItem(unitInput(data.root, "NATIVE-BASIC"));
+  await addAuthorizedWorkItem(unitInput(data.root, "NATIVE-CTRL", { executionProfile: { ...FIXTURE_EXECUTION_PROFILE, ambiguity: "high" } }));
+  const basica = (await delegateDeveloper(data.root, "NATIVE-BASIC")).launch_contract;
+  assert.deepEqual([basica.launcher, basica.native_profile, basica.thinking_policy], ["Agent", "nilo-developer", "required"]);
+  assert.deepEqual(basica.arguments, { subagent_type: "nilo-developer", model: "sonnet", effort: "medium" });
+  const control = (await delegateDeveloper(data.root, "NATIVE-CTRL")).launch_contract;
+  assert.deepEqual(control.arguments, { subagent_type: "nilo-developer" }, "el frontmatter ya fija Opus high");
+  // Codex no tiene perfiles nativos: recibe siempre modelo y esfuerzo.
+  assert.deepEqual((await delegateDeveloper(data.root, "NATIVE-BASIC", "codex")).launch_contract.arguments,
+    { model: "gpt-5.6-terra", reasoning_effort: "medium" });
+  // Sin el perfil nativo no hay a quién lanzar: se repone, no se cae a general-purpose.
+  await rm(join(data.root, ".claude", "agents", "nilo-developer.md"));
+  await addAuthorizedWorkItem(unitInput(data.root, "NATIVE-MISS"));
+  await assert.rejects(() => delegateDeveloper(data.root, "NATIVE-MISS"), /DELEGATION-NATIVE-PROFILE-MISSING: .*nilo agents:integration --apply/);
+});

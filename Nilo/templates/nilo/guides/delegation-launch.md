@@ -2,13 +2,11 @@
 
 `delegation:add` devuelve `launch_prompt`, `launch_contract` y `brief_command`. Con ellos:
 
-- Crea el subagente con `launch_contract.arguments` exactamente como vienen. El override de `model` es
-  obligatorio: jamás dejes que el subagente herede el modelo de la sesión. En Codex pasa también
-  `reasoning_effort`.
+- Crea el subagente con `launch_contract.arguments` exactamente como vienen: jamás dejes que herede el modelo
+  de la sesión. En Codex pasa también `reasoning_effort`.
 - `LAUNCH-NATIVE-PROFILE`: usa el tipo `nilo-<rol>`; su frontmatter fija modelo y esfuerzo. No lo cambies
-  por `general-purpose`. Los perfiles nativos sólo los crea `nilo agents:profiles:sync` a petición.
-- `LAUNCH-AGENT-EXACT-MODEL`: Agent genérico con el `model` exacto. `thinking_policy: advisory`: aplícalo si
-  el runtime lo expone y no bloquees sólo por esa capacidad.
+  por `general-purpose`. Si trae `model` y `effort`, la unit cambia el tier del rol: pásalos. Los perfiles
+  los instalan `init` y `upgrade`; si falta uno, `nilo agents:integration --apply` lo repone.
 - `LAUNCH-SPAWN-AGENT-EXACT`: `spawn_agent` con `model` y `reasoning_effort` exactos.
 - `LAUNCH-NO-ADAPTER`: no hay lanzador para este proveedor; no crees el subagente con valores heredados.
 - Con `thinking_policy: required`, si el runtime no puede aplicar el nivel de razonamiento, completa la

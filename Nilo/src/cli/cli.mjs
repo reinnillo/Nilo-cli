@@ -41,7 +41,7 @@ import { uninstallGenerated } from "#install/uninstall";
 import { VERSION } from "#core/version";
 import { qualityDoctor } from "#quality/quality-doctor";
 import { discoverKnowledge, initializeKnowledge } from "#knowledge/knowledge";
-import { agentRuntimeDoctor, createDelegation, listAgentSessions, listRoles, roleMatrixDoctor, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
+import { agentRuntimeDoctor, createDelegation, listAgentSessions, listRoles, roleMatrixDoctor, startAgentSession } from "#agents/agents";
 import { completeDelegation, listDelegations } from "#agents/delegation-store";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
@@ -335,8 +335,6 @@ Uso:
   nilo request:verify [--project PATH]
     El buzón (.Nilo/requests) es lo que escribieron sus comandos según su diario; lo cambiado por fuera es
     REQUEST-STORE-OUT-OF-BAND, con el remedio de cada fichero.
-  nilo agents:profiles:sync [--project PATH] [--target PATH]
-    Crea perfiles Claude en .claude/agents sólo al invocarlo explícitamente; init, upgrade y las sesiones no los crean.
   nilo session:start [--project PATH] --provider claude|codex|generic [--session-id ID] [--without-subagents] [--supports-subagents] [--work-item-id ID | --planning-context CONTEXT]
     --provider nombra la familia, no la superficie: claude para Claude Code, la app o el IDE; codex para
     cualquier superficie de Codex. Un id sin perfil sale en blockers (PROVIDER-WITHOUT-PROFILE).
@@ -645,6 +643,8 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "--skill-decision": `${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
   "--skill-reason": `${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
   "--skill-id": `${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
+}, "14.0.0": {
+  "agents:profiles:sync": "los perfiles nativos .claude/agents/nilo-<rol>.md los instalan init y nilo upgrade --apply, y los repone nilo agents:integration --apply",
 } });
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
@@ -1435,7 +1435,6 @@ export async function runCli(args) {
     return;
   }
 
-  if (command === "agents:profiles:sync") { printJson(await syncClaudeSubagentProfiles(options)); return; }
 
   if (command === "session:start") { printJson(await startAgentSession(options)); return; }
   if (command === "session:list") { printJson(await listAgentSessions(options.project)); return; }

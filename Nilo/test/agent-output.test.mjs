@@ -94,7 +94,7 @@ test("delegation:add y code:run:show adelgazan en modo agente lo que la prueba e
   assert.ok(ahorroDelegacion >= 0.6, `delegation:add sólo baja ${Math.round(ahorroDelegacion * 100)}%`);
   const proyectada = JSON.parse(compacta);
   assert.ok(proyectada.delegation_id);
-  assert.equal(proyectada.launch_contract.code, "LAUNCH-AGENT-EXACT-MODEL");
+  assert.equal(proyectada.launch_contract.code, "LAUNCH-NATIVE-PROFILE");
   assert.equal(proyectada.launch_contract.arguments.model, JSON.parse(completa).launch_contract.arguments.model);
   assert.equal(proyectada.launch_contract.instruction, undefined, "el texto fijo pasa a un código estable");
   const entera = JSON.parse(completa);

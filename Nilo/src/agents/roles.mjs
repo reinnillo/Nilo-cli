@@ -56,11 +56,16 @@ export const RETIRED_ROLE_REPLACEMENT = Object.freeze({ "frontend-developer": "d
   architect: "planner", "skill-curator": "planner" });
 
 /**
- * Marca de los perfiles de subagente que escribe `agents:profiles:sync`
- * (`.claude/agents/nilo-<rol>.md`). Con ella `upgrade` distingue el perfil que
- * generó Nilo para un rol retirado, que retira, del que escribió el propietario.
+ * Marca de los perfiles nativos de subagente que escribe la integración
+ * (`.claude/agents/nilo-<rol>.md`, M3 14.0.0). Con ella la integración repone el
+ * perfil que generó Nilo y `upgrade` retira el de un rol retirado, sin tocar el
+ * que escribió el propietario. Hasta 13.x lo escribía `agents:profiles:sync`,
+ * con su propia marca, que se sigue reconociendo.
  */
-export const GENERATED_PROFILE_MARKER = "<!-- Generado por `nilo agents:profiles:sync`; fuente de verdad: .Nilo. No editar. -->";
+export const GENERATED_PROFILE_MARKER = "<!-- Generado por Nilo desde .Nilo/prompts; nilo agents:integration --apply lo repone. No editar. -->";
+const LEGACY_PROFILE_MARKERS = Object.freeze(["<!-- Generado por `nilo agents:profiles:sync`; fuente de verdad: .Nilo. No editar. -->"]);
+
+export const isGeneratedProfile = (content) => [GENERATED_PROFILE_MARKER, ...LEGACY_PROFILE_MARKERS].some((marker) => content.includes(marker));
 
 /**
  * El rechazo de un rol retirado, o null si no lo es. Única redacción para toda

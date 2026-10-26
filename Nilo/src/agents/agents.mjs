@@ -1,6 +1,6 @@
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { assertString, canonicalJson, readJson, writeJsonAtomic } from "#core/json";
 import { exists, resolveProject } from "#core/paths";
 import { discoverKnowledge } from "#knowledge/knowledge";
@@ -13,9 +13,10 @@ import { placeCommand } from "#work/unit-placement";
 import { blockAuditState, blockAwaitsDiagnosis } from "#work/block-state";
 import { isOpenStatus } from "#work/unit-states";
 import { agentPaths, listDelegations, readDirectory } from "#agents/delegation-store";
+import { hasNativeProfile, nativeProfileName } from "#agents/native-profiles";
 import { readHarnessConfig } from "#install/install";
 import { gitIdentityBlockers } from "#install/git-identity";
-import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, GENERATED_PROFILE_MARKER, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, auditFloor, SUBAGENT_MARKER } from "#agents/roles";
+import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, auditFloor, SUBAGENT_MARKER } from "#agents/roles";
 
 export const AGENT_ROLES = ROLE_IDS;
 
@@ -155,13 +156,17 @@ function assertDelegationModel(profile, requested) {
 
 /**
  * `delegation:add` no puede invocar herramientas del proveedor por sí mismo,
- * pero sí puede entregar un contrato ejecutable al orchestrator. Antes sólo
- * registrábamos el perfil: el agente podía crear un subagente sin override y
- * el proveedor heredaba el modelo del padre. Este objeto es la única fuente
- * para construir la llamada de lanzamiento; nunca se debe sustituir por el
- * default de la sesión.
+ * pero sí puede entregar un contrato ejecutable al orchestrator. Este objeto es
+ * la única fuente para construir la llamada de lanzamiento; nunca se debe
+ * sustituir por el default de la sesión.
+ *
+ * En Claude el lanzamiento usa siempre el tipo nativo del rol (M3, 14.0.0): su
+ * frontmatter fija el modelo y el esfuerzo del rol, y sólo cuando la unit cambia
+ * el tier (una tarea básica que baja, o el auditor que sube al trabajo que
+ * juzga) se pasan `model` y `effort`. Hasta 13.x el perfil nativo era opt-in y
+ * el camino genérico no podía fijar el esfuerzo.
  */
-export function delegationLaunchContract(profile, { nativeProfile = false, routing = null } = {}) {
+export function delegationLaunchContract(profile, { routing = null } = {}) {
   const common = {
     required_model: profile.model,
     required_thinking: profile.thinking,
@@ -172,15 +177,16 @@ export function delegationLaunchContract(profile, { nativeProfile = false, routi
     ...(routing ? { routing } : {}),
   };
   if (profile.provider === "claude") {
+    const override = profile.tier_reason ? { model: profile.model, effort: profile.thinking } : {};
     return {
       ...common,
-      thinking_policy: nativeProfile ? "required" : "advisory",
+      thinking_policy: "required",
       launcher: "Agent",
-      arguments: nativeProfile ? { subagent_type: `nilo-${profile.role}` } : { subagent_type: "general-purpose", model: profile.model },
-      native_profile: nativeProfile ? `nilo-${profile.role}` : null,
-      instruction: nativeProfile
-        ? "Lanza el subagente Nilo nombrado. Su frontmatter fija model y effort; no lo reemplaces por general-purpose ni por un override heredado."
-        : "Lanza Agent con el argumento model exacto; no omitas model ni dependas del modelo heredado. required_thinking es advisory en Agent genérico: aplícalo sólo si el runtime lo expone y no bloquees la delegación por esa capacidad. Bloquea si no puede aplicar el modelo requerido.",
+      arguments: { subagent_type: nativeProfileName(profile.role), ...override },
+      native_profile: nativeProfileName(profile.role),
+      instruction: profile.tier_reason
+        ? "Lanza el subagente Nilo nombrado con model y effort exactos: esta unit cambia el tier del rol. No lo reemplaces por general-purpose."
+        : "Lanza el subagente Nilo nombrado. Su frontmatter fija model y effort; no lo reemplaces por general-purpose ni pases otros.",
     };
   }
   if (profile.provider === "codex") {
@@ -198,35 +204,6 @@ export function delegationLaunchContract(profile, { nativeProfile = false, routi
     arguments: {},
     instruction: "No hay adaptador de lanzamiento para este proveedor; no crees el subagente con valores heredados.",
   };
-}
-
-function claudeProfilePath(root, role) {
-  return join(root, ".claude", "agents", `nilo-${role}.md`);
-}
-
-/** Los perfiles de proveedor son opt-in: nunca los crean init, upgrade ni una sesión. */
-export async function syncClaudeSubagentProfiles({ project = ".", target } = {}) {
-  const root = await resolveProject(project);
-  const directory = target ? resolve(target) : join(root, ".claude", "agents");
-  const profiles = [];
-  for (const role of DELEGATE_ROLE_IDS) {
-    const profile = providerRoleProfile("claude", role);
-    const prompt = await readFile(join(root, ".Nilo", "prompts", `${role}.md`), "utf8");
-    const content = [
-      "---", `name: nilo-${role}`, `description: Rol Nilo ${role}; úsalo sólo para trabajo delegado de este rol.`,
-      `model: ${profile.model}`, `effort: ${profile.thinking}`, "---", "",
-      GENERATED_PROFILE_MARKER, "", prompt.trimEnd(), "",
-    ].join("\n");
-    profiles.push({ role, model: profile.model, effort: profile.thinking, path: join(directory, `nilo-${role}.md`), content });
-  }
-  for (const entry of profiles) {
-    if (await exists(entry.path) && (await readFile(entry.path, "utf8")) !== entry.content) {
-      throw new Error(`NILO-SUBAGENT-PROFILE-CONFLICT path=${entry.path}`);
-    }
-  }
-  await mkdir(directory, { recursive: true });
-  await Promise.all(profiles.map((entry) => writeFile(entry.path, entry.content, "utf8")));
-  return { provider: "claude", directory, profiles: profiles.map(({ role, model, effort, path }) => ({ role, model, effort, path })), policy: "explicit-sync-only" };
 }
 
 export async function createDelegation({ project = ".", sessionId, id, planningContext, block: blockRef, role, agentId, mode = "background", objective = "", model } = {}) {
@@ -287,7 +264,10 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
     ...(roleProfile.tier_reason ? { tier_reason: roleProfile.tier_reason } : {}),
   } : null;
   const resolvedModel = assertDelegationModel(roleProfile, model);
-  const nativeProfile = session.provider === "claude" && await exists(claudeProfilePath(root, role));
+  // Claude lanza siempre el tipo nativo del rol: sin él no hay a quién lanzar, y la integración lo repone.
+  if (session.provider === "claude" && !(await hasNativeProfile(root, role))) {
+    throw new Error(`DELEGATION-NATIVE-PROFILE-MISSING: falta .claude/agents/${nativeProfileName(role)}.md, el perfil nativo del rol ${role}; reponlo con nilo agents:integration --apply`);
+  }
   // El subagente pide su propio contexto: el orchestrator no le copia el suyo.
   const briefCommand = id !== undefined && BRIEF_ROLES.includes(role) ? `nilo brief --role ${role} --id ${id}` : null;
   const delegationId = randomUUID();
@@ -311,7 +291,7 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
     model: resolvedModel,
     thinking: roleProfile.thinking,
     launch_prompt: launchPrompt,
-    launch_contract: { ...delegationLaunchContract({ ...roleProfile, model: resolvedModel }, { nativeProfile, routing }), prompt: launchPrompt },
+    launch_contract: { ...delegationLaunchContract({ ...roleProfile, model: resolvedModel }, { routing }), prompt: launchPrompt },
     ...(planningContext === undefined ? {} : { planning_projection: await buildPlanningProjection(root, planningContext) }),
     status: "DISPATCHED",
     dispatched_at: new Date().toISOString(),

@@ -41,7 +41,7 @@ function essentials(value, extra = []) {
  * mismo proveedor: aquí viaja un código estable y la guía que lo explica.
  */
 function launchCode(contract) {
-  if (contract.launcher === "Agent") return contract.native_profile ? "LAUNCH-NATIVE-PROFILE" : "LAUNCH-AGENT-EXACT-MODEL";
+  if (contract.launcher === "Agent") return "LAUNCH-NATIVE-PROFILE";
   if (contract.launcher === "spawn_agent") return "LAUNCH-SPAWN-AGENT-EXACT";
   return "LAUNCH-NO-ADAPTER";
 }

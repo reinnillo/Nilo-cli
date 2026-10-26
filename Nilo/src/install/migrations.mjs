@@ -7,7 +7,7 @@ import { exists, isDerivedView, resolveProject, safeRelativePath, underRoot } fr
 import { renderRolePrompt, renderTemplate } from "#install/templates";
 import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
 import { PRODUCT_NAME, VERSION } from "#core/version";
-import { GENERATED_PROFILE_MARKER, ownershipDocument, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
+import { isGeneratedProfile, ownershipDocument, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
 import { archiveDoneWork, buildInitiativesWorkspace, inspectInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "#work/work-plan";
 import { migrateHistoryEvents } from "#work/history";
 import { HUMAN_GATE_FILE } from "#work/human-gate";
@@ -38,7 +38,7 @@ function normalized(path) { return path.replaceAll("\\", "/"); }
  * manifest: `roles:doctor` los leería como ids sobrantes y el proyecto quedaría
  * en INVALID después de un upgrade correcto.
  *
- * El perfil de subagente que generó `agents:profiles:sync` para el rol también
+ * El perfil nativo de subagente que generó Nilo para el rol también
  * sale: publicaría un subagente que ya no se puede delegar. Sin la marca de
  * generado, el fichero es del propietario y se queda.
  */
@@ -48,7 +48,7 @@ async function retiredRoleFiles(root) {
     const prompt = `.Nilo/prompts/${role}.md`;
     if (await exists(join(root, prompt))) retirements.push({ label: "project", root, relative_path: prompt, path: join(root, prompt) });
     const profile = `.claude/agents/nilo-${role}.md`;
-    const generated = await readFile(join(root, profile), "utf8").then((content) => content.includes(GENERATED_PROFILE_MARKER), () => false);
+    const generated = await readFile(join(root, profile), "utf8").then(isGeneratedProfile, () => false);
     if (generated) retirements.push({ label: "project", root, relative_path: profile, path: join(root, profile) });
   }
   return retirements;
