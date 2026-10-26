@@ -14,8 +14,9 @@ import { delegationCovers } from "#agents/delegation-scope";
  * quedó ligado a su `agent_id` (el hook PostToolUse de `nilo claim` y
  * `nilo claim:planning`). Un PreToolUse sobre Bash completa con ese claim, y la
  * delegación DISPATCHED de su dueño, los flags que faltan de un comando de Nilo.
- * En la sesión principal (sin `agent_id`) completa el `--session-id` de
- * `delegation:add`, que es el de la sesión que abrió el hook de SessionStart.
+ * En la sesión principal (sin `agent_id`) completa el `--session-id` de los
+ * comandos donde la sesión es la autoridad del orchestrator (`SESSION_AUTHORITY`),
+ * que es el de la sesión que abrió el hook de SessionStart.
  *
  * Nunca toca un comando que no es de Nilo, uno compuesto (con `&&`, `|`, `;`,
  * redirecciones o sustituciones), ni un flag que el modelo ya pasó con un valor
@@ -33,6 +34,13 @@ const PLACEHOLDERS = new Set(["ID", "UUID", "CONTEXT", "INITIATIVE", "SESSION", 
  * de la escritura que consultan el gate y `next --write-path`. Esos no se completan.
  */
 const NOT_THE_CALLER = new Set(["delegation:add", "claim:planning", "write:gate", "next"]);
+
+/**
+ * Comandos que el orchestrator firma con su sesión: delega con ella y, desde
+ * 15.0.0 (F1), escribe, cambia o retira la unit de un pedido suelto. Uno que ya
+ * trae credenciales del planner no se completa: tiene su autor.
+ */
+const SESSION_AUTHORITY = new Set(["delegation:add", "work:add", "work:update", "work:remove"]);
 
 /**
  * Las palabras de un comando de shell simple con su posición, o null si no lo
@@ -128,7 +136,9 @@ function delegationFor(delegations, claim) {
 /** Lo que el arnés sabe de quien llama: los valores de cada flag de credencial. */
 async function knownValues(root, { agentId, sessionId }, name, words) {
   if (!agentId) {
-    if (name !== "delegation:add" || !sessionId) return {};
+    // El --agent-id de delegation:add es el delegado, no un autor.
+    const planner = name !== "delegation:add" && ["--agent-id", "--claim-id", "--delegation-id"].some((flag) => !missing(words, flag));
+    if (!SESSION_AUTHORITY.has(name) || !sessionId || planner) return {};
     const session = join(harnessPaths(root).runtime, "agents", "sessions", `${sessionId}.json`);
     return (await exists(session)) ? { "--session-id": sessionId } : {};
   }

@@ -88,6 +88,19 @@ test("en la sesión principal completa el --session-id de delegation:add con la 
   assert.deepEqual(await hook(data.root, `nilo code:run:develop --id ${UNIT}`, { session_id: "S-CRED" }), {}, "sin agent_id no hay claim que leer");
 });
 
+// F1 (15.0.0): el orchestrator escribe la unit de un pedido suelto con su sesión como autoridad.
+test("en la sesión principal completa el --session-id de work:add, work:update y work:remove, salvo si ya traen al planner", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  for (const command of ["nilo work:add --from unit.json", `nilo work:update --id ${UNIT} --from cambio.json --reason "Ajustar la unit suelta"`,
+    `nilo work:remove --id ${UNIT} --reason "Ya no hace falta la unit"`]) {
+    const output = await hook(data.root, command, { session_id: "S-CRED" });
+    assert.equal(output.hookSpecificOutput.updatedInput.command, `${command} --session-id S-CRED`, command);
+  }
+  assert.deepEqual(await hook(data.root, "nilo work:add --from unit.json --agent-id pl-1 --claim-id C --delegation-id D", { session_id: "S-CRED" }), {},
+    "un comando con las credenciales del planner ya tiene autor");
+  assert.deepEqual(await hook(data.root, "nilo next", { session_id: "S-CRED" }), {}, "next no se firma");
+});
+
 test("el planner queda ligado al reclamar su contexto, y sus comandos de planificación se completan", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const delegation = await createDelegation({ project: data.root, sessionId: "S-CRED", planningContext: "otra-iniciativa", role: "planner",

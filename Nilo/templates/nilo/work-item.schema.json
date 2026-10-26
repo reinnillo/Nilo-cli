@@ -108,7 +108,8 @@
           "to_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
           "reason": { "type": "string", "minLength": 12 },
           "agent_id": { "type": "string", "minLength": 1 },
-          "delegation_id": { "type": ["string", "null"], "minLength": 1, "description": "null sólo en una entrada migrada que no la guardaba (work:risk nunca la guardó)" },
+          "delegation_id": { "type": ["string", "null"], "minLength": 1, "description": "null en una entrada migrada que no la guardaba (work:risk nunca la guardó) o en la del orchestrator, que firma con session_id" },
+          "session_id": { "type": "string", "minLength": 1, "description": "La sesión del orchestrator que cambió una unit que escribió él (15.0.0)" },
           "changed_at": { "type": "string", "format": "date-time" },
           "status_when_changed": { "type": "string" },
           "migrated_from": {
@@ -130,11 +131,13 @@
       "description": "Constancia de work:remove (10.0.0): por qué y quién retiró la unit, desde qué estado, el run que cerró y las rutas de su reserva con cambios sin commitear. Sólo en una unit REMOVED.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["reason", "agent_id", "delegation_id", "removed_at", "status_when_removed", "run", "working_tree_changes"],
+      "required": ["reason", "agent_id", "removed_at", "status_when_removed", "run", "working_tree_changes"],
+      "oneOf": [{ "required": ["delegation_id"] }, { "required": ["session_id"] }],
       "properties": {
         "reason": { "type": "string", "minLength": 12 },
         "agent_id": { "type": "string", "minLength": 1 },
-        "delegation_id": { "type": "string", "minLength": 1 },
+        "delegation_id": { "type": "string", "minLength": 1, "description": "La delegación del planner que la retiró" },
+        "session_id": { "type": "string", "minLength": 1, "description": "La sesión del orchestrator que retiró una unit que escribió él (15.0.0)" },
         "removed_at": { "type": "string", "format": "date-time" },
         "status_when_removed": { "enum": ["READY", "IN_PROGRESS", "BLOCKED"] },
         "run": {
@@ -148,11 +151,14 @@
       }
     },
     "created_by": {
-      "description": "Quién creó la unit, de la autoridad de planner que work:add comprobó. null: no se sabe (anterior a 10.0.0 o sembrada sin planner). El instante es created_at.",
+      "description": "Quién creó la unit, de la autoridad que work:add comprobó: el planner con su delegación o, desde 15.0.0, el orchestrator con su sesión (una unit suelta). null: no se sabe (anterior a 10.0.0 o sembrada sin planner). El instante es created_at.",
       "oneOf": [
         { "type": "null" },
         { "type": "object", "additionalProperties": false, "required": ["agent_id", "delegation_id", "planning_context"],
           "properties": { "agent_id": { "type": "string", "minLength": 1 }, "delegation_id": { "type": "string", "minLength": 1 },
+            "planning_context": { "type": "string", "minLength": 1 } } },
+        { "type": "object", "additionalProperties": false, "required": ["agent_id", "session_id", "planning_context"],
+          "properties": { "agent_id": { "const": "orchestrator" }, "session_id": { "type": "string", "minLength": 1 },
             "planning_context": { "type": "string", "minLength": 1 } } }
       ]
     },

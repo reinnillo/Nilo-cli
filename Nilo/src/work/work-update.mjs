@@ -1,7 +1,7 @@
 import { UNIT_REF, assertString, readJson, sha256 } from "#core/json";
 import { withLock } from "#core/lock";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
-import { planningActor, requirePlanningAuthority } from "#work/planning-authority";
+import { assertOrchestratorScope, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { join } from "node:path";
 import { assertTreeAdmits, getWorkItem, normalizePaths, placementOptions, placementWhere, reviewDefinition, reviewPlacementNodes, specErrors,
   validatePathScope, validateWorkItem, withDerivedProfile, workAddSpecError } from "#work/work-items";
@@ -265,15 +265,15 @@ async function movedUnit(root, { item, next, initiativeId, value }) {
   }
   const preview = await previewInitiativeUnit(root, destination, next, placement);
   const after = positionIn(destination, preview.tree, item.id);
-  return { destination, placement, origin, before, after, moved: differs(before, after) };
+  return { destination, placement, origin, before, after, moved: differs(before, after), tree: preview.tree };
 }
 
-export async function updateWorkUnit({ project = ".", id, spec, reason, agentId, claimId, delegationId, planningContext } = {}) {
+export async function updateWorkUnit({ project = ".", id, spec, reason, agentId, claimId, delegationId, planningContext, sessionId } = {}) {
   const root = await resolveProject(project);
   // La autoridad va primero, como en work:add: quien no puede planificar no sondea el estado de la unit.
   // Reubicar toca el árbol de destino; el de origen sólo pierde la unit, como en work:add.
   const destination = spec?.[PLACEMENT]?.initiative;
-  const identity = { agentId, claimId, delegationId, planningContext };
+  const identity = { agentId, claimId, delegationId, planningContext, sessionId };
   const authority = await requirePlanningAuthority(root, { ...identity, unitId: id, touches: typeof destination === "string" ? [destination] : null });
   assertString(id, "id", { pattern: UNIT_REF });
   assertString(reason, "reason", { min: 12 });
@@ -304,6 +304,7 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
     const placed = Object.hasOwn(spec, PLACEMENT);
     const move = placed ? await movedUnit(root, { item, next, initiativeId, value: spec[PLACEMENT] }) : null;
     if (move?.moved) fields.push(PLACEMENT);
+    if (move?.moved) assertOrchestratorScope(authority, move.tree, id);
     if (move && move.destination !== initiativeId) await assertStoreIntegrity(root, { initiatives: [move.destination] });
     if (!fields.length) throw new Error(`WORK-UPDATE-UNCHANGED: lo que trae el fichero es lo vigente de ${id}; no se escribió nada`);
     fields.sort();
@@ -314,7 +315,8 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
     const actor = planningActor(authority);
     const change = {
       fields, previous, from_sha256: sha256(previous), to_sha256: sha256(valuesOf(next, move?.after ?? null)),
-      reason: reason.trim(), agent_id: actor.agent_id, delegation_id: actor.delegation_id, changed_at: new Date().toISOString(),
+      reason: reason.trim(), agent_id: actor.agent_id, delegation_id: actor.delegation_id, ...(actor.session_id ? { session_id: actor.session_id } : {}),
+      changed_at: new Date().toISOString(),
       status_when_changed: item.status, run: run ? { run_id: run.run_id, state: run.state, round: run.round } : null,
     };
     // El run abierto audita el contrato con que se abrió: se cierra antes de escribir el nuevo.

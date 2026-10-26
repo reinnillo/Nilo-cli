@@ -221,8 +221,10 @@ async function cli(args) {
 }
 
 // `next` sugería `work:add --id ID --goal TEXT --kind code|general`: fallaba en
-// el primer argumento, le faltaban unos quince y tres comandos previos.
-test("en un proyecto vacío, next da la secuencia real hasta la primera unit y escribe lo que ya sabe", async (t) => {
+// el primer argumento, le faltaban unos quince y tres comandos previos. Desde
+// 15.0.0 (F1) el paso es del orchestrator con su sesión, y la vía del planner va
+// en las alternativas.
+test("en un proyecto vacío, next da el work:add del orchestrator con su sesión y la unit nace suya", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "nilo-next-vacio-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, "vacio");
@@ -237,26 +239,20 @@ test("en un proyecto vacío, next da la secuencia real hasta la primera unit y e
 
   // La sesión del orchestrator la abre el hook de SessionStart (S1, 14.0.0), no un paso de next.
   await sessionHook({ project: root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "S-VACIO" } });
-  const ejecutados = [];
-  for (let paso = 0; paso < 6; paso += 1) {
-    const payload = await nextAction({ project: root });
-    if (payload.open_units) break;
-    assert.ok(Buffer.byteLength(JSON.stringify(payload)) < 4096, "la secuencia completa sigue cabiendo en un turno");
-    const pendiente = payload.next.prerequisites?.[0]?.command ?? payload.next.command;
-    assert.doesNotMatch(pendiente, /UUID/, `next dejó sin escribir un valor que el estado ya conoce: ${pendiente}`);
-    const args = rellenar(pendiente);
-    assert.ok(args.every((value) => typeof value === "string"), `marcador sin rellenar en ${pendiente}`);
-    ejecutados.push(args[0]);
-    await cli([...args, "--project", root]);
-  }
-  // El planner delegado reclama su contexto él mismo (S2, 14.0.0).
-  assert.deepEqual(ejecutados, ["delegation:add", "claim:planning", "work:add"]);
-  assert.equal((await getWorkItem(root, "iniciativa-n1/U-000")).item.status, "READY");
+  const payload = await nextAction({ project: root });
+  assert.ok(Buffer.byteLength(JSON.stringify(payload)) < 4096, "el paso sigue cabiendo en un turno");
+  assert.equal(payload.next.command, "nilo work:add --from PATH --session-id S-VACIO");
+  assert.equal(payload.next.prerequisites, undefined, "la sesión ya existe: no hay nada que hacer antes");
+  await cli([...rellenar(payload.next.command), "--project", root]);
+  const { item } = await getWorkItem(root, "iniciativa-n1/U-000");
+  assert.equal(item.status, "READY");
+  assert.deepEqual(item.created_by, { agent_id: "orchestrator", session_id: "S-VACIO", planning_context: CONTENIDO.INITIATIVE });
 });
 
 // #67: una sesión ligada a una unit también delega planificación, así que next
-// la usa en vez de pedir otra, y la secuencia llega a work:add con ella.
-test("con sólo una sesión ligada a una unit, next delega la planificación desde ella", async (t) => {
+// la usa en vez de pedir otra, y la vía del planner (las alternativas, F1 15.0.0)
+// llega a work:add con ella, escribiendo en cada paso lo que ya sabe.
+test("con sólo una sesión ligada a una unit, la vía del planner delega desde ella y llega a work:add", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "nilo-next-ligada-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, "ligada");
@@ -276,7 +272,8 @@ test("con sólo una sesión ligada a una unit, next delega la planificación des
   for (let paso = 0; paso < 5; paso += 1) {
     const payload = await nextAction({ project: root });
     if (payload.open_units) break;
-    const pendiente = payload.next.prerequisites?.[0]?.command ?? payload.next.command;
+    const [pendiente] = payload.next.alternatives;
+    assert.doesNotMatch(pendiente, /UUID/, `next dejó sin escribir un valor que el estado ya conoce: ${pendiente}`);
     if (pendiente.startsWith("nilo delegation:add")) assert.match(pendiente, /--session-id SESION-LIGADA /);
     const args = rellenar(pendiente);
     ejecutados.push(args[0]);

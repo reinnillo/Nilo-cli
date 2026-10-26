@@ -193,6 +193,11 @@ Uso:
     numeros de los nodos nuevos, y la salida los devuelve (ref, path). Con kind=code, read_set,
     write_set, acceptance, tests y assigned_role se derivan del code_unit; si vienen, deben coincidir. Valida todo y
     devuelve todos los errores juntos (WORK-ADD-INVALID), cada uno con su campo y un ejemplo. --dry-run no escribe.
+  nilo work:add --from FILE --session-id ID [--dry-run] [--project PATH]
+    El orchestrator escribe la unit de un pedido de una sola unit, sin delegar al planner, con su sesion como
+    autoridad (el hook completa --session-id). La unit va sola en un bloque nuevo (PLANNING-AUTHORITY-ORCHESTRATOR-BLOCK)
+    y la initiative no puede tener otra unit suelta abierta suya (PLANNING-AUTHORITY-ORCHESTRATOR-SECOND): un pedido
+    de mas de una unit es un arbol y lo planifica el planner. created_by guarda la sesion en vez de la delegacion.
   nilo work:add --goal TEXT --kind general|code --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT --initiative SLUG [--phase P-000|--phase-title TEXT --phase-kind KIND --phase-deliverable TEXT --phase-exit-criteria TEXT] [--block B-000|--block-title TEXT --block-scope PATH...] [--risk LEVEL] [--read PATH] [--write PATH]
     Ubicacion obligatoria del modelo: --initiative y, por nivel, el numero de un nodo existente (--phase P-000)
     o uno nuevo con su titulo (--phase-title TEXT). Una fase nueva declara su tipo (--phase-kind exploracion|planeacion|
@@ -242,6 +247,8 @@ Uso:
     Identidad (id, kind, created_*) y lo que escribe Nilo (status, relations, decisions, changes) se rechazan con
     WORK-UPDATE-FIELD. Cada cambio deja una entrada en changes[]: campos, valores anteriores, razón, agente y run. Si
     cambia el contrato con el run abierto, lo cierra FAILED (contract-amend): audita el contrato anterior. Después: nilo code:run:start.
+  nilo work:update --id ID --from FILE --reason TEXT --session-id ID [--project PATH]
+    El orchestrator cambia una unit suelta que escribio el (created_by con session_id); moverla la deja sola en su bloque.
   nilo work:remove --id ID --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID [--planning-context CONTEXT] [--project PATH]
     Retira una unit sin trabajo entregado (READY, BLOCKED o IN_PROGRESS) con la autoridad de planner de su initiative.
     Queda REMOVED con su constancia (removal: razón, agente, estado, run), sale del árbol (un bloque vacío desaparece) y se
@@ -251,6 +258,8 @@ Uso:
     sostiene: unit abierta que depende de ella, hallazgo o seguimiento abierto que la nombra, pregunta pendiente del
     Human-Gate que la nombra en affects (o sobre toda la initiative, si es su última unit), claim vivo o delegación
     DISPATCHED. WORK-REMOVE-REFERENCED lista cada una con su remedio; nada se quita en cascada.
+  nilo work:remove --id ID --reason TEXT --session-id ID [--project PATH]
+    El orchestrator retira una unit suelta que escribio el; la constancia guarda su sesion en vez de la delegacion.
   nilo work:plan [--project PATH]
   nilo work:plan:write --plan FILE --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
     FILE es un manifiesto work-plan 2.0.0 completo, con initiatives[] y el árbol inline; Nilo escribe initiative.json y deja work-plan.json 3.0.0 con IDs.
@@ -1225,7 +1234,8 @@ export async function runCli(args) {
     // El code_unit puede venir como ruta a su JSON: se lee con las mismas reglas.
     const codeUnit = typeof spec?.code_unit === "string" ? await readProjectJson(options.project, spec.code_unit, "code_unit") : undefined;
     const item = await addWorkItemFromSpec({ project: options.project, spec, source: options.from, codeUnit, dryRun: options.dryRun,
-      agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext });
+      agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext,
+      sessionId: options.sessionId });
     if (!options.dryRun) await generateCurrent(options.project);
     printJson(item);
     return;
@@ -1271,7 +1281,8 @@ export async function runCli(args) {
     // Como en work:add --from, el code_unit puede venir como ruta a su JSON.
     if (typeof spec?.code_unit === "string") spec.code_unit = await readProjectJson(options.project, spec.code_unit, "code_unit");
     const result = await updateWorkUnit({ project: options.project, id: options.id, spec, reason: options.reason,
-      agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext });
+      agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext,
+      sessionId: options.sessionId });
     await generateCurrent(options.project);
     printJson(result);
     return;
@@ -1279,7 +1290,8 @@ export async function runCli(args) {
 
   if (command === "work:remove") {
     const result = await removeWorkUnit({ project: options.project, id: options.id, reason: options.reason,
-      agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext });
+      agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext,
+      sessionId: options.sessionId });
     await generateCurrent(options.project);
     printJson(result);
     return;

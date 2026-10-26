@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -165,4 +166,59 @@ test("validate acepta un claim de planificación vivo y sigue rechazando el de u
   await writeFile(claimPath, JSON.stringify({ ...claim, work_item_id: "UNIT-FANTASMA", planning_context: undefined }), "utf8");
   const huerfana = await validateProject(data.root);
   assert.ok(huerfana.errors.some((error) => error.includes("claim-work-item") && error.includes("UNIT-FANTASMA")), huerfana.errors.join(" | "));
+});
+
+/**
+ * F1 (15.0.0): el orchestrator escribe la unit de un pedido suelto con su
+ * sesión, sin delegar al planner, y tiene autoridad de planner sólo sobre ella:
+ * sola en un bloque nuevo, una abierta por initiative, y sin el árbol.
+ */
+const orquesta = (data, overrides = {}) => unit(data, { agentId: undefined, claimId: undefined, delegationId: undefined, planningContext: undefined,
+  sessionId: "planning-session", ...overrides });
+
+test("el orchestrator escribe una unit suelta con su sesión, y created_by la nombra en vez de una delegación", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const suelta = await addWorkItem(orquesta(data, { initiativeId: "suelta-a" }));
+  assert.deepEqual(suelta.created_by, { agent_id: "orchestrator", session_id: "planning-session", planning_context: "suelta-a" });
+  // La cambia y la retira él, y sus constancias firman con la sesión.
+  const changed = await updateWorkUnit({ project: data.root, id: suelta.id, spec: { goal: "Implementar la unidad suelta, ya ajustada" },
+    reason: "El propietario precisó el pedido", sessionId: "planning-session" });
+  assert.deepEqual([changed.change.agent_id, changed.change.delegation_id, changed.change.session_id], ["orchestrator", null, "planning-session"]);
+  execFileSync("git", ["init", "-q"], { cwd: data.root });
+  const removed = await removeWorkUnit({ project: data.root, id: suelta.id, reason: "El propietario retiró el pedido suelto", sessionId: "planning-session" });
+  assert.deepEqual([removed.removal.agent_id, removed.removal.session_id, removed.removal.delegation_id], ["orchestrator", "planning-session", undefined]);
+});
+
+test("el orchestrator no suma units a un bloque, no abre una segunda unit suelta en la initiative ni toca units del planner", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const delPlanner = await addWorkItem(unit(data));
+  // A un bloque existente, en cualquier forma: el árbol que dejaría tiene más de una unit en el bloque.
+  await assert.rejects(addWorkItem(orquesta(data, { phase: "P-000", block: "B-000", phaseTitle: undefined, phaseKind: undefined,
+    phaseDeliverable: undefined, phaseExitCriteria: undefined, blockTitle: undefined, blockScope: undefined })), /PLANNING-AUTHORITY-ORCHESTRATOR-BLOCK: .*el bloque B-000 tendría 2 units/);
+  await assert.rejects(addWorkItem(orquesta(data, { dryRun: true, phase: "P-000", block: "B-000", phaseTitle: undefined, phaseKind: undefined,
+    phaseDeliverable: undefined, phaseExitCriteria: undefined, blockTitle: undefined, blockScope: undefined })), /PLANNING-AUTHORITY-ORCHESTRATOR-BLOCK/);
+  // En un bloque nuevo de la initiative del planner, sí.
+  const suelta = await addWorkItem(orquesta(data, { phase: "P-000", phaseTitle: undefined, phaseKind: undefined, phaseDeliverable: undefined,
+    phaseExitCriteria: undefined }));
+  assert.equal(suelta.placement_review.placement.block.id, "B-001");
+  // Una segunda suelta abierta en la misma initiative es un árbol: del planner.
+  await assert.rejects(addWorkItem(orquesta(data, { phase: "P-000", phaseTitle: undefined, phaseKind: undefined, phaseDeliverable: undefined,
+    phaseExitCriteria: undefined })), new RegExp(`PLANNING-AUTHORITY-ORCHESTRATOR-SECOND: init-a ya tiene abierta la unit suelta ${suelta.id.replace("/", "\/")}`));
+  // Cerrada la primera, la siguiente cabe.
+  await updateWorkItem(data.root, suelta.id, { status: "DONE" });
+  assert.equal((await addWorkItem(orquesta(data, { phase: "P-000", phaseTitle: undefined, phaseKind: undefined, phaseDeliverable: undefined,
+    phaseExitCriteria: undefined }))).created_by.session_id, "planning-session");
+  // Lo que escribió el planner sigue siendo del planner.
+  await assert.rejects(updateWorkUnit({ project: data.root, id: delPlanner.id, spec: { goal: "Implementar otra cosa que no le toca" },
+    reason: "Intento del orchestrator sobre la unit del planner", sessionId: "planning-session" }), /PLANNING-AUTHORITY-ORCHESTRATOR-UNIT/);
+  await assert.rejects(removeWorkUnit({ project: data.root, id: delPlanner.id, reason: "Intento del orchestrator de retirarla",
+    sessionId: "planning-session" }), /PLANNING-AUTHORITY-ORCHESTRATOR-UNIT/);
+});
+
+test("la sesión del orchestrator no se mezcla con credenciales del planner ni vale si no es suya", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await assert.rejects(addWorkItem(unit(data, { sessionId: "planning-session" })), /PLANNING-AUTHORITY-MIXED/);
+  await assert.rejects(addWorkItem(orquesta(data, { sessionId: "sesion-inventada" })), /PLANNING-AUTHORITY-SESSION-REQUIRED/);
+  await assert.rejects(addWorkItem(orquesta(data, { planningContext: "otra" })), /PLANNING-AUTHORITY-CONTEXT-MISMATCH/);
+  await assert.rejects(readFile(join(data.root, ".Nilo", "work", "queue", "init-a", "initiative.json")), /ENOENT/, "ningún rechazo escribe");
 });

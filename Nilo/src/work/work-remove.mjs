@@ -1,7 +1,7 @@
 import { REQUEST_REF, UNIT_REF, assertString } from "#core/json";
 import { withLock } from "#core/lock";
 import { harnessPaths, resolveProject } from "#core/paths";
-import { planningActor, requirePlanningAuthority } from "#work/planning-authority";
+import { creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { getWorkItem, validateWorkItem } from "#work/work-items";
 import { UNIT_REMOVE_EVENT, endRunByPlanner, findCodeRun } from "#execution/code-run";
 import { DELIVERED_STATUSES, isClosed, isOpenStatus } from "#work/unit-states";
@@ -112,10 +112,10 @@ async function treeWithout(root, initiativeId, id) {
   return { tree: found.tree, left };
 }
 
-export async function removeWorkUnit({ project = ".", id, reason, agentId, claimId, delegationId, planningContext } = {}) {
+export async function removeWorkUnit({ project = ".", id, reason, agentId, claimId, delegationId, planningContext, sessionId } = {}) {
   const root = await resolveProject(project);
   // La autoridad va primero, como en work:add y work:update: quien no puede planificar no sondea la unit.
-  const authority = await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, unitId: id });
+  const authority = await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, sessionId, unitId: id });
   assertString(id, "id", { pattern: UNIT_REF });
   assertString(reason, "reason", { min: 12 });
   return withLock(harnessPaths(root).locks, "control", async () => {
@@ -140,7 +140,8 @@ export async function removeWorkUnit({ project = ".", id, reason, agentId, claim
     const reservation = await unitReservation(root, id, run ? candidateWritePaths(run) : item.write_set ?? []);
     const changes = reservation.patterns.length ? reservedChanges(root, reservation).uncommitted : [];
     const actor = planningActor(authority);
-    const removal = { reason: reason.trim(), agent_id: actor.agent_id, delegation_id: actor.delegation_id, removed_at: new Date().toISOString(),
+    const { planning_context: _context, ...signed } = creatorOf(actor);
+    const removal = { reason: reason.trim(), ...signed, removed_at: new Date().toISOString(),
       status_when_removed: item.status, run: run ? { run_id: run.run_id, state: run.state, round: run.round } : null, working_tree_changes: changes };
     // El run abierto audita una unit que deja de existir en el plan: se cierra antes de retirarla.
     if (run && !TERMINAL_RUN_STATES.has(run.state)) {

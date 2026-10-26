@@ -1,0 +1,86 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { resolveProject } from "#core/paths";
+import { sessionHook } from "#agents/agents";
+import { runCli } from "#cli/cli";
+import { getWorkItem } from "#work/work-items";
+import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
+import { CODE_UNIT, ejecutar, gitIn, parsear } from "./support/code-cycle.mjs";
+
+/**
+ * Un solo flujo (15.0.0). Flash nació porque el flujo normal tardaba: un planner
+ * delegado incluso para una unit, bloques de al menos dos y credenciales a mano.
+ * Sin esos saltos, un pedido de una sola unit va del orchestrator al developer,
+ * al auditor y al commit, con el juez antes de cerrar y sin planner.
+ */
+
+process.env.NILO_HOME = join(tmpdir(), `nilo-home-single-flow-${process.pid}`);
+
+const SESSION = "S-FLUJO";
+const INITIATIVE = "pedido-suelto";
+
+async function proyecto(t) {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-single-flow-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const created = join(parent, "proyecto");
+  await mkdir(join(created, "src"), { recursive: true });
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Flujo único" }));
+  await writeFile(join(created, "src", "base.mjs"), "export const base = 1;\n", "utf8");
+  const configPath = join(created, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.quality.validations = ["unit", "integration", "build"].map((category) => ({ id: category, category, scope: "src", command: "node --version" }));
+  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+  const root = await resolveProject(created);
+  gitIn(root, ["init"]); gitIn(root, ["config", "user.email", "h@e.invalid"]); gitIn(root, ["config", "user.name", "H"]);
+  gitIn(root, ["add", "."]); gitIn(root, ["commit", "-m", "baseline"]);
+  // La sesión del orchestrator la abre el hook de SessionStart.
+  await sessionHook({ project: root, host: "claude", input: { hook_event_name: "SessionStart", session_id: SESSION } });
+  return root;
+}
+
+/** El pedido del propietario como lo escribe el orchestrator: una unit sola en un bloque nuevo. */
+function pedido() {
+  const { id: _id, ...codeUnit } = CODE_UNIT;
+  return { goal: "Añadir el helper que normaliza las rutas", kind: "code", risk: "medium", code_unit: codeUnit,
+    execution_profile: { deterministic: true, ambiguity: "low", architecture_dependency: false, justification: "Un helper acotado con aceptación por comando" },
+    placement: { initiative: INITIATIVE, phase: { title: "Helper de rutas", kind: "desarrollo", deliverable: "El helper de rutas",
+      exit_criteria: "Su unit está en DONE" }, block: { title: "Normalizar rutas", scope: ["src/**"] } } };
+}
+
+async function cli(args) {
+  const original = console.log;
+  let output = "";
+  console.log = (value) => { output += value; };
+  try { await runCli(args); } finally { console.log = original; }
+  return JSON.parse(output);
+}
+
+test("un pedido de una unit va del orchestrator al developer, al auditor, al commit y a DONE, sin planner y con un solo auditor", async (t) => {
+  const root = await proyecto(t);
+  await writeFile(join(root, "pedido.json"), JSON.stringify(pedido()), "utf8");
+
+  // Sin units abiertas, el paso es del orchestrator con su sesión; el planner es la alternativa para un árbol.
+  const first = (await nextAction({ project: root })).next;
+  assert.equal(first.command, `nilo work:add --from PATH --session-id ${SESSION}`);
+  assert.equal(first.prerequisites, undefined);
+  assert.ok(first.alternatives.some((command) => command.includes("--role planner")), "la vía del planner sigue a mano para un pedido de varias units");
+  const unit = await cli([...first.command.replace("PATH", "pedido.json").split(" ").slice(1), "--project", root]);
+  assert.deepEqual(unit.created_by, { agent_id: "orchestrator", session_id: SESSION, planning_context: INITIATIVE });
+
+  const ejecutados = [];
+  for (let paso = 0; paso < 20 && (await getWorkItem(root, unit.id)).item.status !== "DONE"; paso += 1) {
+    const { next } = await nextAction({ project: root });
+    ejecutados.push(next.command);
+    await ejecutar(root, next.command);
+  }
+  assert.equal((await getWorkItem(root, unit.id)).item.status, "DONE", ejecutados.join("\n"));
+  const roles = ejecutados.filter((command) => parsear(command).name === "delegation:add").map((command) => parsear(command).flags.role);
+  assert.deepEqual(roles, ["developer", "auditor"], "un developer y un auditor; ningún planner");
+  assert.equal(ejecutados.filter((command) => parsear(command).name === "code:block:audit").length, 1, "un solo auditor juzga la entrega");
+  assert.match(gitIn(root, ["log", "--format=%B", "-1"]), new RegExp(`^feat: Añadir el helper[^]*Unit ${unit.id.replace("/", "\\/")} del bloque`),
+    "el PASS deja el commit de la unit");
+});

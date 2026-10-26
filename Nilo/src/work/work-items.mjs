@@ -14,7 +14,7 @@ import { reviewUnitDefinition } from "#work/unit-definition";
 import { isClosed, isOpenStatus, UNIT_STATUSES } from "#work/unit-states";
 import { admitsField, needsPlanningAuthority, TREE_FIELDS, UNIT_SCHEMA_VERSION } from "#work/unit-fields";
 import { pathsOverlap, reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from "#execution/code-unit";
-import { planningActor, requirePlanningAuthority } from "#work/planning-authority";
+import { assertOrchestratorScope, creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { assertExecutionProfile, deriveExecutionProfile, isTestPath, normalizeSemanticProfile } from "#work/execution-profile";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { ecosystemServices } from "#knowledge/ecosystem";
@@ -81,7 +81,7 @@ export const reviewDefinition = (item) => addOversizeSignals(reviewUnitDefinitio
 const ID = UPPER_ID;
 const RISKS = new Set(["docs", "low", "medium", "high", "critical", "l5"]);
 const STATUSES = new Set(UNIT_STATUSES);
-const REMOVAL_KEYS = Object.freeze(["reason", "agent_id", "delegation_id", "removed_at", "status_when_removed", "run", "working_tree_changes"]);
+const REMOVAL_KEYS = Object.freeze(["reason", "agent_id", "delegation_id", "session_id", "removed_at", "status_when_removed", "run", "working_tree_changes"]);
 /**
  * Qué entrega la unit: código ejecutable o juicio escrito.
  *
@@ -269,11 +269,12 @@ export function validateWorkItem(value) {
     && Number.isFinite(Date.parse(entry.decided_at))))) {
     throw new Error("work-item.decisions debe ser una lista de { role, agent_id, decision, decided_at }");
   }
-  // Quién creó la unit (10.0.0): null en las anteriores, que no lo guardaban.
+  // Quién creó la unit (10.0.0): null en las anteriores, que no lo guardaban. El
+  // planner la crea con su delegación; el orchestrator, con su sesión (F1, 15.0.0).
   if (item.created_by === undefined) throw new Error("work-item.created_by es obligatorio: quién la creó, o null si no se sabe");
   if (item.created_by !== null) {
     const creator = assertObject(item.created_by, "work-item.created_by");
-    const keys = ["agent_id", "delegation_id", "planning_context"];
+    const keys = ["agent_id", Object.hasOwn(creator, "session_id") ? "session_id" : "delegation_id", "planning_context"];
     for (const key of keys) assertString(creator[key], `work-item.created_by.${key}`);
     const extra = Object.keys(creator).filter((key) => !keys.includes(key));
     if (extra.length) throw new Error(`work-item.created_by no admite ${extra.join(", ")}`);
@@ -284,7 +285,9 @@ export function validateWorkItem(value) {
   }
   if (item.removal !== undefined) {
     const removal = assertObject(item.removal, "work-item.removal");
-    for (const key of ["reason", "agent_id", "delegation_id", "removed_at", "status_when_removed"]) assertString(removal[key], `work-item.removal.${key}`);
+    // La retira el planner con su delegación o el orchestrator con su sesión (F1, 15.0.0).
+    const by = Object.hasOwn(removal, "session_id") ? "session_id" : "delegation_id";
+    for (const key of ["reason", "agent_id", by, "removed_at", "status_when_removed"]) assertString(removal[key], `work-item.removal.${key}`);
     const extra = Object.keys(removal).filter((key) => !REMOVAL_KEYS.includes(key));
     if (extra.length) throw new Error(`work-item.removal no admite ${extra.join(", ")}`);
   }
@@ -308,27 +311,29 @@ export function validateWorkItem(value) {
 export async function addWorkItem({ project = ".", id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
   securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile,
   phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false,
-  agentId, claimId, delegationId, planningContext }) {
+  agentId, claimId, delegationId, planningContext, sessionId }) {
   const root = await resolveProject(project);
   if (!(await exists(harnessPaths(root).config))) throw new Error("Nilo no esta instalado");
   // La autoridad va primero, siempre. Quien no puede planificar no tiene por
   // que enterarse de si su ubicacion era valida: el rechazo por autoridad es
   // cerrado y no se puede sondear con peticiones bien formadas.
-  const authority = await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, touches: [initiativeId] });
+  const authority = await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, sessionId, touches: [initiativeId],
+    adds: initiativeId });
   return createWorkItem(root, { id, goal, risk, readSet, writeSet, acceptance, tests, initiativeId, securityMode, securityPhase,
     securitySurfaces, rollback, safeTest, assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile, phase, phaseTitle,
     phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun,
-    createdBy: planningActor(authority) });
+    createdBy: creatorOf(planningActor(authority)), authority });
 }
 
 /**
  * Crea la unit: valida, ubica, numera y escribe. No comprueba autoridad: la
- * comprueba `addWorkItem` (`work:add`) con la del planner, su único llamador.
- * Desde 9.0.0 el flash no crea units, así que no hay otra vía de creación.
+ * comprueba `addWorkItem` (`work:add`), su único llamador, con la del planner o
+ * la del orchestrator; aquí sólo se mira que la del orchestrator deje la unit
+ * sola en su bloque (`assertOrchestratorScope`), sobre el árbol resultante.
  */
 async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
   securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile,
-  phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false, createdBy }) {
+  phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false, createdBy, authority = null }) {
   const paths = harnessPaths(root);
   // 7.0.0: la referencia de la unit la asigna Nilo (`<initiative>/U-000`). Un id
   // elegido por el planner repetiría números y no diría el nivel.
@@ -356,6 +361,7 @@ async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], w
   const shape = { goal, kind: kind ?? "general", assigned_role: assignedRole ?? (kind === "code" ? DEFAULT_CODE_ROLE : null), deliverable,
     write_set: normalizePaths(writeSet, "write_set") };
   const preview = await previewInitiativeUnit(root, initiativeId, shape, placement);
+  assertOrchestratorScope(authority, preview.tree, preview.node.work_item_id);
   const { item, definition, build } = await reviewNewWorkItem(root, input, preview.node.work_item_id);
   const baseline = testsWithoutChange(item, initiativeId, [...(await unitLocations(root)).values()]);
   if (baseline) definition.advisory.push(baseline);
@@ -367,7 +373,9 @@ async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], w
   return withLock(paths.locks, "control", async () => {
     // Crear escribe la unit y el árbol: ninguno de la initiative puede estar cambiado por fuera.
     await assertStoreIntegrity(root, { initiatives: [initiativeId] });
-    const assigned = (await previewInitiativeUnit(root, initiativeId, shape, placement)).node.work_item_id;
+    const locked = await previewInitiativeUnit(root, initiativeId, shape, placement);
+    assertOrchestratorScope(authority, locked.tree, locked.node.work_item_id);
+    const assigned = locked.node.work_item_id;
     const final = assigned === item.id ? item : build(assigned);
     const locations = await unitLocations(root);
     if (locations.has(final.id)) throw new Error(`El work-item ya existe: ${final.id}`);
@@ -725,10 +733,11 @@ export function workAddSpecError(errors, source, code = "WORK-ADD-INVALID") {
   return error;
 }
 
-export async function addWorkItemFromSpec({ project = ".", spec, source = "--from", codeUnit, dryRun = false, agentId, claimId, delegationId, planningContext } = {}) {
+export async function addWorkItemFromSpec({ project = ".", spec, source = "--from", codeUnit, dryRun = false, agentId, claimId, delegationId, planningContext,
+  sessionId } = {}) {
   const { errors, options } = await reviewWorkAddSpec({ project, spec, codeUnit });
   if (errors.length) throw workAddSpecError(errors, source);
-  return addWorkItem({ ...options, project, dryRun, agentId, claimId, delegationId, planningContext });
+  return addWorkItem({ ...options, project, dryRun, agentId, claimId, delegationId, planningContext, sessionId });
 }
 
 export async function listWorkItems(project = ".") {
