@@ -1,0 +1,138 @@
+import { readFile, readdir } from "node:fs/promises";
+import { join, relative } from "node:path";
+import { exists } from "#core/paths";
+
+/**
+ * Migración a 13.0.0 (M1): lo que 13.0.0 retira no se borra, se archiva, como en
+ * 9.0.0.
+ *
+ * Los R de 13.0.0 retiraron el Quality Plan, los conectores, el registro de
+ * skills, el storage de señales, el uso importado, el catálogo de knowledge, el
+ * dashboard, el runner Docker y `setup`. Su estado quedaba en disco sin dueño y su
+ * configuración en `config.json`, que `validate` seguía exigiendo. Aquí el estado
+ * pasa byte a byte a `.Nilo/runtime/legacy-13/` (con su ruta bajo `.Nilo/`), el
+ * `config.json` de antes se archiva igual, y lo que el producto instalaba para
+ * esos subsistemas (sus schemas y sus guías) se retira: lo repone el paquete si
+ * hiciera falta, y no es estado del proyecto.
+ *
+ * Todo es puro respecto al disco: devuelve contenido, retiradas e informe para que
+ * `upgrade` los escriba con su backup y su rollback. Es idempotente porque lo que
+ * archiva sale de su sitio y el config queda en su forma de 13.0.0.
+ */
+
+export const LEGACY_ARCHIVE_13 = ".Nilo/runtime/legacy-13";
+
+/** Directorios cuyo contenido entero se archiva: el estado de un subsistema retirado. */
+const RETIRED_DIRECTORIES = Object.freeze([
+  ".Nilo/storage",
+  ".Nilo/connectors",
+  ".Nilo/capabilities",
+  ".Nilo/runtime/capabilities",
+  ".Nilo/runtime/telemetry",
+  ".Nilo/runtime/usage",
+  ".Nilo/runtime/context",
+  ".Nilo/runtime/knowledge-proposals",
+  ".Nilo/knowledge/project",
+  ".Nilo/knowledge/shared",
+  ".Nilo/knowledge/imports",
+  ".Nilo/knowledge/inventory",
+]);
+
+/** Ficheros sueltos de estado retirado. */
+const RETIRED_FILES = Object.freeze([
+  ".Nilo/context.lock.json",
+  ".Nilo/knowledge/facts.json",
+  ".Nilo/knowledge/README.md",
+]);
+
+/** Lo que el producto instalaba para los subsistemas retirados: se retira sin archivar. */
+export const RETIRED_HARNESS_FILES = Object.freeze([
+  ...["quality-plan", "validation-justification", "telemetry", "usage-event", "knowledge-catalog", "knowledge-facts",
+    "skill-catalog", "storage-record", "storage-config", "connector-catalog", "consumer-status"]
+    .map((name) => `.Nilo/schema/${name}.schema.json`),
+  ".Nilo/guides/certification.md",
+  ".Nilo/guides/provisioning.md",
+]);
+
+const normalized = (path) => path.replaceAll("\\", "/");
+
+async function filesUnder(root, relativeDirectory) {
+  const base = join(root, relativeDirectory);
+  if (!(await exists(base))) return [];
+  const found = [];
+  const walk = async (directory) => {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const next = join(directory, entry.name);
+      if (entry.isDirectory()) await walk(next);
+      else found.push(next);
+    }
+  };
+  await walk(base);
+  return found.sort();
+}
+
+/**
+ * El estado retirado de una instalación (`root`: el proyecto o la autoridad de su
+ * ecosistema), archivado en su propio `legacy-13`, y los ficheros del producto que
+ * se retiran. `config` es el `config.json` que se va a reescribir: se archiva tal
+ * cual estaba.
+ */
+export async function release13Archive(root, { configBytes = null } = {}) {
+  const targets = [];
+  const retirements = [];
+  const archived = [];
+  const archive = async (path, bytes = null) => {
+    const original = normalized(relative(root, path));
+    targets.push({ relative_path: `${LEGACY_ARCHIVE_13}/${original.replace(/^\.Nilo\//, "")}`, content: bytes ?? await readFile(path) });
+    if (!bytes) retirements.push({ relative_path: original, path });
+    archived.push(original);
+  };
+  for (const directory of RETIRED_DIRECTORIES) for (const path of await filesUnder(root, directory)) await archive(path);
+  for (const file of RETIRED_FILES) if (await exists(join(root, file))) await archive(join(root, file));
+  if (configBytes) await archive(join(root, ".Nilo", "config.json"), configBytes);
+  for (const file of RETIRED_HARNESS_FILES) if (await exists(join(root, file))) retirements.push({ relative_path: file, path: join(root, file) });
+  return { targets, retirements, archived, directories: RETIRED_DIRECTORIES };
+}
+
+const VALIDATION_FIELDS = Object.freeze(["id", "category", "scope", "command", "cwd"]);
+
+/**
+ * El `config.json` de 13.0.0 (M1): sin las secciones de lo retirado y con la
+ * política fija que da el paquete (`canonical`). Lo que es del proyecto se
+ * conserva: nombre, adopción, documentación, control de versiones, modo de
+ * conocimiento, autonomía y validaciones, éstas con sólo lo que la auditoría lee.
+ * El informe dice lo que cambia de comportamiento: un proyecto en Docker vuelve
+ * al host, y una validación pierde su coste, sus dependencias o su cobertura.
+ */
+export function config13(config, canonical) {
+  const validations = (config.quality?.validations ?? []).map((entry) => Object.fromEntries(
+    VALIDATION_FIELDS.filter((field) => entry?.[field] !== undefined).map((field) => [field, entry[field]])));
+  const trimmed = (config.quality?.validations ?? [])
+    .map((entry) => ({ id: entry?.id, fields: Object.keys(entry ?? {}).filter((field) => !VALIDATION_FIELDS.includes(field)).sort() }))
+    .filter((entry) => entry.fields.length);
+  const next = {
+    $schema: "./schema/config.schema.json",
+    schema_version: canonical.version,
+    project: config.project,
+    adoption: config.adoption,
+    // Las rutas son fijas salvo la de la documentación (`queue` de antes de 2.2.0 incluida).
+    paths: { ...canonical.defaultPaths, docs: config.paths?.docs ?? canonical.defaultPaths.docs },
+    documentation: config.documentation,
+    scm: config.scm,
+    knowledge: { mode: config.knowledge?.mode ?? "standalone",
+      discovery: config.knowledge?.discovery ?? (config.knowledge?.mode === "ecosystem" ? "ancestor-locator" : "project-only") },
+    // Los canónicos van primero para que lo que el proyecto ya eligió (y su autonomía) los gane; lo retirado sale.
+    agent_runtime: Object.fromEntries(Object.entries({ ...canonical.agentRuntime, ...(config.agent_runtime ?? {}) })
+      .filter(([key]) => key in canonical.agentRuntime || key === "autonomy")),
+    execution: canonical.execution,
+    quality: { validations },
+    validation: canonical.validation,
+    security_adversary: canonical.securityAdversary,
+  };
+  const report = {
+    ...(config.execution?.isolation === "docker" ? { isolation: { from: "docker", to: "host",
+      detail: "13.0.0 retira el runner Docker: las pruebas corren en el host; la configuración del runner queda archivada en .Nilo/runtime/legacy-13/config.json" } } : {}),
+    ...(trimmed.length ? { validations_trimmed: trimmed } : {}),
+  };
+  return { config: next, report };
+}

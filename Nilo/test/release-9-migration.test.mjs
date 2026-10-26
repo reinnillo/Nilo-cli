@@ -119,7 +119,7 @@ async function proyecto810(t) {
   const configPath = join(root, ".Nilo", "config.json");
   const config = await readJsonFile(configPath);
   const { isolation: _isolation, ...execution } = config.execution;
-  await writeJson(configPath, { ...config, execution: { ...execution, runners: { docker: { enabled: true, ...execution.runners.docker } } } });
+  await writeJson(configPath, { ...config, execution: { ...execution, runners: { docker: { enabled: true, image: `nilo-test@sha256:${"f".repeat(64)}` } } } });
 
   // Lo que escribían las vías retiradas.
   const runtime = harnessPaths(root).runtime;
@@ -151,7 +151,7 @@ async function proyecto810(t) {
   return { root, codeInitiative, ids: { aislada, enHost, archivada, cerrable, sinCandidato, sinSeguridad, sinAuditor } };
 }
 
-test("upgrade de 8.1.0: cada estado de 8.x va a donde lo deja 9.0.0, el runner al host con su imagen, y lo retirado se archiva sin perder un byte", async (t) => {
+test("upgrade de 8.1.0: cada estado de 8.x va a donde lo deja 9.0.0, el runner sale del config, y lo retirado se archiva sin perder un byte", async (t) => {
   const { root, codeInitiative, ids } = await proyecto810(t);
   await assert.rejects(listWorkItems(root), /AWAITING_ORCHESTRATOR/, "antes del upgrade, 8.1.0 no se lee");
   const watched = [".Nilo/work", ".Nilo/runtime", ".Nilo/sessions", ".Nilo/guides"];
@@ -195,12 +195,9 @@ test("upgrade de 8.1.0: cada estado de 8.x va a donde lo deja 9.0.0, el runner a
     assert.equal(tree.phases.flatMap((phase) => phase.blocks).some((block) => Object.hasOwn(block, "audit")), false, scope);
   }
 
-  // El runner al host, con la imagen conservada como opción.
+  // El runner sale del config (13.0.0, M1): las pruebas corren en el host.
   const execution = (await readJsonFile(join(root, ".Nilo", "config.json"))).execution;
-  assert.equal(execution.isolation, "host");
-  assert.equal(Object.hasOwn(execution.runners.docker, "enabled"), false);
-  assert.equal(execution.runners.docker.image, `nilo-test@sha256:${"f".repeat(64)}`);
-  assert.deepEqual(applied.isolation, { mode: "host", image: execution.runners.docker.image });
+  assert.deepEqual(["isolation", "runners"].filter((key) => key in execution), []);
 
   // Lo retirado, en legacy-9 con sus bytes, y fuera de su sitio.
   const archivedPaths = [".Nilo/runtime/execution/proposals/propuesta-1.json", ".Nilo/runtime/execution/approvals/aprobacion-1.json",
@@ -244,12 +241,3 @@ test("upgrade de 8.1.0: cada estado de 8.x va a donde lo deja 9.0.0, el runner a
   assert.deepEqual(added.filter((path) => !/^\.Nilo\/(work\/(index|snapshot)|runtime\/handoff-source)\.json$/.test(path)), [], "el rollback no deja copias archivadas");
 });
 
-test("upgrade conserva el modo docker que el propietario ya eligió", async (t) => {
-  const parent = await mkdtemp(join(tmpdir(), "nilo-g1-docker-"));
-  t.after(() => rm(parent, { recursive: true, force: true }));
-  process.env.NILO_HOME = join(parent, "home");
-  const root = await proyecto(parent, "proyecto");
-  const applied = await applyUpgrade({ project: root, apply: true });
-  assert.equal(applied.isolation.mode, "docker");
-  assert.equal((await readJsonFile(join(root, ".Nilo", "config.json"))).execution.isolation, "docker");
-});

@@ -68,10 +68,6 @@ export async function proyecto(parent, name, { kind = "code", risk = "medium", s
   const config = JSON.parse(await readFile(configPath, "utf8"));
   // Riesgo l5 exige además la categoría security (`requiredQualityCategoryReasons`).
   config.quality.validations = ["unit", "integration", "build", ...(risk === "l5" ? ["security"] : [])].map((category) => ({ id: category, category, scope: "src", command: "node --version" }));
-  // Runner aislado declarado: el conductor pone el ejecutor, pero next tiene que
-  // ver el aislamiento para mandar a auditar sin aprobación (C1, 5.12.0).
-  config.execution.isolation = "docker";
-  config.execution.runners.docker.image = `nilo-test@sha256:${"f".repeat(64)}`;
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
   const root = await resolveProject(created);
   await addAuthorizedWorkItem({ project: root, id: UNIT, goal: "Unit que tiene que poder llegar a DONE", risk,

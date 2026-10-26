@@ -48,24 +48,17 @@ async function proyecto10(t) {
   for (const block of tree.phases.flatMap((phase) => phase.blocks)) block.scope = [...(block.scope ?? []), "../otro/**"];
   await writeFile(treePath, `${JSON.stringify(tree, null, 2)}\n`);
   await adoptWorkStore(root, { event: "work:update" });
-  const configPath = join(root, ".Nilo", "config.json");
-  const config = JSON.parse(await readFile(configPath, "utf8"));
-  config.execution.runners.docker.extra_mounts = [{ host_path: "../otro", read_only: false }, { host_path: "src", read_only: false, mode: "ephemeral" }];
-  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
-  return { root, cerrada, configPath };
+  return { root, cerrada };
 }
 
-test("upgrade a 11.0.0: la unit abierta que escribe fuera se lista y se retiene, la cerrada se lee y el mount escribible pasa a sólo lectura", async (t) => {
-  const { root, cerrada, configPath } = await proyecto10(t);
+test("upgrade a 11.0.0: la unit abierta que escribe fuera se lista y se retiene, y la cerrada se lee", async (t) => {
+  const { root, cerrada } = await proyecto10(t);
   const preview = await applyUpgrade({ project: root });
-  assert.deepEqual(preview.mounts_to_read_only, ["../otro"]);
   assert.deepEqual(preview.units_writing_outside.units.map((entry) => entry.id), [UNIT]);
   assert.match(preview.units_writing_outside.units[0].problem, /^WRITE-OUTSIDE-PROJECT: .*\.\.\/otro\/db\/\*\*/);
   assert.match(preview.units_writing_outside.next, /work:update.*request:send/);
 
   await applyUpgrade({ project: root, apply: true });
-  const mounts = JSON.parse(await readFile(configPath, "utf8")).execution.runners.docker.extra_mounts;
-  assert.deepEqual(mounts, [{ host_path: "../otro", read_only: true }, { host_path: "src", read_only: false, mode: "ephemeral" }]);
   // La cerrada es historia: se lee con lo que escribió.
   assert.ok((await getWorkItem(root, cerrada)).item.write_set.includes("../otro/db/**"));
   // La abierta no se abre.
@@ -85,5 +78,5 @@ test("upgrade a 11.0.0: la unit abierta que escribe fuera se lista y se retiene,
   assert.ok(planner.next.alternatives.some((command) => command.startsWith("nilo request:send")));
   assert.equal(planner.active, null);
   // Idempotente: un segundo upgrade ya no convierte nada.
-  assert.equal((await applyUpgrade({ project: root })).mounts_to_read_only, undefined);
+  assert.equal((await applyUpgrade({ project: root })).idempotent, true);
 });

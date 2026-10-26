@@ -80,27 +80,59 @@ function json(value) {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
+/**
+ * La política fija del `config.json` (13.0.0): la escribe `init` y la repone
+ * `upgrade` (`config13`). Es la única fuente: lo que es del proyecto (nombre,
+ * adopción, documentación, scm, conocimiento, autonomía y validaciones) va aparte.
+ */
+export const CANONICAL_CONFIG = Object.freeze({
+  version: "3.0.0",
+  paths: ["docs", "current", "handoff", "queue", "receipts", "runtime", "roles"],
+  defaultPaths: Object.freeze({ docs: ".Nilo/docs", current: ".Nilo/CURRENT.json", handoff: ".Nilo/HANDOFF.md", queue: ".Nilo/work/queue",
+    receipts: ".Nilo/sessions", runtime: ".Nilo/runtime", roles: ".Nilo/roles" }),
+  agentRuntime: Object.freeze({
+    default_role: "orchestrator",
+    preflight_acknowledgement: "HARNESS-READY",
+    delegation_for_mutations: "required-when-supported",
+    unavailable_subagents: "DELEGATION-BLOCKED",
+    truthful_delegation_receipts: true,
+  }),
+  // Las pruebas corren en el host (R9, 13.0.0): red y entorno contenidos y no verificados.
+  execution: Object.freeze({
+    mode: "approval-required",
+    automatic_actions: "internal-read-only",
+    external_processes: "exact-human-approval",
+    shell: "forbidden",
+    inherit_environment: false,
+    network: { default: "deny", unenforced: "record-only", unrestricted_requires_explicit_override: true },
+    approval: { single_use: true, default_ttl_seconds: 900, binds_candidate_and_worktree: true },
+    classes: { release: { candidate_binding: "exact", publication: "owner-approval-required", operations: ["git-tag", "git-push-tag", "github-release"] } },
+  }),
+  validation: Object.freeze({
+    candidate_scope: "candidate-diff-and-direct-acceptance-only",
+    global_health: { command: "nilo validate", candidate_effect: "none" },
+    finding_classifications: ["DIRECT-CANDIDATE", "RELATED-FOLLOW-UP", "UNRELATED-EVIDENCE"],
+  }),
+  securityAdversary: Object.freeze({
+    classification: "L5",
+    default_mode: "passive-read-only",
+    active_test_authorization: "owner-objective-environment-targets-expiry-rollback",
+    grants_automatic_permission: false,
+    follow_up: "RELATED-FOLLOW-UP",
+  }),
+});
+
 function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode, scm, seedHarnessSelfTest = false }) {
   return {
     $schema: "./schema/config.schema.json",
-    schema_version: "2.1.0",
+    schema_version: CANONICAL_CONFIG.version,
     project: { name: projectName },
     adoption: {
       mode: "observe",
       baseline: "installation",
       enforce_existing_debt: false,
     },
-    paths: {
-      docs: docsRoot,
-      current: ".Nilo/CURRENT.json",
-      handoff: ".Nilo/HANDOFF.md",
-      queue: ".Nilo/work/queue",
-      receipts: ".Nilo/sessions",
-      runtime: ".Nilo/runtime",
-      storage: ".Nilo/storage",
-      connectors: ".Nilo/connectors",
-      roles: ".Nilo/roles",
-    },
+    paths: { ...CANONICAL_CONFIG.defaultPaths, docs: docsRoot },
     documentation: {
       profile: docsProfile,
       create_missing_only: true,
@@ -114,89 +146,12 @@ function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode, scm,
     knowledge: {
       mode: knowledgeMode,
       discovery: knowledgeMode === "ecosystem" ? "ancestor-locator" : "project-only",
-      memory_policy: "harness-only",
-      external_provider_memory: "forbidden",
-      facts: { registry: ".Nilo/knowledge/facts.json", replacement: "atomic-versioned" },
     },
-    agent_runtime: {
-      default_role: "orchestrator",
-      preflight_acknowledgement: "HARNESS-READY",
-      delegation_for_mutations: "required-when-supported",
-      unavailable_subagents: "DELEGATION-BLOCKED",
-      truthful_delegation_receipts: true,
-      skill_decision_required: true,
-    },
-    skills: {
-      canonical_authority: "harness-only",
-      provider_mirrors: "generated-only",
-      discovery: "inventory-first-trusted-or-reviewed",
-      installation_approval: "owner-required",
-      overwrite_existing: false,
-    },
-    signal_storage: {
-      authority: "harness-only",
-      local_path: ".Nilo/storage",
-      automatic_processing: "scheduled-one-shot",
-      automatic_investigation: "preliminary-read-only",
-      executable_work_requires_approval: true,
-    },
-    observability: {
-      logs: { discovery: "local-config-and-registered-connectors", sources: [] },
-      usage: { imports: "explicit-local-files-only", retain_raw_content: false },
-    },
-    execution: {
-      mode: "approval-required",
-      automatic_actions: "internal-read-only",
-      external_processes: "exact-human-approval",
-      shell: "forbidden",
-      inherit_environment: false,
-      network: { default: "deny", unenforced: "record-only", unrestricted_requires_explicit_override: true },
-      approval: { single_use: true, default_ttl_seconds: 900, binds_candidate_and_worktree: true },
-      classes: { release: { candidate_binding: "exact", publication: "owner-approval-required", operations: ["git-tag", "git-push-tag", "github-release"] } },
-      // Dónde corren las pruebas (H1, 9.0.0): el host, salvo que el propietario active Docker con nilo isolation.
-      isolation: "host",
-      runners: { docker: { executable: "docker", image: null, user: "65534:65534", cpus: 2,
-        memory_mb: 2048, pids: 256, tmpfs_mb: 64, workspace_read_only: true, extra_mounts: [], rootfs_read_only: true,
-        no_new_privileges: true, cap_drop_all: true } },
-    },
-    connectors: {
-      authority: "harness-only",
-      unknown: "blocked",
-      drift: "blocked",
-      approval: "owner-required-expiring",
-    },
-    quality: {
-      validations: seedHarnessSelfTest ? [HARNESS_SELF_TEST] : [],
-      scheduler: { max_concurrency: 4, max_cpu_units: 4, max_memory_mb: 4096 },
-      evidence: { environment_allowlist: [], detailed_retention_days: 30 },
-      validation_budget: {
-        mode: "risk-signal-not-timeout",
-        historical_min_samples: 5,
-      },
-      commands: {
-        docs: [],
-        low: [],
-        medium: [],
-        high: [],
-        critical: [],
-        l5: [],
-      },
-    },
-    validation: {
-      candidate_scope: "candidate-diff-and-direct-acceptance-only",
-      global_health: {
-        command: "nilo validate",
-        candidate_effect: "none",
-      },
-      finding_classifications: ["DIRECT-CANDIDATE", "RELATED-FOLLOW-UP", "UNRELATED-EVIDENCE"],
-    },
-    security_adversary: {
-      classification: "L5",
-      default_mode: "passive-read-only",
-      active_test_authorization: "owner-objective-environment-targets-expiry-rollback",
-      grants_automatic_permission: false,
-      follow_up: "RELATED-FOLLOW-UP",
-    },
+    agent_runtime: { ...CANONICAL_CONFIG.agentRuntime },
+    execution: CANONICAL_CONFIG.execution,
+    quality: { validations: seedHarnessSelfTest ? [HARNESS_SELF_TEST] : [] },
+    validation: CANONICAL_CONFIG.validation,
+    security_adversary: CANONICAL_CONFIG.securityAdversary,
   };
 }
 

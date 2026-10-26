@@ -17,13 +17,14 @@ import { assertStoreIntegrity, upgradeJournal } from "#work/store-journal";
 import { REQUEST_STORE } from "#work/request-store";
 import { NODE_LEVELS, isNodeNumber } from "#work/unit-placement";
 import { RENAMED_PHASE_KINDS, RESTRUCTURE_MARK, isMarkedForRestructure, isPhaseKind } from "#work/phase-kinds";
-import { HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, integrationSummary, isHarnessProductRepo } from "#install/install";
+import { CANONICAL_CONFIG, HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, integrationSummary, isHarnessProductRepo } from "#install/install";
 import { agentIntegrationStatus, syncAgentIntegration } from "#agents/hooks";
 import { loadOwnerProfile } from "#governance/owner-profile";
 import { convertUnit, gateTargets, signedRecordTargets } from "#install/owner-model-migration";
-import { RETIRED_INITIATIVES, convertUnitTo9, currentExecution, legacyArchive } from "#install/release-9-migration";
+import { RETIRED_INITIATIVES, convertUnitTo9, legacyArchive } from "#install/release-9-migration";
 import { convertUnitTo10 } from "#install/release-10-migration";
-import { openUnitsWritingOutside, readOnlyExtraMounts } from "#install/release-11-migration";
+import { openUnitsWritingOutside } from "#install/release-11-migration";
+import { config13, release13Archive } from "#install/release-13-migration";
 import { retiredWatchFiles } from "#install/release-12-migration";
 import { scmMigration } from "#install/release-12-1-migration";
 import { strayHarnessDirectories } from "#install/release-12-2-migration";
@@ -32,7 +33,7 @@ import { isOpenStatus } from "#work/unit-states";
 const TARGET_VERSION = "2.1.0";
 /** Directorios que vacían las migraciones anteriores a 9.0.0: el queue legacy, el feedback y los grants. */
 const LEGACY_DIRECTORIES = Object.freeze([".Nilo/queue", ".Nilo/work/initiatives", ".Nilo/runtime/feedback", ".Nilo/runtime/grants"]);
-const LEGACY_CONFIGS = new Set(["1.5.0", "1.6.0", "1.7.0", "2.0.0", "2.0.1", "2.0.2", "2.1.0"]);
+const LEGACY_CONFIGS = new Set(["1.5.0", "1.6.0", "1.7.0", "2.0.0", "2.0.1", "2.0.2", "2.1.0", CANONICAL_CONFIG.version]);
 
 function normalized(path) { return path.replaceAll("\\", "/"); }
 
@@ -64,55 +65,11 @@ async function retiredRoleFiles(root) {
 // por categoría y no por scope, entraría al bucket requerido y fallaría.
 function transformConfig(config, { seedHarnessSelfTest = false } = {}) {
   if (!LEGACY_CONFIGS.has(config.schema_version)) throw new Error(`upgrade no reconoce config ${config.schema_version}`);
-  return {
-    ...config,
-    schema_version: TARGET_VERSION,
-    // Un config anterior puede no traer estos bloques. Fusionar sólo la clave
-    // nueva dejaba un agent_runtime sin default_role ni acknowledgement, que
-    // validate rechaza, y un proyecto sin bloque skills. Los canónicos van
-    // primero para que cualquier valor ya elegido por el proyecto los gane.
-    agent_runtime: {
-      default_role: "orchestrator",
-      preflight_acknowledgement: "HARNESS-READY",
-      delegation_for_mutations: "required-when-supported",
-      unavailable_subagents: "DELEGATION-BLOCKED",
-      truthful_delegation_receipts: true,
-      ...(config.agent_runtime ?? {}),
-      skill_decision_required: true,
-    },
-    skills: {
-      canonical_authority: "harness-only",
-      provider_mirrors: "generated-only",
-      discovery: "inventory-first-trusted-or-reviewed",
-      installation_approval: "owner-required",
-      overwrite_existing: false,
-      ...(config.skills ?? {}),
-    },
-    observability: { logs: { discovery: "local-config-and-registered-connectors", sources: [] }, usage: { imports: "explicit-local-files-only", retain_raw_content: false } },
-    quality: { ...(config.quality ?? {}), validations: [
-      ...(config.quality?.validations ?? []).filter((entry) => !HARNESS_SELF_TEST_IDS.includes(entry?.id)),
-      ...(seedHarnessSelfTest ? [HARNESS_SELF_TEST] : []),
-    ] },
-    // `queue` apuntaba a `.Nilo/queue`, que 2.2.0 elimina. Sin esto un
-    // proyecto migrado conserva un puntero a un directorio inexistente mientras
-    // una instalacion nueva apunta bien: el mismo config diciendo dos cosas.
-    paths: { ...config.paths, queue: ".Nilo/work/queue", storage: ".Nilo/storage", connectors: ".Nilo/connectors", roles: ".Nilo/roles" },
-    signal_storage: { authority: "harness-only", local_path: ".Nilo/storage", automatic_processing: "scheduled-one-shot",
-      automatic_investigation: "preliminary-read-only", executable_work_requires_approval: true },
-    // El modo (`isolation`) y el runner que el proyecto ya tenga se conservan
-    // (`currentExecution`, 9.0.0); el resto de la política es fija.
-    execution: currentExecution({ mode: "approval-required", automatic_actions: "internal-read-only", external_processes: "exact-human-approval",
-      shell: "forbidden", inherit_environment: false,
-      network: { default: "deny", unenforced: "record-only", unrestricted_requires_explicit_override: true },
-      approval: { single_use: true, default_ttl_seconds: 900, binds_candidate_and_worktree: true },
-      classes: { release: { candidate_binding: "exact", publication: "owner-approval-required", operations: ["git-tag", "git-push-tag", "github-release"] } },
-      isolation: config.execution?.isolation,
-      // Un mount escribible pasa a sólo lectura (G1, 11.0.0): una unit sólo escribe en su repo.
-      runners: { docker: readOnlyExtraMounts({ executable: "docker", image: null, user: "65534:65534", cpus: 2,
-        memory_mb: 2048, pids: 256, tmpfs_mb: 64, workspace_read_only: true, extra_mounts: [], rootfs_read_only: true,
-        no_new_privileges: true, cap_drop_all: true, ...(config.execution?.runners?.docker ?? {}) }).docker } }),
-    connectors: { authority: "harness-only", unknown: "blocked", drift: "blocked", approval: "owner-required-expiring" },
-  };
+  // 13.0.0 (M1): el config queda en su forma de 13.0.0, con la política del paquete y lo que es del proyecto.
+  return config13({ ...config, quality: { ...(config.quality ?? {}), validations: [
+    ...(config.quality?.validations ?? []).filter((entry) => !HARNESS_SELF_TEST_IDS.includes(entry?.id)),
+    ...(seedHarnessSelfTest ? [HARNESS_SELF_TEST] : []),
+  ] } }, CANONICAL_CONFIG);
 }
 
 async function transformedKnowledgeConfig(path, root) {
@@ -482,7 +439,7 @@ async function treeStandardMigration(root) {
 async function buildTargets(discovery, config, scm = null) {
   const context = { projectName: config.project?.name ?? "Project", docsProfile: config.documentation?.profile ?? "standard",
     date: new Date().toISOString().slice(0, 10), docsRoot: ".Nilo/docs" };
-  const nextConfig = transformConfig(config, {
+  const { config: nextConfig, report: configReport } = transformConfig(config, {
     seedHarnessSelfTest: await isHarnessProductRepo(discovery.project),
   });
   // 12.1.0 (G1): sin repositorio que lo contenga, el proyecto pasa a medirse con instantáneas.
@@ -532,7 +489,7 @@ async function buildTargets(discovery, config, scm = null) {
     if (await exists(authorityKnowledgeConfig)) targets.push(target(discovery.authority, ".Nilo/knowledge/config.json",
       `${JSON.stringify(await transformedKnowledgeConfig(authorityKnowledgeConfig, discovery.authority), null, 2)}\n`, "harness", "authority"));
   }
-  return targets;
+  return { targets, configReport };
 }
 
 /**
@@ -610,9 +567,8 @@ export async function planUpgrade({ project = "." } = {}) {
   const discovery = await discoverKnowledge(root);
   const configPath = join(discovery.project, ".Nilo", "config.json");
   const config = await readJson(configPath);
-  const nextExecution = currentExecution(config.execution);
   const scm = await scmMigration(discovery.project, config);
-  const targets = await buildTargets(discovery, config, scm);
+  const { targets, configReport } = await buildTargets(discovery, config, scm);
   // The queue is captured before any target is planned.  No control work-item is
   // created here: the exact captured set is what gets mirrored.
   const queueSnapshot = await snapshotQueue(discovery.project);
@@ -651,9 +607,20 @@ export async function planUpgrade({ project = "." } = {}) {
   // 12.2.0 (P3): los .Nilo/ que el cwd de una sesión dejó en subcarpetas.
   const stray = await strayHarnessDirectories(discovery.project);
   for (const entry of legacy.targets) targets.push(target(discovery.project, entry.relative_path, entry.content, "runtime-state"));
+  // 13.0.0 (M1): el estado de lo retirado, y el config de antes, se archivan en `.Nilo/runtime/legacy-13/`.
+  const configBytes = config.schema_version === CANONICAL_CONFIG.version ? null : await readFile(configPath);
+  const installations = [{ label: "project", root: discovery.project, configBytes },
+    ...(discovery.authority !== discovery.project && await exists(join(discovery.authority, ".Nilo")) ? [{ label: "authority", root: discovery.authority, configBytes: null }] : [])];
+  const legacy13 = [];
+  for (const installation of installations) {
+    const archive = await release13Archive(installation.root, { configBytes: installation.configBytes });
+    for (const entry of archive.targets) targets.push(target(installation.root, entry.relative_path, entry.content, "runtime-state", installation.label));
+    legacy13.push({ ...installation, ...archive });
+  }
   // 12.0.0 (G1): los ficheros del vigilante del relevo, que ya no existe.
   const retirements = [...await retiredRoleFiles(discovery.project), ...await retiredWatchFiles(discovery.project), ...storage.retirements, ...feedback.retirements, ...stray.retirements,
-    ...[...signed.retirements, ...legacy.retirements].map((entry) => ({ label: "project", root: discovery.project, ...entry }))];
+    ...[...signed.retirements, ...legacy.retirements].map((entry) => ({ label: "project", root: discovery.project, ...entry })),
+    ...legacy13.flatMap(({ label, root: owner, retirements: retired }) => retired.map((entry) => ({ label, root: owner, ...entry })))];
   // Lo que el upgrade escribe del almacén de trabajo queda en su diario, y un
   // proyecto sin diario (anterior a 10.0.0) lo adopta tal como queda (I1, 10.0.0).
   const work = ".Nilo/work/";
@@ -683,8 +650,7 @@ export async function planUpgrade({ project = "." } = {}) {
     actions.push({ label: item.label, root: item.root, path: item.relative_path, action: "delete",
       before_sha256: await currentHash(item.path), after_sha256: null, kind: "harness" });
   }
-  // 11.0.0 (G1): los mounts que pasan a sólo lectura y las units abiertas que escriben fuera, que esperan al planner.
-  const readOnlyMounts = readOnlyExtraMounts(config.execution?.runners?.docker).converted;
+  // 11.0.0 (G1): las units abiertas que escriben fuera, que esperan al planner.
   const writingOutside = await openUnitsWritingOutside(discovery.project, queueSnapshot.entries);
   const planBody = { schema_version: TARGET_VERSION, migration: "universal-to-2.1.0", project: discovery.project,
     mode: discovery.config.mode, from: config.schema_version, to: TARGET_VERSION, actions, created_at: new Date().toISOString() };
@@ -693,14 +659,15 @@ export async function planUpgrade({ project = "." } = {}) {
     ...(treeRenumbering.length ? { tree_renumbering: treeRenumbering } : {}),
     ...(unitStates.length ? { unit_states: unitStates } : {}),
     ...(legacy.archived.length ? { legacy_archive: legacy.archived } : {}),
-    ...(readOnlyMounts.length ? { mounts_to_read_only: readOnlyMounts } : {}),
+    ...(legacy13.some((entry) => entry.archived.length) ? { legacy_13: Object.fromEntries(legacy13.filter((entry) => entry.archived.length)
+      .map((entry) => [entry.label, entry.archived])) } : {}),
+    ...configReport,
     ...(scm ? { scm: scm.report } : {}),
     ...(stray.report.removed.length ? { stray_harness: stray.report } : {}),
     ...(writingOutside.length ? { units_writing_outside: { units: writingOutside,
       next: "no se reclaman ni se lanzan: el planner las replanifica con nilo work:update (write_set dentro del repo) y pide lo del otro servicio con nilo request:send" } } : {}),
-    isolation: { mode: nextExecution.isolation, image: nextExecution.runners?.docker?.image ?? null },
     workspace_regenerated: workspaceRegenerated, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements, _preserved: preserved,
-    _directories: [...LEGACY_DIRECTORIES, ...legacy.directories, ...stray.directories], _journaled: journal.journaled, _requestsJournaled: requests.journaled };
+    _directories: [...LEGACY_DIRECTORIES, ...legacy.directories, ...stray.directories, ...legacy13.flatMap((entry) => entry.label === "project" ? entry.directories : [])], _journaled: journal.journaled, _requestsJournaled: requests.journaled };
 }
 
 async function assertQueueSnapshot(plan) {

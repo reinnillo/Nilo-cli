@@ -1,7 +1,8 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { documentationProfiles } from "#install/catalog";
-import { sha256 } from "#core/json";
+import { CANONICAL_CONFIG } from "#install/install";
+import { canonicalJson, sha256 } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { listClaims } from "#work/claims";
 import { listWorkItems, validateWorkItem } from "#work/work-items";
@@ -61,35 +62,27 @@ export async function validateProject(project = ".", { scope = "global-health" }
   try { manifest = JSON.parse(await readFile(paths.manifest, "utf8")); } catch (error) { errors.push(`manifest-json: ${error.message}`); }
   if (!config || !current || !manifest) return { root, scope: integrity ? "CANDIDATE_INTEGRITY" : "GLOBAL_HEALTH", candidate_effect: integrity ? "blocking" : "none", ok: false, errors, warnings, counts: {} };
 
-  const baseConfigFields = ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "quality"];
-  allowedKeys(config, baseConfigFields, [...baseConfigFields, "validation", "security_adversary", "knowledge", "agent_runtime", "skills", "signal_storage", "execution", "connectors", "observability"], "config-fields", errors);
-  check(["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "2.0.0", "2.0.1", "2.0.2", "2.1.0"].includes(config.schema_version), "config-version", config.schema_version, errors);
-  if (new Set(["2.0.0", "2.0.1", "2.0.2", "2.1.0"]).has(config.schema_version)) {
-    check(config.execution?.mode === "approval-required", "execution-mode", config.execution?.mode, errors);
-    check(config.execution?.shell === "forbidden", "execution-shell", config.execution?.shell, errors);
-    check(config.execution?.inherit_environment === false, "execution-environment", config.execution?.inherit_environment, errors);
-    check(config.execution?.network?.default === "deny", "execution-network", config.execution?.network?.default, errors);
-    check(config.execution?.network?.unenforced === "record-only", "execution-network-enforcement", config.execution?.network?.unenforced, errors);
-    if (config.schema_version === "2.1.0") {
-      check(config.execution?.classes?.release?.candidate_binding === "exact", "release-candidate-binding", config.execution?.classes?.release?.candidate_binding, errors);
-      check(config.execution?.classes?.release?.publication === "owner-approval-required", "release-owner-approval", config.execution?.classes?.release?.publication, errors);
-    }
-    check(config.connectors?.unknown === "blocked" && config.connectors?.drift === "blocked", "connectors-policy", JSON.stringify(config.connectors), errors);
+  // El config de 13.0.0 (M1): sólo sus secciones, y la política fija tal como la da el paquete. Uno anterior lo
+  // sube upgrade: validarlo con sus secciones retiradas sería aceptar dos formas del mismo fichero.
+  const configFields = ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "knowledge", "agent_runtime",
+    "execution", "quality", "validation", "security_adversary"];
+  if (config.schema_version !== CANONICAL_CONFIG.version) {
+    errors.push(`config-version: ${config.schema_version} no es ${CANONICAL_CONFIG.version}; súbelo con nilo upgrade --apply`);
+  } else {
+    allowedKeys(config, configFields, configFields, "config-fields", errors);
+    allowedKeys(config.paths, CANONICAL_CONFIG.paths, CANONICAL_CONFIG.paths, "config-paths", errors);
     check(config.paths?.roles === ".Nilo/roles", "roles-path", config.paths?.roles, errors);
-  }
-  if (config.agent_runtime) {
-    check(config.agent_runtime.default_role === "orchestrator", "agent-default-role", config.agent_runtime.default_role, errors);
-    check(config.agent_runtime.preflight_acknowledgement === "HARNESS-READY", "agent-preflight", config.agent_runtime.preflight_acknowledgement, errors);
-    if (config.schema_version === "2.1.0") check(config.agent_runtime.skill_decision_required === true, "agent-skill-decision", config.agent_runtime.skill_decision_required, errors);
-  }
-  if (config.schema_version === "2.1.0") {
-    check(config.knowledge?.facts?.registry === ".Nilo/knowledge/facts.json", "knowledge-facts", config.knowledge?.facts?.registry, errors);
-    check(config.observability?.logs?.discovery === "local-config-and-registered-connectors", "logs-discovery", config.observability?.logs?.discovery, errors);
-    check(config.observability?.usage?.imports === "explicit-local-files-only", "usage-imports", config.observability?.usage?.imports, errors);
-  }
-  if (config.skills) {
-    check(config.skills.canonical_authority === "harness-only", "skills-authority", config.skills.canonical_authority, errors);
-    check(config.skills.installation_approval === "owner-required", "skills-approval", config.skills.installation_approval, errors);
+    for (const [section, expected] of [["execution", CANONICAL_CONFIG.execution], ["validation", CANONICAL_CONFIG.validation],
+      ["security_adversary", CANONICAL_CONFIG.securityAdversary]]) {
+      check(canonicalJson(config[section]) === canonicalJson(expected), `${section}-policy`, "no es la política del paquete; nilo upgrade --apply la repone", errors);
+    }
+    const agentRuntimeFields = Object.keys(CANONICAL_CONFIG.agentRuntime);
+    allowedKeys(config.agent_runtime, agentRuntimeFields, [...agentRuntimeFields, "autonomy"], "config-agent-runtime", errors);
+    check(config.agent_runtime?.default_role === "orchestrator", "agent-default-role", config.agent_runtime?.default_role, errors);
+    check(config.agent_runtime?.preflight_acknowledgement === "HARNESS-READY", "agent-preflight", config.agent_runtime?.preflight_acknowledgement, errors);
+    for (const validation of config.quality?.validations ?? []) {
+      allowedKeys(validation, ["id", "category", "scope", "command"], ["id", "category", "scope", "command", "cwd"], `quality-validation ${validation?.id}`, errors);
+    }
   }
   check(["observe", "advisory", "enforce", "governed"].includes(config.adoption?.mode), "adoption-mode", config.adoption?.mode, errors);
   check(["minimal", "standard", "exploration"].includes(config.documentation?.profile), "docs-profile", config.documentation?.profile, errors);
