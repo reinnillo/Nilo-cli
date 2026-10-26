@@ -26,7 +26,7 @@ import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedba
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
 import { memoryStatus, removeMemory, writeMemory } from "#knowledge/memory";
 import { parseProbeParams, probeCatalog, runProbe } from "#knowledge/probes";
-import { startExploration } from "#knowledge/explore";
+import { classifyExploration, startExploration } from "#knowledge/explore";
 import { annotateExplorationFinding, listExplorationFindings, readExplorationFinding, recordExplorationFinding } from "#knowledge/findings-ledger";
 import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { inspectEnvironment } from "#install/environment";
@@ -160,6 +160,11 @@ Uso:
     operacion) en un mismo bloque, para lanzarlas en paralelo, cada una con sus categorias de deteccion, sus sondas y
     la regla de solo lectura (el gate de escritura no las deja escribir fuera de .Nilo/), y la unit de planeacion que
     clasifica. La corrida queda en .Nilo/exploration/runs.json. Metodo: nilo guide explore.
+  nilo explore:classify --agent-id ID [--project PATH]
+    El planner con el claim de la unit de clasificacion lleva al Human-Gate, en un solo lote, cada hallazgo de la
+    corrida que muta (una autorizacion) y cada mejora (una decision). Nilo compone cada pregunta de los campos del
+    hallazgo, en palabras de todos los dias: que es, la prueba y que pasa si se hace. Las preguntas retienen la unit
+    de clasificacion hasta que el propietario responda; el resto del flujo sigue.
   nilo explore:probe [--project PATH]
     El catalogo de sondas de la exploracion: cada tipo, que responde, sus parametros y en que plataforma corre.
   nilo explore:probe --type TYPE [--param NOMBRE=VALOR] [--host ALIAS] [--project PATH]
@@ -1135,6 +1140,7 @@ export async function runCli(args) {
   if (command === "memory:list") { printJson(await memoryStatus({ project: options.project })); return; }
   if (command === "memory:remove") { printJson(await removeMemory({ project: options.project, name: options.name })); return; }
   if (command === "explore") { printJson(await startExploration({ project: options.project, sessionId: options.sessionId })); return; }
+  if (command === "explore:classify") { printJson(await classifyExploration({ project: options.project, agentId: options.agentId })); return; }
   if (command === "explore:finding") {
     if (options.from === undefined) {
       if (options.id === undefined || (options.request === undefined && options.rollback === undefined)) {
