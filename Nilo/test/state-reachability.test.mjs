@@ -238,12 +238,12 @@ const COMBINACIONES = [
   ["l5 mitigation-retest AWAITING_SECURITY_RETEST sin claim (#60)", "DONE",
     async (root) => { await entregar(root); await auditar(root); await soltar(root); }, RETEST_L5],
   ["l5 mitigation-retest con el retest en curso", "DONE",
-    async (root) => { await entregar(root); await auditar(root); await reclamar(root, "security-adversary"); }, RETEST_L5],
+    async (root) => { await entregar(root); await auditar(root); await reclamar(root, "hack"); }, RETEST_L5],
   // #62: el descubrimiento no entrega candidato, así que no hay auditoría que esperar.
   // El estado que escribía la regla anterior a 5.20.1 (AWAITING_AUDIT sin
   // candidato) es un dato heredado: lo lleva a DONE la migración de 9.0.0 (G1),
   // no una reconciliación en tiempo de ejecución.
-  ["l5 discovery general sólo con security-adversary: se cierra sin auditoría (#62)", "DONE", async () => {}, DISCOVERY_L5],
+  ["l5 discovery general sólo con hack: se cierra sin auditoría (#62)", "DONE", async () => {}, DISCOVERY_L5],
 ];
 
 // En orden: la primera combinación recorre el ciclo entero y deja demostrados
@@ -264,18 +264,18 @@ test("siguiendo sólo a next, toda combinación llega a DONE o a una decisión d
   }
 });
 
-test("mientras el security-adversary hace el retest, ningún otro claim salta la unit al cierre", async (t) => {
+test("mientras el hack hace el retest, ningún otro claim salta la unit al cierre", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "nilo-retest-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const root = await proyecto(parent, "retest", RETEST_L5);
-  await entregar(root); await auditar(root); await reclamar(root, "security-adversary");
+  await entregar(root); await auditar(root); await reclamar(root, "hack");
   // El run ya está COMPLETED: si el claim del retest borra la fase, reconciliar
   // la unit con el run la manda a DONE sin retest.
   for (const role of ["orchestrator", "auditor", "developer"]) {
     await assert.rejects(claimWorkItem({ project: root, id: UNIT, owner: `otro-${role}`, role, ttlSeconds: 60 }));
     assert.equal((await getWorkItem(root, UNIT)).item.status, "AWAITING_SECURITY_RETEST", `un claim de ${role} rechazado movió la unit`);
   }
-  await ejecutar(root, `nilo history:record --id ${UNIT} --role security-adversary --outcome COMPLETED --agent-id ${ACTORS["security-adversary"]}`);
+  await ejecutar(root, `nilo history:record --id ${UNIT} --role hack --outcome COMPLETED --agent-id ${ACTORS["hack"]}`);
   assert.equal((await getWorkItem(root, UNIT)).item.status, "DONE");
   assert.equal(await claimVivo(root), null, "llegar a DONE no soltó el claim del retest");
 });

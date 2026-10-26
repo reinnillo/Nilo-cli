@@ -42,11 +42,11 @@ export function requiredRolesFor(item) {
   // Todo kind=code pasa por el auditor sea cual sea su riesgo: sin
   // derivarlo aqui, `next` mostraba `required_roles: []` durante todo el ciclo.
   else if (item?.kind === "code") add("auditor", "kind=code exige auditoria independiente de su aceptacion");
-  // security-adversary queda fuera del desarrollo diario por decision explicita:
+  // hack queda fuera del desarrollo diario por decision explicita:
   // se usa en pruebas aisladas. L5 es precisamente ese caso deliberado, y ahi la
   // superficie de seguridad del write-set lo confirma en vez de inventarlo.
   if (item?.risk === "l5") {
-    add("security-adversary", surfaces.includes("security")
+    add("hack", surfaces.includes("security")
       ? "riesgo l5 sobre superficie de seguridad declarada"
       : "riesgo l5");
   }

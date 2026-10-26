@@ -13,7 +13,8 @@ import { execFileSync } from "node:child_process";
 import { createDelegation, startAgentSession } from "#agents/agents";
 import { listDelegations } from "#agents/delegation-store";
 import { acceptFindingLimitation, createFinding, resolveFinding, verifyFindings } from "#governance/findings";
-import { createSecurityAuthorization, verifySecurityAuthorization } from "#governance/security";
+import { ACTIVE_TEST_QUESTION } from "#governance/security";
+import { DENY, answerQuestions, pendingQuestions, readHumanGate } from "#work/human-gate";
 import { initializeKnowledge } from "#knowledge/knowledge";
 import { addAuthorizedWorkItem, authorizeInHumanGate } from "./support/planning.mjs";
 import { alterarEvidenciaFijada } from "./support/findings.mjs";
@@ -437,7 +438,7 @@ test("llegar a DONE completa las delegaciones de la unit y deja las de otro cont
   assert.equal(after.get(plannerDelegation.delegation_id).status, "DISPATCHED");
 });
 
-test("security-adversary sólo reclama discovery L5 pasivo y read-only", async (t) => {
+test("hack sólo reclama discovery L5 pasivo y read-only", async (t) => {
   const { root, cleanup } = await fixture("security-passive");
   t.after(cleanup);
   await assert.rejects(addAuthorizedWorkItem({ placed: true,
@@ -449,7 +450,7 @@ test("security-adversary sólo reclama discovery L5 pasivo y read-only", async (
   }), /superficie|rollback|safe_test/);
   await add(root, "WORK-001", [], "medium");
   await assert.rejects(claimWorkItem({
-    project: root, id: "WORK-001", owner: "red-01", role: "security-adversary", ttlSeconds: 60,
+    project: root, id: "WORK-001", owner: "red-01", role: "hack", ttlSeconds: 60,
   }), /no puede reclamar/);
   await addAuthorizedWorkItem({ placed: true,
     project: root,
@@ -466,10 +467,10 @@ test("security-adversary sólo reclama discovery L5 pasivo y read-only", async (
     rollback: "No hay mutacion; retirar evidencia temporal local",
     safeTest: "node --test",
   });
-  const claim = await claimWorkItem({ project: root, id: "SEC-001", owner: "red-01", role: "security-adversary", ttlSeconds: 60 });
+  const claim = await claimWorkItem({ project: root, id: "SEC-001", owner: "red-01", role: "hack", ttlSeconds: 60 });
   assert.equal(claim.security.mode, "passive");
   assert.deepEqual(claim.write_set, []);
-  await recordHistory({ project: root, id: "SEC-001", role: "security-adversary", outcome: "COMPLETED", runId: "run-red", agentId: "red-01" });
+  await recordHistory({ project: root, id: "SEC-001", role: "hack", outcome: "COMPLETED", runId: "run-red", agentId: "red-01" });
   // Sin write_set no hay candidato: el descubrimiento cierra la unit, no la manda a una auditoría imposible (#62).
   assert.equal((await getWorkItem(root, "SEC-001")).item.status, "DONE");
 });
@@ -492,41 +493,35 @@ test("prueba activa L5 exige autorizacion explicita vigente", async (t) => {
     rollback: "Detener fixture local y eliminar datos sinteticos",
     safeTest: "node test/security-webhook.test.mjs",
   });
-  await assert.rejects(claimWorkItem({
-    project: root, id: "SEC-001", owner: "red-01", role: "security-adversary", ttlSeconds: 60,
-  }), /security-authorization/);
-  // H5 (8.0.0): la prueba activa actúa sobre un entorno: la autoriza el Human-Gate de su initiative, por adelantado.
-  const autorizacion = { project: root, id: "SEC-001", authorizedBy: "owner-01", objective: "Validar el aislamiento del webhook con datos sinteticos",
-    environment: "local-fixture", targets: ["http://127.0.0.1:4010/webhook"], rollback: "Detener fixture local y eliminar datos sinteticos",
-    expiresAt: new Date(Date.now() + 60_000).toISOString() };
-  await assert.rejects(createSecurityAuthorization(autorizacion), /HUMAN-GATE-AUTHORIZATION-PENDING: SEC-001/);
+  // R3 (14.0.0): la prueba activa la autoriza el propietario en el Human-Gate, sin recibo. El claim la exige:
+  // sin pregunta, Nilo la añade y la unit espera; sin respuesta, espera; con un no, no se hace.
+  const claimHack = () => claimWorkItem({ project: root, id: "SEC-001", owner: "red-01", role: "hack", ttlSeconds: 60 });
+  await assert.rejects(claimHack(), /HUMAN-GATE-AUTHORIZATION-PENDING: SEC-001 .*Nilo añadió/);
+  await assert.rejects(claimHack(), /HUMAN-GATE-AUTHORIZATION-PENDING: SEC-001 espera/);
   await authorizeInHumanGate(root, "SEC-001");
-  assert.ok((await createSecurityAuthorization(autorizacion)).receipt.body.human_gate.question_id);
-  const authorization = await createSecurityAuthorization({
-    project: root,
-    id: "SEC-001",
-    authorizedBy: "owner-01",
-    objective: "Validar el aislamiento del webhook con datos sinteticos",
-    environment: "local-fixture",
-    targets: ["http://127.0.0.1:4010/webhook"],
-    rollback: "Detener fixture local y eliminar datos sinteticos",
-    expiresAt: new Date(Date.now() + 60_000).toISOString(),
-  });
-  const verified = await verifySecurityAuthorization(root, authorization.path, { id: "SEC-001" });
-  assert.equal(verified.ok, true, verified.errors.join("\n"));
-  const claim = await claimWorkItem({
-    project: root,
-    id: "SEC-001",
-    owner: "red-01",
-    role: "security-adversary",
-    ttlSeconds: 60,
-    securityAuthorization: authorization.path,
-  });
+  const claim = await claimHack();
   assert.equal(claim.security.mode, "active");
-  assert.equal(claim.security.authorization.path, authorization.path);
+  assert.ok(claim.security.authorization.human_gate.question_id);
+  assert.equal(claim.security.authorization.path, undefined, "no hay recibo");
 });
 
-test("security-adversary sólo enlaza RELATED-FOLLOW-UP hacia otra unit L5", async (t) => {
+test("una prueba activa que el propietario no autoriza no se hace", async (t) => {
+  const { root, cleanup } = await fixture("security-denied");
+  t.after(cleanup);
+  await addAuthorizedWorkItem({ placed: true, project: root, id: "SEC-002", goal: "Validar webhook en entorno local autorizado", risk: "l5",
+    readSet: ["src/webhooks/**"], writeSet: [], acceptance: ["Prueba segura queda documentada"], tests: ["node test/security-webhook.test.mjs"],
+    securityMode: "active", securityPhase: "discovery", securitySurfaces: ["webhooks"],
+    rollback: "Detener fixture local y eliminar datos sinteticos", safeTest: "node test/security-webhook.test.mjs" });
+  const claimHack = () => claimWorkItem({ project: root, id: "SEC-002", owner: "red-01", role: "hack", ttlSeconds: 60 });
+  await assert.rejects(claimHack(), /HUMAN-GATE-AUTHORIZATION-PENDING/);
+  const { initiative_id: initiative } = await getWorkItem(root, "SEC-002");
+  const question = pendingQuestions(await readHumanGate(root, initiative)).find((entry) => entry.affects.includes("SEC-002"));
+  assert.equal(question.question, ACTIVE_TEST_QUESTION);
+  await answerQuestions(root, initiative, [{ question_id: question.id, choice: DENY }], { via: "ask" });
+  await assert.rejects(claimHack(), /HUMAN-GATE-AUTHORIZATION-DENIED/);
+});
+
+test("hack sólo enlaza RELATED-FOLLOW-UP hacia otra unit L5", async (t) => {
   const { root, cleanup } = await fixture("security-follow-up");
   t.after(cleanup);
   git(root, ["init"]);
@@ -550,7 +545,7 @@ test("security-adversary sólo enlaza RELATED-FOLLOW-UP hacia otra unit L5", asy
   await addAuthorizedWorkItem({ placed: true, ...securityOptions, id: "SEC-001", goal: "Explorar aislamiento de recursos entre tenants" });
   await add(root, "WORK-002", ["src/fix/**"], "medium");
   await addAuthorizedWorkItem({ placed: true, ...securityOptions, id: "SEC-002", goal: "Corregir hallazgo adversarial de aislamiento" });
-  await claimWorkItem({ project: root, id: "SEC-001", owner: "red-01", role: "security-adversary", ttlSeconds: 60 });
+  await claimWorkItem({ project: root, id: "SEC-001", owner: "red-01", role: "hack", ttlSeconds: 60 });
   await mkdir(join(root, ".Nilo", "runtime", "evidence"), { recursive: true });
   await writeFile(join(root, ".Nilo", "runtime", "evidence", "idor.txt"), "reproduccion segura\n", "utf8");
   const finding = {
@@ -614,29 +609,11 @@ test("mitigation L5 pasa developer, auditor y mismo retest seguro", async (t) =>
   await releaseClaim({ project: root, id: "SEC-001", claimId: auditor.claim_id, owner: "audit" });
   // El PASS de una mitigación L5 no la cierra: espera el mismo retest seguro.
   assert.equal((await getWorkItem(root, "SEC-001")).item.status, "AWAITING_SECURITY_RETEST");
-  await assert.rejects(createSecurityAuthorization({ project: root, id: "SEC-001", authorizedBy: "owner-01", objective: "Repetir exactamente la prueba segura auditada",
-    environment: "local-fixture", targets: ["tenant-fixture"], rollback: "Revertir el commit candidato y restaurar fixture local",
-    expiresAt: new Date(Date.now() + 60_000).toISOString() }), /HUMAN-GATE-AUTHORIZATION-PENDING: SEC-001/);
+  await assert.rejects(claimWorkItem({ project: root, id: "SEC-001", owner: "red-01", role: "hack", ttlSeconds: 60 }),
+    /HUMAN-GATE-AUTHORIZATION-PENDING: SEC-001/);
   await authorizeInHumanGate(root, "SEC-001");
-  const authorization = await createSecurityAuthorization({
-    project: root,
-    id: "SEC-001",
-    authorizedBy: "owner-01",
-    objective: "Repetir exactamente la prueba segura auditada",
-    environment: "local-fixture",
-    targets: ["tenant-fixture"],
-    rollback: "Revertir el commit candidato y restaurar fixture local",
-    expiresAt: new Date(Date.now() + 60_000).toISOString(),
-  });
-  const red = await claimWorkItem({
-    project: root,
-    id: "SEC-001",
-    owner: "red-01",
-    role: "security-adversary",
-    ttlSeconds: 60,
-    securityAuthorization: authorization.path,
-  });
+  const red = await claimWorkItem({ project: root, id: "SEC-001", owner: "red-01", role: "hack", ttlSeconds: 60 });
   assert.equal(red.security.safe_test, "node --test");
-  await recordHistory({ project: root, id: "SEC-001", role: "security-adversary", outcome: "COMPLETED", runId: "run-red", agentId: "red-01" });
+  await recordHistory({ project: root, id: "SEC-001", role: "hack", outcome: "COMPLETED", runId: "run-red", agentId: "red-01" });
   assert.equal((await getWorkItem(root, "SEC-001")).item.status, "DONE");
 });

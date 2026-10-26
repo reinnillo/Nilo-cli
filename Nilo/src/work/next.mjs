@@ -492,14 +492,14 @@ function unitStep(item, roles, run, claim, context = {}) {
       why: pending?.reason ?? "la unit espera auditoría independiente de un agente distinto del que entregó" };
   }
   if (item.status === "AWAITING_SECURITY_RETEST") {
-    if (live && claim.role === "security-adversary") {
+    if (live && claim.role === "hack") {
       return { do: "Registrar el retest de seguridad",
-        command: `nilo history:record --id ${item.id} --role security-adversary --outcome COMPLETED|BLOCKED --agent-id ${claim.owner}`, ...claimActor(claim),
+        command: `nilo history:record --id ${item.id} --role hack --outcome COMPLETED|BLOCKED --agent-id ${claim.owner}`, ...claimActor(claim),
         why: "la unit espera el retest de la mitigación" };
     }
-    if (live) return releaseFor(item.id, claim, "security-adversary", "la unit espera el retest de seguridad");
-    return { do: "Reclamar la unit como security-adversary para el retest",
-      command: `nilo claim --id ${item.id} --owner OWNER --role security-adversary`, why: "la unit espera el retest de la mitigación" };
+    if (live) return releaseFor(item.id, claim, "hack", "la unit espera el retest de seguridad");
+    return { do: "Reclamar la unit como hack para el retest",
+      command: `nilo claim --id ${item.id} --owner OWNER --role hack`, why: "la unit espera el retest de la mitigación" };
   }
   if (item.kind === "code" && (item.status === "READY" || item.status === "IN_PROGRESS")) {
     return { do: "Abrir el ciclo developer → auditor de esta unit",

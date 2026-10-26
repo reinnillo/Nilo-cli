@@ -85,8 +85,8 @@ export async function createFinding({
     const claimPath = unitFile(harness.claims, id);
     const claim = (await exists(claimPath)) ? await readJson(claimPath) : null;
     const actorRole = claim?.role ?? null;
-    if (actorRole === "security-adversary" && classification === "DIRECT-CANDIDATE") {
-      throw new Error("security-adversary no certifica ni bloquea el candidato; use RELATED-FOLLOW-UP o UNRELATED-EVIDENCE");
+    if (actorRole === "hack" && classification === "DIRECT-CANDIDATE") {
+      throw new Error("hack no certifica ni bloquea el candidato; use RELATED-FOLLOW-UP o UNRELATED-EVIDENCE");
     }
     // Una deuda sin unit que la asuma abre su seguimiento en el bloque de la unit (U3, 9.0.0):
     // `next` la da al planner, que crea la unit y la enlaza con un finding con el id del seguimiento.
@@ -97,8 +97,8 @@ export async function createFinding({
       if (targetId === id) throw new Error("RELATED-FOLLOW-UP requiere una unit destino diferente");
       target = (await getWorkItem(root, targetId)).item;
       if (isClosed(target.status)) throw new Error(`La unit destino ${target.id} ya esta ${target.status} y no puede asumir deuda nueva`);
-      if (actorRole === "security-adversary" && target.risk !== "l5") {
-        throw new Error("security-adversary sólo puede crear o enlazar follow-ups L5");
+      if (actorRole === "hack" && target.risk !== "l5") {
+        throw new Error("hack sólo puede crear o enlazar follow-ups L5");
       }
     }
 

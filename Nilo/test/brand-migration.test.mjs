@@ -72,7 +72,6 @@ test("los IDs de schemas usan URN Nilo y conservan cada nombre y version", async
     "knowledge.schema.json": "knowledge-3.0.0",
     "request.schema.json": "request-1.0.0",
     "role-catalog.schema.json": "role-catalog-2.0.0",
-    "security-authorization.schema.json": "security-authorization-1.2.0",
     "work-item.schema.json": "work-item-1.5.0",
     "work-plan.schema.json": "work-plan-3.0.0",
   };

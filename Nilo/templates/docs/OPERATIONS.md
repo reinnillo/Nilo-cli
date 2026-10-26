@@ -19,8 +19,8 @@ en `.Nilo/runtime/evidence/`.
 TODO: degradación, dependencia caída, saturación, datos corruptos y recuperación.
 
 Los comandos de una unit corren en el host, contenidos en red y entorno, con el claim de la unit; antes de una
-herramienta externa con efectos fuera del proyecto, el propietario la autoriza (`security:authorize` para una
-prueba activa). `roles:doctor` revisa la matriz de roles.
+herramienta externa con efectos fuera del proyecto, el propietario la autoriza por adelantado en el
+Human-Gate (también la prueba activa del agente hack). `roles:doctor` revisa la matriz de roles.
 
 ## Backups y restauración
 

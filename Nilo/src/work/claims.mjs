@@ -10,7 +10,7 @@ import { readHistoryAt } from "#work/history-store";
 import { dependencyResolver } from "#work/dependency-graph";
 import { unitFile, unitKey } from "#work/unit-ref";
 import { auditorIndependence, runAwaitsAudit } from "#work/candidate";
-import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
+import { activeTestAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { ROLE_IDS, retiredRoleError } from "#agents/roles";
 import { claimWrites, liveReservations, reservationOverlaps, settleReservation } from "#work/reservations";
@@ -133,13 +133,17 @@ async function writeClaim(root, paths, claim, item) {
   if (CLAIM_STARTS.includes(item.status)) await updateWorkItem(root, claim.work_item_id, { status: "IN_PROGRESS" }, null, { event: "claim", actor: claim.owner });
 }
 
-export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds = DEFAULT_CLAIM_TTL_SECONDS, securityAuthorization = null }) {
+export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds = DEFAULT_CLAIM_TTL_SECONDS }) {
   assertClaimRequest({ owner, role, ttlSeconds });
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
+  // La prueba activa del hack la autoriza el Human-Gate (R3, 14.0.0). Se pregunta
+  // antes del lock: si falta, Nilo añade la pregunta, y eso escribe con su propio lock.
+  const activeTest = role === "hack" && (await getWorkItem(root, id)).item.security?.mode === "active"
+    ? await activeTestAuthorization(root, id) : null;
   return withLock(paths.locks, "control", async () => {
     if (role === "auditor") await assertAuditedByBlock(root, id, owner);
-    const admitted = await admitClaim(root, paths, await activeClaims(paths), { id, owner, role, securityAuthorization });
+    const admitted = await admitClaim(root, paths, await activeClaims(paths), { id, owner, role, activeTest });
     const claim = claimDocument({ claimId: randomUUID(), id, owner, role, ttlSeconds, ...admitted });
     await writeClaim(root, paths, claim, admitted.item);
     return claim;
@@ -209,7 +213,7 @@ export async function claimBlock({ project = ".", block: ref, owner, role = "aud
  * claims vivos. Devuelve la unit y lo que llevará el claim; sólo escribe la
  * reconciliación de la fase.
  */
-async function admitClaim(root, paths, active, { id, owner, role, securityAuthorization = null, blockDiagnosis = false }) {
+async function admitClaim(root, paths, active, { id, owner, role, activeTest = null, blockDiagnosis = false }) {
   const { item: current } = await getWorkItem(root, id);
   const reconciled = await reconcileCodeRunStatus(root, paths, current);
   const item = await reconcileLegacyAuditingRun(root, reconciled, role);
@@ -238,24 +242,23 @@ async function admitClaim(root, paths, active, { id, owner, role, securityAuthor
     throw new Error(`${refusal ? `${refusal.code}: ` : ""}Rol ${role} no puede reclamar ${id} desde ${item.status}${refusal ? `; ${refusal.detail}` : ""}`);
   }
   let security = null;
-  if (role === "security-adversary") {
+  if (role === "hack") {
     if (item.security.phase === "discovery" && item.write_set.length) {
-      throw new Error("security-adversary discovery no admite write_set de producto; opera read-only");
+      throw new Error("hack discovery no admite write_set de producto; opera read-only");
     }
     if (item.status === "AWAITING_SECURITY_RETEST") {
       const prerequisite = await verifySecurityRetestPrerequisite(root, id);
       if (!prerequisite.ok) throw new Error(prerequisite.errors.join("; "));
     }
     if (item.security.mode === "active") {
-      if (!securityAuthorization) throw new Error("Prueba activa L5 requiere --security-authorization");
-      const authorization = await verifySecurityAuthorization(root, securityAuthorization, { id });
-      if (!authorization.ok) throw new Error(`Autorizacion L5 invalida: ${authorization.errors.join("; ")}`);
-      security = { mode: "active", safe_test: item.security.safe_test, authorization: { path: authorization.path, sha256: authorization.sha256 } };
+      // La autorizó el propietario en el Human-Gate (R3, 14.0.0): `claimWorkItem` lo comprobó antes del lock.
+      if (!activeTest) throw new Error(`${id} es una prueba activa: la reclama el hack con nilo claim --role hack, que exige su autorización en el Human-Gate`);
+      security = { mode: "active", safe_test: item.security.safe_test, authorization: { human_gate: activeTest } };
     } else {
       security = { mode: "passive", safe_test: item.security.safe_test, authorization: null };
     }
   }
-  const effectiveWriteSet = role === "security-adversary" ? [] : item.write_set;
+  const effectiveWriteSet = role === "hack" ? [] : item.write_set;
   const conflict = active.find((claim) => claim.work_item_id === id);
   // Sin el claim_id: es la credencial del titular y este mensaje lo lee quien choca con él.
   if (conflict) {

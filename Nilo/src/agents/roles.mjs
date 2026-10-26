@@ -23,10 +23,10 @@ export const ROLE_CATALOG = Object.freeze({
     ["candidate and failure evidence", ".Nilo/runtime/evidence/**"],
     ["product fix", "scope expansion", "second escalation", "self-audit"],
     "Diagnostica una unit bloqueada, entrega causa y reproducción mínima, y permite como máximo una escalación."),
-  "security-adversary": role("L5", "passive-read-only", true,
+  hack: role("L5", "passive-read-only", true,
     [".Nilo/runtime/security/**", ".Nilo/runtime/findings/**"],
     ["product writes", "fix implementation", "commit", "push", "unapproved active test"],
-    "Ejecuta discovery pasivo o una prueba activa autorizada y sólo repite el mismo retest seguro."),
+    "Ataca como un adversario real: discovery pasivo o una prueba activa autorizada en el Human-Gate, y sólo repite el mismo retest seguro."),
 });
 
 function role(classification, defaultAccess, delegable, primary, forbidden, contract) {
@@ -55,10 +55,14 @@ export const ROLE_IDS = Object.freeze(Object.keys(ROLE_CATALOG));
  * `product-designer` pasa a `ui-ux` en 14.0.0 (R1): especificaba y entregaba un
  * contrato a otro rol, así que lo que se ve lo terminaba escribiendo el
  * developer. El agente UI/UX diseña e implementa.
+ *
+ * `security-adversary` pasa a `hack` en 14.0.0 (R3): el mismo contrato L5, con la
+ * prueba activa autorizada en el Human-Gate y sin el recibo sellado de 24 h.
  */
-export const RETIRED_ROLE_IDS = Object.freeze(["frontend-developer", "plan-maintainer", "harness-maintainer", "architect", "skill-curator", "product-designer"]);
+export const RETIRED_ROLE_IDS = Object.freeze(["frontend-developer", "plan-maintainer", "harness-maintainer", "architect", "skill-curator", "product-designer",
+  "security-adversary"]);
 export const RETIRED_ROLE_REPLACEMENT = Object.freeze({ "frontend-developer": "developer", "plan-maintainer": "planner", "harness-maintainer": "developer",
-  architect: "planner", "skill-curator": "planner", "product-designer": "ui-ux" });
+  architect: "planner", "skill-curator": "planner", "product-designer": "ui-ux", "security-adversary": "hack" });
 
 /**
  * Roles que trabajan una unit de código (`kind: code`): su ciclo `code:run`, su
@@ -131,7 +135,7 @@ export const ROLE_REASONING_TIER = Object.freeze({
   auditor: "standard",
   debugger: "standard",
   "ui-ux": "max",
-  "security-adversary": "max",
+  hack: "max",
 });
 
 /** De menor a mayor: el orden con el que se comparan. */
@@ -367,7 +371,7 @@ export const ROLE_ESCALATION = Object.freeze({
   "ui-ux": CODE_ESCALATION,
   auditor: `en una auditoría de código, el FAIL con su \`failure_class\` (\`AMBIGUOUS_REQUIREMENT\`, \`ARCHITECTURAL_CONFLICT\` o \`CROSS_MODULE_REGRESSION\`); ${BLOCKED_RESULT}`,
   debugger: "cierra la sesión sin arreglo (`nilo code:run:debug --outcome FAILED`) con el diagnóstico",
-  "security-adversary": BLOCKED_RESULT,
+  hack: BLOCKED_RESULT,
 });
 
 const QUESTION_FORMAT = [

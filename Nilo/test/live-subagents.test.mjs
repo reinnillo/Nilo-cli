@@ -29,7 +29,7 @@ function runHook(root, input) {
 
 test("el rol de un subagente sale de su tipo: nilo-<rol> es <rol>, cualquier otro se muestra tal cual", () => {
   assert.equal(subagentRole("nilo-developer"), "developer");
-  assert.equal(subagentRole("nilo-security-adversary"), "security-adversary");
+  assert.equal(subagentRole("nilo-hack"), "hack");
   assert.equal(subagentRole("Explore"), "Explore");
   assert.equal(subagentRole("nilo-"), "nilo-");
   assert.equal(subagentRole(""), null);

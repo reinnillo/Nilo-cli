@@ -12,10 +12,12 @@ No existen perfiles por proveedor: los consumidores usan el prompt canónico.
 `roles:doctor` exige igualdad exacta de conjuntos y comprueba que cada profile referencia su prompt. Una
 sesión con matriz incompleta queda `READ_ONLY`. `orchestrator` es la sesión principal, de principio a fin; los demás son delegables.
 
-Roles 14.0: orchestrator, planner, ui-ux, developer, auditor, debugger y security-adversary. El planner
+Roles 14.0: orchestrator, planner, ui-ux, developer, auditor, debugger y hack. El planner
 absorbió al architect: investiga, propone las alternativas técnicas y fija el alcance. Las skills son del proveedor.
 El agente UI/UX sustituye al product-designer: es dueño de todo lo que ve el usuario, lo diseña y lo implementa
 (`kind: code`), con el mismo ciclo de código que el developer.
+El agente hack sustituye al security-adversary: el mismo contrato L5, y su prueba activa la autoriza el propietario
+en el Human-Gate, sin recibo.
 
 ## Modelos
 
@@ -26,7 +28,7 @@ El rol fija su tier y la unit lo puede bajar; el orchestrator no elige modelo.
 | orchestrator (sesión principal) | Opus 5.5 high | — |
 | planner, auditor, debugger | Opus 5.5 high | Opus 5.5 medium |
 | developer | Opus 5.5 high | Sonnet 5.5 medium |
-| ui-ux, security-adversary | Opus 5.5 max | — |
+| ui-ux, hack | Opus 5.5 max | — |
 
 Una tarea es básica cuando la unit tiene ruta `execution` (código acotado a un módulo, aceptación por comando,
 especificación inequívoca y sin decisión de arquitectura), no entrega un informe y su riesgo no es `high`,

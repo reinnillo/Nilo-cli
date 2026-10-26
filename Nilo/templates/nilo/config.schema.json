@@ -460,7 +460,7 @@
           "const": "passive-read-only"
         },
         "active_test_authorization": {
-          "const": "owner-objective-environment-targets-expiry-rollback"
+          "const": "owner-human-gate"
         },
         "grants_automatic_permission": {
           "const": false

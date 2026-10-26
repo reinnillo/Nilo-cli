@@ -271,7 +271,7 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   // El subagente pide su propio contexto: el orchestrator no le copia el suyo.
   const briefCommand = id !== undefined && BRIEF_ROLES.includes(role) ? `nilo brief --role ${role} --id ${id}` : null;
   const delegationId = randomUUID();
-  const launchPrompt = subagentLaunchPrompt({ role, id, planningContext, block, briefCommand, objective, agentId, delegationId, item });
+  const launchPrompt = subagentLaunchPrompt({ role, id, planningContext, block, briefCommand, objective, agentId, delegationId });
   const delegation = {
     schema_version: "1.0.0",
     delegation_id: delegationId,
@@ -366,14 +366,13 @@ function delegationBlocked(session, { id, planningContext }) {
  * claim del mismo rol choca. Aquí están todos los valores que lo forman, así
  * que el prompt lo da entero junto con la identidad con la que registra.
  */
-function subagentLaunchPrompt({ role, id, planningContext, block = null, briefCommand, objective, agentId, delegationId, item }) {
+function subagentLaunchPrompt({ role, id, planningContext, block = null, briefCommand, objective, agentId, delegationId }) {
   const opening = `${SUBAGENT_MARKER.replace("<rol>", role)} ${id ?? (block ? `del bloque ${block.ref}` : `del planning-context ${planningContext}`)}.`;
-  const authorization = role === "security-adversary" && item?.security?.mode === "active" ? " --security-authorization PATH" : "";
   const register = `Registra con \`--agent-id ${agentId} --delegation-id ${delegationId}\` y el claim_id que devuelva.`;
   const claim = block
     ? ` Antes de nada reclama el bloque tú: \`nilo claim --block ${block.ref} --owner ${agentId} --role ${role}\`. ${register}`
     : id === undefined ? ""
-      : ` Antes de nada reclama la unit tú: \`nilo claim --id ${id} --owner ${agentId} --role ${role}${authorization}\`. ${register}`;
+      : ` Antes de nada reclama la unit tú: \`nilo claim --id ${id} --owner ${agentId} --role ${role}\`. ${register}`;
   const context = block
     ? ` Contexto: ${block.units.map((unit) => `\`nilo brief --role ${role} --id ${unit}\``).join(", ")}.`
     : briefCommand ? ` Contexto: \`${briefCommand}\`.` : "";

@@ -22,7 +22,7 @@ const TABLE = {
   planeacion: { roles: ["planner"], kind: "general", deliverable: "report" },
   diseno: { roles: ["ui-ux", "planner"], kind: "general", deliverable: "report" },
   desarrollo: { roles: ["developer", "ui-ux"], kind: "code", deliverable: "code" },
-  verificacion: { roles: ["auditor", "security-adversary", "debugger"], kind: "general", deliverable: "report" },
+  verificacion: { roles: ["auditor", "hack", "debugger"], kind: "general", deliverable: "report" },
   entrega: { roles: ["planner"], kind: "general", deliverable: "report" },
 };
 

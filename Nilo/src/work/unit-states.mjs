@@ -94,7 +94,7 @@ export function isAssignedGeneralAuditor(item) {
 
 /** ¿Ejecuta este rol la unit? El que la reclama en READY: su rol asignado o, sin él, un ejecutor general. */
 function executes(item, role) {
-  if (role === "security-adversary") return item.risk === "l5" && item.security?.phase === "discovery";
+  if (role === "hack") return item.risk === "l5" && item.security?.phase === "discovery";
   if (item.assigned_role) return role === item.assigned_role;
   return UNASSIGNED_EXECUTORS.includes(role);
 }
@@ -124,7 +124,7 @@ export function claimRule(item, role, { decided = false } = {}) {
   const status = item.status;
   if (status === "READY" || status === "IN_PROGRESS") return executes(item, role);
   if (status === "AWAITING_AUDIT") return role === "auditor" ? "independent-auditor" : false;
-  if (status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
+  if (status === "AWAITING_SECURITY_RETEST") return role === "hack";
   if (status === "BLOCKED") return role === "debugger" || role === "orchestrator" || (decided && executes(item, role));
   return false;
 }
@@ -132,10 +132,10 @@ export function claimRule(item, role, { decided = false } = {}) {
 /** Quién puede registrar un resultado sobre la unit desde su estado. */
 export function recordRule(item, role) {
   const status = item.status;
-  if (status === "IN_PROGRESS") return UNASSIGNED_EXECUTORS.includes(role) || role === "debugger" || role === "security-adversary"
+  if (status === "IN_PROGRESS") return UNASSIGNED_EXECUTORS.includes(role) || role === "debugger" || role === "hack"
     || (role === "auditor" && isAssignedGeneralAuditor(item));
   if (status === "AWAITING_AUDIT") return role === "auditor";
-  if (status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
+  if (status === "AWAITING_SECURITY_RETEST") return role === "hack";
   if (status === "BLOCKED") return role === "debugger" || role === "orchestrator";
   return false;
 }

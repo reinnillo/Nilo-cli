@@ -37,7 +37,6 @@ import { auditFlash, briefFlash, commitFlash, deliverFlash, deployFlash, listFla
 import { collectMetrics } from "#runtime/metrics";
 import { acceptFindingLimitation, createFinding, listFindings, resolveFinding, verifyFindings } from "#governance/findings";
 import { addQualityValidation, listQualityValidations, removeQualityValidation } from "#quality/quality-validations";
-import { createSecurityAuthorization, verifySecurityAuthorization } from "#governance/security";
 import { uninstallGenerated } from "#install/uninstall";
 import { VERSION } from "#core/version";
 import { qualityDoctor } from "#quality/quality-doctor";
@@ -265,7 +264,7 @@ Uso:
     No regenera el índice mientras el almacén tenga algo cambiado por fuera de sus comandos (WORK-STORE-OUT-OF-BAND).
     Nilo hace la sincronización de plan, propagación, archivo y regeneración de vistas automáticamente al terminar una unit; estos comandos sólo diagnostican o recuperan excepciones.
   nilo work:search --query TEXT [--project PATH]
-  nilo claim --id ID --owner OWNER --role ROLE [--ttl SECONDS] [--security-authorization PATH]
+  nilo claim --id ID --owner OWNER --role ROLE [--ttl SECONDS]
   nilo claim --block INITIATIVE/B-000 --owner OWNER --role auditor [--ttl SECONDS]
     Toma entero un bloque que se audita por bloque: un claim de auditor con el mismo claim_id en cada unit sin
     cerrar, o ninguno (BLOCK-CLAIM-REFUSED nombra la unit y el motivo). Quien entregó parte de una no lo toma.
@@ -399,10 +398,6 @@ Uso:
     Lo usa un auditor independiente con su claim vivo de la unit: retest auditor PASS del candidato corregido
     y evidencia nueva. Mientras un DIRECT-CANDIDATE siga abierto, la auditoría no da PASS y la unit no llega a DONE.
   nilo finding:accept-limitation --id ID --finding-id ID [--approved-by OWNER] --reason TEXT --evidence PATH --apply
-  nilo security:authorize --id ID --authorized-by AGENT --objective TEXT --environment ID --target TARGET --rollback TEXT --expires-at ISO
-    Una prueba activa actua sobre un entorno: exige que el propietario la haya autorizado en el Human-Gate
-    de la initiative (pregunta authorization respondida Autorizar). Sin ella, Nilo la anade y espera; el resto sigue.
-  nilo security:verify --security-authorization PATH [--id ID]
   nilo code:unit:validate --unit PATH [--project PATH]
   nilo external:contract:record --contract PATH [--project PATH]
   nilo external:contract:show --id ID [--project PATH]
@@ -649,6 +644,8 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "--skill-id": `${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
 }, "14.0.0": {
   "agents:profiles:sync": "los perfiles nativos .claude/agents/nilo-<rol>.md los instalan init y nilo upgrade --apply, y los repone nilo agents:integration --apply",
+  ...Object.fromEntries(["security:authorize", "security:verify", "--security-authorization", "--authorized-by", "--environment", "--expires-at", "--target"].map((name) => [name,
+    "la prueba activa del agente hack la autoriza el propietario en el Human-Gate de la initiative, sin recibo: su claim (nilo claim --role hack) la exige y, si falta, Nilo añade la pregunta y la unit espera"])),
 } });
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
@@ -662,7 +659,7 @@ function retired(name) {
 function parseArgs(args) {
   const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
   if (RETIRED.has(command)) throw retired(command);
-  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], securitySurfaces: [], targets: [], dependsOn: [] };
+  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], securitySurfaces: [], dependsOn: [] };
   for (let index = command === "help" ? 0 : 1; index < args.length; index += 1) {
     const arg = args[index];
     if (Object.hasOwn(BOOLEAN_FLAGS, arg)) options[BOOLEAN_FLAGS[arg]] = true;
@@ -735,7 +732,6 @@ function parseArgs(args) {
     else if (arg === "--check-results") options.checkResults = args[++index];
     else if (arg === "--diagnosis") options.diagnosis = args[++index];
     else if (arg === "--scope-authorization") options.scopeAuthorization = args[++index];
-    else if (arg === "--target") { const value = args[++index]; options.target = value; options.targets.push(value); }
     else if (arg === "--kind") options.kind = args[++index];
     else if (arg === "--deterministic") (options.profile ??= {}).deterministic = args[++index];
     else if (arg === "--ambiguity") (options.profile ??= {}).ambiguity = args[++index];
@@ -770,7 +766,6 @@ function parseArgs(args) {
     else if (arg === "--evidence") options.evidence.push(args[++index]);
     else if (arg === "--head") options.head = args[++index];
     else if (arg === "--diff-project") throw retired("--diff-project");
-    else if (arg === "--environment") options.environment = args[++index];
     else if (arg === "--backup") options.backup = args[++index];
     else if (arg === "--tokens") options.tokens = Number(args[++index]);
     else if (arg === "--cost") options.cost = Number(args[++index]);
@@ -786,10 +781,8 @@ function parseArgs(args) {
     else if (arg === "--surface") options.securitySurfaces.push(args[++index]);
     else if (arg === "--rollback") options.rollback = args[++index];
     else if (arg === "--safe-test") options.safeTest = args[++index];
-    else if (arg === "--security-authorization") options.securityAuthorization = args[++index];
-    else if (arg === "--authorized-by") options.authorizedBy = args[++index];
+    else if (["--security-authorization", "--authorized-by", "--environment", "--expires-at", "--target"].includes(arg)) throw retired(arg);
     else if (arg === "--objective") options.objective = args[++index];
-    else if (arg === "--expires-at") options.expiresAt = args[++index];
     else if (arg === "--command") options.command = args[++index];
     else if (arg === "--detail") options.detail = args[++index];
     else if (arg === "--output-file") options.outputFile = args[++index];
@@ -1489,18 +1482,6 @@ export async function runCli(args) {
 
   if (command === "finding:accept-limitation") {
     printJson(await acceptFindingLimitation(options));
-    return;
-  }
-
-  if (command === "security:authorize") {
-    printJson(await createSecurityAuthorization(options));
-    return;
-  }
-
-  if (command === "security:verify") {
-    const report = await verifySecurityAuthorization(options.project, options.securityAuthorization, options);
-    printJson(report);
-    if (!report.ok) process.exitCode = 1;
     return;
   }
 

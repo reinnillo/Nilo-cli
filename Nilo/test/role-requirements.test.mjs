@@ -45,16 +45,16 @@ test("kind=code deriva auditor con cualquier riesgo, y sólo bloquea cuando hay 
   assert.equal(requiredRoleStatus({ ...unit, risk: "high" }, { events: [] })[0].reason, "riesgo high exige auditoria independiente");
 });
 
-test("l5 deriva security-adversary y la superficie del write-set lo justifica", () => {
+test("l5 deriva hack y la superficie del write-set lo justifica", () => {
   const generic = requiredRolesFor({ risk: "l5", write_set: ["src/**"] });
-  assert.deepEqual(generic.map((entry) => entry.role), ["auditor", "security-adversary"]);
-  assert.equal(generic.find((entry) => entry.role === "security-adversary").reason, "riesgo l5");
+  assert.deepEqual(generic.map((entry) => entry.role), ["auditor", "hack"]);
+  assert.equal(generic.find((entry) => entry.role === "hack").reason, "riesgo l5");
 
   const scoped = requiredRolesFor({ risk: "l5", write_set: ["src/auth/session.ts"] });
-  assert.match(scoped.find((entry) => entry.role === "security-adversary").reason, /superficie de seguridad declarada/);
+  assert.match(scoped.find((entry) => entry.role === "hack").reason, /superficie de seguridad declarada/);
 
   // Fuera de l5 no aparece, aunque el write-set sea de seguridad: se decidio que
-  // security-adversary no entra en el desarrollo diario.
+  // hack no entra en el desarrollo diario.
   assert.deepEqual(names({ risk: "high", write_set: ["src/auth/session.ts"] }), ["auditor"]);
 });
 
@@ -93,9 +93,9 @@ test("un rol derivado se satisface participando, no declarandose", async (t) => 
   assert.equal(afterAuditor.ok, true);
 });
 
-test("una unit l5 que nunca paso por security-adversary no llega a DONE", async (t) => {
+test("una unit l5 que nunca paso por hack no llega a DONE", async (t) => {
   const data = await fixture("cierre-l5"); t.after(data.cleanup);
-  // Nada obliga hoy a que security-adversary mire una unit l5: `allowedRole` le
+  // Nada obliga hoy a que hack mire una unit l5: `allowedRole` le
   // permite reclamarla, pero no impide que developer haga el trabajo y el
   // auditor la apruebe. Asi, un l5 podia cerrarse sin adversario. Sin `close`
   // (9.0.0), el PASS del auditor es el paso que la llevaria a DONE.
@@ -112,7 +112,7 @@ test("una unit l5 que nunca paso por security-adversary no llega a DONE", async 
 
   await claimWorkItem({ project: data.root, id: "UNIT-L5", owner: "aud", role: "auditor", ttlSeconds: 60 });
   await assert.rejects(() => recordHistory({ project: data.root, id: "UNIT-L5", role: "auditor", outcome: "PASS",
-    runId: "aud-1", agentId: "aud", evidence: [] }), /^Error: DONE-REQUIRED-ROLE-MISSING: UNIT-L5 no llega a DONE sin security-adversary/);
+    runId: "aud-1", agentId: "aud", evidence: [] }), /^Error: DONE-REQUIRED-ROLE-MISSING: UNIT-L5 no llega a DONE sin hack/);
   assert.notEqual((await getWorkItem(data.root, "UNIT-L5")).item.status, "DONE");
 });
 
@@ -177,8 +177,8 @@ test("work:list y el cierre responden lo mismo sobre el auditor", () => {
   // Pero terminar no exime si el candidato existio.
   assert.deepEqual(estado({ ...item, status: "DONE" }, conDeveloper), [["auditor", "REQUIRED"]]);
 
-  // security-adversary no es condicional: no depende de que haya candidato.
+  // hack no es condicional: no depende de que haya candidato.
   const l5 = requiredRoleStatus({ risk: "l5", status: "READY", write_set: ["src/auth/**"] }, null);
-  assert.deepEqual(l5.map((entry) => [entry.role, entry.status]), [["auditor", "CONDITIONAL"], ["security-adversary", "REQUIRED"]]);
-  assert.equal(l5.find((entry) => entry.role === "security-adversary").condition, undefined);
+  assert.deepEqual(l5.map((entry) => [entry.role, entry.status]), [["auditor", "CONDITIONAL"], ["hack", "REQUIRED"]]);
+  assert.equal(l5.find((entry) => entry.role === "hack").condition, undefined);
 });

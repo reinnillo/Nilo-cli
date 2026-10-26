@@ -20,7 +20,7 @@ import { addAuthorizedWorkItem } from "./planning.mjs";
  * que gobierna el run.
  */
 export const UNIT = "UNIT-DONE";
-export const ACTORS = { developer: "dev-a", auditor: "aud-a", debugger: "dbg-a", orchestrator: "orq-a", planner: "plan-a", "security-adversary": "sec-a" };
+export const ACTORS = { developer: "dev-a", auditor: "aud-a", debugger: "dbg-a", orchestrator: "orq-a", planner: "plan-a", "hack": "sec-a" };
 export const BASES = new Map();
 
 export const CODE_UNIT = Object.freeze({
@@ -47,15 +47,15 @@ export function gitIn(root, args) {
 export const ejecuta = ({ exitCode = 0, stderr = "" } = {}) => async () => ({ exit_code: exitCode, stdout: exitCode ? "" : "ok", stderr,
   started_at: new Date().toISOString(), finished_at: new Date().toISOString(), enforcement: null });
 
-/** Unit L5 que corrige una vulnerabilidad: tras el PASS del auditor espera el retest del security-adversary. */
+/** Unit L5 que corrige una vulnerabilidad: tras el PASS del auditor espera el retest del hack. */
 export const RETEST_L5 = Object.freeze({ risk: "l5", security: { securityMode: "passive", securityPhase: "mitigation-retest",
   securitySurfaces: ["auth"], rollback: "Revertir el commit candidato del helper", safeTest: "node --version" } });
 
 /**
- * Unit general L5 de descubrimiento (#62): sólo el security-adversary trabaja, sin
+ * Unit general L5 de descubrimiento (#62): sólo el hack trabaja, sin
  * write_set, así que nunca hay candidato que auditar.
  */
-export const DISCOVERY_L5 = Object.freeze({ kind: "general", risk: "l5", writeSet: [], assignedRole: "security-adversary",
+export const DISCOVERY_L5 = Object.freeze({ kind: "general", risk: "l5", writeSet: [], assignedRole: "hack",
   security: { securityMode: "passive", securityPhase: "discovery", securitySurfaces: ["auth"],
     rollback: "No hay mutacion; retirar evidencia temporal local", safeTest: "node --version" } });
 
@@ -185,8 +185,8 @@ export async function ejecutar(root, command) {
       decision: "Se mantiene el contrato: el diagnóstico apunta a la implementación, no a la unit" });
   }
   if (name === "history:record") {
-    // El auditor juzga y el security-adversary prueba sin write_set: ninguno entrega contenido.
-    if (!["auditor", "security-adversary"].includes(flags.role)) { await escribir(root, "entrega"); commitearSiHaceFalta(root); }
+    // El auditor juzga y el hack prueba sin write_set: ninguno entrega contenido.
+    if (!["auditor", "hack"].includes(flags.role)) { await escribir(root, "entrega"); commitearSiHaceFalta(root); }
     // Lo mismo que hace la CLI: la regla del ciclo de código va antes del registro (C3).
     return recordRoleOutcome({ project: root, id: flags.id, role: flags.role, outcome: flags.outcome.split("|")[0],
       agentId: flags["agent-id"], runId: `entrega-${Date.now()}`, evidence: ["entrega registrada por el conductor"] });

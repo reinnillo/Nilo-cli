@@ -101,3 +101,30 @@ test("upgrade reasigna al planner, quita el prompt y el perfil generado del arch
   await applyUpgrade({ project: data.root, apply: true });
   assert.equal(await readFile(generated, "utf8"), "---\nname: nilo-architect\n---\nMío.\n");
 });
+
+// 14.0.0 (R1, R3): el product-designer pasa al agente UI/UX y el security-adversary
+// al hack. upgrade reasigna sus units y retira su prompt y el perfil nativo que generó Nilo.
+for (const [role, successor] of [["product-designer", "ui-ux"], ["security-adversary", "hack"]]) {
+  test(`upgrade reasigna las units del ${role} al ${successor} y retira su prompt y su perfil generado`, async (t) => {
+    const data = await fixture(role); t.after(data.cleanup);
+    assert.equal(RETIRED_ROLE_REPLACEMENT[role], successor);
+    assert.ok(ROLE_IDS.includes(successor));
+    const location = (await unitLocations(data.root)).get("UNIT-R");
+    const unitPath = join(data.root, ".Nilo", "work", location.relative_path);
+    await writeFile(unitPath, JSON.stringify({ ...JSON.parse(await readFile(unitPath, "utf8")), assigned_role: role }, null, 2));
+    const prompt = join(data.root, ".Nilo", "prompts", `${role}.md`);
+    await writeFile(prompt, `# ${role}\n`);
+    const agents = join(data.root, ".claude", "agents");
+    const generated = join(agents, `nilo-${role}.md`);
+    await writeFile(generated, (await readFile(join(agents, "nilo-planner.md"), "utf8")).replaceAll("planner", role));
+    await withoutJournal(data.root);
+
+    await applyUpgrade({ project: data.root, apply: true });
+    assert.equal((await getWorkItem(data.root, "UNIT-R")).item.assigned_role, successor);
+    assert.equal(await exists(prompt), false, "el prompt del rol retirado sale");
+    assert.equal(await exists(generated), false, "el perfil que generó Nilo sale");
+    assert.ok(await exists(join(agents, `nilo-${successor}.md`)), "el sucesor tiene su perfil nativo");
+    assert.equal((await roleMatrixDoctor(data.root)).ok, true);
+    await assert.rejects(() => claimWorkItem({ project: data.root, id: "UNIT-R", owner: "x", role, ttlSeconds: 60 }), retired(role));
+  });
+}

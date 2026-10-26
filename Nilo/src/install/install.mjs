@@ -116,7 +116,7 @@ export const CANONICAL_CONFIG = Object.freeze({
   securityAdversary: Object.freeze({
     classification: "L5",
     default_mode: "passive-read-only",
-    active_test_authorization: "owner-objective-environment-targets-expiry-rollback",
+    active_test_authorization: "owner-human-gate",
     grants_automatic_permission: false,
     follow_up: "RELATED-FOLLOW-UP",
   }),
@@ -277,11 +277,6 @@ export async function buildInstallPlan({
         kind: "harness",
       },
       { path: join(root, ".Nilo", "schema", "finding-verification.schema.json"), content: await renderTemplate("nilo/finding-verification.schema.json", context), kind: "harness" },
-      {
-        path: join(root, ".Nilo", "schema", "security-authorization.schema.json"),
-        content: await renderTemplate("nilo/security-authorization.schema.json", context),
-        kind: "harness",
-      },
       {
         path: join(root, ".Nilo", "schema", "knowledge.schema.json"),
         content: await renderTemplate("nilo/knowledge.schema.json", context),

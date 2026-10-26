@@ -54,13 +54,13 @@ proyecto en cada sesión y evita que el contexto global quede fijado accidentalm
 La migración es compatible con config 1.0–1.3. Para activar límites explícitos agregue `quality.scheduler`
 y `quality.evidence`; el runtime conserva artefactos detallados por los días declarados sin borrar receipts.
 
-## L5 security-adversary
+## L5 hack
 
-`security-adversary` es un rol adversarial autorizado de impacto L5. L5 informa riesgo, alcance,
+`hack` (antes `security-adversary`) es un rol adversarial autorizado de impacto L5. L5 informa riesgo, alcance,
 validación y rollback; no concede permisos automáticos ni bloquea por sí mismo.
 
 - Modo predeterminado: lectura sobre código local, fixtures o entornos locales controlados.
-- Pruebas activas: requieren recibo vigente del propietario con objetivo, entorno, targets y rollback.
+- Pruebas activas: las autoriza el propietario en el Human-Gate de la initiative (desde 14.0.0 no hay recibo de 24 h).
 - Prohibido por iniciativa propia: producción, terceros, DNS, pagos, secretos, datos reales e
   infraestructura externa.
 - No implementa fixes, no hace commits y no altera producto.

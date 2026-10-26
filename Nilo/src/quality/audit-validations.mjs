@@ -8,7 +8,7 @@ import { resolveOperationCwd } from "#execution/operation-cwd";
  *
  * - `unit` para todo riesgo salvo `docs`: la suite del proyecto.
  * - `integration` desde `high`.
- * - `l5` añade el security-adversary, que no es una categoría sino un rol.
+ * - `l5` añade el hack, que no es una categoría sino un rol.
  *
  * Una categoría exigida sin validación registrada no detiene nada: es un
  * seguimiento del bloque que encauza el planner. Nilo no inventa comandos.

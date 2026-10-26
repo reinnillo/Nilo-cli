@@ -169,7 +169,6 @@ export function harnessPaths(root) {
     findingEvidence: join(harness, "runtime", "finding-evidence"),
     validationEvidence: join(harness, "runtime", "quality", "evidence"),
     security: join(harness, "runtime", "security"),
-    securityAuthorizations: join(harness, "runtime", "security", "authorizations"),
     agents: join(harness, "runtime", "agents"),
     recovery: join(harness, "runtime", "recovery"),
     locks: join(harness, "runtime", "locks"),

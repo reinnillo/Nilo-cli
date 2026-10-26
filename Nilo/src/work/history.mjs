@@ -50,12 +50,12 @@ function destination(item, role, outcome, counters) {
     if (outcome !== "COMPLETED" && outcome !== "BLOCKED") throw new Error("debugger solo diagnostica COMPLETED o BLOCKED");
     return outcome === "COMPLETED" ? "READY" : "BLOCKED";
   }
-  // El security-adversary prueba sin write_set: no entrega candidato, así que no
+  // El hack prueba sin write_set: no entrega candidato, así que no
   // hay nada que auditar tras él, ni en discovery ni en el retest (#62). Sólo
   // un rol de CANDIDATE_ROLES lleva la unit a AWAITING_AUDIT.
-  if (role === "security-adversary") {
+  if (role === "hack") {
     if (outcome === "BLOCKED") return "BLOCKED";
-    if (outcome !== "COMPLETED") throw new Error("security-adversary sólo puede devolver COMPLETED o BLOCKED");
+    if (outcome !== "COMPLETED") throw new Error("hack sólo puede devolver COMPLETED o BLOCKED");
     return "DONE";
   }
   if (role === "orchestrator") {
@@ -103,7 +103,7 @@ async function runOwnedTransition(root, run, item, role, outcome, to) {
  * porque la comprueba quien escribe la transición:
  *
  *   - un hallazgo DIRECT-CANDIDATE abierto: el defecto sigue en la entrega;
- *   - un rol obligatorio que no participó (el security-adversary de una l5),
+ *   - un rol obligatorio que no participó (el hack de una l5),
  *     contando el evento que se va a registrar (`role`).
  */
 export async function finishBlockers(root, item, history, role, { resolving = [] } = {}) {
@@ -224,7 +224,7 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
     const timing = runtimeTiming(claim.acquired_at);
     const operationType = role === "auditor" ? "auditor_analysis"
       : role === "orchestrator" ? "orchestration"
-        : role === "security-adversary" ? "security"
+        : role === "hack" ? "security"
           : role;
     const event = {
       event_id: `${runId}:${role}:${outcome}`,

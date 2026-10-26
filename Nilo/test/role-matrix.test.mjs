@@ -55,7 +55,7 @@ const APPROVED_MODEL_MATRIX = {
   debugger: { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
   planner: { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
   "ui-ux": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
-  "security-adversary": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
+  "hack": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
 };
 
 // En una tarea básica: Sonnet medium el developer, Opus medium planner, auditor y
@@ -67,7 +67,7 @@ const APPROVED_BASIC_MATRIX = {
   debugger: { claude: ["opus", "medium"], codex: ["gpt-5.6-sol", "medium"] },
   planner: { claude: ["opus", "medium"], codex: ["gpt-5.6-sol", "medium"] },
   "ui-ux": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
-  "security-adversary": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
+  "hack": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
 };
 
 test("el perfil declara modelo y razonamiento para los 7 roles en claude y codex", async () => {
@@ -167,7 +167,7 @@ test("roles desconocidos, incluso con sufijo maintainer, no pueden reclamar trab
 
 test("migración completa una matriz legacy incompleta y luego es idempotente", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  const retained = new Set(["product-designer", "frontend-developer", "security-adversary"]);
+  const retained = new Set(["product-designer", "frontend-developer", "hack"]);
   for (const role of ROLE_IDS) {
     if (!retained.has(role)) {
       await rm(join(data.root, ".Nilo", "prompts", `${role}.md`), { force: true });
@@ -340,7 +340,7 @@ test("el auditor nunca queda por debajo del trabajo que juzga", () => {
   assert.deepEqual(pick(providerRoleProfile("claude", "auditor", { ...basic, floor: auditFloor([basic, standard]) })), ["opus", "high", "standard"]);
   assert.equal(providerRoleProfile("claude", "auditor", { ...basic, floor: "standard" }).tier_reason, undefined);
   // El trabajo de un rol de máximo esfuerzo se juzga en max, aunque la unit sea básica.
-  for (const role of ["ui-ux", "security-adversary"]) {
+  for (const role of ["ui-ux", "hack"]) {
     const floor = auditFloor([basic, { ...basic, assigned_role: role }]);
     assert.equal(floor, "max", role);
     const profile = providerRoleProfile("claude", "auditor", { ...basic, floor });

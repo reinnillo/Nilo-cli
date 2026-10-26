@@ -52,6 +52,8 @@ export const RETIRED_HARNESS_FILES = Object.freeze([
     .map((name) => `.Nilo/schema/${name}.schema.json`),
   ".Nilo/guides/certification.md",
   ".Nilo/guides/provisioning.md",
+  // 14.0.0 (R3): la prueba activa se autoriza en el Human-Gate, sin recibo sellado.
+  ".Nilo/schema/security-authorization.schema.json",
 ]);
 
 const normalized = (path) => path.replaceAll("\\", "/");

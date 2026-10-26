@@ -30,7 +30,7 @@ test("monta harness sin sembrar documentación humana vacía", async (t) => {
   assert.ok(result.created.includes(".Nilo/config.json"));
   assert.ok(result.created.includes(".Nilo/ownership.json"));
   assert.ok(result.created.includes(".Nilo/UPGRADES.md"));
-  assert.ok(result.created.includes(".Nilo/prompts/security-adversary.md"));
+  assert.ok(result.created.includes(".Nilo/prompts/hack.md"));
   assert.ok(result.created.includes(".Nilo/schema/work-item.schema.json"));
   assert.ok(result.created.includes(".Nilo/schema/code-unit.schema.json"));
   assert.ok(result.created.includes(".Nilo/schema/knowledge.schema.json"));
