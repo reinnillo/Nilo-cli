@@ -59,7 +59,7 @@ test("la statusline guarda la ventana y el uso reales y el hook los lleva a next
   const statusline = join(data.root, ".Nilo", "hooks", "claude-statusline.mjs");
   const painted = await runScript(statusline, statuslineInput("sesion-real"), { NO_COLOR: "1" });
   assert.equal(painted.error, null, "una statusline rota estorbaría la sesión");
-  assert.equal(painted.stdout, "Nilo {orchestrator}\nctx ▓▓▓▓▓▓░░░░ 18% de 1M · relevo: no");
+  assert.equal(painted.stdout, "Nilo {orchestrator}\nctx ▓▓░░░░░░░░ 18% de 1M · relevo: no");
 
   // La plantilla no traduce nada: el registro es el del módulo, salvo la hora.
   const written = JSON.parse(await readFile(sessionContextPath(data.root, "sesion-real"), "utf8"));

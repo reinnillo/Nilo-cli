@@ -438,8 +438,8 @@ test("el next compacto pesa bastante menos que el completo y conserva el estado"
   assert.equal(estado.next.command, JSON.parse(completo).next.command);
   assert.equal(estado.project, undefined, "sin ruta absoluta");
   assert.equal(estado.authority, undefined, "la precedencia va una vez, en SessionStart");
-  assert.equal(estado.session.policy, undefined);
-  assert.equal(estado.session.action, "CONTINUE");
+  assert.equal(estado.session.note, undefined);
+  assert.equal(estado.session.used_pct, 1);
   const ahorro = 1 - Buffer.byteLength(compacto) / Buffer.byteLength(completo);
   // 0,39 desde 8.0.0: el completo perdió `active.awaiting_owner: null`, que el
   // compacto ya podaba, y el cociente bajó de ~0,404 a ~0,396 sin que el
@@ -447,7 +447,10 @@ test("el next compacto pesa bastante menos que el completo y conserva el estado"
   // 0,37 desde 9.0.0: el completo perdió `active.execution_window` (la ventana de
   // propuesta y aprobación que 9.0.0 retira), que el compacto ya podaba: el
   // cociente bajó a ~0,379 sin que el compacto creciera un byte.
-  assert.ok(ahorro >= 0.37, `el compacto sólo ahorra ${Math.round(ahorro * 100)}% (${Buffer.byteLength(compacto)} de ${Buffer.byteLength(completo)} bytes)`);
+  // 0,33 desde 15.0.0 (C1): el completo perdió los umbrales del relevo y su
+  // política (`session.prepare_handoff_pct`, `hand_off_pct`, `action`, `advice`),
+  // que el compacto ya resumía: el cociente bajó a ~0,35 sin que el compacto creciera.
+  assert.ok(ahorro >= 0.33, `el compacto sólo ahorra ${Math.round(ahorro * 100)}% (${Buffer.byteLength(compacto)} de ${Buffer.byteLength(completo)} bytes)`);
   // --full anula el modo agente.
   const forzado = execFileSync(process.execPath, [cli, "next", "--project", data.root, "--full"],
     { encoding: "utf8", env: { ...process.env, NILO_AGENT: "1" } });

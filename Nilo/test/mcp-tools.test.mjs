@@ -130,11 +130,11 @@ test("context mide la sesión del servidor o, sin ella, la última que pintó la
   await record("sesion-vieja", 50, "2026-01-01T00:00:00.000Z");
   await record("sesion-nueva", 12, new Date().toISOString());
   const latest = (await data.call("context", {})).structuredContent;
-  assert.deepEqual([latest.session_id, latest.session_source, latest.used_pct, latest.action], ["sesion-nueva", "latest-statusline", 12, "CONTINUE"]);
+  assert.deepEqual([latest.session_id, latest.session_source, latest.used_pct, latest.action], ["sesion-nueva", "latest-statusline", 12, undefined]);
 
   await record("sesion-servidor", 31, new Date().toISOString());
   const mine = await data.call("context", {});
-  assert.deepEqual([mine.structuredContent.session_source, mine.structuredContent.action], ["env", "HAND-OFF-NOW"]);
-  assert.match(mine.content[0].text, /^contexto 31 % de 1000000 tokens \(statusline\) · HAND-OFF-NOW/);
+  assert.deepEqual([mine.structuredContent.session_source, mine.structuredContent.used_pct], ["env", 31]);
+  assert.match(mine.content[0].text, /^contexto 31 % de 1000000 tokens \(statusline\)$/m);
   assert.equal((await data.call("context", { session_id: "sesion-vieja" })).structuredContent.used_pct, 50);
 });

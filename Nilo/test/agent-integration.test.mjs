@@ -162,14 +162,15 @@ test("agents:integration instala los hooks y la configuración de Codex sin toca
 
   const applied = await syncAgentIntegration({ project: data.root, apply: true });
   assert.match(applied.codex.trust, /proyecto de confianza.*\/hooks/);
-  assert.deepEqual(applied.codex.preserved_hooks.PreToolUse, 1);
+  // Nilo ya no escribe en PreToolUse de Codex (C1, 15.0.0): no lo cuenta, y el hook ajeno sigue abajo.
+  assert.equal(applied.codex.preserved_hooks.PreToolUse, undefined);
   for (let pass = 0; pass < 2; pass += 1) {
     if (pass) await syncAgentIntegration({ project: data.root, apply: true });
     const hooks = JSON.parse(await readFile(hooksPath, "utf8"));
     assert.equal(hooks.otro, true, "lo ajeno del documento se conserva");
     assert.deepEqual(hooks.hooks.PreToolUse[0], foreignHook, "el hook del propietario se conserva");
-    assert.equal(hooks.hooks.PreToolUse.length, 2, `el gate de contexto una sola vez (pase ${pass + 1})`);
-    assert.match(hooks.hooks.PreToolUse[1].hooks[0].command, /context-gate\.mjs/);
+    // Sin límite de contexto (C1, 15.0.0): ningún hook de Nilo en PreToolUse de Codex.
+    assert.equal(hooks.hooks.PreToolUse.length, 1, `sólo el hook del propietario (pase ${pass + 1})`);
     for (const event of ["UserPromptSubmit", "SessionStart", "Stop"]) {
       const relay = hooks.hooks[event].filter((entry) => /codex-relay-hook\.mjs/.test(entry.hooks[0].command));
       assert.equal(relay.length, 1, `el relevo en ${event} una sola vez`);

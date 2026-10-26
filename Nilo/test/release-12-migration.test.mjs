@@ -59,7 +59,8 @@ test("upgrade de 11.0.0: reescribe la integración con el gate y Codex, reinstal
   await applyUpgrade({ project: root, apply: true });
   assert.equal((await agentIntegrationStatus(root)).status, "current");
   const local = JSON.parse(await readFile(join(root, ".claude", "settings.local.json"), "utf8"));
-  assert.ok(local.hooks.PreToolUse.some((entry) => /context-gate\.mjs/.test(entry.hooks[0].command)), "el gate de contexto queda instalado");
+  // Desde 15.0.0 (C1) no hay gate de contexto que instalar.
+  assert.equal(local.hooks.PreToolUse.some((entry) => /context-gate\.mjs/.test(entry.hooks[0].command)), false);
   assert.equal(local.env.NILO_PROVIDER, "claude");
   const codex = JSON.parse(await readFile(join(root, ".codex", "hooks.json"), "utf8"));
   assert.ok(codex.hooks.Stop.some((entry) => /codex-relay-hook\.mjs/.test(entry.hooks[0].command)));

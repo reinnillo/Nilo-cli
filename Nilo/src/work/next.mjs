@@ -921,16 +921,13 @@ function pruneEmpty(value) {
  * El hook lo reinyectaba en cada turno con la ruta absoluta del proyecto, la
  * precedencia y la política de sesión: texto fijo que el agente ya tenía desde
  * el primer turno. Aquí queda sólo el estado; la precedencia y la política las
- * entrega el hook una vez, al abrir sesión y al compactar. El veredicto de
- * contexto conserva la acción y su consejo sólo cuando pide algo distinto de
- * seguir.
+ * entrega el hook una vez, al abrir sesión y al compactar. De la medida de
+ * contexto queda el número y de dónde sale.
  */
 export function compactNext(payload) {
   const { generated_at: _generated, project: _project, authority: _authority, session = {}, ...state } = payload;
   const verdict = session.measured
-    ? { measured: true, used_pct: session.used_pct, window: session.window, source: session.source,
-      window_source: session.window_source, action: session.action,
-      ...(session.action === "CONTINUE" ? {} : { advice: session.advice }) }
+    ? { measured: true, used_pct: session.used_pct, window: session.window, source: session.source, window_source: session.window_source }
     : { measured: false };
   return pruneEmpty({ ...state, session: verdict });
 }

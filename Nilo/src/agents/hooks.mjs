@@ -47,7 +47,6 @@ const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|in
  */
 const CLAUDE = Object.freeze(["claude"]);
 const CODEX = Object.freeze(["codex"]);
-const BOTH = Object.freeze(["claude", "codex"]);
 const HOOKS = Object.freeze([
   // La sesión del orchestrator (S1, 14.0.0): la abre el hook con su session_id, sin session:start.
   { event: "SessionStart", handler: "session", providers: CLAUDE },
@@ -56,8 +55,6 @@ const HOOKS = Object.freeze([
   { event: "UserPromptSubmit", handler: "context", providers: CLAUDE },
   { event: "PreCompact", handler: "context", providers: CLAUDE },
   { event: "PreToolUse", handler: "write", matcher: "Edit|Write|NotebookEdit", providers: CLAUDE },
-  // Límite de contexto (C1, 12.0.0): al 30 % la sesión principal no ejecuta más herramientas.
-  { event: "PreToolUse", handler: "gate", providers: BOTH },
   // Credenciales resueltas (S2, 14.0.0): completa las de un comando de Nilo desde el claim del agent_id.
   { event: "PreToolUse", handler: "credentials", matcher: "Bash", providers: CLAUDE },
   // Identidad Git (G3): antes de git commit, git push y gh.
@@ -104,8 +101,6 @@ export const NEXT_TIME_BUDGET_MS = 10_000;
 const HANDLERS = Object.freeze({
   context: { file: "claude-context-hook.mjs", template: "claude-context-hook.mjs", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5 },
   write: { file: "claude-write-gate.mjs", template: "claude-write-gate.mjs" },
-  // Corre en cada herramienta: sólo carga la medida, no la CLI.
-  gate: { file: "context-gate.mjs", template: "context-gate.mjs", timeout: 10 },
   git: { file: "claude-git-guard.mjs", template: "claude-git-guard.mjs" },
   index: { file: "claude-index-hook.mjs", template: "claude-index-hook.mjs" },
   claim: { file: "claude-claim-hook.mjs", template: "claude-claim-hook.mjs", timeout: 30 },
@@ -150,9 +145,6 @@ export const STOP_HOOK_BLOCK_CAP = 40;
 export function cliEntry() {
   return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "bin", "nilo.mjs");
 }
-
-/** El módulo que carga el hook del límite de contexto: la medida sin la CLI. */
-const gateModule = () => fileURLToPath(new URL("./context-gate.mjs", import.meta.url));
 
 /** Sólo las entradas que Nilo se atribuye; el resto de la configuración es ajeno. */
 function isNiloHook(entry) {
@@ -356,7 +348,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     const template = await readFile(new URL(`../../templates/nilo/${definition.template}`, import.meta.url), "utf8");
     handlers[name] = { path: join(paths.hooks, definition.file),
       content: template.replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "").replaceAll("{{NILO_ARGS}}", JSON.stringify(definition.args ?? [])).replaceAll("{{NILO_MATCH}}", definition.match ?? "")
-        .replaceAll("{{NEXT_TIME_BUDGET_MS}}", String(NEXT_TIME_BUDGET_MS)).replaceAll("{{NILO_GATE}}", gateModule()) };
+        .replaceAll("{{NEXT_TIME_BUDGET_MS}}", String(NEXT_TIME_BUDGET_MS)) };
   }
 
   const local = (await readOptional(paths.local)) ?? {};

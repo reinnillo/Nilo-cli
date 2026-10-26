@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { harnessPaths } from "#core/paths";
-import { CONTEXT_BUDGET, occupiedTokens, safeSessionName, sessionContextPath } from "#agents/session-context";
+import { occupiedTokens, safeSessionName, sessionContextPath } from "#agents/session-context";
 import { liveSubagents } from "#runtime/live-subagents";
 import { updateSessionUsage } from "#runtime/transcript-usage";
 import { subagentSessionTokens } from "#runtime/subagent-metrics";
@@ -92,10 +92,16 @@ function rolesLabel(roles, compact) {
   return rest > 0 ? [entries[0][0], `+${rest}`] : [entries[0][0]];
 }
 
+/**
+ * Desde 15.0.0 (C1) no hay umbral de relevo: la barra es la ventana entera y el
+ * color sólo avisa de que se acerca la compactación del proveedor, que conserva
+ * el estado porque `next` se reinyecta al compactar.
+ */
+const CONTEXT_BANDS = Object.freeze({ yellow: 60, red: 80 });
+
 function barFor(pct) {
-  // La barra llega llena al umbral del relevo: dice cuánto falta para relevar.
-  const filled = Math.max(0, Math.min(10, Math.round((pct / CONTEXT_BUDGET.hand_off_pct) * 10)));
-  const color = pct >= CONTEXT_BUDGET.hand_off_pct ? "red" : pct >= CONTEXT_BUDGET.prepare_handoff_pct ? "yellow" : "green";
+  const filled = Math.max(0, Math.min(10, Math.round(pct / 10)));
+  const color = pct >= CONTEXT_BANDS.red ? "red" : pct >= CONTEXT_BANDS.yellow ? "yellow" : "green";
   return { text: `${"▓".repeat(filled)}${"░".repeat(10 - filled)}`, color };
 }
 

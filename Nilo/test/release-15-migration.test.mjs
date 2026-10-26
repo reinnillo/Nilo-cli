@@ -48,3 +48,18 @@ test("upgrade archiva los flashes en legacy-15, dice cuáles quedaron abiertos y
   await rollbackUpgrade({ project: root, backup: applied.backup, apply: true });
   assert.equal(await readFile(join(root, ".Nilo/work/flash/FLASH-001.json"), "utf8"), ESTADO[".Nilo/work/flash/FLASH-001.json"]);
 });
+
+test("upgrade archiva los mensajes que el límite de contexto retuvo, los dice y retira el hook que negaba herramientas (C1)", async (t) => {
+  const root = await proyecto14(t);
+  const held = { session_id: "s-1", prompts: [{ at: "2026-10-20T10:00:00.000Z", text: "añade el endpoint de saldo" }] };
+  const heldPath = ".Nilo/runtime/relay/held-s-1.json";
+  await mkdir(join(root, ".Nilo", "runtime", "relay"), { recursive: true });
+  await writeFile(join(root, heldPath), JSON.stringify(held), "utf8");
+  await writeFile(join(root, ".Nilo", "hooks", "context-gate.mjs"), "// gate de 14.x\n", "utf8");
+  const preview = await applyUpgrade({ project: root });
+  assert.deepEqual(preview.legacy_15.held_prompts, held.prompts);
+  await applyUpgrade({ project: root, apply: true });
+  assert.equal(await exists(join(root, heldPath)), false);
+  assert.deepEqual(JSON.parse(await readFile(join(root, ".Nilo", "runtime", "legacy-15", "runtime", "relay", "held-s-1.json"), "utf8")), held);
+  assert.equal(await exists(join(root, ".Nilo", "hooks", "context-gate.mjs")), false);
+});

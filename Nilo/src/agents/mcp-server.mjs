@@ -89,8 +89,8 @@ export const MCP_TEXT = Object.freeze({
     ...(result.undelivered.length ? ["sin entregar (árbol de trabajo):", ...result.undelivered.map(scopeLine)] : [])].join("\n"),
   write_check: (result) => `${result.decision}: ${result.path} — ${result.reason}`,
   context: (result) => [result.measured
-    ? `contexto ${result.used_pct} % de ${result.window} tokens (${result.source}) · ${result.action}${result.advice ? ` · ${result.advice}` : ""}`
-    : `contexto sin medir: ${result.policy}`,
+    ? `contexto ${result.used_pct} % de ${result.window} tokens (${result.source})`
+    : `contexto sin medir: ${result.note}`,
     ...(result.placement ? [`unit ${result.unit_id} en ${["phase", "block", "unit"].map((level) => result.placement[level]).join("/")} con ${result.actor_role}`
       + (result.initiative_size ? ` · initiative ${result.placement.initiative}: ${Object.entries(result.initiative_size).map(([level, count]) => `${count} ${level}`).join(", ")}` : "")] : [])].join("\n"),
 });

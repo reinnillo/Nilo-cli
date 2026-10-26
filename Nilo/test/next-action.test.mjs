@@ -173,20 +173,19 @@ test("el veredicto de escritura nunca pregunta: permite o deniega con el motivo"
   }
 });
 
-// El propietario no quiere llegar nunca a la compactación: sobre la ventana
-// real, el relevo se prepara al 20 % y ocurre al 30 % (C2, 6.0.0).
-test("el veredicto de contexto releva al 30 % de la ventana real y dice de dónde sale la medida", () => {
+// C1 (15.0.0): la medida sólo informa. Hasta 14.x relevaba al 30 % de la ventana.
+test("el veredicto de contexto mide sin umbral ni acción, y dice de dónde sale la medida", () => {
   const window = 1_000_000;
   const at = (pct) => contextVerdict({ contextTokens: (pct * window) / 100, contextLimit: window, source: "statusline" });
-  for (const pct of [0, 10, 19]) assert.equal(at(pct).action, "CONTINUE", `${pct} %`);
-  for (const pct of [20, 25, 29]) assert.equal(at(pct).action, "PREPARE-HANDOFF", `${pct} %`);
-  for (const pct of [30, 50, 128]) assert.equal(at(pct).action, "HAND-OFF-NOW", `${pct} %`);
-  const relevo = at(30);
-  assert.equal(relevo.used_pct, 30);
-  assert.equal(relevo.window, window);
-  assert.equal(relevo.source, "statusline");
-  assert.equal(relevo.window_source, undefined, "la ventana sale de la misma fuente");
-  assert.match(relevo.advice, /HANDOFF\.md/);
+  for (const pct of [0, 19, 20, 30, 50, 128]) {
+    const verdict = at(pct);
+    assert.equal(verdict.used_pct, pct);
+    for (const retired of ["action", "advice", "hand_off_pct", "prepare_handoff_pct"]) assert.equal(verdict[retired], undefined, `${pct} % ${retired}`);
+  }
+  const medida = at(30);
+  assert.equal(medida.window, window);
+  assert.equal(medida.source, "statusline");
+  assert.equal(medida.window_source, undefined, "la ventana sale de la misma fuente");
   assert.equal(contextVerdict({ contextTokens: 10, contextLimit: 100 }).source, "explicit");
   assert.equal(contextVerdict({ contextTokens: 10, contextLimit: 100, source: "transcript", windowSource: "env" }).window_source, "env");
   // Sin medición no se inventa un porcentaje.

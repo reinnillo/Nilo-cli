@@ -21,16 +21,17 @@ const strip = (text) => text.replace(/\x1b\[[0-9;]*m/g, "");
 test("para un estado fijo, las dos líneas son exactamente las esperadas, sin color y con color", () => {
   const plain = renderStatusline(STATE, { color: false });
   assert.equal(plain, "Nilo {architect} • creacion-componente-btnSubmint → P-000/B-009/U-000 · Delegar al architect la propuesta de la validación integrada del componente\n"
-    + "ctx ▓▓░░░░░░░░ 7% de 1M · sesión 1.2M tok (sub 340k) · caché 94% · 5h 23% · 7d 41% · relevo: no");
+    + "ctx ▓░░░░░░░░░ 7% de 1M · sesión 1.2M tok (sub 340k) · caché 94% · 5h 23% · 7d 41% · relevo: no");
   const colored = renderStatusline(STATE, { color: true });
   assert.notEqual(colored, plain);
   assert.equal(strip(colored), plain, "el color no cambia el texto");
   assert.match(colored, /\x1b\[1;36mNilo\x1b\[0m/, "Nilo en color de marca");
-  assert.match(colored, /\x1b\[32m▓▓░░░░░░░░\x1b\[0m/, "por debajo del 20 % la barra es verde");
+  assert.match(colored, /\x1b\[32m▓░░░░░░░░░\x1b\[0m/, "lejos de la compactación la barra es verde");
   assert.match(colored, /\x1b\[2mP-000\/B-009\/\x1b\[0m\x1b\[1mU-000\x1b\[0m/, "la ruta atenuada y la unit resaltada");
-  // La barra cambia de color en los umbrales del relevo y se llena al relevar.
-  assert.match(renderStatusline({ ...STATE, context: { pct: 20, window: 1_000_000 } }), /\x1b\[33m▓▓▓▓▓▓▓░░░\x1b\[0m 20%/);
-  assert.match(renderStatusline({ ...STATE, context: { pct: 30, window: 1_000_000 } }), /\x1b\[31m▓▓▓▓▓▓▓▓▓▓\x1b\[0m 30%/);
+  // C1 (15.0.0): sin umbral de relevo, la barra es la ventana entera y el color avisa de la compactación.
+  assert.match(renderStatusline({ ...STATE, context: { pct: 30, window: 1_000_000 } }), /\x1b\[32m▓▓▓░░░░░░░\x1b\[0m 30%/);
+  assert.match(renderStatusline({ ...STATE, context: { pct: 60, window: 1_000_000 } }), /\x1b\[33m▓▓▓▓▓▓░░░░\x1b\[0m 60%/);
+  assert.match(renderStatusline({ ...STATE, context: { pct: 85, window: 1_000_000 } }), /\x1b\[31m▓▓▓▓▓▓▓▓▓░\x1b\[0m 85%/);
   // Los límites en rojo a partir del 80 %.
   assert.match(renderStatusline({ ...STATE, five_hour_pct: 80, seven_day_pct: 79 }), /5h \x1b\[31m80%\x1b\[0m · 7d 79%/);
   // El color de un rol es estable, sale de su nombre.
@@ -58,7 +59,7 @@ test("varios subagentes se agrupan por rol y, con COLUMNS estrecho, se compactan
 test("sin rate_limits ni prompt_cache esos campos no aparecen, y un dato que no llega nunca se inventa", () => {
   const { cache_pct, five_hour_pct, seven_day_pct, ...rest } = STATE;
   const line = renderStatusline(rest, { color: false }).split("\n")[1];
-  assert.equal(line, "ctx ▓▓░░░░░░░░ 7% de 1M · sesión 1.2M tok (sub 340k) · relevo: no");
+  assert.equal(line, "ctx ▓░░░░░░░░░ 7% de 1M · sesión 1.2M tok (sub 340k) · relevo: no");
   assert.equal(renderStatusline({ relay: "no" }, { color: false }), "Nilo {orchestrator}\nctx sin medir · relevo: no");
 });
 
@@ -85,7 +86,7 @@ test("la statusline pinta los subagentes vivos, lo que dejó el hook y lo consum
 
   const alone = await paintStatusline({ root, input, env: { NO_COLOR: "1" } });
   assert.equal(alone, "Nilo {developer} • btn → P-000/B-000/U-000 · Implementar el botón\n"
-    + "ctx ▓▓▓▓▓▓▓▓░░ 25% de 200k · sesión 5k tok · caché 50% · 5h 12% · 7d 85% · relevo: no");
+    + "ctx ▓▓▓░░░░░░░ 25% de 200k · sesión 5k tok · caché 50% · 5h 12% · 7d 85% · relevo: no");
   for (const [agent_id, agent_type] of [["a1", "nilo-architect"], ["a2", "nilo-developer"], ["a3", "nilo-developer"]]) {
     await trackSubagent({ project: root, input: { hook_event_name: "SubagentStart", session_id: session, cwd: root, agent_id, agent_type } });
   }
