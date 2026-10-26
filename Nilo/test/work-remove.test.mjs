@@ -9,7 +9,6 @@ import { listClaims } from "#work/claims";
 import { completeUnitDelegations } from "#agents/delegation-store";
 import { blockAuditState } from "#work/block-state";
 import { blockOf } from "#work/blocks";
-import { buildConsumerStatus } from "#ui/consumer-status";
 import { collectMetrics } from "#runtime/metrics";
 import { showWorkItem } from "#work/work-show";
 import { readCodeRun, startCodeRun } from "#execution/code-run";
@@ -150,10 +149,8 @@ test("con una unit retirada, los lectores no lanzan y un dependiente no la cuent
   await listClaims(root);
   assert.deepEqual(await completeUnitDelegations({ project: root, id: UNIT }), []);
   assert.ok(!(await blockAuditState(root, block.ref)).units.some((entry) => entry.unit === UNIT));
-  const status = await buildConsumerStatus(root);
-  assert.ok(!status.initiatives.flatMap((entry) => entry.phases.flatMap((phase) => phase.units)).some((unit) => unit.id === UNIT),
-    "la proyección del plan no la lista");
-  assert.equal(status.summary.units_total, 1);
+  assert.deepEqual((await listWorkItems(root)).map((item) => item.id).filter((id) => id === UNIT), [], "el plan no la lista");
+  assert.equal((await listWorkItems(root)).length, 1);
   await collectMetrics(root);
   const next = await nextAction({ project: root });
   assert.ok(!JSON.stringify(next).includes(UNIT), "next no la lanza");
