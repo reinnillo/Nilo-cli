@@ -1,5 +1,178 @@
 # Notas de release
 
+## 18.0.0
+
+La exploración del proyecto es obligatoria y se prueba contra lo que corre. Es una
+major: salen `project:explore`, `docs:ensure`, `--docs-profile` y las plantillas
+de documentos.
+
+Esta release es la primera desde 12.2.1 y trae también 12.3.0, 13.0.0, 14.0.0,
+15.0.0, 16.0.0 y 17.0.0, que no se publicaron por separado. Sus notas van debajo.
+`nilo upgrade --apply` sube desde 11.0.0 o posterior en un solo paso.
+
+**La verdad es lo que corre.** El análisis que seguía a `init` leía manifiestos y
+afirmaba lo que decían: un compose desactualizado o una ruta del proxy hacia un
+puerto que ya ocupa otro servicio pasaban por ciertos. Ahora `init` registra un
+inventario de cada repo bajo la raíz, con su estado y su último commit, y de los
+restos que se prueban por fichero: un `.Nilo` anidado, un `.env.bak` reducido a su
+huella, copias `dist.prev-*`, salidas sueltas de agentes y configuración local sin
+ignorar. Lo demás se pregunta con `nilo explore:probe`, un catálogo cerrado de
+consultas de sólo lectura, en la máquina o por ssh contra un servidor del
+propietario:
+
+- contenedores, procesos, puertos y tareas programadas;
+- el proxy vivo contra su fuente versionada, y el tráfico por ruta;
+- el esquema de la base, imágenes y volúmenes;
+- la comparación de un fichero con el que corre, por sha256;
+- quién usa una ruta, las definiciones de servicios y una dirección http.
+
+Cada corrida queda como evidencia con la huella de su salida, y ningún secreto se
+guarda en claro. Una sonda que no puede correr queda `unavailable` y no prueba nada.
+
+**Cada conclusión con su prueba.** `nilo explore` abre la initiative
+`exploracion-proyecto` con un explorador por dimensión, todos a la vez. Las
+dimensiones son topología, despliegue, datos, arquitectura, pruebas, prácticas,
+metodología, seguridad, interfaz y operación. Los exploradores son de sólo
+lectura: el gate de escritura no los deja escribir fuera de `.Nilo/`. Lo que
+concluyen es un hallazgo (`nilo explore:finding`) con categoría, clase, gravedad
+y evidencia, y cada clase exige su prueba. «Muerto», por ejemplo, necesita una
+sonda de vida y siete días de tráfico sin personas: nada se declara muerto por su
+nombre o su fecha. Lo que no se pudo probar queda como no verificado, con lo que
+faltó.
+
+**Un solo lote para el propietario.** `nilo explore:classify` lleva al Human-Gate
+a la vez todo lo que borra datos, apaga algo vivo, toca producción o cambia un
+repo, y cada mejora. Nilo compone cada pregunta de los campos del hallazgo, en
+palabras de todos los días: qué es, la prueba y qué pasa si se hace. Antes una
+autorización se pedía al ejecutar, de una en una y sin la prueba.
+
+**Sólo se limpia lo autorizado.** Con las respuestas, `nilo explore:apply` crea
+units sólo para lo concedido, ligadas a su pregunta; una denegada no crea nada.
+Lo que cambia un repo va en una unit de código por tema, con commits por repo y
+`nilo explore:verify` como aceptación. Lo que necesita root se entrega como un
+programa auditado que respalda, prueba, recarga y vuelve atrás solo si falla. Al
+final, una verificación del auditor hace humo de cada sitio y API afectados.
+
+**Lo aprendido llega al flujo.** Clasificar escribe en la memoria una entrada por
+dimensión con sus fuentes y un mapa del ecosistema, y registra la validación, el
+comando de despliegue y las rutas de interfaz que se probaron, sin pisar lo
+declarado. `EXPLORACION.md`, en la raíz, se genera de los hallazgos con lo urgente
+primero:
+
+1. los problemas reales;
+2. lo limpiado;
+3. lo que espera decisión;
+4. lo no verificado;
+5. las mejoras, por gravedad.
+
+Repetir la exploración marca lo resuelto.
+
+**Obligatoria en una instalación nueva.** Tras `init`, `next` sólo ofrece explorar
+hasta que haya informe; después, la limpieza pendiente no retiene el resto del
+trabajo. En una instalación anterior, `next` la propone sin parar lo que está en
+curso.
+
+**Actualizar.** `upgrade` quita `documentation` del config y conserva los
+documentos que haya. Los comandos retirados responden con lo que los sustituye.
+
+## 17.0.0
+
+Una sola fuente de instrucciones y una sola memoria. Es una major: salen el
+índice del proyecto (`index`, `find`, `outline`, `related`, `where`), su hook y
+`nilo mcp`.
+
+**Una sola fuente.** `AGENTS.md` es el único adaptador, y `CLAUDE.md` sólo lo
+importa (`@AGENTS.md`). Antes los dos llevaban una copia que podía divergir. Sale
+la prohibición de memorias fuera de `.Nilo`.
+
+**Una sola memoria.** La integración lleva la memoria automática del proveedor a
+`.Nilo/memory/` (`autoMemoryDirectory`), y `AGENTS.md` lleva a Codex a su índice.
+`nilo memory:add` escribe un hecho por fichero que cita sus fuentes con su hash,
+y deriva `MEMORY.md` dentro de lo que el proveedor carga. El PASS de un bloque
+marca obsoletas las entradas cuyas fuentes cambió, y `next` propone ponerlas al
+día, fundir duplicadas y devolver el índice a su presupuesto. Los briefs citan la
+memoria de lo que la unit toca.
+
+**`OWNER.md`** se queda con la identidad y las cuentas Git.
+
+## 16.0.0
+
+Un solo modo para cualquier proyecto. Es una major: salen `standalone`,
+`ecosystem` y las peticiones entre servicios (`request:*`).
+
+**Una instalación por raíz de trabajo.** Nilo se instala una vez en la raíz y
+cubre los repos que hay bajo ella. Una unit escribe en cualquiera de ellos. Cada
+ruta se mide en el repo git más cercano, o con instantáneas en la raíz si no es un
+repo. El PASS hace un commit por unit y por repo con la cuenta Git de cada uno.
+
+**Actualizar.** `upgrade` en la raíz de un ecosistema de antes la convierte en la
+instalación, archiva las de los servicios y lista las peticiones abiertas para el
+planner.
+
+## 15.0.0
+
+Un solo flujo, con la velocidad del modo urgente y el juez antes de desplegar. Es
+una major: salen `flash:*`, el límite del 30 % de contexto y el relevo de
+sesiones.
+
+**Sin saltos de más.**
+
+- Un pedido de una sola unit lo escribe el orchestrator con su sesión
+  (`nilo work:add --from PATH`), sin delegar al planner.
+- Un bloque de una unit se lanza y se audita como cualquier otro.
+- Con el PASS, si el proyecto declara cómo se despliega (`nilo deploy:config`,
+  autorizado una vez por el propietario), `next` propone `nilo deploy`. Nunca se
+  despliega antes del auditor.
+
+**Sin corte de contexto.** La compactación es la del proveedor y `next` vuelve al
+compactar. La autonomía por Stop y el parte de ausencia (`nilo report`) se quedan.
+`HANDOFF.md` se escribe sólo bajo demanda.
+
+## 14.0.0
+
+Agentes y modelos. Es una major: product-designer y security-adversary dejan paso
+a los agentes UI/UX y hack, y salen `session:start`, HARNESS-READY, el recibo de
+seguridad sellado y `launch_contract`.
+
+**Modelos.** Opus 5.5 high por defecto. En tareas básicas, Sonnet 5.5 medium
+(developer) u Opus 5.5 medium (planner, auditor, debugger). UI/UX y hack van en
+Opus 5.5 max. La integración fija la sesión principal en Opus 5.5 high e instala
+los perfiles nativos `nilo-*`.
+
+**Roles.** El agente UI/UX es dueño de lo que ve el usuario: lo diseña y lo
+implementa. Las rutas de interfaz (`nilo ui:paths`) son suyas. El agente hack
+hace las pruebas de seguridad; la prueba activa se autoriza en el Human-Gate.
+
+**Sin rituales.** El hook de SessionStart abre la sesión del orchestrator. Un
+hook completa `--agent-id`, `--claim-id` y `--delegation-id` desde el claim vivo.
+`delegation:add` devuelve el `launch_prompt`, el modelo y el esfuerzo.
+
+## 13.0.0
+
+Se retira lo que el flujo no llamaba. Es una major: salen el Quality Plan, los
+conectores, el registro de skills, el storage de señales y los logs, el uso
+importado, el catálogo de knowledge, el dashboard, el runner Docker y `setup`, que
+se funde en `init`.
+
+Quedan las validaciones registradas y la auditoría por riesgo, y las pruebas
+corren en el host. `upgrade` archiva byte a byte el estado de lo retirado en
+`.Nilo/runtime/legacy-13/` y limpia el config. Un proyecto anterior a 11.0.0 sube
+primero a 12.x. Cada comando retirado responde con su reemplazo.
+
+## 12.3.0
+
+Una unit puede depender de una hermana de su bloque sin trabarlo. Hasta 12.2.1 la
+dependencia exigía `DONE`, y `DONE` exigía el PASS del bloque, que esperaba a la
+dependiente: el bloque no salía nunca.
+
+**Dentro de un bloque, la entrega cumple la dependencia.** Lo leen `claim`, el
+lote, `next` y `work:update`. Entre bloques sigue haciendo falta `DONE`.
+
+- El PASS commitea en orden de dependencias, y un commit rechazado retiene también
+  a las hermanas que dependen de esa unit.
+- Un FAIL de una dependencia retiene a las hermanas que aún no empezaron, y vuelve
+  a juzgar a las que se construyeron sobre ella.
+
 ## 12.2.1
 
 Una unit `BLOCKED` cuyo bloqueo decidió el planner ya tiene salida (#88). Es un
