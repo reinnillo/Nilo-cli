@@ -45,6 +45,8 @@ function scopeRisk(path) {
     return { level: "docs", reason: "documentación" };
   }
   if (/^\.nilo\/work(\/|$)/.test(value)) return { level: "medium", reason: "estado de plan del arnés" };
+  // La evidencia y los hallazgos de la exploración (18.0.0): estado del arnés, no su configuración.
+  if (/^\.nilo\/exploration(\/|$)/.test(value)) return { level: "medium", reason: "evidencia de la exploración" };
   if (/^(migrations?|database|infra|deploy|\.github\/workflows|harness|\.nilo)(\/|$)/.test(value)) {
     return { level: "critical", reason: "datos, infraestructura o gobierno" };
   }

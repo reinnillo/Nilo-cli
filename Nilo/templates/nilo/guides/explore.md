@@ -1,0 +1,66 @@
+# Guía: explorar el proyecto
+
+La verdad es lo que corre, no lo que dicen los ficheros. Cada hallazgo se demuestra con una prueba contra el
+sistema vivo antes de clasificarlo, y nada se declara muerto por su nombre o su fecha. La exploración es de sólo
+lectura: detecta, prueba y propone. Lo que muta lo autoriza el propietario en el Human-Gate.
+
+## Cómo se abre
+
+- `nilo explore` (el orchestrator, con su sesión) abre la initiative `exploracion-proyecto`: una unit por
+  dimensión en un bloque, para lanzarlas en paralelo, y la unit de `planeacion` que clasifica.
+- En una instalación nueva es obligatoria: `next` sólo ofrece explorar hasta que haya informe. En una existente
+  `next` la propone sin parar lo que está en curso.
+- Un ecosistema grande se acota: una corrida por host o por repo, citando en cada hallazgo de dónde sale.
+
+## Explorador (una dimensión)
+
+1. Lee tu contrato: tu dimensión, sus categorías de detección y sus sondas.
+2. Inventario: `nilo explore:probe --type inventory` tiene los repos y los restos de la instalación. Lo que corre
+   se pregunta con sondas: `nilo explore:probe` da el catálogo, y `nilo explore:probe --type TIPO --param
+   NOMBRE=VALOR` corre una, aquí o con `--host ALIAS` en un servidor del propietario.
+3. No corras otros comandos por tu cuenta: la evidencia sólo admite sondas registradas y `ruta:línea`, así que lo
+   que corras fuera no prueba nada. El gate de escritura no te deja escribir fuera de `.Nilo/`.
+4. Cada conclusión es un hallazgo. Redacta el fichero en `.Nilo/exploration/drafts/` y regístralo con
+   `nilo explore:finding --from FILE`. Lleva `dimension`, `category`, `class`, `severity`, `subject` (qué cosa,
+   estable entre corridas), `title`, `proof`, `consequence`, `impact`, `action`, `mutates`, `effect`, `deletes`,
+   `paths` y `evidence`.
+5. `title`, `proof` y `consequence` los lee el propietario: sin comandos, rutas ni jerga. El detalle técnico va en
+   `impact` y `action`.
+6. Cuando tu dimensión está cubierta, registra la entrega con `nilo history:record`.
+
+## Lo que exige cada clase
+
+| Clase | Prueba |
+| --- | --- |
+| `publicado-sin-registrar` | `compare` con huellas iguales: es producción sin commit, se propone commitear |
+| `trabajo-ajeno` | `compare` con huellas distintas: es trabajo a medias de alguien, no se toca |
+| `muerto` | una sonda de vida (`processes`, `ports` o `containers`) y `traffic` de 7 días o más sin personas |
+| `duplicado` | la vida de las dos instancias y el `traffic` de cada una |
+| `caida-o-exposicion` | la ruta en `proxy` y la sonda de su puerto (`ports`, o `http` para ver quién responde) |
+| `falsa-alarma` | la sonda que lo desmiente |
+| `vigente`, `mejora` | una evidencia, sonda o `ruta:línea` |
+| `no-verificado` | `missing`: qué prueba faltó |
+
+Una sonda `unavailable` no prueba nada. Si los logs no cubren 7 días, «muerto» y «duplicado» son no verificados.
+Lo que se borra exige una sonda `usage` de la ruta o del volumen.
+
+Antes de alarmar por un 200 a un nombre de credencial, mira con `http` el tipo de contenido y el tamaño: casi
+siempre es el fallback HTML. Nunca imprimas el contenido. Los secretos se comparan por huella (la da el
+inventario), nunca en claro.
+
+## Categorías por dimensión
+
+- **topologia:** rutas del proxy a puertos muertos o tomados por otro servicio; servicios duplicados vivos a la
+  vez (tareas de fondo dobles, un nombre interno que resuelve a los dos).
+- **despliegue:** lo publicado sin registrar, comparado fichero a fichero con lo que corre; las definiciones que
+  mienten (compose contra los contenedores reales, `definitions` para su validador).
+- **datos:** migraciones aplicadas a mano, comprobadas por su efecto en el esquema. Se registra el fichero y se anota
+  «no correr con el migrador»; nunca se edita SQL ya aplicado.
+- **practicas:** documentación e instrucciones viejas que engañan a personas e IA.
+- **seguridad:** secretos en comentarios o en el historial; rutas con CSP relajada que ya no se usan.
+- **operacion:** piezas sin uso, programas de una sola vez ya cumplidos, programas que nombran lo que no existe o
+  harían daño si se corren hoy, y restos (contenedores `-prev`/`-old`, `dist.prev-*`, `.env.bak`, un `.Nilo`
+  anidado, salidas sueltas de agentes, configuración local sin ignorar).
+- **arquitectura, pruebas, metodologia, interfaz:** lo vigente y las mejoras, por gravedad. Lo que descubras que
+  el flujo debe saber va en `discovered` de un hallazgo vigente: la validación que el proyecto corre, su comando de
+  despliegue o las rutas de su interfaz.

@@ -6,6 +6,7 @@ import { withLock } from "#core/lock";
 import { SENSITIVE_NAMES, containsSensitiveMaterial } from "#core/untrusted-text";
 import { describeFragments, technicalFragments } from "#core/plain-language";
 import { readProbe } from "#knowledge/probes";
+import { currentRun } from "#knowledge/exploration-runs";
 
 /**
  * Los hallazgos de la exploración (E1, 18.0.0). No son los hallazgos de
@@ -268,13 +269,6 @@ export async function readExplorationFinding(root, id) {
   const path = findingPath(root, id);
   if (!(await exists(path))) throw findingError("FINDING-NOT-FOUND", `no hay hallazgo ${id}; nilo explore:findings da los que hay`);
   return readJson(path);
-}
-
-/** La corrida de exploración en curso, si hay alguna: la escribe `nilo explore` (E2). */
-export async function currentRun(root) {
-  const path = join(harnessPaths(root).exploration, "runs.json");
-  const runs = (await exists(path)) ? (await readJson(path)).runs ?? [] : [];
-  return runs.at(-1) ?? null;
 }
 
 /**

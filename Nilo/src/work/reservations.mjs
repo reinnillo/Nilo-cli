@@ -13,6 +13,8 @@ import { WORK_STORE_DRAFTS, isWorkStorePath } from "#work/store-journal";
 import { isUiPath, readUiPaths } from "#work/ui-paths";
 import { UI_ROLE } from "#agents/roles";
 import { DELIVERED_STATUSES, isClosed, isOpenStatus } from "#work/unit-states";
+import { unitLocation } from "#work/unit-storage";
+import { locateUnitInTree, readInitiativeTree } from "#work/unit-placement";
 
 /**
  * La reserva de una unit (9.0.0): las rutas que son suyas mientras trabaja.
@@ -151,6 +153,22 @@ async function agentUnits(root, agentId) {
   return [...ids].map((id) => items.get(id));
 }
 
+/**
+ * Las units de una fase `exploracion` que trabaja el agente (E2, 18.0.0): un
+ * explorador es de sólo lectura y no escribe fuera de `.Nilo/`. La fase la dice
+ * el árbol de su initiative, no el texto de la unit.
+ */
+async function explorerUnits(root, agentId) {
+  if (!agentId) return [];
+  const found = [];
+  for (const claim of (await liveUnitClaims(root)).filter((entry) => entry.agent_id === agentId)) {
+    const location = await unitLocation(root, claim.work_item_id);
+    const tree = location ? (await readInitiativeTree(root, location.initiative_id))?.tree : null;
+    if (tree && locateUnitInTree(tree, claim.work_item_id)?.phase.kind === "exploracion") found.push(claim.work_item_id);
+  }
+  return found;
+}
+
 const holderOf = (reservation) => (reservation.holder
   ? `${reservation.holder.owner}${reservation.holder.agent_id ? ` (agente ${reservation.holder.agent_id})` : ""}, ${reservation.holder.role}`
   : `nadie ahora: está ${reservation.status} con su entrega en el árbol`);
@@ -248,6 +266,12 @@ export async function writeDecision(root, relativePath, { agentId = null, record
     return { decision: "deny",
       reason: `${path} es del almacén de trabajo: una unit o un árbol sólo cambian con nilo work:add, nilo work:update, nilo work:remove o nilo work:plan:write, `
         + `y su estado con su run, sus claims y su historia. Redacta el fichero --from en ${WORK_STORE_DRAFTS}.` };
+  }
+  // Un explorador sólo escribe en el estado del arnés: lo que escribe es evidencia y hallazgos (E2, 18.0.0).
+  const exploring = await explorerUnits(root, agentId);
+  if (exploring.length && !path.startsWith(".Nilo/")) {
+    return { decision: "deny", unit: exploring[0], reason: `${exploring.join(", ")} es de la fase de exploración, que es de sólo lectura: no escribe fuera de .Nilo/. `
+      + "Lo que encuentres va como hallazgo (nilo explore:finding --from FILE, con el fichero en .Nilo/exploration/drafts/), y lo que haya que cambiar lo autoriza el propietario en el Human-Gate" };
   }
   // El propio estado del arnés no es producto: reservarlo dejaría al flujo sin poder registrar nada.
   if (path.startsWith(".Nilo/") || path.startsWith(".claude/")) return { decision: "allow", reason: "estado del harness" };

@@ -99,7 +99,7 @@ function hasProductWriteSet(writeSet = []) {
   // Una unit "general" es para coordinación o documentación. Permitirle
   // scripts, configuración, schemas o tests la convertía en un atajo para
   // evitar el contrato de código simplemente cambiando el prefijo de la ruta.
-  return writeSet.some((path) => !/^(?:\.Nilo\/(?:docs|work|runtime|knowledge|sessions)(?:\/|$)|docs(?:\/|$)|[^/]+\.md$)/.test(path));
+  return writeSet.some((path) => !/^(?:\.Nilo\/(?:docs|work|runtime|knowledge|sessions|exploration)(?:\/|$)|docs(?:\/|$)|[^/]+\.md$)/.test(path));
 }
 
 function assertCodeUnitAlignment(item, codeUnit) {
@@ -393,6 +393,16 @@ async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], w
     if (!placementReview.ok) throw new Error(`UNIT-PLACEMENT-FAILED: ${placementReview.reason}`);
     return { ...final, ref: final.id, path: relative(root, path).replaceAll("\\", "/"), definition_review: definition, placement_review: placementReview };
   });
+}
+
+/**
+ * Una unit del árbol que compone Nilo (18.0.0): la exploración y su limpieza.
+ * El árbol es fijo y la autoridad la comprobó quien llama (`nilo explore` con la
+ * sesión del orchestrator, `explore:apply` con el claim del planner), así que no
+ * pasa por el límite del orchestrator, que deja una sola unit por bloque.
+ */
+export async function createComposedUnit(root, spec, { createdBy }) {
+  return createWorkItem(root, { ...spec, createdBy, authority: null });
 }
 
 /**

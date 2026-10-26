@@ -26,6 +26,7 @@ import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedba
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
 import { memoryStatus, removeMemory, writeMemory } from "#knowledge/memory";
 import { parseProbeParams, probeCatalog, runProbe } from "#knowledge/probes";
+import { startExploration } from "#knowledge/explore";
 import { annotateExplorationFinding, listExplorationFindings, readExplorationFinding, recordExplorationFinding } from "#knowledge/findings-ledger";
 import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { inspectEnvironment } from "#install/environment";
@@ -153,6 +154,12 @@ Uso:
     citan lo que commitea si su contenido cambio, y next propone ponerlas al dia.
   nilo memory:remove --name SLUG [--project PATH]
     Borra una entrada (la que se fundio en otra) y su linea de MEMORY.md.
+  nilo explore --session-id ID [--project PATH]
+    Abre la exploracion del proyecto con la sesion del orchestrator: la initiative exploracion-proyecto con una unit
+    por dimension (topologia, despliegue, datos, arquitectura, pruebas, practicas, metodologia, seguridad, interfaz,
+    operacion) en un mismo bloque, para lanzarlas en paralelo, cada una con sus categorias de deteccion, sus sondas y
+    la regla de solo lectura (el gate de escritura no las deja escribir fuera de .Nilo/), y la unit de planeacion que
+    clasifica. La corrida queda en .Nilo/exploration/runs.json. Metodo: nilo guide explore.
   nilo explore:probe [--project PATH]
     El catalogo de sondas de la exploracion: cada tipo, que responde, sus parametros y en que plataforma corre.
   nilo explore:probe --type TYPE [--param NOMBRE=VALOR] [--host ALIAS] [--project PATH]
@@ -1127,6 +1134,7 @@ export async function runCli(args) {
   }
   if (command === "memory:list") { printJson(await memoryStatus({ project: options.project })); return; }
   if (command === "memory:remove") { printJson(await removeMemory({ project: options.project, name: options.name })); return; }
+  if (command === "explore") { printJson(await startExploration({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "explore:finding") {
     if (options.from === undefined) {
       if (options.id === undefined || (options.request === undefined && options.rollback === undefined)) {

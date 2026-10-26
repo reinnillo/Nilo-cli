@@ -821,6 +821,7 @@ const COMMAND_GUIDES = Object.freeze([
   [/^nilo code:block:(?:audit|show)\b/, "audit"],
   [/^nilo human-gate:/, "human-gate"],
   [/^nilo deploy\b/, "deploy"],
+  [/^nilo explore\b/, "explore"],
   [/^nilo memory:/, "knowledge-placement"],
   [/^nilo delegation:add\b/, "delegation-launch"],
   [/^nilo (?:claim|release) /, "claim-handoff"],

@@ -37,10 +37,11 @@ const NOT_THE_CALLER = new Set(["delegation:add", "claim:planning", "write:gate"
 
 /**
  * Comandos que el orchestrator firma con su sesión: delega con ella y, desde
- * 15.0.0 (F1), escribe, cambia o retira la unit de un pedido suelto. Uno que ya
+ * 15.0.0 (F1), escribe, cambia o retira la unit de un pedido suelto; desde 18.0.0
+ * abre la exploración (`explore`), cuyo árbol compone Nilo. Uno que ya
  * trae credenciales del planner no se completa: tiene su autor.
  */
-const SESSION_AUTHORITY = new Set(["delegation:add", "work:add", "work:update", "work:remove"]);
+const SESSION_AUTHORITY = new Set(["delegation:add", "work:add", "work:update", "work:remove", "explore"]);
 
 /**
  * Las palabras de un comando de shell simple con su posición, o null si no lo
