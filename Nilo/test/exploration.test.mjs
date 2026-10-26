@@ -81,8 +81,7 @@ test("la exploracion observa y propone, nunca decide", async (t) => {
   // analisis: el Harness es un CLI y no interpreta.
   assert.equal(report.method, "deterministic-file-reads-only");
   assert.equal(report.interpretation, "planner");
-  // Los hechos salen como propuesta: publicarlos exige knowledge:fact:publish
-  // con aprobacion del propietario.
+  // Los hechos salen como propuesta: qué se documenta lo decide el planner.
   const keys = report.proposed_facts.map((entry) => entry.key);
   assert.ok(keys.includes("stack.package_managers"));
   assert.ok(keys.includes("stack.frameworks"));

@@ -44,14 +44,13 @@ import { createSecurityAuthorization, verifySecurityAuthorization } from "#gover
 import { uninstallGenerated } from "#install/uninstall";
 import { VERSION } from "#core/version";
 import { qualityDoctor } from "#quality/quality-doctor";
-import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, discoverKnowledge, importKnowledge, initializeKnowledge, knowledgeDoctor, proposeKnowledge, purgeImportedMemory, shareKnowledge, reconcileKnowledge, searchKnowledge, surveyEcosystem, syncClaudeAdapter } from "#knowledge/knowledge";
+import { discoverKnowledge, initializeKnowledge, syncClaudeAdapter } from "#knowledge/knowledge";
 import { agentRuntimeDoctor, createDelegation, listAgentSessions, listRoles, roleMatrixDoctor, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
 import { completeDelegation, listDelegations } from "#agents/delegation-store";
 import { configureDockerQualityRunner, executionDoctor } from "#execution/execution";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { migrateLegacyHarness, rollbackLegacyHarnessMigration } from "#install/legacy-migration";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
-import { listKnowledgeFacts, publishKnowledgeFact, reconcileKnowledgeFacts } from "#knowledge/knowledge-facts";
 import { auditBlock, diagnoseBlock } from "#execution/block-audit";
 import { blockAuditState } from "#work/block-state";
 import { developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, escalateCodeRun, startCodeRun, tryAcceptance } from "#execution/code-run";
@@ -345,14 +344,8 @@ Uso:
   nilo quality:validation:remove --id ID --apply
   nilo quality:doctor [--project PATH]
   nilo knowledge:init --mode standalone|ecosystem [--project PATH] [--ecosystem-id ID] [--governance-root PATH]
-  nilo knowledge:import --project PATH --source ABSOLUTE --label ID --scope ECOSYSTEM|PROJECT
-  nilo knowledge:share --file PATH --title TEXT [--global] [--kind KIND] [--project PATH]
-  nilo knowledge:propose --project PATH --source ABSOLUTE --scope ECOSYSTEM|PROJECT [--kind KIND] [--title TEXT]
-  nilo knowledge:approve --project PATH --proposal PATH [--approved-by OWNER] --apply
-  nilo knowledge:search --project PATH --query TEXT
-  nilo knowledge:survey --project PATH [--max-files N]
-  nilo knowledge:reconcile --project PATH
-  nilo knowledge:doctor [--project PATH] [--source ABSOLUTE]
+    Escribe el localizador del proyecto (.Nilo/knowledge/config.json) o, con ecosystem, el del ecosistema y el
+    .Nilo/ecosystem.json que lo señala; no pisa uno que exista.
   nilo ecosystem:services [--project PATH]
     Los servicios del ecosistema: id (project.name en minúsculas), ruta, versión de Nilo y si admiten peticiones
     (Nilo >= 10.1.0). Dos con el mismo id son ECOSYSTEM-SERVICE-DUPLICATE; en standalone, ECOSYSTEM-REQUIRED.
@@ -377,7 +370,6 @@ Uso:
   nilo request:verify [--project PATH]
     El buzón (.Nilo/requests) es lo que escribieron sus comandos según su diario; lo cambiado por fuera es
     REQUEST-STORE-OUT-OF-BAND, con el remedio de cada fichero.
-  nilo context:build [--project PATH]
   nilo agents:sync [--project PATH] [--target PATH] [--dynamic]
   nilo agents:profiles:sync [--project PATH] [--target PATH]
     Crea perfiles Claude en .claude/agents sólo al invocarlo explícitamente; init, upgrade y las sesiones no los crean.
@@ -414,8 +406,6 @@ Uso:
     Comenta en un informe propio: otra solución, un workaround, evidencia nueva o una respuesta al mantenedor.
   nilo execution:doctor [--project PATH]
   nilo filesystem:doctor [--project PATH]
-  nilo memory:audit --source ABSOLUTE [--source ABSOLUTE]
-  nilo memory:purge --project PATH --source ABSOLUTE --label ID --apply
   nilo metrics [--id ID] [--project PATH]
   nilo metrics:subagents [--since ISO] [--role ROLE] [--project PATH]
     Resumen de las metricas de cada subagente (duracion, turnos, herramientas, tokens y contexto pico) por rol de
@@ -432,10 +422,6 @@ Uso:
   nilo metrics:subagent:hook [--project PATH]
     Uso interno de los hooks SubagentStart, SubagentStop y SessionStart: lee su entrada por stdin, mantiene el
     registro de subagentes vivos de la sesion y, al terminar uno, registra sus metricas y suelta los claims ligados a el.
-  nilo knowledge:fact:publish --key ID --value TEXT --evidence PATH [--scope PROJECT|ECOSYSTEM] [--depends-on ID] [--supersedes ID]
-    --verified-by ID --apply
-  nilo knowledge:fact:list [--scope PROJECT|ECOSYSTEM] [--status STATUS]
-  nilo knowledge:fact:reconcile [--scope PROJECT|ECOSYSTEM]
   nilo finding:add --id ID --finding-id ID --classification CLASS --summary TEXT [--causality TEXT] [--path PATH] [--evidence PATH] [--target-id ID]
     Un RELATED-FOLLOW-UP sin --target-id abre un seguimiento del bloque de la unit: next lo da al planner, que crea
     la unit que lo asume y lo enlaza con finding:add --finding-id FU-... --target-id UNIT.
@@ -579,8 +565,8 @@ const BOOLEAN_FLAGS = Object.freeze({
   // retiene claims), pero el hook de contexto que instaló 7.x lo pasa en cada
   // turno hasta que `upgrade` lo resincroniza: rechazarlo dejaría al agente sin
   // reanclar justo entonces.
-  "--supports-subagents": "supportsSubagents", "--renew-claim": "renewClaim", "--activate": "activate", "--dynamic": "dynamic",
-  "--record": "record", "--global": "global", "--help": "help", "-h": "help",
+  "--supports-subagents": "supportsSubagents", "--renew-claim": "renewClaim", "--dynamic": "dynamic",
+  "--record": "record", "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--rebuild": "rebuild",
   "--without-subagents": "withoutSubagents", "--on": "on", "--off": "off", "--remove": "remove", "--open": "open",
 });
@@ -630,6 +616,8 @@ const HOST_DEFAULT = "las pruebas corren en el host por defecto, sin firma ni ap
 const CATEGORY_GAP = "una categoría sin validación no se exime: no detiene la unit, y la auditoría del bloque abre un seguimiento para que el planner la registre con nilo quality:validation:add";
 const PROJECT_VALIDATIONS = "las validaciones que el proyecto registró (nilo quality:validation:add) las corre la auditoría del bloque, una vez y según el riesgo de sus units: nilo code:block:audit";
 const NATIVE_SKILLS = "las skills son del proveedor (las de Claude Code o Codex, en sus carpetas) y Nilo no las registra, aprueba ni instala";
+const NATIVE_MEMORY = "el catálogo de conocimiento era un registro paralelo a la memoria nativa del proveedor y ningún paso del flujo lo leía: "
+  + "lo durable del proyecto va en su documentación (.Nilo/docs) y en la memoria del proveedor; queda nilo knowledge:init, el localizador del ecosistema";
 const WORK_UPDATE = "una unit se cambia, campo a campo y con una sola constancia, con nilo work:update --id ID --from FILE --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID";
 
 const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
@@ -685,6 +673,9 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   ...Object.fromEntries(["storage:init", "storage:upgrade", "storage:submit", "storage:run", "storage:watch", "storage:list", "storage:inspect",
     "storage:review", "storage:update", "storage:doctor"].map((command) => [command, "la cola de señales no la leía ningún paso del flujo: "
       + "un fallo o un hallazgo de una unit es un finding (nilo finding:add), y lo que es de otro servicio se le pide con nilo request:send"])),
+  ...Object.fromEntries(["knowledge:import", "knowledge:share", "knowledge:propose", "knowledge:approve", "knowledge:search", "knowledge:survey",
+    "knowledge:reconcile", "knowledge:doctor", "knowledge:fact:publish", "knowledge:fact:list", "knowledge:fact:reconcile", "context:build",
+    "memory:audit", "memory:purge"].map((command) => [command, NATIVE_MEMORY])),
   "usage:import": "el uso y el coste los da el proveedor (en Claude Code, /cost y /usage); nilo metrics se queda con las métricas por rol, el enrutamiento y los subagentes",
   "usage:report": "el uso y el coste los da el proveedor (en Claude Code, /cost y /usage); nilo metrics se queda con las métricas por rol, el enrutamiento y los subagentes",
   "logs:discover": "Nilo no adquiere logs: los lee el agente con las herramientas del proyecto, y lo que encuentre de una unit es un finding (nilo finding:add)",
@@ -705,7 +696,7 @@ function retired(name) {
 function parseArgs(args) {
   const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
   if (RETIRED.has(command)) throw retired(command);
-  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], sourcePaths: [], securitySurfaces: [], targets: [], dependsOn: [], extraMounts: [], scratchPaths: [] };
+  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], securitySurfaces: [], targets: [], dependsOn: [], extraMounts: [], scratchPaths: [] };
   for (let index = command === "help" ? 0 : 1; index < args.length; index += 1) {
     const arg = args[index];
     if (Object.hasOwn(BOOLEAN_FLAGS, arg)) options[BOOLEAN_FLAGS[arg]] = true;
@@ -727,7 +718,6 @@ function parseArgs(args) {
     else if (arg === "--result") options.result = args[++index];
     else if (arg === "--login") options.login = args[++index];
     else if (arg === "--hook") options.hook = args[++index];
-    else if (arg === "--supersedes") options.supersedes = args[++index];
     else if (arg === "--session-id") options.sessionId = args[++index];
     else if (arg === "--host") options.host = args[++index];
     else if (arg === "--delegation-id") options.delegationId = args[++index];
@@ -750,7 +740,6 @@ function parseArgs(args) {
     else if (arg === "--ecosystem-id") options.ecosystemId = args[++index];
     else if (arg === "--governance-root") options.governanceRoot = args[++index];
     else if (arg === "--scope") options.scope = args[++index];
-    else if (arg === "--source") options.sourcePaths.push(args[++index]);
     else if (arg === "--status") options.status = args[++index];
     else if (arg === "--issue") options.issue = args[++index];
     else if (arg === "--body") options.body = args[++index];
@@ -773,7 +762,6 @@ function parseArgs(args) {
     else if (arg === "--presence-minutes") options.presenceMinutes = Number(args[++index]);
     else if (arg === "--since") options.since = args[++index];
     else if (arg === "--timeout-seconds") options.timeoutSeconds = Number(args[++index]);
-    else if (arg === "--label") options.label = args[++index];
     else if (arg === "--query") options.query = args[++index];
     else if (arg === "--max-files") options.maxFiles = Number(args[++index]);
     else if (arg === "--max-file-bytes") options.maxFileBytes = Number(args[++index]);
@@ -794,8 +782,6 @@ function parseArgs(args) {
     else if (arg === "--title") options.title = args[++index];
     else if (arg === "--docs-profile") options.docsProfile = args[++index];
     else if (arg === "--id") options.id = args[++index];
-    else if (arg === "--key") options.key = args[++index];
-    else if (arg === "--verified-by") options.verifiedBy = args[++index];
     else if (arg === "--goal") options.goal = args[++index];
     else if (arg === "--assigned-role") options.assignedRole = args[++index];
     else if (arg === "--depends-on") options.dependsOn.push(args[++index]);
@@ -816,7 +802,6 @@ function parseArgs(args) {
     else if (arg === "--agent-id") options.agentId = args[++index];
     else if (arg === "--run-id") options.runId = args[++index];
     else if (arg === "--reason") options.reason = args[++index];
-    else if (arg === "--file") options.file = args[++index];
     else if (arg === "--evidence") options.evidence.push(args[++index]);
     else if (arg === "--head") options.head = args[++index];
     else if (arg === "--diff-project") throw retired("--diff-project");
@@ -840,7 +825,6 @@ function parseArgs(args) {
     else if (arg === "--authorized-by") options.authorizedBy = args[++index];
     else if (arg === "--objective") options.objective = args[++index];
     else if (arg === "--expires-at") options.expiresAt = args[++index];
-    else if (arg === "--proposal") options.proposal = args[++index];
     else if (arg === "--image") options.image = args[++index];
     else if (arg === "--command") options.command = args[++index];
     else if (arg === "--detail") options.detail = args[++index];
@@ -1063,10 +1047,8 @@ function printInstall(plan, result) {
   for (const path of result.replaced ?? []) console.log(`  ~ ${path}`);
   console.log(`GITIGNORE ACTUALIZADO: ${result.updated?.length ?? 0}`);
   for (const path of result.updated ?? []) console.log(`  ~ ${path}`);
-  console.log(`CONOCIMIENTO IMPORTADO: ${result.importedKnowledge?.length ?? 0}`);
-  for (const entry of result.importedKnowledge ?? []) console.log(`  + ${typeof entry === "string" ? entry : entry.path}`);
-  console.log(`CONOCIMIENTO OMITIDO: ${result.omittedKnowledge?.length ?? 0}`);
-  for (const entry of result.omittedKnowledge ?? []) console.log(`  - ${entry.path}: ${entry.reason}`);
+  console.log(`INSTRUCCIONES PRESERVADAS: ${result.preservedInstructions?.length ?? 0}`);
+  for (const entry of result.preservedInstructions ?? []) console.log(`  + ${entry.path}${entry.preserved_at ? ` -> ${entry.preserved_at}` : ""}`);
   console.log(`Proyecto: ${plan.root}`);
   if (plan.scm === "none") {
     console.log(`Control de versiones: ninguno (scm.provider none). Nilo mide y congela con instantáneas propias en .Nilo/scm/`
@@ -1556,32 +1538,6 @@ export async function runCli(args) {
     return;
   }
 
-  if (command === "knowledge:import") {
-    printJson(await importKnowledge({ ...options, source: options.sourcePaths[0] }));
-    return;
-  }
-
-  if (command === "knowledge:share") {
-    printJson(await shareKnowledge({ project: options.project, file: options.file ?? options.sourcePaths[0],
-      scope: options.global ? "ECOSYSTEM" : (options.scope ?? "PROJECT"), kind: options.kind, title: options.title }));
-    return;
-  }
-
-  if (command === "knowledge:propose") {
-    printJson(await proposeKnowledge({ ...options, source: options.sourcePaths[0] }));
-    return;
-  }
-
-  if (command === "knowledge:approve") {
-    printJson(await approveKnowledge(options));
-    return;
-  }
-
-  if (command === "knowledge:search") {
-    printJson(await searchKnowledge(options));
-    return;
-  }
-
   if (command === "ecosystem:services") {
     printJson(await listEcosystemServices(await discoverKnowledge(options.project)));
     return;
@@ -1634,30 +1590,6 @@ export async function runCli(args) {
     return;
   }
 
-  if (command === "knowledge:survey") {
-    printJson(await surveyEcosystem(options));
-    return;
-  }
-
-  if (command === "knowledge:reconcile") {
-    const report = await reconcileKnowledge(options);
-    printJson(report);
-    if (!report.ok) process.exitCode = 1;
-    return;
-  }
-
-  if (command === "knowledge:doctor") {
-    const report = await knowledgeDoctor({ project: options.project, sources: options.sourcePaths });
-    printJson(report);
-    if (!report.ok) process.exitCode = 1;
-    return;
-  }
-
-  if (command === "context:build") {
-    printJson(await buildKnowledgeContext(options));
-    return;
-  }
-
   if (command === "agents:sync") {
     printJson(await syncClaudeAdapter(options));
     return;
@@ -1684,28 +1616,10 @@ export async function runCli(args) {
   if (command === "execution:doctor") { const report = await executionDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "filesystem:doctor") { const report = await filesystemDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
 
-  if (command === "memory:audit") {
-    const report = await auditProviderMemory({ sources: options.sourcePaths });
-    printJson(report);
-    if (!report.ok) process.exitCode = 1;
-    return;
-  }
-
-  if (command === "memory:purge") {
-    printJson(await purgeImportedMemory({ ...options, source: options.sourcePaths[0] }));
-    return;
-  }
-
   if (command === "metrics") {
     printJson(await collectMetrics(options.project, { id: options.id }));
     return;
   }
-  if (command === "knowledge:fact:publish") {
-    const evidence = await Promise.all(options.evidence.map(async (path) => ({ path, sha256: sha256(await readFile(path)) })));
-    printJson(await publishKnowledgeFact({ ...options, evidence, dependsOn: options.dependsOn })); return;
-  }
-  if (command === "knowledge:fact:list") { printJson(await listKnowledgeFacts(options)); return; }
-  if (command === "knowledge:fact:reconcile") { printJson(await reconcileKnowledgeFacts(options)); return; }
 
   if (command === "finding:add") {
     printJson(await createFinding(options));

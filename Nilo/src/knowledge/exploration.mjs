@@ -25,8 +25,8 @@ import { sha256, writeJsonAtomic } from "#core/json";
  *    que ese broker existe para tapar. Todo lo de aquí son lecturas de fichero.
  *
  * Por eso el informe distingue lo que **observa** de lo que **no encuentra**, y
- * los hechos salen como *propuestas*: publicarlos exige `knowledge:fact:publish`
- * con aprobación del propietario, que es donde ya vive esa decisión.
+ * los hechos salen como *propuestas*: qué se documenta lo decide el planner, no
+ * la exploración.
  */
 
 const SKIP = new Set([".git", "node_modules", ".next", "dist", "build", "coverage", "vendor",
@@ -233,8 +233,7 @@ export async function exploreProject(project = ".") {
   // que el resto del informe parezca mas completo de lo que es.
   if (unreadable.length) gap("manifiestos-ilegibles", `${unreadable.length} manifiesto(s) no se pudieron interpretar: ${unreadable.slice(0, 5).join(", ")}`);
 
-  // Propuestas, no hechos. Publicarlos exige `knowledge:fact:publish` con
-  // aprobación del propietario: la exploración observa, no decide.
+  // Propuestas, no hechos: la exploración observa, y qué se documenta lo decide el planner.
   const proposed_facts = [];
   // Sin evidencia no hay propuesta. Proponer `stack.containerized: false` con
   // `evidence: []` afirmaba una ausencia como si fuera un hallazgo, y en un

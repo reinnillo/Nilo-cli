@@ -8,7 +8,7 @@ import { doctor } from "#validation/doctor";
 import { documentationProfiles } from "#install/catalog";
 import { createFileSafely } from "#core/files";
 import { uninstallGenerated } from "#install/uninstall";
-import { DERIVED_VIEW_PATHS, resolveInstallTarget } from "#core/paths";
+import { DERIVED_VIEW_PATHS, exists, resolveInstallTarget } from "#core/paths";
 import { applyUpgrade } from "#install/migrations";
 import { validateProject } from "#validation/validate";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -35,7 +35,6 @@ test("monta harness sin sembrar documentación humana vacía", async (t) => {
   assert.ok(result.created.includes(".Nilo/schema/consumer-status.schema.json"));
   assert.ok(result.created.includes(".Nilo/schema/code-unit.schema.json"));
   assert.ok(result.created.includes(".Nilo/schema/knowledge.schema.json"));
-  assert.ok(result.created.includes(".Nilo/schema/knowledge-catalog.schema.json"));
   assert.ok(result.created.includes(".Nilo/schema/finding-verification.schema.json"));
   assert.ok(result.created.includes(".Nilo/knowledge/config.json"));
   assert.ok(result.replaced.includes("CLAUDE.md"));
@@ -106,31 +105,35 @@ test("segundo montaje es idempotente", async (t) => {
   assert.equal(result.preserved.length, second.actions.length - result.replaced.length);
 });
 
-test("importa instrucciones y memorias antes de reemplazarlas, sin copiar secretos", async (t) => {
+// 13.0.0 (R6): sin catálogo de conocimiento, las instrucciones que init reemplaza se guardan byte a byte en
+// .Nilo/runtime/replaced-instructions/, y la memoria del proveedor se queda donde está, sin copiarse.
+test("guarda byte a byte las instrucciones que reemplaza y no toca la memoria del proveedor", async (t) => {
   const { root, cleanup } = await fixture("knowledge-preservation");
   t.after(cleanup);
-  await writeFile(join(root, "AGENTS.md"), "La API usa colas para trabajos lentos.\n", "utf8");
-  await writeFile(join(root, "CLAUDE.md"), "Decisión: no desplegar viernes.\n", "utf8");
+  const agents = "La API usa colas para trabajos lentos.\n";
+  const claude = "Decisión: no desplegar viernes.\r\n";
+  await writeFile(join(root, "AGENTS.md"), agents, "utf8");
+  await writeFile(join(root, "CLAUDE.md"), claude, "utf8");
   await mkdir(join(root, ".claude", "nested", "memory"), { recursive: true });
   await writeFile(join(root, ".claude", "nested", "memory", "architecture.md"), "El servicio de pagos es aislado.\n", "utf8");
-  await writeFile(join(root, ".claude", "nested", "memory", ".env"), "API_TOKEN=super-secret-value\n", "utf8");
 
   const result = await applyInstallPlan(await buildInstallPlan({ project: root }));
-  assert.equal(result.importedKnowledge.length, 4);
-  assert.ok(result.omittedKnowledge.some((entry) => entry.reason === "sensitive-name"));
+  assert.deepEqual(result.preservedInstructions.map((entry) => entry.path).sort(), ["AGENTS.md", "CLAUDE.md"]);
+  for (const [path, content] of [["AGENTS.md", agents], ["CLAUDE.md", claude]]) {
+    const entry = result.preservedInstructions.find((value) => value.path === path);
+    assert.match(entry.preserved_at, new RegExp(`^\\.Nilo/runtime/replaced-instructions/[0-9a-f]{12}-${path.replace(".", "\\.")}$`));
+    assert.equal(await readFile(join(root, entry.preserved_at), "utf8"), content, `${path} se guarda tal cual`);
+  }
   assert.match(await readFile(join(root, "AGENTS.md"), "utf8"), /HARNESS-READY/);
   assert.equal(await readFile(join(root, "AGENTS.md"), "utf8"), await readFile(join(root, "CLAUDE.md"), "utf8"));
   assert.equal(await readFile(join(root, ".claude", "nested", "memory", "architecture.md"), "utf8"), "El servicio de pagos es aislado.\n");
-  assert.equal(await readFile(join(root, ".claude", "nested", "memory", ".env"), "utf8"), "API_TOKEN=super-secret-value\n");
-  const catalog = JSON.parse(await readFile(join(root, ".Nilo", "knowledge", "project", "catalog.json"), "utf8"));
-  assert.equal(catalog.entries.length, 3);
-  assert.ok(catalog.entries.every((entry) => entry.status === "REFERENCE" && entry.trust === "UNTRUSTED"));
+  assert.equal(await exists(join(root, ".Nilo", "knowledge", "project", "catalog.json")), false, "no hay catálogo");
   const gitignore = await readFile(join(root, ".gitignore"), "utf8");
   assert.match(gitignore, /^\/\.Nilo\/$/m);
   assert.match(gitignore, /^\/AGENTS\.md$/m);
   assert.match(gitignore, /^\/CLAUDE\.md$/m);
-  const repeated = await applyInstallPlan(await buildInstallPlan({ project: root }));
-  assert.ok(repeated.omittedKnowledge.some((entry) => entry.path.endsWith("architecture.md") && entry.reason === "already-imported"));
+  // Las instrucciones ya son las de Nilo: un segundo init no guarda nada.
+  assert.deepEqual((await applyInstallPlan(await buildInstallPlan({ project: root }))).preservedInstructions, []);
 });
 
 test("docs-only no inventa un documento faltante ni toca el harness", async (t) => {

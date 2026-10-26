@@ -55,15 +55,19 @@ test("migración ecosystem reconcilia autoridad y proyecto sin mezclar pertenenc
   const configPath = join(data.root, ".Nilo", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8")); config.schema_version = "1.7.0";
   delete config.execution; delete config.connectors; await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
+  // El localizador de la autoridad, como lo dejaba knowledge:init antes de 13.0.0 (R6).
+  const locatorPath = join(data.parent, "_governance", ".Nilo", "knowledge", "config.json");
+  const locator = JSON.parse(await readFile(locatorPath, "utf8"));
+  await writeFile(locatorPath, `${JSON.stringify({ ...locator, schema_version: "2.0.0", memory_policy: "harness-only",
+    external_provider_memory: "forbidden", catalogs: ["shared/catalog.json", "project/catalog.json"] }, null, 2)}\n`);
   const preview = await applyUpgrade({ project: data.root });
   assert.equal(preview.mode, "ecosystem");
-  assert.ok(preview.actions.some((entry) => entry.label === "authority" && entry.path === ".Nilo/knowledge/shared/catalog.json"));
+  assert.ok(preview.actions.some((entry) => entry.label === "authority" && entry.path === ".Nilo/knowledge/config.json" && entry.action === "update"));
   const applied = await applyUpgrade({ project: data.root, apply: true });
   assert.equal((await verifyBackup(applied.backup)).ok, true);
-  const authorityCatalog = JSON.parse(await readFile(join(data.parent, "_governance", ".Nilo", "knowledge", "shared", "catalog.json"), "utf8"));
-  const projectCatalog = JSON.parse(await readFile(join(data.root, ".Nilo", "knowledge", "project", "catalog.json"), "utf8"));
-  assert.equal(authorityCatalog.scope, "ECOSYSTEM");
-  assert.equal(projectCatalog.scope, "PROJECT");
+  assert.deepEqual(JSON.parse(await readFile(locatorPath, "utf8")), { ...locator, schema_version: "3.0.0" },
+    "la autoridad conserva su localizador, sin la política ni los catálogos del registro de conocimiento");
+  assert.equal(await exists(join(data.root, ".Nilo", "knowledge", "project", "catalog.json")), false, "el proyecto no recibe catálogo");
 });
 
 test("upgrade instala el schema referenciado por work-item para code_unit", async (t) => {

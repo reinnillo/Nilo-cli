@@ -11,8 +11,7 @@ import { archiveDoneWork, reconcileWorkTree } from "#work/work-plan";
 import { updateWorkItem } from "#work/work-items";
 import { addQualityValidation } from "#quality/quality-validations";
 import { configureAutonomy } from "#agents/relay-state";
-import { publishKnowledgeFact } from "#knowledge/knowledge-facts";
-import { approveKnowledge, proposeKnowledge, syncClaudeAdapter } from "#knowledge/knowledge";
+import { syncClaudeAdapter } from "#knowledge/knowledge";
 import { configureDockerQualityRunner } from "#execution/execution";
 import { setIsolation } from "#install/provision";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -81,19 +80,6 @@ const WRITERS = [
     assert.deepEqual(await drift(root), []);
     await configureDockerQualityRunner({ project: root, image: `nilo-test@sha256:${digest}`, apply: true, invoke: dockerInspect });
     return ".Nilo/config.json";
-  }],
-  ["knowledge:fact:publish", async ({ root }) => {
-    await writeFile(join(root, "evidence.txt"), "hecho verificado\n");
-    await publishKnowledgeFact({ project: root, key: "service.port", value: 8080, verifiedBy: "owner", apply: true,
-      evidence: [{ path: "evidence.txt", sha256: sha256(await readFile(join(root, "evidence.txt"))) }] });
-    return ".Nilo/knowledge/facts.json";
-  }],
-  ["knowledge:propose y approve", async ({ root, parent }) => {
-    const source = join(parent, "deploy.md");
-    await writeFile(source, "# Deploy\n\nPasos del despliegue.\n");
-    const proposal = await proposeKnowledge({ project: root, source, title: "Deploy" });
-    await approveKnowledge({ project: root, proposal: proposal.path, apply: true });
-    return ".Nilo/knowledge/project/catalog.json";
   }],
   ["agents:sync reescribe el adapter de raíz", async ({ root }) => {
     await syncClaudeAdapter({ project: root });

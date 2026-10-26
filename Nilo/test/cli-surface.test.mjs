@@ -19,7 +19,6 @@ import { checkCliCommand, usageEntries } from "#cli/cli";
 const NOT_IN_USAGE = Object.freeze({
   "--help": "global: cualquier comando imprime la ayuda",
   "--json-errors": "global: cambia el formato de los errores, documentado en la sección de errores",
-  "--activate": "retirado: knowledge:import lo rechaza con el motivo y remite a knowledge:propose",
   "--renew-claim": "retirado en 8.0.0 sin efecto: el hook de contexto de 7.x lo pasa en cada turno hasta que upgrade lo resincroniza",
   "--human-gate": "retirado en 8.0.0: el parser lo rechaza y nombra human-gate:add",
   "--without-runner": "retirado en 8.0.0: el parser lo rechaza y nombra el carril de host del contrato de la unit",

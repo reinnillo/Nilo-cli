@@ -67,7 +67,6 @@ function transformConfig(config, { seedHarnessSelfTest = false } = {}) {
   return {
     ...config,
     schema_version: TARGET_VERSION,
-    knowledge: { ...(config.knowledge ?? {}), facts: { registry: ".Nilo/knowledge/facts.json", replacement: "atomic-versioned" } },
     // Un config anterior puede no traer estos bloques. Fusionar sólo la clave
     // nueva dejaba un agent_runtime sin default_role ni acknowledgement, que
     // validate rechaza, y un proyecto sin bloque skills. Los canónicos van
@@ -116,20 +115,15 @@ function transformConfig(config, { seedHarnessSelfTest = false } = {}) {
   };
 }
 
-async function transformedCatalog(path, scope) {
-  if (!(await exists(path))) return { schema_version: TARGET_VERSION, scope, entries: [] };
-  const catalog = await readJson(path);
-  return { ...catalog, schema_version: TARGET_VERSION, entries: (catalog.entries ?? []).map((entry) => ({ ...entry,
-    trust: entry.trust ?? (entry.status === "ACTIVE" ? "REVIEWED" : "UNTRUSTED") })) };
-}
-
 async function transformedKnowledgeConfig(path, root) {
   const config = await readJson(path);
   const portable = (value, fallback) => {
     const absolute = value ? (isAbsolute(value) ? value : resolve(root, value)) : fallback;
     return normalized(relative(root, absolute) || ".");
   };
-  return { ...config, schema_version: "2.0.0",
+  // 13.0.0 (R6): el localizador se queda sin la política y los catálogos del registro de conocimiento.
+  const { memory_policy: _policy, external_provider_memory: _memory, catalogs: _catalogs, ...locator } = config;
+  return { ...locator, schema_version: "3.0.0",
     ecosystem_root: portable(config.ecosystem_root, root), authority_root: portable(config.authority_root, root) };
 }
 
@@ -498,8 +492,6 @@ async function buildTargets(discovery, config, scm = null) {
     ...(scm?.records ?? []).map((record) => target(discovery.project, record.path, record.content, "runtime-state")),
     target(discovery.project, ".Nilo/schema/config.schema.json", await renderTemplate("nilo/config.schema.json", context)),
     target(discovery.project, ".Nilo/schema/knowledge.schema.json", await renderTemplate("nilo/knowledge.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/knowledge-catalog.schema.json", await renderTemplate("nilo/knowledge-catalog.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/knowledge-facts.schema.json", await renderTemplate("nilo/knowledge-facts.schema.json", context)),
     target(discovery.project, ".Nilo/schema/execution-proposal.schema.json", await renderTemplate("nilo/execution-proposal.schema.json", context)),
     target(discovery.project, ".Nilo/schema/execution-approval.schema.json", await renderTemplate("nilo/execution-approval.schema.json", context)),
     target(discovery.project, ".Nilo/schema/backup-manifest.schema.json", await renderTemplate("nilo/backup-manifest.schema.json", context)),
@@ -514,7 +506,6 @@ async function buildTargets(discovery, config, scm = null) {
     target(discovery.project, ".Nilo/schema/initiative-plan.schema.json", await renderTemplate("nilo/initiative-plan.schema.json", context)),
     target(discovery.project, ".Nilo/schema/finding.schema.json", await renderTemplate("nilo/finding.schema.json", context)),
     target(discovery.project, ".Nilo/schema/finding-verification.schema.json", await renderTemplate("nilo/finding-verification.schema.json", context)),
-    target(discovery.project, ".Nilo/knowledge/project/catalog.json", `${JSON.stringify(await transformedCatalog(join(discovery.project, ".Nilo/knowledge/project/catalog.json"), "PROJECT"), null, 2)}\n`),
     target(discovery.project, "AGENTS.md", await renderTemplate("root/INSTRUCTIONS.md", context), "integration"),
     target(discovery.project, "CLAUDE.md", await renderTemplate("root/INSTRUCTIONS.md", context), "integration"),
     target(discovery.project, ".Nilo/roles/catalog.json", `${JSON.stringify(roleCatalogDocument(), null, 2)}\n`),
@@ -522,7 +513,6 @@ async function buildTargets(discovery, config, scm = null) {
     target(discovery.project, ".Nilo/ROLES.md", await renderTemplate("nilo/ROLES.md", context)),
     target(discovery.project, ".Nilo/docs/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", await renderTemplate("nilo/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", context), "documentation"),
   ];
-  if (!(await exists(join(discovery.project, ".Nilo/knowledge/facts.json")))) targets.push(target(discovery.project, ".Nilo/knowledge/facts.json", `${JSON.stringify({ schema_version: "2.1.0", generation: 0, facts: [] }, null, 2)}\n`));
   if (!(await exists(join(discovery.project, ".Nilo/work/work-plan.json")))) {
     targets.push(target(discovery.project, ".Nilo/work/work-plan.json", `${JSON.stringify({ $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: [] }, null, 2)}\n`));
   }
@@ -538,9 +528,6 @@ async function buildTargets(discovery, config, scm = null) {
   if (await exists(projectKnowledgeConfig)) targets.push(target(discovery.project, ".Nilo/knowledge/config.json",
     `${JSON.stringify(await transformedKnowledgeConfig(projectKnowledgeConfig, discovery.project), null, 2)}\n`));
   if (discovery.config.mode === "ecosystem" && discovery.authority !== discovery.project) {
-    targets.push(
-      target(discovery.authority, ".Nilo/knowledge/shared/catalog.json", `${JSON.stringify(await transformedCatalog(join(discovery.authority, ".Nilo/knowledge/shared/catalog.json"), "ECOSYSTEM"), null, 2)}\n`, "harness", "authority"),
-    );
     const authorityKnowledgeConfig = join(discovery.authority, ".Nilo/knowledge/config.json");
     if (await exists(authorityKnowledgeConfig)) targets.push(target(discovery.authority, ".Nilo/knowledge/config.json",
       `${JSON.stringify(await transformedKnowledgeConfig(authorityKnowledgeConfig, discovery.authority), null, 2)}\n`, "harness", "authority"));

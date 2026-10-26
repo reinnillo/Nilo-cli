@@ -10,7 +10,6 @@ import { isDerivedView } from "#core/paths";
 import { PRODUCT_NAME, VERSION } from "#core/version";
 import { ownershipDocument, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
 import { exploreProject } from "#knowledge/exploration";
-import { importKnowledge } from "#knowledge/knowledge";
 import { projectProfileTemplate } from "#governance/owner-profile";
 import { syncAgentIntegration } from "#agents/hooks";
 import { createBaseSnapshot } from "#core/snapshot";
@@ -55,43 +54,6 @@ function officialInstructionSources(root, actions) {
   return actions
     .filter((action) => action.kind === "integration" && action.relativePath !== ".gitignore")
     .map((action) => ({ path: action.path, relativePath: action.relativePath, content: action.content }));
-}
-
-async function memorySources(root) {
-  const providers = [".claude", ".codex", ".cursor", ".aider", ".agents"];
-  const sources = [];
-  for (const provider of providers) {
-    const providerRoot = join(root, provider);
-    if (!(await exists(providerRoot))) continue;
-    const queue = [providerRoot];
-    while (queue.length) {
-      const directory = queue.shift();
-      for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
-        const path = join(directory, entry.name);
-        const rel = repoPath(root, path);
-        if (entry.isDirectory()) {
-          if (/^memor(?:y|ies)$/i.test(entry.name)) {
-            for (const file of await collectFiles(path)) sources.push({ path: file, relativePath: repoPath(root, file) });
-          } else queue.push(path);
-        }
-      }
-    }
-  }
-  return sources;
-}
-
-async function collectFiles(root) {
-  const files = [];
-  const queue = [root];
-  while (queue.length) {
-    const directory = queue.shift();
-    for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
-      const path = join(directory, entry.name);
-      if (entry.isDirectory()) queue.push(path);
-      else if (entry.isFile()) files.push(path);
-    }
-  }
-  return files.sort();
 }
 
 /**
@@ -375,12 +337,6 @@ export async function buildInstallPlan({
         content: await renderTemplate("nilo/knowledge.schema.json", context),
         kind: "harness",
       },
-      {
-        path: join(root, ".Nilo", "schema", "knowledge-catalog.schema.json"),
-        content: await renderTemplate("nilo/knowledge-catalog.schema.json", context),
-        kind: "harness",
-      },
-      { path: join(root, ".Nilo", "schema", "knowledge-facts.schema.json"), content: await renderTemplate("nilo/knowledge-facts.schema.json", context), kind: "harness" },
       { path: join(root, ".Nilo", "schema", "agent-session.schema.json"), content: await renderTemplate("nilo/agent-session.schema.json", context), kind: "harness" },
       { path: join(root, ".Nilo", "schema", "delegation.schema.json"), content: await renderTemplate("nilo/delegation.schema.json", context), kind: "harness" },
       { path: join(root, ".Nilo", "schema", "request.schema.json"), content: await renderTemplate("nilo/request.schema.json", context), kind: "harness" },
@@ -427,15 +383,8 @@ export async function buildInstallPlan({
       candidates.push(
         {
           path: join(root, ".Nilo", "knowledge", "config.json"),
-          content: json({ schema_version: "2.0.0", mode: "standalone", id: projectName.toLowerCase().replace(/[^a-z0-9._-]+/g, "-"),
-            ecosystem_root: ".", authority_root: ".", discovery: "project-only", memory_policy: "harness-only",
-          external_provider_memory: "forbidden", catalogs: ["project/catalog.json"] }),
-          kind: "harness",
-        },
-        { path: join(root, ".Nilo", "knowledge", "facts.json"), content: json({ schema_version: "2.1.0", generation: 0, facts: [] }), kind: "harness" },
-        {
-          path: join(root, ".Nilo", "knowledge", "project", "catalog.json"),
-          content: json({ schema_version: "2.0.0", scope: "PROJECT", entries: [] }),
+          content: json({ schema_version: "3.0.0", mode: "standalone", id: projectName.toLowerCase().replace(/[^a-z0-9._-]+/g, "-"),
+            ecosystem_root: ".", authority_root: ".", discovery: "project-only" }),
           kind: "harness",
         },
       );
@@ -490,19 +439,18 @@ export async function buildInstallPlan({
     .some((entry) => !entry.startsWith(".") && entry !== "node_modules")
     ? await exploreProject(root)
     : null;
-  const instructionSources = officialInstructionSources(root, actions);
-  const existingKnowledge = [];
-  for (const source of instructionSources) {
+  // Las instrucciones que la instalación reemplaza (CLAUDE.md, AGENTS.md) se guardan antes, byte a byte.
+  const replacedInstructions = [];
+  for (const source of officialInstructionSources(root, actions)) {
     if (!(await exists(source.path))) continue;
     const content = await readFile(source.path, "utf8");
-    if (content !== source.content) existingKnowledge.push({ path: source.path, relativePath: source.relativePath });
+    if (content !== source.content) replacedInstructions.push({ path: source.path, relativePath: source.relativePath });
   }
-  if (!docsOnly) existingKnowledge.push(...await memorySources(root));
-  return { root, projectName, docsProfile, actions, exploration, existingKnowledge, docsOnly, scm: scmProvider };
+  return { root, projectName, docsProfile, actions, exploration, replacedInstructions, docsOnly, scm: scmProvider };
 }
 
 export async function applyInstallPlan(plan, { dryRun = false, baseline = true } = {}) {
-  const result = { created: [], preserved: [], replaced: [], updated: [], importedKnowledge: [], omittedKnowledge: [], dryRun };
+  const result = { created: [], preserved: [], replaced: [], updated: [], preservedInstructions: [], dryRun };
   for (const action of plan.actions) {
     if (action.action === "replace" || action.action === "merge") continue;
     if (action.action === "preserve") {
@@ -517,23 +465,16 @@ export async function applyInstallPlan(plan, { dryRun = false, baseline = true }
     (created ? result.created : result.preserved).push(action.relativePath);
   }
   if (dryRun) {
-    for (const source of plan.existingKnowledge ?? []) result.importedKnowledge.push(source.relativePath);
+    for (const source of plan.replacedInstructions ?? []) result.preservedInstructions.push({ path: source.relativePath });
     for (const action of plan.actions.filter((entry) => entry.action === "replace")) result.replaced.push(action.relativePath);
     for (const action of plan.actions.filter((entry) => entry.action === "merge")) result.updated.push(action.relativePath);
     return result;
   }
-  for (const source of plan.existingKnowledge ?? []) {
-    const bytes = await readFile(source.path).catch(() => null);
-    if (!bytes) { result.omittedKnowledge.push({ path: source.relativePath, reason: "unreadable" }); continue; }
-    const label = `install-${source.relativePath.replaceAll(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "")}-${sha256(bytes).slice(0, 12)}`.toLowerCase();
-    const existingImport = join(plan.root, ".Nilo", "knowledge", "imports", label, "manifest.json");
-    if (await exists(existingImport)) {
-      result.omittedKnowledge.push({ path: source.relativePath, reason: "already-imported", manifest: existingImport });
-      continue;
-    }
-    const imported = await importKnowledge({ project: plan.root, source: resolve(source.path), label, scope: "PROJECT" });
-    result.importedKnowledge.push({ path: source.relativePath, ...imported });
-    result.omittedKnowledge.push(...(imported.omitted ?? []).map((entry) => ({ path: source.relativePath, ...entry })));
+  for (const source of plan.replacedInstructions ?? []) {
+    const bytes = await readFile(source.path);
+    const copy = `.Nilo/runtime/replaced-instructions/${sha256(bytes).slice(0, 12)}-${basename(source.relativePath)}`;
+    await createFileSafely(join(plan.root, copy), bytes);
+    result.preservedInstructions.push({ path: source.relativePath, preserved_at: copy });
   }
   for (const action of plan.actions.filter((entry) => entry.action === "replace")) {
     await writeFile(action.path, action.content, "utf8");
