@@ -424,6 +424,12 @@
         }
       }
     },
+    "exploration": {
+      "description": "La exploración del proyecto (18.0.0): obligatoria tras instalar (init la fija), o sólo propuesta en una instalación anterior.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "mandatory": { "type": "boolean" } }
+    },
     "ui": {
       "type": "object",
       "additionalProperties": false,

@@ -66,7 +66,9 @@ export async function validateProject(project = ".", { scope = "global-health" }
   if (config.schema_version !== CANONICAL_CONFIG.version) {
     errors.push(`config-version: ${config.schema_version} no es ${CANONICAL_CONFIG.version}; súbelo con nilo upgrade --apply`);
   } else {
-    allowedKeys(config, configFields, configFields, "config-fields", errors);
+    // Lo que el proyecto declara después de instalar, si lo declara: el despliegue, las rutas de interfaz y si su
+    // exploración es obligatoria (18.0.0, que además los llena desde lo que prueba).
+    allowedKeys(config, configFields, [...configFields, "deploy", "ui", "exploration"], "config-fields", errors);
     allowedKeys(config.paths, CANONICAL_CONFIG.paths, CANONICAL_CONFIG.paths, "config-paths", errors);
     check(config.paths?.roles === ".Nilo/roles", "roles-path", config.paths?.roles, errors);
     for (const [section, expected] of [["execution", CANONICAL_CONFIG.execution], ["validation", CANONICAL_CONFIG.validation],

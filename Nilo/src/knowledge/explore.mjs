@@ -1,15 +1,15 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { sha256 } from "#core/json";
-import { resolveProject } from "#core/paths";
+import { readJson, sha256 } from "#core/json";
+import { harnessPaths, resolveProject } from "#core/paths";
 import { readProbe, runProbe } from "#knowledge/probes";
 import { appendRun, currentRun, updateRun } from "#knowledge/exploration-runs";
 import { explorationOutputs } from "#knowledge/exploration-outputs";
-import { writeExplorationReport } from "#knowledge/exploration-report";
+import { reportStatus, writeExplorationReport } from "#knowledge/exploration-report";
 import { listClaims } from "#work/claims";
 import { listDelegations } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
-import { AUTHORIZE, addQuestions, linkAuthorization, readHumanGate, requireAuthorization } from "#work/human-gate";
+import { AUTHORIZE, addQuestions, linkAuthorization, pendingQuestions, readHumanGate, requireAuthorization } from "#work/human-gate";
 import { createComposedUnit } from "#work/work-items";
 import { creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { readInitiativeTree, locateUnitInTree } from "#work/unit-placement";
@@ -407,4 +407,30 @@ export async function verifyExploration({ project = ".", findings: ids = [], exe
     results.push({ finding: id, ok: problems.length === 0, ...(problems.length ? { problems } : {}) });
   }
   return { ok: results.every((result) => result.ok), results };
+}
+
+/**
+ * Lo que la exploración pide al flujo (F1, 18.0.0), para `next`:
+ *
+ * - `required`: una instalación nueva (`exploration.mandatory`, que fija `init`)
+ *   sin informe sólo trabaja la exploración. Con el informe escrito, la
+ *   limpieza pendiente es trabajo como cualquier otro y no retiene nada.
+ * - `proposed`: en una instalación anterior, o sin corrida, se propone sin
+ *   parar lo que está en curso.
+ * - lo que espera al planner (`apply`), el informe viejo (`stale`) y las
+ *   mejoras aprobadas que todavía no son un pedido (`requests`).
+ */
+export async function explorationGate(root) {
+  const config = await readJson(harnessPaths(root).config).catch(() => null);
+  const mandatory = config?.exploration?.mandatory === true;
+  const report = await reportStatus(root);
+  const open = Boolean(await readInitiativeTree(root, EXPLORATION_INITIATIVE));
+  const run = await currentRun(root);
+  const findings = await listExplorationFindings(root);
+  const pending = new Set(pendingQuestions(await readHumanGate(root, EXPLORATION_INITIATIVE)).map((question) => question.id));
+  const asked = run ? findings.filter((finding) => finding.run === run.id && finding.gate) : [];
+  return { mandatory, required: mandatory && !report.exists, open, report, run: run?.id ?? null,
+    apply: Boolean(open && run?.classified_at && !run.applied_at && asked.every((finding) => !pending.has(finding.gate.question_id))) ? run.planning_unit : null,
+    requests: findings.filter((finding) => finding.decision === "approved" && !finding.request)
+      .map((finding) => ({ finding: finding.id, title: finding.title, record: `nilo explore:finding --id ${finding.id} --request SLUG` })) };
 }

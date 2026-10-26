@@ -1,13 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { startAgentSession } from "#agents/agents";
 import { bindClaim, claimWorkItem } from "#work/claims";
-import { getWorkItem } from "#work/work-items";
+import { addWorkItem, getWorkItem } from "#work/work-items";
+import { writeExplorationReport } from "#knowledge/exploration-report";
+import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { readInitiativeTree } from "#work/unit-placement";
 import { writeDecision } from "#work/reservations";
 import { readGuide } from "#agents/guides";
@@ -16,8 +20,9 @@ import { EXPLORATION_INITIATIVE, startExploration } from "#knowledge/explore";
 import { readRuns } from "#knowledge/exploration-runs";
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-explorar-${process.pid}`);
+const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
 
-export async function exploringProject(t) {
+async function exploringProject(t) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-explorar-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, "proyecto");
@@ -74,4 +79,58 @@ test("el gate de escritura no deja a un explorador escribir fuera de .Nilo/, y a
   assert.equal((await writeDecision(root, ".Nilo/exploration/drafts/h.json", { agentId: "explorador-a" })).decision, "allow");
   assert.equal((await writeDecision(root, "src/app.js", { agentId: "otro-agente" })).decision, "allow", "sólo el explorador es de sólo lectura");
   assert.equal((await writeDecision(root, "src/app.js")).decision, "allow", "el orchestrator sigue escribiendo");
+});
+
+async function otherUnit(root, sessionId) {
+  return addWorkItem({ project: root, sessionId, goal: "Redactar la guía de contribución del proyecto", kind: "general", assignedRole: "planner",
+    deliverable: "report", writeSet: ["docs/**"], acceptance: ["La guía explica cómo proponer un cambio"], initiativeId: "otra-cosa",
+    phaseTitle: "Planeación", phaseKind: "planeacion", phaseDeliverable: "La guía", phaseExitCriteria: "La guía está revisada",
+    blockTitle: "Guía", blockScope: ["docs/**"] });
+}
+
+/**
+ * F1 (18.0.0): en una instalación nueva la exploración es obligatoria; con el
+ * informe, su limpieza pendiente no retiene el resto del trabajo.
+ */
+test("tras init, next sólo ofrece explorar hasta que haya informe, y con el informe vuelve el resto del trabajo", async (t) => {
+  const { root, sessionId } = await exploringProject(t);
+  const other = await otherUnit(root, sessionId);
+  const before = await nextAction({ project: root });
+  assert.equal(before.next.command, `nilo explore --session-id ${sessionId}`, "lo primero es explorar");
+  assert.equal(before.next.guide, "explore");
+  assert.equal(before.active, null, "el resto del trabajo no se ofrece");
+  assert.equal(before.exploration.required, true);
+
+  const opened = await startExploration({ project: root, sessionId });
+  const exploring = await nextAction({ project: root });
+  assert.ok(opened.explorers.some(({ unit }) => unit === exploring.active?.unit_id), "sólo se trabaja la exploración");
+  assert.ok(!(exploring.launch?.units ?? []).some((entry) => entry.unit === other.id));
+
+  await writeExplorationReport({ project: root });
+  const after = await nextAction({ project: root });
+  assert.equal(after.exploration?.required, undefined, "con el informe deja de ser obligatoria");
+  assert.deepEqual(after.exploration.report, { file: "EXPLORACION.md" });
+  const offered = new Set([after.active?.unit_id, ...(after.launch?.units ?? []).map((entry) => entry.unit)]);
+  assert.ok(offered.has(other.id) || [...offered].some((unit) => opened.explorers.some((entry) => entry.unit === unit)), "el trabajo vuelve al orden del árbol");
+  const order = await nextAction({ project: root });
+  assert.ok(order.open_units >= opened.explorers.length + 2, "la exploración pendiente sigue en el plan, sin retener nada");
+});
+
+test("en una instalación existente la exploración se propone sin bloquear, e init dice que está pendiente", async (t) => {
+  const { root, sessionId } = await exploringProject(t);
+  const config = join(root, ".Nilo", "config.json");
+  const { exploration: _exploration, ...existing } = JSON.parse(await readFile(config, "utf8"));
+  await writeFile(config, `${JSON.stringify(existing, null, 2)}\n`, "utf8");
+  const idle = await nextAction({ project: root });
+  assert.match(idle.next.command, /^nilo work:add --from PATH --session-id /, "el paso sigue siendo el pedido");
+  assert.ok(idle.next.alternatives.includes(`nilo explore --session-id ${sessionId}`));
+  assert.equal(idle.exploration.proposed, "nilo explore");
+  const other = await otherUnit(root, sessionId);
+  assert.equal((await nextAction({ project: root })).active.unit_id, other.id, "no bloquea lo que está en curso");
+
+  const parent = await mkdtemp(join(tmpdir(), "nilo-explorar-init-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const output = execFileSync(process.execPath, [CLI, "init", "--project", parent, "--scm", "none"], { encoding: "utf8" });
+  assert.match(output, /EXPLORACIÓN: pendiente; next sólo ofrece explorar hasta que haya informe \(nilo explore/);
+  assert.equal(JSON.parse(await readFile(join(parent, ".Nilo", "config.json"), "utf8")).exploration.mandatory, true);
 });

@@ -14,6 +14,7 @@ import { configureDeploy, runDeploy } from "#execution/deploy";
 import { AUTHORIZE, PROJECT_GATE, answerHumanGate, readHumanGate } from "#work/human-gate";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { CODE_UNIT, ejecutar, gitIn, parsear } from "./support/code-cycle.mjs";
+import { asExistingInstallation } from "./support/planning.mjs";
 
 /**
  * Un solo flujo (15.0.0). Flash nació porque el flujo normal tardaba: un planner
@@ -33,6 +34,7 @@ async function proyecto(t) {
   const created = join(parent, "proyecto");
   await mkdir(join(created, "src"), { recursive: true });
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Flujo único" }));
+  await asExistingInstallation(created);
   await writeFile(join(created, "src", "base.mjs"), "export const base = 1;\n", "utf8");
   const configPath = join(created, ".Nilo", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));

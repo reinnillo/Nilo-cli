@@ -26,6 +26,7 @@ import { RESTRUCTURE_MARK } from "#work/phase-kinds";
 import { scmFor } from "#core/scm";
 import { deployStep } from "#execution/deploy";
 import { memoryCuration } from "#knowledge/memory";
+import { EXPLORATION_INITIATIVE, explorationGate } from "#knowledge/explore";
 import { listAgentSessions, sessionInitiative } from "#agents/agents";
 import { listDelegations } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
@@ -637,6 +638,31 @@ function outOfBandStep(drift) {
       + "work:verify los lista con su remedio; una unit o un árbol sólo cambian con work:add, work:update, work:remove o work:plan:write" };
 }
 
+/**
+ * Abrir la exploración (F1, 18.0.0): el orchestrator con su sesión. Es el paso
+ * de una instalación nueva y una alternativa en una anterior.
+ */
+function exploreStep(sessions) {
+  const session = latestOrchestratorSession(sessions);
+  return { do: "Explorar el proyecto antes de cualquier otro trabajo",
+    command: `nilo explore --session-id ${session?.session_id ?? "SESSION"}`,
+    ...(session ? {} : { prerequisites: [{ do: "Abrir la sesión del orchestrator", command: "nilo agents:integration --apply",
+      why: "la sesión del orchestrator la abre el hook de SessionStart de la integración: instálala y abre una sesión nueva" }] }),
+    why: "la verdad de un proyecto es lo que corre: un explorador por dimensión lo prueba con sondas de sólo lectura, el propietario "
+      + "autoriza en un solo lote lo que muta y queda EXPLORACION.md con lo urgente primero; hasta entonces no se ofrece otro trabajo" };
+}
+
+/** Lo que `next` dice de la exploración: obligatoria, propuesta, el informe, lo que espera al planner y los pedidos aprobados. */
+function explorationPayload(exploration) {
+  const value = pruneEmpty({ required: exploration.required || null,
+    proposed: !exploration.open && !exploration.report.exists ? "nilo explore" : null,
+    report: exploration.report.exists ? { file: "EXPLORACION.md", stale: exploration.report.stale || null } : null,
+    apply: exploration.apply ? { unit: exploration.apply, command: "nilo explore:apply --agent-id AGENT",
+      why: `el propietario respondió el lote: el planner que reclame ${exploration.apply} planifica la limpieza autorizada` } : null,
+    requests: exploration.requests });
+  return Object.keys(value).length ? { exploration: { ...value, guide: "explore" } } : {};
+}
+
 /** El último claim de la unit, si lo último que le pasó fue vencer (y no soltarse). */
 async function lastExpiredClaim(root, unitId) {
   const recovery = harnessPaths(root).recovery;
@@ -997,7 +1023,13 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   // Una fase no se abre hasta cerrar la anterior (A2, 9.0.0): sus units READY
   // esperan, y lo que se elige o se lanza sale de las que se pueden abrir.
   const phases = await phaseGate(root, items);
-  const startable = eligible.filter((item) => !phases.has(item.id));
+  // La exploración obligatoria (F1, 18.0.0): en una instalación nueva, hasta que
+  // haya informe, sólo se trabaja ella. Con el informe, su limpieza pendiente es
+  // trabajo como cualquier otro y no retiene nada.
+  const exploration = await explorationGate(root);
+  const exploring = exploration.required ? new Set([...(await unitLocations(root)).values()]
+    .filter((entry) => entry.initiative_id === EXPLORATION_INITIATIVE).map((entry) => entry.item.id)) : null;
+  const startable = eligible.filter((item) => !phases.has(item.id) && (!exploring || exploring.has(item.id)));
 
   // El foco es la initiative que trabaja la última sesión del orchestrator (#79):
   // sin él, `next` ordenaba todo el proyecto y ofrecía una unit de backlog
@@ -1100,8 +1132,11 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   } else if (restructure.length) {
     // Antes de planificar más: el árbol legado no admite units nuevas.
     step = await restructureStep(root, claims, restructure[0]);
+  } else if (exploration.required && !exploration.open) {
+    step = exploreStep(agents.sessions);
   } else {
     step = await firstUnitStep(root, claims, agents.sessions);
+    if (!exploration.open && !exploration.report.exists) step = { ...step, alternatives: [...(step.alternatives ?? []), exploreStep(agents.sessions).command] };
   }
   const idle = !chosen && !blockedDependencies.size && !outsideWrites.size && !restructure.length;
 
@@ -1114,6 +1149,11 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   // sin otro trabajo, es el paso. Nunca bloquea lo que está en curso.
   const memory = await memoryCuration(root);
   if (memory && idle && !deploy?.step) step = memory.step;
+  // Un informe que ya no dice lo que prueba el registro se regenera cuando no hay otra cosa.
+  if (exploration.report.stale && idle && !deploy?.step && !memory) {
+    step = { do: "Regenerar el informe de la exploración", command: "nilo explore:report",
+      why: "EXPLORACION.md ya no dice lo que prueba el registro de hallazgos (cambió un hallazgo, una respuesta o se editó a mano)" };
+  }
 
   const guided = withGuides(step, blockers);
   // Lo que el propietario tiene que decidir, por adelantado: el orchestrator lo
@@ -1127,6 +1167,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     ...(gates.pending ? { human_gate: { pending: gates.pending, initiatives: gates.initiatives.map((entry) => entry.initiative_id),
       command: "nilo human-gate:list", guide: "human-gate" } } : {}),
     ...(restructure.length ? { restructure } : {}),
+    ...explorationPayload(exploration),
     ...(memory ? { memory: (({ step: _step, ...proposal }) => proposal)(memory) } : {}),
     ...(launch ? { launch } : {}),
     session: contextVerdict(context),

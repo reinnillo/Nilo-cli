@@ -1012,6 +1012,10 @@ function printInstall(plan, result, environment) {
     console.log(`Control de versiones: ninguno (scm.provider none). Nilo mide y congela con instantáneas propias en .Nilo/scm/`
       + (result.scm ? `; base ${result.scm.head.slice(0, 12)} con ${result.scm.files} ficheros` : "") + ".");
   }
+  // La exploración es el primer trabajo de una instalación nueva (F1, 18.0.0).
+  if (result.exploration) {
+    console.log(`EXPLORACIÓN: ${result.exploration.status}; next sólo ofrece explorar hasta que haya informe (${result.exploration.command}; método: ${result.exploration.guide})`);
+  }
   // Lo que falta del entorno lo dice init (R10, 13.0.0); docs:ensure no lo mide.
   if (!environment) return;
   const { missing } = environment;
