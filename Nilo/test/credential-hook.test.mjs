@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { createDelegation, sessionHook } from "#agents/agents";
-import { completeCredentials, credentialsHook } from "#agents/credentials";
+import { completeCredentials, credentialsHook } from "#agents/caller-identity";
 import { bindClaim, claimHook, claimPlanningContext, claimWorkItem } from "#work/claims";
 import { acceptedFlags, usageEntries } from "#cli/cli";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";

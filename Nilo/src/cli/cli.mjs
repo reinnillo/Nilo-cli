@@ -14,7 +14,7 @@ import { readGuide } from "#agents/guides";
 import { serveMcp } from "#agents/mcp-server";
 import { removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
 import { uiPathsCommand } from "#work/ui-paths";
-import { credentialsHook } from "#agents/credentials";
+import { credentialsHook } from "#agents/caller-identity";
 import { absenceReport, relayHook, relayStatus, stopRelay } from "#agents/relay";
 import { listSessions } from "#agents/sessions";
 import { configureAutonomy } from "#agents/relay-state";
