@@ -4,6 +4,7 @@ import { sha256 } from "#core/json";
 import { resolveProject } from "#core/paths";
 import { readProbe, runProbe } from "#knowledge/probes";
 import { appendRun, currentRun, updateRun } from "#knowledge/exploration-runs";
+import { explorationOutputs } from "#knowledge/exploration-outputs";
 import { listClaims } from "#work/claims";
 import { listDelegations } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
@@ -170,8 +171,10 @@ export async function classifyExploration({ project = ".", agentId } = {}) {
       asked.push({ finding: finding.id, question: question.id, kind: question.kind });
     }
   }
-  const classified = await updateRun(root, run.id, { classified_at: new Date().toISOString(), classified_by: agentId });
-  return { run: classified.id, findings: findings.length, asked,
+  // Lo descubierto llega a donde el flujo lo lee (S1): memoria, validaciones, despliegue e interfaz.
+  const outputs = await explorationOutputs(root, run.id);
+  const classified = await updateRun(root, run.id, { classified_at: new Date().toISOString(), classified_by: agentId, outputs });
+  return { run: classified.id, findings: findings.length, asked, outputs,
     ...(asked.length ? { human_gate: `nilo human-gate:list --initiative ${EXPLORATION_INITIATIVE}`,
       then: `suelta el claim de ${run.planning_unit}; con las respuestas, reclámala y corre nilo explore:apply` }
       : { then: `nada que preguntar: nilo explore:apply planifica la verificación` }) };

@@ -10,6 +10,10 @@ import { claimWorkItem } from "#work/claims";
 import { recordRoleOutcome } from "#work/history";
 import { AUTHORIZE, DENY, answerQuestions, listHumanGates, pendingQuestions, readHumanGate, requireAuthorization, unitHolds } from "#work/human-gate";
 import { getWorkItem } from "#work/work-items";
+import { readMemory } from "#knowledge/memory";
+import { listQualityValidations } from "#quality/quality-validations";
+import { deployCommand } from "#execution/deploy";
+import { readUiPaths } from "#work/ui-paths";
 import { locateUnitInTree, readInitiativeTree } from "#work/unit-placement";
 import { technicalFragments } from "#core/plain-language";
 import { recordProbe } from "#knowledge/probes";
@@ -57,6 +61,7 @@ export async function classifiedFixture(t) {
     impact: "sin e2e", action: "añadir playwright", evidence: [{ probe: ports }] } })).finding;
   findings.vigente = (await recordExplorationFinding({ project: root, input: { dimension: "arquitectura", class: "vigente", severity: "baja",
     subject: "servicios", title: "La web y la API corren en la misma máquina", proof: "Las dos escuchan en ella", impact: "80 y 3000", action: "ninguna",
+    discovered: { validation: { id: "suite-web", category: "unit", command: "npm test" }, deploy_command: "npm run deploy", ui_paths: ["web/src/**"] },
     evidence: [{ probe: ports }] } })).finding;
   for (const { unit } of opened.explorers) {
     await claimWorkItem({ project: root, id: unit, owner: "explorador", role: "planner" });
@@ -183,4 +188,22 @@ test("la limpieza autorizada termina en una verificación del auditor con el hum
   const { tree } = await readInitiativeTree(root, EXPLORATION_INITIATIVE);
   assert.equal(locateUnitInTree(tree, applied.verification).phase.kind, "verificacion", "va detrás de la limpieza");
   assert.equal((await readExplorationFinding(root, findings.mejora.id)).decision, "dropped");
+});
+
+
+/** S1 (18.0.0): lo descubierto llega a donde el flujo lo lee. */
+test("clasificar deja la memoria por dimensión con sus fuentes, el mapa, la validación, el despliegue y las rutas de interfaz", async (t) => {
+  const { root } = await classifiedFixture(t);
+  const { outputs } = await classifyExploration({ project: root, agentId: PLANNER });
+  assert.deepEqual(outputs.memory, ["exploracion-topologia", "exploracion-arquitectura", "exploracion-pruebas", "exploracion-operacion", "exploracion-mapa"]);
+  const memory = await readMemory(root);
+  const operation = memory.find((entry) => entry.name === "exploracion-operacion");
+  assert.ok(operation.sources.some((source) => source.path === "web/dist.prev-1/index.html" && /^[0-9a-f]{64}$/.test(source.sha256)), "cita sus fuentes con hash");
+  assert.ok(operation.sources.some((source) => source.path.startsWith(".Nilo/exploration/probes/")), "y el registro de cada sonda");
+  assert.match(memory.find((entry) => entry.name === "exploracion-mapa").description, /^Mapa del ecosistema: .*puertos 80, 3000/);
+  assert.deepEqual(outputs.validations, { added: ["suite-web"], kept: [] });
+  assert.ok((await listQualityValidations(root)).validations.some((entry) => entry.id === "suite-web" && entry.command === "npm test"));
+  assert.deepEqual(outputs.deploy, { status: "configured", command: "npm run deploy" });
+  assert.equal(await deployCommand(root), "npm run deploy");
+  assert.deepEqual(await readUiPaths(root), ["web/src/**"]);
 });

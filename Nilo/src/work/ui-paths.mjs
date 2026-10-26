@@ -8,8 +8,8 @@ import { UI_ROLE } from "#agents/roles";
  *
  * Que el agente UI/UX sea dueño exclusivo de lo que ve el usuario necesita que el
  * arnés sepa qué rutas son de interfaz: sin eso, «exclusivo» sólo lo diría su
- * prompt. Las declara el planner (`nilo ui:paths`); desde 17.1.0 las llenará la
- * exploración. Con ellas, `work:add` y `work:update` rechazan una unit de otro
+ * prompt. Las declara el planner (`nilo ui:paths`) y, desde 18.0.0, también la
+ * exploración con lo que prueba. Con ellas, `work:add` y `work:update` rechazan una unit de otro
  * rol que las escribe, y el gate de escritura deniega a quien no trabaja una
  * unit del agente UI/UX.
  */
