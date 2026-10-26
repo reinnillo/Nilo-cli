@@ -107,7 +107,7 @@ const reclamar = (root, id, developer = `dev-${id.slice(-5)}`) => claimWorkItem(
 async function auditar(root, block, { fallan = [] } = {}) {
   const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true });
   const delegacion = await createDelegation({ project: root, sessionId: session.session_id, block, role: "auditor", agentId: AUDITOR,
-    objective: "Auditar el bloque entero contra la unión de write-sets", skillDecision: { mode: "none", reason: "Sin skills para auditar" } });
+    objective: "Auditar el bloque entero contra la unión de write-sets" });
   const claim = await claimBlock({ project: root, block, owner: AUDITOR, role: "auditor" });
   const checkResults = (await blockAuditState(root, block)).awaiting.map((id) => ({ unit: id, ...(fallan.includes(id) ? FAIL_CHECK : PASS_CHECK) }));
   return auditBlock({ project: root, block, agentId: AUDITOR, claimId: claim.claim_id, delegationId: delegacion.delegation_id, checkResults, runCommand: ejecuta() });

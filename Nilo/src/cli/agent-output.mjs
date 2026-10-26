@@ -63,7 +63,6 @@ const RUNTIME = ".Nilo/runtime";
 function delegation(value) {
   return { ...essentials(value, ["to_role", "agent_id", "planning_context", "block", "work_item_ids", "launch_prompt"]),
     launch_contract: compactLaunch(value.launch_contract),
-    ...(value.skill_decision?.mode === "request" ? { skill_decision: value.skill_decision } : {}),
     ref: `${RUNTIME}/agents/delegations/${value.delegation_id}.json` };
 }
 

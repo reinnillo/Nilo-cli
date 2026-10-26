@@ -29,8 +29,8 @@ function destination(item, role, outcome, counters) {
     // genérica `history:record` y no por `code:run`: pasa por el auditor.
     return requiresAudit(item) ? "AWAITING_AUDIT" : "DONE";
   }
-  // Una propuesta, un plan o una skill no son un candidato: no hay nada que auditar.
-  if (role === "planner" || role === "skill-curator") {
+  // Una propuesta o un plan no son un candidato: no hay nada que auditar.
+  if (role === "planner") {
     if (outcome === "BLOCKED") return "BLOCKED";
     if (outcome !== "COMPLETED") throw new Error(`${role} solo puede devolver COMPLETED o BLOCKED`);
     return "DONE";

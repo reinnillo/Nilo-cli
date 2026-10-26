@@ -94,7 +94,7 @@ test("ISOLATION-RUNNER-UNAVAILABLE sale como infraestructura, con el comando que
 test("DELEGATION-BLOCKED trae el session:start que reabre la sesión cuando el proveedor tiene lanzador", async (t) => {
   const data = await fixture("delegacion"); t.after(data.cleanup);
   const delegar = (session) => data.json(["delegation:add", "--session-id", session, "--id", "UNIT-ERR", "--role", "developer",
-    "--agent-id", "dev", "--objective", "Implementar el cambio de la prueba", "--skill-decision", "none", "--skill-reason", "Sin capacidades extra"]);
+    "--agent-id", "dev", "--objective", "Implementar el cambio de la prueba"]);
   assert.equal(data.run(["session:start", "--provider", "claude", "--session-id", "S-SIN", "--without-subagents"]).status, 0);
   const claude = delegar("S-SIN").error;
   assert.equal(claude.code, "DELEGATION-BLOCKED");

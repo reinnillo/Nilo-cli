@@ -77,7 +77,7 @@ test("el orden se fija al abrir la ronda: un import nuevo no cambia el brief que
   const session = await startAgentSession({ project: data.root, provider: "codex", supportsSubagents: true, workItemId: UNIT });
   const claim = await claimWorkItem({ project: data.root, id: UNIT, owner: "dev-k4", role: "developer", ttlSeconds: 900 });
   const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id: UNIT, role: "developer", agentId: "dev-k4",
-    objective: "Cambiar el objetivo en la prueba de K4", skillDecision: { mode: "none", reason: "Sin capacidades extra." } });
+    objective: "Cambiar el objetivo en la prueba de K4" });
   await startCodeRun({ project: data.root, workItemId: UNIT });
   const { prompt } = await developerBrief({ project: data.root, id: UNIT });
   await writeFile(join(data.root, "src", "objetivo.mjs"), "import { relleno7 } from \"./a-007.mjs\";\nexport const objetivo = relleno7;\n", "utf8");

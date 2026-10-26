@@ -37,7 +37,6 @@ const BUDGETS = Object.freeze({
   "role:planner": { max: 8_600, reason: "adaptador + planner.md instalado tras X2: 7427 (14031 al abrir 5.13.0); 7815 en 9.0.0 al absorber al architect, cuyo techo de 5300 sale (P1); 8473 en 12.0.0 con la regla del adaptador de preguntar al propietario con opción múltiple y sin tecnicismos (P3) y en QUESTION_FORMAT" },
   "role:security-adversary": { max: 4_800, reason: "adaptador + security-adversary.md instalado tras X2: 4578 (11182 al abrir 5.13.0)" },
   "role:product-designer": { max: 3_900, reason: "adaptador + product-designer.md instalado tras X2: 3705 (10309 al abrir 5.13.0)" },
-  "role:skill-curator": { max: 4_200, reason: "adaptador + skill-curator.md instalado tras X2: 4059 (10663 al abrir 5.13.0)" },
   // Lo que el hook inyecta.
   "next:compact": { max: 1_650, reason: "next compacto con una unit de código en AUDITING (X1) y su guía (X2): 1154; el completo medía 2524. 1349 desde que sin delegación del auditor el paso es delegation:add con sus flags obligatorios y no el claim (#61, 5.20.0). 1572 desde que active lleva placement, initiative_size y actor_role, que la statusline lee de la caché del hook sin recalcular next (SL2, 7.0.0). 1324 en 9.0.0 con in_flight y blocks (S1): crecen con lo que está en curso, no con el árbol, y salen awaiting y active.block_audit" },
   "hook:unchanged": { max: 200, reason: "la línea de un turno sin cambios de estado (X1)" },
@@ -94,8 +93,7 @@ async function medir(root) {
 
   nilo(root, ["session:start", "--provider", "claude", "--session-id", "S-BUDGET", "--supports-subagents", "--work-item-id", UNIT]);
   const delegation = nilo(root, ["delegation:add", "--session-id", "S-BUDGET", "--id", UNIT, "--role", "developer",
-    "--agent-id", "dev-budget", "--objective", "Implementar la unit de código medida", "--skill-decision", "none",
-    "--skill-reason", "La unit no necesita capacidades adicionales"], { NILO_AGENT: "1" });
+    "--agent-id", "dev-budget", "--objective", "Implementar la unit de código medida"], { NILO_AGENT: "1" });
   measured["delegation:add:compact"] = bytes(delegation.trim());
 
   await buildProjectIndex({ project: root });

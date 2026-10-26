@@ -28,9 +28,9 @@ import { scopedRelativePath } from "#core/paths";
  */
 export const PHASE_KINDS = Object.freeze({
   exploracion: phaseKind("entender un proyecto existente: stack, estructura, convenciones, pruebas y despliegue",
-    ["planner", "skill-curator"], ["general"], ["report"]),
+    ["planner"], ["general"], ["report"]),
   planeacion: phaseKind("decidir arquitectura, lenguaje, framework, librerías, datos, integraciones y validaciones, "
-    + "y llevar al Human-Gate lo que es del propietario", ["planner", "skill-curator"], ["general"], ["report"]),
+    + "y llevar al Human-Gate lo que es del propietario", ["planner"], ["general"], ["report"]),
   diseno: phaseKind("UI, UX, estilo visual, organización de las partes y recursos (imágenes, video)",
     ["product-designer", "planner"], ["general"], ["report"]),
   desarrollo: phaseKind("construir el producto", ["developer"], ["code"], ["code"]),

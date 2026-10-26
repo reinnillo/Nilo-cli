@@ -101,7 +101,7 @@ function hasProductWriteSet(writeSet = []) {
   // Una unit "general" es para coordinación o documentación. Permitirle
   // scripts, configuración, schemas o tests la convertía en un atajo para
   // evitar el contrato de código simplemente cambiando el prefijo de la ruta.
-  return writeSet.some((path) => !/^(?:\.Nilo\/(?:docs|work|runtime|storage|knowledge|sessions|capabilities)(?:\/|$)|docs(?:\/|$)|[^/]+\.md$)/.test(path));
+  return writeSet.some((path) => !/^(?:\.Nilo\/(?:docs|work|runtime|storage|knowledge|sessions)(?:\/|$)|docs(?:\/|$)|[^/]+\.md$)/.test(path));
 }
 
 function assertCodeUnitAlignment(item, codeUnit) {

@@ -22,7 +22,7 @@ async function idsIn(directory) {
   return (await readdir(directory)).filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3)).sort();
 }
 
-test("catálogo, prompts y ownership cubren exactamente los 8 roles", async (t) => {
+test("catálogo, prompts y ownership cubren exactamente los 7 roles", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const expected = [...ROLE_IDS].sort();
   const catalog = JSON.parse(await readFile(join(data.root, ".Nilo", "roles", "catalog.json"), "utf8"));
@@ -31,7 +31,7 @@ test("catálogo, prompts y ownership cubren exactamente los 8 roles", async (t) 
   assert.deepEqual(Object.keys(ownership.roles).sort(), expected);
   assert.deepEqual(await idsIn(join(data.root, ".Nilo", "prompts")), expected);
   const report = await roleMatrixDoctor(data.root);
-  assert.equal(report.ok, true); assert.equal(report.roles, 8); assert.equal(report.profiles, 0);
+  assert.equal(report.ok, true); assert.equal(report.roles, 7); assert.equal(report.profiles, 0);
   assert.equal((await agentRuntimeDoctor(data.root)).ok, true);
 });
 
@@ -52,13 +52,12 @@ const APPROVED_MODEL_MATRIX = {
   orchestrator: { claude: ["sonnet", "high"], codex: ["gpt-5.6-terra", "max"] },
   auditor: { claude: ["sonnet", "high"], codex: ["gpt-5.6-luna", "medium"] },
   debugger: { claude: ["sonnet", "high"], codex: ["gpt-5.6-terra", "max"] },
-  "skill-curator": { claude: ["sonnet", "high"], codex: ["gpt-5.6-terra", "max"] },
   planner: { claude: ["opus", "medium"], codex: ["gpt-5.6-sol", "high"] },
   "product-designer": { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "max"] },
   "security-adversary": { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "max"] },
 };
 
-test("el perfil declara modelo y razonamiento para los 8 roles en claude y codex", async () => {
+test("el perfil declara modelo y razonamiento para los 7 roles en claude y codex", async () => {
   assert.deepEqual(Object.keys(APPROVED_MODEL_MATRIX).sort(), [...ROLE_IDS].sort());
   for (const role of ROLE_IDS) {
     for (const provider of PROVIDER_IDS) {
@@ -127,8 +126,7 @@ test("la sesión y la delegación transportan el modelo y el nivel del perfil", 
   for (const role of DELEGATE_ROLE_IDS) {
     const [model, thinking] = APPROVED_MODEL_MATRIX[role].codex;
     const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id: "PROFILE-001",
-      role, agentId: `profile-${role}`, mode: "sequential", objective: "Verificar el perfil declarado del rol.",
-      skillDecision: { mode: "none", reason: "No requiere capability adicional." } });
+      role, agentId: `profile-${role}`, mode: "sequential", objective: "Verificar el perfil declarado del rol." });
     assert.equal(delegation.role_profile.model, model, role);
     assert.equal(delegation.role_profile.thinking, thinking, role);
     assert.equal(delegation.model, model, role);
@@ -180,7 +178,7 @@ test("roles desconocidos, incluso con sufijo maintainer, no pueden reclamar trab
 
 test("migración completa una matriz legacy incompleta y luego es idempotente", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  const retained = new Set(["product-designer", "frontend-developer", "security-adversary", "skill-curator"]);
+  const retained = new Set(["product-designer", "frontend-developer", "security-adversary"]);
   for (const role of ROLE_IDS) {
     if (!retained.has(role)) {
       await rm(join(data.root, ".Nilo", "prompts", `${role}.md`), { force: true });
@@ -260,9 +258,9 @@ test("la migración inyecta el contrato en prompts legacy sin bloque", async (t)
   assert.ok((await readFile(path, "utf8")).includes(roleContractBlock("auditor")));
 });
 
-test("la matriz tiene 8 roles y no conserva los retirados: el architect se fundió en el planner", async (t) => {
+test("la matriz tiene 7 roles y no conserva los retirados: el architect y el skill-curator se fundieron en el planner", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  assert.equal(ROLE_IDS.length, 8);
+  assert.equal(ROLE_IDS.length, 7);
   assert.equal(ROLE_IDS.includes("architect"), false);
   for (const retired of RETIRED_ROLE_IDS) assert.equal(ROLE_IDS.includes(retired), false, retired);
   // No queda ningún prompt de un rol retirado.
@@ -288,8 +286,7 @@ test("una delegación histórica a un rol retirado sigue siendo legible", async 
   assert.deepEqual(doctor.errors, []);
   // Pero ya no se puede crear una nueva.
   await assert.rejects(() => createDelegation({ project: data.root, sessionId: session.session_id, id: "UNIT-HIST",
-    role: "frontend-developer", agentId: "a2", objective: "implementar la vista previa",
-    skillDecision: { mode: "none", reason: "sin skill nueva para este cambio" } }), /ROLE-RETIRED: frontend-developer .*developer/);
+    role: "frontend-developer", agentId: "a2", objective: "implementar la vista previa" }), /ROLE-RETIRED: frontend-developer .*developer/);
 });
 
 test("harness-maintainer esta retirado en todas partes, no solo en consumidores", async (t) => {

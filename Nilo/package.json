@@ -18,7 +18,6 @@
     "templates/nilo",
     "templates/root",
     "templates/prompts",
-    "skills",
     "README.md"
   ],
   "scripts": {

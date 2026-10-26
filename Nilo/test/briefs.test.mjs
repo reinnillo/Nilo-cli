@@ -72,7 +72,7 @@ async function actuar(data, role, owner) {
   const claim = block ? await claimBlock({ project: data.root, block, owner, role, ttlSeconds: 900 })
     : await claimWorkItem({ project: data.root, id: UNIT, owner, role, ttlSeconds: 900 });
   const delegation = await createDelegation({ project: data.root, sessionId: data.session.session_id, ...(block ? { block } : { id: UNIT }), role, agentId: owner,
-    objective: `Trabajar la unit como ${role} en la prueba de briefs`, skillDecision: { mode: "none", reason: "Sin capacidades extra." } });
+    objective: `Trabajar la unit como ${role} en la prueba de briefs` });
   return { claimId: claim.claim_id, delegationId: delegation.delegation_id, delegation, block };
 }
 

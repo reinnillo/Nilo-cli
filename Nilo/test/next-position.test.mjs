@@ -52,7 +52,7 @@ test("next.active dice la posición completa de la unit, el tamaño de su initia
 
   const session = await startAgentSession({ project: root, provider: "claude", sessionId: "sesion-posicion", supportsSubagents: true });
   await createDelegation({ project: root, sessionId: session.session_id, id: first.id, role: "planner", agentId: "planner-1",
-    objective: "Planificar la primera unit del componente", skillDecision: { mode: "none", reason: "No requiere capacidad adicional." } });
+    objective: "Planificar la primera unit del componente" });
   assert.equal((await nextAction({ project: root })).active.actor_role, "planner");
 });
 

@@ -19,8 +19,7 @@
   arma `nilo request:wait` (Claude Code en segundo plano; Codex en primer plano con plazo, y rearma).
 - Una urgencia del propietario que no puede esperar al flujo normal abre un flash (`nilo flash:start`, guía
   `flash`): se despliega primero y la revisión del planner y el auditor viene después, nunca se salta.
-- Consulta `skills:list` antes de delegar. Si falta capacidad, delega a `skill-curator`; su propuesta la
-  aprueba otro rol antes de instalarse. Para UI/UX, primero una unit `product-designer` y después una enlazada `developer`.
+- Para UI/UX, primero una unit `product-designer` y después una enlazada `developer`.
 
 ## Autonomía y Human-Gate
 

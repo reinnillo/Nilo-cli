@@ -216,7 +216,7 @@ const CONTENIDO = {
   SESSION: "SESION-N1", INITIATIVE: "iniciativa-n1", PLANNER: "planner-n1", "claude|codex|generic": "codex",
 };
 const TEXTOS = { goal: "Registrar la primera unit del proyecto", objective: "Planificar la primera unit del proyecto",
-  "skill-reason": "La planificación no necesita capability adicional", "phase-title": "Fase inicial",
+  "phase-title": "Fase inicial",
   "block-title": "Bloque inicial" };
 
 function rellenar(command) {
@@ -348,7 +348,7 @@ test("el claim de un rol delegado lo toma el subagente: next delega primero y de
   await startAgentSession({ project: data.root, provider: "claude", sessionId: "S-61", supportsSubagents: true, workItemId: "UNIT-NEXT" });
   assert.match((await nextAction({ project: data.root })).next.command, /--session-id S-61 /, "la sesión que ya existe");
   const delegation = await createDelegation({ project: data.root, sessionId: "S-61", id: "UNIT-NEXT", role: "developer",
-    agentId: "dev-61", objective: "Implementar la unit delegada", skillDecision: { mode: "none", reason: "Sin capability adicional." } });
+    agentId: "dev-61", objective: "Implementar la unit delegada" });
   const conDelegacion = (await nextAction({ project: data.root })).next;
   assert.equal(conDelegacion.command, "nilo claim --id UNIT-NEXT --owner dev-61 --role developer");
   assert.deepEqual(conDelegacion.actor, { role: "developer", agent_id: "dev-61", delegation_id: delegation.delegation_id });
@@ -373,7 +373,7 @@ test("la comprobación de parseo rechaza lo que la CLI no acepta, sin ejecutar n
   assert.deepEqual(checkCliCommand("nilo reclamar --id UNIT").errors, ["Comando desconocido: reclamar"]);
   assert.match(checkCliCommand("nilo claim --id UNIT --owner OWNER --role auditor --prisa 1").errors.join(), /Argumento desconocido: --prisa/);
   assert.match(checkCliCommand("nilo release --id UNIT --claim-id --owner dev").errors.join(), /--claim-id sin valor/);
-  assert.match(checkCliCommand("nilo delegation:add --session-id S --role planner --agent-id P --objective TEXT --skill-decision none --skill-reason TEXT").errors.join(),
+  assert.match(checkCliCommand("nilo delegation:add --session-id S --role planner --agent-id P --objective TEXT").errors.join(),
     /falta una de --id \| --planning-context/);
   assert.deepEqual(checkCliCommand('nilo quality:validation:add --id V --category unit --scope project --command "node --test --watch" --apply').errors, [],
     "un valor entre comillas no se confunde con flags");

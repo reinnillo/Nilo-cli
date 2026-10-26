@@ -17,7 +17,6 @@ import { readHarnessConfig } from "#install/install";
 import { executionDoctor } from "#execution/execution";
 import { gitIdentityBlockers } from "#install/git-identity";
 import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, GENERATED_PROFILE_MARKER, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
-import { resolveSkillDecision } from "#agents/capabilities";
 
 export const AGENT_ROLES = ROLE_IDS;
 
@@ -232,7 +231,7 @@ export async function syncClaudeSubagentProfiles({ project = ".", target } = {})
   return { provider: "claude", directory, profiles: profiles.map(({ role, model, effort, path }) => ({ role, model, effort, path })), policy: "explicit-sync-only" };
 }
 
-export async function createDelegation({ project = ".", sessionId, id, planningContext, block: blockRef, role, agentId, mode = "background", objective = "", skillDecision, permissions = [], model } = {}) {
+export async function createDelegation({ project = ".", sessionId, id, planningContext, block: blockRef, role, agentId, mode = "background", objective = "", model } = {}) {
   assertString(sessionId, "session-id");
   const targets = [id, planningContext, blockRef].filter((value) => value !== undefined);
   if (!targets.length) throw new Error("delegation requiere id, planning-context o block");
@@ -288,8 +287,6 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   } : null;
   const resolvedModel = assertDelegationModel(roleProfile, model);
   const nativeProfile = session.provider === "claude" && await exists(claudeProfilePath(root, role));
-  // Role/skill metadata never grants OS permissions; the execution broker applies the effective envelope.
-  const skill = await resolveSkillDecision({ project: root, decision: skillDecision, provider: session.provider, permissions });
   // El subagente pide su propio contexto: el orchestrator no le copia el suyo.
   const briefCommand = id !== undefined && BRIEF_ROLES.includes(role) ? `nilo brief --role ${role} --id ${id}` : null;
   const delegationId = randomUUID();
@@ -309,15 +306,13 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
     objective,
     read_set: block ? block.read_set : item?.read_set ?? [],
     write_set: block ? block.write_set : item?.write_set ?? [],
-    permissions: [...new Set(permissions)].sort(),
-    skill_decision: skill,
     role_profile: roleProfile,
     model: resolvedModel,
     thinking: roleProfile.thinking,
     launch_prompt: launchPrompt,
     launch_contract: { ...delegationLaunchContract({ ...roleProfile, model: resolvedModel }, { nativeProfile, routing }), prompt: launchPrompt },
     ...(planningContext === undefined ? {} : { planning_projection: await buildPlanningProjection(root, planningContext) }),
-    status: skill.mode === "request" ? "BLOCKED" : "DISPATCHED",
+    status: "DISPATCHED",
     dispatched_at: new Date().toISOString(),
   };
   await mkdir(paths.delegations, { recursive: true });

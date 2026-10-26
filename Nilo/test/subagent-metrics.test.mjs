@@ -67,8 +67,7 @@ test("el hook SubagentStop registra la línea enlazada a la delegación de Nilo 
     readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
   const session = await startAgentSession({ project: data.root, provider: "claude", supportsSubagents: true, workItemId: "UNIT-METRICAS" });
   const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id: "UNIT-METRICAS", role: "developer",
-    agentId: "dev-metricas", mode: "sequential", objective: "Implementar la unit medida por sus metricas",
-    skillDecision: { mode: "none", reason: "La unit no necesita capacidades adicionales" } });
+    agentId: "dev-metricas", mode: "sequential", objective: "Implementar la unit medida por sus metricas" });
   const path = join(data.parent, "agent-1.jsonl");
   await writeFile(path, transcript(delegation.launch_prompt), "utf8");
 

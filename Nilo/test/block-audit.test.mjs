@@ -183,7 +183,7 @@ test("un auditor no toma una unit de código sola: el error da el comando del bl
   // Tampoco se delega sola: el subagente no podría reclamarla.
   const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true, workItemId: units[0] });
   await assert.rejects(createDelegation({ project: root, sessionId: session.session_id, id: units[0], role: "auditor", agentId: AUDITOR,
-    objective: "Auditar la unit sola", skillDecision: { mode: "none", reason: "Sin skills para auditar" } }),
+    objective: "Auditar la unit sola" }),
   new RegExp(`DELEGATION-AUDIT-BY-BLOCK: .*nilo delegation:add --session-id ${session.session_id} --block ${BLOCK.replace("/", ".")} --role auditor`));
 });
 
@@ -192,9 +192,9 @@ test("la delegación del bloque cubre sus units, pide reclamar el bloque y se co
   const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true, workItemId: units[0] });
   const objective = "Auditar el bloque entero contra la unión de write-sets";
   await assert.rejects(createDelegation({ project: root, sessionId: session.session_id, block: BLOCK, role: "developer", agentId: "dev-a",
-    objective, skillDecision: { mode: "none", reason: "Sin skills para auditar" } }), /DELEGATION-BLOCK-ROLE/);
+    objective }), /DELEGATION-BLOCK-ROLE/);
   const delegacion = await createDelegation({ project: root, sessionId: session.session_id, block: BLOCK, role: "auditor", agentId: AUDITOR,
-    objective, skillDecision: { mode: "none", reason: "Sin skills para auditar" } });
+    objective });
   assert.equal(delegacion.block, BLOCK);
   assert.equal(delegacion.work_item_id, null);
   assert.deepEqual(delegacion.work_item_ids, units);
@@ -220,7 +220,7 @@ test("la delegación del bloque cubre sus units, pide reclamar el bloque y se co
 async function auditorDelBloque(root, units, auditor = AUDITOR) {
   const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true, workItemId: units[0] });
   const delegacion = await createDelegation({ project: root, sessionId: session.session_id, block: BLOCK, role: "auditor", agentId: auditor,
-    objective: "Auditar el bloque entero contra la unión de write-sets", skillDecision: { mode: "none", reason: "Sin skills para auditar" } });
+    objective: "Auditar el bloque entero contra la unión de write-sets" });
   const claim = await claimBlock({ project: root, block: BLOCK, owner: auditor, role: "auditor" });
   return { delegationId: delegacion.delegation_id, claimId: claim.claim_id };
 }
@@ -459,8 +459,7 @@ function conductor(root, units, session, { fallan = [] } = {}) {
     if (name === "code:run:start") return startCodeRun({ project: root, workItemId: flags.id });
     if (name === "delegation:add" && flags.block) {
       const delegacion = await createDelegation({ project: root, sessionId: session.session_id, block: flags.block, role: "auditor",
-        agentId: flags["agent-id"] === "ID" ? AUDITOR : flags["agent-id"], objective: "Auditar el bloque entero",
-        skillDecision: { mode: "none", reason: "Sin skills para auditar" } });
+        agentId: flags["agent-id"] === "ID" ? AUDITOR : flags["agent-id"], objective: "Auditar el bloque entero" });
       return delegacion;
     }
     if (name === "delegation:add") {
@@ -571,7 +570,7 @@ async function auditarConSuite(root, units, ejecutor) {
 async function debuggerDelBloque(root, units, agent = "dbg-bloque") {
   const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true, workItemId: units[0] });
   const delegacion = await createDelegation({ project: root, sessionId: session.session_id, block: BLOCK, role: "debugger", agentId: agent,
-    objective: "Diagnosticar la suite del bloque", skillDecision: { mode: "none", reason: "Sin skills para depurar" } });
+    objective: "Diagnosticar la suite del bloque" });
   const claim = await claimBlock({ project: root, block: BLOCK, owner: agent, role: "debugger" });
   return { agentId: agent, delegationId: delegacion.delegation_id, claimId: claim.claim_id };
 }

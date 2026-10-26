@@ -410,13 +410,12 @@ test("llegar a DONE completa las delegaciones de la unit y deja las de otro cont
   git(root, ["commit", "-m", "baseline"]);
   await add(root, "WORK-001", ["src/**"], "medium");
   await startAgentSession({ project: root, provider: "codex", sessionId: "cierre-session", supportsSubagents: true });
-  const delegar = (extra) => createDelegation({ project: root, sessionId: "cierre-session", mode: "sequential",
-    skillDecision: { mode: "none", reason: "Sin capacidad adicional." }, ...extra });
+  const delegar = (extra) => createDelegation({ project: root, sessionId: "cierre-session", mode: "sequential", ...extra });
   const developerDelegation = await delegar({ id: "WORK-001", role: "developer", agentId: "dev", objective: "Implementar la unidad WORK-001" });
   const auditorDelegation = await delegar({ id: "WORK-001", role: "auditor", agentId: "aud", objective: "Auditar la unidad WORK-001" });
   await startAgentSession({ project: root, provider: "codex", sessionId: "cierre-planning", supportsSubagents: true, planningContext: "INIT-OTRA" });
   const plannerDelegation = await createDelegation({ project: root, sessionId: "cierre-planning", planningContext: "INIT-OTRA", role: "planner",
-    agentId: "plan", mode: "sequential", objective: "Planificar otra iniciativa", skillDecision: { mode: "none", reason: "Sin capacidad adicional." } });
+    agentId: "plan", mode: "sequential", objective: "Planificar otra iniciativa" });
 
   await claimWorkItem({ project: root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
   await mkdir(join(root, "src"));

@@ -14,7 +14,6 @@ import { isActiveStatus, selectCurrent } from "#work/unit-states";
 import { verifyFindings } from "#governance/findings";
 import { agentRuntimeDoctor } from "#agents/agents";
 import { storageDoctor } from "#runtime/storage";
-import { skillDoctor } from "#agents/capabilities";
 import { executionDoctor } from "#execution/execution";
 
 function check(condition, id, detail, errors) {
@@ -167,10 +166,6 @@ export async function validateProject(project = ".", { scope = "global-health" }
     } catch (error) { errors.push(`storage: ${error.message}`); }
   }
 
-  try {
-    const skills = await skillDoctor(root);
-    errors.push(...skills.errors.map((error) => `skills: ${error}`));
-  } catch (error) { errors.push(`skills: ${error.message}`); }
   if (new Set(["2.0.0", "2.0.1", "2.0.2", "2.1.0"]).has(config.schema_version)) {
     try {
       const execution = await executionDoctor(root);

@@ -27,7 +27,7 @@ export const CLAIM_STARTS = Object.freeze(["READY", "BLOCKED"]);
 export const CURRENT_PRIORITY = Object.freeze(["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "READY", "BLOCKED"]);
 
 /** Roles que ejecutan una unit sin `assigned_role`. */
-const UNASSIGNED_EXECUTORS = Object.freeze(["developer", "product-designer", "planner", "skill-curator"]);
+const UNASSIGNED_EXECUTORS = Object.freeze(["developer", "product-designer", "planner"]);
 
 /** Estados de un nodo del árbol (fase, bloque, unit en el plan). */
 export const TREE_STATUSES = Object.freeze(["READY", "ACTIVE", "BLOCKED", "DONE"]);

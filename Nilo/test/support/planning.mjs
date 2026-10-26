@@ -24,7 +24,7 @@ async function authority(project, planningContext) {
       const session = await startAgentSession({ project, provider: "codex", supportsSubagents: true, planningContext });
       const agentId = "test-planner";
       const delegation = await createDelegation({ project, sessionId: session.session_id, planningContext, role: "planner", agentId,
-        mode: "sequential", objective: `Planificar contexto de prueba ${planningContext}`, skillDecision: { mode: "none", reason: "Fixture local sin capability adicional." } });
+        mode: "sequential", objective: `Planificar contexto de prueba ${planningContext}` });
       return { agentId, delegationId: delegation.delegation_id, planningContext };
     })());
   }

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const RELEASE_NOTES = "docs/release-notes.md";
-const DISTRIBUTABLE_ROOTS = ["assets/", "bin/", "skills/", "src/", "templates/"];
+const DISTRIBUTABLE_ROOTS = ["assets/", "bin/", "src/", "templates/"];
 const DISTRIBUTABLE_FILES = new Set(["package.json", "package-lock.json"]);
 
 function git(args) {

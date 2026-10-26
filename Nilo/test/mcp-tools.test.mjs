@@ -90,7 +90,7 @@ test("changes coincide con el alcance del candidato y write_check con next --wri
   const nilo = (...args) => execFileSync(process.execPath, [CLI, ...args, "--project", data.root], { encoding: "utf8", env: { ...process.env, NILO_AGENT: "1" } });
   nilo("session:start", "--provider", "claude", "--session-id", "S-TOOLS", "--supports-subagents", "--work-item-id", UNIT);
   const delegation = JSON.parse(nilo("delegation:add", "--session-id", "S-TOOLS", "--id", UNIT, "--role", "developer", "--agent-id", "dev-tools",
-    "--objective", "Implementar el descuento de la unit", "--skill-decision", "none", "--skill-reason", "La unit no necesita capacidades adicionales"));
+    "--objective", "Implementar el descuento de la unit"));
   const claim = await claimWorkItem({ project: data.root, id: UNIT, owner: "dev-tools", role: "developer", ttlSeconds: 900 });
   await startCodeRun({ project: data.root, workItemId: UNIT });
   await writeFile(join(data.root, "src", "descuento.mjs"), "export const descuento = 0.1;\n", "utf8");

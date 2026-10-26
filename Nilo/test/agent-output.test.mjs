@@ -87,8 +87,7 @@ test("delegation:add y code:run:show adelgazan en modo agente lo que la prueba e
   const data = await proyecto("tamano"); t.after(data.cleanup);
   nilo(data.root, ["session:start", "--provider", "claude", "--session-id", "S-TAMANO", "--supports-subagents", "--work-item-id", UNIT]);
   const delegar = (agent, env) => nilo(data.root, ["delegation:add", "--session-id", "S-TAMANO", "--id", UNIT, "--role", "developer",
-    "--agent-id", agent, "--objective", "Implementar la unit de código de la prueba", "--skill-decision", "none",
-    "--skill-reason", "La unit no necesita capacidades adicionales"], env);
+    "--agent-id", agent, "--objective", "Implementar la unit de código de la prueba"], env);
   const completa = delegar("dev-completo");
   const compacta = delegar("dev-compacto", { NILO_AGENT: "1" });
   const ahorroDelegacion = 1 - Buffer.byteLength(compacta) / Buffer.byteLength(completa);
@@ -136,7 +135,7 @@ test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t)
   const seen = {};
   const delegate = async (role, agentId, block = undefined) => {
     const delegation = compact("delegation:add", await createDelegation({ project: root, sessionId: session.session_id, ...(block ? { block } : { id: UNIT }),
-      role, agentId, objective: `Trabajar la unit como ${role} en la prueba`, skillDecision: { mode: "none", reason: "Sin capacidades extra." } }));
+      role, agentId, objective: `Trabajar la unit como ${role} en la prueba` }));
     return delegation.delegation_id;
   };
   const trail = [];

@@ -47,7 +47,6 @@ import { qualityDoctor } from "#quality/quality-doctor";
 import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, discoverKnowledge, importKnowledge, initializeKnowledge, knowledgeDoctor, proposeKnowledge, purgeImportedMemory, shareKnowledge, reconcileKnowledge, searchKnowledge, surveyEcosystem, syncClaudeAdapter } from "#knowledge/knowledge";
 import { agentRuntimeDoctor, createDelegation, listAgentSessions, listRoles, roleMatrixDoctor, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
 import { completeDelegation, listDelegations } from "#agents/delegation-store";
-import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "#agents/capabilities";
 import { initializeStorage, inspectStorageRecord, listStorage, processSignals, reviewStorageRecord, storageDoctor, submitSignal, updateStorageRecord, upgradeStorage, watchSignals } from "#runtime/storage";
 import { configureDockerQualityRunner, executionDoctor } from "#execution/execution";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
@@ -392,7 +391,7 @@ Uso:
     Agent o spawn_agent. generic sólo los declara con --supports-subagents.
   nilo session:list [--project PATH]
   nilo delegation:add --session-id ID (--id WORK|--planning-context CONTEXT|--block INITIATIVE/B-000) --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
-    --skill-decision none|use|request --skill-reason TEXT [--skill-id ID] [--permission NAME] [--model ID]
+    [--model ID]
     --model debe coincidir con el modelo que el perfil del rol declara para el proveedor de la sesión;
     si se omite se registra el del perfil, y si contradice se rechaza con DELEGATION-MODEL-MISMATCH.
     La salida incluye launch_contract: el orchestrator debe pasar sus arguments al launcher del proveedor;
@@ -403,12 +402,6 @@ Uso:
   nilo agents:doctor [--project PATH]
   nilo roles:list [--project PATH]
   nilo roles:doctor [--project PATH]
-  nilo skills:request --id ID --need TEXT --provider claude|codex|any [--work-item-id ID]
-  nilo skills:register --id ID --source ABSOLUTE --version VERSION --provider PROVIDER --scope PROJECT|ECOSYSTEM [--permission NAME]
-  nilo skills:approve --id ID [--approved-by OWNER] --apply
-  nilo skills:install --id ID --target ABSOLUTE --apply
-  nilo skills:list [--project PATH]
-  nilo skills:doctor [--project PATH]
   nilo storage:init [--project PATH]
   nilo storage:upgrade [--project PATH] [--apply]
   nilo upgrade [--project PATH] [--apply]
@@ -655,6 +648,7 @@ const UNIT_LANE = "corren sin propuesta ni aprobación, por el carril de la unit
 const HOST_DEFAULT = "las pruebas corren en el host por defecto, sin firma ni aprobación; el aislamiento con Docker lo activa el propietario con nilo isolation docker --apply";
 const CATEGORY_GAP = "una categoría sin validación no se exime: no detiene la unit, y la auditoría del bloque abre un seguimiento para que el planner la registre con nilo quality:validation:add";
 const PROJECT_VALIDATIONS = "las validaciones que el proyecto registró (nilo quality:validation:add) las corre la auditoría del bloque, una vez y según el riesgo de sus units: nilo code:block:audit";
+const NATIVE_SKILLS = "las skills son del proveedor (las de Claude Code o Codex, en sus carpetas) y Nilo no las registra, aprueba ni instala";
 const WORK_UPDATE = "una unit se cambia, campo a campo y con una sola constancia, con nilo work:update --id ID --from FILE --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID";
 
 const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
@@ -705,6 +699,11 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "quality:run": `no hay ejecución de calidad aparte: ${PROJECT_VALIDATIONS}`,
   ...Object.fromEntries(["connectors:register", "connectors:approve", "connectors:revoke", "connectors:list", "connectors:doctor"]
     .map((command) => [command, "ningún paso del flujo leía el catálogo de conectores: un servicio externo lo usa la prueba o el proyecto con sus propias credenciales, y lo que se construye en otro servicio se le pide con nilo request:send"])),
+  ...Object.fromEntries(["skills:request", "skills:register", "skills:approve", "skills:install", "skills:list", "skills:doctor"]
+    .map((command) => [command, NATIVE_SKILLS])),
+  "--skill-decision": `${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
+  "--skill-reason": `${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
+  "--skill-id": `${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
 } });
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
@@ -718,7 +717,7 @@ function retired(name) {
 function parseArgs(args) {
   const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
   if (RETIRED.has(command)) throw retired(command);
-  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], sourcePaths: [], securitySurfaces: [], targets: [], permissions: [], dependsOn: [], extraMounts: [], scratchPaths: [] };
+  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], sourcePaths: [], securitySurfaces: [], targets: [], dependsOn: [], extraMounts: [], scratchPaths: [] };
   for (let index = command === "help" ? 0 : 1; index < args.length; index += 1) {
     const arg = args[index];
     if (Object.hasOwn(BOOLEAN_FLAGS, arg)) options[BOOLEAN_FLAGS[arg]] = true;
@@ -732,9 +731,7 @@ function parseArgs(args) {
     else if (arg === "--scm") options.scm = args[++index];
     else if (arg === "--source-id") options.sourceId = args[++index];
     else if (arg === "--model") options.model = args[++index];
-    else if (arg === "--skill-decision") options.skillDecisionMode = args[++index];
-    else if (arg === "--skill-reason") options.skillReason = args[++index];
-    else if (arg === "--skill-id") options.skillId = args[++index];
+    else if (arg === "--skill-decision" || arg === "--skill-reason" || arg === "--skill-id") throw retired(arg);
     else if (arg === "--value") options.value = args[++index];
     else if (arg === "--field") options.field = args[++index];
     else if (arg === "--from") options.from = args[++index];
@@ -764,9 +761,6 @@ function parseArgs(args) {
     else if (arg === "--session-title") options.sessionTitle = args[++index];
     else if (arg === "--block") options.block = args[++index];
     else if (arg === "--block-title") options.blockTitle = args[++index];
-    else if (arg === "--need") options.need = args[++index];
-    else if (arg === "--version") options.version = args[++index];
-    else if (arg === "--permission") options.permissions.push(args[++index]);
     else if (arg === "--approved-by") options.approvedBy = args[++index];
     else if (arg === "--reviewed-by") options.reviewedBy = args[++index];
     else if (arg === "--work-item-id") options.workItemId = args[++index];
@@ -1716,18 +1710,12 @@ export async function runCli(args) {
 
   if (command === "session:start") { printJson(await startAgentSession(options)); return; }
   if (command === "session:list") { printJson(await listAgentSessions(options.project)); return; }
-  if (command === "delegation:add") { printJson(await createDelegation({ ...options, skillDecision: { mode: options.skillDecisionMode, reason: options.skillReason, skill_id: options.skillId, permissions: options.permissions } })); return; }
+  if (command === "delegation:add") { printJson(await createDelegation(options)); return; }
   if (command === "delegation:complete") { printJson(await completeDelegation(options)); return; }
   if (command === "delegation:list") { printJson(await listDelegations(options.project)); return; }
   if (command === "agents:doctor") { const report = await agentRuntimeDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "roles:list") { printJson(await listRoles(options.project)); return; }
   if (command === "roles:doctor") { const report = await roleMatrixDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
-  if (command === "skills:request") { printJson(await requestSkill(options)); return; }
-  if (command === "skills:register") { printJson(await registerSkill({ ...options, source: options.sourcePaths[0] })); return; }
-  if (command === "skills:approve") { printJson(await approveSkill(options)); return; }
-  if (command === "skills:install") { printJson(await installSkill(options)); return; }
-  if (command === "skills:list") { printJson(await listSkills(options.project)); return; }
-  if (command === "skills:doctor") { const report = await skillDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "storage:init") { printJson(await initializeStorage(options)); return; }
   if (command === "storage:upgrade") { printJson(await upgradeStorage(options)); return; }
   if (command === "upgrade") { printJson(await applyUpgrade(options)); return; }

@@ -157,7 +157,7 @@ function roleDecisionStep(unitId, role, delegations, { subject, objective, becau
   }
   return { do: `Delegar al ${role} la decisión de ${subject}`,
     command: `nilo delegation:add --session-id ID --id ${unitId} --role ${role} --agent-id ID `
-      + `--objective "${objective}" --skill-decision none --skill-reason TEXT`,
+      + `--objective "${objective}"`,
     why: `${because}; ${delegateWhy}` };
 }
 
@@ -413,7 +413,7 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
   const vencido = expired?.role === "auditor" ? expired.owner : null;
   return { do: `Delegar a un auditor el bloque ${state.block} entero`,
     command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --block ${state.block} --role auditor --agent-id ${vencido ?? "ID"} `
-      + "--objective TEXT --skill-decision none --skill-reason TEXT",
+      + "--objective TEXT",
     why: vencido
       ? `el claim del auditor ${vencido} venció: se le vuelve a delegar el bloque entero (${units}) y lo reclama con su launch_prompt`
       : `para auditar el bloque entero (${units}); un solo auditor, que no entregó ninguna de sus units, lo reclama entero con su launch_prompt` };
@@ -447,7 +447,7 @@ function blockDebugStep(item, claim, state, { delegations = [], sessions = [], i
   const session = orchestratorSession(sessions, item.id, initiative);
   return { do: `Delegar al debugger la suite del bloque ${state.block}`,
     command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --block ${state.block} --role debugger --agent-id ID `
-      + "--objective TEXT --skill-decision none --skill-reason TEXT",
+      + "--objective TEXT",
     why: `la suite del proyecto falló con el bloque entero (${failures}) y no se sabe de qué unit es: el debugger lo diagnostica antes de otra auditoría` };
 }
 
@@ -559,7 +559,7 @@ async function plannerRoute(root, claims, { context: wanted = null } = {}) {
   if (!delegation) {
     prerequisites.push({ do: "Delegar la planificación al planner",
       command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --planning-context ${context} --role planner `
-        + `--agent-id ${planner} --mode sequential --objective TEXT --skill-decision none --skill-reason TEXT` });
+        + `--agent-id ${planner} --mode sequential --objective TEXT` });
   }
   const identity = `--agent-id ${planner} --claim-id ${planning?.claim_id ?? "UUID"} --delegation-id ${delegation?.delegation_id ?? "UUID"} `
     + `--planning-context ${context}`;
@@ -776,7 +776,7 @@ function delegatedClaim(step, { delegations, sessions, initiative = null }, unit
   const session = orchestratorSession(sessions, unitId, initiative);
   return { do: `Delegar la unit al ${role}, que la reclama con su agent_id`,
     command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --id ${unitId} --role ${role} --agent-id ${named ?? "ID"} `
-      + "--objective TEXT --skill-decision none --skill-reason TEXT",
+      + "--objective TEXT",
     why: `${step.why}; el claim lo toma el subagente con su launch_prompt, no el orchestrator` };
 }
 
@@ -832,8 +832,7 @@ async function blockersFor(root) {
   for (const followUp of await openBlockFollowUps(root)) {
     blockers.push({ code: "BLOCK-FOLLOW-UP", block: followUp.block, follow_up: followUp.id, detail: followUp.detail,
       command: `nilo delegation:add --session-id SESSION --planning-context ${followUp.block.split("/")[0]} --role planner --agent-id ID `
-        + `--objective "Encauzar ${followUp.id}: registra la validación o crea la unit de seguimiento y enlázala (finding:add --finding-id ${followUp.id} --classification RELATED-FOLLOW-UP)" `
-        + "--skill-decision none --skill-reason TEXT" });
+        + `--objective "Encauzar ${followUp.id}: registra la validación o crea la unit de seguimiento y enlázala (finding:add --finding-id ${followUp.id} --classification RELATED-FOLLOW-UP)"` });
   }
   blockers.push(...await ownerProfileBlockers(root));
   blockers.push(...await gitIdentityBlockers(root));

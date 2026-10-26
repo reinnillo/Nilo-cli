@@ -26,10 +26,6 @@ export const ROLE_CATALOG = Object.freeze({
     [".Nilo/runtime/security/**", ".Nilo/runtime/findings/**"],
     ["product writes", "fix implementation", "commit", "push", "unapproved active test"],
     "Ejecuta discovery pasivo o una prueba activa autorizada y sólo repite el mismo retest seguro."),
-  "skill-curator": role("supply-chain-control", "read-review-and-harness-metadata", true,
-    [".Nilo/capabilities/**", ".Nilo/runtime/capabilities/**"],
-    ["product writes", "unapproved install", "overwrite provider skill", "authority outside harness"],
-    "Inventaría, revisa, hashea y propone capacidades; instalar exige aprobación del propietario."),
 });
 
 function role(classification, defaultAccess, delegable, primary, forbidden, contract) {
@@ -50,10 +46,14 @@ export const ROLE_IDS = Object.freeze(Object.keys(ROLE_CATALOG));
  *
  * `architect` se funde en `planner` en 9.0.0 (P1): investigaba sin fijar el
  * alcance, y el planner fijaba el write-set sin estar obligado a investigar.
+ *
+ * `skill-curator` sale en 13.0.0 con el registro de skills: las skills son del
+ * proveedor, y aprobar la de otro rol era una aprobación entre agentes que 8.0.0
+ * y 9.0.0 ya habían retirado. Lo que hiciera falta investigar lo hace el planner.
  */
-export const RETIRED_ROLE_IDS = Object.freeze(["frontend-developer", "plan-maintainer", "harness-maintainer", "architect"]);
+export const RETIRED_ROLE_IDS = Object.freeze(["frontend-developer", "plan-maintainer", "harness-maintainer", "architect", "skill-curator"]);
 export const RETIRED_ROLE_REPLACEMENT = Object.freeze({ "frontend-developer": "developer", "plan-maintainer": "planner", "harness-maintainer": "developer",
-  architect: "planner" });
+  architect: "planner", "skill-curator": "planner" });
 
 /**
  * Marca de los perfiles de subagente que escribe `agents:profiles:sync`
@@ -81,7 +81,7 @@ export function retiredRoleError(role) {
  * No orfana nada. En el repositorio del producto el codigo del Harness *es* el
  * producto, asi que lo cubre `developer` con el write-set que declare la unit.
  * En un consumidor, cada zona de `.Nilo/**` ya tiene un rol mas estrecho:
- * queue y docs son de `planner`, capabilities de `skill-curator`, runtime de
+ * queue y docs son de `planner`, runtime de
  * agentes del `orchestrator`, evidencia de `auditor` y `debugger`.
  */
 export const ASSIGNABLE_ROLE_IDS = Object.freeze(ROLE_IDS.filter((id) => id !== "orchestrator"));
@@ -108,7 +108,6 @@ export const ROLE_REASONING_TIER = Object.freeze({
   orchestrator: "control",
   auditor: "control",
   debugger: "control",
-  "skill-curator": "control",
   planner: "research",
   "product-designer": "deep-research",
   "security-adversary": "deep-research",
@@ -341,7 +340,6 @@ export const ROLE_ESCALATION = Object.freeze({
   debugger: "cierra la sesión sin arreglo (`nilo code:run:debug --outcome FAILED`) con el diagnóstico",
   "product-designer": BLOCKED_RESULT,
   "security-adversary": BLOCKED_RESULT,
-  "skill-curator": BLOCKED_RESULT,
 });
 
 const QUESTION_FORMAT = [

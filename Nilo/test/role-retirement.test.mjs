@@ -33,19 +33,22 @@ async function fixture(name) {
 
 const retired = (role) => new RegExp(`ROLE-RETIRED: ${role} .*${RETIRED_ROLE_REPLACEMENT[role]}`);
 
-test("el architect es un rol retirado, sucedido por el planner, y no queda en el catálogo ni en las fases", () => {
-  assert.equal(ROLE_IDS.includes("architect"), false);
-  assert.ok(RETIRED_ROLE_IDS.includes("architect"));
-  assert.equal(RETIRED_ROLE_REPLACEMENT.architect, "planner");
-  for (const [kind, { roles }] of Object.entries(PHASE_KINDS)) assert.equal(roles.includes("architect"), false, kind);
-});
+// 13.0.0: el skill-curator sale con el registro de skills, y su trabajo va al planner.
+for (const role of ["architect", "skill-curator"]) {
+  test(`el ${role} es un rol retirado, sucedido por el planner, y no queda en el catálogo ni en las fases`, () => {
+    assert.equal(ROLE_IDS.includes(role), false);
+    assert.ok(RETIRED_ROLE_IDS.includes(role));
+    assert.equal(RETIRED_ROLE_REPLACEMENT[role], "planner");
+    for (const [kind, { roles }] of Object.entries(PHASE_KINDS)) assert.equal(roles.includes(role), false, kind);
+  });
+}
 
 test("toda entrada que recibe un rol rechaza cada rol retirado y nombra a su sucesor", async (t) => {
   const data = await fixture("entradas"); t.after(data.cleanup);
   const session = await startAgentSession({ project: data.root, provider: "claude", supportsSubagents: true });
   for (const role of RETIRED_ROLE_IDS) {
     await assert.rejects(createDelegation({ project: data.root, sessionId: session.session_id, id: "UNIT-R", role, agentId: "a1",
-      objective: "trabajo de un rol que ya no existe", skillDecision: { mode: "none", reason: "sin skill para este cambio" } }), retired(role), `delegation:add ${role}`);
+      objective: "trabajo de un rol que ya no existe" }), retired(role), `delegation:add ${role}`);
     await assert.rejects(claimWorkItem({ project: data.root, id: "UNIT-R", owner: "a1", role, ttlSeconds: 60 }), retired(role), `claim ${role}`);
     await assert.rejects(recordHistory({ project: data.root, id: "UNIT-R", role, outcome: "COMPLETED", runId: `r-${role}`, agentId: "a1",
       reason: "entrega", evidence: [] }), retired(role), `history:record ${role}`);

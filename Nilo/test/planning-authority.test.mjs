@@ -18,7 +18,7 @@ async function fixture() {
   await mkdir(root); await applyInstallPlan(await buildInstallPlan({ project: root, name: "Authority" }));
   await startAgentSession({ project: root, provider: "codex", sessionId: "planning-session", supportsSubagents: true });
   const delegation = await createDelegation({ project: root, sessionId: "planning-session", planningContext: "init-a", role: "planner", agentId: "planner-1",
-    objective: "Planificar una iniciativa con unidades verificables", skillDecision: { mode: "none", reason: "No requiere capacidad adicional." } });
+    objective: "Planificar una iniciativa con unidades verificables" });
   const claim = await claimPlanningContext({ project: root, planningContext: "init-a", owner: "planner-1" });
   return { root, delegation, claim, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
@@ -73,7 +73,7 @@ for (const [nombre, ligar] of [["sole-open-unit", {}], ["explícita", { workItem
     const session = await startAgentSession({ project: data.root, provider: "codex", sessionId: `unit-session-${nombre}`, supportsSubagents: true, ...ligar });
     assert.equal(session.work_item_id, "init-a/U-000");
     const planning = await createDelegation({ project: data.root, sessionId: session.session_id, planningContext: "init-a", role: "planner",
-      agentId: "planner-1", objective: "Crear la unit destino de un follow-up", skillDecision: { mode: "none", reason: "No requiere capacidad adicional." } });
+      agentId: "planner-1", objective: "Crear la unit destino de un follow-up" });
     const second = await addWorkItem(unit(data, { readSet: [".Nilo/docs/**"], writeSet: [".Nilo/docs/**"], delegationId: planning.delegation_id,
       phase: "P-000", block: "B-000", phaseTitle: undefined, phaseKind: undefined, phaseDeliverable: undefined, phaseExitCriteria: undefined,
       blockTitle: undefined, blockScope: undefined }));
@@ -82,12 +82,12 @@ for (const [nombre, ligar] of [["sole-open-unit", {}], ["explícita", { workItem
     // unit de init-a se delega desde ella; una de otra initiative, no.
     assert.equal(session.initiative_id, "init-a");
     const misma = await createDelegation({ project: data.root, sessionId: session.session_id, id: second.id, role: "planner", agentId: "planner-3",
-      objective: "Trabajar la unit destino del follow-up", skillDecision: { mode: "none", reason: "No requiere capacidad adicional." } });
+      objective: "Trabajar la unit destino del follow-up" });
     assert.equal(misma.work_item_id, second.id);
     const b = await otherPlanner(data.root, "init-b", "planner-2");
     const ajena = await addWorkItem(unit(data, { initiativeId: "init-b", ...b, planningContext: undefined }));
     await assert.rejects(createDelegation({ project: data.root, sessionId: session.session_id, id: ajena.id, role: "planner", agentId: "planner-4",
-      objective: "Trabajar una unit de otra initiative", skillDecision: { mode: "none", reason: "No requiere capacidad adicional." } }),
+      objective: "Trabajar una unit de otra initiative" }),
     /DELEGATION-OUTSIDE-SESSION: init-b\/U-000 es de init-b y la sesión .* trabaja init-a/);
   });
 }
@@ -100,7 +100,7 @@ async function otherPlanner(root, context, agentId) {
   const sessionId = `planning-${context}`;
   await startAgentSession({ project: root, provider: "codex", sessionId, supportsSubagents: true });
   const delegation = await createDelegation({ project: root, sessionId, planningContext: context, role: "planner", agentId,
-    objective: `Planificar la iniciativa ${context} con units verificables`, skillDecision: { mode: "none", reason: "No requiere capacidad adicional." } });
+    objective: `Planificar la iniciativa ${context} con units verificables` });
   const claim = await claimPlanningContext({ project: root, planningContext: context, owner: agentId });
   return { agentId, claimId: claim.claim_id, delegationId: delegation.delegation_id };
 }

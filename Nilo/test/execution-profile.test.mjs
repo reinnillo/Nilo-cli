@@ -38,7 +38,7 @@ const unitInput = (root, id, { scope, executionProfile, risk = "medium" } = {}) 
 async function delegateDeveloper(root, id, provider = "claude") {
   const session = await startAgentSession({ project: root, provider, sessionId: `s-${provider}-${id.toLowerCase()}`, supportsSubagents: true, workItemId: id });
   return createDelegation({ project: root, sessionId: session.session_id, id, role: "developer", agentId: `dev-${id}`, mode: "sequential",
-    objective: "Implementar la unit segun su perfil de ejecucion.", skillDecision: { mode: "none", reason: "Sin capability adicional." } });
+    objective: "Implementar la unit segun su perfil de ejecucion." });
 }
 
 const derive = (scope = {}, semantic = {}) => deriveExecutionProfile(codeUnit("PROFILE-UNIT", scope), { ...FIXTURE_EXECUTION_PROFILE, ...semantic });
@@ -229,7 +229,7 @@ test("el planner recibe la jerarquia y las dependencias de su initiative como pr
 
   const session = await startAgentSession({ project: data.root, provider: "claude", sessionId: "planner-session", supportsSubagents: true, planningContext: "fixture" });
   const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, planningContext: "fixture", role: "planner",
-    agentId: "planner-1", mode: "sequential", objective: "Planificar la initiative FIXTURE con su jerarquia.", skillDecision: { mode: "none", reason: "Sin capability adicional." } });
+    agentId: "planner-1", mode: "sequential", objective: "Planificar la initiative FIXTURE con su jerarquia." });
   const projection = delegation.planning_projection;
   assert.equal(projection.read_only, true);
   assert.equal(projection.initiative_id, "fixture");
@@ -246,7 +246,7 @@ test("el planner recibe la jerarquia y las dependencias de su initiative como pr
 
   // Una initiative sin arbol todavia no rompe la delegacion: la proyeccion lo dice.
   const empty = await createDelegation({ project: data.root, sessionId: session.session_id, planningContext: "NUEVA-INITIATIVE", role: "planner",
-    agentId: "planner-2", mode: "sequential", objective: "Planificar una initiative nueva sin arbol.", skillDecision: { mode: "none", reason: "Sin capability adicional." } });
+    agentId: "planner-2", mode: "sequential", objective: "Planificar una initiative nueva sin arbol." });
   assert.equal(empty.planning_projection.tree, null);
   assert.deepEqual(empty.planning_projection.units, []);
 });

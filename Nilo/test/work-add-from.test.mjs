@@ -24,8 +24,7 @@ async function fixture(name) {
   const root = await resolveProject(created);
   const session = await startAgentSession({ project: root, provider: "codex", supportsSubagents: true, planningContext: CONTEXT });
   const delegation = await createDelegation({ project: root, sessionId: session.session_id, planningContext: CONTEXT, role: "planner",
-    agentId: "planner-1", mode: "sequential", objective: "Planificar la unit de rutas desde un fichero",
-    skillDecision: { mode: "none", reason: "Fixture local sin capability adicional." } });
+    agentId: "planner-1", mode: "sequential", objective: "Planificar la unit de rutas desde un fichero" });
   const claim = await claimPlanningContext({ project: root, planningContext: CONTEXT, owner: "planner-1" });
   const identity = { agentId: "planner-1", claimId: claim.claim_id, delegationId: delegation.delegation_id, planningContext: CONTEXT };
   return { root, identity, cleanup: () => rm(parent, { recursive: true, force: true }) };

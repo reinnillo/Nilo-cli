@@ -173,8 +173,6 @@ export function harnessPaths(root) {
     security: join(harness, "runtime", "security"),
     securityAuthorizations: join(harness, "runtime", "security", "authorizations"),
     agents: join(harness, "runtime", "agents"),
-    capabilities: join(harness, "capabilities"),
-    capabilityRuntime: join(harness, "runtime", "capabilities"),
     recovery: join(harness, "runtime", "recovery"),
     locks: join(harness, "runtime", "locks"),
   };

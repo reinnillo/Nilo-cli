@@ -18,8 +18,8 @@ import { CODE_UNIT } from "./support/code-cycle.mjs";
  * catálogo se aparta de ella, no si se aparta de sí mismo.
  */
 const TABLE = {
-  exploracion: { roles: ["planner", "skill-curator"], kind: "general", deliverable: "report" },
-  planeacion: { roles: ["planner", "skill-curator"], kind: "general", deliverable: "report" },
+  exploracion: { roles: ["planner"], kind: "general", deliverable: "report" },
+  planeacion: { roles: ["planner"], kind: "general", deliverable: "report" },
   diseno: { roles: ["product-designer", "planner"], kind: "general", deliverable: "report" },
   desarrollo: { roles: ["developer"], kind: "code", deliverable: "code" },
   verificacion: { roles: ["auditor", "security-adversary", "debugger"], kind: "general", deliverable: "report" },
@@ -107,7 +107,7 @@ test("una unit general sin rol no entra en una fase tipada y una fase nueva sin 
   t.after(() => rm(parent, { recursive: true, force: true }));
 
   await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("sin rol", null), ...newPhase("planeacion") }),
-    /PHASE-KIND-MISMATCH: planeacion no admite una unit sin rol asignado \(declara uno de planner, skill-curator\)/);
+    /PHASE-KIND-MISMATCH: planeacion no admite una unit sin rol asignado \(declara uno de planner\)/);
   await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("fase sin tipo", "planner"), ...newPhase(undefined) }),
     /UNIT-PLACEMENT-DECLARATION: la fase nueva «Fase de undefined» no declara su tipo \(--phase-kind exploracion\|planeacion\|diseno/);
   await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("tipo desconocido", "planner"), ...newPhase("investigacion") }),

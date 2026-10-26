@@ -25,6 +25,9 @@ const NOT_IN_USAGE = Object.freeze({
   "--without-runner": "retirado en 8.0.0: el parser lo rechaza y nombra el carril de host del contrato de la unit",
   "--block-audit": "retirado en 9.0.0: el parser lo rechaza, todo bloque se audita entero",
   "--diff-project": "retirado en 11.0.0: el parser lo rechaza, la auditoría juzga el diff del proyecto",
+  "--skill-decision": "retirado en 13.0.0: el parser lo rechaza, las skills son del proveedor",
+  "--skill-reason": "retirado en 13.0.0: el parser lo rechaza, las skills son del proveedor",
+  "--skill-id": "retirado en 13.0.0: el parser lo rechaza, las skills son del proveedor",
   "--session": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
   "--session-title": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
   "--session-goal": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
@@ -67,7 +70,7 @@ test("la sintaxis de un comando sigue en sus líneas de continuación, y la pros
   const syntax = (name) => usageEntries().filter((entry) => entry.name === name).map((entry) => entry.syntax).join(" | ");
   assert.match(syntax("quality:validation:add"), /--apply/);
   assert.match(syntax("work:add"), /--safe-test COMMAND/, "--safe-test está en la última línea de continuación de work:add");
-  assert.match(syntax("delegation:add"), /--skill-decision none\|use\|request --skill-reason TEXT/);
+  assert.match(syntax("delegation:add"), /\[--model ID\]/, "--model está en la línea de continuación de delegation:add");
   assert.doesNotMatch(syntax("delegation:add"), /debe coincidir/, "la frase que empieza por --model es prosa");
   assert.equal(checkCliCommand("nilo quality:validation:add --id V --category unit --scope . --command X").ok, false, "sin --apply falta un obligatorio");
   assert.equal(checkCliCommand("nilo quality:validation:add --id V --category unit --scope . --command X --apply").ok, true);
@@ -132,6 +135,8 @@ const RETIRED_13 = Object.freeze({
   "quality:plan": /code:block:audit/, "quality:run": /code:block:audit/,
   "connectors:register": /request:send/, "connectors:approve": /request:send/, "connectors:revoke": /request:send/,
   "connectors:list": /request:send/, "connectors:doctor": /request:send/,
+  "skills:request": /del proveedor/, "skills:register": /del proveedor/, "skills:approve": /del proveedor/,
+  "skills:install": /del proveedor/, "skills:list": /del proveedor/, "skills:doctor": /del proveedor/,
 });
 
 test("cada comando retirado en 13.0.0 sale de la ayuda y responde con la versión y su reemplazo", () => {

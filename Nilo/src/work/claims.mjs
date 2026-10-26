@@ -255,7 +255,7 @@ async function admitClaim(root, paths, active, { id, owner, role, securityAuthor
       security = { mode: "passive", safe_test: item.security.safe_test, authorization: null };
     }
   }
-  const effectiveWriteSet = role === "security-adversary" || role === "skill-curator" ? [] : item.write_set;
+  const effectiveWriteSet = role === "security-adversary" ? [] : item.write_set;
   const conflict = active.find((claim) => claim.work_item_id === id);
   // Sin el claim_id: es la credencial del titular y este mensaje lo lee quien choca con él.
   if (conflict) {
