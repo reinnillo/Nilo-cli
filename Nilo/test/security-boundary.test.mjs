@@ -16,7 +16,7 @@ function git(root, args) { return execFileSync("git", args, { cwd: root, encodin
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "harness-security-boundary-"));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Security Boundary", docsProfile: "minimal" }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Security Boundary" }));
   git(root, ["init"]); git(root, ["config", "user.email", "harness@example.invalid"]);
   git(root, ["config", "user.name", "Harness Test"]); git(root, ["add", "."]); git(root, ["commit", "-m", "baseline"]);
   return { root, cleanup: () => rm(root, { recursive: true, force: true }) };

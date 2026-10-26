@@ -14,7 +14,7 @@ import { exists } from "#core/paths";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "harness-role-matrix-"));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Role Matrix", docsProfile: "minimal" }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Role Matrix" }));
   return { root, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
 

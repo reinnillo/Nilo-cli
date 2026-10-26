@@ -40,6 +40,8 @@ const NOT_IN_USAGE = Object.freeze({
   "--session-title": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
   "--session-goal": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
   "--repo": "no lo usa ningún comando; quitarlo cambia la CLI publicada y lo decide el propietario",
+  "--docs-profile": "retirado en 18.0.0: el parser lo rechaza, la instalación no siembra plantillas de documentos",
+  "--record": "retirado en 18.0.0: el parser lo rechaza, project:explore salió con la exploración",
 });
 
 async function parserFlags() {
@@ -213,5 +215,17 @@ test("cada comando retirado en 13.0.0 sale de la ayuda y responde con la versió
     assert.notEqual(result.status, 0, command);
     assert.match(result.stderr, new RegExp(`${command} se retiró en 13\\.0\\.0: `), command);
     assert.match(result.stderr, use, command);
+  }
+});
+
+// F2 (18.0.0): la exploración sustituye a leer manifiestos y sembrar plantillas.
+test("project:explore, docs:ensure y --docs-profile se retiraron en 18.0.0 y dicen que los sustituye la exploración", () => {
+  const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  for (const args of [["project:explore"], ["docs:ensure"], ["init", "--docs-profile", "minimal"], ["init", "--record"]]) {
+    if (!args[0].startsWith("init")) assert.doesNotMatch(help, new RegExp(`nilo ${args[0]}\b`), `${args[0]} sigue en la ayuda`);
+    const result = spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
+    assert.notEqual(result.status, 0, args.join(" "));
+    assert.match(result.stderr, /se retiró en 18\.0\.0: .*nilo explore/, args.join(" "));
   }
 });

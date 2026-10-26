@@ -21,7 +21,7 @@ process.env.NILO_HOME = join(tmpdir(), `nilo-home-ui-paths-${process.pid}`);
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "nilo-ui-paths-"));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "UI paths", docsProfile: "minimal" }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "UI paths" }));
   return { root, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
 

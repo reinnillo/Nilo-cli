@@ -23,7 +23,7 @@ const ESTADO = Object.freeze({
 async function proyecto14(t) {
   const root = await mkdtemp(join(tmpdir(), "nilo-release-15-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Proyecto 14", scm: "none", docsProfile: "minimal" }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Proyecto 14", scm: "none" }));
   for (const [path, content] of Object.entries(ESTADO)) {
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(join(root, path), content, "utf8");

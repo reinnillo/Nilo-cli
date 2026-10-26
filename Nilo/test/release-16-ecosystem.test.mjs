@@ -35,7 +35,7 @@ async function ecosistema(t) {
   for (const name of ["billing", "rrhh"]) {
     const path = join(root, name);
     await mkdir(join(path, "src"), { recursive: true });
-    await applyInstallPlan(await buildInstallPlan({ project: path, name, scm: "none", docsProfile: "minimal" }));
+    await applyInstallPlan(await buildInstallPlan({ project: path, name, scm: "none" }));
     // Un servicio de un ecosistema de antes: su config decía el modo.
     const configPath = join(path, ".Nilo", "config.json");
     const config = JSON.parse(await readFile(configPath, "utf8"));
@@ -64,7 +64,7 @@ test("upgrade en un servicio de un ecosistema de antes manda a la raíz, y en la
 
 test("upgrade en la raíz instalada archiva las instalaciones de los servicios, el localizador y el gobierno, y dice lo abierto; rollback lo devuelve", async (t) => {
   const { root, services } = await ecosistema(t);
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "acme", scm: "none", docsProfile: "minimal" }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "acme", scm: "none" }));
   const billingConfig = await readFile(join(services.billing, ".Nilo", "config.json"), "utf8");
   const preview = await applyUpgrade({ project: root });
   const { ecosystem } = preview.legacy_16;

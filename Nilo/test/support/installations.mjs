@@ -15,7 +15,7 @@ export async function installationsFixture(installations, { prefix = "nilo-insta
   for (const { dir, name } of installations) {
     const project = dir === "." ? root : join(root, dir);
     await mkdir(project, { recursive: true });
-    await applyInstallPlan(await buildInstallPlan({ project, name, docsProfile: "minimal" }));
+    await applyInstallPlan(await buildInstallPlan({ project, name }));
     paths[dir] = project;
   }
   return { root, paths, cleanup: () => rm(root, { recursive: true, force: true }) };

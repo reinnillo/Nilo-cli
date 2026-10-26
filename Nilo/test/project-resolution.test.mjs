@@ -28,7 +28,7 @@ async function temporary(t, prefix) {
 
 async function installed(t) {
   const root = await temporary(t, "nilo-resolution-");
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "rrhh", docsProfile: "minimal" }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "rrhh" }));
   return root;
 }
 
@@ -93,7 +93,7 @@ test("los comandos que instalan trabajan en la carpeta pedida, y los que no trat
   const root = await installed(t);
   const service = join(root, "nuevo");
   await mkdir(service);
-  assert.equal(nilo(["init", "--project", service, "--name", "nuevo", "--scm", "none", "--docs-profile", "minimal"], root).status, 0);
+  assert.equal(nilo(["init", "--project", service, "--name", "nuevo", "--scm", "none"], root).status, 0);
   assert.equal(await containingProject(service), service);
 });
 

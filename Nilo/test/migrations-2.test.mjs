@@ -19,7 +19,7 @@ import { addAuthorizedWorkItem, withoutJournal, writeAuthorizedWorkPlan } from "
 async function installed(prefix) {
   const parent = await mkdtemp(join(tmpdir(), prefix));
   const root = parent;
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Migration Fixture", docsProfile: "minimal" }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Migration Fixture" }));
   return { parent, root, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
 

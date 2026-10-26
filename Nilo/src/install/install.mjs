@@ -1,9 +1,8 @@
 import { access, readFile, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
-import { documentsForProfile } from "#install/catalog";
 import { createFileSafely, mergeGitignore } from "#core/files";
-import { renderDocumentation, renderRolePrompt, renderTemplate } from "#install/templates";
+import { renderRolePrompt, renderTemplate } from "#install/templates";
 import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
 import { sha256 } from "#core/json";
 import { isDerivedView } from "#core/paths";
@@ -134,7 +133,7 @@ export const CANONICAL_CONFIG = Object.freeze({
   }),
 });
 
-function initialConfig({ projectName, docsProfile, docsRoot, scm, seedHarnessSelfTest = false }) {
+function initialConfig({ projectName, docsRoot, scm, seedHarnessSelfTest = false }) {
   return {
     $schema: "./schema/config.schema.json",
     schema_version: CANONICAL_CONFIG.version,
@@ -145,11 +144,6 @@ function initialConfig({ projectName, docsProfile, docsRoot, scm, seedHarnessSel
       enforce_existing_debt: false,
     },
     paths: { ...CANONICAL_CONFIG.defaultPaths, docs: docsRoot },
-    documentation: {
-      profile: docsProfile,
-      create_missing_only: true,
-      required: documentsForProfile(docsProfile).map((path) => `${docsRoot}/${path}`),
-    },
     scm: {
       provider: scm,
       required_for_governance: true,
@@ -182,9 +176,7 @@ function initialCurrent(projectName, date) {
 export async function buildInstallPlan({
   project = ".",
   name,
-  docsProfile,
   date = new Date().toISOString().slice(0, 10),
-  docsOnly = false,
   // El control de versiones lo decide `resolveInstallTarget` (init, mount, setup);
   // un proyecto instalado conserva el suyo.
   scm = "git",
@@ -202,29 +194,18 @@ export async function buildInstallPlan({
   }
   const projectName = name?.trim() || existingConfig?.project?.name || basename(root);
   if (!projectName) throw new Error("El nombre del proyecto no puede estar vacio");
-  const effectiveDocsProfile = docsProfile ?? existingConfig?.documentation?.profile ?? "exploration";
-  // `.Nilo` is the only canonical documentation root. Existing `docs/` content is
-  // evidence to inventory/reconcile, never a reason to create a second authority.
+  // `.Nilo/docs` es donde viven los documentos del proyecto que no son código. Desde
+  // 18.0.0 la instalación no los siembra: lo que hay se prueba explorando (EXPLORACION.md).
   const selectedDocsRoot = existingConfig?.paths?.docs ?? ".Nilo/docs";
   const docsRoot = safeProjectPath(root, selectedDocsRoot, "paths.docs");
   const scmProvider = existingConfig?.scm?.provider ?? scm;
-  const context = { projectName, docsProfile: effectiveDocsProfile, date, docsRoot };
+  const context = { projectName, date, docsRoot };
   const candidates = [];
-  const profileDocuments = documentsForProfile(effectiveDocsProfile);
-
-  for (const document of profileDocuments) {
-    candidates.push({
-      path: join(root, docsRoot, document),
-      content: await renderDocumentation(document, context, profileDocuments),
-      kind: "documentation",
-    });
-  }
-
-  if (!docsOnly) {
+  {
     candidates.push(
       {
         path: join(root, ".Nilo", "config.json"),
-        content: json(initialConfig({ projectName, docsProfile: effectiveDocsProfile, docsRoot, scm: scmProvider,
+        content: json(initialConfig({ projectName, docsRoot, scm: scmProvider,
           seedHarnessSelfTest: await isHarnessProductRepo(root) })),
         kind: "harness",
       },
@@ -324,12 +305,12 @@ export async function buildInstallPlan({
       action: candidate.kind === "integration" ? "replace" : (await exists(candidate.path)) ? "preserve" : "create",
     });
   }
-  if (!docsOnly) {
+  {
     const gitignorePath = join(root, ".gitignore");
     actions.push({ path: gitignorePath, relativePath: ".gitignore", kind: "integration",
       entries: ROOT_GITIGNORE_ENTRIES, action: "merge" });
   }
-  if (!docsOnly) {
+  {
     // Se gestiona lo que `init` escribe entero, como hace `upgrade`: lo creado y
     // los adapters de raiz que reemplaza. Las vistas derivadas se crean pero no
     // se gestionan: se regeneran del arbol y su sha256 fijado seria deriva en
@@ -360,7 +341,7 @@ export async function buildInstallPlan({
     const content = await readFile(source.path, "utf8");
     if (content !== source.content) replacedInstructions.push({ path: source.path, relativePath: source.relativePath });
   }
-  return { root, projectName, docsProfile, actions, replacedInstructions, docsOnly, scm: scmProvider };
+  return { root, projectName, actions, replacedInstructions, scm: scmProvider };
 }
 
 export async function applyInstallPlan(plan, { dryRun = false, baseline = true } = {}) {
@@ -400,13 +381,13 @@ export async function applyInstallPlan(plan, { dryRun = false, baseline = true }
   }
   // La integración de agente está activa por defecto (I2, 6.0.0): un proyecto
   // nuevo sale reanclado, medido y con la autonomía de la sesión.
-  if (!dryRun && !plan.docsOnly) result.agentIntegration = integrationSummary(await syncAgentIntegration({ project: plan.root, apply: true }));
+  if (!dryRun) result.agentIntegration = integrationSummary(await syncAgentIntegration({ project: plan.root, apply: true }));
   // Sin git, la base contra la que se mide todo es lo que hay al instalar (S3, 12.1.0).
-  if (!dryRun && !plan.docsOnly && baseline && plan.scm === "none") result.scm = scmBaseSummary(await createBaseSnapshot(plan.root));
+  if (!dryRun && baseline && plan.scm === "none") result.scm = scmBaseSummary(await createBaseSnapshot(plan.root));
   // La primera evidencia de la exploración (X2, 18.0.0): el inventario de los
   // repos y de los restos que se prueban por fichero, registrado como sonda.
   // Hasta 17.0.0 aquí se leían manifiestos y se afirmaba lo que decían.
-  if (!dryRun && !plan.docsOnly) {
+  if (!dryRun) {
     const inventory = await runProbe({ project: plan.root, type: "inventory" });
     result.inventory = { probe: inventory.id, repositories: inventory.summary.repositories.length, leftovers: inventory.summary.leftovers.length };
     result.exploration = { status: "pendiente", command: "nilo explore", guide: "nilo guide explore" };

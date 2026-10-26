@@ -52,7 +52,7 @@ async function raiz(t) {
   await mkdir(created);
   const pagos = await repo(created, "pagos", "https://github.com/acme/pagos.git");
   const rrhh = await repo(created, "rrhh", "git@github.com:alex/rrhh.git");
-  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Trabajo", scm: "none", docsProfile: "minimal" }));
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Trabajo", scm: "none" }));
   const root = await resolveProject(created);
   const configPath = join(root, ".Nilo", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
@@ -110,7 +110,7 @@ test("la frontera es la instalación: fuera de ella, o en otra instalación anid
   const { root } = await raiz(t);
   const otra = join(root, "otra");
   await mkdir(otra);
-  await applyInstallPlan(await buildInstallPlan({ project: otra, name: "Otra", scm: "none", docsProfile: "minimal" }));
+  await applyInstallPlan(await buildInstallPlan({ project: otra, name: "Otra", scm: "none" }));
   for (const path of ["../fuera/x.mjs", "otra/src/x.mjs", join(otra, "x.mjs")]) {
     const verdict = await writeDecision(root, path, { agentId: "dev-a" });
     assert.equal(verdict.decision, "deny", path);

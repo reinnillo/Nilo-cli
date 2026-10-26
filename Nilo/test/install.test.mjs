@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { buildInstallPlan, applyInstallPlan } from "#install/install";
 import { doctor } from "#validation/doctor";
-import { documentationProfiles } from "#install/catalog";
 import { createFileSafely } from "#core/files";
 import { uninstallGenerated } from "#install/uninstall";
 import { DERIVED_VIEW_PATHS, exists, resolveInstallTarget } from "#core/paths";
@@ -151,15 +150,6 @@ test("ni el config ni las instrucciones instaladas prohíben la memoria del prov
   }
 });
 
-test("docs-only no inventa un documento faltante ni toca el harness", async (t) => {
-  const { root, cleanup } = await fixture("docs-only");
-  t.after(cleanup);
-  const plan = await buildInstallPlan({ project: root, docsOnly: true, docsProfile: "minimal" });
-  const result = await applyInstallPlan(plan);
-  assert.equal(result.created.length, 0);
-  await assert.rejects(access(join(root, ".Nilo", "config.json")));
-});
-
 test("una carpeta docs preexistente nunca recibe archivos del harness", async (t) => {
   const { root, cleanup } = await fixture("existing-docs");
   t.after(cleanup);
@@ -178,7 +168,7 @@ test("la ruta documental configurada no puede salir del proyecto", async (t) => 
   await mkdir(join(root, ".Nilo"));
   await writeFile(
     join(root, ".Nilo", "config.json"),
-    JSON.stringify({ project: { name: "Unsafe" }, paths: { docs: "../../outside" }, documentation: { profile: "standard" } }),
+    JSON.stringify({ project: { name: "Unsafe" }, paths: { docs: "../../outside" } }),
     "utf8",
   );
   await assert.rejects(buildInstallPlan({ project: root }), /sale del proyecto/);

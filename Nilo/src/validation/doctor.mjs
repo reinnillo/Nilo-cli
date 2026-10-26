@@ -55,7 +55,6 @@ export async function doctor(project = ".") {
       config = null;
     }
   }
-  const docsPath = join(root, config?.paths?.docs ?? "docs");
 
   checks.push({ id: "node", status: "PASS", detail: process.version });
   checks.push(versionControlCheck(root));
@@ -63,21 +62,11 @@ export async function doctor(project = ".") {
   checks.push({ id: "current", status: (await exists(currentPath)) ? "PASS" : "FAIL", detail: currentPath });
   // Las vistas humanas son derivadas y pueden no existir en una instalación
   // limpia; su ausencia no es corrupción del estado administrado.
-  checks.push({ id: "docs", status: (await exists(docsPath)) ? "PASS" : "WARN", detail: docsPath });
   checks.push({ id: "agents", status: (await exists(agentsPath)) ? "PASS" : "WARN", detail: agentsPath });
 
   if (await exists(configPath)) {
     try {
       config = config ?? JSON.parse(await readFile(configPath, "utf8"));
-      const missing = [];
-      for (const path of config.documentation?.required ?? []) {
-        if (!(await exists(join(root, path)))) missing.push(path);
-      }
-      checks.push({
-        id: "documentation",
-        status: missing.length === 0 ? "PASS" : "WARN",
-        detail: missing.length === 0 ? "Todos los documentos requeridos existen" : `Faltan: ${missing.join(", ")}`,
-      });
     } catch (error) {
       checks.push({ id: "configuration-json", status: "FAIL", detail: error.message });
     }

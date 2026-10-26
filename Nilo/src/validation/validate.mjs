@@ -1,6 +1,5 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { documentationProfiles } from "#install/catalog";
 import { CANONICAL_CONFIG } from "#install/install";
 import { canonicalJson, sha256 } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
@@ -61,7 +60,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
 
   // El config de 13.0.0 (M1): sólo sus secciones, y la política fija tal como la da el paquete. Uno anterior lo
   // sube upgrade: validarlo con sus secciones retiradas sería aceptar dos formas del mismo fichero.
-  const configFields = ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "agent_runtime",
+  const configFields = ["$schema", "schema_version", "project", "adoption", "paths", "scm", "agent_runtime",
     "execution", "quality", "validation", "security_adversary"];
   if (config.schema_version !== CANONICAL_CONFIG.version) {
     errors.push(`config-version: ${config.schema_version} no es ${CANONICAL_CONFIG.version}; súbelo con nilo upgrade --apply`);
@@ -83,13 +82,9 @@ export async function validateProject(project = ".", { scope = "global-health" }
     }
   }
   check(["observe", "advisory", "enforce", "governed"].includes(config.adoption?.mode), "adoption-mode", config.adoption?.mode, errors);
-  check(["minimal", "standard", "exploration"].includes(config.documentation?.profile), "docs-profile", config.documentation?.profile, errors);
   let docsRoot;
   try { docsRoot = safeRelativePath(config.paths?.docs, "paths.docs"); } catch (error) { errors.push(`docs-root: ${error.message}`); }
   if (docsRoot) {
-    const expectedDocs = documentationProfiles[config.documentation.profile].map((path) => `${docsRoot}/${path}`);
-    check(JSON.stringify(config.documentation.required) === JSON.stringify(expectedDocs), "docs-required", "no coincide con el perfil y docs root", errors);
-    for (const path of expectedDocs) check(await exists(underRoot(root, path)), "documentation", `falta ${path}`, errors);
     if (docsRoot !== "docs" && await exists(join(root, "docs")) && (await readdir(join(root, "docs"))).length) {
       warnings.push(`docs humano preservado; catálogo del harness en ${docsRoot}`);
     }
@@ -161,6 +156,6 @@ export async function validateProject(project = ".", { scope = "global-health" }
     ok: errors.length === 0,
     errors,
     warnings,
-    counts: { documents: config.documentation.required.length, work_items: items.length },
+    counts: { work_items: items.length },
   };
 }

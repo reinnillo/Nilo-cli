@@ -22,14 +22,14 @@ import { liveSubagents, trackSubagent } from "#runtime/live-subagents";
 async function fixture(t) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "nilo-hook-project-")));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "rrhh", docsProfile: "minimal" }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "rrhh" }));
   await syncAgentIntegration({ project: root, apply: true });
   const sub = join(root, "rrhh-service", "src");
   await mkdir(sub, { recursive: true });
   // Un servicio anidado con su propia instalación: una sesión de la raíz que hace `cd` a él sigue siendo de la raíz.
   const nested = join(root, "servicio");
   await mkdir(nested);
-  await applyInstallPlan(await buildInstallPlan({ project: nested, name: "servicio", docsProfile: "minimal", scm: "none" }));
+  await applyInstallPlan(await buildInstallPlan({ project: nested, name: "servicio", scm: "none" }));
   return { root, sub, nested };
 }
 

@@ -40,7 +40,7 @@ const DEL_PRODUCTO = Object.freeze([".Nilo/schema/quality-plan.schema.json", ".N
 async function proyecto12(t) {
   const root = await mkdtemp(join(tmpdir(), "nilo-release-13-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Proyecto 12", scm: "none", docsProfile: "minimal" }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Proyecto 12", scm: "none" }));
   const configPath = join(root, ".Nilo", "config.json");
   const actual = JSON.parse(await readFile(configPath, "utf8"));
   const legacy = { ...actual, schema_version: "2.1.0",

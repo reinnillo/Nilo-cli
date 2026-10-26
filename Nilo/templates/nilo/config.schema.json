@@ -10,7 +10,6 @@
     "project",
     "adoption",
     "paths",
-    "documentation",
     "scm",
     "agent_runtime",
     "execution",
@@ -98,34 +97,6 @@
         },
         "roles": {
           "const": ".Nilo/roles"
-        }
-      }
-    },
-    "documentation": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "profile",
-        "create_missing_only",
-        "required"
-      ],
-      "properties": {
-        "profile": {
-          "enum": [
-            "minimal",
-            "standard"
-          ]
-        },
-        "create_missing_only": {
-          "const": true
-        },
-        "required": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "uniqueItems": true
         }
       }
     },

@@ -14,7 +14,6 @@
     "bin",
     "docs",
     "src",
-    "templates/docs",
     "templates/nilo",
     "templates/root",
     "templates/prompts",

@@ -25,7 +25,7 @@ import { addAuthorizedWorkItem, withoutJournal } from "./support/planning.mjs";
 
 async function fixture(name) {
   const root = await mkdtemp(join(tmpdir(), `nilo-role-retirement-${name}-`));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Role retirement", docsProfile: "minimal" }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Role retirement" }));
   await addAuthorizedWorkItem({ project: root, id: "UNIT-R", goal: "Unit para probar los roles retirados", risk: "medium",
     readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
   return { root, cleanup: () => rm(root, { recursive: true, force: true }) };

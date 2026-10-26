@@ -294,7 +294,7 @@ async function treeStandardMigration(root) {
 }
 
 async function buildTargets(root, config, scm = null) {
-  const context = { projectName: config.project?.name ?? "Project", docsProfile: config.documentation?.profile ?? "standard",
+  const context = { projectName: config.project?.name ?? "Project",
     date: new Date().toISOString().slice(0, 10), docsRoot: ".Nilo/docs" };
   const { config: nextConfig, report: configReport } = transformConfig(config, {
     seedHarnessSelfTest: await isHarnessProductRepo(root),

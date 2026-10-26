@@ -15,7 +15,7 @@ import { addAuthorizedWorkItem, FIXTURE_EXECUTION_PROFILE, updateAuthorizedUnit,
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "nilo-execution-profile-"));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Execution profile", docsProfile: "minimal" }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Execution profile" }));
   return { root, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
 

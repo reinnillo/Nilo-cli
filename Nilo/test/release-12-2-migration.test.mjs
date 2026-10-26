@@ -22,7 +22,7 @@ async function put(root, path, content = "{}\n") {
 async function proyecto(t) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "nilo-p3-")));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "rrhh", docsProfile: "minimal" }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "rrhh" }));
   const stray = ["rrhh-service/.Nilo/runtime/context/agents-42bbc1a0.json", "rrhh-service/src/api/.Nilo/runtime/index/meta.json",
     "rrhh-service/src/api/.Nilo/runtime/index/files.jsonl", "vendor-repo/.Nilo/runtime/context/agents-1.json"];
   for (const path of stray) await put(root, path);

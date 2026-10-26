@@ -37,7 +37,7 @@ test("init informa el entorno al terminar, y setup responde que se fundió en in
   const project = await mkdtemp(join(tmpdir(), "nilo-entorno-"));
   t.after(() => rm(project, { recursive: true, force: true }));
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
-  const init = spawnSync(process.execPath, [cli, "init", "--project", project, "--scm", "none", "--docs-profile", "minimal"], { encoding: "utf8" });
+  const init = spawnSync(process.execPath, [cli, "init", "--project", project, "--scm", "none"], { encoding: "utf8" });
   assert.equal(init.status, 0, init.stderr);
   assert.match(init.stdout, /^ENTORNO: (?:completo|falta \d+)$/m);
   for (const command of ["setup", "setup:plan", "setup:apply"]) {

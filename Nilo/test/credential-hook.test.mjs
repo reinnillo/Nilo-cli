@@ -24,7 +24,7 @@ const UNIT = "UNIT-CRED";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "nilo-credentials-"));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Credenciales", docsProfile: "minimal" }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Credenciales" }));
   await addAuthorizedWorkItem({ project: root, id: UNIT, goal: "Unit para probar las credenciales resueltas", risk: "medium",
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"], assignedRole: "planner" });
   await sessionHook({ project: root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "S-CRED" } });

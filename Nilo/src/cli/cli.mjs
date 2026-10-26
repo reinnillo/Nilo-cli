@@ -23,7 +23,6 @@ import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { applyGitIdentity, checkGitIdentity, gitCredential, guardGitIdentity, installGitHooks, showGitIdentity } from "#install/git-identity";
 import { unitRoleStatus } from "#agents/role-requirements";
 import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
-import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
 import { memoryStatus, removeMemory, writeMemory } from "#knowledge/memory";
 import { parseProbeParams, probeCatalog, runProbe } from "#knowledge/probes";
 import { applyExploration, classifyExploration, startExploration, verifyExploration } from "#knowledge/explore";
@@ -63,13 +62,12 @@ import { join, resolve } from "node:path";
 const help = `Nilo ${VERSION}
 
 Uso:
-  nilo init [--project PATH] [--name NAME] [--docs-profile standard|minimal] [--scm git|none] [--dry-run]
+  nilo init [--project PATH] [--name NAME] [--scm git|none] [--dry-run]
   nilo mount [mismas opciones que init]
     Sin --scm, git si la raiz es la de un repositorio y none (instantaneas de Nilo en .Nilo/scm/) si no hay
     ninguno; dentro de un repositorio que no empieza en la raiz, se instala en su raiz o se pide --scm none.
     Al terminar dice lo que falta del entorno (Node 20, git, GitHub CLI), para que lo usa Nilo y como tenerlo;
-    no instala herramientas.
-  nilo docs:ensure [--project PATH] [--dry-run]
+    no instala herramientas. Una instalación nueva se explora antes de cualquier otro trabajo (nilo explore).
   nilo scm:use --provider git|none [--project PATH]
     Cambia el control de versiones del proyecto. none toma la instantanea base de lo que hay, salvo lo que
     reservan las units en marcha, que cuenta como cambio suyo; git exige que la raiz sea la de un repositorio.
@@ -268,7 +266,6 @@ Uso:
     Lista las units que todavia no viven en una fase y un bloque reales.
   nilo work:review [--project PATH]
   nilo work:definition-report [--project PATH]
-  nilo project:explore [--project PATH] [--record]
   nilo work:update --id ID --from FILE --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID [--planning-context CONTEXT] [--project PATH]
     Cambia una unit abierta con la autoridad de planner de su initiative. FILE trae sólo los campos que cambian, con la
     forma de work:add --from: goal; en kind=code, code_unit (objeto o ruta; alcance, aceptación y tests se derivan de él)
@@ -502,7 +499,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   // turno hasta que `upgrade` lo resincroniza: rechazarlo dejaría al agente sin
   // reanclar justo entonces.
   "--renew-claim": "renewClaim",
-  "--record": "record", "--help": "help", "-h": "help",
+  "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full",
   "--on": "on", "--off": "off", "--remove": "remove",
 });
@@ -522,7 +519,7 @@ const POSITIONAL_COMMANDS = new Set(["guide"]);
  * de una instalación reciben la ruta tal cual. El resto, fuera de una, falla sin
  * escribir nada: hasta 12.1.0 dejaba un `.Nilo/runtime/` en la carpeta.
  */
-const INSTALLING = new Set(["init", "mount", "docs:ensure"]);
+const INSTALLING = new Set(["init", "mount"]);
 const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "owner:show", "owner:set", "git:credential",
   "git:identity:guard", "upgrade:verify"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
@@ -658,6 +655,10 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
     "el índice del proyecto sólo respondía si el modelo lo llamaba: lo que toda sesión debe saber va en la memoria del proyecto "
       + "(.Nilo/memory, que el proveedor carga al abrir sesión; nilo memory:add y nilo memory:list), y el código se busca con las "
       + "herramientas del proveedor"])),
+}, "18.0.0": {
+  ...Object.fromEntries(["project:explore", "docs:ensure", "--docs-profile", "--record"].map((name) => [name,
+    "leer manifiestos y sembrar plantillas de documentos afirmaba lo que dicen los ficheros: la exploración prueba lo que corre "
+      + "(nilo explore, con sondas de sólo lectura y hallazgos con evidencia) y deja EXPLORACION.md generado de lo probado"])),
 } });
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
@@ -686,6 +687,7 @@ function parseArgs(args) {
     else if (arg === "--scm") options.scm = args[++index];
     else if (arg === "--model") options.model = args[++index];
     else if (arg === "--skill-decision" || arg === "--skill-reason" || arg === "--skill-id") throw retired(arg);
+    else if (arg === "--docs-profile" || arg === "--record") throw retired(arg);
     else if (arg === "--ecosystem-id" || arg === "--governance-root") throw retired(arg);
     else if (arg === "--value") options.value = args[++index];
     else if (arg === "--field") options.field = args[++index];
@@ -745,7 +747,6 @@ function parseArgs(args) {
     else if (arg === "--code-unit") options.codeUnitPath = args[++index];
     else if (arg === "--contract") options.contractPath = args[++index];
     else if (arg === "--title") options.title = args[++index];
-    else if (arg === "--docs-profile") options.docsProfile = args[++index];
     else if (arg === "--id") options.id = args[++index];
     else if (arg === "--goal") options.goal = args[++index];
     else if (arg === "--assigned-role") options.assignedRole = args[++index];
@@ -1016,7 +1017,7 @@ function printInstall(plan, result, environment) {
   if (result.exploration) {
     console.log(`EXPLORACIÓN: ${result.exploration.status}; next sólo ofrece explorar hasta que haya informe (${result.exploration.command}; método: ${result.exploration.guide})`);
   }
-  // Lo que falta del entorno lo dice init (R10, 13.0.0); docs:ensure no lo mide.
+  // Lo que falta del entorno lo dice init (R10, 13.0.0).
   if (!environment) return;
   const { missing } = environment;
   console.log(`ENTORNO: ${missing.length ? `falta ${missing.length}` : "completo"}`);
@@ -1049,24 +1050,6 @@ export async function runCli(args) {
     return;
   }
 
-  if (command === "docs:ensure") {
-    const { root: project } = await resolveInstallTarget(options.project ?? ".");
-    let config;
-    try {
-      config = await readHarnessConfig(options.project);
-    } catch {
-      config = null;
-    }
-    const plan = await buildInstallPlan({
-      ...options, project,
-      docsOnly: true,
-      docsProfile: options.docsProfile ?? config?.documentation?.profile ?? "standard",
-      name: options.name ?? config?.project?.name,
-    });
-    const result = await applyInstallPlan(plan, options);
-    printInstall(plan, result);
-    return;
-  }
 
   if (command === "doctor") {
     const report = await doctor(options.project);
@@ -1286,10 +1269,6 @@ export async function runCli(args) {
     return;
   }
 
-  if (command === "project:explore") {
-    printJson(options.record ? await exploreAndDocument(options.project) : await exploreProject(options.project));
-    return;
-  }
 
 
   if (command === "work:update") {

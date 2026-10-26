@@ -130,7 +130,6 @@ export function config13(config, canonical) {
     adoption: config.adoption,
     // Las rutas son fijas salvo la de la documentación (`queue` de antes de 2.2.0 incluida).
     paths: { ...canonical.defaultPaths, docs: config.paths?.docs ?? canonical.defaultPaths.docs },
-    documentation: config.documentation,
     scm: config.scm,
     // Los canónicos van primero para que lo que el proyecto ya eligió (y su autonomía) los gane; lo retirado sale.
     agent_runtime: Object.fromEntries(Object.entries({ ...canonical.agentRuntime, ...(config.agent_runtime ?? {}) })
@@ -143,6 +142,9 @@ export function config13(config, canonical) {
     ...(config.ui ? { ui: config.ui } : {}),
     // Y su despliegue (F3, 15.0.0).
     ...(config.deploy ? { deploy: config.deploy } : {}),
+    // Y si su exploración es obligatoria (F1, 18.0.0). `documentation`, el perfil de plantillas que
+    // sembraba la instalación, sale (F2, 18.0.0): los documentos que haya se quedan donde están.
+    ...(config.exploration ? { exploration: config.exploration } : {}),
   };
   const report = {
     ...(config.execution?.isolation === "docker" ? { isolation: { from: "docker", to: "host",
