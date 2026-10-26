@@ -91,7 +91,8 @@ async function medir(root) {
     measured[`role:${role}`] = bytes(adapter) + bytes(await readFile(join(root, ".Nilo", "prompts", `${role}.md`), "utf8"));
   }
 
-  nilo(root, ["session:start", "--provider", "claude", "--session-id", "S-BUDGET", "--supports-subagents", "--work-item-id", UNIT]);
+  execFileSync(process.execPath, [CLI, "session:hook", "--host", "claude", "--project", root],
+    { encoding: "utf8", input: JSON.stringify({ hook_event_name: "SessionStart", session_id: "S-BUDGET" }) });
   const delegation = nilo(root, ["delegation:add", "--session-id", "S-BUDGET", "--id", UNIT, "--role", "developer",
     "--agent-id", "dev-budget", "--objective", "Implementar la unit de código medida"], { NILO_AGENT: "1" });
   measured["delegation:add:compact"] = bytes(delegation.trim());

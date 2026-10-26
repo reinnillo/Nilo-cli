@@ -88,7 +88,8 @@ test("changes coincide con el alcance del candidato y write_check con next --wri
   git("init"); git("config", "user.email", "t@e.invalid"); git("config", "user.name", "T"); git("add", "."); git("commit", "-m", "base");
 
   const nilo = (...args) => execFileSync(process.execPath, [CLI, ...args, "--project", data.root], { encoding: "utf8", env: { ...process.env, NILO_AGENT: "1" } });
-  nilo("session:start", "--provider", "claude", "--session-id", "S-TOOLS", "--supports-subagents", "--work-item-id", UNIT);
+  execFileSync(process.execPath, [CLI, "session:hook", "--host", "claude", "--project", data.root],
+    { encoding: "utf8", input: JSON.stringify({ hook_event_name: "SessionStart", session_id: "S-TOOLS" }) });
   const delegation = JSON.parse(nilo("delegation:add", "--session-id", "S-TOOLS", "--id", UNIT, "--role", "developer", "--agent-id", "dev-tools",
     "--objective", "Implementar el descuento de la unit"));
   const claim = await claimWorkItem({ project: data.root, id: UNIT, owner: "dev-tools", role: "developer", ttlSeconds: 900 });

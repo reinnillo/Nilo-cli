@@ -121,7 +121,7 @@ test("guarda byte a byte las instrucciones que reemplaza y no toca la memoria de
     assert.match(entry.preserved_at, new RegExp(`^\\.Nilo/runtime/replaced-instructions/[0-9a-f]{12}-${path.replace(".", "\\.")}$`));
     assert.equal(await readFile(join(root, entry.preserved_at), "utf8"), content, `${path} se guarda tal cual`);
   }
-  assert.match(await readFile(join(root, "AGENTS.md"), "utf8"), /HARNESS-READY/);
+  assert.match(await readFile(join(root, "AGENTS.md"), "utf8"), /Nilo abre tu sesión al arrancar/);
   assert.equal(await readFile(join(root, "AGENTS.md"), "utf8"), await readFile(join(root, "CLAUDE.md"), "utf8"));
   assert.equal(await readFile(join(root, ".claude", "nested", "memory", "architecture.md"), "utf8"), "El servicio de pagos es aislado.\n");
   assert.equal(await exists(join(root, ".Nilo", "knowledge", "project", "catalog.json")), false, "no hay catálogo");

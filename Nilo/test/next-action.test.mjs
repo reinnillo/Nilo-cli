@@ -16,7 +16,7 @@ import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { checkCliCommand, runCli } from "#cli/cli";
 import { qualityDoctor } from "#quality/quality-doctor";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
-import { createDelegation, startAgentSession } from "#agents/agents";
+import { createDelegation, sessionHook, startAgentSession } from "#agents/agents";
 
 const CODE_UNIT = Object.freeze({
   id: "UNIT-NEXT", title: "Anadir el helper de rutas",
@@ -235,6 +235,8 @@ test("en un proyecto vacío, next da la secuencia real hasta la primera unit y e
       phase_exit_criteria: "El análisis está revisado", block_scope: ["docs/**"],
       block_title: TEXTOS["block-title"] } }), "utf8");
 
+  // La sesión del orchestrator la abre el hook de SessionStart (S1, 14.0.0), no un paso de next.
+  await sessionHook({ project: root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "S-VACIO" } });
   const ejecutados = [];
   for (let paso = 0; paso < 6; paso += 1) {
     const payload = await nextAction({ project: root });
@@ -247,7 +249,7 @@ test("en un proyecto vacío, next da la secuencia real hasta la primera unit y e
     ejecutados.push(args[0]);
     await cli([...args, "--project", root]);
   }
-  assert.deepEqual(ejecutados, ["session:start", "claim:planning", "delegation:add", "work:add"]);
+  assert.deepEqual(ejecutados, ["claim:planning", "delegation:add", "work:add"]);
   assert.equal((await getWorkItem(root, "iniciativa-n1/U-000")).item.status, "READY");
 });
 

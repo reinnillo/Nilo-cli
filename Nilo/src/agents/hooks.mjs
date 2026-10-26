@@ -31,7 +31,7 @@ import { nativeProfilesPlan, removeNativeProfiles, syncNativeProfiles } from "#a
 // El marcador tiene que reconocer la ruta tal como quedó escrita, y en Windows
 // eso lleva `\`. Compararla con `/` hacía que un segundo sync no reconociera su
 // propio hook y acumulara una copia por ejecución.
-const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|subagent-hook|claim-hook|request-hook)|codex-relay-hook|context-gate)\.mjs/i;
+const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|subagent-hook|claim-hook|request-hook|session-hook)|codex-(?:relay|session)-hook|context-gate)\.mjs/i;
 
 /**
  * Qué se reancla y qué se vigila.
@@ -49,6 +49,9 @@ const CLAUDE = Object.freeze(["claude"]);
 const CODEX = Object.freeze(["codex"]);
 const BOTH = Object.freeze(["claude", "codex"]);
 const HOOKS = Object.freeze([
+  // La sesión del orchestrator (S1, 14.0.0): la abre el hook con su session_id, sin session:start.
+  { event: "SessionStart", handler: "session", providers: CLAUDE },
+  { event: "SessionStart", handler: "codexSession", providers: CODEX },
   { event: "SessionStart", handler: "context", providers: CLAUDE },
   { event: "UserPromptSubmit", handler: "context", providers: CLAUDE },
   { event: "PreCompact", handler: "context", providers: CLAUDE },
@@ -110,6 +113,8 @@ const HANDLERS = Object.freeze({
   // necesita más margen que un reanclaje.
   relay: { file: "claude-relay-hook.mjs", template: "claude-cli-hook.mjs", command: "relay:hook", timeout: 120 },
   codexRelay: { file: "codex-relay-hook.mjs", template: "claude-cli-hook.mjs", command: "relay:hook", args: ["--host", "codex"], timeout: 120 },
+  session: { file: "claude-session-hook.mjs", template: "claude-cli-hook.mjs", command: "session:hook", args: ["--host", "claude"], timeout: 30 },
+  codexSession: { file: "codex-session-hook.mjs", template: "claude-cli-hook.mjs", command: "session:hook", args: ["--host", "codex"], timeout: 30 },
   subagent: { file: "claude-subagent-hook.mjs", template: "claude-cli-hook.mjs", command: "metrics:subagent:hook", timeout: 30 },
   // No es un hook: la statusline recibe la ventana y el uso reales del modelo,
   // que ningún hook recibe, y los deja para `next`.

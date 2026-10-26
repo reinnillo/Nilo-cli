@@ -180,7 +180,6 @@
       "additionalProperties": false,
       "required": [
         "default_role",
-        "preflight_acknowledgement",
         "delegation_for_mutations",
         "unavailable_subagents",
         "truthful_delegation_receipts"
@@ -188,9 +187,6 @@
       "properties": {
         "default_role": {
           "const": "orchestrator"
-        },
-        "preflight_acknowledgement": {
-          "const": "HARNESS-READY"
         },
         "delegation_for_mutations": {
           "const": "required-when-supported"

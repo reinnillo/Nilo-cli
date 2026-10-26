@@ -9,6 +9,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { claimWorkItem } from "#work/claims";
 import { syncAgentIntegration } from "#agents/hooks";
+import { startAgentSession } from "#agents/agents";
 import { describeCliError, EXIT_CODES } from "#cli/cli";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -74,22 +75,23 @@ test("un conflicto de claim sale con código 4, en JSON y en texto", async (t) =
   assert.equal(JSON.parse(porEntorno.stderr).error.code, "CLAIM-CONFLICT");
 });
 
-test("DELEGATION-BLOCKED trae el session:start que reabre la sesión cuando el proveedor tiene lanzador", async (t) => {
+test("DELEGATION-BLOCKED dice qué hacer sin pedir una decisión del propietario", async (t) => {
   const data = await fixture("delegacion"); t.after(data.cleanup);
   const delegar = (session) => data.json(["delegation:add", "--session-id", session, "--id", "UNIT-ERR", "--role", "developer",
     "--agent-id", "dev", "--objective", "Implementar el cambio de la prueba"]);
-  assert.equal(data.run(["session:start", "--provider", "claude", "--session-id", "S-SIN", "--without-subagents"]).status, 0);
+  // Una sesión escrita sin subagentes (las de antes de 14.0.0 lo declaraban con session:start).
+  await startAgentSession({ project: data.root, provider: "claude", sessionId: "S-SIN", withoutSubagents: true });
   const claude = delegar("S-SIN").error;
   assert.equal(claude.code, "DELEGATION-BLOCKED");
-  assert.match(claude.message, /^DELEGATION-BLOCKED provider=claude capability=subagents: .*session:start/);
+  assert.match(claude.message, /^DELEGATION-BLOCKED provider=claude capability=subagents: .*sesión nueva .*hook de SessionStart/);
   assert.match(claude.message, /No es una decisión del propietario/);
-  assert.equal(claude.fix, "nilo session:start --provider claude --work-item-id UNIT-ERR");
 
-  assert.equal(data.run(["session:start", "--provider", "generic", "--session-id", "S-GENERIC"]).status, 0);
+  await startAgentSession({ project: data.root, provider: "generic", sessionId: "S-GENERIC" });
   const generic = delegar("S-GENERIC").error;
-  assert.match(generic.message, /^DELEGATION-BLOCKED provider=generic capability=subagents: /);
-  assert.doesNotMatch(generic.message, /session:start/, "sin lanzador no hay sesión que reabrir");
+  assert.match(generic.message, /^DELEGATION-BLOCKED provider=generic capability=subagents: generic no tiene lanzador/);
   assert.equal(generic.fix, null);
+  // session:start se retiró: su error nombra la versión y lo que la sustituye.
+  assert.match(data.run(["session:start", "--provider", "claude"]).stderr, /session:start se retiró en 14.0.0: .*hook de SessionStart/);
 });
 
 test("la clase se deriva del mensaje: infraestructura y el resto", () => {

@@ -11,7 +11,7 @@ TODO: logs, métricas, trazas, dashboards y alertas accionables.
 El Harness registra las métricas por rol de cada unit, su enrutamiento y recuperación y lo que miden sus
 subagentes. Consultar con `nilo metrics`; el uso y el coste los da el proveedor.
 
-`.Nilo/sessions/` guarda las sesiones de agente (`session:start`); evidencia y artefactos auxiliares viven
+`.Nilo/sessions/` guarda las sesiones de agente (las abre el hook de SessionStart); evidencia y artefactos auxiliares viven
 en `.Nilo/runtime/evidence/`.
 
 ## Runbooks

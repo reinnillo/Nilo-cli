@@ -186,7 +186,7 @@ test("migrar un config sin agent_runtime ni skills produce uno que validate acep
   await applyUpgrade({ project: data.root, apply: true });
   const migrated = JSON.parse(await readFile(configPath, "utf8"));
   assert.equal(migrated.agent_runtime.default_role, "orchestrator");
-  assert.equal(migrated.agent_runtime.preflight_acknowledgement, "HARNESS-READY");
+  assert.equal(migrated.agent_runtime.preflight_acknowledgement, undefined, "sin preflight que recitar desde 14.0.0 (S1)");
   assert.equal("skill_decision_required" in migrated.agent_runtime, false, "13.0.0 retira la decisión de skills");
   assert.equal("skills" in migrated, false);
 

@@ -538,7 +538,7 @@ async function plannerRoute(root, claims, { context: wanted = null } = {}) {
   const prerequisites = [];
   if (!session && !delegation) {
     prerequisites.push({ do: "Abrir la sesión del orchestrator",
-      command: `nilo session:start --provider claude|codex|generic --session-id SESSION --planning-context ${context}` });
+      command: "nilo agents:integration --apply", why: "la sesión del orchestrator la abre el hook de SessionStart de la integración: instálala y abre una sesión nueva" });
   }
   if (!planning) {
     prerequisites.push({ do: "Reclamar el contexto de planificación para el planner",

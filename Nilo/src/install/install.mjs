@@ -92,7 +92,6 @@ export const CANONICAL_CONFIG = Object.freeze({
     receipts: ".Nilo/sessions", runtime: ".Nilo/runtime", roles: ".Nilo/roles" }),
   agentRuntime: Object.freeze({
     default_role: "orchestrator",
-    preflight_acknowledgement: "HARNESS-READY",
     delegation_for_mutations: "required-when-supported",
     unavailable_subagents: "DELEGATION-BLOCKED",
     truthful_delegation_receipts: true,

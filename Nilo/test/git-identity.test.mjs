@@ -229,7 +229,7 @@ test("el hook de Claude deniega git push con la cuenta equivocada y calla con la
   assert.equal((await run("git push origin main")).stdout, "");
 });
 
-test("sin perfil las guardas no bloquean nada; con él, next y session:start publican el desajuste", async (t) => {
+test("sin perfil las guardas no bloquean nada; con él, next y la sesión al abrirse publican el desajuste", async (t) => {
   const { parent, root } = await repoConGlobalAjeno(t);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Identidad" }));
   const blockers = (await nextAction({ project: root })).blockers.filter((entry) => entry.code.startsWith("GIT-IDENTITY"));

@@ -71,11 +71,6 @@ function claim(value) {
     ref: value.work_item_id ? `${RUNTIME}/claims/${unitKey(value.work_item_id)}.json` : undefined };
 }
 
-function session(value) {
-  return { ...essentials(value, ["provider", "default_role", "unit_selection", "available_units", "supports_subagents",
-    "planning_context", "knowledge_mode"]), ref: `${RUNTIME}/agents/sessions/${value.session_id}.json` };
-}
-
 /** Lo que el paso siguiente usa de una ronda: qué cambió y qué dijo la auditoría. */
 function roundSummary(round) {
   if (!round) return undefined;
@@ -117,7 +112,6 @@ const PROJECTIONS = Object.freeze({
   "delegation:add": delegation,
   "delegation:complete": (value) => essentials(value, ["to_role", "agent_id"]),
   claim, "claim:planning": claim,
-  "session:start": session,
   "code:run:start": codeRun, "code:run:show": codeRun, "code:run:develop": codeRun,
   "code:run:debug": codeRun, "code:run:debug:open": codeRun, "code:run:recover": codeRun, "code:run:escalate": codeRun,
   "code:run:brief": brief, brief,

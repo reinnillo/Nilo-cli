@@ -90,31 +90,35 @@ export async function startAgentSession({ project = ".", provider = "generic", s
   return {
     ...session,
     // Lo que va a bloquear un commit o un push se dice al abrir la sesión, no al chocar.
-    blockers: [...providerBlockers(provider, sessionTarget(session.work_item_id, planningContext)), ...await gitIdentityBlockers(root)],
-    acknowledgement: `HARNESS-READY project=${root} mode=${session.knowledge_mode} role=orchestrator unit=${session.work_item_id ?? "none"} status=${session.work_item_status ?? "READY"} risk=${session.risk ?? "none"} conflicts=${session.conflicts} runtime=${session.status}`,
+    blockers: await gitIdentityBlockers(root),
   };
 }
 
-/** Los flags con los que se reabre la misma sesión: su unit o su contexto de planificación. */
-function sessionTarget(unit, planningContext) {
-  return unit ? `--work-item-id ${unit}` : planningContext !== undefined ? `--planning-context ${planningContext}` : "";
+/**
+ * La sesión del orchestrator la abre el hook de SessionStart (S1, 14.0.0) con el
+ * `session_id` y el proveedor que ya conoce. Hasta 13.x la abría el propio
+ * orchestrator con `session:start` y tenía que recitar `HARNESS-READY`: un ritual
+ * que el hook puede hacer solo. Es idempotente: reanudar, `/clear` o compactar
+ * vuelven a disparar SessionStart con el mismo id.
+ */
+export async function openOrchestratorSession({ project = ".", provider, sessionId } = {}) {
+  const root = await resolveProject(project);
+  assertString(sessionId, "session-id");
+  const existing = await readJson(join(agentPaths(root).sessions, `${sessionId}.json`)).catch(() => null);
+  if (existing) return { ...existing, reused: true };
+  return startAgentSession({ project: root, provider, sessionId });
 }
 
 /**
- * `--provider` nombra la familia del runtime, no la superficie: `claude` vale
- * para Claude Code, la app de escritorio o el IDE. Un id sin perfil se acepta
- * a propósito (runtimes genéricos), pero deja la sesión sin lanzador ni
- * modelos, y hasta #61 nada lo decía: un agente en Claude Code escribía
- * `claude-code` y lo descubría al delegar. No se adivina el id por el nombre;
- * se dice cuáles existen.
+ * `nilo session:hook --host claude|codex`: el hook de SessionStart. Abre la sesión
+ * y le dice al orchestrator su `--session-id`; nunca bloquea la sesión.
  */
-function providerBlockers(provider, target) {
-  if (PROVIDER_IDS.includes(provider) || provider === "generic") return [];
-  return [{ code: "PROVIDER-WITHOUT-PROFILE",
-    detail: `provider=${provider} no tiene perfil en Nilo: esta sesión no crea subagentes y los roles no tienen modelo. `
-      + `--provider nombra la familia del runtime, no la superficie: ${PROVIDER_IDS.join(" y ")} valen en cualquier terminal, app o IDE `
-      + "de su familia. Si tu runtime es uno de ellos, reabre la sesión con ese id; si no, declara --provider generic.",
-    command: `nilo session:start --provider ${PROVIDER_IDS.join("|")} ${target}`.trim() }];
+export async function sessionHook({ project = ".", host = "claude", input = {} } = {}) {
+  if (!PROVIDER_IDS.includes(host)) throw new Error(`--host debe ser ${PROVIDER_IDS.join(" o ")}`);
+  if ((input.hook_event_name ?? "SessionStart") !== "SessionStart" || !input.session_id) return {};
+  const session = await openOrchestratorSession({ project, provider: host, sessionId: String(input.session_id) });
+  return { hookSpecificOutput: { hookEventName: "SessionStart",
+    additionalContext: `Nilo abrió tu sesión de orchestrator: --session-id ${session.session_id} (delegation:add la usa).` } };
 }
 
 /**
@@ -224,7 +228,7 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   if (!(await exists(sessionPath))) throw new Error(`Sesión inexistente: ${sessionId}`);
   const session = await readJson(sessionPath);
   if (session.default_role !== "orchestrator") throw new Error("Sólo orchestrator puede delegar");
-  if (mode === "background" && !session.supports_subagents) throw delegationBlocked(session, { id, planningContext });
+  if (mode === "background" && !session.supports_subagents) throw delegationBlocked(session);
   if (planningContext !== undefined && role !== "planner") throw new Error("planning-context sólo se delega a planner");
   const block = blockRef === undefined ? null : await blockDelegationTarget(root, blockRef, role);
   const item = id !== undefined ? (await getWorkItem(root, id)).item : block?.representative ?? null;
@@ -245,7 +249,7 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
     if (unitInitiative !== scope) {
       const target = block ? block.ref : id;
       throw new Error(`DELEGATION-OUTSIDE-SESSION: ${target} es de ${unitInitiative} y la sesión ${sessionId} trabaja ${scope}; `
-        + `para delegarla, abre una sesión para esa initiative: nilo session:start --provider ${session.provider} --work-item-id ${block ? block.units[0] : id}`);
+        + "para delegarla, delega desde una sesión que no esté ligada a otra initiative: la que abre el hook de SessionStart no lo está");
     }
   }
   // El perfil se resuelve contra la unit, no sólo contra el rol: lo que la
@@ -338,19 +342,12 @@ function unitTierSignals(item) {
  * proveedor que sí tiene lanzador, lo más probable es que la sesión se abriera
  * mal: el error dice cómo reabrirla. Sin lanzador no hay nada que reabrir.
  */
-function delegationBlocked(session, { id, planningContext }) {
+function delegationBlocked(session) {
   const prefix = `DELEGATION-BLOCKED provider=${session.provider} capability=subagents`;
   const launcher = delegationLaunchContract({ provider: session.provider }).launcher;
-  const target = sessionTarget(session.work_item_id ?? id, session.planning_context ?? planningContext);
-  const reopen = (provider) => `\`${`nilo session:start --provider ${provider} ${target}`.trim()}\``;
-  // `generic` es la declaración honesta de un runtime sin lanzador; un id sin
-  // perfil puede ser la superficie de una familia que sí lo tiene (#61).
-  const runtime = session.provider === "generic" ? "; hace falta un runtime que los cree"
-    : `. Si tu runtime es de la familia ${PROVIDER_IDS.join(" o ")}, en cualquier superficie, abre otra sesión con `
-      + `${reopen(PROVIDER_IDS.join("|"))} y delega desde ella; si no, hace falta un runtime que los cree`;
   const message = launcher
-    ? `${prefix}: esta sesión se abrió sin subagentes y ${session.provider} los crea con ${launcher}. Si tu runtime expone ${launcher}, la declaración está mal: abre otra sesión con ${reopen(session.provider)} y delega desde ella. No es una decisión del propietario.`
-    : `${prefix}: ${session.provider} no tiene lanzador de subagentes${runtime}. Informa el bloqueo en una línea: no es una decisión del propietario.`;
+    ? `${prefix}: esta sesión se abrió sin subagentes y ${session.provider} los crea con ${launcher}. Abre una sesión nueva (el hook de SessionStart la abre con subagentes) y delega desde ella. No es una decisión del propietario.`
+    : `${prefix}: ${session.provider} no tiene lanzador de subagentes; hace falta un runtime de la familia ${PROVIDER_IDS.join(" o ")}. Informa el bloqueo en una línea: no es una decisión del propietario.`;
   return Object.assign(new Error(message), { code: "DELEGATION-BLOCKED" });
 }
 
@@ -376,7 +373,7 @@ function subagentLaunchPrompt({ role, id, planningContext, block = null, briefCo
   const context = block
     ? ` Contexto: ${block.units.map((unit) => `\`nilo brief --role ${role} --id ${unit}\``).join(", ")}.`
     : briefCommand ? ` Contexto: \`${briefCommand}\`.` : "";
-  return `${opening} Prompt: \`.Nilo/prompts/${role}.md\`.${claim}${context} Objetivo: ${objective.trim().replace(/\.?$/, ".")} No ejecutes session:start ni delegues.`;
+  return `${opening} Prompt: \`.Nilo/prompts/${role}.md\`.${claim}${context} Objetivo: ${objective.trim().replace(/\.?$/, ".")} No delegues.`;
 }
 
 export async function listRoles(project = ".") {

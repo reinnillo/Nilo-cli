@@ -85,7 +85,9 @@ test("sin modo agente la salida no cambia, y --full anula NILO_AGENT", async (t)
 
 test("delegation:add y code:run:show adelgazan en modo agente lo que la prueba exige", async (t) => {
   const data = await proyecto("tamano"); t.after(data.cleanup);
-  nilo(data.root, ["session:start", "--provider", "claude", "--session-id", "S-TAMANO", "--supports-subagents", "--work-item-id", UNIT]);
+  // La sesión la abre el hook de SessionStart (S1, 14.0.0).
+  execFileSync(process.execPath, [CLI, "session:hook", "--host", "claude", "--project", data.root],
+    { encoding: "utf8", input: JSON.stringify({ hook_event_name: "SessionStart", session_id: "S-TAMANO" }) });
   const delegar = (agent, env) => nilo(data.root, ["delegation:add", "--session-id", "S-TAMANO", "--id", UNIT, "--role", "developer",
     "--agent-id", agent, "--objective", "Implementar la unit de código de la prueba"], env);
   const completa = delegar("dev-completo");
@@ -129,8 +131,7 @@ test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t)
   const data = await proyecto("ciclo"); t.after(data.cleanup);
   const root = data.root;
   const compact = (command, value) => projectForAgent(command, value);
-  const session = compact("session:start", await startAgentSession({ project: root, provider: "claude", sessionId: "S-CICLO",
-    supportsSubagents: true, workItemId: UNIT }));
+  const session = await startAgentSession({ project: root, provider: "claude", sessionId: "S-CICLO", supportsSubagents: true, workItemId: UNIT });
   assert.ok(session.session_id);
   const seen = {};
   const delegate = async (role, agentId, block = undefined) => {

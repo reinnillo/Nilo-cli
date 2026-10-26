@@ -425,7 +425,7 @@ export async function installGitHooks({ project = ".", apply = false } = {}) {
   return { status: apply ? "installed" : "preview", project: root, hooks_directory: directory, hooks: plan };
 }
 
-/** Bloqueos de identidad que publican `next` y `session:start`. Sin cuentas, ninguno. */
+/** Bloqueos de identidad que publican `next` y la sesión del orchestrator al abrirse. Sin cuentas, ninguno. */
 export async function gitIdentityBlockers(project = ".") {
   const resolution = await resolveGitAccount(project).catch(() => null);
   if (!resolution || resolution.status === "no-profile" || resolution.status === "no-git") return [];

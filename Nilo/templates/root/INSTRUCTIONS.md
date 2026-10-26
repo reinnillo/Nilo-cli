@@ -7,10 +7,9 @@ Adaptador. La verdad operativa vive en `.Nilo` y la documentación en `{{DOCS_RO
 ## Tu rol
 
 Eres el `orchestrator` de esta sesión, de principio a fin; no lanzas un agente orchestrator: tú coordinas y
-delegas. En el preflight ejecuta `nilo session:start --provider claude|codex` (la familia:
-`claude` también en Claude Code; `--without-subagents` si no puedes crear agentes) y publica su `acknowledgement`; antes de editar, el `HARNESS-READY`. Delega las mutaciones con
-`delegation:add` a subagentes reales; si no puedes, informa `DELEGATION-BLOCKED`. Tu prompt:
-`.Nilo/prompts/orchestrator.md`.
+delegas. Nilo abre tu sesión al arrancar (hook de SessionStart) y te da su `--session-id`: no hay preflight que
+recitar. Delega las mutaciones con `delegation:add` a subagentes reales; si no puedes, informa
+`DELEGATION-BLOCKED`. Tu prompt: `.Nilo/prompts/orchestrator.md`.
 
 ## Preflight y estado
 

@@ -171,9 +171,12 @@ test("agents:integration instala los hooks y la configuración de Codex sin toca
     assert.equal(hooks.hooks.PreToolUse.length, 2, `el gate de contexto una sola vez (pase ${pass + 1})`);
     assert.match(hooks.hooks.PreToolUse[1].hooks[0].command, /context-gate\.mjs/);
     for (const event of ["UserPromptSubmit", "SessionStart", "Stop"]) {
-      assert.equal(hooks.hooks[event].length, 1, `${event} una sola vez`);
-      assert.match(hooks.hooks[event][0].hooks[0].command, /codex-relay-hook\.mjs/);
+      const relay = hooks.hooks[event].filter((entry) => /codex-relay-hook\.mjs/.test(entry.hooks[0].command));
+      assert.equal(relay.length, 1, `el relevo en ${event} una sola vez`);
     }
+    // Y la apertura de la sesión (S1, 14.0.0), también una sola vez.
+    assert.equal(hooks.hooks.SessionStart.filter((entry) => /codex-session-hook\.mjs/.test(entry.hooks[0].command)).length, 1);
+    assert.equal(hooks.hooks.SessionStart.length, 2);
     const config = await readFile(configPath, "utf8");
     assert.equal((config.match(/^\[features\]$/gm) ?? []).length, 1, "un [features] propio recibe la clave dentro");
     assert.match(config, /\[features\]\nweb_search = true\ndefault_mode_request_user_input = true\n/);
@@ -196,6 +199,36 @@ test("agents:integration instala los hooks y la configuración de Codex sin toca
   await removeAgentIntegration({ project: data.root, apply: true });
   assert.deepEqual(JSON.parse(await readFile(hooksPath, "utf8")), { hooks: { PreToolUse: [foreignHook] }, otro: true });
   assert.equal(await readFile(configPath, "utf8"), ownConfig, "--remove deja la configuración del propietario como estaba");
+});
+
+/**
+ * Sin `session:start` ni HARNESS-READY (S1, 14.0.0): el hook de SessionStart de
+ * cada proveedor abre la sesión del orchestrator con el `session_id` y el
+ * proveedor que ya conoce, y le dice su `--session-id`. Reanudar no la duplica.
+ */
+test("el hook de SessionStart de cada proveedor abre la sesión del orchestrator y le dice su --session-id", async (t) => {
+  const data = await fixture("sesion-hook"); t.after(data.cleanup);
+  const { execFileSync } = await import("node:child_process");
+  const local = JSON.parse(await readFile(join(data.root, ".claude", "settings.local.json"), "utf8"));
+  const codex = JSON.parse(await readFile(join(data.root, ".codex", "hooks.json"), "utf8"));
+  const command = (entries, file) => entries.flatMap((entry) => entry.hooks).map((hook) => hook.command).find((value) => value.includes(file));
+  const claudeHook = command(local.hooks.SessionStart, "claude-session-hook.mjs");
+  const codexHook = command(codex.hooks.SessionStart, "codex-session-hook.mjs");
+  assert.ok(claudeHook && codexHook, "los dos proveedores la abren al arrancar");
+  const run = (file, sessionId) => JSON.parse(execFileSync(process.execPath, [join(data.root, ".Nilo", "hooks", file)],
+    { encoding: "utf8", input: JSON.stringify({ hook_event_name: "SessionStart", session_id: sessionId, source: "startup" }) }));
+  const session = (id) => readFile(join(data.root, ".Nilo", "runtime", "agents", "sessions", `${id}.json`), "utf8").then(JSON.parse);
+
+  const response = run("claude-session-hook.mjs", "S-CLAUDE");
+  assert.match(response.hookSpecificOutput.additionalContext, /--session-id S-CLAUDE/);
+  const opened = await session("S-CLAUDE");
+  assert.deepEqual([opened.provider, opened.default_role, opened.supports_subagents, opened.work_item_id], ["claude", "orchestrator", true, null]);
+  assert.equal(opened.acknowledgement, undefined, "no hay HARNESS-READY que recitar");
+  // Reanudar, /clear o compactar disparan SessionStart con el mismo id: no se duplica ni falla.
+  assert.match(run("claude-session-hook.mjs", "S-CLAUDE").hookSpecificOutput.additionalContext, /--session-id S-CLAUDE/);
+  assert.equal((await session("S-CLAUDE")).started_at, opened.started_at);
+  run("codex-session-hook.mjs", "S-CODEX");
+  assert.equal((await session("S-CODEX")).provider, "codex");
 });
 
 // Una instalación sin prompts (a medias, o sólo con la integración) no rompe el

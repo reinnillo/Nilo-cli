@@ -77,7 +77,7 @@ test("el sync conserva los hooks ajenos y es idempotente", async (t) => {
 
   const settings = await settingsOf(data.root);
   assert.equal(settings.theme, "dark");
-  assert.equal(settings.hooks.SessionStart.length, 4, "el ajeno, el de contexto, el de relevo y el de subagentes");
+  assert.equal(settings.hooks.SessionStart.length, 5, "el ajeno, el de sesión, el de contexto, el de relevo y el de subagentes");
   assert.equal(settings.hooks.SessionStart[0].hooks[0].command, "echo mio");
   assert.equal(settings.hooks.SessionStart.filter((entry) => entry.hooks[0].command.includes("claude-context")).length, 1);
 });

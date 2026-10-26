@@ -12,8 +12,7 @@
 - Con `thinking_policy: required`, si el runtime no puede aplicar el nivel de razonamiento, completa la
   delegación como `BLOCKED` con `DELEGATION-MODEL-PROFILE-BLOCKED`.
 - Si no hay subagentes, informa `DELEGATION-BLOCKED` en una línea; no simules la delegación ni lo conviertas
-  en una pregunta al propietario. Si su `fix` trae un `session:start`, la sesión se abrió mal: reábrela y
-  delega desde ella.
+  en una pregunta al propietario.
 - Pasa `launch_prompt` como instrucción del subagente, sin añadirle tu contexto. Empieza con
   `Eres el <rol> de la unit`, que le dice que no es el orchestrator, y nombra su prompt, el claim que toma él con
   su `agent_id`, la identidad con la que registra, su `brief_command` (`nilo brief --role ROL --id UNIT`) y el

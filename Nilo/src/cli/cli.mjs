@@ -41,7 +41,7 @@ import { uninstallGenerated } from "#install/uninstall";
 import { VERSION } from "#core/version";
 import { qualityDoctor } from "#quality/quality-doctor";
 import { discoverKnowledge, initializeKnowledge } from "#knowledge/knowledge";
-import { agentRuntimeDoctor, createDelegation, listAgentSessions, listRoles, roleMatrixDoctor, startAgentSession } from "#agents/agents";
+import { agentRuntimeDoctor, createDelegation, listAgentSessions, listRoles, roleMatrixDoctor, sessionHook } from "#agents/agents";
 import { completeDelegation, listDelegations } from "#agents/delegation-store";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
@@ -338,11 +338,9 @@ Uso:
   nilo request:verify [--project PATH]
     El buzón (.Nilo/requests) es lo que escribieron sus comandos según su diario; lo cambiado por fuera es
     REQUEST-STORE-OUT-OF-BAND, con el remedio de cada fichero.
-  nilo session:start [--project PATH] --provider claude|codex|generic [--session-id ID] [--without-subagents] [--supports-subagents] [--work-item-id ID | --planning-context CONTEXT]
-    --provider nombra la familia, no la superficie: claude para Claude Code, la app o el IDE; codex para
-    cualquier superficie de Codex. Un id sin perfil sale en blockers (PROVIDER-WITHOUT-PROFILE).
-    claude y codex declaran subagentes por defecto; --without-subagents lo niega si el runtime no expone
-    Agent o spawn_agent. generic sólo los declara con --supports-subagents.
+  nilo session:hook [--host claude|codex] [--project PATH]
+    Uso interno del hook de SessionStart: abre la sesión del orchestrator con el session_id de la entrada
+    (idempotente al reanudar, tras /clear o al compactar) y le dice su --session-id.
   nilo session:list [--project PATH]
   nilo delegation:add --session-id ID (--id WORK|--planning-context CONTEXT|--block INITIATIVE/B-000) --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
     [--model ID]
@@ -487,7 +485,7 @@ Uso:
 
 Salida para agentes:
   Con --compact o NILO_AGENT=1 (lo fijan los hooks de agents:hooks:sync) la salida JSON va en una linea.
-  delegation:add, claim, session:start y code:run:*
+  delegation:add, claim y code:run:*
   devuelven solo identificadores, rutas y resultado, mas ref: la ruta del documento completo.
   launch_contract lleva un codigo estable (LAUNCH-*) en vez del texto de instruccion. --full devuelve la salida de siempre.
 
@@ -511,10 +509,10 @@ const BOOLEAN_FLAGS = Object.freeze({
   // retiene claims), pero el hook de contexto que instaló 7.x lo pasa en cada
   // turno hasta que `upgrade` lo resincroniza: rechazarlo dejaría al agente sin
   // reanclar justo entonces.
-  "--supports-subagents": "supportsSubagents", "--renew-claim": "renewClaim",
+  "--renew-claim": "renewClaim",
   "--record": "record", "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--rebuild": "rebuild",
-  "--without-subagents": "withoutSubagents", "--on": "on", "--off": "off", "--remove": "remove", "--open": "open",
+  "--on": "on", "--off": "off", "--remove": "remove", "--open": "open",
 });
 
 /**
@@ -643,6 +641,8 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "--skill-reason": `${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
   "--skill-id": `${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
 }, "14.0.0": {
+  ...Object.fromEntries(["session:start", "--supports-subagents", "--without-subagents", "--work-item-id"].map((name) => [name,
+    "la sesión del orchestrator la abre el hook de SessionStart con su session_id y su proveedor, sin preflight ni HARNESS-READY; nilo session:list las muestra"])),
   "agents:profiles:sync": "los perfiles nativos .claude/agents/nilo-<rol>.md los instalan init y nilo upgrade --apply, y los repone nilo agents:integration --apply",
   ...Object.fromEntries(["security:authorize", "security:verify", "--security-authorization", "--authorized-by", "--environment", "--expires-at", "--target"].map((name) => [name,
     "la prueba activa del agente hack la autoriza el propietario en el Human-Gate de la initiative, sin recibo: su claim (nilo claim --role hack) la exige y, si falta, Nilo añade la pregunta y la unit espera"])),
@@ -698,7 +698,6 @@ function parseArgs(args) {
     else if (arg === "--block") options.block = args[++index];
     else if (arg === "--block-title") options.blockTitle = args[++index];
     else if (arg === "--approved-by") options.approvedBy = args[++index];
-    else if (arg === "--work-item-id") options.workItemId = args[++index];
     else if (arg === "--ecosystem-id") options.ecosystemId = args[++index];
     else if (arg === "--governance-root") options.governanceRoot = args[++index];
     else if (arg === "--scope") options.scope = args[++index];
@@ -781,7 +780,8 @@ function parseArgs(args) {
     else if (arg === "--surface") options.securitySurfaces.push(args[++index]);
     else if (arg === "--rollback") options.rollback = args[++index];
     else if (arg === "--safe-test") options.safeTest = args[++index];
-    else if (["--security-authorization", "--authorized-by", "--environment", "--expires-at", "--target"].includes(arg)) throw retired(arg);
+    else if (["--security-authorization", "--authorized-by", "--environment", "--expires-at", "--target",
+      "--supports-subagents", "--without-subagents", "--work-item-id"].includes(arg)) throw retired(arg);
     else if (arg === "--objective") options.objective = args[++index];
     else if (arg === "--command") options.command = args[++index];
     else if (arg === "--detail") options.detail = args[++index];
@@ -1079,6 +1079,12 @@ export async function runCli(args) {
   // Proceso de larga vida que habla JSON-RPC por stdio: nada más debe escribir en stdout.
   if (command === "mcp") { await serveMcp({ project: options.project }); return; }
   // La respuesta es la del hook de Claude Code: JSON en una línea, sin el modo agente.
+  if (command === "session:hook") {
+    let raw = "";
+    for await (const chunk of process.stdin) raw += chunk;
+    process.stdout.write(JSON.stringify(await sessionHook({ project: options.project, host: options.host, input: JSON.parse(raw || "{}") })));
+    return;
+  }
   if (command === "relay:hook") {
     let raw = "";
     for await (const chunk of process.stdin) raw += chunk;
@@ -1434,7 +1440,6 @@ export async function runCli(args) {
   }
 
 
-  if (command === "session:start") { printJson(await startAgentSession(options)); return; }
   if (command === "session:list") { printJson(await listAgentSessions(options.project)); return; }
   if (command === "delegation:add") { printJson(await createDelegation(options)); return; }
   if (command === "delegation:complete") { printJson(await completeDelegation(options)); return; }
