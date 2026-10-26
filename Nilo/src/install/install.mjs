@@ -225,11 +225,6 @@ export async function buildInstallPlan({
         content: json(initialCurrent(projectName, date)),
         kind: "runtime-state",
       },
-      {
-        path: join(root, ".Nilo", "HANDOFF.md"),
-        content: await renderTemplate("nilo/HANDOFF.md", context),
-        kind: "runtime-state",
-      },
       // Plantilla sin datos personales: sin frontmatter propio, Nilo se comporta
       // como sin perfil. Sólo owner:set la rellena.
       {

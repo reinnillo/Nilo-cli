@@ -10,7 +10,6 @@ import { readWorkPlan, reconcileWorkTree, verifyWorkTree } from "#work/work-plan
 import { driftRemedy, storeDrift } from "#work/store-journal";
 import { REQUEST_STORE } from "#work/request-store";
 import { unregisteredInitiatives } from "#work/unit-storage";
-import { currentHumanGate, renderHandoff } from "#work/handoff";
 import { isActiveStatus, selectCurrent } from "#work/unit-states";
 import { verifyFindings } from "#governance/findings";
 import { agentRuntimeDoctor } from "#agents/agents";
@@ -49,7 +48,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
   const paths = harnessPaths(root);
   const errors = [];
   const warnings = [];
-  for (const [id, path] of Object.entries({ config: paths.config, current: paths.current, handoff: paths.handoff, manifest: paths.manifest })) {
+  for (const [id, path] of Object.entries({ config: paths.config, current: paths.current, manifest: paths.manifest })) {
     check(await exists(path), id, `falta ${path}`, errors);
   }
   if (errors.length) return { root, scope: integrity ? "CANDIDATE_INTEGRITY" : "GLOBAL_HEALTH", candidate_effect: integrity ? "blocking" : "none", ok: false, errors, warnings, counts: {} };
@@ -131,8 +130,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
     check(current.status === selected.status, "current-status", `${current.status} != ${selected.status}`, errors);
     check(current.goal === selected.goal, "current-goal", "no coincide con work-item", errors);
   }
-  const expectedHandoff = renderHandoff(config.project.name, config.paths.docs, selected, await currentHumanGate(root, selected));
-  check(await readFile(paths.handoff, "utf8") === expectedHandoff, "handoff", "no coincide con estado/queue; ejecuta generate", errors);
+  // HANDOFF.md es bajo demanda desde 15.0.0 (C3): una foto que alguien pidió, no estado que validar.
 
   try {
     const claims = await listClaims(root);

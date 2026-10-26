@@ -24,7 +24,9 @@ import { archiveRetired } from "#install/release-13-migration";
 export const LEGACY_ARCHIVE_15 = ".Nilo/runtime/legacy-15";
 
 const RETIRED_DIRECTORIES = Object.freeze([".Nilo/work/flash"]);
-export const RETIRED_HARNESS_FILES_15 = Object.freeze([".Nilo/guides/flash.md", ".Nilo/hooks/context-gate.mjs"]);
+export const RETIRED_HARNESS_FILES_15 = Object.freeze([".Nilo/guides/flash.md", ".Nilo/hooks/context-gate.mjs",
+  // C3: el handoff es bajo demanda (nilo generate --handoff); el que quedó de 14.x es una foto vieja.
+  ".Nilo/HANDOFF.md", ".Nilo/runtime/handoff-source.json"]);
 
 /** Los flashes que no llegaron a DONE: lo que quedó en producción sin auditar ni commitear. */
 async function openFlashes(root) {

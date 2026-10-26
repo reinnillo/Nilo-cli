@@ -5,7 +5,6 @@ import { occupiedTokens, safeSessionName, sessionContextPath } from "#agents/ses
 import { liveSubagents } from "#runtime/live-subagents";
 import { updateSessionUsage } from "#runtime/transcript-usage";
 import { subagentSessionTokens } from "#runtime/subagent-metrics";
-import { openRelay, pendingFailure, readChain } from "#agents/relay-state";
 
 /**
  * La statusline de Nilo (SL4, 7.0.0). Este módulo es dueño de la traducción de
@@ -14,7 +13,7 @@ import { openRelay, pendingFailure, readChain } from "#agents/relay-state";
  * replicaba la traducción a mano, así que cada dato nuevo era otra copia.
  *
  *   Nilo {planner} • creacion-componente-btnSubmint → P-000/B-009/U-000 · paso
- *   ctx ▓▓░░░░░░░░ 7% de 1M · sesión 1.2M tok (sub 340k) · caché 94% · 5h 23% · 7d 41% · relevo: no
+ *   ctx ▓░░░░░░░░░ 7% de 1M · sesión 1.2M tok (sub 340k) · caché 94% · 5h 23% · 7d 41%
  *
  * Un dato que no llega se omite, nunca se inventa.
  */
@@ -109,7 +108,7 @@ function barFor(pct) {
  * Las dos líneas, para un estado ya reunido. Puro: la prueba fija la salida.
  *
  * `state`: `{ roles, placement, unit, step, context: { pct, window }, session_tokens, subagent_tokens, cache_pct,
- * five_hour_pct, seven_day_pct, relay }`. `columns` limita el ancho visible (sin él, no se recorta).
+ * five_hour_pct, seven_day_pct }`. `columns` limita el ancho visible (sin él, no se recorta).
  */
 export function renderStatusline(state = {}, { columns = Infinity, color = true } = {}) {
   const paint = (name, text) => {
@@ -154,7 +153,6 @@ export function renderStatusline(state = {}, { columns = Infinity, color = true 
   for (const [label, value] of [["5h", state.five_hour_pct], ["7d", state.seven_day_pct]]) {
     if (Number.isFinite(value)) fields.push(`${label} ${value >= 80 ? paint("red", `${value}%`) : `${value}%`}`);
   }
-  if (state.relay) fields.push(`relevo: ${state.relay}`);
   // Sin sitio, se caen los campos del final; el contexto siempre queda.
   let second = fields.join(" · ");
   while (visible(second) > columns && fields.length > 1) { fields.pop(); second = fields.join(" · "); }
@@ -163,14 +161,6 @@ export function renderStatusline(state = {}, { columns = Infinity, color = true 
 
 async function readJsonFile(path) {
   try { return JSON.parse(await readFile(path, "utf8")); } catch { return null; }
-}
-
-/** El estado del relevo como lo dice su cadena: en curso, falló o no. */
-async function relayLabel(root) {
-  const chain = await readChain(root);
-  const open = openRelay(chain);
-  if (open) return `en curso${open.short_id ? ` ${open.short_id}` : ""}`;
-  return (await pendingFailure(root)) ? "falló" : "no";
 }
 
 /**
@@ -200,7 +190,6 @@ export async function paintStatusline({ root, input = {}, env = {}, now = new Da
     session_tokens: usage?.total ?? null, subagent_tokens: sub?.subagents ? sub.total : null,
     cache_pct: ratioPercent(input.prompt_cache?.hit_ratio),
     five_hour_pct: percent(input.rate_limits?.five_hour?.used_percentage), seven_day_pct: percent(input.rate_limits?.seven_day?.used_percentage),
-    relay: await relayLabel(root),
   };
   const columns = Number.parseInt(env.COLUMNS, 10);
   return renderStatusline(state, { columns: Number.isFinite(columns) && columns > 0 ? columns : Infinity,

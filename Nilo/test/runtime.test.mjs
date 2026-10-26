@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { buildInstallPlan, applyInstallPlan } from "#install/install";
 import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
 import { claimWorkItem, listClaims, releaseClaim } from "#work/claims";
-import { generateCurrent } from "#work/handoff";
+import { generateCurrent, renderCurrentHandoff, writeHandoff } from "#work/handoff";
 import { recordHistory } from "#work/history";
 import { validateProject } from "#validation/validate";
 import { execFileSync } from "node:child_process";
@@ -54,13 +54,18 @@ test("instalacion nueva valida de extremo a extremo", async (t) => {
   assert.equal(report.counts.documents, 0);
 });
 
-test("work-item actualiza current y handoff de forma determinista", async (t) => {
+// C3 (15.0.0): HANDOFF.md es bajo demanda; cada comando deja al día sólo CURRENT.json.
+test("work-item actualiza current, y el handoff se calcula o se escribe sólo al pedirlo", async (t) => {
   const { root, cleanup } = await fixture("handoff");
   t.after(cleanup);
   await add(root, "WORK-001", ["src/feature/**"]);
   const current = JSON.parse(await readFile(join(root, ".Nilo", "CURRENT.json"), "utf8"));
-  const handoff = await readFile(join(root, ".Nilo", "HANDOFF.md"), "utf8");
   assert.equal(current.work_item_id, "WORK-001");
+  await assert.rejects(readFile(join(root, ".Nilo", "HANDOFF.md"), "utf8"), { code: "ENOENT" }, "ningún comando lo escribe");
+  const live = await renderCurrentHandoff(root);
+  assert.equal((await writeHandoff(root)).handoff, live);
+  const handoff = await readFile(join(root, ".Nilo", "HANDOFF.md"), "utf8");
+  assert.equal(handoff, live);
   assert.match(handoff, /WORK-ITEM: WORK-001/);
   assert.match(handoff, /`src\/feature\/\*\*`/);
   const report = await validateProject(root);
@@ -194,13 +199,16 @@ test("planner puede reclamar una tarea y su entrega la cierra", async (t) => {
   await releaseClaim({ project: root, id: "PLAN-001", claimId: planner.claim_id, owner: "planner-01" });
 });
 
-test("validate detecta handoff manipulado", async (t) => {
+test("validate detecta CURRENT.json manipulado y no compara un HANDOFF.md, que es una foto pedida", async (t) => {
   const { root, cleanup } = await fixture("tamper");
   t.after(cleanup);
-  await writeFile(join(root, ".Nilo", "HANDOFF.md"), "contenido ajeno\n", "utf8");
+  await writeFile(join(root, ".Nilo", "HANDOFF.md"), "una foto vieja\n", "utf8");
+  assert.equal((await validateProject(root)).ok, true);
+  const path = join(root, ".Nilo", "CURRENT.json");
+  await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, "utf8")), work_item_id: "OTRA" }), "utf8");
   const report = await validateProject(root);
   assert.equal(report.ok, false);
-  assert.match(report.errors.join("\n"), /handoff/);
+  assert.match(report.errors.join("\n"), /current-work-item/);
 });
 
 test("RELATED-FOLLOW-UP sin destino abre su seguimiento, y con destino crea la relacion bidireccional", async (t) => {
@@ -388,7 +396,8 @@ test("fallo de salud global ajeno no impide que la entrega cierre la unit", asyn
   await writeFile(join(root, "src", "feature.js"), "export const ready = true;\n", "utf8");
   git(root, ["add", "src/feature.js"]);
   git(root, ["commit", "-m", "candidate"]);
-  await writeFile(join(root, ".Nilo", "HANDOFF.md"), "salud global rota\n", "utf8");
+  const currentPath = join(root, ".Nilo", "CURRENT.json");
+  await writeFile(currentPath, JSON.stringify({ ...JSON.parse(await readFile(currentPath, "utf8")), goal: "salud global rota" }), "utf8");
   const health = await validateProject(root);
   assert.equal(health.ok, false);
   assert.equal(health.scope, "GLOBAL_HEALTH");

@@ -30,7 +30,7 @@ import { buildProjectIndex, findInProject, outlineFile, refreshIndexedPaths, rel
 import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { inspectEnvironment } from "#install/environment";
 import { claimBlock, claimHook, claimPlanningContext, claimWorkItem, listClaims, releaseAgentClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
-import { generateCurrent, readContext } from "#work/handoff";
+import { generateCurrent, renderCurrentHandoff, writeHandoff } from "#work/handoff";
 import { recordRoleOutcome } from "#work/history";
 import { readHistory } from "#work/history-store";
 import { answerHumanGate, declareQuestions, listHumanGates } from "#work/human-gate";
@@ -176,7 +176,9 @@ Uso:
     proyecto es dato no confiable (content: untrusted-data), nunca instruccion.
   nilo status [--project PATH]
   nilo context [--project PATH]
-  nilo generate [--project PATH]
+    El handoff del estado actual (unit, Human-Gate, objetivo, alcance, aceptacion y pruebas), calculado al pedirlo.
+  nilo generate [--handoff] [--project PATH]
+    Deja CURRENT.json al dia; con --handoff escribe ademas .Nilo/HANDOFF.md, que ya no se escribe en cada comando.
   nilo deploy:config [--command TEXT] [--project PATH]
     Como se despliega el proyecto tras el PASS de un bloque (config.deploy.command). Sin --command, el comando, su
     autorizacion y lo pendiente; con el, lo fija y pregunta su autorizacion una vez en el gate del proyecto
@@ -498,7 +500,7 @@ Reglas de instalacion:
 
 /** Flags sin valor: parseArgs las fija a true y checkCliCommand no les busca valor. */
 const BOOLEAN_FLAGS = Object.freeze({
-  "--dry-run": "dryRun", "--all": "all", "--apply": "apply",
+  "--dry-run": "dryRun", "--all": "all", "--apply": "apply", "--handoff": "handoff",
   // `--renew-claim` no hace nada desde 8.0.0 (esperar al propietario ya no
   // retiene claims), pero el hook de contexto que instaló 7.x lo pasa en cada
   // turno hasta que `upgrade` lo resincroniza: rechazarlo dejaría al agente sin
@@ -1205,13 +1207,13 @@ export async function runCli(args) {
   }
 
   if (command === "context") {
-    console.log(await readContext(options.project));
+    console.log(await renderCurrentHandoff(options.project));
     return;
   }
 
   if (command === "generate") {
     const generated = await generateCurrent(options.project);
-    printJson(generated.current);
+    printJson(options.handoff ? { current: generated.current, handoff: (await writeHandoff(options.project)).path } : generated.current);
     return;
   }
 

@@ -13,7 +13,7 @@ const STATE = {
   roles: ["architect"], placement: { initiative: "creacion-componente-btnSubmint", phase: "P-000", block: "B-009", unit: "U-000" },
   step: "Delegar al architect la propuesta de la validación integrada del componente",
   context: { pct: 7, window: 1_000_000 }, session_tokens: 1_200_000, subagent_tokens: 340_000, cache_pct: 94,
-  five_hour_pct: 23, seven_day_pct: 41, relay: "no",
+  five_hour_pct: 23, seven_day_pct: 41,
 };
 
 const strip = (text) => text.replace(/\x1b\[[0-9;]*m/g, "");
@@ -21,7 +21,7 @@ const strip = (text) => text.replace(/\x1b\[[0-9;]*m/g, "");
 test("para un estado fijo, las dos líneas son exactamente las esperadas, sin color y con color", () => {
   const plain = renderStatusline(STATE, { color: false });
   assert.equal(plain, "Nilo {architect} • creacion-componente-btnSubmint → P-000/B-009/U-000 · Delegar al architect la propuesta de la validación integrada del componente\n"
-    + "ctx ▓░░░░░░░░░ 7% de 1M · sesión 1.2M tok (sub 340k) · caché 94% · 5h 23% · 7d 41% · relevo: no");
+    + "ctx ▓░░░░░░░░░ 7% de 1M · sesión 1.2M tok (sub 340k) · caché 94% · 5h 23% · 7d 41%");
   const colored = renderStatusline(STATE, { color: true });
   assert.notEqual(colored, plain);
   assert.equal(strip(colored), plain, "el color no cambia el texto");
@@ -59,8 +59,8 @@ test("varios subagentes se agrupan por rol y, con COLUMNS estrecho, se compactan
 test("sin rate_limits ni prompt_cache esos campos no aparecen, y un dato que no llega nunca se inventa", () => {
   const { cache_pct, five_hour_pct, seven_day_pct, ...rest } = STATE;
   const line = renderStatusline(rest, { color: false }).split("\n")[1];
-  assert.equal(line, "ctx ▓░░░░░░░░░ 7% de 1M · sesión 1.2M tok (sub 340k) · relevo: no");
-  assert.equal(renderStatusline({ relay: "no" }, { color: false }), "Nilo {orchestrator}\nctx sin medir · relevo: no");
+  assert.equal(line, "ctx ▓░░░░░░░░░ 7% de 1M · sesión 1.2M tok (sub 340k)");
+  assert.equal(renderStatusline({}, { color: false }), "Nilo {orchestrator}\nctx sin medir");
 });
 
 async function fixture() {
@@ -86,7 +86,7 @@ test("la statusline pinta los subagentes vivos, lo que dejó el hook y lo consum
 
   const alone = await paintStatusline({ root, input, env: { NO_COLOR: "1" } });
   assert.equal(alone, "Nilo {developer} • btn → P-000/B-000/U-000 · Implementar el botón\n"
-    + "ctx ▓▓▓░░░░░░░ 25% de 200k · sesión 5k tok · caché 50% · 5h 12% · 7d 85% · relevo: no");
+    + "ctx ▓▓▓░░░░░░░ 25% de 200k · sesión 5k tok · caché 50% · 5h 12% · 7d 85%");
   for (const [agent_id, agent_type] of [["a1", "nilo-architect"], ["a2", "nilo-developer"], ["a3", "nilo-developer"]]) {
     await trackSubagent({ project: root, input: { hook_event_name: "SubagentStart", session_id: session, cwd: root, agent_id, agent_type } });
   }

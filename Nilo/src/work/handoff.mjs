@@ -1,5 +1,4 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile, rename } from "node:fs/promises";
 import { createFileSafely } from "#core/files";
 import { writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
@@ -29,13 +28,22 @@ export function renderHandoff(projectName, docsRoot, item, humanGate = null) {
     "";
 }
 
+/** La unit actual y lo que de ella retiene el Human-Gate, con la config del proyecto. */
+async function currentState(root) {
+  const config = JSON.parse(await readFile(harnessPaths(root).config, "utf8"));
+  const item = selectCurrent(await listWorkItems(root));
+  return { config, item, humanGate: await currentHumanGate(root, item) };
+}
+
+/**
+ * `CURRENT.json`, que cada comando que cambia el trabajo deja al día. Hasta 14.x
+ * escribía además `HANDOFF.md` en cada uno, para que una sesión de relevo
+ * arrancara leyéndolo; sin relevo (C2, 15.0.0) el handoff es bajo demanda
+ * (`renderCurrentHandoff`, `writeHandoff`).
+ */
 export async function generateCurrent(project = ".") {
   const root = await resolveProject(project);
-  const paths = harnessPaths(root);
-  const config = JSON.parse(await readFile(paths.config, "utf8"));
-  const items = await listWorkItems(root);
-  const item = selectCurrent(items);
-  const humanGate = await currentHumanGate(root, item);
+  const { config, item, humanGate } = await currentState(root);
   const current = {
     $schema: "./schema/current.schema.json",
     schema_version: "1.0.0",
@@ -48,19 +56,25 @@ export async function generateCurrent(project = ".") {
     human_gate: humanGate,
     work_item_id: item?.id ?? null,
   };
-  await writeJsonAtomic(paths.current, current);
-  const handoff = renderHandoff(config.project.name, config.paths.docs, item, humanGate);
-  // El handoff es generado por el harness; se reemplaza sólo mediante esta operación explícita.
-  await writeJsonAtomic(join(paths.runtime, "handoff-source.json"), { current_sha_source: current, generated_at: new Date().toISOString() });
+  await writeJsonAtomic(harnessPaths(root).current, current);
+  return { current };
+}
+
+/** El handoff del estado actual, calculado en el momento: `nilo context`. */
+export async function renderCurrentHandoff(project = ".") {
+  const root = await resolveProject(project);
+  const { config, item, humanGate } = await currentState(root);
+  return renderHandoff(config.project.name, config.paths.docs, item, humanGate);
+}
+
+/** `nilo generate --handoff`: escribe `HANDOFF.md` cuando alguien lo pide, no en cada comando. */
+export async function writeHandoff(project = ".") {
+  const root = await resolveProject(project);
+  const paths = harnessPaths(root);
+  const handoff = await renderCurrentHandoff(root);
   const temporary = `${paths.handoff}.next`;
   if (await exists(temporary)) throw new Error(`Existe un handoff temporal sin reconciliar: ${temporary}`);
   await createFileSafely(temporary, handoff);
-  const { rename } = await import("node:fs/promises");
   await rename(temporary, paths.handoff);
-  return { current, handoff };
-}
-
-export async function readContext(project = ".") {
-  const root = await resolveProject(project);
-  return readFile(harnessPaths(root).handoff, "utf8");
+  return { path: ".Nilo/HANDOFF.md", handoff };
 }
