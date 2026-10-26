@@ -106,21 +106,22 @@ test("un perfil editado a mano deja de coincidir con lo que el arnes deriva", ()
   assert.throws(() => assertExecutionProfile({ ...profile, reasons: ["todo bien"] }, unit), /EXECUTION-PROFILE-STALE/);
 });
 
-test("la ruta control sube el tier del developer sin bajar lo que ya exigen riesgo o entregable", () => {
-  assert.equal(effectiveReasoningTier("developer", { route: "execution" }), "execution");
-  assert.equal(effectiveReasoningTier("developer", { route: "control" }), "control");
-  assert.equal(effectiveReasoningTier("developer", { route: "execution", risk: "high" }), "control");
-  assert.equal(effectiveReasoningTier("developer", { route: "execution", deliverable: "report" }), "control");
-  assert.equal(effectiveReasoningTier("planner", { route: "control" }), "research");
+test("la ruta execution es la tarea basica: baja el tier del rol salvo que riesgo o entregable lo impidan", () => {
+  assert.equal(effectiveReasoningTier("developer", { route: "execution" }), "basic");
+  assert.equal(effectiveReasoningTier("developer", { route: "control" }), "standard");
+  assert.equal(effectiveReasoningTier("developer", { route: "execution", risk: "high" }), "standard");
+  assert.equal(effectiveReasoningTier("developer", { route: "execution", deliverable: "report" }), "standard");
+  assert.equal(effectiveReasoningTier("planner", { route: "execution" }), "basic");
+  assert.equal(effectiveReasoningTier("planner", { route: "control" }), "standard");
 
-  const perfil = providerRoleProfile("claude", "developer", { route: "control" });
-  assert.equal(perfil.model, "sonnet");
-  assert.equal(perfil.tier_escalation, "unit-profile");
-  assert.equal(providerRoleProfile("claude", "developer", { route: "control", risk: "high" }).tier_escalation, "unit-risk");
-  // El override de rutina de Codex no puede devolver a Luna una unit que subio de tier.
-  assert.equal(providerRoleProfile("codex", "developer", { route: "control" }).model, "gpt-5.6-terra");
-  assert.equal(providerRoleProfile("codex", "developer", { route: "control" }).thinking, "medium");
-  assert.equal(providerRoleProfile("codex", "developer", { route: "execution" }).model, "gpt-5.6-luna");
+  const perfil = providerRoleProfile("claude", "developer", { route: "execution" });
+  assert.deepEqual([perfil.model, perfil.thinking, perfil.tier_reason], ["sonnet", "medium", "basic-task"]);
+  assert.equal(providerRoleProfile("claude", "developer", { route: "control" }).tier_reason, undefined);
+  // Su modelo depende del rol: el developer baja a Sonnet; planner, auditor y debugger se quedan en Opus.
+  const debugger_ = providerRoleProfile("claude", "debugger", { route: "execution" });
+  assert.deepEqual([debugger_.model, debugger_.thinking], ["opus", "medium"]);
+  assert.equal(providerRoleProfile("codex", "developer", { route: "control" }).model, "gpt-5.6-sol");
+  assert.equal(providerRoleProfile("codex", "developer", { route: "execution" }).model, "gpt-5.6-terra");
   assert.equal(providerRoleProfile("codex", "developer", { route: "execution" }).thinking, "medium");
 });
 
@@ -149,19 +150,19 @@ test("un perfil alterado en disco no se lee: la ruta no se escribe a mano", asyn
   await assert.rejects(() => getWorkItem(data.root, "PROFILE-TAMPER"), /EXECUTION-PROFILE-STALE/);
 });
 
-test("la delegacion de una unit rutinaria selecciona Haiku/execution y explica por que", async (t) => {
+test("la delegacion de una unit rutinaria baja a Sonnet medium y explica por que", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   await addAuthorizedWorkItem(unitInput(data.root, "ROUTINE-UNIT"));
   const delegation = await delegateDeveloper(data.root, "ROUTINE-UNIT");
-  assert.equal(delegation.model, "haiku");
+  assert.deepEqual([delegation.model, delegation.thinking], ["sonnet", "medium"]);
   assert.equal(delegation.launch_contract.routing.route, "execution");
   assert.equal(delegation.launch_contract.routing.source, "declared");
-  assert.equal(delegation.launch_contract.routing.reasoning_tier, "execution");
+  assert.equal(delegation.launch_contract.routing.reasoning_tier, "basic");
   assert.match(delegation.launch_contract.routing.reasons.join("\n"), /deterministic-acceptance/);
-  assert.equal(delegation.launch_contract.routing.tier_escalation, undefined);
+  assert.equal(delegation.launch_contract.routing.tier_reason, "basic-task");
 });
 
-test("una unit con aceptacion no determinista, ambiguedad, arquitectura o alcance excesivo selecciona Sonnet/control", async (t) => {
+test("una unit con aceptacion no determinista, ambiguedad, arquitectura o alcance excesivo se queda en Opus high", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const casos = {
     "CTRL-NODET": { executionProfile: { ...FIXTURE_EXECUTION_PROFILE, deterministic: false }, expected: /acceptance-not-deterministic/ },
@@ -172,9 +173,9 @@ test("una unit con aceptacion no determinista, ambiguedad, arquitectura o alcanc
   for (const [id, { expected, ...input }] of Object.entries(casos)) {
     await addAuthorizedWorkItem(unitInput(data.root, id, input));
     const delegation = await delegateDeveloper(data.root, id);
-    assert.equal(delegation.model, "sonnet", id);
+    assert.deepEqual([delegation.model, delegation.thinking], ["opus", "high"], id);
     assert.equal(delegation.launch_contract.routing.route, "control", id);
-    assert.equal(delegation.launch_contract.routing.tier_escalation, "unit-profile", id);
+    assert.equal(delegation.launch_contract.routing.tier_reason, undefined, id);
     assert.match(delegation.launch_contract.routing.reasons.join("\n"), expected, id);
   }
 });
@@ -195,12 +196,12 @@ test("una unit de codigo anterior al perfil se enruta a control hasta que un pla
   assert.deepEqual(resolveExecutionRoute(read), { route: "control", source: "legacy-conservative",
     reasons: ["legacy-unit-without-profile: ningún planner declaró su perfil"] });
   const before = await delegateDeveloper(data.root, "LEGACY-UNIT");
-  assert.equal(before.model, "sonnet");
+  assert.equal(before.model, "opus");
   assert.equal(before.launch_contract.routing.source, "legacy-conservative");
 
   await updateAuthorizedUnit({ project: data.root, id: "LEGACY-UNIT", spec: { execution_profile: FIXTURE_EXECUTION_PROFILE }, reason: "El planner declara el perfil de una unit anterior" });
   const after = await delegateDeveloper(data.root, "LEGACY-UNIT", "codex");
-  assert.equal(after.model, "gpt-5.6-luna");
+  assert.equal(after.model, "gpt-5.6-terra");
   assert.equal(after.launch_contract.routing.source, "declared");
 });
 
@@ -209,7 +210,7 @@ test("una unit que no es de codigo conserva el tier de su rol y no lleva routing
   await addAuthorizedWorkItem({ project: data.root, id: "DOCS-UNIT", goal: "Documentar el flujo sin tocar producto", kind: "general", risk: "docs",
     writeSet: ["docs/flujo.md"], acceptance: ["El texto existe"], tests: ["node --version"] });
   const delegation = await delegateDeveloper(data.root, "DOCS-UNIT");
-  assert.equal(delegation.model, "haiku");
+  assert.equal(delegation.model, "opus");
   assert.equal(delegation.launch_contract.routing, undefined);
 });
 
@@ -354,14 +355,14 @@ test("una unit con perfil 1.0.0 en disco sigue en control hasta que un planner l
   assert.equal(read.execution_profile.schema_version, "1.0.0", "no se migra en silencio");
   assert.equal(resolveExecutionRoute(read).route, "control");
   const before = await delegateDeveloper(data.root, "V10-UNIT");
-  assert.equal(before.model, "sonnet");
+  assert.equal(before.model, "opus");
   assert.equal(before.launch_contract.routing.source, "declared");
 
   await updateAuthorizedUnit({ project: data.root, id: "V10-UNIT", spec: { execution_profile: FIXTURE_EXECUTION_PROFILE }, reason: "El planner declara el perfil de una unit anterior" });
   const declared = (await getWorkItem(data.root, "V10-UNIT")).item;
   assert.equal(declared.execution_profile.schema_version, "1.1.0");
   assert.equal(declared.execution_profile.route, "execution");
-  assert.equal((await delegateDeveloper(data.root, "V10-UNIT", "codex")).model, "gpt-5.6-luna");
+  assert.equal((await delegateDeveloper(data.root, "V10-UNIT", "codex")).model, "gpt-5.6-terra");
 });
 
 test("un perfil 1.1.0 editado a mano sigue rechazado", async (t) => {
@@ -381,9 +382,9 @@ test("la traza, los agregados y la proyeccion leen perfiles de ambas versiones",
   const documento = { unit_id: "TRACE-UNIT", run_id: "r-1", state: "AUDITING", round: 1, max_rounds: 2, rounds: [], debug_rounds: [], transitions: [] };
   const nuevo = buildRunTrace(documento, { item: item("1.1.0") });
   const viejo = buildRunTrace(documento, { item: item("1.0.0") });
-  assert.deepEqual([nuevo.profile.route, nuevo.tier_decision.reasoning_tier], ["execution", "execution"]);
+  assert.deepEqual([nuevo.profile.route, nuevo.tier_decision.reasoning_tier], ["execution", "basic"]);
   assert.deepEqual(nuevo.profile.scope.test_modules, ["test/helpers"]);
-  assert.deepEqual([viejo.profile.route, viejo.tier_decision.reasoning_tier], ["control", "control"]);
+  assert.deepEqual([viejo.profile.route, viejo.tier_decision.reasoning_tier], ["control", "standard"]);
   assert.equal("test_modules" in viejo.profile.scope, false);
   const agregados = routingAggregates({ documents: [documento], items: [item("1.1.0"), { ...item("1.0.0"), id: "TRACE-OLD" }] });
   assert.deepEqual(agregados.route_distribution, { execution: 1, control: 1, legacy_control: 0 });

@@ -15,7 +15,7 @@ import { isOpenStatus } from "#work/unit-states";
 import { agentPaths, listDelegations, readDirectory } from "#agents/delegation-store";
 import { readHarnessConfig } from "#install/install";
 import { gitIdentityBlockers } from "#install/git-identity";
-import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, GENERATED_PROFILE_MARKER, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
+import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, GENERATED_PROFILE_MARKER, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, auditFloor, SUBAGENT_MARKER } from "#agents/roles";
 
 export const AGENT_ROLES = ROLE_IDS;
 
@@ -274,14 +274,17 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   // El perfil se resuelve contra la unit, no sólo contra el rol: lo que la
   // unit entrega y el riesgo que declara cambian qué hace falta para hacerla.
   const executionRoute = item ? resolveExecutionRoute(item) : null;
+  // El auditor nunca queda por debajo del trabajo que juzga: el del bloque entero o el de su unit.
+  const judged = role === "auditor" ? (block ? block.items : item ? [item] : []) : [];
   const roleProfile = providerRoleProfile(session.provider, role,
-    { deliverable: item?.deliverable ?? null, risk: item?.risk ?? null, route: executionRoute?.route ?? null });
+    { deliverable: item?.deliverable ?? null, risk: item?.risk ?? null, route: executionRoute?.route ?? null,
+      floor: judged.length ? auditFloor(judged.map(unitTierSignals)) : null });
   // La decisión queda escrita con sus señales: el orchestrator no necesita
   // reconstruir por qué esta unit era rutina o era control.
   const routing = executionRoute ? {
     route: executionRoute.route, source: executionRoute.source, reasons: executionRoute.reasons,
     reasoning_tier: roleProfile.reasoning_tier,
-    ...(roleProfile.tier_escalation ? { tier_escalation: roleProfile.tier_escalation } : {}),
+    ...(roleProfile.tier_reason ? { tier_reason: roleProfile.tier_reason } : {}),
   } : null;
   const resolvedModel = assertDelegationModel(roleProfile, model);
   const nativeProfile = session.provider === "claude" && await exists(claudeProfilePath(root, role));
@@ -320,9 +323,9 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
 
 /**
  * Lo que se delega de un bloque (8.1.0, #84): sus units de código
- * sin cerrar, la unión de lo que leen y escriben, y la unit que decide el
- * perfil del auditor (la de ruta `control` si la hay: el bloque se juzga con el
- * tier que pide su unit más exigente).
+ * sin cerrar (`items`, de donde sale el piso del auditor: `auditFloor`), la
+ * unión de lo que leen y escriben, y la unit que lo representa (la de ruta
+ * `control` si la hay).
  */
 async function blockDelegationTarget(root, ref, role) {
   if (!["auditor", "debugger"].includes(role)) {
@@ -340,8 +343,14 @@ async function blockDelegationTarget(root, ref, role) {
   for (const { unit } of state.units) items.push((await getWorkItem(root, unit)).item);
   if (!items.length) throw new Error(`BLOCK-CLAIM-EMPTY: ${block.ref} no tiene units de código sin cerrar`);
   const union = (field) => [...new Set(items.flatMap((item) => item[field] ?? []))].sort();
-  return { ...block, units: items.map((item) => item.id), read_set: union("read_set"), write_set: union("write_set"),
+  return { ...block, units: items.map((item) => item.id), items, read_set: union("read_set"), write_set: union("write_set"),
     representative: items.find((item) => resolveExecutionRoute(item)?.route === "control") ?? items[0] };
+}
+
+/** Lo que decide el tier de quien trabajó una unit: su rol, lo que entrega, su riesgo y su ruta. */
+function unitTierSignals(item) {
+  return { assigned_role: item.assigned_role ?? null, deliverable: item.deliverable ?? null, risk: item.risk ?? null,
+    route: resolveExecutionRoute(item)?.route ?? null };
 }
 
 /**

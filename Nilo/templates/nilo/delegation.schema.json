@@ -35,7 +35,7 @@
             "source": { "enum": ["declared", "legacy-conservative"] },
             "reasons": { "type": "array", "items": { "type": "string" } },
             "reasoning_tier": { "type": "string" },
-            "tier_escalation": { "type": "string" }
+            "tier_reason": { "enum": ["basic-task", "audited-work"] }
           }
         },
         "arguments": { "type": "object" },

@@ -1867,7 +1867,7 @@ test("un run con reintento exitoso se reconstruye: perfil, tier, clase, politica
   assert.equal(trace.profile.source, "declared");
   assert.equal(trace.profile.scope.max_files_changed, 2);
   assert.deepEqual(trace.profile.acceptance.commands, ["node --version"]);
-  assert.deepEqual([trace.tier_decision.reasoning_tier, trace.tier_decision.escalation, trace.tier_decision.route], ["execution", null, "execution"]);
+  assert.deepEqual([trace.tier_decision.reasoning_tier, trace.tier_decision.reason, trace.tier_decision.route], ["basic", "basic-task", "execution"]);
   assert.deepEqual(trace.rounds.map((round) => round.audit.result), ["FAIL", "PASS"]);
   assert.deepEqual([trace.rounds[0].audit.classification.class, trace.rounds[0].audit.classification.origin], ["LOCAL_IMPLEMENTATION", "derived"]);
   assert.deepEqual([trace.rounds[0].audit.recovery.action, trace.rounds[0].audit.recovery.route, trace.rounds[0].audit.recovery.consumes_round], ["retry", "developer", true]);
@@ -1904,10 +1904,10 @@ test("una unit de control o anterior al perfil lo dice en la traza y en la decis
   const legacy = { ...item };
   delete legacy.execution_profile;
   const heredada = buildRunTrace(documento, { item: legacy });
-  assert.deepEqual([heredada.profile.source, heredada.profile.route, heredada.tier_decision.reasoning_tier, heredada.tier_decision.escalation],
-    ["legacy-conservative", "control", "control", "unit-profile"]);
+  assert.deepEqual([heredada.profile.source, heredada.profile.route, heredada.tier_decision.reasoning_tier, heredada.tier_decision.reason],
+    ["legacy-conservative", "control", "standard", null]);
   const conRiesgo = buildRunTrace(documento, { item: { ...item, risk: "high" } });
-  assert.equal(conRiesgo.tier_decision.escalation, "unit-risk");
+  assert.deepEqual([conRiesgo.tier_decision.reasoning_tier, conRiesgo.tier_decision.reason], ["standard", null]);
   // Sin unit no hay perfil que inventar.
   assert.equal(buildRunTrace(documento).profile, null);
   // Las delegaciones de la unit viajan con su routing; las de otra unit no.
@@ -1951,7 +1951,7 @@ test("code:run:show incluye la traza y no rompe el documento del run", async (t)
   assert.equal(documento.rounds.length, 1, "el documento sigue completo");
   assert.equal(documento.routing_trace.profile.route, "control");
   assert.match(documento.routing_trace.profile.reasons.join("\n"), /scope-wide/);
-  assert.equal(documento.routing_trace.tier_decision.escalation, "unit-profile");
+  assert.deepEqual([documento.routing_trace.tier_decision.reasoning_tier, documento.routing_trace.tier_decision.reason], ["standard", null]);
   assert.equal(documento.routing_trace.state, "AUDITING");
 });
 

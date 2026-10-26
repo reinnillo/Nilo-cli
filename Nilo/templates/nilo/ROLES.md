@@ -15,4 +15,20 @@ sesión con matriz incompleta queda `READ_ONLY`. `orchestrator` es la sesión pr
 Roles 13.0: orchestrator, planner, product-designer, developer, auditor, debugger y security-adversary. El planner
 absorbió al architect: investiga, propone las alternativas técnicas y fija el alcance. Las skills son del proveedor.
 
+## Modelos
+
+El rol fija su tier y la unit lo puede bajar; el orchestrator no elige modelo.
+
+| Rol | Por defecto | Tarea básica |
+|---|---|---|
+| orchestrator (sesión principal) | Opus 5.5 high | — |
+| planner, auditor, debugger | Opus 5.5 high | Opus 5.5 medium |
+| developer | Opus 5.5 high | Sonnet 5.5 medium |
+| product-designer, security-adversary | Opus 5.5 max | — |
+
+Una tarea es básica cuando la unit tiene ruta `execution` (código acotado a un módulo, aceptación por comando,
+especificación inequívoca y sin decisión de arquitectura), no entrega un informe y su riesgo no es `high`,
+`critical` ni `l5`. El auditor nunca queda por debajo del trabajo que juzga: el de un bloque con trabajo de un rol
+de máximo esfuerzo va en max.
+
 `debugger` sólo diagnostica units bloqueadas, no implementa fixes y permite como máximo una escalación.

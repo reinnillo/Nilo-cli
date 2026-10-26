@@ -20,6 +20,10 @@
  * explícito y verificable. Cualquier señal ausente o de mayor complejidad sube
  * a `control`. Equivocarse hacia control cuesta un modelo más caro; equivocarse
  * hacia execution cuesta un PASS que nadie midió.
+ *
+ * Desde 14.0.0 la ruta `execution` es la *tarea básica* de la matriz de
+ * modelos (`isBasicTask` en `#agents/roles`): baja el tier de quien la trabaje,
+ * y a qué modelo baja depende del rol.
  */
 
 import { canonicalJson } from "#core/json";

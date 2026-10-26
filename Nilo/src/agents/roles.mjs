@@ -93,99 +93,119 @@ export const PROVIDER_IDS = Object.freeze(["claude", "codex"]);
 
 /**
  * El perfil del rol *declara* qué modelo y qué nivel de razonamiento le
- * corresponde; `delegation:add` rechaza una delegación que lo contradiga. Hasta
- * 2.8.3 esto era una recomendación (`CODEX_SOL_RESEARCH_ROLES`) que sólo
- * existía para codex y daba `gpt-5.6-sol` + `high` de forma indiferenciada a
- * ocho roles, mientras claude elegía modelo libremente. Esa constante se
- * reexpresa aquí: la exigencia del rol es el *tier* de razonamiento, y cada
- * proveedor declara qué modelo suyo sirve ese tier.
+ * corresponde; `delegation:add` rechaza una delegación que lo contradiga. El rol
+ * declara su tier una sola vez y cada proveedor declara qué modelo suyo sirve
+ * cada tier: añadir un proveedor es añadir sus filas, no repetir los roles.
  *
- * Dos tablas, no una matriz rol x proveedor: el rol declara su tier una sola
- * vez y añadir un proveedor es añadir cuatro filas, no repetir todos los roles.
+ * Matriz de 14.0.0 (decisión del propietario): todo rol trabaja en `standard`
+ * (Opus 5.5 high) salvo los dos de máximo esfuerzo, el agente UI/UX y el hack
+ * (`max`, Opus 5.5 max). Hasta 13.x la matriz subía desde abajo: el developer
+ * estaba en Haiku y una unit exigente lo subía. Ahora es al revés: el tier del
+ * rol es el bueno, y sólo una tarea básica baja a `basic`.
  */
 export const ROLE_REASONING_TIER = Object.freeze({
-  developer: "execution",
-  orchestrator: "control",
-  auditor: "control",
-  debugger: "control",
-  planner: "research",
-  "product-designer": "deep-research",
-  "security-adversary": "deep-research",
+  orchestrator: "standard",
+  planner: "standard",
+  developer: "standard",
+  auditor: "standard",
+  debugger: "standard",
+  "product-designer": "max",
+  "security-adversary": "max",
 });
 
-export const REASONING_TIERS = Object.freeze(["execution", "control", "research", "deep-research"]);
+/** De menor a mayor: el orden con el que se comparan. */
+export const REASONING_TIERS = Object.freeze(["basic", "standard", "max"]);
 
-/** Riesgos en los que una entrega deja de ser rutina. */
+const tierRank = (tier) => REASONING_TIERS.indexOf(tier);
+const higherTier = (left, right) => (tierRank(left) >= tierRank(right) ? left : right);
+
+/** Riesgos en los que una entrega deja de ser una tarea básica. */
 const DEMANDING_RISKS = new Set(["high", "critical", "l5"]);
 
 /**
- * Tier efectivo de una delegación concreta.
- *
- * El tier se declaraba sólo por rol, así que developer resolvía siempre en el
- * tier de ejecución con independencia de lo que la unit entregara. Para código
- * mecánico con write-set estrecho y criterios que el arnés ejecuta, eso es lo
- * correcto. Para una unit cuya entrega es juicio escrito -un informe de
- * certificación, un análisis- la dificultad no es de complejidad sino de
- * honestidad: separar lo que se ejecutó de lo que sólo se leyó. Ahí el tier de
- * ejecución elige mal, y lo que sale es un PASS sin ejecución.
- *
- * Sólo sube el tier de ejecución: los demás roles ya están en control o por
- * encima, y bajarlos nunca fue la pregunta.
+ * Roles que bajan a `basic` en una tarea básica. El orchestrator es la sesión
+ * principal y su modelo lo fija la integración; los de máximo esfuerzo no bajan
+ * nunca.
  */
-export function effectiveReasoningTier(roleId, { deliverable = null, risk = null, route = null } = {}) {
-  const base = ROLE_REASONING_TIER[roleId];
-  if (base !== "execution") return base;
-  if (deliverable === "report") return "control";
-  // La ruta la deriva el arnés del perfil de la unit (ver `execution-profile`):
-  // sólo sube el tier, nunca lo baja por debajo de lo que exigen el riesgo o el
-  // entregable.
-  if (route === "control") return "control";
-  return DEMANDING_RISKS.has(risk) ? "control" : base;
+const DOWNSHIFT_ROLES = new Set(["planner", "developer", "auditor", "debugger"]);
+
+/**
+ * ¿Es básica la tarea? La regla es la ruta `execution` del perfil de la unit
+ * (`execution-profile`): código acotado a un módulo, aceptación por comando,
+ * especificación inequívoca y sin decisión de arquitectura. Un informe
+ * (`deliverable: report`) o un riesgo exigente no es básico aunque la ruta lo
+ * diga: ahí la dificultad es de juicio, no de tamaño.
+ */
+export function isBasicTask({ deliverable = null, risk = null, route = null } = {}) {
+  return route === "execution" && deliverable !== "report" && !DEMANDING_RISKS.has(risk);
 }
 
-function tierEscalation(roleId, { deliverable = null, risk = null, route = null } = {}) {
-  if (ROLE_REASONING_TIER[roleId] === effectiveReasoningTier(roleId, { deliverable, risk, route })) return null;
-  if (deliverable === "report") return "unit-deliverable";
-  return DEMANDING_RISKS.has(risk) ? "unit-risk" : "unit-profile";
+/**
+ * Tier efectivo de una delegación concreta. La versatilidad la deriva la unit,
+ * no la memoria del orchestrator: el rol fija su tier y una tarea básica lo
+ * baja. `floor` es el tier por debajo del cual no puede quedar: el del trabajo
+ * que el auditor juzga (`auditFloor`).
+ */
+export function effectiveReasoningTier(roleId, { deliverable = null, risk = null, route = null, floor = null } = {}) {
+  const base = ROLE_REASONING_TIER[roleId];
+  const own = DOWNSHIFT_ROLES.has(roleId) && isBasicTask({ deliverable, risk, route }) ? "basic" : base;
+  return floor ? higherTier(own, floor) : own;
+}
+
+/**
+ * El tier del trabajo que se juzga: el más alto de quienes lo hicieron. El
+ * auditor nunca queda por debajo de lo que juzga: un bloque con una unit del
+ * agente UI/UX se audita en `max`, y uno donde todo es básico, en `basic` (Opus
+ * medium, que ya está por encima del Sonnet del developer básico).
+ */
+export function auditFloor(units) {
+  return units.reduce((floor, unit) => higherTier(floor, effectiveReasoningTier(workerRole(unit),
+    { deliverable: unit.deliverable ?? null, risk: unit.risk ?? null, route: unit.route ?? null })), "basic");
+}
+
+/** Quién trabaja una unit: su rol asignado si es de este catálogo; si no, el developer. */
+function workerRole(unit) {
+  return Object.hasOwn(ROLE_REASONING_TIER, unit.assigned_role ?? "") ? unit.assigned_role : "developer";
+}
+
+/** Por qué el tier efectivo no es el del rol. */
+function tierReason(roleId, effective) {
+  const base = ROLE_REASONING_TIER[roleId];
+  if (effective === base) return null;
+  return tierRank(effective) < tierRank(base) ? "basic-task" : "audited-work";
 }
 
 /**
  * El tier es agnóstico del proveedor; el ID de modelo no lo es. Un proveedor sin
  * entrada aquí no recibe un modelo inventado: recibe el tier declarado y
  * `model_policy: "no-provider-mapping"`.
+ *
+ * Claude usa los alias (`opus`, `sonnet`): son lo que acepta el lanzador
+ * (`Agent`) y el frontmatter de los perfiles nativos, y hoy resuelven a Opus 5.5
+ * y Sonnet 5.5. Un ID fijo envejecería con cada versión del modelo.
  */
 export const PROVIDER_MODEL_TIERS = Object.freeze({
   claude: Object.freeze({
-    execution: Object.freeze({ model: "haiku", thinking: "medium" }),
-    control: Object.freeze({ model: "sonnet", thinking: "high" }),
-    research: Object.freeze({ model: "opus", thinking: "medium" }),
-    "deep-research": Object.freeze({ model: "opus", thinking: "high" }),
+    basic: Object.freeze({ model: "opus", thinking: "medium" }),
+    standard: Object.freeze({ model: "opus", thinking: "high" }),
+    max: Object.freeze({ model: "opus", thinking: "max" }),
   }),
   codex: Object.freeze({
-    execution: Object.freeze({ model: "gpt-5.6-luna", thinking: "medium" }),
-    control: Object.freeze({ model: "gpt-5.6-terra", thinking: "max" }),
-    research: Object.freeze({ model: "gpt-5.6-sol", thinking: "high" }),
-    "deep-research": Object.freeze({ model: "gpt-5.6-sol", thinking: "max" }),
+    basic: Object.freeze({ model: "gpt-5.6-sol", thinking: "medium" }),
+    standard: Object.freeze({ model: "gpt-5.6-sol", thinking: "high" }),
+    max: Object.freeze({ model: "gpt-5.6-sol", thinking: "max" }),
   }),
 });
 
 /**
- * Rutas excepcionales aprobadas para seleccionar Terra de forma explícita.
- * No se añaden categorias implícitas ni se alteran los perfiles base de otros
- * roles; developer y auditor Codex mantienen Luna en el flujo rutinario.
+ * En una tarea básica el developer baja de modelo además de esfuerzo: escribir
+ * código acotado con aceptación por comando no necesita Opus. El resto de roles
+ * básicos se queda en Opus medium, porque planificar, juzgar y diagnosticar
+ * siguen siendo juicio.
  */
-export const TERRA_ESCALATION_CATEGORIES = Object.freeze([
-  "security",
-  "connectors",
-  "remote-execution",
-  "complex-cross-cutting",
-]);
-
-const ROUTINE_ROLE_MODEL_OVERRIDES = Object.freeze({
-  codex: Object.freeze({
-    developer: Object.freeze({ model: "gpt-5.6-luna", thinking: "medium" }),
-    auditor: Object.freeze({ model: "gpt-5.6-luna", thinking: "medium" }),
-  }),
+export const BASIC_ROLE_MODELS = Object.freeze({
+  claude: Object.freeze({ developer: Object.freeze({ model: "sonnet", thinking: "medium" }) }),
+  codex: Object.freeze({ developer: Object.freeze({ model: "gpt-5.6-terra", thinking: "medium" }) }),
 });
 
 // Bundled profiles are presets, not an allow-list of supported providers.
@@ -196,37 +216,24 @@ export function assertProviderId(provider) {
   return provider;
 }
 
-function tierMapping(provider, tier) {
+function tierMapping(provider, roleId, tier) {
   // `assertProviderId` acepta cualquier identificador seguro, así que el acceso
   // se hace por propiedad propia: `constructor` o `toString` no pueden pasar
   // por un mapeo de proveedor.
   if (!Object.hasOwn(PROVIDER_MODEL_TIERS, provider)) return null;
+  const byRole = tier === "basic" && Object.hasOwn(BASIC_ROLE_MODELS, provider) ? BASIC_ROLE_MODELS[provider] : null;
+  if (byRole && Object.hasOwn(byRole, roleId)) return byRole[roleId];
   const byTier = PROVIDER_MODEL_TIERS[provider];
   return Object.hasOwn(byTier, tier) ? byTier[tier] : null;
 }
 
-export function providerRoleProfile(provider, roleId, { escalationCategory, deliverable = null, risk = null, route = null } = {}) {
+export function providerRoleProfile(provider, roleId, { deliverable = null, risk = null, route = null, floor = null } = {}) {
   assertProviderId(provider);
   if (!ROLE_IDS.includes(roleId)) throw new Error(`Rol desconocido: ${roleId}`);
-  if (escalationCategory !== undefined) {
-    if (!TERRA_ESCALATION_CATEGORIES.includes(escalationCategory)) {
-      throw new Error(`TERRA-ESCALATION-CATEGORY-REJECTED category=${String(escalationCategory)}`);
-    }
-    if (provider !== "codex") throw new Error(`TERRA-ESCALATION-PROVIDER-REJECTED provider=${provider}`);
-  }
-  const reasoningTier = effectiveReasoningTier(roleId, { deliverable, risk, route });
-  const escalation = tierEscalation(roleId, { deliverable, risk, route });
-  const mapping = tierMapping(provider, reasoningTier);
-  // El override de rutina existe para el flujo rutinario. Una unit que subió de
-  // tier ya no lo es, así que el override no puede devolverla al modelo del
-  // tier que se acaba de descartar.
-  const override = escalation ? null : ROUTINE_ROLE_MODEL_OVERRIDES[provider]?.[roleId];
-  const selected = escalationCategory
-    ? { model: "gpt-5.6-terra", thinking: "medium", model_policy: "explicit-escalation" }
-    : override ?? mapping;
-  const thinking = provider === "codex" && roleId === "developer" && selected?.model === "gpt-5.6-terra"
-    ? "medium"
-    : selected?.thinking ?? null;
+  if (floor !== null && !REASONING_TIERS.includes(floor)) throw new Error(`Tier desconocido: ${floor}`);
+  const reasoningTier = effectiveReasoningTier(roleId, { deliverable, risk, route, floor });
+  const reason = tierReason(roleId, reasoningTier);
+  const selected = tierMapping(provider, roleId, reasoningTier);
   return {
     provider,
     role: roleId,
@@ -234,11 +241,10 @@ export function providerRoleProfile(provider, roleId, { escalationCategory, deli
     canonical_prompt: `.Nilo/prompts/${roleId}.md`,
     capability_assumptions: [],
     reasoning_tier: reasoningTier,
-    ...(escalation ? { reasoning_tier_base: ROLE_REASONING_TIER[roleId], tier_escalation: escalation } : {}),
+    ...(reason ? { reasoning_tier_base: ROLE_REASONING_TIER[roleId], tier_reason: reason } : {}),
     model: selected ? selected.model : null,
-    thinking,
-    model_policy: selected ? (selected.model_policy ?? "profile-binding") : "no-provider-mapping",
-    ...(escalationCategory ? { escalation_category: escalationCategory } : {}),
+    thinking: selected ? selected.thinking : null,
+    model_policy: selected ? "profile-binding" : "no-provider-mapping",
   };
 }
 

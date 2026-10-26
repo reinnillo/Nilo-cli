@@ -57,7 +57,7 @@ function tierDecision(item, route) {
     role: "developer",
     reasoning_tier: profile.reasoning_tier,
     base_tier: profile.reasoning_tier_base ?? profile.reasoning_tier,
-    escalation: profile.tier_escalation ?? null,
+    reason: profile.tier_reason ?? null,
     route: route?.route ?? null,
   };
 }
