@@ -16,8 +16,7 @@ recitar. Delega las mutaciones con `delegation:add` a subagentes reales; si no p
 Ejecuta `nilo next`: da la unit activa, el claim, los bloqueos y el comando siguiente; si tu contexto lo
 contradice, manda `next`. Si trae `guide`, léela con `nilo guide TEMA`. Vuelve a `next` al retomar, tras
 `/clear` o una compactación: el estado vuelve con `next`. La memoria del proyecto es `.Nilo/memory/`: si su
-índice `MEMORY.md` no está en tu contexto, léelo al empezar. Lo que la exploración probó del proyecto está en
-`EXPLORACION.md` (lo genera Nilo; no se edita a mano).
+índice `MEMORY.md` no está en tu contexto, léelo al empezar. Lo explorado: `EXPLORACION.md`.
 
 ## Fuentes de verdad
 
