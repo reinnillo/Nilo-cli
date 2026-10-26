@@ -500,7 +500,6 @@ async function buildTargets(discovery, config, scm = null) {
     target(discovery.project, ".Nilo/schema/knowledge.schema.json", await renderTemplate("nilo/knowledge.schema.json", context)),
     target(discovery.project, ".Nilo/schema/knowledge-catalog.schema.json", await renderTemplate("nilo/knowledge-catalog.schema.json", context)),
     target(discovery.project, ".Nilo/schema/knowledge-facts.schema.json", await renderTemplate("nilo/knowledge-facts.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/usage-event.schema.json", await renderTemplate("nilo/usage-event.schema.json", context)),
     target(discovery.project, ".Nilo/schema/execution-proposal.schema.json", await renderTemplate("nilo/execution-proposal.schema.json", context)),
     target(discovery.project, ".Nilo/schema/execution-approval.schema.json", await renderTemplate("nilo/execution-approval.schema.json", context)),
     target(discovery.project, ".Nilo/schema/backup-manifest.schema.json", await renderTemplate("nilo/backup-manifest.schema.json", context)),

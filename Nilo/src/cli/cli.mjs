@@ -51,7 +51,6 @@ import { configureDockerQualityRunner, executionDoctor } from "#execution/execut
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { migrateLegacyHarness, rollbackLegacyHarnessMigration } from "#install/legacy-migration";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
-import { importUsage, usageReport } from "#runtime/usage";
 import { listKnowledgeFacts, publishKnowledgeFact, reconcileKnowledgeFacts } from "#knowledge/knowledge-facts";
 import { auditBlock, diagnoseBlock } from "#execution/block-audit";
 import { blockAuditState } from "#work/block-state";
@@ -433,8 +432,6 @@ Uso:
   nilo metrics:subagent:hook [--project PATH]
     Uso interno de los hooks SubagentStart, SubagentStop y SessionStart: lee su entrada por stdin, mantiene el
     registro de subagentes vivos de la sesion y, al terminar uno, registra sus metricas y suelta los claims ligados a el.
-  nilo usage:import --source ABSOLUTE --provider claude|codex|generic --source-id ID [--work-item-id ID] [--session-id ID] [--agent-id ID] [--delegation-id ID] [--model ID]
-  nilo usage:report [--id ID] [--project PATH]
   nilo knowledge:fact:publish --key ID --value TEXT --evidence PATH [--scope PROJECT|ECOSYSTEM] [--depends-on ID] [--supersedes ID]
     --verified-by ID --apply
   nilo knowledge:fact:list [--scope PROJECT|ECOSYSTEM] [--status STATUS]
@@ -688,6 +685,8 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   ...Object.fromEntries(["storage:init", "storage:upgrade", "storage:submit", "storage:run", "storage:watch", "storage:list", "storage:inspect",
     "storage:review", "storage:update", "storage:doctor"].map((command) => [command, "la cola de señales no la leía ningún paso del flujo: "
       + "un fallo o un hallazgo de una unit es un finding (nilo finding:add), y lo que es de otro servicio se le pide con nilo request:send"])),
+  "usage:import": "el uso y el coste los da el proveedor (en Claude Code, /cost y /usage); nilo metrics se queda con las métricas por rol, el enrutamiento y los subagentes",
+  "usage:report": "el uso y el coste los da el proveedor (en Claude Code, /cost y /usage); nilo metrics se queda con las métricas por rol, el enrutamiento y los subagentes",
   "logs:discover": "Nilo no adquiere logs: los lee el agente con las herramientas del proyecto, y lo que encuentre de una unit es un finding (nilo finding:add)",
   "logs:request": "Nilo no adquiere logs: los lee el agente con las herramientas del proyecto, y lo que encuentre de una unit es un finding (nilo finding:add)",
   "--skill-decision": `${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
@@ -718,7 +717,6 @@ function parseArgs(args) {
     else if (arg === "--mode") options.mode = args[++index];
     else if (arg === "--provider") options.provider = args[++index];
     else if (arg === "--scm") options.scm = args[++index];
-    else if (arg === "--source-id") options.sourceId = args[++index];
     else if (arg === "--model") options.model = args[++index];
     else if (arg === "--skill-decision" || arg === "--skill-reason" || arg === "--skill-id") throw retired(arg);
     else if (arg === "--value") options.value = args[++index];
@@ -1702,8 +1700,6 @@ export async function runCli(args) {
     printJson(await collectMetrics(options.project, { id: options.id }));
     return;
   }
-  if (command === "usage:import") { printJson(await importUsage({ ...options, source: options.sourcePaths[0] })); return; }
-  if (command === "usage:report") { printJson(await usageReport(options.project, { id: options.id })); return; }
   if (command === "knowledge:fact:publish") {
     const evidence = await Promise.all(options.evidence.map(async (path) => ({ path, sha256: sha256(await readFile(path)) })));
     printJson(await publishKnowledgeFact({ ...options, evidence, dependsOn: options.dependsOn })); return;

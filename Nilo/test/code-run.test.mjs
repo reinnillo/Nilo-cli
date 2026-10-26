@@ -2055,11 +2055,12 @@ test("los agregados por release cuentan distribucion, fallos, reintentos, escala
   await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1", checkResults: [aprobado()], runCommand: ejecutorFalso() });
 
   const metricas = await collectMetrics(data.root);
-  assert.equal(metricas.schema_version, "1.5.0");
-  // Lo que ya existia sigue ahi.
-  for (const clave of ["first_pass_acceptance_rate", "cycles_per_work_item", "debugger_escalation_rate", "per_work_item", "result_statuses", "measured_usage"]) {
+  assert.equal(metricas.schema_version, "2.0.0");
+  // Las métricas por rol, el enrutamiento y los subagentes; el uso y la telemetría del Quality Plan salen en 13.0.0.
+  for (const clave of ["first_pass_acceptance_rate", "cycles_per_work_item", "debugger_escalation_rate", "per_work_item", "routing", "subagents"]) {
     assert.ok(clave in metricas, clave);
   }
+  for (const clave of ["measured_usage", "observed_timing", "result_statuses", "validation_latency"]) assert.equal(clave in metricas, false, clave);
   const routing = metricas.routing;
   assert.equal(routing.scope, "local-project");
   assert.equal(routing.publishes_outside_project, false);

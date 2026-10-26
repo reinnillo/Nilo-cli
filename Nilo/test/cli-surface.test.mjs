@@ -140,6 +140,7 @@ const RETIRED_13 = Object.freeze({
   ...Object.fromEntries(["init", "upgrade", "submit", "run", "watch", "list", "inspect", "review", "update", "doctor"]
     .map((name) => [`storage:${name}`, /finding:add/])),
   "logs:discover": /finding:add/, "logs:request": /finding:add/,
+  "usage:import": /nilo metrics/, "usage:report": /nilo metrics/,
 });
 
 test("cada comando retirado en 13.0.0 sale de la ayuda y responde con la versión y su reemplazo", () => {

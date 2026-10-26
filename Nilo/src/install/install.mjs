@@ -371,11 +371,6 @@ export async function buildInstallPlan({
         kind: "harness",
       },
       {
-        path: join(root, ".Nilo", "schema", "telemetry.schema.json"),
-        content: await renderTemplate("nilo/telemetry.schema.json", context),
-        kind: "harness",
-      },
-      {
         path: join(root, ".Nilo", "schema", "knowledge.schema.json"),
         content: await renderTemplate("nilo/knowledge.schema.json", context),
         kind: "harness",
@@ -386,7 +381,6 @@ export async function buildInstallPlan({
         kind: "harness",
       },
       { path: join(root, ".Nilo", "schema", "knowledge-facts.schema.json"), content: await renderTemplate("nilo/knowledge-facts.schema.json", context), kind: "harness" },
-      { path: join(root, ".Nilo", "schema", "usage-event.schema.json"), content: await renderTemplate("nilo/usage-event.schema.json", context), kind: "harness" },
       { path: join(root, ".Nilo", "schema", "agent-session.schema.json"), content: await renderTemplate("nilo/agent-session.schema.json", context), kind: "harness" },
       { path: join(root, ".Nilo", "schema", "delegation.schema.json"), content: await renderTemplate("nilo/delegation.schema.json", context), kind: "harness" },
       { path: join(root, ".Nilo", "schema", "request.schema.json"), content: await renderTemplate("nilo/request.schema.json", context), kind: "harness" },
