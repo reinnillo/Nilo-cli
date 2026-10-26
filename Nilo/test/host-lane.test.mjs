@@ -1,31 +1,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { generateKeyPairSync, sign } from "node:crypto";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
-import { canonicalJson } from "#core/json";
 import { claimBlock, claimWorkItem } from "#work/claims";
 import { blockOf } from "#work/blocks";
 import { auditBlock } from "#execution/block-audit";
 import { getWorkItem } from "#work/work-items";
 import { readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { authorizeOperation } from "#execution/execution-policy";
-import { operationFromCommand, selectExecutionRunner } from "#execution/execution";
+import { operationFromCommand } from "#execution/execution";
 import { reviewCodeUnit } from "#execution/code-unit";
-import { setIsolation } from "#install/provision";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 /**
- * Dónde corren las pruebas (H1, 9.0.0): en el host por defecto, sin Docker ni
- * imagen. Docker es el perfil que el propietario activa con `nilo isolation`.
- * Hasta 8.x, sin runner ni excepción de host declarada en la unit no había
- * carril, y `next` mandaba a aprovisionar.
+ * Dónde corren las pruebas (H1, 9.0.0): en el host, sin Docker ni imagen. Desde
+ * 13.0.0 es el único carril. Hasta 8.x, sin runner ni excepción de host declarada
+ * en la unit no había carril, y `next` mandaba a aprovisionar.
  */
 
 const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
@@ -94,15 +90,6 @@ const auditar = async (data) => {
   return readCodeRun(data.root, ID);
 };
 
-const conModo = async (root, isolation, image = null) => {
-  const configPath = join(root, ".Nilo", "config.json");
-  const config = JSON.parse(await readFile(configPath, "utf8"));
-  config.execution.isolation = isolation;
-  if (image) config.execution.runners.docker.image = image;
-  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
-};
-const IMAGEN = `harness-test@sha256:${"c".repeat(64)}`;
-
 test("el contrato admite runner: host sin motivo, y ni host_reason ni runner: isolated", () => {
   assert.equal(reviewCodeUnit(unidad(false)).ok, true);
   assert.equal(Object.hasOwn(reviewCodeUnit(unidad(false)).unit.acceptance, "runner"), false, "una unit sin carril conserva sus bytes");
@@ -122,7 +109,7 @@ for (const risk of ["low", "medium", "high", "critical"]) {
     const data = await fixture(`host-${risk}`, { risk }); t.after(data.cleanup);
     const payload = await nextAction({ project: data.root });
     assert.match(payload.next.command, new RegExp(`^nilo code:block:audit --block ${data.block} `));
-    assert.match(payload.next.why, /la aceptación corre en el host: el proyecto prueba en el host/);
+    assert.match(payload.next.why, /la aceptación corre en el host/);
     assert.equal(payload.blockers.some((entry) => /RUNNER|ISOLATION|MOUNT/.test(entry.code ?? "")), false);
     assert.doesNotMatch(JSON.stringify(payload), /tools:ensure|quality:runner:configure/);
 
@@ -139,89 +126,25 @@ for (const risk of ["low", "medium", "high", "critical"]) {
 test("en el host la operación corre contenida: deny y loopback sí, red abierta no", async (t) => {
   const data = await fixture("red"); t.after(data.cleanup);
   const autorizar = async (options) => authorizeOperation({ root: data.root, workItemId: ID, claimId: data.auditor.claim_id, owner: "aud-1",
-    operation: await operationFromCommand(data.root, "acceptance", "node --version", { cwd: ".", ...options }), runner: null, candidate: {} });
-  assert.equal((await autorizar({ network_policy: "deny" })).host_reason, "el proyecto prueba en el host (execution.isolation: host)");
+    operation: await operationFromCommand(data.root, "acceptance", "node --version", { cwd: ".", ...options }) });
+  assert.equal((await autorizar({ network_policy: "deny" })).mode, "unit-local-host");
   assert.equal((await autorizar({ network_policy: "loopback" })).mode, "unit-local-host");
   await assert.rejects(autorizar({ network_policy: "unrestricted" }), /LOCAL-OPERATION-NOT-CONTAINED/);
 });
 
-test("con isolation: docker y sin runner, la auditoría falla con sus dos salidas y next no manda a aprovisionar", async (t) => {
-  const data = await fixture("docker-caido", { isolation: "docker" }); t.after(data.cleanup);
-  const payload = await nextAction({ project: data.root });
-  assert.match(payload.next.command, new RegExp(`^nilo code:block:audit --block ${data.block} `));
-  assert.match(payload.next.why, /el runner aislado ejecuta la aceptación/);
-  assert.equal(payload.blockers.some((entry) => entry.code === "RUNNER-PROVISION-REQUIRED"), false);
-  await assert.rejects(auditar(data), (error) => {
-    assert.match(error.message, /ISOLATION-RUNNER-UNAVAILABLE: el proyecto aísla las pruebas con Docker y no hay runner Docker que ejecute/);
-    assert.match(error.message, /nilo tools:ensure runner --apply/);
-    assert.match(error.message, /nilo isolation host --apply/);
-    return true;
+// 13.0.0 (R9): el carril host es el único. Un proyecto que traía isolation: docker o una unit con runner: host
+// corren igual en el host: el config y el contrato se leen y no cambian el carril.
+for (const [nombre, opciones] of [["isolation: docker", { isolation: "docker" }], ["runner: host", { host: true }]]) {
+  test(`con ${nombre} de antes de 13.0.0, la unit se audita en el host y llega a DONE`, async (t) => {
+    const data = await fixture(`legado-${opciones.host ? "host" : "docker"}`, opciones); t.after(data.cleanup);
+    const payload = await nextAction({ project: data.root });
+    assert.match(payload.next.why, /la aceptación corre en el host/);
+    assert.doesNotMatch(JSON.stringify(payload), /tools:ensure|quality:runner:configure|isolation/);
+    const auditado = await auditar(data);
+    assert.equal(auditado.rounds.at(-1).audit.commands[0].authorization_mode, "unit-local-host");
+    assert.equal((await getWorkItem(data.root, ID)).item.status, "DONE");
   });
-});
-
-test("un grant firmado por el propietario en disco no abre el carril cuando Docker está caído", async (t) => {
-  const data = await fixture("grant-legado", { isolation: "docker" }); t.after(data.cleanup);
-  // Como lo dejaba owner:sign en 7.x: un sobre válido, firmado con la clave del propietario.
-  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-  const operation = await operationFromCommand(data.root, "acceptance", "node --version", { cwd: ".", network_policy: "deny" });
-  const grant = { id: "legado", issuer: "nilo-owner-signature", authentication: "passphrase", project: data.root, work_item_id: ID,
-    owner: "aud-1", execution_class: "local", allow_unisolated_local: true, operation_hashes: [],
-    not_before: new Date(Date.now() - 5_000).toISOString(), expires_at: new Date(Date.now() + 3_600_000).toISOString() };
-  const envelope = { grant, signature: sign(null, Buffer.from(canonicalJson(grant)), privateKey).toString("base64") };
-  const directory = join(harnessPaths(data.root).runtime, "grants");
-  await mkdir(directory, { recursive: true });
-  await writeFile(join(directory, "legado.json"), JSON.stringify(envelope), "utf8");
-  await assert.rejects(authorizeOperation({ root: data.root, workItemId: ID, claimId: data.auditor.claim_id, owner: "aud-1", operation,
-    runner: null, envelope, authority: { publicKey }, candidate: {} }), /ISOLATION-RUNNER-UNAVAILABLE/);
-});
-
-test("el runner sale del modo: host no tiene runner, docker lo usa salvo runner: host en la unit, y pedirlo en el host se rechaza (#42)", async (t) => {
-  for (const [isolation, host, esperado] of [["host", false, "host"], ["host", true, "host"], ["docker", false, "docker"], ["docker", true, "host"]]) {
-    const data = await fixture(`modo-${isolation}-${host}`, { host }); t.after(data.cleanup);
-    await conModo(data.root, isolation, IMAGEN);
-    const elegido = (await selectExecutionRunner(data.root, { workItemId: ID }))?.name ?? "host";
-    assert.equal(elegido, esperado, `${isolation} con runner: host ${host}`);
-    if (isolation === "docker") assert.equal((await selectExecutionRunner(data.root, { workItemId: ID, runnerName: "docker" })).name, "docker");
-    else await assert.rejects(selectExecutionRunner(data.root, { workItemId: ID, runnerName: "docker" }), /ISOLATION-HOST: --execution-runner docker/);
-  }
-});
-
-test("en el host, ni quality:runner:configure ni tools:ensure tocan el runner: el modo lo cambia nilo isolation", async (t) => {
-  const data = await fixture("solo-propietario"); t.after(data.cleanup);
-  const nilo = (...args) => spawnSync(process.execPath, [CLI, ...args, "--project", data.root], { encoding: "utf8" });
-  for (const args of [["quality:runner:configure", "--image", "nilo-runner-deps:fin-020", "--apply"], ["tools:ensure", "runner", "--apply"]]) {
-    const result = nilo(...args);
-    assert.notEqual(result.status, 0, args.join(" "));
-    assert.match(result.stderr, /ISOLATION-HOST: .* sólo actúa con execution\.isolation: docker.*nilo isolation docker --apply/, args.join(" "));
-  }
-  const actual = JSON.parse(nilo("isolation").stdout);
-  assert.equal(actual.isolation, "host");
-  const preview = JSON.parse(nilo("isolation", "docker").stdout);
-  assert.deepEqual([preview.status, preview.isolation, preview.target], ["preview", "host", "docker"]);
-  assert.equal(JSON.parse(await readFile(join(data.root, ".Nilo", "config.json"), "utf8")).execution.isolation, "host", "sin --apply no escribe");
-  assert.match(nilo("isolation", "contenedor", "--apply").stderr, /ISOLATION-MODE-UNKNOWN/);
-});
-
-test("nilo isolation docker escribe el modo y aprovisiona; host vuelve y conserva el runner", async (t) => {
-  const data = await fixture("cambio-modo"); t.after(data.cleanup);
-  await conModo(data.root, "host", IMAGEN);
-  const pedidos = [];
-  const deps = { ensureTools: async (options) => { pedidos.push(options.tools); return { status: "pending", tools: {} }; } };
-  const docker = await setIsolation({ project: data.root, mode: "docker", apply: true, deps });
-  assert.deepEqual([docker.status, docker.isolation, pedidos], ["applied", "docker", [["runner"]]]);
-  assert.equal(JSON.parse(await readFile(join(data.root, ".Nilo", "config.json"), "utf8")).execution.isolation, "docker");
-  const host = await setIsolation({ project: data.root, mode: "host", apply: true, deps });
-  assert.deepEqual([host.isolation, host.runner.image, pedidos.length], ["host", IMAGEN, 1]);
-  const config = JSON.parse(await readFile(join(data.root, ".Nilo", "config.json"), "utf8"));
-  assert.deepEqual([config.execution.isolation, config.execution.runners.docker.image], ["host", IMAGEN]);
-});
-
-test("init deja el proyecto en el host, sin runner habilitado", async (t) => {
-  const data = await fixture("init"); t.after(data.cleanup);
-  const config = JSON.parse(await readFile(join(data.root, ".Nilo", "config.json"), "utf8"));
-  assert.equal(config.execution.isolation, "host");
-  assert.equal(Object.hasOwn(config.execution.runners.docker, "enabled"), false);
-});
+}
 
 test("los comandos de firma del propietario se retiraron y dicen la vía nueva", () => {
   for (const args of [["owner:sign", "--id", ID], ["owner:key:init", "--apply"], ["owner:revoke", "--grant-id", "x", "--apply"],
@@ -230,5 +153,5 @@ test("los comandos de firma del propietario se retiraron y dicen la vía nueva",
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /se retiró en 8\.0\.0/, args.join(" "));
   }
-  assert.match(spawnSync(process.execPath, [CLI, "owner:sign", "--id", ID], { encoding: "utf8" }).stderr, /las pruebas corren en el host por defecto/);
+  assert.match(spawnSync(process.execPath, [CLI, "owner:sign", "--id", ID], { encoding: "utf8" }).stderr, /las pruebas corren en el host/);
 });

@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { createDockerQualityRunner, operationFromCommand, runUnitLocalOperation, verifyExecutable } from "#execution/execution";
+import { operationFromCommand, runUnitLocalOperation, verifyExecutable } from "#execution/execution";
 import { operationScope } from "#execution/execution-policy";
 import { sha256 } from "#core/json";
 import { claimWorkItem } from "#work/claims";
@@ -30,26 +30,17 @@ async function executionIdentity(root, id, { hostCommand } = {}) {
   return { claimId: claim.claim_id, owner: claim.owner };
 }
 
-function isolatedRunner(result = {}) {
-  return { enforces_network: true, isolates_credentials: true, confines_workspace: true,
-    async run() { return { exit_code: 0, stdout: "", stderr: "", started_at: new Date().toISOString(), finished_at: new Date().toISOString(), ...result }; } };
-}
-
-test("ejecución local exige unit, claim y runner que aísle red, credenciales y workspace", async (t) => {
+test("ejecución local exige la unit y su claim, y corre en el host", async (t) => {
   const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "SEC-001");
   const ejecutar = (options) => runUnitLocalOperation({ project: data.root, workItemId: "SEC-001", command: "node -e process.exit(0)", ...options });
-  await assert.rejects(ejecutar({ runner: isolatedRunner() }), /CLAIM-IDENTITY/);
-  let invoked = false;
-  await assert.rejects(ejecutar({ ...identity, runner: { enforces_network: true, run: async () => { invoked = true; return { exit_code: 0 }; } } }),
-    /ISOLATION-RUNNER-UNAVAILABLE: el runner configurado no acredita: isolates_credentials, confines_workspace/);
-  assert.equal(invoked, false);
-  const run = await ejecutar({ ...identity, runner: isolatedRunner() });
-  assert.equal(run.authorization.mode, "unit-local-isolated"); assert.equal(run.result.exit_code, 0);
+  await assert.rejects(ejecutar({}), /CLAIM-IDENTITY/);
+  const run = await ejecutar(identity);
+  assert.equal(run.authorization.mode, "unit-local-host"); assert.equal(run.result.exit_code, 0);
 });
 
 test("Windows liga y ejecuta npm.cmd mediante node sin habilitar shell", { skip: process.platform !== "win32" }, async (t) => {
   const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "SEC-WINDOWS-NPM", { hostCommand: "npm --version" });
-  const run = await runUnitLocalOperation({ project: data.root, workItemId: "SEC-WINDOWS-NPM", command: "npm --version", ...identity, runner: null });
+  const run = await runUnitLocalOperation({ project: data.root, workItemId: "SEC-WINDOWS-NPM", command: "npm --version", ...identity });
   assert.equal(run.operation.requested_executable, "npm");
   assert.equal(basename(run.operation.executable).toLowerCase(), "node.exe");
   assert.equal(basename(run.operation.npm_cli.path), "npm-cli.js");
@@ -79,7 +70,7 @@ test("Quality resuelve sólo el literal nilo al bin local ligado por digest, sin
   await writeFile(join(data.root, "package.json"), JSON.stringify({ name: "nilo-fixture", bin: { nilo: "./bin/nilo.mjs" } }));
 
   const run = await runUnitLocalOperation({ project: data.root, workItemId: "SEC-NILO-PROJECT-BIN",
-    command: "nilo validate --project . --scope integrity", ...identity, runner: null });
+    command: "nilo validate --project . --scope integrity", ...identity });
   assert.equal(run.operation.requested_executable, "nilo");
   assert.equal(basename(run.operation.executable).toLowerCase(), process.platform === "win32" ? "node.exe" : "node");
   assert.equal(run.operation.nilo_cli.path, bin);
@@ -116,33 +107,5 @@ test("el hash de la operación liga requested_executable y el binding npm_cli co
   for (const [field, drifted] of drifts) {
     assert.notEqual(sha256(operationScope(drifted)), authorizedHash, `${field} queda fuera del hash de la operación`);
   }
-});
-
-test("el runner docker incluido alcanza el carril aislado sin autoridad externa", async (t) => {
-  const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "SEC-DOCKER");
-  const digest = "b".repeat(64);
-  const config = { execution: { isolation: "docker", runners: { docker: { executable: "docker",
-    image: `harness-test@sha256:${digest}`, user: "65534:65534", cpus: 1, memory_mb: 512, pids: 64, tmpfs_mb: 16 } } } };
-  const docker = createDockerQualityRunner(config, { invoke: async (executable, args) => {
-    const now = new Date().toISOString();
-    return args[0] === "image"
-      ? { exit_code: 0, stdout: `sha256:${digest}
-`, stderr: "", started_at: now, finished_at: now }
-      : { exit_code: 0, stdout: "", stderr: "", started_at: now, finished_at: now };
-  } });
-  // Desde que el gate de aislamiento entró en 2.1.0, el runner docker sólo
-  // declaraba enforces_network, así que esto moría en EXTERNAL-AUTHORITY-REQUIRED:
-  // no había vía soportada de ejecutarlo.
-  const run = await runUnitLocalOperation({ project: data.root, workItemId: "SEC-DOCKER",
-    command: "node -e process.exit(0)", ...identity, runner: docker });
-  assert.equal(run.authorization.mode, "unit-local-isolated");
-  assert.equal(run.authorization.human_authenticated, false);
-  assert.equal(run.result.exit_code, 0);
-});
-
-test("runner sin aislamiento no puede usar una autorización local implícita", async (t) => {
-  const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "SEC-002");
-  await assert.rejects(runUnitLocalOperation({ project: data.root, workItemId: "SEC-002", command: "node -e process.exit(0)", ...identity,
-    runner: { enforces_network: false, isolates_credentials: false, confines_workspace: false, run: async () => ({ exit_code: 0 }) } }), /ISOLATION-RUNNER-UNAVAILABLE: el runner configurado no acredita/);
 });
 

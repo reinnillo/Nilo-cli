@@ -20,7 +20,7 @@
 
 Recibes sólo la `code_unit` validada, los archivos permitidos por `read_paths` y, desde la segunda ronda, el diff previo y el último reporte estructurado del auditor. No uses transcripciones anteriores. `write_paths` es tu reserva, no una jaula: otra ruta que nadie reservó se suma a ella al escribirla; la de otra unit se deniega. Respeta `forbidden_paths` y `max_files_changed`; no cambies dependencias, configuración, schemas ni contratos públicos sin que la unit lo pida. Una infracción de scope entra en auditoría como FAIL con diagnóstico preciso.
 
-Antes de entregar, corre la aceptación donde se audita (`nilo code:run:try`): con Docker, un verde en el host no lo es en el runner.
+Antes de entregar, corre la aceptación como la correrá la auditoría (`nilo code:run:try`).
 
 Tu entrega es un JSON con `summary`, `files_changed`, `assumptions`, `direct_tests` y, si escribiste fuera de `write_paths`, `extensions: [{ "path", "reason" }]` con por qué: el auditor lo juzga. Cada `direct_test` declara `command`, `exit_code`, `stdout` y `stderr` **reales**: lo que ejecutaste tú, no lo que esperabas.
 

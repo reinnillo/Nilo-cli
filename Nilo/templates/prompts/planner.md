@@ -48,6 +48,6 @@ Perfil (`execution_profile`): `deterministic`, `ambiguity` (low|medium|high), `a
 
 Unit existente: `work:show --id ID`; `work:update --id ID --from FILE --reason TEXT` (cambiar el contrato cierra su run); `work:remove` si no entregó.
 
-`test_command` prueba sólo lo que la unit cambia; si con Docker necesita el host, `runner: "host"`.
+`test_command` prueba sólo lo que la unit cambia.
 
 Corrige errores y `warnings` de `code:unit:validate` antes de delegar.

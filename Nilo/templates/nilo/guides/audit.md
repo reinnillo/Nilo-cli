@@ -26,8 +26,7 @@ comando que da el veredicto: no hay recibo ni cierre aparte.
      ella: `nilo code:run:debug:open --id UNIT --claim-id UUID --reason TEXT`. Suelta tu claim del bloque entero
      y no gasta ronda; el bloque se vuelve a auditar cuando el debugger la devuelve (guía `debugging`).
 
-- La aceptación corre donde diga el proyecto: en el host por defecto, o en el runner Docker con
-  `execution.isolation: docker` (guía `provisioning`).
+- La aceptación corre en el host, por el carril de la unit.
 - Una prueba que necesita un servicio (p. ej. PostgreSQL) lo levanta en su propio comando.
 - Un finding `DIRECT-CANDIDATE` abierto reprueba su unit hasta que lo verificas corregido en la auditoría del
   bloque: un check más en PATH, `{"unit": "INITIATIVE/U-000", "finding": "ID", "status": "PASS", "observed": "...",

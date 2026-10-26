@@ -2,8 +2,6 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { REQUEST_REF, readJson } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
-import { executionLane } from "#execution/isolation";
-import { readHarnessConfig } from "#install/install";
 import { unitKey } from "#work/unit-ref";
 import { getWorkItem, listWorkItems, outsideWriteRetention, unitWriteOutsideProblem } from "#work/work-items";
 import { gatePhase, listHumanGates, readHumanGate, unitHolds } from "#work/human-gate";
@@ -12,12 +10,11 @@ import { liveReservations, reservationCovers, writeDecision } from "#work/reserv
 import { launchBatch } from "#work/launch";
 import { listClaims } from "#work/claims";
 import { readHistory } from "#work/history-store";
-import { blockDecided, isOpenStatus, requiresAudit } from "#work/unit-states";
+import { blockDecided, isOpenStatus } from "#work/unit-states";
 import { dependencyResolver } from "#work/dependency-graph";
 import { fieldClass } from "#work/unit-fields";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { CONTRACT_AMEND_EVENT, ESCALATE_PLANNER_EVENT, debugOpening, debugOutcomes, readCodeRun } from "#execution/code-run";
-import { configuredQualityRunner } from "#execution/execution";
 import { openBlockFollowUps } from "#work/block-follow-ups";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
 import { listFindings } from "#governance/findings";
@@ -28,7 +25,6 @@ import { driftRemedy, storeDrift } from "#work/store-journal";
 import { REQUEST_STORE } from "#work/request-store";
 import { requestsOverview } from "#work/requests";
 import { RESTRUCTURE_MARK } from "#work/phase-kinds";
-import { externalMountDiagnostics, mountFlagFor } from "#execution/mount-scope";
 import { scmFor } from "#core/scm";
 import { listAgentSessions, sessionInitiative } from "#agents/agents";
 import { listDelegations } from "#agents/delegation-store";
@@ -227,8 +223,8 @@ function recoveryStep(run, unitId, claim, item, amendment = null, delegations = 
       delegateWhy: `no es trabajo del debugger ni del propietario: lo decide el ${policy.role}, y code:run:debug:open rechaza `
         + "la escalación (CODE-RUN-DECISION-REQUIRED) hasta que registre su decisión con nilo decision:record" });
   }
-  // El diagnóstico del runner ya sabe qué configurar (#44, #45). Sin un comando
-  // concreto no hay configuración que anunciar: sigue el debugger, que diagnostica.
+  // El diagnóstico ya sabe qué instalar (H3, 9.0.0). Sin un comando concreto no
+  // hay configuración que anunciar: sigue el debugger, que diagnostica.
   if (recovery.gate === "configuration" && recovery.commands?.length && !(live && claim.role === "debugger")) {
     return { do: "Resolver la configuración o la autoridad de ejecución antes de volver a auditar",
       command: recovery.commands[0],
@@ -238,7 +234,7 @@ function recoveryStep(run, unitId, claim, item, amendment = null, delegations = 
 }
 
 /** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
-function codeRunStep(run, unitId, claim, item = null, mountDeficits = [], { amendment = null, delegations = [] } = {}) {
+function codeRunStep(run, unitId, claim, item = null, { amendment = null, delegations = [] } = {}) {
   const identity = "--agent-id ID --claim-id UUID --delegation-id UUID";
   const handoff = handoffStep(run, unitId, claim);
   if (handoff) return handoff;
@@ -269,17 +265,6 @@ function codeRunStep(run, unitId, claim, item = null, mountDeficits = [], { amen
     // el debugger reauditaría el contrato que la sigue exigiendo.
     if (run.state === "ESCALATED" && amendment?.accepted.length && !amendment.amended && !(claim && !claim.expired && claim.role === "debugger")) {
       return amendStep(unitId, amendment, `code:run está en ESCALATED por ${recovery?.class ?? "un fallo"}`, debuggerAlternative(unitId));
-    }
-    // Un run escalado antes de 5.11.0 por un mount que falta quedó como fallo
-    // repetido y no se reclasifica. Reauditar sin el mount repite el síntoma: la
-    // configuración va antes que cualquier vuelta del debugger.
-    const unitDeficits = mountDeficits.filter((entry) => entry.unit_id === unitId);
-    if (recovery?.class !== "INFRASTRUCTURE" && unitDeficits.length) {
-      return { do: "Configurar el mount externo que falta antes de volver a auditar",
-        command: `nilo quality:runner:configure --image REPO@sha256:DIGEST ${unitDeficits.map(mountFlagFor).join(" ")} --apply`,
-        why: `code:run está en ${run.state} por ${recovery?.class ?? "un fallo"}, pero la superficie de la unit no está montada en el runner `
-          + `(${unitDeficits.map((entry) => `${entry.code} ${entry.path}`).join("; ")}); con el mount, `
-          + `nilo code:run:debug --id ${unitId} --outcome AUDITING reabre la auditoría` };
     }
     // Una sesión pedida a demanda (N2, 9.0.0) dice quién la pidió y por qué; una escalación, su política.
     const opening = run.state === "DEBUGGING" ? debugOpening(run) : null;
@@ -367,7 +352,7 @@ async function blockAuditHolds(root, items, initiativeOf) {
  * unit está trabajando). El bloque se audita con un solo auditor: se
  * le delega el bloque, lo reclama entero y ejecuta `code:block:audit`.
  */
-function blockStep(item, claim, state, { delegations = [], sessions = [], initiative = null, expired = null, lane = null } = {}) {
+function blockStep(item, claim, state, { delegations = [], sessions = [], initiative = null, expired = null } = {}) {
   const phase = state.units.find((entry) => entry.unit === item.id)?.phase;
   if (phase !== "awaiting") return null;
   if (state.ready === "debug") return blockDebugStep(item, claim, state, { delegations, sessions, initiative });
@@ -391,10 +376,8 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
   const delegation = delegations.filter((entry) => entry.status === "DISPATCHED" && entry.block === state.block && entry.to_role === "auditor")
     .sort((left, right) => Date.parse(left.dispatched_at ?? 0) - Date.parse(right.dispatched_at ?? 0)).at(-1) ?? null;
   const units = state.awaiting.join(", ");
-  // La aceptación corre por el carril de la unit, sin propuesta ni aprobación
-  // (9.0.0): el host por defecto, o el runner Docker con isolation: docker (H1).
-  const where = lane?.lane === "docker" ? "el runner aislado ejecuta la aceptación"
-    : `la aceptación corre en el host: ${lane?.reason ?? "el carril del proyecto"}`;
+  // La aceptación corre por el carril de la unit, sin propuesta ni aprobación (9.0.0): el host.
+  const where = "la aceptación corre en el host";
   if (live) {
     return { do: `Auditar el bloque ${state.block} entero: ${where}`,
       command: `nilo code:block:audit --block ${state.block} --agent-id ${claim.owner} --claim-id ${claim.claim_id} `
@@ -475,13 +458,13 @@ function blockedStep(item, run, { history = null, delegations = [] } = {}) {
       + "(human-gate:add) reteniendo sólo esta unit" });
 }
 
-function unitStep(item, roles, run, claim, mountDeficits = [], context = {}) {
+function unitStep(item, roles, run, claim, context = {}) {
   if (context.block) {
     const step = blockStep(item, claim, context.block, { delegations: context.delegations, sessions: context.sessions, initiative: context.initiative,
-      expired: context.expired, lane: context.lane });
+      expired: context.expired });
     if (step) return step;
   }
-  if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, item, mountDeficits, context);
+  if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, item, context);
   const live = claim && !claim.expired;
   if (run?.state === "FAILED" && ["BLOCKED", "READY", "IN_PROGRESS"].includes(item.status)) return failedRunStep(item, run, context.amendment, context.delegations);
   if (item.status === "BLOCKED") return blockedStep(item, run, context);
@@ -823,8 +806,6 @@ function withKnownValues(step, claim, agents, unitId) {
 /** Bloqueos que ya existen y van a aparecer más adelante si nadie los mira. */
 async function blockersFor(root) {
   const blockers = [];
-  const runner = await configuredQualityRunner(root).catch(() => null);
-  const isolated = Boolean(runner?.enforces_network && runner?.isolates_credentials && runner?.confines_workspace);
   if (!(await exists(harnessPaths(root).config))) {
     blockers.push({ code: "NILO-NOT-INSTALLED", detail: "no hay .Nilo/config.json en esta raíz", command: "nilo init" });
   }
@@ -848,7 +829,7 @@ async function blockersFor(root) {
     }
   }
   if (relayFailure) blockers.push({ code: "SESSION-RELAY-FAILED", detail: relayFailure.reason, command: "nilo relay:status" });
-  return { blockers, isolation_verified: isolated };
+  return { blockers };
 }
 
 /**
@@ -888,7 +869,6 @@ const BLOCKER_GUIDES = Object.freeze({ "NO-PATH-TO-DONE": "harness-feedback" });
 const COMMAND_GUIDES = Object.freeze([
   [/^nilo code:run:debug\b/, "debugging"],
   [/^nilo code:block:(?:audit|show)\b/, "audit"],
-  [/^nilo (?:tools:ensure|quality:runner:configure)\b/, "provisioning"],
   [/^nilo human-gate:/, "human-gate"],
   [/^nilo flash:/, "flash"],
   [/^nilo request:/, "ecosystem-requests"],
@@ -1056,7 +1036,6 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   const rank = (item) => order.get(item.id) ?? Infinity;
   const open = items.filter((item) => isOpenStatus(item.status)).sort((left, right) => (rank(left) - rank(right)) || left.id.localeCompare(right.id));
   const restructure = await restructurePending(root);
-  const audited = open.filter(requiresAudit);
   const dependency = dependencyResolver(root, { units: items });
   // No adelantar una unit cuyo prerequisito sigue bloqueado: `claim` la va a
   // rechazar igual, pero `next` debe ahorrar esa ronda y ofrecer trabajo viable.
@@ -1111,7 +1090,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   // Fuera del foco sólo se busca si el foco no tiene nada elegible (#79).
   const candidates = ordered(workable.some(inFocus) ? workable.filter(inFocus) : workable);
 
-  const { blockers, isolation_verified } = await blockersFor(root);
+  const { blockers } = await blockersFor(root);
   // Las peticiones a otros servicios y las recibidas (E1, 10.1.0); una rechazada que una unit espera la retiene.
   const requests = await requestsOverview(root, items);
   // Un despertar que no arrancó (W2, 10.1.0) se ve en los dos lados: la petición espera en el buzón a que alguien abra el destino.
@@ -1131,15 +1110,10 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     blockers.push({ code: "UNIT-WRITES-OUTSIDE-PROJECT", unit, detail: outsideWriteRetention(unit, problem),
       command: `nilo work:show --id ${unit}` });
   }
-  const mountDeficits = await externalMountDiagnostics(root, audited);
-  for (const deficit of mountDeficits) blockers.push({ ...deficit,
-    command: "nilo quality:runner:configure --image REPO@sha256:DIGEST --apply",
-    detail: "La ruta externa no tiene mount declarado." });
 
   // Lo único que queda por abrir está en un bloque de una unit: el planner lo completa.
   const pendingSingles = eligible.filter((item) => singles.has(item.id) && !phases.has(item.id));
   const single = pendingSingles.find(inFocus) ?? pendingSingles[0] ?? null;
-  const config = await readHarnessConfig(root);
   /** El paso de una unit y lo que hace falta para describirla. */
   const plan = async (item) => {
     const run = await readCodeRun(root, item.id).catch(() => null);
@@ -1156,8 +1130,8 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
         command: "nilo human-gate:list",
         why: `todo el trabajo elegible espera respuestas del Human-Gate (${[...new Set([...holds.values()].flat())].join(", ")}); `
           + "pregúntalas en lote con la herramienta de opción múltiple y registra lo que responda", owner_decision: true }
-      : unitStep(item, roles, run, claim, mountDeficits, {
-          expired: claim ? null : await lastExpiredClaim(root, item.id), lane: executionLane(config, item),
+      : unitStep(item, roles, run, claim, {
+          expired: claim ? null : await lastExpiredClaim(root, item.id),
           amendment: await amendmentContext(root, item, run, claims), delegations: agents.delegations,
           block: blocks.blockOfUnit.get(item.id) ?? null, sessions: agents.sessions, initiative, history });
     const unknown = step ? null : noPathToDone(item, run, claim);
@@ -1244,7 +1218,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   // pregunta en lote en cuanto esté presente (H3), sin parar el resto.
   const gates = await listHumanGates({ project: root });
   return { ...header,
-    active, next: guided.step, blockers: guided.blockers, isolation_verified,
+    active, next: guided.step, blockers: guided.blockers,
     open_units: open.length, blocked_dependencies: Object.fromEntries(blockedDependencies),
     ...(awaitingRequests.size ? { awaiting_requests: Object.fromEntries(awaitingRequests) } : {}),
     ...await inFlight(root, open, { claims, agents, initiativeOf, blockStates: blocks.blockOfUnit }),

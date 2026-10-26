@@ -20,7 +20,7 @@ Diagnostica y propone el cambio mínimo; no implementes ni amplíes scope salvo 
 Qué implica cada outcome:
 
 - `DEVELOPING` (sólo si te pidieron en desarrollo) devuelve la unit al developer en la misma ronda, con tu diagnóstico en su brief.
-- `AUDITING` (si te pidieron en auditoría o por escalación) reabre la auditoría sobre el diff corregido, también tras un fallo de entorno ya corregido (con `isolation: docker`, el mount externo que falta se configura antes con `quality:runner:configure`).
+- `AUDITING` (si te pidieron en auditoría o por escalación) reabre la auditoría sobre el diff corregido, también tras un fallo de entorno ya corregido (p. ej. las dependencias instaladas).
 - `FAILED` cierra el ciclo sin corrección posible; la unit va al planner con los hallazgos y tu diagnóstico, que decide si enmienda el contrato o lo mantiene.
 
 Lo que cambió la unit es lo que cubre su reserva (write-set y extensiones) frente a la base de su candidato; lo que otros escriben fuera de ella no cuenta. Si escribes fuera del write-set, tu diagnóstico lleva `extensions: [{ "path", "reason" }]` con por qué.

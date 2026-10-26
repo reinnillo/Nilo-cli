@@ -83,32 +83,19 @@ export function declaredFailureClass(checkResults) {
  * Clase única de una auditoría reprobada o bloqueada, con su origen y las
  * referencias a la evidencia que la sostiene.
  *
- * Precedencia: la infraestructura medida por el arnés —un mount externo que
- * falta para la superficie de la unit, o la salida del comando— manda sobre todo; luego la
+ * Precedencia: la infraestructura medida por el arnés —la deriva de las
+ * dependencias, o la salida del comando— manda sobre todo; luego la
  * clase semántica que declara el auditor; y por último el fallo local, que es el
  * reintento que el ciclo ofrece. Que un fallo se repita no cambia su clase (N1,
  * 9.0.0): lo que acota los intentos es el presupuesto de rondas.
  */
-export function classifyAudit({ result, blocked, failures, commands, verification, pendingScopeFailure, declared = null, mountDeficits = [], dependencyDrift = [], runnerDeficits = [] }) {
+export function classifyAudit({ result, blocked, failures, commands, verification, pendingScopeFailure, declared = null, dependencyDrift = [] }) {
   if (result === "PASS") return null;
   const base = { schema_version: FAILURE_TAXONOMY_VERSION, declared };
-  if (blocked && mountDeficits.length) {
-    const named = mountDeficits.map((entry) => `${entry.code} ${entry.mode} ${entry.path}${entry.link ? ` (enlazado en ${entry.link})` : ""}`).join("; ");
-    return { ...base, class: "INFRASTRUCTURE", origin: "derived",
-      basis: `lo que la unit necesita ver en el runner no está montado (${named}); el candidato no se puede juzgar`,
-      evidence_refs: mountDeficits.map((_, index) => `audit.mount_scope_deficits[${index}]`) };
-  }
   if (blocked && dependencyDrift.length) {
     return { ...base, class: "INFRASTRUCTURE", origin: "derived",
       basis: `${dependencyDrift.map((entry) => entry.detail).join("; ")}; el candidato no se puede juzgar hasta instalar`,
       evidence_refs: dependencyDrift.map((_, index) => `audit.dependency_drift[${index}]`) };
-  }
-  if (blocked && runnerDeficits.length) {
-    const named = runnerDeficits.map((entry) => entry.code === "RUNNER-EXECUTABLE-MISSING"
-      ? `${entry.code} ${entry.executable}` : `${entry.code} ${entry.written_path}`).join("; ");
-    return { ...base, class: "INFRASTRUCTURE", origin: "derived",
-      basis: `el runner aislado no puede ejecutar la aceptación tal como está configurado (${named}); el candidato no se puede juzgar`,
-      evidence_refs: runnerDeficits.map((_, index) => `audit.runner_diagnostics[${index}]`) };
   }
   if (blocked) {
     const refs = [...commands.map((_, index) => `audit.commands[${index}]`), ...failures.map((_, index) => `audit.failures[${index}]`)];
@@ -145,7 +132,7 @@ export function classifyAudit({ result, blocked, failures, commands, verificatio
  *     debugger no entra: no se le abre un trabajo cuyo bloqueo no es técnico.
  *     Hasta 7.1.2 era `owner-decision` y esperaba al propietario (F1, 8.0.0).
  *   - `configuration`: no bloquea el comando, pero `next` lo anuncia primero,
- *     porque re-auditar sin configurar el runner repite el mismo bloqueo.
+ *     porque re-auditar sin instalar lo que falta repite el mismo bloqueo.
  *
  * La política nunca amplía permisos, write-set ni riesgo: sólo elige el
  * siguiente estado y quién debe actuar en él.

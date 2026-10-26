@@ -88,7 +88,6 @@ test("fuera de toda instalación, cada comando que trata del proyecto falla con 
 test("los comandos que instalan trabajan en la carpeta pedida, y los que no tratan del proyecto la reciben tal cual", async (t) => {
   const outside = await temporary(t, "nilo-outside-");
   assert.equal(nilo(["guide"], outside).status, 0);
-  assert.equal(nilo(["tools:status"], outside).status, 0);
   assert.equal(nilo(["owner:show"], outside).status, 0);
   // Un comando desconocido responde por su nombre, no por la carpeta.
   assert.match(nilo(["no:existe"], outside).stderr, /Comando desconocido: no:existe/);

@@ -128,8 +128,7 @@ async function commitUnits(root, block, units, items, agentId) {
  * registra los PASS, que llevan cada unit a DONE: un commit que falla no deja
  * units cerradas sin su commit.
  */
-export async function auditBlock({ project = ".", block: ref, agentId, claimId, delegationId, model = null, checkResults, runCommand,
-  runner, runnerOptions } = {}) {
+export async function auditBlock({ project = ".", block: ref, agentId, claimId, delegationId, model = null, checkResults, runCommand } = {}) {
   if (typeof agentId !== "string" || !agentId.trim()) throw new Error("CODE-AUDIT-CHECKS-INCOMPLETE: falta agent_id del auditor");
   const root = await resolveProject(project);
   const state = await blockAuditState(root, ref);
@@ -166,9 +165,9 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
 
   const judged = [];
   for (const unit of units) {
-    const { item, run } = runs.get(unit);
-    judged.push({ unit, judgement: await judgeDelivery({ root, id: unit, item, document: run, agentId, claimId, checkResults: groups.get(unit),
-      runCommand, runner, runnerOptions }) });
+    const { run } = runs.get(unit);
+    judged.push({ unit, judgement: await judgeDelivery({ root, id: unit, document: run, agentId, claimId, checkResults: groups.get(unit),
+      runCommand }) });
   }
   // Lo instalado no es lo del lockfile y una aceptación falló: el árbol no es
   // reproducible y ninguna unit es culpable hasta instalar (H3, 9.0.0).
@@ -182,7 +181,7 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
   const followUps = plan.missing.map(missingValidationFollowUp);
   let suite = [];
   if (judged.every((entry) => entry.judgement.result === "PASS") && plan.validations.length) {
-    suite = await runAuditSuite({ root, unitId: units[0], validations: plan.validations, runCommand, claimId, owner: agentId, runner, runnerOptions });
+    suite = await runAuditSuite({ root, unitId: units[0], validations: plan.validations, runCommand, claimId, owner: agentId });
     const failed = suite.filter((entry) => entry.exit_code !== 0);
     const suiteDrift = failedCommandDrift(failed);
     if (suiteDrift.length) return blockedByDependencies({ root, state, agentId, claimId, model, drift: suiteDrift, suite });

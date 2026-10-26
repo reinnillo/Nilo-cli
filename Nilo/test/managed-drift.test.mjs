@@ -11,8 +11,6 @@ import { archiveDoneWork, reconcileWorkTree } from "#work/work-plan";
 import { updateWorkItem } from "#work/work-items";
 import { addQualityValidation } from "#quality/quality-validations";
 import { configureAutonomy } from "#agents/relay-state";
-import { configureDockerQualityRunner } from "#execution/execution";
-import { setIsolation } from "#install/provision";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 // Invariante de 6.0.1: una escritura gobernada de un fichero gestionado no
@@ -37,12 +35,6 @@ async function handEdit(root, relativePath) {
   const path = join(root, relativePath);
   await writeFile(path, `${await readFile(path, "utf8")}\n`);
 }
-
-const digest = "a".repeat(64);
-const dockerInspect = async () => {
-  const now = new Date().toISOString();
-  return { exit_code: 0, stdout: `sha256:${digest}|\n`, stderr: "", started_at: now, finished_at: now };
-};
 
 // Cada caso ejecuta un comando gobernado y devuelve el fichero gestionado que escribió.
 const WRITERS = [
@@ -72,12 +64,6 @@ const WRITERS = [
   }],
   ["agents:autonomy", async ({ root }) => {
     await configureAutonomy({ project: root, enabled: false });
-    return ".Nilo/config.json";
-  }],
-  ["isolation docker --apply y quality:runner:configure --apply", async ({ root }) => {
-    await setIsolation({ project: root, mode: "docker", apply: true, deps: { ensureTools: async () => ({ status: "pending", tools: {} }) } });
-    assert.deepEqual(await drift(root), []);
-    await configureDockerQualityRunner({ project: root, image: `nilo-test@sha256:${digest}`, apply: true, invoke: dockerInspect });
     return ".Nilo/config.json";
   }],
 ];

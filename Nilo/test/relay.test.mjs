@@ -226,7 +226,7 @@ test("sólo un paso ejecutable y ajeno al propietario justifica seguir sin él",
   assert.equal(executableStep({ ...base, open_units: 0 }).ok, false);
   assert.equal(executableStep({ ...base, next: { ...base.next, owner_decision: true } }).ok, false);
   // P1 (8.0.0): ningún comando de Nilo es un gate del propietario.
-  for (const command of ["nilo quality:runner:configure --image X --apply", "nilo execution:approve --proposal P --apply",
+  for (const command of ["nilo quality:validation:add --id v --category unit --scope . --command X --apply", "nilo execution:approve --proposal P --apply",
     "nilo agents:integration --apply", "nilo git:identity:apply --apply"]) {
     assert.equal(executableStep({ ...base, next: { command } }).ok, true, command);
   }

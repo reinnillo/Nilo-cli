@@ -13,7 +13,6 @@ import { currentHumanGate, renderHandoff } from "#work/handoff";
 import { isActiveStatus, selectCurrent } from "#work/unit-states";
 import { verifyFindings } from "#governance/findings";
 import { agentRuntimeDoctor } from "#agents/agents";
-import { executionDoctor } from "#execution/execution";
 
 function check(condition, id, detail, errors) {
   if (!condition) errors.push(`${id}: ${detail}`);
@@ -157,14 +156,6 @@ export async function validateProject(project = ".", { scope = "global-health" }
     const agents = await agentRuntimeDoctor(root);
     errors.push(...agents.errors.map((error) => `agent-runtime: ${error}`));
   } catch (error) { errors.push(`agent-runtime: ${error.message}`); }
-
-  if (new Set(["2.0.0", "2.0.1", "2.0.2", "2.1.0"]).has(config.schema_version)) {
-    try {
-      const execution = await executionDoctor(root);
-      errors.push(...execution.errors.map((error) => `execution: ${error}`));
-      warnings.push(...execution.warnings.map((warning) => `execution: ${warning}`));
-    } catch (error) { errors.push(`execution: ${error.message}`); }
-  }
 
   for (const entry of manifest.managed ?? []) {
     const path = underRoot(root, entry.path);

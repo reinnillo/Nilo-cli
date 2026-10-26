@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { claimWorkItem } from "#work/claims";
-import { authorizeOperation } from "#execution/execution-policy";
 import { syncAgentIntegration } from "#agents/hooks";
 import { describeCliError, EXIT_CODES } from "#cli/cli";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -75,22 +74,6 @@ test("un conflicto de claim sale con código 4, en JSON y en texto", async (t) =
   assert.equal(JSON.parse(porEntorno.stderr).error.code, "CLAIM-CONFLICT");
 });
 
-// H1 (9.0.0): con Docker activo y sin runner no hay a quién pedir permiso: es infraestructura.
-test("ISOLATION-RUNNER-UNAVAILABLE sale como infraestructura, con el comando que lo arregla", async (t) => {
-  const data = await fixture("autoridad"); t.after(data.cleanup);
-  const configPath = join(data.root, ".Nilo", "config.json");
-  const config = JSON.parse(await readFile(configPath, "utf8"));
-  config.execution.isolation = "docker";
-  await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
-  const claim = await claimWorkItem({ project: data.root, id: "UNIT-ERR", owner: "dev", role: "developer", ttlSeconds: 300 });
-  const error = await authorizeOperation({ root: data.root, workItemId: "UNIT-ERR", claimId: claim.claim_id, owner: "dev",
-    operation: { cwd: ".", network_policy: "deny", environment_allowlist: [] }, runner: null }).catch((caught) => caught);
-  const described = describeCliError(error);
-  assert.equal(described.exit_code, EXIT_CODES.infrastructure);
-  assert.equal(described.code, "ISOLATION-RUNNER-UNAVAILABLE");
-  assert.equal(described.fix, "nilo tools:ensure runner --apply");
-});
-
 test("DELEGATION-BLOCKED trae el session:start que reabre la sesión cuando el proveedor tiene lanzador", async (t) => {
   const data = await fixture("delegacion"); t.after(data.cleanup);
   const delegar = (session) => data.json(["delegation:add", "--session-id", session, "--id", "UNIT-ERR", "--role", "developer",
@@ -110,7 +93,7 @@ test("DELEGATION-BLOCKED trae el session:start que reabre la sesión cuando el p
 });
 
 test("la clase se deriva del mensaje: infraestructura y el resto", () => {
-  assert.equal(describeCliError(new Error("DOCKER-RUNNER-UNAVAILABLE: no se pudo ejecutar docker")).exit_code, EXIT_CODES.infrastructure);
+  assert.equal(describeCliError(new Error("spawn node ENOENT")).exit_code, EXIT_CODES.infrastructure);
   assert.equal(describeCliError(new Error("git rev-parse fallo: not a git repository")).exit_code, EXIT_CODES.infrastructure);
   const otro = describeCliError(new Error("algo que ninguna clase reconoce"));
   assert.deepEqual([otro.code, otro.exit_code], ["ERROR", EXIT_CODES.other]);

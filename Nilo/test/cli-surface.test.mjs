@@ -27,6 +27,9 @@ const NOT_IN_USAGE = Object.freeze({
   "--skill-decision": "retirado en 13.0.0: el parser lo rechaza, las skills son del proveedor",
   "--skill-reason": "retirado en 13.0.0: el parser lo rechaza, las skills son del proveedor",
   "--skill-id": "retirado en 13.0.0: el parser lo rechaza, las skills son del proveedor",
+  "--image": "retirado en 13.0.0: el parser lo rechaza, no hay runner Docker",
+  "--extra-mount": "retirado en 13.0.0: el parser lo rechaza, no hay runner Docker",
+  "--scratch": "retirado en 13.0.0: el parser lo rechaza, no hay runner Docker",
   "--session": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
   "--session-title": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
   "--session-goal": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
@@ -144,6 +147,8 @@ const RETIRED_13 = Object.freeze({
   "legacy:migrate": /nilo upgrade --apply/, "legacy:migrate:rollback": /nilo upgrade:rollback/, "agents:sync": /nilo upgrade --apply/,
   "finding:attest-evidence": /restaura el fichero/, "work:migrate": /nilo upgrade --apply/, "history:migrate": /nilo upgrade --apply/,
   "work:placement": /nilo work:review/,
+  isolation: /en el host/, "tools:ensure": /en el host/, "tools:status": /en el host/, "quality:runner:configure": /en el host/,
+  "execution:doctor": /en el host/,
 });
 
 test("cada comando retirado en 13.0.0 sale de la ayuda y responde con la versión y su reemplazo", () => {

@@ -3,7 +3,6 @@ import { join, relative } from "node:path";
 import { readJson } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { GUIDE_TOPICS } from "#agents/guides";
-import { ISOLATION_MODES, DEFAULT_ISOLATION } from "#execution/isolation";
 import { finishBlockers } from "#work/history";
 import { readHistory } from "#work/history-store";
 import { producedCandidate, readUnitCodeRun } from "#work/candidate";
@@ -118,7 +117,7 @@ export async function convertUnitTo9(root, item, { archived = false } = {}) {
  * el resto del runner se quedan para `nilo isolation docker --apply`.
  */
 export function currentExecution(execution = {}) {
-  const isolation = ISOLATION_MODES.includes(execution.isolation) ? execution.isolation : DEFAULT_ISOLATION;
+  const isolation = ["host", "docker"].includes(execution.isolation) ? execution.isolation : "host";
   const { enabled: _enabled, ...docker } = execution.runners?.docker ?? {};
   return { ...execution, isolation, runners: { ...(execution.runners ?? {}), docker } };
 }

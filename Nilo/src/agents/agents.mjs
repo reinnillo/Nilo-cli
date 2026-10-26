@@ -14,7 +14,6 @@ import { blockAuditState, blockAwaitsDiagnosis } from "#work/block-state";
 import { isOpenStatus } from "#work/unit-states";
 import { agentPaths, listDelegations, readDirectory } from "#agents/delegation-store";
 import { readHarnessConfig } from "#install/install";
-import { executionDoctor } from "#execution/execution";
 import { gitIdentityBlockers } from "#install/git-identity";
 import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, GENERATED_PROFILE_MARKER, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
 
@@ -55,10 +54,9 @@ export async function startAgentSession({ project = ".", provider = "generic", s
   const initiativeId = active ? (await getWorkItem(root, active.id)).initiative_id : planningContext ?? null;
   const claims = await listClaims(root);
   const config = await readHarnessConfig(root);
-  const execution = await executionDoctor(root);
   const roles = await roleMatrixDoctor(root);
   const enforcementReady = config.execution?.mode === "approval-required"
-    && config.execution?.network?.unenforced === "record-only" && execution.ok && roles.ok;
+    && config.execution?.network?.unenforced === "record-only" && roles.ok;
   const session = {
     schema_version: "1.1.0",
     session_id: sessionId,

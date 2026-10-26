@@ -306,9 +306,9 @@ function reviewAcceptance(acceptance, errors) {
   const command = textAt(value.test_command, "acceptance.test_command", 1, errors);
   if (command && SHELL_SYNTAX.test(command)) errors.push("acceptance.test_command no puede usar shell");
   if (value.runner === undefined) return { checks, test_command: command };
-  // Las pruebas corren donde diga el proyecto (`execution.isolation`, H1 de 9.0.0).
-  // `runner: host` sólo dice algo con Docker: la prueba que necesita el host.
-  if (value.runner !== "host") errors.push("acceptance.runner sólo admite host: la prueba corre en el host aunque el proyecto use Docker");
+  // Desde 13.0.0 todo corre en el host: `runner: host`, que pedían las units que
+  // necesitaban el host con Docker, se lee y no cambia nada.
+  if (value.runner !== "host") errors.push("acceptance.runner sólo admite host: desde 13.0.0 la prueba corre siempre en el host y el campo no cambia nada");
   return { checks, test_command: command, runner: "host" };
 }
 

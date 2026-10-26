@@ -44,10 +44,6 @@ export function gitIn(root, args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-export const runnerDePrueba = () => ({ enforces_network: true, isolates_credentials: true, confines_workspace: true,
-  run: async () => { const now = new Date().toISOString();
-    return { exit_code: 0, stdout: "ok", stderr: "", started_at: now, finished_at: now, enforcement: { network_enforced: true } }; } });
-
 export const ejecuta = ({ exitCode = 0, stderr = "" } = {}) => async () => ({ exit_code: exitCode, stdout: exitCode ? "" : "ok", stderr,
   started_at: new Date().toISOString(), finished_at: new Date().toISOString(), enforcement: null });
 

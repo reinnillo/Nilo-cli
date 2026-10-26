@@ -32,7 +32,6 @@ import { recordRoleOutcome } from "#work/history";
 import { readHistory } from "#work/history-store";
 import { answerHumanGate, declareQuestions, listHumanGates } from "#work/human-gate";
 import { recordRoleDecision } from "#work/role-decision";
-import { ensureTools, setIsolation, toolsStatus } from "#install/provision";
 import { auditFlash, briefFlash, commitFlash, deliverFlash, deployFlash, listFlashes, showFlash, startFlash, verifyFlash } from "#work/flash";
 import { collectMetrics } from "#runtime/metrics";
 import { acceptFindingLimitation, createFinding, listFindings, resolveFinding, verifyFindings } from "#governance/findings";
@@ -44,7 +43,6 @@ import { qualityDoctor } from "#quality/quality-doctor";
 import { discoverKnowledge, initializeKnowledge } from "#knowledge/knowledge";
 import { agentRuntimeDoctor, createDelegation, listAgentSessions, listRoles, roleMatrixDoctor, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
 import { completeDelegation, listDelegations } from "#agents/delegation-store";
-import { configureDockerQualityRunner, executionDoctor } from "#execution/execution";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
 import { auditBlock, diagnoseBlock } from "#execution/block-audit";
@@ -305,23 +303,6 @@ Uso:
     Con el run de código de la unit abierto, un resultado que el run contradice se rechaza sin escribir
     con RUN-OWNS-UNIT-TRANSITION: va por code:run:develop, code:block:audit o code:run:debug.
   nilo history --id ID [--project PATH]
-  nilo quality:runner:configure --image REFERENCIA [--path RUTA] [--extra-mount RUTA:read-only|ephemeral] [--scratch RUTA] [--project PATH] --apply
-    (solo con execution.isolation: docker; acepta REPO:TAG, REPO@sha256:DIGEST o un image id; Nilo consulta Docker,
-     fija la referencia inmutable y verifica el aislamiento antes de escribir.
-     La imagen debe existir ya en esta maquina: Nilo no construye ni descarga.
-     Un --extra-mount hermano (../repo) se monta en su misma ruta del host (/c/... en Windows); uno dentro del
-     proyecto, en su ruta bajo /workspace. Los dos sólo read-only: RUTA:read-write se rechaza, dentro del
-     proyecto porque abriría el candidato del host al contenedor y fuera porque una unit sólo escribe en su
-     repo (DOCKER-EXTRA-MOUNT-WRITE-OUTSIDE-PROJECT; lo de otro servicio se le pide con request:send).
-     --scratch RUTA monta un tmpfs vacío y descartable en /workspace/RUTA para la
-     caché de una herramienta; las de node_modules (.vite-temp, .vite, .vitest,
-     .cache) van siempre. RUTA:ephemeral (o .:ephemeral para todo el proyecto)
-     monta una copia escribible de ese directorio que se borra al terminar, para
-     herramientas que escriben junto a su configuración. Los mounts y scratch se
-     suman a los ya configurados. --path RUTA registra la imagen sólo para ese
-     directorio y conserva la del proyecto: una unit cuyo write_set cae entero
-     bajo RUTA corre en ella (gana el ámbito más largo); las demás, en la del
-     proyecto. Sirve a un monorepo con dos toolchains, p. ej. Node y Python)
   nilo quality:validation:list [--project PATH]
   nilo quality:validation:add --id ID --category CATEGORY --scope SCOPE --command COMMAND --apply
     La auditoria corre una vez por bloque las validaciones de las categorias que pide el riesgo de sus units
@@ -388,7 +369,6 @@ Uso:
     El informe y sus comentarios (incluidas las respuestas del mantenedor), marcados como contenido no confiable.
   nilo harness:feedback:comment --issue N --body TEXT [--output-file PATH] [--project PATH]
     Comenta en un informe propio: otra solución, un workaround, evidencia nueva o una respuesta al mantenedor.
-  nilo execution:doctor [--project PATH]
   nilo filesystem:doctor [--project PATH]
   nilo metrics [--id ID] [--project PATH]
   nilo metrics:subagents [--since ISO] [--role ROLE] [--project PATH]
@@ -453,19 +433,6 @@ Uso:
     sigue APPROVED y repetirlo solo reintenta el push.
   nilo flash:show --id FLASH-NNN [--project PATH]
   nilo flash:list [--open] [--project PATH]
-  nilo tools:status
-    Que herramientas del arnes hay en esta maquina (Docker: cliente y daemon) y que registro la ultima provision.
-  nilo isolation [host|docker] [--apply] [--project PATH]
-    Donde corren las pruebas del proyecto (execution.isolation). host, por defecto: en el host, con red y entorno
-    contenidos y no verificados. docker: en el runner aislado; escribe el modo y aprovisiona Docker y la imagen
-    (tools:ensure runner). Volver a host conserva la configuracion del runner. Sin modo, dice el actual.
-  nilo tools:ensure docker|runner [--apply] [--project PATH]
-    Solo con execution.isolation: docker. Deja Docker instalado y en marcha sin interaccion (winget, colima o el
-    script oficial). Lo que el sistema reserva al propietario (elevacion, reinicio) queda PENDING y entra como pregunta en el Human-Gate de las
-    initiatives que se auditan, reteniendo solo su auditoria; con "Instalar ahora", el siguiente intento lo hace.
-    runner asegura Docker y construye la imagen del runner desde la toolchain del proyecto (Node de engines,
-    .nvmrc o el host; gestor por packageManager; Python), la registra con referencia inmutable y la rehace si
-    cambia la toolchain o desaparece la imagen.
   nilo guide [TEMA] [--project PATH]
     Imprime el procedimiento de un momento del ciclo (.Nilo/guides/TEMA.md, o la del paquete si falta).
     next lo nombra en guide cuando el estado lo pide. Sin TEMA, lista las guias.
@@ -479,8 +446,8 @@ Uso:
     y modulos afectados. Declara lo omitido y como pedirlo. Solo rutas, simbolos y rangos
     dentro de read/write de la unit; nunca contenido de ficheros. Usa el indice si ya existe (nilo index).
   nilo code:run:try --id ID --agent-id ID --claim-id ID --delegation-id ID [--project PATH]
-    Corre acceptance.test_command por el carril de la unit (host, o el runner con isolation: docker), con el
-    claim del developer y en su ronda abierta: exit code, cola de la salida y diagnosticos. No registra la ronda.
+    Corre acceptance.test_command por el carril de la unit (el host), con el claim del developer y en su ronda
+    abierta: exit code, cola de la salida y deriva de dependencias. No registra la ronda.
   nilo code:run:develop --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --response PATH
   nilo code:run:recover --id ID --agent-id ID --claim-id ID --delegation-id ID --reason TEXT
     Ata la ronda DEVELOPING abierta al claim y la delegación vivos de un developer sustituto.
@@ -507,8 +474,7 @@ Uso:
     de checks, cada uno con la unit que juzga ({"unit", "check", "status", ...}). Un DIRECT-CANDIDATE abierto de
     una unit se verifica con un check {"unit", "finding", "status", "observed", "evidence"}: sin él, o con FAIL, la
     unit reprueba; con el bloque en PASS queda resuelto sobre su commit. Cada unit se juzga con su
-    write-set, sus checks y su aceptación, que corre por su carril: el host, o el runner Docker con
-    execution.isolation: docker. Un FAIL
+    write-set, sus checks y su aceptación, que corre por su carril: el host. Un FAIL
     devuelve al developer sólo la unit culpable; las que pasan esperan en AUDITING sin gastar ronda, y la
     siguiente auditoría del bloque las vuelve a juzgar. Con todas en PASS, Nilo hace un commit por unit con lo
     de su reserva y su objetivo, y las units quedan en DONE. Si un hook de git rechaza el commit de una unit, esa
@@ -559,7 +525,7 @@ const BOOLEAN_FLAGS = Object.freeze({
  * Comandos que reciben un argumento sin flag: la consulta, la ruta o el
  * símbolo. En el resto, un argumento suelto sigue siendo un error.
  */
-const POSITIONAL_COMMANDS = new Set(["tools:ensure", "isolation", "find", "outline", "related", "where", "guide"]);
+const POSITIONAL_COMMANDS = new Set(["find", "outline", "related", "where", "guide"]);
 
 /** Las consultas del índice son para agentes: compactas por defecto, --full las da con sangría. */
 const COMPACT_BY_DEFAULT = new Set(["find", "outline", "related", "where"]);
@@ -574,7 +540,7 @@ const COMPACT_BY_DEFAULT = new Set(["find", "outline", "related", "where"]);
  * escribir nada: hasta 12.1.0 dejaba un `.Nilo/runtime/` en la carpeta.
  */
 const INSTALLING = new Set(["init", "mount", "docs:ensure", "setup", "setup:plan", "setup:apply", "knowledge:init"]);
-const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "tools:status", "owner:show", "owner:set", "git:credential",
+const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "owner:show", "owner:set", "git:credential",
   "git:identity:guard", "upgrade:verify"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
 
@@ -593,9 +559,10 @@ async function commandProject(command, project) {
  * Lo que 8.0.0 retiró y su sustituto. Un script o un prompt viejo recibe la vía
  * nueva en el error, no un "desconocido" que obligue a adivinar.
  */
-const UNIT_LANE = "corren sin propuesta ni aprobación, por el carril de la unit (el host, o el runner Docker con execution.isolation: docker)";
+const UNIT_LANE = "corren sin propuesta ni aprobación, por el carril de la unit: el host";
 
-const HOST_DEFAULT = "las pruebas corren en el host por defecto, sin firma ni aprobación; el aislamiento con Docker lo activa el propietario con nilo isolation docker --apply";
+const HOST_DEFAULT = "las pruebas corren en el host, sin firma ni aprobación";
+const HOST_ONLY = "las pruebas corren en el host desde 13.0.0: no hay runner Docker que configurar, aprovisionar ni diagnosticar";
 const CATEGORY_GAP = "una categoría sin validación no se exime: no detiene la unit, y la auditoría del bloque abre un seguimiento para que el planner la registre con nilo quality:validation:add";
 const PROJECT_VALIDATIONS = "las validaciones que el proyecto registró (nilo quality:validation:add) las corre la auditoría del bloque, una vez y según el riesgo de sus units: nilo code:block:audit";
 const NATIVE_SKILLS = "las skills son del proveedor (las de Claude Code o Codex, en sus carpetas) y Nilo no las registra, aprueba ni instala";
@@ -607,7 +574,7 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "await:owner": "lo que sólo decide el propietario es una pregunta del Human-Gate de la initiative: nilo human-gate:add --initiative ID --from FILE",
   "await:owner:resolve": "la respuesta del propietario se registra con nilo human-gate:answer --initiative ID --answers FILE",
   "--human-gate": "las decisiones del propietario van al Human-Gate de la initiative: nilo human-gate:add --initiative ID --from FILE",
-  "quality:runner:repair": "Nilo recupera solo la imagen del runner (la del proyecto y las de cada ámbito): nilo tools:ensure runner --apply",
+  "quality:runner:repair": HOST_ONLY,
   "owner:key:init": "Nilo ya no usa clave del propietario: ninguna decisión del flujo se firma",
   "owner:sign": HOST_DEFAULT,
   "owner:revoke": "no hay grants del propietario que revocar: las excepciones y atestaciones son registros del auditor",
@@ -659,6 +626,8 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   ...Object.fromEntries(["knowledge:import", "knowledge:share", "knowledge:propose", "knowledge:approve", "knowledge:search", "knowledge:survey",
     "knowledge:reconcile", "knowledge:doctor", "knowledge:fact:publish", "knowledge:fact:list", "knowledge:fact:reconcile", "context:build",
     "memory:audit", "memory:purge"].map((command) => [command, NATIVE_MEMORY])),
+  isolation: HOST_ONLY, "tools:ensure": HOST_ONLY, "tools:status": HOST_ONLY, "quality:runner:configure": HOST_ONLY,
+  "execution:doctor": HOST_ONLY, "--image": HOST_ONLY, "--extra-mount": HOST_ONLY, "--scratch": HOST_ONLY,
   "legacy:migrate": "Nilo sólo gestiona .Nilo/ y nunca tocó un estado anterior: lo de una versión previa de Nilo lo sube nilo upgrade --apply",
   "legacy:migrate:rollback": "Nilo sólo gestiona .Nilo/ y nunca tocó un estado anterior: un upgrade se deshace con nilo upgrade:rollback --backup ABSOLUTE --apply",
   "agents:sync": "CLAUDE.md y AGENTS.md los escribe init y los repone nilo upgrade --apply; el adaptador que escribía agents:sync nombraba roles y comandos retirados",
@@ -688,7 +657,7 @@ function retired(name) {
 function parseArgs(args) {
   const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
   if (RETIRED.has(command)) throw retired(command);
-  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], securitySurfaces: [], targets: [], dependsOn: [], extraMounts: [], scratchPaths: [] };
+  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], securitySurfaces: [], targets: [], dependsOn: [] };
   for (let index = command === "help" ? 0 : 1; index < args.length; index += 1) {
     const arg = args[index];
     if (Object.hasOwn(BOOLEAN_FLAGS, arg)) options[BOOLEAN_FLAGS[arg]] = true;
@@ -817,21 +786,12 @@ function parseArgs(args) {
     else if (arg === "--authorized-by") options.authorizedBy = args[++index];
     else if (arg === "--objective") options.objective = args[++index];
     else if (arg === "--expires-at") options.expiresAt = args[++index];
-    else if (arg === "--image") options.image = args[++index];
     else if (arg === "--command") options.command = args[++index];
     else if (arg === "--detail") options.detail = args[++index];
     else if (arg === "--output-file") options.outputFile = args[++index];
     else if (arg === "--unit") options.unit = args[++index];
     else if (arg === "--repo") options.repo = args[++index];
-    else if (arg === "--extra-mount") {
-      const value = args[++index] ?? "";
-      const separator = value.lastIndexOf(":");
-      const host_path = value.slice(0, separator);
-      const mode = value.slice(separator + 1);
-      if (separator <= 0 || !["read-only", "read-write", "ephemeral"].includes(mode)) throw new Error("--extra-mount requiere RUTA:read-only, RUTA:read-write o RUTA:ephemeral");
-      options.extraMounts.push(mode === "ephemeral" ? { host_path, read_only: false, mode } : { host_path, read_only: mode === "read-only" });
-    }
-    else if (arg === "--scratch") options.scratchPaths.push(args[++index]);
+    else if (arg === "--image" || arg === "--extra-mount" || arg === "--scratch") throw retired(arg);
     else if (arg === "--limit") options.limit = Number(args[++index]);
     else if (arg === "--budget") options.budget = Number(args[++index]);
     else if (POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--") && options.positional === undefined) options.positional = arg;
@@ -946,10 +906,10 @@ export function checkCliCommand(command) {
  */
 export const EXIT_CODES = Object.freeze({ usage: 2, gate: 3, claim: 4, infrastructure: 5, other: 1 });
 
-const USAGE_ERROR = /Argumento desconocido|Comando desconocido|sin valor|requiere --|debe ser texto|debe ser relativa|debe ser una ruta|debe ser una lista|debe ser un objeto|formato inválido|necesita al menos|WORK-ITEM-KIND-REQUIRED|--extra-mount requiere/;
+const USAGE_ERROR = /Argumento desconocido|Comando desconocido|sin valor|requiere --|debe ser texto|debe ser relativa|debe ser una ruta|debe ser una lista|debe ser un objeto|formato inválido|necesita al menos|WORK-ITEM-KIND-REQUIRED/;
 const CLAIM_ERROR = /Conflicto con claim activo|CLAIM-CONFLICT|ACTOR-CLAIM-(?:MISMATCH|INACTIVE)|EXECUTION-CLAIM-IDENTITY-MISMATCH|no tiene claim activo|no pertenece al claim activo/;
-const INFRASTRUCTURE_ERROR = /^(?:DOCKER-|TEST-SERVICE-|RUNNER-|ISOLATION-RUNNER-)|git .* fallo|\b(?:ENOENT|EACCES|EPERM|ECONNREFUSED|EADDRINUSE|ENOSPC)\b|INFRASTRUCTURE/;
-const GATE_ERROR = /AUTHORITY|GRANT-|APPROVAL|ISOLATION|AUTHORIZ|FORBIDDEN|OWNER-|AUDITOR-|AUDIT-NO-CANDIDATE|EXECUTION-CLAIM-|HISTORY-AUDITOR|CONFIGURATION-REQUIRED|RELEASE-|SENSITIVE-|DRIFT|no espera auditoria|Human gate|requiere --apply/;
+const INFRASTRUCTURE_ERROR = /git .* fallo|\b(?:ENOENT|EACCES|EPERM|ECONNREFUSED|EADDRINUSE|ENOSPC)\b|INFRASTRUCTURE/;
+const GATE_ERROR = /AUTHORITY|GRANT-|APPROVAL|AUTHORIZ|FORBIDDEN|OWNER-|AUDITOR-|AUDIT-NO-CANDIDATE|EXECUTION-CLAIM-|HISTORY-AUDITOR|CONFIGURATION-REQUIRED|RELEASE-|SENSITIVE-|DRIFT|no espera auditoria|Human gate|requiere --apply/;
 
 function missingFlags(args) {
   const [name, ...rest] = args.filter((arg) => arg !== "--json-errors");
@@ -1427,7 +1387,6 @@ export async function runCli(args) {
     return;
   }
 
-  if (command === "quality:runner:configure") { printJson(await configureDockerQualityRunner(options)); return; }
 
 
   if (command === "quality:validation:list") { printJson(await listQualityValidations(options.project)); return; }
@@ -1523,7 +1482,6 @@ export async function runCli(args) {
   if (command === "harness:feedback:show") { printJson(await showFeedback({ project: options.project, issue: options.issue })); return; }
   if (command === "harness:feedback:comment") { printJson(await commentFeedback({ project: options.project, issue: options.issue,
     body: options.body, outputFile: options.outputFile })); return; }
-  if (command === "execution:doctor") { const report = await executionDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "filesystem:doctor") { const report = await filesystemDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
 
   if (command === "metrics") {
@@ -1640,16 +1598,6 @@ export async function runCli(args) {
   }
   if (command === "flash:show") { printJson(await showFlash({ project: options.project, id: options.id })); return; }
   if (command === "flash:list") { printJson(await listFlashes({ project: options.project, open: Boolean(options.open) })); return; }
-
-  if (command === "tools:status") { printJson(await toolsStatus()); return; }
-  if (command === "isolation") {
-    printJson(await setIsolation({ project: options.project, mode: options.positional, apply: Boolean(options.apply) }));
-    return;
-  }
-  if (command === "tools:ensure") {
-    printJson(await ensureTools({ project: options.project, tools: [options.positional ?? "docker"], apply: Boolean(options.apply) }));
-    return;
-  }
 
   if (command === "guide") {
     const guide = await readGuide({ project: options.project, topic: options.positional });

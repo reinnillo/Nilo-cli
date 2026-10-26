@@ -106,7 +106,7 @@ export function normalizeQuestion(input, { units, id, source, openedBy, now }) {
   }
   const neededBefore = input?.needed_before ?? "work";
   if (!PHASES.has(neededBefore)) throw invalid(`${label}: needed_before es work, certify o close`);
-  // Una clave estable para las preguntas que añade Nilo (p. ej. provision:docker): por ella las reencuentra.
+  // Una clave estable para las preguntas que añade Nilo: por ella las reencuentra.
   const key = input?.key ?? null;
   if (key !== null && !(typeof key === "string" && /^[a-z0-9:_.-]{1,80}$/.test(key))) throw invalid(`${label}: key es un identificador corto (a-z, 0-9, : _ . -)`);
   if (!SOURCES.has(source)) throw invalid(`${label}: source es planner o nilo`);
@@ -211,7 +211,7 @@ export const pendingQuestions = (gate) => (gate?.questions ?? []).filter((questi
  * Las preguntas pendientes que retienen una unit en sus fases: las que la
  * afectan (o a toda la initiative) y se necesitan antes de alguna de ellas.
  * `work` retiene todo el trabajo de la unit; `certify`, sólo su auditoría (lo que
- * falta para juzgarla, como el runner); `close`, sólo el paso que la lleva a DONE.
+ * falta para juzgarla); `close`, sólo el paso que la lleva a DONE.
  */
 export function unitHolds(gate, unitId, phases) {
   const wanted = new Set(["work", ...[phases].flat()]);

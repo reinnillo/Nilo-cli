@@ -6,7 +6,7 @@ import { exists, resolveProject } from "#core/paths";
  * Guías bajo demanda (X2, 5.13.0).
  *
  * Los prompts de rol cargaban en cada sesión procedimientos que sólo sirven en
- * un momento del ciclo: cómo auditar, qué hacer sin aislamiento, cómo
+ * un momento del ciclo: cómo auditar, dónde guardar lo aprendido, cómo
  * depurar un escalado. Ahora el prompt es el núcleo —autoridad, límites,
  * contrato y protocolo de decisiones— y el procedimiento vive aquí; `next`
  * nombra la guía cuando el estado la pide.
@@ -16,7 +16,7 @@ import { exists, resolveProject } from "#core/paths";
  */
 
 export const GUIDE_TOPICS = Object.freeze(["audit", "claim-handoff", "closing", "debugging", "delegation-launch", "ecosystem-requests",
-  "flash", "harness-feedback", "human-gate", "knowledge-placement", "provisioning"]);
+  "flash", "harness-feedback", "human-gate", "knowledge-placement"]);
 
 export function guidePath(root, topic) {
   return join(root, ".Nilo", "guides", `${topic}.md`);

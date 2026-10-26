@@ -35,6 +35,6 @@
 - Un ciclo escalado no es una decisión del propietario: lo continúa el debugger (guía `debugging`). También lo
   pides tú, a demanda, sobre una unit en desarrollo o esperando auditoría (`code:run:debug:open --reason`), si
   un subagente se traba; cada run tiene 2 sesiones antes de ir al planner.
-- Una validación que falta no la escribes tú: la registra el planner al planificar; dónde corren las pruebas
-  (host o Docker), guía `provisioning`; dónde guardar lo aprendido, guía `knowledge-placement`; un fallo del
-  propio arnés se reporta con `harness:feedback`, que abre el issue en el tracker de Nilo (guía `harness-feedback`).
+- Una validación que falta no la escribes tú: la registra el planner al planificar; dónde guardar lo aprendido,
+  guía `knowledge-placement`; un fallo del propio arnés se reporta con `harness:feedback`, que abre el issue en
+  el tracker de Nilo (guía `harness-feedback`).
