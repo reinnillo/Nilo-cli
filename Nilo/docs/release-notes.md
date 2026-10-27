@@ -1,5 +1,30 @@
 # Notas de release
 
+## 18.0.1
+
+La auditoría de bloque ya no aborta ante un directorio que Nilo no puede leer
+(#89). Es un patch: no cambia ningún comando ni ningún formato.
+
+**Lo que no se puede leer no se mide.** En una instalación real hay datos de
+otros servicios que no son del usuario que corre Nilo: el volumen de un Postgres
+en Docker, los adjuntos que sube una aplicación. `code:block:audit` recorría el
+proyecto buscando sus `package.json` y, en el primero de esos directorios,
+devolvía `INFRASTRUCTURE` con `EACCES: permission denied, scandir …`. El
+veredicto no se registraba. Un proyecto sin git (`scm.provider: none`) caía igual
+al medir su árbol.
+
+La causa era que tres módulos recorrían el contenido del proyecto, cada uno con
+su propia lista de lo que salta y su propia reacción a un error. Ahora hay un solo
+recorrido. Salta lo que no es contenido (dependencias, salidas de build, estado
+de Nilo y de los agentes) y no entra en otra instalación. Un directorio sin
+permiso de lectura, o que desaparece mientras se recorre, se salta, como hace
+`git status`. Cualquier otro error se informa. Lo usan el grafo de paquetes de la
+auditoría, la instantánea sin git y la búsqueda de repos anidados.
+
+El grafo de paquetes deja de listar lo que hay bajo `vendor`, `.venv`, `target`,
+`.claude` y otros directorios que no son contenido, y bajo una instalación
+anidada. Es la misma frontera que ya usaban la instantánea y los repos.
+
 ## 18.0.0
 
 La exploración del proyecto es obligatoria y se prueba contra lo que corre. Es una
