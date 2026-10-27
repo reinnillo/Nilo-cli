@@ -1,0 +1,65 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { exportView } from "#view/export";
+import { FIXTURE_PLACEMENT, declareHumanGateAsPlanner, withClosedSibling } from "./support/planning.mjs";
+import { UNIT, entregar, proyecto } from "./support/code-cycle.mjs";
+
+/**
+ * La copia para compartir (S3, 18.1.0): un solo HTML sin nada que pedir fuera,
+ * con el modelo, la actividad y los ficheros dentro, y un texto que intenta
+ * cerrar el `<script>` no lo cierra.
+ */
+
+const bin = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+const TRAP = "¿Vale </script><script>alert(1)</script> como respuesta?";
+
+async function exported(t) {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-copia-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "copia");
+  await withClosedSibling(root, UNIT);
+  await entregar(root);
+  await declareHumanGateAsPlanner({ project: root, initiative: FIXTURE_PLACEMENT.initiativeId, questions: [{ header: "Trampa", question: TRAP,
+    options: [{ label: "Sí", description: "Vale" }, { label: "No", description: "No vale" }], affects: [UNIT] }] });
+  return { root, out: join(parent, "salida", "vista.html") };
+}
+
+/** El JSON incrustado tal como lo leerá la página. */
+const embedded = (html) => JSON.parse(/<script id="nilo-data" type="application\/json">([\s\S]*?)<\/script>/.exec(html)[1]);
+
+test("un solo HTML con el modelo, la actividad y los ficheros dentro, sin pedir nada fuera", async (t) => {
+  const { root, out } = await exported(t);
+  const result = await exportView({ project: root, out });
+  assert.equal(result.file, out);
+  const html = await readFile(out, "utf8");
+  assert.equal(result.bytes, Buffer.byteLength(html));
+  assert.doesNotMatch(html, /<(link|script|img|iframe)\b[^>]*\b(src|href)=/, "nada que cargar de fuera");
+  const data = embedded(html);
+  assert.equal(data.view.project.name, "Hasta DONE");
+  assert.ok(data.activity.length > 0);
+  assert.ok(data.files.length >= result.embedded && result.embedded > 0);
+  assert.ok(data.contents[".Nilo/config.json"].data.project);
+  assert.equal(data.view.gate.initiatives[0].questions[0].question, TRAP, "el texto llega entero");
+});
+
+test("un texto con </script> no cierra el script de los datos", async (t) => {
+  const { root, out } = await exported(t);
+  await exportView({ project: root, out });
+  const html = await readFile(out, "utf8");
+  const scripts = html.match(/<script[\s>]/g) ?? [];
+  assert.equal(scripts.length, 2, "el de datos y el de la página, ninguno más");
+  assert.equal(html.match(/<\/script>/g).length, 2);
+});
+
+test("nilo view --export escribe la copia y dice dónde", async (t) => {
+  const { root, out } = await exported(t);
+  const run = spawnSync(process.execPath, [bin, "view", "--export", out, "--project", root], { encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(JSON.parse(run.stdout).file, out);
+  assert.match(await readFile(out, "utf8"), /^<!doctype html>/);
+});

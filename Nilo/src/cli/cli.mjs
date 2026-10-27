@@ -18,6 +18,7 @@ import { credentialsHook } from "#agents/caller-identity";
 import { absenceReport, autonomyHook } from "#agents/relay";
 import { projectView } from "#view/project-view";
 import { startViewServer } from "#view/server";
+import { exportView } from "#view/export";
 import { openInBrowser } from "#view/browser";
 import { clearView, openView, registerView } from "#runtime/view-registry";
 import { configureAutonomy } from "#agents/relay-state";
@@ -209,6 +210,8 @@ Uso:
   nilo view --json [--project PATH]
     El estado del proyecto para su propietario en un solo modelo: que hace Nilo ahora, el flujo, el arbol con su avance,
     agentes, auditorias, Human-Gate, exploracion, despliegue y memoria. No escribe nada.
+  nilo view --export FILE [--project PATH]
+    La vista en un solo HTML que se abre sin servidor, con el estado de ahora dentro, para compartirla sin el repo.
   nilo status [--project PATH]
   nilo context [--project PATH]
     El handoff del estado actual (unit, Human-Gate, objetivo, alcance, aceptacion y pruebas), calculado al pedirlo.
@@ -739,6 +742,7 @@ function parseArgs(args) {
     else if (arg === "--decision") options.decision = args[++index];
     else if (arg === "--context-tokens") options.contextTokens = Number(args[++index]);
     else if (arg === "--port") options.port = Number(args[++index]);
+    else if (arg === "--export") options.export = args[++index];
     else if (arg === "--context-limit") options.contextLimit = Number(args[++index]);
     else if (arg === "--transcript") options.transcriptPath = args[++index];
     else if (arg === "--presence-minutes") options.presenceMinutes = Number(args[++index]);
@@ -1158,6 +1162,7 @@ export async function runCli(args) {
   if (command === "report") { printJson(await absenceReport({ project: options.project })); return; }
   if (command === "view") {
     if (options.json) { printJson(await projectView(options.project)); return; }
+    if (options.export !== undefined) { printJson(await exportView({ project: options.project, out: options.export })); return; }
     await serveView(options);
     return;
   }

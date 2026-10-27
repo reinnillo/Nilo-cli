@@ -1,0 +1,39 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { resolveProject } from "#core/paths";
+import { projectActivity } from "#view/activity";
+import { renderShell, uiBundle } from "#view/bundle";
+import { niloFiles, readNiloFile } from "#view/files";
+import { projectView } from "#view/project-view";
+
+/**
+ * `nilo view --export FILE` (S3, 18.1.0): la vista en un solo HTML que se abre
+ * sin servidor y se puede enviar a quien no tiene el repo. Es el mismo frontend
+ * que sirve `nilo view`, con el modelo, la actividad y los ficheros incrustados
+ * en vez de pedidos a la API. Los ficheros grandes van en el inventario pero sin
+ * su contenido, para que la copia no crezca sin límite.
+ */
+
+const ACTIVITY_LIMIT = 500;
+const MAX_FILE_BYTES = 256 * 1024;
+const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
+
+export async function exportView({ project = ".", out, now = new Date() } = {}) {
+  if (typeof out !== "string" || !out.trim()) throw new Error("VIEW-EXPORT-OUT-REQUIRED: --export necesita el fichero de salida");
+  const root = await resolveProject(project);
+  const [view, activity, files, bundle] = await Promise.all([projectView(root, { now }), projectActivity(root, { limit: ACTIVITY_LIMIT }),
+    niloFiles(root), uiBundle()]);
+  const contents = {};
+  let total = 0;
+  for (const file of files) {
+    if (file.size > MAX_FILE_BYTES || total + file.size > MAX_TOTAL_BYTES) continue;
+    contents[file.path] = await readNiloFile(root, file.path);
+    total += file.size;
+  }
+  const data = { exported_at: now.toISOString(), view, activity, files, contents };
+  const html = renderShell({ title: `Nilo · ${view.project.name}`, inline: { ...bundle, data } });
+  const file = resolve(out);
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, html, "utf8");
+  return { file, bytes: Buffer.byteLength(html), files: files.length, embedded: Object.keys(contents).length };
+}
