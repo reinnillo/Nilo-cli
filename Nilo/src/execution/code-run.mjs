@@ -201,6 +201,11 @@ function runPath(paths, id) {
   return unitFile(paths.codeRuns, runUnit(id));
 }
 
+/** El fichero del run vigente de la unit. */
+export function codeRunPath(root, id) {
+  return runPath(harnessPaths(root), id);
+}
+
 /**
  * Destino del run anterior cuando la misma unit se reinicia.
  *

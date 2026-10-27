@@ -13,7 +13,7 @@ import { withLock } from "#core/lock";
 const RUNS_SCHEMA_VERSION = "1.0.0";
 const LOCK = "exploration-runs";
 
-const runsPath = (root) => join(harnessPaths(root).exploration, "runs.json");
+export const runsPath = (root) => join(harnessPaths(root).exploration, "runs.json");
 
 export async function readRuns(root) {
   const path = runsPath(root);

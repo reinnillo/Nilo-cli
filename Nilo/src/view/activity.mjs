@@ -1,0 +1,161 @@
+import { join } from "node:path";
+import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { agentPaths, listDelegations } from "#agents/delegation-store";
+import { codeRunPath, findCodeRun } from "#execution/code-run";
+import { readRuns, runsPath } from "#knowledge/exploration-runs";
+import { blockRecordPath, readBlockRecord, recordedBlocks } from "#work/block-record";
+import { PROJECT_GATE, humanGatePath, readHumanGate } from "#work/human-gate";
+import { WORK_STORE, readJournalEntries } from "#work/store-journal";
+import { archivedUnitLocations, unitLocations } from "#work/unit-storage";
+import { initiativeTrees } from "#work/work-plan";
+
+/**
+ * Lo que pasó en el proyecto, de lo más reciente a lo más antiguo (M2, 18.1.0):
+ * una sola línea de tiempo con un mismo esquema de evento,
+ * `{ at, kind, actor, ref, title, source }`, sacada de los registros que ya
+ * guardan cada momento:
+ * - el diario del almacén, sólo para lo que hace el planner (planificar,
+ *   replanificar, retirar, archivar): el resto de sus escrituras son el reflejo
+ *   de un run, un claim o una auditoría, que se cuentan desde su registro;
+ * - las transiciones de cada code-run;
+ * - cada delegación, al lanzarse y al cerrarse;
+ * - cada auditoría, diagnóstico y despliegue del registro de su bloque;
+ * - cada pregunta del Human-Gate, al abrirse y al responderse;
+ * - cada corrida de exploración en sus hitos.
+ *
+ * `title` es una frase corta en palabras de todos los días; `source` es el
+ * fichero de `.Nilo/` que lo guarda, para ver la fuente.
+ */
+
+export const ACTIVITY_KINDS = Object.freeze(["plan", "run", "delegation", "audit", "diagnosis", "deploy", "question", "answer", "exploration"]);
+
+const PLANNER_EVENTS = Object.freeze({
+  "work-add": "Se planificó",
+  "work-plan-write": "Se escribió el plan de",
+  "work-update": "Se replanificó",
+  "work-remove": "Se retiró",
+  "work-archive": "Se archivó",
+});
+
+const RUN_TITLES = Object.freeze({
+  DEVELOPING: (unit, round) => `El developer trabaja en ${unit} (ronda ${round})`,
+  AUDITING: (unit) => `${unit} entregada: espera al auditor`,
+  COMPLETED: (unit) => `${unit} pasó la auditoría`,
+  ESCALATED: (unit) => `${unit} escaló al debugger`,
+  DEBUGGING: (unit) => `El debugger investiga ${unit}`,
+  FAILED: (unit) => `${unit} vuelve al planner`,
+});
+
+const VERDICTS = Object.freeze({ PASS: "dio PASS a", FAIL: "dio FAIL a", BLOCKED: "no pudo juzgar" });
+
+const event = (at, kind, actor, ref, title, source) => ({ at, kind, actor: actor ?? null, ref: ref ?? null, title, source });
+
+/** La ruta de un fichero relativa al proyecto, con `/`: lo que abre «ver la fuente». */
+const shown = (root, path) => path.slice(root.length + 1).replaceAll("\\", "/");
+
+/** Las escrituras del planner: la unit por su fichero, y el árbol por su initiative. */
+async function plannerEvents(root, since) {
+  const locations = [...(await unitLocations(root)).values(), ...(await archivedUnitLocations(root)).values()];
+  const byFile = new Map(locations.map((entry) => [`${entry.initiative_id}/${entry.file}`, entry]));
+  const work = harnessPaths(root).work;
+  const events = [];
+  for (const entry of await readJournalEntries(root, { since })) {
+    if (!PLANNER_EVENTS[entry.event]) continue;
+    const [, initiative, , file] = entry.path.split("/");
+    const unit = file ? byFile.get(`${initiative}/${file}`) : null;
+    const ref = file ? unit?.item.id ?? file.replace(/\.json$/, "") : initiative;
+    // La fuente es donde está ahora (una unit o un árbol se archivan); si ya no está, el diario que lo registró.
+    const candidates = file ? [unit?.path] : ["queue", "history"].map((area) => join(work, area, initiative, "initiative.json"));
+    let source = join(work, "journal", `${WORK_STORE.journalOf(entry.path)}.jsonl`);
+    for (const candidate of candidates.filter(Boolean)) if (await exists(candidate)) { source = candidate; break; }
+    events.push(event(entry.at, "plan", entry.actor, ref, `${PLANNER_EVENTS[entry.event]} ${file ? `la unit ${ref}` : `la initiative ${initiative}`}`,
+      shown(root, source)));
+  }
+  return events;
+}
+
+async function runEvents(root, units) {
+  const events = [];
+  for (const id of units) {
+    const run = await findCodeRun(root, id);
+    // La ronda de cada transición: empieza en 1 y un FAIL que vuelve al developer abre la siguiente.
+    let round = 0;
+    for (const transition of run?.transitions ?? []) {
+      if (transition.event === "start" || (transition.event === "audit-fail" && transition.to === "DEVELOPING")) round += 1;
+      const title = RUN_TITLES[transition.to]?.(id, round) ?? `${id}: ${transition.from} → ${transition.to}`;
+      events.push(event(transition.at, "run", transition.actor, id, title, shown(root, codeRunPath(root, id))));
+    }
+  }
+  return events;
+}
+
+async function delegationEvents(root) {
+  const events = [];
+  for (const delegation of await listDelegations(root)) {
+    const target = delegation.work_item_id ?? delegation.block ?? delegation.planning_context ?? "el proyecto";
+    const source = shown(root, join(agentPaths(root).delegations, `${delegation.delegation_id}.json`));
+    if (delegation.dispatched_at) {
+      events.push(event(delegation.dispatched_at, "delegation", delegation.agent_id, target, `Se delegó ${target} al ${delegation.to_role}`, source));
+    }
+    if (delegation.completed_at) {
+      const how = delegation.status === "COMPLETED" ? "terminó" : delegation.status === "BLOCKED" ? "se bloqueó en" : "falló en";
+      events.push(event(delegation.completed_at, "delegation", delegation.agent_id, target, `El ${delegation.to_role} ${how} ${target}`, source));
+    }
+  }
+  return events;
+}
+
+async function blockEvents(root) {
+  const events = [];
+  for (const ref of await recordedBlocks(root)) {
+    const source = shown(root, blockRecordPath(root, ref));
+    for (const entry of (await readBlockRecord(root, ref)).entries) {
+      if (entry.kind === "audit") {
+        events.push(event(entry.at, "audit", entry.auditor, ref, `El auditor ${VERDICTS[entry.verdict] ?? entry.verdict} el bloque ${ref}`, source));
+      } else if (entry.kind === "diagnosis") {
+        events.push(event(entry.at, "diagnosis", entry.agent_id, ref, `El debugger señaló a ${entry.culprit} en el bloque ${ref}`, source));
+      } else if (entry.kind === "deploy") {
+        events.push(event(entry.at, "deploy", null, ref, `${entry.passed ? "Desplegado" : "Falló el despliegue de"} el bloque ${ref}`, source));
+      }
+    }
+  }
+  return events;
+}
+
+async function gateEvents(root, initiatives) {
+  const events = [];
+  for (const id of [PROJECT_GATE, ...initiatives]) {
+    const gate = await readHumanGate(root, id);
+    const source = shown(root, humanGatePath(root, id));
+    for (const question of gate?.questions ?? []) {
+      if (question.opened_at) events.push(event(question.opened_at, "question", question.opened_by?.agent_id, id, `Pregunta al propietario: ${question.header}`, source));
+      if (question.answer?.answered_at) {
+        const choice = question.answer.choice?.other ?? [question.answer.choice].flat().join(", ");
+        events.push(event(question.answer.answered_at, "answer", null, id, `El propietario respondió ${question.header}: ${choice}`, source));
+      }
+    }
+  }
+  return events;
+}
+
+async function explorationEvents(root) {
+  const source = shown(root, runsPath(root));
+  return (await readRuns(root)).flatMap((run) => [
+    run.started_at && event(run.started_at, "exploration", null, run.id, "Empezó la exploración del proyecto", source),
+    run.classified_at && event(run.classified_at, "exploration", null, run.id, "Se clasificaron los hallazgos de la exploración", source),
+    run.applied_at && event(run.applied_at, "exploration", null, run.id, "Se aplicó la limpieza autorizada", source),
+    run.report?.generated_at && event(run.report.generated_at, "exploration", null, run.id, "Se escribió EXPLORACION.md", "EXPLORACION.md"),
+  ].filter(Boolean));
+}
+
+/** La línea de tiempo, de lo más reciente a lo más antiguo, desde `since` (ISO) y como mucho `limit`. */
+export async function projectActivity(project = ".", { since = null, limit = 200 } = {}) {
+  const root = await resolveProject(project);
+  const { trees, items } = await initiativeTrees(root);
+  const codeUnits = [...items.values()].filter((item) => item.kind === "code").map((item) => item.id);
+  const all = (await Promise.all([plannerEvents(root, since), runEvents(root, codeUnits), delegationEvents(root), blockEvents(root),
+    gateEvents(root, trees.map((tree) => tree.id)), explorationEvents(root)])).flat()
+    .filter((entry) => entry.at && (!since || entry.at >= since));
+  all.sort((left, right) => right.at.localeCompare(left.at));
+  return limit === null ? all : all.slice(0, limit);
+}
