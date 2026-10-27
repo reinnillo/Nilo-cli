@@ -1,4 +1,4 @@
-import { readFile, rename, writeFile, mkdir } from "node:fs/promises";
+import { readdir, readFile, rename, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
@@ -73,8 +73,28 @@ export async function trackSubagent({ project = ".", input = {}, now = new Date(
  * ya no existe se cayó sin `SubagentStop`: se marca `stale`, no se esconde.
  */
 export async function liveSubagents(root, sessionId) {
-  const agents = await readRegistry(liveSubagentsPath(root, sessionId));
+  return withStaleness(await readRegistry(liveSubagentsPath(root, sessionId)));
+}
+
+async function withStaleness(agents) {
   const out = [];
   for (const agent of agents) out.push(agent.transcript && !(await exists(agent.transcript)) ? { ...agent, stale: true } : agent);
+  return out;
+}
+
+/**
+ * Los subagentes vivos de todas las sesiones del proyecto, cada uno con su
+ * `session_id`: lo que ve quien sigue el proyecto, no una sesión concreta.
+ */
+export async function allLiveSubagents(root) {
+  const directory = join(harnessPaths(root).runtime, "context");
+  if (!(await exists(directory))) return [];
+  const out = [];
+  for (const name of (await readdir(directory)).filter((entry) => /^agents-.+\.json$/.test(entry)).sort()) {
+    const path = join(directory, name);
+    let sessionId;
+    try { sessionId = JSON.parse(await readFile(path, "utf8"))?.session_id ?? null; } catch { sessionId = null; }
+    for (const agent of await withStaleness(await readRegistry(path))) out.push({ session_id: sessionId, ...agent });
+  }
   return out;
 }

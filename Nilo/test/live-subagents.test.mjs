@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { liveSubagents, subagentRole, trackSubagent } from "#runtime/live-subagents";
+import { allLiveSubagents, liveSubagents, subagentRole, trackSubagent } from "#runtime/live-subagents";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-vivos-"));
@@ -89,4 +89,14 @@ test("la integración registra SubagentStart, SubagentStop y SessionStart en el 
   assert.deepEqual(await alive(data.root), ["a-hook:planner"]);
   await runHook(data.root, { hook_event_name: "SessionStart", cwd: data.root, session_id: SESSION, source: "clear" });
   assert.deepEqual(await alive(data.root), []);
+});
+
+test("allLiveSubagents junta los vivos de todas las sesiones, cada uno con la suya, y marca los caídos", async (t) => {
+  const data = await fixture("todas"); t.after(data.cleanup);
+  await event(data.root, "SubagentStart", { agent_id: "a-1", agent_type: "nilo-developer" });
+  await trackSubagent({ project: data.root, input: { hook_event_name: "SubagentStart", session_id: "otra", cwd: data.root, agent_id: "a-2", agent_type: "nilo-auditor",
+    agent_transcript_path: join(data.parent, "no-existe.jsonl") } });
+  const agents = await allLiveSubagents(data.root);
+  assert.deepEqual(agents.map((agent) => [agent.session_id, agent.agent_id, agent.role, agent.stale ?? false]).sort(),
+    [["otra", "a-2", "auditor", true], [SESSION, "a-1", "developer", false]]);
 });

@@ -7,7 +7,7 @@ import { harnessPaths } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
 import { generateWorkIndex, rebuildWorkIndex, reconcileWorkTree, verifyWorkTree } from "#work/work-plan";
 import { nextAction } from "#work/next";
-import { storeDrift } from "#work/store-journal";
+import { readJournalEntries, storeDrift } from "#work/store-journal";
 import { validateProject } from "#validation/validate";
 import { removeAuthorizedUnit, updateAuthorizedUnit } from "./support/planning.mjs";
 import { UNIT, proyecto } from "./support/code-cycle.mjs";
@@ -145,4 +145,18 @@ test("un fichero del almacén que falta, y una línea del diario ilegible, tambi
   await writeFile(journalPath, `${await readFile(journalPath, "utf8")}{no es json\n`);
   assert.deepEqual((await storeDrift(root)).map(({ path: changed, problem }) => [changed, problem]), [[`journal/${initiative}.jsonl`, "unreadable"]]);
   await assert.rejects(verifyWorkTree({ project: root }), /WORK-STORE-OUT-OF-BAND: .*línea \d+ ilegible/);
+});
+
+test("readJournalEntries da las escrituras de todos los diarios de la más reciente a la más antigua, sin las líneas ilegibles", async (t) => {
+  const root = await fixture(t);
+  const { initiative_id: initiative } = await getWorkItem(root, UNIT);
+  await updateAuthorizedUnit({ project: root, id: UNIT, spec: { goal: "Un objetivo nuevo que el plan replanificado pide" }, reason: REASON });
+  const all = await readJournalEntries(root);
+  assert.equal(all.length, (await journal(root, initiative)).length);
+  assert.equal(all[0].event, "work-update");
+  assert.deepEqual(all.map((entry) => entry.at), all.map((entry) => entry.at).sort().reverse());
+  assert.deepEqual((await readJournalEntries(root, { limit: 1 })).map((entry) => entry.event), ["work-update"]);
+  assert.ok((await readJournalEntries(root, { since: all[0].at })).every((entry) => entry.at >= all[0].at));
+  await writeFile(join(harnessPaths(root).work, "journal", "rota.jsonl"), "no es json\n", "utf8");
+  assert.equal((await readJournalEntries(root)).length, all.length);
 });

@@ -62,18 +62,41 @@ const journalFile = (root, store, key) => join(journalDirectory(root, store), `$
 const shown = (store, relativePath) => `.Nilo/${store.directory}/${relativePath}`;
 const short = (digest) => digest.slice(0, 12);
 
-/** Las entradas de un diario: la última por fichero, y las líneas que no se leen. */
-function parseJournal(name, text, last, unreadable) {
-  text.split("\n").forEach((line, index) => {
-    if (!line.trim()) return;
+/** Cada línea de un diario, en orden: su entrada o, si no se lee, null. */
+function journalLines(text) {
+  return text.split("\n").flatMap((line, index) => {
+    if (!line.trim()) return [];
     let entry;
     try { entry = JSON.parse(line); } catch { entry = null; }
-    if (typeof entry?.path !== "string" || !(entry.sha256 === null || typeof entry.sha256 === "string")) {
-      unreadable.push({ path: `journal/${name}`, problem: "unreadable", line: index + 1 });
-      return;
-    }
-    last.set(entry.path, entry);
+    const valid = typeof entry?.path === "string" && (entry.sha256 === null || typeof entry.sha256 === "string");
+    return [{ line: index + 1, entry: valid ? entry : null }];
   });
+}
+
+/** Las entradas de un diario: la última por fichero, y las líneas que no se leen. */
+function parseJournal(name, text, last, unreadable) {
+  for (const { line, entry } of journalLines(text)) {
+    if (entry) last.set(entry.path, entry);
+    else unreadable.push({ path: `journal/${name}`, problem: "unreadable", line });
+  }
+}
+
+/**
+ * Las escrituras del almacén, de todos sus diarios, de la más reciente a la
+ * más antigua: desde `since` (ISO) y como mucho `limit`. Una línea ilegible no
+ * es una escritura; la señala `storeDrift`.
+ */
+export async function readJournalEntries(root, { since = null, limit = null, store = WORK_STORE } = {}) {
+  const directory = journalDirectory(root, store);
+  if (!(await exists(directory))) return [];
+  const entries = [];
+  for (const name of (await readdir(directory)).filter((entry) => entry.endsWith(".jsonl")).sort()) {
+    for (const { entry } of journalLines(await readFile(join(directory, name), "utf8"))) {
+      if (entry && (!since || String(entry.at) >= since)) entries.push(entry);
+    }
+  }
+  entries.sort((left, right) => String(right.at).localeCompare(String(left.at)));
+  return limit === null ? entries : entries.slice(0, limit);
 }
 
 /**
