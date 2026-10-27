@@ -1,0 +1,147 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { resolveProject } from "#core/paths";
+import { snapshotPaths } from "#core/snapshot";
+import { listDelegations } from "#agents/delegation-store";
+import { listHumanGates } from "#work/human-gate";
+import { listWorkItems } from "#work/work-items";
+import { nextAction } from "#work/next";
+import { VIEW_SECTIONS, projectView } from "#view/project-view";
+import { FIXTURE_PLACEMENT, declareHumanGateAsPlanner, withClosedSibling } from "./support/planning.mjs";
+import { UNIT, auditar, entregar, proyecto } from "./support/code-cycle.mjs";
+import { classifiedFixture } from "./support/exploration.mjs";
+
+/**
+ * La vista del proyecto (M1, 18.1.0) es un solo modelo compuesto con los
+ * lectores de los comandos: dice lo mismo que `next`, `work:list`,
+ * `delegation:list` y `human-gate:list` sobre el mismo disco, y no escribe nada.
+ */
+
+async function parent(t) {
+  const directory = await mkdtemp(join(tmpdir(), "nilo-vista-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  return directory;
+}
+
+async function emptyProject(t) {
+  const created = join(await parent(t), "vacio");
+  await mkdir(created);
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Vacio" }));
+  return resolveProject(created);
+}
+
+/** Una unit de código entregada en un bloque con su hermana cerrada: el run espera al auditor. */
+async function developing(t) {
+  const root = await proyecto(await parent(t), "desarrollo");
+  await withClosedSibling(root, UNIT);
+  await entregar(root);
+  return root;
+}
+
+/**
+ * Ruta, tamaño y mtime de cada fichero de `.Nilo/`: lo que construir la vista
+ * no puede cambiar. La caché de stat de las instantáneas sin git es caché, no
+ * estado (la refresca medir el árbol, como `git status` su índice).
+ */
+async function footprint(root) {
+  const entries = await readdir(join(root, ".Nilo"), { recursive: true, withFileTypes: true });
+  const files = {};
+  for (const entry of entries.filter((file) => file.isFile())) {
+    const path = join(entry.parentPath, entry.name);
+    if (path === snapshotPaths(root).index) continue;
+    const info = await stat(path);
+    files[path] = `${info.size}:${info.mtimeMs}`;
+  }
+  return files;
+}
+
+/** El modelo dice lo mismo que los comandos sobre el mismo disco. */
+async function agreesWithCommands(root, view) {
+  const next = await nextAction({ project: root });
+  assert.deepEqual(view.now.next, next.next);
+  assert.equal(view.now.active?.unit_id ?? null, next.active?.unit_id ?? null);
+  const live = await listWorkItems(root);
+  const shown = new Map(view.work.initiatives.flatMap((initiative) => initiative.phases.flatMap((phase) => phase.blocks.flatMap((block) => block.units)))
+    .map((unit) => [unit.ref, unit.status]));
+  for (const item of live) assert.equal(shown.get(item.id), item.status, item.id);
+  assert.deepEqual(view.agents.delegations.map((delegation) => delegation.id).sort(),
+    (await listDelegations(root)).map((delegation) => delegation.delegation_id).sort());
+  assert.equal(view.gate.pending, (await listHumanGates({ project: root })).pending);
+  assert.deepEqual(Object.keys(view.section_hash), [...VIEW_SECTIONS]);
+}
+
+test("un proyecto sin trabajo: la vista no tiene initiatives, ni preguntas, ni agentes, y dice el siguiente paso de next", async (t) => {
+  const root = await emptyProject(t);
+  const view = await projectView(root);
+  assert.equal(view.project.name, "Vacio");
+  assert.deepEqual(view.work.initiatives, []);
+  assert.deepEqual(view.work.progress, { done: 0, closed: 0, total: 0 });
+  assert.equal(view.flow.current, null);
+  assert.deepEqual(view.flow.kinds.map((entry) => entry.kind), ["exploracion", "planeacion", "diseno", "desarrollo", "verificacion", "entrega"]);
+  assert.ok(view.now.next.do);
+  await agreesWithCommands(root, view);
+});
+
+test("un bloque en desarrollo: la unit entregada con su run y su ronda, el avance del bloque y el flujo en desarrollo", async (t) => {
+  const root = await developing(t);
+  const before = await footprint(root);
+  const view = await projectView(root);
+  assert.deepEqual(await footprint(root), before, "construir la vista no escribe nada en .Nilo/");
+  const [initiative] = view.work.initiatives;
+  assert.equal(initiative.id, FIXTURE_PLACEMENT.initiativeId);
+  const [block] = initiative.phases[0].blocks;
+  assert.deepEqual(block.progress, { done: 1, closed: 1, total: 2 }, "la hermana archivada cuenta en el avance");
+  const unit = block.units.find((entry) => entry.ref === UNIT);
+  assert.equal(unit.status, "AWAITING_AUDIT");
+  assert.deepEqual(unit.code_run, { state: "AUDITING", round: 1, max_rounds: 3 });
+  assert.deepEqual(view.flow.current, { initiative: initiative.id, phase: "P-000", kind: "desarrollo" });
+  assert.equal(view.work.totals.AWAITING_AUDIT, 1);
+  assert.equal(view.work.totals.DONE, 1);
+  assert.ok(view.agents.delegations.some((delegation) => delegation.role === "developer" && delegation.unit === UNIT));
+  await agreesWithCommands(root, view);
+  assert.deepEqual((await projectView(root)).section_hash, view.section_hash, "sin cambios en disco, las huellas no cambian");
+});
+
+test("una auditoría en FAIL: el bloque lleva su último veredicto y el registro de auditorías lo cuenta", async (t) => {
+  const root = await developing(t);
+  await auditar(root, { result: "FAIL" });
+  const view = await projectView(root);
+  const record = view.audits.find((entry) => entry.block === `${FIXTURE_PLACEMENT.initiativeId}/B-000`);
+  assert.equal(record.last.verdict, "FAIL");
+  assert.deepEqual(record.last.culprits, [UNIT]);
+  assert.equal(view.work.initiatives[0].phases[0].blocks[0].audit.verdict, "FAIL");
+  await agreesWithCommands(root, view);
+});
+
+test("un Human-Gate abierto: la pregunta con sus opciones, su recomendada y el comando que la responde, y la señal en «ahora»", async (t) => {
+  const root = await developing(t);
+  await declareHumanGateAsPlanner({ project: root, initiative: FIXTURE_PLACEMENT.initiativeId, questions: [{ header: "Pagos",
+    question: "¿Qué proveedor de pagos usa el checkout?", options: [{ label: "Stripe", description: "Tarjetas y SEPA" },
+      { label: "PayPal", description: "Cuenta PayPal" }], recommended: "Stripe", affects: [UNIT] }] });
+  const view = await projectView(root);
+  assert.equal(view.now.signals.human_gate, 1);
+  const [entry] = view.gate.initiatives;
+  assert.match(entry.answer, /human-gate:answer --initiative/);
+  const [question] = entry.questions;
+  assert.equal(question.header, "Pagos");
+  assert.deepEqual(question.options.map((option) => option.label), ["Stripe", "PayPal"]);
+  assert.equal(question.recommended, "Stripe");
+  assert.ok(question.opened_at);
+  await agreesWithCommands(root, view);
+});
+
+test("un proyecto recién explorado: los hallazgos por gravedad y la corrida, sin escribir nada", async (t) => {
+  const { root } = await classifiedFixture(t);
+  const before = await footprint(root);
+  const view = await projectView(root);
+  assert.deepEqual(await footprint(root), before);
+  assert.equal(view.exploration.findings.length, 4);
+  assert.deepEqual(view.exploration.by_severity, { critica: 0, alta: 2, media: 0, baja: 2 });
+  assert.equal(view.exploration.runs.length, 1);
+  assert.ok(view.exploration.findings.every((finding) => finding.title && finding.dimension));
+  await agreesWithCommands(root, view);
+});

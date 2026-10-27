@@ -16,6 +16,7 @@ import { uiPathsCommand } from "#work/ui-paths";
 import { configureDeploy, runDeploy } from "#execution/deploy";
 import { credentialsHook } from "#agents/caller-identity";
 import { absenceReport, autonomyHook } from "#agents/relay";
+import { projectView } from "#view/project-view";
 import { configureAutonomy } from "#agents/relay-state";
 import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { trackSubagent } from "#runtime/live-subagents";
@@ -199,6 +200,9 @@ Uso:
     Anota la initiative que llevo al flujo una mejora aprobada, o la vuelta atras que dejo su limpieza.
   nilo explore:findings [--project PATH]
     Los hallazgos registrados, por numero.
+  nilo view --json [--project PATH]
+    El estado del proyecto para su propietario en un solo modelo: que hace Nilo ahora, el flujo, el arbol con su avance,
+    agentes, auditorias, Human-Gate, exploracion, despliegue y memoria. No escribe nada.
   nilo status [--project PATH]
   nilo context [--project PATH]
     El handoff del estado actual (unit, Human-Gate, objetivo, alcance, aceptacion y pruebas), calculado al pedirlo.
@@ -500,7 +504,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   // reanclar justo entonces.
   "--renew-claim": "renewClaim",
   "--help": "help", "-h": "help",
-  "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full",
+  "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json",
   "--on": "on", "--off": "off", "--remove": "remove",
 });
 
@@ -1128,6 +1132,7 @@ export async function runCli(args) {
   if (command === "scm:status") { printJson(await scmStatus(options)); return; }
   if (command === "scm:commit") { printJson(await scmCommit(options)); return; }
   if (command === "report") { printJson(await absenceReport({ project: options.project })); return; }
+  if (command === "view" && options.json) { printJson(await projectView(options.project)); return; }
   if (command === "agents:autonomy") {
     printJson(await configureAutonomy({ project: options.project, enabled: options.on ? true : options.off ? false : undefined,
       presenceMinutes: options.presenceMinutes }));

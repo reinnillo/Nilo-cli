@@ -3,9 +3,10 @@ import { join, relative } from "node:path";
 import { INITIATIVE_ID, UNIT_REF, assertObject, assertString, canonicalJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { listWorkItems } from "#work/work-items";
-import { assertInitiativeAvailable, moveUnit, removeQueueInitiative, removeUnitFile, unitFiles, unitLocations, writeTree, writeUnit } from "#work/unit-storage";
+import { archivedUnitLocations, assertInitiativeAvailable, moveUnit, removeQueueInitiative, removeUnitFile, unitFiles, unitLocations, writeTree,
+  writeUnit } from "#work/unit-storage";
 import { requirePlanningAuthority } from "#work/planning-authority";
-import { assertInitiativeTree, placeCommand, initiativeTreeErrors, mergedSequences, numberInitiativeTree, readArchivedTree,
+import { assertInitiativeTree, placeCommand, initiativeTreeErrors, mergedSequences, numberInitiativeTree, readArchivedTree, readInitiativeTree,
   treeBlocks, treeUnits } from "#work/unit-placement";
 import { RESTRUCTURE_MARK, isMarkedForRestructure } from "#work/phase-kinds";
 import { HUMAN_GATE_FILE } from "#work/human-gate";
@@ -243,6 +244,29 @@ function normalizeTreeStatus(tree, items) {
 async function queueDirectories(paths) {
   if (!(await exists(paths.queue))) return [];
   return (await readdir(paths.queue, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+}
+
+/**
+ * Cada initiative entera, para mostrarla (18.1.0): lo vivo y lo archivado
+ * juntos, en el orden del árbol (lo archivado de un bloque antes que lo vivo),
+ * con el estado de cada nodo derivado del de sus units. `items` son las units,
+ * vivas y archivadas, por id. No escribe nada.
+ */
+export async function initiativeTrees(project = ".") {
+  const root = await resolveProject(project); const paths = harnessPaths(root);
+  const entries = [...(await archivedUnitLocations(root)).values(), ...(await unitLocations(root)).values()];
+  const items = new Map(entries.map((entry) => [entry.item.id, entry.item]));
+  const history = join(paths.work, "history");
+  const archivedIds = (await exists(history)) ? (await readdir(history, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name) : [];
+  const trees = [];
+  for (const id of [...new Set([...await queueDirectories(paths), ...archivedIds])].sort()) {
+    const live = (await readInitiativeTree(root, id))?.tree ?? null;
+    const archived = await readArchivedTree(root, id);
+    if (!live && !archived) continue;
+    const merged = archived ? mergeArchivedTree(archived, live ?? { phases: [] }) : JSON.parse(JSON.stringify(live));
+    trees.push(normalizeTreeStatus({ ...merged, title: live?.title ?? merged.title }, items));
+  }
+  return { trees, items };
 }
 
 async function readableQueueUnits(root) {

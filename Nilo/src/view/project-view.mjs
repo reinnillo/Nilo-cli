@@ -1,0 +1,164 @@
+import { basename } from "node:path";
+import { sha256 } from "#core/json";
+import { resolveProject } from "#core/paths";
+import { readHarnessConfig } from "#install/install";
+import { listDelegations } from "#agents/delegation-store";
+import { findCodeRun } from "#execution/code-run";
+import { readDeployState } from "#execution/deploy";
+import { explorationGate } from "#knowledge/explore";
+import { readRuns } from "#knowledge/exploration-runs";
+import { FINDING_SEVERITIES, listExplorationFindings } from "#knowledge/findings-ledger";
+import { memoryStatus } from "#knowledge/memory";
+import { allLiveSubagents } from "#runtime/live-subagents";
+import { summarizeSubagentMetrics } from "#runtime/subagent-metrics";
+import { readBlockRecord, recordedBlocks } from "#work/block-record";
+import { listHumanGates, readHumanGate } from "#work/human-gate";
+import { nextAction } from "#work/next";
+import { PHASE_KINDS } from "#work/phase-kinds";
+import { UNIT_STATUSES, isClosed, isOpenStatus } from "#work/unit-states";
+import { initiativeTrees } from "#work/work-plan";
+
+/**
+ * La vista del proyecto para su propietario (M1, 18.1.0): qué hace Nilo ahora,
+ * en qué punto del flujo está, qué espera y qué pasó, en un solo modelo.
+ *
+ * El dashboard que retiró 13.0.0 tenía su propia proyección, que releía los
+ * ficheros y divergía de los comandos. Esta no abre un fichero de estado: cada
+ * sección sale del lector dueño de su dato, el mismo que usa el comando que lo
+ * muestra (`next`, `work:list`, `delegation:list`, `human-gate:list`…). Tampoco
+ * escribe nada: la página la reconstruye cada vez que cambia `.Nilo/`, y una
+ * escritura aquí la volvería a disparar.
+ *
+ * `section_hash` es la huella de cada sección: quien la reconstruye avisa sólo
+ * de las que cambiaron.
+ */
+
+export const VIEW_SCHEMA_VERSION = "1.0.0";
+export const VIEW_SECTIONS = Object.freeze(["now", "flow", "work", "agents", "audits", "gate", "exploration", "deploy", "memory"]);
+
+const progressOf = (units) => ({ done: units.filter((unit) => unit.status === "DONE").length,
+  closed: units.filter((unit) => isClosed(unit.status)).length, total: units.length });
+
+async function projectName(root) {
+  const config = await readHarnessConfig(root);
+  return config?.project?.name ?? basename(root);
+}
+
+/** El nodo de una unit: su estado real (el del fichero, no el del árbol) y, si tiene run abierto, su ronda. */
+async function unitNode(root, node, item) {
+  const status = item?.status ?? node.status;
+  const run = item?.kind === "code" && isOpenStatus(status) ? await findCodeRun(root, item.id) : null;
+  return { ref: node.work_item_id, id: node.id ?? null, title: node.title ?? item?.goal ?? node.work_item_id, status,
+    kind: item?.kind ?? null, risk: item?.risk ?? null, role: item?.assigned_role ?? null, depends_on: item?.depends_on ?? [],
+    code_run: run ? { state: run.state, round: run.round, max_rounds: run.max_rounds } : null };
+}
+
+/** El árbol de cada initiative con el avance de cada nodo y la última auditoría de cada bloque. */
+async function work(root, trees, items, audits) {
+  const lastAudit = new Map(audits.map((record) => [record.block, record.last]));
+  const initiatives = [];
+  for (const tree of trees) {
+    const phases = [];
+    for (const phase of tree.phases ?? []) {
+      const blocks = [];
+      for (const block of phase.blocks ?? []) {
+        const units = [];
+        for (const node of block.units ?? []) units.push(await unitNode(root, node, items.get(node.work_item_id)));
+        const ref = `${tree.id}/${block.id}`;
+        blocks.push({ id: block.id, ref, title: block.title ?? block.id, status: block.status, progress: progressOf(units),
+          audit: lastAudit.get(ref) ?? null, units });
+      }
+      const units = blocks.flatMap((block) => block.units);
+      phases.push({ id: phase.id, kind: phase.kind ?? null, title: phase.title ?? phase.id, status: phase.status, progress: progressOf(units), blocks });
+    }
+    const units = phases.flatMap((phase) => phase.blocks.flatMap((block) => block.units));
+    initiatives.push({ id: tree.id, title: tree.title ?? tree.id, status: tree.status, progress: progressOf(units), phases });
+  }
+  const all = initiatives.flatMap((initiative) => initiative.phases.flatMap((phase) => phase.blocks.flatMap((block) => block.units)));
+  const totals = Object.fromEntries(UNIT_STATUSES.map((status) => [status, all.filter((unit) => unit.status === status).length]));
+  const known = new Set(all.map((unit) => unit.ref));
+  const edges = all.flatMap((unit) => unit.depends_on.filter((to) => known.has(to)).map((to) => ({ from: unit.ref, to })));
+  return { totals, progress: progressOf(all), initiatives, edges };
+}
+
+/** Las fases de cada initiative en su orden, y dónde está el trabajo activo. */
+function flow(workView, active) {
+  const kinds = Object.entries(PHASE_KINDS).map(([kind, value]) => ({ kind, purpose: value.purpose }));
+  const initiatives = workView.initiatives.map((initiative) => ({ id: initiative.id, title: initiative.title, status: initiative.status,
+    phases: initiative.phases.map((phase) => ({ id: phase.id, kind: phase.kind, title: phase.title, status: phase.status, progress: phase.progress })) }));
+  const placement = active?.placement ?? null;
+  const phase = placement ? workView.initiatives.find((entry) => entry.id === placement.initiative)?.phases.find((entry) => entry.id === placement.phase) : null;
+  return { kinds, initiatives, current: placement ? { initiative: placement.initiative, phase: placement.phase, kind: phase?.kind ?? null } : null };
+}
+
+async function auditRecords(root) {
+  const records = [];
+  for (const ref of await recordedBlocks(root)) {
+    const record = await readBlockRecord(root, ref);
+    const entries = record.entries.map((entry) => ({ kind: entry.kind, at: entry.at ?? null, verdict: entry.verdict ?? null,
+      actor: entry.auditor ?? entry.agent_id ?? null, culprits: entry.culprits ?? (entry.culprit ? [entry.culprit] : []),
+      ...(entry.kind === "deploy" ? { passed: entry.passed ?? null } : {}) }));
+    records.push({ block: ref, last: entries.filter((entry) => entry.kind === "audit").at(-1) ?? null, entries,
+      follow_ups: record.follow_ups.length });
+  }
+  return records;
+}
+
+function agents(delegations, live, metrics) {
+  const shown = delegations.map((delegation) => ({ id: delegation.delegation_id, role: delegation.to_role, agent_id: delegation.agent_id ?? null,
+    unit: delegation.work_item_id ?? null, block: delegation.block ?? null, units: delegation.work_item_ids ?? [],
+    planning_context: delegation.planning_context ?? null, objective: delegation.objective ?? null, model: delegation.model ?? null,
+    effort: delegation.effort ?? null, status: delegation.status, dispatched_at: delegation.dispatched_at ?? null,
+    completed_at: delegation.completed_at ?? null }))
+    .sort((left, right) => String(left.dispatched_at).localeCompare(String(right.dispatched_at)));
+  return { delegations: shown, live, metrics: { total: metrics.total, by_role: metrics.by_role } };
+}
+
+/** Las preguntas pendientes con sus opciones y la fecha en que se abrieron, por initiative, con el comando que las responde. */
+async function gate(root) {
+  const listed = await listHumanGates({ project: root });
+  const initiatives = [];
+  for (const entry of listed.initiatives) {
+    const stored = new Map(((await readHumanGate(root, entry.initiative_id))?.questions ?? []).map((question) => [question.id, question]));
+    initiatives.push({ initiative_id: entry.initiative_id, answer: entry.answer, questions: entry.questions.map((question) => {
+      const full = stored.get(question.id) ?? {};
+      return { ...question, options: (full.options ?? []).map((option) => ({ label: option.label, description: option.description ?? null })),
+        recommended: full.recommended ?? null, multi_select: full.multi_select === true, opened_at: full.opened_at ?? null };
+    }) });
+  }
+  return { pending: listed.pending, initiatives };
+}
+
+async function exploration(root) {
+  const [state, runs, findings] = await Promise.all([explorationGate(root), readRuns(root), listExplorationFindings(root)]);
+  const shown = findings.map((finding) => ({ id: finding.id, run: finding.run ?? null, dimension: finding.dimension ?? null, category: finding.category ?? null,
+    class: finding.class ?? null, severity: finding.severity ?? null, title: finding.title ?? null, impact: finding.impact ?? null,
+    action: finding.action ?? null, decision: finding.decision ?? null, recorded_at: finding.recorded_at ?? null }));
+  const bySeverity = Object.fromEntries(FINDING_SEVERITIES.map((severity) => [severity, shown.filter((finding) => finding.severity === severity).length]));
+  return { state, runs, findings: shown, by_severity: bySeverity };
+}
+
+/** El modelo entero. Cada lector es el del comando que muestra ese dato; nada se escribe. */
+export async function projectView(project = ".", { now = new Date() } = {}) {
+  const root = await resolveProject(project);
+  const [name, next, { trees, items }, delegations, live, metrics, audits, gateView, explorationView, deploy, memory] = await Promise.all([
+    projectName(root), nextAction({ project: root }), initiativeTrees(root), listDelegations(root), allLiveSubagents(root),
+    summarizeSubagentMetrics({ project: root }), auditRecords(root), gate(root), exploration(root), readDeployState(root), memoryStatus({ project: root }),
+  ]);
+  const workView = await work(root, trees, items, audits);
+  const sections = {
+    now: { next: next.next ?? null, active: next.active ?? null, in_flight: next.in_flight ?? [], blockers: next.blockers ?? [],
+      blocks: next.blocks ?? [], live, signals: { blockers: (next.blockers ?? []).length, human_gate: gateView.pending,
+        deploy: deploy.last?.status ?? (deploy.pending.length ? "PENDING" : null) } },
+    flow: flow(workView, next.active),
+    work: workView,
+    agents: agents(delegations, live, metrics),
+    audits,
+    gate: gateView,
+    exploration: explorationView,
+    deploy,
+    memory: { entries: memory.entries, budget: memory.budget },
+  };
+  const sectionHash = Object.fromEntries(VIEW_SECTIONS.map((section) => [section, sha256(JSON.stringify(sections[section]))]));
+  return { schema_version: VIEW_SCHEMA_VERSION, generated_at: now.toISOString(), project: { name, root }, ...sections, section_hash: sectionHash };
+}
