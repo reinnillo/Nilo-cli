@@ -1,0 +1,63 @@
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { escapeHtml } from "#view/markdown";
+
+/**
+ * El frontend de la vista (18.1.0): CSS y JS de navegador en `assets/view/`,
+ * sin dependencias ni paso de compilación. Los JS no usan `import`: se
+ * concatenan en este orden dentro de una sola función, y ese mismo resultado es
+ * el que sirve `nilo view` y el que incrusta `--export`. Una sola vía.
+ */
+
+const ASSETS = fileURLToPath(new URL("../../assets/view/", import.meta.url));
+
+export const UI_STYLES = Object.freeze(["tokens.css", "base.css", "components.css", "views.css"]);
+export const UI_SCRIPTS = Object.freeze(["format.js", "dom.js", "source.js", "views/now.js", "views/work.js", "views/agents.js",
+  "views/activity.js", "views/decisions.js", "views/files.js", "main.js"]);
+
+async function concatenated(directory, names) {
+  const parts = [];
+  for (const name of names) parts.push(`/* ${name} */\n${await readFile(`${ASSETS}${directory}/${name}`, "utf8")}`);
+  return parts.join("\n");
+}
+
+/** El CSS y el JS del frontend, cada uno en una pieza. */
+export async function uiBundle() {
+  const [styles, scripts] = await Promise.all([concatenated("styles", UI_STYLES), concatenated("js", UI_SCRIPTS)]);
+  return { styles, script: `(() => {\n"use strict";\n${scripts}\n})();\n` };
+}
+
+const BACKSLASH = String.fromCharCode(92);
+// `<` cerraría el <script>; U+2028 y U+2029 son saltos de línea para JavaScript.
+const UNSAFE_IN_SCRIPT = new RegExp(`[<${String.fromCharCode(0x2028, 0x2029)}]`, "g");
+
+/** JSON que se puede incrustar en `<script type="application/json">` sin cerrarlo: esos caracteres van como escapes. */
+export function embeddableJson(value) {
+  return JSON.stringify(value).replace(UNSAFE_IN_SCRIPT, (char) => `${BACKSLASH}u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+/**
+ * La página: con `inline`, el CSS, el JS y los datos van dentro (la copia que se
+ * comparte); sin él, la página los pide al servidor.
+ */
+export function renderShell({ title, inline = null }) {
+  const head = inline ? `<style>${inline.styles}</style>` : '<link rel="stylesheet" href="/app.css">';
+  const body = inline
+    ? `<script id="nilo-data" type="application/json">${embeddableJson(inline.data)}</script><script>${inline.script.replace(/<\/script/gi, "<\\/script")}</script>`
+    : '<script src="/app.js" defer></script>';
+  return `<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>${escapeHtml(title)}</title>
+${head}
+</head>
+<body>
+<div id="app" aria-busy="true"><p class="boot">Cargando el estado de Nilo…</p></div>
+${body}
+</body>
+</html>
+`;
+}

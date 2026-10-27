@@ -17,6 +17,9 @@ import { configureDeploy, runDeploy } from "#execution/deploy";
 import { credentialsHook } from "#agents/caller-identity";
 import { absenceReport, autonomyHook } from "#agents/relay";
 import { projectView } from "#view/project-view";
+import { startViewServer } from "#view/server";
+import { openInBrowser } from "#view/browser";
+import { clearView, openView, registerView } from "#runtime/view-registry";
 import { configureAutonomy } from "#agents/relay-state";
 import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { trackSubagent } from "#runtime/live-subagents";
@@ -200,6 +203,9 @@ Uso:
     Anota la initiative que llevo al flujo una mejora aprobada, o la vuelta atras que dejo su limpieza.
   nilo explore:findings [--project PATH]
     Los hallazgos registrados, por numero.
+  nilo view [--port N] [--no-open] [--project PATH]
+    Abre en el navegador una pagina local con lo que hace Nilo, en que punto del flujo esta y que espera del
+    propietario. Solo escucha en 127.0.0.1 y no escribe nada; si ya hay una abierta, abre esa. Ctrl+C la cierra.
   nilo view --json [--project PATH]
     El estado del proyecto para su propietario en un solo modelo: que hace Nilo ahora, el flujo, el arbol con su avance,
     agentes, auditorias, Human-Gate, exploracion, despliegue y memoria. No escribe nada.
@@ -504,7 +510,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   // reanclar justo entonces.
   "--renew-claim": "renewClaim",
   "--help": "help", "-h": "help",
-  "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json",
+  "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen",
   "--on": "on", "--off": "off", "--remove": "remove",
 });
 
@@ -732,6 +738,7 @@ function parseArgs(args) {
     else if (arg === "--note") options.note = args[++index];
     else if (arg === "--decision") options.decision = args[++index];
     else if (arg === "--context-tokens") options.contextTokens = Number(args[++index]);
+    else if (arg === "--port") options.port = Number(args[++index]);
     else if (arg === "--context-limit") options.contextLimit = Number(args[++index]);
     else if (arg === "--transcript") options.transcriptPath = args[++index];
     else if (arg === "--presence-minutes") options.presenceMinutes = Number(args[++index]);
@@ -984,6 +991,23 @@ function printJson(value) {
   else console.log(JSON.stringify(value, null, 2));
 }
 
+/**
+ * `nilo view`: abre la vista que ya hay o levanta una, la registra para que la
+ * encuentren el siguiente `nilo view` y `next`, y la sirve hasta Ctrl+C.
+ */
+async function serveView(options) {
+  const root = await resolveProject(options.project ?? ".");
+  const open = async (url) => (options.noOpen ? { opened: false, reason: "--no-open" } : openInBrowser(url));
+  const existing = await openView(root);
+  if (existing) { printJson({ url: existing.url, reused: true, pid: existing.pid, browser: await open(existing.url) }); return; }
+  const view = await startViewServer({ project: root, port: Number.isInteger(options.port) ? options.port : null });
+  await registerView(root, { url: view.url });
+  printJson({ url: view.url, reused: false, stop: "Ctrl+C cierra la vista", browser: await open(view.url) });
+  await new Promise((resolve) => { process.once("SIGINT", resolve); process.once("SIGTERM", resolve); });
+  await view.close();
+  await clearView(root);
+}
+
 // Las entradas de la capa de código son ficheros JSON del propio proyecto: se
 // resuelven con las mismas reglas que el resto de rutas de la CLI.
 async function readProjectJson(project, path, label) {
@@ -1132,7 +1156,11 @@ export async function runCli(args) {
   if (command === "scm:status") { printJson(await scmStatus(options)); return; }
   if (command === "scm:commit") { printJson(await scmCommit(options)); return; }
   if (command === "report") { printJson(await absenceReport({ project: options.project })); return; }
-  if (command === "view" && options.json) { printJson(await projectView(options.project)); return; }
+  if (command === "view") {
+    if (options.json) { printJson(await projectView(options.project)); return; }
+    await serveView(options);
+    return;
+  }
   if (command === "agents:autonomy") {
     printJson(await configureAutonomy({ project: options.project, enabled: options.on ? true : options.off ? false : undefined,
       presenceMinutes: options.presenceMinutes }));
