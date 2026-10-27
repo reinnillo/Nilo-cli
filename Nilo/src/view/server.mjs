@@ -3,6 +3,7 @@ import { resolveProject } from "#core/paths";
 import { projectActivity } from "#view/activity";
 import { renderShell, uiBundle } from "#view/bundle";
 import { niloFiles, readNiloFile } from "#view/files";
+import { startLive } from "#view/live";
 import { projectView } from "#view/project-view";
 
 /**
@@ -89,10 +90,11 @@ async function listen(server, host, port) {
  * Levanta la vista. Sin `port`, prueba desde el preferido y, si están ocupados,
  * toma uno libre; con `port`, ése o falla.
  */
-export async function startViewServer({ project = ".", host = "127.0.0.1", port = null, routes = {} } = {}) {
+export async function startViewServer({ project = ".", host = "127.0.0.1", port = null, live = true, onRebuild } = {}) {
   if (!LOOPBACK_HOSTS.has(host)) throw new Error(`VIEW-LOOPBACK-REQUIRED: la vista sólo escucha en 127.0.0.1 o ::1, no en ${host}`);
   const root = await resolveProject(project);
-  const { handler, listening } = viewHandler(root, { routes });
+  const channel = live ? await startLive(root, { onRebuild }) : null;
+  const { handler, listening } = viewHandler(root, { routes: channel ? { "/api/events": channel.connect } : {} });
   const server = createServer(handler);
   const candidates = port !== null ? [port] : [...Array.from({ length: PORT_ATTEMPTS }, (_, index) => PREFERRED_PORT + index), 0];
   for (const [index, candidate] of candidates.entries()) {
@@ -102,9 +104,12 @@ export async function startViewServer({ project = ".", host = "127.0.0.1", port 
   }
   const { port: bound } = server.address();
   listening(host, bound);
-  const close = () => new Promise((resolve, reject) => {
-    server.closeAllConnections?.();
-    server.close((error) => (error ? reject(error) : resolve()));
-  });
-  return { root, server, url: `http://${hostOf(host)}:${bound}/`, close };
+  const close = async () => {
+    await channel?.close();
+    await new Promise((resolve, reject) => {
+      server.closeAllConnections?.();
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
+  };
+  return { root, server, url: `http://${hostOf(host)}:${bound}/`, close, live: channel };
 }

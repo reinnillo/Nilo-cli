@@ -19,9 +19,19 @@ import { SECURITY_HEADERS, startViewServer } from "#view/server";
 
 const bin = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
 
-async function installed(t) {
+/**
+ * La limpieza de una prueba, de lo último abierto a lo primero: el servidor
+ * observa el proyecto, y en Windows un directorio observado no se borra.
+ */
+function teardown(t) {
+  const steps = [];
+  t.after(async () => { for (const step of steps.reverse()) await step(); });
+  return (step) => steps.push(step);
+}
+
+async function installed(t, defer = teardown(t)) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-servidor-"));
-  t.after(() => rm(parent, { recursive: true, force: true }));
+  defer(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, "proyecto");
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Servidor" }));
@@ -29,9 +39,10 @@ async function installed(t) {
 }
 
 async function served(t) {
-  const root = await installed(t);
+  const defer = teardown(t);
+  const root = await installed(t, defer);
   const view = await startViewServer({ project: root, port: 0 });
-  t.after(() => view.close());
+  defer(() => view.close());
   return { root, view, port: new URL(view.url).port };
 }
 
@@ -122,9 +133,12 @@ function firstJson(child) {
 }
 
 test("nilo view sirve la página y la registra, y un segundo nilo view abre la misma", async (t) => {
-  const root = await installed(t);
+  const defer = teardown(t);
+  const root = await installed(t, defer);
   const child = spawn(process.execPath, [bin, "view", "--no-open", "--port", "0", "--project", root], { stdio: ["ignore", "pipe", "pipe"] });
-  t.after(() => child.kill());
+  const stopped = new Promise((resolve) => { child.once("exit", resolve); });
+  const stop = async () => { if (child.exitCode === null) child.kill(); await stopped; };
+  defer(stop);
   const first = await firstJson(child);
   assert.equal(first.reused, false);
   assert.match(first.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
