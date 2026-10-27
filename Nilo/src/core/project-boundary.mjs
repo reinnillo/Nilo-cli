@@ -1,3 +1,4 @@
+import { existsSync, readdirSync } from "node:fs";
 import { access } from "node:fs/promises";
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 
@@ -53,6 +54,47 @@ export const REPO_MARKERS = [".git", INSTALLATION_MARKER];
  */
 export const SKIP_DIRECTORIES = new Set([".git", ".Nilo", ".claude", ".codex", ".agents", "node_modules", ".next", ".nuxt", "dist", "build", "coverage", "vendor",
   "__pycache__", ".venv", "venv", "target", ".pytest_cache", ".output"]);
+
+/**
+ * Lo que impide listar un directorio sin que sea un fallo de Nilo: no tiene
+ * permiso de lectura (el volumen de datos de otro servicio, #89) o desapareció
+ * mientras se recorría. Como `git status`, se salta; cualquier otro error sube.
+ */
+const UNLISTABLE = new Set(["EACCES", "EPERM", "ENOENT"]);
+
+/**
+ * El contenido del proyecto bajo `root` (#89, 18.0.1): sus ficheros y
+ * directorios, relativos con `/` y ordenados. Es el único recorrido de lo que
+ * mide Nilo —el grafo de paquetes, la instantánea sin git, los repos anidados—:
+ * salta `SKIP_DIRECTORIES`, no entra en un directorio con alguno de los
+ * marcadores de `stopAt` (por defecto, otra instalación, que mide lo suyo) y
+ * salta lo que no se puede listar.
+ */
+export function projectTree(root, { stopAt = [INSTALLATION_MARKER] } = {}) {
+  const files = [];
+  const directories = [];
+  const queue = [""];
+  while (queue.length) {
+    const current = queue.shift();
+    let entries;
+    try {
+      entries = readdirSync(current ? join(root, current) : root, { withFileTypes: true });
+    } catch (error) {
+      if (UNLISTABLE.has(error.code)) continue;
+      throw error;
+    }
+    for (const entry of entries) {
+      const path = current ? `${current}/${entry.name}` : entry.name;
+      if (entry.isFile()) files.push(path);
+      else if (entry.isDirectory() && !SKIP_DIRECTORIES.has(entry.name)
+        && !stopAt.some((marker) => existsSync(join(root, path, marker)))) {
+        directories.push(path);
+        queue.push(path);
+      }
+    }
+  }
+  return { files: files.sort(), directories: directories.sort() };
+}
 
 /**
  * La instalación anidada bajo `root` que contiene `path` (C2, 11.0.0), o null.

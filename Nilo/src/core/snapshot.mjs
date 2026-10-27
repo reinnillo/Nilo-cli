@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { canonicalJson, sha256 } from "#core/json";
 import { withLock } from "#core/lock";
-import { REPO_MARKERS, SKIP_DIRECTORIES } from "#core/project-boundary";
+import { REPO_MARKERS, SKIP_DIRECTORIES, projectTree } from "#core/project-boundary";
 
 /**
  * Instantáneas de Nilo (S2, 12.1.0): el control de versiones de un proyecto sin
@@ -23,7 +23,7 @@ import { REPO_MARKERS, SKIP_DIRECTORIES } from "#core/project-boundary";
  *
  * Se mide lo que hay bajo la raíz salvo `SKIP_DIRECTORIES` y los repos anidados:
  * uno con su git lo mide su proveedor (`#core/scm`, U2 de 16.0.0), y uno con su
- * Nilo es otra instalación.
+ * Nilo es otra instalación. Lo que no se puede leer, tampoco (`projectTree`).
  */
 
 const SCHEMA_VERSION = "1.0.0";
@@ -61,18 +61,7 @@ export function excludedFromSnapshot(root, path) {
 
 /** Los ficheros que mide una instantánea, relativos a la raíz y ordenados. */
 function projectFiles(root) {
-  const found = [];
-  const queue = [""];
-  while (queue.length) {
-    const current = queue.shift();
-    for (const entry of readdirSync(current ? join(root, current) : root, { withFileTypes: true })) {
-      const path = current ? `${current}/${entry.name}` : entry.name;
-      if (entry.isFile()) found.push(path);
-      else if (entry.isDirectory() && !SKIP_DIRECTORIES.has(entry.name)
-        && !REPO_MARKERS.some((marker) => existsSync(join(root, path, marker)))) queue.push(path);
-    }
-  }
-  return found.sort();
+  return projectTree(root, { stopAt: REPO_MARKERS }).files;
 }
 
 /**

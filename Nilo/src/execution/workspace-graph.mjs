@@ -1,23 +1,15 @@
-import { readdir, readFile } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { readFile } from "node:fs/promises";
+import { dirname, join, posix, relative } from "node:path";
 import { exists } from "#core/paths";
 import { readJson, sha256 } from "#core/json";
+import { projectTree } from "#core/project-boundary";
 
-const SKIP = new Set([".git", ".Nilo", "node_modules", ".next", "dist", "build", "coverage"]);
 const LOCKFILES = ["pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock", "bun.lockb"];
 const TOOLCHAIN_FILES = ["pnpm-workspace.yaml", "turbo.json", "nx.json", "tsconfig.json"];
 
-async function packageFiles(root) {
-  const found = [];
-  const queue = [root];
-  while (queue.length) {
-    const directory = queue.shift();
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
-      if (entry.isDirectory() && !SKIP.has(entry.name)) queue.push(join(directory, entry.name));
-      if (entry.isFile() && entry.name === "package.json") found.push(join(directory, entry.name));
-    }
-  }
-  return found.sort();
+/** Los `package.json` del contenido del proyecto (`projectTree`). */
+function packageFiles(root) {
+  return projectTree(root).files.filter((path) => posix.basename(path) === "package.json").map((path) => join(root, path));
 }
 
 async function fileFingerprint(path) {
@@ -26,7 +18,7 @@ async function fileFingerprint(path) {
 }
 
 export async function buildWorkspaceGraph(root) {
-  const files = await packageFiles(root);
+  const files = packageFiles(root);
   const packages = [];
   for (const file of files) {
     let manifest;

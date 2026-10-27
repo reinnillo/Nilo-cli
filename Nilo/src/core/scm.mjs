@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { SKIP_DIRECTORIES } from "#core/project-boundary";
+import { projectTree } from "#core/project-boundary";
 import { blobAt, candidate, changedPaths, git, gitResult, hashWorkingFile, isAncestor, workingTreePaths } from "#core/git";
 import { commitSnapshot, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotLineage,
   workingHash, workingManifest } from "#core/snapshot";
@@ -213,25 +213,11 @@ function rootProvider(root) {
 /**
  * Los repos git anidados bajo `root` (U2, 16.0.0), por su ruta relativa y en
  * orden: cada directorio con `.git` debajo de la raíz, también dentro de otro
- * repo anidado. No se baja a lo que no es contenido (`SKIP_DIRECTORIES`), ni a
- * una instalación anidada (`.Nilo/config.json`), que mide la suya.
+ * repo anidado, en el contenido del proyecto (`projectTree`): no en una
+ * instalación anidada, que mide la suya.
  */
 function nestedRepositories(root) {
-  const found = [];
-  const queue = [""];
-  while (queue.length) {
-    const current = queue.shift();
-    let entries;
-    try { entries = readdirSync(current ? join(root, current) : root, { withFileTypes: true }); } catch { continue; }
-    for (const entry of entries) {
-      if (!entry.isDirectory() || SKIP_DIRECTORIES.has(entry.name)) continue;
-      const path = current ? `${current}/${entry.name}` : entry.name;
-      if (existsSync(join(root, path, ".Nilo", "config.json"))) continue;
-      if (existsSync(join(root, path, ".git"))) found.push(path);
-      queue.push(path);
-    }
-  }
-  return found.sort();
+  return projectTree(root).directories.filter((path) => existsSync(join(root, path, ".git")));
 }
 
 /** Los repos de la instalación, la raíz primero: `prefix` es su ruta relativa a ella ("" la raíz). */
