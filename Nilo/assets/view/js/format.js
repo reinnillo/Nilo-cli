@@ -1,1 +1,134 @@
-// Se completa con la interfaz (I1-I7, 18.1.0).
+// Textos, estados e iconos de la vista (I1, 18.1.0). Cada estado tiene tono, icono y palabra.
+
+const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ESCAPES[char]);
+
+const ICONS = {
+  home: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>',
+  layers: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14c2.6.2 4.5 2.2 4.5 5"/>',
+  pulse: '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
+  scale: '<path d="M12 3v18"/><path d="M5 7h14"/><path d="M5 7l-3 7a3 3 0 006 0z"/><path d="M19 7l-3 7a3 3 0 006 0z"/>',
+  folder: '<path d="M3 6.5A1.5 1.5 0 014.5 5H9l2 2h8.5A1.5 1.5 0 0121 8.5v9a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 17.5z"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  play: '<circle cx="12" cy="12" r="8.5"/><path d="M10 8.5l5 3.5-5 3.5z"/>',
+  circle: '<circle cx="12" cy="12" r="8"/>',
+  block: '<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>',
+  minus: '<circle cx="12" cy="12" r="8.5"/><path d="M8 12h8"/>',
+  alert: '<path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5"/><path d="M12 17.5v.5"/>',
+  question: '<circle cx="12" cy="12" r="8.5"/><path d="M9.5 9.5a2.5 2.5 0 114 2c-1 .7-1.5 1.2-1.5 2.5"/><path d="M12 17v.5"/>',
+  rocket: '<path d="M12 15l-3-3c1.5-4.5 4.5-7.5 10-8-.5 5.5-3.5 8.5-7 11z"/><path d="M9 12l-3.5.5L4 15l4 1"/><path d="M12 15l-.5 3.5L9 20l-1-4"/>',
+  shield: '<path d="M12 3l7.5 3v6c0 4.5-3.3 7.8-7.5 9-4.2-1.2-7.5-4.5-7.5-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
+  bug: '<rect x="7" y="8" width="10" height="12" rx="5"/><path d="M12 8V5"/><path d="M4 13h3M17 13h3M5 8l2.5 2M19 8l-2.5 2M5 19l2.5-2M19 19l-2.5-2"/>',
+  map: '<path d="M9 4L3 6.5v13.5L9 17.5l6 2.5 6-2.5V4L15 6.5z"/><path d="M9 4v13.5M15 6.5V20"/>',
+  send: '<path d="M4 12l16-8-6 16-3-6.5z"/>',
+  brain: '<path d="M9 4a3 3 0 00-3 3 3 3 0 00-2 5 3 3 0 002 5 3 3 0 006 0V4.5A1 1 0 0011 4z"/><path d="M15 4a3 3 0 013 3 3 3 0 012 5 3 3 0 01-2 5 3 3 0 01-6 0"/>',
+  compass: '<circle cx="12" cy="12" r="8.5"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
+  file: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5.5A1.5 1.5 0 0014.5 4h-9A1.5 1.5 0 004 5.5v9A1.5 1.5 0 005.5 16H8"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  moon: '<path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  chevron: '<path d="M9 6l6 6-6 6"/>',
+  star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.9z"/>',
+  refresh: '<path d="M20 11a8 8 0 00-14.5-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0014.5 4.5L20 16"/><path d="M20 20v-4h-4"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+};
+const icon = (name, extra = "") => `<svg class="icon ${extra}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] ?? ICONS.circle}</svg>`;
+
+// Estado de una unit o de un nodo del árbol.
+const UNIT_STATUS = {
+  READY: { label: "Lista", tone: "ready", icon: "circle" },
+  ACTIVE: { label: "En curso", tone: "active", icon: "play" },
+  IN_PROGRESS: { label: "En curso", tone: "active", icon: "play" },
+  AWAITING_AUDIT: { label: "Espera auditoría", tone: "waiting", icon: "clock" },
+  AWAITING_SECURITY_RETEST: { label: "Espera retest", tone: "waiting", icon: "clock" },
+  BLOCKED: { label: "Bloqueada", tone: "blocked", icon: "block" },
+  DONE: { label: "Hecha", tone: "done", icon: "check" },
+  REMOVED: { label: "Retirada", tone: "muted", icon: "minus" },
+};
+// Estado del ciclo de código de una unit.
+const RUN_STATE = {
+  PENDING: { label: "Sin empezar", tone: "ready", icon: "circle" },
+  DEVELOPING: { label: "Desarrollando", tone: "active", icon: "play" },
+  AUDITING: { label: "Auditando", tone: "waiting", icon: "shield" },
+  ESCALATED: { label: "Escalada", tone: "blocked", icon: "alert" },
+  DEBUGGING: { label: "Depurando", tone: "active", icon: "bug" },
+  COMPLETED: { label: "Completada", tone: "done", icon: "check" },
+  FAILED: { label: "Al planner", tone: "blocked", icon: "block" },
+};
+const DELEGATION_STATUS = {
+  DISPATCHED: { label: "En curso", tone: "active", icon: "play" },
+  COMPLETED: { label: "Terminada", tone: "done", icon: "check" },
+  BLOCKED: { label: "Bloqueada", tone: "blocked", icon: "block" },
+  FAILED: { label: "Fallida", tone: "blocked", icon: "alert" },
+};
+const VERDICT = {
+  PASS: { label: "PASS", tone: "done", icon: "check" },
+  FAIL: { label: "FAIL", tone: "blocked", icon: "block" },
+  BLOCKED: { label: "Sin juicio", tone: "waiting", icon: "alert" },
+};
+const PHASE_KIND = {
+  exploracion: { label: "Exploración", icon: "compass" },
+  planeacion: { label: "Planeación", icon: "map" },
+  diseno: { label: "Diseño", icon: "star" },
+  desarrollo: { label: "Desarrollo", icon: "layers" },
+  verificacion: { label: "Verificación", icon: "shield" },
+  entrega: { label: "Entrega", icon: "rocket" },
+};
+const ROLE = {
+  orchestrator: { label: "orquestador", icon: "users" },
+  planner: { label: "planner", icon: "map" },
+  developer: { label: "developer", icon: "layers" },
+  "ui-ux": { label: "ui-ux", icon: "star" },
+  auditor: { label: "auditor", icon: "shield" },
+  debugger: { label: "debugger", icon: "bug" },
+  hack: { label: "hack", icon: "alert" },
+};
+const SEVERITY = { critica: "Crítica", alta: "Alta", media: "Media", baja: "Baja" };
+
+const meta = (table, key) => table[key] ?? { label: String(key ?? "—"), tone: "muted", icon: "circle" };
+const chip = (table, key, { spin = false } = {}) => {
+  const entry = meta(table, key);
+  return `<span class="chip tone-${entry.tone}">${icon(entry.icon, spin && entry.tone === "active" ? "spin" : "")}${esc(entry.label)}</span>`;
+};
+const roleLabel = (role) => meta(ROLE, role).label;
+const kindLabel = (kind) => (kind ? meta(PHASE_KIND, kind).label : "Sin tipo");
+const toneOfUnit = (status) => meta(UNIT_STATUS, status).tone;
+
+// Tiempo
+const toDate = (iso) => (iso ? new Date(iso) : null);
+function ago(iso, now = Date.now()) {
+  const date = toDate(iso);
+  if (!date || Number.isNaN(date.getTime())) return "—";
+  const seconds = Math.round((now - date.getTime()) / 1000);
+  if (seconds < 45) return "ahora mismo";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `hace ${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `hace ${hours} h`;
+  const days = Math.round(hours / 24);
+  if (days < 30) return `hace ${days} ${days === 1 ? "día" : "días"}`;
+  return date.toLocaleDateString();
+}
+const fullDate = (iso) => (iso ? new Date(iso).toLocaleString() : "");
+const timeTag = (iso) => (iso ? `<time datetime="${esc(iso)}" title="${esc(fullDate(iso))}">${esc(ago(iso))}</time>` : "—");
+function duration(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  const minutes = Math.round(ms / 60000);
+  if (minutes < 1) return `${Math.max(1, Math.round(ms / 1000))} s`;
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours} h ${minutes % 60} min`;
+}
+const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+const percent = (part, total) => (total ? Math.round((part / total) * 100) : 0);
+function compact(number) {
+  if (!Number.isFinite(number)) return "—";
+  if (number >= 1e6) return `${(number / 1e6).toFixed(1)} M`;
+  if (number >= 1e3) return `${(number / 1e3).toFixed(1)} k`;
+  return String(number);
+}
+const tokenTotal = (tokens) => Object.values(tokens ?? {}).reduce((sum, value) => sum + (Number.isFinite(value) ? value : 0), 0);

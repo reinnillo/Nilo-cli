@@ -1,1 +1,85 @@
-/* Se completa con la interfaz (I1-I7, 18.1.0). */
+/* Base y estructura de la página (I1, 18.1.0). */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.5 var(--font);
+  overflow-x: hidden;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+code, pre, kbd { font-family: var(--mono); font-size: 0.88em; }
+h1, h2, h3, h4 { line-height: 1.25; margin: 0; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.boot { padding: 40px var(--gutter); color: var(--text-3); }
+
+/* Cabecera */
+.topbar {
+  position: sticky; top: 0; z-index: 20;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: saturate(1.4) blur(8px);
+  border-bottom: 1px solid var(--border);
+}
+.topbar-inner { max-width: 1280px; margin: 0 auto; padding: 10px var(--gutter) 0; }
+.brand { display: flex; align-items: center; gap: 12px; min-height: 36px; }
+.brand-mark {
+  width: 28px; height: 28px; border-radius: 8px; flex: none;
+  display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 14px;
+  background: linear-gradient(135deg, var(--accent), #8a5cf6);
+}
+.brand-name { font-weight: 650; font-size: 16px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brand-sub { color: var(--text-3); font-size: 13px; }
+.brand-tools { margin-left: auto; display: flex; align-items: center; gap: 8px; flex: none; }
+.live { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.live[data-state="live"] .live-dot { background: var(--done); box-shadow: 0 0 0 0 var(--done); animation: pulse 2s infinite; }
+.live[data-state="error"] .live-dot { background: var(--blocked); }
+.live[data-state="static"] .live-dot { background: var(--waiting); }
+.icon-button {
+  border: 1px solid var(--border); background: var(--surface); border-radius: 8px;
+  width: 32px; height: 32px; display: inline-grid; place-items: center; color: var(--text-2);
+}
+.icon-button:hover { background: var(--surface-2); }
+
+.tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; margin-top: 6px; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab {
+  display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
+  padding: 9px 12px 10px; border-bottom: 2px solid transparent; color: var(--text-2); font-weight: 550; font-size: 14px;
+}
+.tab:hover { color: var(--text); text-decoration: none; }
+.tab[aria-current="page"] { color: var(--text); border-bottom-color: var(--accent); }
+.tab .badge { margin-left: 2px; }
+
+main { max-width: 1280px; margin: 0 auto; padding: 20px var(--gutter) 64px; }
+.view-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 4px 0 16px; }
+.view-title h1 { font-size: 22px; }
+.view-title p { margin: 0; color: var(--text-3); }
+
+.foot { color: var(--text-3); font-size: 12.5px; margin-top: 28px; text-align: center; }
+
+@keyframes pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent); }
+  70% { box-shadow: 0 0 0 7px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+@keyframes flash { from { background: var(--accent-soft); } to { background: transparent; } }
+@keyframes stripes { to { background-position: 28px 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+@media (max-width: 640px) {
+  body { font-size: 14.5px; }
+  .brand-sub { display: none; }
+  main { padding-top: 14px; }
+}
+@media print {
+  .topbar, .brand-tools, .drawer-backdrop { display: none !important; }
+  body { background: #fff; }
+}

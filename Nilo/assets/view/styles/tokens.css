@@ -1,1 +1,82 @@
-/* Se completa con la interfaz (I1-I7, 18.1.0). */
+/* Tokens de la vista (I1, 18.1.0). Cada estado tiene color, icono y palabra: nunca sólo color. */
+:root {
+  color-scheme: light;
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --surface-2: #f0f2f5;
+  --surface-3: #e6e9ee;
+  --border: #dde1e7;
+  --text: #17202c;
+  --text-2: #4a5566;
+  --text-3: #6b7585;
+  --accent: #3a5bd9;
+  --accent-soft: #e8edfc;
+  --focus: #2f54eb;
+
+  --ready: #64748b;      --ready-soft: #eef1f5;
+  --active: #2f6fe0;     --active-soft: #e5eefc;
+  --waiting: #b26a00;    --waiting-soft: #fdf1dc;
+  --blocked: #c2321f;    --blocked-soft: #fde8e4;
+  --done: #1d7f4e;       --done-soft: #e2f4ea;
+  --muted: #8a93a0;      --muted-soft: #f0f1f3;
+
+  --sev-critica: #b4232c; --sev-alta: #d0571b; --sev-media: #b08300; --sev-baja: #5d6b7c;
+
+  --radius: 10px;
+  --radius-sm: 6px;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.08);
+  --shadow-lg: 0 10px 30px rgba(16, 24, 40, 0.18);
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --gutter: 16px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0f1318;
+    --surface: #171c23;
+    --surface-2: #1e242d;
+    --surface-3: #272e39;
+    --border: #2c3440;
+    --text: #e7ebf0;
+    --text-2: #b3bcc8;
+    --text-3: #8b95a3;
+    --accent: #7d9bff;
+    --accent-soft: #1f2a4a;
+    --focus: #8fa8ff;
+    --ready: #93a1b5;      --ready-soft: #222a35;
+    --active: #6ea2ff;     --active-soft: #1b2b47;
+    --waiting: #f0b14a;    --waiting-soft: #3a2c12;
+    --blocked: #ff7a66;    --blocked-soft: #3d1d18;
+    --done: #4fd08f;       --done-soft: #15321f;
+    --muted: #7c8693;      --muted-soft: #20262e;
+    --sev-critica: #ff6b72; --sev-alta: #ff9a5c; --sev-media: #e9c149; --sev-baja: #9aa7b8;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f1318;
+  --surface: #171c23;
+  --surface-2: #1e242d;
+  --surface-3: #272e39;
+  --border: #2c3440;
+  --text: #e7ebf0;
+  --text-2: #b3bcc8;
+  --text-3: #8b95a3;
+  --accent: #7d9bff;
+  --accent-soft: #1f2a4a;
+  --focus: #8fa8ff;
+  --ready: #93a1b5;      --ready-soft: #222a35;
+  --active: #6ea2ff;     --active-soft: #1b2b47;
+  --waiting: #f0b14a;    --waiting-soft: #3a2c12;
+  --blocked: #ff7a66;    --blocked-soft: #3d1d18;
+  --done: #4fd08f;       --done-soft: #15321f;
+  --muted: #7c8693;      --muted-soft: #20262e;
+  --sev-critica: #ff6b72; --sev-alta: #ff9a5c; --sev-media: #e9c149; --sev-baja: #9aa7b8;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55);
+}

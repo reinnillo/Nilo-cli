@@ -1,6 +1,168 @@
-// Arranque mínimo hasta la interfaz (I1, 18.1.0): el nombre del proyecto y el siguiente paso.
+// Arranque de la vista (I1, 18.1.0): cabecera, pestañas, rutas por hash, en vivo, tema y teclado.
+
+const ROUTES = [
+  { id: "ahora", label: "Ahora", icon: "home", view: () => NowView },
+  { id: "trabajo", label: "Trabajo", icon: "layers", view: () => WorkView },
+  { id: "agentes", label: "Agentes", icon: "users", view: () => AgentsView },
+  { id: "actividad", label: "Actividad", icon: "pulse", view: () => ActivityView },
+  { id: "decisiones", label: "Decisiones", icon: "scale", view: () => DecisionsView },
+  { id: "ficheros", label: "Ficheros", icon: "folder", view: () => FilesView },
+];
+
 const app = document.getElementById("app");
-fetch("/api/view").then((response) => response.json()).then((view) => {
+const source = createSource();
+const state = { view: null, activity: [], files: null, liveState: source.live ? "connecting" : "static", lastVisit: memory.get("visit"), error: null };
+memory.set("visit", new Date().toISOString());
+
+function route() {
+  const [path, query = ""] = location.hash.replace(/^#\/?/, "").split("?");
+  const found = ROUTES.find((entry) => entry.id === path) ?? ROUTES[0];
+  return { ...found, params: new URLSearchParams(query) };
+}
+
+/** Cambia la ruta conservando los parámetros que no se tocan. */
+function navigate(id, params = {}) {
+  const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value !== null && value !== undefined && value !== ""));
+  location.hash = `#/${id}${query.toString() ? `?${query}` : ""}`;
+}
+
+const context = () => ({ ...state, route: route(), source, navigate, isNew: (iso) => Boolean(state.lastVisit && iso && iso > state.lastVisit) });
+
+function badges() {
+  const view = state.view;
+  if (!view) return {};
+  const open = view.agents.delegations.filter((delegation) => delegation.status === "DISPATCHED").length;
+  const fresh = state.activity.filter((entry) => state.lastVisit && entry.at > state.lastVisit).length;
+  return {
+    ahora: view.now.signals.blockers ? { value: view.now.signals.blockers, tone: "blocked" } : null,
+    agentes: open ? { value: open, tone: "active" } : null,
+    actividad: fresh ? { value: fresh, tone: "accent" } : null,
+    decisiones: view.gate.pending ? { value: view.gate.pending, tone: "waiting" } : null,
+  };
+}
+
+function shell() {
+  const view = state.view;
+  const current = route();
+  const marks = badges();
+  const live = source.live
+    ? { live: "En vivo", connecting: "Conectando…", error: "Sin conexión" }[state.liveState]
+    : `Copia del ${fullDate(source.exportedAt)}`;
+  return `<header class="topbar"><div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">N</span>
+        <span class="brand-name">${esc(view?.project.name ?? "Nilo")}</span>
+        <span class="brand-sub">${view ? `estado de ${timeTag(view.generated_at)}` : ""}</span>
+        <span class="brand-tools">
+          <span class="live" data-state="${source.live ? state.liveState : "static"}"><span class="live-dot"></span>${esc(live)}</span>
+          ${source.live ? `<button class="icon-button" type="button" data-action="refresh" aria-label="Actualizar ahora" title="Actualizar ahora">${icon("refresh")}</button>` : ""}
+          <button class="icon-button" type="button" data-action="theme" aria-label="Cambiar tema claro u oscuro" title="Tema">${icon(darkTheme() ? "sun" : "moon")}</button>
+        </span>
+      </div>
+      <nav class="tabs" aria-label="Secciones">${ROUTES.map((entry, index) => {
+        const mark = marks[entry.id];
+        return `<a class="tab" href="#/${entry.id}" ${entry.id === current.id ? 'aria-current="page"' : ""} title="${esc(entry.label)} (${index + 1})">${icon(entry.icon)}${esc(entry.label)}${mark ? `<span class="badge tone-${mark.tone}">${mark.value}</span>` : ""}</a>`;
+      }).join("")}</nav>
+    </div></header>
+    <main id="main" tabindex="-1"></main>`;
+}
+
+let mounted = false;
+function render({ changed = [] } = {}) {
+  if (!state.view) {
+    setHtml(app, state.error ? `<main><div class="empty">${icon("alert")} No se pudo leer el estado: ${esc(state.error)}</div></main>` : '<p class="boot">Cargando el estado de Nilo…</p>');
+    return;
+  }
+  const scroll = scrollY;
+  const open = new Set($$("details[data-key][open]").map((node) => node.dataset.key));
+  const closed = new Set($$("details[data-key]:not([open])").map((node) => node.dataset.key));
+  setHtml(app, shell());
   app.removeAttribute("aria-busy");
-  app.textContent = `${view.project.name}: ${view.now.next?.do ?? ""}`;
-});
+  const current = route();
+  const view = current.view();
+  const main = $("#main");
+  setHtml(main, view.render(context()));
+  for (const node of $$("details[data-key]", main)) {
+    if (open.has(node.dataset.key)) node.open = true;
+    if (closed.has(node.dataset.key)) node.open = false;
+  }
+  view.mount?.(main, context());
+  for (const section of changed) for (const node of $$(`[data-section~="${section}"]`, main)) node.classList.add("flash");
+  if (mounted) scrollTo(0, scroll);
+  mounted = true;
+}
+
+async function load({ view = true, activity = true } = {}) {
+  try {
+    const [nextView, nextActivity] = await Promise.all([view ? source.view() : state.view, activity ? source.activity() : state.activity]);
+    state.view = nextView;
+    state.activity = nextActivity;
+    if (route().id === "ficheros" && view) state.files = await source.files();
+    state.error = null;
+  } catch (error) {
+    state.error = error.message;
+  }
+}
+
+function connect() {
+  const events = source.events();
+  if (!events) return;
+  events.addEventListener("ready", () => { state.liveState = "live"; render(); });
+  events.addEventListener("update", async (event) => {
+    const { sections } = JSON.parse(event.data);
+    const modelChanged = sections.some((section) => section !== "activity");
+    await load({ view: modelChanged, activity: sections.includes("activity") });
+    render({ changed: sections });
+  });
+  events.addEventListener("build-error", (event) => { state.error = JSON.parse(event.data).message; });
+  events.onerror = () => { state.liveState = "error"; render(); };
+}
+
+/** El tema que se ve: el elegido a mano o, si no, el del sistema. */
+const darkTheme = () => {
+  const chosen = document.documentElement.dataset.theme;
+  return chosen ? chosen === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+};
+
+function toggleTheme() {
+  const root = document.documentElement;
+  root.dataset.theme = darkTheme() ? "light" : "dark";
+  memory.set("theme", root.dataset.theme);
+  render();
+}
+
+function bindGlobal() {
+  document.addEventListener("click", async (event) => {
+    const copy = event.target.closest("[data-copy]");
+    if (copy) { event.preventDefault(); await copyText(copy.dataset.copy, copy.parentElement.querySelector("code")); return; }
+    const action = event.target.closest("[data-action]")?.dataset.action;
+    if (action === "theme") toggleTheme();
+    if (action === "refresh") { await load(); render(); }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? "");
+    if (event.key === "Escape") { document.activeElement?.blur?.(); route().view().escape?.(context()); return; }
+    if (typing) return;
+    if (/^[1-6]$/.test(event.key)) { navigate(ROUTES[Number(event.key) - 1].id); event.preventDefault(); }
+    if (event.key === "/") { const search = $("main .search"); if (search) { search.focus(); event.preventDefault(); } }
+  });
+  addEventListener("hashchange", async () => {
+    if (route().id === "ficheros" && !state.files) state.files = await source.files().catch(() => []);
+    render();
+    if (!route().params.toString()) scrollTo(0, 0);
+  });
+  // Los «hace x min» se mueven solos.
+  setInterval(() => { for (const node of $$("time[datetime]")) node.textContent = ago(node.getAttribute("datetime")); }, 30_000);
+  bindTips(document.body);
+}
+
+(async () => {
+  const theme = memory.get("theme");
+  if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
+  bindGlobal();
+  render();
+  await load();
+  render();
+  connect();
+})();
