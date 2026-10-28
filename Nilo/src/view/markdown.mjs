@@ -130,7 +130,8 @@ function table(lines, start) {
   const rows = [];
   let index = start + 2;
   while (index < lines.length && lines[index].trim().startsWith("|")) { rows.push(cells(lines[index])); index += 1; }
-  const cell = (tag, value, column) => `<${tag}${align[column] ? ` style="text-align:${align[column]}"` : ""}>${inline(value ?? "")}</${tag}>`;
+  // Alineación por clase: la CSP de la vista no admite estilos en línea.
+  const cell = (tag, value, column) => `<${tag}${align[column] ? ` class="md-${align[column]}"` : ""}>${inline(value ?? "")}</${tag}>`;
   return { html: `<div class="md-table"><table><thead><tr>${head.map((value, column) => cell("th", value, column)).join("")}</tr></thead>`
     + `<tbody>${rows.map((row) => `<tr>${head.map((_, column) => cell("td", row[column], column)).join("")}</tr>`).join("")}</tbody></table></div>`, next: index };
 }

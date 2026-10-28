@@ -70,7 +70,8 @@ test("listas anidadas con continuación, listas de tareas, tablas alineadas, cit
     "- [x] hecho", "", "| a | b |", "|:--|--:|", "| 1 | 2 |", "", "> cita"].join("\n"));
   assert.match(html, /<dl class="md-front"><dt>name<\/dt><dd>x<\/dd><dt>metadata<\/dt><dd>type: project<\/dd><\/dl>/);
   assert.match(html, /<ol><li>Uno sigue<\/li><li>Dos<ul><li>a<\/li><li>b<\/li><\/ul><\/li><\/ol><ul><li class="md-task"><input type="checkbox" disabled checked> hecho<\/li><\/ul>/);
-  assert.match(html, /<th>a<\/th><th style="text-align:right">b<\/th>/);
+  assert.match(html, /<th>a<\/th><th class="md-right">b<\/th>/);
+  assert.doesNotMatch(html, /style=/, "sin estilos en línea: la CSP de la vista no los admite");
   assert.match(html, /<blockquote><p>cita<\/p><\/blockquote>/);
 });
 
