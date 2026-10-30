@@ -129,3 +129,42 @@
 .mini-timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .mini-timeline li { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; }
 .unit-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.35; }
+
+/* Agentes */
+.lanes { display: grid; gap: 8px; }
+.lane { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px; align-items: center; }
+.lane-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13.5px; color: var(--text-2); }
+.lane-track { position: relative; height: 30px; background: var(--surface-2); border-radius: 8px; }
+.bar {
+  position: absolute; top: 4px; bottom: 4px; min-width: 6px; border-radius: 6px; overflow: hidden;
+  background: var(--tone); color: #fff; font-size: 11.5px; font-weight: 600; padding: 0 6px; display: flex; align-items: center;
+}
+.bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar:hover { text-decoration: none; filter: brightness(1.08); box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--tone); }
+.bar.open {
+  background-image: repeating-linear-gradient(-45deg, rgba(255,255,255,0.18) 0 7px, transparent 7px 14px);
+  background-size: 28px 100%; animation: stripes 1s linear infinite;
+}
+.lane.axis .lane-track { background: none; height: 22px; border-top: 1px solid var(--border); border-radius: 0; }
+.tick { position: absolute; top: 4px; transform: translateX(-50%); font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
+.tick:first-child { transform: none; }
+.tick:nth-last-child(2) { transform: translateX(-100%); }
+.now-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); opacity: 0.5; pointer-events: none; }
+.seg-muted { background: var(--muted); }
+.live-grid { display: grid; gap: 8px; }
+.live-agent { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.usage { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 10px; }
+.usage li { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 4px 10px; align-items: center; }
+.usage-role { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13.5px; }
+.usage-bar { height: 10px; background: var(--surface-3); border-radius: 999px; overflow: hidden; }
+.usage-bar span { display: block; height: 100%; }
+.usage-value { grid-column: 2; font-size: 12.5px; color: var(--text-2); }
+.table-scroll { overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.table th { text-align: left; color: var(--text-3); font-weight: 600; font-size: 12.5px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.table td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.table td.objective { min-width: 220px; }
+@media (max-width: 640px) {
+  .lane { grid-template-columns: 1fr; gap: 4px; }
+  .lane.axis .lane-name { display: none; }
+}
