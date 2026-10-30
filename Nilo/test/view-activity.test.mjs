@@ -10,6 +10,10 @@ import { ACTIVITY_KINDS, RUN_TITLES, projectActivity } from "#view/activity";
 import { FIXTURE_PLACEMENT, declareHumanGateAsPlanner, withClosedSibling } from "./support/planning.mjs";
 import { UNIT, auditar, entregar, proyecto } from "./support/code-cycle.mjs";
 import { classifiedFixture } from "./support/exploration.mjs";
+import { writeExplorationReport } from "#knowledge/exploration-report";
+import { writeMemory } from "#knowledge/memory";
+import { niloFiles } from "#view/files";
+import { projectView } from "#view/project-view";
 
 /**
  * La actividad (M2, 18.1.0): una línea de tiempo con un mismo esquema de evento
@@ -75,4 +79,26 @@ test("una exploración deja sus hitos en la actividad", async (t) => {
   const exploration = events.filter((entry) => entry.kind === "exploration");
   assert.ok(exploration.some((entry) => entry.title === "Empezó la exploración del proyecto"));
   exploration.forEach(sameShape);
+});
+
+/** Cada fichero al que la página manda con «ver la fuente»: el de cada evento y los que da el modelo. */
+async function sources(root) {
+  const view = await projectView(root);
+  const units = view.work.initiatives.flatMap((initiative) => initiative.phases.flatMap((phase) => phase.blocks.flatMap((block) => block.units)));
+  return [...(await projectActivity(root, { limit: null })).map((entry) => entry.source), ...units.map((unit) => unit.source),
+    ...view.gate.initiatives.map((entry) => entry.source), ...view.exploration.findings.map((finding) => finding.source),
+    view.exploration.report, ...view.memory.entries.map((entry) => entry.file)].filter(Boolean);
+}
+
+test("cada «ver la fuente» de la actividad y del modelo abre un fichero del inventario de la vista", async (t) => {
+  const lifecycle = await lived(t);
+  const { root: explored } = await classifiedFixture(t);
+  await writeExplorationReport({ project: explored });
+  await writeMemory({ project: explored, name: "despliegue", description: "Cómo se despliega la web", body: "Con npm run deploy." });
+  for (const root of [lifecycle, explored]) {
+    const listed = new Set((await niloFiles(root)).map((file) => file.path));
+    const pointed = await sources(root);
+    assert.ok(pointed.length > 5);
+    for (const path of pointed) assert.ok(listed.has(path), `${path} no está en el inventario`);
+  }
 });

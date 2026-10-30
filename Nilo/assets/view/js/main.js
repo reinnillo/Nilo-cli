@@ -28,7 +28,7 @@ function navigate(id, params = {}) {
 
 /** Lo registrado después de la visita anterior; sin ella (primera vez o sin almacenamiento), nada es nuevo. */
 const isNew = (iso) => Boolean(state.lastVisit && iso && iso > state.lastVisit);
-const context = () => ({ ...state, route: route(), source, navigate, isNew });
+const context = () => ({ ...state, route: route(), source, navigate, isNew, repaint: () => render() });
 
 function badges() {
   const view = state.view;
@@ -116,6 +116,7 @@ function render({ changed = [] } = {}) {
   for (const section of changed) for (const node of $$(`[data-section~="${section}"]`, main)) node.classList.add("flash");
   mountedRoute = current.id;
   restoreReadingPoint(point, main);
+  view.settled?.(main, context());
 }
 
 async function load({ view = true, activity = true } = {}) {
