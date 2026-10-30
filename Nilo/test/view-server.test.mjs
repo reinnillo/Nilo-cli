@@ -1,15 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { clearView, openView, registerView, viewRegistryPath } from "#runtime/view-registry";
 import { SECURITY_HEADERS, startViewServer } from "#view/server";
+import { nextAction } from "#work/next";
 
 /**
  * El servidor de la vista (S1, 18.1.0): sólo loopback, sólo GET, sólo para un
@@ -118,6 +119,20 @@ test("el registro da la vista abierta sólo mientras vive su proceso, y sólo su
   await registerView(root, { url: "http://127.0.0.1:1/" });
   await clearView(root);
   assert.equal(await exists(viewRegistryPath(root)), false);
+});
+
+test("un registro que viajó con una copia del proyecto no es la vista abierta de la copia, aunque su proceso viva", async (t) => {
+  const original = await installed(t);
+  const copy = await installed(t);
+  await registerView(original, { url: "http://127.0.0.1:1/" });
+  await mkdir(dirname(viewRegistryPath(copy)), { recursive: true });
+  await copyFile(viewRegistryPath(original), viewRegistryPath(copy));
+  assert.equal((await openView(original)).url, "http://127.0.0.1:1/");
+  assert.equal(await openView(copy), null);
+  assert.equal((await nextAction({ project: copy })).view, undefined, "next no da la vista de otra raíz");
+  assert.deepEqual((await nextAction({ project: original })).view, { url: "http://127.0.0.1:1/" });
+  await clearView(original);
+  assert.equal((await nextAction({ project: original })).view, undefined, "sin vista abierta, next no trae view");
 });
 
 /** La primera salida JSON de `nilo view`, que imprime la URL antes de quedarse sirviendo. */

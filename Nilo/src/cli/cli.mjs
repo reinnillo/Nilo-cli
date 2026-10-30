@@ -631,7 +631,7 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "work:placement": "la ubicación de cada unit la dicen nilo work:review y nilo work:show --id ID; una unit sin ubicar se ubica con nilo work:update",
   ...Object.fromEntries(["setup", "setup:plan", "setup:apply"].map((command) => [command,
     "nilo init instala el proyecto y dice lo que falta del entorno (Node, git, GitHub CLI) con cómo tenerlo; Nilo no instala herramientas"])),
-  dashboard: "el estado del proyecto lo dan nilo next y la statusline de Claude Code",
+  dashboard: "el estado del proyecto se ve en vivo con nilo view",
   "status:consumer": "el estado del proyecto lo dan nilo next y la statusline de Claude Code",
   "usage:import": "el uso y el coste los da el proveedor (en Claude Code, /cost y /usage); nilo metrics se queda con las métricas por rol, el enrutamiento y los subagentes",
   "usage:report": "el uso y el coste los da el proveedor (en Claude Code, /cost y /usage); nilo metrics se queda con las métricas por rol, el enrutamiento y los subagentes",

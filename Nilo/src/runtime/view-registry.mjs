@@ -5,8 +5,10 @@ import { exists, harnessPaths } from "#core/paths";
 
 /**
  * La vista abierta del proyecto (S1, 18.1.0): `.Nilo/runtime/view.json` con su
- * URL, el pid del proceso que la sirve y cuándo arrancó. Un segundo `nilo view`
- * abre la que hay en vez de levantar otro servidor, y `next` da su URL.
+ * URL, la raíz que sirve, el pid del proceso que la sirve y cuándo arrancó. Un
+ * segundo `nilo view` abre la que hay en vez de levantar otro servidor, y `next`
+ * da su URL (F1). Las dos preguntan aquí: un registro que viajó con una copia
+ * del proyecto es de otra raíz y no cuenta, aunque su proceso siga vivo.
  */
 
 export const viewRegistryPath = (root) => join(harnessPaths(root).runtime, "view.json");
@@ -17,17 +19,17 @@ function alive(pid) {
   try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
 }
 
-/** La vista abierta, o null si no hay registro o su proceso ya no vive. */
+/** La vista abierta de esta raíz, o null si no hay registro, es de otra raíz o su proceso ya no vive. */
 export async function openView(root) {
   const path = viewRegistryPath(root);
   if (!(await exists(path))) return null;
   let entry;
   try { entry = JSON.parse(await readFile(path, "utf8")); } catch { return null; }
-  return typeof entry?.url === "string" && alive(entry.pid) ? entry : null;
+  return typeof entry?.url === "string" && entry.root === root && alive(entry.pid) ? entry : null;
 }
 
 export async function registerView(root, { url, pid = process.pid, now = new Date() }) {
-  const entry = { url, pid, started_at: now.toISOString() };
+  const entry = { url, root, pid, started_at: now.toISOString() };
   await writeJsonAtomic(viewRegistryPath(root), entry);
   return entry;
 }

@@ -38,6 +38,7 @@ import { ownerProfileBlockers } from "#governance/owner-profile";
 import { gitIdentityBlockers } from "#install/git-identity";
 import { contextVerdict, measureSessionContext } from "#agents/session-context";
 import { agentIntegrationStatus } from "#agents/hooks";
+import { openView } from "#runtime/view-registry";
 
 /**
  * La única respuesta a "¿qué toca ahora?", en un payload que cabe en un turno.
@@ -1170,6 +1171,13 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     ...explorationPayload(exploration),
     ...(memory ? { memory: (({ step: _step, ...proposal }) => proposal)(memory) } : {}),
     ...(launch ? { launch } : {}),
+    ...await openViewUrl(root),
     session: contextVerdict(context),
     ...await write() };
+}
+
+/** La vista abierta del proyecto (F1, 18.1.0): su URL, para dársela al propietario. */
+async function openViewUrl(root) {
+  const view = await openView(root);
+  return view ? { view: { url: view.url } } : {};
 }
