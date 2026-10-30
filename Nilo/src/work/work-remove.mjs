@@ -12,7 +12,7 @@ import { archiveRemovedUnit } from "#work/work-plan";
 import { assertStoreIntegrity } from "#work/store-journal";
 import { listFindings } from "#governance/findings";
 import { openBlockFollowUps } from "#work/block-follow-ups";
-import { pendingQuestions, readHumanGate } from "#work/human-gate";
+import { answerCommand, pendingQuestions, readHumanGate } from "#work/human-gate";
 import { listDelegations } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
 
@@ -73,7 +73,7 @@ async function openReferences(root, item, initiativeId) {
     if (!named && !(last && !question.affects.length)) continue;
     add("pregunta", question.id, named ? `del Human-Gate de ${initiativeId}, pendiente y la nombra en affects`
       : `del Human-Gate de ${initiativeId}, pendiente sobre toda la initiative, y ${item.id} es su última unit viva`,
-    `que el propietario la responda: nilo human-gate:answer --initiative ${initiativeId} --question ${question.id} (--choice LABEL | --other TEXT)`);
+    `que el propietario la responda: ${answerCommand(initiativeId, question.id)}`);
   }
   for (const claim of (await liveUnitClaims(root)).filter((entry) => entry.work_item_id === item.id)) {
     add("claim", claim.claim_id, `${claim.owner} tiene el claim vivo de ${claim.role}`,

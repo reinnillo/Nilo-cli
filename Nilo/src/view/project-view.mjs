@@ -7,12 +7,13 @@ import { CODE_RUN_STATES, LEGAL_TRANSITIONS, findCodeRun } from "#execution/code
 import { readDeployState } from "#execution/deploy";
 import { explorationGate } from "#knowledge/explore";
 import { readRuns } from "#knowledge/exploration-runs";
-import { FINDING_SEVERITIES, listExplorationFindings } from "#knowledge/findings-ledger";
+import { FINDINGS_DIRECTORY, FINDING_SEVERITIES, listExplorationFindings } from "#knowledge/findings-ledger";
+import { REPORT_FILE } from "#knowledge/exploration-report";
 import { memoryStatus } from "#knowledge/memory";
 import { allLiveSubagents } from "#runtime/live-subagents";
 import { summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { readBlockRecord, recordedBlocks } from "#work/block-record";
-import { listHumanGates, readHumanGate } from "#work/human-gate";
+import { PROJECT_GATE, answerCommand, humanGatePath, listHumanGates, readHumanGate } from "#work/human-gate";
 import { nextAction } from "#work/next";
 import { PHASE_KINDS } from "#work/phase-kinds";
 import { UNIT_STATUSES, isClosed, isOpenStatus } from "#work/unit-states";
@@ -121,15 +122,17 @@ function agents(delegations, live, metrics) {
   return { delegations: shown, live, metrics: { total: metrics.total, by_role: metrics.by_role } };
 }
 
-/** Las preguntas pendientes con sus opciones y la fecha en que se abrieron, por initiative, con el comando que las responde. */
+/** Las preguntas pendientes con sus opciones y la fecha en que se abrieron, por initiative, con el comando que responde cada opción. */
 async function gate(root) {
   const listed = await listHumanGates({ project: root });
   const initiatives = [];
   for (const entry of listed.initiatives) {
     const stored = new Map(((await readHumanGate(root, entry.initiative_id))?.questions ?? []).map((question) => [question.id, question]));
-    initiatives.push({ initiative_id: entry.initiative_id, answer: entry.answer, questions: entry.questions.map((question) => {
+    initiatives.push({ initiative_id: entry.initiative_id, project_gate: entry.initiative_id === PROJECT_GATE, answer: entry.answer, source: shown(root, humanGatePath(root, entry.initiative_id)), questions: entry.questions.map((question) => {
       const full = stored.get(question.id) ?? {};
-      return { ...question, options: (full.options ?? []).map((option) => ({ label: option.label, description: option.description ?? null })),
+      return { ...question, answer: answerCommand(entry.initiative_id, question.id),
+        options: (full.options ?? []).map((option) => ({ label: option.label, description: option.description ?? null,
+          answer: answerCommand(entry.initiative_id, question.id, option.label) })),
         recommended: full.recommended ?? null, multi_select: full.multi_select === true, opened_at: full.opened_at ?? null };
     }) });
   }
@@ -140,9 +143,10 @@ async function exploration(root) {
   const [state, runs, findings] = await Promise.all([explorationGate(root), readRuns(root), listExplorationFindings(root)]);
   const shown = findings.map((finding) => ({ id: finding.id, run: finding.run ?? null, dimension: finding.dimension ?? null, category: finding.category ?? null,
     class: finding.class ?? null, severity: finding.severity ?? null, title: finding.title ?? null, impact: finding.impact ?? null,
-    action: finding.action ?? null, decision: finding.decision ?? null, recorded_at: finding.recorded_at ?? null }));
+    action: finding.action ?? null, decision: finding.decision ?? null, recorded_at: finding.recorded_at ?? null,
+    source: `${FINDINGS_DIRECTORY}/${finding.id}.json` }));
   const bySeverity = Object.fromEntries(FINDING_SEVERITIES.map((severity) => [severity, shown.filter((finding) => finding.severity === severity).length]));
-  return { state, runs, findings: shown, by_severity: bySeverity };
+  return { state, runs, findings: shown, by_severity: bySeverity, report: state.report.exists ? REPORT_FILE : null };
 }
 
 /** El modelo entero. Cada lector es el del comando que muestra ese dato; nada se escribe. */

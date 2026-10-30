@@ -8,7 +8,8 @@ import { exists, resolveProject } from "#core/paths";
 import { CODE_RUN_STATES, LEGAL_TRANSITIONS } from "#execution/code-run";
 import { snapshotPaths } from "#core/snapshot";
 import { listDelegations } from "#agents/delegation-store";
-import { listHumanGates } from "#work/human-gate";
+import { listHumanGates, readHumanGate } from "#work/human-gate";
+import { runCli } from "#cli/cli";
 import { listWorkItems } from "#work/work-items";
 import { nextAction } from "#work/next";
 import { VIEW_SECTIONS, projectView } from "#view/project-view";
@@ -120,21 +121,38 @@ test("una auditoría en FAIL: el bloque lleva su último veredicto y el registro
   await agreesWithCommands(root, view);
 });
 
+/** Los argumentos de un comando mostrado, como los parte la shell: comillas dobles y sus escapes. */
+const shellWords = (command) => [...command.matchAll(/"((?:\\.|[^"\\])*)"|(\S+)/g)].map(([, quoted, bare]) => quoted?.replace(/\\(.)/g, "$1") ?? bare);
+
 test("un Human-Gate abierto: la pregunta con sus opciones, su recomendada y el comando que la responde, y la señal en «ahora»", async (t) => {
   const root = await developing(t);
+  const labels = ["Stripe", "Mercado Pago", 'El "otro" de $PAGO'];
   await declareHumanGateAsPlanner({ project: root, initiative: FIXTURE_PLACEMENT.initiativeId, questions: [{ header: "Pagos",
-    question: "¿Qué proveedor de pagos usa el checkout?", options: [{ label: "Stripe", description: "Tarjetas y SEPA" },
-      { label: "PayPal", description: "Cuenta PayPal" }], recommended: "Stripe", affects: [UNIT] }] });
+    question: "¿Qué proveedor de pagos usa el checkout?", options: labels.map((label) => ({ label, description: `Pagos con ${label}` })),
+    recommended: "Stripe", affects: [UNIT] }] });
   const view = await projectView(root);
   assert.equal(view.now.signals.human_gate, 1);
   const [entry] = view.gate.initiatives;
   assert.match(entry.answer, /human-gate:answer --initiative/);
   const [question] = entry.questions;
   assert.equal(question.header, "Pagos");
-  assert.deepEqual(question.options.map((option) => option.label), ["Stripe", "PayPal"]);
+  assert.deepEqual(question.options.map((option) => option.label), labels);
   assert.equal(question.recommended, "Stripe");
   assert.ok(question.opened_at);
   await agreesWithCommands(root, view);
+  // El comando de cada opción, partido como lo parte la shell, elige esa opción y sólo esa.
+  for (const option of question.options) {
+    const words = shellWords(option.answer);
+    assert.deepEqual(words.slice(0, 2), ["nilo", "human-gate:answer"]);
+    assert.equal(words[words.indexOf("--question") + 1], question.id);
+    assert.equal(words[words.indexOf("--choice") + 1], option.label);
+  }
+  const original = console.log;
+  console.log = () => {};
+  try { await runCli([...shellWords(question.options[2].answer).slice(1), "--project", root]); } finally { console.log = original; }
+  const stored = (await readHumanGate(root, FIXTURE_PLACEMENT.initiativeId)).questions.find((entry) => entry.id === question.id);
+  assert.equal(stored.answer.choice, labels[2]);
+  assert.ok(await exists(join(root, entry.source)), entry.source);
 });
 
 test("un proyecto recién explorado: los hallazgos por gravedad y la corrida, sin escribir nada", async (t) => {
@@ -146,5 +164,6 @@ test("un proyecto recién explorado: los hallazgos por gravedad y la corrida, si
   assert.deepEqual(view.exploration.by_severity, { critica: 0, alta: 2, media: 0, baja: 2 });
   assert.equal(view.exploration.runs.length, 1);
   assert.ok(view.exploration.findings.every((finding) => finding.title && finding.dimension));
+  for (const finding of view.exploration.findings) assert.ok(await exists(join(root, finding.source)), finding.source);
   await agreesWithCommands(root, view);
 });

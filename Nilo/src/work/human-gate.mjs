@@ -321,6 +321,18 @@ async function activeInitiatives(root) {
   return (await readdir(queue, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
 }
 
+// Una opción tal cual si la shell no la parte; si no, entre comillas dobles.
+const shellArg = (value) => (/^[\w.@/:+-]+$/.test(value) ? value : `"${value.replace(/["\\$`]/g, "\\$&")}"`);
+
+/**
+ * El comando que responde una pregunta desde la línea de comandos: con
+ * `choice`, eligiendo esa opción; sin ella, con las dos vías por escribir.
+ */
+export function answerCommand(initiative, questionId, choice) {
+  const base = `nilo human-gate:answer --initiative ${initiative} --question ${questionId}`;
+  return choice === undefined ? `${base} (--choice LABEL | --other TEXT)` : `${base} --choice ${shellArg(choice)}`;
+}
+
 /**
  * `nilo human-gate:list`: las preguntas pendientes, por initiative, en lotes
  * listos para la herramienta de opción múltiple, y el comando con el que se
