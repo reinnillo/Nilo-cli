@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { resolveProject } from "#core/paths";
+import { exists, resolveProject } from "#core/paths";
+import { CODE_RUN_STATES, LEGAL_TRANSITIONS } from "#execution/code-run";
 import { snapshotPaths } from "#core/snapshot";
 import { listDelegations } from "#agents/delegation-store";
 import { listHumanGates } from "#work/human-gate";
@@ -98,6 +99,8 @@ test("un bloque en desarrollo: la unit entregada con su run y su ronda, el avanc
   const unit = block.units.find((entry) => entry.ref === UNIT);
   assert.equal(unit.status, "AWAITING_AUDIT");
   assert.deepEqual(unit.code_run, { state: "AUDITING", round: 1, max_rounds: 3 });
+  for (const node of block.units) assert.ok(await exists(join(root, node.source)), `${node.ref}: ${node.source}`);
+  assert.deepEqual(view.work.run_machine, { states: CODE_RUN_STATES, transitions: LEGAL_TRANSITIONS });
   assert.deepEqual(view.flow.current, { initiative: initiative.id, phase: "P-000", kind: "desarrollo" });
   assert.equal(view.work.totals.AWAITING_AUDIT, 1);
   assert.equal(view.work.totals.DONE, 1);

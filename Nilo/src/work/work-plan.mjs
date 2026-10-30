@@ -250,7 +250,7 @@ async function queueDirectories(paths) {
  * Cada initiative entera, para mostrarla (18.1.0): lo vivo y lo archivado
  * juntos, en el orden del árbol (lo archivado de un bloque antes que lo vivo),
  * con el estado de cada nodo derivado del de sus units. `items` son las units,
- * vivas y archivadas, por id. No escribe nada.
+ * vivas y archivadas, por id, y `paths` el fichero de cada una. No escribe nada.
  */
 export async function initiativeTrees(project = ".") {
   const root = await resolveProject(project); const paths = harnessPaths(root);
@@ -266,7 +266,7 @@ export async function initiativeTrees(project = ".") {
     const merged = archived ? mergeArchivedTree(archived, live ?? { phases: [] }) : JSON.parse(JSON.stringify(live));
     trees.push(normalizeTreeStatus({ ...merged, title: live?.title ?? merged.title }, items));
   }
-  return { trees, items };
+  return { trees, items, paths: new Map(entries.map((entry) => [entry.item.id, entry.path])) };
 }
 
 async function readableQueueUnits(root) {

@@ -3,7 +3,7 @@ import { sha256 } from "#core/json";
 import { resolveProject } from "#core/paths";
 import { readHarnessConfig } from "#install/install";
 import { listDelegations } from "#agents/delegation-store";
-import { findCodeRun } from "#execution/code-run";
+import { CODE_RUN_STATES, LEGAL_TRANSITIONS, findCodeRun } from "#execution/code-run";
 import { readDeployState } from "#execution/deploy";
 import { explorationGate } from "#knowledge/explore";
 import { readRuns } from "#knowledge/exploration-runs";
@@ -44,17 +44,22 @@ async function projectName(root) {
   return config?.project?.name ?? basename(root);
 }
 
-/** El nodo de una unit: su estado real (el del fichero, no el del árbol) y, si tiene run abierto, su ronda. */
-async function unitNode(root, node, item) {
+const shown = (root, path) => (path ? path.slice(root.length + 1).replaceAll("\\", "/") : null);
+
+/**
+ * El nodo de una unit: su estado real (el del fichero, no el del árbol), su
+ * objetivo, su fichero y, si tiene run abierto, su estado y su ronda.
+ */
+async function unitNode(root, node, item, path) {
   const status = item?.status ?? node.status;
   const run = item?.kind === "code" && isOpenStatus(status) ? await findCodeRun(root, item.id) : null;
-  return { ref: node.work_item_id, id: node.id ?? null, title: node.title ?? item?.goal ?? node.work_item_id, status,
-    kind: item?.kind ?? null, risk: item?.risk ?? null, role: item?.assigned_role ?? null, depends_on: item?.depends_on ?? [],
+  return { ref: node.work_item_id, id: node.id ?? null, title: node.title ?? item?.goal ?? node.work_item_id, goal: item?.goal ?? null, status,
+    kind: item?.kind ?? null, risk: item?.risk ?? null, role: item?.assigned_role ?? null, depends_on: item?.depends_on ?? [], source: shown(root, path),
     code_run: run ? { state: run.state, round: run.round, max_rounds: run.max_rounds } : null };
 }
 
 /** El árbol de cada initiative con el avance de cada nodo y la última auditoría de cada bloque. */
-async function work(root, trees, items, audits) {
+async function work(root, { trees, items, paths }, audits) {
   const lastAudit = new Map(audits.map((record) => [record.block, record.last]));
   const initiatives = [];
   for (const tree of trees) {
@@ -63,7 +68,7 @@ async function work(root, trees, items, audits) {
       const blocks = [];
       for (const block of phase.blocks ?? []) {
         const units = [];
-        for (const node of block.units ?? []) units.push(await unitNode(root, node, items.get(node.work_item_id)));
+        for (const node of block.units ?? []) units.push(await unitNode(root, node, items.get(node.work_item_id), paths.get(node.work_item_id)));
         const ref = `${tree.id}/${block.id}`;
         blocks.push({ id: block.id, ref, title: block.title ?? block.id, status: block.status, progress: progressOf(units),
           audit: lastAudit.get(ref) ?? null, units });
@@ -78,7 +83,9 @@ async function work(root, trees, items, audits) {
   const totals = Object.fromEntries(UNIT_STATUSES.map((status) => [status, all.filter((unit) => unit.status === status).length]));
   const known = new Set(all.map((unit) => unit.ref));
   const edges = all.flatMap((unit) => unit.depends_on.filter((to) => known.has(to)).map((to) => ({ from: unit.ref, to })));
-  return { totals, progress: progressOf(all), initiatives, edges };
+  // El ciclo de código lo dibuja la página con los estados y las transiciones de su dueño.
+  const runMachine = { states: CODE_RUN_STATES, transitions: LEGAL_TRANSITIONS };
+  return { totals, progress: progressOf(all), initiatives, edges, run_machine: runMachine };
 }
 
 /** Las fases de cada initiative en su orden, y dónde está el trabajo activo. */
@@ -141,11 +148,11 @@ async function exploration(root) {
 /** El modelo entero. Cada lector es el del comando que muestra ese dato; nada se escribe. */
 export async function projectView(project = ".", { now = new Date() } = {}) {
   const root = await resolveProject(project);
-  const [name, next, { trees, items }, delegations, live, metrics, audits, gateView, explorationView, deploy, memory] = await Promise.all([
+  const [name, next, tree, delegations, live, metrics, audits, gateView, explorationView, deploy, memory] = await Promise.all([
     projectName(root), nextAction({ project: root }), initiativeTrees(root), listDelegations(root), allLiveSubagents(root),
     summarizeSubagentMetrics({ project: root }), auditRecords(root), gate(root), exploration(root), readDeployState(root), memoryStatus({ project: root }),
   ]);
-  const workView = await work(root, trees, items, audits);
+  const workView = await work(root, tree, audits);
   const sections = {
     now: { next: next.next ?? null, active: next.active ?? null, in_flight: next.in_flight ?? [], blockers: next.blockers ?? [],
       blocks: next.blocks ?? [], live, signals: { blockers: (next.blockers ?? []).length, human_gate: gateView.pending,

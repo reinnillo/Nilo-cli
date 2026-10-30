@@ -65,7 +65,7 @@ export const CODE_RUN_STATES = Object.freeze([
 
 const TERMINAL_STATES = Object.freeze(["COMPLETED", "FAILED"]);
 
-const LEGAL_TRANSITIONS = Object.freeze({
+export const LEGAL_TRANSITIONS = Object.freeze({
   PENDING: ["DEVELOPING"],
   DEVELOPING: ["AUDITING", "DEBUGGING", "FAILED"],
   AUDITING: ["COMPLETED", "DEVELOPING", "ESCALATED", "DEBUGGING", "FAILED"],

@@ -1,4 +1,220 @@
-// Trabajo (I3, 18.1.0): llega con su punto.
+// «Trabajo» (I3, 18.1.0): el árbol con su avance, las dependencias y el detalle de una unit con su ciclo de código.
+
+const STATUS_GROUPS = [
+  { id: "", label: "Todas", match: () => true },
+  { id: "IN_PROGRESS", label: "En curso", tone: "active", match: (status) => status === "IN_PROGRESS" },
+  { id: "AWAITING", label: "Esperan", tone: "waiting", match: (status) => status.startsWith("AWAITING") },
+  { id: "BLOCKED", label: "Bloqueadas", tone: "blocked", match: (status) => status === "BLOCKED" },
+  { id: "READY", label: "Listas", tone: "ready", match: (status) => status === "READY" },
+  { id: "DONE", label: "Cerradas", tone: "done", match: (status) => status === "DONE" || status === "REMOVED" },
+];
+
+const allUnits = (work) => work.initiatives.flatMap((initiative) => initiative.phases.flatMap((phase) => phase.blocks.flatMap((block) =>
+  block.units.map((unit) => ({ ...unit, initiative, phase, block })))));
+
+function unitRow(unit, params) {
+  const tone = toneOfUnit(unit.status);
+  const status = meta(UNIT_STATUS, unit.status);
+  const query = new URLSearchParams(params);
+  query.set("unit", unit.ref);
+  return `<li class="unit-row tone-${tone}" data-text="${esc(`${unit.ref} ${unit.id ?? ""} ${unit.title}`.toLowerCase())}">
+    <a href="#/trabajo?${query}" class="unit-link">
+      <span class="unit-status" title="${esc(status.label)}">${icon(status.icon, tone === "active" ? "spin" : "")}<span class="sr-only">${esc(status.label)}</span></span>
+      <span class="unit-id mono">${esc(unit.id ?? unit.ref)}</span>
+      <span class="unit-title ellipsis">${esc(unit.title)}</span>
+      <span class="unit-tags">
+        ${unit.code_run ? chip(RUN_STATE, unit.code_run.state, { spin: true }) : `<span class="chip plain tone-${tone}">${esc(status.label)}</span>`}
+        ${unit.role ? `<span class="chip plain" title="Rol asignado">${icon(meta(ROLE, unit.role).icon)}${esc(roleLabel(unit.role))}</span>` : ""}
+      </span>
+    </a>
+  </li>`;
+}
+
+function blockCard(block, units, params) {
+  const verdict = block.audit ? `<span title="Última auditoría ${esc(fullDate(block.audit.at))}">${chip(VERDICT, block.audit.verdict)}</span>` : "";
+  return `<article class="block tone-${toneOfUnit(block.status)}" data-block="${esc(block.ref)}">
+    <header class="block-head">
+      <span class="mono small muted">${esc(block.id)}</span>
+      <h4 class="ellipsis">${esc(block.title)}</h4>
+      <span class="spacer"></span>${verdict}
+      <span class="small muted">${block.progress.closed}/${block.progress.total}</span>
+    </header>
+    ${doneBar(block.progress)}
+    <ul class="units">${units.map((unit) => unitRow(unit, params)).join("")}</ul>
+  </article>`;
+}
+
+function initiativeCard(initiative, keep, params) {
+  const phases = initiative.phases.map((phase) => {
+    const blocks = phase.blocks.map((block) => ({ block, units: block.units.filter(keep) })).filter((entry) => entry.units.length);
+    if (!blocks.length) return "";
+    const kind = meta(PHASE_KIND, phase.kind);
+    const open = phase.status !== "DONE";
+    return `<details class="phase" data-key="phase:${esc(initiative.id)}/${esc(phase.id)}" ${open ? "open" : ""}>
+      <summary class="phase-head">
+        <span class="caret">${icon("chevron")}</span>
+        <span class="phase-kind">${icon(kind.icon)}${esc(kindLabel(phase.kind))}</span>
+        <span class="mono small muted">${esc(phase.id)}</span>
+        <span class="ellipsis phase-title">${esc(phase.title)}</span>
+        <span class="spacer"></span>
+        ${chip(UNIT_STATUS, phase.status)}
+        <span class="phase-bar">${doneBar(phase.progress)}</span>
+        <span class="small muted">${phase.progress.closed}/${phase.progress.total}</span>
+      </summary>
+      <div class="blocks">${blocks.map((entry) => blockCard(entry.block, entry.units, params)).join("")}</div>
+    </details>`;
+  }).join("");
+  if (!phases) return "";
+  return `<section class="card initiative" data-section="work">
+    <div class="initiative-head">
+      <div class="min0"><h2 class="ellipsis">${esc(initiative.title)}</h2><span class="mono small muted">${esc(initiative.id)}</span></div>
+      <span class="spacer"></span>${chip(UNIT_STATUS, initiative.status)}
+      <span class="initiative-progress"><span class="small muted">${percent(initiative.progress.done, initiative.progress.total)}% · ${initiative.progress.done}/${initiative.progress.total}</span>${doneBar(initiative.progress, { size: "" })}</span>
+    </div>
+    ${phases}
+  </section>`;
+}
+
+/** Las dependencias como grafo por capas: cada unit a la derecha de aquello de lo que depende. */
+function dependencyGraph(work) {
+  if (!work.edges.length) return "";
+  const units = new Map(allUnits(work).map((unit) => [unit.ref, unit]));
+  const involved = [...new Set(work.edges.flatMap((edge) => [edge.from, edge.to]))].filter((ref) => units.has(ref));
+  const level = new Map();
+  const depth = (ref, seen = new Set()) => {
+    if (level.has(ref)) return level.get(ref);
+    if (seen.has(ref)) return 0;
+    seen.add(ref);
+    const deps = work.edges.filter((edge) => edge.from === ref).map((edge) => edge.to);
+    const value = deps.length ? 1 + Math.max(...deps.map((dep) => depth(dep, seen))) : 0;
+    level.set(ref, value);
+    return value;
+  };
+  involved.forEach((ref) => depth(ref));
+  const columns = [];
+  for (const ref of involved) (columns[level.get(ref)] ??= []).push(ref);
+  const W = 176, H = 38, GX = 64, GY = 14, PAD = 12;
+  const position = new Map();
+  columns.forEach((column, x) => column.forEach((ref, y) => position.set(ref, { x: PAD + x * (W + GX), y: PAD + y * (H + GY) })));
+  const width = PAD * 2 + columns.length * (W + GX) - GX;
+  const height = PAD * 2 + Math.max(...columns.map((column) => column.length)) * (H + GY) - GY;
+  const edges = work.edges.filter((edge) => position.has(edge.from) && position.has(edge.to)).map((edge) => {
+    const from = position.get(edge.to); const to = position.get(edge.from);
+    const x1 = from.x + W, y1 = from.y + H / 2, x2 = to.x, y2 = to.y + H / 2, mid = (x1 + x2) / 2;
+    return `<path class="g-edge" d="M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2 - 4},${y2}" marker-end="url(#arrow)"/>`;
+  }).join("");
+  const nodes = [...position].map(([ref, at]) => {
+    const unit = units.get(ref);
+    return `<a href="#/trabajo?unit=${encodeURIComponent(ref)}" class="g-node tone-${toneOfUnit(unit.status)}" data-tip="${esc(unit.title)}" data-tip-title="${esc(ref)} · ${esc(meta(UNIT_STATUS, unit.status).label)}">
+      <rect x="${at.x}" y="${at.y}" width="${W}" height="${H}" rx="8"/><rect class="g-mark" x="${at.x}" y="${at.y}" width="5" height="${H}" rx="2"/>
+      <text x="${at.x + 14}" y="${at.y + H / 2 + 4}">${esc((unit.id ?? ref).slice(0, 22))}</text></a>`;
+  }).join("");
+  return `<section class="card section" data-section="work">
+    <div class="card-head"><h2>Dependencias</h2><span class="muted small">cada unit va a la derecha de lo que necesita terminado</span></div>
+    <div class="graph-scroll"><svg class="graph" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Grafo de dependencias entre units">
+      <defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path class="g-arrow" d="M0,0 L8,4 L0,8 z"/></marker></defs>
+      ${edges}${nodes}</svg></div>
+  </section>`;
+}
+
+const RUN_LAYOUT = { PENDING: [70, 60], DEVELOPING: [215, 60], AUDITING: [375, 60], COMPLETED: [530, 60], DEBUGGING: [295, 175], ESCALATED: [455, 175], FAILED: [610, 175] };
+
+/** El ciclo de código de la unit: los estados y transiciones del modelo, el actual resaltado y lo que puede seguir. */
+function runMachine(machine, run) {
+  const W = 112, H = 36;
+  const next = new Set(machine.transitions[run.state] ?? []);
+  const has = (from, to) => (machine.transitions[from] ?? []).includes(to);
+  const edges = [];
+  for (const [from, targets] of Object.entries(machine.transitions)) {
+    for (const to of targets) {
+      const [x1, y1] = RUN_LAYOUT[from]; const [x2, y2] = RUN_LAYOUT[to];
+      const bend = has(to, from) ? 18 : 0;
+      const dx = x2 - x1, dy = y2 - y1, length = Math.hypot(dx, dy) || 1;
+      const cx = (x1 + x2) / 2 - (dy / length) * bend, cy = (y1 + y2) / 2 + (dx / length) * bend;
+      const trim = (x, y, towardX, towardY) => {
+        const ux = towardX - x, uy = towardY - y, scale = Math.min((W / 2 + 4) / Math.abs(ux || 1), (H / 2 + 4) / Math.abs(uy || 1));
+        return [x + ux * Math.min(scale, 0.9), y + uy * Math.min(scale, 0.9)];
+      };
+      const [sx, sy] = trim(x1, y1, cx, cy); const [ex, ey] = trim(x2, y2, cx, cy);
+      edges.push(`<path class="m-edge ${from === run.state ? "m-next" : ""}" d="M${sx},${sy} Q${cx},${cy} ${ex},${ey}" marker-end="url(#m-arrow)"/>`);
+    }
+  }
+  const nodes = machine.states.map((state) => {
+    const [x, y] = RUN_LAYOUT[state] ?? [0, 0];
+    const entry = meta(RUN_STATE, state);
+    const cls = state === run.state ? "m-current" : next.has(state) ? "m-possible" : "";
+    return `<g class="m-node tone-${entry.tone} ${cls}"><rect x="${x - W / 2}" y="${y - H / 2}" width="${W}" height="${H}" rx="18"/>
+      <text x="${x}" y="${y + 4}" text-anchor="middle">${esc(entry.label)}</text></g>`;
+  }).join("");
+  return `<svg class="machine" viewBox="0 0 690 220" role="img" aria-label="Ciclo de código: ahora ${esc(meta(RUN_STATE, run.state).label)}">
+    <defs><marker id="m-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="m-arrowhead" d="M0,0 L8,4 L0,8 z"/></marker></defs>
+    ${edges.join("")}${nodes}</svg>
+    <div class="legend"><span><i class="seg-active"></i>ahora</span><span><i class="seg-ready"></i>puede seguir</span></div>`;
+}
+
+function drawer(ctx, ref) {
+  const unit = allUnits(ctx.view.work).find((entry) => entry.ref === ref);
+  const close = new URLSearchParams(ctx.route.params);
+  close.delete("unit");
+  const back = `#/trabajo${close.toString() ? `?${close}` : ""}`;
+  if (!unit) return `<a class="drawer-backdrop" href="${back}" aria-label="Cerrar"></a><aside class="drawer" role="dialog" aria-label="Unit"><div class="drawer-head"><h2>${esc(ref)}</h2><a class="icon-button" href="${back}" aria-label="Cerrar">${icon("close")}</a></div><div class="empty">Esta unit ya no está en el árbol.</div></aside>`;
+  const events = ctx.activity.filter((entry) => entry.ref === unit.ref || entry.ref === unit.block.ref);
+  const audit = unit.block.audit;
+  const facts = [
+    ["Initiative", `${esc(unit.initiative.title)} <span class="mono muted">${esc(unit.initiative.id)}</span>`],
+    ["Fase", `${esc(kindLabel(unit.phase.kind))} · ${esc(unit.phase.title)}`],
+    ["Bloque", `${esc(unit.block.title)} <span class="mono muted">${esc(unit.block.id)}</span>`],
+    ["Tipo", esc(unit.kind ?? "—")], ["Riesgo", esc(unit.risk ?? "—")], ["Rol", esc(unit.role ? roleLabel(unit.role) : "—")],
+    ["Depende de", unit.depends_on.length ? unit.depends_on.map((dep) => `<a class="mono" href="#/trabajo?unit=${encodeURIComponent(dep)}">${esc(dep)}</a>`).join(", ") : "nada"],
+  ];
+  return `<a class="drawer-backdrop" href="${back}" aria-label="Cerrar el detalle"></a>
+  <aside class="drawer" role="dialog" aria-label="Detalle de ${esc(unit.ref)}">
+    <div class="drawer-head"><div class="min0"><span class="mono small muted">${esc(unit.ref)}</span><h2>${esc(unit.title)}</h2></div>
+      <a class="icon-button" href="${back}" aria-label="Cerrar">${icon("close")}</a></div>
+    <div class="row">${chip(UNIT_STATUS, unit.status, { spin: true })}${unit.code_run ? chip(RUN_STATE, unit.code_run.state, { spin: true }) : ""}${unit.code_run ? rounds(unit.code_run) : ""}<span class="spacer"></span>${sourceLink(unit.source)}</div>
+    ${unit.goal && unit.goal !== unit.title ? `<p class="drawer-goal">${esc(unit.goal)}</p>` : ""}
+    <dl class="facts">${facts.map(([key, value]) => `<dt>${esc(key)}</dt><dd>${value}</dd>`).join("")}</dl>
+    ${unit.code_run ? `<h3 class="drawer-section">Ciclo de código</h3>${runMachine(ctx.view.work.run_machine, unit.code_run)}` : ""}
+    ${audit ? `<h3 class="drawer-section">Última auditoría del bloque</h3><div class="row">${chip(VERDICT, audit.verdict)}<span class="muted small">${audit.actor ? `por ${esc(audit.actor)} · ` : ""}${timeTag(audit.at)}</span>${audit.culprits.length ? `<span class="small">señala a ${audit.culprits.map((culprit) => `<span class="mono">${esc(culprit)}</span>`).join(", ")}</span>` : ""}</div>` : ""}
+    <h3 class="drawer-section">Lo que le pasó</h3>
+    ${events.length ? `<ol class="mini-timeline">${events.map((entry) => `<li><span class="kind-dot kind-${entry.kind}">${icon(ACTIVITY_ICON[entry.kind] ?? "pulse")}</span><span>${esc(entry.title)}<br><span class="muted small">${entry.actor ? `${esc(entry.actor)} · ` : ""}${timeTag(entry.at)}</span></span></li>`).join("")}</ol>` : '<div class="empty">Sin actividad registrada</div>'}
+  </aside>`;
+}
+
 const WorkView = {
-  render: () => `<div class="view-title"><h1>Trabajo</h1></div><div class="empty">Esta sección llega con I3.</div>`,
+  render(ctx) {
+    const work = ctx.view.work;
+    const params = ctx.route.params;
+    const group = STATUS_GROUPS.find((entry) => entry.id === (params.get("status") ?? "")) ?? STATUS_GROUPS[0];
+    const units = allUnits(work);
+    const keep = (unit) => group.match(unit.status);
+    const base = Object.fromEntries([...params].filter(([key]) => key !== "unit"));
+    const filters = STATUS_GROUPS.map((entry) => {
+      const count = units.filter((unit) => entry.match(unit.status)).length;
+      const query = new URLSearchParams(base);
+      if (entry.id) query.set("status", entry.id); else query.delete("status");
+      return `<a class="filter ${entry.tone ? `tone-${entry.tone}` : ""}" href="#/trabajo${query.toString() ? `?${query}` : ""}" aria-pressed="${entry === group}">${esc(entry.label)} <span class="badge soft">${count}</span></a>`;
+    }).join("");
+    const cards = work.initiatives.map((initiative) => initiativeCard(initiative, keep, base)).join("");
+    return `<div class="view-title"><h1>Trabajo</h1><p>${plural(work.progress.total, "unit", "units")} · ${percent(work.progress.done, work.progress.total)}% hecho</p></div>
+      <div class="filters">${filters}<span class="spacer"></span><input class="search" type="search" placeholder="Buscar unit (/)" aria-label="Buscar unit"></div>
+      ${cards || `<div class="empty">${units.length ? "Ninguna unit en este filtro" : "Todavía no hay trabajo planificado"}</div>`}
+      ${dependencyGraph(work)}
+      ${params.get("unit") ? drawer(ctx, params.get("unit")) : ""}`;
+  },
+  mount(root, ctx) {
+    const search = $(".search", root);
+    search?.addEventListener("input", () => {
+      const term = search.value.trim().toLowerCase();
+      for (const row of $$(".unit-row", root)) row.hidden = Boolean(term) && !row.dataset.text.includes(term);
+      for (const block of $$(".block", root)) block.hidden = $$(".unit-row", block).every((row) => row.hidden);
+      for (const phase of $$(".phase", root)) { phase.hidden = $$(".block", phase).every((block) => block.hidden); if (term) phase.open = true; }
+    });
+    if (ctx.route.params.get("unit")) $(".drawer .icon-button", root)?.focus();
+  },
+  escape(ctx) {
+    if (!ctx.route.params.get("unit")) return;
+    const params = Object.fromEntries([...ctx.route.params].filter(([key]) => key !== "unit"));
+    ctx.navigate("trabajo", params);
+  },
 };
