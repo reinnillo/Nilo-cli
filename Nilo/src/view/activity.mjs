@@ -157,6 +157,8 @@ export async function projectActivity(project = ".", { since = null, limit = 200
   const all = (await Promise.all([plannerEvents(root, since), runEvents(root, codeUnits), delegationEvents(root), blockEvents(root),
     gateEvents(root, trees.map((tree) => tree.id)), explorationEvents(root)])).flat()
     .filter((entry) => entry.at && (!since || entry.at >= since));
-  all.sort((left, right) => right.at.localeCompare(left.at));
-  return limit === null ? all : all.slice(0, limit);
+  // Cada fuente da lo suyo en orden; en el mismo instante, lo que registró después va antes.
+  const ordered = all.map((entry, index) => ({ entry, index }))
+    .sort((left, right) => right.entry.at.localeCompare(left.entry.at) || right.index - left.index).map(({ entry }) => entry);
+  return limit === null ? ordered : ordered.slice(0, limit);
 }

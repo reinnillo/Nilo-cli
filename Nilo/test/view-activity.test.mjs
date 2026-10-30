@@ -44,7 +44,9 @@ test("cada momento del ciclo de una unit sale una vez, con su tipo, su fuente y 
   for (const kind of ["plan", "run", "delegation", "audit", "question", "answer"]) assert.ok(kinds.has(kind), kind);
   assert.ok(events.some((entry) => entry.kind === "audit" && /dio FAIL a el bloque/.test(entry.title)));
   assert.ok(events.every((entry) => !/null|undefined|→/.test(entry.title)), "cada título es una frase, no estados en crudo");
-  assert.ok(events.some((entry) => entry.title === `Se abrió el ciclo de código de ${UNIT}`));
+  const opened = events.findIndex((entry) => entry.title === `Se abrió el ciclo de código de ${UNIT}`);
+  const first = events.findIndex((entry) => entry.title === `El developer trabaja en ${UNIT} (ronda 1)`);
+  assert.ok(opened !== -1 && first !== -1 && first < opened, "abrir el ciclo va antes que su primera ronda, aunque sea el mismo instante");
   assert.ok(events.some((entry) => entry.kind === "answer" && /respondió Pagos: Stripe/.test(entry.title)));
   assert.ok(events.some((entry) => entry.kind === "run" && entry.title === `El developer trabaja en ${UNIT} (ronda 2)`),
     "el FAIL devuelve la unit al developer en la ronda siguiente");
