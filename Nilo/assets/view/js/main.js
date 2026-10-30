@@ -26,13 +26,15 @@ function navigate(id, params = {}) {
   location.hash = `#/${id}${query.toString() ? `?${query}` : ""}`;
 }
 
-const context = () => ({ ...state, route: route(), source, navigate, isNew: (iso) => Boolean(state.lastVisit && iso && iso > state.lastVisit) });
+/** Lo registrado después de la visita anterior; sin ella (primera vez o sin almacenamiento), nada es nuevo. */
+const isNew = (iso) => Boolean(state.lastVisit && iso && iso > state.lastVisit);
+const context = () => ({ ...state, route: route(), source, navigate, isNew });
 
 function badges() {
   const view = state.view;
   if (!view) return {};
   const open = view.agents.delegations.filter((delegation) => delegation.status === "DISPATCHED").length;
-  const fresh = state.activity.filter((entry) => state.lastVisit && entry.at > state.lastVisit).length;
+  const fresh = state.activity.filter((entry) => isNew(entry.at)).length;
   return {
     ahora: view.now.signals.blockers ? { value: view.now.signals.blockers, tone: "blocked" } : null,
     agentes: open ? { value: open, tone: "active" } : null,
@@ -67,13 +69,37 @@ function shell() {
     <main id="main" tabindex="-1"></main>`;
 }
 
-let mounted = false;
+/**
+ * Lo que el lector tenía delante antes de repintar: la búsqueda escrita y el
+ * primer elemento con `data-anchor` a la vista. Lo que llega arriba no lo mueve;
+ * arriba del todo, se queda arriba para verlo.
+ */
+function readingPoint() {
+  const search = $("main .search");
+  const anchor = scrollY > 0 ? $$("main [data-anchor]").find((node) => node.getBoundingClientRect().bottom > 0) : null;
+  return { section: mountedRoute, scroll: scrollY, term: search?.value ?? "", typing: Boolean(search) && document.activeElement === search,
+    anchor: anchor ? { key: anchor.dataset.anchor, top: anchor.getBoundingClientRect().top } : null };
+}
+
+function restoreReadingPoint(point, main) {
+  const search = $(".search", main);
+  if (search && point.section === mountedRoute && point.term) {
+    search.value = point.term;
+    search.dispatchEvent(new Event("input"));
+  }
+  if (search && point.typing) search.focus();
+  if (point.section !== mountedRoute) return;
+  const anchor = point.anchor && $$("[data-anchor]", main).find((node) => node.dataset.anchor === point.anchor.key);
+  scrollTo(0, anchor ? scrollY + anchor.getBoundingClientRect().top - point.anchor.top : point.scroll);
+}
+
+let mountedRoute = null;
 function render({ changed = [] } = {}) {
   if (!state.view) {
     setHtml(app, state.error ? `<main><div class="empty">${icon("alert")} No se pudo leer el estado: ${esc(state.error)}</div></main>` : '<p class="boot">Cargando el estado de Nilo…</p>');
     return;
   }
-  const scroll = scrollY;
+  const point = readingPoint();
   const open = new Set($$("details[data-key][open]").map((node) => node.dataset.key));
   const closed = new Set($$("details[data-key]:not([open])").map((node) => node.dataset.key));
   setHtml(app, shell());
@@ -88,8 +114,8 @@ function render({ changed = [] } = {}) {
   }
   view.mount?.(main, context());
   for (const section of changed) for (const node of $$(`[data-section~="${section}"]`, main)) node.classList.add("flash");
-  if (mounted) scrollTo(0, scroll);
-  mounted = true;
+  mountedRoute = current.id;
+  restoreReadingPoint(point, main);
 }
 
 async function load({ view = true, activity = true } = {}) {
