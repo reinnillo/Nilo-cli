@@ -168,3 +168,16 @@
   .lane { grid-template-columns: 1fr; gap: 4px; }
   .lane.axis .lane-name { display: none; }
 }
+
+/* Actividad */
+.banner { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: var(--radius); background: var(--tone-soft); color: var(--tone); font-weight: 600; margin-bottom: 14px; }
+.moment { margin-bottom: 18px; }
+.moment-title { font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-3); margin: 0 0 8px; display: flex; gap: 8px; align-items: center; }
+.events { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.event { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 10px 14px; border-top: 1px solid var(--border); position: relative; }
+.event:first-child { border-top: 0; }
+.event.is-new { background: color-mix(in srgb, var(--accent-soft) 60%, transparent); }
+.event.is-new::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--accent); }
+.event-title { overflow-wrap: anywhere; }
+.event-title a { color: var(--text); }
+.new-mark { margin-left: 8px; font-size: 11px; padding: 0 7px; }
