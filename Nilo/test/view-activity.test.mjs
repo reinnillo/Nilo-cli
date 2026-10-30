@@ -52,7 +52,8 @@ test("cada momento del ciclo de una unit sale una vez, con su tipo, su fuente y 
     "el FAIL devuelve la unit al developer en la ronda siguiente");
   // La hermana se planificó en queue/ y ya está archivada: su ref sale de su fichero, viva o archivada.
   assert.ok(events.some((entry) => entry.kind === "plan" && entry.ref === `${FIXTURE_PLACEMENT.initiativeId}/U-001` && /^Se planificó la unit/.test(entry.title)));
-  assert.ok(events.some((entry) => entry.kind === "plan" && entry.title === `Se archivó la unit ${FIXTURE_PLACEMENT.initiativeId}/U-001`));
+  assert.equal(events.filter((entry) => entry.kind === "plan" && entry.title === `Se archivó la unit ${FIXTURE_PLACEMENT.initiativeId}/U-001`).length, 1,
+    "archivar mueve el fichero y deja dos entradas en el diario, pero es un solo momento");
   for (const source of new Set(events.map((entry) => entry.source))) assert.ok(await exists(join(root, source)), source);
 });
 

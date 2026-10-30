@@ -60,11 +60,16 @@ async function plannerEvents(root, since) {
   const byFile = new Map(locations.map((entry) => [`${entry.initiative_id}/${entry.file}`, entry]));
   const work = harnessPaths(root).work;
   const events = [];
+  // Mover un fichero (archivar) deja dos entradas, la de llegada y la de salida: es un solo momento.
+  const seen = new Set();
   for (const entry of await readJournalEntries(root, { since })) {
     if (!PLANNER_EVENTS[entry.event]) continue;
     const [, initiative, , file] = entry.path.split("/");
     const unit = file ? byFile.get(`${initiative}/${file}`) : null;
     const ref = file ? unit?.item.id ?? file.replace(/\.json$/, "") : initiative;
+    const key = `${entry.event}|${file ? "unit" : "initiative"}|${ref}|${String(entry.at).slice(0, 19)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     // La fuente es donde está ahora (una unit o un árbol se archivan); si ya no está, el diario que lo registró.
     const candidates = file ? [unit?.path] : ["queue", "history"].map((area) => join(work, area, initiative, "initiative.json"));
     let source = join(work, "journal", `${WORK_STORE.journalOf(entry.path)}.jsonl`);
