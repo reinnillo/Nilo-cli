@@ -1,1 +1,70 @@
-/* Se completa con la interfaz (I1-I7, 18.1.0). */
+/* Estilos de cada sección (I2-I7, 18.1.0). */
+
+/* Ahora */
+.hero { display: flex; gap: 16px; align-items: flex-start; border-left: 4px solid var(--tone); }
+.hero-icon {
+  width: 52px; height: 52px; border-radius: 14px; flex: none; display: grid; place-items: center; font-size: 26px;
+  background: var(--tone-soft); color: var(--tone);
+}
+.hero-icon.pulsing { animation: pulse 2.2s infinite; color: var(--tone); }
+.hero-body { min-width: 0; flex: 1; }
+.hero-line { font-size: 24px; font-weight: 700; overflow-wrap: anywhere; }
+.hero-goal { margin: 4px 0 0; color: var(--text-2); }
+.hero-meta { margin-top: 10px; }
+.crumbs { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px; font-size: 13px; color: var(--text-2); font-family: var(--mono); }
+.crumb { display: inline-flex; align-items: center; gap: 2px; }
+.crumb .icon { color: var(--text-3); }
+.rounds { display: inline-flex; align-items: center; gap: 4px; }
+.round { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--waiting); }
+.round.used { background: var(--waiting); }
+.round.current { background: var(--active); border-color: var(--active); }
+.rounds .small { margin-left: 4px; }
+
+.next-do { font-size: 18px; font-weight: 650; margin: 0 0 6px; }
+.next-why { margin: 0 0 12px; font-size: 13.5px; }
+.next.owner { border-color: var(--waiting); box-shadow: 0 0 0 3px var(--waiting-soft); }
+
+.big-number { font-size: 44px; font-weight: 750; line-height: 1; letter-spacing: -0.02em; }
+.big-number small { font-size: 20px; color: var(--text-3); margin-left: 2px; }
+.signals .stat { padding: 14px 16px; }
+.signals .stat:hover { border-color: var(--tone); }
+
+.stepper { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; counter-reset: step; }
+.step { position: relative; display: grid; justify-items: center; text-align: center; gap: 4px; padding: 0 4px; outline-offset: 4px; }
+.step::before {
+  content: ""; position: absolute; top: 18px; left: calc(-50% + 22px); width: calc(100% - 44px); height: 2px; background: var(--border);
+}
+.step:first-child::before { display: none; }
+.step-dot {
+  width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-size: 18px; position: relative; z-index: 1;
+  background: var(--surface-2); color: var(--text-3); border: 2px solid var(--border);
+}
+.step-name { font-weight: 600; font-size: 13.5px; }
+.step-meta { font-size: 12px; color: var(--text-3); }
+.step-done .step-dot { background: var(--done-soft); color: var(--done); border-color: var(--done); }
+.step-done + .step::before { background: var(--done); }
+.step-current .step-dot { background: var(--active); color: #fff; border-color: var(--active); animation: pulse 2.2s infinite; }
+.step-current .step-name { color: var(--active); }
+.step-active .step-dot { background: var(--active-soft); color: var(--active); border-color: var(--active); }
+.step-blocked .step-dot { background: var(--blocked-soft); color: var(--blocked); border-color: var(--blocked); }
+.step-absent { opacity: 0.45; }
+.step-absent .step-dot { border-style: dashed; }
+@media (max-width: 760px) {
+  .stepper { grid-template-columns: 1fr; gap: 10px; }
+  .step { grid-template-columns: 38px 1fr auto; justify-items: start; text-align: left; align-items: center; }
+  .step::before { display: none; }
+}
+
+.flights, .recent { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.flight, .recent li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.flight-role { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--tone-soft); color: var(--tone); }
+.kind-dot { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; background: var(--surface-2); color: var(--text-2); }
+.kind-run, .kind-delegation { color: var(--active); background: var(--active-soft); }
+.kind-audit, .kind-answer, .kind-deploy { color: var(--done); background: var(--done-soft); }
+.kind-question { color: var(--waiting); background: var(--waiting-soft); }
+.kind-diagnosis { color: var(--blocked); background: var(--blocked-soft); }
+.kind-plan, .kind-exploration { color: var(--accent); background: var(--accent-soft); }
+@media (max-width: 640px) {
+  .hero { flex-direction: column; }
+  .hero-line { font-size: 20px; }
+}

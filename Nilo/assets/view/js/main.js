@@ -47,7 +47,7 @@ function shell() {
   const marks = badges();
   const live = source.live
     ? { live: "En vivo", connecting: "Conectando…", error: "Sin conexión" }[state.liveState]
-    : `Copia del ${fullDate(source.exportedAt)}`;
+    : `Copia · ${new Date(source.exportedAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}`;
   return `<header class="topbar"><div class="topbar-inner">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">N</span>

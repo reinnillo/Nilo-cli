@@ -88,6 +88,9 @@ const ROLE = {
   hack: { label: "hack", icon: "alert" },
 };
 const SEVERITY = { critica: "Crítica", alta: "Alta", media: "Media", baja: "Baja" };
+// Tipo de evento de la actividad: icono y nombre del filtro.
+const ACTIVITY_ICON = { plan: "map", run: "layers", delegation: "send", audit: "shield", diagnosis: "bug", deploy: "rocket", question: "question", answer: "check", exploration: "compass" };
+const ACTIVITY_LABEL = { plan: "Plan", run: "Código", delegation: "Delegaciones", audit: "Auditorías", diagnosis: "Diagnósticos", deploy: "Despliegues", question: "Preguntas", answer: "Respuestas", exploration: "Exploración" };
 
 const meta = (table, key) => table[key] ?? { label: String(key ?? "—"), tone: "muted", icon: "circle" };
 const chip = (table, key, { spin = false } = {}) => {

@@ -102,7 +102,9 @@
 .stat { display: flex; align-items: center; gap: 12px; text-decoration: none; color: inherit; }
 .stat:hover { text-decoration: none; }
 .stat-icon { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--tone-soft); color: var(--tone); flex: none; font-size: 20px; }
+.stat-text { display: grid; min-width: 0; }
 .stat-value { font-size: 24px; font-weight: 700; line-height: 1.1; }
+.stat-value.words { font-size: 17px; }
 .stat-label { font-size: 13px; color: var(--text-2); }
 
 .toast {
