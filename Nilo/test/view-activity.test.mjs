@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { exists } from "#core/paths";
 import { answerQuestions } from "#work/human-gate";
-import { ACTIVITY_KINDS, projectActivity } from "#view/activity";
+import { CODE_RUN_STATES } from "#execution/code-run";
+import { ACTIVITY_KINDS, RUN_TITLES, projectActivity } from "#view/activity";
 import { FIXTURE_PLACEMENT, declareHumanGateAsPlanner, withClosedSibling } from "./support/planning.mjs";
 import { UNIT, auditar, entregar, proyecto } from "./support/code-cycle.mjs";
 import { classifiedFixture } from "./support/exploration.mjs";
@@ -42,6 +43,8 @@ test("cada momento del ciclo de una unit sale una vez, con su tipo, su fuente y 
   const kinds = new Set(events.map((entry) => entry.kind));
   for (const kind of ["plan", "run", "delegation", "audit", "question", "answer"]) assert.ok(kinds.has(kind), kind);
   assert.ok(events.some((entry) => entry.kind === "audit" && /dio FAIL a el bloque/.test(entry.title)));
+  assert.ok(events.every((entry) => !/null|undefined|→/.test(entry.title)), "cada título es una frase, no estados en crudo");
+  assert.ok(events.some((entry) => entry.title === `Se abrió el ciclo de código de ${UNIT}`));
   assert.ok(events.some((entry) => entry.kind === "answer" && /respondió Pagos: Stripe/.test(entry.title)));
   assert.ok(events.some((entry) => entry.kind === "run" && entry.title === `El developer trabaja en ${UNIT} (ronda 2)`),
     "el FAIL devuelve la unit al developer en la ronda siguiente");
@@ -49,6 +52,10 @@ test("cada momento del ciclo de una unit sale una vez, con su tipo, su fuente y 
   assert.ok(events.some((entry) => entry.kind === "plan" && entry.ref === `${FIXTURE_PLACEMENT.initiativeId}/U-001` && /^Se planificó la unit/.test(entry.title)));
   assert.ok(events.some((entry) => entry.kind === "plan" && entry.title === `Se archivó la unit ${FIXTURE_PLACEMENT.initiativeId}/U-001`));
   for (const source of new Set(events.map((entry) => entry.source))) assert.ok(await exists(join(root, source)), source);
+});
+
+test("cada estado del ciclo de código tiene su frase: ninguna transición sale como estados en crudo", () => {
+  assert.deepEqual(CODE_RUN_STATES.filter((state) => typeof RUN_TITLES[state] !== "function"), []);
 });
 
 test("limit corta por lo más reciente y since deja fuera lo anterior", async (t) => {

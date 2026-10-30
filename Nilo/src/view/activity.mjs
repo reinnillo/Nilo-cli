@@ -37,7 +37,8 @@ const PLANNER_EVENTS = Object.freeze({
   "work-archive": "Se archivó",
 });
 
-const RUN_TITLES = Object.freeze({
+export const RUN_TITLES = Object.freeze({
+  PENDING: (unit) => `Se abrió el ciclo de código de ${unit}`,
   DEVELOPING: (unit, round) => `El developer trabaja en ${unit} (ronda ${round})`,
   AUDITING: (unit) => `${unit} entregada: espera al auditor`,
   COMPLETED: (unit) => `${unit} pasó la auditoría`,
@@ -82,7 +83,7 @@ async function runEvents(root, units) {
     let round = 0;
     for (const transition of run?.transitions ?? []) {
       if (transition.event === "start" || (transition.event === "audit-fail" && transition.to === "DEVELOPING")) round += 1;
-      const title = RUN_TITLES[transition.to]?.(id, round) ?? `${id}: ${transition.from} → ${transition.to}`;
+      const title = RUN_TITLES[transition.to](id, round);
       events.push(event(transition.at, "run", transition.actor, id, title, shown(root, codeRunPath(root, id))));
     }
   }
