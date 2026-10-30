@@ -25,6 +25,7 @@ El código se separa por dominios bajo `src/`. Las importaciones internas usan e
 | `governance` | Hallazgos, evidencia, seguridad y perfil del propietario. |
 | `runtime` | Métricas por rol, de enrutamiento y de subagentes. El feedback no se guarda aquí: va por issue. |
 | `validation` | Doctor, integridad del proyecto, filesystem y payload distribuible. |
+| `view` | La vista del propietario (`nilo view`): el modelo de lectura, la actividad, el inventario de ficheros, el servidor local en vivo y la exportación. Nadie depende de él salvo `cli`. |
 
 ## Invariantes con un solo dueño
 
@@ -59,6 +60,8 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 | ¿Qué prueba exige cada clase de hallazgo? | `src/knowledge/findings-ledger.mjs` (`CLASS_EVIDENCE` y `normalizeFinding`) | `test/explore-findings.test.mjs` | — |
 | ¿Cuándo nace una unit de limpieza y quién la autorizó? | `src/knowledge/explore.mjs` (`classifyExploration` pregunta en un lote, `applyExploration` crea sólo lo concedido) y `src/work/human-gate.mjs` (`linkAuthorization`, `requireAuthorization`) | `test/explore-gate.test.mjs` | — |
 | ¿Qué dice el informe de la exploración? | `src/knowledge/exploration-report.mjs` (`renderReport`, `reportStatus`), generado de los hallazgos | `test/explore-report.test.mjs` | — |
+| ¿Qué ve el propietario y de dónde sale? | `src/view/project-view.mjs` (`projectView`: compone los lectores dueños, no lee ficheros de estado ni escribe) y `src/view/activity.mjs` (`projectActivity`) | `test/project-view.test.mjs`, `test/view-activity.test.mjs` | — |
+| ¿Hay una vista abierta de este proyecto? | `src/runtime/view-registry.mjs` (`openView`: de esta raíz y con su proceso vivo), la usan `nilo view` y `next` | `test/view-server.test.mjs` | — |
 | ¿Qué control de versiones tiene cada ruta y en qué repo se mide? | `scm.provider` de `.Nilo/config.json` para la raíz y el `.git` de cada repo bajo ella, leídos sólo por `src/core/scm.mjs` (`scmFor`, el proveedor de la instalación); `src/core/git.mjs` (`assertRepositoryRoot`) con git; `init` y `mount` lo deciden con `resolveInstallTarget` | `test/scm.test.mjs`, `test/scm-contract.test.mjs`, `test/scm-per-path.test.mjs`, `test/scm-install.test.mjs`, `test/repository-root.test.mjs` | #74, #87 |
 
 - **Estado de la unit:** los estados son `READY`, `IN_PROGRESS`, `AWAITING_AUDIT`, `AWAITING_SECURITY_RETEST`, `BLOCKED`, `DONE` y, desde 10.0.0, `REMOVED`: una unit retirada está cerrada pero no satisface a quien depende de ella, y cada lector pregunta por lo que significa (`isClosed`, `satisfiesDependency`, `isDelivered`), no por el literal. Pasa por un auditor independiente toda unit de código y toda unit de riesgo `high` o mayor (`requiresAudit`); las demás llegan a `DONE` con su entrega. Desde cada estado abierto hay un rol que puede continuar, y siguiendo sólo a `next` toda combinación llega a `DONE` o a una pregunta del propietario.
@@ -561,6 +564,39 @@ Un error sale como `ERROR: ...` en stderr, como siempre. Con `--json-errors` o `
 ## Observabilidad y feedback
 
 `nilo metrics` da lo que sólo Nilo sabe de su flujo: métricas por rol de la historia de cada unit, el enrutamiento y la recuperación, y lo que midieron los subagentes; el uso y el coste los da el proveedor. `harness:feedback` redacta un informe con versiones del launcher y proyecto, salida redactada y una posible unit, y abre el issue en el tracker del producto en el mismo paso, con el `owner/repo` extraído del `origin` GitHub del consumidor; rechaza orígenes con credenciales, destinos arbitrarios y `gh` sin autenticación. No guarda nada en el proyecto: el issue es el único canal y el único registro. El contenido sigue siendo no confiable. Consulta el [triage de feedback](feedback-triage.md) antes de convertirlo en trabajo.
+
+### La vista del propietario
+
+`nilo view` es la vista del estado para quien no lee ficheros. Una vista anterior, `dashboard`, se retiró en
+13.0.0 por tres razones que esta no repite: releía el estado con su propia proyección y divergía de los comandos,
+sólo mostraba el árbol de units, y ningún paso del flujo la ofrecía.
+
+- **Un modelo, de los lectores dueños.** `projectView(root)` (`src/view/project-view.mjs`) compone `nextAction`,
+  el árbol, los code-runs, las auditorías de bloque, las delegaciones, los subagentes vivos, el Human-Gate, la
+  exploración, el despliegue, la memoria y las métricas, cada dato del lector que usa el comando que lo muestra. No
+  abre un fichero de estado ni escribe nada: si un dato no tiene lector, el lector se crea en su dominio. Lleva una
+  huella por sección (`section_hash`) y `nilo view --json` lo imprime. Lo que se le pide al propietario sale de su
+  dueño: el comando que responde cada opción del Human-Gate lo escribe `answerCommand` (`#work/human-gate`).
+- **La actividad.** `projectActivity` une el diario del almacén (sólo lo que hace el planner), las transiciones de
+  cada code-run, las delegaciones, las auditorías, diagnósticos y despliegues de cada bloque, el Human-Gate y la
+  exploración con un mismo esquema, `{at, kind, actor, ref, title, source}`, de lo más reciente a lo más antiguo.
+- **Los ficheros.** El inventario sale de las rutas de `harnessPaths()`, no de un recorrido a ciegas, etiqueta
+  cada fichero por su zona, no lista los nombres sensibles y redacta los secretos al leer. El Markdown se renderiza
+  en el servidor con un subconjunto propio y escapado, probado contra cada plantilla y generador de Nilo; no hay
+  dependencias. Cada «ver la fuente» de la página es un fichero de ese inventario.
+- **El servidor.** `node:http` sólo en loopback, sólo GET y sólo para un `Host` que es él mismo, con CSP estricta.
+  `fs.watch` de `.Nilo/` agrupa ráfagas, reconstruye el modelo y la actividad (como mucho una reconstrucción en
+  curso y otra pendiente) y avisa por SSE sólo de las secciones cuya huella cambió. La página conserva lo que el
+  lector tenía delante: la búsqueda, el foco y la fila a la vista.
+- **El frontend.** `assets/view/`: CSS y JS de navegador sin dependencias ni compilación, concatenados por
+  `uiBundle()` en una sola función. Ese mismo resultado lo sirve `nilo view` y lo incrusta `nilo view --export
+  FILE`, un HTML autónomo con el modelo, la actividad y los ficheros, para compartir sin el repo.
+- **El flujo la ofrece.** `.Nilo/runtime/view.json` registra la URL, la raíz y el pid de la vista abierta.
+  `openView` (`#runtime/view-registry`) la da sólo si es de esta raíz y su proceso vive: con ella, el siguiente
+  `nilo view` reutiliza el servidor y `next` trae `view.url`. El adaptador pide ofrecerla una vez por sesión; la
+  guía es `nilo guide view`.
+- **Sólo lectura.** Responder al Human-Gate o lanzar pasos desde la página exigiría un token contra CSRF y una
+  segunda vía de mutación al lado del CLI: cada acción se muestra como su comando, con botón de copiar.
 
 ## Garantías y no garantías
 

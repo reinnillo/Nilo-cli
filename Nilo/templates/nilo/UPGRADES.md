@@ -1,5 +1,10 @@
 # {{PROJECT_NAME}} — upgrades del Harness
 
+## Nilo 18.1.0
+
+- `nilo view` abre una página local y en vivo con el estado del proyecto para el propietario; `next` trae su URL si
+  hay una abierta y la guía es `nilo guide view`. No cambia nada del flujo: es de sólo lectura.
+
 ## Nilo 17.0.0
 
 - Una sola fuente de instrucciones: `AGENTS.md` lleva el adaptador y `CLAUDE.md` sólo lo importa (`@AGENTS.md`).

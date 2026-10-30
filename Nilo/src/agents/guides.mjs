@@ -16,7 +16,7 @@ import { exists, resolveProject } from "#core/paths";
  */
 
 export const GUIDE_TOPICS = Object.freeze(["audit", "claim-handoff", "closing", "debugging", "delegation-launch",
-  "deploy", "explore", "harness-feedback", "human-gate", "knowledge-placement"]);
+  "deploy", "explore", "harness-feedback", "human-gate", "knowledge-placement", "view"]);
 
 export function guidePath(root, topic) {
   return join(root, ".Nilo", "guides", `${topic}.md`);
