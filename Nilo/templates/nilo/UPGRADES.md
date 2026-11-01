@@ -1,5 +1,15 @@
 # {{PROJECT_NAME}} — upgrades del Harness
 
+## Nilo 19.0.0
+
+- Una initiative resuelve un solo problema y se publica sola: una nueva declara `purpose` y `release`
+  (`--initiative-purpose`, `--initiative-release`, o `initiative_purpose` e `initiative_release` en `--from`), y
+  una unit no depende de una unit sin terminar de otra initiative (`WORK-DEPENDENCY-CROSS-INITIATIVE`). La guía es
+  `nilo guide initiatives`.
+- `upgrade` marca `restructure_required` las initiatives vivas sin declarar: sus units se siguen trabajando y
+  planificar más pide reescribir su árbol con `work:plan:write`. Las dependencias cruzadas que ya había se avisan
+  en `validate`.
+
 ## Nilo 18.1.0
 
 - `nilo view` abre una página local y en vivo con el estado del proyecto para el propietario; `next` trae su URL si

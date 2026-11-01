@@ -293,6 +293,14 @@ Se retiran las peticiones entre servicios (`request:*`, el buzón, el despertar 
 `.Nilo/runtime/legacy-16/` y dice las peticiones abiertas; en la raíz de un ecosistema de antes (instalada con
 `nilo init`) archiva la instalación de cada servicio y dice lo que cada uno tenía abierto.
 
+19.0.0 hace de la initiative lo que llega sola a producción. Una initiative nueva declara el único problema que
+resuelve y qué ve el propietario cuando termina (`--initiative-purpose` y `--initiative-release`, o
+`initiative_purpose` e `initiative_release` en `--from`), y `work:add` y `work:plan:write` la rechazan sin ellas.
+Una unit ya no depende de una unit sin terminar de otra initiative (`WORK-DEPENDENCY-CROSS-INITIATIVE`): van en la
+misma initiative o la que aprovecha a la otra funciona sin ella. `upgrade` marca para reestructurar las initiatives
+vivas que no lo declaran, que siguen trabajando sus units, y `validate` avisa las dependencias cruzadas que ya había.
+`work:review` y `nilo view` muestran qué resuelve y qué publica cada initiative (guía `initiatives`).
+
 ## Distribución privada y actualizaciones
 
 La organización entrega un tarball y su checksum por un canal privado. No se
