@@ -1,5 +1,55 @@
 # Notas de release
 
+## 18.1.0
+
+Nilo a la vista: `nilo view` abre en el navegador una página local y en vivo con
+qué hace Nilo, en qué punto del flujo está, qué pasó y qué espera del propietario,
+sin leer ficheros. Es una minor: no cambia ningún comando ni ningún formato que ya
+existiera; `next` gana un campo opcional, `view`.
+
+**Seis secciones.** «Ahora» dice en una tarjeta quién trabaja en qué, el siguiente
+paso en palabras llanas con su comando, el avance, las señales de bloqueos,
+preguntas y despliegue, y el flujo de seis fases con la actual marcada. «Trabajo»
+es el árbol initiative → fase → bloque → unit con barras de avance, el grafo de
+dependencias y el detalle de cada unit con su ciclo de código dibujado. «Agentes»
+pone cada delegación como una barra en el carril de su rol, con los subagentes
+vivos y el consumo por rol. «Actividad» es la línea de tiempo agrupada por
+momento, con filtros y lo nuevo desde la última visita resaltado. «Decisiones»
+trae las preguntas del Human-Gate con el comando que responde cada opción, los
+hallazgos de la exploración en una matriz de categoría por gravedad y la memoria
+en tarjetas. «Ficheros» muestra lo que Nilo escribe: el Markdown renderizado y el
+JSON como árbol plegable, y es adonde lleva cada «ver la fuente».
+
+**En vivo, sin perder el sitio.** La página se actualiza sola con cada cambio de
+`.Nilo/` y sólo avisa de las secciones que cambiaron. Lo que llega no mueve lo que
+estabas leyendo: la búsqueda, el foco y la fila a la vista se conservan.
+
+**Un modelo, de los mismos lectores.** El `dashboard` que se retiró en 13.0.0
+releía el estado por su cuenta y divergía de los comandos. La vista no abre un
+fichero de estado: cada dato sale del lector que usa el comando que lo muestra, y
+`nilo view --json` imprime ese modelo, con las mismas cifras que `next`,
+`work:list`, `delegation:list` y `human-gate:list`. No escribe nada.
+
+**Sólo lectura y sólo local.** Escucha en loopback, sólo sirve lecturas y no lista
+ficheros sensibles; lo que lee pasa por la redacción de secretos. Cada acción se
+muestra como su comando, con botón de copiar. Sin dependencias: el frontend es CSS
+y JS sin compilación, y el Markdown se renderiza con un subconjunto propio.
+
+**Para compartir.** `nilo view --export FILE` deja un solo HTML con el estado de
+ese momento que se abre sin servidor.
+
+**El flujo la ofrece.** `next` trae `view.url` si hay una vista abierta de ese
+proyecto, el adaptador pide ofrecerla una vez por sesión y la guía es
+`nilo guide view`. Un segundo `nilo view` reutiliza la que hay. El registro de la
+vista guarda la raíz que sirve: uno que viajó con una copia del proyecto ya no
+cuenta como abierto en la copia.
+
+**Arreglos de paso.** Archivar una unit o un árbol es un solo momento en la
+actividad, y los eventos del mismo instante salen en el orden en que pasaron.
+Responder al Human-Gate desde la línea de comandos tiene una sola forma escrita,
+la que dan `work:remove` y la vista, con la etiqueta entre comillas cuando hace
+falta.
+
 ## 18.0.1
 
 La auditoría de bloque ya no aborta ante un directorio que Nilo no puede leer
