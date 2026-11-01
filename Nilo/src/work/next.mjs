@@ -894,14 +894,18 @@ function pruneEmpty(value) {
  * precedencia y la política de sesión: texto fijo que el agente ya tenía desde
  * el primer turno. Aquí queda sólo el estado; la precedencia y la política las
  * entrega el hook una vez, al abrir sesión y al compactar. De la medida de
- * contexto queda el número y de dónde sale.
+ * contexto queda el número y de dónde sale. De cada árbol por reestructurar
+ * queda cuántas declaraciones le faltan, no cuáles: las nombra el paso que lo
+ * reestructura, y el `next` completo; repetirlas en cada turno crecía con cada
+ * nivel que declara algo (19.0.0).
  */
 export function compactNext(payload) {
-  const { generated_at: _generated, project: _project, authority: _authority, session = {}, ...state } = payload;
+  const { generated_at: _generated, project: _project, authority: _authority, session = {}, restructure, ...state } = payload;
   const verdict = session.measured
     ? { measured: true, used_pct: session.used_pct, window: session.window, source: session.source, window_source: session.window_source }
     : { measured: false };
-  return pruneEmpty({ ...state, session: verdict });
+  const pending = restructure?.map(({ errors = [], ...entry }) => ({ ...entry, missing: errors.length }));
+  return pruneEmpty({ ...state, ...(pending ? { restructure: pending } : {}), session: verdict });
 }
 
 /** El payload de `next`: 2.0.0 trae lo que está en curso (`in_flight`, `blocks`, `unowned`) y el lote (S1, 9.0.0). */

@@ -429,6 +429,8 @@ test("el next compacto pesa bastante menos que el completo y conserva el estado"
   assert.equal(estado.authority, undefined, "la precedencia va una vez, en SessionStart");
   assert.equal(estado.session.note, undefined);
   assert.equal(estado.session.used_pct, 1);
+  // De cada árbol por reestructurar, cuántas declaraciones le faltan; cuáles, en el completo.
+  assert.deepEqual(estado.restructure, JSON.parse(completo).restructure.map(({ errors, ...entry }) => ({ ...entry, missing: errors.length })));
   const ahorro = 1 - Buffer.byteLength(compacto) / Buffer.byteLength(completo);
   // 0,39 desde 8.0.0: el completo perdió `active.awaiting_owner: null`, que el
   // compacto ya podaba, y el cociente bajó de ~0,404 a ~0,396 sin que el
