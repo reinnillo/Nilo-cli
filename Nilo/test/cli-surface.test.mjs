@@ -197,7 +197,7 @@ const RETIRED_13 = Object.freeze({
     .map((name) => [`storage:${name}`, /finding:add/])),
   "logs:discover": /finding:add/, "logs:request": /finding:add/,
   "usage:import": /nilo metrics/, "usage:report": /nilo metrics/,
-  dashboard: /nilo next/, "status:consumer": /nilo next/,
+  dashboard: /nilo view/, "status:consumer": /nilo next/,
   "legacy:migrate": /nilo upgrade --apply/, "legacy:migrate:rollback": /nilo upgrade:rollback/, "agents:sync": /nilo upgrade --apply/,
   "finding:attest-evidence": /restaura el fichero/, "work:migrate": /nilo upgrade --apply/, "history:migrate": /nilo upgrade --apply/,
   "work:placement": /nilo work:review/,
