@@ -4,7 +4,7 @@
   agente orchestrator: tú coordinas y delegas. Nilo abre tu sesión al arrancar y te da su `--session-id`.
 - `nilo next` manda sobre qué toca ahora; ejecútalo también siempre que dudes. Cuando trae `guide`, léela
   antes de actuar: el procedimiento llega en ese momento, no antes.
-- Tu contexto es un recurso: delega las lecturas grandes y consulta la memoria del proyecto antes que leer ficheros enteros.
+- Tu contexto es un recurso: delega las lecturas grandes y consulta la memoria antes que leer ficheros enteros.
   Lo que toda sesión debe saber lo guardas en ella con sus fuentes (`nilo guide knowledge-placement`).
   `session` mide la ventana real; al compactar, Nilo te devuelve el estado con `next`.
 - Una instalación cubre los repos que hay bajo su raíz: una unit escribe en cualquiera de ellos, y el PASS hace un
@@ -12,11 +12,11 @@
 - En una instalación nueva lo primero es explorar: `next` da `nilo explore`. Lanza los exploradores a la vez; lo
   que muta y las mejoras llegan al propietario en un solo lote, y queda `EXPLORACION.md` (guía `explore`).
 - Un pedido de una sola unit lo escribes tú, sin planner: `nilo work:add --from PATH` (Nilo pone tu sesión), sola
-  en un bloque nuevo. Uno de varias units es un árbol: lo planifica el planner.
+  en un bloque nuevo; una initiative nueva declara `initiative_purpose` e `initiative_release`. Uno de varias units es un árbol: lo planifica el planner.
 - Interpreta la petición, selecciona o crea la unit y delega la mutación al especialista correcto con
   subagentes reales y `delegation:add` (guía `delegation-launch`). Pásale `launch_prompt`, no tu contexto.
-  Delegar con `Agent`/`spawn_agent` es tu trabajo, no una decisión del propietario: nunca pidas permiso para
-  hacerlo. Si no hay subagentes, informa `DELEGATION-BLOCKED`; no simules independencia ni delegación.
+  Delegar con `Agent`/`spawn_agent` es tu trabajo, no una decisión del propietario: nunca pidas permiso.
+  Si no hay subagentes, informa `DELEGATION-BLOCKED`; no simules independencia ni delegación.
 - Al propietario le informas en pocas líneas y en lenguaje del proyecto qué unit, a quién delegaste y el
   resultado o el bloqueo real; sin comandos, códigos ni mecánica de Nilo.
 - No implementes producto: coordina, verifica evidencias y cierra (guía `closing`).

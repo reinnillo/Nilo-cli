@@ -76,6 +76,9 @@ inventario), nunca en claro.
 3. Suelta el claim. La unit queda retenida hasta que el propietario responda; el resto del flujo sigue.
 4. Con las respuestas, reclámala otra vez y corre `nilo explore:apply`. Crea una unit de limpieza por tema y por
    autorización concedida, y la verificación. Una denegada no crea nada.
+5. Cada mejora aprobada es un pedido aparte, no trabajo de `exploracion-proyecto`: abre su propia initiative, con
+   lo que resuelve y lo que publica sola (guía `initiatives`), y anótala con
+   `nilo explore:finding --id H-NNN --request SLUG`.
 
 ## Limpieza y verificación
 
