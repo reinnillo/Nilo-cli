@@ -10,6 +10,7 @@ import { SESSION_RETIRED_ERROR, assertInitiativeTree, isNodeNumber, locateUnitIn
 import { NODE_DECLARATIONS, declarationErrors, isPhaseKind, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
 import { reviewUnitDefinition } from "#work/unit-definition";
 import { assertNoCrossInitiativeWait } from "#work/dependency-graph";
+import { initiativeScope } from "#work/initiative-scope";
 import { isClosed, isOpenStatus, UNIT_STATUSES } from "#work/unit-states";
 import { admitsField, needsPlanningAuthority, TREE_FIELDS, UNIT_SCHEMA_VERSION } from "#work/unit-fields";
 import { pathsOverlap, reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from "#execution/code-unit";
@@ -823,6 +824,8 @@ export async function reviewWorkItems(project = ".") {
       : { id: item.id, status: item.status, ...review };
     reviewed.push({ ...base, placement, placement_warning: placementWarning(placement) });
   }
+  // Qué resuelve y publica cada initiative, y lo que la hace esperar a otra (N4, 19.0.0).
+  const scope = await initiativeScope(root);
   return {
     schema_version: "1.0.0",
     units: reviewed.length,
@@ -830,6 +833,9 @@ export async function reviewWorkItems(project = ".") {
     advisory_only: reviewed.filter((entry) => entry.ok && entry.advisory.length).length,
     unplaced: reviewed.filter((entry) => !entry.placement.ok).length,
     clean: reviewed.filter((entry) => entry.ok && !entry.advisory.length).length,
+    undeclared_initiatives: scope.undeclared.length,
+    cross_initiative_dependencies: scope.cross_initiative.length,
+    initiatives: scope,
     reviews: reviewed.sort((left, right) => left.id.localeCompare(right.id)),
   };
 }
@@ -844,11 +850,15 @@ export async function reportWorkDefinition(project = ".") {
   const items = await listWorkItems(root);
   const openItems = items.filter((item) => isOpenStatus(item.status));
   const reviewed = openItems.map((item) => ({ id: item.id, status: item.status, ...addOversizeSignals(reviewUnitDefinition(item), item) }));
+  const scope = await initiativeScope(root);
   return {
     schema_version: "1.0.0",
     units: reviewed.length,
     conform: reviewed.filter((entry) => entry.ok).length,
     non_conform: reviewed.filter((entry) => !entry.ok).length,
+    undeclared_initiatives: scope.undeclared.length,
+    cross_initiative_dependencies: scope.cross_initiative.length,
+    initiatives: scope,
     definitions: reviewed.sort((left, right) => left.id.localeCompare(right.id)).map((entry) => ({
       id: entry.id,
       status: entry.status,

@@ -76,6 +76,11 @@
 .initiative-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .initiative-head h2 { font-size: 18px; }
 .initiative-progress { display: grid; gap: 4px; width: 220px; max-width: 100%; text-align: right; }
+.initiative-scope { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px 18px; margin: 0 0 10px; }
+.initiative-scope dt { color: var(--text-3); font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; }
+.initiative-scope dd { margin: 2px 0 0; color: var(--text-2); }
+.initiative-scope.undeclared { display: block; }
+.initiative-scope.undeclared p { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 6px; }
 .phase { border-top: 1px solid var(--border); }
 .phase-head { display: flex; align-items: center; gap: 10px; padding: 10px 0; flex-wrap: wrap; }
 .phase-kind { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; }
@@ -106,6 +111,8 @@
 .graph-scroll { overflow-x: auto; }
 .graph { display: block; max-width: none; }
 .g-edge { fill: none; stroke: var(--text-3); stroke-width: 1.5; }
+.g-edge.cross { stroke: var(--waiting); stroke-dasharray: 6 4; }
+.graph-note { color: var(--waiting); margin: 8px 0 0; }
 .g-arrow, .m-arrowhead { fill: var(--text-3); }
 .g-node rect { fill: var(--surface-2); stroke: var(--border); }
 .g-node .g-mark { fill: var(--tone); stroke: none; }

@@ -15,8 +15,8 @@ import { summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { readBlockRecord, recordedBlocks } from "#work/block-record";
 import { PROJECT_GATE, answerCommand, humanGatePath, listHumanGates, readHumanGate } from "#work/human-gate";
 import { nextAction } from "#work/next";
-import { PHASE_KINDS } from "#work/phase-kinds";
-import { UNIT_STATUSES, isClosed, isOpenStatus } from "#work/unit-states";
+import { NODE_DECLARATIONS, PHASE_KINDS, declarationErrors } from "#work/phase-kinds";
+import { UNIT_STATUSES, isClosed, isOpenStatus, satisfiesDependency } from "#work/unit-states";
 import { initiativeTrees } from "#work/work-plan";
 
 /**
@@ -63,13 +63,17 @@ async function unitNode(root, node, item, path) {
 async function work(root, { trees, items, paths }, audits) {
   const lastAudit = new Map(audits.map((record) => [record.block, record.last]));
   const initiatives = [];
+  const initiativeOf = new Map();
   for (const tree of trees) {
     const phases = [];
     for (const phase of tree.phases ?? []) {
       const blocks = [];
       for (const block of phase.blocks ?? []) {
         const units = [];
-        for (const node of block.units ?? []) units.push(await unitNode(root, node, items.get(node.work_item_id), paths.get(node.work_item_id)));
+        for (const node of block.units ?? []) {
+          units.push(await unitNode(root, node, items.get(node.work_item_id), paths.get(node.work_item_id)));
+          initiativeOf.set(units.at(-1).ref, tree.id);
+        }
         const ref = `${tree.id}/${block.id}`;
         blocks.push({ id: block.id, ref, title: block.title ?? block.id, status: block.status, progress: progressOf(units),
           audit: lastAudit.get(ref) ?? null, units });
@@ -78,12 +82,19 @@ async function work(root, { trees, items, paths }, audits) {
       phases.push({ id: phase.id, kind: phase.kind ?? null, title: phase.title ?? phase.id, status: phase.status, progress: progressOf(units), blocks });
     }
     const units = phases.flatMap((phase) => phase.blocks.flatMap((block) => block.units));
-    initiatives.push({ id: tree.id, title: tree.title ?? tree.id, status: tree.status, progress: progressOf(units), phases });
+    // Lo que resuelve y publica sola (19.0.0): sin las dos, la cabecera lo dice.
+    const declared = Object.fromEntries(Object.keys(NODE_DECLARATIONS.initiative).map((field) => [field, typeof tree[field] === "string" ? tree[field] : null]));
+    initiatives.push({ id: tree.id, title: tree.title ?? tree.id, ...declared, declared: !declarationErrors("initiative", tree).length, status: tree.status,
+      progress: progressOf(units), phases });
   }
   const all = initiatives.flatMap((initiative) => initiative.phases.flatMap((phase) => phase.blocks.flatMap((block) => block.units)));
   const totals = Object.fromEntries(UNIT_STATUSES.map((status) => [status, all.filter((unit) => unit.status === status).length]));
   const known = new Set(all.map((unit) => unit.ref));
-  const edges = all.flatMap((unit) => unit.depends_on.filter((to) => known.has(to)).map((to) => ({ from: unit.ref, to })));
+  // Una arista que cruza de initiative hacia una unit sin terminar hace esperar a una por otra: la página la marca.
+  // Hacia una ya terminada no espera nadie (N2, 19.0.0).
+  const status = new Map(all.map((unit) => [unit.ref, unit.status]));
+  const edges = all.flatMap((unit) => unit.depends_on.filter((to) => known.has(to)).map((to) => ({ from: unit.ref, to,
+    cross: initiativeOf.get(unit.ref) !== initiativeOf.get(to) && !satisfiesDependency(status.get(to)) })));
   // El ciclo de código lo dibuja la página con los estados y las transiciones de su dueño.
   const runMachine = { states: CODE_RUN_STATES, transitions: LEGAL_TRANSITIONS };
   return { totals, progress: progressOf(all), initiatives, edges, run_machine: runMachine };

@@ -44,6 +44,18 @@ function blockCard(block, units, params) {
   </article>`;
 }
 
+/** Lo que la initiative resuelve y lo que publica sola (19.0.0); sin declararlo, lo dice y cómo arreglarlo. */
+function initiativeScope(initiative) {
+  if (!initiative.declared) {
+    return `<div class="initiative-scope undeclared"><p><span class="chip plain tone-waiting">Sin propósito ni publicación</span>
+      <span class="small muted">El planner los declara al reescribir el árbol:</span></p>${commandBox("nilo work:plan:write --plan PATH")}</div>`;
+  }
+  return `<dl class="initiative-scope">
+    <div><dt>Resuelve</dt><dd>${esc(initiative.purpose)}</dd></div>
+    <div><dt>Publica</dt><dd>${esc(initiative.release)}</dd></div>
+  </dl>`;
+}
+
 function initiativeCard(initiative, keep, params) {
   const phases = initiative.phases.map((phase) => {
     const blocks = phase.blocks.map((block) => ({ block, units: block.units.filter(keep) })).filter((entry) => entry.units.length);
@@ -71,6 +83,7 @@ function initiativeCard(initiative, keep, params) {
       <span class="spacer"></span>${chip(UNIT_STATUS, initiative.status)}
       <span class="initiative-progress"><span class="small muted">${percent(initiative.progress.done, initiative.progress.total)}% · ${initiative.progress.done}/${initiative.progress.total}</span>${doneBar(initiative.progress, { size: "" })}</span>
     </div>
+    ${initiativeScope(initiative)}
     ${phases}
   </section>`;
 }
@@ -101,8 +114,12 @@ function dependencyGraph(work) {
   const edges = work.edges.filter((edge) => position.has(edge.from) && position.has(edge.to)).map((edge) => {
     const from = position.get(edge.to); const to = position.get(edge.from);
     const x1 = from.x + W, y1 = from.y + H / 2, x2 = to.x, y2 = to.y + H / 2, mid = (x1 + x2) / 2;
-    return `<path class="g-edge" d="M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2 - 4},${y2}" marker-end="url(#arrow)"/>`;
+    const cross = edge.cross ? `<title>${esc(edge.from)} espera a ${esc(edge.to)}, de otra initiative y sin terminar</title>` : "";
+    return `<path class="g-edge${edge.cross ? " cross" : ""}" d="M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2 - 4},${y2}" marker-end="url(#arrow)">${cross}</path>`;
   }).join("");
+  const crossing = work.edges.some((edge) => edge.cross)
+    ? `<p class="small graph-note tone-waiting">Las líneas discontinuas esperan a una unit sin terminar de otra initiative: una initiative no espera a otra. Ponlas en la misma o quita la dependencia (degradación elegante).</p>`
+    : "";
   const nodes = [...position].map(([ref, at]) => {
     const unit = units.get(ref);
     return `<a href="#/trabajo?unit=${encodeURIComponent(ref)}" class="g-node tone-${toneOfUnit(unit.status)}" data-tip="${esc(unit.title)}" data-tip-title="${esc(ref)} · ${esc(meta(UNIT_STATUS, unit.status).label)}">
@@ -114,6 +131,7 @@ function dependencyGraph(work) {
     <div class="graph-scroll"><svg class="graph" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Grafo de dependencias entre units">
       <defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path class="g-arrow" d="M0,0 L8,4 L0,8 z"/></marker></defs>
       ${edges}${nodes}</svg></div>
+    ${crossing}
   </section>`;
 }
 
