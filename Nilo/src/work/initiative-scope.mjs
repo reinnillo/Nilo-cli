@@ -1,7 +1,7 @@
 import { NODE_DECLARATIONS, declarationErrors, isMarkedForRestructure } from "#work/phase-kinds";
 import { readInitiativeTree } from "#work/unit-placement";
 import { unregisteredInitiatives } from "#work/unit-storage";
-import { CROSS_INITIATIVE_REMEDY, describeCrossing, initiativeCrossings } from "#work/dependency-graph";
+import { CROSS_INITIATIVE_REMEDY, describeCrossing, initiativeCrossings } from "#work/initiative-dependencies";
 
 /**
  * Lo que cada initiative viva resuelve y publica, y lo que la hace esperar a

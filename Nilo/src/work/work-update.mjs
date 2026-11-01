@@ -16,7 +16,8 @@ import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, reg
 import { assertStoreIntegrity } from "#work/store-journal";
 import { assertInitiativeTree, locateUnitInTree, normalizePlacement, readInitiativeTree, removeUnitFromTree, reviewUnitPlacement } from "#work/unit-placement";
 import { archivedStatuses, nodeNumber } from "#work/work-plan";
-import { assertNoCrossInitiativeWait, dependencyResolver, detectCycles } from "#work/dependency-graph";
+import { dependencyResolver, detectCycles } from "#work/dependency-graph";
+import { assertNoCrossInitiativeWait } from "#work/initiative-dependencies";
 
 /**
  * `work:update` (10.0.0): la U del CRUD de units. El planner con autoridad

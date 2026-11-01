@@ -9,7 +9,7 @@ import { assertStoreIntegrity } from "#work/store-journal";
 import { SESSION_RETIRED_ERROR, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, requiredPlacementError, reviewUnitPlacement } from "#work/unit-placement";
 import { NODE_DECLARATIONS, declarationErrors, isPhaseKind, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
 import { reviewUnitDefinition } from "#work/unit-definition";
-import { assertNoCrossInitiativeWait } from "#work/dependency-graph";
+import { assertNoCrossInitiativeWait } from "#work/initiative-dependencies";
 import { initiativeScope } from "#work/initiative-scope";
 import { isClosed, isOpenStatus, UNIT_STATUSES } from "#work/unit-states";
 import { admitsField, needsPlanningAuthority, TREE_FIELDS, UNIT_SCHEMA_VERSION } from "#work/unit-fields";

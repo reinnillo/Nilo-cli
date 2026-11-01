@@ -7,7 +7,7 @@ import { listClaims } from "#work/claims";
 import { listWorkItems, validateWorkItem } from "#work/work-items";
 import { readWorkPlan, reconcileWorkTree, verifyWorkTree } from "#work/work-plan";
 import { unregisteredInitiatives } from "#work/unit-storage";
-import { CROSS_INITIATIVE_REMEDY, describeCrossing, initiativeCrossings } from "#work/dependency-graph";
+import { CROSS_INITIATIVE_REMEDY, describeCrossing, initiativeCrossings } from "#work/initiative-dependencies";
 import { isActiveStatus, selectCurrent } from "#work/unit-states";
 import { verifyFindings } from "#governance/findings";
 import { agentRuntimeDoctor } from "#agents/agents";

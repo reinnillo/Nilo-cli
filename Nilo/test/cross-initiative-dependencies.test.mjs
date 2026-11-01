@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { archiveDoneWork } from "#work/work-plan";
-import { crossInitiativeDependencies } from "#work/dependency-graph";
+import { crossInitiativeDependencies } from "#work/initiative-dependencies";
 import { addAuthorizedWorkItem, placeAuthorizedUnit, updateAuthorizedUnit, writeAuthorizedWorkPlan } from "./support/planning.mjs";
 
 /**
