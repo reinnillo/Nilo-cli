@@ -49,7 +49,7 @@ function built({ blocks = 1, units = 1 } = {}) {
     }
     phase.blocks.push(block);
   }
-  return { tree: { id: INITIATIVE, title: "Estándar", status: "READY", phases: [phase] }, items };
+  return { tree: { id: INITIATIVE, title: "Estándar", purpose: "Fijar el estándar del árbol", release: "El árbol estándar publicado", status: "READY", phases: [phase] }, items };
 }
 
 /** El mismo árbol con sus bloques colgando de una sesión, como lo dejaba 8.x. */

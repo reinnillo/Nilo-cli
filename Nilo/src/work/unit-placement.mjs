@@ -112,8 +112,8 @@ const FLAG_NAMES = Object.freeze({ phase: "--phase", block: "--block" });
  * asignado se rechaza: el planner ya no elige ids. Fallar aquí, antes de tocar
  * disco, impide una unit persistida con media ubicación.
  */
-export function normalizePlacement({ phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal,
-  block, blockTitle, blockScope } = {}) {
+export function normalizePlacement({ initiativePurpose, initiativeRelease, phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria,
+  session, sessionTitle, sessionGoal, block, blockTitle, blockScope } = {}) {
   const present = (value) => value !== undefined && value !== null;
   // La sesión salió del árbol (9.0.0). Se lee sólo para rechazarla: ignorarla
   // dejaría la ubicación a medias con un error que no dice por qué.
@@ -158,7 +158,32 @@ export function normalizePlacement({ phase, phaseTitle, phaseKind, phaseDelivera
   if (placement.phase.id === null && placement.block.id !== null) {
     throw new Error(`UNIT-PLACEMENT-PARENT-NEW: el bloque ${placement.block.id} ya existe bajo otra fase; una fase nueva sólo admite un bloque nuevo`);
   }
-  return placement;
+  // Lo que declara una initiative nueva (19.0.0). Si existe o no lo sabe quien lee el árbol (`initiativeTreeFor`).
+  const initiative = Object.fromEntries(Object.entries({ purpose: initiativePurpose, release: initiativeRelease }).filter(([, value]) => present(value))
+    .map(([field, value]) => [field, typeof value === "string" ? value.trim() : value]));
+  return Object.keys(initiative).length ? { ...placement, initiative } : placement;
+}
+
+/**
+ * El árbol al que se cuelga una unit: el vigente o, si la initiative es nueva,
+ * uno vacío con lo que declara (`placement.initiative`, 19.0.0). Una que se
+ * reabre tras archivarse conserva el título y lo que declaró. Una initiative que
+ * ya existe tiene lo suyo declarado: no se redefine al colgarle una unit, como
+ * una fase o un bloque existentes. Lo que falte lo rechaza el validador del árbol.
+ */
+export function initiativeTreeFor(id, current, archived, placement) {
+  const declared = placement?.initiative ?? null;
+  if (current) {
+    if (declared) {
+      throw new Error(`UNIT-PLACEMENT-AMBIGUOUS: la initiative ${id} ya existe y declara su propósito y su publicación; `
+        + `${Object.keys(declared).map((field) => declarationFlagName("initiative", field)).join(", ")} sólo declara una nueva. `
+        + "Para cambiarlas, reescribe su árbol con nilo work:plan:write");
+    }
+    return current;
+  }
+  const inherited = Object.fromEntries(Object.keys(NODE_DECLARATIONS.initiative).filter((field) => archived?.[field] !== undefined)
+    .map((field) => [field, archived[field]]));
+  return { id, title: archived?.title ?? `Iniciativa ${id}`, ...inherited, ...(declared ?? {}), status: "READY", sequences: emptySequences(), phases: [] };
 }
 
 function declaredNode(kind, fields) {
@@ -231,7 +256,7 @@ export function placeUnitInTree(initiative, item, placement, { archived = null }
   return node;
 }
 
-const LEVEL_NAMES = Object.freeze({ phase: "la fase", block: "el bloque" });
+const LEVEL_NAMES = Object.freeze({ initiative: "la initiative", phase: "la fase", block: "el bloque" });
 const nodeLabel = (level, node) => `${LEVEL_NAMES[level]} ${node.id ?? "nueva"} «${node.title}»`;
 
 const TREE_STATUS_SET = new Set(TREE_STATUSES);
@@ -247,7 +272,8 @@ const listOf = (value) => (Array.isArray(value) ? value.filter(isRecord) : []);
  *   - la forma: números asignados por Nilo (N2) y únicos en la initiative,
  *     título, estado, hijos, y units que existen y están en un solo bloque;
  *   - el tipo de cada fase y las units que admite (F1);
- *   - lo que declara cada nivel y el ámbito de cada bloque (F2).
+ *   - lo que declara cada nivel y el ámbito de cada bloque (F2), y desde
+ *     19.0.0 el propósito y la publicación de la initiative.
  *
  * Un bloque de una sola unit es válido (F2, 15.0.0): un pedido suelto es un
  * bloque de una unit, que se lanza y se audita en cuanto entrega.
@@ -279,6 +305,7 @@ export function initiativeTreeErrors(tree, items = new Map()) {
     if (marked) return;
     for (const { problem } of declarationErrors(level, node)) errors.push(`WORK-TREE-DECLARATION: ${nodeLabel(level, node)} ${problem}`);
   };
+  declarations("initiative", tree);
   for (const phase of listOf(tree.phases)) {
     // Un árbol anterior a 9.0.0 cuelga sus bloques de sesiones: se aplana con el
     // upgrade, y leerlo a medias daría una lista de errores que no dice por qué.
@@ -503,7 +530,7 @@ export async function reviewUnitPlacement(root, initiativeId, workItemId) {
 export function requiredPlacementError(initiativeId = null) {
   const initiative = initiativeId ?? "INITIATIVE";
   return "UNIT-PLACEMENT-REQUIRED: toda unit vive en una posicion del arbol y esa posicion se declara al crearla. "
-    + `Anade: --initiative ${initiative} y, por nivel, el numero de un nodo existente (${EXISTING_NODE_FLAGS}) `
+    + `Anade: --initiative ${initiative} (una nueva declara ${NEW_INITIATIVE_FLAGS}) y, por nivel, el numero de un nodo existente (${EXISTING_NODE_FLAGS}) `
     + `o un nodo nuevo con lo que declara (${NEW_NODE_FLAGS}). `
     + "Nilo numera los nodos nuevos y la unit.";
 }
@@ -513,6 +540,8 @@ const NEW_NODE_BY_LEVEL = Object.freeze(Object.fromEntries(KINDS.map((level) => 
   [`${FLAG_NAMES[level]}-title TEXT`, ...Object.keys(NODE_DECLARATIONS[level]).map((field) => declarationFlag(level, field))].join(" ")])));
 const newNodeFlags = (level) => NEW_NODE_BY_LEVEL[level];
 export const EXISTING_NODE_FLAGS = KINDS.map((level) => `${FLAG_NAMES[level]} ${NODE_LEVELS[level]}-000`).join(" ");
+/** Lo que declara una initiative nueva: qué resuelve y qué publica sola (19.0.0). */
+export const NEW_INITIATIVE_FLAGS = Object.keys(NODE_DECLARATIONS.initiative).map((field) => declarationFlag("initiative", field)).join(" ");
 export const NEW_NODE_FLAGS = KINDS.map(newNodeFlags).join(" ");
 /** Por nivel, la referencia a uno existente o la declaración de uno nuevo. */
 export const NODE_FLAGS_BY_LEVEL = Object.freeze(Object.fromEntries(KINDS.map((level) =>

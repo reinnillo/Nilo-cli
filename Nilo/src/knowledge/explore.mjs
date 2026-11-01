@@ -35,6 +35,11 @@ import { DIMENSIONS, DIMENSION_IDS, annotateExplorationFinding, listExplorationF
  */
 
 export const EXPLORATION_INITIATIVE = "exploracion-proyecto";
+/** Lo que la initiative de exploración declara (19.0.0): qué resuelve y qué ve el propietario cuando termina. */
+const EXPLORATION_DECLARATIONS = Object.freeze({
+  initiativePurpose: "Conocer el proyecto existente y limpiar lo que el propietario autorice",
+  initiativeRelease: "El informe EXPLORACION.md con los hallazgos y la limpieza autorizada hecha y verificada",
+});
 export const EXPLORATION_SCOPE = ".Nilo/exploration";
 function explorerAcceptance(dimension) {
   const definition = DIMENSIONS[dimension];
@@ -74,7 +79,7 @@ export async function startExploration({ project = ".", sessionId } = {}) {
   for (const dimension of DIMENSION_IDS) {
     const placement = where
       ? { phase: where.phase.id, block: where.block.id }
-      : { phaseTitle: "Exploración", phaseKind: "exploracion", phaseDeliverable: "Los hallazgos de cada dimensión, cada uno con su evidencia",
+      : { ...EXPLORATION_DECLARATIONS, phaseTitle: "Exploración", phaseKind: "exploracion", phaseDeliverable: "Los hallazgos de cada dimensión, cada uno con su evidencia",
         phaseExitCriteria: "Cada dimensión registró sus hallazgos o dijo qué no pudo probar",
         blockTitle: "Exploradores en paralelo", blockScope: [EXPLORATION_SCOPE] };
     const unit = await createComposedUnit(root, { goal: `Explorar ${DIMENSIONS[dimension].title}`, kind: "general", risk: "medium", deliverable: "report",

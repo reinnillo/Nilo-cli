@@ -2,7 +2,7 @@ import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { INITIATIVE_ID, INITIATIVE_SLUG, assertString, describePattern, sha256, writeTextAtomic } from "#core/json";
 import { exists, harnessPaths, writeManagedJson } from "#core/paths";
-import { assertInitiativeTree, emptySequences, placeUnitInTree, readArchivedTree, requiredPlacementError } from "#work/unit-placement";
+import { assertInitiativeTree, initiativeTreeFor, placeUnitInTree, readArchivedTree, requiredPlacementError } from "#work/unit-placement";
 import { isClosed } from "#work/unit-states";
 import { STORE_FILE, assertUnchanged, journalRecord, recordStoreWrite } from "#work/store-journal";
 
@@ -201,10 +201,10 @@ export async function registerInitiativeUnit(root, initiativeId, item, placement
   const archived = await readArchivedTree(root, id);
   if (manifest.initiatives.includes(id)) {
     if (!(await exists(path))) throw new Error(`initiative registrada sin initiative.json: ${id}`);
-    initiative = JSON.parse(await readFile(path, "utf8"));
+    initiative = initiativeTreeFor(id, JSON.parse(await readFile(path, "utf8")), archived, placement);
   } else {
     await assertInitiativeAvailable(root, id, manifest);
-    initiative = { id, title: archived?.title ?? `Iniciativa ${id}`, status: "READY", sequences: emptySequences(), phases: [] };
+    initiative = initiativeTreeFor(id, null, archived, placement);
     manifest = { ...manifest, initiatives: [...manifest.initiatives, id].sort() };
   }
   const node = await placeValidated(root, initiative, item, placement, archived);
@@ -238,8 +238,7 @@ export async function previewInitiativeUnit(root, initiativeId, item, placement)
   const id = assertInitiativeId(initiativeId);
   const path = join(initiativeDirectory(root, id), "initiative.json");
   const archived = await readArchivedTree(root, id);
-  const tree = (await exists(path)) ? JSON.parse(await readFile(path, "utf8"))
-    : { id, title: archived?.title ?? `Iniciativa ${id}`, status: "READY", sequences: emptySequences(), phases: [] };
+  const tree = initiativeTreeFor(id, (await exists(path)) ? JSON.parse(await readFile(path, "utf8")) : null, archived, placement);
   const node = await placeValidated(root, tree, item, placement, archived);
   return { tree, node };
 }

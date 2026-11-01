@@ -107,16 +107,20 @@ export function phaseKindError(tree, phase, unit, mismatches = phaseKindMismatch
 }
 
 /**
- * Lo que declara cada nivel al nacer, con la flag que lo declara. La fase dice
- * qué tipo de trabajo admite, qué produce y cuándo está terminada; el bloque,
- * qué rutas cubre, y toda unit que contiene escribe dentro de ellas.
+ * Lo que declara cada nivel al nacer, con la flag que lo declara. La initiative
+ * dice el único problema o mejora que resuelve (`purpose`) y qué ve el
+ * propietario en producción cuando termina, sin las demás (`release`): es la
+ * unidad que se publica sola (19.0.0). La fase dice qué tipo de trabajo admite,
+ * qué produce y cuándo está terminada; el bloque, qué rutas cubre, y toda unit
+ * que contiene escribe dentro de ellas.
  */
 export const NODE_DECLARATIONS = Object.freeze({
+  initiative: Object.freeze({ purpose: "--initiative-purpose", release: "--initiative-release" }),
   phase: Object.freeze({ kind: "--phase-kind", deliverable: "--phase-deliverable", exit_criteria: "--phase-exit-criteria" }),
   block: Object.freeze({ scope: "--block-scope" }),
 });
 
-const DECLARATION_HINT = Object.freeze({ kind: PHASE_KIND_IDS.join("|"), deliverable: "TEXT", exit_criteria: "TEXT", scope: "PATH" });
+const DECLARATION_HINT = Object.freeze({ purpose: "TEXT", release: "TEXT", kind: PHASE_KIND_IDS.join("|"), deliverable: "TEXT", exit_criteria: "TEXT", scope: "PATH" });
 
 /** La flag de un campo que declara un nivel. */
 export function declarationFlagName(level, field) {
@@ -163,14 +167,15 @@ export function declarationErrors(level, node) {
 }
 
 /**
- * Un árbol anterior al estándar (7.0.0).
+ * Un árbol anterior al estándar (7.0.0; 19.0.0).
  *
  * El tipo de una fase no se puede adivinar de lo que contiene, así que el
- * upgrade deja las fases legadas con `kind: null` y marca el árbol. La marca es
- * lo único que hace legible una fase sin tipo: sus units se leen y se trabajan,
- * porque no se para trabajo en curso por un cambio de estándar, pero el árbol
- * no admite units nuevas ni reubicaciones hasta que el planner lo reescriba
- * entero con `work:plan:write`, ya tipado y sin la marca.
+ * upgrade deja las fases legadas con `kind: null` y marca el árbol; tampoco el
+ * propósito y la publicación de una initiative, que marca igual. La marca es
+ * lo único que hace legible un árbol sin sus declaraciones: sus units se leen y
+ * se trabajan, porque no se para trabajo en curso por un cambio de estándar,
+ * pero el árbol no admite units nuevas ni reubicaciones hasta que el planner lo
+ * reescriba entero con `work:plan:write`, ya declarado y sin la marca.
  */
 export const RESTRUCTURE_MARK = "restructure_required";
 
@@ -183,5 +188,8 @@ export function assertTreeWritable(tree) {
   if (!isMarkedForRestructure(tree)) return;
   throw new Error(`WORK-TREE-RESTRUCTURE-REQUIRED: ${tree.id} es un árbol anterior al estándar de fases (${tree[RESTRUCTURE_MARK].reason}); `
     + `sus units se siguen trabajando, pero no admite units nuevas ni reubicaciones hasta reestructurarlo: `
-    + `nilo work:plan:write con cada fase tipada (kind ${PHASE_KIND_IDS.join("|")}) y sin ${RESTRUCTURE_MARK}`);
+    + `nilo work:plan:write con ${RESTRUCTURE_REMEDY} y sin ${RESTRUCTURE_MARK}`);
 }
+
+/** Lo que un árbol reestructurado declara: lo nombran el rechazo de arriba y el paso de `next`. */
+export const RESTRUCTURE_REMEDY = `el propósito y la publicación de la initiative (purpose, release) y cada fase tipada (kind ${PHASE_KIND_IDS.join("|")})`;

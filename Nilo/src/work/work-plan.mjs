@@ -8,7 +8,7 @@ import { archivedUnitLocations, assertInitiativeAvailable, moveUnit, removeQueue
 import { requirePlanningAuthority } from "#work/planning-authority";
 import { assertInitiativeTree, placeCommand, initiativeTreeErrors, mergedSequences, numberInitiativeTree, readArchivedTree, readInitiativeTree,
   treeBlocks, treeUnits } from "#work/unit-placement";
-import { RESTRUCTURE_MARK, isMarkedForRestructure } from "#work/phase-kinds";
+import { NODE_DECLARATIONS, RESTRUCTURE_MARK, isMarkedForRestructure } from "#work/phase-kinds";
 import { HUMAN_GATE_FILE } from "#work/human-gate";
 import { isClosed, isOpenStatus, treeStatus } from "#work/unit-states";
 import { unitFile } from "#work/unit-ref";
@@ -383,6 +383,8 @@ function mergeArchivedTree(existing, incoming) {
   // El archivo guarda también las secuencias: una initiative archivada entera y
   // reabierta sigue numerando donde se quedó.
   output.sequences = mergedSequences(existing, incoming);
+  // Lo que la initiative declara (19.0.0) es lo último que publicó: una reabierta pudo declararlo de nuevo.
+  for (const field of Object.keys(NODE_DECLARATIONS.initiative)) if (incoming[field] !== undefined) output[field] = incoming[field];
   for (const phase of incoming.phases ?? []) {
     let targetPhase = (output.phases ?? []).find((candidate) => candidate.id === phase.id);
     if (!targetPhase) { output.phases.push(phase); continue; }

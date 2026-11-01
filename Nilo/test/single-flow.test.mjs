@@ -53,7 +53,8 @@ function pedido() {
   const { id: _id, ...codeUnit } = CODE_UNIT;
   return { goal: "Añadir el helper que normaliza las rutas", kind: "code", risk: "medium", code_unit: codeUnit,
     execution_profile: { deterministic: true, ambiguity: "low", architecture_dependency: false, justification: "Un helper acotado con aceptación por comando" },
-    placement: { initiative: INITIATIVE, phase: { title: "Helper de rutas", kind: "desarrollo", deliverable: "El helper de rutas",
+    placement: { initiative: INITIATIVE, initiative_purpose: "Normalizar las rutas del proyecto", initiative_release: "El helper de rutas publicado",
+      phase: { title: "Helper de rutas", kind: "desarrollo", deliverable: "El helper de rutas",
       exit_criteria: "Su unit está en DONE" }, block: { title: "Normalizar rutas", scope: ["src/**"] } } };
 }
 

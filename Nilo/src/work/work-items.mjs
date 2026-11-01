@@ -301,7 +301,7 @@ export function validateWorkItem(value) {
 }
 
 export async function addWorkItem({ project = ".", id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
-  securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile,
+  initiativePurpose, initiativeRelease, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile,
   phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false,
   agentId, claimId, delegationId, planningContext, sessionId }) {
   const root = await resolveProject(project);
@@ -311,7 +311,7 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
   // cerrado y no se puede sondear con peticiones bien formadas.
   const authority = await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, sessionId, touches: [initiativeId],
     adds: initiativeId });
-  return createWorkItem(root, { id, goal, risk, readSet, writeSet, acceptance, tests, initiativeId, securityMode, securityPhase,
+  return createWorkItem(root, { id, goal, risk, readSet, writeSet, acceptance, tests, initiativeId, initiativePurpose, initiativeRelease, securityMode, securityPhase,
     securitySurfaces, rollback, safeTest, assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile, phase, phaseTitle,
     phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun,
     createdBy: creatorOf(planningActor(authority)), authority });
@@ -324,7 +324,7 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
  * sola en su bloque (`assertOrchestratorScope`), sobre el árbol resultante.
  */
 async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
-  securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile,
+  initiativePurpose, initiativeRelease, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile,
   phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false, createdBy, authority = null }) {
   const paths = harnessPaths(root);
   // 7.0.0: la referencia de la unit la asigna Nilo (`<initiative>/U-000`). Un id
@@ -333,7 +333,7 @@ async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], w
   if (codeUnit && typeof codeUnit === "object" && codeUnit.id !== undefined) {
     throw new Error("WORK-ADD-ID-ASSIGNED: code_unit.id es la referencia de la unit y la asigna Nilo; quítalo del code_unit");
   }
-  const placement = normalizePlacement({ phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope });
+  const placement = normalizePlacement({ initiativePurpose, initiativeRelease, phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope });
   // 5.0.0: la ubicacion dejo de ser una advertencia. 4.2.0 la admitia omitida
   // durante una ventana de migracion y sus notas anunciaron que la siguiente
   // major la rechazaria; esta es. Una unit que nace sin fase y bloque
@@ -515,7 +515,7 @@ export async function reviewNewWorkItem(root, { goal, risk = "medium", readSet =
  * una unit de código el alcance, la aceptación, los tests y el rol se derivan
  * del `code_unit`: si además vienen escritos, tienen que coincidir.
  */
-/** Lo que declara un nodo nuevo en claves planas de `--from`: `phase_kind`, `session_goal`, `block_scope`… */
+/** Lo que declara un nodo nuevo en claves planas de `--from`: `initiative_purpose`, `phase_kind`, `block_scope`… */
 const FLAT_DECLARATIONS = Object.entries(NODE_DECLARATIONS).flatMap(([level, fields]) => Object.keys(fields)
   .map((field) => [`${level}_${field}`, level, field]));
 /** La sesión salió del árbol (9.0.0): sus claves se leen sólo para rechazarlas con la forma nueva. */
@@ -596,7 +596,8 @@ export function reviewPlacementNodes(where, fail) {
 }
 
 /** La ubicación de `where` con la forma de `normalizePlacement`, y su initiative. */
-export const placementOptions = (where) => ({ initiativeId: where.initiative, phase: where.phase, phaseTitle: where.phase_title,
+export const placementOptions = (where) => ({ initiativeId: where.initiative, initiativePurpose: where.initiative_purpose,
+  initiativeRelease: where.initiative_release, phase: where.phase, phaseTitle: where.phase_title,
   phaseKind: where.phase_kind, phaseDeliverable: where.phase_deliverable, phaseExitCriteria: where.phase_exit_criteria,
   block: where.block, blockTitle: where.block_title, blockScope: where.block_scope });
 

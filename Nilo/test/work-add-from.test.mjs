@@ -41,7 +41,8 @@ const codeUnit = () => ({
 
 const specDeCodigo = (overrides = {}) => ({
   goal: "Normalizar las rutas del proyecto en el helper compartido", kind: "code", risk: "medium",
-  placement: { initiative: CONTEXT, phase: { title: "Helpers compartidos", kind: "desarrollo", deliverable: "Los helpers compartidos normalizados",
+  placement: { initiative: CONTEXT, initiative_purpose: "Normalizar las rutas del proyecto", initiative_release: "Las rutas normalizadas en el helper publicado",
+    phase: { title: "Helpers compartidos", kind: "desarrollo", deliverable: "Los helpers compartidos normalizados",
     exit_criteria: "Sus suites pasan en verde" }, block: { title: "Normalizar rutas", scope: ["src/**", "test/**"] } },
   execution_profile: { deterministic: true, ambiguity: "low", architecture_dependency: false,
     justification: "Cambio acotado a un módulo con aceptación por comando" },

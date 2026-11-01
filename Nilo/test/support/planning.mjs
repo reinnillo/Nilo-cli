@@ -71,7 +71,14 @@ export const FIXTURE_PLACEMENT = Object.freeze({
 });
 
 /** Lo que declara un nodo nuevo del fixture, salvo el ámbito del bloque, que es lo que escribe la unit. */
-const FIXTURE_DECLARATIONS = Object.freeze({ phaseDeliverable: "Lo que entrega la fase de prueba", phaseExitCriteria: "Sus units terminan en DONE" });
+const FIXTURE_DECLARATIONS = Object.freeze({ initiativePurpose: "El problema que resuelve la initiative de prueba",
+  initiativeRelease: "Lo que publica sola cuando termina", phaseDeliverable: "Lo que entrega la fase de prueba", phaseExitCriteria: "Sus units terminan en DONE" });
+
+/** Lo que declara una initiative nueva (19.0.0), si la ubicación abre una; una que existe ya lo tiene. */
+async function initiativeDeclarations(project, initiativeId) {
+  if (initiativeId === undefined || await readTree(project, initiativeId)) return {};
+  return { initiativePurpose: FIXTURE_DECLARATIONS.initiativePurpose, initiativeRelease: FIXTURE_DECLARATIONS.initiativeRelease };
+}
 
 /**
  * Cuántas units pone el fixture en un bloque antes de abrir otro. Desde 9.0.0
@@ -93,18 +100,20 @@ async function fixturePlacement(project, initiativeId, unit) {
     const block = phase.blocks.find((candidate) => candidate.units.length < FIXTURE_UNITS_PER_BLOCK && covers(candidate));
     return block ? { initiativeId, phase: phase.id, block: block.id } : { initiativeId, phase: phase.id, ...newBlock };
   }
-  return { initiativeId, phaseTitle: `Fase ${kinds[0] ?? "sin tipo"}`, phaseKind: kinds[0], phaseDeliverable: FIXTURE_DECLARATIONS.phaseDeliverable,
-    phaseExitCriteria: FIXTURE_DECLARATIONS.phaseExitCriteria, ...newBlock };
+  return { initiativeId, ...(await initiativeDeclarations(project, initiativeId)), phaseTitle: `Fase ${kinds[0] ?? "sin tipo"}`, phaseKind: kinds[0],
+    phaseDeliverable: FIXTURE_DECLARATIONS.phaseDeliverable, phaseExitCriteria: FIXTURE_DECLARATIONS.phaseExitCriteria, ...newBlock };
 }
 
 /**
  * Un test que declara un nodo nuevo (`phaseTitle`, `blockTitle`) y no escribe
  * lo que ese nivel declara recibe lo del fixture: el
- * tipo de la fase no, porque es lo que decide qué admite. Las pruebas de esas
- * declaraciones usan `addWorkItemAsPlanner`, sin adaptar.
+ * tipo de la fase no, porque es lo que decide qué admite. Una initiative nueva
+ * recibe su propósito y su publicación si el test no declara ninguno. Las
+ * pruebas de esas declaraciones usan `addWorkItemAsPlanner`, sin adaptar.
  */
-function withDeclarations(input) {
-  const out = { ...input };
+async function withDeclarations(project, input) {
+  const declared = input.initiativePurpose !== undefined || input.initiativeRelease !== undefined;
+  const out = { ...(declared ? {} : await initiativeDeclarations(project, input.initiativeId)), ...input };
   if (out.phaseTitle !== undefined) {
     out.phaseDeliverable ??= FIXTURE_DECLARATIONS.phaseDeliverable; out.phaseExitCriteria ??= FIXTURE_DECLARATIONS.phaseExitCriteria;
   }
@@ -235,7 +244,7 @@ export async function addAuthorizedWorkItem(input) {
   const shape = { kind: rest.kind ?? "general", assigned_role: rest.assignedRole ?? (rest.kind === "code" ? "developer" : null), deliverable: rest.deliverable ?? null,
     write_set: rest.writeSet ?? [] };
   const initiativeId = rest.initiativeId ?? (placed && !declared ? await defaultInitiative(await resolveProject(rest.project), false) : FIXTURE_PLACEMENT.initiativeId);
-  const value = !placed ? rest : declared ? withDeclarations(rest) : { ...(await fixturePlacement(rest.project, initiativeId, shape)), ...rest };
+  const value = !placed ? rest : declared ? await withDeclarations(rest.project, rest) : { ...(await fixturePlacement(rest.project, initiativeId, shape)), ...rest };
   const context = value.planningContext ?? value.initiativeId ?? "UNASSIGNED";
   const created = await withAuthority(value.project, context, (identity) => addWorkItem({ ...value, ...identity, planningContext: context }));
   return legacyId === undefined || created.dry_run ? created : withLegacyId(value.project, created, legacyId);
@@ -292,7 +301,7 @@ export async function writeWorkPlanAsPlanner(input) {
 }
 
 /** Las claves de `placement` en `--from` para cada opción de ubicación de los fixtures. */
-const PLACEMENT_KEYS = Object.freeze({ initiativeId: "initiative", phase: "phase", phaseTitle: "phase_title", phaseKind: "phase_kind",
+const PLACEMENT_KEYS = Object.freeze({ initiativeId: "initiative", initiativePurpose: "initiative_purpose", initiativeRelease: "initiative_release", phase: "phase", phaseTitle: "phase_title", phaseKind: "phase_kind",
   phaseDeliverable: "phase_deliverable", phaseExitCriteria: "phase_exit_criteria", block: "block", blockTitle: "block_title", blockScope: "block_scope",
   session: "session", sessionTitle: "session_title", sessionGoal: "session_goal" });
 
@@ -302,7 +311,7 @@ const PLACEMENT_KEYS = Object.freeze({ initiativeId: "initiative", phase: "phase
  * de `--from`, con lo que un nivel nuevo declara y el test no escribe.
  */
 export async function placeAuthorizedUnit({ project, id, planningContext, ...where }) {
-  const declared = withDeclarations(where);
+  const declared = await withDeclarations(project, where);
   const placement = Object.fromEntries(Object.entries(PLACEMENT_KEYS).filter(([option]) => declared[option] !== undefined)
     .map(([option, key]) => [key, declared[option]]));
   return withAuthority(project, planningContext ?? where.initiativeId, (identity) => updateWorkUnit({ project, id, spec: { placement },
@@ -311,8 +320,9 @@ export async function placeAuthorizedUnit({ project, id, planningContext, ...whe
 
 /**
  * Como `withDeclarations`, para el árbol de `work:plan:write`: lo que un nivel
- * declara y el test no escribe lo pone el fixture —el ámbito de un bloque, lo
- * que escriben sus units—, salvo el tipo de la fase.
+ * declara y el test no escribe lo pone el fixture —el propósito y la publicación
+ * de la initiative, el ámbito de un bloque, lo que escriben sus units—, salvo el
+ * tipo de la fase.
  */
 async function planWithDeclarations(project, plan) {
   const scopeOf = async (units) => {
@@ -332,7 +342,7 @@ async function planWithDeclarations(project, plan) {
       phases.push({ ...phase, deliverable: phase.deliverable ?? FIXTURE_DECLARATIONS.phaseDeliverable,
         exit_criteria: phase.exit_criteria ?? FIXTURE_DECLARATIONS.phaseExitCriteria, blocks });
     }
-    initiatives.push({ ...initiative, phases });
+    initiatives.push({ purpose: FIXTURE_DECLARATIONS.initiativePurpose, release: FIXTURE_DECLARATIONS.initiativeRelease, ...initiative, phases });
   }
   return { ...plan, initiatives };
 }
