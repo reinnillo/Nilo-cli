@@ -14,7 +14,7 @@ import { generateCurrent } from "#work/handoff";
 import { archivedUnitLocations, storeContent, unitFileName, unitLocations } from "#work/unit-storage";
 import { assertStoreIntegrity, upgradeJournal } from "#work/store-journal";
 import { NODE_LEVELS, isNodeNumber } from "#work/unit-placement";
-import { RENAMED_PHASE_KINDS, RESTRUCTURE_MARK, isMarkedForRestructure, isPhaseKind } from "#work/phase-kinds";
+import { RENAMED_PHASE_KINDS, RESTRUCTURE_MARK, declarationErrors, isMarkedForRestructure, isPhaseKind } from "#work/phase-kinds";
 import { CANONICAL_CONFIG, HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, instructionAdapters, integrationSummary, isHarnessProductRepo } from "#install/install";
 import { agentIntegrationStatus, removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
 import { openUnitsWritingOutside } from "#install/release-11-migration";
@@ -242,15 +242,22 @@ function unnumbered(tree) {
  * Conserva `work_item_id` y el id de la initiative: están en grants firmados,
  * waivers, findings con `body_sha256` y recibos encadenados, y renombrarlos los
  * invalidaría. El tipo de una fase no se adivina: una fase sin tipo válido queda
- * `kind: null` y el árbol activo, marcado para reestructurar.
+ * `kind: null` y el árbol activo, marcado para reestructurar. 19.0.0: tampoco el
+ * propósito y la publicación de una initiative; la activa que no los declara
+ * queda marcada igual. Sus units se siguen trabajando; planificar más pide
+ * reescribirla con `work:plan:write`.
  */
 async function treeStandardMigration(root) {
   const targets = []; const correspondences = []; const trees = new Map();
   const markedAt = new Date().toISOString();
   for (const [initiativeId, files] of await treeFiles(root)) {
     const renumber = Object.values(files).some(({ tree }) => unnumbered(tree));
-    const mark = files.active && !isMarkedForRestructure(files.active.tree)
-      && (files.active.tree.phases ?? []).some((phase) => !isPhaseKind(phase?.kind));
+    const unmarked = Boolean(files.active) && !isMarkedForRestructure(files.active.tree);
+    const reasons = [
+      ...(unmarked && (files.active.tree.phases ?? []).some((phase) => !isPhaseKind(phase?.kind)) ? ["árbol anterior al estándar de fases de 7.0.0"] : []),
+      ...(unmarked && declarationErrors("initiative", files.active.tree).length ? ["declarar propósito y publicación (19.0.0)"] : []),
+    ];
+    const mark = reasons.length > 0;
     const updated = Object.values(files).some((file) => file.updated);
     if (!renumber && !mark && !updated) continue;
     const next = { phase: 0, block: 0, unit: 0 };
@@ -278,7 +285,7 @@ async function treeStandardMigration(root) {
       if (!files[scope]) continue;
       let tree = rewrite(files[scope].tree, 0);
       if (scope === "active" && mark) {
-        tree = { ...tree, [RESTRUCTURE_MARK]: { reason: "árbol anterior al estándar de fases de 7.0.0", marked_at: markedAt },
+        tree = { ...tree, [RESTRUCTURE_MARK]: { reason: reasons.join("; "), marked_at: markedAt },
           phases: tree.phases.map((phase) => (isPhaseKind(phase.kind) ? phase : { ...phase, kind: null })) };
       }
       rewritten[scope] = tree;

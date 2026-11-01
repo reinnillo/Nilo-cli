@@ -22,7 +22,7 @@ import { resolveExecutionRoute } from "#work/execution-profile";
 import { placementFile, unitPosition } from "#work/unit-placement";
 import { phaseGate, restructurePending, workTreeOrder } from "#work/work-plan";
 import { driftRemedy, storeDrift } from "#work/store-journal";
-import { RESTRUCTURE_MARK } from "#work/phase-kinds";
+import { RESTRUCTURE_MARK, RESTRUCTURE_REMEDY } from "#work/phase-kinds";
 import { scmFor } from "#core/scm";
 import { deployStep } from "#execution/deploy";
 import { memoryCuration } from "#knowledge/memory";
@@ -612,17 +612,18 @@ async function outsideWriteStep(root, claims, unitId, problem, initiative) {
 }
 
 /**
- * Un árbol anterior al estándar de fases no admite units nuevas: antes de
- * planificar más en él, el planner lo reescribe tipado. Sus units ya creadas se
+ * Un árbol anterior al estándar vigente no admite units nuevas: antes de
+ * planificar más en él, el planner lo reescribe declarado (fases tipadas y,
+ * desde 19.0.0, el propósito y la publicación de la initiative). Sus units ya creadas se
  * siguen eligiendo; esto sólo sale cuando no queda trabajo elegible.
  */
 async function restructureStep(root, claims, pending) {
   const { prerequisites, identity } = await plannerRoute(root, claims, { context: pending.initiative_id });
-  return { do: `Reestructurar ${pending.initiative_id} con el estándar de fases`,
+  return { do: `Reestructurar ${pending.initiative_id} con el estándar vigente`,
     command: `nilo work:plan:write --plan PATH ${identity}`,
     prerequisites,
-    why: `${pending.initiative_id} es un árbol anterior al estándar de fases${pending.reason ? ` (${pending.reason})` : ""}: sus units se siguen trabajando, `
-      + `pero no admite units nuevas hasta que work:plan:write lo reescriba con cada fase tipada y sin ${RESTRUCTURE_MARK}. `
+    why: `${pending.initiative_id} es un árbol anterior al estándar vigente${pending.reason ? ` (${pending.reason})` : ""}: sus units se siguen trabajando, `
+      + `pero no admite units nuevas hasta que work:plan:write lo reescriba con ${RESTRUCTURE_REMEDY} y sin ${RESTRUCTURE_MARK}. `
       + `Le falta: ${pending.errors.join("; ")}. Una unit sin kind o sin rol no cabe en ninguna fase tipada: termínala en este árbol `
       + "o abre el trabajo nuevo en otra initiative" };
 }

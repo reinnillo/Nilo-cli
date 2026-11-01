@@ -186,7 +186,7 @@ export function isMarkedForRestructure(tree) {
 /** Lo que se exige para colgar trabajo de un árbol: que no esté marcado. */
 export function assertTreeWritable(tree) {
   if (!isMarkedForRestructure(tree)) return;
-  throw new Error(`WORK-TREE-RESTRUCTURE-REQUIRED: ${tree.id} es un árbol anterior al estándar de fases (${tree[RESTRUCTURE_MARK].reason}); `
+  throw new Error(`WORK-TREE-RESTRUCTURE-REQUIRED: ${tree.id} es un árbol anterior al estándar vigente (${tree[RESTRUCTURE_MARK].reason}); `
     + `sus units se siguen trabajando, pero no admite units nuevas ni reubicaciones hasta reestructurarlo: `
     + `nilo work:plan:write con ${RESTRUCTURE_REMEDY} y sin ${RESTRUCTURE_MARK}`);
 }

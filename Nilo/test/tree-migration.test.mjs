@@ -90,9 +90,9 @@ test("el upgrade aplana las sesiones, renumera fases y bloques, conserva las uni
   assert.deepEqual(phase.blocks[0].units.map((unit) => [unit.id, unit.work_item_id]),
     [["U-000", "UNIT-A"], ["U-001", "UNIT-B"], ["U-002", "UNIT-C"], ["U-003", "UNIT-D"]]);
   assert.deepEqual(tree.sequences, { phase: 1, block: 1, unit: 5 });
-  // El tipo de fase no se adivina: queda sin tipo y el árbol marcado.
+  // El tipo de fase no se adivina, ni el propósito de la initiative (19.0.0): queda sin tipo y el árbol marcado por las dos.
   assert.equal(phase.kind, null);
-  assert.equal(tree.restructure_required.reason, "árbol anterior al estándar de fases de 7.0.0");
+  assert.equal(tree.restructure_required.reason, "árbol anterior al estándar de fases de 7.0.0; declarar propósito y publicación (19.0.0)");
   // El archivo comparte la numeración: la misma fase, el mismo número.
   const history = JSON.parse(await readFile(join(root, ".Nilo", "work", "history", INITIATIVE, "initiative.json"), "utf8"));
   assert.equal(history.phases[0].id, "P-000");

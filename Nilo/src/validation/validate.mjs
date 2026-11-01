@@ -7,6 +7,7 @@ import { listClaims } from "#work/claims";
 import { listWorkItems, validateWorkItem } from "#work/work-items";
 import { readWorkPlan, reconcileWorkTree, verifyWorkTree } from "#work/work-plan";
 import { unregisteredInitiatives } from "#work/unit-storage";
+import { CROSS_INITIATIVE_REMEDY, describeCrossing, initiativeCrossings } from "#work/dependency-graph";
 import { isActiveStatus, selectCurrent } from "#work/unit-states";
 import { verifyFindings } from "#governance/findings";
 import { agentRuntimeDoctor } from "#agents/agents";
@@ -103,6 +104,11 @@ export async function validateProject(project = ".", { scope = "global-health" }
     const initiatives = await unregisteredInitiatives(root);
     errors.push(...initiatives.errors.map((error) => `initiative: ${error}`));
     errors.push(...initiatives.unregistered.map((id) => `initiative no registrada: ${id}`));
+  } catch (error) { errors.push(`initiative: ${error.message}`); }
+  // Las dependencias cruzadas que ya había antes de 19.0.0 se avisan: no paran el trabajo en curso (N3).
+  try {
+    warnings.push(...(await initiativeCrossings(root)).filter((crossing) => !crossing.satisfied)
+      .map((crossing) => `WORK-DEPENDENCY-CROSS-INITIATIVE: ${describeCrossing(crossing)}; ${CROSS_INITIATIVE_REMEDY}`));
   } catch (error) { errors.push(`initiative: ${error.message}`); }
   for (const item of items) {
     try { validateWorkItem(item); } catch (error) { errors.push(`${item.id ?? "work-item"}: ${error.message}`); }

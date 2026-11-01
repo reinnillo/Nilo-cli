@@ -181,7 +181,7 @@ test("un árbol marcado para reestructurar se lee y se trabaja, pero no admite t
   assert.equal((await generateWorkIndex(root)).units[created.id].phase_id, "P-000");
 
   await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("nueva", "planner"), phase: "P-000", block: "B-000" }),
-    /WORK-TREE-RESTRUCTURE-REQUIRED: tipos-de-fase es un árbol anterior al estándar de fases \(fases anteriores al estándar\).*nilo work:plan:write/);
+    /WORK-TREE-RESTRUCTURE-REQUIRED: tipos-de-fase es un árbol anterior al estándar vigente \(fases anteriores al estándar\).*nilo work:plan:write/);
   await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("nueva fase", "planner"), ...newPhase("planeacion") }),
     /WORK-TREE-RESTRUCTURE-REQUIRED/);
   await assert.rejects(placeAuthorizedUnit({ project: root, id: created.id, initiativeId: INITIATIVE, phase: "P-000", blockTitle: "Otro bloque" }),

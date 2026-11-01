@@ -624,7 +624,7 @@ export function phaseNotOpenError(id, gate) {
 }
 
 /**
- * Initiatives anteriores al estándar de fases (marcadas por el upgrade) y lo
+ * Initiatives anteriores al estándar vigente (marcadas por el upgrade) y lo
  * que su árbol incumpliría escrito tal cual sin la marca: lo que el planner
  * tiene que resolver con `work:plan:write` antes de añadirles units.
  */
