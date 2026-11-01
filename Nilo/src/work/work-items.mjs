@@ -9,6 +9,7 @@ import { assertStoreIntegrity } from "#work/store-journal";
 import { SESSION_RETIRED_ERROR, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, requiredPlacementError, reviewUnitPlacement } from "#work/unit-placement";
 import { NODE_DECLARATIONS, declarationErrors, isPhaseKind, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
 import { reviewUnitDefinition } from "#work/unit-definition";
+import { assertNoCrossInitiativeWait } from "#work/dependency-graph";
 import { isClosed, isOpenStatus, UNIT_STATUSES } from "#work/unit-states";
 import { admitsField, needsPlanningAuthority, TREE_FIELDS, UNIT_SCHEMA_VERSION } from "#work/unit-fields";
 import { pathsOverlap, reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from "#execution/code-unit";
@@ -355,6 +356,8 @@ async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], w
   const preview = await previewInitiativeUnit(root, initiativeId, shape, placement);
   assertOrchestratorScope(authority, preview.tree, preview.node.work_item_id);
   const { item, definition, build } = await reviewNewWorkItem(root, input, preview.node.work_item_id);
+  // Una initiative no espera a otra (N2, 19.0.0): la unit no depende de una sin terminar de otra initiative.
+  await assertNoCrossInitiativeWait(root, [{ id: item.id, initiative: initiativeId, item }]);
   const baseline = testsWithoutChange(item, initiativeId, [...(await unitLocations(root)).values()]);
   if (baseline) definition.advisory.push(baseline);
   // --dry-run: todo lo anterior ya se validó, ubicación y numeración incluidas

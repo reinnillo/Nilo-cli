@@ -16,7 +16,7 @@ import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, reg
 import { assertStoreIntegrity } from "#work/store-journal";
 import { assertInitiativeTree, locateUnitInTree, normalizePlacement, readInitiativeTree, removeUnitFromTree, reviewUnitPlacement } from "#work/unit-placement";
 import { archivedStatuses, nodeNumber } from "#work/work-plan";
-import { dependencyResolver, detectCycles } from "#work/dependency-graph";
+import { assertNoCrossInitiativeWait, dependencyResolver, detectCycles } from "#work/dependency-graph";
 
 /**
  * `work:update` (10.0.0): la U del CRUD de units. El planner con autoridad
@@ -138,7 +138,7 @@ async function updatedUnit(root, item, spec) {
  * no baja de lo que el alcance exige, porque bajarse el riesgo es como se
  * esquiva al auditor; y el árbol tiene que admitir lo que comprueba.
  */
-async function assertClassRules(root, { item, next, fields, run, initiativeId, placed }) {
+async function assertClassRules(root, { item, next, fields, run, initiativeId, placed, destination = initiativeId }) {
   const contract = fields.filter((name) => fieldClass(name) === "contract");
   if (contract.length && (approved(item.status) || run?.state === "COMPLETED")) {
     throw new Error(`WORK-UPDATE-CERTIFIED: ${item.id} está en ${item.status}${run ? ` con el run en ${run.state}` : ""}; `
@@ -153,6 +153,8 @@ async function assertClassRules(root, { item, next, fields, run, initiativeId, p
   // Con `placement`, el árbol de destino ya se validó con la unit cambiada dentro (`movedUnit`).
   if (!placed && fields.some((name) => TREE_FIELDS.includes(name))) await assertTreeAdmits(root, initiativeId, next);
   if (fields.includes("depends_on")) await assertDependencies(root, { item, next, initiativeId });
+  // Lo que la unit necesita y lo que necesitan de ella, en la initiative donde queda (N2, 19.0.0).
+  if (fields.includes("depends_on") || fields.includes(PLACEMENT)) await assertNoCrossInitiativeWait(root, [{ id: next.id, initiative: destination, item: next }]);
 }
 
 /** Una unit en curso o entregada ya pasó el control de dependencias al reclamarla. */
@@ -299,7 +301,7 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
     if (!fields.length) throw new Error(`WORK-UPDATE-UNCHANGED: lo que trae el fichero es lo vigente de ${id}; no se escribió nada`);
     fields.sort();
     const run = item.kind === "code" ? await runOf(root, id) : null;
-    await assertClassRules(root, { item, next, fields, run, initiativeId, placed });
+    await assertClassRules(root, { item, next, fields, run, initiativeId, placed, destination: move?.destination ?? initiativeId });
     const valuesOf = (unit, position) => Object.fromEntries(fields.map((name) => [name, name === PLACEMENT ? position : unit[name] ?? null]));
     const previous = valuesOf(item, move?.before ?? null);
     const actor = planningActor(authority);
