@@ -1,5 +1,47 @@
 # Notas de release
 
+## 19.0.0
+
+Una initiative, un propósito que se publica solo (#91). La initiative es lo que el
+propietario ve llegar a producción, y era el único nivel del árbol que no
+declaraba nada: una sola podía mezclar una columna de datos, un cálculo, una
+pantalla y un correo, y nada se publicaba hasta que todo estaba listo. Es una
+major: una initiative nueva exige dos declaraciones más, y `depends_on` rechaza
+lo que hasta ahora aceptaba.
+
+**La initiative declara qué resuelve y qué publica.** Una nueva declara `purpose`,
+el único problema o mejora que resuelve, y `release`, qué ve el propietario en
+producción cuando termina, sin las demás: `--initiative-purpose` y
+`--initiative-release` en `work:add`, o `initiative_purpose` e
+`initiative_release` en `--from`. El árbol las exige como las declaraciones de
+fase y bloque, así que `work:add` y `work:plan:write` rechazan una initiative sin
+ellas. Una que ya existe no se redeclara al colgarle una unit. La initiative de
+exploración declara las suyas.
+
+**Una initiative no espera a otra.** Una unit ya no depende de una unit sin
+terminar de otra initiative: `work:add` y `work:update` (`depends_on` y
+`placement`, en las dos direcciones) lo rechazan con
+`WORK-DEPENDENCY-CROSS-INITIATIVE` y su remedio: van en la misma initiative, o la
+que aprovecha a la otra funciona sin ella (degradación elegante). Depender de una
+unit ya `DONE` se admite: esa parte ya está publicada.
+
+**A la vista.** `work:review` y `work:definition-report` traen qué resuelve y qué
+publica cada initiative, cuáles no lo declaran y las dependencias que hacen
+esperar a una por otra. En `nilo view`, cada initiative lleva su propósito y su
+publicación en la cabecera, y esas dependencias salen discontinuas en el grafo.
+
+**Instrucciones.** El planner y el orchestrator abren initiatives con las dos
+declaraciones, y la guía nueva `nilo guide initiatives` dice cómo partir una
+investigación en initiatives. Cada mejora aprobada por una exploración abre la
+suya.
+
+**Migración.** `upgrade` marca `restructure_required` las initiatives vivas sin
+`purpose` o `release`, con la marca que ya existía: sus units se siguen
+trabajando, y planificar más en ellas pide reescribir el árbol con
+`work:plan:write`. Las dependencias entre initiatives que ya había no se rompen:
+`validate` las avisa. El rollback del `upgrade` devuelve los árboles como
+estaban.
+
 ## 18.1.0
 
 Nilo a la vista: `nilo view` abre en el navegador una página local y en vivo con
