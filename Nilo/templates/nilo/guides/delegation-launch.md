@@ -18,10 +18,11 @@
   objetivo. No reclames la unit por él. El brief le da lo que necesita y le dice cómo pedir lo que omitió.
   Si escribe sin reclamar, el gate le rechaza la edición con el `nilo claim` exacto.
 - La sesión que abre el hook de SessionStart delega cualquier unit. En Claude Code no copies credenciales: el
-  hook completa el `--session-id` de `delegation:add`, y en el subagente su `--agent-id`, `--claim-id`,
-  `--delegation-id` y `--planning-context`.
-- La auditoría de código se delega por bloque, a un solo auditor: `nilo delegation:add --session-id ID --block
+  hook completa el `--session-id` de `delegation:add`, y en el subagente su `--agent-id`, `--claim-id` y
+  `--delegation-id`.
+- La auditoría de un bloque con una unit de riesgo alto se delega entera, a un solo auditor (sin riesgo alto lo
+  cierras tú con `nilo code:block:accept`): `nilo delegation:add --session-id ID --block
   INITIATIVE/B-000 --role auditor ...`. La delegación cubre sus units, su `launch_prompt` reclama el bloque
   (`claim --block`) y trae el brief de cada unit, y se completa al cerrar la última.
-- Las delegaciones del planner cuelgan de un `planning-context`: complétalas tú con `nilo delegation:complete`
-  cuando entregue su plan; las de una unit se completan solas cuando llega a `DONE`.
+- Las delegaciones de una unit se completan solas cuando llega a `DONE`. Las units del orchestrator no se
+  delegan: las trabajas tú.

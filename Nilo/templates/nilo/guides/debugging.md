@@ -5,7 +5,7 @@
   `nilo claim --block BLOQUE --owner TU-ID --role debugger`, reproduce el fallo y registra
   `nilo code:block:diagnose --block BLOQUE --agent-id TU-ID --claim-id UUID --delegation-id UUID --diagnosis PATH
   --culprit UNIT|preexisting`. Con una unit, la siguiente auditoría le da el FAIL con tu diagnóstico. Con
-  `preexisting` (la suite ya fallaba sin el bloque), el fallo pasa a seguimiento del planner.
+  `preexisting` (la suite ya fallaba sin el bloque), el fallo pasa a seguimiento de la sesión del orchestrator.
 
 - `ESCALATED` y `DEBUGGING` dejan la unit en `BLOCKED` porque sólo el debugger continúa desde ahí. No es una
   decisión del propietario: abre la tarea con `nilo code:run:debug:open --id UNIT`, reclama con
@@ -15,17 +15,17 @@
   esperando auditoría, en cualquier fase, riesgo o bloque, con `nilo code:run:debug:open --id UNIT
   --claim-id UUID --reason TEXT`. Quien tiene el claim pasa su `--claim-id` y se suelta al abrir (el del
   bloque entero si es del auditor). No gasta ronda. Cada run tiene 2 sesiones; con ellas gastadas, abrir otra
-  termina el run en `FAILED` y la unit va al planner.
+  termina el run en `FAILED` y lo decide la sesión del orchestrator.
 - `nilo code:run:debug --id UNIT --agent-id AGENT_ID --claim-id UUID --delegation-id UUID --diagnosis PATH
   --outcome DEVELOPING|AUDITING|FAILED`. El diagnóstico nombra causa, reproducción mínima y cambio propuesto.
   La sesión vuelve a quien la pidió y suelta el claim del debugger.
 - `--outcome DEVELOPING` (sólo si se abrió en desarrollo) devuelve la unit al developer en la misma ronda,
   con el diagnóstico en su brief. `--outcome AUDITING` (desde auditoría o escalación) la devuelve a
   auditoría: lo que corrijas lo juzga el auditor independiente. El debugger no cierra el run.
-- `FAILED` cierra el ciclo y la unit va al planner con los hallazgos y los diagnósticos del dossier
+- `FAILED` cierra el ciclo y la sesión del orchestrator decide con los hallazgos y los diagnósticos del dossier
   (`code:run:show`): enmienda el contrato (`work:update`) o lo mantiene (`decision:record`), y
-  `code:run:start` abre el ciclo nuevo. Un FAIL sin presupuesto tras la segunda sesión también la lleva al
-  planner.
+  `code:run:start` abre el ciclo nuevo. Un FAIL sin presupuesto tras la segunda sesión también lo deja en sus
+  manos.
 - El debugger sigue sujeto al alcance de la unit salvo una autorización explícita del orquestador
   (`--scope-authorization`).
 - Lo que cambió la unit es lo que cubre su reserva (su write-set y sus extensiones), frente a la base de su

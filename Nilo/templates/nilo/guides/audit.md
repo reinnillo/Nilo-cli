@@ -1,5 +1,8 @@
 # Guía: auditar
 
+Un bloque lo audita un auditor sólo si tiene una unit de riesgo alto (`high`, `critical` o `l5`); si no, lo cierra
+su aceptación con la sesión del orchestrator (`nilo code:block:accept`), por el mismo camino.
+
 El código se audita por bloque: entras cuando todas las units de código del bloque entregaron, y las juzgas
 juntas. Una unit general del bloque no te espera ni la esperas. Dentro del bloque una unit puede depender de una
 hermana: se construyó sobre su entrega sin juzgar, así que juzgas las dos sobre el mismo árbol. El PASS lleva las units a `DONE` en el mismo
@@ -33,7 +36,7 @@ comando que da el veredicto: no hay recibo ni cierre aparte.
   "evidence": "..."}`. Con el bloque en PASS, Nilo lo resuelve sobre el commit de la unit. Sin ese check, o con
   FAIL, la unit vuelve a su developer.
 - Una deuda que no es de este candidato va en `nilo finding:add --classification RELATED-FOLLOW-UP`. Sin
-  `--target-id` abre un seguimiento del bloque, y el planner crea la unit que la asume.
+  `--target-id` abre un seguimiento del bloque, y la sesión del orchestrator crea la unit que la asume.
 
 ## El veredicto
 

@@ -13,7 +13,7 @@
 - Las validaciones del proyecto que pide el riesgo las corre la auditoría, una vez por bloque; no las sustituyas
   por una regresión general por prudencia.
 - Lo que ve el usuario (pantallas, componentes, estilos, recursos) es del agente UI/UX: no lo implementas tú. Si
-  tu unit lo necesita, divergir en silencio de lo que él diseñó está prohibido: devuélvelo al planner.
+  tu unit lo necesita, divergir en silencio de lo que él diseñó está prohibido: escálalo para que se replanifique.
 
 ## Flujo de código persistido
 

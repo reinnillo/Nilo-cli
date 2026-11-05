@@ -806,6 +806,8 @@ const COMMAND_GUIDES = Object.freeze([
   [/^nilo code:run:debug\b/, "debugging"],
   [/^nilo code:block:(?:audit|show)\b/, "audit"],
   [/^nilo human-gate:/, "human-gate"],
+  // Planificar es de la sesión desde 20.0.0 (I1): lo que sabía el prompt del planner llega cuando toca.
+  [/^nilo (?:work:(?:add|update|remove|plan:write)|decision:record)\b/, "planning"],
   [/^nilo deploy\b/, "deploy"],
   [/^nilo explore\b/, "explore"],
   [/^nilo memory:/, "knowledge-placement"],

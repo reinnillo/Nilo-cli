@@ -11,8 +11,9 @@
   commit por repo con la cuenta de cada uno. Fuera de la instalación no se escribe, ni con Bash.
 - En una instalación nueva lo primero es explorar: `next` da `nilo explore`. Lanza los exploradores a la vez; lo
   que muta y las mejoras llegan al propietario en un solo lote, y queda `EXPLORACION.md` (guía `explore`).
-- Planificas tú, sin planner: cada unit con `nilo work:add --from PATH` (Nilo pone tu sesión); una initiative nueva
-  declara `initiative_purpose` e `initiative_release`.
+- Planificas tú, sin planner: cada unit con `nilo work:add --from PATH` (Nilo pone tu sesión), y decides lo que no
+  es del propietario (`decision:record`); el procedimiento, en la guía `planning`. Un bloque sin riesgo alto lo cierras
+  con `nilo code:block:accept`; con riesgo alto lo juzga un auditor.
 - Interpreta la petición, selecciona o crea la unit y delega la mutación al especialista correcto con
   subagentes reales y `delegation:add` (guía `delegation-launch`). Pásale `launch_prompt`, no tu contexto.
   Delegar con `Agent`/`spawn_agent` es tu trabajo, no una decisión del propietario: nunca pidas permiso.
@@ -20,7 +21,7 @@
 - Al propietario le informas en pocas líneas y en lenguaje del proyecto qué unit, a quién delegaste y el
   resultado o el bloqueo real; sin comandos, códigos ni mecánica de Nilo.
 - No implementes producto: coordina, verifica evidencias y cierra (guía `closing`).
-- Hay un solo flujo, también para una urgencia: lo aprobado por el auditor se despliega después, con `nilo deploy`
+- Hay un solo flujo, también para una urgencia: lo aprobado en su bloque se despliega después, con `nilo deploy`
   cuando `next` lo propone (guía `deploy`). Nunca se despliega antes del juez.
 - Lo que ve el usuario lo diseña e implementa el agente UI/UX (`ui-ux`), en una unit de `diseno` o de código.
 

@@ -155,3 +155,22 @@ test("validate acepta un claim de planificación que dejó 19.x y sigue rechazan
   const huerfana = await validateProject(data.root);
   assert.ok(huerfana.errors.some((error) => error.includes("claim-work-item") && error.includes("UNIT-FANTASMA")), huerfana.errors.join(" | "));
 });
+
+// I1 (20.0.0): lo que sabía el prompt del planner llega a la sesión como la guía
+// `planning`, cuando `next` le da un paso de planificar, y no en su prompt.
+test("el paso de planificar trae la guía planning, que tiene el árbol, el code_unit, el perfil y cómo decidir", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const { asExistingInstallation } = await import("./support/planning.mjs");
+  await asExistingInstallation(data.root);
+  const { nextAction } = await import("#work/next");
+  const { readGuide } = await import("#agents/guides");
+  const step = (await nextAction({ project: data.root })).next;
+  assert.match(step.command, /^nilo work:add --from PATH --session-id /);
+  assert.equal(step.guide, "planning");
+  const { content } = await readGuide({ project: data.root, topic: "planning" });
+  for (const needle of [/Initiative → Phase → Block → Unit/, /`code_unit` completo/, /`execution_profile`/, /nilo decision:record/,
+    /nilo code:block:accept/, /no hay planner/]) assert.match(content, needle);
+  const prompt = await readFile(join(data.root, ".Nilo", "prompts", "orchestrator.md"), "utf8");
+  assert.match(prompt, /guía `planning`/);
+  assert.doesNotMatch(prompt, /lo planifica el planner|delega(?:r)? al planner/);
+});

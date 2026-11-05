@@ -29,4 +29,4 @@ del proyecto (`config.ui.paths`).
   `.Nilo/prompts/developer.md`; son las tuyas.
 - Lo primero es el claim de tu `launch_prompt`: lo tomas tú, no el orchestrator.
 - Una prueba de la interfaz que existe la mantienes en verde, y la que falta para lo que construyes la escribes.
-- No auditas tu propio trabajo: lo juzga un auditor que nunca trabaja por debajo de tu nivel.
+- No juzgas tu propio trabajo: lo juzga su aceptación o, con riesgo alto, un auditor.
