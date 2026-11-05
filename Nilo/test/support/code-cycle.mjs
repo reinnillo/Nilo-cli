@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { claimBlock, claimWorkItem, listClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
-import { auditBlock } from "#execution/block-audit";
+import { acceptBlock, auditBlock } from "#execution/block-audit";
 import { blockOf } from "#work/blocks";
 import { getWorkItem } from "#work/work-items";
 import { DEFAULT_MAX_ROUNDS, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
@@ -172,6 +172,11 @@ export async function ejecutar(root, command) {
     // Sin Docker en la prueba: el runner aislado lo pone el conductor, como en el resto de la suite.
     const blockClaim = (await listClaims(root)).find((entry) => entry.block === flags.block);
     return auditarBloque(root, { unit: blockClaim.work_item_id, owner: blockClaim.owner });
+  }
+  // La sesión cierra un bloque sin riesgo alto con su aceptación (A1, 20.0.0); sin Docker, el runner lo pone el conductor.
+  if (name === "code:block:accept") {
+    const sessionId = flags["session-id"] === "SESSION" ? await planningSession(root) : flags["session-id"];
+    return acceptBlock({ project: root, block: flags.block, sessionId, runCommand: ejecuta() });
   }
   if (name === "code:run:debug:open") return openDebuggingTask({ project: root, id: flags.id });
   if (name === "code:run:debug") {

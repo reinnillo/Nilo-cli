@@ -16,6 +16,8 @@ import { releaseBlockClaim, releaseClaim } from "#work/claims";
 import { phaseGate, phaseNotOpenError } from "#work/work-plan";
 import { contentFingerprint, finishBlockers, recordRunHistory, recordVerifiedRoundHistory } from "#work/history";
 import { readHistory } from "#work/history-store";
+import { auditedByAgent } from "#work/unit-states";
+import { ORCHESTRATOR_ACTOR } from "#work/planning-authority";
 import { unitFile, unitKey } from "#work/unit-ref";
 import { listFindings, openDirectFindings, resolveVerifiedFinding } from "#governance/findings";
 import { unitStatusForRunState } from "#execution/code-run-status";
@@ -337,6 +339,23 @@ export async function requireRoundActor(paths, { unitId, agentId, role, claimId,
     throw new Error("CODE-RUN-ACTOR-DELEGATION-MISMATCH");
   }
   return { claim_id: claimId, delegation_id: delegationId, agent_id: agentId, role };
+}
+
+/**
+ * La sesión que cierra un bloque por su aceptación (A1, 20.0.0): su claim de
+ * bloque vivo sobre la unit, tomado como orchestrator, y una unit que no exige
+ * auditor. No hay delegación: la sesión no es un subagente.
+ */
+async function requireAcceptanceActor(paths, { unitId, claimId, sessionId, item }) {
+  if (auditedByAgent(item)) {
+    throw new Error(`CODE-RUN-ACCEPTANCE-NEEDS-AUDITOR: ${unitId} es de riesgo ${item.risk} y la juzga un auditor (code:block:audit)`);
+  }
+  const claim = await readJson(unitFile(paths.claims, unitId)).catch(() => null);
+  if (!claim || !Number.isFinite(Date.parse(claim.expires_at)) || Date.parse(claim.expires_at) <= Date.now()
+    || claim.claim_id !== claimId || claim.role !== "orchestrator") {
+    throw new Error("CODE-RUN-ACTOR-CLAIM-MISMATCH: la aceptación del bloque la cierra la sesión con el claim del bloque que tomó al empezar");
+  }
+  return { claim_id: claimId, delegation_id: null, agent_id: ORCHESTRATOR_ACTOR, role: "orchestrator", session_id: sessionId };
 }
 
 /**
@@ -1448,8 +1467,26 @@ export async function annotatePass({ project, id, recordedAt, annotation }) {
 }
 
 /**
+ * Los checks de una entrega que cierra su aceptación (A1, 20.0.0): cada check
+ * del contrato se juzga con la ejecución real de `acceptance.test_command`, sin
+ * un auditor que declare lo que observó.
+ */
+function acceptanceChecks(unit, command) {
+  const passed = command.exit_code === 0;
+  const ran = command.command ?? unit.acceptance.test_command;
+  const output = (command.stderr || command.stdout || "").trim().split("\n").slice(-3).join(" | ").slice(0, 400);
+  return unit.acceptance.checks.map((check) => ({ check, status: passed ? "PASS" : "FAIL",
+    expected: `${ran} termina con exit 0`,
+    observed: `${ran} terminó con exit ${command.exit_code}${output ? `: ${output}` : " y sin salida"}`,
+    evidence: `aceptación ejecutada por Nilo en el host: ${ran}`,
+    ...(passed ? {} : { constraint: `acceptance.test_command del contrato: ${unit.acceptance.test_command}`,
+      recommendation: `corrige lo que hace fallar ${unit.acceptance.test_command} y vuelve a entregar` }) }));
+}
+
+/**
  * El veredicto sobre la entrega que el run espera auditar, sin escribir nada:
  * alcance, checks del auditor, aceptación ejecutada, clase y recuperación.
+ * Sin `checkResults` (`null`) la juzga su aceptación sola (A1, 20.0.0).
  *
  * Se calcula fuera del lock porque la aceptación puede tardar minutos, y por
  * eso lleva la identidad de la entrega (`audited`): `recordJudgement` sólo la
@@ -1457,7 +1494,8 @@ export async function annotatePass({ project, id, recordedAt, annotation }) {
  */
 export async function judgeDelivery({ root, id, document, agentId, claimId, checkResults, runCommand }) {
   assertState(document, "AUDITING", "auditBlock");
-  const { checks: acceptanceChecks, findings: findingChecks } = splitFindingChecks(checkResults);
+  const byAcceptance = checkResults === null;
+  const { checks: declaredChecks, findings: findingChecks } = byAcceptance ? { checks: [], findings: [] } : splitFindingChecks(checkResults);
   await assertFindingChecks(root, id, findingChecks);
   const target = auditTarget(document);
   if (!target.entry) throw new Error(`CODE-RUN-ROUND-MISSING: ${id} no tiene ronda que auditar`);
@@ -1481,12 +1519,16 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   if (!verification.ok) {
     // El diff ya incumple el contrato: el veredicto no depende de la suite.
     failures = scopeFailures(verification, changes, scope, scmFor(root));
+  } else if (byAcceptance) {
+    commands = [await runAcceptanceCommand({ root, workItemId: id, unit, runCommand, claimId, owner: agentId })];
+    checks = normalizeCheckResults(acceptanceChecks(unit, commands[0]));
+    failures = checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => rest);
   } else {
-    assertCheckCoverage(unit.acceptance.checks, acceptanceChecks);
-    checks = normalizeCheckResults(acceptanceChecks);
+    assertCheckCoverage(unit.acceptance.checks, declaredChecks);
+    checks = normalizeCheckResults(declaredChecks);
     // Antes de gastar la suite: una clasificación que no se sostiene no debe
     // costar una ejecución.
-    declaredClass = declaredFailureClass(acceptanceChecks);
+    declaredClass = declaredFailureClass(declaredChecks);
     commands = [await runAcceptanceCommand({ root, workItemId: id, unit, runCommand, claimId, owner: agentId })];
     failures = checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => rest);
     if (commands[0].exit_code !== 0 && !failures.length) failures.push(commandFailure(commands[0], unit));
@@ -1574,7 +1616,7 @@ export async function passBlockers(root, item, resolving = []) {
  * Escribe el veredicto de `judgeDelivery` sobre la entrega que juzgó, con la
  * transición que decide su clase, y lo lleva al historial y a la unit.
  */
-export async function recordJudgement({ project, id, agentId, claimId, delegationId, model, judgement, block = null }) {
+export async function recordJudgement({ project, id, agentId, claimId, delegationId, model, judgement, block = null, role = "auditor", sessionId = null }) {
   const { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
     dependencyDrift = [], verifiedFindings = [] } = judgement;
   // En un bloque que no pasó entero, un PASS espera a sus hermanas sin moverse de
@@ -1600,13 +1642,17 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
         + `y la entrega activa ahora es ${describeIdentity(active)}; no se escribió nada`);
     }
     const { item } = await getWorkItem(root, current.unit_id);
-    const actor = await requireRoundActor(paths, { unitId: current.unit_id, agentId, role: "auditor", claimId, delegationId,
-      assignedRole: item.assigned_role, claimRole: "auditor" });
+    // El juez es el auditor con su claim y su delegación, o la sesión con el claim
+    // del bloque que tomó para cerrarlo por su aceptación (A1, 20.0.0).
+    const actor = role === "orchestrator" ? await requireAcceptanceActor(paths, { unitId: current.unit_id, claimId, sessionId, item })
+      : await requireRoundActor(paths, { unitId: current.unit_id, agentId, role: "auditor", claimId, delegationId,
+        assignedRole: item.assigned_role, claimRole: "auditor" });
     const entry = now.entry;
     // Un PASS retenido que se vuelve a juzgar no se pierde: queda junto a la entrega.
     if (entry.audit?.block?.held) entry.held_audits = [...(entry.held_audits ?? []), entry.audit];
     entry.audit = {
       agent_id: agentId,
+      ...(role === "orchestrator" ? { judged_by: "acceptance", session_id: sessionId } : {}),
       claim_id: actor.claim_id,
       delegation_id: actor.delegation_id,
       model,
@@ -1630,7 +1676,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
     };
     if (held) {
       current.updated_at = entry.audit.recorded_at;
-      log({ event: "block-hold", agent: "auditor", agentId, model, result });
+      log({ event: "block-hold", agent: role, agentId, model, result });
       return current;
     }
     if (result === "PASS") {
@@ -1653,7 +1699,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
       }
       if (to === "ESCALATED" || to === "FAILED") current.escalation = { ...buildEscalation(current), recovery };
     }
-    log({ event: "audit-round", agent: "auditor", agentId, model, result });
+    log({ event: "audit-round", agent: role, agentId, model, result });
     return current;
   });
   if (held) return documentAfterAudit;
@@ -1665,7 +1711,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
         observed: verified.observed, evidence: verified.evidence });
     }
   }
-  await recordCodeRunHistory(rootAfterAudit, documentAfterAudit, "auditor", result, agentId,
+  await recordCodeRunHistory(rootAfterAudit, documentAfterAudit, role, result, agentId,
     [`code-run ${documentAfterAudit.run_id}: auditoría de ronda ${documentAfterAudit.round} = ${result}${classification ? ` (${classification.class}, ${classification.origin})` : ""}`]);
   // El veredicto del auditor lo escribe `history` con su propia regla genérica;
   // en una unit con run abierto manda el run, que es quien conoce el presupuesto.

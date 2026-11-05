@@ -5,7 +5,9 @@ import { appendBlockEntry, openFollowUps, pendingDiagnosis, readBlockRecord } fr
 import { BLOCK_AUDIT_SCHEMA_VERSION, blockAuditState, blockAwaitsDiagnosis } from "#work/block-state";
 import { auditValidationPlan, missingValidationFollowUp, preexistingFailureFollowUp } from "#quality/audit-validations";
 import { readUnitCodeRun } from "#work/candidate";
-import { releaseBlockClaim } from "#work/claims";
+import { claimBlock, releaseBlockClaim } from "#work/claims";
+import { auditedByAgent } from "#work/unit-states";
+import { ORCHESTRATOR_ACTOR, requirePlanningAuthority } from "#work/planning-authority";
 import { scmFor } from "#core/scm";
 import { deployAfterPass } from "#execution/deploy";
 import { markStaleMemory } from "#knowledge/memory";
@@ -125,6 +127,19 @@ async function commitUnits(root, block, units, items, agentId, pending) {
   return commits;
 }
 
+/** El bloque listo para juzgarse: todas sus units de código entregaron y nada lo retiene. */
+async function readyBlock(root, ref) {
+  const state = await blockAuditState(root, ref);
+  if (state.ready === "debug") throw blockAwaitsDiagnosis(state.block);
+  if (state.ready === "install") throw blockAwaitsInstall(state.block, state.dependency_drift);
+  if (state.ready !== "audit") {
+    const waiting = state.units.filter((entry) => entry.phase === "working").map((entry) => `${entry.unit} (${entry.run_state ?? "sin run"})`);
+    throw new Error(`BLOCK-NOT-READY: ${state.block} se audita cuando todas sus units han entregado; `
+      + (waiting.length ? `falta: ${waiting.join(", ")}` : "no hay entregas que auditar"));
+  }
+  return state;
+}
+
 /**
  * `nilo code:block:audit`: el auditor que tomó el bloque (`claim --block`, con
  * la delegación del bloque) lo juzga entero. Nada se escribe hasta tener el
@@ -135,14 +150,7 @@ async function commitUnits(root, block, units, items, agentId, pending) {
 export async function auditBlock({ project = ".", block: ref, agentId, claimId, delegationId, model = null, checkResults, runCommand } = {}) {
   if (typeof agentId !== "string" || !agentId.trim()) throw new Error("CODE-AUDIT-CHECKS-INCOMPLETE: falta agent_id del auditor");
   const root = await resolveProject(project);
-  const state = await blockAuditState(root, ref);
-  if (state.ready === "debug") throw blockAwaitsDiagnosis(state.block);
-  if (state.ready === "install") throw blockAwaitsInstall(state.block, state.dependency_drift);
-  if (state.ready !== "audit") {
-    const waiting = state.units.filter((entry) => entry.phase === "working").map((entry) => `${entry.unit} (${entry.run_state ?? "sin run"})`);
-    throw new Error(`BLOCK-NOT-READY: ${state.block} se audita cuando todas sus units han entregado; `
-      + (waiting.length ? `falta: ${waiting.join(", ")}` : "no hay entregas que auditar"));
-  }
+  const state = await readyBlock(root, ref);
   const units = state.awaiting;
   const paths = harnessPaths(root);
   const runs = new Map();
@@ -166,11 +174,56 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
     } catch (error) { problems.push(`${unit}: ${error.message}`); }
   }
   if (problems.length) throw new Error(`CODE-AUDIT-CHECKS-INCOMPLETE: los checks del bloque ${state.block} no se sostienen; no se ejecutó nada:\n${problems.map((entry) => `  - ${entry}`).join("\n")}`);
+  return closeBlock({ root, state, runs, runCommand, checksOf: (unit) => groups.get(unit),
+    judge: { agentId, claimId, delegationId, model, role: "auditor", sessionId: null } });
+}
 
+/**
+ * `nilo code:block:accept` (A1, 20.0.0): la sesión del orchestrator cierra un
+ * bloque que no exige auditor (ninguna unit de riesgo alto) con la aceptación de
+ * cada unit y las validaciones del proyecto, por el mismo camino que la
+ * auditoría: el veredicto, los commits, el cierre y el despliegue son los
+ * mismos; cambia que cada check lo juzga la ejecución real y no un agente
+ * aparte. Toma el bloque como orchestrator para correr la aceptación con su
+ * claim, y lo suelta si algo para antes del cierre.
+ */
+export async function acceptBlock({ project = ".", block: ref, sessionId, runCommand } = {}) {
+  const root = await resolveProject(project);
+  const { session } = await requirePlanningAuthority(root, { sessionId });
+  const state = await readyBlock(root, ref);
+  if (state.closer !== "acceptance") {
+    const audited = state.units.filter((entry) => auditedByAgent(entry)).map((entry) => `${entry.unit} (${entry.risk})`);
+    throw new Error(`BLOCK-NEEDS-AUDITOR: ${state.block} tiene units de riesgo alto (${audited.join(", ")}) y lo juzga un auditor: `
+      + `nilo delegation:add --session-id ${session.session_id} --block ${state.block} --role auditor --agent-id ID --objective TEXT`);
+  }
+  const claim = await claimBlock({ project: root, block: state.block, owner: ORCHESTRATOR_ACTOR, role: "orchestrator" });
+  const runs = new Map();
+  for (const unit of state.awaiting) {
+    const { item } = await getWorkItem(root, unit);
+    runs.set(unit, { item, run: await readUnitCodeRun(root, unit) });
+  }
+  try {
+    return await closeBlock({ root, state, runs, runCommand, checksOf: () => null,
+      judge: { agentId: ORCHESTRATOR_ACTOR, claimId: claim.claim_id, delegationId: null, model: null, role: "orchestrator", sessionId: session.session_id } });
+  } catch (error) {
+    // Lo que para el cierre antes de escribir nada (p. ej. sin identidad de git) no deja el bloque tomado.
+    await releaseBlockClaim({ project: root, block: state.block, claimId: claim.claim_id, owner: ORCHESTRATOR_ACTOR, via: "code:block:accept" });
+    throw error;
+  }
+}
+
+/**
+ * Juzga y cierra el bloque: lo común de la auditoría y de la aceptación.
+ * `judge` es quien firma (el auditor o la sesión) y `checksOf(unit)` los checks
+ * que declaró el auditor, o `null` si los juzga la aceptación.
+ */
+async function closeBlock({ root, state, runs, judge, checksOf, runCommand }) {
+  const { agentId, claimId, delegationId, model } = judge;
+  const units = state.awaiting;
   const judged = [];
   for (const unit of units) {
     const { run } = runs.get(unit);
-    judged.push({ unit, judgement: await judgeDelivery({ root, id: unit, document: run, agentId, claimId, checkResults: groups.get(unit),
+    judged.push({ unit, judgement: await judgeDelivery({ root, id: unit, document: run, agentId, claimId, checkResults: checksOf(unit),
       runCommand }) });
   }
   // Lo instalado no es lo del lockfile y una aceptación falló: el árbol no es
@@ -224,7 +277,7 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
   const recorded = [];
   for (const { unit, judgement } of judged) {
     const document = await recordJudgement({ project: root, id: unit, agentId, claimId, delegationId, model, judgement,
-      block: { ref: state.block, verdict, culprits, hold: held(unit) } });
+      block: { ref: state.block, verdict, culprits, hold: held(unit) }, role: judge.role, sessionId: judge.sessionId });
     const commit = commits.get(unit);
     if (commit?.sha) await annotatePass({ project: root, id: unit, recordedAt: auditTarget(document).entry?.audit?.recorded_at,
       annotation: { unit_commit: { sha: commit.sha, paths: commit.paths, ...(commit.commits ? { commits: commit.commits } : {}) } } });
@@ -241,6 +294,7 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
   // La memoria que cita lo commiteado y ya no dice lo que hay queda obsoleta (M3, 17.0.0).
   const memoryStale = await markStaleMemory(root, [...commits.values()].filter((entry) => entry.sha).flatMap((entry) => entry.paths), at);
   const recordPath = await appendBlockEntry(root, state.block, { kind: "audit", at, auditor: agentId, model, verdict, culprits, ...(deploy ? { deploy } : {}),
+    ...(judge.role === "orchestrator" ? { judged_by: "acceptance", session_id: judge.sessionId } : {}),
     ...(memoryStale.length ? { memory_stale: memoryStale } : {}),
     units: recorded.map(({ findings, ...entry }) => ({ ...entry, findings: findings.length })),
     findings: recorded.flatMap((entry) => entry.findings), suite: suiteSummary(suite),
@@ -249,7 +303,7 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
   // Las culpables vuelven a sus developers: el claim del auditor no las puede retener.
   // Las retenidas se vuelven a reclamar con el bloque en la siguiente auditoría. Con
   // el PASS cada unit llegó a DONE y `history` ya soltó su claim.
-  if (verdict !== "PASS") await releaseBlockClaim({ project: root, block: state.block, claimId, owner: agentId, via: "code:block:audit" });
+  if (verdict !== "PASS") await releaseBlockClaim({ project: root, block: state.block, claimId, owner: agentId, via: judge.role === "orchestrator" ? "code:block:accept" : "code:block:audit" });
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict, culprits, units: recorded,
     findings: recorded.flatMap((entry) => entry.findings), suite: suiteSummary(suite), follow_ups: opened, ...(deploy ? { deploy } : {}),
     ...(memoryStale.length ? { memory_stale: memoryStale } : {}),

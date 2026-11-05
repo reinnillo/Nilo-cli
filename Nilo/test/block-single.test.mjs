@@ -9,13 +9,14 @@ import { readCodeRun } from "#execution/code-run";
 import { blockOf } from "#work/blocks";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
-import { UNIT, auditar, entregar, proyecto } from "./support/code-cycle.mjs";
+import { UNIT, auditar, entregar, proyecto, ejecutar } from "./support/code-cycle.mjs";
 
 /**
  * Bloques de una unit (F2, 15.0.0). Hasta 14.x un bloque se lanzaba con al
  * menos dos units (A3, 9.0.0) y el de una volvía al planner, que tenía que
  * inventar trabajo para completarlo. Un pedido suelto es un bloque de una unit:
- * se lanza como cualquier otro y se audita en cuanto entrega, con su auditor.
+ * se lanza como cualquier otro y se juzga en cuanto entrega: sin riesgo alto, con
+ * su aceptación y la sesión (A1, 20.0.0).
  */
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-block-single-${process.pid}`);
@@ -54,7 +55,7 @@ test("varios bloques de una unit en la misma fase salen juntos en el lote", asyn
   assert.deepEqual(payload.launch.units.map((entry) => entry.unit), [a.id, b.id]);
 });
 
-test("una unit de código sola en su bloque se audita en cuanto entrega, y su PASS la cierra", async (t) => {
+test("una unit de código sola en su bloque se juzga en cuanto entrega, y su PASS la cierra", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "nilo-block-single-code-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const root = await proyecto(parent, "codigo-solo");
@@ -62,8 +63,9 @@ test("una unit de código sola en su bloque se audita en cuanto entrega, y su PA
   assert.equal(block.units.length, 1, "el fixture deja la unit sola en su bloque");
   await entregar(root);
   const step = (await nextAction({ project: root })).next;
-  assert.match(step.do, new RegExp(`^Delegar a un auditor el bloque ${block.ref.replace("/", "\\/")} entero`));
-  const run = await auditar(root);
+  assert.equal(step.do, `Cerrar el bloque ${block.ref} con su aceptación`);
+  await ejecutar(root, step.command);
+  const run = await readCodeRun(root, UNIT);
   assert.equal(run.state, "COMPLETED");
   assert.equal((await readCodeRun(root, UNIT)).state, "COMPLETED");
 });

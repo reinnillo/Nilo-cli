@@ -30,10 +30,12 @@ test("el riesgo bajo no deriva ningun rol y el alto exige auditor", () => {
 
 // Todo kind=code pasa por el auditor: `next` mostraba `required_roles: []`
 // durante todo el ciclo aunque la auditoría lo iba a pedir.
-test("kind=code deriva auditor con cualquier riesgo, y sólo bloquea cuando hay candidato", () => {
-  for (const risk of ["docs", "low", "medium"]) assert.deepEqual(names({ kind: "code", risk, write_set: ["src/**"] }), ["auditor"], risk);
+// A1 (20.0.0): el auditor lo exige el riesgo alto, no el kind; una unit de código por debajo la cierra su aceptación.
+test("sólo el riesgo alto deriva auditor, también en kind=code, y sólo bloquea cuando hay candidato", () => {
+  for (const risk of ["docs", "low", "medium"]) assert.deepEqual(names({ kind: "code", risk, write_set: ["src/**"] }), [], risk);
+  for (const risk of ["high", "critical"]) assert.deepEqual(names({ kind: "code", risk, write_set: ["src/**"] }), ["auditor"], risk);
   assert.deepEqual(names({ kind: "general", risk: "medium", write_set: ["docs/**"] }), []);
-  const unit = { kind: "code", risk: "medium", status: "IN_PROGRESS", write_set: ["src/**"] };
+  const unit = { kind: "code", risk: "high", status: "IN_PROGRESS", write_set: ["src/**"] };
   // Sin candidato es condicional: el punto muerto de planner/architect no reaparece.
   assert.equal(requiredRoleStatus(unit, { events: [] })[0].status, "CONDITIONAL");
   assert.equal(requiredRoleStatus(unit, { events: [{ role: "developer", outcome: "COMPLETED" }] })[0].status, "REQUIRED");

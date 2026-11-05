@@ -10,7 +10,7 @@ import { resolveProject } from "#core/paths";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
 import { createDelegation, startAgentSession } from "#agents/agents";
-import { auditBlock } from "#execution/block-audit";
+import { acceptBlock, auditBlock } from "#execution/block-audit";
 import { claimBlock } from "#work/claims";
 import { developerBrief, readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { projectForAgent } from "#cli/agent-output";
@@ -190,14 +190,19 @@ test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t)
       const audit = compact(name, await auditBlock({ project: root, block: flags.block, agentId: seen.claim.owner, claimId: seen.claim.claim_id,
         delegationId: seen.delegation, checkResults: [{ unit: UNIT, ...PASS }], runCommand: ejecuta }));
       assert.equal(audit.verdict, "PASS");
+    } else if (name === "code:block:accept") {
+      // Sin riesgo alto lo cierra la sesión con su aceptación (A1, 20.0.0).
+      const accepted = compact(name, await acceptBlock({ project: root, block: flags.block, sessionId: flags["session-id"], runCommand: ejecuta }));
+      assert.equal(accepted.verdict, "PASS");
     } else {
       throw new Error(`el conductor no sabe ejecutar ${name} (${trail.join(" → ")})`);
     }
   }
   assert.equal((await getWorkItem(root, UNIT)).item.status, "DONE", `no llegó a DONE: ${trail.join(" → ")}`);
   assert.ok((await readCodeRun(root, UNIT)).state === "COMPLETED");
-  assert.ok(guides.has("claim-handoff") && guides.has("audit") && guides.has("delegation-launch"), `guías nombradas: ${[...guides].join(", ")}`);
-  for (const paso of ["code:run:develop", "code:block:audit"]) {
+  // Sin riesgo alto no hay auditor (A1, 20.0.0): la guía de auditar no hace falta.
+  assert.ok(guides.has("claim-handoff") && guides.has("delegation-launch") && !guides.has("audit"), `guías nombradas: ${[...guides].join(", ")}`);
+  for (const paso of ["code:run:develop", "code:block:accept"]) {
     assert.ok(trail.includes(paso), `el recorrido no pasó por ${paso}: ${trail.join(" → ")}`);
   }
 });

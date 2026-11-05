@@ -499,8 +499,9 @@ function conductor(root, units, session, { fallan = [] } = {}) {
   };
 }
 
+// Un bloque de riesgo alto lo audita un auditor (A1, 20.0.0); uno por debajo lo cierra su aceptación.
 test("next conduce un bloque de principio a fin: lo entregado espera a la culpable, un auditor audita el bloque y las tres cierran", async (t) => {
-  const { root, units } = await bloque(t, "next-bloque");
+  const { root, units } = await bloque(t, "next-bloque", { risk: "high" });
   const [, b] = units;
   const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true, workItemId: units[0] });
   const ejecutar = conductor(root, units, session, { fallan: [b] });

@@ -365,6 +365,19 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
       why: `${item.id} ya entregó y el bloque ${state.block} se audita entero; faltan ${state.working.join(", ") || "units por entregar"}` };
   }
   const live = claim && !claim.expired;
+  // Sin units de riesgo alto el bloque lo cierra su aceptación con la sesión (A1, 20.0.0): no se lanza auditor.
+  if (state.closer === "acceptance") {
+    if (live && claim.role !== "orchestrator") {
+      return releaseFor(item.id, claim, `la sesión que cierra el bloque ${state.block}`, `toca cerrar el bloque entero y el claim vivo de ${claim.role} lo bloquea`);
+    }
+    const { identity, prerequisites } = sessionRoute(sessions);
+    return { do: `Cerrar el bloque ${state.block} con su aceptación`,
+      command: `nilo code:block:accept --block ${state.block} ${identity}`,
+      ...(prerequisites.length ? { prerequisites } : {}),
+      why: `todas las units del bloque entregaron (${state.awaiting.join(", ")}) y ninguna es de riesgo alto: Nilo corre la aceptación de `
+        + "cada una y las validaciones del proyecto, sin auditor; un FAIL devuelve sólo la culpable a su developer y, con todas en PASS, "
+        + "hace un commit por unit y las cierra; la aceptación corre en el host" };
+  }
   if (live && (claim.role !== "auditor" || claim.block !== state.block)) {
     return releaseFor(item.id, claim, `el auditor del bloque ${state.block}`, `toca auditar el bloque entero y el claim vivo de ${claim.role} lo bloquea`);
   }
@@ -712,8 +725,8 @@ async function launchPayload(root, { agents, ...context }) {
  * El `--owner` de un claim es quien va a reclamar: el de un rol delegado lo
  * resuelve `delegatedClaim`.
  */
-/** Comandos de planificación: los firma la sesión, que `sessionRoute` ya escribe, no el claim de la unit. */
-const PLANNING_COMMANDS = new Set(["work:add", "work:update", "work:remove", "work:plan:write", "decision:record", "human-gate:add"]);
+/** Comandos que firma la sesión (planificar y cerrar un bloque por su aceptación): su identidad la escribe `sessionRoute`, no el claim de la unit. */
+const PLANNING_COMMANDS = new Set(["work:add", "work:update", "work:remove", "work:plan:write", "decision:record", "human-gate:add", "code:block:accept"]);
 
 function withKnownValues(step, claim, agents, unitId, item = null) {
   if (!step?.command || PLANNING_COMMANDS.has(step.command.split(" ")[1])) return step;

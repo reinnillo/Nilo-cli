@@ -38,10 +38,9 @@ export function requiredRolesFor(item) {
   const required = new Map();
   const add = (role, reason) => { if (!required.has(role)) required.set(role, reason); };
 
+  // Desde 20.0.0 (A1) sólo el riesgo alto exige un auditor: una unit de código por
+  // debajo la cierra su aceptación con la sesión, y eso lo exige su run, no un rol.
   if (AUDITED_RISKS.has(item?.risk)) add("auditor", `riesgo ${item.risk} exige auditoria independiente`);
-  // Todo kind=code pasa por el auditor sea cual sea su riesgo: sin
-  // derivarlo aqui, `next` mostraba `required_roles: []` durante todo el ciclo.
-  else if (item?.kind === "code") add("auditor", "kind=code exige auditoria independiente de su aceptacion");
   // hack queda fuera del desarrollo diario por decision explicita:
   // se usa en pruebas aisladas. L5 es precisamente ese caso deliberado, y ahi la
   // superficie de seguridad del write-set lo confirma en vez de inventarlo.

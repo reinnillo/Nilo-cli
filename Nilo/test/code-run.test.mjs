@@ -119,7 +119,7 @@ async function dispatchDelegation(project, id, agentId, role) {
   return delegationId;
 }
 
-async function fixture(name) {
+async function fixture(name, { risk = "medium" } = {}) {
   const parent = await mkdtemp(join(tmpdir(), "harness-code-run-"));
   const created = join(parent, name);
   await mkdir(created);
@@ -135,7 +135,7 @@ async function fixture(name) {
     goal: "Desarrollar la unit de código persistida para el test",
     kind: "code",
     codeUnit: unidad(),
-    risk: "medium",
+    risk,
     readSet: unidad().scope.read_paths,
     writeSet: unidad().scope.write_paths,
     acceptance: unidad().acceptance.checks,
@@ -1385,8 +1385,9 @@ test("sin deuda encauzada un FAIL de ronda no exige finding", async (t) => {
 
 // La auditoría ejecuta la aceptación por el carril de la unit: en el host por
 // defecto, sin runner que aprovisionar (H1, 9.0.0).
+// Con riesgo alto el bloque lo juzga un auditor (A1, 20.0.0).
 test("next lleva al auditor del bloque, sin aprovisionar nada", async (t) => {
-  const data = await fixture("ventana-antes-de-auditar"); t.after(data.cleanup);
+  const data = await fixture("ventana-antes-de-auditar", { risk: "high" }); t.after(data.cleanup);
   const documento = await startPersistedCodeRun({ project: data.root });
   const block = (await blockOf(data.root, documento.unit_id)).ref;
   await entregar(data.root, documento.unit_id, ["src/feature.mjs"]);
@@ -2117,7 +2118,7 @@ async function auditorConWriteSet(root, id, agentId = "aud-1") {
 }
 
 test("code:block:audit ejecuta la aceptación en el host sin proposal ni aprobación (unit-local-host)", async (t) => {
-  const data = await fixture("audit-unit-policy"); t.after(data.cleanup);
+  const data = await fixture("audit-unit-policy", { risk: "high" }); t.after(data.cleanup);
   const documento = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, documento.unit_id, ["src/feature1.mjs"]);
   const actor = await auditorConWriteSet(data.root, documento.unit_id);

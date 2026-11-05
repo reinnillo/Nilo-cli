@@ -9,14 +9,14 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { claimBlock, claimWorkItem } from "#work/claims";
 import { blockOf } from "#work/blocks";
-import { auditBlock } from "#execution/block-audit";
+import { acceptBlock, auditBlock } from "#execution/block-audit";
 import { getWorkItem } from "#work/work-items";
 import { readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { authorizeOperation } from "#execution/execution-policy";
 import { operationFromCommand } from "#execution/execution";
 import { reviewCodeUnit } from "#execution/code-unit";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
-import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, planningSession } from "./support/planning.mjs";
 
 /**
  * Dónde corren las pruebas (H1, 9.0.0): en el host, sin Docker ni imagen. Desde
@@ -53,7 +53,11 @@ async function delegar(root, agentId, role) {
   return delegationId;
 }
 
-/** Proyecto sin Docker, con la entrega del developer commiteada y el auditor con su claim. */
+/**
+ * Proyecto sin Docker, con la entrega del developer commiteada. Con riesgo alto
+ * el auditor ya tomó el bloque; por debajo lo cierra la sesión con su
+ * aceptación (A1, 20.0.0), que lo toma al cerrarlo.
+ */
 async function fixture(name, { risk = "medium", host = false, isolation } = {}) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-host-"));
   const created = join(parent, name);
@@ -80,13 +84,19 @@ async function fixture(name, { risk = "medium", host = false, isolation } = {}) 
   gitIn(root, ["add", "src/feature.mjs"]); gitIn(root, ["commit", "-m", "candidato"]);
   // El auditor de código toma el bloque de la unit (U1, 9.0.0).
   const block = (await blockOf(root, ID)).ref;
-  const auditor = await claimBlock({ project: root, block, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
-  return { root, parent, auditor, block, cleanup: () => rm(parent, { recursive: true, force: true }) };
+  const byAuditor = ["high", "critical"].includes(risk);
+  const auditor = byAuditor ? await claimBlock({ project: root, block, owner: "aud-1", role: "auditor", ttlSeconds: 900 }) : null;
+  return { root, parent, auditor, block, byAuditor, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
 
+/** El juicio del bloque: el auditor con riesgo alto; si no, la aceptación con la sesión. */
 const auditar = async (data) => {
-  await auditBlock({ project: data.root, block: data.block, agentId: "aud-1", claimId: data.auditor.claim_id,
-    delegationId: await delegar(data.root, "aud-1", "auditor"), checkResults: [{ unit: ID, ...aprobado }] });
+  if (data.byAuditor) {
+    await auditBlock({ project: data.root, block: data.block, agentId: "aud-1", claimId: data.auditor.claim_id,
+      delegationId: await delegar(data.root, "aud-1", "auditor"), checkResults: [{ unit: ID, ...aprobado }] });
+  } else {
+    await acceptBlock({ project: data.root, block: data.block, sessionId: await planningSession(data.root) });
+  }
   return readCodeRun(data.root, ID);
 };
 
@@ -108,7 +118,7 @@ for (const risk of ["low", "medium", "high", "critical"]) {
   test(`sin Docker ni declaración, una unit ${risk} se audita en el host y llega a DONE`, async (t) => {
     const data = await fixture(`host-${risk}`, { risk }); t.after(data.cleanup);
     const payload = await nextAction({ project: data.root });
-    assert.match(payload.next.command, new RegExp(`^nilo code:block:audit --block ${data.block} `));
+    assert.match(payload.next.command, new RegExp(`^nilo code:block:${data.byAuditor ? "audit" : "accept"} --block ${data.block} `));
     assert.match(payload.next.why, /la aceptación corre en el host/);
     assert.equal(payload.blockers.some((entry) => /RUNNER|ISOLATION|MOUNT/.test(entry.code ?? "")), false);
     assert.doesNotMatch(JSON.stringify(payload), /tools:ensure|quality:runner:configure/);
@@ -124,7 +134,7 @@ for (const risk of ["low", "medium", "high", "critical"]) {
 }
 
 test("en el host la operación corre contenida: deny y loopback sí, red abierta no", async (t) => {
-  const data = await fixture("red"); t.after(data.cleanup);
+  const data = await fixture("red", { risk: "high" }); t.after(data.cleanup);
   const autorizar = async (options) => authorizeOperation({ root: data.root, workItemId: ID, claimId: data.auditor.claim_id, owner: "aud-1",
     operation: await operationFromCommand(data.root, "acceptance", "node --version", { cwd: ".", ...options }) });
   assert.equal((await autorizar({ network_policy: "deny" })).mode, "unit-local-host");

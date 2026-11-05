@@ -1,0 +1,83 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { acceptBlock } from "#execution/block-audit";
+import { readCodeRun } from "#execution/code-run";
+import { blockOf } from "#work/blocks";
+import { blockAuditState } from "#work/block-state";
+import { readBlockRecord } from "#work/block-record";
+import { claimBlock, listClaims } from "#work/claims";
+import { listDelegations } from "#agents/delegation-store";
+import { getWorkItem } from "#work/work-items";
+import { UNIT, ejecuta, entregar, gitIn, proyecto } from "./support/code-cycle.mjs";
+import { planningSession, updateAuthorizedUnit } from "./support/planning.mjs";
+import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
+
+/**
+ * A1 (20.0.0): un bloque sin units de riesgo alto lo cierra su aceptación con la
+ * sesión del orchestrator (`code:block:accept`), por el mismo camino que la
+ * auditoría y sin lanzar un auditor. Hasta 19.x todo bloque esperaba a un
+ * auditor Opus, aunque su aceptación fuera un comando. La invariante: quién
+ * juzga lo decide el riesgo de las units (`auditedByAgent`), en un solo sitio,
+ * y `next`, el claim, el historial y el cierre lo leen igual.
+ */
+
+async function bloque(t, risk) {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-block-accept-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, `riesgo-${risk}`, { risk });
+  await entregar(root);
+  return { root, block: (await blockOf(root, UNIT)).ref, sessionId: await planningSession(root) };
+}
+
+for (const risk of ["docs", "low", "medium"]) {
+  test(`un bloque de riesgo ${risk} se cierra con su aceptación: next lo propone, la sesión lo cierra y nadie delega un auditor`, async (t) => {
+    const { root, block, sessionId } = await bloque(t, risk);
+    assert.equal((await blockAuditState(root, block)).closer, "acceptance");
+    const step = (await nextAction({ project: root })).next;
+    assert.equal(step.command, `nilo code:block:accept --block ${block} --session-id ${sessionId}`);
+    const head = gitIn(root, ["rev-parse", "HEAD"]);
+    const result = await acceptBlock({ project: root, block, sessionId, runCommand: ejecuta() });
+    assert.equal(result.verdict, "PASS");
+    assert.equal((await getWorkItem(root, UNIT)).item.status, "DONE");
+    assert.equal((await readCodeRun(root, UNIT)).state, "COMPLETED");
+    assert.notEqual(gitIn(root, ["rev-parse", "HEAD"]), head, "el PASS commitea como el de la auditoría");
+    const [entry] = (await readBlockRecord(root, block)).entries;
+    assert.deepEqual([entry.kind, entry.judged_by, entry.session_id], ["audit", "acceptance", sessionId]);
+    assert.deepEqual((await listDelegations(root)).filter((delegation) => delegation.to_role === "auditor"), [], "ningún auditor");
+    assert.deepEqual(await listClaims(root), [], "no queda nada tomado");
+  });
+}
+
+test("una aceptación que falla devuelve la unit a su developer con la salida, sin gastar más que su ronda, y suelta el bloque", async (t) => {
+  const { root, block, sessionId } = await bloque(t, "medium");
+  const result = await acceptBlock({ project: root, block, sessionId, runCommand: ejecuta({ exitCode: 1, stderr: "normalizar is not a function" }) });
+  assert.deepEqual([result.verdict, result.culprits], ["FAIL", [UNIT]]);
+  const run = await readCodeRun(root, UNIT);
+  assert.deepEqual([run.state, run.round], ["DEVELOPING", 2]);
+  const audit = run.rounds[0].audit;
+  assert.equal(audit.judged_by, "acceptance");
+  assert.match(audit.failures[0].observed, /exit 1: normalizar is not a function/);
+  assert.deepEqual(await listClaims(root), []);
+});
+
+for (const risk of ["high", "critical"]) {
+  test(`un bloque con una unit de riesgo ${risk} lo juzga un auditor: la aceptación sola lo rechaza y la sesión no lo toma`, async (t) => {
+    const { root, block, sessionId } = await bloque(t, risk);
+    assert.equal((await blockAuditState(root, block)).closer, "auditor");
+    await assert.rejects(acceptBlock({ project: root, block, sessionId, runCommand: ejecuta() }),
+      new RegExp(`BLOCK-NEEDS-AUDITOR: ${block.replace("/", "\\/")} tiene units de riesgo alto \\(${UNIT} \\(${risk}\\)\\)`));
+    await assert.rejects(claimBlock({ project: root, block, owner: "orchestrator", role: "orchestrator" }), /BLOCK-CLAIM-REFUSED/);
+    assert.match((await nextAction({ project: root })).next.command, new RegExp(`^nilo delegation:add --session-id \\S+ --block ${block.replace("/", "\\/")} --role auditor `));
+    assert.equal((await readCodeRun(root, UNIT)).state, "AUDITING", "el rechazo no toca el run");
+  });
+}
+
+test("subir el riesgo de una unit de su bloque lleva el cierre al auditor", async (t) => {
+  const { root, block } = await bloque(t, "medium");
+  assert.equal((await blockAuditState(root, block)).closer, "acceptance");
+  await updateAuthorizedUnit({ project: root, id: UNIT, spec: { risk: "high" }, reason: "La unit toca cobros y el propietario sube su riesgo" });
+  assert.equal((await blockAuditState(root, block)).closer, "auditor");
+});

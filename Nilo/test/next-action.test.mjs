@@ -279,7 +279,8 @@ test("con sólo una sesión ligada a una unit, next planifica con ella y llega a
 });
 
 test("en AUDITING, next distingue un claim que nunca existió de uno vencido, y escribe el claim vivo", async (t) => {
-  const data = await fixture("auditoria-claims", { code: true }); t.after(data.cleanup);
+  // Con riesgo alto el bloque lo juzga un auditor (A1, 20.0.0).
+  const data = await fixture("auditoria-claims", { code: true, risk: "high" }); t.after(data.cleanup);
   await startCodeRun({ project: data.root, workItemId: "UNIT-NEXT" });
   const developer = await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "dev", role: "developer", ttlSeconds: 900 });
   await mkdir(join(data.root, "src"), { recursive: true });

@@ -59,10 +59,12 @@ function destination(item, role, outcome, counters) {
     return "DONE";
   }
   // Una propuesta, un plan o un informe del orchestrator no son un candidato: no hay nada que auditar (P3, 20.0.0).
+  // La aceptación de un bloque sin riesgo alto la cierra la sesión (A1, 20.0.0): su FAIL lo lleva el run.
   if (role === "orchestrator") {
     if (outcome === "PASS" || outcome === "COMPLETED") return "DONE";
     if (outcome === "BLOCKED") return "BLOCKED";
-    throw new Error("orchestrator sólo registra COMPLETED, PASS o BLOCKED");
+    if (outcome === "FAIL") return "READY";
+    throw new Error("orchestrator sólo registra COMPLETED, PASS, FAIL o BLOCKED");
   }
   return outcome === "BLOCKED" ? "BLOCKED" : "AWAITING_AUDIT";
 }

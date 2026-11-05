@@ -20,7 +20,7 @@ import { blockAuditState, blockAwaitsDiagnosis } from "#work/block-state";
 import { phaseGate, phaseNotOpenError } from "#work/work-plan";
 
 /** Quién toma un bloque entero: su auditor y, cuando la suite falló, su debugger (H2, 9.0.0). */
-const BLOCK_ROLES = new Set(["auditor", "debugger"]);
+const BLOCK_ROLES = new Set(["auditor", "debugger", "orchestrator"]);
 
 const KNOWN_ROLES = new Set(ROLE_IDS);
 
@@ -173,7 +173,7 @@ async function assertAuditedByBlock(root, id, owner) {
 export async function claimBlock({ project = ".", block: ref, owner, role = "auditor", ttlSeconds = DEFAULT_CLAIM_TTL_SECONDS }) {
   assertClaimRequest({ owner, role, ttlSeconds });
   if (!BLOCK_ROLES.has(role)) {
-    throw new Error(`BLOCK-CLAIM-ROLE: un bloque entero lo toman su auditor o, si la suite falló, su debugger; ${role} reclama unit a unit (nilo claim --id UNIT --owner ${owner} --role ${role})`);
+    throw new Error(`BLOCK-CLAIM-ROLE: un bloque entero lo toman su auditor, la sesión que lo cierra por su aceptación o, si la suite falló, su debugger; ${role} reclama unit a unit (nilo claim --id UNIT --owner ${owner} --role ${role})`);
   }
   const root = await resolveProject(project);
   const paths = harnessPaths(root);

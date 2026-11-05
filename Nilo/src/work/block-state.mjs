@@ -3,7 +3,7 @@ import { awaitingDiagnosis, awaitingInstall, readBlockRecord } from "#work/block
 import { dependencyDrift } from "#execution/dependency-drift";
 import { readBlock } from "#work/blocks";
 import { readUnitCodeRun } from "#work/candidate";
-import { isClosed } from "#work/unit-states";
+import { auditedByAgent, isClosed } from "#work/unit-states";
 
 /**
  * El estado de un bloque frente a su auditoría, sin la auditoría.
@@ -46,8 +46,10 @@ export async function blockAuditState(root, ref) {
     const { item } = await getWorkItem(root, id);
     if (item.kind !== "code" || isClosed(item.status)) continue;
     const run = await readUnitCodeRun(root, id);
-    units.push({ unit: id, status: item.status, run_state: run?.state ?? null, phase: phaseOf(run) });
+    units.push({ unit: id, status: item.status, risk: item.risk, run_state: run?.state ?? null, phase: phaseOf(run) });
   }
+  // Quién cierra el bloque (A1, 20.0.0): un auditor si alguna unit es de riesgo alto; si no, su aceptación con la sesión.
+  const closer = units.some((entry) => auditedByAgent(entry)) ? "auditor" : "acceptance";
   const of = (phase) => units.filter((entry) => entry.phase === phase).map((entry) => entry.unit);
   const working = of("working");
   const record = await readBlockRecord(root, block.ref);
@@ -59,7 +61,7 @@ export async function blockAuditState(root, ref) {
   const drift = complete && !blocked ? await remainingDrift(root, awaitingInstall(record)) : [];
   const ready = complete ? (blocked ? "debug" : (drift.length ? "install" : "audit")) : null;
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: block.ref, title: block.title, units,
-    awaiting: of("awaiting"), working, ready,
+    awaiting: of("awaiting"), working, ready, closer,
     ...(blocked ? { suite_failures: blocked.suite.filter((entry) => entry.exit_code !== 0).map(({ id, category, command, exit_code }) => ({ id, category, command, exit_code })) } : {}),
     ...(drift.length ? { dependency_drift: drift } : {}) };
 }

@@ -36,12 +36,22 @@ export const TREE_STATUSES = Object.freeze(["READY", "ACTIVE", "BLOCKED", "DONE"
 export const AUDITED_RISKS = new Set(["high", "critical", "l5"]);
 
 /**
- * ¿Pasa la entrega de la unit por un auditor independiente antes de `DONE`?
- * Todo `kind=code`, y cualquier unit de riesgo alto o mayor.
+ * ¿Pasa la entrega de la unit por un juicio antes de `DONE`? Todo `kind=code`,
+ * y cualquier unit de riesgo alto o mayor.
  */
 export function requiresAudit(item) {
   return item?.kind === "code" || AUDITED_RISKS.has(item?.risk);
 }
+
+/**
+ * ¿Lo juzga un auditor, un agente aparte (A1, 20.0.0)? Sólo con riesgo alto o
+ * mayor. Una unit de código por debajo la cierra su aceptación, que corre Nilo
+ * con la sesión del orchestrator (`code:block:accept`): hasta 19.x cada bloque
+ * lanzaba un auditor Opus aunque su aceptación fuera un comando, y era la
+ * cuarta parte de todo el consumo. Única regla para el bloque, sus claims y su
+ * historial.
+ */
+export const auditedByAgent = (item) => AUDITED_RISKS.has(item?.risk);
 
 /**
  * Roles que producen un candidato auditable: los que entregan código o diseño,
@@ -123,7 +133,7 @@ export function blockDecided(item, history, run = null) {
 export function claimRule(item, role, { decided = false } = {}) {
   const status = item.status;
   if (status === "READY" || status === "IN_PROGRESS") return executes(item, role);
-  if (status === "AWAITING_AUDIT") return role === "auditor" ? "independent-auditor" : false;
+  if (status === "AWAITING_AUDIT") return role === "auditor" ? "independent-auditor" : role === "orchestrator" && !auditedByAgent(item);
   if (status === "AWAITING_SECURITY_RETEST") return role === "hack";
   if (status === "BLOCKED") return role === "debugger" || role === "orchestrator" || (decided && executes(item, role));
   return false;
@@ -135,7 +145,7 @@ export function recordRule(item, role) {
   // Quien la ejecuta registra su entrega: su rol asignado (el explorer, E1 de 20.0.0) o un ejecutor general.
   if (status === "IN_PROGRESS") return executes(item, role) || UNASSIGNED_EXECUTORS.includes(role) || role === "debugger" || role === "hack"
     || (role === "auditor" && isAssignedGeneralAuditor(item));
-  if (status === "AWAITING_AUDIT") return role === "auditor";
+  if (status === "AWAITING_AUDIT") return role === "auditor" || (role === "orchestrator" && !auditedByAgent(item));
   if (status === "AWAITING_SECURITY_RETEST") return role === "hack";
   if (status === "BLOCKED") return role === "debugger" || role === "orchestrator";
   return false;

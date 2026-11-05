@@ -66,7 +66,7 @@ async function cli(args) {
   return JSON.parse(output);
 }
 
-test("un pedido de una unit va del orchestrator al developer, al auditor, al commit y a DONE, sin planner y con un solo auditor", async (t) => {
+test("un pedido de una unit va del orchestrator al developer, a su aceptación, al commit y a DONE, sin planner ni auditor", async (t) => {
   const root = await proyecto(t);
   await writeFile(join(root, "pedido.json"), JSON.stringify(pedido()), "utf8");
 
@@ -86,8 +86,8 @@ test("un pedido de una unit va del orchestrator al developer, al auditor, al com
   }
   assert.equal((await getWorkItem(root, unit.id)).item.status, "DONE", ejecutados.join("\n"));
   const roles = ejecutados.filter((command) => parsear(command).name === "delegation:add").map((command) => parsear(command).flags.role);
-  assert.deepEqual(roles, ["developer", "auditor"], "un developer y un auditor; ningún planner");
-  assert.equal(ejecutados.filter((command) => parsear(command).name === "code:block:audit").length, 1, "un solo auditor juzga la entrega");
+  assert.deepEqual(roles, ["developer"], "un developer; ni planner ni auditor (A1, 20.0.0: el riesgo no lo pide)");
+  assert.equal(ejecutados.filter((command) => parsear(command).name === "code:block:accept").length, 1, "la aceptación juzga la entrega una vez");
   assert.match(gitIn(root, ["log", "--format=%B", "-1"]), new RegExp(`^feat: Añadir el helper[^]*Unit ${unit.id.replace("/", "\\/")} del bloque`),
     "el PASS deja el commit de la unit");
 });
@@ -110,7 +110,7 @@ test("con despliegue autorizado, el pedido termina desplegado: commit, despliegu
     else await ejecutar(root, next.command);
   }
   const names = ejecutados.map((command) => parsear(command).name);
-  assert.deepEqual(names.slice(-2), ["code:block:audit", "deploy"], "el despliegue sigue al PASS, nunca va antes");
+  assert.deepEqual(names.slice(-2), ["code:block:accept", "deploy"], "el despliegue sigue al PASS, nunca va antes");
   assert.ok(!ejecutados.some((command) => command.includes("--role planner")));
   const record = (await readBlockRecord(root, block)).entries;
   assert.deepEqual(record.map((entry) => entry.kind), ["audit", "deploy"]);

@@ -51,7 +51,7 @@ import { agentRuntimeDoctor, createDelegation, listAgentSessions, listRoles, rol
 import { completeDelegation, listDelegations } from "#agents/delegation-store";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
-import { auditBlock, diagnoseBlock } from "#execution/block-audit";
+import { acceptBlock, auditBlock, diagnoseBlock } from "#execution/block-audit";
 import { blockAuditState } from "#work/block-state";
 import { developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, escalateCodeRun, startCodeRun, tryAcceptance } from "#execution/code-run";
 import { reviewCodeUnit } from "#execution/code-unit";
@@ -251,7 +251,8 @@ Uso:
     suya escribe dentro (WORK-TREE-SCOPE). Sin topes ni minimo: un bloque de una sola unit se lanza y se audita. El arbol es
     initiative, fase, bloque y unit: --session y su declaracion se rechazan (UNIT-PLACEMENT-SESSION-RETIRED).
     Una unit general declara --assigned-role con un rol que su fase admita.
-    Todo bloque se audita entero: cuando entregan sus units de código, un auditor las juzga juntas (code:block:audit).
+    Todo bloque se juzga entero cuando entregan sus units de código: con una unit de riesgo alto, un auditor
+    (code:block:audit); si no, su aceptación con la sesión (code:block:accept).
     Nilo numera los nodos nuevos y asigna la referencia de la
     unit (<initiative>/U-000); no hay --id. Omitir la ubicacion se rechaza con UNIT-PLACEMENT-REQUIRED. Una
     initiative nueva se nombra con un slug que dice que es (creacion-componente-btnSubmint).
@@ -459,8 +460,13 @@ Uso:
   nilo code:block:show --block INITIATIVE/B-000 [--project PATH]
     En qué está cada unit de código sin cerrar del bloque (awaiting, working) y si toca
     auditarlo (ready: audit) o diagnosticar la suite que falló (ready: debug, con suite_failures).
+  nilo code:block:accept --block INITIATIVE/B-000 --session-id ID [--project PATH]
+    La sesión del orchestrator cierra un bloque sin units de riesgo alto (high, critical, l5) con la aceptación de
+    cada unit y las validaciones del proyecto, por el mismo camino que code:block:audit: cada check lo juzga la
+    ejecución real de acceptance.test_command, sin auditor. Un FAIL devuelve la unit a su developer con la salida;
+    con todas en PASS, Nilo commitea, cierra y despliega igual. Con una unit de riesgo alto: BLOCK-NEEDS-AUDITOR.
   nilo code:block:audit --block INITIATIVE/B-000 --agent-id ID --claim-id ID --delegation-id ID [--model ID] [--check-results PATH]
-    La única auditoría de código. El auditor del bloque (claim --block y delegation:add --block) lo juzga entero
+    La auditoría de un bloque con alguna unit de riesgo alto. El auditor del bloque (claim --block y delegation:add --block) lo juzga entero
     cuando todas sus units de código han entregado; una unit general no lo retiene. --check-results es una lista
     de checks, cada uno con la unit que juzga ({"unit", "check", "status", ...}). Un DIRECT-CANDIDATE abierto de
     una unit se verifica con un check {"unit", "finding", "status", "observed", "evidence"}: sin él, o con FAIL, la
@@ -1592,6 +1598,11 @@ export async function runCli(args) {
     printJson(await auditBlock({ project: options.project, block: options.block, agentId: options.agentId, claimId: options.claimId,
       delegationId: options.delegationId, model: options.model,
       checkResults: options.checkResults ? await readProjectJson(options.project, options.checkResults, "check-results") : undefined }));
+    return;
+  }
+
+  if (command === "code:block:accept") {
+    printJson(await acceptBlock({ project: options.project, block: options.block, sessionId: options.sessionId }));
     return;
   }
 
