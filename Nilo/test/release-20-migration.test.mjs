@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { applyUpgrade } from "#install/migrations";
+import { applyUpgrade, rollbackUpgrade } from "#install/migrations";
 import { roleMatrixDoctor, startAgentSession } from "#agents/agents";
 import { exists } from "#core/paths";
 import { startExploration } from "#knowledge/explore";
@@ -30,8 +30,10 @@ async function project19(t) {
   const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true });
   const opened = await startExploration({ project: root, sessionId: session.session_id });
   // Así lo dejaba 19.x: los exploradores y la unit que clasifica, del planner.
+  const paths = new Map();
   for (const unit of [...opened.explorers.map((entry) => entry.unit), opened.planning_unit]) {
     const path = (await getWorkItem(root, unit)).path;
+    paths.set(unit, path);
     await writeFile(path, `${JSON.stringify({ ...JSON.parse(await readFile(path, "utf8")), assigned_role: "planner" }, null, 2)}\n`);
   }
   const runtime = join(root, ".Nilo", "runtime");
@@ -51,7 +53,7 @@ async function project19(t) {
   const developer = join(agents, "nilo-developer.md");
   await writeFile(developer, (await readFile(developer, "utf8")).replace("model: sonnet\neffort: medium", "model: opus\neffort: high"));
   await withoutJournal(root);
-  return { root, opened, runtime, agents };
+  return { root, opened, runtime, agents, paths };
 }
 
 test("upgrade a 20.0.0: los exploradores del planner van al explorer, la clasificación al orchestrator, y lo vivo del planner se archiva", async (t) => {
@@ -79,4 +81,16 @@ test("upgrade a 20.0.0: los exploradores del planner van al explorer, la clasifi
   const again = await applyUpgrade({ project: root, apply: true });
   for (const { unit } of opened.explorers) assert.equal((await getWorkItem(root, unit)).item.assigned_role, "explorer");
   assert.ok(again);
+});
+
+test("el rollback del upgrade a 20.0.0 devuelve las units, los claims y las delegaciones del planner como estaban", async (t) => {
+  const { root, opened, runtime, paths } = await project19(t);
+  const applied = await applyUpgrade({ project: root, apply: true });
+  assert.equal((await getWorkItem(root, opened.explorers[0].unit)).item.assigned_role, "explorer");
+  await rollbackUpgrade({ project: root, backup: applied.backup, apply: true });
+  // Una unit del planner ya no se lee con getWorkItem (rol retirado): se mira el fichero tal cual.
+  const raw = JSON.parse(await readFile(paths.get(opened.explorers[0].unit), "utf8"));
+  assert.equal(raw.assigned_role, "planner");
+  assert.equal(await exists(join(runtime, "claims", "planning-c-plan.json")), true);
+  assert.equal(await exists(join(runtime, "agents", "delegations", "d-viva.json")), true);
 });
