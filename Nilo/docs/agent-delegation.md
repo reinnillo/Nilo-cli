@@ -4,41 +4,35 @@ Nilo separa la política de roles de la ejecución real de un subagente. La
 matriz de roles define el modelo y el esfuerzo de cada rol para cada proveedor;
 una delegación sólo es válida si su perfil coincide con esa matriz. El
 orchestrator no elige el modelo por intuición ni deja que un subagente herede
-el modelo de la conversación padre: lo deriva la unit.
+el modelo de la conversación padre: lo fija el rol.
 
-## La matriz de modelos (14.0.0)
+## La matriz de modelos (20.0.0)
 
 Cada rol declara su tier y cada proveedor declara qué modelo suyo sirve cada
-tier. Hasta 13.x la matriz subía desde abajo: el developer trabajaba en Haiku y
-una unit exigente lo subía. Desde 14.0.0 es al revés: el tier del rol es el
-bueno y sólo una tarea básica lo baja.
+tier. El tier es del rol y la unit no lo cambia.
 
-| Rol | Por defecto (`standard`/`max`) | Tarea básica (`basic`) |
+| Rol | Claude | Codex |
 |---|---|---|
-| orchestrator (sesión principal) | Opus 5.5 high | — |
-| planner, auditor, debugger | Opus 5.5 high | Opus 5.5 medium |
-| developer | Opus 5.5 high | Sonnet 5.5 medium |
-| ui-ux, hack | Opus 5.5 max | — |
+| developer, explorer (`basic`) | Sonnet 5.5 medium | `gpt-5.6-terra` medium |
+| orchestrator (sesión principal), auditor, debugger, ui-ux (`standard`) | Opus 5.5 high | `gpt-5.6-sol` high |
+| hack (`max`) | Opus 5.5 max | `gpt-5.6-sol` max |
 
-- Una tarea es **básica** cuando la unit tiene ruta `execution` en su perfil de
-  ejecución (código acotado a un módulo, aceptación por comando, especificación
-  inequívoca, sin decisión de arquitectura), no entrega un informe
-  (`deliverable: report`) y su riesgo no es `high`, `critical` ni `l5`. Ahí la
-  dificultad es de juicio, no de tamaño.
-- **El auditor nunca queda por debajo de lo que juzga**: su tier tiene como piso
-  el más alto de quienes hicieron el trabajo del bloque (o de la unit). Un
-  bloque con trabajo del agente UI/UX se audita en max; uno donde todo es
-  básico, en Opus medium, que ya está por encima del Sonnet del developer.
-- El perfil devuelto declara `reasoning_tier_base` y `tier_reason`
-  (`basic-task` cuando baja, `audited-work` cuando el piso del auditor lo sube),
-  así que la decisión es auditable y no una corazonada del orchestrator.
+- Por qué: medido en un proyecto real, el planner era cerca del 35 % de todo el
+  consumo y el auditor cerca del 23 %. Cada subagente arranca sin la
+  conversación y relee el código, así que el costo crece con cada lanzamiento,
+  y la matriz de 14.0.0 pagaba cada uno en Opus high o max. Escribir código
+  contra un contrato con aceptación por comando, y explorar con sondas
+  registradas, no necesitan Opus; juzgar, diagnosticar y diseñar, sí.
+- Hasta 19.x todo rol trabajaba en Opus high (UI/UX y hack en max), una tarea
+  básica (ruta `execution`) bajaba el tier y el auditor tenía un piso en el
+  trabajo que juzgaba. Casi nunca aplicaba. Esa bajada, el piso y `tier_reason`
+  se retiraron: el perfil nativo del rol fija solo el modelo y el esfuerzo.
 - La sesión principal es el orchestrator: la integración fija su modelo y
   esfuerzo (`model: opus`, `effortLevel: high`) en `.claude/settings.local.json`,
   guarda los que tuviera el propietario y `--remove` los devuelve.
   `effortLevel` no admite `max`.
 - Claude usa los alias (`opus`, `sonnet`), que hoy resuelven a Opus 5.5 y Sonnet
-  5.5: son lo que aceptan el lanzador y el frontmatter. Codex sigue la misma
-  forma con `gpt-5.6-sol` (`gpt-5.6-terra` para el developer básico).
+  5.5: son lo que aceptan el lanzador y el frontmatter.
 
 `delegation:add` rechaza una delegación que contradiga el perfil resultante
 (`DELEGATION-MODEL-MISMATCH`).
@@ -50,14 +44,17 @@ bueno y sólo una tarea básica lo baja.
    `--session-id`. Reanudar, `/clear` o compactar reutilizan la misma. Hasta
    13.x la abría el orchestrator con `session:start` y recitaba `HARNESS-READY`.
 2. Crea la delegación con `nilo delegation:add`. La sesión que abre el hook no
-   está ligada a ninguna initiative y delega cualquier unit.
+   está ligada a ninguna initiative y delega cualquier unit de un rol delegable.
+   El orchestrator es asignable pero no delegable: una unit asignada a él (de
+   `planeacion`, `diseno`, `exploracion` o `entrega`) la trabaja en su sesión,
+   la reclama como `orchestrator` y registra `COMPLETED`.
 3. La respuesta trae `launch_prompt`, `launch`, `model`, `effort` y, en una
    unit, `brief_command`. `launch` es la llamada exacta: la herramienta
    (`Agent` o `spawn_agent`) y sus argumentos. `launch_prompt` es la
    instrucción del subagente: empieza con `Eres el <rol> de la unit`, la marca
    con la que ignora el adaptador del orchestrator, y nombra su prompt, el claim
-   que toma él mismo con su `agent_id` (también el planner, su contexto de
-   planificación), la identidad con la que registra, su brief y el objetivo.
+   que toma él mismo con su `agent_id`, la identidad con la que registra, su
+   brief y el objetivo.
 4. El subagente pide su contexto con `brief_command` (`nilo brief --role ROL
    --id UNIT`); el orchestrator no le copia el suyo.
 
@@ -67,13 +64,15 @@ tenía que interpretar. Con perfiles nativos siempre, sobraba.
 
 ## Credenciales resueltas
 
-El claim que un subagente toma (`nilo claim`, `nilo claim:planning`) queda
-ligado a su `agent_id` por el hook PostToolUse. Desde 14.0.0 un PreToolUse sobre
-Bash (`nilo credentials:hook`) completa con ese claim, y con la delegación
-DISPATCHED de su dueño, los `--agent-id`, `--claim-id`, `--delegation-id` y
-`--planning-context` que falten en un comando de Nilo; en la sesión principal
-completa el `--session-id` de `delegation:add`. Los comandos y sus flags salen
-del uso de la ayuda. Nunca toca un comando que no es de Nilo, uno compuesto, ni
+El claim que un subagente toma (`nilo claim`) queda ligado a su `agent_id` por
+el hook PostToolUse. Desde 14.0.0 un PreToolUse sobre Bash (`nilo
+credentials:hook`) completa con ese claim, y con la delegación DISPATCHED de su
+dueño, los `--agent-id`, `--claim-id` y `--delegation-id` que falten en un
+comando de Nilo; en la sesión principal completa el `--session-id` de
+`delegation:add` y de los comandos donde la sesión es la autoridad (planificar,
+decidir, `explore`, `code:block:accept`). `claim:planning` y
+`--planning-context` se retiraron en 20.0.0 con el planner. Los comandos y sus
+flags salen del uso de la ayuda. Nunca toca un comando que no es de Nilo, uno compuesto, ni
 un valor que el modelo ya pasó; los marcadores de `next` (`ID`, `UUID`, …)
 cuentan como ausentes. Como el proveedor reemplaza toda la entrada de la
 herramienta, el hook devuelve el comando entero.
@@ -87,11 +86,13 @@ proveedor aplica al momento de lanzar el subagente.
 Un gate conserva una decisión humana; no es una instrucción para que el
 propietario aprenda nombres internos, comandos o estados de Nilo, ni una espera
 que detenga el flujo. Lo que sólo él decide es una pregunta del Human-Gate de la
-initiative, y el Human-Gate es de la planificación: sólo el planner la escribe
-(`nilo human-gate:add`), al planificar o al decidir una escalación, y el
-orchestrator la pregunta en lote, por adelantado, con la herramienta de opción
-múltiple. Developer, auditor y debugger no preguntan: escalan al planner por la
-vía de su resultado. Se escribe en lenguaje del proyecto:
+initiative, y el Human-Gate es de la planificación: sólo la sesión del
+orchestrator la escribe (`nilo human-gate:add --session-id`), al planificar o al
+decidir una escalación, y la pregunta en lote, por adelantado, con la
+herramienta de opción múltiple. Developer, explorer, auditor y debugger no
+preguntan: escalan a la sesión por la vía de su resultado, y quien lo intenta
+recibe `HUMAN-GATE-SESSION-ONLY` con esa vía. Se escribe en lenguaje del
+proyecto:
 
 - **question:** una pregunta concreta, con un `header` de hasta 12 caracteres.
 - **options:** de 2 a 4, cada una con su consecuencia en resultado, plazo, costo o riesgo.
@@ -109,10 +110,15 @@ Nilo no deja que un agente deduzca el flujo de auditoría a partir de
 `required_roles`. En una code unit, cuando el developer registra una entrega,
 Nilo guarda también el evento de historial y mueve la unit a
 `AWAITING_AUDIT`. Cuando todas las units de código de su bloque entregaron, el
-orchestrator delega el bloque a un solo auditor independiente
-(`delegation:add --block`), que lo reclama entero (`claim --block`). El PASS del
-bloque hace un commit por unit y por repo y las lleva a `DONE`; un FAIL devuelve sólo la
-culpable a su developer y, al agotar sus 3 FAIL, entra el debugger. El estado de
+bloque se juzga entero. Si alguna tiene riesgo `high`, `critical` o `l5`
+(`auditedByAgent`), el orchestrator lo delega a un solo auditor independiente
+(`delegation:add --block`), que lo reclama entero (`claim --block`). Si no, la
+sesión lo cierra con `nilo code:block:accept --block REF --session-id ID`
+(20.0.0): Nilo corre la aceptación de cada unit y las validaciones por el mismo
+camino que la auditoría, y cada check lo juzga la salida real del comando, sin
+lanzar a nadie. En los dos casos el PASS del bloque hace un commit por unit y
+por repo y las lleva a `DONE`; un FAIL devuelve sólo la culpable a su developer
+y, al agotar sus 3 FAIL, entra el debugger. El estado de
 la unit lo escribe el run mientras el ciclo esté abierto, así que los dos no
 pueden contradecirse.
 
@@ -121,11 +127,11 @@ que falta, el lote que se puede lanzar y, para cada bloque, qué entregó y qué
 sigue trabajando. No hay ventanas de ejecución ni aprobaciones que caduquen: los
 comandos de una unit corren por su carril.
 
-Antes de planificar una unit `high`, `critical` o `l5`, el planner ejecuta
+Antes de planificar una unit `high`, `critical` o `l5`, la sesión ejecuta
 `nilo quality:doctor`: `decisions` dice qué categoría pide el riesgo sin
-validación registrada. Nilo no inventa comandos de prueba: el planner registra
-el que el proyecto ya usa con `quality:validation:add`. Si falta al auditar, no
-detiene nada: abre un seguimiento del bloque que `next` da al planner.
+validación registrada. Nilo no inventa comandos de prueba: la sesión registra
+el que el proyecto ya usa con `quality:validation:add`. Si falta al juzgar el
+bloque, no detiene nada: abre un seguimiento del bloque que `next` da a la sesión.
 
 ## Claude Code: perfiles nativos siempre
 
@@ -133,8 +139,9 @@ Claude Code admite tipos de subagente con frontmatter propio. La integración
 (`init`, `upgrade`, `nilo agents:integration --apply`) instala
 `.claude/agents/nilo-<rol>.md` para cada rol delegable, con el `model` y el
 `effort` del rol y su prompt. El lanzamiento usa siempre ese tipo nativo
-(`subagent_type: nilo-developer`) y sólo pasa `model` y `effort` cuando la unit
-cambia el tier. Si falta un perfil, la integración queda desfasada y
+(`subagent_type: nilo-developer`) y no pasa `model` ni `effort`: los fija el
+perfil, y desde 20.0.0 la unit no cambia el tier. Si falta un perfil, la
+integración queda desfasada y
 `delegation:add` falla con `DELEGATION-NATIVE-PROFILE-MISSING` y el comando que
 lo repone, en vez de caer a `general-purpose`.
 
@@ -157,9 +164,10 @@ El agente UI/UX (`ui-ux`, 14.0.0) sustituye al product-designer, que sólo
 especificaba y dejaba que otro rol escribiera lo que se ve. Es dueño de todo lo
 que ve el usuario: lo diseña (una unit general en `diseno`) y lo implementa (una
 unit `kind: code` en `desarrollo`, con el mismo ciclo de código que el
-developer), con un prompt de creatividad desbordante, en Opus max.
+developer), con un prompt de creatividad desbordante, en Opus high (hasta 19.x,
+en max).
 
-Las rutas de interfaz las declara el planner con `nilo ui:paths --path PATTERN`
+Las rutas de interfaz las declara la sesión al planificar, con `nilo ui:paths --path PATTERN`
 (`config.ui.paths`). Con ellas, `work:add` y `work:update` rechazan una unit de
 otro rol que las escribe (`UI-PATHS-RESERVED`), y el gate de escritura deniega
 esas rutas a quien no trabaja una unit del agente UI/UX.
@@ -171,6 +179,18 @@ contrato L5, en Opus max. Su prueba activa la autoriza el propietario en el
 Human-Gate de la initiative: su claim lo exige, y si no hay pregunta Nilo la
 añade y la unit espera; un «No autorizar» impide la prueba. Sale el recibo
 sellado de 24 h (`security:authorize|verify`), que repetía esa autorización.
+
+## Explorer
+
+El `explorer` (20.0.0) explora el proyecto: es de sólo lectura, delegable y
+trabaja en Sonnet medium. `nilo explore --session-id ID` abre una unit suya por
+grupo de dimensiones (`infraestructura`: topología, despliegue y operación;
+`datos-seguridad`: datos y seguridad; `codigo`: arquitectura, pruebas,
+metodología, prácticas e interfaz), en un mismo bloque para lanzarlas en
+paralelo. Registra cada conclusión como hallazgo con su evidencia y no escribe
+fuera de `.Nilo/`. La clasificación (`explore:classify`) y `explore:apply` los
+hace la sesión con su `--session-id`. Hasta 19.x había una unit del planner por
+dimensión.
 
 ## Límites de seguridad y operación
 
@@ -185,20 +205,25 @@ sellado de 24 h (`security:authorize|verify`), que repetía esa autorización.
 
 ## Planificación: árbol semántico y units de código
 
-El prompt del `planner` (`.Nilo/prompts/planner.md`) sólo lleva el contrato
-operativo vigente. Lo que explica cómo se llegó a él vive aquí.
+Planifica la sesión del orchestrator (20.0.0). El procedimiento vigente está en
+la guía `planning` (`nilo guide planning`), que `next` adjunta a cada paso de
+planificación: el árbol, las units de código, el perfil de ejecución y cómo
+decidir. El prompt del orchestrator sólo la nombra. Hasta 19.x eso lo decía el
+prompt del planner (`.Nilo/prompts/planner.md`), que `upgrade` quita con su
+perfil nativo. Lo que explica cómo se llegó al contrato vive aquí.
 
 - Desde 5.0.0 toda unit nace ubicada en el árbol. `UNASSIGNED` dejó de ser un
   destino de creación y `work:add` rechaza la ubicación omitida con
   `UNIT-PLACEMENT-REQUIRED`. Las units anteriores a 5.0.0 se consultan con
   `nilo work:review` (hasta 13.0.0, `work:placement`) y se reubican con `work:update` y `placement`
   (hasta 10.0.0, `work:place --apply`).
-- Desde 10.0.0 el planner tiene un CRUD de units: `work:add` crea (y guarda
+- Desde 10.0.0 hay un CRUD de units (del planner hasta 19.x, de la sesión
+  desde 20.0.0): `work:add` crea (y guarda
   `created_by`), `work:show` lee, `work:update` cambia cualquier campo suyo con
   una sola constancia en `changes[]` y `work:remove` retira lo que no entregó
   (`REMOVED`). El almacén sólo cambia por esos comandos: un diario registra cada
   escritura y lo que cambió por fuera es `WORK-STORE-OUT-OF-BAND`.
-- Desde 7.0.0 el planner no elige ids: nombra la initiative con un slug y Nilo
+- Desde 7.0.0 quien planifica no elige ids: nombra la initiative con un slug y Nilo
   numera fases, bloques y units por initiative desde `000`.
 - Desde 9.0.0 el árbol es Initiative → Fase → Bloque → Unit: la sesión salió y
   los números de bloques y units no cambiaron. Las fases son las etapas del
@@ -208,11 +233,15 @@ operativo vigente. Lo que explica cómo se llegó a él vive aquí.
   hay topes ni mínimo por nivel: un bloque de una unit se lanza y se audita
   (15.0.0). El prompt enseña la tabla y el código la hace
   cumplir (`src/work/phase-kinds.mjs`).
-- Un solo planner investiga y planifica: antes de fijar el write-set de una unit
-  lee el código que toca. El architect se retiró en 9.0.0.
-- Una unit de código se audita ejecutando su `acceptance.test_command`; por
-  eso `kind: "code"` no admite `deliverable: report`. Una unit de informe
-  resuelta en el tier de ejecución produce un PASS sin ejecución.
+- La sesión investiga y planifica: antes de fijar el write-set de una unit lee
+  el código que toca. El architect se retiró en 9.0.0 y el planner en 20.0.0:
+  arrancaba sin la conversación y reconstruía lo que la sesión ya sabía.
+- La sesión decide también lo que llega escalado: escalaciones, runs sin
+  arreglo, units `BLOCKED`, seguimientos de un bloque, reestructurar un árbol y
+  units que escriben fuera de la instalación. `next` le da esos pasos a ella.
+- Una unit de código se juzga ejecutando su `acceptance.test_command`; por
+  eso `kind: "code"` no admite `deliverable: report`: un informe no se juzga
+  ejecutando nada.
 - `code:unit:validate` devuelve `warnings` cuando un criterio de aceptación o
   una invariante nombra una ruta que el write-set no cubre o que
   `forbidden_paths` prohíbe.
@@ -238,16 +267,17 @@ con nombre sensible.
 las entradas de la memoria que citan lo que la unit lee o escribe. Los demás
 roles tienen el suyo: auditor (candidato, checks, aceptación, memoria y
 `direct_tests` marcados como no verificados), debugger (rondas fallidas, clase,
-hipótesis y rangos de línea) y planner (posición en el árbol, units
-relacionadas, stack, contratos externos y memoria). Cada brief tiene
+hipótesis y rangos de línea) y el agente UI/UX, el mismo que el developer. El
+del planner se retiró con él en 20.0.0. Cada brief tiene
 presupuesto en bytes y declara lo que omitió y cómo pedirlo.
 
-## Perfil de ejecución y selección de tier
+## Perfil de ejecución
 
 Toda unit `kind=code` nace con un `execution_profile` que explica por qué es
-rutina (`execution`) o control (`control`). Lo observable
+rutina (`execution`) o control (`control`): cuánto control necesita la unit.
+Desde 20.0.0 no elige modelo, que es sólo del rol. Lo observable
 (`scope.max_files_changed`, `scope.modules`, `acceptance.commands` y `route`) lo
-deriva el arnés del `code_unit`; el planner declara sólo lo semántico
+deriva el arnés del `code_unit`; quien planifica declara sólo lo semántico
 (`deterministic`, `ambiguity`, `architecture_dependency`) con justificación.
 Un perfil editado a mano deja de coincidir con lo derivado y la unit no se lee
 (`EXECUTION-PROFILE-STALE`).
@@ -259,27 +289,23 @@ en `scope.test_modules`; una unit sólo de pruebas cuenta su módulo), su acepta
 ambigüedad es baja y no depende de arquitectura. Cualquier otra señal, o su
 ausencia, la lleva a `control` y queda nombrada en `reasons`.
 
-`delegation:add` resuelve el tier con esa ruta, además del rol, el riesgo y el
-`deliverable`, y la devuelve en `routing` con su origen (`declared` o
-`legacy-conservative`). La ruta `execution` es la tarea básica de la matriz. Una unit de código anterior a 5.5.0 no
-tiene perfil: se enruta a control hasta que un planner lo declare con
-`nilo work:update` y `execution_profile`; no se migra en silencio.
+`delegation:add` devuelve la ruta en `routing` con su origen (`declared` o
+`legacy-conservative`). Una unit de código anterior a 5.5.0 no tiene perfil: se
+enruta a control hasta que la sesión lo declare con `nilo work:update` y
+`execution_profile`; no se migra en silencio.
 
-Al delegar planificación (`--planning-context`), la delegación incluye
-`planning_projection`: árbol, units, dependencias y ruta de la initiative como
-proyección de sólo lectura. `index.json` y `snapshot.json` van marcados como
-vistas derivadas, y el gate de escritura deniega editarlas: se regeneran desde el
-árbol y las units.
+`index.json` y `snapshot.json` del plan son vistas derivadas, y el gate de
+escritura deniega editarlas: se regeneran desde el árbol y las units.
 
-El claim de planificación es el cerrojo de su initiative: `work:add`,
-`work:update`, `work:remove` y `work:plan:write` sólo escriben la initiative que
-cubren el claim y la delegación del planner. La de una unit sale de su ubicación,
-y en los comandos de una unit `--planning-context` es opcional. Si se declara
-otro, se rechaza con `PLANNING-AUTHORITY-CONTEXT-MISMATCH`. Reubicar entre
-initiatives con `work:update` y `placement` necesita la de destino: la de origen
-sólo pierde la unit. La autoridad es de la initiative y no del agente que creó la
-unit: el planner que replanifica es otro subagente, y `created_by` queda como
-constancia.
+La autoridad de planificación es la sesión del orchestrator (20.0.0):
+`work:add`, `work:update`, `work:remove` y `work:plan:write` escriben cualquier
+initiative con su `--session-id`, sin claim de contexto ni delegación. Hasta
+19.x el claim de planificación del planner era el cerrojo de su initiative
+(`--planning-context`, `PLANNING-AUTHORITY-CONTEXT-MISMATCH`); hoy
+`--agent-id`, `--claim-id`, `--delegation-id` y `--planning-context` en esos
+comandos se rechazan con `PLANNING-AUTHORITY-PLANNER-RETIRED`. Tampoco queda el
+límite de 15.0.0 a 19.x, que dejaba a la sesión sólo una unit suelta en su
+propio bloque. `created_by` guarda la sesión como constancia.
 
 El gate de escritura juzga contra las reservas vivas y sabe quién escribe por el
 `agent_id` del hook. El subagente que trabaja una unit escribe en su reserva y,
@@ -321,22 +347,25 @@ mirar la causa.
 | Clase | Transición | Quién actúa | Gate antes de abrir la depuración |
 |---|---|---|---|
 | `LOCAL_IMPLEMENTATION` | reintento del developer mientras haya presupuesto; luego debugger | developer, luego debugger | — |
-| `SPEC_MISMATCH` | reintento sólo si la corrección cabe en el write-set y hay presupuesto; si no, decisión de alcance | developer, o el planner | `role-decision` si sale del write-set |
+| `SPEC_MISMATCH` | reintento sólo si la corrección cabe en el write-set y hay presupuesto; si no, decisión de alcance | developer, o la sesión del orchestrator | `role-decision` si sale del write-set |
 | `INFRASTRUCTURE` | bloquea sin consumir ronda | orchestrator con el comando que la resuelve (instalar las dependencias, montar lo que falta); sin un comando concreto, el debugger | `configuration`: `next` lo anuncia primero |
-| `AMBIGUOUS_REQUIREMENT` | escala aunque quede presupuesto | planner | `role-decision` |
-| `ARCHITECTURAL_CONFLICT` | escala | planner | `role-decision` |
-| `CROSS_MODULE_REGRESSION` | escala | planner (alcance) | `role-decision` |
+| `AMBIGUOUS_REQUIREMENT` | escala aunque quede presupuesto | sesión del orchestrator | `role-decision` |
+| `ARCHITECTURAL_CONFLICT` | escala | sesión del orchestrator | `role-decision` |
+| `CROSS_MODULE_REGRESSION` | escala | sesión del orchestrator (alcance) | `role-decision` |
 
 Escalar no consume ronda. Con gate `role-decision`, `code:run:debug:open`
-rechaza con `CODE-RUN-DECISION-REQUIRED` hasta que el planner, delegado,
-registre su decisión con `decision:record` después de la escalación; `next`
-anticipa cada paso (delegar al planner, registrar la decisión, reclamar como
-debugger). Una escalación persistida con la ruta del architect, de antes de
-9.0.0, se lee como la del planner. Hasta 7.1.2 ese gate era `owner-decision` y
+rechaza con `CODE-RUN-DECISION-REQUIRED` hasta que la sesión registre su
+decisión con `decision:record --id UNIT --session-id ID --decision TEXT` después
+de la escalación; `next` anticipa cada paso (registrar la decisión, reclamar
+como debugger). Hasta 19.x la decisión era del planner, delegado. Los nombres
+de las rutas (`planner-decision`, `architecture-decision`, `scope-decision`)
+son datos persistidos y no cambian: una escalación con actor `planner` (9.x a
+19.x) o con la ruta del architect (antes de 9.0.0) se lee igual, y la decide la
+sesión. Hasta 7.1.2 ese gate era `owner-decision` y
 esperaba al propietario; un run de entonces se lee con el rol de su ruta. Una decisión de
 alcance (`scope-decision`) o de requisito (`planner-decision`) cambia lo que
 la unit entrega, y el run audita el contrato con que se abrió: tras registrarla,
-`next` propone que el planner la aplique con `work:update`, que sustituye el
+`next` propone que la sesión la aplique con `work:update`, que sustituye el
 contrato, deja constancia en `changes[]` y cierra el run abierto
 (`FAILED`, evento `contract-amend`). Después, `code:run:start` abre el ciclo con
 el contrato enmendado. Una limitación aceptada durante el run
@@ -348,8 +377,8 @@ orchestrator abren una sesión (`code:run:debug:open`) sobre una unit en
 desarrollo, en auditoría o escalada. La sesión no gasta ronda y vuelve a quien
 la pidió: al developer en la misma ronda, con el diagnóstico en su brief, o al
 auditor. Cada run tiene 2 sesiones; con ellas gastadas, el run termina `FAILED`
-con un dossier de las auditorías y los diagnósticos, y `next` lo lleva al
-planner: `work:update` si cambia el contrato, o `decision:record` y
+con un dossier de las auditorías y los diagnósticos, y `next` lo lleva a la
+sesión del orchestrator: `work:update` si cambia el contrato, o `decision:record` y
 `code:run:start` si lo mantiene. La política no cambia write-set, riesgo ni
 aceptación: sólo elige el siguiente estado y quién actúa; los runs anteriores a
 5.5.0 no llevan política y siguen el camino de siempre.
@@ -357,8 +386,8 @@ aceptación: sólo elige el siguiente estado y quién actúa; los runs anteriore
 ## Trazabilidad y métricas del enrutamiento
 
 `nilo code:run:show` devuelve el documento del run y, además, `routing_trace`:
-el perfil de ejecución de la unit, la decisión de tier (`reasoning_tier`
-y su `reason`, `basic-task` si bajó), las delegaciones con su `routing`,
+el perfil de ejecución de la unit, el tier del rol (`reasoning_tier`, que
+desde 20.0.0 no baja con la unit), las delegaciones con su `routing`,
 cada ronda con la clase del fallo, su origen, las referencias a la evidencia y la
 política aplicada, las transiciones y un `outcome` (reintentos, reintento
 exitoso, escalación y su ruta, bloqueo por infraestructura). Con eso un run se
@@ -375,7 +404,7 @@ La salida es local al proyecto (`publishes_outside_project: false`) y sólo llev
 identificadores, clases, rutas, contadores y los nombres de los checks de la
 propia unit. No incluye stdout, stderr, diffs, prompts, rutas de archivos ni
 texto libre de agentes. Cada dato conserva su procedencia: el perfil observable
-y la ruta los deriva el arnés, lo semántico lo declara el planner y cada clase
+y la ruta los deriva el arnés, lo semántico lo declara quien planifica y cada clase
 lleva su origen (`derived` o `auditor`).
 
 El perfil lleva `schema_version`. Un perfil `1.0.0` (5.5.0), que contaba todas las

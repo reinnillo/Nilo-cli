@@ -1,5 +1,31 @@
 # {{PROJECT_NAME}} — upgrades del Harness
 
+## Nilo 20.0.0
+
+- Se retira el planner. La sesión del orchestrator planifica con su `--session-id` (que el hook completa): cualquier
+  unit y árbol (`work:add`, `work:update`, `work:remove`, `work:plan:write`), las preguntas del Human-Gate
+  (`human-gate:add`) y las decisiones (`decision:record --id UNIT --session-id ID --decision TEXT`) sobre
+  escalaciones, runs sin arreglo, units `BLOCKED`, seguimientos de un bloque, árboles que reestructurar y units que
+  escriben fuera de la instalación. `next` le da esos pasos con la guía `planning` (`nilo guide planning`). Ya no hay
+  límite de una sola unit suelta en su bloque.
+- `--agent-id`, `--claim-id`, `--delegation-id` y `--planning-context` en un comando de planificación se rechazan con
+  `PLANNING-AUTHORITY-PLANNER-RETIRED`; `claim:planning` y `--planning-context` responden con su reemplazo. El rol
+  `planner` (y `architect`, `skill-curator` y `plan-maintainer`) se rechaza con `ROLE-RETIRED`, que nombra al
+  orchestrator. Una unit asignada al orchestrator (de `planeacion`, `diseno`, `exploracion` o `entrega`) la trabaja
+  la sesión: no se delega.
+- La exploración es del `explorer`, de sólo lectura y en Sonnet: `nilo explore` abre una unit suya por grupo de
+  dimensiones (`infraestructura`, `datos-seguridad`, `codigo`). `explore:classify` y `explore:apply` los hace la sesión.
+- El auditor sólo juzga los bloques con una unit de riesgo `high`, `critical` o `l5`. Los demás los cierra la sesión
+  con `nilo code:block:accept --block REF --session-id ID`: Nilo corre la aceptación de cada unit y las validaciones,
+  y el PASS commitea y despliega igual que una auditoría; un FAIL devuelve sólo la culpable a su developer.
+- Cada rol tiene un modelo fijo: developer y explorer en Sonnet 5.5 medium; orchestrator, auditor, debugger y UI/UX
+  en Opus 5.5 high; hack en Opus 5.5 max. La unit ya no baja el tier, y `delegation:add` no pasa `model` ni `effort`
+  a Claude: los fija el perfil nativo.
+- `upgrade` lleva las units del planner al orchestrator (al explorer si están en una fase de exploración), quita el
+  prompt y el perfil nativo del planner, archiva sus claims vivos y sus delegaciones `DISPATCHED` en
+  `.Nilo/runtime/legacy-20/` y regenera los perfiles nativos con la matriz nueva. Lo que el planner dejó a medias lo
+  retoma la sesión con `next`.
+
 ## Nilo 19.0.0
 
 - Una initiative resuelve un solo problema y se publica sola: una nueva declara `purpose` y `release`

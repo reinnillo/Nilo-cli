@@ -20,7 +20,7 @@ El código se separa por dominios bajo `src/`. Las importaciones internas usan e
 | `knowledge` | La exploración (inventario, sondas, hallazgos, clasificación, informe y salidas), la memoria del proyecto y los contratos externos. |
 | `work` | Units y sus estados, árbol y fases, claims, reservas, lote lanzable, historia, handoff y plan de trabajo. |
 | `agents` | Perfiles de rol, sesiones, delegaciones, briefs, hooks, autonomía y guías. |
-| `execution` | Carril de ejecución (el host), flujo developer–auditor–debugger y auditoría por bloque. |
+| `execution` | Carril de ejecución (el host), flujo developer–auditor–debugger y juicio por bloque (auditor o aceptación). |
 | `quality` | Validaciones del proyecto, las que pide el riesgo en una auditoría y el candidato de una unit. |
 | `governance` | Hallazgos, evidencia, seguridad y perfil del propietario. |
 | `runtime` | Métricas por rol, de enrutamiento y de subagentes. El feedback no se guarda aquí: va por issue. |
@@ -42,7 +42,7 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 | ¿Dónde corren las pruebas? | `src/execution/execution-policy.mjs` (`authorizeOperation`: el host) | `test/host-lane.test.mjs` | #42 |
 | ¿Están instaladas las dependencias que declara el lockfile? | `src/execution/dependency-drift.mjs` | `test/dependency-drift.test.mjs` | — |
 | ¿Qué corre una auditoría además de la aceptación? | `src/quality/audit-validations.mjs` (`auditCategories`, `auditValidationPlan`) | `test/block-audit.test.mjs` | — |
-| ¿Cómo se audita y commitea un bloque? | `src/work/blocks.mjs` (sus units) y `src/execution/block-audit.mjs` (`blockAuditState`, `auditBlock`) | `test/block-audit.test.mjs` | #84 |
+| ¿Quién juzga y commitea un bloque? | `src/work/blocks.mjs` (sus units), `src/work/unit-states.mjs` (`auditedByAgent`: auditor sólo con riesgo `high`, `critical` o `l5`) y `src/execution/block-audit.mjs` (`blockAuditState` con su `closer`, `auditBlock`, `acceptBlock` y `closeBlock`, el camino común) | `test/block-audit.test.mjs` y `test/block-accept.test.mjs` | #84 |
 | ¿Cuándo entra el debugger y cuántas veces? | `src/execution/code-run.mjs` (`openDebuggingTask`, `MAX_DEBUG_SESSIONS`) | `test/debugger-on-demand.test.mjs` | — |
 | ¿Desde dónde corre una validación? | `src/execution/operation-cwd.mjs` (`resolveOperationCwd`) | `test/validation-cwd.test.mjs` | #29, #58 |
 | ¿Qué flags acepta un comando? | `src/cli/cli.mjs` (`usageEntries` y `parseArgs`) | `test/cli-surface.test.mjs` | #32 |
@@ -53,7 +53,7 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 | ¿Si una dependencia de una unit la sigue reteniendo? | `src/work/dependency-graph.mjs` (`dependencyResolver`: units; dentro de un bloque de código, la entrega) | `test/work-update-dependencies.test.mjs` y `test/block-dependencies.test.mjs` | #85 |
 | ¿Puede una unit esperar a otra initiative? | `src/work/initiative-dependencies.mjs` (`crossInitiativeDependencies`; `assertNoCrossInitiativeWait`, el único control de `work:add` y `work:update`) y `src/work/initiative-scope.mjs` (lo que `work:review`, `work:definition-report` y la vista muestran) | `test/cross-initiative-dependencies.test.mjs` y `test/initiative-scope.test.mjs` | #91 |
 | ¿Sobre qué instalación trabaja un comando o un hook? | `src/core/paths.mjs` (`containingProject`: la primera con `.Nilo/config.json` hacia arriba, aunque se cruce un repo anidado), `src/cli/cli.mjs` (`commandProject`: la resolución única antes de despachar) y las plantillas de hooks (la raíz de su instalación) | `test/project-resolution.test.mjs` y `test/hook-project.test.mjs` | — |
-| ¿Quién escribe una unit y con qué autoridad? | `src/work/planning-authority.mjs` (el planner con su claim y su delegación; el orchestrator con su sesión, sólo una unit suelta en su bloque) | `test/planning-authority.test.mjs` y `test/single-flow.test.mjs` | — |
+| ¿Quién escribe una unit y con qué autoridad? | `src/work/planning-authority.mjs` (`requirePlanningAuthority`: sólo la sesión del orchestrator, con su `--session-id`; las credenciales del planner, retirado en 20.0.0, se rechazan con `PLANNING-AUTHORITY-PLANNER-RETIRED`) | `test/planning-authority.test.mjs` y `test/single-flow.test.mjs` | — |
 | ¿Qué queda por desplegar y quién lo autorizó? | `src/execution/deploy.mjs` (`.Nilo/runtime/deploy.json`, `config.deploy`, el gate del proyecto) | `test/deploy-after-pass.test.mjs` | — |
 | ¿Quién escribe el almacén de trabajo y qué cambió por fuera? | `src/work/unit-storage.mjs` (`writeUnit`, `writeTree`: único escritor) y `src/work/store-journal.mjs` (el diario y `WORK-STORE-OUT-OF-BAND`) | `test/work-store-journal.test.mjs` | #85 |
 | ¿Esta ruta es de esta instalación? | `src/core/project-boundary.mjs` (`outsideProject`, `writeOutsideProblem`: fuera de la raíz o dentro de una instalación anidada) y `unitWriteOutsideProblem` en `src/work/work-items.mjs` | `test/project-boundary.test.mjs` y `test/multi-repo.test.mjs` | #86 |
@@ -65,7 +65,7 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 | ¿Hay una vista abierta de este proyecto? | `src/runtime/view-registry.mjs` (`openView`: de esta raíz y con su proceso vivo), la usan `nilo view` y `next` | `test/view-server.test.mjs` | — |
 | ¿Qué control de versiones tiene cada ruta y en qué repo se mide? | `scm.provider` de `.Nilo/config.json` para la raíz y el `.git` de cada repo bajo ella, leídos sólo por `src/core/scm.mjs` (`scmFor`, el proveedor de la instalación); `src/core/git.mjs` (`assertRepositoryRoot`) con git; `init` y `mount` lo deciden con `resolveInstallTarget` | `test/scm.test.mjs`, `test/scm-contract.test.mjs`, `test/scm-per-path.test.mjs`, `test/scm-install.test.mjs`, `test/repository-root.test.mjs` | #74, #87 |
 
-- **Estado de la unit:** los estados son `READY`, `IN_PROGRESS`, `AWAITING_AUDIT`, `AWAITING_SECURITY_RETEST`, `BLOCKED`, `DONE` y, desde 10.0.0, `REMOVED`: una unit retirada está cerrada pero no satisface a quien depende de ella, y cada lector pregunta por lo que significa (`isClosed`, `satisfiesDependency`, `isDelivered`), no por el literal. Pasa por un auditor independiente toda unit de código y toda unit de riesgo `high` o mayor (`requiresAudit`); las demás llegan a `DONE` con su entrega. Desde cada estado abierto hay un rol que puede continuar, y siguiendo sólo a `next` toda combinación llega a `DONE` o a una pregunta del propietario.
+- **Estado de la unit:** los estados son `READY`, `IN_PROGRESS`, `AWAITING_AUDIT`, `AWAITING_SECURITY_RETEST`, `BLOCKED`, `DONE` y, desde 10.0.0, `REMOVED`: una unit retirada está cerrada pero no satisface a quien depende de ella, y cada lector pregunta por lo que significa (`isClosed`, `satisfiesDependency`, `isDelivered`), no por el literal. Pasa por un juicio antes de `DONE` toda unit de código y toda unit de riesgo `high` o mayor (`requiresAudit`); las demás llegan a `DONE` con su entrega. Quién juzga lo decide una sola regla, `auditedByAgent` (20.0.0): un auditor independiente si el riesgo es `high`, `critical` o `l5`; si no, la aceptación del bloque, que corre Nilo con la sesión del orchestrator. Desde cada estado abierto hay un rol que puede continuar, y siguiendo sólo a `next` toda combinación llega a `DONE` o a una pregunta del propietario.
 - **Reserva:** el write-set de una unit es una reserva, no una jaula. La reserva es el write-set más sus extensiones, y está viva mientras la unit no está en `DONE` y tiene un claim de escritura vivo o ya entregó. Lo que cambió una unit es lo que su reserva cubre y difiere de la base de su candidato, commiteado o no: con reservas disjuntas el dueño de cada ruta se sabe sin medirlo.
 - **Lote:** el lote es de la initiative en foco y de su fase abierta. Entran sus units `READY` sin claim con las dependencias cumplidas (en `DONE` o, dentro de su bloque, entregadas), sin pregunta pendiente y cuyo write-set no pisa una reserva viva ni la de otra unit ya elegida; la elección es voraz en orden del árbol. Lo que espera lleva su motivo (`depends_on`, `human-gate`, `reservation`, `write-outside-project`).
 - **Carril:** el host, el único desde 13.0.0. `authorizeOperation` exige el claim de la unit y una operación contenida; no hay runner que configurar.
@@ -80,17 +80,17 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 
 ## El árbol de trabajo
 
-Una unit define objetivo, alcance de lectura/escritura, riesgo, aceptación y pruebas. Para unidades de código, el contrato incluye además no objetivos, guía de implementación y límites explícitos. El planner debe completar ese contrato antes de persistirlo, y antes de fijar un write-set lee el código que la unit toca.
+Una unit define objetivo, alcance de lectura/escritura, riesgo, aceptación y pruebas. Para unidades de código, el contrato incluye además no objetivos, guía de implementación y límites explícitos. La sesión del orchestrator, que planifica, completa ese contrato antes de persistirlo, y antes de fijar un write-set lee el código que la unit toca. Cómo se escribe un árbol y una unit de código lo dice la guía `planning`, que `next` adjunta a cada paso de planificación.
 
-Toda unit vive en una posición del árbol y el planner la declara al crearla: Initiative (un problema que se publica solo) → Fase (etapa del trabajo) → Bloque (units que corren en paralelo y se auditan juntas) → Unit. Sólo la initiative lleva nombre, un slug que dice qué es (`creacion-componente-btnSubmint`), único entre activas y archivadas. Nilo numera fases, bloques y units por initiative desde `000` (`P-000/B-009/U-000`), secuenciales en toda la initiative y sin reutilizar nunca un número, y la referencia de una unit es `<initiative>/U-000`. `work:add` recibe la ubicación completa —por nivel, el número de un nodo existente o uno nuevo con lo que lo define— y rechaza la ubicación omitida o un id que Nilo no asignó. `work:update` con `placement` reubica lo existente y `work:placement` lista lo que falta. Hasta 8.1.0 había un nivel de sesión entre fase y bloque; una ubicación que la nombra falla con `UNIT-PLACEMENT-SESSION-RETIRED`, y `upgrade` aplana los árboles que la tenían sin cambiar los números de bloques y units.
+Toda unit vive en una posición del árbol y quien planifica la declara al crearla: Initiative (un problema que se publica solo) → Fase (etapa del trabajo) → Bloque (units que corren en paralelo y se auditan juntas) → Unit. Sólo la initiative lleva nombre, un slug que dice qué es (`creacion-componente-btnSubmint`), único entre activas y archivadas. Nilo numera fases, bloques y units por initiative desde `000` (`P-000/B-009/U-000`), secuenciales en toda la initiative y sin reutilizar nunca un número, y la referencia de una unit es `<initiative>/U-000`. `work:add` recibe la ubicación completa —por nivel, el número de un nodo existente o uno nuevo con lo que lo define— y rechaza la ubicación omitida o un id que Nilo no asignó. `work:update` con `placement` reubica lo existente y `work:placement` lista lo que falta. Hasta 8.1.0 había un nivel de sesión entre fase y bloque; una ubicación que la nombra falla con `UNIT-PLACEMENT-SESSION-RETIRED`, y `upgrade` aplana los árboles que la tenían sin cambiar los números de bloques y units.
 
 `work:add --initiative` registra la initiative en `work-plan.json` y en su `initiative.json`. El árbol se reescribe con `work:plan:write`, cuyo archivo de entrada es siempre un manifiesto `work-plan` 2.0.0 completo con `initiatives[]` inline; el comando materializa los `initiative.json` y deja el manifiesto 3.0.0 con sólo sus ids. `work:add --from FILE` lee la unit entera de un JSON y la valida de una vez: devuelve todos los errores juntos (`WORK-ADD-INVALID`), cada uno con su campo y un ejemplo. `--dry-run` recorre las mismas validaciones y no escribe.
 
-**El CRUD de units (10.0.0).** Crear, leer, cambiar y retirar una unit son cuatro comandos, y sólo los de escritura exigen la autoridad de planner sobre su initiative (claim `planner` vivo, delegación `DISPATCHED` y contexto de planificación igual a la initiative):
+**El CRUD de units (10.0.0).** Crear, leer, cambiar y retirar una unit son cuatro comandos, y sólo los de escritura exigen autoridad de planificación: la sesión del orchestrator con su `--session-id` (20.0.0), que planifica cualquier initiative. Hasta 19.x era la del planner sobre su initiative (claim `planner` vivo, delegación `DISPATCHED` y contexto de planificación igual a la initiative); `--agent-id`, `--claim-id`, `--delegation-id` y `--planning-context` en un comando de planificación se rechazan con `PLANNING-AUTHORITY-PLANNER-RETIRED`:
 
-- `work:add --from FILE` la crea y guarda quién lo hizo en `created_by` (agente, delegación, initiative).
+- `work:add --from FILE` la crea y guarda quién lo hizo en `created_by` (la sesión del orchestrator y la initiative; en una unit de antes de 20.0.0, la delegación del planner).
 - `work:show --id ID` la da entera y lo que la rodea: ubicación, dependencias con su estado, dependientes, run, claim, reserva y su registro de cambios. Es de lectura, para cualquier rol, y lee igual una unit viva, archivada o retirada.
-- `work:update --id ID --from FILE --reason TEXT` cambia los campos que trae el fichero. La clase de cada campo (`unit-fields`) decide: `identity` y `runtime` se rechazan (`WORK-UPDATE-FIELD`); `contract` conserva el juicio de la enmienda y cierra el run abierto; `planning` incluye riesgo, perfil, `depends_on`, rol, entregable y seguridad; `placement` reubica con la forma de `work:add --from` y valida el árbol de origen y el de destino. Una dependencia nueva existe, no es la propia unit ni una `REMOVED`, no cierra un ciclo y no vive en una fase posterior; añadir a una unit en curso una que no se cumple (ni en `DONE` ni, dentro de su bloque, entregada) se rechaza. Todo cambio deja una sola constancia en `changes[]`: campos, valores anteriores, hashes, razón, planner, estado y run.
+- `work:update --id ID --from FILE --reason TEXT` cambia los campos que trae el fichero. La clase de cada campo (`unit-fields`) decide: `identity` y `runtime` se rechazan (`WORK-UPDATE-FIELD`); `contract` conserva el juicio de la enmienda y cierra el run abierto; `planning` incluye riesgo, perfil, `depends_on`, rol, entregable y seguridad; `placement` reubica con la forma de `work:add --from` y valida el árbol de origen y el de destino. Una dependencia nueva existe, no es la propia unit ni una `REMOVED`, no cierra un ciclo y no vive en una fase posterior; añadir a una unit en curso una que no se cumple (ni en `DONE` ni, dentro de su bloque, entregada) se rechaza. Todo cambio deja una sola constancia en `changes[]`: campos, valores anteriores, hashes, razón, sesión que lo hizo, estado y run.
 - `work:remove --id ID --reason TEXT` retira una unit que no entregó: pasa a `REMOVED` con la constancia `removal`, sale del árbol, su run abierto se cierra `FAILED` y se conserva en el historial con su evidencia. Lo entregado no se retira (`WORK-REMOVE-DELIVERED`), y una referencia abierta —un dependiente, un hallazgo, una pregunta del Human-Gate, un claim o una delegación— lo impide (`WORK-REMOVE-REFERENCED`), con cada referencia y su remedio. No se borra en cascada.
 
 `work:amend`, `work:risk`, `work:profile` y `work:place` se retiraron en 10.0.0 por `work:update`, y `work:plan:status` sin reemplazo: el estado de una unit lo mueven su run, sus claims y su historia.
@@ -102,8 +102,8 @@ El árbol tiene un estándar que el código hace cumplir, con un solo validador 
 - **Fases como etapas** (`src/work/phase-kinds.mjs`): `exploracion`, `planeacion`, `diseno`, `desarrollo`, `verificacion` y `entrega`, cada una con su propósito, sus roles y los tipos de unit que admite. Una unit que no encaja falla con `PHASE-KIND-MISMATCH`, que nombra la fase donde cabe o cómo abrirla. Sólo `desarrollo` admite `kind: "code"`, así que sólo ella toca producto.
 - **Las fases se abren en orden** (`phaseGate`): la fase abierta de una initiative es la primera, por número, con una unit que no está en `DONE`. `claim` rechaza abrir una unit `READY` de una fase posterior (`WORK-PHASE-NOT-OPEN`) y `next` y el lote leen la misma regla. Lo que ya está abierto sigue.
 - **Sin topes ni mínimo:** ningún nivel tiene un máximo, y un bloque puede tener una sola unit (15.0.0). Hasta 14.x un bloque se lanzaba con al menos dos y el de una volvía al planner, que tenía que inventar trabajo para completarlo: un pedido suelto es un bloque de una unit, que se lanza y se audita en cuanto entrega.
-- **Una unit suelta la escribe el orchestrator (15.0.0):** con su sesión como autoridad (`work:add --from PATH --session-id`, que el hook completa), sin delegar al planner. `#work/planning-authority` exige que la unit quede sola en su bloque, comprobado sobre el árbol resultante, y que la initiative no tenga otra unit suelta abierta suya; `work:update` y `work:remove` le valen sólo sobre una unit que escribió. `created_by`, `changes[]` y `removal` guardan su `session_id` en vez de una delegación. Un pedido de varias units es un árbol, y es del planner; `next`, sin units abiertas, da el `work:add` del orchestrator y la vía del planner en las alternativas.
-- **Una initiative, un propósito que se publica sola (19.0.0):** la initiative declara `purpose` (el único problema o mejora que resuelve) y `release` (qué ve el propietario en producción cuando termina, sin las demás), en `NODE_DECLARATIONS` como las de fase y bloque: `work:add` (`--initiative-purpose`, `--initiative-release` o `initiative_purpose`/`initiative_release` en `--from`) y `work:plan:write` rechazan una nueva sin ellas, y una que existe no se redeclara al colgarle una unit. Que resuelva un solo problema no se adivina leyendo el texto: el planner lo declara y `work:review`, `work:definition-report` y `nilo view` lo ponen delante del propietario. La guía es `initiatives`.
+- **Planifica la sesión del orchestrator (20.0.0):** con su sesión como autoridad (`--session-id`, que el hook completa) escribe cualquier unit y cualquier árbol (`work:add`, `work:update`, `work:remove`, `work:plan:write`), en cualquier initiative. `created_by`, `changes[]` y `removal` guardan su `session_id`. De 15.0.0 a 19.x la sesión sólo escribía una unit suelta, sola en su bloque (`PLANNING-AUTHORITY-ORCHESTRATOR-*`), y un árbol era del planner; ese límite ya no existe. `next`, sin units abiertas, da el `work:add` de la sesión.
+- **Una initiative, un propósito que se publica sola (19.0.0):** la initiative declara `purpose` (el único problema o mejora que resuelve) y `release` (qué ve el propietario en producción cuando termina, sin las demás), en `NODE_DECLARATIONS` como las de fase y bloque: `work:add` (`--initiative-purpose`, `--initiative-release` o `initiative_purpose`/`initiative_release` en `--from`) y `work:plan:write` rechazan una nueva sin ellas, y una que existe no se redeclara al colgarle una unit. Que resuelva un solo problema no se adivina leyendo el texto: quien planifica lo declara y `work:review`, `work:definition-report` y `nilo view` lo ponen delante del propietario. La guía es `initiatives`.
 - **Una initiative no espera a otra (19.0.0):** una unit no depende de una unit sin terminar de otra initiative. `crossInitiativeDependencies` (`#work/initiative-dependencies`) da cada `depends_on` que cruza y si ya se cumple; `assertNoCrossInitiativeWait` compara el grafo entero antes y después de una escritura, así que `work:add` y `work:update` (`depends_on` y `placement`) rechazan en las dos direcciones lo que la escritura introduce (`WORK-DEPENDENCY-CROSS-INITIATIVE`), con el remedio: la misma initiative o degradación elegante. Hacia una unit `DONE` se admite: esa parte ya está publicada. `work:plan:write` no mueve units entre initiatives. Las cruzadas de antes se avisan en `validate`.
 - **Árbol anterior al estándar:** el upgrade renumera los árboles de 6.x y deja sus fases sin tipo, y desde 19.0.0 marca también la initiative viva que no declara `purpose` y `release`; en los dos casos con `restructure_required` y su motivo. Sus units se leen y se trabajan, pero el árbol no admite units nuevas hasta que `work:plan:write` lo reescriba declarado.
 
@@ -115,41 +115,49 @@ Una unit que declara una integración externa enlaza contratos inmutables bajo `
 
 Hay un solo modo (16.0.0): Nilo se instala una vez en la raíz de trabajo y cubre todos los repos que hay bajo ella. Hasta 16.0.0 el modo se declaraba al instalar (`standalone` o `ecosystem`) y un ecosistema tenía una instalación por servicio que se pedían trabajo entre sí (peticiones, buzón, despertar y `request:wait`, de 10.1.0 a 12.2.0). Lo que distingue a cada proyecto lo descubre la exploración.
 
-- **Una unit escribe dentro de su instalación (11.0.0; U3, 16.0.0).** `#core/project-boundary` es el único dueño de «esta ruta es de esta instalación»: fuera queda lo que sale de la raíz (relativo con `..` o absoluto) y lo que cae en una instalación anidada —el primer directorio con `.Nilo/config.json` entre la ruta y la raíz—, porque las instalaciones se anidan (#86). Un repo anidado es de la instalación. `work:add` y `work:update` rechazan escribir fuera (`WRITE-OUTSIDE-PROJECT`); el write-gate lo deniega antes de toda regla de reservas y nunca lo suma a una reserva. El alcance de lectura es también la instalación, y se comprueba al escribir la unit: una de antes que leyó o escribió fuera se lee, pero si escribe fuera no se reclama ni se lanza: `next` la lleva al planner (`UNIT-WRITES-OUTSIDE-PROJECT`).
+- **Una unit escribe dentro de su instalación (11.0.0; U3, 16.0.0).** `#core/project-boundary` es el único dueño de «esta ruta es de esta instalación»: fuera queda lo que sale de la raíz (relativo con `..` o absoluto) y lo que cae en una instalación anidada —el primer directorio con `.Nilo/config.json` entre la ruta y la raíz—, porque las instalaciones se anidan (#86). Un repo anidado es de la instalación. `work:add` y `work:update` rechazan escribir fuera (`WRITE-OUTSIDE-PROJECT`); el write-gate lo deniega antes de toda regla de reservas y nunca lo suma a una reserva. El alcance de lectura es también la instalación, y se comprueba al escribir la unit: una de antes que leyó o escribió fuera se lee, pero si escribe fuera no se reclama ni se lanza: `next` la da a la sesión del orchestrator para replanificarla (`UNIT-WRITES-OUTSIDE-PROJECT`).
 - **Commit por unit y por repo.** El PASS del bloque mide una vez lo que cada unit tiene sin commitear, comprueba la identidad Git en los repos donde va a commitear y commitea cada unit repo a repo; `unit_commit` lleva el commit de cada repo. Si un hook rechaza en un repo, lo de los anteriores queda en su historia y la siguiente auditoría commitea lo que falta.
 - **Cuenta Git por repo.** `git:identity:show|apply|check` y `git:hooks:install` recorren los repos git de la instalación con el perfil de la instalación y los remotos y la ruta de cada repo; con la raíz como único repo responden como siempre. `next` nombra el repo de cada bloqueo de identidad.
 - **Sobre qué instalación trabaja un comando (12.2.0).** La que contiene `--project` (por defecto el cwd): el primer directorio, hacia arriba, con `.Nilo/config.json` (`containingProject`); desde 16.0.0 un `.git` ya no corta la búsqueda, así que una sesión que hizo `cd` a un repo anidado trabaja sobre la raíz. El CLI la resuelve una vez antes de despachar, salvo en los comandos que instalan, y fuera de toda instalación un comando que trata del proyecto falla con `NILO-NOT-INSTALLED` sin escribir nada. Los hooks trabajan sobre la instalación de la sesión, la del propio hook, no sobre el cwd que Claude Code les manda. Los `.Nilo/` que dejaron versiones anteriores en subcarpetas los retira `upgrade` si sólo tienen `runtime/`.
-- **Subir un ecosistema de antes (M1).** `upgrade` en la raíz (instalada antes con `nilo init`) archiva en `.Nilo/runtime/legacy-16/` la instalación de cada servicio, el localizador `.Nilo/ecosystem.json` y la raíz de gobierno, quita la integración de agente de los servicios y dice lo que cada uno tenía abierto (units y peticiones) para que el planner lo replanifique como units. En un servicio, `upgrade` dice cuál es su raíz.
+- **Subir un ecosistema de antes (M1).** `upgrade` en la raíz (instalada antes con `nilo init`) archiva en `.Nilo/runtime/legacy-16/` la instalación de cada servicio, el localizador `.Nilo/ecosystem.json` y la raíz de gobierno, quita la integración de agente de los servicios y dice lo que cada uno tenía abierto (units y peticiones) para que la sesión lo replanifique como units. En un servicio, `upgrade` dice cuál es su raíz.
 
 ## Ciclo de una unit de código
 
-El flujo developer–auditor–debugger es el mismo para toda unit de código, y el estado del run es la única autoridad sobre el estado de la unit mientras el ciclo esté abierto: `unitStatusForRunState` traduce uno en otro después de cada paso, y `claim` reconcilia con esa misma tabla antes de decidir quién puede continuar.
+El flujo developer, juicio del bloque y debugger es el mismo para toda unit de código, y el estado del run es la única autoridad sobre el estado de la unit mientras el ciclo esté abierto: `unitStatusForRunState` traduce uno en otro después de cada paso, y `claim` reconcilia con esa misma tabla antes de decidir quién puede continuar.
 
 1. **Desarrollo en paralelo.** El orchestrator lanza el lote de `next`: varios developers trabajan a la vez en el mismo árbol, cada uno en su reserva. `code:run:start` abre el run y `code:run:try` deja al developer correr su aceptación por el carril de la unit antes de entregar. `code:run:develop` registra la entrega: lo que cambió dentro de su reserva, y por qué tocó cada extensión (`CODE-DELIVERY-EXTENSION-REASON-REQUIRED`). La unit queda en `AWAITING_AUDIT` y conserva su reserva hasta auditarse. Nadie commitea durante el trabajo: el índice de git es compartido.
-2. **Auditoría por bloque.** El auditor entra cuando todas las units de código del bloque entregaron; una unit general no lo retiene. Un solo auditor, que no entregó ninguna parte, toma el bloque entero con un `claim_id` (`claim --block`) y lo juzga con `code:block:audit`, con checks etiquetados con su unit. Se validan todos antes de ejecutar nada. Corre la aceptación de cada unit y, una vez para el bloque, las validaciones que pide el riesgo (`unit` para todo salvo `docs`, `integration` desde `high`). Un auditor no puede reclamar ni recibir una unit de código sola (`CLAIM-AUDIT-BY-BLOCK`).
+2. **Juicio por bloque.** El bloque se juzga cuando todas sus units de código entregaron; una unit general no lo retiene. Se corre la aceptación de cada unit y, una vez para el bloque, las validaciones que pide el riesgo (`unit` para todo salvo `docs`, `integration` desde `high`). Quién cierra lo dice `blockAuditState` (`closer: "auditor" | "acceptance"`), con la regla de `auditedByAgent`:
+   - **Con una unit de riesgo `high`, `critical` o `l5`, un auditor.** Un solo auditor, que no entregó ninguna parte, toma el bloque entero con un `claim_id` (`claim --block`) y lo juzga con `code:block:audit`, con checks etiquetados con su unit. Se validan todos antes de ejecutar nada. Un auditor no puede reclamar ni recibir una unit de código sola (`CLAIM-AUDIT-BY-BLOCK`).
+   - **Sin ninguna, su aceptación (20.0.0).** La sesión del orchestrator lo cierra con `code:block:accept --block REF --session-id ID`: toma el bloque como orchestrator y Nilo corre la aceptación y las validaciones por el mismo camino que la auditoría (`closeBlock`, `src/execution/block-audit.mjs`). Cada check lo juzga la salida real de `acceptance.test_command`, no un agente. El PASS commitea, cierra y despliega igual que el de una auditoría, y un FAIL devuelve sólo la culpable a su developer. Con una unit de riesgo alto responde `BLOCK-NEEDS-AUDITOR` con el `delegation:add` del auditor.
+
+   Hasta 19.x todo bloque lanzaba un auditor, aunque su aceptación fuera un comando que Nilo ya sabía correr. Medido en un proyecto real, el auditor era cerca del 23 % de todo el consumo: cada subagente arranca sin la conversación y relee el código. El juicio de un agente aparte queda para lo que tiene riesgo alto. `requiredRolesFor` ya no exige un auditor sólo porque la unit es `kind: code`.
 
    **Dependencias dentro del bloque (12.3.0).** Una unit de código sólo llega a `DONE` con el PASS de su bloque, así que dentro del bloque una dependencia de código se cumple para su hermana de código con la entrega: su run espera auditoría (`satisfied: "delivered"` en `dependencyResolver`, que leen `claim`, el lote, `next`, `work:update` y `work:show`). Una cadena corta va en un solo bloque y se audita una vez. Entre bloques, o con una unit general de por medio (cierra sin la auditoría del bloque), la dependencia se cumple con `DONE`.
-3. **FAIL.** Vuelve a su developer sólo la culpable, con hallazgos que la nombran. Las demás esperan sin gastar ronda, y la siguiente auditoría del bloque las vuelve a juzgar. Una dependencia que vuelve a desarrollo deja de cumplir para la hermana que aún no entregó nada; la que ya entregó construyó sobre ella y sigue, y se juzgan juntas. Cada unit tiene 3 FAIL de auditoría (`max_rounds`). Agotados, entra el debugger mientras le queden sesiones; si no, el run termina `FAILED` con un dossier de todas las auditorías y diagnósticos, y `next` lo lleva al planner: enmendar el contrato (`work:update`) o mantenerlo con `decision:record` y reabrir el ciclo con `code:run:start`.
+3. **FAIL.** Vuelve a su developer sólo la culpable, con hallazgos que la nombran. Las demás esperan sin gastar ronda, y la siguiente auditoría del bloque las vuelve a juzgar. Una dependencia que vuelve a desarrollo deja de cumplir para la hermana que aún no entregó nada; la que ya entregó construyó sobre ella y sigue, y se juzgan juntas. Cada unit tiene 3 FAIL de auditoría (`max_rounds`). Agotados, entra el debugger mientras le queden sesiones; si no, el run termina `FAILED` con un dossier de todas las auditorías y diagnósticos, y `next` lo da a la sesión del orchestrator: enmendar el contrato (`work:update`) o mantenerlo con `decision:record --id UNIT --session-id ID --decision TEXT` y reabrir el ciclo con `code:run:start`.
 4. **PASS.** Con todas las units en PASS, Nilo hace un commit por unit (uno en cada repo que tocó, con su identidad), en orden de dependencias (en el del árbol a igualdad), con lo que cubre su reserva (`git commit --only`) y su objetivo en el mensaje; cada PASS anota su `unit_commit` y la unit pasa a `DONE`. Si un hook de git rechaza el commit de una unit, esa vuelve a su developer como un FAIL con la salida del hook. Las que dependen de ella en el bloque no se commitean sin ella: quedan retenidas sin gastar ronda y se juzgan con su corrección. Las demás se cierran. Lo que impide commitear cualquier unit sin ser culpa de ninguna —git sin identidad en un repo donde se va a commitear— se comprueba antes: no se registra nada (`BLOCK-COMMIT-FAILED`) y se repite la auditoría. Una unit L5 `mitigation-retest` espera su retest (`AWAITING_SECURITY_RETEST`) antes de cerrarse.
-5. **Suite del proyecto en rojo.** Si todas pasan su aceptación pero la suite del bloque falla, ninguna unit recibe un FAIL ni gasta ronda: la auditoría queda `BLOCKED` con la salida, el auditor suelta el bloque y `next` delega el debugger sobre el bloque. `code:block:diagnose` registra el diagnóstico y la culpable (una unit o `preexisting`), y la siguiente auditoría lo aplica; el veredicto sigue siendo del auditor.
+5. **Suite del proyecto en rojo.** Si todas pasan su aceptación pero la suite del bloque falla, ninguna unit recibe un FAIL ni gasta ronda: el juicio queda `BLOCKED` con la salida, quien lo tenía (el auditor o la sesión) suelta el bloque y `next` delega el debugger sobre el bloque. `code:block:diagnose` registra el diagnóstico y la culpable (una unit o `preexisting`), y el siguiente juicio lo aplica; el veredicto sigue siendo de quien cierra el bloque.
 
 Un diagnóstico de dependencias corre antes de cada comando de una unit (aceptación, `code:run:try`, validaciones): compara el lockfile más cercano con lo que el gestor registró como instalado. Si difieren y el comando falla, no se le imputa al candidato. En el bloque, la auditoría se detiene sin veredictos, rondas ni debugger hasta que la deriva desaparece, y el resultado nombra el comando de instalación del proyecto. Nilo nunca instala: reinstalar con developers en paralelo en el mismo árbol les rompe la ejecución.
 
-**El debugger a demanda.** Developer, auditor u orchestrator lo piden sobre una unit en desarrollo, en auditoría o escalada, en cualquier fase, riesgo o bloque: `code:run:debug:open --id UNIT [--claim-id UUID] [--reason TEXT]`. Quien lo pide suelta su claim (el auditor, el del bloque entero), y la unit queda `BLOCKED` para que el debugger la reclame. `code:run:debug` exige un claim y una delegación `debugger` del mismo agente; no reutiliza ni acepta un claim de `developer` o `auditor`. La sesión no gasta ronda y vuelve a quien la pidió: al developer en la misma ronda, con el diagnóstico en su brief, o al auditor. Cada run tiene 2 sesiones (`MAX_DEBUG_SESSIONS`); abrir una tercera termina el run `FAILED` y lo lleva al planner.
+**El debugger a demanda.** Developer, auditor u orchestrator lo piden sobre una unit en desarrollo, en auditoría o escalada, en cualquier fase, riesgo o bloque: `code:run:debug:open --id UNIT [--claim-id UUID] [--reason TEXT]`. Quien lo pide suelta su claim (el auditor, el del bloque entero), y la unit queda `BLOCKED` para que el debugger la reclame. `code:run:debug` exige un claim y una delegación `debugger` del mismo agente; no reutiliza ni acepta un claim de `developer` o `auditor`. La sesión no gasta ronda y vuelve a quien la pidió: al developer en la misma ronda, con el diagnóstico en su brief, o al auditor. Cada run tiene 2 sesiones (`MAX_DEBUG_SESSIONS`); abrir una tercera termina el run `FAILED` y lo lleva a la sesión del orchestrator.
 
-**Clase de un fallo.** Cada FAIL o BLOCKED guarda una clase única con su origen y la evidencia que la sostiene. El arnés deriva `INFRASTRUCTURE` (un mount que falta, una deriva de dependencias, un runner que no puede ejecutar) y el auditor declara las semánticas: `SPEC_MISMATCH`, `AMBIGUOUS_REQUIREMENT`, `ARCHITECTURAL_CONFLICT` o `CROSS_MODULE_REGRESSION`. Las tres últimas escalan al planner sin gastar ronda. Que un fallo se repita no cambia su clase: lo que acota los intentos es el presupuesto.
+**Clase de un fallo.** Cada FAIL o BLOCKED guarda una clase única con su origen y la evidencia que la sostiene. El arnés deriva `INFRASTRUCTURE` (un mount que falta, una deriva de dependencias, un runner que no puede ejecutar) y el auditor declara las semánticas: `SPEC_MISMATCH`, `AMBIGUOUS_REQUIREMENT`, `ARCHITECTURAL_CONFLICT` o `CROSS_MODULE_REGRESSION`. Las tres últimas escalan a la sesión del orchestrator sin gastar ronda. Que un fallo se repita no cambia su clase: lo que acota los intentos es el presupuesto.
 
 La evidencia se exige en los dos sentidos. Un check en `FAIL` necesita cinco campos sustantivos, y uno en `PASS` necesita `observed` y `evidence`: pedir rigor sólo para reprobar es por donde entra un aprobado que nadie midió. Los `direct_tests` que trae la entrega los escribe el implementador y el arnés no los ejecuta —quedan marcados `verified_by_harness: false`—; cuando declaran el mismo comando que la unit acepta, la auditoría los contrasta con esa ejecución real.
 
-**Hallazgos.** Un `DIRECT-CANDIDATE` abierto reprueba su unit hasta que el auditor del bloque lo verifica corregido con un check que lo nombra (`{"unit", "finding", "status", "observed", "evidence"}`); el PASS del bloque lo resuelve sobre el commit de la unit. Una unit general que el auditor juzga sola lo resuelve con `finding:resolve`: claim independiente vivo, candidato nuevo y evidencia nueva. Un `RELATED-FOLLOW-UP` conserva su hallazgo abierto en la unit fuente y enlaza una unit destino responsable; sin `--target-id` abre un seguimiento del bloque que `next` da al planner. Una categoría que pide el riesgo sin validación registrada tampoco detiene nada: abre un seguimiento del bloque, y el planner registra la validación (`quality:validation:add`) o crea la unit que la asume. Nilo no inventa comandos de prueba.
+**Hallazgos.** Un `DIRECT-CANDIDATE` abierto reprueba su unit hasta que el auditor del bloque lo verifica corregido con un check que lo nombra (`{"unit", "finding", "status", "observed", "evidence"}`); el PASS del bloque lo resuelve sobre el commit de la unit. Una unit general que el auditor juzga sola lo resuelve con `finding:resolve`: claim independiente vivo, candidato nuevo y evidencia nueva. Un `RELATED-FOLLOW-UP` conserva su hallazgo abierto en la unit fuente y enlaza una unit destino responsable; sin `--target-id` abre un seguimiento del bloque que `next` da a la sesión del orchestrator. Una categoría que pide el riesgo sin validación registrada tampoco detiene nada: abre un seguimiento del bloque, y la sesión registra la validación (`quality:validation:add`) o crea la unit que la asume. Nilo no inventa comandos de prueba.
 
 ## Claims y autoridad temporal
 
 Un `claim` pertenece a una unit existente y da autoridad temporal a un rol y
-propietario concretos. `claim:planning` es distinto: reserva un contexto antes
-de que exista una unit, por lo que su identificador `planning-<uuid>` no es un
-ID de work-item. `release` sólo suelta un claim que sigue vigente y pertenece
-al solicitante.
+propietario concretos. `release` sólo suelta un claim que sigue vigente y
+pertenece al solicitante. Planificar no toma claim: la autoridad es la sesión
+del orchestrator. `claim:planning`, que reservaba un contexto de planificación
+para el planner, se retiró en 20.0.0 y responde con su reemplazo. El
+orchestrator sí toma claims para lo que trabaja él: una unit que tiene asignada
+(de `planeacion`, `diseno`, `exploracion` o `entrega`), que reclama como
+`orchestrator` y cierra con `COMPLETED` en su sesión, y el bloque que cierra con
+`code:block:accept`. Es asignable, pero no se delega.
 
 Un claim vive lo que vive el subagente que lo tomó. Al tomarlo, el hook
 PostToolUse de `nilo claim` lo liga al `agent_id` del subagente (`claim:hook`), y
@@ -160,8 +168,7 @@ vea; un claim no se renueva.
 
 La liberación valida primero la unit cuando el claim la representa y sólo
 después archiva el claim en recovery. Un error de validación no puede revocar
-autoridad ni crear un recibo de liberación. Un claim de planificación se libera
-sin resolverlo como work-item. Quien reciba un error de `release` puede tratar
+autoridad ni crear un recibo de liberación. Quien reciba un error de `release` puede tratar
 el claim como todavía activo, salvo que haya expirado por separado y haya sido
 recuperado por el runtime.
 
@@ -186,15 +193,17 @@ pregunta o petición, código de error, identificador con guion bajo, comillas d
 código), y `human-gate:add` rechaza la pregunta técnica
 (`HUMAN-GATE-PLAIN-LANGUAGE`); las ya escritas se siguen leyendo. Además dice qué
 units afecta y hasta qué paso hace falta (`needed_before: work|certify|close`:
-el trabajo, la auditoría o el cierre). Sólo el planner las escribe, al planificar
-o al decidir una escalación. Otro rol que intenta escribir una recibe
-`HUMAN-GATE-PLANNER-ONLY` con su vía de escalación.
+el trabajo, la auditoría o el cierre). Sólo la sesión del orchestrator las
+escribe (`human-gate:add --session-id`), al planificar o al decidir una
+escalación. Quien no es la sesión recibe `HUMAN-GATE-SESSION-ONLY` con su vía de
+escalación. Hasta 19.x las escribía el planner.
 
-Quien trabaja una unit no pregunta al propietario: escala al planner por la vía
+Quien trabaja una unit no pregunta al propietario: escala a la sesión por la vía
 de su resultado. El developer, con `BLOCKED` y su motivo o, dentro de un ciclo de
 código, con `code:run:escalate`; el auditor, con la clase del FAIL; el debugger,
-cerrando la sesión sin arreglo con su diagnóstico. El planner decide con motivo
-(`decision:record`) o pregunta, y sólo la unit afectada espera. Una unit `BLOCKED`
+cerrando la sesión sin arreglo con su diagnóstico. `next` da el paso a la sesión,
+que decide con motivo (`decision:record --id UNIT --session-id ID --decision
+TEXT`) o pregunta, y sólo la unit afectada espera. Una unit `BLOCKED`
 que ningún run gobierna, con la decisión registrada después del bloqueo, la
 retoma quien la reclamaría en `READY` (su rol asignado o, sin él, un ejecutor):
 `next` propone ese claim y la tabla de estados lo admite por la misma condición.
@@ -211,38 +220,57 @@ externo o una prueba de seguridad activa.
 
 ## Delegación y modelos de agentes
 
-El rol fija su tier y la unit lo puede bajar (14.0.0): Opus 5.5 high por
-defecto, Opus 5.5 max para el agente UI/UX y el hack, y en una tarea básica
-Sonnet 5.5 medium para el developer u Opus 5.5 medium para planner, auditor y
-debugger; el auditor nunca queda por debajo del trabajo que juzga. La sesión
-principal es el orchestrator, y la integración fija su modelo y esfuerzo.
+Cada rol tiene un modelo fijo (20.0.0), y la unit no lo cambia: developer y
+explorer en Sonnet 5.5 medium (en Codex, `gpt-5.6-terra` medium); orchestrator,
+auditor, debugger y agente UI/UX en Opus 5.5 high (`gpt-5.6-sol` high); el hack
+en Opus 5.5 max. La sesión principal es el orchestrator, y la integración fija su
+modelo y esfuerzo. Hasta 19.x todo rol trabajaba en Opus high (UI/UX en max) y
+una tarea básica bajaba el tier, con un piso para el auditor: casi nunca
+aplicaba, y cada lanzamiento se pagaba al precio más alto.
 
 El perfil de un rol no es evidencia de que el proveedor haya lanzado el modelo
 correcto. Cada `delegation:add` devuelve `launch`, la llamada exacta: en Claude,
-`Agent` con el tipo nativo `nilo-<rol>` (que `init` y `upgrade` instalan y cuyo
-frontmatter fija modelo y esfuerzo), con `model` y `effort` sólo cuando la unit
-cambia el tier; en Codex, `spawn_agent` con `model` y `reasoning_effort`. La
+`Agent` con el tipo nativo `nilo-<rol>` y nada más, porque su frontmatter (que
+`init` y `upgrade` instalan) fija modelo y esfuerzo; en Codex, `spawn_agent` con
+`model` y `reasoning_effort`. La
 sesión del orchestrator la abre el hook de SessionStart, y un PreToolUse sobre
 Bash completa las credenciales de los comandos de Nilo desde el claim del
 `agent_id`. La operación, los límites y la recuperación se documentan en
 [Delegación de agentes y perfiles de proveedor](agent-delegation.md).
 
-Un solo planner investiga y planifica: lee el código que una unit toca, compara
-las alternativas técnicas, enlaza los contratos externos y registra las
-validaciones del proyecto antes de fijar el alcance. Hasta 8.1.0 eso lo hacía un
-architect que no creaba units; el rol se retiró en 9.0.0 y toda entrada que
-recibe un rol (`delegation:add`, `claim`, `history:record`, `decision:record`,
-`brief`) rechaza `architect` con `ROLE-RETIRED`, que nombra al planner.
+La sesión del orchestrator investiga y planifica (20.0.0): lee el código que una
+unit toca, compara las alternativas técnicas, enlaza los contratos externos y
+registra las validaciones del proyecto antes de fijar el alcance. Decide además
+lo que llega escalado: escalaciones, runs sin arreglo, units `BLOCKED`,
+seguimientos de un bloque, reestructurar un árbol y units que escriben fuera de
+la instalación. El procedimiento está en la guía `planning`, que `next` adjunta a
+esos pasos; el prompt del orchestrator sólo la nombra.
 
-El tier de razonamiento no depende sólo del rol: una unit declara qué entrega
-(`deliverable: code|report`) y eso, junto con su riesgo, puede subir el tier del
-rol que la trabaje. Una unit `kind: code` no admite `deliverable: report`: una
-unit de código se audita ejecutando su comando de aceptación y un informe no se
-juzga ejecutando nada.
+Hasta 19.x eso lo hacía el planner, un subagente delegado. Medido en un proyecto
+real, el planner era cerca del 35 % de todo el consumo de tokens: cada subagente
+arranca sin la conversación y relee el código que la sesión ya tenía, así que el
+costo crece con cada lanzamiento, y la matriz de 14.0.0 pagaba cada uno en Opus
+high o max. El rol se retiró y toda entrada que recibe un rol (`delegation:add`,
+`claim`, `history:record`, `decision:record`, `brief`) rechaza `planner` con
+`ROLE-RETIRED`, que nombra al orchestrator; lo mismo `architect` (retirado en
+9.0.0), `skill-curator` y `plan-maintainer`, que se habían fundido en él.
+
+La exploración la hace el `explorer` (20.0.0), un rol de sólo lectura y
+delegable en Sonnet medium: `nilo explore` abre una unit suya por grupo de
+dimensiones (`infraestructura`, `datos-seguridad` y `codigo`, en
+`EXPLORATION_GROUPS`) en vez de una unit del planner por dimensión. La
+clasificación (`explore:classify`) y `explore:apply` los hace la sesión con su
+`--session-id`.
+
+El modelo es sólo del rol. Una unit declara qué entrega (`deliverable:
+code|report`), y una unit `kind: code` no admite `deliverable: report`: una unit
+de código se juzga ejecutando su comando de aceptación y un informe no se juzga
+ejecutando nada. El perfil de ejecución (`execution` o `control`) sigue
+existiendo, pero sólo dice cuánto control necesita la unit; ya no elige modelo.
 
 Los gates no trasladan el lenguaje interno del Harness a quien toma la
-decisión. El prompt del planner explica cómo escribir una pregunta del
-Human-Gate en palabras de todos los días, y el de cada otro rol, cómo escalarla.
+decisión. La guía `human-gate` explica a la sesión cómo escribir una pregunta del
+Human-Gate en palabras de todos los días, y el prompt de cada otro rol, cómo escalarla.
 Todo lo que se pide al propietario —una decisión, autorizar un commit, un push o
 un deploy, un dato— se pregunta con la herramienta de opción múltiple del
 proveedor, y numerado sólo si no está. Los doctores detectan si ese bloque
@@ -257,7 +285,7 @@ curso, no una unit:
 - `in_flight`: cada unit abierta que alguien tiene o que pasó de `READY`, con su
   estado, su agente y su bloque;
 - `blocks`: el avance de cada bloque (entregadas, trabajando, listas) y quién lo
-  audita;
+  cierra (un auditor o la aceptación con la sesión);
 - `launch`: el lote lanzable, cada unit con su comando de delegación, y lo que
   espera con su motivo;
 - `unowned`: rutas sin commitear fuera de toda reserva viva;
@@ -429,8 +457,10 @@ nueva y se demuestra contra el sistema vivo, en cinco pasos:
    por ejemplo, una sonda de vida y 7 días de tráfico sin personas. Lo que no se pudo probar queda `no-verificado` con
    lo que faltó.
 4. **Exploradores en paralelo** (`src/knowledge/explore.mjs`, `nilo explore`). La initiative `exploracion-proyecto`
-   tiene una unit `report` por dimensión en un bloque y la unit de `planeacion` que clasifica. `writeDecision` no deja
-   a un explorador escribir fuera de `.Nilo/`.
+   tiene, en un bloque, una unit `report` del `explorer` por grupo de dimensiones (`EXPLORATION_GROUPS`:
+   `infraestructura`, `datos-seguridad` y `codigo`; 20.0.0), y la unit de `planeacion` que clasifica, asignada al
+   orchestrator, que la trabaja en su sesión. Hasta 19.x era una unit del planner por dimensión. `writeDecision` no
+   deja a un explorador escribir fuera de `.Nilo/`.
 5. **Decisión, limpieza y verificación.** `explore:classify` lleva al Human-Gate, en un solo lote y en palabras de
    todos los días, cada hallazgo que muta y cada mejora. `explore:apply` crea una unit sólo por cada autorización
    concedida y la liga a su pregunta (`linkAuthorization`):
@@ -580,7 +610,7 @@ sólo mostraba el árbol de units, y ningún paso del flujo la ofrecía.
   abre un fichero de estado ni escribe nada: si un dato no tiene lector, el lector se crea en su dominio. Lleva una
   huella por sección (`section_hash`) y `nilo view --json` lo imprime. Lo que se le pide al propietario sale de su
   dueño: el comando que responde cada opción del Human-Gate lo escribe `answerCommand` (`#work/human-gate`).
-- **La actividad.** `projectActivity` une el diario del almacén (sólo lo que hace el planner), las transiciones de
+- **La actividad.** `projectActivity` une el diario del almacén (sólo lo que planifica la sesión del orchestrator), las transiciones de
   cada code-run, las delegaciones, las auditorías, diagnósticos y despliegues de cada bloque, el Human-Gate y la
   exploración con un mismo esquema, `{at, kind, actor, ref, title, source}`, de lo más reciente a lo más antiguo.
 - **Los ficheros.** El inventario sale de las rutas de `harnessPaths()`, no de un recorrido a ciegas, etiqueta
@@ -603,6 +633,6 @@ sólo mostraba el árbol de units, y ningún paso del flujo la ofrecía.
 
 ## Garantías y no garantías
 
-Nilo garantiza contratos y verificaciones sólo cuando se cumplen sus precondiciones: rutas dentro de raíz autorizada, reservas disjuntas entre units vivas, un auditor que no entregó lo que juzga, y evidencia no alterada. La trazabilidad de una unit es su commit, el registro de la auditoría de su bloque y sus hallazgos. No garantiza que un comando corra aislado en el host, que un token sea seguro después de exponerse, ni que una copia local modificada sea auténtica.
+Nilo garantiza contratos y verificaciones sólo cuando se cumplen sus precondiciones: rutas dentro de raíz autorizada, reservas disjuntas entre units vivas, un juez que no entregó lo que juzga (el auditor con riesgo alto; si no, la aceptación que corre Nilo), y evidencia no alterada. La trazabilidad de una unit es su commit, el registro de la auditoría de su bloque y sus hallazgos. No garantiza que un comando corra aislado en el host, que un token sea seguro después de exponerse, ni que una copia local modificada sea auténtica.
 
 La operación correcta consiste en declarar esos límites, detenerse cuando no se pueden verificar y conservar evidencia para una decisión humana posterior.

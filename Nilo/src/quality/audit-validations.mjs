@@ -11,7 +11,7 @@ import { resolveOperationCwd } from "#execution/operation-cwd";
  * - `l5` añade el hack, que no es una categoría sino un rol.
  *
  * Una categoría exigida sin validación registrada no detiene nada: es un
- * seguimiento del bloque que encauza el planner. Nilo no inventa comandos.
+ * seguimiento del bloque que encauza la sesión del orchestrator. Nilo no inventa comandos.
  */
 
 export const AUDIT_CATEGORIES_BY_RISK = Object.freeze({
@@ -54,11 +54,11 @@ export async function auditValidationPlan(root, config, items) {
   return { categories: [...required.keys()].sort(), validations, missing };
 }
 
-/** El seguimiento de una categoría que falta: lo encauza el planner. */
+/** El seguimiento de una categoría que falta: lo encauza la sesión del orchestrator. */
 export function missingValidationFollowUp({ category, units }) {
   return { kind: "missing-validation", category, units,
     detail: `el riesgo de ${units.join(", ")} exige una validación ${category} y el proyecto no tiene ninguna registrada; `
-      + `el planner la registra (nilo quality:validation:add --category ${category} ...) o crea la unit de seguimiento` };
+      + `la sesión del orchestrator la registra (nilo quality:validation:add --category ${category} ...) o crea la unit de seguimiento` };
 }
 
 /** El seguimiento de una validación que ya fallaba sin el bloque, según el diagnóstico del debugger. */

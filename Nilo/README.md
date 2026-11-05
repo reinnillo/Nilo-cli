@@ -9,23 +9,25 @@ paquete instalado lo consume.
 ## Trabaja solo: un solo flujo, Human-Gate y sin permisos
 
 Nilo no ata al propietario a la terminal. Lo único que le pregunta es el **Human-Gate** de cada initiative: las
-decisiones que sólo él puede tomar. El Human-Gate es de la planificación: sólo el planner escribe las preguntas,
-y el orchestrator las pregunta en lote, por adelantado, con la herramienta de opción múltiple de su proveedor
+decisiones que sólo él puede tomar. El Human-Gate es de la planificación: sólo la sesión del orchestrator escribe
+las preguntas, y las pregunta en lote, por adelantado, con la herramienta de opción múltiple de su proveedor
 (AskUserQuestion en Claude Code, request_user_input en Codex; `nilo human-gate:list`, `human-gate:answer`).
-Developer, auditor y debugger no preguntan: escalan al planner, que decide con motivo o pregunta. Una pregunta
+Developer, explorer, auditor y debugger no preguntan: escalan a la sesión, que decide con motivo
+(`nilo decision:record`) o pregunta. Una pregunta
 sin responder sólo retiene las units que afecta; el resto sigue. Todo lo que se le pide al propietario va en
 palabras de todos los días: una pregunta con comandos, rutas o códigos se rechaza al escribirla.
 
 No hay permisos, firmas, propuestas ni aprobaciones. La integración autoriza `Bash(nilo:*)` con una sola regla, y
 cada comando vuelve a comprobar claim, delegación y alcance. Las pruebas corren en el host. La calidad la
-garantizan el contrato de la unit, las pruebas, el auditor que no codeó y los hallazgos.
+garantizan el contrato de la unit, las pruebas, un juez que no codeó (el auditor con riesgo alto; si no, la
+aceptación que corre Nilo) y los hallazgos.
 
 Hay **un solo flujo**, también para una urgencia, y es rápido porque no tiene saltos de más, no porque se salte al
-juez. Un pedido de una sola unit lo escribe el orchestrator (`nilo work:add --from PATH`, con su sesión como
-autoridad), sola en un bloque nuevo, sin delegar al planner; un pedido de varias units es un árbol y lo planifica el
-planner. Un bloque de una unit se lanza y se audita en cuanto entrega. Con el PASS, Nilo commitea y, si el proyecto
+juez. Planifica la sesión del orchestrator, la conversación principal, con su sesión como autoridad: una unit
+(`nilo work:add --from PATH`) o un árbol entero (`nilo work:plan:write`), con la guía `planning`. No hay planner.
+Un bloque de una unit se lanza y se juzga en cuanto entrega. Con el PASS, Nilo commitea y, si el proyecto
 declara cómo se despliega (`nilo deploy:config --command TEXT`, autorizado una vez por el propietario en el gate del
-proyecto), `next` propone `nilo deploy`: nunca se despliega antes del auditor, y un despliegue que falla deja lo
+proyecto), `next` propone `nilo deploy`: nunca se despliega antes del juicio, y un despliegue que falla deja lo
 aprobado pendiente con su salida en el registro del bloque.
 
 ## Exploración: la verdad es lo que corre
@@ -40,8 +42,9 @@ lectura: detecta, prueba y propone, y nada se declara muerto por su nombre o su 
 - **Sondas.** `nilo explore:probe --type TIPO` corre una consulta fija de sólo lectura (contenedores, procesos,
   puertos, tareas, proxy, tráfico, esquema, almacenamiento, comparación por sha256, uso, definiciones, http), en
   la máquina o con `--host` por ssh. Queda como evidencia con su huella, y ningún secreto se guarda en claro.
-- **Hallazgos.** Un explorador por dimensión (topología, despliegue, datos, arquitectura, pruebas, prácticas,
-  metodología, seguridad, interfaz y operación), todos en paralelo. Cada conclusión es un hallazgo
+- **Hallazgos.** Un `explorer` por grupo de dimensiones, todos en paralelo y en Sonnet: infraestructura
+  (topología, despliegue y operación), datos y seguridad, y código (arquitectura, pruebas, metodología, prácticas
+  e interfaz). Cada conclusión es un hallazgo
   (`nilo explore:finding`) con la prueba que exige su clase; lo que no se pudo probar queda como no verificado.
 - **Decisión.** `nilo explore:classify` lleva al Human-Gate, en un solo lote y en palabras de todos los días, lo
   que borra datos, apaga algo vivo, toca producción o cambia un repo, y cada mejora. Para cada uno dice qué es, la
@@ -70,7 +73,7 @@ Es de sólo lectura y sólo escucha en loopback. Lo que dice sale de los mismos 
 solo HTML para compartir sin el repo. El orchestrator la ofrece una vez por sesión, y `next` trae su URL si hay una
 abierta. Sustituye a `dashboard`, retirado en 13.0.0.
 
-## Units en paralelo, reservas y auditoría por bloque
+## Units en paralelo, reservas y juicio por bloque
 
 Lanzar varios agentes a la vez es el proceso normal. `next` da el lote lanzable (`launch`): las units listas de
 la fase abierta, sin dependencias abiertas ni preguntas pendientes, y con write-sets disjuntos entre sí y con lo
@@ -81,25 +84,29 @@ más lo tiene reservado: la ruta se suma a su reserva y su entrega dice por qué
 gate deniega y nombra la unit y su agente, así que dos developers en paralelo no se pisan. Lo que cambió una unit
 es lo que cubre su reserva. Un claim vive lo que vive su subagente.
 
-Todo bloque se audita entero. Cuando todas sus units de código entregaron, un solo auditor lo toma
-(`claim --block`) y lo juzga con `nilo code:block:audit`, con hallazgos que nombran la unit culpable. Un FAIL
-devuelve al developer sólo esa unit; cada una tiene 3, después entra el debugger y, si sigue, el planner. Con el
-bloque en PASS, Nilo hace un commit por unit y por repo con lo de su reserva, y las units quedan en `DONE`. El debugger se
+Todo bloque se juzga entero cuando todas sus units de código entregaron. Si alguna tiene riesgo alto (`high`,
+`critical` o `l5`), un solo auditor lo toma (`claim --block`) y lo juzga con `nilo code:block:audit`, con hallazgos
+que nombran la unit culpable. Si no, la sesión lo cierra con `nilo code:block:accept --block REF`: Nilo corre la
+aceptación de cada unit y las validaciones del proyecto, y la salida real de cada comando decide, sin lanzar un
+auditor. Un FAIL devuelve al developer sólo esa unit; cada una tiene 3, después entra el debugger y, si sigue, la
+sesión decide. Con el bloque en PASS, Nilo hace un commit por unit y por repo con lo de su reserva, y las units quedan en `DONE`. El debugger se
 pide cuando hace falta, desde desarrollo o auditoría, sin gastar ronda.
 
 ## Agentes y modelos
 
-El orchestrator y los demás roles trabajan en Opus 5.5 high; el agente UI/UX y el hack, en Opus 5.5 max. Una
-tarea básica —una unit de código acotada, con aceptación por comando y sin ambigüedad ni decisión de
-arquitectura— baja a Sonnet 5.5 medium (developer) u Opus 5.5 medium (planner, auditor, debugger): lo deriva la
-unit, no la memoria del orchestrator, y el auditor nunca queda por debajo del trabajo que juzga.
+Cada rol tiene un modelo fijo: developer y explorer en Sonnet 5.5 medium; orchestrator, auditor, debugger y agente
+UI/UX en Opus 5.5 high; el hack en Opus 5.5 max (en Codex, `gpt-5.6-terra` medium y `gpt-5.6-sol` high o max). La
+unit no lo cambia: el perfil nativo del rol lo fija. Cada subagente arranca sin la conversación y relee el código,
+así que lo caro es lanzar: por eso planifica la sesión, una tarea sin riesgo alto se cierra con su aceptación y
+el Opus queda para juzgar, diagnosticar y diseñar.
 
 - **Agente UI/UX** (`ui-ux`): dueño de todo lo que ve el usuario, lo diseña y lo implementa con creatividad
   desbordante. Las rutas de interfaz (`nilo ui:paths`) sólo las escribe él.
 - **Agente hack** (`hack`): el adversario L5. Su prueba activa la autoriza el propietario en el Human-Gate.
+- **Explorer** (`explorer`): explora el proyecto con sondas de sólo lectura y registra hallazgos; no cambia nada.
 - **Sin rituales**: el hook de SessionStart abre la sesión del orchestrator, `init` y `upgrade` instalan los
   perfiles nativos `nilo-<rol>` de Claude Code, y un hook completa las credenciales (`--agent-id`, `--claim-id`,
-  `--delegation-id`, `--planning-context`) de cada comando de Nilo desde el claim de quien llama.
+  `--delegation-id`) de cada comando de Nilo desde el claim de quien llama, y el `--session-id` de la sesión.
 
 ## Contexto justo a tiempo, una sola fuente y una sola memoria
 
@@ -301,6 +308,16 @@ misma initiative o la que aprovecha a la otra funciona sin ella. `upgrade` marca
 vivas que no lo declaran, que siguen trabajando sus units, y `validate` avisa las dependencias cruzadas que ya había.
 `work:review` y `nilo view` muestran qué resuelve y qué publica cada initiative (guía `initiatives`).
 
+20.0.0 paga menos por lanzar agentes. Medido en un proyecto real, el planner era cerca del 35 % de todo el consumo
+y el auditor cerca del 23 %. Se retira el planner: la sesión del orchestrator planifica cualquier unit y árbol,
+escribe el Human-Gate y decide escalaciones, runs sin arreglo y units bloqueadas (guía `planning`), y las
+credenciales del planner se rechazan con `PLANNING-AUTHORITY-PLANNER-RETIRED`; se retiran `claim:planning` y
+`--planning-context`. La exploración pasa al `explorer`, una unit por grupo de dimensiones. El auditor sólo juzga
+los bloques con una unit de riesgo alto; los demás los cierra su aceptación con `nilo code:block:accept`. Cada rol
+tiene un modelo fijo (developer y explorer en Sonnet medium) y la unit ya no lo baja. `upgrade` lleva las units
+del planner a la sesión (al explorer en una fase de exploración), quita su prompt y su perfil nativo, archiva sus
+claims y delegaciones vivos en `.Nilo/runtime/legacy-20/` y regenera los perfiles nativos.
+
 ## Distribución privada y actualizaciones
 
 La organización entrega un tarball y su checksum por un canal privado. No se
@@ -365,27 +382,30 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
 ## Capacidades actuales
 
 - `validate --scope integrity` verifica el candidato atribuible; `--scope global-health` es diagnóstico global.
-- Una auditoría corre la aceptación de cada unit y, una vez por bloque, las validaciones del proyecto que pide
-  el riesgo (`unit` salvo en `docs`, `integration` desde `high`). Una categoría sin validación registrada no
-  detiene nada: abre un seguimiento del bloque para el planner. Si la suite falla con todas las units en PASS,
+- El juicio de un bloque (auditoría o aceptación) corre la aceptación de cada unit y, una vez por bloque, las
+  validaciones del proyecto que pide el riesgo (`unit` salvo en `docs`, `integration` desde `high`). Una categoría
+  sin validación registrada no detiene nada: abre un seguimiento del bloque para la sesión. Si la suite falla con
+  todas las units en PASS,
   el bloque espera el diagnóstico del debugger (`code:block:diagnose`) sin gastar rondas.
 - Antes de probar, Nilo compara el lockfile con lo instalado; si difieren, el fallo no se carga al candidato y
   el resultado nombra el comando de instalación del proyecto. Nilo no instala.
 - Con `isolation: host` la ejecución queda registrada como `unit-local-host`, sin aislamiento verificado.
-- `code:*` valida units de código y registra el flujo developer → auditor → debugger con alcance y rondas
-  persistidas. Lo que entrega una unit es lo que cubre su reserva y difiere de su base, commiteado o no, y
-  devolver una ruta a la base deja de contar. Cada unit tiene 3 FAIL de auditoría; después, el debugger
-  (2 sesiones por run) y, si sigue, el planner.
-- `code:block:audit` y `code:block:show`: un auditor por bloque, checks por unit, la culpable sola de vuelta al
-  developer, las demás esperando sin gastar ronda y, con el PASS, un commit por unit y por repo.
+- `code:*` valida units de código y registra el flujo developer → juicio del bloque → debugger con alcance y
+  rondas persistidas. Lo que entrega una unit es lo que cubre su reserva y difiere de su base, commiteado o no, y
+  devolver una ruta a la base deja de contar. Cada unit tiene 3 FAIL; después, el debugger (2 sesiones por run)
+  y, si sigue, la sesión del orchestrator.
+- `code:block:audit`, `code:block:accept` y `code:block:show`: un auditor por bloque con riesgo alto, o la
+  aceptación con la sesión si no lo hay (con riesgo alto, `code:block:accept` responde `BLOCK-NEEDS-AUDITOR`);
+  la culpable sola de vuelta al developer, las demás esperando sin gastar ronda y, con el PASS, un commit por unit
+  y por repo.
 - La evidencia que fijó un finding y ya no se puede recuperar (fijada antes de 5.20.1, sin copia) se restaura con
   el contenido que se fijó; una pérdida que un auditor atestó hasta 12.x queda como aviso que lo nombra, nunca como
   verificada.
 - Una auditoría se sostiene en los dos sentidos: un check en PASS exige `observed` y `evidence`, no sólo el
   FAIL. Los `direct_tests` del implementador se guardan como lo que son —declaración que el arnés no
   ejecutó— y se contrastan con la única ejecución real cuando declaran el mismo comando.
-- Una unit declara `deliverable: code|report`; un informe, o un riesgo alto, impide que su tarea cuente como
-  básica y baje de modelo.
+- Una unit declara `deliverable: code|report`; una unit de código no entrega un informe, porque se juzga
+  ejecutando su aceptación. El modelo no depende de la unit: es del rol.
 - Una pregunta del Human-Gate retiene sólo las units que afecta y hasta el paso que declara; ninguna unit llega
   a `DONE` por encima de una pendiente. `next` sigue con el trabajo libre y, si todo espera, pide preguntar el
   lote.
@@ -400,11 +420,9 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
   `.codex/config.toml` (la herramienta de preguntas y el proveedor). Codex los carga en un proyecto de confianza
   y tras aprobarlos una vez en `/hooks`; su contexto se mide con su propio registro.
 
-- `claim` reserva una unit de trabajo; `claim:planning` reserva únicamente un
-  contexto de planificación y no representa una unit. `nilo claims` muestra
-  su `release_id`; usa ese `planning_context` con `release`, sin conocer
-  nombres internos de archivos. Un claim no se renueva: vive lo que vive su
-  subagente, y su TTL de 4 h es sólo una red. Si `release` rechaza la operación, el
+- `claim` reserva una unit de trabajo (o, con `--block`, un bloque entero); `nilo claims` los muestra.
+  Planificar no toma claim: la autoridad es la sesión del orchestrator, y `claim:planning` se retiró en 20.0.0.
+  Un claim no se renueva: vive lo que vive su subagente, y su TTL de 4 h es sólo una red. Si `release` rechaza la operación, el
   claim permanece activo: Nilo valida antes de mover o revocar el archivo.
 
 El directorio `.Nilo/` es estado local del proyecto, no la identidad del
@@ -417,6 +435,6 @@ producto ni documentación distribuida por este paquete.
 - [Arquitectura del producto](docs/product-architecture.md): fronteras de
   dominios, estado, instalación, flujo de trabajo y garantías que Nilo sí y no
   ofrece.
-- [Delegación de agentes](docs/agent-delegation.md): matriz de modelos, tarea
-  básica por unit, perfiles nativos, credenciales resueltas, agentes UI/UX y
+- [Delegación de agentes](docs/agent-delegation.md): matriz de modelos fija
+  por rol, perfiles nativos, credenciales resueltas, agentes UI/UX y
   hack, y límites de Codex.

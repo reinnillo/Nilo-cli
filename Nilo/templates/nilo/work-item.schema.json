@@ -96,7 +96,7 @@
         "decided_at": { "type": "string", "format": "date-time" } } } },
     "changes": {
       "type": "array",
-      "description": "Constancia de work:update (10.0.0), una entrada por cambio y sólo crece: los campos que cambiaron, sus valores anteriores, la razón, el planner y el run al que afectó. upgrade trae aquí las de work:amend (contract_amendments) y work:risk (risk_corrections) anteriores a 10.0.0, con su registro original en migrated_from.",
+      "description": "Constancia de work:update (10.0.0), una entrada por cambio y sólo crece: los campos que cambiaron, sus valores anteriores, la razón, quien planifica (la sesión del orchestrator desde 20.0.0; antes, el planner) y el run al que afectó. upgrade trae aquí las de work:amend (contract_amendments) y work:risk (risk_corrections) anteriores a 10.0.0, con su registro original en migrated_from.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -136,7 +136,7 @@
       "properties": {
         "reason": { "type": "string", "minLength": 12 },
         "agent_id": { "type": "string", "minLength": 1 },
-        "delegation_id": { "type": "string", "minLength": 1, "description": "La delegación del planner que la retiró" },
+        "delegation_id": { "type": "string", "minLength": 1, "description": "La delegación del planner que la retiró (hasta 19.x); desde 20.0.0 la retira la sesión y queda session_id" },
         "session_id": { "type": "string", "minLength": 1, "description": "La sesión del orchestrator que retiró una unit que escribió él (15.0.0)" },
         "removed_at": { "type": "string", "format": "date-time" },
         "status_when_removed": { "enum": ["READY", "IN_PROGRESS", "BLOCKED"] },
@@ -151,7 +151,7 @@
       }
     },
     "created_by": {
-      "description": "Quién creó la unit, de la autoridad que work:add comprobó: el planner con su delegación o, desde 15.0.0, el orchestrator con su sesión (una unit suelta). null: no se sabe (anterior a 10.0.0 o sembrada sin planner). El instante es created_at.",
+      "description": "Quién creó la unit, de la autoridad que work:add comprobó: desde 20.0.0, la sesión del orchestrator; hasta 19.x, el planner con su delegación o, desde 15.0.0, el orchestrator con su sesión (una unit suelta). null: no se sabe (anterior a 10.0.0 o sembrada sin planner). El instante es created_at.",
       "oneOf": [
         { "type": "null" },
         { "type": "object", "additionalProperties": false, "required": ["agent_id", "delegation_id", "planning_context"],

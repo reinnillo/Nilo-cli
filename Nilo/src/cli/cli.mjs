@@ -327,8 +327,8 @@ Uso:
     por adelantado, con la herramienta de opcion multiple. FILE es {"questions":[...]} con, por pregunta,
     header (<=12), question (termina en ?), options [{label, description}] (2-4), recommended,
     multi_select, kind decision|authorization, affects [UNIT] (vacio = toda la initiative) y
-    needed_before work|close. Solo el planner las escribe, con su autoridad de planificacion; quien trabaja
-    una unit escala al planner (HUMAN-GATE-PLANNER-ONLY nombra su via). Una pregunta pendiente solo retiene
+    needed_before work|close. Solo la sesion del orchestrator las escribe; quien trabaja una unit escala
+    (HUMAN-GATE-SESSION-ONLY nombra su via). Una pregunta pendiente solo retiene
     lo que afecta: el resto del flujo sigue.
   nilo human-gate:list [--initiative ID] [--provider claude|codex] [--project PATH]
     Las preguntas pendientes del Human-Gate, por initiative, en lotes con la forma exacta de la herramienta de
@@ -341,11 +341,10 @@ Uso:
     pregunta que no esta pendiente invalida el fichero entero. Una respuesta que no es una opcion se guarda
     como texto propio.
   nilo decision:record --id ID --session-id ID --decision TEXT [--project PATH]
-    El planner delegado registra su decision sobre una escalacion: requisito ambiguo, alcance o conflicto de
-    arquitectura. Su autoridad es la delegacion abierta del orchestrator sobre esa
-    unit. Con ella, code:run:debug:open admite la escalacion; en las de contrato, el planner la aplica antes
-    con work:update. Sobre un run FAILED, la del planner que mantiene el contrato reabre el ciclo
-    (code:run:start). No se le pregunta al propietario.
+    La sesion del orchestrator registra su decision sobre una escalacion (requisito ambiguo, alcance o
+    conflicto de arquitectura), un run sin arreglo o una unit BLOCKED. Con ella, code:run:debug:open admite la
+    escalacion; en las de contrato, la aplica antes con work:update. Sobre un run FAILED, la que mantiene el
+    contrato reabre el ciclo (code:run:start). No se le pregunta al propietario.
   nilo history:record --id ID --role ROLE --outcome OUTCOME --agent-id ID [--run-id ID]
     [--reason TEXT] [--evidence TEXT] [--tokens N] [--cost N]
     Un PASS del auditor sobre una unit kind=code se rechaza sin escribir con
@@ -407,7 +406,7 @@ Uso:
     Uso interno de los hooks SubagentStart, SubagentStop y SessionStart: lee su entrada por stdin, mantiene el
     registro de subagentes vivos de la sesion y, al terminar uno, registra sus metricas y suelta los claims ligados a el.
   nilo finding:add --id ID --finding-id ID --classification CLASS --summary TEXT [--causality TEXT] [--path PATH] [--evidence PATH] [--target-id ID]
-    Un RELATED-FOLLOW-UP sin --target-id abre un seguimiento del bloque de la unit: next lo da al planner, que crea
+    Un RELATED-FOLLOW-UP sin --target-id abre un seguimiento del bloque de la unit: next lo da a la sesion, que crea
     la unit que lo asume y lo enlaza con finding:add --finding-id FU-... --target-id UNIT.
   nilo finding:list --id ID [--project PATH]
   nilo finding:verify --id ID [--project PATH]
@@ -423,19 +422,18 @@ Uso:
   nilo external:contract:show --id ID [--project PATH]
   nilo code:run:start --id WORK-ITEM-ID [--max-rounds N] [--project PATH]
     N son los FAIL de auditoria que admite el developer (1 a 3, por defecto 3). Agotados, entra el debugger;
-    si tampoco lo resuelve, el run termina FAILED y la unit va al planner con los hallazgos y el diagnostico.
+    si tampoco lo resuelve, el run termina FAILED y lo decide la sesion con los hallazgos y el diagnostico.
   nilo code:run:show --id ID [--project PATH]
   nilo guide [TEMA] [--project PATH]
     Imprime el procedimiento de un momento del ciclo (.Nilo/guides/TEMA.md, o la del paquete si falta).
     next lo nombra en guide cuando el estado lo pide. Sin TEMA, lista las guias.
   nilo code:run:brief --id ID [--budget BYTES] [--project PATH]
     Alias de brief --role developer.
-  nilo brief --role developer|auditor|debugger|planner --id ID [--budget BYTES] [--project PATH]
+  nilo brief --role developer|ui-ux|auditor|debugger --id ID [--budget BYTES] [--project PATH]
     Lo que ese rol necesita ahora de la unit, acotado a BYTES: developer, el prompt de la ronda y los esquemas
     de simbolos de lo que lee; auditor, el candidato, los checks, la aceptacion, las pruebas relacionadas y los
-    direct_tests como no verificados; debugger, rondas fallidas, clase, hipotesis y rangos de linea; planner,
-    posicion en el arbol, units relacionadas, rutas candidatas con sus dependientes, stack, contratos externos
-    y modulos afectados. Declara lo omitido y como pedirlo. Solo rutas, simbolos y rangos
+    direct_tests como no verificados; debugger, rondas fallidas, clase, hipotesis y rangos de linea; ui-ux, lo
+    mismo que el developer. Declara lo omitido y como pedirlo. Solo rutas, simbolos y rangos
     dentro de read/write de la unit; nunca contenido de ficheros. Usa el indice si ya existe (nilo index).
   nilo code:run:try --id ID --agent-id ID --claim-id ID --delegation-id ID [--project PATH]
     Corre acceptance.test_command por el carril de la unit (el host), con el claim del developer y en su ronda
@@ -444,18 +442,18 @@ Uso:
   nilo code:run:recover --id ID --agent-id ID --claim-id ID --delegation-id ID --reason TEXT
     Ata la ronda DEVELOPING abierta al claim y la delegación vivos de un developer sustituto.
   nilo code:run:escalate --id ID --agent-id ID --claim-id ID --delegation-id ID --reason TEXT [--project PATH]
-    El developer escala al planner lo que no puede decidir (requisito ambiguo, alcance, algo del propietario):
-    el run termina FAILED con el motivo, se suelta su claim y la unit va al planner, que decide con motivo
+    El developer escala lo que no puede decidir (requisito ambiguo, alcance, algo del propietario): el run
+    termina FAILED con el motivo, se suelta su claim y la sesion del orchestrator decide con motivo
     (decision:record o work:update) o lo pregunta reteniendo solo esta unit. No gasta ronda.
   nilo code:run:debug:open --id ID [--claim-id UUID] [--reason TEXT] [--project PATH]
     El debugger a demanda: lo piden developer, auditor u orchestrator sobre una unit en desarrollo, esperando
     auditoria o escalada, sin gastar ronda. Quien tiene el claim pasa su --claim-id y se suelta al abrir (el
     del bloque entero si es del auditor); fuera de una escalacion, --reason dice por que. La unit queda
     BLOCKED para que el debugger la reclame. Con 2 sesiones gastadas en el run, no abre otra: el run termina
-    FAILED y la unit va al planner.
+    FAILED y lo decide la sesion.
   nilo code:run:debug --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --diagnosis PATH --outcome DEVELOPING|AUDITING|FAILED [--scope-authorization PATH]
     El debugger no cierra el run y vuelve a quien lo pidio: al developer en su misma ronda (DEVELOPING, si se
-    abrio en desarrollo) o al auditor (AUDITING); lo que no tiene arreglo, FAILED, va al planner. Suelta su claim.
+    abrio en desarrollo) o a quien juzga el bloque (AUDITING); lo que no tiene arreglo, FAILED, lo decide la sesion. Suelta su claim.
   nilo code:run:log --id ID [--project PATH]
   nilo code:block:show --block INITIATIVE/B-000 [--project PATH]
     En qué está cada unit de código sin cerrar del bloque (awaiting, working) y si toca
@@ -478,7 +476,7 @@ Uso:
     vuelve a su developer como un FAIL con la salida del hook y las demás se cierran; sin identidad de git no se
     registra nada (BLOCK-COMMIT-FAILED) y se repite. Con todas en PASS corren una vez las validaciones del proyecto que pide el riesgo (unit;
     integration desde high). Si fallan, nada se escribe en las units: el bloque queda BLOCKED hasta el diagnostico.
-    Una categoria sin validacion registrada no detiene nada: abre un seguimiento del bloque para el planner.
+    Una categoria sin validacion registrada no detiene nada: abre un seguimiento del bloque para la sesion.
   nilo code:block:diagnose --block INITIATIVE/B-000 --agent-id ID --claim-id ID --delegation-id ID [--model ID] --diagnosis PATH --culprit UNIT|preexisting
     El debugger de un bloque BLOCKED por la suite (claim --block y delegation:add --block con rol debugger)
     registra su diagnostico (cause, minimal_reproduction, proposed_change) y el culpable: una unit del bloque o
@@ -559,7 +557,7 @@ const UNIT_LANE = "corren sin propuesta ni aprobación, por el carril de la unit
 
 const HOST_DEFAULT = "las pruebas corren en el host, sin firma ni aprobación";
 const HOST_ONLY = "las pruebas corren en el host desde 13.0.0: no hay runner Docker que configurar, aprovisionar ni diagnosticar";
-const CATEGORY_GAP = "una categoría sin validación no se exime: no detiene la unit, y la auditoría del bloque abre un seguimiento para que el planner la registre con nilo quality:validation:add";
+const CATEGORY_GAP = "una categoría sin validación no se exime: no detiene la unit, y la auditoría del bloque abre un seguimiento para que la sesión la registre con nilo quality:validation:add";
 const PROJECT_VALIDATIONS = "las validaciones que el proyecto registró (nilo quality:validation:add) las corre la auditoría del bloque, una vez y según el riesgo de sus units: nilo code:block:audit";
 const NATIVE_SKILLS = "las skills son del proveedor (las de Claude Code o Codex, en sus carpetas) y Nilo no las registra, aprueba ni instala";
 const NATIVE_MEMORY = "el catálogo de conocimiento era un registro paralelo a la memoria nativa del proveedor y ningún paso del flujo lo leía: "
