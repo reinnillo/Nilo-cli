@@ -51,7 +51,7 @@ test("explore abre la initiative con una unit report por dimensión en paralelo 
   for (const { unit, dimension } of opened.explorers) {
     const { item } = await getWorkItem(root, unit);
     assert.deepEqual({ kind: item.kind, deliverable: item.deliverable, role: item.assigned_role, write: item.write_set },
-      { kind: "general", deliverable: "report", role: "planner", write: [".Nilo/exploration"] });
+      { kind: "general", deliverable: "report", role: "orchestrator", write: [".Nilo/exploration"] });
     const contract = item.acceptance.join("\n");
     for (const category of DIMENSIONS[dimension].categories) assert.match(contract, new RegExp(category), `${dimension} declara ${category}`);
     for (const probe of DIMENSIONS[dimension].probes) assert.match(contract, new RegExp(`\\b${probe}\\b`), `${dimension} nombra la sonda ${probe}`);
@@ -69,7 +69,7 @@ test("el gate de escritura no deja a un explorador escribir fuera de .Nilo/, y a
   const { root, sessionId } = await exploringProject(t);
   const opened = await startExploration({ project: root, sessionId });
   const explorer = opened.explorers[0].unit;
-  const claim = await claimWorkItem({ project: root, id: explorer, owner: "explorador-a", role: "planner" });
+  const claim = await claimWorkItem({ project: root, id: explorer, owner: "explorador-a", role: "orchestrator" });
   await bindClaim({ project: root, claimId: claim.claim_id, agentId: "explorador-a" });
   for (const path of ["src/app.js", "README.md", "docs/notas.md", ".claude/settings.json"]) {
     const decision = await writeDecision(root, path, { agentId: "explorador-a" });
@@ -82,7 +82,7 @@ test("el gate de escritura no deja a un explorador escribir fuera de .Nilo/, y a
 });
 
 async function otherUnit(root, sessionId) {
-  return addWorkItem({ project: root, sessionId, goal: "Redactar la guía de contribución del proyecto", kind: "general", assignedRole: "planner",
+  return addWorkItem({ project: root, sessionId, goal: "Redactar la guía de contribución del proyecto", kind: "general", assignedRole: "orchestrator",
     deliverable: "report", writeSet: ["docs/**"], acceptance: ["La guía explica cómo proponer un cambio"], initiativeId: "otra-cosa",
     initiativePurpose: "Que cualquiera sepa cómo contribuir", initiativeRelease: "La guía de contribución publicada",
     phaseTitle: "Planeación", phaseKind: "planeacion", phaseDeliverable: "La guía", phaseExitCriteria: "La guía está revisada",

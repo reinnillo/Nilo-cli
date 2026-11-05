@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { createDelegation, startAgentSession } from "#agents/agents";
+import { claimWorkItem } from "#work/claims";
 import { nextAction } from "#work/next";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -19,7 +20,7 @@ async function fixture() {
 }
 
 const INITIATIVE = "creacion-componente-btnSubmint";
-const unit = (goal) => ({ initiativeId: INITIATIVE, goal: `Objetivo verificable: ${goal}`, kind: "general", assignedRole: "planner", risk: "low",
+const unit = (goal) => ({ initiativeId: INITIATIVE, goal: `Objetivo verificable: ${goal}`, kind: "general", assignedRole: "orchestrator", risk: "low",
   readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Queda verificado"], tests: ['node -e "process.exit(0)"'] });
 const PHASE = (title) => ({ phaseTitle: title, phaseKind: "planeacion", blockTitle: "Bloque" });
 
@@ -49,10 +50,9 @@ test("next.active dice la posición completa de la unit, el tamaño de su initia
   assert.deepEqual(idle.initiative_size, { phases: 2, blocks: 3, units: 4 });
   assert.equal(idle.actor_role, "orchestrator", "sin delegación ni claim, la unit está con quien tiene la sesión");
 
-  const session = await startAgentSession({ project: root, provider: "claude", sessionId: "sesion-posicion", supportsSubagents: true });
-  await createDelegation({ project: root, sessionId: session.session_id, id: first.id, role: "planner", agentId: "planner-1",
-    objective: "Planificar la primera unit del componente" });
-  assert.equal((await nextAction({ project: root })).active.actor_role, "planner");
+  // Una unit de planificación la trabaja la sesión (P3, 20.0.0): no se delega, y su claim la deja con el orchestrator.
+  await claimWorkItem({ project: root, id: first.id, owner: "orchestrator", role: "orchestrator", ttlSeconds: 60 });
+  assert.equal((await nextAction({ project: root })).active.actor_role, "orchestrator");
 });
 
 test("el hook de contexto deja la posición, el tamaño y el rol en su caché", async (t) => {

@@ -33,12 +33,13 @@ async function fixture(name) {
 
 const retired = (role) => new RegExp(`ROLE-RETIRED: ${role} .*${RETIRED_ROLE_REPLACEMENT[role]}`);
 
-// 13.0.0: el skill-curator sale con el registro de skills, y su trabajo va al planner.
-for (const role of ["architect", "skill-curator"]) {
-  test(`el ${role} es un rol retirado, sucedido por el planner, y no queda en el catálogo ni en las fases`, () => {
+// 13.0.0: el skill-curator sale con el registro de skills, y su trabajo iba al planner.
+// 20.0.0 (P3): el planner sale, y su trabajo y el de los que lo sucedían van al orchestrator.
+for (const role of ["architect", "skill-curator", "plan-maintainer", "planner"]) {
+  test(`el ${role} es un rol retirado, sucedido por el orchestrator, y no queda en el catálogo ni en las fases`, () => {
     assert.equal(ROLE_IDS.includes(role), false);
     assert.ok(RETIRED_ROLE_IDS.includes(role));
-    assert.equal(RETIRED_ROLE_REPLACEMENT[role], "planner");
+    assert.equal(RETIRED_ROLE_REPLACEMENT[role], "orchestrator");
     for (const [kind, { roles }] of Object.entries(PHASE_KINDS)) assert.equal(roles.includes(role), false, kind);
   });
 }
@@ -76,7 +77,7 @@ test("una escalación de arquitectura la decide la sesión, también la persisti
   assert.deepEqual(decisionPolicy({ ...recovery, actor: "planner" }), { route: "architecture-decision", role: "orchestrator" });
 });
 
-test("upgrade reasigna al planner, quita el prompt y el perfil generado del architect y conserva el perfil ajeno", async (t) => {
+test("upgrade reasigna al orchestrator, quita el prompt y el perfil generado del architect y conserva el perfil ajeno", async (t) => {
   const data = await fixture("upgrade"); t.after(data.cleanup);
   const location = (await unitLocations(data.root)).get("UNIT-R");
   const unitPath = join(data.root, ".Nilo", "work", location.relative_path);
@@ -87,12 +88,12 @@ test("upgrade reasigna al planner, quita el prompt y el perfil generado del arch
   // init instala los perfiles nativos (M3, 14.0.0).
   const generated = join(agents, "nilo-architect.md");
   // El perfil generado por una versión que todavía tenía el rol: misma marca.
-  await writeFile(generated, (await readFile(join(agents, "nilo-planner.md"), "utf8")).replaceAll("planner", "architect"));
+  await writeFile(generated, (await readFile(join(agents, "nilo-auditor.md"), "utf8")).replaceAll("auditor", "architect"));
   // Un proyecto con el rol architect es anterior a 10.0.0 y no tiene diario del almacén (I1).
   await withoutJournal(data.root);
 
   await applyUpgrade({ project: data.root, apply: true });
-  assert.equal((await getWorkItem(data.root, "UNIT-R")).item.assigned_role, "planner");
+  assert.equal((await getWorkItem(data.root, "UNIT-R")).item.assigned_role, "orchestrator");
   assert.equal(await exists(prompt), false, "el prompt del rol retirado sale");
   assert.equal(await exists(generated), false, "el perfil que generó Nilo sale");
   assert.equal((await roleMatrixDoctor(data.root)).ok, true);
@@ -118,7 +119,7 @@ for (const [role, successor] of [["product-designer", "ui-ux"], ["security-adver
     await writeFile(prompt, `# ${role}\n`);
     const agents = join(data.root, ".claude", "agents");
     const generated = join(agents, `nilo-${role}.md`);
-    await writeFile(generated, (await readFile(join(agents, "nilo-planner.md"), "utf8")).replaceAll("planner", role));
+    await writeFile(generated, (await readFile(join(agents, "nilo-auditor.md"), "utf8")).replaceAll("auditor", role));
     await withoutJournal(data.root);
 
     await applyUpgrade({ project: data.root, apply: true });
@@ -130,3 +131,27 @@ for (const [role, successor] of [["product-designer", "ui-ux"], ["security-adver
     await assert.rejects(() => claimWorkItem({ project: data.root, id: "UNIT-R", owner: "x", role, ttlSeconds: 60 }), retired(role));
   });
 }
+
+// P3 (20.0.0): upgrade lleva al orchestrator las units del planner, que las trabaja en su sesión sin delegarlas,
+// y retira el prompt del planner y el perfil nativo que generó Nilo. El orchestrator no tiene perfil nativo.
+test("upgrade reasigna las units del planner al orchestrator y retira su prompt y su perfil generado", async (t) => {
+  const data = await fixture("planner"); t.after(data.cleanup);
+  const location = (await unitLocations(data.root)).get("UNIT-R");
+  const unitPath = join(data.root, ".Nilo", "work", location.relative_path);
+  await writeFile(unitPath, JSON.stringify({ ...JSON.parse(await readFile(unitPath, "utf8")), assigned_role: "planner" }, null, 2));
+  const prompt = join(data.root, ".Nilo", "prompts", "planner.md");
+  await writeFile(prompt, "# Planner\n");
+  const agents = join(data.root, ".claude", "agents");
+  assert.equal(await exists(join(agents, "nilo-planner.md")), false, "init ya no instala el perfil del planner");
+  const generated = join(agents, "nilo-planner.md");
+  await writeFile(generated, (await readFile(join(agents, "nilo-auditor.md"), "utf8")).replaceAll("auditor", "planner"));
+  await withoutJournal(data.root);
+
+  await applyUpgrade({ project: data.root, apply: true });
+  assert.equal((await getWorkItem(data.root, "UNIT-R")).item.assigned_role, "orchestrator");
+  assert.equal(await exists(prompt), false, "el prompt del planner sale");
+  assert.equal(await exists(generated), false, "el perfil que generó Nilo sale");
+  assert.equal(await exists(join(agents, "nilo-orchestrator.md")), false, "el orchestrator no se delega: no tiene perfil nativo");
+  assert.equal((await roleMatrixDoctor(data.root)).ok, true);
+  await assert.rejects(() => claimWorkItem({ project: data.root, id: "UNIT-R", owner: "x", role: "planner", ttlSeconds: 60 }), retired("planner"));
+});

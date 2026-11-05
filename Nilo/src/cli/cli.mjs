@@ -164,12 +164,12 @@ Uso:
     operacion) en un mismo bloque, para lanzarlas en paralelo, cada una con sus categorias de deteccion, sus sondas y
     la regla de solo lectura (el gate de escritura no las deja escribir fuera de .Nilo/), y la unit de planeacion que
     clasifica. La corrida queda en .Nilo/exploration/runs.json. Metodo: nilo guide explore.
-  nilo explore:classify --agent-id ID [--project PATH]
-    El planner con el claim de la unit de clasificacion lleva al Human-Gate, en un solo lote, cada hallazgo de la
+  nilo explore:classify --session-id ID [--project PATH]
+    La sesion del orchestrator lleva al Human-Gate, en un solo lote, cada hallazgo de la
     corrida que muta (una autorizacion) y cada mejora (una decision). Nilo compone cada pregunta de los campos del
     hallazgo, en palabras de todos los dias: que es, la prueba y que pasa si se hace. Las preguntas retienen la unit
     de clasificacion hasta que el propietario responda; el resto del flujo sigue.
-  nilo explore:apply --agent-id ID [--project PATH]
+  nilo explore:apply --session-id ID [--project PATH]
     Con el lote respondido, la limpieza autorizada entra al plan de exploracion-proyecto: una unit de codigo por tema
     (proxy, programas, definiciones, documentacion, publicado, datos, seguridad, restos) con las rutas de sus
     hallazgos, cuya aceptacion es explore:verify, y una unit de entrega por hallazgo que toca produccion, datos o algo
@@ -1182,9 +1182,9 @@ export async function runCli(args) {
   if (command === "memory:list") { printJson(await memoryStatus({ project: options.project })); return; }
   if (command === "memory:remove") { printJson(await removeMemory({ project: options.project, name: options.name })); return; }
   if (command === "explore") { printJson(await startExploration({ project: options.project, sessionId: options.sessionId })); return; }
-  if (command === "explore:classify") { printJson(await classifyExploration({ project: options.project, agentId: options.agentId })); return; }
+  if (command === "explore:classify") { printJson(await classifyExploration({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "explore:report") { printJson(await writeExplorationReport({ project: options.project })); return; }
-  if (command === "explore:apply") { printJson(await applyExploration({ project: options.project, agentId: options.agentId })); return; }
+  if (command === "explore:apply") { printJson(await applyExploration({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "explore:verify") {
     const verified = await verifyExploration({ project: options.project, findings: options.findings ?? [] });
     printJson(verified);

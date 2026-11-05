@@ -48,7 +48,7 @@ function blockCard(block, units, params) {
 function initiativeScope(initiative) {
   if (!initiative.declared) {
     return `<div class="initiative-scope undeclared"><p><span class="chip plain tone-waiting">Sin propósito ni publicación</span>
-      <span class="small muted">El planner los declara al reescribir el árbol:</span></p>${commandBox("nilo work:plan:write --plan PATH")}</div>`;
+      <span class="small muted">La sesión los declara al reescribir el árbol:</span></p>${commandBox("nilo work:plan:write --plan PATH")}</div>`;
   }
   return `<dl class="initiative-scope">
     <div><dt>Resuelve</dt><dd>${esc(initiative.purpose)}</dd></div>

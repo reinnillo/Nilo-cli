@@ -256,7 +256,7 @@ test("con una unit general de por medio la regla no cambia: una dependencia gene
   const { a, b } = unit;
   const general = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, goal: "Anotar lo que aprendió el bloque",
     kind: "general", risk: "low", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Quedan anotadas"], tests: ["node --version"],
-    assignedRole: "planner" });
+    assignedRole: "orchestrator" });
   // Un árbol anterior al estándar de fases puede tener una unit general en un bloque de código.
   const treePath = join(harnessPaths(root).queue, INITIATIVE, "initiative.json");
   const tree = JSON.parse(await readFile(treePath, "utf8"));
@@ -276,7 +276,7 @@ test("con una unit general de por medio la regla no cambia: una dependencia gene
   await entregar(root, unit, a);
   await updateWorkItem(root, general.id, { status: "READY" });
   await relink(root, general.id, [a]);
-  await assert.rejects(claimWorkItem({ project: root, id: general.id, owner: "plan-x", role: "planner", ttlSeconds: 60 }),
+  await assert.rejects(claimWorkItem({ project: root, id: general.id, owner: "plan-x", role: "orchestrator", ttlSeconds: 60 }),
     new RegExp(`depende de ${a} en estado AWAITING_AUDIT`), "una general cierra sin la auditoría del bloque: no puede adelantarse a ella");
 });
 

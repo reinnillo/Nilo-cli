@@ -5,7 +5,6 @@ import { assertString, canonicalJson, readJson, writeJsonAtomic } from "#core/js
 import { exists, resolveProject } from "#core/paths";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { resolveExecutionRoute } from "#work/execution-profile";
-import { buildPlanningProjection } from "#work/planning-projection";
 import { listClaims } from "#work/claims";
 import { blockOf, readBlock } from "#work/blocks";
 import { placeCommand } from "#work/unit-placement";
@@ -38,19 +37,17 @@ export function providerSupportsSubagents(provider, { supportsSubagents, without
   return Object.hasOwn(LAUNCHERS, provider);
 }
 
-export async function startAgentSession({ project = ".", provider = "generic", sessionId = randomUUID(), supportsSubagents, withoutSubagents, workItemId, planningContext } = {}) {
+export async function startAgentSession({ project = ".", provider = "generic", sessionId = randomUUID(), supportsSubagents, withoutSubagents, workItemId } = {}) {
   assertProviderId(provider);
   assertString(sessionId, "session-id");
   const subagents = providerSupportsSubagents(provider, { supportsSubagents, withoutSubagents });
   const root = await resolveProject(project);
   const items = await listWorkItems(root);
   const candidates = items.filter((item) => isOpenStatus(item.status));
-  if (planningContext !== undefined) assertString(planningContext, "planning-context");
-  if (workItemId !== undefined && planningContext !== undefined) throw new Error("session no puede mezclar work-item-id y planning-context");
-  const active = workItemId ? (await getWorkItem(root, workItemId)).item : planningContext !== undefined ? null : candidates.length === 1 ? candidates[0] : null;
+  const active = workItemId ? (await getWorkItem(root, workItemId)).item : candidates.length === 1 ? candidates[0] : null;
   if (active && !candidates.some((item) => item.id === active.id)) throw new Error("La unit seleccionada no está abierta");
-  // La sesión trabaja una initiative (#79): la de su unit o su contexto de planificación.
-  const initiativeId = active ? (await getWorkItem(root, active.id)).initiative_id : planningContext ?? null;
+  // La sesión trabaja una initiative (#79): la de su unit.
+  const initiativeId = active ? (await getWorkItem(root, active.id)).initiative_id : null;
   const claims = await listClaims(root);
   const config = await readHarnessConfig(root);
   const roles = await roleMatrixDoctor(root);
@@ -67,7 +64,6 @@ export async function startAgentSession({ project = ".", provider = "generic", s
     status: enforcementReady ? "READY" : "READ_ONLY",
     project: root,
     work_item_id: active?.id ?? null,
-    ...(planningContext === undefined ? {} : { planning_context: planningContext }),
     initiative_id: initiativeId,
     work_item_status: active?.status ?? null,
     risk: active?.risk ?? null,
@@ -176,13 +172,12 @@ export function delegationLaunch(profile) {
   return null;
 }
 
-export async function createDelegation({ project = ".", sessionId, id, planningContext, block: blockRef, role, agentId, mode = "background", objective = "", model } = {}) {
+export async function createDelegation({ project = ".", sessionId, id, block: blockRef, role, agentId, mode = "background", objective = "", model } = {}) {
   assertString(sessionId, "session-id");
-  const targets = [id, planningContext, blockRef].filter((value) => value !== undefined);
-  if (!targets.length) throw new Error("delegation requiere id, planning-context o block");
-  if (targets.length > 1) throw new Error("delegation no puede mezclar id, planning-context y block");
+  const targets = [id, blockRef].filter((value) => value !== undefined);
+  if (!targets.length) throw new Error("delegation requiere id o block");
+  if (targets.length > 1) throw new Error("delegation no puede mezclar id y block");
   if (id !== undefined) assertString(id, "id");
-  if (planningContext !== undefined) assertString(planningContext, "planning-context");
   assertString(role, "role");
   assertString(agentId, "agent-id");
   assertString(objective, "objective", { min: 12 });
@@ -195,7 +190,6 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   const session = await readJson(sessionPath);
   if (session.default_role !== "orchestrator") throw new Error("Sólo orchestrator puede delegar");
   if (mode === "background" && !session.supports_subagents) throw delegationBlocked(session);
-  if (planningContext !== undefined && role !== "planner") throw new Error("planning-context sólo se delega a planner");
   const block = blockRef === undefined ? null : await blockDelegationTarget(root, blockRef, role);
   const item = id !== undefined ? (await getWorkItem(root, id)).item : block?.representative ?? null;
   // El auditor de código juzga el bloque entero (U1, 9.0.0): un subagente con la
@@ -207,8 +201,7 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   }
   // La initiative de la sesión acota qué unit se delega (#79): el propietario
   // pide una initiative, no una unit, y atar la sesión a una sola obligaba a abrir
-  // otra por cada unit. Planificar no es trabajo sobre otra unit: la unit destino
-  // de un follow-up la crea el planner (#67).
+  // otra por cada unit.
   const scope = await sessionInitiative(root, session);
   if ((id !== undefined || block) && scope) {
     const unitInitiative = block ? block.initiative_id : (await getWorkItem(root, id)).initiative_id;
@@ -241,7 +234,7 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   // El subagente pide su propio contexto: el orchestrator no le copia el suyo.
   const briefCommand = id !== undefined && BRIEF_ROLES.includes(role) ? `nilo brief --role ${role} --id ${id}` : null;
   const delegationId = randomUUID();
-  const launchPrompt = subagentLaunchPrompt({ role, id, planningContext, block, briefCommand, objective, agentId, delegationId });
+  const launchPrompt = subagentLaunchPrompt({ role, id, block, briefCommand, objective, agentId, delegationId });
   const delegation = {
     schema_version: "1.0.0",
     delegation_id: delegationId,
@@ -249,7 +242,6 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
     work_item_id: id ?? null,
     // Un bloque se delega entero al auditor que lo audita (8.1.0): cubre cada unit que nombra.
     ...(block ? { block: block.ref, work_item_ids: block.units } : {}),
-    ...(planningContext === undefined ? {} : { planning_context: planningContext }),
     from_role: "orchestrator",
     to_role: role,
     agent_id: agentId,
@@ -263,7 +255,6 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
     launch_prompt: launchPrompt,
     launch: delegationLaunch({ ...roleProfile, model: resolvedModel }),
     ...(routing ? { routing } : {}),
-    ...(planningContext === undefined ? {} : { planning_projection: await buildPlanningProjection(root, planningContext) }),
     status: "DISPATCHED",
     dispatched_at: new Date().toISOString(),
   };
@@ -330,14 +321,12 @@ function delegationBlocked(session) {
  * claim del mismo rol choca. Aquí están todos los valores que lo forman, así
  * que el prompt lo da entero junto con la identidad con la que registra.
  */
-function subagentLaunchPrompt({ role, id, planningContext, block = null, briefCommand, objective, agentId, delegationId }) {
-  const opening = `${SUBAGENT_MARKER.replace("<rol>", role)} ${id ?? (block ? `del bloque ${block.ref}` : `del planning-context ${planningContext}`)}.`;
+function subagentLaunchPrompt({ role, id, block = null, briefCommand, objective, agentId, delegationId }) {
+  const opening = `${SUBAGENT_MARKER.replace("<rol>", role)} ${block ? `del bloque ${block.ref}` : id}.`;
   const register = `Registra con \`--agent-id ${agentId} --delegation-id ${delegationId}\` y el claim_id que devuelva.`;
-  // El planner también reclama su contexto él mismo (S2, 14.0.0): así queda ligado y el hook completa sus credenciales.
   const claim = block
     ? ` Antes de nada reclama el bloque tú: \`nilo claim --block ${block.ref} --owner ${agentId} --role ${role}\`. ${register}`
-    : id === undefined ? ` Antes de nada reclama el contexto tú: \`nilo claim:planning --planning-context ${planningContext} --owner ${agentId}\`. ${register}`
-      : ` Antes de nada reclama la unit tú: \`nilo claim --id ${id} --owner ${agentId} --role ${role}\`. ${register}`;
+    : ` Antes de nada reclama la unit tú: \`nilo claim --id ${id} --owner ${agentId} --role ${role}\`. ${register}`;
   const context = block
     ? ` Contexto: ${block.units.map((unit) => `\`nilo brief --role ${role} --id ${unit}\``).join(", ")}.`
     : briefCommand ? ` Contexto: \`${briefCommand}\`.` : "";

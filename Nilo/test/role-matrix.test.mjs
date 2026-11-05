@@ -22,7 +22,7 @@ async function idsIn(directory) {
   return (await readdir(directory)).filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3)).sort();
 }
 
-test("catálogo, prompts y ownership cubren exactamente los 7 roles", async (t) => {
+test("catálogo, prompts y ownership cubren exactamente los 6 roles", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const expected = [...ROLE_IDS].sort();
   const catalog = JSON.parse(await readFile(join(data.root, ".Nilo", "roles", "catalog.json"), "utf8"));
@@ -31,7 +31,7 @@ test("catálogo, prompts y ownership cubren exactamente los 7 roles", async (t) 
   assert.deepEqual(Object.keys(ownership.roles).sort(), expected);
   assert.deepEqual(await idsIn(join(data.root, ".Nilo", "prompts")), expected);
   const report = await roleMatrixDoctor(data.root);
-  assert.equal(report.ok, true); assert.equal(report.roles, 7); assert.equal(report.profiles, 0);
+  assert.equal(report.ok, true); assert.equal(report.roles, 6); assert.equal(report.profiles, 0);
   assert.equal((await agentRuntimeDoctor(data.root)).ok, true);
 });
 
@@ -53,24 +53,22 @@ const APPROVED_MODEL_MATRIX = {
   orchestrator: { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
   auditor: { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
   debugger: { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
-  planner: { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
   "ui-ux": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
   "hack": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
 };
 
-// En una tarea básica: Sonnet medium el developer, Opus medium planner, auditor y
-// debugger; el orchestrator y los dos roles de máximo esfuerzo no bajan.
+// En una tarea básica: Sonnet medium el developer, Opus medium auditor y debugger;
+// el orchestrator y los dos roles de máximo esfuerzo no bajan.
 const APPROVED_BASIC_MATRIX = {
   developer: { claude: ["sonnet", "medium"], codex: ["gpt-5.6-terra", "medium"] },
   orchestrator: { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
   auditor: { claude: ["opus", "medium"], codex: ["gpt-5.6-sol", "medium"] },
   debugger: { claude: ["opus", "medium"], codex: ["gpt-5.6-sol", "medium"] },
-  planner: { claude: ["opus", "medium"], codex: ["gpt-5.6-sol", "medium"] },
   "ui-ux": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
   "hack": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
 };
 
-test("el perfil declara modelo y razonamiento para los 7 roles en claude y codex", async () => {
+test("el perfil declara modelo y razonamiento para los 6 roles en claude y codex", async () => {
   assert.deepEqual(Object.keys(APPROVED_MODEL_MATRIX).sort(), [...ROLE_IDS].sort());
   for (const role of ROLE_IDS) {
     for (const provider of PROVIDER_IDS) {
@@ -202,12 +200,12 @@ test("cada prompt canónico declara el contrato y las prohibiciones de su rol", 
 
 test("roles:doctor bloquea prompts que omiten el protocolo de decisiones", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  const path = join(data.root, ".Nilo", "prompts", "planner.md");
+  const path = join(data.root, ".Nilo", "prompts", "orchestrator.md");
   const original = await readFile(path, "utf8");
-  await writeFile(path, original.replace(ownerDecisionBlock("planner"), ""));
+  await writeFile(path, original.replace(ownerDecisionBlock("orchestrator"), ""));
   const doctor = await roleMatrixDoctor(data.root);
   assert.equal(doctor.ok, false);
-  assert.ok(doctor.errors.includes("prompt planner: no declara el protocolo de decisiones del propietario"));
+  assert.ok(doctor.errors.includes("prompt orchestrator: no declara el protocolo de decisiones del propietario"));
 });
 
 test("roles:doctor detecta un prompt al que le quitaron o aflojaron el contrato", async (t) => {
@@ -247,10 +245,10 @@ test("la migración inyecta el contrato en prompts legacy sin bloque", async (t)
   assert.ok((await readFile(path, "utf8")).includes(roleContractBlock("auditor")));
 });
 
-test("la matriz tiene 7 roles y no conserva los retirados: el architect y el skill-curator se fundieron en el planner", async (t) => {
+test("la matriz tiene 6 roles y no conserva los retirados: el planner y los que se fundieron en él los sucede el orchestrator", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  assert.equal(ROLE_IDS.length, 7);
-  assert.equal(ROLE_IDS.includes("architect"), false);
+  assert.equal(ROLE_IDS.length, 6);
+  assert.equal(ROLE_IDS.includes("planner"), false);
   for (const retired of RETIRED_ROLE_IDS) assert.equal(ROLE_IDS.includes(retired), false, retired);
   // No queda ningún prompt de un rol retirado.
   const prompts = await idsIn(join(data.root, ".Nilo", "prompts"));
@@ -377,22 +375,16 @@ test("el auditor se delega con el tier del trabajo que juzga", async (t) => {
 });
 
 // E3 (9.0.0): una validación que falta no abre un circuito de propuesta y
-// registro a mitad del trabajo. La registra el planner al planificar, con el
-// comando que el proyecto ya usa, y una categoría sin validación no detiene nada.
-test("el planner registra las validaciones al planificar y ningún rol conduce un hueco de calidad", async (t) => {
+// registro a mitad del trabajo. La registra quien planifica (desde 20.0.0, el
+// orchestrator), con el comando que el proyecto ya usa, y una categoría sin
+// validación no detiene nada.
+test("el orchestrator registra las validaciones al planificar y ningún rol conduce un hueco de calidad", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  const prompt = (role) => readFile(join(data.root, ".Nilo", "prompts", `${role}.md`), "utf8");
-  const [nucleo, planner] = await Promise.all(["orchestrator", "planner"].map(prompt));
+  const nucleo = await readFile(join(data.root, ".Nilo", "prompts", "orchestrator.md"), "utf8");
   assert.equal(await exists(join(data.root, ".Nilo", "guides", "quality-gap.md")), false, "la guía del circuito no se instala");
-  for (const [role, text] of [["orchestrator", nucleo], ["planner", planner]]) {
-    assert.doesNotMatch(text, /quality-gap|CONFIGURATION_REQUIRED|quality:waive/, role);
-  }
+  assert.doesNotMatch(nucleo, /quality-gap|CONFIGURATION_REQUIRED|quality:waive/);
   assert.match(nucleo, /Una validación que falta la registras al planificar \(`quality:validation:add`\)/);
-  assert.match(planner, /Registras al planificar la validación que falte \(`quality:validation:add`\), sin inventarla/);
-  assert.match(planner, /nilo decision:record --role planner/);
-  for (const role of ["orchestrator", "planner"]) {
-    const prompt = role === "orchestrator" ? nucleo : planner;
-    assert.ok(prompt.includes(roleContractBlock(role)), `${role} conserva su bloque de contrato`);
-  }
+  assert.match(nucleo, /nilo decision:record/);
+  assert.ok(nucleo.includes(roleContractBlock("orchestrator")), "orchestrator conserva su bloque de contrato");
   assert.equal((await roleMatrixDoctor(data.root)).ok, true);
 });

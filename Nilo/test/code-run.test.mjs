@@ -1752,7 +1752,7 @@ test("una escalacion que exige decision no se abre al debugger hasta que la sesi
   await assert.rejects(recordDecision({ project: data.root, id, sessionId: "sesion-inventada",
     decision: "Una decisión de quien no es la sesión del orchestrator" }), /PLANNING-AUTHORITY-SESSION-REQUIRED/);
   await assert.rejects(recordDecision({ project: data.root, id, role: "planner", agentId: "plan-1", delegationId: "d-1",
-    decision: "Una decisión del planner, que ya no decide" }), /ROLE-DECISION-SESSION/);
+    decision: "Una decisión del planner, que ya no decide" }), /ROLE-RETIRED: planner es un rol retirado; su trabajo es del orchestrator/);
   const decided = await recordDecision({ project: data.root, id, sessionId, decision: "Solo rutas relativas al proyecto; las absolutas se rechazan." });
   assert.deepEqual(Object.keys(decided.decisions.at(-1)).sort(), ["agent_id", "decided_at", "decision", "role", "session_id"]);
   assert.equal(decided.decisions.at(-1).role, "orchestrator");

@@ -156,7 +156,7 @@ test("una unit entregada espera a cada hermana de código en cualquier estado, y
   // Un árbol anterior al estándar de fases puede tener una unit general en un bloque de código: no es del juicio del bloque.
   const general = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, goal: "Anotar lo que aprendió el bloque",
     kind: "general", risk: "low", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Quedan anotadas"], tests: ["node --version"],
-    assignedRole: "planner" });
+    assignedRole: "orchestrator" });
   const treePath = join(harnessPaths(root).queue, INITIATIVE, "initiative.json");
   const tree = JSON.parse(await readFile(treePath, "utf8"));
   const nodos = tree.phases.flatMap((phase) => phase.blocks);

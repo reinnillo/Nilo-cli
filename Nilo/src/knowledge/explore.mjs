@@ -6,12 +6,9 @@ import { readProbe, runProbe } from "#knowledge/probes";
 import { appendRun, currentRun, updateRun } from "#knowledge/exploration-runs";
 import { explorationOutputs } from "#knowledge/exploration-outputs";
 import { reportStatus, writeExplorationReport } from "#knowledge/exploration-report";
-import { listClaims } from "#work/claims";
-import { listDelegations } from "#agents/delegation-store";
-import { delegationCovers } from "#agents/delegation-scope";
 import { AUTHORIZE, addQuestions, linkAuthorization, pendingQuestions, readHumanGate, requireAuthorization } from "#work/human-gate";
 import { createComposedUnit } from "#work/work-items";
-import { creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
+import { ORCHESTRATOR_ACTOR, creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { readInitiativeTree, locateUnitInTree } from "#work/unit-placement";
 import { DIMENSIONS, DIMENSION_IDS, annotateExplorationFinding, listExplorationFindings, readExplorationFinding } from "#knowledge/findings-ledger";
 
@@ -57,9 +54,9 @@ function explorerAcceptance(dimension) {
 
 const PLANNING_ACCEPTANCE = Object.freeze([
   "Revisa los hallazgos de la corrida (nilo explore:findings) y corrige con nilo explore:finding --id los que no se sostengan.",
-  "Corre nilo explore:classify --agent-id con tu agent_id: Nilo compone el lote del Human-Gate, el informe EXPLORACION.md y las salidas.",
+  "Corre nilo explore:classify con tu sesión: Nilo compone el lote del Human-Gate, el informe EXPLORACION.md y las salidas.",
   "Suelta el claim: la unit queda retenida hasta que el propietario responda el lote.",
-  "Con las respuestas, reclámala otra vez y corre nilo explore:apply --agent-id con tu agent_id: crea la limpieza autorizada y su verificación.",
+  "Con las respuestas, reclámala otra vez y corre nilo explore:apply con tu sesión: crea la limpieza autorizada y su verificación.",
   "Registra la entrega con nilo history:record.",
 ]);
 
@@ -83,13 +80,13 @@ export async function startExploration({ project = ".", sessionId } = {}) {
         phaseExitCriteria: "Cada dimensión registró sus hallazgos o dijo qué no pudo probar",
         blockTitle: "Exploradores en paralelo", blockScope: [EXPLORATION_SCOPE] };
     const unit = await createComposedUnit(root, { goal: `Explorar ${DIMENSIONS[dimension].title}`, kind: "general", risk: "medium", deliverable: "report",
-      assignedRole: "planner", writeSet: [EXPLORATION_SCOPE], acceptance: explorerAcceptance(dimension), initiativeId: EXPLORATION_INITIATIVE, ...placement },
+      assignedRole: "orchestrator", writeSet: [EXPLORATION_SCOPE], acceptance: explorerAcceptance(dimension), initiativeId: EXPLORATION_INITIATIVE, ...placement },
     { createdBy });
     units[unit.id] = dimension;
     where ??= locateUnitInTree((await readInitiativeTree(root, EXPLORATION_INITIATIVE)).tree, unit.id);
   }
   const planning = await createComposedUnit(root, { goal: "Clasificar los hallazgos y llevar al Human-Gate, en un solo lote, lo que muta y cada mejora",
-    kind: "general", risk: "medium", deliverable: "report", assignedRole: "planner", writeSet: [EXPLORATION_SCOPE], acceptance: [...PLANNING_ACCEPTANCE],
+    kind: "general", risk: "medium", deliverable: "report", assignedRole: "orchestrator", writeSet: [EXPLORATION_SCOPE], acceptance: [...PLANNING_ACCEPTANCE],
     initiativeId: EXPLORATION_INITIATIVE, phaseTitle: "Clasificación", phaseKind: "planeacion",
     phaseDeliverable: "El lote del Human-Gate y la limpieza autorizada planificada", phaseExitCriteria: "El propietario respondió el lote y la limpieza autorizada está en el plan",
     blockTitle: "Clasificar y pedir autorización", blockScope: [EXPLORATION_SCOPE] }, { createdBy });
@@ -100,23 +97,16 @@ export async function startExploration({ project = ".", sessionId } = {}) {
 }
 
 /**
- * Quien clasifica y planifica la limpieza (G1 y C1): el planner con el claim
- * vivo de la unit de `planeacion` de la corrida, y su delegación. Devuelve la
- * corrida, el claim y lo que la unit nueva guarda de quien la creó.
+ * Quien clasifica y planifica la limpieza (G1 y C1): la sesión del orchestrator
+ * (P3, 20.0.0; hasta 19.x, el planner con el claim de la unit de `planeacion` y
+ * su delegación). Devuelve la corrida y lo que la unit nueva guarda de quien la
+ * creó.
  */
-export async function requireClassifier(root, agentId) {
+export async function requireClassifier(root, sessionId) {
   const run = await currentRun(root);
   if (!run) throw new Error("EXPLORE-NO-RUN: no hay exploración abierta; ábrela con nilo explore");
-  if (typeof agentId !== "string" || !agentId.trim()) throw new Error("EXPLORE-AUTHORITY: --agent-id es el del planner que tiene la unit de clasificación");
-  const claim = (await listClaims(root)).find((entry) => entry.work_item_id === run.planning_unit && !entry.expired
-    && (entry.owner === agentId || entry.agent_id === agentId));
-  if (!claim || claim.role !== "planner") {
-    throw new Error(`EXPLORE-AUTHORITY: clasificar es de la unit ${run.planning_unit}; reclámala como planner (nilo claim --id ${run.planning_unit} --owner ${agentId} --role planner)`);
-  }
-  const delegation = (await listDelegations(root)).filter((entry) => entry.status === "DISPATCHED" && entry.to_role === "planner"
-    && entry.agent_id === agentId && delegationCovers(entry, run.planning_unit)).at(-1);
-  if (!delegation) throw new Error(`EXPLORE-AUTHORITY: ${agentId} no tiene la delegación de ${run.planning_unit} (nilo delegation:add --id ${run.planning_unit} --role planner)`);
-  return { run, claim, createdBy: { agent_id: agentId, delegation_id: delegation.delegation_id, planning_context: EXPLORATION_INITIATIVE } };
+  const authority = await requirePlanningAuthority(root, { sessionId, touches: [EXPLORATION_INITIATIVE] });
+  return { run, session: authority.session, createdBy: creatorOf(planningActor(authority)) };
 }
 
 /** La cabecera de la pregunta de un hallazgo: hasta 12 caracteres, en palabras de todos los días. */
@@ -161,16 +151,16 @@ const askable = (finding) => !finding.gate && (finding.mutates || finding.class 
  * una limpieza de veinte piezas llegaba al propietario a goteo. Ahora todas
  * salen juntas, y la unit de cada una nace sólo si se concede (C1).
  */
-export async function classifyExploration({ project = ".", agentId } = {}) {
+export async function classifyExploration({ project = ".", sessionId } = {}) {
   const root = await resolveProject(project);
-  const { run } = await requireClassifier(root, agentId);
+  const { run, session } = await requireClassifier(root, sessionId);
   if (run.classified_at) throw new Error(`EXPLORE-CLASSIFIED: ${run.id} ya se clasificó (${run.classified_at}); con las respuestas sigue nilo explore:apply`);
   const findings = await listExplorationFindings(root, { run: run.id });
   const pending = findings.filter(askable);
   const asked = [];
   if (pending.length) {
     const gate = await addQuestions(root, EXPLORATION_INITIATIVE, pending.map((finding) => findingQuestion(finding, run.planning_unit)),
-      { source: "nilo", openedBy: { role: "planner", agent_id: agentId } });
+      { source: "nilo", openedBy: { role: "orchestrator", agent_id: ORCHESTRATOR_ACTOR, session_id: session.session_id } });
     for (const finding of pending) {
       const question = gate.questions.find((entry) => entry.key === findingKey(finding) && !entry.answer);
       await annotateExplorationFinding(root, finding.id, { gate: { initiative: EXPLORATION_INITIATIVE, question_id: question.id, kind: question.kind } });
@@ -179,7 +169,7 @@ export async function classifyExploration({ project = ".", agentId } = {}) {
   }
   // Lo descubierto llega a donde el flujo lo lee (S1): memoria, validaciones, despliegue e interfaz.
   const outputs = await explorationOutputs(root, run.id);
-  const classified = await updateRun(root, run.id, { classified_at: new Date().toISOString(), classified_by: agentId, outputs });
+  const classified = await updateRun(root, run.id, { classified_at: new Date().toISOString(), classified_by: session.session_id, outputs });
   // El informe sale ya con el lote (S2): con él la exploración deja de retener el resto del trabajo (F1).
   const report = await writeExplorationReport({ project: root });
   return { run: classified.id, findings: findings.length, asked, outputs, report: report.file,
@@ -254,7 +244,7 @@ function productionCleanup(finding) {
   const program = `${PROGRAMS_DIRECTORY}/${finding.id}`;
   return {
     goal: `Entregar el programa que resuelve ${finding.id} en producción: ${finding.subject}`,
-    kind: "general", risk: "high", deliverable: "report", assignedRole: "planner", writeSet: [PROGRAMS_DIRECTORY],
+    kind: "general", risk: "high", deliverable: "report", assignedRole: "orchestrator", writeSet: [PROGRAMS_DIRECTORY],
     // La prueba que no lo ejecuta: que el programa es sh válido. Correrlo es del propietario, con root.
     tests: [`sh -n ${program}.sh`],
     acceptance: [
@@ -283,7 +273,7 @@ function verificationUnit(findings) {
         : "Humo, con nilo explore:probe --type http, de cada sitio y API que tocó la limpieza.",
       `Lo que debía cerrarse ya no llega, por sonda (ports y http): ${findings.map((finding) => `${finding.id} (${finding.subject})`).join("; ")}.`,
       "Lo durable que se aprendió va a la memoria con nilo memory:add, citando sus fuentes.",
-      "Lo que quedó pendiente lo planifica el planner como units nuevas; esta unit sólo lo dice en su entrega.",
+      "Lo que quedó pendiente lo planifica la sesión del orchestrator como units nuevas; esta unit sólo lo dice en su entrega.",
       "La vuelta atrás de cada limpieza queda en su hallazgo: nilo explore:finding --id H-NNN --rollback TEXT.",
     ],
   };
@@ -309,9 +299,9 @@ async function placeComposed(root, spec, opening, where, createdBy) {
  * `requireAuthorization`. Una autorización denegada no crea nada; una mejora
  * aprobada queda como pedido para el flujo.
  */
-export async function applyExploration({ project = ".", agentId } = {}) {
+export async function applyExploration({ project = ".", sessionId } = {}) {
   const root = await resolveProject(project);
-  const { run, createdBy } = await requireClassifier(root, agentId);
+  const { run, session, createdBy } = await requireClassifier(root, sessionId);
   if (!run.classified_at) throw new Error(`EXPLORE-NOT-CLASSIFIED: ${run.id} no se clasificó; corre nilo explore:classify`);
   if (run.applied_at) throw new Error(`EXPLORE-APPLIED: ${run.id} ya se aplicó (${run.applied_at})`);
   const gate = await readHumanGate(root, EXPLORATION_INITIATIVE);
@@ -371,7 +361,7 @@ export async function applyExploration({ project = ".", agentId } = {}) {
       blockTitle: "Humo y registro", blockScope: [EXPLORATION_SCOPE] }, null, createdBy);
     verification = placed.unit.id;
   }
-  const applied = await updateRun(root, run.id, { applied_at: new Date().toISOString(), applied_by: agentId, verification_unit: verification });
+  const applied = await updateRun(root, run.id, { applied_at: new Date().toISOString(), applied_by: session.session_id, verification_unit: verification });
   await writeExplorationReport({ project: root });
   return { run: applied.id, created, verification, denied: denied.map((finding) => finding.id),
     improvements: asked.filter((finding) => finding.class === "mejora").map((finding) => ({ finding: finding.id, choice: choice(finding) })),

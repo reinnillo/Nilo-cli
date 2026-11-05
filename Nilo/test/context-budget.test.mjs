@@ -30,11 +30,10 @@ const BUDGETS = Object.freeze({
   adapter: { max: 2_047, reason: "X2: el adaptador raíz queda por debajo de 2 KB; mide 1607" },
   // Adaptador + prompt del rol instalado (núcleo con los bloques de contrato del
   // catálogo; el procedimiento vive en guías bajo demanda desde X2).
-  "role:orchestrator": { max: 7_100, reason: "adaptador + orchestrator.md instalado tras X2: 6086 (21412 al abrir 5.13.0); ~6220 en 5.14.5 con la identidad y la regla de delegar; 6337 en 5.20.0 con los ids de --provider y quién reclama un rol delegado (#61); 6940 en 12.0.0 con la regla del adaptador de preguntar al propietario con opción múltiple y sin tecnicismos (P3) y la espera con request:wait (E2)" },
+  "role:orchestrator": { max: 7_400, reason: "adaptador + orchestrator.md instalado tras X2: 6086 (21412 al abrir 5.13.0); ~6220 en 5.14.5 con la identidad y la regla de delegar; 6337 en 5.20.0 con los ids de --provider y quién reclama un rol delegado (#61); 6940 en 12.0.0 con la regla del adaptador de preguntar al propietario con opción múltiple y sin tecnicismos (P3) y la espera con request:wait (E2); 7224 en 20.0.0 al absorber la planificación del planner retirado, con su contrato y sus prohibiciones en el catálogo (la pieza del planner, de 8600, sale)" },
   "role:auditor": { max: 4_800, reason: "adaptador + auditor.md instalado tras X2: 4279 (16459 al abrir 5.13.0); 4644 en 12.0.0 con la regla del adaptador de preguntar al propietario con opción múltiple y sin tecnicismos (P3)" },
   "role:developer": { max: 7_000, reason: "adaptador + developer.md instalado tras X2: 6423 (13027 al abrir 5.13.0); 6766 en 12.0.0 con la regla del adaptador de preguntar al propietario con opción múltiple y sin tecnicismos (P3)" },
   "role:debugger": { max: 5_900, reason: "adaptador + debugger.md instalado tras X2: 5679 (12283 al abrir 5.13.0)" },
-  "role:planner": { max: 8_600, reason: "adaptador + planner.md instalado tras X2: 7427 (14031 al abrir 5.13.0); 7815 en 9.0.0 al absorber al architect, cuyo techo de 5300 sale (P1); 8473 en 12.0.0 con la regla del adaptador de preguntar al propietario con opción múltiple y sin tecnicismos (P3) y en QUESTION_FORMAT" },
   "role:hack": { max: 4_800, reason: "adaptador + hack.md instalado tras X2: 4578 (11182 al abrir 5.13.0)" },
   "role:ui-ux": { max: 5_800, reason: "adaptador + ui-ux.md: 5416 en 14.0.0 (R1), donde el agente UI/UX sustituye al product-designer (3705): diseña e implementa, y el ciclo de código lo remite a developer.md" },
   // Lo que el hook inyecta.
@@ -45,7 +44,6 @@ const BUDGETS = Object.freeze({
   // El brief de cada rol en su momento del ciclo, con la memoria del proyecto (X4; desde 17.0.0 sin índice).
   "brief:developer": { max: 2_200, reason: "prompt de la ronda más esquemas de símbolos: 1613 medidos en 5.13.0; 2033 en 17.0.0 con la memoria del proyecto que cita lo que la unit lee, que sustituye a los esquemas del índice (M4)" },
   "brief:auditor": { max: 700, reason: "candidato, checks, aceptación y pruebas relacionadas: 410 medidos en 5.13.0" },
-  "brief:planner": { max: 1_300, reason: "posición, units relacionadas y rutas candidatas: 438 medidos en 5.13.0; 1105 en 9.0.0 con el stack, los contratos externos y los módulos afectados del brief del architect, cuyo techo de 1100 sale (P1)" },
   "code:run:show:compact": { max: 600, reason: "X3 exige bajar al menos un 70%; una ronda entregada mide 350 compacta" },
 });
 
@@ -101,7 +99,6 @@ async function medir(root) {
   // Los briefs citan la memoria del proyecto (M4, 17.0.0), que sustituye al índice.
   await writeMemory({ project: root, name: "base", description: "base exporta la constante del helper de rutas", body: "src/base.mjs exporta base = 1.", paths: ["src/base.mjs"] });
   const brief = async (role) => (await roleBrief({ project: root, role, id: UNIT })).budget.bytes;
-  measured["brief:planner"] = await brief("planner");
   const claim = await claimWorkItem({ project: root, id: UNIT, owner: "dev-budget", role: "developer", ttlSeconds: 900 });
   await startCodeRun({ project: root, workItemId: UNIT });
   measured["brief:developer"] = await brief("developer");

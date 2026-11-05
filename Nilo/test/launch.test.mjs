@@ -63,7 +63,7 @@ async function codigo(root, id, writeSet, extra = {}) {
 async function analisis(root, id) {
   const created = await addAuthorizedWorkItem({ project: root, id, goal: `Unit ${id} que analiza el problema antes de construir`, kind: "general", risk: "low",
     readSet: [`docs/${id}.md`], writeSet: [`docs/${id}.md`], acceptance: ["El análisis queda escrito"], tests: ["node --version"],
-    assignedRole: "planner", deliverable: "report" });
+    assignedRole: "orchestrator", deliverable: "report" });
   await withClosedSibling(root, id);
   return created;
 }
@@ -90,7 +90,8 @@ test("L4: el lote es de la fase abierta, y lo que pisa, depende o espera al prop
   // Mientras el análisis no se cierra, la fase de desarrollo no se abre.
   const antes = (await nextAction({ project: root })).launch;
   assert.deepEqual(ids(antes.units), ["UNIT-ANALISIS"]);
-  assert.match(antes.units[0].command, /^nilo delegation:add --session-id \S+ --id UNIT-ANALISIS --role planner /);
+  // El análisis es del orchestrator (P3, 20.0.0): lo trabaja la sesión, sin delegarlo.
+  assert.equal(antes.units[0].command, "nilo claim --id UNIT-ANALISIS --owner OWNER --role orchestrator");
 
   await updateWorkItem(root, "UNIT-ANALISIS", { status: "DONE" });
   const lote = (await nextAction({ project: root })).launch;

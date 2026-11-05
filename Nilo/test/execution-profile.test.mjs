@@ -111,13 +111,13 @@ test("la ruta execution es la tarea basica: baja el tier del rol salvo que riesg
   assert.equal(effectiveReasoningTier("developer", { route: "control" }), "standard");
   assert.equal(effectiveReasoningTier("developer", { route: "execution", risk: "high" }), "standard");
   assert.equal(effectiveReasoningTier("developer", { route: "execution", deliverable: "report" }), "standard");
-  assert.equal(effectiveReasoningTier("planner", { route: "execution" }), "basic");
-  assert.equal(effectiveReasoningTier("planner", { route: "control" }), "standard");
+  assert.equal(effectiveReasoningTier("auditor", { route: "execution" }), "basic");
+  assert.equal(effectiveReasoningTier("auditor", { route: "control" }), "standard");
 
   const perfil = providerRoleProfile("claude", "developer", { route: "execution" });
   assert.deepEqual([perfil.model, perfil.thinking, perfil.tier_reason], ["sonnet", "medium", "basic-task"]);
   assert.equal(providerRoleProfile("claude", "developer", { route: "control" }).tier_reason, undefined);
-  // Su modelo depende del rol: el developer baja a Sonnet; planner, auditor y debugger se quedan en Opus.
+  // Su modelo depende del rol: el developer baja a Sonnet; auditor y debugger se quedan en Opus.
   const debugger_ = providerRoleProfile("claude", "debugger", { route: "execution" });
   assert.deepEqual([debugger_.model, debugger_.thinking], ["opus", "medium"]);
   assert.equal(providerRoleProfile("codex", "developer", { route: "control" }).model, "gpt-5.6-sol");
@@ -221,35 +221,6 @@ test("cambiar el contrato de una unit con perfil re-deriva lo observable", async
   const { item } = await getWorkItem(data.root, "REDERIVE-UNIT");
   assert.equal(item.execution_profile.scope.max_files_changed, 9);
   assert.equal(item.execution_profile.route, "control");
-});
-
-test("el planner recibe la jerarquia y las dependencias de su initiative como proyeccion de solo lectura", async (t) => {
-  const data = await fixture(); t.after(data.cleanup);
-  await addAuthorizedWorkItem(unitInput(data.root, "PLAN-BASE"));
-  await addAuthorizedWorkItem({ ...unitInput(data.root, "PLAN-NEXT", { executionProfile: { ...FIXTURE_EXECUTION_PROFILE, ambiguity: "high" } }), dependsOn: ["PLAN-BASE"] });
-
-  const session = await startAgentSession({ project: data.root, provider: "claude", sessionId: "planner-session", supportsSubagents: true, planningContext: "fixture" });
-  const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, planningContext: "fixture", role: "planner",
-    agentId: "planner-1", mode: "sequential", objective: "Planificar la initiative FIXTURE con su jerarquia." });
-  const projection = delegation.planning_projection;
-  assert.equal(projection.read_only, true);
-  assert.equal(projection.initiative_id, "fixture");
-  assert.deepEqual(projection.tree.map((phase) => phase.id), ["P-000"]);
-  assert.deepEqual([...projection.tree[0].blocks[0].units].sort(), ["PLAN-BASE", "PLAN-NEXT"]);
-  const next = projection.units.find((unit) => unit.id === "PLAN-NEXT");
-  assert.deepEqual(next.depends_on, ["PLAN-BASE"]);
-  assert.deepEqual(next.placement, { phase: "P-000", block: "B-000" });
-  assert.equal(next.route, "control");
-  assert.equal(projection.units.find((unit) => unit.id === "PLAN-BASE").route, "execution");
-  assert.deepEqual(projection.derived_views.map((view) => [view.path, view.editable]),
-    [[".Nilo/work/index.json", false], [".Nilo/work/snapshot.json", false]]);
-  assert.ok(projection.sources.some((source) => source.path === ".Nilo/work/queue/fixture/initiative.json" && source.present === true));
-
-  // Una initiative sin arbol todavia no rompe la delegacion: la proyeccion lo dice.
-  const empty = await createDelegation({ project: data.root, sessionId: session.session_id, planningContext: "NUEVA-INITIATIVE", role: "planner",
-    agentId: "planner-2", mode: "sequential", objective: "Planificar una initiative nueva sin arbol." });
-  assert.equal(empty.planning_projection.tree, null);
-  assert.deepEqual(empty.planning_projection.units, []);
 });
 
 test("el arnes rechaza una unit sin ubicacion, con dependencia ausente o sin perfil, y no escribe vistas derivadas", async (t) => {

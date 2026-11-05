@@ -107,16 +107,8 @@ function assertAcotado(brief) {
 test("cada rol recibe lo suyo, dentro de su techo y sin salirse del alcance", async (t) => {
   const data = await proyecto(); t.after(data.cleanup);
 
-  const planner = await roleBrief({ project: data.root, role: "planner", id: UNIT });
-  assert.equal(planner.position.block.id, "B-000");
-  assert.equal(planner.role_prompt, ".Nilo/prompts/planner.md", "el brief nombra el prompt del rol");
-  assert.deepEqual(planner.memory, [{ name: "base", file: ".Nilo/memory/base.md", description: "base normaliza rutas y su prueba es test/base.test.mjs" }],
-    "sólo lo que cita una ruta del alcance de la unit");
-  // Lo que investigaba el architect (P1, 9.0.0): el planner fija el write-set con ello.
-  assert.ok(Array.isArray(planner.repositories ?? []), "los repos salen del inventario registrado, no de manifiestos");
-  assert.equal(planner.stack, undefined);
-  assert.deepEqual(planner.external_contracts, []);
-  assertAcotado(planner);
+  // El planner se retiró en 20.0.0 (P3): planifica la sesión y no tiene brief.
+  await assert.rejects(() => roleBrief({ project: data.root, role: "planner", id: UNIT }), /ROLE-RETIRED: planner es un rol retirado; su trabajo es del orchestrator/);
 
   const actor = await actuar(data, "developer", "dev-brief");
   assert.equal(actor.delegation.brief_command, `nilo brief --role developer --id ${UNIT}`, "el subagente pide su propio contexto");
@@ -156,10 +148,11 @@ test("cada rol recibe lo suyo, dentro de su techo y sin salirse del alcance", as
 
 test("un presupuesto corto quita secciones y declara cómo pedirlas", async (t) => {
   const data = await proyecto(); t.after(data.cleanup);
-  const corto = await roleBrief({ project: data.root, role: "planner", id: UNIT, budget: 200 });
+  await assert.rejects(() => roleBrief({ project: data.root, role: "auditor", id: UNIT }), /BRIEF-NOT-APPLICABLE/);
+  await startCodeRun({ project: data.root, workItemId: UNIT });
+  const corto = await roleBrief({ project: data.root, role: "developer", id: UNIT, budget: 200 });
   assert.equal(corto.memory, undefined);
   assert.deepEqual(corto.omitted.find((entry) => entry.section === "memory"), { section: "memory", reason: "presupuesto", how: "nilo memory:list" });
-  await assert.rejects(() => roleBrief({ project: data.root, role: "auditor", id: UNIT }), /BRIEF-NOT-APPLICABLE/);
   await assert.rejects(() => roleBrief({ project: data.root, role: "orchestrator", id: UNIT }), /--role debe ser/);
 });
 
@@ -180,10 +173,11 @@ test("code:run:brief sigue siendo el brief de developer, y el modo agente quita 
 test("sin memoria el brief sale igual, sin índice ni secciones que lo pidan", async (t) => {
   const data = await proyecto(); t.after(data.cleanup);
   await rm(join(data.root, ".Nilo", "memory"), { recursive: true, force: true });
-  const planner = await roleBrief({ project: data.root, role: "planner", id: UNIT });
-  assert.deepEqual(planner.memory, []);
-  assert.equal(planner.index, undefined);
-  assert.equal(planner.candidate_paths, undefined);
-  assert.equal(planner.affected_modules, undefined);
-  assert.ok(planner.position);
+  await startCodeRun({ project: data.root, workItemId: UNIT });
+  const developer = await roleBrief({ project: data.root, role: "developer", id: UNIT });
+  assert.deepEqual(developer.memory, []);
+  assert.equal(developer.index, undefined);
+  assert.equal(developer.candidate_paths, undefined);
+  assert.equal(developer.affected_modules, undefined);
+  assert.ok(developer.prompt);
 });

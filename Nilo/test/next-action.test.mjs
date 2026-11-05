@@ -233,7 +233,7 @@ test("en un proyecto vacío, next da el work:add del orchestrator con su sesión
   // Una instalación existente: la nueva exploraría primero (explore.test lo prueba).
   await asExistingInstallation(root);
   // Lo que escribe quien planifica: la unit en un fichero (W1).
-  await writeFile(join(root, "primera-unit.json"), JSON.stringify({ goal: TEXTOS.goal, kind: "general", assigned_role: "planner",
+  await writeFile(join(root, "primera-unit.json"), JSON.stringify({ goal: TEXTOS.goal, kind: "general", assigned_role: "orchestrator",
     placement: { initiative: CONTENIDO.INITIATIVE, initiative_purpose: "Arrancar el proyecto con su primer análisis",
       initiative_release: "El análisis inicial publicado", phase_title: TEXTOS["phase-title"], phase_kind: "planeacion", phase_deliverable: "El análisis inicial",
       phase_exit_criteria: "El análisis está revisado", block_scope: ["docs/**"],
@@ -261,7 +261,7 @@ test("con sólo una sesión ligada a una unit, next planifica con ella y llega a
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Ligada" }));
   const root = await resolveProject(created);
   await asExistingInstallation(root);
-  await writeFile(join(root, "primera-unit.json"), JSON.stringify({ goal: TEXTOS.goal, kind: "general", assigned_role: "planner",
+  await writeFile(join(root, "primera-unit.json"), JSON.stringify({ goal: TEXTOS.goal, kind: "general", assigned_role: "orchestrator",
     placement: { initiative: CONTENIDO.INITIATIVE, initiative_purpose: "Arrancar el proyecto con su primer análisis",
       initiative_release: "El análisis inicial publicado", phase_title: TEXTOS["phase-title"], phase_kind: "planeacion", phase_deliverable: "El análisis inicial",
       phase_exit_criteria: "El análisis está revisado", block_scope: ["docs/**"],

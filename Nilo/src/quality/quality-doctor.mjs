@@ -8,8 +8,8 @@ function setupDecision(item) {
   return {
     code: "QUALITY-V2-SETUP-REQUIRED",
     unit_id: item.id,
-    // Las validaciones del proyecto las registra el planner al planificar (E3, 9.0.0).
-    actor: "planner",
+    // Las validaciones del proyecto las registra quien planifica (E3, 9.0.0): desde 20.0.0, el orchestrator.
+    actor: "orchestrator",
     decision: "Registrar las pruebas que el proyecto ya usa para las categorías que exige esta unidad.",
     impact: "La unidad avanza igual, pero su auditoría abre un seguimiento del bloque por cada categoría que pide su riesgo y no tiene validación.",
     recommendation: "Registrar con quality:validation:add las validaciones que el proyecto realmente usa; Nilo no inventará comandos de prueba.",

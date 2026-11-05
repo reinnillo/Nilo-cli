@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { classifyExploration } from "#knowledge/explore";
 import { recordExplorationFinding } from "#knowledge/findings-ledger";
 import { REPORT_FILE, renderReport, reportStatus, writeExplorationReport } from "#knowledge/exploration-report";
-import { PLANNER, classifiedFixture, probe } from "./support/exploration.mjs";
+import { classifiedFixture, classifierSession, probe } from "./support/exploration.mjs";
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-informe-${process.pid}`);
 
@@ -23,7 +23,7 @@ test("EXPLORACION.md sale de los hallazgos, en su orden: problemas reales, limpi
   await recordExplorationFinding({ project: root, input: { dimension: "topologia", category: "servicio-duplicado", class: "no-verificado", severity: "media",
     subject: "api duplicada", title: "Puede haber dos copias del servicio", proof: "Hay dos contenedores con el mismo nombre de servicio",
     impact: "api y api-2", action: "comparar su tráfico", missing: "los registros de visitas sólo cubren tres días", evidence: [{ probe: ports }] } });
-  const result = await classifyExploration({ project: root, agentId: PLANNER });
+  const result = await classifyExploration({ project: root, sessionId: classifierSession(root) });
   assert.equal(result.report, REPORT_FILE);
   const text = await readFile(join(root, REPORT_FILE), "utf8");
   assert.deepEqual(headings(text), ["Problemas reales", "Lo limpiado", "Lo que espera decisión", "Lo no verificado", "Mejoras, por gravedad", "Lo demás"]);

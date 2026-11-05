@@ -56,10 +56,10 @@ async function claimPropuesto(root, executor) {
 }
 
 // La familia: el rol asignado o el ejecutor sin asignación, con o sin la escalación del debugger ya gastada.
+// Una unit del orchestrator no entra: el orchestrator reclama desde BLOCKED siempre (P3, 20.0.0; #88 era del planner).
 const CASOS = [
-  { label: "asignada al planner, riesgo high, tras gastar la escalación del debugger (#88)", assignedRole: "planner", risk: "high",
-    executor: "planner", debugger: true, done: "DONE" },
-  { label: "asignada al planner, sin pasar por el debugger", assignedRole: "planner", executor: "planner", done: "DONE" },
+  { label: "asignada al ui-ux, riesgo high, tras gastar la escalación del debugger (#88)", assignedRole: "ui-ux", risk: "high",
+    executor: "ui-ux", debugger: true, done: "AWAITING_AUDIT" },
   { label: "asignada al ui-ux", assignedRole: "ui-ux", executor: "ui-ux", done: "DONE" },
   { label: "sin rol asignado, ejecutada por un developer, tras el debugger", executor: "developer", debugger: true, done: "DONE" },
   { label: "sin rol asignado, de riesgo high: la entrega va al auditor", risk: "high", executor: "developer", done: "AWAITING_AUDIT" },
@@ -88,22 +88,22 @@ for (const caso of CASOS) {
 }
 
 test("unit BLOCKED: una decisión anterior al bloqueo responde a otra pregunta y no la reabre", async (t) => {
-  const root = await fixture(t, "decision-previa", { assignedRole: "planner" });
+  const root = await fixture(t, "decision-previa", { assignedRole: "ui-ux" });
   await decideAsOrchestrator(root, UNIT, "Decisión sobre el alcance, anterior al bloqueo");
   await new Promise((resolve) => setTimeout(resolve, 5));
-  await devolverBloqueada(root, "planner");
-  await assert.rejects(claimWorkItem({ project: root, id: UNIT, owner: ACTORS.planner, role: "planner", ttlSeconds: 900 }),
+  await devolverBloqueada(root, "ui-ux");
+  await assert.rejects(claimWorkItem({ project: root, id: UNIT, owner: actor("ui-ux"), role: "ui-ux", ttlSeconds: 900 }),
     /no puede reclamar .* desde BLOCKED/);
   assert.match((await nextAction({ project: root })).next.command, new RegExp(`^nilo decision:record --id ${UNIT} --session-id `), "sigue esperando la decisión");
 });
 
 test("unit BLOCKED con la decisión: sólo la reclama quien la reclamaría en READY, además del debugger", async (t) => {
-  const root = await fixture(t, "otros-roles", { assignedRole: "planner" });
-  await devolverBloqueada(root, "planner");
-  await decideAsOrchestrator(root, UNIT, "El propietario resolvió lo que faltaba: sigue el planner");
+  const root = await fixture(t, "otros-roles", { assignedRole: "orchestrator" });
+  await devolverBloqueada(root, "orchestrator");
+  await decideAsOrchestrator(root, UNIT, "El propietario resolvió lo que faltaba: sigue el orchestrator");
   for (const role of ["developer", "auditor", "ui-ux"]) {
     await assert.rejects(claimWorkItem({ project: root, id: UNIT, owner: actor(role), role, ttlSeconds: 900 }),
-      /no puede reclamar .* desde BLOCKED/, `${role} no ejecuta una unit asignada al planner`);
+      /no puede reclamar .* desde BLOCKED/, `${role} no ejecuta una unit asignada al orchestrator`);
   }
   await claimWorkItem({ project: root, id: UNIT, owner: ACTORS.debugger, role: "debugger", ttlSeconds: 900 });
   assert.equal((await claimVivo(root)).role, "debugger");

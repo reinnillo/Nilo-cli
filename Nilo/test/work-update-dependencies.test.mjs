@@ -27,7 +27,7 @@ async function fixture(t, { units = 4, later = 1 } = {}) {
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Dependencias" }));
   const root = await resolveProject(created);
-  const add = (index, placement = {}) => addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, kind: "general", assignedRole: "planner",
+  const add = (index, placement = {}) => addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, kind: "general", assignedRole: "orchestrator",
     goal: `Informe ${index} del orden de construcción`, risk: "low", writeSet: [`docs/informe-${index}.md`], acceptance: ["El informe existe"],
     tests: ["node --version"], ...placement });
   const first = [];
@@ -49,13 +49,13 @@ test("#85: el planner cambia depends_on con work:update, queda constancia y el c
   assert.deepEqual(item.depends_on, [a]);
   assert.deepEqual(change.fields, ["depends_on"]);
   assert.deepEqual(change.previous, { depends_on: [] });
-  await assert.rejects(claimWorkItem({ project: root, id: b, owner: "planner-1", role: "planner", ttlSeconds: 60 }),
+  await assert.rejects(claimWorkItem({ project: root, id: b, owner: "planner-1", role: "orchestrator", ttlSeconds: 60 }),
     new RegExp(`depende de ${a} en estado READY`));
 
   const { item: freed } = await relink(root, b, []);
   assert.deepEqual(freed.depends_on, []);
   assert.deepEqual(freed.changes.map((entry) => entry.previous.depends_on), [[], [a]]);
-  assert.equal((await claimWorkItem({ project: root, id: b, owner: "planner-1", role: "planner", ttlSeconds: 60 })).role, "planner");
+  assert.equal((await claimWorkItem({ project: root, id: b, owner: "planner-1", role: "orchestrator", ttlSeconds: 60 })).role, "orchestrator");
   await relink(root, c, [a, d]);
   assert.deepEqual((await getWorkItem(root, c)).item.depends_on, [a, d].sort());
 });

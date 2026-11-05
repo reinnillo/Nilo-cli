@@ -3,15 +3,18 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { createDelegation, startAgentSession } from "#agents/agents";
+import { startAgentSession } from "#agents/agents";
 import { claimWorkItem } from "#work/claims";
 import { recordRoleOutcome } from "#work/history";
 import { recordProbe } from "#knowledge/probes";
 import { recordExplorationFinding } from "#knowledge/findings-ledger";
 import { startExploration } from "#knowledge/explore";
 
-/** Fixtures de la exploración (18.0.0): una corrida con sus exploradores entregados y su clasificador con claim. */
-export const PLANNER = "clasificador-a";
+/** Fixtures de la exploración (18.0.0): una corrida con sus exploradores entregados y la unit de clasificación reclamada. */
+const SESSIONS = new Map();
+
+/** La sesión del orchestrator que clasifica la corrida de `root` (P3, 20.0.0). */
+export const classifierSession = (root) => SESSIONS.get(root);
 
 let sequence = 0;
 export async function probe(root, type, summary) {
@@ -54,12 +57,11 @@ export async function classifiedFixture(t) {
     discovered: { validation: { id: "suite-web", category: "unit", command: "npm test" }, deploy_command: "npm run deploy", ui_paths: ["web/src/**"] },
     evidence: [{ probe: ports }] } })).finding;
   for (const { unit } of opened.explorers) {
-    await claimWorkItem({ project: root, id: unit, owner: "explorador", role: "planner" });
-    await recordRoleOutcome({ project: root, id: unit, role: "planner", outcome: "COMPLETED", agentId: "explorador" });
+    await claimWorkItem({ project: root, id: unit, owner: "explorador", role: "orchestrator" });
+    await recordRoleOutcome({ project: root, id: unit, role: "orchestrator", outcome: "COMPLETED", agentId: "explorador" });
   }
-  await createDelegation({ project: root, sessionId: session.session_id, id: opened.planning_unit, role: "planner", agentId: PLANNER, mode: "sequential",
-    objective: "Clasificar los hallazgos de la exploración" });
-  const claim = await claimWorkItem({ project: root, id: opened.planning_unit, owner: PLANNER, role: "planner" });
+  SESSIONS.set(root, session.session_id);
+  const claim = await claimWorkItem({ project: root, id: opened.planning_unit, owner: "orchestrator", role: "orchestrator" });
   return { root, session, opened, findings, claim };
 }
 

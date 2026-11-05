@@ -32,7 +32,7 @@
         }
       }
     },
-    "assigned_role": { "type": ["string", "null"], "enum": [null, "planner", "ui-ux", "developer", "auditor", "debugger", "hack"] },
+    "assigned_role": { "type": ["string", "null"], "enum": [null, "orchestrator", "ui-ux", "developer", "auditor", "debugger", "hack"] },
     "depends_on": { "type": "array", "description": "Units de las que depende: la unit espera a que se terminen.", "items": { "type": "string",
       "pattern":"^(?:(?:(?=[a-zA-Z0-9-]{3,80}(?![a-zA-Z0-9-]))[a-z][a-zA-Z0-9]*(?:-[a-zA-Z0-9]+)*|[A-Z0-9][A-Z0-9._-]{2,79})/U-\\d{3,}|[A-Z0-9][A-Z0-9._-]{2,79})$" }, "uniqueItems": true },
     "security": {
@@ -89,7 +89,8 @@
     },
     "owner_decisions": { "type": "array", "items": { "type": "object" }, "description": "Heredado de 7.x y de sólo lectura: nadie lo lee ni lo escribe desde 8.0.0; upgrade lo convierte en las units abiertas y lo conserva en las cerradas" },
     "decisions": { "type": "array", "items": { "type": "object", "required": ["role", "agent_id", "decision", "decided_at"],
-      "properties": { "role": { "enum": ["planner", "architect", "owner"], "description": "owner sólo en las decisiones que upgrade trajo de 7.x; architect, en las anteriores a 9.0.0, cuando aún era un rol" },
+      "properties": { "role": { "enum": ["orchestrator", "planner", "architect", "owner"], "description": "orchestrator desde 20.0.0, con session_id; planner, de 9.0.0 a 19.x, con delegation_id; owner sólo en las decisiones que upgrade trajo de 7.x; architect, en las anteriores a 9.0.0" },
+        "session_id": { "type": "string" },
         "agent_id": { "type": "string" }, "delegation_id": { "type": "string" }, "decision": { "type": "string", "minLength": 12 },
         "migrated_from": { "const": "owner_decisions" },
         "decided_at": { "type": "string", "format": "date-time" } } } },

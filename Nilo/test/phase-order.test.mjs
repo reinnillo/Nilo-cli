@@ -36,7 +36,7 @@ async function proyecto(t) {
 }
 
 const unit = (phase, n) => ({ initiativeId: INITIATIVE, goal: `Objetivo verificable de la fase ${phase}, parte ${n}`, kind: "general",
-  assignedRole: "planner", risk: "low", readSet: ["docs/**"], writeSet: [`docs/${phase}-${n}.md`], acceptance: ["Queda entregado"],
+  assignedRole: "orchestrator", risk: "low", readSet: ["docs/**"], writeSet: [`docs/${phase}-${n}.md`], acceptance: ["Queda entregado"],
   tests: ['node -e "process.exit(0)"'] });
 
 /** Tres fases, P-000 a P-002, con un bloque de dos units cada una: `ids[fase][n]`. */
@@ -85,7 +85,7 @@ test("claim no abre una unit de una fase posterior y next no la ofrece ni la lan
   const root = await proyecto(t);
   const [primera, segunda] = await arbol(root);
 
-  await assert.rejects(claimWorkItem({ project: root, id: segunda[0], owner: "planner-2", role: "planner" }),
+  await assert.rejects(claimWorkItem({ project: root, id: segunda[0], owner: "planner-2", role: "orchestrator" }),
     new RegExp(`^Error: WORK-PHASE-NOT-OPEN: ${segunda[0].replace("/", "\\/")} es de la fase P-001 de ${INITIATIVE} y la fase P-000 sigue abierta `
       + `\\(${primera.join(", ").replace(/\//g, "\\/")} sin DONE\\)`));
   const fresh = await nextAction({ project: root });
@@ -98,14 +98,14 @@ test("claim no abre una unit de una fase posterior y next no la ofrece ni la lan
   const blocked = await nextAction({ project: root });
   assert.equal(blocked.active.unit_id, primera[1], "lo que queda es la unit bloqueada de la fase abierta");
   assert.equal((blocked.launch?.units ?? []).some((entry) => segunda.includes(entry.unit)), false, "no lanza la fase siguiente");
-  await assert.rejects(claimWorkItem({ project: root, id: segunda[1], owner: "planner-2", role: "planner" }), /WORK-PHASE-NOT-OPEN/);
+  await assert.rejects(claimWorkItem({ project: root, id: segunda[1], owner: "planner-2", role: "orchestrator" }), /WORK-PHASE-NOT-OPEN/);
 
   // Cerrada la fase, la siguiente se abre: se ofrece, se lanza y se reclama.
   await updateWorkItem(root, primera[1], { status: "DONE" });
   const opened = await nextAction({ project: root });
   assert.ok(segunda.includes(opened.active.unit_id));
   assert.deepEqual(opened.launch.units.map((entry) => entry.unit).sort(), [...segunda].sort());
-  const claim = await claimWorkItem({ project: root, id: segunda[0], owner: "planner-2", role: "planner" });
+  const claim = await claimWorkItem({ project: root, id: segunda[0], owner: "planner-2", role: "orchestrator" });
   assert.equal(claim.work_item_id, segunda[0]);
 });
 

@@ -31,7 +31,7 @@ async function instalado(t) {
   return resolveProject(created);
 }
 
-const unit = (name, extra = {}) => ({ initiativeId: INITIATIVE, goal: `Objetivo verificable de la unit ${name}`, kind: "general", assignedRole: "planner",
+const unit = (name, extra = {}) => ({ initiativeId: INITIATIVE, goal: `Objetivo verificable de la unit ${name}`, kind: "general", assignedRole: "orchestrator",
   risk: "low", readSet: ["docs/**"], writeSet: [`docs/${name}.md`], acceptance: ["Queda entregado"], tests: ['node -e "process.exit(0)"'], ...extra });
 
 const PHASE = { phaseTitle: "Planeación", phaseKind: "planeacion" };

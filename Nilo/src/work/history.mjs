@@ -29,12 +29,6 @@ function destination(item, role, outcome, counters) {
     // genérica `history:record` y no por `code:run`: pasa por el auditor.
     return requiresAudit(item) ? "AWAITING_AUDIT" : "DONE";
   }
-  // Una propuesta o un plan no son un candidato: no hay nada que auditar.
-  if (role === "planner") {
-    if (outcome === "BLOCKED") return "BLOCKED";
-    if (outcome !== "COMPLETED") throw new Error(`${role} solo puede devolver COMPLETED o BLOCKED`);
-    return "DONE";
-  }
   if (role === "auditor") {
     // En una unit general el auditor puede ser el ejecutor asignado, no el juez
     // de un candidato. `next` le prescribe COMPLETED como a los demás roles
@@ -58,10 +52,11 @@ function destination(item, role, outcome, counters) {
     if (outcome !== "COMPLETED") throw new Error("hack sólo puede devolver COMPLETED o BLOCKED");
     return "DONE";
   }
+  // Una propuesta, un plan o un informe del orchestrator no son un candidato: no hay nada que auditar (P3, 20.0.0).
   if (role === "orchestrator") {
-    if (outcome === "PASS") return "DONE";
+    if (outcome === "PASS" || outcome === "COMPLETED") return "DONE";
     if (outcome === "BLOCKED") return "BLOCKED";
-    throw new Error("orchestrator sólo registra PASS o BLOCKED");
+    throw new Error("orchestrator sólo registra COMPLETED, PASS o BLOCKED");
   }
   return outcome === "BLOCKED" ? "BLOCKED" : "AWAITING_AUDIT";
 }

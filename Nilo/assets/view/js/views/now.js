@@ -4,7 +4,7 @@ const ROLE_VERB = {
   developer: "El developer trabaja en",
   auditor: "El auditor revisa",
   debugger: "El debugger investiga",
-  planner: "El planner planifica",
+  orchestrator: "La sesión trabaja en",
   "ui-ux": "El ui-ux diseña",
   hack: "El hack prueba la seguridad de",
 };

@@ -70,7 +70,7 @@ test("una unit de código sale en un solo intento: alcance, aceptación, tests y
 test("un fichero con cinco errores los devuelve los cinco, con su campo y un ejemplo", async (t) => {
   const data = await fixture("cinco-errores"); t.after(data.cleanup);
   const spec = { id: "unit-rutas", goal: "corto", kind: "general", risk: "extremo", deliverable: "video",
-    assigned_role: "planner",
+    assigned_role: "orchestrator",
     placement: { initiative: CONTEXT, phase: { title: "Helpers", kind: "planeacion", deliverable: "El análisis de rutas", exit_criteria: "El análisis está revisado" } } };
   await assert.rejects(addWorkItemFromSpec({ project: data.root, spec, source: "unit.json", ...data.identity }), (error) => {
     assert.equal(error.code, "WORK-ADD-INVALID");

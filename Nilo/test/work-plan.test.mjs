@@ -19,8 +19,8 @@ async function fixture() {
   const root = join(parent, "project");
   await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Work plan" }));
-  await addAuthorizedWorkItem({ project: root, id: "UNIT-ONE", goal: "Implementar una unit jerárquica verificable", kind: "general", assignedRole: "planner", risk: "low", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Funciona"], tests: ["node --test"] });
-  await addAuthorizedWorkItem({ project: root, id: "UNIT-TWO", goal: "Implementar una segunda unit verificable", kind: "general", assignedRole: "planner", risk: "low", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Funciona"], tests: ["node --test"] });
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-ONE", goal: "Implementar una unit jerárquica verificable", kind: "general", assignedRole: "orchestrator", risk: "low", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Funciona"], tests: ["node --test"] });
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-TWO", goal: "Implementar una segunda unit verificable", kind: "general", assignedRole: "orchestrator", risk: "low", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Funciona"], tests: ["node --test"] });
   return { root, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
 
@@ -163,19 +163,13 @@ test("history only satisfies dependencies for readable terminal units", async (t
 // los hermanos del bloque que la contiene.
 test("dos initiatives con los mismos números de fase y bloque conviven en el índice y en los briefs", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  const { roleBrief } = await import("#agents/briefs");
-  const base = { project: data.root, kind: "general", assignedRole: "planner", risk: "low", readSet: ["docs/**"], writeSet: ["docs/notas.md"], acceptance: ["Funciona"], tests: ["node --test"] };
+  const base = { project: data.root, kind: "general", assignedRole: "orchestrator", risk: "low", readSet: ["docs/**"], writeSet: ["docs/notas.md"], acceptance: ["Funciona"], tests: ["node --test"] };
   const nuevo = { phaseTitle: "Fase compartida", phaseKind: "planeacion", blockTitle: "Bloque inicial" };
   await addAuthorizedWorkItem({ ...base, id: "UNIT-UNO-A", goal: "Primera unit del bloque de la initiative uno", initiativeId: "init-uno", ...nuevo });
   await addAuthorizedWorkItem({ ...base, id: "UNIT-UNO-B", goal: "Segunda unit del bloque de la initiative uno", initiativeId: "init-uno", phase: "P-000", block: "B-000" });
   await addAuthorizedWorkItem({ ...base, id: "UNIT-UNO-C", goal: "Unit de otro bloque en la initiative uno", initiativeId: "init-uno", phase: "P-000", blockTitle: "Otro bloque" });
   await addAuthorizedWorkItem({ ...base, id: "UNIT-DOS-A", goal: "Unit del primer bloque de la initiative dos", initiativeId: "init-dos", ...nuevo });
 
-  const brief = await roleBrief({ project: data.root, role: "planner", id: "UNIT-UNO-A" });
-  assert.deepEqual(brief.related_units.map((unit) => unit.id), ["UNIT-UNO-B"]);
-  assert.deepEqual(brief.position.block, { id: "B-000", title: "Bloque inicial" });
-  assert.equal(Object.hasOwn(brief.position, "session"), false);
-  assert.equal((await roleBrief({ project: data.root, role: "planner", id: "UNIT-UNO-C" })).position.block.id, "B-001");
 
   const index = await generateWorkIndex(data.root);
   assert.equal(index.schema_version, "3.0.0");
@@ -193,7 +187,7 @@ test("dos initiatives con los mismos números de fase y bloque conviven en el í
 // en MAYÚSCULAS sigue valiendo para lo que ya existe.
 test("una initiative nueva se nombra con un slug único sin distinguir mayúsculas", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  const base = { project: data.root, kind: "general", assignedRole: "planner", risk: "low", readSet: ["docs/**"], writeSet: ["docs/notas.md"], acceptance: ["Funciona"], tests: ["node --test"] };
+  const base = { project: data.root, kind: "general", assignedRole: "orchestrator", risk: "low", readSet: ["docs/**"], writeSet: ["docs/notas.md"], acceptance: ["Funciona"], tests: ["node --test"] };
   const created = await addAuthorizedWorkItem({ ...base, id: "UNIT-SLUG", goal: "Crear la initiative con un slug descriptivo", initiativeId: "creacion-componente-btnSubmint" });
   assert.equal((await getWorkItem(data.root, created.id)).initiative_id, "creacion-componente-btnSubmint");
   for (const invalid of ["Creacion", "a--b", "ab", "abc-", "UNA-NUEVA", "con_guion_bajo", "a".repeat(81)]) {
@@ -221,7 +215,7 @@ test("una initiative legada en MAYÚSCULAS se sigue leyendo y admite trabajo", a
   await writeFile(join(work, "work-plan.json"), JSON.stringify({ ...manifest, initiatives: [...manifest.initiatives, "LEGADA"].sort() }));
   // Una initiative que creó una versión anterior: el diario lo adopta, como `upgrade` con el almacén que encuentra (I1, 10.0.0).
   await adoptWorkStore(data.root);
-  const added = await addAuthorizedWorkItem({ project: data.root, id: "UNIT-EN-LEGADA", goal: "Seguir trabajando dentro de una initiative legada", kind: "general", assignedRole: "planner", risk: "low",
+  const added = await addAuthorizedWorkItem({ project: data.root, id: "UNIT-EN-LEGADA", goal: "Seguir trabajando dentro de una initiative legada", kind: "general", assignedRole: "orchestrator", risk: "low",
     readSet: ["docs/**"], writeSet: ["docs/legada.md"], acceptance: ["Funciona"], tests: ["node --test"], initiativeId: "LEGADA" });
   assert.equal((await getWorkItem(data.root, added.id)).initiative_id, "LEGADA");
   assert.ok((await readWorkPlan(data.root)).initiatives.some((entry) => entry.id === "LEGADA"));

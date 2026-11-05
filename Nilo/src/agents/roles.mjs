@@ -1,12 +1,8 @@
 export const ROLE_CATALOG = Object.freeze({
-  orchestrator: role("control-plane", "coordination-only", false,
-    [".Nilo/runtime/agents/**", ".Nilo/work/queue/**", ".Nilo/sessions/**"],
-    ["product implementation", "fake delegation", "self-audit"],
-    "Inicia sesiones, coordina especialistas y aplica gates; no implementa producto."),
-  planner: role("planning", "planning-and-status-only", true,
-    [".Nilo/work/queue/**", ".Nilo/docs/**", ".Nilo/knowledge/**", ".Nilo/CURRENT.json", ".Nilo/HANDOFF.md"],
-    ["product implementation", "self-approval", "scope expansion", "acceptance invention", "silent reprioritization", "unapproved stack decision"],
-    "Investiga el código, las alternativas técnicas y los contratos externos, y convierte las decisiones en units, dependencias, riesgos, write-sets investigados y aceptación verificable; mantiene plan y estado."),
+  orchestrator: role("control-plane", "coordination-and-planning", false,
+    [".Nilo/runtime/agents/**", ".Nilo/work/queue/**", ".Nilo/sessions/**", ".Nilo/docs/**", ".Nilo/knowledge/**"],
+    ["product implementation", "fake delegation", "self-audit", "acceptance invention", "unapproved stack decision"],
+    "Planifica (units, dependencias, riesgos, write-sets y aceptación verificable), decide lo que no es del propietario, coordina especialistas y aplica gates; no implementa producto."),
   developer: role("implementation", "declared-write-set", true,
     ["product paths declared by the unit"],
     ["scope expansion", "self-audit", "silent test omission", "silent design divergence"],
@@ -58,11 +54,15 @@ export const ROLE_IDS = Object.freeze(Object.keys(ROLE_CATALOG));
  *
  * `security-adversary` pasa a `hack` en 14.0.0 (R3): el mismo contrato L5, con la
  * prueba activa autorizada en el Human-Gate y sin el recibo sellado de 24 h.
+ *
+ * `planner` sale en 20.0.0 (P3): arrancaba sin la conversación y reconstruía lo
+ * que la sesión principal ya sabía. Planifica el orchestrator con su sesión, y
+ * los roles que iban al planner van ahora a él.
  */
 export const RETIRED_ROLE_IDS = Object.freeze(["frontend-developer", "plan-maintainer", "harness-maintainer", "architect", "skill-curator", "product-designer",
-  "security-adversary"]);
-export const RETIRED_ROLE_REPLACEMENT = Object.freeze({ "frontend-developer": "developer", "plan-maintainer": "planner", "harness-maintainer": "developer",
-  architect: "planner", "skill-curator": "planner", "product-designer": "ui-ux", "security-adversary": "hack" });
+  "security-adversary", "planner"]);
+export const RETIRED_ROLE_REPLACEMENT = Object.freeze({ "frontend-developer": "developer", "plan-maintainer": "orchestrator", "harness-maintainer": "developer",
+  architect: "orchestrator", "skill-curator": "orchestrator", "product-designer": "ui-ux", "security-adversary": "hack", planner: "orchestrator" });
 
 /**
  * Roles que trabajan una unit de código (`kind: code`): su ciclo `code:run`, su
@@ -106,14 +106,17 @@ export function retiredRoleError(role) {
  * No orfana nada. En el repositorio del producto el codigo del Harness *es* el
  * producto, asi que lo cubre `developer` con el write-set que declare la unit.
  * En un consumidor, cada zona de `.Nilo/**` ya tiene un rol mas estrecho:
- * queue y docs son de `planner`, runtime de
- * agentes del `orchestrator`, evidencia de `auditor` y `debugger`.
+ * queue, docs y runtime de agentes son del `orchestrator`, evidencia de
+ * `auditor` y `debugger`.
+ *
+ * Desde 20.0.0 (P3) una unit de planificación, exploración o entrega se asigna
+ * al orchestrator, que la trabaja en su sesión: es asignable pero no se delega.
  */
-export const ASSIGNABLE_ROLE_IDS = Object.freeze(ROLE_IDS.filter((id) => id !== "orchestrator"));
-export const DELEGATE_ROLE_IDS = ASSIGNABLE_ROLE_IDS;
+export const ASSIGNABLE_ROLE_IDS = ROLE_IDS;
+export const DELEGATE_ROLE_IDS = Object.freeze(ROLE_IDS.filter((id) => id !== "orchestrator"));
 
 /** Roles con brief propio (`nilo brief`): lo que cada uno necesita en su momento del ciclo. */
-export const BRIEF_ROLES = Object.freeze(["developer", "ui-ux", "auditor", "debugger", "planner"]);
+export const BRIEF_ROLES = Object.freeze(["developer", "ui-ux", "auditor", "debugger"]);
 export const PROVIDER_IDS = Object.freeze(["claude", "codex"]);
 
 /**
@@ -130,7 +133,6 @@ export const PROVIDER_IDS = Object.freeze(["claude", "codex"]);
  */
 export const ROLE_REASONING_TIER = Object.freeze({
   orchestrator: "standard",
-  planner: "standard",
   developer: "standard",
   auditor: "standard",
   debugger: "standard",
@@ -152,7 +154,7 @@ const DEMANDING_RISKS = new Set(["high", "critical", "l5"]);
  * principal y su modelo lo fija la integración; los de máximo esfuerzo no bajan
  * nunca.
  */
-const DOWNSHIFT_ROLES = new Set(["planner", "developer", "auditor", "debugger"]);
+const DOWNSHIFT_ROLES = new Set(["developer", "auditor", "debugger"]);
 
 /**
  * ¿Es básica la tarea? La regla es la ruta `execution` del perfil de la unit
@@ -393,11 +395,6 @@ const QUESTION_FORMAT = [
  */
 export function ownerDecisionBlock(roleId) {
   const title = ["## Decisiones del propietario", ""];
-  if (roleId === "planner") {
-    return [...title,
-      "Lo que sólo decide el propietario (falta autoridad humana, cambia alcance/riesgo/costo o hay alternativas reales) es una pregunta del Human-Gate de la initiative, y sólo tú la escribes (`nilo human-gate:add`, guía `human-gate`): al planificar, en lote y por adelantado. Una escalación que te llega la decides con motivo (`nilo decision:record`) o, si es del propietario, la preguntas reteniendo sólo las units que afecta (`affects`); lo demás sigue. No pidas permiso para pasos normales.",
-      "", ...QUESTION_FORMAT].join("\n");
-  }
   if (roleId === "orchestrator") {
     return [...title,
       "Lo que sólo decide el propietario (falta autoridad humana, cambia alcance, riesgo o costo, o hay alternativas reales) es una pregunta del Human-Gate de la initiative que escribes tú al planificar, en lote (`nilo human-gate:add`); una escalación la decides con motivo (`nilo decision:record`) o la preguntas reteniendo sólo lo que afecta. Se las haces con `nilo human-gate:list` y la herramienta de opción múltiple (Claude Code: AskUserQuestion; Codex: request_user_input), y registras la respuesta (guía `human-gate`). Lo demás que necesites de él —autorizar un commit, un push o un deploy, un dato— también, en palabras de todos los días y sin comandos, rutas ni códigos. No pidas permiso para pasos normales."].join("\n");

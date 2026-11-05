@@ -21,7 +21,7 @@ async function fixture() {
   return { parent, root: await resolveProject(created) };
 }
 
-const unit = (initiativeId, goal) => ({ initiativeId, goal: `Objetivo verificable: ${goal}`, kind: "general", assignedRole: "planner", risk: "low",
+const unit = (initiativeId, goal) => ({ initiativeId, goal: `Objetivo verificable: ${goal}`, kind: "general", assignedRole: "orchestrator", risk: "low",
   readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Queda verificado"], tests: ['node -e "process.exit(0)"'] });
 const PHASE = { phaseTitle: "Análisis", phaseKind: "planeacion", blockTitle: "Bloque" };
 const treePath = (root, initiative) => join(root, ".Nilo", "work", "queue", initiative, "initiative.json");
@@ -106,7 +106,7 @@ test("next prioriza la initiative de la última sesión del orchestrator y sólo
   assert.equal(enFoco.active.unit_id, marco.id);
   assert.deepEqual(enFoco.active.focus, { initiative_id: "upg-gastos-marco", session_id: "sesion-marco", outside: false });
   // Un claim vivo fuera del foco no se lo lleva.
-  await claimWorkItem({ project: root, id: backlog.id, owner: "planner-otro", role: "planner", ttlSeconds: 300 });
+  await claimWorkItem({ project: root, id: backlog.id, owner: "planner-otro", role: "orchestrator", ttlSeconds: 300 });
   assert.equal((await checkedNextAction({ project: root })).active.unit_id, marco.id);
 
   // Sin nada elegible en el foco, sigue lo demás y lo dice.

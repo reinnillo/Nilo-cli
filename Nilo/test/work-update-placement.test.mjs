@@ -19,7 +19,7 @@ import { addAuthorizedWorkItem, placeAuthorizedUnit, updateAuthorizedUnit } from
  */
 
 const PHASE = { phaseTitle: "Planeación", phaseKind: "planeacion", phaseDeliverable: "El plan", phaseExitCriteria: "El plan revisado" };
-const unit = (goal, write, extra = {}) => ({ goal: `Unit que ${goal} de forma verificable`, kind: "general", assignedRole: "planner", risk: "low",
+const unit = (goal, write, extra = {}) => ({ goal: `Unit que ${goal} de forma verificable`, kind: "general", assignedRole: "orchestrator", risk: "low",
   readSet: [write], writeSet: [write], acceptance: ["Queda escrito"], tests: ["node --version"], ...extra });
 
 async function fixture(t) {

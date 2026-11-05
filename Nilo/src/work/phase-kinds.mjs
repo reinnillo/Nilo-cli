@@ -28,15 +28,15 @@ import { scopedRelativePath } from "#core/paths";
  */
 export const PHASE_KINDS = Object.freeze({
   exploracion: phaseKind("entender un proyecto existente: stack, estructura, convenciones, pruebas y despliegue",
-    ["planner"], ["general"], ["report"]),
+    ["orchestrator"], ["general"], ["report"]),
   planeacion: phaseKind("decidir arquitectura, lenguaje, framework, librerías, datos, integraciones y validaciones, "
-    + "y llevar al Human-Gate lo que es del propietario", ["planner"], ["general"], ["report"]),
+    + "y llevar al Human-Gate lo que es del propietario", ["orchestrator"], ["general"], ["report"]),
   diseno: phaseKind("UI, UX, estilo visual, organización de las partes y recursos (imágenes, video)",
-    ["ui-ux", "planner"], ["general"], ["report"]),
+    ["ui-ux", "orchestrator"], ["general"], ["report"]),
   desarrollo: phaseKind("construir el producto", [...CODE_ROLES], ["code"], ["code"]),
   verificacion: phaseKind("validar lo integrado: e2e entre bloques, rendimiento y seguridad L5",
     ["auditor", "hack", "debugger"], ["general"], ["report"]),
-  entrega: phaseKind("despliegue, documentación de usuario, notas y migración", ["planner"], ["general"], ["report"]),
+  entrega: phaseKind("despliegue, documentación de usuario, notas y migración", ["orchestrator"], ["general"], ["report"]),
 });
 
 /** Tipos de fase que 9.0.0 renombró, con el que los sustituye: los migra `upgrade`. */

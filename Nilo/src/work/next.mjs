@@ -598,13 +598,13 @@ function exploreStep(sessions) {
       + "autoriza en un solo lote lo que muta y queda EXPLORACION.md con lo urgente primero; hasta entonces no se ofrece otro trabajo" };
 }
 
-/** Lo que `next` dice de la exploración: obligatoria, propuesta, el informe, lo que espera al planner y los pedidos aprobados. */
+/** Lo que `next` dice de la exploración: obligatoria, propuesta, el informe, la limpieza por planificar y los pedidos aprobados. */
 function explorationPayload(exploration) {
   const value = pruneEmpty({ required: exploration.required || null,
     proposed: !exploration.open && !exploration.report.exists ? "nilo explore" : null,
     report: exploration.report.exists ? { file: "EXPLORACION.md", stale: exploration.report.stale || null } : null,
-    apply: exploration.apply ? { unit: exploration.apply, command: "nilo explore:apply --agent-id AGENT",
-      why: `el propietario respondió el lote: el planner que reclame ${exploration.apply} planifica la limpieza autorizada` } : null,
+    apply: exploration.apply ? { unit: exploration.apply, command: "nilo explore:apply --session-id SESSION",
+      why: `el propietario respondió el lote: con ${exploration.apply} reclamada, planificas la limpieza autorizada` } : null,
     requests: exploration.requests });
   return Object.keys(value).length ? { exploration: { ...value, guide: "explore" } } : {};
 }

@@ -122,7 +122,7 @@ test("una unit de código en curso: el run se cierra FAILED con unit-remove, la 
 
 test("la última unit de su initiative: la initiative sale de queue/ y su número no se reutiliza", async (t) => {
   const { root } = await fixture(t, "ultima", undefined, { sibling: false });
-  const first = await addAuthorizedWorkItem({ project: root, initiativeId: "sola", goal: "La única unit de su initiative", risk: "low", kind: "general", assignedRole: "planner",
+  const first = await addAuthorizedWorkItem({ project: root, initiativeId: "sola", goal: "La única unit de su initiative", risk: "low", kind: "general", assignedRole: "orchestrator",
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Existe"], tests: ["node --version"] });
   assert.equal(first.id, "sola/U-000");
 
@@ -135,7 +135,7 @@ test("la última unit de su initiative: la initiative sale de queue/ y su númer
   const archived = await readArchivedTree(root, "sola");
   assert.equal(archived.sequences.unit, 1, "el árbol archivado guarda la secuencia");
   assert.deepEqual(archived.phases, [], "la unit retirada no entra en el árbol de lo hecho");
-  const again = await addAuthorizedWorkItem({ project: root, initiativeId: "sola", goal: "Otra unit de la initiative reabierta", risk: "low", kind: "general", assignedRole: "planner",
+  const again = await addAuthorizedWorkItem({ project: root, initiativeId: "sola", goal: "Otra unit de la initiative reabierta", risk: "low", kind: "general", assignedRole: "orchestrator",
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Existe"], tests: ["node --version"] });
   assert.equal(again.id, "sola/U-001");
   assert.equal((await getWorkItem(root, "sola/U-000")).item.status, "REMOVED");

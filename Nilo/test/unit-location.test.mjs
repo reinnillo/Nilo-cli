@@ -19,7 +19,7 @@ import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-unit-location-${process.pid}`);
 
-const unit = (goal, write) => ({ goal: `Unit que ${goal} de forma verificable`, kind: "general", assignedRole: "planner", risk: "low",
+const unit = (goal, write) => ({ goal: `Unit que ${goal} de forma verificable`, kind: "general", assignedRole: "orchestrator", risk: "low",
   readSet: [write], writeSet: [write], acceptance: ["Queda escrito"], tests: ["node --version"], deliverable: "report" });
 
 async function todas(root, id) {

@@ -40,7 +40,7 @@ const NOT_THE_CALLER = new Set(["delegation:add", "write:gate", "next"]);
  * cambia o retira units, escribe árboles, el Human-Gate y las decisiones. Uno que ya trae
  * credenciales de un subagente no se completa: tiene su autor.
  */
-const SESSION_AUTHORITY = new Set(["delegation:add", "work:add", "work:update", "work:remove", "work:plan:write", "human-gate:add", "decision:record", "explore"]);
+const SESSION_AUTHORITY = new Set(["delegation:add", "work:add", "work:update", "work:remove", "work:plan:write", "human-gate:add", "decision:record", "explore", "explore:classify", "explore:apply"]);
 
 /**
  * Las palabras de un comando de shell simple con su posición, o null si no lo

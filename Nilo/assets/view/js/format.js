@@ -57,7 +57,7 @@ const RUN_STATE = {
   ESCALATED: { label: "Escalada", tone: "blocked", icon: "alert" },
   DEBUGGING: { label: "Depurando", tone: "active", icon: "bug" },
   COMPLETED: { label: "Completada", tone: "done", icon: "check" },
-  FAILED: { label: "Al planner", tone: "blocked", icon: "block" },
+  FAILED: { label: "Por decidir", tone: "blocked", icon: "block" },
 };
 const DELEGATION_STATUS = {
   DISPATCHED: { label: "En curso", tone: "active", icon: "play" },
@@ -80,7 +80,6 @@ const PHASE_KIND = {
 };
 const ROLE = {
   orchestrator: { label: "orquestador", icon: "users" },
-  planner: { label: "planner", icon: "map" },
   developer: { label: "developer", icon: "layers" },
   "ui-ux": { label: "ui-ux", icon: "star" },
   auditor: { label: "auditor", icon: "shield" },

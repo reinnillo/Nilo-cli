@@ -37,7 +37,7 @@ import { assertNoCrossInitiativeWait } from "#work/initiative-dependencies";
 const approved = (status) => isCompleted(status) || status === "AWAITING_SECURITY_RETEST";
 const TERMINAL_RUN_STATES = new Set(["COMPLETED", "FAILED"]);
 /** Quienes pueden tener la unit mientras se cambia: ninguna ronda suya se juzga contra la unit. */
-const MAY_HOLD_CLAIM = new Set(["orchestrator", "planner"]);
+const MAY_HOLD_CLAIM = new Set(["orchestrator"]);
 
 /** Por qué la planificación no cambia un campo que no es suyo, con la vía que sí lo cambia. */
 const NOT_PLANNED_FIELDS = Object.freeze({

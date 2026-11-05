@@ -30,7 +30,7 @@ async function fixture(t) {
   return root;
 }
 
-const unit = (extra = {}) => ({ goal: "Analizar cómo avisar de un pago fallido", kind: "general", risk: "low", assignedRole: "planner",
+const unit = (extra = {}) => ({ goal: "Analizar cómo avisar de un pago fallido", kind: "general", risk: "low", assignedRole: "orchestrator",
   readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["El análisis queda escrito"], tests: ['node -e "process.exit(0)"'], ...extra });
 const treePath = (root, id) => join(root, ".Nilo", "work", "queue", id, "initiative.json");
 const readTree = async (root, id) => JSON.parse(await readFile(treePath(root, id), "utf8"));
@@ -70,7 +70,7 @@ test("work:add --from declara la initiative con initiative_purpose e initiative_
   const root = await fixture(t);
   const placement = { initiative: INITIATIVE, phase: { title: "Análisis", kind: "planeacion", deliverable: "El análisis del aviso", exit_criteria: "El análisis está revisado" },
     block: { title: "Analizar el aviso", scope: ["docs/**"] } };
-  const spec = { goal: "Analizar cómo avisar de un pago fallido", kind: "general", assigned_role: "planner", write_set: ["docs/**"],
+  const spec = { goal: "Analizar cómo avisar de un pago fallido", kind: "general", assigned_role: "orchestrator", write_set: ["docs/**"],
     acceptance: ["El análisis queda escrito"], placement };
   const flat = await reviewWorkAddSpec({ project: root, spec: { ...spec, initiative_purpose: DECLARED.initiativePurpose, initiative_release: DECLARED.initiativeRelease } });
   assert.deepEqual(flat.errors, []);
@@ -104,7 +104,7 @@ test("un árbol marcado para reestructurar sigue legible sin purpose ni release;
   const tree = { id: INITIATIVE, title: "Avisos de pago", status: "READY", phases: [{ id: "P-000", title: "Análisis", status: "READY", kind: "planeacion",
     deliverable: "El análisis del aviso", exit_criteria: "El análisis está revisado",
     blocks: [{ id: "B-000", title: "Analizar", status: "READY", scope: ["docs/**"], units: [{ id: "U-000", title: "Analizar", status: "READY", work_item_id: `${INITIATIVE}/U-000` }] }] }] };
-  const items = new Map([[`${INITIATIVE}/U-000`, { id: `${INITIATIVE}/U-000`, kind: "general", assigned_role: "planner", write_set: ["docs/**"] }]]);
+  const items = new Map([[`${INITIATIVE}/U-000`, { id: `${INITIATIVE}/U-000`, kind: "general", assigned_role: "orchestrator", write_set: ["docs/**"] }]]);
   assert.deepEqual(initiativeTreeErrors(tree, items).filter((entry) => entry.includes("initiative")).map((entry) => entry.replace(/ \(.*$/, "")), [
     `WORK-TREE-DECLARATION: la initiative ${INITIATIVE} «Avisos de pago» no declara purpose`,
     `WORK-TREE-DECLARATION: la initiative ${INITIATIVE} «Avisos de pago» no declara release`,

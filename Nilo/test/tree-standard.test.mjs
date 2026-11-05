@@ -23,7 +23,7 @@ async function fixture() {
 }
 
 const unit = (goal, writeSet = ["docs/**"]) => ({
-  project: undefined, initiativeId: INITIATIVE, goal: `Objetivo verificable: ${goal}`, kind: "general", assignedRole: "planner", risk: "low",
+  project: undefined, initiativeId: INITIATIVE, goal: `Objetivo verificable: ${goal}`, kind: "general", assignedRole: "orchestrator", risk: "low",
   readSet: ["docs/**"], writeSet, acceptance: ["Queda verificado"], tests: ['node -e "process.exit(0)"'],
 });
 
@@ -44,7 +44,7 @@ function built({ blocks = 1, units = 1 } = {}) {
     for (let u = 0; u < units; u += 1) {
       const ref = `${INITIATIVE}/U-${String(n).padStart(3, "0")}`;
       block.units.push({ id: ref.slice(-5), title: "Unit", status: "READY", work_item_id: ref });
-      items.set(ref, { id: ref, kind: "general", assigned_role: "planner", deliverable: null, write_set: ["docs/notas.md"] });
+      items.set(ref, { id: ref, kind: "general", assigned_role: "orchestrator", deliverable: null, write_set: ["docs/notas.md"] });
       n += 1;
     }
     phase.blocks.push(block);
@@ -100,7 +100,7 @@ test("un bloque no declara cómo se audita: mezcla units de código y generales,
 test("work:add y work:add --from rechazan declarar cómo se audita un bloque", async (t) => {
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
-  const spec = (block) => ({ goal: "Analizar una parte del sistema entera", kind: "general", assigned_role: "planner",
+  const spec = (block) => ({ goal: "Analizar una parte del sistema entera", kind: "general", assigned_role: "orchestrator",
     risk: "low", write_set: ["docs/**"], read_set: ["docs/**"], acceptance: ["Queda verificado"], tests: ["node --version"],
     placement: { initiative: INITIATIVE, phase: { title: "Análisis", kind: "planeacion", deliverable: "El análisis", exit_criteria: "Revisado" }, ...block } });
   const anidado = await reviewWorkAddSpec({ project: root, spec: spec({ block: { title: "Bloque", scope: ["docs/**"], audit: "block" } }) });

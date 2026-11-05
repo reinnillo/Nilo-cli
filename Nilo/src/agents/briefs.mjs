@@ -28,7 +28,7 @@ import { isOpenStatus } from "#work/unit-states";
 
 export { BRIEF_ROLES };
 
-export const DEFAULT_BRIEF_BUDGETS = Object.freeze({ developer: 12_000, "ui-ux": 12_000, auditor: 4_000, debugger: 4_000, planner: 3_000 });
+export const DEFAULT_BRIEF_BUDGETS = Object.freeze({ developer: 12_000, "ui-ux": 12_000, auditor: 4_000, debugger: 4_000 });
 
 const MAX_LISTED = 20;
 
@@ -119,39 +119,8 @@ async function debuggerSections(root, item, run, scope) {
   return { sections, drop: ["hypotheses", "failed_rounds"], how: { failed_rounds: `nilo code:run:show --id ${item.id} --full`, hypotheses: `nilo code:run:log --id ${item.id}` } };
 }
 
-async function plannerSections(root, item, run, scope, initiativeId) {
-  const found = initiativeId ? await readInitiativeTree(root, initiativeId).catch(() => null) : null;
-  const placement = found ? locateUnitInTree(found.tree, item.id) : null;
-  const open = (await listWorkItems(root)).filter((entry) => isOpenStatus(entry.status) && entry.id !== item.id);
-  const siblings = new Set();
-  // Los hermanos son los del bloque que contiene la unit, no los de cualquier
-  // bloque que se llame igual: un id de bloque sólo es único bajo su padre.
-  if (found && placement) {
-    for (const { block } of treeBlocks(found.tree)) {
-      if ((block.units ?? []).some((unit) => unit.work_item_id === item.id)) for (const unit of block.units) siblings.add(unit.work_item_id);
-    }
-  }
-  const related = open.filter((entry) => siblings.has(entry.id) || (item.depends_on ?? []).includes(entry.id) || (entry.depends_on ?? []).includes(item.id))
-    .map((entry) => ({ id: entry.id, status: entry.status, goal: entry.goal }));
-  // Lo que investigaba el architect (P1, 9.0.0): el planner fija el write-set
-  // con los repos que hay, los contratos externos y quién usa lo que la unit
-  // toca. Desde 18.0.0 los repos salen del inventario registrado, no de leer
-  // manifiestos en cada brief, y lo que la exploración probó está en la memoria.
-  const inventory = await latestProbe(root, "inventory").catch(() => null);
-  const contracts = await validateExternalContractsForUnit({ project: root, unit: run?.unit ?? item.code_unit ?? {} }).catch((error) => [{ error: error.message }]);
-  const sections = { position: placement ? { initiative: initiativeId, phase: placement.phase, block: placement.block } : null,
-    depends_on: item.depends_on ?? [], related_units: related.slice(0, MAX_LISTED),
-    repositories: (inventory?.summary?.repositories ?? []).slice(0, MAX_LISTED).map((repo) => ({ path: repo.path, branch: repo.branch,
-      modified: repo.modified.length, untracked: repo.untracked.length })),
-    external_contracts: contracts.map((contract) => contract.error ? contract
-      : { contract_id: contract.contract_id, service_id: contract.service_id, aspects: Object.keys(contract.limits ?? {}) }),
-    memory: await memorySection(root, scope) };
-  return { sections, drop: ["repositories", "memory", "related_units"],
-    how: { repositories: "nilo explore:probe --type inventory", memory: MEMORY_HOW, related_units: "nilo work:list" } };
-}
-
 // El agente UI/UX trabaja su unit de código con el mismo ciclo que el developer (R1, 14.0.0).
-const BUILDERS = { developer: developerSections, "ui-ux": developerSections, auditor: auditorSections, debugger: debuggerSections, planner: plannerSections };
+const BUILDERS = { developer: developerSections, "ui-ux": developerSections, auditor: auditorSections, debugger: debuggerSections };
 
 /**
  * Lo que el brief ocupa en la ventana de quien lo lee. El `context` del de

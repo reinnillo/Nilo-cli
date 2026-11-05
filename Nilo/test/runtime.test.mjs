@@ -163,16 +163,16 @@ test("assigned_role restringe implementación pero no auditoría", async (t) => 
   assert.equal((await getWorkItem(root, "ROLE-001")).item.status, "DONE");
 });
 
-test("planner puede reclamar una tarea y su entrega la cierra", async (t) => {
+test("el orchestrator puede reclamar una tarea de planificación y su entrega la cierra", async (t) => {
   const { root, cleanup } = await fixture("planner");
   t.after(cleanup);
   await add(root, "PLAN-001", ["docs/**"], "docs");
-  const planner = await claimWorkItem({ project: root, id: "PLAN-001", owner: "planner-01", role: "planner", ttlSeconds: 60 });
+  const planner = await claimWorkItem({ project: root, id: "PLAN-001", owner: "planner-01", role: "orchestrator", ttlSeconds: 60 });
   assert.ok(planner.claim_id);
   await recordHistory({
     project: root,
     id: "PLAN-001",
-    role: "planner",
+    role: "orchestrator",
     outcome: "COMPLETED",
     runId: "run-plan",
     agentId: "planner-01",
@@ -406,9 +406,9 @@ test("llegar a DONE completa las delegaciones de la unit y deja las de otro cont
   const delegar = (extra) => createDelegation({ project: root, sessionId: "cierre-session", mode: "sequential", ...extra });
   const developerDelegation = await delegar({ id: "WORK-001", role: "developer", agentId: "dev", objective: "Implementar la unidad WORK-001" });
   const auditorDelegation = await delegar({ id: "WORK-001", role: "auditor", agentId: "aud", objective: "Auditar la unidad WORK-001" });
-  await startAgentSession({ project: root, provider: "codex", sessionId: "cierre-planning", supportsSubagents: true, planningContext: "INIT-OTRA" });
-  const plannerDelegation = await createDelegation({ project: root, sessionId: "cierre-planning", planningContext: "INIT-OTRA", role: "planner",
-    agentId: "plan", mode: "sequential", objective: "Planificar otra iniciativa" });
+  // La delegación de otra unit no es de este cierre: queda abierta.
+  await add(root, "WORK-002", ["lib/**"], "medium");
+  const plannerDelegation = await delegar({ id: "WORK-002", role: "developer", agentId: "dev-2", objective: "Implementar la unidad WORK-002" });
 
   await claimWorkItem({ project: root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
   await mkdir(join(root, "src"));

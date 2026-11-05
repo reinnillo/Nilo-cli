@@ -229,14 +229,14 @@ test("un DIRECT-CANDIDATE OPEN de la propia unit impide que su entrega la lleve 
   await writeFile(join(root, "src", "feature.js"), "export const broken = true;\n", "utf8");
   await addAuthorizedWorkItem({ placed: true, project: root, id: "WORK-001", goal: "Planificar el corte de la fase siguiente", risk: "medium",
     readSet: [".Nilo/**"], writeSet: [".Nilo/work/queue"], acceptance: ["El plan queda aprobado"],
-    tests: ["npm test"], assignedRole: "planner" });
+    tests: ["npm test"], assignedRole: "orchestrator" });
   await generateCurrent(root);
   git(root, ["add", "."]);
   git(root, ["commit", "-m", "baseline"]);
 
-  await claimWorkItem({ project: root, id: "WORK-001", owner: "plan", role: "planner", ttlSeconds: 60 });
+  await claimWorkItem({ project: root, id: "WORK-001", owner: "plan", role: "orchestrator", ttlSeconds: 60 });
   await openDirectFinding(root);
-  await assert.rejects(() => recordHistory({ project: root, id: "WORK-001", role: "planner", outcome: "COMPLETED", runId: "plan-1",
+  await assert.rejects(() => recordHistory({ project: root, id: "WORK-001", role: "orchestrator", outcome: "COMPLETED", runId: "plan-1",
     agentId: "plan", evidence: [] }), /^Error: DONE-OPEN-FINDING: WORK-001 tiene abierto DIRECT-001 .* No se escribió nada.$/);
   assert.notEqual((await getWorkItem(root, "WORK-001")).item.status, "DONE");
 });

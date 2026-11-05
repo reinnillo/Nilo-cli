@@ -18,7 +18,7 @@ import { locateUnitInTree, readInitiativeTree } from "#work/unit-placement";
 import { technicalFragments } from "#core/plain-language";
 import { recordProbe } from "#knowledge/probes";
 import { readExplorationFinding, recordExplorationFinding } from "#knowledge/findings-ledger";
-import { PLANNER, classifiedFixture } from "./support/exploration.mjs";
+import { classifiedFixture, classifierSession } from "./support/exploration.mjs";
 import { EXPLORATION_INITIATIVE, applyExploration, classifyExploration, startExploration, verifyExploration } from "#knowledge/explore";
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-gate-explorar-${process.pid}`);
@@ -29,8 +29,8 @@ process.env.NILO_HOME = join(tmpdir(), `nilo-home-gate-explorar-${process.pid}`)
  */
 test("explore:classify lleva al Human-Gate en un solo lote lo que muta y cada mejora, y nada más", async (t) => {
   const { root, opened, findings } = await classifiedFixture(t);
-  await assert.rejects(classifyExploration({ project: root, agentId: "otro" }), /EXPLORE-AUTHORITY/);
-  const result = await classifyExploration({ project: root, agentId: PLANNER });
+  await assert.rejects(classifyExploration({ project: root, sessionId: "otro" }), /PLANNING-AUTHORITY-SESSION-REQUIRED/);
+  const result = await classifyExploration({ project: root, sessionId: classifierSession(root) });
   assert.deepEqual(result.asked.map((entry) => [entry.finding, entry.kind]),
     [[findings.resto.id, "authorization"], [findings.ruta.id, "authorization"], [findings.mejora.id, "decision"]], "lo que no muta ni mejora no se pregunta");
   const gate = await readHumanGate(root, EXPLORATION_INITIATIVE);
@@ -52,7 +52,7 @@ test("explore:classify lleva al Human-Gate en un solo lote lo que muta y cada me
   assert.equal(pending.find((question) => question.kind === "decision").recommended, "Llevarla al trabajo", "una mejora alta se recomienda llevar");
   assert.equal((await readExplorationFinding(root, findings.resto.id)).gate.question_id, resto.id);
   assert.equal(unitHolds(gate, opened.planning_unit, ["work", "close"]).length, 3, "retiene la unit que clasifica hasta la respuesta");
-  await assert.rejects(classifyExploration({ project: root, agentId: PLANNER }), /EXPLORE-CLASSIFIED/);
+  await assert.rejects(classifyExploration({ project: root, sessionId: classifierSession(root) }), /EXPLORE-CLASSIFIED/);
   await assert.rejects(recordExplorationFinding({ project: root, id: findings.resto.id, input: { ...findings.resto, evidence: findings.resto.evidence.map((entry) => entry.probe ? { probe: entry.probe } : { source: `${entry.file}:${entry.line}` }) } }),
     /FINDING-ASKED/, "lo preguntado no se reescribe: es lo que respondió el propietario");
 });
@@ -63,14 +63,14 @@ test("explore:classify lleva al Human-Gate en un solo lote lo que muta y cada me
  */
 test("explore:apply crea la limpieza sólo de lo autorizado, ligada a su pregunta, y explore:verify es su aceptación", async (t) => {
   const { root, opened, findings } = await classifiedFixture(t);
-  await classifyExploration({ project: root, agentId: PLANNER });
-  await assert.rejects(applyExploration({ project: root, agentId: PLANNER }), /EXPLORE-AWAITING-OWNER/, "sin las respuestas no se planifica nada");
+  await classifyExploration({ project: root, sessionId: classifierSession(root) });
+  await assert.rejects(applyExploration({ project: root, sessionId: classifierSession(root) }), /EXPLORE-AWAITING-OWNER/, "sin las respuestas no se planifica nada");
   const question = async (finding) => (await readExplorationFinding(root, finding.id)).gate.question_id;
   await answerQuestions(root, EXPLORATION_INITIATIVE, [
     { question_id: await question(findings.resto), choice: AUTHORIZE },
     { question_id: await question(findings.ruta), choice: DENY },
     { question_id: await question(findings.mejora), choice: "Llevarla al trabajo" }], { via: "cli" });
-  const applied = await applyExploration({ project: root, agentId: PLANNER });
+  const applied = await applyExploration({ project: root, sessionId: classifierSession(root) });
   assert.deepEqual(applied.created.map((entry) => entry.findings), [[findings.resto.id]], "sólo lo autorizado tiene unit");
   assert.deepEqual(applied.denied, [findings.ruta.id]);
   const [{ unit: cleanup }] = applied.created;
@@ -90,7 +90,7 @@ test("explore:apply crea la limpieza sólo de lo autorizado, ligada a su pregunt
   assert.equal((await readExplorationFinding(root, findings.resto.id)).cleanup_unit, cleanup);
   assert.equal((await readExplorationFinding(root, findings.ruta.id)).decision, "denied");
   assert.equal((await readExplorationFinding(root, findings.mejora.id)).decision, "approved");
-  await assert.rejects(applyExploration({ project: root, agentId: PLANNER }), /EXPLORE-APPLIED/);
+  await assert.rejects(applyExploration({ project: root, sessionId: classifierSession(root) }), /EXPLORE-APPLIED/);
 
   const before = await verifyExploration({ project: root, findings: [findings.resto.id, findings.ruta.id] });
   assert.equal(before.ok, false);
@@ -102,11 +102,11 @@ test("explore:apply crea la limpieza sólo de lo autorizado, ligada a su pregunt
 
 test("lo que toca producción se entrega como un programa auditado en la fase de entrega", async (t) => {
   const { root, findings } = await classifiedFixture(t);
-  await classifyExploration({ project: root, agentId: PLANNER });
+  await classifyExploration({ project: root, sessionId: classifierSession(root) });
   const gate = await readHumanGate(root, EXPLORATION_INITIATIVE);
   await answerQuestions(root, EXPLORATION_INITIATIVE, pendingQuestions(gate).map((entry) => ({ question_id: entry.id,
     choice: entry.kind === "authorization" ? AUTHORIZE : "Más adelante" })), { via: "cli" });
-  const applied = await applyExploration({ project: root, agentId: PLANNER });
+  const applied = await applyExploration({ project: root, sessionId: classifierSession(root) });
   const production = applied.created.find((entry) => entry.findings.includes(findings.ruta.id));
   const { item } = await getWorkItem(root, production.unit);
   assert.deepEqual({ kind: item.kind, risk: item.risk, write: item.write_set }, { kind: "general", risk: "high", write: [".Nilo/exploration/programs"] },
@@ -122,11 +122,11 @@ test("lo que toca producción se entrega como un programa auditado en la fase de
 /** C2 (18.0.0): la verificación hace humo de lo afectado y deja registrado lo que quedó. */
 test("la limpieza autorizada termina en una verificación del auditor con el humo de cada sitio afectado", async (t) => {
   const { root, findings } = await classifiedFixture(t);
-  await classifyExploration({ project: root, agentId: PLANNER });
+  await classifyExploration({ project: root, sessionId: classifierSession(root) });
   const gate = await readHumanGate(root, EXPLORATION_INITIATIVE);
   await answerQuestions(root, EXPLORATION_INITIATIVE, pendingQuestions(gate).map((entry) => ({ question_id: entry.id,
     choice: entry.kind === "authorization" ? AUTHORIZE : "Descartarla" })), { via: "cli" });
-  const applied = await applyExploration({ project: root, agentId: PLANNER });
+  const applied = await applyExploration({ project: root, sessionId: classifierSession(root) });
   const { item } = await getWorkItem(root, applied.verification);
   assert.deepEqual({ role: item.assigned_role, kind: item.kind, deliverable: item.deliverable }, { role: "auditor", kind: "general", deliverable: "report" });
   const contract = item.acceptance.join(" | ");
@@ -143,7 +143,7 @@ test("la limpieza autorizada termina en una verificación del auditor con el hum
 /** S1 (18.0.0): lo descubierto llega a donde el flujo lo lee. */
 test("clasificar deja la memoria por dimensión con sus fuentes, el mapa, la validación, el despliegue y las rutas de interfaz", async (t) => {
   const { root } = await classifiedFixture(t);
-  const { outputs } = await classifyExploration({ project: root, agentId: PLANNER });
+  const { outputs } = await classifyExploration({ project: root, sessionId: classifierSession(root) });
   assert.deepEqual(outputs.memory, ["exploracion-topologia", "exploracion-arquitectura", "exploracion-pruebas", "exploracion-operacion", "exploracion-mapa"]);
   const memory = await readMemory(root);
   const operation = memory.find((entry) => entry.name === "exploracion-operacion");

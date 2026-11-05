@@ -18,12 +18,12 @@ import { CODE_UNIT } from "./support/code-cycle.mjs";
  * catálogo se aparta de ella, no si se aparta de sí mismo.
  */
 const TABLE = {
-  exploracion: { roles: ["planner"], kind: "general", deliverable: "report" },
-  planeacion: { roles: ["planner"], kind: "general", deliverable: "report" },
-  diseno: { roles: ["ui-ux", "planner"], kind: "general", deliverable: "report" },
+  exploracion: { roles: ["orchestrator"], kind: "general", deliverable: "report" },
+  planeacion: { roles: ["orchestrator"], kind: "general", deliverable: "report" },
+  diseno: { roles: ["ui-ux", "orchestrator"], kind: "general", deliverable: "report" },
   desarrollo: { roles: ["developer", "ui-ux"], kind: "code", deliverable: "code" },
   verificacion: { roles: ["auditor", "hack", "debugger"], kind: "general", deliverable: "report" },
-  entrega: { roles: ["planner"], kind: "general", deliverable: "report" },
+  entrega: { roles: ["orchestrator"], kind: "general", deliverable: "report" },
 };
 
 const INITIATIVE = "tipos-de-fase";
@@ -107,15 +107,15 @@ test("una unit general sin rol no entra en una fase tipada y una fase nueva sin 
   t.after(() => rm(parent, { recursive: true, force: true }));
 
   await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("sin rol", null), ...newPhase("planeacion") }),
-    /PHASE-KIND-MISMATCH: planeacion no admite una unit sin rol asignado \(declara uno de planner\)/);
-  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("fase sin tipo", "planner"), ...newPhase(undefined) }),
+    /PHASE-KIND-MISMATCH: planeacion no admite una unit sin rol asignado \(declara uno de orchestrator\)/);
+  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("fase sin tipo", "orchestrator"), ...newPhase(undefined) }),
     /UNIT-PLACEMENT-DECLARATION: la fase nueva «Fase de undefined» no declara su tipo \(--phase-kind exploracion\|planeacion\|diseno/);
-  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("tipo desconocido", "planner"), ...newPhase("investigacion") }),
+  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("tipo desconocido", "orchestrator"), ...newPhase("investigacion") }),
     /PHASE-KIND-UNKNOWN/);
-  const created = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("con rol", "planner"), ...newPhase("planeacion") });
+  const created = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("con rol", "orchestrator"), ...newPhase("planeacion") });
   assert.equal(created.placement_review.placement.phase.kind, "planeacion");
   // Una fase existente ya tiene su tipo: no se redefine al colgarle una unit.
-  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("redefinir", "planner"), phase: "P-000", phaseKind: "entrega", block: "B-000" }),
+  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("redefinir", "orchestrator"), phase: "P-000", phaseKind: "entrega", block: "B-000" }),
     /UNIT-PLACEMENT-AMBIGUOUS: --phase P-000 referencia una phase existente y --phase-kind declara una nueva/);
 });
 
@@ -166,9 +166,9 @@ test("un árbol marcado para reestructurar se lee y se trabaja, pero no admite t
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
 
-  const created = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("informe previo", "planner"), ...newPhase("planeacion") });
+  const created = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("informe previo", "orchestrator"), ...newPhase("planeacion") });
   // Un plan escrito entero no tiene bloques de una unit (A3, 9.0.0).
-  await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("segundo informe previo", "planner"), phase: "P-000", block: "B-000" });
+  await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("segundo informe previo", "orchestrator"), phase: "P-000", block: "B-000" });
   const path = join(root, ".Nilo", "work", "queue", INITIATIVE, "initiative.json");
   const typed = await tree(root);
   // Así lo deja el upgrade: la fase legada sin tipo y el árbol marcado.
@@ -180,9 +180,9 @@ test("un árbol marcado para reestructurar se lee y se trabaja, pero no admite t
   assert.equal((await readWorkPlan(root)).initiatives[0].phases[0].kind, null);
   assert.equal((await generateWorkIndex(root)).units[created.id].phase_id, "P-000");
 
-  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("nueva", "planner"), phase: "P-000", block: "B-000" }),
+  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("nueva", "orchestrator"), phase: "P-000", block: "B-000" }),
     /WORK-TREE-RESTRUCTURE-REQUIRED: tipos-de-fase es un árbol anterior al estándar vigente \(fases anteriores al estándar\).*nilo work:plan:write/);
-  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("nueva fase", "planner"), ...newPhase("planeacion") }),
+  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("nueva fase", "orchestrator"), ...newPhase("planeacion") }),
     /WORK-TREE-RESTRUCTURE-REQUIRED/);
   await assert.rejects(placeAuthorizedUnit({ project: root, id: created.id, initiativeId: INITIATIVE, phase: "P-000", blockTitle: "Otro bloque" }),
     /WORK-TREE-RESTRUCTURE-REQUIRED/);
@@ -196,7 +196,7 @@ test("un árbol marcado para reestructurar se lee y se trabaja, pero no admite t
   const restructured = await tree(root);
   assert.equal(restructured.restructure_required, undefined);
   assert.equal(restructured.phases[0].kind, "planeacion");
-  await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("ya admite", "planner"), phase: "P-000", block: "B-000" });
+  await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("ya admite", "orchestrator"), phase: "P-000", block: "B-000" });
 
   // Sin la marca, una fase sin tipo no se lee.
   await writeFile(path, JSON.stringify({ ...restructured, phases: restructured.phases.map((phase) => ({ ...phase, kind: null })) }, null, 2));
@@ -206,6 +206,6 @@ test("un árbol marcado para reestructurar se lee y se trabaja, pero no admite t
 test("work:add exige el kind: una unit sin él no cabe en ninguna fase", async (t) => {
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
-  const { kind, ...sinKind } = general("sin kind", "planner");
+  const { kind, ...sinKind } = general("sin kind", "orchestrator");
   await assert.rejects(addWorkItemAsPlanner({ project: root, initiativeId: INITIATIVE, ...sinKind, ...newPhase("planeacion") }), /WORK-ITEM-KIND-REQUIRED/);
 });

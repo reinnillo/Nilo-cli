@@ -145,7 +145,7 @@ test("el upgrade aplana las sesiones de un árbol 8.x y mapea sus fases, conserv
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Ocho uno" }));
   const root = await resolveProject(created);
   const phase = { phaseTitle: "Análisis", phaseKind: "planeacion" };
-  const goal = (n) => ({ initiativeId: INITIATIVE, goal: `Analizar la parte ${n} de la emisión de tokens`, kind: "general", assignedRole: "planner", risk: "low",
+  const goal = (n) => ({ initiativeId: INITIATIVE, goal: `Analizar la parte ${n} de la emisión de tokens`, kind: "general", assignedRole: "orchestrator", risk: "low",
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Queda entregada"], tests: ['node -e "process.exit(0)"'] });
   const refs = [(await addAuthorizedWorkItem({ project: root, ...goal(0), ...phase, blockTitle: "Primero" })).id];
   refs.push((await addAuthorizedWorkItem({ project: root, ...goal(1), phase: "P-000", blockTitle: "Segundo" })).id);

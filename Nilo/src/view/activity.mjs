@@ -44,7 +44,7 @@ export const RUN_TITLES = Object.freeze({
   COMPLETED: (unit) => `${unit} pasó la auditoría`,
   ESCALATED: (unit) => `${unit} escaló al debugger`,
   DEBUGGING: (unit) => `El debugger investiga ${unit}`,
-  FAILED: (unit) => `${unit} vuelve al planner`,
+  FAILED: (unit) => `${unit} espera una decisión`,
 });
 
 const VERDICTS = Object.freeze({ PASS: "dio PASS a", FAIL: "dio FAIL a", BLOCKED: "no pudo juzgar" });

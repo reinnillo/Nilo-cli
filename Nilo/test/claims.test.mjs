@@ -57,7 +57,7 @@ test("READY e IN_PROGRESS conservan assigned_role", async (t) => {
 
   await assert.rejects(claimWorkItem({ project: data.root, id: "CLAIM-003", owner: "auditor-1", role: "auditor", ttlSeconds: 60 }), /requiere rol developer/);
   const developer = await claimWorkItem({ project: data.root, id: "CLAIM-003", owner: "developer-1", role: "developer", ttlSeconds: 60 });
-  await assert.rejects(claimWorkItem({ project: data.root, id: "CLAIM-003", owner: "planner-1", role: "planner", ttlSeconds: 60 }), /requiere rol developer/);
+  await assert.rejects(claimWorkItem({ project: data.root, id: "CLAIM-003", owner: "planner-1", role: "orchestrator", ttlSeconds: 60 }), /requiere rol developer/);
   await releaseClaim({ project: data.root, id: "CLAIM-003", claimId: developer.claim_id, owner: "developer-1" });
 });
 

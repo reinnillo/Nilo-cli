@@ -26,7 +26,7 @@ async function project18(t) {
   await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Diecinueve" }));
   const unit = (initiativeId, goal, extra = {}) => addAuthorizedWorkItem({ project: root, initiativeId, goal: `Objetivo verificable: ${goal}`, kind: "general",
-    risk: "low", assignedRole: "planner", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Queda verificado"], tests: ['node -e "process.exit(0)"'], ...extra });
+    risk: "low", assignedRole: "orchestrator", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Queda verificado"], tests: ['node -e "process.exit(0)"'], ...extra });
   const declared = await unit(DECLARADA, "publicar el aviso");
   const before = await unit(ANTERIOR, "registrar el pago");
   // Así lo dejaba 18.x: la initiative sin lo que declara y una dependencia hacia otra initiative sin terminar.

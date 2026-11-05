@@ -123,10 +123,10 @@ test("una unit de planner en riesgo alto puede llegar a DONE", async (t) => {
   // Desde 9.0.0 la entrega del planner la cierra.
   await addAuthorizedWorkItem({ placed: true, project: data.root, id: "UNIT-PLAN", goal: "Planificar el corte de la fase siguiente",
     risk: "high", readSet: [".Nilo/**"], writeSet: [".Nilo/work/queue"],
-    acceptance: ["El plan queda aprobado"], tests: ["npm test"], assignedRole: "planner" });
+    acceptance: ["El plan queda aprobado"], tests: ["npm test"], assignedRole: "orchestrator" });
 
-  await claimWorkItem({ project: data.root, id: "UNIT-PLAN", owner: "plan", role: "planner", ttlSeconds: 60 });
-  await recordHistory({ project: data.root, id: "UNIT-PLAN", role: "planner", outcome: "COMPLETED",
+  await claimWorkItem({ project: data.root, id: "UNIT-PLAN", owner: "plan", role: "orchestrator", ttlSeconds: 60 });
+  await recordHistory({ project: data.root, id: "UNIT-PLAN", role: "orchestrator", outcome: "COMPLETED",
     runId: "plan-1", agentId: "plan", evidence: [] });
   const { item } = await getWorkItem(data.root, "UNIT-PLAN");
   assert.equal(item.status, "DONE");

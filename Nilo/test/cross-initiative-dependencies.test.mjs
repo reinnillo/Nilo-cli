@@ -31,7 +31,7 @@ async function fixture(t) {
   return root;
 }
 
-const unit = (goal, extra = {}) => ({ goal: `Objetivo verificable: ${goal}`, kind: "general", risk: "low", assignedRole: "planner",
+const unit = (goal, extra = {}) => ({ goal: `Objetivo verificable: ${goal}`, kind: "general", risk: "low", assignedRole: "orchestrator",
   readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Queda verificado"], tests: ['node -e "process.exit(0)"'], ...extra });
 const add = (root, initiativeId, goal, extra = {}) => addAuthorizedWorkItem({ project: root, initiativeId, ...unit(goal, extra) });
 const unitFiles = async (root, initiative) => JSON.parse(await readFile(join(root, ".Nilo", "work", "queue", initiative, "initiative.json"), "utf8"));

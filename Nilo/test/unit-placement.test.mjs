@@ -26,7 +26,7 @@ async function fixture() {
 function unit(goal, extra = {}) {
   return {
     goal: `Objetivo verificable: ${goal}`, kind: "general", risk: "low",
-    assignedRole: "planner", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Queda verificado"],
+    assignedRole: "orchestrator", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Queda verificado"],
     tests: ['node -e "process.exit(0)"'], ...extra,
   };
 }
