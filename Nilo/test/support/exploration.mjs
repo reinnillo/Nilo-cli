@@ -57,8 +57,8 @@ export async function classifiedFixture(t) {
     discovered: { validation: { id: "suite-web", category: "unit", command: "npm test" }, deploy_command: "npm run deploy", ui_paths: ["web/src/**"] },
     evidence: [{ probe: ports }] } })).finding;
   for (const { unit } of opened.explorers) {
-    await claimWorkItem({ project: root, id: unit, owner: "explorador", role: "orchestrator" });
-    await recordRoleOutcome({ project: root, id: unit, role: "orchestrator", outcome: "COMPLETED", agentId: "explorador" });
+    await claimWorkItem({ project: root, id: unit, owner: "explorador", role: "explorer" });
+    await recordRoleOutcome({ project: root, id: unit, role: "explorer", outcome: "COMPLETED", agentId: "explorador" });
   }
   SESSIONS.set(root, session.session_id);
   const claim = await claimWorkItem({ project: root, id: opened.planning_unit, owner: "orchestrator", role: "orchestrator" });

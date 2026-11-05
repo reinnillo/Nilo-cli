@@ -6,15 +6,16 @@ lectura: detecta, prueba y propone. Lo que muta lo autoriza el propietario en el
 
 ## Cómo se abre
 
-- `nilo explore` (el orchestrator, con su sesión) abre la initiative `exploracion-proyecto`: una unit por
-  dimensión en un bloque, para lanzarlas en paralelo, y la unit de `planeacion` que clasifica.
+- `nilo explore` (el orchestrator, con su sesión) abre la initiative `exploracion-proyecto`: una unit del explorer
+  por grupo de dimensiones (infraestructura, datos y seguridad, código) en un bloque, para lanzarlas en paralelo, y
+  la unit de `planeacion` que clasificas tú.
 - En una instalación nueva es obligatoria: `next` sólo ofrece explorar hasta que haya informe. En una existente
   `next` la propone sin parar lo que está en curso.
 - Un ecosistema grande se acota: una corrida por host o por repo, citando en cada hallazgo de dónde sale.
 
-## Explorador (una dimensión)
+## Explorador (un grupo de dimensiones)
 
-1. Lee tu contrato: tu dimensión, sus categorías de detección y sus sondas.
+1. Lee tu contrato: tus dimensiones, sus categorías de detección y sus sondas.
 2. Inventario: `nilo explore:probe --type inventory` tiene los repos y los restos de la instalación. Lo que corre
    se pregunta con sondas: `nilo explore:probe` da el catálogo, y `nilo explore:probe --type TIPO --param
    NOMBRE=VALOR` corre una, aquí o con `--host ALIAS` en un servidor del propietario.
@@ -26,7 +27,7 @@ lectura: detecta, prueba y propone. Lo que muta lo autoriza el propietario en el
    `paths` y `evidence`.
 5. `title`, `proof` y `consequence` los lee el propietario: sin comandos, rutas ni jerga. El detalle técnico va en
    `impact` y `action`.
-6. Cuando tu dimensión está cubierta, registra la entrega con `nilo history:record`.
+6. Cuando tus dimensiones están cubiertas, registra la entrega con `nilo history:record`.
 
 ## Lo que exige cada clase
 

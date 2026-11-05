@@ -19,6 +19,10 @@ export const ROLE_CATALOG = Object.freeze({
     ["candidate and failure evidence", ".Nilo/runtime/evidence/**"],
     ["product fix", "scope expansion", "second escalation", "self-audit"],
     "Diagnostica una unit bloqueada, entrega causa y reproducción mínima, y permite como máximo una escalación."),
+  explorer: role("discovery", "read-only-exploration", true,
+    [".Nilo/exploration/**"],
+    ["product writes", "unregistered evidence", "mutation"],
+    "Explora un grupo de dimensiones del proyecto con sondas de sólo lectura y registra cada conclusión como hallazgo con su evidencia; no cambia nada."),
   hack: role("L5", "passive-read-only", true,
     [".Nilo/runtime/security/**", ".Nilo/runtime/findings/**"],
     ["product writes", "fix implementation", "commit", "push", "unapproved active test"],
@@ -138,6 +142,8 @@ export const ROLE_REASONING_TIER = Object.freeze({
   debugger: "standard",
   "ui-ux": "max",
   hack: "max",
+  // E1 (20.0.0): explorar con sondas registradas es trabajo acotado; Sonnet basta.
+  explorer: "basic",
 });
 
 /** De menor a mayor: el orden con el que se comparan. */
@@ -231,8 +237,8 @@ export const PROVIDER_MODEL_TIERS = Object.freeze({
  * siguen siendo juicio.
  */
 export const BASIC_ROLE_MODELS = Object.freeze({
-  claude: Object.freeze({ developer: Object.freeze({ model: "sonnet", thinking: "medium" }) }),
-  codex: Object.freeze({ developer: Object.freeze({ model: "gpt-5.6-terra", thinking: "medium" }) }),
+  claude: Object.freeze({ developer: Object.freeze({ model: "sonnet", thinking: "medium" }), explorer: Object.freeze({ model: "sonnet", thinking: "medium" }) }),
+  codex: Object.freeze({ developer: Object.freeze({ model: "gpt-5.6-terra", thinking: "medium" }), explorer: Object.freeze({ model: "gpt-5.6-terra", thinking: "medium" }) }),
 });
 
 // Bundled profiles are presets, not an allow-list of supported providers.
@@ -374,6 +380,7 @@ export const ROLE_ESCALATION = Object.freeze({
   auditor: `en una auditoría de código, el FAIL con su \`failure_class\` (\`AMBIGUOUS_REQUIREMENT\`, \`ARCHITECTURAL_CONFLICT\` o \`CROSS_MODULE_REGRESSION\`); ${BLOCKED_RESULT}`,
   debugger: "cierra la sesión sin arreglo (`nilo code:run:debug --outcome FAILED`) con el diagnóstico",
   hack: BLOCKED_RESULT,
+  explorer: "lo que no puedes probar va como hallazgo `no-verificado` con lo que faltó; si no puedes seguir, devuelve `BLOCKED` con el motivo (`nilo history:record --outcome BLOCKED --reason TEXT`)",
 });
 
 const QUESTION_FORMAT = [

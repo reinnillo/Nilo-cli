@@ -57,6 +57,19 @@ export const DIMENSIONS = Object.freeze({
 });
 export const DIMENSION_IDS = Object.freeze(Object.keys(DIMENSIONS));
 
+/**
+ * Los grupos de dimensiones (E1, 20.0.0): un explorador por grupo. Hasta 19.x
+ * había uno por dimensión, diez arranques que volvían a leer el inventario y la
+ * guía cada uno; los grupos juntan las dimensiones que usan las mismas sondas.
+ */
+export const EXPLORATION_GROUPS = Object.freeze({
+  infraestructura: Object.freeze({ title: "Infraestructura: topología, despliegue y operación", dimensions: Object.freeze(["topologia", "despliegue", "operacion"]) }),
+  "datos-seguridad": Object.freeze({ title: "Datos y seguridad", dimensions: Object.freeze(["datos", "seguridad"]) }),
+  codigo: Object.freeze({ title: "Código: arquitectura, pruebas, metodología, prácticas e interfaz",
+    dimensions: Object.freeze(["arquitectura", "pruebas", "metodologia", "practicas", "interfaz"]) }),
+});
+export const EXPLORATION_GROUP_IDS = Object.freeze(Object.keys(EXPLORATION_GROUPS));
+
 export const FINDING_CLASSES = Object.freeze(["vigente", "publicado-sin-registrar", "trabajo-ajeno", "muerto", "duplicado", "caida-o-exposicion",
   "falsa-alarma", "no-verificado", "mejora"]);
 export const FINDING_SEVERITIES = Object.freeze(["critica", "alta", "media", "baja"]);

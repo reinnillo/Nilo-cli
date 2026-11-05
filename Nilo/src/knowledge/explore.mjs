@@ -10,7 +10,7 @@ import { AUTHORIZE, addQuestions, linkAuthorization, pendingQuestions, readHuman
 import { createComposedUnit } from "#work/work-items";
 import { ORCHESTRATOR_ACTOR, creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { readInitiativeTree, locateUnitInTree } from "#work/unit-placement";
-import { DIMENSIONS, DIMENSION_IDS, annotateExplorationFinding, listExplorationFindings, readExplorationFinding } from "#knowledge/findings-ledger";
+import { DIMENSIONS, EXPLORATION_GROUPS, EXPLORATION_GROUP_IDS, annotateExplorationFinding, listExplorationFindings, readExplorationFinding } from "#knowledge/findings-ledger";
 
 /**
  * `nilo explore` (E2, 18.0.0): el paso que entiende el proyecto contra lo que
@@ -38,16 +38,19 @@ const EXPLORATION_DECLARATIONS = Object.freeze({
   initiativeRelease: "El informe EXPLORACION.md con los hallazgos y la limpieza autorizada hecha y verificada",
 });
 export const EXPLORATION_SCOPE = ".Nilo/exploration";
-function explorerAcceptance(dimension) {
-  const definition = DIMENSIONS[dimension];
+function explorerAcceptance(group) {
+  const dimensions = EXPLORATION_GROUPS[group].dimensions;
+  const probes = [...new Set(dimensions.flatMap((dimension) => DIMENSIONS[dimension].probes))];
   return [
-    `Dimensión ${dimension}: ${definition.title}.`,
-    definition.categories.length
-      ? `Categorías de detección: ${definition.categories.join(", ")}; cada hallazgo de ellas lleva la evidencia que exige su clase.`
-      : "Sin categoría de detección propia: registra lo vigente y las mejoras, cada uno con su evidencia.",
-    `Sondas: ${definition.probes.join(", ")} (nilo explore:probe --type TIPO, y --host ALIAS para un servidor del propietario).`,
+    ...dimensions.map((dimension) => {
+      const definition = DIMENSIONS[dimension];
+      return `Dimensión ${dimension}: ${definition.title}. ${definition.categories.length
+        ? `Categorías de detección: ${definition.categories.join(", ")}; cada hallazgo de ellas lleva la evidencia que exige su clase.`
+        : "Sin categoría de detección propia: registra lo vigente y las mejoras, cada uno con su evidencia."}`;
+    }),
+    `Sondas: ${probes.join(", ")} (nilo explore:probe --type TIPO, y --host ALIAS para un servidor del propietario).`,
     "Sólo lectura: no escribe fuera de .Nilo/ ni corre comandos que cambien nada; la evidencia sólo admite sondas registradas y ruta:línea.",
-    `Cada conclusión es un hallazgo: nilo explore:finding --from FILE con dimension ${dimension}; lo que no se pudo probar va como no-verificado con missing.`,
+    "Cada conclusión es un hallazgo: nilo explore:finding --from FILE con su dimension; lo que no se pudo probar va como no-verificado con missing.",
     "El método está en la guía: nilo guide explore.",
   ];
 }
@@ -73,16 +76,16 @@ export async function startExploration({ project = ".", sessionId } = {}) {
   const createdBy = creatorOf(planningActor(authority));
   const units = {};
   let where = null;
-  for (const dimension of DIMENSION_IDS) {
+  for (const group of EXPLORATION_GROUP_IDS) {
     const placement = where
       ? { phase: where.phase.id, block: where.block.id }
       : { ...EXPLORATION_DECLARATIONS, phaseTitle: "Exploración", phaseKind: "exploracion", phaseDeliverable: "Los hallazgos de cada dimensión, cada uno con su evidencia",
         phaseExitCriteria: "Cada dimensión registró sus hallazgos o dijo qué no pudo probar",
         blockTitle: "Exploradores en paralelo", blockScope: [EXPLORATION_SCOPE] };
-    const unit = await createComposedUnit(root, { goal: `Explorar ${DIMENSIONS[dimension].title}`, kind: "general", risk: "medium", deliverable: "report",
-      assignedRole: "orchestrator", writeSet: [EXPLORATION_SCOPE], acceptance: explorerAcceptance(dimension), initiativeId: EXPLORATION_INITIATIVE, ...placement },
+    const unit = await createComposedUnit(root, { goal: `Explorar ${EXPLORATION_GROUPS[group].title}`, kind: "general", risk: "medium", deliverable: "report",
+      assignedRole: "explorer", writeSet: [EXPLORATION_SCOPE], acceptance: explorerAcceptance(group), initiativeId: EXPLORATION_INITIATIVE, ...placement },
     { createdBy });
-    units[unit.id] = dimension;
+    units[unit.id] = group;
     where ??= locateUnitInTree((await readInitiativeTree(root, EXPLORATION_INITIATIVE)).tree, unit.id);
   }
   const planning = await createComposedUnit(root, { goal: "Clasificar los hallazgos y llevar al Human-Gate, en un solo lote, lo que muta y cada mejora",
@@ -92,7 +95,8 @@ export async function startExploration({ project = ".", sessionId } = {}) {
     blockTitle: "Clasificar y pedir autorización", blockScope: [EXPLORATION_SCOPE] }, { createdBy });
   const run = await appendRun(root, (runs) => ({ id: `R-${String(runs.length + 1).padStart(3, "0")}`, initiative: EXPLORATION_INITIATIVE, started_at: new Date().toISOString(),
       started_by: createdBy, units, planning_unit: planning.id, previous: runs.at(-1)?.id ?? null, classified_at: null, applied_at: null }));
-  return { run: run.id, initiative: EXPLORATION_INITIATIVE, explorers: Object.entries(units).map(([unit, dimension]) => ({ unit, dimension })),
+  return { run: run.id, initiative: EXPLORATION_INITIATIVE,
+    explorers: Object.entries(units).map(([unit, group]) => ({ unit, group, dimensions: [...EXPLORATION_GROUPS[group].dimensions] })),
     planning_unit: planning.id, next: "nilo next" };
 }
 

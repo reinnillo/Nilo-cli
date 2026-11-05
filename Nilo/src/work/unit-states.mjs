@@ -132,7 +132,8 @@ export function claimRule(item, role, { decided = false } = {}) {
 /** Quién puede registrar un resultado sobre la unit desde su estado. */
 export function recordRule(item, role) {
   const status = item.status;
-  if (status === "IN_PROGRESS") return UNASSIGNED_EXECUTORS.includes(role) || role === "debugger" || role === "hack"
+  // Quien la ejecuta registra su entrega: su rol asignado (el explorer, E1 de 20.0.0) o un ejecutor general.
+  if (status === "IN_PROGRESS") return executes(item, role) || UNASSIGNED_EXECUTORS.includes(role) || role === "debugger" || role === "hack"
     || (role === "auditor" && isAssignedGeneralAuditor(item));
   if (status === "AWAITING_AUDIT") return role === "auditor";
   if (status === "AWAITING_SECURITY_RETEST") return role === "hack";

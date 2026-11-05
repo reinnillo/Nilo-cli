@@ -82,6 +82,7 @@ const ROLE = {
   orchestrator: { label: "orquestador", icon: "users" },
   developer: { label: "developer", icon: "layers" },
   "ui-ux": { label: "ui-ux", icon: "star" },
+  explorer: { label: "explorer", icon: "map" },
   auditor: { label: "auditor", icon: "shield" },
   debugger: { label: "debugger", icon: "bug" },
   hack: { label: "hack", icon: "alert" },

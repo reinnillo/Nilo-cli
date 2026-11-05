@@ -47,6 +47,12 @@ function destination(item, role, outcome, counters) {
   // El hack prueba sin write_set: no entrega candidato, así que no
   // hay nada que auditar tras él, ni en discovery ni en el retest (#62). Sólo
   // un rol de CANDIDATE_ROLES lleva la unit a AWAITING_AUDIT.
+  // El explorer entrega hallazgos de sólo lectura (E1, 20.0.0): no hay candidato que auditar.
+  if (role === "explorer") {
+    if (outcome === "BLOCKED") return "BLOCKED";
+    if (outcome !== "COMPLETED") throw new Error("explorer sólo puede devolver COMPLETED o BLOCKED");
+    return "DONE";
+  }
   if (role === "hack") {
     if (outcome === "BLOCKED") return "BLOCKED";
     if (outcome !== "COMPLETED") throw new Error("hack sólo puede devolver COMPLETED o BLOCKED");

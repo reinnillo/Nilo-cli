@@ -160,10 +160,10 @@ Uso:
     Borra una entrada (la que se fundio en otra) y su linea de MEMORY.md.
   nilo explore --session-id ID [--project PATH]
     Abre la exploracion del proyecto con la sesion del orchestrator: la initiative exploracion-proyecto con una unit
-    por dimension (topologia, despliegue, datos, arquitectura, pruebas, practicas, metodologia, seguridad, interfaz,
-    operacion) en un mismo bloque, para lanzarlas en paralelo, cada una con sus categorias de deteccion, sus sondas y
-    la regla de solo lectura (el gate de escritura no las deja escribir fuera de .Nilo/), y la unit de planeacion que
-    clasifica. La corrida queda en .Nilo/exploration/runs.json. Metodo: nilo guide explore.
+    del explorer por grupo de dimensiones (infraestructura: topologia, despliegue y operacion; datos y seguridad;
+    codigo: arquitectura, pruebas, metodologia, practicas e interfaz) en un mismo bloque, para lanzarlas en paralelo,
+    cada una con las categorias de deteccion de sus dimensiones, sus sondas y la regla de solo lectura (el gate de
+    escritura no las deja escribir fuera de .Nilo/), y la unit de planeacion que clasifica la sesion. La corrida queda en .Nilo/exploration/runs.json. Metodo: nilo guide explore.
   nilo explore:classify --session-id ID [--project PATH]
     La sesion del orchestrator lleva al Human-Gate, en un solo lote, cada hallazgo de la
     corrida que muta (una autorizacion) y cada mejora (una decision). Nilo compone cada pregunta de los campos del

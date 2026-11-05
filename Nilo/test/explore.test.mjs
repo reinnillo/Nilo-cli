@@ -15,7 +15,7 @@ import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { readInitiativeTree } from "#work/unit-placement";
 import { writeDecision } from "#work/reservations";
 import { readGuide } from "#agents/guides";
-import { DIMENSIONS, DIMENSION_IDS } from "#knowledge/findings-ledger";
+import { DIMENSIONS, DIMENSION_IDS, EXPLORATION_GROUPS, EXPLORATION_GROUP_IDS } from "#knowledge/findings-ledger";
 import { EXPLORATION_INITIATIVE, startExploration } from "#knowledge/explore";
 import { readRuns } from "#knowledge/exploration-runs";
 
@@ -34,32 +34,39 @@ async function exploringProject(t) {
 }
 
 /**
- * `nilo explore` (E2, 18.0.0): una initiative con un explorador por dimensión en
- * un mismo bloque, cada uno con sus categorías y sus sondas, y la unit que clasifica.
+ * `nilo explore` (E2, 18.0.0): una initiative con los exploradores en un mismo
+ * bloque, cada uno con sus categorías y sus sondas, y la unit que clasifica.
+ * Desde 20.0.0 (E1) hay un explorer por grupo de dimensiones, en Sonnet: tres
+ * arranques en vez de diez, y cada dimensión sigue cubierta por uno solo.
  */
-test("explore abre la initiative con una unit report por dimensión en paralelo y la de planeacion que clasifica", async (t) => {
+test("explore abre la initiative con una unit del explorer por grupo de dimensiones en paralelo y la de planeacion que clasifica", async (t) => {
   const { root, sessionId } = await exploringProject(t);
   const opened = await startExploration({ project: root, sessionId });
   assert.equal(opened.initiative, EXPLORATION_INITIATIVE);
-  assert.deepEqual(opened.explorers.map((entry) => entry.dimension), DIMENSION_IDS);
+  assert.deepEqual(opened.explorers.map((entry) => entry.group), EXPLORATION_GROUP_IDS);
+  assert.deepEqual(opened.explorers.flatMap((entry) => entry.dimensions).sort(), [...DIMENSION_IDS].sort(), "cada dimensión en un grupo, y en uno solo");
   const { tree } = await readInitiativeTree(root, EXPLORATION_INITIATIVE);
   assert.deepEqual(tree.phases.map((phase) => phase.kind), ["exploracion", "planeacion"]);
   const [exploring, planning] = tree.phases;
   assert.equal(exploring.blocks.length, 1, "los exploradores van en un bloque, para lanzarse a la vez");
-  assert.equal(exploring.blocks[0].units.length, DIMENSION_IDS.length);
+  assert.equal(exploring.blocks[0].units.length, EXPLORATION_GROUP_IDS.length);
   assert.deepEqual(planning.blocks[0].units.map((unit) => unit.work_item_id), [opened.planning_unit]);
-  for (const { unit, dimension } of opened.explorers) {
+  for (const { unit, group, dimensions } of opened.explorers) {
+    assert.deepEqual(dimensions, [...EXPLORATION_GROUPS[group].dimensions]);
     const { item } = await getWorkItem(root, unit);
     assert.deepEqual({ kind: item.kind, deliverable: item.deliverable, role: item.assigned_role, write: item.write_set },
-      { kind: "general", deliverable: "report", role: "orchestrator", write: [".Nilo/exploration"] });
+      { kind: "general", deliverable: "report", role: "explorer", write: [".Nilo/exploration"] });
     const contract = item.acceptance.join("\n");
-    for (const category of DIMENSIONS[dimension].categories) assert.match(contract, new RegExp(category), `${dimension} declara ${category}`);
-    for (const probe of DIMENSIONS[dimension].probes) assert.match(contract, new RegExp(`\\b${probe}\\b`), `${dimension} nombra la sonda ${probe}`);
+    for (const dimension of dimensions) {
+      assert.match(contract, new RegExp(`Dimensión ${dimension}:`), `${group} cubre ${dimension}`);
+      for (const category of DIMENSIONS[dimension].categories) assert.match(contract, new RegExp(category), `${dimension} declara ${category}`);
+      for (const probe of DIMENSIONS[dimension].probes) assert.match(contract, new RegExp(`\\b${probe}\\b`), `${dimension} nombra la sonda ${probe}`);
+    }
     assert.match(contract, /Sólo lectura: no escribe fuera de \.Nilo\//);
     assert.equal(item.created_by.session_id, sessionId, "la abre el orchestrator con su sesión");
   }
   const [run] = await readRuns(root);
-  assert.deepEqual({ id: run.id, planning: run.planning_unit, dimensions: Object.values(run.units) }, { id: "R-001", planning: opened.planning_unit, dimensions: DIMENSION_IDS });
+  assert.deepEqual({ id: run.id, planning: run.planning_unit, groups: Object.values(run.units) }, { id: "R-001", planning: opened.planning_unit, groups: EXPLORATION_GROUP_IDS });
   await assert.rejects(startExploration({ project: root, sessionId }), /EXPLORE-OPEN/, "una corrida a la vez");
   await assert.rejects(startExploration({ project: root, sessionId: "no-existe" }), /PLANNING-AUTHORITY-SESSION-REQUIRED|EXPLORE-OPEN/);
   assert.match((await readGuide({ project: root, topic: "explore" })).content, /La verdad es lo que corre/);
@@ -69,7 +76,7 @@ test("el gate de escritura no deja a un explorador escribir fuera de .Nilo/, y a
   const { root, sessionId } = await exploringProject(t);
   const opened = await startExploration({ project: root, sessionId });
   const explorer = opened.explorers[0].unit;
-  const claim = await claimWorkItem({ project: root, id: explorer, owner: "explorador-a", role: "orchestrator" });
+  const claim = await claimWorkItem({ project: root, id: explorer, owner: "explorador-a", role: "explorer" });
   await bindClaim({ project: root, claimId: claim.claim_id, agentId: "explorador-a" });
   for (const path of ["src/app.js", "README.md", "docs/notas.md", ".claude/settings.json"]) {
     const decision = await writeDecision(root, path, { agentId: "explorador-a" });

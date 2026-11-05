@@ -22,7 +22,7 @@ async function idsIn(directory) {
   return (await readdir(directory)).filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3)).sort();
 }
 
-test("catálogo, prompts y ownership cubren exactamente los 6 roles", async (t) => {
+test("catálogo, prompts y ownership cubren exactamente los 7 roles", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const expected = [...ROLE_IDS].sort();
   const catalog = JSON.parse(await readFile(join(data.root, ".Nilo", "roles", "catalog.json"), "utf8"));
@@ -31,7 +31,7 @@ test("catálogo, prompts y ownership cubren exactamente los 6 roles", async (t) 
   assert.deepEqual(Object.keys(ownership.roles).sort(), expected);
   assert.deepEqual(await idsIn(join(data.root, ".Nilo", "prompts")), expected);
   const report = await roleMatrixDoctor(data.root);
-  assert.equal(report.ok, true); assert.equal(report.roles, 6); assert.equal(report.profiles, 0);
+  assert.equal(report.ok, true); assert.equal(report.roles, 7); assert.equal(report.profiles, 0);
   assert.equal((await agentRuntimeDoctor(data.root)).ok, true);
 });
 
@@ -55,6 +55,7 @@ const APPROVED_MODEL_MATRIX = {
   debugger: { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
   "ui-ux": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
   "hack": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
+  explorer: { claude: ["sonnet", "medium"], codex: ["gpt-5.6-terra", "medium"] },
 };
 
 // En una tarea básica: Sonnet medium el developer, Opus medium auditor y debugger;
@@ -66,9 +67,10 @@ const APPROVED_BASIC_MATRIX = {
   debugger: { claude: ["opus", "medium"], codex: ["gpt-5.6-sol", "medium"] },
   "ui-ux": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
   "hack": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
+  explorer: { claude: ["sonnet", "medium"], codex: ["gpt-5.6-terra", "medium"] },
 };
 
-test("el perfil declara modelo y razonamiento para los 6 roles en claude y codex", async () => {
+test("el perfil declara modelo y razonamiento para los 7 roles en claude y codex", async () => {
   assert.deepEqual(Object.keys(APPROVED_MODEL_MATRIX).sort(), [...ROLE_IDS].sort());
   for (const role of ROLE_IDS) {
     for (const provider of PROVIDER_IDS) {
@@ -245,9 +247,9 @@ test("la migración inyecta el contrato en prompts legacy sin bloque", async (t)
   assert.ok((await readFile(path, "utf8")).includes(roleContractBlock("auditor")));
 });
 
-test("la matriz tiene 6 roles y no conserva los retirados: el planner y los que se fundieron en él los sucede el orchestrator", async (t) => {
+test("la matriz tiene 7 roles y no conserva los retirados: el planner y los que se fundieron en él los sucede el orchestrator", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  assert.equal(ROLE_IDS.length, 6);
+  assert.equal(ROLE_IDS.length, 7);
   assert.equal(ROLE_IDS.includes("planner"), false);
   for (const retired of RETIRED_ROLE_IDS) assert.equal(ROLE_IDS.includes(retired), false, retired);
   // No queda ningún prompt de un rol retirado.

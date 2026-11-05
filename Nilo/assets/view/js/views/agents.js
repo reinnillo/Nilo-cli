@@ -1,6 +1,6 @@
 // «Agentes» (I4, 18.1.0): quién trabajó, en qué y cuánto, en carriles por rol sobre una línea de tiempo.
 
-const ROLE_ORDER = ["orchestrator", "ui-ux", "developer", "auditor", "debugger", "hack"];
+const ROLE_ORDER = ["orchestrator", "explorer", "ui-ux", "developer", "auditor", "debugger", "hack"];
 
 function delegationTarget(delegation) {
   return delegation.unit ?? delegation.block ?? delegation.planning_context ?? "el proyecto";

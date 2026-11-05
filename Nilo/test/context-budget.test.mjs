@@ -35,6 +35,7 @@ const BUDGETS = Object.freeze({
   "role:developer": { max: 7_000, reason: "adaptador + developer.md instalado tras X2: 6423 (13027 al abrir 5.13.0); 6766 en 12.0.0 con la regla del adaptador de preguntar al propietario con opción múltiple y sin tecnicismos (P3)" },
   "role:debugger": { max: 5_900, reason: "adaptador + debugger.md instalado tras X2: 5679 (12283 al abrir 5.13.0)" },
   "role:hack": { max: 4_800, reason: "adaptador + hack.md instalado tras X2: 4578 (11182 al abrir 5.13.0)" },
+  "role:explorer": { max: 4_600, reason: "adaptador + explorer.md: ~4300 en 20.0.0 (E1), el explorador de sólo lectura en Sonnet; el método está en la guía explore, no en el prompt" },
   "role:ui-ux": { max: 5_800, reason: "adaptador + ui-ux.md: 5416 en 14.0.0 (R1), donde el agente UI/UX sustituye al product-designer (3705): diseña e implementa, y el ciclo de código lo remite a developer.md" },
   // Lo que el hook inyecta.
   "next:compact": { max: 1_650, reason: "next compacto con una unit de código en AUDITING (X1) y su guía (X2): 1154; el completo medía 2524. 1349 desde que sin delegación del auditor el paso es delegation:add con sus flags obligatorios y no el claim (#61, 5.20.0). 1572 desde que active lleva placement, initiative_size y actor_role, que la statusline lee de la caché del hook sin recalcular next (SL2, 7.0.0). 1324 en 9.0.0 con in_flight y blocks (S1): crecen con lo que está en curso, no con el árbol, y salen awaiting y active.block_audit" },

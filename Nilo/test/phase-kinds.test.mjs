@@ -18,7 +18,7 @@ import { CODE_UNIT } from "./support/code-cycle.mjs";
  * catálogo se aparta de ella, no si se aparta de sí mismo.
  */
 const TABLE = {
-  exploracion: { roles: ["orchestrator"], kind: "general", deliverable: "report" },
+  exploracion: { roles: ["explorer", "orchestrator"], kind: "general", deliverable: "report" },
   planeacion: { roles: ["orchestrator"], kind: "general", deliverable: "report" },
   diseno: { roles: ["ui-ux", "orchestrator"], kind: "general", deliverable: "report" },
   desarrollo: { roles: ["developer", "ui-ux"], kind: "code", deliverable: "code" },
