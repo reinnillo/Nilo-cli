@@ -1,4 +1,4 @@
-# Nilo 19.0.0
+# Nilo 20.0.0
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 

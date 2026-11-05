@@ -1,5 +1,61 @@
 # Notas de release
 
+## 20.0.0
+
+Menos agentes y el modelo justo. Medido en un proyecto real, el planner era el
+35 % de todo el consumo y el auditor el 23 %: cada subagente arranca sin la
+conversación y vuelve a leer el código, así que el coste crece con cada
+lanzamiento, y la matriz de 14.0.0 pagaba todos en Opus alto o máximo. Es una
+major: se retira un rol, cambian el autor de varios comandos y quién cierra un
+bloque.
+
+**Planifica la sesión principal.** El planner se retira. La sesión del
+orchestrator, la que abre el hook de SessionStart, es la única autoridad de
+planificación: escribe cualquier unit y cualquier árbol (`work:add`,
+`work:update`, `work:remove`, `work:plan:write`), las preguntas del Human-Gate
+(`human-gate:add`) y las decisiones (`decision:record --id UNIT --session-id ID
+--decision TEXT`) de una escalación, un run sin arreglo, una unit bloqueada, un
+seguimiento de auditoría, un árbol por reestructurar o una unit que escribe fuera.
+`next` le da esos pasos a ella y, al planificar, trae la guía nueva
+`nilo guide planning` con lo que sabía el prompt del planner. Desaparece el límite
+de 15.0.0 de una unit suelta en su bloque. Las credenciales del planner en un
+comando de planificación se rechazan (`PLANNING-AUTHORITY-PLANNER-RETIRED`), y
+`claim:planning` y `--planning-context` responden con su sustituto. El
+orchestrator pasa a ser asignable: trabaja en su sesión las units de
+planificación, exploración y entrega, sin delegarlas.
+
+**El auditor, sólo con riesgo alto.** Un bloque sin units de riesgo `high`,
+`critical` o `l5` lo cierra su aceptación: `nilo code:block:accept --block REF`
+con la sesión corre la aceptación de cada unit y las validaciones del proyecto
+por el mismo camino que `code:block:audit`, juzga cada check con la salida real
+del comando y, con todas en PASS, commitea, cierra y despliega igual; un FAIL
+devuelve sólo la culpable a su developer. Con una unit de riesgo alto el bloque
+lo sigue juzgando un auditor, y `code:block:accept` responde
+`BLOCK-NEEDS-AUDITOR`. La regla es una sola y la leen `next`, el claim del
+bloque, el historial y los roles requeridos: una unit de código ya no exige
+auditor por ser de código.
+
+**Exploración en tres.** El rol nuevo `explorer`, de sólo lectura y en Sonnet,
+explora un grupo de dimensiones: infraestructura (topología, despliegue y
+operación), datos y seguridad, y código (arquitectura, pruebas, metodología,
+prácticas e interfaz). `nilo explore` abre tres units en vez de diez, y cada
+dimensión la cubre un solo explorador. Clasificar y aplicar la limpieza
+(`explore:classify`, `explore:apply`) son de la sesión, con `--session-id`.
+
+**Un modelo por rol.** El modelo es del rol y la unit no lo cambia: developer y
+explorer en Sonnet 5.5 medium; orchestrator, auditor, debugger y UI/UX en
+Opus 5.5 high; hack en Opus 5.5 max. Se retiran la bajada por tarea básica y el
+piso del auditor: el perfil nativo fija modelo y esfuerzo, y `delegation:add` ya
+no los pasa al lanzar en Claude Code. La ruta `execution`/`control` sigue
+diciendo cuánto control pide la unit.
+
+**Migración.** `upgrade` lleva al orchestrator las units del planner y al explorer
+las de una fase de exploración, quita el prompt y el perfil nativo del planner,
+archiva en `.Nilo/runtime/legacy-20/` sus claims y sus delegaciones vivas, que ya
+nadie puede cerrar, y reescribe los perfiles nativos con la matriz nueva. Lo que
+el planner tenía a medias lo retoma la sesión con `next`. El rollback del
+`upgrade` lo devuelve como estaba.
+
 ## 19.0.0
 
 Una initiative, un propósito que se publica solo (#91). La initiative es lo que el
