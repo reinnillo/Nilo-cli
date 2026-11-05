@@ -3,7 +3,7 @@ import { withLock } from "#core/lock";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { getWorkItem, validateWorkItem } from "#work/work-items";
-import { UNIT_REMOVE_EVENT, endRunByPlanner, findCodeRun } from "#execution/code-run";
+import { UNIT_REMOVE_EVENT, endRunByPlanning, findCodeRun } from "#execution/code-run";
 import { DELIVERED_STATUSES, isClosed, isOpenStatus } from "#work/unit-states";
 import { candidateWritePaths, dropReservation, liveUnitClaims, reservedChanges, unitReservation } from "#work/reservations";
 import { unitLocation, unitLocations } from "#work/unit-storage";
@@ -137,7 +137,7 @@ export async function removeWorkUnit({ project = ".", id, reason, agentId, claim
       status_when_removed: item.status, run: run ? { run_id: run.run_id, state: run.state, round: run.round } : null, working_tree_changes: changes };
     // El run abierto audita una unit que deja de existir en el plan: se cierra antes de retirarla.
     if (run && !TERMINAL_RUN_STATES.has(run.state)) {
-      await endRunByPlanner({ project: root, id, runId: run.run_id, actor: actor.agent_id, reason: `unit retirada: ${removal.reason}`, event: UNIT_REMOVE_EVENT });
+      await endRunByPlanning({ project: root, id, runId: run.run_id, actor: actor.agent_id, reason: `unit retirada: ${removal.reason}`, event: UNIT_REMOVE_EVENT });
     }
     await dropReservation(root, id);
     // Se relee: cerrar el run mueve el estado de la unit.

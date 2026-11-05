@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths } from "#core/paths";
-import { claimPlanningContext, claimWorkItem, listClaims, releaseClaim } from "#work/claims";
+import { claimWorkItem, listClaims, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
 import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -121,9 +121,18 @@ test("el conflicto de claims dice quién lo tiene y cómo soltarlo, sin revelar 
   assert.ok(!error.message.includes(claim.claim_id));
 });
 
-test("release libera un claim de planificación sin resolverlo como work-item", async (t) => {
+/** Un claim de planificación que dejó 19.x: desde 20.0.0 no se crean, pero uno vivo se lista y se suelta. */
+async function legacyPlanningClaim(root, planningContext) {
+  const claim = { schema_version: "1.2.0", claim_id: `c-${planningContext}`, work_item_id: null, planning_context: planningContext, owner: "planner",
+    role: "planner", write_set: [], acquired_at: new Date().toISOString(), expires_at: new Date(Date.now() + 60_000).toISOString() };
+  await mkdir(harnessPaths(root).claims, { recursive: true });
+  await writeFile(join(harnessPaths(root).claims, `planning-${claim.claim_id}.json`), JSON.stringify(claim), "utf8");
+  return claim;
+}
+
+test("release libera un claim de planificación de 19.x sin resolverlo como work-item", async (t) => {
   const data = await fixture("release-planning-claim"); t.after(data.cleanup);
-  const claim = await claimPlanningContext({ project: data.root, planningContext: "PLANNING", owner: "planner", ttlSeconds: 60 });
+  const claim = await legacyPlanningClaim(data.root, "PLANNING");
   const id = `planning-${claim.claim_id}`;
 
   const released = await releaseClaim({ project: data.root, id, claimId: claim.claim_id, owner: claim.owner });
@@ -133,7 +142,7 @@ test("release libera un claim de planificación sin resolverlo como work-item", 
 
 test("claims expone y release acepta planning_context sin revelar su filename interno", async (t) => {
   const data = await fixture("release-planning-context"); t.after(data.cleanup);
-  const claim = await claimPlanningContext({ project: data.root, planningContext: "INIT-RELEASE", owner: "planner", ttlSeconds: 60 });
+  const claim = await legacyPlanningClaim(data.root, "INIT-RELEASE");
   assert.equal((await listClaims(data.root))[0].release_id, "INIT-RELEASE");
   const released = await releaseClaim({ project: data.root, id: "INIT-RELEASE", claimId: claim.claim_id, owner: claim.owner });
   await access(released.released_path);

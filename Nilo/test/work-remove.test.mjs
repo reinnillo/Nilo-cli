@@ -82,7 +82,7 @@ for (const [status, outcome] of TABLE) {
     assert.equal(found.archived, true, "la unit retirada se lee del historial");
     assert.deepEqual(found.item.removal, result.removal);
     assert.equal(result.removal.reason, REASON);
-    assert.equal(result.removal.agent_id, "test-planner");
+    assert.equal(result.removal.agent_id, "orchestrator");
     assert.equal(result.removal.status_when_removed, status);
     assert.equal(result.removal.run, null);
     assert.deepEqual(result.removal.working_tree_changes, []);

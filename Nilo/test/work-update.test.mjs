@@ -60,7 +60,7 @@ for (const [status, expected] of TABLE) {
       assert.deepEqual(change.fields, [field]);
       assert.deepEqual(change.previous, { [field]: before.item[field] });
       assert.equal(change.status_when_changed, status);
-      assert.equal(change.agent_id, "test-planner");
+      assert.equal(change.agent_id, "orchestrator");
       assert.equal(change.reason, REASON);
       assert.equal(change.run, null);
     });

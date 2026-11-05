@@ -54,13 +54,13 @@ test("tras cada comando de escritura el diario coincide con el almacén, con el 
   assert.deepEqual(await storeDrift(root), []);
   const written = (await journal(root, initiative)).filter((entry) => entry.path === storePath(root, path)).at(-1);
   assert.equal(written.event, "work-update");
-  assert.equal(written.actor, "test-planner");
+  assert.equal(written.actor, "orchestrator");
   await removeAuthorizedUnit({ project: root, id: UNIT, reason: REASON });
   assert.deepEqual(await storeDrift(root), []);
   const removed = (await journal(root, initiative)).filter((entry) => entry.event === "work-remove");
   assert.ok(removed.some((entry) => entry.path === storePath(root, path) && entry.sha256 === null), "la unit sale de queue/ en el diario");
   assert.ok(removed.some((entry) => entry.path.startsWith(`history/${initiative}/units/`) && entry.sha256), "y entra en el histórico");
-  assert.ok(removed.every((entry) => entry.actor === "test-planner"));
+  assert.ok(removed.every((entry) => entry.actor === "orchestrator"));
   await verifyWorkTree({ project: root });
 });
 

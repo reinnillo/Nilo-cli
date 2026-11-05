@@ -127,10 +127,11 @@ export function classifyAudit({ result, blocked, failures, commands, verificatio
  * que no le corresponde. Aquí la clase decide la transición y quién actúa.
  *
  * `gate` es lo que el arnés exige antes de abrir la depuración:
- *   - `role-decision`: la decisión que registra el rol dueño (`actor`: el
- *     planner) con `decision:record`, posterior a la escalación. Sin ella el
- *     debugger no entra: no se le abre un trabajo cuyo bloqueo no es técnico.
- *     Hasta 7.1.2 era `owner-decision` y esperaba al propietario (F1, 8.0.0).
+ *   - `role-decision`: la decisión que registra la sesión del orchestrator
+ *     (`actor`; hasta 19.x, el planner) con `decision:record`, posterior a la
+ *     escalación. Sin ella el debugger no entra: no se le abre un trabajo cuyo
+ *     bloqueo no es técnico. Hasta 7.1.2 era `owner-decision` y esperaba al
+ *     propietario (F1, 8.0.0).
  *   - `configuration`: no bloquea el comando, pero `next` lo anuncia primero,
  *     porque re-auditar sin instalar lo que falta repite el mismo bloqueo.
  *
@@ -140,11 +141,11 @@ export function classifyAudit({ result, blocked, failures, commands, verificatio
 export const RECOVERY_SCHEMA_VERSION = "1.0.0";
 
 const DECISION = Object.freeze({
-  AMBIGUOUS_REQUIREMENT: { route: "planner-decision", actor: "planner",
+  AMBIGUOUS_REQUIREMENT: { route: "planner-decision", actor: "orchestrator",
     reason: "la aceptación o el requisito admite más de una lectura: otro reintento del developer sólo elige una al azar" },
-  ARCHITECTURAL_CONFLICT: { route: "architecture-decision", actor: "planner",
+  ARCHITECTURAL_CONFLICT: { route: "architecture-decision", actor: "orchestrator",
     reason: "el cambio choca con una decisión de arquitectura vigente: no se resuelve dentro de la unit" },
-  CROSS_MODULE_REGRESSION: { route: "scope-decision", actor: "planner",
+  CROSS_MODULE_REGRESSION: { route: "scope-decision", actor: "orchestrator",
     reason: "la regresión cae fuera del alcance de la unit: corregirla exige decidir alcance o abrir otra unit" },
 });
 
@@ -166,7 +167,7 @@ export function recoveryFor(classification, { round, maxRounds, scopeOk = true }
         : debuggerRoute("el presupuesto de rondas se agotó con un fallo local");
     case "SPEC_MISMATCH":
       if (!scopeOk) {
-        return { ...base, action: "escalate", route: "scope-decision", actor: "planner", gate: "role-decision", consumes_round: false,
+        return { ...base, action: "escalate", route: "scope-decision", actor: "orchestrator", gate: "role-decision", consumes_round: false,
           reason: "la corrección ya no cabe en el write-set: ampliar el alcance es decisión de planificación" };
       }
       return budget ? { ...retry, reason: "la desviación de la especificación se corrige dentro del write-set y con presupuesto" }
@@ -189,15 +190,18 @@ export function recoveryFor(classification, { round, maxRounds, scopeOk = true }
  * decisión?" (`next`, `code:run:debug:open`). Una escalación persistida antes de
  * 8.0.0 dice `owner-decision` con actores "planner u owner"; su ruta dice qué rol
  * la decide hoy, así que se lee igual sin reescribir el run. Igual la de 8.x
- * con `architect-decision`: el architect se fundió en el planner (P1, 9.0.0).
+ * con `architect-decision` (el architect se fundió en el planner, P1 de 9.0.0)
+ * y la de 9.x a 19.x con actor `planner`: desde 20.0.0 (P1) todas las decide
+ * la sesión del orchestrator. Los nombres de las rutas son datos persistidos y
+ * no cambian.
  */
 const LEGACY_ROUTES = Object.freeze({ "planner-or-owner-decision": "planner-decision", "architect-decision": "architecture-decision" });
-const ROUTE_ACTORS = Object.freeze({ "planner-decision": "planner", "architecture-decision": "planner", "scope-decision": "planner" });
+const ROUTE_ACTORS = Object.freeze({ "planner-decision": "orchestrator", "architecture-decision": "orchestrator", "scope-decision": "orchestrator" });
 
 export function decisionPolicy(recovery) {
   if (!["role-decision", "owner-decision"].includes(recovery?.gate)) return null;
   const route = LEGACY_ROUTES[recovery.route] ?? recovery.route;
-  return { route, role: ROUTE_ACTORS[route] ?? "planner" };
+  return { route, role: ROUTE_ACTORS[route] ?? "orchestrator" };
 }
 
 /**

@@ -251,10 +251,9 @@ test("en un proyecto vacío, next da el work:add del orchestrator con su sesión
   assert.deepEqual(item.created_by, { agent_id: "orchestrator", session_id: "S-VACIO", planning_context: CONTENIDO.INITIATIVE });
 });
 
-// #67: una sesión ligada a una unit también delega planificación, así que next
-// la usa en vez de pedir otra, y la vía del planner (las alternativas, F1 15.0.0)
-// llega a work:add con ella, escribiendo en cada paso lo que ya sabe.
-test("con sólo una sesión ligada a una unit, la vía del planner delega desde ella y llega a work:add", async (t) => {
+// #67: una sesión ligada a una unit también planifica, así que next la usa en
+// vez de pedir otra; desde 20.0.0 (P1) firma ella el work:add, sin planner.
+test("con sólo una sesión ligada a una unit, next planifica con ella y llega a work:add", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "nilo-next-ligada-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, "ligada");
@@ -272,18 +271,10 @@ test("con sólo una sesión ligada a una unit, la vía del planner delega desde 
   const sessionPath = join(harnessPaths(root).runtime, "agents", "sessions", `${session.session_id}.json`);
   await writeFile(sessionPath, JSON.stringify({ ...JSON.parse(await readFile(sessionPath, "utf8")), work_item_id: "UNIT-CERRADA" }), "utf8");
 
-  const ejecutados = [];
-  for (let paso = 0; paso < 5; paso += 1) {
-    const payload = await nextAction({ project: root });
-    if (payload.open_units) break;
-    const [pendiente] = payload.next.alternatives;
-    assert.doesNotMatch(pendiente, /UUID/, `next dejó sin escribir un valor que el estado ya conoce: ${pendiente}`);
-    if (pendiente.startsWith("nilo delegation:add")) assert.match(pendiente, /--session-id SESION-LIGADA /);
-    const args = rellenar(pendiente);
-    ejecutados.push(args[0]);
-    await cli([...args, "--project", root]);
-  }
-  assert.deepEqual(ejecutados, ["delegation:add", "claim:planning", "work:add"]);
+  const { next } = await nextAction({ project: root });
+  assert.equal(next.command, "nilo work:add --from PATH --session-id SESION-LIGADA");
+  assert.equal(next.prerequisites, undefined, "la sesión ya existe: no hay que delegar ni reclamar nada antes");
+  await cli([...rellenar(next.command), "--project", root]);
   assert.equal((await getWorkItem(root, "iniciativa-n1/U-000")).item.status, "READY");
 });
 
@@ -355,8 +346,8 @@ test("la comprobación de parseo rechaza lo que la CLI no acepta, sin ejecutar n
   assert.deepEqual(checkCliCommand("nilo reclamar --id UNIT").errors, ["Comando desconocido: reclamar"]);
   assert.match(checkCliCommand("nilo claim --id UNIT --owner OWNER --role auditor --prisa 1").errors.join(), /Argumento desconocido: --prisa/);
   assert.match(checkCliCommand("nilo release --id UNIT --claim-id --owner dev").errors.join(), /--claim-id sin valor/);
-  assert.match(checkCliCommand("nilo delegation:add --session-id S --role planner --agent-id P --objective TEXT").errors.join(),
-    /falta una de --id \| --planning-context/);
+  assert.match(checkCliCommand("nilo delegation:add --session-id S --role developer --agent-id P --objective TEXT").errors.join(),
+    /falta una de --id \| --block/);
   assert.deepEqual(checkCliCommand('nilo quality:validation:add --id V --category unit --scope project --command "node --test --watch" --apply').errors, [],
     "un valor entre comillas no se confunde con flags");
 });

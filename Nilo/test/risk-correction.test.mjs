@@ -44,7 +44,7 @@ test("corregir el riesgo anota la correccion en vez de borrar el pasado", async 
   assert.deepEqual(change, next.changes[0]);
   assert.deepEqual(change.fields, ["risk"]);
   assert.deepEqual(change.previous, { risk: "high" });
-  assert.equal(change.agent_id, "test-planner", "la corrige el planner que tiene la autoridad, no el propietario del perfil");
+  assert.equal(change.agent_id, "orchestrator", "la corrige la sesión que planifica, no el propietario del perfil");
   assert.match(change.reason, /se declaro por debajo/);
   assert.equal(change.status_when_changed, "READY");
   assert.ok(Date.parse(change.changed_at));

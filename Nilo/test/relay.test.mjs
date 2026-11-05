@@ -138,7 +138,7 @@ test("el parte de ausencia resume units, commits, decisiones abiertas y paso act
   git(["add", "nuevo.txt"]); git(["commit", "-m", "trabajo sin el propietario"]);
   await updateWorkItem(data.root, "UNIT-RELEVO", { status: "BLOCKED" });
   await addQuestions(data.root, "fixture", [{ header: "Publicar", question: "¿Publicamos ya?", affects: ["UNIT-DECIDIR"],
-    options: [{ label: "Sí", description: "Se publica" }, { label: "No", description: "Se espera" }] }], { source: "planner" });
+    options: [{ label: "Sí", description: "Se publica" }, { label: "No", description: "Se espera" }] }], { source: "orchestrator" });
 
   const report = await absenceReport({ project: data.root });
   assert.deepEqual(report.units, [{ id: "UNIT-RELEVO", from: "READY", to: "BLOCKED" }]);
@@ -182,7 +182,7 @@ test("Stop hace seguir a la sesión con el paso de next mientras haya progreso, 
   await configureAutonomy({ project: data.root, enabled: true });
   // Con todo el trabajo retenido por el Human-Gate, el paso es preguntarlo: para.
   await addQuestions(data.root, "fixture", [{ header: "Seguir", question: "¿Seguimos con la unit?",
-    options: [{ label: "Sí", description: "Se sigue" }, { label: "No", description: "Se para" }] }], { source: "planner" });
+    options: [{ label: "Sí", description: "Se sigue" }, { label: "No", description: "Se para" }] }], { source: "orchestrator" });
   assert.deepEqual(await stop(data.root, OWNER, { cli }), {});
   assert.deepEqual(cli.calls, []);
 

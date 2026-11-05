@@ -8,13 +8,13 @@ import { claimWorkItem } from "#work/claims";
 import { recordHistory } from "#work/history";
 import { readCodeRun } from "#execution/code-run";
 import { ACTORS, UNIT, agotarRondas, claimVivo, delegar, proyecto, soltar, tokens } from "./support/code-cycle.mjs";
-import { decideAsRole } from "./support/planning.mjs";
+import { decideAsOrchestrator } from "./support/planning.mjs";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 
 /**
- * Una unit BLOCKED sin run que la gobierne la decide el planner y, con su
- * decisión registrada después del bloqueo, el rol que la ejecuta la retoma
- * (P2, 9.0.0). `next` lo decía; la tabla de quién reclama desde BLOCKED sólo
+ * Una unit BLOCKED sin run que la gobierne se decide (P2, 9.0.0; desde 20.0.0 la
+ * decide la sesión del orchestrator) y, con la decisión registrada después del
+ * bloqueo, el rol que la ejecuta la retoma. `next` lo decía; la tabla de quién reclama desde BLOCKED sólo
  * admitía al debugger y al orchestrator, y el claim que `next` proponía fallaba
  * siempre. Quien la retoma es quien la reclamaría en READY: el mismo rol, por
  * la misma regla.
@@ -66,18 +66,18 @@ const CASOS = [
 ];
 
 for (const caso of CASOS) {
-  test(`unit BLOCKED ${caso.label}: con la decisión del planner, el claim que propone next se ejecuta y la unit sale de BLOCKED`, async (t) => {
+  test(`unit BLOCKED ${caso.label}: con la decisión de la sesión, el claim que propone next se ejecuta y la unit sale de BLOCKED`, async (t) => {
     const root = await fixture(t, "familia", { risk: caso.risk ?? "medium", assignedRole: caso.assignedRole ?? null });
     await devolverBloqueada(root, caso.executor);
     if (caso.debugger) await devolverBloqueada(root, "debugger", "el bloqueo no es un defecto: espera al propietario");
     assert.equal(await estado(root), "BLOCKED");
 
-    // Sin decisión, el paso es el planner y el ejecutor no puede retomarla.
-    assert.match((await nextAction({ project: root })).next.command, new RegExp(`^nilo delegation:add .*--id ${UNIT} --role planner `));
+    // Sin decisión, el paso es decidir y el ejecutor no puede retomarla.
+    assert.match((await nextAction({ project: root })).next.command, new RegExp(`^nilo decision:record --id ${UNIT} --session-id `));
     await assert.rejects(claimWorkItem({ project: root, id: UNIT, owner: actor(caso.executor), role: caso.executor, ttlSeconds: 900 }),
       /no puede reclamar .* desde BLOCKED/);
 
-    await decideAsRole(root, UNIT, "planner", "El propietario hizo la prueba y la dio por buena: la unit se cierra");
+    await decideAsOrchestrator(root, UNIT, "El propietario hizo la prueba y la dio por buena: la unit se cierra");
     const claim = await claimPropuesto(root, caso.executor);
     assert.equal(claim.previous_status, "BLOCKED");
     assert.equal(await estado(root), "IN_PROGRESS");
@@ -89,18 +89,18 @@ for (const caso of CASOS) {
 
 test("unit BLOCKED: una decisión anterior al bloqueo responde a otra pregunta y no la reabre", async (t) => {
   const root = await fixture(t, "decision-previa", { assignedRole: "planner" });
-  await decideAsRole(root, UNIT, "planner", "Decisión sobre el alcance, anterior al bloqueo");
+  await decideAsOrchestrator(root, UNIT, "Decisión sobre el alcance, anterior al bloqueo");
   await new Promise((resolve) => setTimeout(resolve, 5));
   await devolverBloqueada(root, "planner");
   await assert.rejects(claimWorkItem({ project: root, id: UNIT, owner: ACTORS.planner, role: "planner", ttlSeconds: 900 }),
     /no puede reclamar .* desde BLOCKED/);
-  assert.match((await nextAction({ project: root })).next.command, /^nilo (delegation:add|decision:record) .*--role planner /, "sigue esperando la decisión del planner");
+  assert.match((await nextAction({ project: root })).next.command, new RegExp(`^nilo decision:record --id ${UNIT} --session-id `), "sigue esperando la decisión");
 });
 
 test("unit BLOCKED con la decisión: sólo la reclama quien la reclamaría en READY, además del debugger", async (t) => {
   const root = await fixture(t, "otros-roles", { assignedRole: "planner" });
   await devolverBloqueada(root, "planner");
-  await decideAsRole(root, UNIT, "planner", "El propietario resolvió lo que faltaba: sigue el planner");
+  await decideAsOrchestrator(root, UNIT, "El propietario resolvió lo que faltaba: sigue el planner");
   for (const role of ["developer", "auditor", "ui-ux"]) {
     await assert.rejects(claimWorkItem({ project: root, id: UNIT, owner: actor(role), role, ttlSeconds: 900 }),
       /no puede reclamar .* desde BLOCKED/, `${role} no ejecuta una unit asignada al planner`);
@@ -115,7 +115,7 @@ test("unit de código BLOCKED por su run: la decisión no abre el claim del deve
   await soltar(root);
   assert.equal((await readCodeRun(root, UNIT)).state, "ESCALATED");
   assert.equal(await estado(root), "BLOCKED");
-  await decideAsRole(root, UNIT, "planner", "El contrato se mantiene: que el debugger lo diagnostique");
+  await decideAsOrchestrator(root, UNIT, "El contrato se mantiene: que el debugger lo diagnostique");
   await assert.rejects(claimWorkItem({ project: root, id: UNIT, owner: ACTORS.developer, role: "developer", ttlSeconds: 900 }),
     /no puede reclamar .* desde BLOCKED/);
 });

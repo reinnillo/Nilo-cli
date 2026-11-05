@@ -10,7 +10,7 @@ import { RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS } from "#agents/ro
 import { roleBrief } from "#agents/briefs";
 import { claimWorkItem } from "#work/claims";
 import { recordHistory } from "#work/history";
-import { recordRoleDecision } from "#work/role-decision";
+import { recordDecision } from "#work/role-decision";
 import { getWorkItem } from "#work/work-items";
 import { unitLocations } from "#work/unit-storage";
 import { decisionPolicy, recoveryFor } from "#execution/failure-taxonomy";
@@ -52,7 +52,7 @@ test("toda entrada que recibe un rol rechaza cada rol retirado y nombra a su suc
     await assert.rejects(claimWorkItem({ project: data.root, id: "UNIT-R", owner: "a1", role, ttlSeconds: 60 }), retired(role), `claim ${role}`);
     await assert.rejects(recordHistory({ project: data.root, id: "UNIT-R", role, outcome: "COMPLETED", runId: `r-${role}`, agentId: "a1",
       reason: "entrega", evidence: [] }), retired(role), `history:record ${role}`);
-    await assert.rejects(recordRoleDecision({ project: data.root, id: "UNIT-R", role, agentId: "a1", delegationId: "d1",
+    await assert.rejects(recordDecision({ project: data.root, id: "UNIT-R", role, agentId: "a1", delegationId: "d1",
       decision: "una decisión con motivo suficiente" }), retired(role), `decision:record ${role}`);
     await assert.rejects(roleBrief({ project: data.root, role, id: "UNIT-R" }), retired(role), `brief ${role}`);
     await assert.rejects(addAuthorizedWorkItem({ project: data.root, id: `UNIT-${role.toUpperCase()}`, goal: "Unit asignada a un rol retirado",
@@ -66,12 +66,14 @@ test("toda entrada que recibe un rol rechaza cada rol retirado y nombra a su suc
   }
 });
 
-test("una escalación de arquitectura la decide el planner, también la persistida con la ruta del architect", () => {
+// Desde 20.0.0 (P1) las decide la sesión del orchestrator: también las persistidas con el actor del architect (8.x) o del planner (9.x a 19.x).
+test("una escalación de arquitectura la decide la sesión, también la persistida con la ruta del architect o el actor del planner", () => {
   const recovery = recoveryFor({ class: "ARCHITECTURAL_CONFLICT" }, { round: 1, maxRounds: 3 });
-  assert.equal(recovery.actor, "planner");
-  assert.deepEqual(decisionPolicy(recovery), { route: "architecture-decision", role: "planner" });
-  // Escrita por 8.x: se lee igual sin reescribir el run.
-  assert.deepEqual(decisionPolicy({ ...recovery, route: "architect-decision", actor: "architect" }), { route: "architecture-decision", role: "planner" });
+  assert.equal(recovery.actor, "orchestrator");
+  assert.deepEqual(decisionPolicy(recovery), { route: "architecture-decision", role: "orchestrator" });
+  // Escrita por 8.x y por 9.x-19.x: se lee igual sin reescribir el run.
+  assert.deepEqual(decisionPolicy({ ...recovery, route: "architect-decision", actor: "architect" }), { route: "architecture-decision", role: "orchestrator" });
+  assert.deepEqual(decisionPolicy({ ...recovery, actor: "planner" }), { route: "architecture-decision", role: "orchestrator" });
 });
 
 test("upgrade reasigna al planner, quita el prompt y el perfil generado del architect y conserva el perfil ajeno", async (t) => {

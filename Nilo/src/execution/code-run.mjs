@@ -109,12 +109,12 @@ export const ESCALATE_PLANNER_EVENT = "escalate-planner";
  * Las otras salidas fuera de LEGAL_TRANSITIONS, por la misma razón: el run
  * congela el contrato de la unit al abrirse, y el planner lo deja sin vigencia
  * al enmendarlo (#70) o al retirar la unit (`work:remove`, 10.0.0). Sólo las
- * emite `endRunByPlanner`, y ningún otro evento gana con ellas una salida a
+ * emite `endRunByPlanning`, y ningún otro evento gana con ellas una salida a
  * FAILED desde un estado abierto.
  */
 export const CONTRACT_AMEND_EVENT = "contract-amend";
 export const UNIT_REMOVE_EVENT = "unit-remove";
-const PLANNER_END_EVENTS = new Set([CONTRACT_AMEND_EVENT, UNIT_REMOVE_EVENT]);
+const PLANNING_END_EVENTS = new Set([CONTRACT_AMEND_EVENT, UNIT_REMOVE_EVENT]);
 
 const MAX_OUTPUT = 65_536;
 const MAX_READ_FILES = 500;
@@ -1717,8 +1717,8 @@ export async function openDebuggingTask({ project = ".", id, claimId = null, rea
       const { item } = await getWorkItem(root, current.unit_id);
       if (!decisionRecorded(item, current.escalation.created_at)) {
         throw new Error(`CODE-RUN-DECISION-REQUIRED: ${current.unit_id} escaló por ${recovery.class} (${policy.route}); `
-          + `${recovery.reason}. Antes de abrir la depuración, el ${policy.role} delegado registra su decisión: `
-          + `nilo decision:record --id ${current.unit_id} --role ${policy.role} --agent-id ID --delegation-id UUID --decision TEXT`);
+          + `${recovery.reason}. Antes de abrir la depuración, la sesión del orchestrator registra su decisión: `
+          + `nilo decision:record --id ${current.unit_id} --session-id SESSION --decision TEXT`);
       }
     }
     const requester = await debugRequester(paths, current.unit_id, claimId);
@@ -1726,7 +1726,7 @@ export async function openDebuggingTask({ project = ".", id, claimId = null, rea
     const why = escalated ? (usefulText(reason, 12) ? reason.trim() : "presupuesto de rondas agotado") : reason.trim();
     if (debugSessions(current) >= MAX_DEBUG_SESSIONS) {
       applyTransition(current, "debug-exhausted", { actor: requester.role,
-        reason: `${MAX_DEBUG_SESSIONS} sesiones del debugger gastadas; decide el planner. Pedido: ${why}` });
+        reason: `${MAX_DEBUG_SESSIONS} sesiones del debugger gastadas; decide la sesión del orchestrator. Pedido: ${why}` });
       current.escalation = { ...buildEscalation(current), recovery: current.escalation?.recovery ?? null };
       log({ event: "debug-exhausted", agent: requester.role, result: "FAILED" });
       return current;
@@ -1785,9 +1785,9 @@ function assertScopeAuthorization(authorization) {
  * éste (#65). `runId` es el run que vio quien enmienda: si otro lo cambió
  * entretanto, no se cierra uno que no se evaluó.
  */
-/** El planner termina un run abierto (FAILED) con `event`: el contrato cambió (`contractSha256`, el nuevo) o la unit se retiró. */
-export async function endRunByPlanner({ project = ".", id, runId, actor, reason, event, contractSha256 = null } = {}) {
-  if (!PLANNER_END_EVENTS.has(event)) throw new Error(`CODE-RUN-EVENT-INVALID: el planner no termina un run con ${event}`);
+/** Quien planifica (la sesión del orchestrator) termina un run abierto (FAILED) con `event`: el contrato cambió (`contractSha256`, el nuevo) o la unit se retiró. */
+export async function endRunByPlanning({ project = ".", id, runId, actor, reason, event, contractSha256 = null } = {}) {
+  if (!PLANNING_END_EVENTS.has(event)) throw new Error(`CODE-RUN-EVENT-INVALID: la planificación no termina un run con ${event}`);
   const document = await mutateRun(project, id, async ({ document, log }) => {
     if (document.run_id !== runId) throw new Error(`CODE-RUN-CHANGED: el run de ${id} ya no es ${runId}`);
     if (TERMINAL_STATES.includes(document.state)) throw new Error(`CODE-RUN-STATE-INVALID: el run de ${id} ya terminó en ${document.state}`);
@@ -1796,7 +1796,7 @@ export async function endRunByPlanner({ project = ".", id, runId, actor, reason,
       ...(contractSha256 ? { contract_sha256: contractSha256 } : {}), nilo_version: VERSION, at });
     document.state = "FAILED";
     document.updated_at = at;
-    log({ event, agent: "planner", agentId: actor, result: "FAILED" });
+    log({ event, agent: "orchestrator", agentId: actor, result: "FAILED" });
     return document;
   });
   await synchronizeUnitToRun(await resolveProject(project), document);

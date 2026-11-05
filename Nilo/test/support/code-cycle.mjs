@@ -10,8 +10,8 @@ import { blockOf } from "#work/blocks";
 import { getWorkItem } from "#work/work-items";
 import { DEFAULT_MAX_ROUNDS, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { recordRoleOutcome } from "#work/history";
-import { recordRoleDecision } from "#work/role-decision";
-import { addAuthorizedWorkItem } from "./planning.mjs";
+import { recordDecision } from "#work/role-decision";
+import { addAuthorizedWorkItem, planningSession } from "./planning.mjs";
 
 /**
  * Ciclo de código de una unit construido por la API pública, con los actores y
@@ -179,10 +179,10 @@ export async function ejecutar(root, command) {
     return recordDebuggerRound({ project: root, id: flags.id, agentId: claim.owner, claimId: claim.claim_id,
       delegationId: await delegar(root, claim.owner, "debugger", unit), diagnosis: DIAGNOSIS, outcome: flags.outcome.split("|")[0] });
   }
-  // El planner decide con su delegación abierta; mantener el contrato es la decisión que deja seguir el ciclo.
+  // La sesión decide (P1, 20.0.0); mantener el contrato es la decisión que deja seguir el ciclo.
   if (name === "decision:record") {
-    return recordRoleDecision({ project: root, id: flags.id, role: flags.role, agentId: flags["agent-id"], delegationId: flags["delegation-id"],
-      decision: "Se mantiene el contrato: el diagnóstico apunta a la implementación, no a la unit" });
+    const sessionId = flags["session-id"] === "SESSION" ? await planningSession(root) : flags["session-id"];
+    return recordDecision({ project: root, id: flags.id, sessionId, decision: "Se mantiene el contrato: el diagnóstico apunta a la implementación, no a la unit" });
   }
   if (name === "history:record") {
     // El auditor juzga y el hack prueba sin write_set: ninguno entrega contenido.

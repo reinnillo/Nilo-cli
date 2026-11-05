@@ -35,12 +35,12 @@ import { writeExplorationReport } from "#knowledge/exploration-report";
 import { annotateExplorationFinding, listExplorationFindings, readExplorationFinding, recordExplorationFinding } from "#knowledge/findings-ledger";
 import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { inspectEnvironment } from "#install/environment";
-import { claimBlock, claimHook, claimPlanningContext, claimWorkItem, listClaims, releaseAgentClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
+import { claimBlock, claimHook, claimWorkItem, listClaims, releaseAgentClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
 import { generateCurrent, renderCurrentHandoff, writeHandoff } from "#work/handoff";
 import { recordRoleOutcome } from "#work/history";
 import { readHistory } from "#work/history-store";
 import { answerHumanGate, declareQuestions, listHumanGates } from "#work/human-gate";
-import { recordRoleDecision } from "#work/role-decision";
+import { recordDecision } from "#work/role-decision";
 import { collectMetrics } from "#runtime/metrics";
 import { acceptFindingLimitation, createFinding, listFindings, resolveFinding, verifyFindings } from "#governance/findings";
 import { addQualityValidation, listQualityValidations, removeQualityValidation } from "#quality/quality-validations";
@@ -228,7 +228,7 @@ Uso:
   nilo ui:paths [--path PATTERN ...] [--project PATH]
     Rutas de interfaz (config.ui.paths): sin --path las lee; con --path las fija. Sólo el agente UI/UX las
     escribe: work:add y work:update rechazan una unit de otro rol que las toque, y el gate de escritura la edición.
-  nilo work:add --from FILE --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--dry-run] [--project PATH]
+  nilo work:add --from FILE --session-id ID [--dry-run] [--project PATH]
     La unit en un JSON del proyecto: goal, kind, risk, deliverable, placement {initiative, phase, block},
     depends_on, security y, con kind=code, code_unit sin id (objeto o ruta) y execution_profile {deterministic,
     ambiguity, architecture_dependency, justification}. Cada nivel de placement es el numero de un nodo existente
@@ -237,12 +237,10 @@ Uso:
     numeros de los nodos nuevos, y la salida los devuelve (ref, path). Con kind=code, read_set,
     write_set, acceptance, tests y assigned_role se derivan del code_unit; si vienen, deben coincidir. Valida todo y
     devuelve todos los errores juntos (WORK-ADD-INVALID), cada uno con su campo y un ejemplo. --dry-run no escribe.
-  nilo work:add --from FILE --session-id ID [--dry-run] [--project PATH]
-    El orchestrator escribe la unit de un pedido de una sola unit, sin delegar al planner, con su sesion como
-    autoridad (el hook completa --session-id). La unit va sola en un bloque nuevo (PLANNING-AUTHORITY-ORCHESTRATOR-BLOCK)
-    y la initiative no puede tener otra unit suelta abierta suya (PLANNING-AUTHORITY-ORCHESTRATOR-SECOND): un pedido
-    de mas de una unit es un arbol y lo planifica el planner. created_by guarda la sesion en vez de la delegacion.
-  nilo work:add --goal TEXT --kind general|code --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT --initiative SLUG [--initiative-purpose TEXT --initiative-release TEXT] [--phase P-000|--phase-title TEXT --phase-kind KIND --phase-deliverable TEXT --phase-exit-criteria TEXT] [--block B-000|--block-title TEXT --block-scope PATH...] [--risk LEVEL] [--read PATH] [--write PATH]
+    Planifica la sesion del orchestrator, con su sesion como autoridad (el hook completa --session-id): cualquier
+    unit de cualquier initiative. created_by guarda la sesion. --agent-id, --claim-id, --delegation-id y
+    --planning-context ya no planifican (PLANNING-AUTHORITY-PLANNER-RETIRED).
+  nilo work:add --goal TEXT --kind general|code --session-id ID --initiative SLUG [--initiative-purpose TEXT --initiative-release TEXT] [--phase P-000|--phase-title TEXT --phase-kind KIND --phase-deliverable TEXT --phase-exit-criteria TEXT] [--block B-000|--block-title TEXT --block-scope PATH...] [--risk LEVEL] [--read PATH] [--write PATH]
     Ubicacion obligatoria del modelo: --initiative y, por nivel, el numero de un nodo existente (--phase P-000)
     o uno nuevo con su titulo (--phase-title TEXT). Una initiative nueva declara el unico problema que resuelve
     (--initiative-purpose) y que ve el propietario en produccion cuando termina, sin las demas (--initiative-release);
@@ -266,7 +264,7 @@ Uso:
       leido. kind=code no admite deliverable=report: un informe no se audita
       ejecutando acceptance.test_command.
     Perfil de ejecucion (obligatorio con --kind code): el arnes deriva archivos, modulos, comando y ruta del
-    code_unit; el planner declara solo lo semantico, con justificacion.
+    code_unit; quien planifica declara solo lo semantico, con justificacion.
     [--deterministic true|false --ambiguity low|medium|high --architecture-dependency true|false]
     [--profile-justification TEXT]
       Rutina (execution) solo si el codigo es acotado (<= 3 archivos, un modulo), su aceptacion es un comando,
@@ -281,8 +279,8 @@ Uso:
     Lista las units que todavia no viven en una fase y un bloque reales.
   nilo work:review [--project PATH]
   nilo work:definition-report [--project PATH]
-  nilo work:update --id ID --from FILE --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID [--planning-context CONTEXT] [--project PATH]
-    Cambia una unit abierta con la autoridad de planner de su initiative. FILE trae sólo los campos que cambian, con la
+  nilo work:update --id ID --from FILE --reason TEXT --session-id ID [--project PATH]
+    Cambia una unit abierta con la sesion del orchestrator. FILE trae sólo los campos que cambian, con la
     forma de work:add --from: goal; en kind=code, code_unit (objeto o ruta; alcance, aceptación y tests se derivan de él)
     y execution_profile {deterministic, ambiguity, architecture_dependency, justification}; en kind=general, read_set,
     write_set, acceptance, tests y assigned_role; risk (bajarlo exige que el alcance lo sostenga), deliverable, security,
@@ -292,10 +290,8 @@ Uso:
     Identidad (id, kind, created_*) y lo que escribe Nilo (status, relations, decisions, changes) se rechazan con
     WORK-UPDATE-FIELD. Cada cambio deja una entrada en changes[]: campos, valores anteriores, razón, agente y run. Si
     cambia el contrato con el run abierto, lo cierra FAILED (contract-amend): audita el contrato anterior. Después: nilo code:run:start.
-  nilo work:update --id ID --from FILE --reason TEXT --session-id ID [--project PATH]
-    El orchestrator cambia una unit suelta que escribio el (created_by con session_id); moverla la deja sola en su bloque.
-  nilo work:remove --id ID --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID [--planning-context CONTEXT] [--project PATH]
-    Retira una unit sin trabajo entregado (READY, BLOCKED o IN_PROGRESS) con la autoridad de planner de su initiative.
+  nilo work:remove --id ID --reason TEXT --session-id ID [--project PATH]
+    Retira una unit sin trabajo entregado (READY, BLOCKED o IN_PROGRESS) con la sesion del orchestrator.
     Queda REMOVED con su constancia (removal: razón, agente, estado, run), sale del árbol (un bloque vacío desaparece) y se
     conserva en .Nilo/work/history con su run, hallazgos e historia; su número no se reutiliza. Un run abierto se cierra
     FAILED (unit-remove) y la reserva se suelta; las rutas de la reserva con cambios sin commitear se listan y no se
@@ -303,10 +299,8 @@ Uso:
     sostiene: unit abierta que depende de ella, hallazgo o seguimiento abierto que la nombra, pregunta pendiente del
     Human-Gate que la nombra en affects (o sobre toda la initiative, si es su última unit), claim vivo o delegación
     DISPATCHED. WORK-REMOVE-REFERENCED lista cada una con su remedio; nada se quita en cascada.
-  nilo work:remove --id ID --reason TEXT --session-id ID [--project PATH]
-    El orchestrator retira una unit suelta que escribio el; la constancia guarda su sesion en vez de la delegacion.
   nilo work:plan [--project PATH]
-  nilo work:plan:write --plan FILE --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
+  nilo work:plan:write --plan FILE --session-id ID [--project PATH]
     FILE es un manifiesto work-plan 2.0.0 completo, con initiatives[] y el árbol inline; Nilo escribe initiative.json y deja work-plan.json 3.0.0 con IDs.
   nilo work:reconcile [--project PATH] [--apply]
     Diagnostica cola, manifiesto, árboles e índice. Sin --apply no escribe;
@@ -323,12 +317,11 @@ Uso:
   nilo claim --block INITIATIVE/B-000 --owner OWNER --role auditor [--ttl SECONDS]
     Toma entero un bloque que se audita por bloque: un claim de auditor con el mismo claim_id en cada unit sin
     cerrar, o ninguno (BLOCK-CLAIM-REFUSED nombra la unit y el motivo). Quien entregó parte de una no lo toma.
-  nilo claim:planning --planning-context CONTEXT --owner PLANNER [--ttl SECONDS] [--project PATH]
   nilo release --id ID --claim-id UUID --owner OWNER
   nilo release --block INITIATIVE/B-000 --claim-id UUID --owner OWNER
-    ID es work-item id; para claim:planning usa planning_context (visible como release_id en nilo claims).
+    ID es work-item id.
   nilo claims [--project PATH]
-  nilo human-gate:add --initiative ID --from FILE --agent-id ID --claim-id UUID --delegation-id UUID [--planning-context CONTEXT] [--project PATH]
+  nilo human-gate:add --initiative ID --from FILE --session-id ID [--project PATH]
     Añade preguntas al Human-Gate de la initiative: lo unico que Nilo pregunta al propietario, en lote y
     por adelantado, con la herramienta de opcion multiple. FILE es {"questions":[...]} con, por pregunta,
     header (<=12), question (termina en ?), options [{label, description}] (2-4), recommended,
@@ -346,7 +339,7 @@ Uso:
     pregunta en AskUserQuestion, id en request_user_input), o {"answers": {...}, "annotations": {...}}; una
     pregunta que no esta pendiente invalida el fichero entero. Una respuesta que no es una opcion se guarda
     como texto propio.
-  nilo decision:record --id ID --role planner --agent-id ID --delegation-id UUID --decision TEXT [--project PATH]
+  nilo decision:record --id ID --session-id ID --decision TEXT [--project PATH]
     El planner delegado registra su decision sobre una escalacion: requisito ambiguo, alcance o conflicto de
     arquitectura. Su autoridad es la delegacion abierta del orchestrator sobre esa
     unit. Con ella, code:run:debug:open admite la escalacion; en las de contrato, el planner la aplica antes
@@ -367,14 +360,14 @@ Uso:
   nilo quality:validation:remove --id ID --apply
   nilo quality:doctor [--project PATH]
   nilo credentials:hook [--project PATH]
-    Uso interno del hook PreToolUse de Bash: completa --agent-id, --claim-id, --delegation-id y
-    --planning-context de un comando de Nilo desde el claim vivo del agent_id que llama (y el --session-id de
-    delegation:add en la sesión principal). Sólo flags ausentes, nunca un comando que no es de Nilo.
+    Uso interno del hook PreToolUse de Bash: completa --agent-id, --claim-id y --delegation-id de un comando de
+    Nilo desde el claim vivo del agent_id que llama (y el --session-id de los comandos que firma la sesión
+    principal). Sólo flags ausentes, nunca un comando que no es de Nilo.
   nilo session:hook [--host claude|codex] [--project PATH]
     Uso interno del hook de SessionStart: abre la sesión del orchestrator con el session_id de la entrada
     (idempotente al reanudar, tras /clear o al compactar) y le dice su --session-id.
   nilo session:list [--project PATH]
-  nilo delegation:add --session-id ID (--id WORK|--planning-context CONTEXT|--block INITIATIVE/B-000) --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
+  nilo delegation:add --session-id ID (--id WORK|--block INITIATIVE/B-000) --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
     [--model ID]
     --model debe coincidir con el modelo que el perfil del rol declara para el proveedor de la sesión;
     si se omite se registra el del perfil, y si contradice se rechaza con DELEGATION-MODEL-MISMATCH.
@@ -565,7 +558,7 @@ const PROJECT_VALIDATIONS = "las validaciones que el proyecto registró (nilo qu
 const NATIVE_SKILLS = "las skills son del proveedor (las de Claude Code o Codex, en sus carpetas) y Nilo no las registra, aprueba ni instala";
 const NATIVE_MEMORY = "el catálogo de conocimiento era un registro paralelo a la memoria nativa del proveedor y ningún paso del flujo lo leía: "
   + "lo durable del proyecto va en su documentación (.Nilo/docs) y en la memoria del proveedor";
-const WORK_UPDATE = "una unit se cambia, campo a campo y con una sola constancia, con nilo work:update --id ID --from FILE --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID";
+const WORK_UPDATE = "una unit se cambia, campo a campo y con una sola constancia, con nilo work:update --id ID --from FILE --reason TEXT --session-id ID";
 
 const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "await:owner": "lo que sólo decide el propietario es una pregunta del Human-Gate de la initiative: nilo human-gate:add --initiative ID --from FILE",
@@ -674,6 +667,10 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   ...Object.fromEntries(["project:explore", "docs:ensure", "--docs-profile", "--record"].map((name) => [name,
     "leer manifiestos y sembrar plantillas de documentos afirmaba lo que dicen los ficheros: la exploración prueba lo que corre "
       + "(nilo explore, con sondas de sólo lectura y hallazgos con evidencia) y deja EXPLORACION.md generado de lo probado"])),
+}, "20.0.0": {
+  ...Object.fromEntries(["claim:planning", "--planning-context"].map((name) => [name,
+    "el planner se retiró: planifica la sesión del orchestrator con su --session-id (work:add, work:update, work:remove, "
+      + "work:plan:write, human-gate:add), sin claim de contexto ni delegación"])),
 } });
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
@@ -716,7 +713,6 @@ function parseArgs(args) {
     else if (arg === "--request") options.request = args[++index];
     else if (arg === "--finding") (options.findings ??= []).push(args[++index]);
     else if (arg === "--delegation-id") options.delegationId = args[++index];
-    else if (arg === "--planning-context") options.planningContext = args[++index];
     else if (arg === "--initiative") options.initiativeId = args[++index];
     else if (arg === "--initiative-purpose") options.initiativePurpose = args[++index];
     else if (arg === "--initiative-release") options.initiativeRelease = args[++index];
@@ -814,6 +810,7 @@ function parseArgs(args) {
     else if (arg === "--repo") options.repo = args[++index];
     else if (arg === "--image" || arg === "--extra-mount" || arg === "--scratch") throw retired(arg);
     else if (arg === "--rebuild" || arg === "--max-files" || arg === "--max-file-bytes" || arg === "--limit") throw retired(arg);
+    else if (arg === "--planning-context") throw retired(arg);
     else if (arg === "--budget") options.budget = Number(args[++index]);
     else if (POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--") && options.positional === undefined) options.positional = arg;
     else throw new Error(`Argumento desconocido: ${arg}`);
@@ -1276,8 +1273,7 @@ export async function runCli(args) {
     // El code_unit puede venir como ruta a su JSON: se lee con las mismas reglas.
     const codeUnit = typeof spec?.code_unit === "string" ? await readProjectJson(options.project, spec.code_unit, "code_unit") : undefined;
     const item = await addWorkItemFromSpec({ project: options.project, spec, source: options.from, codeUnit, dryRun: options.dryRun,
-      agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext,
-      sessionId: options.sessionId });
+      agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, sessionId: options.sessionId });
     if (!options.dryRun) await generateCurrent(options.project);
     printJson(item);
     return;
@@ -1319,8 +1315,7 @@ export async function runCli(args) {
     // Como en work:add --from, el code_unit puede venir como ruta a su JSON.
     if (typeof spec?.code_unit === "string") spec.code_unit = await readProjectJson(options.project, spec.code_unit, "code_unit");
     const result = await updateWorkUnit({ project: options.project, id: options.id, spec, reason: options.reason,
-      agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext,
-      sessionId: options.sessionId });
+      agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, sessionId: options.sessionId });
     await generateCurrent(options.project);
     printJson(result);
     return;
@@ -1328,8 +1323,7 @@ export async function runCli(args) {
 
   if (command === "work:remove") {
     const result = await removeWorkUnit({ project: options.project, id: options.id, reason: options.reason,
-      agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext,
-      sessionId: options.sessionId });
+      agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, sessionId: options.sessionId });
     await generateCurrent(options.project);
     printJson(result);
     return;
@@ -1374,8 +1368,6 @@ export async function runCli(args) {
     return;
   }
 
-  if (command === "claim:planning") { printJson(await claimPlanningContext(options)); return; }
-
   if (command === "release") {
     const result = options.block ? await releaseBlockClaim(options) : await releaseClaim(options);
     await generateCurrent(options.project);
@@ -1387,8 +1379,8 @@ export async function runCli(args) {
     if (options.from === undefined) throw new Error("HUMAN-GATE-QUESTION-INVALID: human-gate:add exige --from FILE con las preguntas");
     const input = await readProjectJson(options.project, options.from, "--from");
     printJson(await declareQuestions({ project: options.project, initiative: options.initiativeId, id: options.id,
-      questions: Array.isArray(input) ? input : input?.questions, agentId: options.agentId, claimId: options.claimId,
-      delegationId: options.delegationId, planningContext: options.planningContext, owner: options.owner }));
+      questions: Array.isArray(input) ? input : input?.questions, sessionId: options.sessionId, agentId: options.agentId, claimId: options.claimId,
+      delegationId: options.delegationId, owner: options.owner }));
     return;
   }
 
@@ -1407,8 +1399,8 @@ export async function runCli(args) {
   }
 
   if (command === "decision:record") {
-    printJson(await recordRoleDecision({ project: options.project, id: options.id, role: options.role,
-      agentId: options.agentId, delegationId: options.delegationId, decision: options.decision }));
+    printJson(await recordDecision({ project: options.project, id: options.id, sessionId: options.sessionId, role: options.role,
+      agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, decision: options.decision }));
     return;
   }
 

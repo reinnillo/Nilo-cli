@@ -5,7 +5,7 @@ import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/pa
 import { listWorkItems } from "#work/work-items";
 import { archivedUnitLocations, assertInitiativeAvailable, moveUnit, removeQueueInitiative, removeUnitFile, unitFiles, unitLocations, writeTree,
   writeUnit } from "#work/unit-storage";
-import { requirePlanningAuthority } from "#work/planning-authority";
+import { planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { assertInitiativeTree, placeCommand, initiativeTreeErrors, mergedSequences, numberInitiativeTree, readArchivedTree, readInitiativeTree,
   treeBlocks, treeUnits } from "#work/unit-placement";
 import { NODE_DECLARATIONS, RESTRUCTURE_MARK, isMarkedForRestructure } from "#work/phase-kinds";
@@ -647,7 +647,7 @@ export async function readWorkPlan(project = ".") {
   return loadManifestPlan(paths, items);
 }
 
-export async function writeWorkPlan({ project = ".", plan, agentId, claimId, delegationId, planningContext }) {
+export async function writeWorkPlan({ project = ".", plan, sessionId, ...credentials }) {
   const root = await resolveProject(project); const paths = harnessPaths(root);
   // Nilo numera los nodos nuevos y rechaza un id que no asignó (7.0.0).
   const numbered = { ...assertObject(plan, "work-plan"), initiatives: [] };
@@ -671,8 +671,9 @@ export async function writeWorkPlan({ project = ".", plan, agentId, claimId, del
     const indexed = (await exists(paths.workPlan)) ? JSON.parse(await readFile(paths.workPlan, "utf8")).initiatives ?? [] : [];
     return [...changed, ...indexed.filter((id) => !kept.has(id))];
   };
-  await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, touches: touched });
-  // El planner escribe el árbol entero: sin bloques de una unit (A3, 9.0.0).
+  const authority = await requirePlanningAuthority(root, { ...credentials, sessionId, touches: touched });
+  const actor = planningActor(authority).agent_id;
+  // La sesión escribe el árbol entero: sin bloques de una unit (A3, 9.0.0).
   const normalized = validateWorkPlan(numbered, await listWorkItems(root));
   const locations = await unitLocations(root);
   for (const row of rows(normalized)) {
@@ -692,7 +693,7 @@ export async function writeWorkPlan({ project = ".", plan, agentId, claimId, del
   await assertStoreIntegrity(root, { initiatives: normalized.initiatives.map((initiative) => initiative.id) });
   for (const initiative of normalized.initiatives) {
     const path = join(paths.work, "queue", initiative.id, "initiative.json");
-    await writeTree(root, path, initiative, { event: "work-plan-write", actor: agentId });
+    await writeTree(root, path, initiative, { event: "work-plan-write", actor });
   }
   await writeManagedJson(paths.workPlan, { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0",
     initiatives: normalized.initiatives.map((initiative) => initiative.id) });

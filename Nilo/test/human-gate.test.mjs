@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { addAuthorizedWorkItem, declareHumanGateAsPlanner } from "./support/planning.mjs";
 
 const INITIATIVE = "fixture";
-const PLANNER = { source: "planner", openedBy: { role: "planner", agent_id: "planner-1" } };
+const PLANNER = { source: "orchestrator", openedBy: { role: "orchestrator", agent_id: "orchestrator" } };
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-human-gate-"));
@@ -52,7 +52,7 @@ test("una pregunta válida queda en el gate de su initiative, numerada y pendien
   assert.equal(question.needed_before, "work", "por defecto retiene el trabajo de lo que afecta");
   assert.equal(question.multi_select, false);
   assert.deepEqual(question.opened_by, PLANNER.openedBy);
-  assert.equal(question.source, "planner");
+  assert.equal(question.source, "orchestrator");
   assert.equal(question.answer, null);
   assert.equal(pendingQuestions(gate).length, 1);
   // La siguiente sigue la numeración, también en otra llamada.
@@ -137,17 +137,17 @@ test("al archivar la initiative entera, su gate se conserva en el historial", as
   assert.equal(archived.questions[0].answer.choice, "Stripe");
 });
 
-// H2: el planner declara el gate al planificar la initiative, con su autoridad
-// de planificación. Desde 9.0.0 es el único que escribe (P2: planner-escalation).
-test("el planner declara las preguntas de su initiative con su autoridad de planificación", async (t) => {
-  const data = await fixture("planner"); t.after(data.cleanup);
+// H2: quien planifica declara el gate al planificar la initiative. De 9.0.0 a
+// 19.x fue el planner; desde 20.0.0 (P1), la sesión del orchestrator.
+test("la sesión del orchestrator declara las preguntas de su initiative al planificarla", async (t) => {
+  const data = await fixture("sesion"); t.after(data.cleanup);
   const declared = await declareHumanGateAsPlanner({ project: data.root, initiative: INITIATIVE, questions: [pagos()] });
   assert.deepEqual(declared.added, ["Q-001"]);
   const [question] = (await readHumanGate(data.root, INITIATIVE)).questions;
-  assert.equal(question.source, "planner");
-  assert.equal(question.opened_by.role, "planner");
+  assert.equal(question.source, "orchestrator");
+  assert.equal(question.opened_by.role, "orchestrator");
   await assert.rejects(declareQuestions({ project: data.root, initiative: INITIATIVE, questions: [pagos()],
-    agentId: "intruso", claimId: "inventado", delegationId: "inventada" }), /PLANNING-AUTHORITY/);
+    agentId: "intruso", claimId: "inventado", delegationId: "inventada" }), /HUMAN-GATE-SESSION-ONLY/);
 });
 
 test("una pregunta que un rol escribió en 8.x se sigue leyendo, reteniendo y respondiendo", async (t) => {

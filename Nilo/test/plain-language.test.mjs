@@ -67,15 +67,15 @@ test("human-gate:add rechaza una pregunta técnica en su texto, cabecera u opcio
   const root = await fixture(t);
   for (const [kind, texts] of Object.entries(FAMILY)) {
     for (const text of texts) {
-      await assert.rejects(addQuestions(root, "fixture", [decision(text)], { source: "planner" }),
+      await assert.rejects(addQuestions(root, "fixture", [decision(text)], { source: "orchestrator" }),
         (error) => /^HUMAN-GATE-PLAIN-LANGUAGE: la pregunta 1 lleva términos técnicos/.test(error.message) && error.message.includes(`(${kind})`), text);
     }
   }
   await assert.rejects(addQuestions(root, "fixture", [decision("¿Seguimos con el plan?", [{ label: "Sí", description: "Corre nilo claim" },
-    { label: "No", description: "Lo dejamos" }])], { source: "planner" }), /HUMAN-GATE-PLAIN-LANGUAGE: .*«nilo claim» \(comando\)/);
-  await assert.rejects(addQuestions(root, "fixture", [{ ...decision("¿Seguimos con el plan?"), header: "UNIT-LLANO" }], { source: "planner" }),
+    { label: "No", description: "Lo dejamos" }])], { source: "orchestrator" }), /HUMAN-GATE-PLAIN-LANGUAGE: .*«nilo claim» \(comando\)/);
+  await assert.rejects(addQuestions(root, "fixture", [{ ...decision("¿Seguimos con el plan?"), header: "UNIT-LLANO" }], { source: "orchestrator" }),
     /HUMAN-GATE-PLAIN-LANGUAGE/);
-  await addQuestions(root, "fixture", PLAIN.map((text) => decision(text)), { source: "planner" });
+  await addQuestions(root, "fixture", PLAIN.map((text) => decision(text)), { source: "orchestrator" });
   assert.equal((await readHumanGate(root, "fixture")).questions.length, PLAIN.length);
 });
 

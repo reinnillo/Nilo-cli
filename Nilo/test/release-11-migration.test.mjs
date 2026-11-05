@@ -58,7 +58,7 @@ test("upgrade a 11.0.0: la unit abierta que escribe fuera se lista y se retiene,
   assert.ok((await getWorkItem(root, cerrada)).item.write_set.includes("../otro/db/**"));
   // La abierta no se abre.
   await assert.rejects(claimWorkItem({ project: root, id: UNIT, owner: "dev-a", role: "developer", ttlSeconds: 900 }),
-    /^Error: UNIT-WRITES-OUTSIDE-PROJECT: .* no se abre hasta que el planner la replanifique\. WRITE-OUTSIDE-PROJECT: .*nilo work:update --id /);
+    /^Error: UNIT-WRITES-OUTSIDE-PROJECT: .* no se abre hasta que la sesión del orchestrator la replanifique\. WRITE-OUTSIDE-PROJECT: .*nilo work:update --id /);
   // next sigue con la que escribe en su repo, y la otra espera en el lote y como bloqueo.
   const next = await nextAction({ project: root });
   const blocker = next.blockers.find((entry) => entry.code === "UNIT-WRITES-OUTSIDE-PROJECT");

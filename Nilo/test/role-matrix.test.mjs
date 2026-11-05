@@ -387,7 +387,7 @@ test("el planner registra las validaciones al planificar y ningún rol conduce u
   for (const [role, text] of [["orchestrator", nucleo], ["planner", planner]]) {
     assert.doesNotMatch(text, /quality-gap|CONFIGURATION_REQUIRED|quality:waive/, role);
   }
-  assert.match(nucleo, /Una validación que falta no la escribes tú: la registra el planner al planificar/);
+  assert.match(nucleo, /Una validación que falta la registras al planificar \(`quality:validation:add`\)/);
   assert.match(planner, /Registras al planificar la validación que falte \(`quality:validation:add`\), sin inventarla/);
   assert.match(planner, /nilo decision:record --role planner/);
   for (const role of ["orchestrator", "planner"]) {

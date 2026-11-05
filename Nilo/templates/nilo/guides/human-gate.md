@@ -1,9 +1,14 @@
 # Guía: el Human-Gate de la initiative
 
-- El Human-Gate es lo único que se pregunta al propietario, y es de la initiative. Lo declara el planner al
+- El Human-Gate es lo único que se pregunta al propietario, y es de la initiative. Lo declaras tú al
   planificarla (`nilo human-gate:add --initiative ID --from FILE`) con lo que sólo decide él: producto y
-  autorizaciones de efecto externo (release, despliegue, pruebas activas). Lo que decide un rol del flujo no
-  se le pregunta.
+  autorizaciones de efecto externo (release, despliegue, pruebas activas). Lo que decide el flujo no se le
+  pregunta.
+- Cada pregunta, en palabras de todos los días, sin comandos, rutas, ficheros, ids ni códigos (`human-gate:add`
+  rechaza la técnica): `question` concreta y terminada en «?», `header` de hasta 12 caracteres, de 2 a 4
+  `options` con su consecuencia, la `recommended`, y `affects` / `needed_before` (qué units retiene y hasta qué
+  fase). No escondas incertidumbre, costos ni consecuencias irreversibles; si una opción es segura y reversible,
+  elígela y comunícala.
 - Con el propietario presente (al terminar de planificar, al abrir sesión o si aparece una pregunta nueva),
   ejecuta `nilo human-gate:list` y pregunta cada lote tal cual con la herramienta de opción múltiple de tu
   proveedor. En Claude Code, AskUserQuestion, con el lote como su parámetro `questions` (hasta 4). En Codex,
@@ -20,7 +25,7 @@
 - Después sigue solo.
  Una pregunta sin responder retiene sólo las units que afecta: `next` trabaja el resto.
   No la repitas cada turno ni esperes a que responda.
-- Sólo el planner escribe preguntas. Si a mitad del trabajo surge algo que sólo decide el propietario, quien
-  trabaja la unit lo escala al planner por la vía de su resultado (`BLOCKED` con el motivo, o
-  `nilo code:run:escalate` en un ciclo de código). El planner decide con motivo o lo pregunta reteniendo sólo
-  esa unit, y `next` sigue con el resto.
+- Sólo tú escribes preguntas. Si a mitad del trabajo surge algo que sólo decide el propietario, quien trabaja
+  la unit lo escala por la vía de su resultado (`BLOCKED` con el motivo, o `nilo code:run:escalate` en un ciclo
+  de código). Tú decides con motivo (`nilo decision:record`) o lo preguntas reteniendo sólo esa unit, y `next`
+  sigue con el resto.

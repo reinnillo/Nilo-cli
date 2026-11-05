@@ -1,13 +1,13 @@
 import { UNIT_REF, assertString, readJson, sha256 } from "#core/json";
 import { withLock } from "#core/lock";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
-import { assertOrchestratorScope, planningActor, requirePlanningAuthority } from "#work/planning-authority";
+import { planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { join } from "node:path";
 import { assertTreeAdmits, getWorkItem, normalizePaths, placementOptions, placementWhere, reviewDefinition, reviewPlacementNodes, specErrors,
   validatePathScope, validateWorkItem, withDerivedProfile, workAddSpecError } from "#work/work-items";
 import { DERIVED_IN_CODE, TREE_FIELDS, UNIT_FIELDS, admitsField, fieldClass, writableContract } from "#work/unit-fields";
 import { unitFile } from "#work/unit-ref";
-import { CONTRACT_AMEND_EVENT, endRunByPlanner, readCodeRun } from "#execution/code-run";
+import { CONTRACT_AMEND_EVENT, endRunByPlanning, readCodeRun } from "#execution/code-run";
 import { reviewCodeUnit } from "#execution/code-unit";
 import { deriveExecutionProfile } from "#work/execution-profile";
 import { DELIVERED_STATUSES, isClosed, isCompleted } from "#work/unit-states";
@@ -39,17 +39,17 @@ const TERMINAL_RUN_STATES = new Set(["COMPLETED", "FAILED"]);
 /** Quienes pueden tener la unit mientras se cambia: ninguna ronda suya se juzga contra la unit. */
 const MAY_HOLD_CLAIM = new Set(["orchestrator", "planner"]);
 
-/** Por qué el planner no cambia un campo que no es suyo, con la vía que sí lo cambia. */
-const NOT_THE_PLANNERS = Object.freeze({
+/** Por qué la planificación no cambia un campo que no es suyo, con la vía que sí lo cambia. */
+const NOT_PLANNED_FIELDS = Object.freeze({
   kind: "cambiar el kind cambia el contrato entero y la fase que admite la unit: crea la unit con el kind nuevo (nilo work:add --from FILE)",
-  status: "lo mueven el run, los claims y la historia de la unit, no el planner; para retirarla: nilo work:remove --id ID --reason TEXT",
+  status: "lo mueven el run, los claims y la historia de la unit, no la planificación; para retirarla: nilo work:remove --id ID --reason TEXT",
   removal: "lo escribe nilo work:remove al retirar la unit",
   relations: "las escriben los hallazgos (nilo finding:*)",
-  decisions: "las registra el rol que decide (nilo decision:record)",
+  decisions: "las registra la sesión que decide (nilo decision:record)",
 });
 const CLASS_REASON = Object.freeze({
   identity: "es identidad de la unit: se fija al crearla y nadie la cambia",
-  runtime: "lo escribe Nilo con sus comandos, no el planner",
+  runtime: "lo escribe Nilo con sus comandos, no la planificación",
   legacy: "es heredado de 7.x y de sólo lectura",
 });
 
@@ -75,7 +75,7 @@ function fieldErrors(item, spec) {
   for (const name of Object.keys(spec)) {
     const fieldClassName = name === PLACEMENT ? "placement" : fieldClass(name);
     if (!fieldClassName) errors.push(`${name}: no es un campo de la unit`);
-    else if (CLASS_REASON[fieldClassName]) errors.push(`${name}: ${NOT_THE_PLANNERS[name] ?? CLASS_REASON[fieldClassName]}`);
+    else if (CLASS_REASON[fieldClassName]) errors.push(`${name}: ${NOT_PLANNED_FIELDS[name] ?? CLASS_REASON[fieldClassName]}`);
     else if (!admitsField(name, kind)) errors.push(`${name}: sólo se admite con kind=${UNIT_FIELDS[name].kinds.join("|")}`);
     else if (fieldClassName === "contract" && !writableContract(kind).includes(name)) {
       errors.push(`${name}: en kind=code se deriva del code_unit; cámbialo en el code_unit`);
@@ -297,7 +297,6 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
     const placed = Object.hasOwn(spec, PLACEMENT);
     const move = placed ? await movedUnit(root, { item, next, initiativeId, value: spec[PLACEMENT] }) : null;
     if (move?.moved) fields.push(PLACEMENT);
-    if (move?.moved) assertOrchestratorScope(authority, move.tree, id);
     if (move && move.destination !== initiativeId) await assertStoreIntegrity(root, { initiatives: [move.destination] });
     if (!fields.length) throw new Error(`WORK-UPDATE-UNCHANGED: lo que trae el fichero es lo vigente de ${id}; no se escribió nada`);
     fields.sort();
@@ -315,7 +314,7 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
     // El run abierto audita el contrato con que se abrió: se cierra antes de escribir el nuevo.
     const contract = fields.some((name) => fieldClass(name) === "contract");
     if (contract && run && !TERMINAL_RUN_STATES.has(run.state)) {
-      await endRunByPlanner({ project: root, id, runId: run.run_id, actor: actor.agent_id, reason: `contrato cambiado: ${change.reason}`,
+      await endRunByPlanning({ project: root, id, runId: run.run_id, actor: actor.agent_id, reason: `contrato cambiado: ${change.reason}`,
         event: CONTRACT_AMEND_EVENT, contractSha256: change.to_sha256 });
     }
     // Se relee: cerrar el run mueve el estado de la unit.

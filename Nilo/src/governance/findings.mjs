@@ -157,7 +157,7 @@ async function openFindingFollowUp(root, { id, findingId, summary, causality, pa
   const [followUp] = await openFollowUps(root, block.ref, [{ kind: "finding", finding: findingId, units: [id],
     detail: `${findingId} de ${id}: ${summary}. ${causality}`, causality, paths, evidence: pinned, opened_by: actorRole }]);
   return { follow_up: followUp, block: block.ref,
-    next: `el planner crea la unit que lo asume y lo enlaza: nilo finding:add --id ${id} --finding-id ${followUp.id} `
+    next: `la sesión del orchestrator crea la unit que lo asume y lo enlaza: nilo finding:add --id ${id} --finding-id ${followUp.id} `
       + "--classification RELATED-FOLLOW-UP --summary TEXT --causality TEXT --path PATH --evidence PATH --target-id UNIT" };
 }
 

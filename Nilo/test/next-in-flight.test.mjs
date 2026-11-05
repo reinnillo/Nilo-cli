@@ -159,7 +159,7 @@ test("S1: con units en paralelo en estados distintos, todas aparecen en in_fligh
   const decidir = await nextAction({ project: root });
   await comprobar(root, units, decidir, "decidir");
   assert.equal(decidir.active.unit_id, f);
-  assert.match(decidir.next.command, /^nilo delegation:add .*--role planner /);
+  assert.match(decidir.next.command, /^nilo decision:record --id \S+ --session-id \S+ --decision TEXT$/);
   // La salida compacta conserva lo que está en curso.
   assert.deepEqual(compactNext(decidir).in_flight.map((entry) => entry.unit), decidir.in_flight.map((entry) => entry.unit));
 

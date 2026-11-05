@@ -4,7 +4,7 @@ import { INITIATIVE_ID, assertString, readJson, writeJsonAtomic } from "#core/js
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { initiativeDirectory, unitLocation, unitLocations } from "#work/unit-storage";
-import { requirePlanningAuthority } from "#work/planning-authority";
+import { ORCHESTRATOR_ACTOR, requirePlanningAuthority } from "#work/planning-authority";
 import { unitFile } from "#work/unit-ref";
 import { requiresAudit } from "#work/unit-states";
 import { ROLE_ESCALATION } from "#agents/roles";
@@ -39,8 +39,9 @@ export const AUTHORIZE = "Autorizar";
 export const DENY = "No autorizar";
 const KINDS = new Set(["decision", "authorization"]);
 const PHASES = new Set(["work", "certify", "close"]);
-// `role` (8.x: un rol con claim) sólo se lee en preguntas ya escritas; desde 9.0.0 escriben el planner y Nilo (P2).
-const SOURCES = new Set(["planner", "nilo"]);
+// `role` (8.x: un rol con claim) sólo se lee en preguntas ya escritas; de 9.0.0 a 19.x escribían el planner y Nilo (P2),
+// y desde 20.0.0 (P1) la sesión del orchestrator y Nilo. Las del planner se siguen leyendo: sólo se valida lo que se escribe.
+const SOURCES = new Set(["orchestrator", "nilo"]);
 const MAX_HEADER = 12;
 const MAX_LABEL_WORDS = 5;
 
@@ -122,7 +123,7 @@ export function normalizeQuestion(input, { units, id, source, openedBy, now }) {
   // Una clave estable para las preguntas que añade Nilo: por ella las reencuentra.
   const key = input?.key ?? null;
   if (key !== null && !(typeof key === "string" && /^[a-z0-9:_.-]{1,80}$/.test(key))) throw invalid(`${label}: key es un identificador corto (a-z, 0-9, : _ . -)`);
-  if (!SOURCES.has(source)) throw invalid(`${label}: source es planner o nilo`);
+  if (!SOURCES.has(source)) throw invalid(`${label}: source es orchestrator o nilo`);
   return { id, kind, header, question, options, recommended,
     multi_select: kind === "authorization" ? false : input?.multi_select === true,
     affects: [...new Set(affects)].sort(), needed_before: neededBefore, source, ...(key ? { key } : {}),
@@ -187,35 +188,35 @@ export async function addQuestions(root, initiativeId, questions, { source, open
 }
 
 /**
- * El rechazo de quien no es el planner (P2, 9.0.0), con la vía por la que su rol
- * escala: la del rol de su claim vivo sobre la unit o, sin él, la de cada rol.
+ * El rechazo de quien no es la sesión del orchestrator (P1, 20.0.0), con la vía
+ * por la que su rol escala: la del rol de su claim vivo sobre la unit o, sin él,
+ * la de cada rol.
  */
-async function plannerOnlyError(root, { id, owner }) {
+async function sessionOnlyError(root, { id, owner }) {
   const claim = await Promise.resolve().then(() => readJson(unitFile(harnessPaths(root).claims, id))).catch(() => null);
   const role = claim && claim.owner === owner && Date.parse(claim.expires_at) > Date.now() ? claim.role : null;
   const routes = role && ROLE_ESCALATION[role] ? `el ${role} escala así: ${ROLE_ESCALATION[role]}`
     : `cada rol escala por la vía de su resultado: ${Object.entries(ROLE_ESCALATION).map(([name, route]) => `${name}, ${route}`).join("; ")}`;
-  return new Error(`HUMAN-GATE-PLANNER-ONLY: las preguntas del Human-Gate las escribe el planner con su autoridad de planificación `
-    + `(--agent-id --claim-id --delegation-id); quien trabaja una unit escala al planner, que decide con motivo o pregunta. No se escribió nada: ${routes}`);
+  return new Error(`HUMAN-GATE-SESSION-ONLY: las preguntas del Human-Gate las escribe la sesión del orchestrator (--session-id); `
+    + `quien trabaja una unit escala, y la sesión decide con motivo o pregunta. No se escribió nada: ${routes}`);
 }
 
 /**
- * Añade preguntas al gate con la autoridad del planner, al planificar la
- * initiative (`--agent-id --claim-id --delegation-id`): es el momento de reunir
- * todo lo que el propietario tiene que decidir.
+ * Añade preguntas al gate con la sesión del orchestrator, al planificar la
+ * initiative: es el momento de reunir todo lo que el propietario tiene que
+ * decidir. Hasta 19.x las escribía el planner con su delegación (P2, 9.0.0).
  *
- * Hasta 8.1.0 un rol con el claim vivo de su unit también podía añadir una
- * pregunta a mitad del trabajo, y eso devolvía al propietario al flujo de
- * desarrollo. Desde 9.0.0 (P2) ese rol escala al planner (`ROLE_ESCALATION`).
- * Nilo añade las suyas por sus propias vías (provisión, autorización de efecto
+ * Quien trabaja una unit no escribe preguntas: escala (`ROLE_ESCALATION`). Nilo
+ * añade las suyas por sus propias vías (provisión, autorización de efecto
  * externo, migración) con `addQuestions`, sin pasar por aquí.
  */
-export async function declareQuestions({ project = ".", initiative, id, questions, agentId, claimId, delegationId, planningContext, owner } = {}) {
+export async function declareQuestions({ project = ".", initiative, id, questions, sessionId, owner, ...credentials } = {}) {
   const root = await resolveProject(project);
-  if (delegationId === undefined) throw await plannerOnlyError(root, { id, owner });
+  if (sessionId === undefined || sessionId === null) throw await sessionOnlyError(root, { id, owner });
   assertString(initiative, "initiative", { pattern: INITIATIVE_ID });
-  await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, touches: [initiative] });
-  const gate = await addQuestions(root, initiative, questions, { source: "planner", openedBy: { role: "planner", agent_id: agentId } });
+  const { session } = await requirePlanningAuthority(root, { ...credentials, sessionId, touches: [initiative] });
+  const gate = await addQuestions(root, initiative, questions, { source: "orchestrator",
+    openedBy: { role: "orchestrator", agent_id: ORCHESTRATOR_ACTOR, session_id: session.session_id } });
   return { initiative_id: initiative, added: gate.questions.slice(-questions.length).map((question) => question.id), pending: pendingQuestions(gate).length };
 }
 

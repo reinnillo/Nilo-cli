@@ -70,11 +70,11 @@ test("un pedido de una unit va del orchestrator al developer, al auditor, al com
   const root = await proyecto(t);
   await writeFile(join(root, "pedido.json"), JSON.stringify(pedido()), "utf8");
 
-  // Sin units abiertas, el paso es del orchestrator con su sesión; el planner es la alternativa para un árbol.
+  // Sin units abiertas, el paso es del orchestrator con su sesión; desde 20.0.0 no hay vía del planner, ni para un árbol.
   const first = (await nextAction({ project: root })).next;
   assert.equal(first.command, `nilo work:add --from PATH --session-id ${SESSION}`);
   assert.equal(first.prerequisites, undefined);
-  assert.ok(first.alternatives.some((command) => command.includes("--role planner")), "la vía del planner sigue a mano para un pedido de varias units");
+  assert.ok(!(first.alternatives ?? []).some((command) => /planner|claim:planning/.test(command)), "ninguna alternativa delega al planner");
   const unit = await cli([...first.command.replace("PATH", "pedido.json").split(" ").slice(1), "--project", root]);
   assert.deepEqual(unit.created_by, { agent_id: "orchestrator", session_id: SESSION, planning_context: INITIATIVE });
 

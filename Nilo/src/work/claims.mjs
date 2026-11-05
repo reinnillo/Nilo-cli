@@ -279,22 +279,6 @@ async function admitClaim(root, paths, active, { id, owner, role, activeTest = n
   return { item, security, writeSet: effectiveWriteSet };
 }
 
-/** Claim explícito para planificar un contexto aún sin units. Sólo es útil con
- * una delegación planner comprobada posteriormente por planning-authority. */
-export async function claimPlanningContext({ project = ".", planningContext, owner, ttlSeconds = DEFAULT_CLAIM_TTL_SECONDS }) {
-  assertString(planningContext, "planning-context"); assertString(owner, "owner");
-  if (!Number.isInteger(ttlSeconds) || ttlSeconds < 30 || ttlSeconds > 86400) throw new Error("ttl debe estar entre 30 y 86400 segundos");
-  const root = await resolveProject(project); const paths = harnessPaths(root);
-  return withLock(paths.locks, "control", async () => {
-    const claim = { schema_version: "1.2.0", claim_id: randomUUID(), work_item_id: null, planning_context: planningContext,
-      owner, role: "planner", write_set: [], acquired_at: new Date().toISOString(),
-      expires_at: new Date(Date.now() + ttlSeconds * 1000).toISOString() };
-    await mkdir(paths.claims, { recursive: true });
-    await writeJsonAtomic(join(paths.claims, `planning-${claim.claim_id}.json`), claim);
-    return claim;
-  });
-}
-
 async function mutateOwnedClaim({ project, id, claimId, owner }, operation) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
@@ -440,11 +424,10 @@ export async function bindClaim({ project = ".", claimId, agentId }) {
 }
 
 /**
- * `nilo claim` o `nilo claim:planning` en una línea de Bash: el binario, la ruta a
- * `nilo.mjs` o el comando del paquete. El de planificación también se liga
- * (S2, 14.0.0): así el arnés sabe quién es el planner y completa sus credenciales.
+ * `nilo claim` en una línea de Bash: el binario, la ruta a `nilo.mjs` o el
+ * comando del paquete.
  */
-const CLAIM_COMMAND = /(?:^|[\s"'/\\])nilo(?:\.mjs)?["']?\s+claim(?::planning)?(?:\s|$)/;
+const CLAIM_COMMAND = /(?:^|[\s"'/\\])nilo(?:\.mjs)?["']?\s+claim(?:\s|$)/;
 
 /**
  * El hook PostToolUse de Bash (L1, 9.0.0): cuando un subagente acaba de tomar un

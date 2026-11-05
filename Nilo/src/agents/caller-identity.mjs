@@ -8,11 +8,10 @@ import { delegationCovers } from "#agents/delegation-scope";
 /**
  * Credenciales resueltas (S2, 14.0.0).
  *
- * Cada comando del ciclo pide `--agent-id`, `--claim-id`, `--delegation-id` y, al
- * planificar, `--planning-context`, y el modelo los copiaba a mano en cada
- * llamada aunque el arnés ya supiera quién es: el claim que el subagente tomó
- * quedó ligado a su `agent_id` (el hook PostToolUse de `nilo claim` y
- * `nilo claim:planning`). Un PreToolUse sobre Bash completa con ese claim, y la
+ * Cada comando del ciclo pide `--agent-id`, `--claim-id` y `--delegation-id`, y el
+ * modelo los copiaba a mano en cada llamada aunque el arnés ya supiera quién es:
+ * el claim que el subagente tomó quedó ligado a su `agent_id` (el hook
+ * PostToolUse de `nilo claim`). Un PreToolUse sobre Bash completa con ese claim, y la
  * delegación DISPATCHED de su dueño, los flags que faltan de un comando de Nilo.
  * En la sesión principal (sin `agent_id`) completa el `--session-id` de los
  * comandos donde la sesión es la autoridad del orchestrator (`SESSION_AUTHORITY`),
@@ -23,25 +22,25 @@ import { delegationCovers } from "#agents/delegation-scope";
  * real. Los marcadores que escribe `next` cuando no conoce un valor (`ID`,
  * `UUID`, …) cuentan como ausentes: son el hueco que el hook rellena.
  */
-export const CREDENTIAL_FLAGS = Object.freeze(["--agent-id", "--claim-id", "--delegation-id", "--planning-context"]);
+export const CREDENTIAL_FLAGS = Object.freeze(["--agent-id", "--claim-id", "--delegation-id"]);
 
 /** Los marcadores de `next` para un valor que todavía no conoce. */
-const PLACEHOLDERS = new Set(["ID", "UUID", "CONTEXT", "INITIATIVE", "SESSION", "OWNER", "PLANNER"]);
+const PLACEHOLDERS = new Set(["ID", "UUID", "INITIATIVE", "SESSION", "OWNER"]);
 
 /**
  * Comandos cuyos flags de credencial no nombran a quien llama: el delegado de
- * `delegation:add`, el contexto que se reclama en `claim:planning`, y el agente
- * de la escritura que consultan el gate y `next --write-path`. Esos no se completan.
+ * `delegation:add` y el agente de la escritura que consultan el gate y
+ * `next --write-path`. Esos no se completan.
  */
-const NOT_THE_CALLER = new Set(["delegation:add", "claim:planning", "write:gate", "next"]);
+const NOT_THE_CALLER = new Set(["delegation:add", "write:gate", "next"]);
 
 /**
- * Comandos que el orchestrator firma con su sesión: delega con ella y, desde
- * 15.0.0 (F1), escribe, cambia o retira la unit de un pedido suelto; desde 18.0.0
- * abre la exploración (`explore`), cuyo árbol compone Nilo. Uno que ya
- * trae credenciales del planner no se completa: tiene su autor.
+ * Comandos que el orchestrator firma con su sesión: delega con ella, abre la
+ * exploración (`explore`, 18.0.0) y, desde 20.0.0 (P1), planifica: escribe,
+ * cambia o retira units, escribe árboles, el Human-Gate y las decisiones. Uno que ya trae
+ * credenciales de un subagente no se completa: tiene su autor.
  */
-const SESSION_AUTHORITY = new Set(["delegation:add", "work:add", "work:update", "work:remove", "explore"]);
+const SESSION_AUTHORITY = new Set(["delegation:add", "work:add", "work:update", "work:remove", "work:plan:write", "human-gate:add", "decision:record", "explore"]);
 
 /**
  * Las palabras de un comando de shell simple con su posición, o null si no lo
@@ -110,27 +109,24 @@ async function boundClaims(root, agentId) {
 /**
  * El claim al que se refiere el comando. Un claim de bloque son varios
  * documentos, uno por unit, con el mismo `claim_id`: cuentan como uno. Con
- * varios claims distintos decide el `--id`, `--block` o `--planning-context`
- * del comando; si ninguno lo deja en uno, no se completa nada.
+ * varios claims distintos decide el `--id` o el `--block` del comando; si
+ * ninguno lo deja en uno, no se completa nada.
  */
 function claimFor(claims, words) {
   const distinct = [...new Map(claims.map((claim) => [claim.claim_id, claim])).values()];
   if (distinct.length <= 1) return distinct[0] ?? null;
   const id = flagValue(words, "--id");
   const block = flagValue(words, "--block");
-  const context = flagValue(words, "--planning-context");
   const matches = new Map();
   for (const claim of claims) {
-    if ((block && claim.block === block) || (id && claim.work_item_id === id)
-      || (context && !PLACEHOLDERS.has(context) && claim.planning_context === context)) matches.set(claim.claim_id, claim);
+    if ((block && claim.block === block) || (id && claim.work_item_id === id)) matches.set(claim.claim_id, claim);
   }
   return matches.size === 1 ? [...matches.values()][0] : null;
 }
 
 function delegationFor(delegations, claim) {
   return delegations.filter((entry) => entry.status === "DISPATCHED" && entry.agent_id === claim.owner
-    && (claim.planning_context ? entry.planning_context === claim.planning_context
-      : claim.block ? entry.block === claim.block : delegationCovers(entry, claim.work_item_id)))
+    && (claim.block ? entry.block === claim.block : delegationCovers(entry, claim.work_item_id)))
     .sort((left, right) => Date.parse(left.dispatched_at ?? 0) - Date.parse(right.dispatched_at ?? 0)).at(-1) ?? null;
 }
 
@@ -138,8 +134,8 @@ function delegationFor(delegations, claim) {
 async function knownValues(root, { agentId, sessionId }, name, words) {
   if (!agentId) {
     // El --agent-id de delegation:add es el delegado, no un autor.
-    const planner = name !== "delegation:add" && ["--agent-id", "--claim-id", "--delegation-id"].some((flag) => !missing(words, flag));
-    if (!SESSION_AUTHORITY.has(name) || !sessionId || planner) return {};
+    const credentialed = name !== "delegation:add" && CREDENTIAL_FLAGS.some((flag) => !missing(words, flag));
+    if (!SESSION_AUTHORITY.has(name) || !sessionId || credentialed) return {};
     const session = join(harnessPaths(root).runtime, "agents", "sessions", `${sessionId}.json`);
     return (await exists(session)) ? { "--session-id": sessionId } : {};
   }
@@ -147,8 +143,7 @@ async function knownValues(root, { agentId, sessionId }, name, words) {
   if (!claim) return {};
   const delegation = delegationFor(await listDelegations(root), claim);
   return { "--agent-id": claim.owner, "--claim-id": claim.claim_id,
-    ...(delegation ? { "--delegation-id": delegation.delegation_id } : {}),
-    ...(claim.planning_context ? { "--planning-context": claim.planning_context } : {}) };
+    ...(delegation ? { "--delegation-id": delegation.delegation_id } : {}) };
 }
 
 /**

@@ -14,7 +14,7 @@ import { initiativeScope } from "#work/initiative-scope";
 import { isClosed, isOpenStatus, UNIT_STATUSES } from "#work/unit-states";
 import { admitsField, needsPlanningAuthority, TREE_FIELDS, UNIT_SCHEMA_VERSION } from "#work/unit-fields";
 import { pathsOverlap, reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from "#execution/code-unit";
-import { assertOrchestratorScope, creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
+import { creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { assertExecutionProfile, deriveExecutionProfile, isTestPath, normalizeSemanticProfile } from "#work/execution-profile";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { writeOutsideProblem } from "#core/project-boundary";
@@ -163,9 +163,9 @@ export async function unitWriteOutsideProblem(root, item) {
   return writeOutsideProblem(root, "work-item.write_set / code_unit.scope.write_paths", unitWritePaths(item));
 }
 
-/** Por qué una unit abierta que escribe fuera no se abre, y lo que hace el planner (G1, 11.0.0). */
+/** Por qué una unit abierta que escribe fuera no se abre, y lo que hace quien planifica (G1, 11.0.0). */
 export function outsideWriteRetention(id, problem) {
-  return `UNIT-WRITES-OUTSIDE-PROJECT: ${id} no se abre hasta que el planner la replanifique. ${problem}. `
+  return `UNIT-WRITES-OUTSIDE-PROJECT: ${id} no se abre hasta que la sesión del orchestrator la replanifique. ${problem}. `
     + `Con nilo work:update --id ${id} --from FILE su write_set (y su code_unit) vuelve dentro, o nilo work:remove --id ${id} si ya no hace falta`;
 }
 
@@ -247,7 +247,7 @@ export function validateWorkItem(value) {
     // Las peticiones entre servicios salen en 16.0.0 (U4): la que quedó la quita upgrade.
     if (typeof dependency === "string" && dependency.startsWith("request:")) {
       throw new Error(`REQUEST-DEPENDENCY-RETIRED: ${item.id ?? "work-item"} espera ${dependency}, una petición a otro servicio; las peticiones se retiraron en 16.0.0 `
-        + "y nilo upgrade --apply quita esa dependencia y la lista para el planner");
+        + "y nilo upgrade --apply quita esa dependencia y la lista para replanificarla");
     }
     assertString(dependency, "work-item.depends_on", { pattern: UNIT_REF });
   }
@@ -316,18 +316,17 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
   return createWorkItem(root, { id, goal, risk, readSet, writeSet, acceptance, tests, initiativeId, initiativePurpose, initiativeRelease, securityMode, securityPhase,
     securitySurfaces, rollback, safeTest, assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile, phase, phaseTitle,
     phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun,
-    createdBy: creatorOf(planningActor(authority)), authority });
+    createdBy: creatorOf(planningActor(authority)) });
 }
 
 /**
  * Crea la unit: valida, ubica, numera y escribe. No comprueba autoridad: la
- * comprueba `addWorkItem` (`work:add`), su único llamador, con la del planner o
- * la del orchestrator; aquí sólo se mira que la del orchestrator deje la unit
- * sola en su bloque (`assertOrchestratorScope`), sobre el árbol resultante.
+ * comprueba `addWorkItem` (`work:add`), su único llamador, con la sesión del
+ * orchestrator.
  */
 async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
   initiativePurpose, initiativeRelease, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile,
-  phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false, createdBy, authority = null }) {
+  phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false, createdBy }) {
   const paths = harnessPaths(root);
   // 7.0.0: la referencia de la unit la asigna Nilo (`<initiative>/U-000`). Un id
   // elegido por el planner repetiría números y no diría el nivel.
@@ -355,7 +354,6 @@ async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], w
   const shape = { goal, kind: kind ?? "general", assigned_role: assignedRole ?? (kind === "code" ? DEFAULT_CODE_ROLE : null), deliverable,
     write_set: normalizePaths(writeSet, "write_set") };
   const preview = await previewInitiativeUnit(root, initiativeId, shape, placement);
-  assertOrchestratorScope(authority, preview.tree, preview.node.work_item_id);
   const { item, definition, build } = await reviewNewWorkItem(root, input, preview.node.work_item_id);
   // Una initiative no espera a otra (N2, 19.0.0): la unit no depende de una sin terminar de otra initiative.
   await assertNoCrossInitiativeWait(root, [{ id: item.id, initiative: initiativeId, item }]);
@@ -370,7 +368,6 @@ async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], w
     // Crear escribe la unit y el árbol: ninguno de la initiative puede estar cambiado por fuera.
     await assertStoreIntegrity(root, { initiatives: [initiativeId] });
     const locked = await previewInitiativeUnit(root, initiativeId, shape, placement);
-    assertOrchestratorScope(authority, locked.tree, locked.node.work_item_id);
     const assigned = locked.node.work_item_id;
     const final = assigned === item.id ? item : build(assigned);
     const locations = await unitLocations(root);

@@ -36,6 +36,7 @@ const NOT_IN_USAGE = Object.freeze({
   "--scratch": "retirado en 13.0.0: el parser lo rechaza, no hay runner Docker",
   "--ecosystem-id": "retirado en 16.0.0: el parser lo rechaza, hay un solo modo",
   "--governance-root": "retirado en 16.0.0: el parser lo rechaza, hay un solo modo",
+  "--planning-context": "retirado en 20.0.0: el parser lo rechaza, planifica la sesión del orchestrator",
   "--session": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
   "--session-title": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
   "--session-goal": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",

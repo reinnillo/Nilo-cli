@@ -26,8 +26,8 @@ import { collectMetrics } from "#runtime/metrics";
 import { VERSION } from "#core/version";
 import { FAILURE_CLASSES } from "#execution/failure-taxonomy";
 import { decisionPolicy, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
-import { recordRoleDecision } from "#work/role-decision";
-import { addAuthorizedWorkItem, decideAsRole } from "./support/planning.mjs";
+import { recordDecision } from "#work/role-decision";
+import { addAuthorizedWorkItem, decideAsOrchestrator, planningSession } from "./support/planning.mjs";
 
 // El perfil del propietario de esta máquina no entra en la prueba: sin clave ni
 // firma, next y el carril local se comportan como en un proyecto sin perfil.
@@ -1732,34 +1732,31 @@ test("la infraestructura bloquea y anuncia configuracion sin consumir ronda; ago
 // F1 (8.0.0): la decisión que exige una escalación es del rol dueño —el planner,
 // desde 9.0.0 también la de arquitectura—, delegada y registrada por él; nunca
 // espera al propietario.
-test("una escalacion que exige decision no se abre al debugger hasta que el rol dueño la registra", async (t) => {
+// P1 (20.0.0): la decisión la registra la sesión del orchestrator, sin delegar a un planner.
+test("una escalacion que exige decision no se abre al debugger hasta que la sesión la registra", async (t) => {
   const data = await fixture("recuperacion-decision"); t.after(data.cleanup);
   const inicial = await startPersistedCodeRun({ project: data.root });
   const id = inicial.unit_id;
   await fallaConClase(data, id, "AMBIGUOUS_REQUIREMENT");
-  const rechazo = /CODE-RUN-DECISION-REQUIRED: .*AMBIGUOUS_REQUIREMENT \(planner-decision\).*el planner delegado.*nilo decision:record --id \S+ --role planner/;
+  const rechazo = /CODE-RUN-DECISION-REQUIRED: .*AMBIGUOUS_REQUIREMENT \(planner-decision\).*la sesión del orchestrator.*nilo decision:record --id \S+ --session-id SESSION/;
   await assert.rejects(() => openDebuggingTask({ project: data.root, id }), rechazo);
   assert.equal((await readCodeRun(data.root, id)).state, "ESCALATED", "el rechazo no mueve el run");
 
-  // next lo anticipa: se delega al planner, sin claim del orchestrator ni pregunta al propietario.
-  let paso = (await nextAction({ project: data.root })).next;
-  assert.match(paso.command, /^nilo delegation:add .*--id \S+ --role planner .*Decidir la escalación AMBIGUOUS_REQUIREMENT/);
-  assert.match(paso.why, /AMBIGUOUS_REQUIREMENT \(planner-decision\)/);
-  assert.match(paso.why, /CODE-RUN-DECISION-REQUIRED/);
-  assert.ok(!paso.owner_decision, "lo decide el planner, no el propietario");
-
-  // Con la delegación abierta, el paso es que el planner registre su decisión.
-  const delegations = join(data.root, ".Nilo", "runtime", "agents", "delegations");
-  await mkdir(delegations, { recursive: true });
-  await writeFile(join(delegations, "decide-planner.json"), JSON.stringify({ delegation_id: "decide-planner", work_item_id: id,
-    from_role: "orchestrator", to_role: "planner", agent_id: "plan-1", status: "DISPATCHED" }), "utf8");
-  paso = (await nextAction({ project: data.root })).next;
-  assert.match(paso.command, new RegExp(`^nilo decision:record --id ${id} --role planner --agent-id plan-1 --delegation-id decide-planner --decision TEXT$`));
-  await assert.rejects(recordRoleDecision({ project: data.root, id, role: "planner", agentId: "otro", delegationId: "decide-planner",
-    decision: "Una decisión de quien no tiene la delegación" }), /ROLE-DECISION-DELEGATION-MISMATCH/);
-  await recordRoleDecision({ project: data.root, id, role: "planner", agentId: "plan-1", delegationId: "decide-planner",
-    decision: "Solo rutas relativas al proyecto; las absolutas se rechazan." });
-  paso = (await nextAction({ project: data.root })).next;
+  // next lo anticipa: decide la sesión, sin delegación, sin claim y sin preguntar al propietario.
+  const sessionId = await planningSession(data.root);
+  const paso1 = (await nextAction({ project: data.root })).next;
+  assert.equal(paso1.command, `nilo decision:record --id ${id} --session-id ${sessionId} --decision TEXT`);
+  assert.match(paso1.why, /AMBIGUOUS_REQUIREMENT \(planner-decision\)/);
+  assert.match(paso1.why, /CODE-RUN-DECISION-REQUIRED/);
+  assert.ok(!paso1.owner_decision, "lo decide la sesión, no el propietario");
+  await assert.rejects(recordDecision({ project: data.root, id, sessionId: "sesion-inventada",
+    decision: "Una decisión de quien no es la sesión del orchestrator" }), /PLANNING-AUTHORITY-SESSION-REQUIRED/);
+  await assert.rejects(recordDecision({ project: data.root, id, role: "planner", agentId: "plan-1", delegationId: "d-1",
+    decision: "Una decisión del planner, que ya no decide" }), /ROLE-DECISION-SESSION/);
+  const decided = await recordDecision({ project: data.root, id, sessionId, decision: "Solo rutas relativas al proyecto; las absolutas se rechazan." });
+  assert.deepEqual(Object.keys(decided.decisions.at(-1)).sort(), ["agent_id", "decided_at", "decision", "role", "session_id"]);
+  assert.equal(decided.decisions.at(-1).role, "orchestrator");
+  const paso = (await nextAction({ project: data.root })).next;
   // La decision elige una lectura del requisito: se aplica al contrato (#70), y la via del debugger queda nombrada.
   assert.match(paso.command, /^nilo work:update --id /, "con la decision registrada el paso es enmendar el contrato");
   assert.match(paso.why, /AMBIGUOUS_REQUIREMENT \(planner-decision\)/);
@@ -1770,7 +1767,7 @@ test("una escalacion que exige decision no se abre al debugger hasta que el rol 
 test("una escalacion persistida antes de 8.0.0 se lee con el rol que hoy la decide", () => {
   const today = { "planner-or-owner-decision": "planner-decision", "architect-decision": "architecture-decision" };
   for (const route of ["planner-or-owner-decision", "architect-decision", "scope-decision"]) {
-    assert.deepEqual(decisionPolicy({ gate: "owner-decision", route }), { route: today[route] ?? route, role: "planner" });
+    assert.deepEqual(decisionPolicy({ gate: "owner-decision", route }), { route: today[route] ?? route, role: "orchestrator" });
   }
   assert.equal(decisionPolicy({ gate: "configuration", route: "configuration" }), null);
   assert.equal(decisionPolicy({ gate: null, route: "debugger" }), null);
@@ -1796,7 +1793,7 @@ test("la politica cubre cada clase y nunca reintenta lo que el developer no pued
   assert.equal(de("SPEC_MISMATCH", { round: 2 }).route, "debugger");
   // Una desviacion cuya correccion ya no cabe en el write-set se decide, no se reintenta.
   const fuera = de("SPEC_MISMATCH", { scopeOk: false });
-  assert.deepEqual([fuera.action, fuera.route, fuera.actor, fuera.gate], ["escalate", "scope-decision", "planner", "role-decision"]);
+  assert.deepEqual([fuera.action, fuera.route, fuera.actor, fuera.gate], ["escalate", "scope-decision", "orchestrator", "role-decision"]);
   // Ninguna clase concede autoridad: la politica sólo elige estado y actor.
   for (const clase of FAILURE_CLASSES) {
     assert.deepEqual(Object.keys(de(clase)).sort().filter((key) => !["schema_version", "class", "action", "route", "actor", "gate", "consumes_round", "reason"].includes(key)), []);
@@ -1812,7 +1809,7 @@ test("tras una vuelta del debugger con presupuesto, un fallo local es un FAIL m�
   const data = await fixture("recuperacion-debug"); t.after(data.cleanup);
   const inicial = await startPersistedCodeRun({ project: data.root });
   await fallaConClase(data, inicial.unit_id, "AMBIGUOUS_REQUIREMENT");
-  await decideAsRole(data.root, inicial.unit_id, "planner", "La lectura estricta: se rechazan entradas vacias.");
+  await decideAsOrchestrator(data.root, inicial.unit_id, "La lectura estricta: se rechazan entradas vacias.");
   await openDebuggingTask({ project: data.root, id: inicial.unit_id });
   await writeFile(join(data.root, "src", "feature-debug.mjs"), "export const debug = 1;\n", "utf8");
   await recordDebuggerRound({ project: data.root, id: inicial.unit_id, agentId: "dbg-1", outcome: "AUDITING", diagnosis: diagnosticoDebug });
@@ -1832,13 +1829,13 @@ test("sin presupuesto, un FAIL tras la segunda sesión del debugger termina el r
     if (sesion === 1) assert.equal(auditado.state, "ESCALATED", "con una sesión por gastar, el FAIL vuelve al debugger");
   }
   const terminado = await readCodeRun(data.root, id);
-  assert.equal(terminado.state, "FAILED", "el debugger no vuelve a entrar: la unit va al planner");
+  assert.equal(terminado.state, "FAILED", "el debugger no vuelve a entrar: la unit la decide la sesión");
   assert.equal(terminado.transitions.at(-1).event, "audit-fail");
   assert.equal((await getWorkItem(data.root, id)).item.status, "BLOCKED");
   assert.equal(terminado.escalation.audit_reports.length, 5, "las tres rondas y las dos vueltas del debugger");
   assert.deepEqual(terminado.escalation.audit_reports.slice(-2).map((report) => report.debug), [1, 2]);
   assert.deepEqual(terminado.escalation.diagnoses.map((entry) => entry.diagnosis.cause), [diagnosticoDebug.cause, diagnosticoDebug.cause]);
-  assert.match((await nextAction({ project: data.root })).next.command, /^nilo delegation:add .*--role planner /);
+  assert.match((await nextAction({ project: data.root })).next.command, /^nilo decision:record --id \S+ --session-id \S+ --decision TEXT$/);
 });
 
 // R4 — el run se reconstruye sin leer conversaciones y los agregados no filtran datos.

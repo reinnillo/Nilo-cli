@@ -7,26 +7,22 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
-import { createDelegation, startAgentSession } from "#agents/agents";
-import { claimPlanningContext } from "#work/claims";
+import { startAgentSession } from "#agents/agents";
 import { addWorkItemFromSpec, listWorkItems } from "#work/work-items";
 import { runCli } from "#cli/cli";
 
 const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
 const CONTEXT = "normalizacion-rutas";
 
-/** Proyecto con la autoridad del planner ya concedida: claim de planificación y delegación. */
+/** Proyecto con la sesión del orchestrator, que planifica (P1, 20.0.0). */
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-work-from-"));
   const created = join(parent, name);
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Desde fichero" }));
   const root = await resolveProject(created);
-  const session = await startAgentSession({ project: root, provider: "codex", supportsSubagents: true, planningContext: CONTEXT });
-  const delegation = await createDelegation({ project: root, sessionId: session.session_id, planningContext: CONTEXT, role: "planner",
-    agentId: "planner-1", mode: "sequential", objective: "Planificar la unit de rutas desde un fichero" });
-  const claim = await claimPlanningContext({ project: root, planningContext: CONTEXT, owner: "planner-1" });
-  const identity = { agentId: "planner-1", claimId: claim.claim_id, delegationId: delegation.delegation_id, planningContext: CONTEXT };
+  const session = await startAgentSession({ project: root, provider: "codex", supportsSubagents: true });
+  const identity = { sessionId: session.session_id };
   return { root, identity, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
 
@@ -135,9 +131,9 @@ test("--dry-run valida todo y no crea ni la unit ni los nodos de su ubicación",
   await assert.rejects(addWorkItemFromSpec({ project: data.root, spec: conId, dryRun: true, ...data.identity }), /code_unit\.id: es la referencia de la unit/);
 });
 
-test("la unit guarda quién la creó, sacado de la autoridad del planner, y el ensayo lo muestra sin escribir (C1, 10.0.0)", async (t) => {
+test("la unit guarda quién la creó, sacado de la sesión que planifica, y el ensayo lo muestra sin escribir (C1, 10.0.0)", async (t) => {
   const data = await fixture("creada-por"); t.after(data.cleanup);
-  const expected = { agent_id: "planner-1", delegation_id: data.identity.delegationId, planning_context: CONTEXT };
+  const expected = { agent_id: "orchestrator", session_id: data.identity.sessionId, planning_context: CONTEXT };
   const ensayo = await addWorkItemFromSpec({ project: data.root, spec: specDeCodigo(), dryRun: true, ...data.identity });
   assert.deepEqual(ensayo.created_by, expected);
   assert.deepEqual(await listWorkItems(data.root), []);
@@ -156,8 +152,7 @@ test("la CLI lee la unit y su code_unit de ficheros del proyecto, y el error sal
   const data = await fixture("cli"); t.after(data.cleanup);
   await writeFile(join(data.root, "code-unit.json"), JSON.stringify(codeUnit()), "utf8");
   await writeFile(join(data.root, "unit.json"), JSON.stringify(specDeCodigo({ code_unit: "code-unit.json" })), "utf8");
-  const flags = ["--agent-id", "planner-1", "--claim-id", data.identity.claimId, "--delegation-id", data.identity.delegationId,
-    "--planning-context", CONTEXT, "--project", data.root];
+  const flags = ["--session-id", data.identity.sessionId, "--project", data.root];
   let salida = "";
   const original = console.log;
   console.log = (value) => { salida += value; };

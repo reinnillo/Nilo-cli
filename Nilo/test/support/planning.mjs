@@ -1,12 +1,11 @@
-import { createDelegation, startAgentSession } from "#agents/agents";
-import { claimPlanningContext } from "#work/claims";
+import { startAgentSession } from "#agents/agents";
 import { addWorkItem, getWorkItem, reviewNewWorkItem, updateWorkItem } from "#work/work-items";
 import { archiveDoneWork, writeWorkPlan } from "#work/work-plan";
 import { locateUnitInTree } from "#work/unit-placement";
 import { updateWorkUnit } from "#work/work-update";
 import { removeWorkUnit } from "#work/work-remove";
 import { AUTHORIZE, answerQuestions, declareQuestions, pendingQuestions, readHumanGate } from "#work/human-gate";
-import { recordRoleDecision } from "#work/role-decision";
+import { recordDecision } from "#work/role-decision";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
@@ -32,26 +31,28 @@ export async function asExistingInstallation(project) {
   await writeManagedJson(config, rest);
 }
 
-async function authority(project, planningContext) {
-  const key = `${project}\u0000${planningContext}`;
-  if (!authorities.has(key)) {
-    await asExistingInstallation(project);
-    authorities.set(key, (async () => {
-      const session = await startAgentSession({ project, provider: "codex", supportsSubagents: true, planningContext });
-      const agentId = "test-planner";
-      const delegation = await createDelegation({ project, sessionId: session.session_id, planningContext, role: "planner", agentId,
-        mode: "sequential", objective: `Planificar contexto de prueba ${planningContext}` });
-      return { agentId, delegationId: delegation.delegation_id, planningContext };
+/**
+ * La autoridad de planificación de los fixtures: la sesión del orchestrator
+ * (P1, 20.0.0), una por proyecto.
+ */
+async function authority(project) {
+  if (!authorities.has(project)) {
+    authorities.set(project, (async () => {
+      await asExistingInstallation(project);
+      const session = await startAgentSession({ project, provider: "codex", supportsSubagents: true });
+      return { sessionId: session.session_id };
     })());
   }
-  return authorities.get(key);
+  return authorities.get(project);
 }
 
-async function withAuthority(project, context, operation) {
-  const base = await authority(project, context);
-  const claim = await claimPlanningContext({ project, planningContext: context, owner: base.agentId });
-  try { return await operation({ ...base, claimId: claim.claim_id }); }
-  finally { await rm(join(harnessPaths(project).claims, `planning-${claim.claim_id}.json`), { force: true }); }
+async function withAuthority(project, operation) {
+  return operation(await authority(project));
+}
+
+/** La sesión del orchestrator con que planifican los fixtures de `project`. */
+export async function planningSession(project) {
+  return (await authority(project)).sessionId;
 }
 
 /**
@@ -240,13 +241,12 @@ export async function addAuthorizedWorkItem(input) {
   // El code_unit del test lleva el id del test; el de la unit lo asigna Nilo.
   const rest = profiled.codeUnit && typeof profiled.codeUnit === "object" ? { ...profiled, codeUnit: withoutId(profiled.codeUnit) } : profiled;
   // `placed: false` es como un test pide el camino que 5.0.0 rechaza: pasar por
-  // la misma autoridad de planner y llegar a `work:add` sin ubicacion.
+  // la misma autoridad de planificación y llegar a `work:add` sin ubicacion.
   const shape = { kind: rest.kind ?? "general", assigned_role: rest.assignedRole ?? (rest.kind === "code" ? "developer" : null), deliverable: rest.deliverable ?? null,
     write_set: rest.writeSet ?? [] };
   const initiativeId = rest.initiativeId ?? (placed && !declared ? await defaultInitiative(await resolveProject(rest.project), false) : FIXTURE_PLACEMENT.initiativeId);
   const value = !placed ? rest : declared ? await withDeclarations(rest.project, rest) : { ...(await fixturePlacement(rest.project, initiativeId, shape)), ...rest };
-  const context = value.planningContext ?? value.initiativeId ?? "UNASSIGNED";
-  const created = await withAuthority(value.project, context, (identity) => addWorkItem({ ...value, ...identity, planningContext: context }));
+  const created = await withAuthority(value.project, (identity) => addWorkItem({ ...value, ...identity }));
   return legacyId === undefined || created.dry_run ? created : withLegacyId(value.project, created, legacyId);
 }
 
@@ -290,14 +290,12 @@ export async function addCodeUnit({ project, id, command, risk = "low" }) {
 
 /** `work:add` tal cual lo recibe el producto, sin ubicación ni id adaptados: para probar sus rechazos. */
 export async function addWorkItemAsPlanner(input) {
-  const context = input.planningContext ?? input.initiativeId ?? "UNASSIGNED";
-  return withAuthority(input.project, context, (identity) => addWorkItem({ ...input, ...identity, planningContext: context }));
+  return withAuthority(input.project, (identity) => addWorkItem({ ...input, ...identity }));
 }
 
 /** `work:plan:write` tal cual lo recibe el producto, sin declaraciones del fixture: para probar sus rechazos. */
 export async function writeWorkPlanAsPlanner(input) {
-  const context = input.planningContext ?? input.plan.initiatives[0]?.id;
-  return withAuthority(input.project, context, (identity) => writeWorkPlan({ ...input, ...identity, planningContext: context }));
+  return withAuthority(input.project, (identity) => writeWorkPlan({ ...input, ...identity }));
 }
 
 /** Las claves de `placement` en `--from` para cada opción de ubicación de los fixtures. */
@@ -310,12 +308,12 @@ const PLACEMENT_KEYS = Object.freeze({ initiativeId: "initiative", initiativePur
  * declaran la ubicación con las opciones de `work:add` y aquí pasan a la forma
  * de `--from`, con lo que un nivel nuevo declara y el test no escribe.
  */
-export async function placeAuthorizedUnit({ project, id, planningContext, ...where }) {
+export async function placeAuthorizedUnit({ project, id, ...where }) {
   const declared = await withDeclarations(project, where);
   const placement = Object.fromEntries(Object.entries(PLACEMENT_KEYS).filter(([option]) => declared[option] !== undefined)
     .map(([option, key]) => [key, declared[option]]));
-  return withAuthority(project, planningContext ?? where.initiativeId, (identity) => updateWorkUnit({ project, id, spec: { placement },
-    reason: "El planner reubica la unit en el árbol", ...identity, planningContext: planningContext ?? where.initiativeId }));
+  return withAuthority(project, (identity) => updateWorkUnit({ project, id, spec: { placement },
+    reason: "La sesión reubica la unit en el árbol", ...identity }));
 }
 
 /**
@@ -348,19 +346,13 @@ async function planWithDeclarations(project, plan) {
 }
 
 export async function writeAuthorizedWorkPlan(input) {
-  const context = input.planningContext ?? input.plan.initiatives[0]?.id;
   const plan = await planWithDeclarations(await resolveProject(input.project), input.plan);
-  return withAuthority(input.project, context, (identity) => writeWorkPlan({ ...input, plan, ...identity, planningContext: context }));
+  return withAuthority(input.project, (identity) => writeWorkPlan({ ...input, plan, ...identity }));
 }
 
-/** El orchestrator delega la decisión de una escalación a `role` y el agente la registra (F1). */
-export async function decideAsRole(project, id, role, decision, agentId = `${role}-decisor`) {
-  const delegationId = `decision-${role}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-  const directory = join(harnessPaths(project).runtime, "agents", "delegations");
-  await mkdir(directory, { recursive: true });
-  await writeFile(join(directory, `${delegationId}.json`), JSON.stringify({ delegation_id: delegationId, work_item_id: id,
-    from_role: "orchestrator", to_role: role, agent_id: agentId, status: "DISPATCHED", dispatched_at: new Date().toISOString() }), "utf8");
-  return recordRoleDecision({ project, id, role, agentId, delegationId, decision });
+/** La sesión del orchestrator registra la decisión de una escalación o de un bloqueo (P1, 20.0.0). */
+export async function decideAsOrchestrator(project, id, decision) {
+  return withAuthority(project, (identity) => recordDecision({ project, id, decision, ...identity }));
 }
 
 /** El propietario responde "Autorizar" a las preguntas de autorización pendientes que afectan a la unit (H5). */
@@ -373,23 +365,19 @@ export async function authorizeInHumanGate(project, unitId) {
 }
 
 export async function declareHumanGateAsPlanner(input) {
-  const context = input.planningContext ?? input.initiative;
-  return withAuthority(input.project, context, (identity) => declareQuestions({ ...input, ...identity, planningContext: context }));
+  return withAuthority(input.project, (identity) => declareQuestions({ ...input, ...identity }));
 }
 
 export async function updateAuthorizedWorkItem(project, id, update) {
-  const { initiative_id: context } = await getWorkItem(project, id);
-  return withAuthority(project, context, (identity) => updateWorkItem(project, id, update, identity));
+  return withAuthority(project, (identity) => updateWorkItem(project, id, update, identity));
 }
 
-/** `work:update` con la autoridad de planner de la initiative de la unit. */
+/** `work:update` con la sesión del orchestrator. */
 export async function updateAuthorizedUnit(input) {
-  const context = input.planningContext ?? (await getWorkItem(input.project, input.id)).initiative_id;
-  return withAuthority(input.project, context, (identity) => updateWorkUnit({ ...input, ...identity, planningContext: context }));
+  return withAuthority(input.project, (identity) => updateWorkUnit({ ...input, ...identity }));
 }
 
-/** `work:remove` con la autoridad de planner de la initiative de la unit. */
+/** `work:remove` con la sesión del orchestrator. */
 export async function removeAuthorizedUnit(input) {
-  const context = input.planningContext ?? (await getWorkItem(input.project, input.id)).initiative_id;
-  return withAuthority(input.project, context, (identity) => removeWorkUnit({ ...input, ...identity, planningContext: context }));
+  return withAuthority(input.project, (identity) => removeWorkUnit({ ...input, ...identity }));
 }

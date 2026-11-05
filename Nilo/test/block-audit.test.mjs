@@ -647,7 +647,8 @@ test("con preexisting la suite no es del bloque: pasa a seguimiento, el bloque p
   const [seguimiento] = resultado.follow_ups;
   const aviso = (await nextAction({ project: root })).blockers.find((entry) => entry.code === "BLOCK-FOLLOW-UP");
   assert.deepEqual([aviso.block, aviso.follow_up], [BLOCK, seguimiento.id]);
-  assert.match(aviso.command, new RegExp(`--planning-context ${INITIATIVE} --role planner .*Encauzar ${seguimiento.id}`));
+  assert.equal(aviso.command, "nilo work:add --from PATH --session-id SESSION");
+  assert.match(aviso.why, new RegExp(`encauza ${seguimiento.id}: .*finding:add --finding-id ${seguimiento.id} --classification RELATED-FOLLOW-UP`));
 
   // El planner crea la unit de seguimiento y la enlaza con un finding con el id del seguimiento.
   await mkdir(join(root, "src", "d"), { recursive: true });

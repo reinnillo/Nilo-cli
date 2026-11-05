@@ -71,7 +71,7 @@ test("una initiative marcada sigue trabajando sus units, lo dice en next y pide 
   await updateWorkItem(root, created.id, { status: "DONE" });
   const idle = await checkedNextAction({ project: root });
   assert.equal(idle.active, null);
-  assert.match(idle.next.command, /^nilo work:plan:write --plan PATH --agent-id \S+ --claim-id \S+ --delegation-id \S+ --planning-context legada$/);
+  assert.match(idle.next.command, /^nilo work:plan:write --plan PATH --session-id \S+$/);
   assert.match(idle.next.why, /legada es un árbol anterior al estándar vigente \(fases anteriores al estándar\).*Le falta: WORK-TREE-DECLARATION: la fase P-000/);
 });
 

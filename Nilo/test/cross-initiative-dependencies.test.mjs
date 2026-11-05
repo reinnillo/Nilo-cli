@@ -116,10 +116,10 @@ test("work:plan:write no mueve una unit de initiative: cada árbol sólo lleva l
   avisos.phases[0].blocks[0].units.push(foreign);
   const bare = ({ $schema, schema_version: version, ...tree }) => tree;
   const plan = (initiatives) => ({ project: root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: initiatives.map(bare) } });
-  // Sacarla del árbol de pagos es reescribir pagos: el claim de avisos no lo cubre.
-  await assert.rejects(writeAuthorizedWorkPlan(plan([avisos])), /PLANNING-AUTHORITY-CONTEXT-MISMATCH: la escritura toca pagos/);
+  // Llevarla al árbol de avisos, con o sin pagos en el plan, la saca de su initiative: el árbol lo rechaza.
+  await assert.rejects(writeAuthorizedWorkPlan(plan([avisos])), new RegExp(`fuera de su iniciativa: ${pago.id}`));
   // Y dejar pagos como está la pone en dos árboles.
-  await assert.rejects(writeAuthorizedWorkPlan({ ...plan([pagos, avisos]), planningContext: AVISOS }), new RegExp(`fuera de su iniciativa: ${pago.id}|una unit en más de un block`));
+  await assert.rejects(writeAuthorizedWorkPlan(plan([pagos, avisos])), new RegExp(`fuera de su iniciativa: ${pago.id}|una unit en más de un block`));
   assert.equal((await getWorkItem(root, pago.id)).initiative_id, PAGOS);
   assert.deepEqual(await unitFiles(root, PAGOS), pagos);
 });

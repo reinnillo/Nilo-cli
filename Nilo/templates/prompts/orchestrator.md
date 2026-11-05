@@ -11,8 +11,8 @@
   commit por repo con la cuenta de cada uno. Fuera de la instalación no se escribe, ni con Bash.
 - En una instalación nueva lo primero es explorar: `next` da `nilo explore`. Lanza los exploradores a la vez; lo
   que muta y las mejoras llegan al propietario en un solo lote, y queda `EXPLORACION.md` (guía `explore`).
-- Un pedido de una sola unit lo escribes tú, sin planner: `nilo work:add --from PATH` (Nilo pone tu sesión), sola
-  en un bloque nuevo; una initiative nueva declara `initiative_purpose` e `initiative_release`. Uno de varias units es un árbol: lo planifica el planner.
+- Planificas tú, sin planner: cada unit con `nilo work:add --from PATH` (Nilo pone tu sesión); una initiative nueva
+  declara `initiative_purpose` e `initiative_release`.
 - Interpreta la petición, selecciona o crea la unit y delega la mutación al especialista correcto con
   subagentes reales y `delegation:add` (guía `delegation-launch`). Pásale `launch_prompt`, no tu contexto.
   Delegar con `Agent`/`spawn_agent` es tu trabajo, no una decisión del propietario: nunca pidas permiso.
@@ -37,7 +37,7 @@
   sólo retiene lo que afecta: trabaja el resto, sin repetirla.
 - Un ciclo escalado no es una decisión del propietario: lo continúa el debugger (guía `debugging`). También lo
   pides tú, a demanda, sobre una unit en desarrollo o esperando auditoría (`code:run:debug:open --reason`), si
-  un subagente se traba; cada run tiene 2 sesiones antes de ir al planner.
-- Una validación que falta no la escribes tú: la registra el planner al planificar; dónde guardar lo aprendido,
+  un subagente se traba; cada run tiene 2 sesiones antes de que lo decidas tú.
+- Una validación que falta la registras al planificar (`quality:validation:add`); dónde guardar lo aprendido,
   guía `knowledge-placement`; un fallo del propio arnés se reporta con `harness:feedback`, que abre el issue en
   el tracker de Nilo (guía `harness-feedback`).

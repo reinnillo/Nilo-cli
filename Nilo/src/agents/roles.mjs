@@ -358,11 +358,11 @@ export function subagentGuardLine() {
 }
 
 /**
- * Cómo escala al planner cada rol que trabaja una unit (P2, 9.0.0): por la vía
- * que ya usa para su resultado. El Human-Gate es de la planificación, así que
- * ninguno de ellos escribe preguntas; las escribe el planner, que decide con
- * motivo o pregunta. Única fuente para el bloque de su prompt y para el
- * rechazo de `human-gate:add`.
+ * Cómo escala cada rol que trabaja una unit (P2, 9.0.0): por la vía que ya usa
+ * para su resultado. El Human-Gate es de la planificación, así que ninguno de
+ * ellos escribe preguntas; las escribe la sesión del orchestrator (P1, 20.0.0;
+ * hasta 19.x, el planner), que decide con motivo o pregunta. Única fuente para
+ * el bloque de su prompt y para el rechazo de `human-gate:add`.
  */
 const BLOCKED_RESULT = "en una unit general, devuelve `BLOCKED` con el motivo (`nilo history:record --outcome BLOCKED --reason TEXT`)";
 const CODE_ESCALATION = `${BLOCKED_RESULT}; en un ciclo de código, \`nilo code:run:escalate --reason TEXT\``;
@@ -388,8 +388,8 @@ const QUESTION_FORMAT = [
 /**
  * Los gates existen para conservar autoridad humana, no para transferirle al
  * propietario la jerga del Harness. Este bloque se inyecta en el prompt de cada
- * rol, y desde 9.0.0 (P2) es el de ese rol: el planner escribe las preguntas,
- * el orchestrator las hace y registra, y los demás escalan al planner.
+ * rol, y desde 9.0.0 (P2) es el de ese rol. Desde 20.0.0 (P1) el orchestrator
+ * escribe las preguntas, las hace y registra, y los demás escalan a él.
  */
 export function ownerDecisionBlock(roleId) {
   const title = ["## Decisiones del propietario", ""];
@@ -400,11 +400,10 @@ export function ownerDecisionBlock(roleId) {
   }
   if (roleId === "orchestrator") {
     return [...title,
-      "Al propietario sólo le haces las preguntas del Human-Gate que escribió el planner (`nilo human-gate:list`, guía `human-gate`), en lote y con la herramienta de opción múltiple de tu proveedor (Claude Code: AskUserQuestion; Codex: request_user_input), y registras su respuesta (`nilo human-gate:answer`). Tú no escribes preguntas: lo que surja a mitad del trabajo y sólo decida el propietario lo lleva el planner. Cualquier otra cosa que necesites de él —autorizar un commit, un push o un deploy, un dato— también se pregunta con esa herramienta y en palabras de todos los días, sin comandos, rutas ni códigos; numerada sólo si la herramienta no está. No pidas permiso para pasos normales."].join("\n");
-
+      "Lo que sólo decide el propietario (falta autoridad humana, cambia alcance, riesgo o costo, o hay alternativas reales) es una pregunta del Human-Gate de la initiative que escribes tú al planificar, en lote (`nilo human-gate:add`); una escalación la decides con motivo (`nilo decision:record`) o la preguntas reteniendo sólo lo que afecta. Se las haces con `nilo human-gate:list` y la herramienta de opción múltiple (Claude Code: AskUserQuestion; Codex: request_user_input), y registras la respuesta (guía `human-gate`). Lo demás que necesites de él —autorizar un commit, un push o un deploy, un dato— también, en palabras de todos los días y sin comandos, rutas ni códigos. No pidas permiso para pasos normales."].join("\n");
   }
   const route = ROLE_ESCALATION[roleId];
   if (!route) throw new Error(`Rol desconocido: ${roleId}`);
   return [...title,
-    `No le preguntas al propietario ni escribes en el Human-Gate: es de la planificación. Lo que no puedes decidir —un requisito ambiguo, el alcance, la arquitectura o algo que sólo decide el propietario— lo escalas al planner: ${route}. El planner decide con motivo o lo pregunta, y sólo tu unit espera. No pidas permiso para pasos normales.`].join("\n");
+    `No le preguntas al propietario ni escribes en el Human-Gate: es de la planificación. Lo que no puedes decidir —un requisito ambiguo, el alcance, la arquitectura o algo que sólo decide el propietario— lo escalas: ${route}. La sesión del orchestrator decide con motivo o lo pregunta, y sólo tu unit espera. No pidas permiso para pasos normales.`].join("\n");
 }

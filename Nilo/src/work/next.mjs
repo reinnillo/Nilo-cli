@@ -13,7 +13,6 @@ import { blockDecided, isOpenStatus } from "#work/unit-states";
 import { dependencyResolver } from "#work/dependency-graph";
 import { fieldClass } from "#work/unit-fields";
 import { requiredRoleStatus } from "#agents/role-requirements";
-import { writtenByOrchestrator } from "#work/planning-authority";
 import { CONTRACT_AMEND_EVENT, ESCALATE_PLANNER_EVENT, debugOpening, debugOutcomes, readCodeRun } from "#execution/code-run";
 import { openBlockFollowUps } from "#work/block-follow-ups";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
@@ -112,69 +111,60 @@ function handoffStep(run, unitId, claim, item) {
  * Lo que hace falta para llevar una decisión al contrato de la unit (#70): si
  * ya se cambió para este run (la entrada de `changes[]` con campos del contrato
  * nombra el run que cerró o que encontró terminado), qué limitaciones aceptó el
- * propietario mientras corría y quién la cambia: el orchestrator con su sesión si
- * la unit es suya (F1, 15.0.0), o el planner de su initiative.
+ * propietario mientras corría y con qué la cambia la sesión del orchestrator
+ * (P1, 20.0.0; hasta 19.x, el planner de su initiative).
  */
-async function amendmentContext(root, item, run, claims, sessions) {
+async function amendmentContext(root, item, run, sessions) {
   if (item.kind !== "code" || !["ESCALATED", "FAILED"].includes(run?.state)) return null;
   const since = Date.parse(run.created_at);
   const accepted = (await listFindings(root, item.id)).map(({ finding }) => finding)
     .filter((finding) => finding.body?.classification === "DIRECT-CANDIDATE" && finding.lifecycle?.status === "ACCEPTED_LIMITATION"
       && Date.parse(finding.lifecycle.acceptance?.accepted_at) >= since)
     .map((finding) => finding.body.finding_id);
-  const { initiative_id: context } = await getWorkItem(root, item.id);
   const amended = (item.changes ?? []).some((entry) => entry.run?.run_id === run.run_id && entry.fields.some((name) => fieldClass(name) === "contract"));
-  const session = writtenByOrchestrator(item) ? latestOrchestratorSession(sessions) : null;
-  return { amended, accepted,
-    route: session ? { who: "el orchestrator", prerequisites: [], identity: `--session-id ${session.session_id}` }
-      : { who: "el planner", ...await plannerRoute(root, claims, { context }) } };
+  return { amended, accepted, route: sessionRoute(sessions) };
 }
 
 function debuggerAlternative(unitId) {
   return `Si la decisión mantiene el contrato, sigue la vía del debugger: nilo claim --id ${unitId} --owner OWNER --role debugger`;
 }
 
-/** El planner aplica la decisión al contrato; el run abierto se cierra con el cambio y el ciclo vuelve a empezar. */
+/** La sesión aplica la decisión al contrato; el run abierto se cierra con el cambio y el ciclo vuelve a empezar. */
 function amendStep(unitId, amendment, because, otherwise) {
   const accepted = amendment.accepted.length
     ? `; el propietario aceptó la limitación ${amendment.accepted.join(", ")} durante este run y el contrato la sigue exigiendo` : "";
-  return { do: `Aplicar la decisión al contrato: ${amendment.route.who} cambia la unit`,
+  return { do: "Aplicar la decisión al contrato: cambias la unit",
     command: `nilo work:update --id ${unitId} --from PATH --reason TEXT ${amendment.route.identity}`,
-    prerequisites: amendment.route.prerequisites,
+    ...(amendment.route.prerequisites.length ? { prerequisites: amendment.route.prerequisites } : {}),
     why: `${because}${accepted}. El run audita el contrato con que se abrió y otra vuelta lo repetiría: work:update lo sustituye `
       + `(PATH trae {"code_unit": ...}) y cierra el run si sigue abierto; después, nilo code:run:start abre el ciclo con el contrato `
       + `enmendado. ${otherwise}` };
 }
 
 /**
- * La decisión que toma un rol sobre la unit, no el propietario (F1, 8.0.0): se
- * le delega y él la registra con motivo con `decision:record`; no hace falta
- * claim de la unit para decidir. La piden una escalación con gate de decisión y
- * un run que terminó sin arreglo (N1, 9.0.0).
+ * La decisión sobre la unit que no es del propietario (F1, 8.0.0): la toma la
+ * sesión del orchestrator con motivo y la registra con `decision:record`, sin
+ * claim de la unit (P1, 20.0.0; hasta 19.x se delegaba al planner). La piden
+ * una escalación con gate de decisión, un run que terminó sin arreglo (N1,
+ * 9.0.0) y una unit BLOCKED.
  */
-function roleDecisionStep(unitId, role, delegations, { subject, objective, because, openWhy, delegateWhy }) {
-  const open = delegations.find((entry) => entry.status === "DISPATCHED" && entry.work_item_id === unitId && entry.to_role === role);
-  if (open) {
-    return { do: `Que el ${role} delegado registre su decisión sobre ${subject}`,
-      command: `nilo decision:record --id ${unitId} --role ${role} --agent-id ${open.agent_id} --delegation-id ${open.delegation_id} --decision TEXT`,
-      actor: { role, agent_id: open.agent_id, delegation_id: open.delegation_id },
-      why: `${because}; ${open.agent_id} tiene la delegación abierta. ${openWhy}` };
-  }
-  return { do: `Delegar al ${role} la decisión de ${subject}`,
-    command: `nilo delegation:add --session-id ID --id ${unitId} --role ${role} --agent-id ID `
-      + `--objective "${objective}"`,
-    why: `${because}; ${delegateWhy}` };
+function decisionStep(unitId, sessions, { subject, because, then }) {
+  const { identity, prerequisites } = sessionRoute(sessions);
+  return { do: `Decidir ${subject} y registrarlo`,
+    command: `nilo decision:record --id ${unitId} ${identity} --decision TEXT`,
+    ...(prerequisites.length ? { prerequisites } : {}),
+    why: `${because}; lo decides tú, con motivo. ${then}` };
 }
 
 /**
  * Paso de un run FAILED (#70; N1, 9.0.0). El run terminó sin arreglo: el
  * developer agotó sus FAIL y el debugger sus sesiones, o el debugger concluyó
- * que no lo tiene. La unit va al planner con el dossier (`code:run:show`): si
+ * que no lo tiene. Decide la sesión con el dossier (`code:run:show`): si
  * enmienda el contrato, el ciclo nuevo congela el enmendado; si lo mantiene,
  * registra su decisión y el ciclo se reabre con él. Hasta 8.1.0 el orchestrator
  * reabría el ciclo sin nadie que decidiera, y el developer repetía lo mismo.
  */
-function failedRunStep(item, run, amendment, delegations = []) {
+function failedRunStep(item, run, amendment, sessions = []) {
   const recovery = run.escalation?.recovery;
   const start = `nilo code:run:start --id ${item.id}`;
   if (amendment?.amended) {
@@ -183,24 +173,23 @@ function failedRunStep(item, run, amendment, delegations = []) {
       why: `el run ${run.run_id} ${how}; code:run:start congela el contrato enmendado y hereda la base del run anterior` };
   }
   const last = run.transitions?.at(-1);
-  // El developer escaló al planner (P2, 9.0.0): su motivo es lo que hay que decidir.
-  const escalated = last?.event === ESCALATE_PLANNER_EVENT ? `el developer ${last.actor} lo escaló al planner: ${last.reason}` : null;
+  // El developer escaló (P2, 9.0.0): su motivo es lo que hay que decidir.
+  const escalated = last?.event === ESCALATE_PLANNER_EVENT ? `el developer ${last.actor} lo escaló: ${last.reason}` : null;
   const cause = run.debug_rounds?.at(-1)?.diagnosis?.cause;
   const because = `el run ${run.run_id} terminó FAILED${recovery ? ` tras escalar por ${recovery.class} (${recovery.route})` : ""}`
     + (escalated ? `; ${escalated}` : cause ? `; el debugger concluyó: ${cause}` : "");
   if (decisionRecorded(item, run.transitions?.at(-1)?.at ?? run.updated_at)) {
-    return { do: "Abrir el ciclo nuevo con el contrato que el planner mantuvo", command: start,
-      why: `${because}; la decisión del planner, registrada después, mantiene el contrato: ${start} abre otro ciclo con él y hereda la base` };
+    return { do: "Abrir el ciclo nuevo con el contrato que se mantuvo", command: start,
+      why: `${because}; la decisión registrada después mantiene el contrato: ${start} abre otro ciclo con él y hereda la base` };
   }
-  const keep = `Si lo mantiene, registra su decisión (nilo decision:record --id ${item.id} --role planner) y ${start} abre otro ciclo`;
+  const { identity } = sessionRoute(sessions);
+  const keep = `Si lo mantienes, registra la decisión (nilo decision:record --id ${item.id} ${identity} --decision TEXT) y ${start} abre otro ciclo`;
   if (amendment && (decidesContract(recovery) || amendment.accepted.length)) return amendStep(item.id, amendment, because, keep);
-  return roleDecisionStep(item.id, "planner", delegations, { subject: "la unit sin arreglo",
-    objective: `Decidir ${item.id}: su run terminó sin arreglo`, because,
-    openWhy: `Lee los hallazgos y los diagnósticos en nilo code:run:show --id ${item.id}. Si cambia el contrato, lo enmienda con `
-      + `nilo work:update --id ${item.id} --from PATH --reason TEXT; si lo mantiene, registra la decisión y ${start} abre otro ciclo`,
-    delegateWhy: `${escalated ? "el developer no puede seguir sin esa decisión" : "el developer agotó sus intentos y el debugger no lo resolvió"}: `
-      + `decide el planner, con el dossier (nilo code:run:show --id ${item.id}), si enmienda el contrato (work:update), lo mantiene `
-      + "(decision:record) o, si sólo lo decide el propietario, lo pregunta reteniendo sólo esta unit (human-gate:add)" });
+  return decisionStep(item.id, sessions, { subject: "la unit sin arreglo",
+    because: `${because}; ${escalated ? "el developer no puede seguir sin esa decisión" : "el developer agotó sus intentos y el debugger no lo resolvió"}`,
+    then: `Con el dossier (nilo code:run:show --id ${item.id}): si cambia el contrato, enmiéndalo con nilo work:update --id ${item.id} `
+      + `--from PATH --reason TEXT ${identity}; si lo mantienes, registra la decisión y ${start} abre otro ciclo; si sólo lo decide el `
+      + "propietario, pregúntalo reteniendo sólo esta unit (human-gate:add)" });
 }
 
 /**
@@ -211,7 +200,7 @@ function failedRunStep(item, run, amendment, delegations = []) {
  * un viaje de ida y vuelta. Devuelve null cuando la ruta es la del debugger de
  * siempre y no hay nada previo que anunciar.
  */
-function recoveryStep(run, unitId, claim, item, amendment = null, delegations = []) {
+function recoveryStep(run, unitId, claim, item, amendment = null, sessions = []) {
   const recovery = run.escalation?.recovery;
   if (!recovery) return null;
   const policy = decisionPolicy(recovery);
@@ -222,15 +211,12 @@ function recoveryStep(run, unitId, claim, item, amendment = null, delegations = 
   if (decidesContract(recovery) && decided && amendment && !amendment.amended && !(live && claim.role === "debugger")) {
     return amendStep(unitId, amendment, `${because}; la decisión ya está registrada`, debuggerAlternative(unitId));
   }
-  // La decisión es del rol dueño, no del propietario (F1, 8.0.0): se le delega y
-  // él la registra; no hace falta claim de la unit para decidir.
+  // La decisión no es del propietario (F1, 8.0.0): la toma la sesión sin claim de la unit.
   if (policy && !decided) {
-    const after = decidesContract(recovery) ? "el planner la aplica al contrato con work:update o, si lo mantiene, " : "";
-    return roleDecisionStep(unitId, policy.role, delegations, { subject: "la escalación",
-      objective: `Decidir la escalación ${recovery.class} de ${unitId}`, because,
-      openWhy: `Con la decisión registrada, ${after}el debugger abre la depuración`,
-      delegateWhy: `no es trabajo del debugger ni del propietario: lo decide el ${policy.role}, y code:run:debug:open rechaza `
-        + "la escalación (CODE-RUN-DECISION-REQUIRED) hasta que registre su decisión con nilo decision:record" });
+    const after = decidesContract(recovery) ? "la aplicas al contrato con work:update o, si lo mantienes, " : "";
+    return decisionStep(unitId, sessions, { subject: "la escalación", because,
+      then: `No es trabajo del debugger: code:run:debug:open rechaza la escalación (CODE-RUN-DECISION-REQUIRED) hasta que esté `
+        + `registrada. Con la decisión, ${after}el debugger abre la depuración` });
   }
   // El diagnóstico ya sabe qué instalar (H3, 9.0.0). Sin un comando concreto no
   // hay configuración que anunciar: sigue el debugger, que diagnostica.
@@ -243,7 +229,7 @@ function recoveryStep(run, unitId, claim, item, amendment = null, delegations = 
 }
 
 /** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
-function codeRunStep(run, unitId, claim, item = null, { amendment = null, delegations = [] } = {}) {
+function codeRunStep(run, unitId, claim, item = null, { amendment = null, sessions = [] } = {}) {
   const identity = "--agent-id ID --claim-id UUID --delegation-id UUID";
   const handoff = handoffStep(run, unitId, claim, item);
   if (handoff) return handoff;
@@ -262,12 +248,12 @@ function codeRunStep(run, unitId, claim, item = null, { amendment = null, delega
   // la de una unit que no está en ningún bloque, y lo que le falta es el bloque.
   if (run.state === "AUDITING") {
     return { do: "Ubicar la unit en un bloque: una unit de código se audita con el suyo",
-      command: `nilo work:update --id ${unitId} --from PATH --reason TEXT ${identity}`,
+      command: `nilo work:update --id ${unitId} --from PATH --reason TEXT ${sessionRoute(sessions).identity}`,
       why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}, y ${unitId} no está en ningún bloque que la audite; `
         + `PATH trae ${placementFile({ initiative: "SLUG", phase: "P-000", block: "B-000" })}` };
   }
   if (run.state === "ESCALATED" || run.state === "DEBUGGING") {
-    const recovered = run.state === "ESCALATED" && item ? recoveryStep(run, unitId, claim, item, amendment, delegations) : null;
+    const recovered = run.state === "ESCALATED" && item ? recoveryStep(run, unitId, claim, item, amendment, sessions) : null;
     if (recovered) return recovered;
     const recovery = run.escalation?.recovery;
     // Una limitación que el propietario aceptó durante el run es su decisión sobre lo que la unit entrega (#70):
@@ -445,26 +431,24 @@ function blockDebugStep(item, claim, state, { delegations = [], sessions = [], i
 
 /**
  * Una unit BLOCKED sin ciclo de código que la gobierne (P2, 9.0.0): quien la
- * trabajaba no pudo decidir algo y la devolvió. Lo decide el planner, con motivo
- * o preguntándolo al propietario reteniendo sólo esta unit; con su decisión
+ * trabajaba no pudo decidir algo y la devolvió. Lo decide la sesión (P1, 20.0.0),
+ * con motivo o preguntándolo al propietario reteniendo sólo esta unit; con su decisión
  * registrada después del bloqueo, la retoma quien la ejecuta (`blockDecided`, la
  * misma condición con que la tabla le admite el claim). Hasta 8.1.0 el paso
  * era leer el historial, y el rol podía preguntar él mismo al propietario.
  */
-function blockedStep(item, run, { history = null, delegations = [] } = {}) {
+function blockedStep(item, run, { history = null, sessions = [] } = {}) {
   const blocked = [...(history?.events ?? [])].reverse().find((event) => event.to === "BLOCKED") ?? null;
   const because = blocked ? `el ${blocked.role} ${blocked.agent_id} devolvió ${item.id} BLOCKED${blocked.reason ? `: ${blocked.reason}` : ""}`
     : `${item.id} está BLOCKED`;
   if (blockDecided(item, history, run)) {
-    return { do: "Devolver la unit a su rol con la decisión del planner",
+    return { do: "Devolver la unit a su rol con la decisión registrada",
       command: `nilo claim --id ${item.id} --owner OWNER --role ${item.assigned_role ?? "ROLE"}`,
-      why: `${because}; el planner ya registró su decisión (decisions de la unit), y con ella el rol la retoma` };
+      why: `${because}; la decisión ya está registrada (decisions de la unit), y con ella el rol la retoma` };
   }
-  return roleDecisionStep(item.id, "planner", delegations, { subject: "el bloqueo", objective: `Decidir el bloqueo de ${item.id}`, because,
-    openWhy: `Decide con motivo o, si sólo lo decide el propietario, pregúntalo con nilo human-gate:add reteniendo sólo ${item.id} (affects); `
-      + "con la decisión registrada, el rol la retoma",
-    delegateWhy: "lo que el rol no pudo decidir lo decide el planner con motivo (decision:record) o lo pregunta al propietario "
-      + "(human-gate:add) reteniendo sólo esta unit" });
+  return decisionStep(item.id, sessions, { subject: "el bloqueo", because,
+    then: `Si sólo lo decide el propietario, pregúntalo con nilo human-gate:add reteniendo sólo ${item.id} (affects); `
+      + "con la decisión registrada, el rol la retoma" });
 }
 
 function unitStep(item, roles, run, claim, context = {}) {
@@ -475,7 +459,7 @@ function unitStep(item, roles, run, claim, context = {}) {
   }
   if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, item, context);
   const live = claim && !claim.expired;
-  if (run?.state === "FAILED" && ["BLOCKED", "READY", "IN_PROGRESS"].includes(item.status)) return failedRunStep(item, run, context.amendment, context.delegations);
+  if (run?.state === "FAILED" && ["BLOCKED", "READY", "IN_PROGRESS"].includes(item.status)) return failedRunStep(item, run, context.amendment, context.sessions);
   if (item.status === "BLOCKED") return blockedStep(item, run, context);
   if (item.status === "AWAITING_AUDIT") {
     const pending = roles.find((entry) => entry.status === "REQUIRED");
@@ -521,49 +505,19 @@ function unitStep(item, roles, run, claim, context = {}) {
   return null;
 }
 
+/** Abrir la sesión del orchestrator: la abre el hook de SessionStart de la integración. */
+const OPEN_SESSION = Object.freeze({ do: "Abrir la sesión del orchestrator", command: "nilo agents:integration --apply",
+  why: "la sesión del orchestrator la abre el hook de SessionStart de la integración: instálala y abre una sesión nueva" });
+
 /**
- * Lo que un comando de planificación exige antes de ejecutarse: sesión del
- * orchestrator, claim de planificación y delegación al planner. Devuelve los
- * pasos que faltan, en orden, y la identidad con los valores que ya existan en
- * vez de sus marcadores. `context` fija el contexto de planificación; sin él,
- * vale el del claim de planificación que haya.
+ * Lo que un comando de planificación exige: la sesión del orchestrator, que es
+ * su autoridad (P1, 20.0.0). Devuelve su identidad y, sin sesión, el paso que la
+ * abre. Hasta 19.x eran tres pasos (delegar al planner, que reclamara el
+ * contexto y escribiera) y la identidad del planner.
  */
-async function plannerRoute(root, claims, { context: wanted = null } = {}) {
-  const planning = claims.find((claim) => claim.work_item_id === null && claim.role === "planner"
-    && (wanted === null || claim.planning_context === wanted));
-  // La delegación va antes que el claim (S2, 14.0.0): el planner delegado es quien reclama el contexto,
-  // así que sin claim el contexto es el de la delegación abierta.
-  const planners = (await listDelegations(root).catch(() => [])).filter((entry) => entry.status === "DISPATCHED"
-    && entry.to_role === "planner" && entry.planning_context && (wanted === null || entry.planning_context === wanted))
-    .sort((left, right) => Date.parse(left.dispatched_at ?? 0) - Date.parse(right.dispatched_at ?? 0));
-  const context = wanted ?? planning?.planning_context ?? planners.at(-1)?.planning_context ?? "INITIATIVE";
-  // Cualquier sesión de orchestrator delega planificación, también una ligada a una unit (#67).
-  const sessions = (await listAgentSessions(root).catch(() => [])).filter((session) => session.default_role === "orchestrator");
-  const session = sessions.find((entry) => entry.planning_context === context) ?? sessions.find((entry) => !entry.work_item_id)
-    ?? sessions[0] ?? null;
-  const delegation = planners.filter((entry) => entry.planning_context === context && (!planning || entry.agent_id === planning.owner)).at(-1) ?? null;
-  const planner = planning?.owner ?? delegation?.agent_id ?? "PLANNER";
-  const prerequisites = [];
-  if (!session && !delegation) {
-    prerequisites.push({ do: "Abrir la sesión del orchestrator",
-      command: "nilo agents:integration --apply", why: "la sesión del orchestrator la abre el hook de SessionStart de la integración: instálala y abre una sesión nueva" });
-  }
-  if (!delegation) {
-    prerequisites.push({ do: "Delegar la planificación al planner",
-      command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --planning-context ${context} --role planner `
-        + `--agent-id ${planner} --mode sequential --objective TEXT` });
-  }
-  // El contexto lo reclama el planner con su agent_id (S2, 14.0.0): queda ligado y el hook completa sus credenciales.
-  if (!planning) {
-    prerequisites.push({ do: "El planner reclama el contexto de planificación",
-      command: `nilo claim:planning --planning-context ${context} --owner ${planner}`,
-      actor: { role: "planner", agent_id: planner },
-      why: delegation ? `lo toma el planner delegado ${planner} con su agent_id, no el orchestrator; si no está en marcha, relánzalo con su launch_prompt`
-        : "lo toma el planner que delegues, con su agent_id: su launch_prompt se lo pide" });
-  }
-  const identity = `--agent-id ${planner} --claim-id ${planning?.claim_id ?? "UUID"} --delegation-id ${delegation?.delegation_id ?? "UUID"} `
-    + `--planning-context ${context}`;
-  return { context, prerequisites, identity };
+function sessionRoute(sessions) {
+  const session = latestOrchestratorSession(sessions);
+  return { session, identity: `--session-id ${session?.session_id ?? "SESSION"}`, prerequisites: session ? [] : [OPEN_SESSION] };
 }
 
 /** La sesión del orchestrator más reciente: la del hook de SessionStart de esta conversación. */
@@ -573,55 +527,46 @@ function latestOrchestratorSession(sessions) {
 }
 
 /**
- * Sin units abiertas, lo que sigue es escribir la del pedido (F1, 15.0.0). Un
- * pedido de una sola unit lo escribe el orchestrator con su sesión, sin delegar
- * al planner: es el paso. Un pedido de más units es un árbol, y su vía —delegar
- * al planner, que reclama el contexto y escribe— va en las alternativas, con
- * los valores que ya existan en vez de sus marcadores. Hasta 14.x el planner era
- * el único camino, también para una unit que no había que partir.
+ * Sin units abiertas, lo que sigue es escribir las del pedido con la sesión
+ * (F1, 15.0.0; desde 20.0.0, también un pedido de varias units: no hay planner).
  */
-async function firstUnitStep(root, claims, sessions) {
-  const { context, prerequisites, identity } = await plannerRoute(root, claims);
-  const session = latestOrchestratorSession(sessions);
-  const planner = [...prerequisites.map((entry) => entry.command), `nilo work:add --from PATH ${identity}`];
+function firstUnitStep(sessions) {
+  const { identity, prerequisites } = sessionRoute(sessions);
   // W1: la unit en un fichero, validada entera de una vez.
-  return { do: "Escribir la unit del pedido: si es una sola, la escribes tú; si son varias, las planifica el planner",
-    command: `nilo work:add --from PATH --session-id ${session?.session_id ?? "SESSION"}`,
-    alternatives: planner,
-    ...(session ? {} : { prerequisites: [{ do: "Abrir la sesión del orchestrator", command: "nilo agents:integration --apply",
-      why: "la sesión del orchestrator la abre el hook de SessionStart de la integración: instálala y abre una sesión nueva" }] }),
-    why: "no hay units abiertas. Un pedido de una sola unit lo escribes tú con tu sesión: PATH es un JSON (goal, kind, placement y, con "
-      + "kind=code, code_unit y execution_profile; el resto se deriva) con la unit sola en un bloque nuevo (placement.block_title y "
-      + "block_scope), en una initiative existente o nueva (placement.initiative, un slug). Un pedido de más units es un árbol: "
-      + `las alternativas son la vía del planner, en orden (delega, reclama ${context} y escribe). --dry-run valida sin escribir y `
-      + "work:add devuelve todos los errores juntos; Nilo asigna la referencia de la unit (<initiative>/U-000)" };
+  return { do: "Planificar el pedido: escribir sus units",
+    command: `nilo work:add --from PATH ${identity}`,
+    ...(prerequisites.length ? { prerequisites } : {}),
+    why: "no hay units abiertas. Las units del pedido las escribes tú con tu sesión, una por work:add: PATH es un JSON (goal, kind, "
+      + "placement y, con kind=code, code_unit y execution_profile; el resto se deriva), en una initiative existente o nueva "
+      + "(placement.initiative, un slug). --dry-run valida sin escribir y work:add devuelve todos los errores juntos; Nilo asigna la "
+      + "referencia de la unit (<initiative>/U-000)" };
 }
 
 /**
- * Una unit que escribe fuera de la instalación no se abre (G1, 11.0.0): el
- * planner la replanifica dentro, o la retira. Sale cuando no queda otro trabajo
+ * Una unit que escribe fuera de la instalación no se abre (G1, 11.0.0): la
+ * sesión la replanifica dentro, o la retira. Sale cuando no queda otro trabajo
  * que abrir; antes es un bloqueo.
  */
-async function outsideWriteStep(root, claims, unitId, problem, initiative) {
-  const { prerequisites, identity } = await plannerRoute(root, claims, { context: initiative ?? null });
+function outsideWriteStep(sessions, unitId, problem) {
+  const { identity, prerequisites } = sessionRoute(sessions);
   return { do: `Replanificar ${unitId}: escribe fuera de la instalación`,
     command: `nilo work:update --id ${unitId} --from PATH --reason TEXT ${identity}`,
     alternatives: [`nilo work:remove --id ${unitId} --reason TEXT ${identity}`],
-    prerequisites,
+    ...(prerequisites.length ? { prerequisites } : {}),
     why: `${outsideWriteRetention(unitId, problem)}. PATH trae el write_set (y el code_unit) dentro de la instalación` };
 }
 
 /**
  * Un árbol anterior al estándar vigente no admite units nuevas: antes de
- * planificar más en él, el planner lo reescribe declarado (fases tipadas y,
+ * planificar más en él, la sesión lo reescribe declarado (fases tipadas y,
  * desde 19.0.0, el propósito y la publicación de la initiative). Sus units ya creadas se
  * siguen eligiendo; esto sólo sale cuando no queda trabajo elegible.
  */
-async function restructureStep(root, claims, pending) {
-  const { prerequisites, identity } = await plannerRoute(root, claims, { context: pending.initiative_id });
+function restructureStep(sessions, pending) {
+  const { prerequisites, identity } = sessionRoute(sessions);
   return { do: `Reestructurar ${pending.initiative_id} con el estándar vigente`,
     command: `nilo work:plan:write --plan PATH ${identity}`,
-    prerequisites,
+    ...(prerequisites.length ? { prerequisites } : {}),
     why: `${pending.initiative_id} es un árbol anterior al estándar vigente${pending.reason ? ` (${pending.reason})` : ""}: sus units se siguen trabajando, `
       + `pero no admite units nuevas hasta que work:plan:write lo reescriba con ${RESTRUCTURE_REMEDY} y sin ${RESTRUCTURE_MARK}. `
       + `Le falta: ${pending.errors.join("; ")}. Una unit sin kind o sin rol no cabe en ninguna fase tipada: termínala en este árbol `
@@ -645,11 +590,10 @@ function outOfBandStep(drift) {
  * de una instalación nueva y una alternativa en una anterior.
  */
 function exploreStep(sessions) {
-  const session = latestOrchestratorSession(sessions);
+  const { identity, prerequisites } = sessionRoute(sessions);
   return { do: "Explorar el proyecto antes de cualquier otro trabajo",
-    command: `nilo explore --session-id ${session?.session_id ?? "SESSION"}`,
-    ...(session ? {} : { prerequisites: [{ do: "Abrir la sesión del orchestrator", command: "nilo agents:integration --apply",
-      why: "la sesión del orchestrator la abre el hook de SessionStart de la integración: instálala y abre una sesión nueva" }] }),
+    command: `nilo explore ${identity}`,
+    ...(prerequisites.length ? { prerequisites } : {}),
     why: "la verdad de un proyecto es lo que corre: un explorador por dimensión lo prueba con sondas de sólo lectura, el propietario "
       + "autoriza en un solo lote lo que muta y queda EXPLORACION.md con lo urgente primero; hasta entonces no se ofrece otro trabajo" };
 }
@@ -768,8 +712,8 @@ async function launchPayload(root, { agents, ...context }) {
  * El `--owner` de un claim es quien va a reclamar: el de un rol delegado lo
  * resuelve `delegatedClaim`.
  */
-/** Comandos del planner: su claim es el de planificación, que `plannerRoute` ya escribe, no el de la unit. */
-const PLANNING_COMMANDS = new Set(["work:add", "work:update", "work:remove"]);
+/** Comandos de planificación: los firma la sesión, que `sessionRoute` ya escribe, no el claim de la unit. */
+const PLANNING_COMMANDS = new Set(["work:add", "work:update", "work:remove", "work:plan:write", "decision:record", "human-gate:add"]);
 
 function withKnownValues(step, claim, agents, unitId, item = null) {
   if (!step?.command || PLANNING_COMMANDS.has(step.command.split(" ")[1])) return step;
@@ -792,11 +736,12 @@ async function blockersFor(root) {
   if (!(await exists(harnessPaths(root).config))) {
     blockers.push({ code: "NILO-NOT-INSTALLED", detail: "no hay .Nilo/config.json en esta raíz", command: "nilo init" });
   }
-  // Los seguimientos que abrieron las auditorías (H2, 9.0.0): no detienen nada, los encauza el planner.
+  // Los seguimientos que abrieron las auditorías (H2, 9.0.0): no detienen nada, los encauza la sesión (P1, 20.0.0).
   for (const followUp of await openBlockFollowUps(root)) {
     blockers.push({ code: "BLOCK-FOLLOW-UP", block: followUp.block, follow_up: followUp.id, detail: followUp.detail,
-      command: `nilo delegation:add --session-id SESSION --planning-context ${followUp.block.split("/")[0]} --role planner --agent-id ID `
-        + `--objective "Encauzar ${followUp.id}: registra la validación o crea la unit de seguimiento y enlázala (finding:add --finding-id ${followUp.id} --classification RELATED-FOLLOW-UP)"` });
+      command: "nilo work:add --from PATH --session-id SESSION",
+      why: `encauza ${followUp.id}: registra la validación o crea la unit de seguimiento y enlázala `
+        + `(nilo finding:add --finding-id ${followUp.id} --classification RELATED-FOLLOW-UP --target-id UNIT)` });
   }
   blockers.push(...await ownerProfileBlockers(root));
   blockers.push(...await gitIdentityBlockers(root));
@@ -1019,7 +964,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     for (const ref of item.depends_on ?? []) if ((await dependency(ref, item)).blocking) blocked.push(ref);
     if (blocked.length) blockedDependencies.set(item.id, blocked);
   }
-  // Ni una que escribe fuera de la instalación (G1, 11.0.0): no se abre, la replanifica el planner.
+  // Ni una que escribe fuera de la instalación (G1, 11.0.0): no se abre, la replanifica la sesión.
   const outsideWrites = new Map();
   for (const item of open) {
     const problem = await unitWriteOutsideProblem(root, item);
@@ -1085,7 +1030,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
           + "pregúntalas en lote con la herramienta de opción múltiple y registra lo que responda", owner_decision: true }
       : unitStep(item, roles, run, claim, {
           expired: claim ? null : await lastExpiredClaim(root, item.id),
-          amendment: await amendmentContext(root, item, run, claims, agents.sessions), delegations: agents.delegations,
+          amendment: await amendmentContext(root, item, run, agents.sessions), delegations: agents.delegations,
           block: blocks.blockOfUnit.get(item.id) ?? null, sessions: agents.sessions, initiative, history });
     const unknown = step ? null : noPathToDone(item, run, claim);
     step = withKnownValues(step ?? unknown.step, claim, { ...agents, initiative }, item.id, item);
@@ -1134,14 +1079,14 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
       why: `${dependent} depende de ${dependencies.join(", ")} en estado BLOCKED; no hay otra unit elegible` };
   } else if (outsideWrites.size) {
     const [unit, problem] = outsideWrites.entries().next().value;
-    step = await outsideWriteStep(root, claims, unit, problem, initiativeOf.get(unit));
+    step = outsideWriteStep(agents.sessions, unit, problem);
   } else if (restructure.length) {
     // Antes de planificar más: el árbol legado no admite units nuevas.
-    step = await restructureStep(root, claims, restructure[0]);
+    step = restructureStep(agents.sessions, restructure[0]);
   } else if (exploration.required && !exploration.open) {
     step = exploreStep(agents.sessions);
   } else {
-    step = await firstUnitStep(root, claims, agents.sessions);
+    step = firstUnitStep(agents.sessions);
     if (!exploration.open && !exploration.report.exists) step = { ...step, alternatives: [...(step.alternatives ?? []), exploreStep(agents.sessions).command] };
   }
   const idle = !chosen && !blockedDependencies.size && !outsideWrites.size && !restructure.length;

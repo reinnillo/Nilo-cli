@@ -92,7 +92,7 @@ function brief(value) {
 const PROJECTIONS = Object.freeze({
   "delegation:add": delegation,
   "delegation:complete": (value) => essentials(value, ["to_role", "agent_id"]),
-  claim, "claim:planning": claim,
+  claim,
   "code:run:start": codeRun, "code:run:show": codeRun, "code:run:develop": codeRun,
   "code:run:debug": codeRun, "code:run:debug:open": codeRun, "code:run:recover": codeRun, "code:run:escalate": codeRun,
   "code:run:brief": brief, brief,
