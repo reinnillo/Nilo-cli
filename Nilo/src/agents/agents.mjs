@@ -14,7 +14,7 @@ import { agentPaths, listDelegations, readDirectory } from "#agents/delegation-s
 import { hasNativeProfile, nativeProfileName } from "#agents/native-profiles";
 import { readHarnessConfig } from "#install/install";
 import { gitIdentityBlockers } from "#install/git-identity";
-import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, auditFloor, SUBAGENT_MARKER } from "#agents/roles";
+import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
 
 export const AGENT_ROLES = ROLE_IDS;
 
@@ -157,16 +157,15 @@ export const LAUNCHERS = Object.freeze({ claude: "Agent", codex: "spawn_agent" }
 /**
  * La llamada exacta con la que el orchestrator crea el subagente (S3, 14.0.0):
  * la herramienta y sus argumentos, sin nada que interpretar. En Claude es
- * siempre el tipo nativo del rol (M3), cuyo frontmatter fija modelo y esfuerzo:
- * `model` y `effort` sólo viajan cuando la unit cambia el tier. Codex no tiene
+ * siempre el tipo nativo del rol (M3), cuyo frontmatter fija modelo y esfuerzo,
+ * que no cambian con la unit (M1, 20.0.0). Codex no tiene
  * perfiles nativos y los recibe siempre. Hasta 13.x esto era un
  * `launch_contract` con su política de razonamiento, su texto de instrucción y
  * un código `LAUNCH-*` por caso, que el orchestrator tenía que leer.
  */
 export function delegationLaunch(profile) {
   if (profile.provider === "claude") {
-    return { tool: LAUNCHERS.claude, arguments: { subagent_type: nativeProfileName(profile.role),
-      ...(profile.tier_reason ? { model: profile.model, effort: profile.thinking } : {}) } };
+    return { tool: LAUNCHERS.claude, arguments: { subagent_type: nativeProfileName(profile.role) } };
   }
   if (profile.provider === "codex") return { tool: LAUNCHERS.codex, arguments: { model: profile.model, reasoning_effort: profile.thinking } };
   return null;
@@ -211,20 +210,13 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
         + "para delegarla, delega desde una sesión que no esté ligada a otra initiative: la que abre el hook de SessionStart no lo está");
     }
   }
-  // El perfil se resuelve contra la unit, no sólo contra el rol: lo que la
-  // unit entrega y el riesgo que declara cambian qué hace falta para hacerla.
+  // El modelo es del rol (M1, 20.0.0); la ruta de la unit queda escrita con sus
+  // señales: el orchestrator no necesita reconstruir por qué era rutina o control.
   const executionRoute = item ? resolveExecutionRoute(item) : null;
-  // El auditor nunca queda por debajo del trabajo que juzga: el del bloque entero o el de su unit.
-  const judged = role === "auditor" ? (block ? block.items : item ? [item] : []) : [];
-  const roleProfile = providerRoleProfile(session.provider, role,
-    { deliverable: item?.deliverable ?? null, risk: item?.risk ?? null, route: executionRoute?.route ?? null,
-      floor: judged.length ? auditFloor(judged.map(unitTierSignals)) : null });
-  // La decisión queda escrita con sus señales: el orchestrator no necesita
-  // reconstruir por qué esta unit era rutina o era control.
+  const roleProfile = providerRoleProfile(session.provider, role);
   const routing = executionRoute ? {
     route: executionRoute.route, source: executionRoute.source, reasons: executionRoute.reasons,
     reasoning_tier: roleProfile.reasoning_tier,
-    ...(roleProfile.tier_reason ? { tier_reason: roleProfile.tier_reason } : {}),
   } : null;
   const resolvedModel = assertDelegationModel(roleProfile, model);
   // Claude lanza siempre el tipo nativo del rol: sin él no hay a quién lanzar, y la integración lo repone.
@@ -265,7 +257,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
 
 /**
  * Lo que se delega de un bloque (8.1.0, #84): sus units de código
- * sin cerrar (`items`, de donde sale el piso del auditor: `auditFloor`), la
+ * sin cerrar (`items`), la
  * unión de lo que leen y escriben, y la unit que lo representa (la de ruta
  * `control` si la hay).
  */
@@ -287,12 +279,6 @@ async function blockDelegationTarget(root, ref, role) {
   const union = (field) => [...new Set(items.flatMap((item) => item[field] ?? []))].sort();
   return { ...block, units: items.map((item) => item.id), items, read_set: union("read_set"), write_set: union("write_set"),
     representative: items.find((item) => resolveExecutionRoute(item)?.route === "control") ?? items[0] };
-}
-
-/** Lo que decide el tier de quien trabajó una unit: su rol, lo que entrega, su riesgo y su ruta. */
-function unitTierSignals(item) {
-  return { assigned_role: item.assigned_role ?? null, deliverable: item.deliverable ?? null, risk: item.risk ?? null,
-    route: resolveExecutionRoute(item)?.route ?? null };
 }
 
 /**

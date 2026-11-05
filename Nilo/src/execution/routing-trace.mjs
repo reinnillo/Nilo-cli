@@ -51,13 +51,13 @@ function auditSummary(audit) {
 function tierDecision(item, route) {
   // El tier es agnóstico del proveedor: se resuelve con el perfil de un
   // proveedor cualquiera y sólo se publica lo que no depende del modelo.
-  const profile = providerRoleProfile("claude", "developer",
-    { deliverable: item.deliverable ?? null, risk: item.risk ?? null, route: route?.route ?? null });
+  // Desde 20.0.0 (M1) es el del rol, fijo: la ruta ya no lo cambia.
+  const profile = providerRoleProfile("claude", "developer");
   return {
     role: "developer",
     reasoning_tier: profile.reasoning_tier,
-    base_tier: profile.reasoning_tier_base ?? profile.reasoning_tier,
-    reason: profile.tier_reason ?? null,
+    base_tier: profile.reasoning_tier,
+    reason: null,
     route: route?.route ?? null,
   };
 }

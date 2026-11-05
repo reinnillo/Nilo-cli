@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan, isHarnessProductRepo } from "#install/install";
 import { agentRuntimeDoctor, createDelegation, roleMatrixDoctor, startAgentSession } from "#agents/agents";
-import { ASSIGNABLE_ROLE_IDS, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, REASONING_TIERS, auditFloor, effectiveReasoningTier, isBasicTask, ownerDecisionBlock, providerRoleProfile, roleContractBlock, roleModelMatrix } from "#agents/roles";
+import { ASSIGNABLE_ROLE_IDS, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, REASONING_TIERS, ownerDecisionBlock, providerRoleProfile, roleContractBlock, roleModelMatrix } from "#agents/roles";
 import { addWorkItem } from "#work/work-items";
 import { claimWorkItem } from "#work/claims";
 import { applyUpgrade } from "#install/migrations";
@@ -47,25 +47,14 @@ test("schemas y runtime comparten los mismos roles asignables y delegables", asy
 
 // Matriz aprobada por el propietario. Es la fuente de la prueba, no un resumen
 // de `src/roles.mjs`: si la tabla del código cambia, esta prueba falla.
-// 14.0.0: Opus 5.5 high por defecto; UI/UX y hack en Opus 5.5 max.
+// 20.0.0 (M1): developer y explorer en Sonnet medium; orchestrator, auditor,
+// debugger y UI/UX en Opus high; hack en Opus max. No cambia con la unit.
 const APPROVED_MODEL_MATRIX = {
-  developer: { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
+  developer: { claude: ["sonnet", "medium"], codex: ["gpt-5.6-terra", "medium"] },
   orchestrator: { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
   auditor: { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
   debugger: { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
-  "ui-ux": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
-  "hack": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
-  explorer: { claude: ["sonnet", "medium"], codex: ["gpt-5.6-terra", "medium"] },
-};
-
-// En una tarea básica: Sonnet medium el developer, Opus medium auditor y debugger;
-// el orchestrator y los dos roles de máximo esfuerzo no bajan.
-const APPROVED_BASIC_MATRIX = {
-  developer: { claude: ["sonnet", "medium"], codex: ["gpt-5.6-terra", "medium"] },
-  orchestrator: { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
-  auditor: { claude: ["opus", "medium"], codex: ["gpt-5.6-sol", "medium"] },
-  debugger: { claude: ["opus", "medium"], codex: ["gpt-5.6-sol", "medium"] },
-  "ui-ux": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
+  "ui-ux": { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
   "hack": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
   explorer: { claude: ["sonnet", "medium"], codex: ["gpt-5.6-terra", "medium"] },
 };
@@ -304,76 +293,30 @@ test("harness-maintainer esta retirado en todas partes, no solo en consumidores"
   assert.ok(claim.claim_id);
 });
 
-// La familia entera de rol × ruta × riesgo × entregable (M1, 14.0.0): una tarea
-// es básica sólo con ruta execution, sin informe y sin riesgo exigente, y sólo
-// bajan los roles que pueden bajar.
-const ROUTES = [null, "execution", "control"];
-const RISKS = [null, "low", "medium", "high", "critical", "l5"];
-const DELIVERABLES = [null, "code", "report"];
-
-test("el tier de cada rol sale de la unit: sólo una tarea básica lo baja, y sólo en los roles que bajan", () => {
-  for (const role of ROLE_IDS) {
-    for (const route of ROUTES) for (const risk of RISKS) for (const deliverable of DELIVERABLES) {
-      const basic = route === "execution" && deliverable !== "report" && !["high", "critical", "l5"].includes(risk);
-      assert.equal(isBasicTask({ route, risk, deliverable }), basic, `${route}/${risk}/${deliverable}`);
-      const table = basic ? APPROVED_BASIC_MATRIX : APPROVED_MODEL_MATRIX;
-      for (const provider of PROVIDER_IDS) {
-        const profile = providerRoleProfile(provider, role, { route, risk, deliverable });
-        const label = `${provider}/${role}/${route}/${risk}/${deliverable}`;
-        assert.deepEqual([profile.model, profile.thinking], table[role][provider], label);
-        const dropped = profile.reasoning_tier !== providerRoleProfile(provider, role).reasoning_tier;
-        assert.equal(profile.tier_reason, dropped ? "basic-task" : undefined, label);
-      }
-    }
-  }
+// M1 (20.0.0): el modelo es del rol. Hasta 19.x una tarea básica (ruta execution)
+// lo bajaba y el auditor tenía un piso; ahora ninguna señal de la unit lo cambia.
+test("el perfil de cada rol es fijo: ninguna ruta, riesgo ni entregable de la unit lo cambia, tampoco en la delegación", async (t) => {
   assert.deepEqual(REASONING_TIERS, ["basic", "standard", "max"]);
-});
-
-test("el auditor nunca queda por debajo del trabajo que juzga", () => {
-  const basic = { route: "execution", risk: "low", deliverable: "code" };
-  const standard = { route: "control", risk: "low", deliverable: "code" };
-  // Todo básico: el auditor también, en Opus medium, que ya supera al Sonnet del developer básico.
-  assert.equal(auditFloor([basic, basic]), "basic");
-  assert.deepEqual(pick(providerRoleProfile("claude", "auditor", { ...basic, floor: auditFloor([basic]) })), ["opus", "medium", "basic"]);
-  // Basta una unit que no es básica para que el bloque se juzgue en standard.
-  assert.equal(auditFloor([basic, standard]), "standard");
-  assert.deepEqual(pick(providerRoleProfile("claude", "auditor", { ...basic, floor: auditFloor([basic, standard]) })), ["opus", "high", "standard"]);
-  assert.equal(providerRoleProfile("claude", "auditor", { ...basic, floor: "standard" }).tier_reason, undefined);
-  // El trabajo de un rol de máximo esfuerzo se juzga en max, aunque la unit sea básica.
-  for (const role of ["ui-ux", "hack"]) {
-    const floor = auditFloor([basic, { ...basic, assigned_role: role }]);
-    assert.equal(floor, "max", role);
-    const profile = providerRoleProfile("claude", "auditor", { ...basic, floor });
-    assert.deepEqual(pick(profile), ["opus", "max", "max"], role);
-    assert.equal(profile.tier_reason, "audited-work", role);
-  }
-  // Un rol que no es de este catálogo trabaja como developer.
-  assert.equal(auditFloor([{ ...basic, assigned_role: "ghost" }]), "basic");
-  assert.throws(() => providerRoleProfile("claude", "auditor", { floor: "deep-research" }), /Tier desconocido/);
-  // Para cualquier combinación, el tier del auditor es al menos el de cada unit juzgada.
-  const signals = ROUTES.flatMap((route) => RISKS.flatMap((risk) => DELIVERABLES.map((deliverable) => ({ route, risk, deliverable }))));
-  for (const unit of signals) {
-    for (const role of ROLE_IDS) {
-      const worker = effectiveReasoningTier(role, unit);
-      const judged = { ...unit, assigned_role: role };
-      const auditor = effectiveReasoningTier("auditor", { ...unit, floor: auditFloor([judged]) });
-      assert.ok(REASONING_TIERS.indexOf(auditor) >= REASONING_TIERS.indexOf(worker), `${role} ${JSON.stringify(unit)}`);
+  for (const role of ROLE_IDS) {
+    for (const provider of PROVIDER_IDS) {
+      const profile = providerRoleProfile(provider, role);
+      assert.deepEqual([profile.model, profile.thinking], APPROVED_MODEL_MATRIX[role][provider], `${provider}/${role}`);
+      assert.equal(profile.tier_reason, undefined, `${provider}/${role}`);
     }
   }
-});
-
-function pick(profile) {
-  return [profile.model, profile.thinking, profile.reasoning_tier];
-}
-
-test("el auditor se delega con el tier del trabajo que juzga", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const session = await startAgentSession({ project: data.root, provider: "claude", supportsSubagents: true });
-  await addAuthorizedWorkItem({ project: data.root, id: "FLOOR-GEN", goal: "Unit general que juzga el auditor", risk: "medium",
-    readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["npm test"], assignedRole: "ui-ux" });
-  const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id: "FLOOR-GEN", role: "auditor",
-    agentId: "auditor-floor", mode: "sequential", objective: "Auditar el trabajo del rol de máximo esfuerzo." });
-  assert.deepEqual([delegation.model, delegation.effort, delegation.role_profile.tier_reason], ["opus", "max", "audited-work"]);
+  for (const [risk, deliverable] of [["low", null], ["critical", "report"]]) {
+    const id = `FIJO-${risk.toUpperCase()}`;
+    await addAuthorizedWorkItem({ project: data.root, id, goal: `Unit de riesgo ${risk} que juzga el auditor`, risk, deliverable,
+      readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["npm test"], assignedRole: "ui-ux" });
+    for (const role of ["auditor", "ui-ux"]) {
+      const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id, role,
+        agentId: `${role}-${risk}`, mode: "sequential", objective: "Trabajar la unit con el perfil de su rol." });
+      assert.deepEqual([delegation.model, delegation.effort], APPROVED_MODEL_MATRIX[role].claude, `${role} con riesgo ${risk}`);
+      assert.deepEqual(delegation.launch.arguments, { subagent_type: `nilo-${role}` }, "el perfil nativo fija modelo y esfuerzo");
+    }
+  }
 });
 
 // E3 (9.0.0): una validación que falta no abre un circuito de propuesta y

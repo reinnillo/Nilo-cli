@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { createDelegation, startAgentSession } from "#agents/agents";
-import { effectiveReasoningTier, providerRoleProfile } from "#agents/roles";
+import { providerRoleProfile } from "#agents/roles";
 import { getWorkItem } from "#work/work-items";
 import { assertExecutionProfile, deriveExecutionProfile, isTestPath, moduleOf, resolveExecutionRoute } from "#work/execution-profile";
 import { writeDecision } from "#work/reservations";
@@ -106,24 +106,17 @@ test("un perfil editado a mano deja de coincidir con lo que el arnes deriva", ()
   assert.throws(() => assertExecutionProfile({ ...profile, reasons: ["todo bien"] }, unit), /EXECUTION-PROFILE-STALE/);
 });
 
-test("la ruta execution es la tarea basica: baja el tier del rol salvo que riesgo o entregable lo impidan", () => {
-  assert.equal(effectiveReasoningTier("developer", { route: "execution" }), "basic");
-  assert.equal(effectiveReasoningTier("developer", { route: "control" }), "standard");
-  assert.equal(effectiveReasoningTier("developer", { route: "execution", risk: "high" }), "standard");
-  assert.equal(effectiveReasoningTier("developer", { route: "execution", deliverable: "report" }), "standard");
-  assert.equal(effectiveReasoningTier("auditor", { route: "execution" }), "basic");
-  assert.equal(effectiveReasoningTier("auditor", { route: "control" }), "standard");
-
-  const perfil = providerRoleProfile("claude", "developer", { route: "execution" });
-  assert.deepEqual([perfil.model, perfil.thinking, perfil.tier_reason], ["sonnet", "medium", "basic-task"]);
-  assert.equal(providerRoleProfile("claude", "developer", { route: "control" }).tier_reason, undefined);
-  // Su modelo depende del rol: el developer baja a Sonnet; auditor y debugger se quedan en Opus.
-  const debugger_ = providerRoleProfile("claude", "debugger", { route: "execution" });
-  assert.deepEqual([debugger_.model, debugger_.thinking], ["opus", "medium"]);
-  assert.equal(providerRoleProfile("codex", "developer", { route: "control" }).model, "gpt-5.6-sol");
-  assert.equal(providerRoleProfile("codex", "developer", { route: "execution" }).model, "gpt-5.6-terra");
-  assert.equal(providerRoleProfile("codex", "developer", { route: "execution" }).thinking, "medium");
+// M1 (20.0.0): la ruta dice cuánto control pide la unit, no el modelo; el developer trabaja siempre en Sonnet medium.
+test("la ruta no cambia el modelo: el developer está en Sonnet medium con cualquier ruta, riesgo o entregable", () => {
+  for (const provider of ["claude", "codex"]) {
+    const perfil = providerRoleProfile(provider, "developer");
+    assert.deepEqual([perfil.model, perfil.thinking, perfil.reasoning_tier], [provider === "claude" ? "sonnet" : "gpt-5.6-terra", "medium", "basic"]);
+    assert.equal(perfil.tier_reason, undefined);
+  }
+  assert.deepEqual(pickModel(providerRoleProfile("claude", "debugger")), ["opus", "high"]);
 });
+
+const pickModel = (profile) => [profile.model, profile.thinking];
 
 test("work:add exige el perfil de una unit de codigo, lo deriva y lo persiste", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
@@ -150,7 +143,7 @@ test("un perfil alterado en disco no se lee: la ruta no se escribe a mano", asyn
   await assert.rejects(() => getWorkItem(data.root, "PROFILE-TAMPER"), /EXECUTION-PROFILE-STALE/);
 });
 
-test("la delegacion de una unit rutinaria baja a Sonnet medium y explica por que", async (t) => {
+test("la delegacion de una unit rutinaria va en Sonnet medium y deja su ruta con sus motivos", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   await addAuthorizedWorkItem(unitInput(data.root, "ROUTINE-UNIT"));
   const delegation = await delegateDeveloper(data.root, "ROUTINE-UNIT");
@@ -159,10 +152,10 @@ test("la delegacion de una unit rutinaria baja a Sonnet medium y explica por que
   assert.equal(delegation.routing.source, "declared");
   assert.equal(delegation.routing.reasoning_tier, "basic");
   assert.match(delegation.routing.reasons.join("\n"), /deterministic-acceptance/);
-  assert.equal(delegation.routing.tier_reason, "basic-task");
+  assert.equal(delegation.routing.tier_reason, undefined, "el tier es del rol: no hay motivo por unit");
 });
 
-test("una unit con aceptacion no determinista, ambiguedad, arquitectura o alcance excesivo se queda en Opus high", async (t) => {
+test("una unit con aceptacion no determinista, ambiguedad, arquitectura o alcance excesivo va por control, en el mismo modelo del developer", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const casos = {
     "CTRL-NODET": { executionProfile: { ...FIXTURE_EXECUTION_PROFILE, deterministic: false }, expected: /acceptance-not-deterministic/ },
@@ -173,7 +166,7 @@ test("una unit con aceptacion no determinista, ambiguedad, arquitectura o alcanc
   for (const [id, { expected, ...input }] of Object.entries(casos)) {
     await addAuthorizedWorkItem(unitInput(data.root, id, input));
     const delegation = await delegateDeveloper(data.root, id);
-    assert.deepEqual([delegation.model, delegation.effort], ["opus", "high"], id);
+    assert.deepEqual([delegation.model, delegation.effort], ["sonnet", "medium"], id);
     assert.equal(delegation.routing.route, "control", id);
     assert.equal(delegation.routing.tier_reason, undefined, id);
     assert.match(delegation.routing.reasons.join("\n"), expected, id);
@@ -196,7 +189,7 @@ test("una unit de codigo anterior al perfil se enruta a control hasta que un pla
   assert.deepEqual(resolveExecutionRoute(read), { route: "control", source: "legacy-conservative",
     reasons: ["legacy-unit-without-profile: ningún planner declaró su perfil"] });
   const before = await delegateDeveloper(data.root, "LEGACY-UNIT");
-  assert.equal(before.model, "opus");
+  assert.equal(before.model, "sonnet", "el modelo es del rol (M1, 20.0.0): la ruta conservadora no lo sube");
   assert.equal(before.routing.source, "legacy-conservative");
 
   await updateAuthorizedUnit({ project: data.root, id: "LEGACY-UNIT", spec: { execution_profile: FIXTURE_EXECUTION_PROFILE }, reason: "El planner declara el perfil de una unit anterior" });
@@ -210,7 +203,7 @@ test("una unit que no es de codigo conserva el tier de su rol y no lleva routing
   await addAuthorizedWorkItem({ project: data.root, id: "DOCS-UNIT", goal: "Documentar el flujo sin tocar producto", kind: "general", risk: "docs",
     writeSet: ["docs/flujo.md"], acceptance: ["El texto existe"], tests: ["node --version"] });
   const delegation = await delegateDeveloper(data.root, "DOCS-UNIT");
-  assert.equal(delegation.model, "opus");
+  assert.equal(delegation.model, "sonnet");
   assert.equal(delegation.routing, undefined);
 });
 
@@ -326,7 +319,7 @@ test("una unit con perfil 1.0.0 en disco sigue en control hasta que un planner l
   assert.equal(read.execution_profile.schema_version, "1.0.0", "no se migra en silencio");
   assert.equal(resolveExecutionRoute(read).route, "control");
   const before = await delegateDeveloper(data.root, "V10-UNIT");
-  assert.equal(before.model, "opus");
+  assert.equal(before.model, "sonnet");
   assert.equal(before.routing.source, "declared");
 
   await updateAuthorizedUnit({ project: data.root, id: "V10-UNIT", spec: { execution_profile: FIXTURE_EXECUTION_PROFILE }, reason: "El planner declara el perfil de una unit anterior" });
@@ -355,23 +348,23 @@ test("la traza, los agregados y la proyeccion leen perfiles de ambas versiones",
   const viejo = buildRunTrace(documento, { item: item("1.0.0") });
   assert.deepEqual([nuevo.profile.route, nuevo.tier_decision.reasoning_tier], ["execution", "basic"]);
   assert.deepEqual(nuevo.profile.scope.test_modules, ["test/helpers"]);
-  assert.deepEqual([viejo.profile.route, viejo.tier_decision.reasoning_tier], ["control", "standard"]);
+  assert.deepEqual([viejo.profile.route, viejo.tier_decision.reasoning_tier], ["control", "basic"], "la ruta ya no cambia el tier (M1, 20.0.0)");
   assert.equal("test_modules" in viejo.profile.scope, false);
   const agregados = routingAggregates({ documents: [documento], items: [item("1.1.0"), { ...item("1.0.0"), id: "TRACE-OLD" }] });
   assert.deepEqual(agregados.route_distribution, { execution: 1, control: 1, legacy_control: 0 });
 });
 
-// M3 (14.0.0): el lanzamiento usa siempre el tipo nativo del rol y sólo pasa
-// model y effort cuando la unit cambia su tier.
-test("el lanzamiento nombra siempre el perfil nativo y sólo pasa model y effort cuando la unit baja de tier", async (t) => {
+// M3 (14.0.0): el lanzamiento usa siempre el tipo nativo del rol, cuyo frontmatter
+// fija modelo y esfuerzo; desde 20.0.0 (M1) la unit no los cambia, así que no viajan.
+test("el lanzamiento nombra siempre el perfil nativo y no pasa model ni effort: los fija el rol", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   await addAuthorizedWorkItem(unitInput(data.root, "NATIVE-BASIC"));
   await addAuthorizedWorkItem(unitInput(data.root, "NATIVE-CTRL", { executionProfile: { ...FIXTURE_EXECUTION_PROFILE, ambiguity: "high" } }));
   const basica = (await delegateDeveloper(data.root, "NATIVE-BASIC")).launch;
   assert.equal(basica.tool, "Agent");
-  assert.deepEqual(basica.arguments, { subagent_type: "nilo-developer", model: "sonnet", effort: "medium" });
+  assert.deepEqual(basica.arguments, { subagent_type: "nilo-developer" });
   const control = (await delegateDeveloper(data.root, "NATIVE-CTRL")).launch;
-  assert.deepEqual(control.arguments, { subagent_type: "nilo-developer" }, "el frontmatter ya fija Opus high");
+  assert.deepEqual(control.arguments, { subagent_type: "nilo-developer" }, "el frontmatter fija Sonnet medium para las dos rutas");
   // Codex no tiene perfiles nativos: recibe siempre modelo y esfuerzo.
   assert.deepEqual((await delegateDeveloper(data.root, "NATIVE-BASIC", "codex")).launch.arguments,
     { model: "gpt-5.6-terra", reasoning_effort: "medium" });
@@ -382,7 +375,7 @@ test("el lanzamiento nombra siempre el perfil nativo y sólo pasa model y effort
 });
 
 // R1 (14.0.0): el agente UI/UX trabaja una unit de código con el mismo ciclo que
-// el developer, en Opus max aunque la unit sea básica.
+// el developer; desde 20.0.0 (M1) en Opus high.
 test("una unit de código del agente UI/UX se delega, se reclama y abre su ciclo como suya", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   await addAuthorizedWorkItem({ ...unitInput(data.root, "UI-UNIT"), assignedRole: "ui-ux" });
@@ -391,7 +384,7 @@ test("una unit de código del agente UI/UX se delega, se reclama y abre su ciclo
   const session = await startAgentSession({ project: data.root, provider: "claude", sessionId: "s-ui", supportsSubagents: true, workItemId: "UI-UNIT" });
   const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id: "UI-UNIT", role: "ui-ux", agentId: "ui-1",
     mode: "sequential", objective: "Diseñar e implementar la pantalla de la unit." });
-  assert.deepEqual([delegation.model, delegation.effort], ["opus", "max"], "el agente UI/UX no baja en una tarea básica");
+  assert.deepEqual([delegation.model, delegation.effort], ["opus", "high"], "el agente UI/UX trabaja en Opus high");
   assert.deepEqual(delegation.launch, { tool: "Agent", arguments: { subagent_type: "nilo-ui-ux" } });
   assert.match(delegation.launch_prompt, /^Eres el ui-ux de la unit UI-UNIT\. Prompt: `\.Nilo\/prompts\/ui-ux\.md`\..*--role ui-ux/);
   const { startCodeRun } = await import("#execution/code-run");

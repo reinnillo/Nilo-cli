@@ -21,9 +21,9 @@
  * a `control`. Equivocarse hacia control cuesta un modelo más caro; equivocarse
  * hacia execution cuesta un PASS que nadie midió.
  *
- * Desde 14.0.0 la ruta `execution` es la *tarea básica* de la matriz de
- * modelos (`isBasicTask` en `#agents/roles`): baja el tier de quien la trabaje,
- * y a qué modelo baja depende del rol.
+ * De 14.0.0 a 19.x la ruta `execution` era la *tarea básica* de la matriz de
+ * modelos y bajaba el tier de quien la trabajaba. Desde 20.0.0 (M1) el modelo es
+ * del rol y la ruta sólo dice cuánto control pide la unit.
  */
 
 import { canonicalJson } from "#core/json";

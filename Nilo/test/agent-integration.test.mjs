@@ -162,7 +162,8 @@ test("init instala los perfiles nativos de cada rol delegable, upgrade los repon
     assert.match(content, new RegExp(`^---\\nname: nilo-${role}\\n.*\\nmodel: ${model}\\neffort: ${thinking}\\n---\\n`), role);
     assert.ok(content.includes(await readFile(join(data.root, ".Nilo", "prompts", `${role}.md`), "utf8")), `${role} lleva su prompt`);
   }
-  assert.equal((await readFile(profile("ui-ux"), "utf8")).includes("effort: max"), true);
+  assert.equal((await readFile(profile("ui-ux"), "utf8")).includes("effort: high"), true);
+  assert.equal((await readFile(profile("developer"), "utf8")).includes("model: sonnet"), true);
 
   // Uno que falta deja la integración desfasada, y upgrade lo repone.
   await rm(profile("debugger"));
