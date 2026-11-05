@@ -38,8 +38,8 @@ async function proyecto11(t) {
   // El prompt del orchestrator con su bloque del propietario de 11.x.
   const promptPath = join(root, ".Nilo", "prompts", "orchestrator.md");
   const prompt = await readFile(promptPath, "utf8");
-  await writeFile(promptPath, prompt.replace(/ de tu proveedor \(Claude Code: AskUserQuestion; Codex: request_user_input\)/, "")
-    .replace(/ Cualquier otra cosa que necesites de él[^.]*\./, ""));
+  await writeFile(promptPath, prompt.replace(/ \(Claude Code: AskUserQuestion; Codex: request_user_input\)/, "")
+    .replace(/ Lo demás que necesites de él[^.]*\./, ""));
   // Y el vigilante de un relevo de 11.x.
   await mkdir(relayPaths(root).directory, { recursive: true });
   const watch = join(relayPaths(root).directory, "watch-11111111-aaaa.json");
