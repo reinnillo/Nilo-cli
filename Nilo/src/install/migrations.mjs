@@ -13,7 +13,7 @@ import { HUMAN_GATE_FILE } from "#work/human-gate";
 import { generateCurrent } from "#work/handoff";
 import { archivedUnitLocations, storeContent, unitFileName, unitLocations } from "#work/unit-storage";
 import { assertStoreIntegrity, upgradeJournal } from "#work/store-journal";
-import { NODE_LEVELS, isNodeNumber } from "#work/unit-placement";
+import { NODE_LEVELS, isNodeNumber, locateUnitInTree, readInitiativeTree } from "#work/unit-placement";
 import { RENAMED_PHASE_KINDS, RESTRUCTURE_MARK, declarationErrors, isMarkedForRestructure, isPhaseKind } from "#work/phase-kinds";
 import { CANONICAL_CONFIG, HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, instructionAdapters, integrationSummary, isHarnessProductRepo } from "#install/install";
 import { agentIntegrationStatus, removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
@@ -22,6 +22,7 @@ import { config13, release13Archive } from "#install/release-13-migration";
 import { release15Archive } from "#install/release-15-migration";
 import { ECOSYSTEM_LOCATOR, ecosystemArchive, legacyEcosystemRoot, release16Archive, withoutRequestDependencies } from "#install/release-16-migration";
 import { release17Archive } from "#install/release-17-migration";
+import { release20Archive, release20Successor } from "#install/release-20-migration";
 import { retiredWatchFiles } from "#install/release-12-migration";
 import { scmMigration } from "#install/release-12-1-migration";
 import { strayHarnessDirectories } from "#install/release-12-2-migration";
@@ -125,13 +126,21 @@ async function filesUnder(root, relativeDirectory) {
  * en 13.0.0 (M2): un proyecto anterior a 11.0.0 no llega aquí
  * (`assertUpgradableVersion`).
  */
-function unitConverter() {
+function unitConverter(root) {
   const requestDependencies = [];
+  const trees = new Map();
+  // La fase de la unit en su árbol: decide el sucesor de una del planner (20.0.0).
+  const phaseKindOf = async (raw, initiative) => {
+    if (!trees.has(initiative)) trees.set(initiative, await readInitiativeTree(root, initiative).catch(() => null));
+    const found = trees.get(initiative);
+    return found ? locateUnitInTree(found.tree, raw.id)?.phase?.kind ?? null : null;
+  };
   return {
     states: [],
     requestDependencies,
-    async convert(raw, _initiative, { archived = false } = {}) {
-      const replacement = RETIRED_ROLE_REPLACEMENT[raw.assigned_role];
+    async convert(raw, initiative, { archived = false } = {}) {
+      const replacement = (raw.assigned_role === "planner" ? release20Successor(raw.assigned_role, await phaseKindOf(raw, initiative)) : null)
+        ?? RETIRED_ROLE_REPLACEMENT[raw.assigned_role];
       const { item, requests } = withoutRequestDependencies(replacement ? { ...raw, assigned_role: replacement } : raw);
       if (requests.length && !archived) requestDependencies.push({ unit: raw.id, status: raw.status, requests });
       return replacement || requests.length ? item : raw;
@@ -142,7 +151,7 @@ function unitConverter() {
 
 /** Reescribe cada unit del árbol, viva o archivada, que la conversión cambia. Idempotente. */
 async function migrateUnits(root) {
-  const converter = unitConverter();
+  const converter = unitConverter(root);
   const targets = [];
   const changes = new Map();
   const visit = async (location, archived) => {
@@ -512,6 +521,9 @@ export async function planUpgrade({ project = "." } = {}) {
   for (const entry of legacy16.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
   // 17.0.0 (M4): el hook del índice y el índice derivado se retiran sin archivar.
   const legacy17 = await release17Archive(root);
+  // 20.0.0 (P3): lo vivo del planner se archiva en `.Nilo/runtime/legacy-20/`.
+  const legacy20 = await release20Archive(root);
+  for (const entry of legacy20.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
   // M1: en la raíz de un ecosistema de antes, las instalaciones de sus servicios, el localizador y el gobierno.
   const ecosystem = await ecosystemArchive(root);
   for (const entry of ecosystem?.targets ?? []) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
@@ -520,7 +532,8 @@ export async function planUpgrade({ project = "." } = {}) {
     ...legacy13.flatMap(({ label, root: owner, retirements: retired }) => retired.map((entry) => ({ label, root: owner, ...entry }))),
     ...legacy15.retirements.map((entry) => ({ label: "project", root: root, ...entry })),
     ...legacy16.retirements.map((entry) => ({ label: "project", root: root, ...entry })),
-    ...legacy17.retirements.map((entry) => ({ label: "project", root: root, ...entry })), ...(ecosystem?.retirements ?? [])];
+    ...legacy17.retirements.map((entry) => ({ label: "project", root: root, ...entry })),
+    ...legacy20.retirements.map((entry) => ({ label: "project", root: root, ...entry })), ...(ecosystem?.retirements ?? [])];
   // Lo que el upgrade escribe del almacén de trabajo queda en su diario, y un
   // proyecto sin diario (anterior a 10.0.0) lo adopta tal como queda (I1, 10.0.0).
   const work = ".Nilo/work/";
