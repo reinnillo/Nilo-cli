@@ -11,7 +11,7 @@ import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { addQuestions } from "#work/human-gate";
 import { liveReservations } from "#work/reservations";
 import { unitPosition } from "#work/unit-placement";
-import { pathsOverlap } from "#execution/code-unit";
+import { patternsIntersect } from "#execution/code-unit";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { CODE_UNIT } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem, withClosedSibling } from "./support/planning.mjs";
@@ -157,12 +157,12 @@ for (const seed of [3, 11, 42, 2026]) {
       assert.equal(item.status, "READY", `${item.id} se lanza lista`);
       assert.equal(await fase(item.id), lote.phase, `${item.id} es de la fase abierta`);
       assert.ok((item.depends_on ?? []).every((dependency) => items.get(dependency).status === "DONE"), `${item.id} no tiene dependencias abiertas`);
-      assert.ok(!vivas.some((entry) => entry.unit_id !== item.id && entry.patterns.some((reserved) => item.write_set.some((path) => pathsOverlap(path, reserved)))),
+      assert.ok(!vivas.some((entry) => entry.unit_id !== item.id && entry.patterns.some((reserved) => item.write_set.some((path) => patternsIntersect(path, reserved)))),
         `${item.id} no pisa ninguna reserva viva`);
     }
     for (const [index, left] of lanzadas.entries()) {
       for (const right of lanzadas.slice(index + 1)) {
-        assert.ok(!left.write_set.some((a) => right.write_set.some((b) => pathsOverlap(a, b))), `${left.id} y ${right.id} salen juntas y se pisan`);
+        assert.ok(!left.write_set.some((a) => right.write_set.some((b) => patternsIntersect(a, b))), `${left.id} y ${right.id} salen juntas y se pisan`);
       }
     }
     // Completo: toda unit lista y sin claim de la fase abierta se lanza o espera con un motivo que se sostiene.
@@ -175,7 +175,7 @@ for (const seed of [3, 11, 42, 2026]) {
       if (espera.reason === "depends_on") assert.ok(espera.on.every((dependency) => items.get(dependency).status !== "DONE"));
       if (espera.reason === "reservation") {
         const otra = items.get(espera.with);
-        assert.ok(otra.write_set.some((a) => items.get(espera.unit).write_set.some((b) => pathsOverlap(a, b))), `${espera.unit} espera a ${espera.with} sin pisarla`);
+        assert.ok(otra.write_set.some((a) => items.get(espera.unit).write_set.some((b) => patternsIntersect(a, b))), `${espera.unit} espera a ${espera.with} sin pisarla`);
       }
     }
   });

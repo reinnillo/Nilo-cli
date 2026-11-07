@@ -5,7 +5,7 @@ import { projectRelative, writeOutsideProblem } from "#core/project-boundary";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, isDerivedView } from "#core/paths";
 import { withLock } from "#core/lock";
-import { pathMatchesPattern, pathsOverlap } from "#execution/code-unit";
+import { pathMatchesPattern, patternsIntersect } from "#execution/code-unit";
 import { unitFile } from "#work/unit-ref";
 import { listWorkItems } from "#work/work-items";
 import { isOwnerAuthorityPath } from "#governance/owner-profile";
@@ -53,7 +53,7 @@ export function reservationCovers(reservation, path) {
 
 /** ¿Pisa el write-set `writeSet` alguna ruta de la reserva? */
 export function reservationOverlaps(reservation, writeSet = []) {
-  return writeSet.some((pattern) => (reservation?.patterns ?? []).some((reserved) => pathsOverlap(pattern, reserved)));
+  return writeSet.some((pattern) => (reservation?.patterns ?? []).some((reserved) => patternsIntersect(pattern, reserved)));
 }
 
 /**

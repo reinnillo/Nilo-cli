@@ -1,6 +1,6 @@
 import { readJson, writeJsonAtomic } from "#core/json";
 import { harnessPaths, resolveProject } from "#core/paths";
-import { pathMatchesPattern, pathsOverlap } from "#execution/code-unit";
+import { pathMatchesPattern, patternsIntersect } from "#execution/code-unit";
 import { UI_ROLE } from "#agents/roles";
 
 /**
@@ -31,7 +31,7 @@ export const isUiPath = (uiPaths, path) => uiPaths.some((pattern) => pathMatches
 export async function uiPathsProblem(root, item, writePaths) {
   if (item.assigned_role === UI_ROLE) return null;
   const uiPaths = await readUiPaths(root);
-  const touched = writePaths.filter((path) => uiPaths.some((pattern) => pathsOverlap(path, pattern)));
+  const touched = writePaths.filter((path) => uiPaths.some((pattern) => patternsIntersect(path, pattern)));
   if (!touched.length) return null;
   return `UI-PATHS-RESERVED: ${touched.join(", ")} escribe rutas de interfaz (config.ui.paths: ${uiPaths.join(", ")}), `
     + `que sólo escribe el agente UI/UX: asígnale la unit (assigned_role: ${UI_ROLE}) o saca la interfaz de su write-set en una unit suya`;

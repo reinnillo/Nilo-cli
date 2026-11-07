@@ -13,7 +13,7 @@ import { assertNoCrossInitiativeWait } from "#work/initiative-dependencies";
 import { initiativeScope } from "#work/initiative-scope";
 import { isClosed, isOpenStatus, UNIT_STATUSES } from "#work/unit-states";
 import { admitsField, needsPlanningAuthority, TREE_FIELDS, UNIT_SCHEMA_VERSION } from "#work/unit-fields";
-import { pathsOverlap, reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from "#execution/code-unit";
+import { patternsIntersect, reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from "#execution/code-unit";
 import { creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { assertExecutionProfile, deriveExecutionProfile, isTestPath, normalizeSemanticProfile } from "#work/execution-profile";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
@@ -431,7 +431,7 @@ export function testsWithoutChange(item, initiativeId, locations) {
   if (!subjects.length) return null;
   const changing = locations.filter((entry) => entry.initiative_id === initiativeId && entry.item.id !== item.id && isOpenStatus(entry.item.status))
     .flatMap((entry) => (entry.item.write_set ?? []).filter((path) => !isTestPath(path)));
-  if (subjects.some((subject) => changing.some((write) => pathsOverlap(subject, write)))) return null;
+  if (subjects.some((subject) => changing.some((write) => patternsIntersect(subject, write)))) return null;
   return `sólo escribe pruebas, y ninguna otra unit abierta de ${initiativeId} escribe lo que prueban (${subjects.join(", ")}): `
     + "una línea base de código que no va a cambiar no protege ningún cambio. Prueba sólo lo que un write_set del plan toca, "
     + "o justifica en el execution_profile por qué hace falta";

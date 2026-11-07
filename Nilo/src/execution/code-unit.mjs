@@ -160,23 +160,94 @@ function normalizeGlob(glob) {
     .join("/");
 }
 
-function literalPrefix(path) {
-  const index = path.search(/[*?[]/);
-  return (index === -1 ? path : path.slice(0, index)).replace(/\/+$/, "");
+/*
+ * Relaciones entre patrones (20.1.0, R1).
+ *
+ * Contención («todo lo que nombra P lo nombra también E») y cruce («hay una
+ * ruta que nombran los dos») se deciden con la misma semántica que
+ * `pathMatchesPattern`, segmento a segmento: `*` y `?` dentro de un segmento,
+ * `**` como segmento entero para cero o más, y un patrón sin comodines nombra
+ * su fichero o todo lo que cuelga de él (lleva un `**` implícito al final).
+ * Antes se aproximaban por prefijo literal o con una ruta sonda: un patrón no
+ * cabía en sí mismo y `src/x/*\/y.css` reservaba `src/x` entero.
+ *
+ * Un `**` pegado a otro texto (`src/**.css`) cruza barras sin ser un segmento.
+ * No se modela: donde la respuesta afirma algo se toma la lectura que no la
+ * hace mentir. Para el cruce es `**` (puede tocarlo todo); como envoltura, `*`
+ * (nombra menos); como contenido, `**` (nombra más).
+ *
+ * Un literal como contenido (`src/x/logo/y.css` dentro de `src/x/*\/y.css`)
+ * nombra el fichero que escribe, no un subárbol: es lo que el autor quiere decir
+ * y la forma en que un work-item con comodín se concreta en su code_unit. Como
+ * envoltura o en un cruce conserva su subárbol, que es lo que el matcher le da.
+ */
+const GLOBSTAR = Symbol("**");
+
+function patternSegments(pattern, role) {
+  const glob = normalizeGlob(String(pattern ?? "").replaceAll("\\", "/"));
+  const segments = glob.split("/").map((segment) => (segment === "**" ? GLOBSTAR
+      : segment.includes("**") ? (role === "envelope" ? segment.replace(/\*+/g, "*") : GLOBSTAR) : segment));
+  return /[*?]/.test(glob) || role === "content" ? segments : [...segments, GLOBSTAR];
 }
 
-/**
- * ¿Pueden dos patrones de ruta nombrar el mismo fichero? Se compara su parte
- * literal: si una contiene a la otra, se solapan, y un patrón sin parte literal
- * (`**`) se solapa con todo. La usan los claims (dos write-sets no se pisan) y la
- * revisión de una unit que sólo escribe pruebas (#75).
- */
-export function pathsOverlap(left, right) {
-  const a = literalPrefix(left);
-  const b = literalPrefix(right);
-  if (!a || !b) return true;
-  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+/** Memoiza `step(i, j)` sobre dos secuencias: las dos relaciones son la misma recursión con distinta regla. */
+function relate(left, right, step) {
+  const memo = new Map();
+  const visit = (i, j) => {
+    const key = i * (right.length + 1) + j;
+    if (!memo.has(key)) memo.set(key, step(i, j, visit));
+    return memo.get(key);
+  };
+  return visit(0, 0);
 }
+
+/** ¿Hay un texto que casen los dos segmentos (`*`, `?` y literales)? */
+function segmentsIntersect(left, right) {
+  return relate(left, right, (i, j, visit) => {
+    if (i === left.length && j === right.length) return true;
+    if (left[i] === "*") return visit(i + 1, j) || (j < right.length && visit(i, j + 1));
+    if (right[j] === "*") return visit(i, j + 1) || (i < left.length && visit(i + 1, j));
+    if (i === left.length || j === right.length) return false;
+    return (left[i] === "?" || right[j] === "?" || left[i] === right[j]) && visit(i + 1, j + 1);
+  });
+}
+
+/** ¿Casa `outer` todo texto que casa `inner`? */
+function segmentContains(outer, inner) {
+  return relate(outer, inner, (i, j, visit) => {
+    if (i === outer.length) return j === inner.length;
+    if (outer[i] === "*") return visit(i + 1, j) || (j < inner.length && visit(i, j + 1));
+    if (j === inner.length || inner[j] === "*") return false;
+    if (outer[i] === "?") return visit(i + 1, j + 1);
+    return inner[j] === outer[i] && visit(i + 1, j + 1);
+  });
+}
+
+/** ¿Pueden dos patrones nombrar el mismo fichero? Lo usan las reservas, los claims, ui-paths y la revisión de #75. */
+export function patternsIntersect(left, right) {
+  const a = patternSegments(left, "cross");
+  const b = patternSegments(right, "cross");
+  return relate(a, b, (i, j, visit) => {
+    if (i === a.length && j === b.length) return true;
+    if (a[i] === GLOBSTAR) return visit(i + 1, j) || (j < b.length && visit(i, j + 1));
+    if (b[j] === GLOBSTAR) return visit(i, j + 1) || (i < a.length && visit(i + 1, j));
+    if (i === a.length || j === b.length) return false;
+    return segmentsIntersect(a[i], b[j]) && visit(i + 1, j + 1);
+  });
+}
+
+/** ¿Nombra `envelope` todo lo que nombra `pattern`? Un patrón cabe en sí mismo. */
+export function patternContains(envelope, pattern) {
+  const outer = patternSegments(envelope, "envelope");
+  const inner = patternSegments(pattern, "content");
+  return relate(outer, inner, (i, j, visit) => {
+    if (i === outer.length) return j === inner.length;
+    if (outer[i] === GLOBSTAR) return visit(i + 1, j) || (j < inner.length && visit(i, j + 1));
+    if (j === inner.length || inner[j] === GLOBSTAR) return false;
+    return segmentContains(outer[i], inner[j]) && visit(i + 1, j + 1);
+  });
+}
+
 
 /**
  * Coincidencia de una ruta contra un patrón de alcance.
@@ -210,16 +281,15 @@ export function pathMatchesPattern(path, pattern) {
   return new RegExp(`^${expression}$`).test(value);
 }
 
-function scopeRepresentative(pattern) {
-  const wildcard = pattern.search(/[?*]/);
-  if (wildcard === -1) return pattern;
-  const prefix = pattern.slice(0, wildcard).replace(/\/+$/, "");
-  return prefix ? `${prefix}/__scope_probe__` : "__whole_project__";
-}
-
-/** ¿Nombra este patrón el proyecto entero (`**`, `*`)? Un alcance así no acota nada. */
+/**
+ * ¿Nombra este patrón el proyecto entero (`**`, `*`, `*.md`)? Lo es el que no
+ * tiene ningún directorio literal antes de su primer comodín: un alcance así no
+ * acota nada.
+ */
 export function isWholeProjectPattern(pattern) {
-  return scopeRepresentative(String(pattern)) === "__whole_project__";
+  const glob = String(pattern);
+  const wildcard = glob.search(/[?*]/);
+  return wildcard !== -1 && glob.slice(0, wildcard).replace(/\/+$/, "") === "";
 }
 
 /**
@@ -227,23 +297,7 @@ export function isWholeProjectPattern(pattern) {
  * code_unit con su work-item y el ámbito del bloque que contiene la unit.
  */
 export function scopeFitsWorkSet(envelope, paths) {
-  return paths.every((path) => {
-    const representative = scopeRepresentative(path);
-    return representative !== "__whole_project__" && envelope.some((workPath) => pathMatchesPattern(representative, workPath));
-  });
-}
-
-/**
- * Prefijo estático de un patrón: la parte de directorio anterior al primer
- * comodín. Sirve para preguntar "¿dónde vive lo que este write autoriza?" sin
- * montar un motor de subsunción de globs.
- */
-function staticPrefix(pattern) {
-  const wildcard = pattern.search(/[*?]/);
-  if (wildcard === -1) return pattern;
-  const head = pattern.slice(0, wildcard);
-  const cut = head.lastIndexOf("/");
-  return cut === -1 ? "" : head.slice(0, cut);
+  return paths.every((path) => envelope.some((workPath) => patternContains(workPath, path)));
 }
 
 /**
@@ -251,18 +305,11 @@ function staticPrefix(pattern) {
  * acotar: `src/**` menos `src/migrations/**` dice exactamente lo que el autor
  * quiere y prohibirlo dejaba `forbidden_paths` sin uso posible. La precedencia
  * no está en duda —`verifyDiffScope` da siempre la palabra al forbidden—, así
- * que sólo queda contradicción cuando el write nace muerto: el mismo patrón en
- * ambas listas, o un forbidden que se traga todo lo que el write autorizaba.
- *
- * La comprobación es por prefijo estático, no exhaustiva. Un solapamiento total
- * que no detecte no abre un hueco: en verificación el forbidden vuelve a ganar
- * ruta a ruta, y lo peor que ocurre es que la unit muera en la auditoría en vez
- * de en la revisión.
+ * que sólo queda contradicción cuando el write nace muerto: un forbidden que
+ * contiene todo lo que el write autorizaba.
  */
 function forbiddenCancelsWrite(write, forbidden) {
-  if (write === forbidden) return true;
-  const prefix = staticPrefix(write);
-  return Boolean(prefix) && pathMatchesPattern(prefix, forbidden);
+  return patternContains(forbidden, write);
 }
 
 function reviewScope(scope, errors) {
