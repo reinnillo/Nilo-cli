@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { createDelegation, startAgentSession } from "#agents/agents";
-import { subagentMetricsPath, summarizeSubagentMetrics, transcriptMetrics } from "#runtime/subagent-metrics";
+import { readSubagentMetrics, recordSubagentMetrics, subagentMetricsPath, subagentSessionTokens, summarizeSubagentMetrics, transcriptMetrics } from "#runtime/subagent-metrics";
+import { agentPaths } from "#agents/delegation-store";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 /**
@@ -98,4 +99,41 @@ test("el hook SubagentStop registra la línea enlazada a la delegación de Nilo 
   assert.equal((await summarizeSubagentMetrics({ project: data.root, role: "developer" })).total.runs, 1);
   assert.equal((await summarizeSubagentMetrics({ project: data.root, since: "2999-01-01T00:00:00.000Z" })).total.runs, 0);
   await assert.rejects(() => summarizeSubagentMetrics({ project: data.root, since: "ayer" }), /--since debe ser una fecha ISO/);
+});
+
+test("un subagente que se detiene y se reanuda cuenta una vez, con su última parada, y uno de bloque lleva su bloque (M1, 20.1.0)", async (t) => {
+  const data = await fixture("paradas"); t.after(data.cleanup);
+  // Una delegación de bloque, como la escribe `delegation:add --block`: sin `work_item_id`.
+  const delegationId = "00000000-0000-4000-8000-0000000000b1";
+  await mkdir(agentPaths(data.root).delegations, { recursive: true });
+  await writeFile(join(agentPaths(data.root).delegations, `${delegationId}.json`), JSON.stringify({ schema_version: "1.0.0",
+    delegation_id: delegationId, work_item_id: null, block: "ini/P-000/B-000", work_item_ids: ["ini/U-000", "ini/U-001"],
+    to_role: "debugger", status: "DISPATCHED" }));
+  // Cada parada trae el transcript acumulado: la tercera contiene a las dos primeras.
+  const growing = (responses) => [line({ type: "user", timestamp: "2026-09-26T10:00:00.000Z", message: { role: "user", content: `delegation_id: ${delegationId}` } }),
+    ...Array.from({ length: responses }, (_, index) => line({ type: "assistant", timestamp: `2026-09-26T10:0${index + 1}:00.000Z`,
+      message: { id: `m-${index}`, model: "claude-opus-5-5", usage: { input_tokens: 10, output_tokens: 100, cache_read_input_tokens: 1_000 }, content: [] } }))].join("\n");
+  for (const responses of [1, 2, 3]) {
+    const path = join(data.parent, `debugger-${responses}.jsonl`);
+    await writeFile(path, growing(responses), "utf8");
+    await recordSubagentMetrics({ project: data.root, input: { session_id: "S-1", agent_id: "debugger-1", agent_type: "nilo-debugger", agent_transcript_path: path } });
+  }
+  const other = join(data.parent, "explore.jsonl");
+  await writeFile(other, growing(1).replace(delegationId, "otra cosa"), "utf8");
+  await recordSubagentMetrics({ project: data.root, input: { session_id: "S-1", agent_id: "explore-1", agent_type: "Explore", agent_transcript_path: other } });
+  // Sin agent_id no se puede unir a nada: cuenta sola.
+  for (let index = 0; index < 2; index += 1) await recordSubagentMetrics({ project: data.root, input: { session_id: "S-1", agent_transcript_path: other } });
+
+  const agents = await readSubagentMetrics(data.root);
+  assert.equal(agents.length, 4, "debugger-1 una vez, explore-1 una vez y las dos líneas sin agent_id");
+  const debuggerLine = agents.find((agent) => agent.agent_id === "debugger-1");
+  assert.deepEqual([debuggerLine.stops, debuggerLine.turns, debuggerLine.tokens.output], [3, 3, 300], "gana la última parada, no la suma");
+  assert.deepEqual([debuggerLine.role, debuggerLine.unit, debuggerLine.block, debuggerLine.units],
+    ["debugger", null, "ini/P-000/B-000", ["ini/U-000", "ini/U-001"]]);
+  assert.equal(agents.find((agent) => agent.agent_id === "explore-1").block, undefined);
+
+  const summary = await summarizeSubagentMetrics({ project: data.root });
+  assert.deepEqual([summary.total.runs, summary.by_role.debugger.runs, summary.by_role.debugger.tokens.output], [4, 1, 300]);
+  const session = await subagentSessionTokens(data.root, "S-1");
+  assert.deepEqual([session.subagents, session.tokens.output], [4, 300 + 100 * 3], "la statusline suma un subagente una vez");
 });

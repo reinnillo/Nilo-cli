@@ -12,8 +12,11 @@ import { addTokens, emptyTokens, responseUsage, totalTokens } from "#runtime/tra
  * contexto pico. Sin datos no se puede decidir qué rol o qué brief optimizar.
  * Aquí sólo se mide: ningún límite ni bloqueo.
  *
- * El hook SubagentStop de Claude Code da el transcript del subagente; cada uno
- * deja una línea en `.Nilo/runtime/metrics/subagents.jsonl`.
+ * El hook SubagentStop de Claude Code da el transcript del subagente y cada
+ * parada deja una línea en `.Nilo/runtime/metrics/subagents.jsonl`. Es un log
+ * de eventos, no de lanzamientos: un subagente que se detiene y se reanuda para
+ * varias veces, y cada parada trae su transcript acumulado. Quien lo lee lo hace
+ * por `readSubagentMetrics`, que da una línea por subagente (20.1.0, M1).
  */
 
 export function subagentMetricsPath(root) {
@@ -87,15 +90,19 @@ export async function recordSubagentMetrics({ project = ".", input = {} } = {}) 
   const metrics = transcriptMetrics(await readFile(input.agent_transcript_path, "utf8"));
   const delegation = await delegationFor(root, metrics.prompt);
   const { prompt: _prompt, ...measured } = metrics;
-  const line = { agent_id: input.agent_id ?? null, agent_type: input.agent_type ?? null, session_id: input.session_id ?? null,
+  const agentId = input.agent_id ?? null;
+  const previous = agentId === null ? 0 : (await readMetricEvents(root)).filter((event) => event.agent_id === agentId).length;
+  // Una delegación de bloque no tiene `work_item_id`: lleva su bloque y las units que cubre.
+  const line = { agent_id: agentId, agent_type: input.agent_type ?? null, session_id: input.session_id ?? null,
     delegation_id: delegation?.delegation_id ?? null, role: delegation?.to_role ?? null, unit: delegation?.work_item_id ?? null,
-    ...measured, recorded_at: new Date().toISOString() };
+    ...(delegation?.block ? { block: delegation.block, units: delegation.work_item_ids ?? [] } : {}),
+    stops: previous + 1, ...measured, recorded_at: new Date().toISOString() };
   await mkdir(join(harnessPaths(root).runtime, "metrics"), { recursive: true });
   await appendFile(subagentMetricsPath(root), `${JSON.stringify(line)}\n`, "utf8");
   return { recorded: true, line };
 }
 
-/** Lo que consumieron los subagentes ya terminados de una sesión: la suma de sus líneas en `subagents.jsonl`. */
+/** Lo que consumieron los subagentes ya detenidos de una sesión: cada uno una vez, con su última parada. */
 export async function subagentSessionTokens(root, sessionId) {
   const tokens = emptyTokens();
   const lines = (await readSubagentMetrics(root)).filter((line) => sessionId && line.session_id === sessionId);
@@ -103,12 +110,28 @@ export async function subagentSessionTokens(root, sessionId) {
   return { tokens, total: totalTokens(tokens), subagents: lines.length };
 }
 
-export async function readSubagentMetrics(root) {
+/** Las paradas tal como quedaron en el log, una por SubagentStop. */
+async function readMetricEvents(root) {
   const path = subagentMetricsPath(root);
   if (!(await exists(path))) return [];
   return (await readFile(path, "utf8")).split("\n").filter(Boolean).flatMap((line) => {
     try { return [JSON.parse(line)]; } catch { return []; }
   });
+}
+
+/**
+ * Un subagente por línea: de las paradas de un mismo `agent_id` gana la última,
+ * que trae el transcript acumulado. Una línea sin `agent_id` no se puede unir a
+ * otra y cuenta sola.
+ */
+export async function readSubagentMetrics(root) {
+  const agents = new Map();
+  for (const [index, event] of (await readMetricEvents(root)).entries()) {
+    const key = event.agent_id ? `agent:${event.agent_id}` : `line:${index}`;
+    agents.delete(key);
+    agents.set(key, event);
+  }
+  return [...agents.values()];
 }
 
 function aggregate(lines) {
