@@ -118,6 +118,24 @@ export const CONTRACT_AMEND_EVENT = "contract-amend";
 export const UNIT_REMOVE_EVENT = "unit-remove";
 const PLANNING_END_EVENTS = new Set([CONTRACT_AMEND_EVENT, UNIT_REMOVE_EVENT]);
 
+/**
+ * Un cambio de contrato que sólo amplía el alcance (C1, 20.1.0) no cierra el
+ * run: lo que se entregó cumpliendo el alcance anterior cumple el nuevo. Lo
+ * emite `widenRunContract`, fuera de LEGAL_TRANSITIONS como los de arriba.
+ */
+export const CONTRACT_WIDEN_EVENT = "contract-widen";
+
+/**
+ * El alcance contra el que se juzga una entrega: el del contrato vigente del
+ * run y, en una vuelta del debugger, lo que su autorización le concedió. Se
+ * deriva cada vez, no se copia: ampliar el contrato amplía también lo que se
+ * juzga de una entrega anterior.
+ */
+function deliveryScope(unit, entry) {
+  const authorization = entry?.scope_authorization;
+  return authorization ? { ...unit.scope, write_paths: [...unit.scope.write_paths, ...authorization.paths] } : unit.scope;
+}
+
 const MAX_OUTPUT = 65_536;
 const MAX_READ_FILES = 500;
 const MAX_BRIEF_READ_FILES = 40;
@@ -1077,7 +1095,8 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
 
 /** Dónde se anota la auditoría: la ronda del implementador o la del debugger. */
 export function auditTarget(document) {
-  const last = [...document.transitions].reverse().find((entry) => entry.to === "AUDITING");
+  // Ampliar el alcance devuelve a la auditoría la entrega que ya estaba: no es una entrega nueva (C1, 20.1.0).
+  const last = [...document.transitions].reverse().find((entry) => entry.to === "AUDITING" && entry.event !== CONTRACT_WIDEN_EVENT);
   if (last?.event === "debug-retry") return { kind: "debug", entry: document.debug_rounds.at(-1) };
   return { kind: "round", entry: document.rounds.at(-1) };
 }
@@ -1505,7 +1524,7 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   // veredicto, y dentro del lock se comprueba que sigue siendo la activa.
   const audited = roundIdentity(document, target);
   const { unit } = document;
-  const scope = target.entry.scope_used ?? unit.scope;
+  const scope = deliveryScope(unit, target.entry);
   const delivery = target.kind === "debug" ? target.entry : target.entry.developer;
   // Lo que es de la entrega es lo que registró, medido sobre la reserva de la unit (L2, 9.0.0).
   const changes = { base: delivery.scope_base ?? delivery.diff?.base ?? null, paths: deliveredPathsOf(delivery) };
@@ -1851,6 +1870,64 @@ export async function endRunByPlanning({ project = ".", id, runId, actor, reason
   return document;
 }
 
+/**
+ * La entrega que vuelve a juzgarse al ampliar el alcance: la última auditoría la
+ * reprobó por el alcance (sin llegar a correr la aceptación), nada se entregó
+ * después y, medida contra el alcance nuevo, ya cabe. Si no, null: el run sigue
+ * donde está, con el contrato nuevo.
+ */
+async function rejudgedDelivery(root, document) {
+  const left = document.transitions.at(-1);
+  if (left?.from !== "AUDITING" || !["DEVELOPING", "ESCALATED"].includes(document.state)) return null;
+  const target = auditTarget(document);
+  if (target.entry?.audit?.result !== "FAIL" || target.entry.audit.scope_verification?.ok !== false) return null;
+  const scope = deliveryScope(document.unit, target.entry);
+  const reservation = await unitReservation(root, document.unit_id, scope.write_paths);
+  const delivery = target.kind === "debug" ? target.entry : target.entry.developer;
+  return verifyDiffScope(deliveredPathsOf(delivery), { ...scope, write_paths: reservation.patterns }).ok ? target : null;
+}
+
+/**
+ * `work:update` que sólo amplía el alcance (C1, 20.1.0): el run abierto toma el
+ * contrato nuevo en su sitio, con su ronda y su presupuesto. Si su última
+ * entrega se reprobó por el alcance y con el nuevo cabe, vuelve a AUDITING con
+ * esa misma entrega (la ronda que la entregó, sin escalación) y el bloque la
+ * juzga otra vez; la auditoría que la reprobó queda en `superseded_audits`.
+ * Hasta 20.0.0 cualquier cambio de contrato cerraba el run y costaba un ciclo.
+ */
+export async function widenRunContract({ project = ".", id, runId, actor, reason, unit, contractSha256 = null } = {}) {
+  const validated = validateCodeUnit(unit);
+  const document = await mutateRun(project, id, async ({ root, document, log }) => {
+    if (document.run_id !== runId) throw new Error(`CODE-RUN-CHANGED: el run de ${id} ya no es ${runId}`);
+    if (TERMINAL_STATES.includes(document.state)) throw new Error(`CODE-RUN-STATE-INVALID: el run de ${id} ya terminó en ${document.state}`);
+    const at = new Date().toISOString();
+    const amendment = { event: CONTRACT_WIDEN_EVENT, actor, reason, ...(contractSha256 ? { contract_sha256: contractSha256 } : {}),
+      previous_scope: document.unit.scope, scope: validated.scope, state: document.state, round: document.round, at };
+    document.unit = validated;
+    document.unit_sha256 = sha256(validated);
+    const back = await rejudgedDelivery(root, document);
+    if (back) {
+      back.entry.superseded_audits = [...(back.entry.superseded_audits ?? []), back.entry.audit];
+      back.entry.audit = null;
+      document.transitions.push({ from: document.state, to: "AUDITING", event: CONTRACT_WIDEN_EVENT, actor, reason,
+        ...(contractSha256 ? { contract_sha256: contractSha256 } : {}), nilo_version: VERSION, at });
+      document.state = "AUDITING";
+      document.round = back.entry.round;
+      document.escalation = null;
+      amendment.returned_to = "AUDITING";
+    } else if (document.state === "DEVELOPING") {
+      // El developer que sigue lee lo que el alcance nuevo le deja leer.
+      await freezeBriefReads(root, document);
+    }
+    document.contract_amendments = [...(document.contract_amendments ?? []), amendment];
+    document.updated_at = at;
+    log({ event: CONTRACT_WIDEN_EVENT, agent: "orchestrator", agentId: actor, result: document.state });
+    return document;
+  });
+  await synchronizeUnitToRun(await resolveProject(project), document);
+  return document;
+}
+
 export async function recordDebuggerRound({ project = ".", id, agentId, claimId, delegationId, model = null, diagnosis, outcome,
   scopeAuthorization, cliInputPaths: inputPaths = [] } = {}) {
   if (!usefulText(agentId, 1)) throw new Error("CODE-DEBUG-DIAGNOSIS-INCOMPLETE: falta agent_id");
@@ -1892,9 +1969,7 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
       // developer en su entrega. La autorización amplía el write-set sólo para
       // esta comprobación; queda en el run porque es la única prueba de que
       // alguien la concedió.
-      const scope = authorization
-        ? { ...document.unit.scope, write_paths: [...document.unit.scope.write_paths, ...authorization.paths] }
-        : document.unit.scope;
+      const scope = deliveryScope(document.unit, entry);
       const { diff, verification } = await measureDelivery(root, document, scope, inputPaths);
       if (!verification.ok) {
         const violation = verification.violations.find((entry_) => entry_.path) ?? verification.violations[0];

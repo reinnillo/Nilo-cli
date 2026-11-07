@@ -333,3 +333,84 @@ test("#70: una reducción de alcance decidida a mitad de ciclo llega al contrato
   const findings = await verifyFindings(root, UNIT);
   assert.equal(findings.ok, true, findings.errors.join("; "));
 });
+
+/*
+ * C1 (20.1.0): un work:update que sólo amplía el alcance enmienda el run en su
+ * sitio. Ampliar no puede hacer que una entrega que cumplía deje de cumplir; lo
+ * que estrecha algo o cambia otro campo del contrato sigue cerrando el run.
+ */
+const conAlcance = (scope) => ({ ...CODE_UNIT, scope: { ...CODE_UNIT.scope, ...scope } });
+const BASE_SCOPE = { read_paths: ["src/x/**"], write_paths: ["src/x/**"], forbidden_paths: ["src/x/legacy/**"], max_files_changed: 3 };
+const CAMBIOS_DE_ALCANCE = [
+  ["más write_paths", { write_paths: ["src/**"] }, true],
+  ["más read_paths", { read_paths: ["src/**"] }, true],
+  ["menos forbidden_paths", { forbidden_paths: [] }, true],
+  ["max_files_changed mayor", { max_files_changed: 5 }, true],
+  ["write_paths estrechado", { write_paths: ["src/x/a.mjs"] }, false],
+  ["read_paths estrechado", { read_paths: ["src/x/a.mjs"] }, false],
+  ["un forbidden más", { forbidden_paths: ["src/x/legacy/**", "src/x/old/**"] }, false],
+  ["max_files_changed menor", { max_files_changed: 2 }, false],
+  ["ampliado y estrechado a la vez", { read_paths: ["src/**"], max_files_changed: 2 }, false],
+];
+
+for (const [label, cambio, amplia] of CAMBIOS_DE_ALCANCE) {
+  test(`C1: ${label} ${amplia ? "enmienda el run abierto en su sitio" : "cierra el run abierto"}`, async (t) => {
+    const root = await fixture(t, "alcance");
+    await updateAuthorizedUnit({ project: root, id: UNIT, spec: { code_unit: conAlcance(BASE_SCOPE) }, reason: "Acotar el alcance antes de abrir el ciclo" });
+    const run = await startCodeRun({ project: root, workItemId: UNIT });
+    const result = await updateAuthorizedUnit({ project: root, id: UNIT, spec: { code_unit: conAlcance({ ...BASE_SCOPE, ...cambio }) }, reason: REASON });
+    const after = await readCodeRun(root, UNIT);
+    if (amplia) {
+      assert.deepEqual([after.run_id, after.state, after.round], [run.run_id, "DEVELOPING", run.round], "el mismo run, en su estado y su ronda");
+      assert.deepEqual(after.unit.scope, { ...BASE_SCOPE, ...cambio }, "con el contrato nuevo congelado");
+      assert.equal(after.contract_amendments.length, 1);
+      assert.deepEqual(after.contract_amendments[0].previous_scope, BASE_SCOPE);
+      assert.equal(after.transitions.length, run.transitions.length, "sin cambiar de estado no hay transición");
+      assert.equal(result.next, null);
+      assert.equal(result.change.run.widened, true);
+    } else {
+      assert.equal(after.state, "FAILED");
+      assert.equal(after.transitions.at(-1).event, "contract-amend");
+      assert.equal(result.next, `nilo code:run:start --id ${UNIT}`);
+    }
+  });
+}
+
+test("C1: ampliar el alcance y cambiar otra cosa del contrato cierra el run", async (t) => {
+  const root = await fixture(t, "alcance-y-contrato");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await updateAuthorizedUnit({ project: root, id: UNIT, spec: { code_unit: { ...AMENDED, scope: { ...CODE_UNIT.scope, max_files_changed: 9 } } }, reason: REASON });
+  assert.equal((await readCodeRun(root, UNIT)).state, "FAILED");
+});
+
+test("C1: una entrega reprobada por max_files_changed vuelve a juzgarse al subir el máximo, sin ronda nueva ni debugger", async (t) => {
+  const root = await fixture(t, "max-files");
+  await updateAuthorizedUnit({ project: root, id: UNIT, spec: { code_unit: conAlcance({ max_files_changed: 1 }) }, reason: "El helper cabe en un fichero" });
+  await startCodeRun({ project: root, workItemId: UNIT });
+  const developer = await reclamar(root, "developer");
+  await writeFile(join(root, "src", "base.mjs"), "export const base = 2;\n", "utf8");
+  await writeFile(join(root, "src", "normalizar.mjs"), "export const normalizar = (ruta) => ruta;\n", "utf8");
+  await recordDeveloperRound({ project: root, id: UNIT, agentId: developer.owner, claimId: developer.claim_id,
+    delegationId: await delegar(root, developer.owner, "developer"),
+    response: { summary: "Helper en dos ficheros: base y normalizar", files_changed: ["src/base.mjs", "src/normalizar.mjs"], assumptions: [],
+      direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
+  const failed = await auditarCon(root, [FAIL_CHECK], 1);
+  assert.deepEqual([failed.state, failed.round], ["DEVELOPING", 2], "hoy el FAIL por alcance gasta la ronda 1 y pide otra");
+  assert.equal(failed.rounds[0].audit.scope_verification.violations[0].kind, "max-files-changed");
+
+  const result = await updateAuthorizedUnit({ project: root, id: UNIT, spec: { code_unit: conAlcance({ max_files_changed: 2 }) },
+    reason: "El helper necesita su propio fichero además de base" });
+  const widened = await readCodeRun(root, UNIT);
+  assert.deepEqual([widened.run_id, widened.state, widened.round, widened.escalation], [failed.run_id, "AUDITING", 1, null]);
+  assert.equal(widened.transitions.at(-1).event, "contract-widen");
+  assert.equal(widened.rounds.length, 1, "la misma entrega, sin ronda nueva");
+  assert.equal(widened.rounds[0].audit, null);
+  assert.equal(widened.rounds[0].superseded_audits[0].result, "FAIL", "la auditoría que la reprobó queda como constancia");
+  assert.equal(widened.debug_rounds.length, 0);
+  assert.equal(result.change.run.state_after, "AUDITING");
+  assert.equal((await getWorkItem(root, UNIT)).item.status, "AWAITING_AUDIT");
+  assert.match((await nextAction({ project: root })).next.command, /--block|code:block:accept/, "lo siguiente es juzgar el bloque");
+
+  const passed = await auditarCon(root, [PASS_CHECK], 0);
+  assert.deepEqual([passed.state, passed.round], ["COMPLETED", 1]);
+});

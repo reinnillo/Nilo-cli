@@ -1,4 +1,4 @@
-import { UNIT_REF, assertString, readJson, sha256 } from "#core/json";
+import { UNIT_REF, assertString, canonicalJson, readJson, sha256 } from "#core/json";
 import { withLock } from "#core/lock";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { planningActor, requirePlanningAuthority } from "#work/planning-authority";
@@ -7,8 +7,8 @@ import { assertTreeAdmits, getWorkItem, normalizePaths, placementOptions, placem
   validatePathScope, validateWorkItem, withDerivedProfile, workAddSpecError } from "#work/work-items";
 import { DERIVED_IN_CODE, TREE_FIELDS, UNIT_FIELDS, admitsField, fieldClass, writableContract } from "#work/unit-fields";
 import { unitFile } from "#work/unit-ref";
-import { CONTRACT_AMEND_EVENT, endRunByPlanning, readCodeRun } from "#execution/code-run";
-import { reviewCodeUnit } from "#execution/code-unit";
+import { CONTRACT_AMEND_EVENT, endRunByPlanning, readCodeRun, widenRunContract } from "#execution/code-run";
+import { reviewCodeUnit, scopeWidens } from "#execution/code-unit";
 import { deriveExecutionProfile } from "#work/execution-profile";
 import { DELIVERED_STATUSES, isClosed, isCompleted } from "#work/unit-states";
 import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, removeUnitFile, unitFileName, unitLocations, writeTree,
@@ -311,9 +311,16 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
       changed_at: new Date().toISOString(),
       status_when_changed: item.status, run: run ? { run_id: run.run_id, state: run.state, round: run.round } : null,
     };
-    // El run abierto audita el contrato con que se abrió: se cierra antes de escribir el nuevo.
+    // El run abierto audita el contrato con que se abrió: se cierra antes de escribir el nuevo, salvo
+    // que sólo se amplíe el alcance, que no puede invalidar lo entregado (C1, 20.1.0).
     const contract = fields.some((name) => fieldClass(name) === "contract");
-    if (contract && run && !TERMINAL_RUN_STATES.has(run.state)) {
+    const open = contract && run && !TERMINAL_RUN_STATES.has(run.state);
+    const widened = open && scopeOnlyWidens(item, next, fields);
+    if (widened) {
+      const amended = await widenRunContract({ project: root, id, runId: run.run_id, actor: actor.agent_id,
+        reason: `alcance ampliado: ${change.reason}`, unit: next.code_unit, contractSha256: change.to_sha256 });
+      change.run = { ...change.run, widened: true, state_after: amended.state };
+    } else if (open) {
       await endRunByPlanning({ project: root, id, runId: run.run_id, actor: actor.agent_id, reason: `contrato cambiado: ${change.reason}`,
         event: CONTRACT_AMEND_EVENT, contractSha256: change.to_sha256 });
     }
@@ -340,6 +347,20 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
     // Lo que un forbidden recorta del write se dice al cambiarlo, como en work:add (R2, 20.1.0).
     return { status: "updated", work_item_id: id, change, item: written, scope_notes: reviewDefinition(written).scope_notes,
       ...(move?.moved ? { placement: move.after } : {}),
-      next: contract && run ? `nilo code:run:start --id ${id}` : null };
+      next: contract && run && !widened ? `nilo code:run:start --id ${id}` : null };
   });
+}
+
+/**
+ * ¿El cambio sólo amplía el alcance de una unit de código (C1, 20.1.0)? El
+ * code_unit es idéntico salvo `scope`, que se amplía (`scopeWidens`), y los
+ * demás campos del contrato que cambian son los que se derivan de él.
+ */
+function scopeOnlyWidens(item, next, fields) {
+  if (item.kind !== "code" || !fields.includes("code_unit")) return false;
+  const allowed = new Set(["code_unit", ...DERIVED_IN_CODE]);
+  if (fields.some((name) => fieldClass(name) === "contract" && !allowed.has(name))) return false;
+  const { scope: before, ...restBefore } = item.code_unit;
+  const { scope: after, ...restAfter } = next.code_unit;
+  return canonicalJson(restBefore) === canonicalJson(restAfter) && scopeWidens(before, after);
 }

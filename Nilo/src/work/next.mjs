@@ -137,7 +137,8 @@ function amendStep(unitId, amendment, because, otherwise) {
     command: `nilo work:update --id ${unitId} --from PATH --reason TEXT ${amendment.route.identity}`,
     ...(amendment.route.prerequisites.length ? { prerequisites: amendment.route.prerequisites } : {}),
     why: `${because}${accepted}. El run audita el contrato con que se abrió y otra vuelta lo repetiría: work:update lo sustituye `
-      + `(PATH trae {"code_unit": ...}) y cierra el run si sigue abierto; después, nilo code:run:start abre el ciclo con el contrato `
+      + `(PATH trae {"code_unit": ...}). Si sólo amplía el alcance, el run sigue con su ronda y la entrega reprobada por el alcance `
+      + `vuelve a juzgarse con su bloque; cualquier otro cambio cierra el run y nilo code:run:start abre el ciclo con el contrato `
       + `enmendado. ${otherwise}` };
 }
 

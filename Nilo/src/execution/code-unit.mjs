@@ -236,10 +236,14 @@ export function patternsIntersect(left, right) {
   });
 }
 
-/** ¿Nombra `envelope` todo lo que nombra `pattern`? Un patrón cabe en sí mismo. */
-export function patternContains(envelope, pattern) {
+/**
+ * ¿Nombra `envelope` todo lo que nombra `pattern`? Un patrón cabe en sí mismo.
+ * Con `subtree`, un literal como contenido conserva su subárbol: lo que decide
+ * si un alcance amplía al otro no puede suponer que un literal es un fichero.
+ */
+export function patternContains(envelope, pattern, { subtree = false } = {}) {
   const outer = patternSegments(envelope, "envelope");
-  const inner = patternSegments(pattern, "content");
+  const inner = patternSegments(pattern, subtree ? "cross" : "content");
   return relate(outer, inner, (i, j, visit) => {
     if (i === outer.length) return j === inner.length;
     if (outer[i] === GLOBSTAR) return visit(i + 1, j) || (j < inner.length && visit(i, j + 1));
@@ -247,7 +251,6 @@ export function patternContains(envelope, pattern) {
     return segmentContains(outer[i], inner[j]) && visit(i + 1, j + 1);
   });
 }
-
 
 /**
  * Coincidencia de una ruta contra un patrón de alcance.
@@ -298,6 +301,19 @@ export function isWholeProjectPattern(pattern) {
  */
 export function scopeFitsWorkSet(envelope, paths) {
   return paths.every((path) => envelope.some((workPath) => patternContains(workPath, path)));
+}
+
+/**
+ * ¿Amplía `after` a `before` sin estrecharlo en nada (C1, 20.1.0)? Lee y escribe
+ * todo lo que leía y escribía, no prohíbe nada que no prohibiera y admite al
+ * menos tantos ficheros. Una entrega que cumplía `before` cumple `after`, así
+ * que cambiar sólo eso no invalida lo entregado. Lo que no se pueda probar más
+ * amplio cuenta como estrecharlo.
+ */
+export function scopeWidens(before, after) {
+  const covers = (envelope, paths) => paths.every((path) => envelope.some((pattern) => patternContains(pattern, path, { subtree: true })));
+  return covers(after.read_paths, before.read_paths) && covers(after.write_paths, before.write_paths)
+    && covers(before.forbidden_paths, after.forbidden_paths) && after.max_files_changed >= before.max_files_changed;
 }
 
 /**
