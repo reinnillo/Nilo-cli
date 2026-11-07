@@ -317,12 +317,28 @@ export async function writeDecision(root, relativePath, { agentId = null, record
  * `uncommitted` es la parte que sigue sin commitear. Lo de `.Nilo/` es estado
  * del arnés, no candidato, y `excluded` son los documentos que la CLI leyó.
  */
-export function reservedChanges(root, reservation, base = null, { excluded = [] } = {}) {
+export function reservedChanges(root, reservation, base = null, { excluded = [], untrackedBase = {} } = {}) {
   const skip = new Set(excluded);
   const own = (path) => !path.startsWith(".Nilo/") && !skip.has(path) && reservationCovers(reservation, path);
   const scm = scmFor(root);
   const head = scm.headId();
-  const paths = scm.changedSince(base ?? head).filter(own).sort();
-  const uncommitted = base === head ? paths : scm.changedSince(head).filter(own).sort();
-  return { base: base ?? head, head, paths, uncommitted };
+  // Lo que ya estaba sin trackear al abrir el run y sigue igual no es de la entrega (R3, 20.1.0).
+  const current = new Map(Object.keys(untrackedBase).map((path) => [path, scm.hashWorkingFile(path)]));
+  const changed = (path) => !current.has(path) || current.get(path) !== untrackedBase[path];
+  const paths = scm.changedSince(base ?? head).filter((path) => own(path) && changed(path));
+  // Borrar lo que estaba es cambiarlo, aunque git no lo vea: cuenta en la medida y no hay nada que congelar.
+  const removed = [...current].filter(([path, hash]) => hash === null && own(path)).map(([path]) => path);
+  const uncommitted = base === head ? [...paths].sort() : scm.changedSince(head).filter((path) => own(path) && changed(path)).sort();
+  return { base: base ?? head, head, paths: [...new Set([...paths, ...removed])].sort(), uncommitted };
+}
+
+/**
+ * Lo que la reserva cubre sin trackear al abrir el run, con el hash de cada
+ * fichero: la base de lo que git no guarda. `reservedChanges` descuenta lo que
+ * siga igual. Con `scm.provider: none` la instantánea ya lo trae y queda vacío.
+ */
+export function untrackedBaseline(root, reservation) {
+  const scm = scmFor(root);
+  return Object.fromEntries(scm.untrackedPaths().filter((path) => !path.startsWith(".Nilo/") && reservationCovers(reservation, path)).sort()
+    .map((path) => [path, scm.hashWorkingFile(path)]));
 }

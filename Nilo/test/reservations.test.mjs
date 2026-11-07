@@ -309,3 +309,26 @@ test("L1/L2: una extensión es de la unit, el alcance se verifica contra la rese
   assert.deepEqual(changes.candidate, [{ path: "docs/existente.md", in_scope: false }, { path: "src/vista.mjs", in_scope: true }]);
   assert.ok(changes.undelivered.some((entry) => entry.path === "docs/otra.md" && !entry.in_scope));
 });
+
+test("R3 (20.1.0): lo que la reserva ya tenía sin trackear al abrir el run no es de la entrega si sigue igual; editarlo o borrarlo sí", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-reservations-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "sin-trackear");
+  // Sin trackear antes del run: nadie de la unit los creó.
+  await escribirRutas(root, { "src/previo-intacto.mjs": "export const a = 1;\n", "src/previo-editado.mjs": "export const b = 1;\n",
+    "src/previo-borrado.mjs": "export const c = 1;\n", "docs/fuera.md": "# fuera de la reserva\n" });
+  const run = await startCodeRun({ project: root, workItemId: UNIT });
+  assert.deepEqual(Object.keys(run.untracked_base), ["src/previo-borrado.mjs", "src/previo-editado.mjs", "src/previo-intacto.mjs"],
+    "sólo lo que cubre la reserva, con su hash");
+  const claims = { [UNIT]: await claimWorkItem({ project: root, id: UNIT, owner: "dev-unit", role: "developer", ttlSeconds: 900 }) };
+  await escribirRutas(root, { "src/previo-editado.mjs": "export const b = 2;\n", "src/nuevo.mjs": "export const d = 1;\n" });
+  await rm(join(root, "src/previo-borrado.mjs"));
+
+  const delivered = await entregar(root, claims, UNIT);
+  assert.deepEqual(delivered.diff.changed_paths, ["src/nuevo.mjs", "src/previo-borrado.mjs", "src/previo-editado.mjs"]);
+  // La medida del auditor parte de la misma base; lo borrado no se congela porque git no tiene nada que guardar.
+  const current = await readUnitCodeRun(root, UNIT);
+  assert.deepEqual(await uncommittedCandidatePaths(root, UNIT, current), ["src/nuevo.mjs", "src/previo-editado.mjs"]);
+  assert.deepEqual((await candidateChanges(root, UNIT)).candidate.map((entry) => entry.path),
+    ["src/nuevo.mjs", "src/previo-borrado.mjs", "src/previo-editado.mjs"]);
+});

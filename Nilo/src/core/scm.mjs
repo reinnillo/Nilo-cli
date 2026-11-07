@@ -31,6 +31,10 @@ function requireRepository(root) {
   repositories.add(root);
 }
 
+function untrackedPaths(root) {
+  return lines(git(root, ["ls-files", "--others", "--exclude-standard"], { optional: true }));
+}
+
 function gitProvider(root) {
   const strict = (operation) => (...args) => { requireRepository(root); return operation(...args); };
   return strictOperations(strict, {
@@ -51,8 +55,14 @@ function gitProvider(root) {
      */
     changedSince: (revision) => {
       const tracked = revision ? lines(git(root, ["diff", "--name-only", "--no-renames", revision], { optional: true })) : [];
-      return [...new Set([...tracked, ...lines(git(root, ["ls-files", "--others", "--exclude-standard"], { optional: true }))])];
+      return [...new Set([...tracked, ...untrackedPaths(root)])];
     },
+    /**
+     * Lo que el árbol tiene sin trackear. Git no guarda su historia, así que
+     * `changedSince` lo da siempre por nuevo: quien mide una entrega lo compara
+     * con lo que había al empezar (R3, 20.1.0).
+     */
+    untrackedPaths: () => untrackedPaths(root),
     /** El `--stat` de `paths` frente a `base`: lo trackeado y lo nuevo sin trackear. */
     diffStat: (base, paths) => {
       if (!paths.length) return "";
@@ -143,6 +153,8 @@ function noneProvider(root) {
     },
     changedPaths: (base, head = "HEAD") => manifestChanges(snapshot(base).files, snapshot(head).files),
     changedSince,
+    // La instantánea guarda todo el árbol: nada queda fuera de su base.
+    untrackedPaths: () => [],
     diffStat: (base, paths) => {
       const before = filesAt(base);
       return paths.map((path) => {
@@ -305,6 +317,7 @@ function workspaceProvider(root, repositories) {
         .filter(({ path }) => owns(repository, path));
     }),
     changedSince: (revision) => repositories.flatMap((repository) => listed(repository, repository.provider.changedSince(revisionOf(revision, repository)))),
+    untrackedPaths: () => repositories.flatMap((repository) => listed(repository, repository.provider.untrackedPaths())),
     diffStat: (base, paths) => grouped(paths).map(([repository, local]) => {
       const stat = repository.provider.diffStat(revisionOf(base, repository), local);
       return stat && repository.prefix ? `${repository.prefix}/:\n${stat}` : stat;

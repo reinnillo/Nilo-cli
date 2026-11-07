@@ -7,8 +7,8 @@ import { withLock } from "#core/lock";
 import { scmFor } from "#core/scm";
 import { parseCommand, runUnitLocalOperation } from "#execution/execution";
 import { deliveredPathsOf, inheritedCandidate } from "#quality/candidate-plan";
-import { candidateBase } from "#work/candidate-base";
-import { explainExtensions, reservationCovers, reservedChanges, unitReservation } from "#work/reservations";
+import { candidateBase, candidateUntrackedBase } from "#work/candidate-base";
+import { explainExtensions, reservationCovers, reservedChanges, unitReservation, untrackedBaseline } from "#work/reservations";
 import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
@@ -496,6 +496,8 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
     // Desde dónde se mide el candidato: la entrega se mide contra base..HEAD y
     // una entrega sobre el árbol no recuerda de qué commit partió.
     document.base_commit = scmFor(root).headId();
+    // Y lo que git no guarda: lo que la reserva ya tenía sin trackear (R3, 20.1.0).
+    document.untracked_base = untrackedBaseline(root, await unitReservation(root, validated.id, validated.scope.write_paths));
     events.push(logEvent(document, { event: "start" }));
     await writeJsonAtomic(path, document);
     await appendLogEvents(paths, document.unit_id, events);
@@ -886,7 +888,7 @@ async function freezeBriefReads(root, document) {
 async function measureDelivery(root, document, scope, inputPaths = []) {
   const excluded = cliInputPaths(inputPaths);
   const reservation = await unitReservation(root, document.unit_id, scope.write_paths);
-  const changes = reservedChanges(root, reservation, candidateBase(document), { excluded });
+  const changes = reservedChanges(root, reservation, candidateBase(document), { excluded, untrackedBase: candidateUntrackedBase(document) });
   // Todo commiteado: la entrega es un rango y su identidad, la del commit.
   const committed = changes.paths.length > 0 && !changes.uncommitted.length && changes.head !== changes.base;
   const diff = {

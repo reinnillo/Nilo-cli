@@ -1,7 +1,7 @@
 import { scmFor } from "#core/scm";
 import { getWorkItem } from "#work/work-items";
 import { readUnitCodeRun } from "#work/candidate";
-import { candidateBase } from "#work/candidate-base";
+import { candidateBase, candidateUntrackedBase } from "#work/candidate-base";
 import { candidateWritePaths, reservedChanges, unitReservation } from "#work/reservations";
 import { pathMatchesPattern } from "#execution/code-unit";
 
@@ -42,14 +42,14 @@ export async function inheritedCandidate(root, runs) {
     chain.push({ run, base });
   }
   if (!chain.length) return null;
-  return { run_id: chain[0].run.run_id, base_commit: chain.at(-1).base,
+  return { run_id: chain[0].run.run_id, base_commit: chain.at(-1).base, untracked_base: candidateUntrackedBase(chain.at(-1).run),
     delivered_paths: [...new Set(chain.flatMap(({ run }) => deliveredPaths(run)))].sort() };
 }
 
 /** Lo del candidato de la unit `id` (con su run `run`) que sigue sin commitear: lo que cubre su reserva. */
 export async function uncommittedCandidatePaths(root, id, run) {
   const reservation = await unitReservation(root, id, candidateWritePaths(run));
-  return reservedChanges(root, reservation, candidateBase(run)).uncommitted;
+  return reservedChanges(root, reservation, candidateBase(run), { untrackedBase: candidateUntrackedBase(run) }).uncommitted;
 }
 
 /**
@@ -65,7 +65,7 @@ export async function candidateChanges(root, id) {
   const inScope = (path) => writeSet.some((pattern) => pathMatchesPattern(path, pattern));
   const run = await readUnitCodeRun(root, id);
   const reservation = await unitReservation(root, id, run ? candidateWritePaths(run) : writeSet);
-  const measured = reservedChanges(root, reservation, run ? candidateBase(run) : null);
+  const measured = reservedChanges(root, reservation, run ? candidateBase(run) : null, { untrackedBase: candidateUntrackedBase(run) });
   const delivered = new Set(deliveredPaths(run));
   const { base } = measured;
   const paths = measured.paths.filter((path) => delivered.has(path));

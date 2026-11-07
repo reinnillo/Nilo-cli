@@ -12,3 +12,13 @@ export function candidateBase(run) {
   const first = (run?.rounds ?? []).find((round) => round.developer);
   return run?.inherited?.base_commit ?? first?.developer?.diff?.base ?? run?.base_commit ?? first?.developer?.candidate?.base?.commit_sha ?? null;
 }
+
+/**
+ * La otra mitad de la base (R3, 20.1.0): lo que la reserva tenía sin trackear al
+ * abrir el run, con su hash. Se hereda con la base del commit, del mismo run: la
+ * del run nuevo ya contiene lo que entregaron los anteriores sin commitear, y
+ * medir con ella lo borraría del candidato.
+ */
+export function candidateUntrackedBase(run) {
+  return (run?.inherited ? run.inherited.untracked_base : run?.untracked_base) ?? {};
+}
