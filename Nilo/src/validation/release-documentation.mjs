@@ -34,8 +34,8 @@ function previousReleaseTag() {
 export async function verifyReleaseDocumentationForHead() {
   const base = previousReleaseTag();
   const repositoryRoot = git(["rev-parse", "--show-toplevel"]);
-  const prefix = `${relative(repositoryRoot, root).replaceAll("\\\\", "/")}/`;
-  const changedPaths = git(["diff", "--name-only", `${base}..HEAD`, "--", "."])
+  const prefix = `${relative(repositoryRoot, root).replaceAll("\\", "/")}/`;
+  const changedPaths = git(["diff", "--name-only", base, "--", "."])
     .split(/\r?\n/).filter(Boolean)
     .map((path) => path.startsWith(prefix) ? path.slice(prefix.length) : path);
   const [releaseNotes, packageJson] = await Promise.all([

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdtemp, mkdir, writeFile, copyFile, rm } from "node:fs/promises";
+import { execFileSync, spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { VERSION } from "#core/version";
@@ -61,4 +63,33 @@ test("un cambio distribuible no puede preparar un release sin notas actualizadas
     verifyReleaseDocumentation({ changedPaths: ["src/execution/code-run.mjs", "docs/release-notes.md"], releaseNotes: "## 4.0.1\nCambio real.\n", version: "4.0.1" }),
     { ok: true, required: true },
   );
+});
+
+
+test("el verificador usa el mismo árbol preparado para rutas, versión y notas", async () => {
+  const repo = await mkdtemp(join(tmpdir(), "nilo-release-docs-"));
+  const project = join(repo, "Nilo");
+  const git = (...args) => execFileSync("git", args, { cwd: repo, stdio: "pipe" });
+  const verify = () => spawnSync(process.execPath, [join(project, "src/validation/release-documentation.mjs")], { cwd: project, encoding: "utf8" });
+  try {
+    await mkdir(join(project, "src/validation"), { recursive: true });
+    await mkdir(join(project, "docs"), { recursive: true });
+    await copyFile(join(root, "src/validation/release-documentation.mjs"), join(project, "src/validation/release-documentation.mjs"));
+    await writeFile(join(project, "package.json"), JSON.stringify({ version: "1.0.0" }));
+    await writeFile(join(project, "docs/release-notes.md"), "## 1.0.0\n");
+    git("init", "-q"); git("config", "user.email", "test@example.invalid"); git("config", "user.name", "Test");
+    git("add", "."); git("commit", "-qm", "base"); git("tag", "v1.0.0");
+    await writeFile(join(project, "src/change.mjs"), "export {};\n");
+    git("add", "."); git("commit", "-qm", "code");
+    await writeFile(join(project, "package.json"), JSON.stringify({ version: "1.1.0" }));
+    assert.notEqual(verify().status, 0, "sin notas actualizadas debe fallar");
+    await writeFile(join(project, "docs/release-notes.md"), "## 1.1.0\n");
+    assert.equal(verify().status, 0, "notas sin preparar deben contar");
+    git("add", "Nilo/docs/release-notes.md");
+    assert.equal(verify().status, 0, "notas preparadas deben contar");
+    await writeFile(join(project, "docs/release-notes.md"), "## 1.0.0\n");
+    assert.notEqual(verify().status, 0, "revertir notas en el árbol debe fallar aunque estén preparadas");
+    await writeFile(join(project, "docs/release-notes.md"), "## 1.0.1\n");
+    assert.notEqual(verify().status, 0, "notas con versión equivocada deben fallar");
+  } finally { await rm(repo, { recursive: true, force: true }); }
 });
