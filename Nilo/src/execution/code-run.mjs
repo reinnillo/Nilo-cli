@@ -1287,9 +1287,10 @@ function isInfrastructureOrBindingFailure(failures, commands) {
 /**
  * Un comando de la unit por su carril (la aceptación o una validación del
  * proyecto), con su resultado normalizado. Una sola vía para los dos: `runCommand`
- * sustituye la ejecución en las pruebas.
+ * sustituye la ejecución en las pruebas. `tree` es dónde corre (por defecto la
+ * raíz): el árbol aislado de un bloque (S1, 20.1.0).
  */
-async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "acceptance", runCommand, claimId, owner }) {
+async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "acceptance", runCommand, claimId, owner, tree = null }) {
   const parsed = parseCommand(command);
   const argv = [parsed.executable, ...parsed.args];
   // Antes de probar: si lo instalado no es lo del lockfile, el resultado lo dice (H3, 9.0.0).
@@ -1298,10 +1299,10 @@ async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "a
   let authorizationMode = null;
   let executionRunId = null;
   if (typeof runCommand === "function") {
-    result = await runCommand({ root, command, argv, cwd });
+    result = await runCommand({ root, command, argv, cwd, tree });
   } else {
     // Sin el claim de la unit, el rechazo de la política se propaga tal cual.
-    const run = await runUnitLocalOperation({ project: root, workItemId, command, cwd, label, claimId, owner });
+    const run = await runUnitLocalOperation({ project: root, workItemId, command, cwd, label, claimId, owner, tree });
     result = run.result;
     authorizationMode = run.authorization.mode;
     executionRunId = run.run_id;
@@ -1336,11 +1337,11 @@ function runAcceptanceCommand({ unit, ...options }) {
  * Las validaciones del proyecto de una auditoría (H2, 9.0.0), cada una una vez,
  * por el carril de `unitId`: la unit auditada o, en un bloque, una de las suyas.
  */
-export async function runAuditSuite({ root, unitId, validations, runCommand, claimId, owner }) {
+export async function runAuditSuite({ root, unitId, validations, runCommand, claimId, owner, tree = null }) {
   const results = [];
   for (const validation of validations) {
     const result = await runUnitCommand({ root, workItemId: unitId, command: validation.command, cwd: validation.cwd,
-      label: `validation:${validation.id}`, runCommand, claimId, owner });
+      label: `validation:${validation.id}`, runCommand, claimId, owner, tree });
     results.push({ id: validation.id, category: validation.category, units: validation.units, ...result });
   }
   return results;
@@ -1513,7 +1514,7 @@ function acceptanceChecks(unit, command) {
  * eso lleva la identidad de la entrega (`audited`): `recordJudgement` sólo la
  * escribe si sigue siendo la activa.
  */
-export async function judgeDelivery({ root, id, document, agentId, claimId, checkResults, runCommand }) {
+export async function judgeDelivery({ root, id, document, agentId, claimId, checkResults, runCommand, tree = null }) {
   assertState(document, "AUDITING", "auditBlock");
   const byAcceptance = checkResults === null;
   const { checks: declaredChecks, findings: findingChecks } = byAcceptance ? { checks: [], findings: [] } : splitFindingChecks(checkResults);
@@ -1541,7 +1542,7 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
     // El diff ya incumple el contrato: el veredicto no depende de la suite.
     failures = scopeFailures(verification, changes, scope, scmFor(root));
   } else if (byAcceptance) {
-    commands = [await runAcceptanceCommand({ root, workItemId: id, unit, runCommand, claimId, owner: agentId })];
+    commands = [await runAcceptanceCommand({ root, workItemId: id, unit, runCommand, claimId, owner: agentId, tree })];
     checks = normalizeCheckResults(acceptanceChecks(unit, commands[0]));
     failures = checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => rest);
   } else {
@@ -1550,7 +1551,7 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
     // Antes de gastar la suite: una clasificación que no se sostiene no debe
     // costar una ejecución.
     declaredClass = declaredFailureClass(declaredChecks);
-    commands = [await runAcceptanceCommand({ root, workItemId: id, unit, runCommand, claimId, owner: agentId })];
+    commands = [await runAcceptanceCommand({ root, workItemId: id, unit, runCommand, claimId, owner: agentId, tree })];
     failures = checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => rest);
     if (commands[0].exit_code !== 0 && !failures.length) failures.push(commandFailure(commands[0], unit));
   }

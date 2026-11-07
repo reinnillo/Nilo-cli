@@ -213,17 +213,19 @@ function spawnCaptured(operation, root) {
  * heredado y el comando que se le pase, que el llamante toma de la unit
  * persistida. Sin el claim de la unit la autorización falla antes de ejecutar nada.
  */
-export async function runUnitLocalOperation({ project = ".", workItemId, command, cwd = ".", label = "acceptance", claimId, owner } = {}) {
+export async function runUnitLocalOperation({ project = ".", workItemId, command, cwd = ".", label = "acceptance", claimId, owner, tree = null } = {}) {
   const root = await resolveProject(project);
   const operation = await operationFromCommand(root, label, command, { cwd, network_policy: "deny" });
   const candidateBinding = bindingFor(root, await unitScopePaths(root, workItemId));
   const authorization = await authorizeOperation({ root, workItemId, claimId, owner, operation });
   await verifyExecutable(operation, root);
-  const result = await spawnCaptured(operation, root);
+  // La operación se autoriza contra el proyecto y corre en `tree` si se le da: el
+  // árbol aislado de un bloque, con el mismo `cwd` relativo (S1, 20.1.0).
+  const result = await spawnCaptured(operation, tree ?? root);
   // La operación y el candidato se conservan enteros: son lo que permite reconocer
   // qué se ejecutó y sobre qué árbol.
   const run = { schema_version: "2.1.0", run_id: randomUUID(), lane: "unit-policy", work_item_id: workItemId,
-    operation, operation_sha256: sha256(operation), candidate: candidateBinding, authorization,
+    operation, operation_sha256: sha256(operation), candidate: candidateBinding, authorization, ...(tree ? { tree } : {}),
     result: { ...result, stdout_trust: "UNTRUSTED", stderr_trust: "UNTRUSTED" } };
   await writeJsonAtomic(join(executionPaths(root).runs, `${run.run_id}.json`), run);
   return run;
