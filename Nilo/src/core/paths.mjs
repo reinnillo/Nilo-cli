@@ -121,6 +121,30 @@ export async function confinedPath(root, path) {
 }
 
 /**
+ * Un fichero de entrada de la CLI (`--from`, `--response`, `--diagnosis`,
+ * `--check-results`…; E1, 20.1.0): absoluto o relativo al directorio desde el
+ * que se ejecuta, como en cualquier CLI, y confinado a la instalación también
+ * tras resolver enlaces. Hasta 20.0.0 se leía relativo a la raíz y una ruta
+ * absoluta se rechazaba, así que desde un subdirectorio no había forma de
+ * nombrarlo. Devuelve también la ruta relativa a la raíz: con ella separa la
+ * capa de código sus ficheros de entrada de la entrega. Las rutas de alcance
+ * (write-set, forbidden…) no son ficheros de entrada y siguen relativas a la raíz.
+ */
+export async function cliInputPath(root, path, label = "ruta", { base = process.cwd() } = {}) {
+  if (typeof path !== "string" || !path.trim() || path.includes("\0")) throw new Error(`${label} debe ser una ruta no vacía`);
+  const canonicalRoot = await realpath(root);
+  const lexical = resolve(base, path);
+  const outside = (child) => child === ".." || child.startsWith(`..${sep}`) || isAbsolute(child);
+  if (outside(relative(resolve(root), lexical)) && outside(relative(canonicalRoot, lexical))) {
+    throw new Error(`${label} está fuera de la instalación (${root}): ${path}`);
+  }
+  const absolute = await realpath(lexical);
+  const child = relative(canonicalRoot, absolute);
+  if (outside(child)) throw new Error(`SYMLINK-ESCAPE: ${label} ${path} sale de la instalación`);
+  return { absolute, relativePath: child.split(sep).join("/") };
+}
+
+/**
  * Vistas derivadas: el Harness las regenera del arbol en cada upgrade.
  *
  * Fijar su sha256 —en el manifest o como evidencia de un finding— es un error de

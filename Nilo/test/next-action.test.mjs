@@ -211,11 +211,14 @@ function rellenar(command) {
   });
 }
 
+/** La CLI desde la raíz del proyecto, como la corre la sesión: los ficheros de entrada son relativos al cwd (E1, 20.1.0). */
 async function cli(args) {
   const original = console.log;
+  const cwd = process.cwd();
   let output = "";
   console.log = (value) => { output += value; };
-  try { await runCli(args); } finally { console.log = original; }
+  if (args.includes("--project")) process.chdir(args[args.indexOf("--project") + 1]);
+  try { await runCli(args); } finally { console.log = original; process.chdir(cwd); }
   return output;
 }
 

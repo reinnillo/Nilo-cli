@@ -156,11 +156,14 @@ test("la CLI lee la unit y su code_unit de ficheros del proyecto, y el error sal
   let salida = "";
   const original = console.log;
   console.log = (value) => { salida += value; };
-  try { await runCli(["work:add", "--from", "unit.json", ...flags]); } finally { console.log = original; }
+  // Desde la raíz, como la sesión: `--from` es relativo al cwd y el `code_unit` que nombra, a la raíz (E1, 20.1.0).
+  const cwd = process.cwd();
+  process.chdir(data.root);
+  try { await runCli(["work:add", "--from", "unit.json", ...flags]); } finally { console.log = original; process.chdir(cwd); }
   assert.equal(JSON.parse(salida).id, `${CONTEXT}/U-000`);
 
   await writeFile(join(data.root, "mala.json"), JSON.stringify({ id: "UNIT-OTRA", kind: "code" }), "utf8");
-  const result = spawnSync(process.execPath, [CLI, "work:add", "--from", "mala.json", ...flags, "--json-errors"], { encoding: "utf8" });
+  const result = spawnSync(process.execPath, [CLI, "work:add", "--from", "mala.json", ...flags, "--json-errors"], { encoding: "utf8", cwd: data.root });
   assert.equal(result.status, 2, "un fichero de entrada inválido es un error de uso");
   const { error } = JSON.parse(result.stderr);
   assert.equal(error.code, "WORK-ADD-INVALID");
@@ -185,4 +188,34 @@ test("un forbidden que recorta un write se dice al crear y al cambiar la unit; u
     spec: { code_unit: { ...withScope(["src/**", "test/paths.test.mjs"], ["src/legacy/*.mjs"]), id: item.id } } });
   assert.deepEqual(updated.scope_notes,
     ["scope.forbidden_paths src/legacy/*.mjs recorta scope.write_paths src/**: lo que caiga en src/legacy/*.mjs no se podrá escribir"]);
+});
+
+test("los ficheros de entrada se nombran como en cualquier CLI: absolutos o relativos al cwd, y siempre dentro de la instalación (E1, 20.1.0)", async (t) => {
+  const data = await fixture("entrada"); t.after(data.cleanup);
+  const flags = ["--session-id", data.identity.sessionId, "--project", data.root];
+  await mkdir(join(data.root, "planes", "hoy"), { recursive: true });
+  await writeFile(join(data.root, "code-unit.json"), JSON.stringify(codeUnit()), "utf8");
+  const spec = (goal) => JSON.stringify(specDeCodigo({ goal, code_unit: "code-unit.json" }));
+  await writeFile(join(data.root, "planes", "hoy", "absoluta.json"), spec("Normalizar las rutas leyendo la unit por ruta absoluta"), "utf8");
+  await writeFile(join(data.root, "planes", "hoy", "relativa.json"), JSON.stringify(specDeCodigo({ goal: "Normalizar las rutas leyendo la unit desde un subdirectorio",
+    code_unit: "code-unit.json", placement: undefined, initiative: CONTEXT, phase: "P-000", block: "B-000" })), "utf8");
+  const nilo = (from, cwd) => spawnSync(process.execPath, [CLI, "work:add", "--from", from, ...flags, "--json-errors"], { encoding: "utf8", cwd });
+
+  const absolute = nilo(join(data.root, "planes", "hoy", "absoluta.json"), tmpdir());
+  assert.equal(absolute.status, 0, absolute.stderr);
+  // Desde un subdirectorio, relativa a él; el code_unit que nombra el fichero sigue relativo a la raíz.
+  const nested = nilo("relativa.json", join(data.root, "planes", "hoy"));
+  assert.equal(nested.status, 0, nested.stderr);
+  assert.deepEqual((await listWorkItems(data.root)).map((item) => item.goal).sort(),
+    ["Normalizar las rutas leyendo la unit desde un subdirectorio", "Normalizar las rutas leyendo la unit por ruta absoluta"]);
+
+  // Fuera de la instalación no se lee, ni absoluta ni relativa.
+  const outside = join(data.root, "..", "fuera.json");
+  await writeFile(outside, spec("Una unit que no debería leerse nunca"), "utf8");
+  for (const [from, cwd] of [[outside, data.root], ["../fuera.json", data.root]]) {
+    const rejected = nilo(from, cwd);
+    assert.notEqual(rejected.status, 0);
+    assert.match(JSON.parse(rejected.stderr).error.message, /--from está fuera de la instalación/);
+  }
+  assert.equal((await listWorkItems(data.root)).length, 2);
 });

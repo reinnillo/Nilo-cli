@@ -61,7 +61,7 @@ test("ningún rol que trabaja una unit escribe en el Human-Gate: cada uno recibe
   const file = join(data.root, "preguntas.json");
   await writeFile(file, JSON.stringify({ questions: [pregunta(["UNIT-A"])] }));
   const run = spawnSync(process.execPath, [CLI, "human-gate:add", "--initiative", INITIATIVE, "--from", "preguntas.json", "--id", "UNIT-A",
-    "--claim-id", "x", "--owner", "dev-1", "--project", data.root], { encoding: "utf8" });
+    "--claim-id", "x", "--owner", "dev-1", "--project", data.root], { encoding: "utf8", cwd: data.root });
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /HUMAN-GATE-SESSION-ONLY/);
 });

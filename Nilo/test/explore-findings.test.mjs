@@ -143,7 +143,7 @@ test("explore:finding registra desde un fichero y anota la initiative de una mej
   await mkdir(join(root, ".Nilo", "exploration", "drafts"), { recursive: true });
   await writeFile(join(root, ".Nilo", "exploration", "drafts", "mejora.json"), JSON.stringify({ ...base({ dimension: "pruebas", category: null, class: "mejora",
     severity: "alta", title: "No hay pruebas de punta a punta", proof: "El repositorio no tiene ninguna" }), evidence: [{ probe: ports }] }), "utf8");
-  const created = JSON.parse(execFileSync(process.execPath, [CLI, "explore:finding", "--from", ".Nilo/exploration/drafts/mejora.json", "--project", root], { encoding: "utf8" }));
+  const created = JSON.parse(execFileSync(process.execPath, [CLI, "explore:finding", "--from", ".Nilo/exploration/drafts/mejora.json", "--project", root], { encoding: "utf8", cwd: root }));
   assert.equal(created.finding.id, "H-001");
   execFileSync(process.execPath, [CLI, "explore:finding", "--id", "H-001", "--request", "pruebas-e2e", "--project", root], { encoding: "utf8" });
   assert.equal((await readExplorationFinding(root, "H-001")).request, "pruebas-e2e");

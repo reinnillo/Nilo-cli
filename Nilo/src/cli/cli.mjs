@@ -58,7 +58,7 @@ import { reviewCodeUnit } from "#execution/code-unit";
 import { readExternalServiceContract, recordExternalServiceContract, validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { readFile } from "node:fs/promises";
 import { readJson, sha256 } from "#core/json";
-import { containingProject, exists, resolveInstallTarget, resolveProject, safeRelativePath, underRoot } from "#core/paths";
+import { cliInputPath, containingProject, exists, resolveInstallTarget, resolveProject } from "#core/paths";
 import { ECOSYSTEM_LOCATOR } from "#install/release-16-migration";
 import { scmCommit, scmStatus, useScmProvider } from "#install/scm-provider";
 import { fileURLToPath } from "node:url";
@@ -1017,20 +1017,21 @@ async function serveView(options) {
   await clearView(root);
 }
 
-// Las entradas de la capa de código son ficheros JSON del propio proyecto: se
-// resuelven con las mismas reglas que el resto de rutas de la CLI.
-async function readProjectJson(project, path, label) {
-  const root = await resolveProject(project ?? ".");
-  return readJson(underRoot(root, safeRelativePath(path, label)));
+// Los ficheros de entrada son JSON dentro de la instalación, nombrados como en
+// cualquier CLI (E1, 20.1.0): `cliInputPath` es el único resolutor. Una ruta
+// escrita dentro de otro fichero (`code_unit` de un `--from`) no depende de
+// desde dónde se ejecuta: con `fromRoot` se lee relativa a la raíz.
+async function readProjectJson(project, path, label, { fromRoot = false } = {}) {
+  return (await readProjectJsonInput(project, path, label, { fromRoot })).value;
 }
 
-// Conserva la ruta canónica junto al valor. Sólo los comandos que construyen
-// un candidato de código la usan para separar su propio JSON de la entrega;
-// los demás consumidores no cambian de contrato.
-async function readProjectJsonInput(project, path, label) {
+// Conserva la ruta relativa a la raíz junto al valor. Sólo los comandos que
+// construyen un candidato de código la usan para separar su propio JSON de la
+// entrega; los demás consumidores no cambian de contrato.
+async function readProjectJsonInput(project, path, label, { fromRoot = false } = {}) {
   const root = await resolveProject(project ?? ".");
-  const relativePath = safeRelativePath(path, label);
-  return { value: await readJson(underRoot(root, relativePath)), relativePath };
+  const { absolute, relativePath } = await cliInputPath(root, path, label, fromRoot ? { base: root } : {});
+  return { value: await readJson(absolute), relativePath };
 }
 
 function printInstall(plan, result, environment) {
@@ -1275,7 +1276,7 @@ export async function runCli(args) {
   if (command === "work:add" && options.from !== undefined) {
     const spec = await readProjectJson(options.project, options.from, "--from");
     // El code_unit puede venir como ruta a su JSON: se lee con las mismas reglas.
-    const codeUnit = typeof spec?.code_unit === "string" ? await readProjectJson(options.project, spec.code_unit, "code_unit") : undefined;
+    const codeUnit = typeof spec?.code_unit === "string" ? await readProjectJson(options.project, spec.code_unit, "code_unit", { fromRoot: true }) : undefined;
     const item = await addWorkItemFromSpec({ project: options.project, spec, source: options.from, codeUnit, dryRun: options.dryRun,
       agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, sessionId: options.sessionId });
     if (!options.dryRun) await generateCurrent(options.project);
@@ -1317,7 +1318,7 @@ export async function runCli(args) {
     if (options.from === undefined) throw new Error("WORK-UPDATE-INVALID: work:update exige --from FILE con los campos que cambian");
     const spec = await readProjectJson(options.project, options.from, "--from");
     // Como en work:add --from, el code_unit puede venir como ruta a su JSON.
-    if (typeof spec?.code_unit === "string") spec.code_unit = await readProjectJson(options.project, spec.code_unit, "code_unit");
+    if (typeof spec?.code_unit === "string") spec.code_unit = await readProjectJson(options.project, spec.code_unit, "code_unit", { fromRoot: true });
     const result = await updateWorkUnit({ project: options.project, id: options.id, spec, reason: options.reason,
       agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, sessionId: options.sessionId });
     await generateCurrent(options.project);
