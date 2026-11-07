@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { addWorkItem, reviewWorkItems } from "#work/work-items";
-import { deriveRiskFromScope, reviewUnitDefinition } from "#work/unit-definition";
+import { DEFAULT_RISK, deriveRiskFromScope, reviewUnitDefinition, undeclaredRisk } from "#work/unit-definition";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 async function fixture() {
@@ -42,7 +42,7 @@ test("declarar por debajo del alcance bloquea; por encima solo avisa", () => {
   assert.equal(bajo.ok, false);
   assert.match(bajo.blocking[0], /por debajo de high/);
   // La salida no es una excepcion: es corregir el riesgo o acotar el alcance.
-  assert.match(bajo.blocking[0], /Corrige el riesgo o acota el write-set/);
+  assert.match(bajo.blocking[0], /el mínimo que exige el alcance: .*Declara risk "high" \(u omítelo y la unit lo toma\) o acota el write-set/);
 
   const alto = reviewUnitDefinition({ ...base, risk: "critical", write_set: ["src/ui/card.css"] });
   assert.equal(alto.ok, true, "sobredeclarar no puede bloquear: empujaria a declarar bajo");
@@ -98,4 +98,21 @@ test("work:review inspecciona lo ya existente sin tocarlo", async (t) => {
   assert.equal(report.advisory_only, 1);
   assert.equal(report.clean, 1);
   assert.equal(report.reviews.find((entry) => entry.id === "UNIT-AVISO").derived_risk, "low");
+});
+
+test("una unit sin riesgo declarado toma el mínimo que exige su alcance, nunca menos del de siempre (E2, 20.1.0)", () => {
+  for (const [writeSet, expected] of [
+    [["src/auth/session.ts"], "high"],
+    [["src/api/clientes.mjs", "src/x.mjs"], "high"],
+    [["migrations/001.sql"], "critical"],
+    [["src/x.mjs"], DEFAULT_RISK],
+    [["src/estilos.css"], DEFAULT_RISK],
+    [["docs/guia.md"], DEFAULT_RISK],
+    [[], DEFAULT_RISK],
+  ]) {
+    assert.equal(undeclaredRisk(writeSet), expected, writeSet.join(", "));
+    // Lo que toma pasa su propia revisión: no nace rechazada por un riesgo que nadie declaró.
+    assert.equal(reviewUnitDefinition({ ...base, risk: undeclaredRisk(writeSet), write_set: writeSet }).blocking
+      .some((entry) => /por debajo/.test(entry)), false);
+  }
 });

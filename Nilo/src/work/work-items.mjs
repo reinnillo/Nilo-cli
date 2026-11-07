@@ -8,7 +8,7 @@ import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, reg
 import { assertStoreIntegrity } from "#work/store-journal";
 import { SESSION_RETIRED_ERROR, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, requiredPlacementError, reviewUnitPlacement } from "#work/unit-placement";
 import { NODE_DECLARATIONS, declarationErrors, isPhaseKind, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
-import { reviewUnitDefinition } from "#work/unit-definition";
+import { reviewUnitDefinition, undeclaredRisk } from "#work/unit-definition";
 import { assertNoCrossInitiativeWait } from "#work/initiative-dependencies";
 import { initiativeScope } from "#work/initiative-scope";
 import { isClosed, isOpenStatus, UNIT_STATUSES } from "#work/unit-states";
@@ -307,7 +307,7 @@ export function validateWorkItem(value) {
   return { ...item, ...codeContract };
 }
 
-export async function addWorkItem({ project = ".", id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
+export async function addWorkItem({ project = ".", id, goal, risk, readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
   initiativePurpose, initiativeRelease, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile,
   phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false,
   agentId, claimId, delegationId, planningContext, sessionId }) {
@@ -329,7 +329,7 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
  * comprueba `addWorkItem` (`work:add`), su único llamador, con la sesión del
  * orchestrator.
  */
-async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
+async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
   initiativePurpose, initiativeRelease, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile,
   phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false, createdBy }) {
   const paths = harnessPaths(root);
@@ -442,9 +442,11 @@ export function testsWithoutChange(item, initiativeId, locations) {
     + "o justifica en el execution_profile por qué hace falta";
 }
 
-export async function reviewNewWorkItem(root, { goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [],
+export async function reviewNewWorkItem(root, { goal, risk: declaredRisk, readSet = [], writeSet = [], acceptance = [], tests = [],
   securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [],
   kind, codeUnit, deliverable = null, executionProfile, createdBy = null }, ref) {
+  // Sin riesgo declarado, el que exige su alcance (E2, 20.1.0).
+  const risk = declaredRisk ?? undeclaredRisk(normalizePaths(writeSet, "write_set"));
   // Una unit de código nace con su perfil: lo observable se deriva del
   // code_unit y sólo lo semántico lo declara el planner. Una unit que no es de
   // código no tiene perfil que declarar.
@@ -630,8 +632,7 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
   if (spec.id !== undefined) fail("id", `Nilo asigna la referencia de la unit (${where.initiative ?? "INITIATIVE"}/U-000); quita id del fichero`, null);
   if (typeof spec.goal !== "string" || spec.goal.trim().length < 12) fail("goal", "necesita al menos 12 caracteres que digan qué se entrega");
   if (!UNIT_KINDS.has(spec.kind)) fail("kind", `falta o es desconocido: ${JSON.stringify(spec.kind)}`);
-  const risk = spec.risk ?? "medium";
-  if (!RISKS.has(risk)) fail("risk", `desconocido: ${JSON.stringify(risk)} (${[...RISKS].join("|")})`);
+  if (spec.risk !== undefined && !RISKS.has(spec.risk)) fail("risk", `desconocido: ${JSON.stringify(spec.risk)} (${[...RISKS].join("|")})`);
   if (spec.deliverable !== undefined && spec.deliverable !== null && !DELIVERABLES.has(spec.deliverable)) fail("deliverable", `desconocido: ${JSON.stringify(spec.deliverable)}`);
   if (spec.kind === "code" && spec.deliverable === "report") fail("deliverable", "una unit kind=code entrega código ejecutable, no un informe", '"code"');
   const newNodes = reviewPlacementNodes(where, fail);
@@ -691,6 +692,8 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
     if (mismatches.length) fail("placement.phase.kind", `PHASE-KIND-MISMATCH: ${newNodes.phase.kind} no admite ${mismatches.join(", ")}`, null);
   }
   const writeSet = spec.write_set ?? derived.write_set ?? [];
+  // Sin `risk`, el mínimo que exige el alcance (E2, 20.1.0); uno desconocido ya es error.
+  const risk = spec.risk ?? undeclaredRisk(Array.isArray(writeSet) ? writeSet.filter((path) => typeof path === "string") : []);
   if (newNodes.block && !declarationErrors("block", newNodes.block).length && Array.isArray(writeSet)) {
     const scope = normalizeScope(newNodes.block.scope);
     const outside = writeSet.filter((path) => typeof path === "string" && !scopeFitsWorkSet(scope, [path]));

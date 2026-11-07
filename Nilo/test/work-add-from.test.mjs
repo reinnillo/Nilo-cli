@@ -219,3 +219,21 @@ test("los ficheros de entrada se nombran como en cualquier CLI: absolutos o rela
   }
   assert.equal((await listWorkItems(data.root)).length, 2);
 });
+
+test("los rechazos traen la forma válida y una unit sin risk toma el mínimo de su alcance (E2, 20.1.0)", async (t) => {
+  const data = await fixture("formas"); t.after(data.cleanup);
+  const api = { ...codeUnit(), scope: { ...codeUnit().scope, read_paths: ["src/**"], write_paths: ["src/api/paths.mjs", "test/paths.test.mjs"] } };
+  const sinRiesgo = specDeCodigo({ code_unit: api });
+  delete sinRiesgo.risk;
+  const item = await addWorkItemFromSpec({ project: data.root, ...data.identity, spec: sinRiesgo });
+  assert.equal(item.risk, "high", "nace con el riesgo que exige el alcance, no rechazada");
+
+  // Declarado por debajo se sigue rechazando, con el mínimo y por qué.
+  await assert.rejects(addWorkItemFromSpec({ project: data.root, ...data.identity,
+    spec: specDeCodigo({ goal: "Normalizar las rutas de la API con riesgo bajo", risk: "low", code_unit: api }) }),
+  /por debajo de high, el mínimo que exige el alcance: contrato o integración \(src\/api\/paths\.mjs\)\. Declara risk "high"/);
+
+  const shell = { ...codeUnit(), acceptance: { ...codeUnit().acceptance, test_command: "cd web && npm test" } };
+  await assert.rejects(addWorkItemFromSpec({ project: data.root, ...data.identity, spec: specDeCodigo({ code_unit: shell }) }),
+    /test_command no puede usar shell .*npm --prefix DIR test.*quality\.validations con su cwd/s);
+});

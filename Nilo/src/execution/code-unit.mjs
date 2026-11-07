@@ -378,7 +378,12 @@ function reviewAcceptance(acceptance, errors) {
   const value = objectAt(acceptance, "acceptance", errors) ?? {};
   const checks = textListAt(value.checks, "acceptance.checks", 1, errors);
   const command = textAt(value.test_command, "acceptance.test_command", 1, errors);
-  if (command && SHELL_SYNTAX.test(command)) errors.push("acceptance.test_command no puede usar shell");
+  // El rechazo dice la forma que se acepta (E2, 20.1.0): sin ella se reintentaba a ciegas.
+  if (command && SHELL_SYNTAX.test(command)) {
+    errors.push("acceptance.test_command no puede usar shell (| & ; < > $ `): corre sin shell desde la raíz del proyecto. "
+      + "Para otro directorio, el flag del runner (npm --prefix DIR test, pnpm -C DIR test, node --test DIR/x.test.mjs); "
+      + "para varios pasos, cada uno como validación del proyecto en quality.validations con su cwd");
+  }
   if (value.runner === undefined) return { checks, test_command: command };
   // Desde 13.0.0 todo corre en el host: `runner: host`, que pedían las units que
   // necesitaban el host con Docker, se lee y no cambia nada.
