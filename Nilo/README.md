@@ -1,4 +1,4 @@
-# Nilo 20.0.0
+# Nilo 20.1.0
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 
@@ -322,6 +322,15 @@ los bloques con una unit de riesgo alto; los demás los cierra su aceptación co
 tiene un modelo fijo (developer y explorer en Sonnet medium) y la unit ya no lo baja. `upgrade` lleva las units
 del planner a la sesión (al explorer en una fase de exploración), quita su prompt y su perfil nativo, archiva sus
 claims y delegaciones vivos en `.Nilo/runtime/legacy-20/` y regenera los perfiles nativos.
+
+20.1.0 quita lo que una sesión real pagó de más (#92). Un subagente que se detiene y se reanuda cuenta una vez en
+`metrics:subagents` y en la statusline. Los patrones de ruta se comparan con la semántica del glob, así que
+`src/x/*/y.css` sólo reserva lo que nombra, y `work:add` dice qué recorta cada `forbidden`. Lo que ya estaba sin
+trackear al abrir el run no cuenta en la entrega si no cambió. Ampliar el alcance con `work:update` no cierra el
+run. Los ficheros de entrada se nombran como en cualquier CLI y una unit sin `risk` toma el mínimo de su alcance. El
+bloque se juzga en un árbol aparte, sin el trabajo a medias de otras units, y una falla `preexisting` se cita desde
+otro bloque sin otro debugger. UI/UX con riesgo `low` va en Sonnet, como mucho 4 subagentes Opus viven a la vez y
+todos esperan sus comandos en primer plano.
 
 ## Distribución privada y actualizaciones
 

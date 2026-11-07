@@ -1,5 +1,62 @@
 # Notas de release
 
+## 20.1.0
+
+Lo que una sesión real pagó de más (#92). Un informe de costo de 9 units, 16
+subagentes y $54,95 encontró entre un 15 y un 18 % de gasto evitable y una
+métrica que inflaba los totales. Cada punto se arregla donde vive su causa.
+
+**Un subagente cuenta una vez.** `subagents.jsonl` guarda una línea por
+parada y cada parada trae el transcript acumulado: un debugger con 22 paradas se
+sumaba 22 veces. `metrics:subagents` y la statusline lo leen por `agent_id`,
+con su última parada y `stops`, y la línea de un subagente de bloque lleva su
+bloque y sus units.
+
+**Las rutas con la semántica del glob.** Contención, cruce y anulación entre
+patrones salen de un solo módulo, segmento a segmento: un patrón cabe en sí
+mismo y `src/x/*/y.css` sólo reserva lo que nombra, no `src/x` entero.
+`work:add` y `work:update` devuelven `scope_notes` con lo que cada `forbidden`
+recorta de un `write`, y rechazan el que lo anula entero.
+
+**La entrega contra su línea base.** `code:run:start` guarda el hash de lo que la
+reserva tiene sin trackear (`untracked_base`): lo que sigue igual no cuenta en la
+entrega, lo editado o borrado sí. Lo heredan el run siguiente y la medida del
+auditor.
+
+**Ampliar el alcance no cierra el run.** Un `work:update` que sólo amplía el
+alcance del `code_unit` (más `write_paths` o `read_paths`, menos
+`forbidden_paths`, `max_files_changed` mayor) enmienda el run en su sitio con
+su ronda y su presupuesto; si la última entrega se reprobó por el alcance y con
+el nuevo cabe, vuelve a `AUDITING` (`contract-widen`) y el bloque la juzga otra
+vez. Cualquier otro cambio de contrato sigue cerrando el run.
+
+**Entrada.** Los ficheros de entrada de la CLI son absolutos o relativos al
+directorio actual, confinados a la instalación. Una unit sin `risk` toma el
+mínimo que exige su alcance; uno declarado por debajo se rechaza con ese mínimo
+y su motivo, y el de `test_command` con shell dice la forma válida. El hook de
+SessionStart deja `NILO_SESSION_ID` en el entorno y un comando de planificación
+sin `--session-id` la nombra; la autoridad sigue en el flag, porque ese entorno
+llega también a los subagentes.
+
+**El bloque, en su propio árbol.** La aceptación de cada unit y la suite del
+proyecto corren en un árbol aparte: HEAD, lo que la reserva de cada unit del
+bloque tiene distinto y el entorno instalado enlazado. Lo que otras units vivas
+llevan a medias ya no reprueba el bloque. Si no se puede montar, para con
+`BLOCK-TREE-UNAVAILABLE`.
+
+**Una falla previa se cita.** Un diagnóstico `preexisting` vale para el proyecto
+mientras su seguimiento siga abierto: otro bloque que falla en las mismas
+validaciones lo cita (`code:block:diagnose --cite BLOQUE --session-id ID`) con
+las dos salidas delante, sin lanzar otro debugger ni abrir otro seguimiento.
+
+**Agentes.** UI/UX con riesgo `low` se lanza en Sonnet 5.5 medium (decisión del
+propietario); con riesgo `medium` o más sigue en Opus high. Como mucho
+`agent_runtime.max_parallel_opus` (4) subagentes Opus viven a la vez:
+`delegation:add` rechaza otro (`DELEGATION-OPUS-CAP`) y `next` no lo propone.
+Cada brief y el lanzamiento de un rol sin brief llevan las reglas de ejecución:
+comandos largos en primer plano con su timeout y sólo se detienen los procesos
+propios.
+
 ## 20.0.0
 
 Menos agentes y el modelo justo. Medido en un proyecto real, el planner era el
