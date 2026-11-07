@@ -118,8 +118,12 @@ function gitProvider(root) {
   });
 }
 
-/** Sin repositorio sólo se pregunta si lo hay, la revisión de HEAD (null) y las revisiones entre dos (ninguna). */
-const LENIENT = new Set(["name", "root", "available", "headId", "log", "restoreHint"]);
+/**
+ * Sin repositorio sólo se pregunta si lo hay, la revisión de HEAD (null), lo sin
+ * trackear que protege la base de un run (nada: sin base no hay qué proteger) y
+ * las revisiones entre dos (ninguna).
+ */
+const LENIENT = new Set(["name", "root", "available", "headId", "untrackedPaths", "log", "restoreHint"]);
 
 function strictOperations(strict, provider) {
   return Object.fromEntries(Object.entries(provider)

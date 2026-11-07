@@ -51,7 +51,6 @@ test("con git y la raíz sin repositorio, todo lo que mide, compara o congela fa
     candidate: () => scm.candidate(),
     changedPaths: () => scm.changedPaths("HEAD~1"),
     changedSince: () => scm.changedSince(null),
-    untrackedPaths: () => scm.untrackedPaths(),
     diffStat: () => scm.diffStat(null, ["a.txt"]),
     workingTreePaths: () => scm.workingTreePaths(),
     hashWorkingFile: () => scm.hashWorkingFile("a.txt"),
@@ -74,6 +73,7 @@ test("con git y la raíz sin repositorio, todo lo que mide, compara o congela fa
   // Lo único que se pregunta sin repositorio: si lo hay, y qué hay en HEAD.
   assert.equal(scm.available(), false);
   assert.equal(scm.headId(), null);
+  assert.deepEqual(scm.untrackedPaths(), [], "sin base no hay nada sin trackear que proteger (R3, 20.1.0)");
   assert.deepEqual(scm.log("a", "b"), []);
 });
 
