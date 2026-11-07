@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { assertString, readJson } from "#core/json";
+import { readJson } from "#core/json";
 import { harnessPaths } from "#core/paths";
 import { unitLocation } from "#work/unit-storage";
 
@@ -21,13 +21,34 @@ import { unitLocation } from "#work/unit-storage";
  * placement, los árboles que cambia work:plan:write); con `unitId`, también la
  * initiative donde vive la unit. Sólo dice qué initiative firma quien escribe.
  */
+/** La variable con que el hook de SessionStart deja la sesión del orchestrator en el entorno de la sesión (E3, 20.1.0). */
+export const SESSION_ENV = "NILO_SESSION_ID";
+
+/**
+ * Sin `--session-id`, el error nombra la sesión que abrió el hook si el entorno la
+ * trae y es una sesión de orchestrator de este proyecto (E3, 20.1.0). Sólo la
+ * nombra: el entorno de la sesión llega también a la Bash de sus subagentes y
+ * nada en él los distingue, así que tomarla de ahí dejaría planificar a un
+ * subagente sin que nadie lo decidiera. El flag la sigue dando la sesión
+ * principal, y el hook PreToolUse lo completa en un comando simple (S2, 14.0.0).
+ */
+async function missingSessionMessage(root, env) {
+  const base = "PLANNING-AUTHORITY-SESSION-REQUIRED: falta --session-id; planifica la sesión del orchestrator con el suyo";
+  const hinted = env?.[SESSION_ENV];
+  if (typeof hinted !== "string" || !/^[A-Za-z0-9._-]+$/.test(hinted)) return base;
+  const session = await readJson(join(harnessPaths(root).runtime, "agents", "sessions", `${hinted}.json`)).catch(() => null);
+  if (session?.default_role !== "orchestrator" || session.project !== root) return base;
+  return `${base}. El hook abrió la sesión ${hinted}: si eres la sesión principal, repite el comando con --session-id ${hinted}; `
+    + "un subagente no planifica y devuelve el cambio a la sesión";
+}
+
 export async function requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, sessionId, unitId = null, touches = null,
-  adds = null } = {}) {
+  adds = null, env = process.env } = {}) {
   if ([agentId, claimId, delegationId, planningContext].some((value) => value !== undefined && value !== null)) {
     throw new Error("PLANNING-AUTHORITY-PLANNER-RETIRED: el planner se retiró en 20.0.0 y --agent-id, --claim-id, --delegation-id y "
       + "--planning-context ya no planifican; planifica la sesión del orchestrator con --session-id");
   }
-  assertString(sessionId, "session-id");
+  if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error(await missingSessionMessage(root, env));
   const session = await readJson(join(harnessPaths(root).runtime, "agents", "sessions", `${sessionId}.json`)).catch(() => null);
   if (!session || session.default_role !== "orchestrator") throw new Error("PLANNING-AUTHORITY-SESSION-REQUIRED: --session-id no es una sesión de orchestrator de este proyecto");
   if (session.project !== root) throw new Error("PLANNING-AUTHORITY-PROJECT-MISMATCH");

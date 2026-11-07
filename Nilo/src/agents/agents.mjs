@@ -1,6 +1,7 @@
-import { mkdir, readFile, readdir } from "node:fs/promises";
+import { appendFile, mkdir, readFile, readdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { SESSION_ENV } from "#work/planning-authority";
 import { assertString, canonicalJson, readJson, writeJsonAtomic } from "#core/json";
 import { exists, resolveProject } from "#core/paths";
 import { getWorkItem, listWorkItems } from "#work/work-items";
@@ -94,6 +95,9 @@ export async function startAgentSession({ project = ".", provider = "generic", s
  * que el hook puede hacer solo. Es idempotente: reanudar, `/clear` o compactar
  * vuelven a disparar SessionStart con el mismo id.
  */
+/** Un valor que el fichero de entorno lee tal cual: sin comillas, espacios ni barras. */
+const SESSION_ENV_VALUE = /^[A-Za-z0-9._-]+$/;
+
 export async function openOrchestratorSession({ project = ".", provider, sessionId } = {}) {
   const root = await resolveProject(project);
   assertString(sessionId, "session-id");
@@ -106,10 +110,16 @@ export async function openOrchestratorSession({ project = ".", provider, session
  * `nilo session:hook --host claude|codex`: el hook de SessionStart. Abre la sesión
  * y le dice al orchestrator su `--session-id`; nunca bloquea la sesión.
  */
-export async function sessionHook({ project = ".", host = "claude", input = {} } = {}) {
+export async function sessionHook({ project = ".", host = "claude", input = {}, env = process.env } = {}) {
   if (!PROVIDER_IDS.includes(host)) throw new Error(`--host debe ser ${PROVIDER_IDS.join(" o ")}`);
   if ((input.hook_event_name ?? "SessionStart") !== "SessionStart" || !input.session_id) return {};
   const session = await openOrchestratorSession({ project, provider: host, sessionId: String(input.session_id) });
+  // La sesión queda en el entorno de los comandos que siguen (E3, 20.1.0) para que
+  // un error la nombre. No da autoridad: el entorno llega también a la Bash de
+  // los subagentes y nada en él los distingue; la autoridad sigue en el flag.
+  if (env.CLAUDE_ENV_FILE && SESSION_ENV_VALUE.test(session.session_id)) {
+    await appendFile(env.CLAUDE_ENV_FILE, `export ${SESSION_ENV}=${session.session_id}\n`, "utf8");
+  }
   return { hookSpecificOutput: { hookEventName: "SessionStart",
     additionalContext: `Nilo abrió tu sesión de orchestrator: --session-id ${session.session_id} (delegation:add la usa).` } };
 }

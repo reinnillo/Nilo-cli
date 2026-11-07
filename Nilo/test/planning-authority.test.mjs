@@ -174,3 +174,27 @@ test("el paso de planificar trae la guía planning, que tiene el árbol, el code
   assert.match(prompt, /guía `planning`/);
   assert.doesNotMatch(prompt, /lo planifica el planner|delega(?:r)? al planner/);
 });
+
+test("sin --session-id, el error nombra la sesión que abrió el hook y no planifica con ella (E3, 20.1.0)", async (t) => {
+  const { sessionHook } = await import("#agents/agents");
+  const { requirePlanningAuthority } = await import("#work/planning-authority");
+  const parent = await mkdtemp(join(tmpdir(), "nilo-session-env-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const created = join(parent, "proyecto");
+  await mkdir(created);
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Entorno" }));
+  const root = await (await import("#core/paths")).resolveProject(created);
+  const envFile = join(parent, "claude-env.sh");
+  await sessionHook({ project: root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "sesion-hook-1" }, env: { CLAUDE_ENV_FILE: envFile } });
+  assert.equal(await readFile(envFile, "utf8"), "export NILO_SESSION_ID=sesion-hook-1\n");
+  // Sin CLAUDE_ENV_FILE (Codex, o un hook sin él) no se escribe nada y la sesión se abre igual.
+  await sessionHook({ project: root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "sesion-hook-2" }, env: {} });
+
+  // El entorno llega igual a la Bash de un subagente: sólo se nombra la sesión, la autoridad sigue en el flag.
+  await assert.rejects(requirePlanningAuthority(root, { env: { NILO_SESSION_ID: "sesion-hook-1" } }),
+    /PLANNING-AUTHORITY-SESSION-REQUIRED: falta --session-id.*El hook abrió la sesión sesion-hook-1: .*--session-id sesion-hook-1; un subagente no planifica/);
+  for (const env of [{}, { NILO_SESSION_ID: "no-existe" }, { NILO_SESSION_ID: "rara; rm -rf" }]) {
+    await assert.rejects(requirePlanningAuthority(root, { env }), (error) => /falta --session-id/.test(error.message) && !/El hook abrió/.test(error.message));
+  }
+  assert.equal((await requirePlanningAuthority(root, { sessionId: "sesion-hook-2", env: {} })).session.session_id, "sesion-hook-2");
+});
