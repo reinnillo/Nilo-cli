@@ -1,5 +1,23 @@
 # {{PROJECT_NAME}} — upgrades del Harness
 
+## Nilo 20.1.0
+
+- Los ficheros de entrada de la CLI (`--from`, `--response`, `--diagnosis`, `--check-results`…) son absolutos o
+  relativos al directorio actual, y tienen que caer dentro de la instalación. La ruta del `code_unit` que nombra un
+  `--from` y las rutas de alcance siguen relativas a la raíz.
+- Una unit sin `risk` toma el mínimo que exige su alcance. `work:add` y `work:update` devuelven `scope_notes` con lo
+  que cada `forbidden` recorta de un `write`, y rechazan el que lo anula entero.
+- `work:update` que sólo amplía el alcance de una unit de código no cierra su run: la entrega reprobada por el
+  alcance vuelve a juzgarse con su bloque, sin ronda nueva.
+- El bloque se juzga en un árbol aparte (HEAD, lo de sus units y el entorno instalado enlazado): lo que otras units
+  llevan a medias ya no reprueba su aceptación ni su suite. Sin repositorio, o sin poder montarlo, para con
+  `BLOCK-TREE-UNAVAILABLE`.
+- Un fallo `preexisting` de la suite se cita desde otro bloque (`code:block:diagnose --cite`) mientras su seguimiento
+  siga abierto, sin otro debugger.
+- UI/UX con riesgo `low` se lanza en Sonnet 5.5 medium. Como mucho 4 subagentes Opus viven a la vez
+  (`agent_runtime.max_parallel_opus` en `.Nilo/config.json`; 0 lo desactiva).
+- `metrics:subagents` y la statusline cuentan cada subagente una vez aunque se detenga y se reanude.
+
 ## Nilo 20.0.0
 
 - Se retira el planner. La sesión del orchestrator planifica con su `--session-id` (que el hook completa): cualquier

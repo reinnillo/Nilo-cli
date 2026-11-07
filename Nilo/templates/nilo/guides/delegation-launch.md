@@ -6,10 +6,14 @@
 - Crea el subagente con `launch.tool` y `launch.arguments` exactamente como vienen: jamás dejes que herede el
   modelo de la sesión.
 - En Claude Code es `Agent` con el tipo nativo `nilo-<rol>`, cuyo frontmatter fija modelo y esfuerzo; no lo
-  cambies por `general-purpose`. Si trae `model` y `effort`, la unit cambia el tier del rol: pásalos. Los perfiles
-  los instalan `init` y `upgrade`; si falta uno, `nilo agents:integration --apply` lo repone.
+  cambies por `general-purpose`. Si `launch.arguments` trae `model`, lo delegado bajó el tier del rol por su
+  riesgo (UI/UX con riesgo `low` va en Sonnet): pásalo. Los perfiles los instalan `init` y `upgrade`; si falta uno,
+  `nilo agents:integration --apply` lo repone.
 - En Codex es `spawn_agent` con `model` y `reasoning_effort`, siempre.
 - Si el runtime no puede aplicar el modelo o el esfuerzo, completa la delegación como `BLOCKED`.
+- Como mucho `agent_runtime.max_parallel_opus` (4) subagentes Opus viven a la vez: con el tope lleno
+  `delegation:add` responde `DELEGATION-OPUS-CAP` con los vivos y `next` te deja esperar; sigue con lo que no
+  necesita un Opus y delega cuando uno suelte su claim.
 - Si no hay subagentes, informa `DELEGATION-BLOCKED` en una línea; no simules la delegación ni lo conviertas
   en una pregunta al propietario.
 - Pasa `launch_prompt` como instrucción del subagente, sin añadirle tu contexto. Empieza con

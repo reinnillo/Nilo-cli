@@ -9,13 +9,30 @@ el modelo de la conversación padre: lo fija el rol.
 ## La matriz de modelos (20.0.0)
 
 Cada rol declara su tier y cada proveedor declara qué modelo suyo sirve cada
-tier. El tier es del rol y la unit no lo cambia.
+tier. El tier es del rol; la unit sólo lo cambia en la bajada por riesgo que
+declara la tabla (20.1.0): el agente UI/UX con lo delegado de riesgo `low` o
+menos baja a `basic`.
 
 | Rol | Claude | Codex |
 |---|---|---|
 | developer, explorer (`basic`) | Sonnet 5.5 medium | `gpt-5.6-terra` medium |
+| ui-ux con riesgo `low` o `docs` (`basic` por riesgo) | Sonnet 5.5 medium | `gpt-5.6-terra` medium |
 | orchestrator (sesión principal), auditor, debugger, ui-ux (`standard`) | Opus 5.5 high | `gpt-5.6-sol` high |
 | hack (`max`) | Opus 5.5 max | `gpt-5.6-sol` max |
+
+- La delegación toma el riesgo más alto de lo que delega. El perfil nativo del
+  rol sigue en su tier; un lanzamiento que baja por riesgo nombra su modelo en
+  `launch.arguments.model` y deja `role_profile.lowered_by_risk`.
+- Tope de subagentes Opus vivos (20.1.0): `agent_runtime.max_parallel_opus` en
+  `.Nilo/config.json`, 4 por defecto y 0 sin tope. Una delegación en el modelo
+  pesado está viva mientras su subagente tiene un claim vigente. Con el tope
+  lleno, `delegation:add` la rechaza (`DELEGATION-OPUS-CAP`) nombrando a las
+  vivas y `next` no la propone: deja esperar y sigue con lo que no necesita un
+  Opus; el lote lanzable la deja en `waiting` con `reason: "opus-cap"`.
+- Reglas de ejecución comunes a todo subagente (20.1.0): comandos largos en
+  primer plano con su timeout, sin Monitor ni esperas en segundo plano, y sólo
+  se detienen los procesos propios. Las lleva cada brief (`execution_rules`) y
+  el `launch_prompt` de un rol sin brief (explorer, hack).
 
 - Por qué: medido en un proyecto real, el planner era cerca del 35 % de todo el
   consumo y el auditor cerca del 23 %. Cada subagente arranca sin la
@@ -244,7 +261,9 @@ perfil nativo. Lo que explica cómo se llegó al contrato vive aquí.
   ejecutando nada.
 - `code:unit:validate` devuelve `warnings` cuando un criterio de aceptación o
   una invariante nombra una ruta que el write-set no cubre o que
-  `forbidden_paths` prohíbe.
+  `forbidden_paths` prohíbe, y `scope_notes` con cada `forbidden` que recorta
+  un `write` (20.1.0); `work:add` y `work:update` las devuelven también. Un
+  `forbidden` que contiene todo el `write` se rechaza.
 
 ### Contenido del brief del developer
 
@@ -366,9 +385,13 @@ esperaba al propietario; un run de entonces se lee con el rol de su ruta. Una de
 alcance (`scope-decision`) o de requisito (`planner-decision`) cambia lo que
 la unit entrega, y el run audita el contrato con que se abrió: tras registrarla,
 `next` propone que la sesión la aplique con `work:update`, que sustituye el
-contrato, deja constancia en `changes[]` y cierra el run abierto
-(`FAILED`, evento `contract-amend`). Después, `code:run:start` abre el ciclo con
-el contrato enmendado. Una limitación aceptada durante el run
+contrato y deja constancia en `changes[]`. Si sólo amplía el alcance (más
+`write_paths` o `read_paths`, menos `forbidden_paths`, `max_files_changed`
+mayor; 20.1.0), el run sigue con su ronda y su presupuesto y, si su última
+entrega se reprobó por el alcance y con el nuevo cabe, vuelve a `AUDITING`
+(evento `contract-widen`) y el bloque la juzga otra vez. Cualquier otro cambio
+cierra el run abierto (`FAILED`, evento `contract-amend`) y `code:run:start`
+abre el ciclo con el contrato enmendado. Una limitación aceptada durante el run
 (`finding:accept-limitation`) cuenta como esa decisión. Si la decisión mantiene el
 contrato, sigue la vía del debugger.
 

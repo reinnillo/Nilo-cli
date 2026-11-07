@@ -90,13 +90,18 @@ que nombran la unit culpable. Si no, la sesión lo cierra con `nilo code:block:a
 aceptación de cada unit y las validaciones del proyecto, y la salida real de cada comando decide, sin lanzar un
 auditor. Un FAIL devuelve al developer sólo esa unit; cada una tiene 3, después entra el debugger y, si sigue, la
 sesión decide. Con el bloque en PASS, Nilo hace un commit por unit y por repo con lo de su reserva, y las units quedan en `DONE`. El debugger se
-pide cuando hace falta, desde desarrollo o auditoría, sin gastar ronda.
+pide cuando hace falta, desde desarrollo o auditoría, sin gastar ronda. El bloque se juzga en un árbol aparte con HEAD y
+lo de sus units, sin lo que otras llevan a medias; una falla de la suite que ya estaba (`preexisting`) se cita desde
+otro bloque mientras su seguimiento siga abierto, sin otro debugger. Ampliar el alcance de una unit con `work:update`
+no cierra su run: la entrega reprobada por el alcance vuelve a juzgarse.
 
 ## Agentes y modelos
 
 Cada rol tiene un modelo fijo: developer y explorer en Sonnet 5.5 medium; orchestrator, auditor, debugger y agente
-UI/UX en Opus 5.5 high; el hack en Opus 5.5 max (en Codex, `gpt-5.6-terra` medium y `gpt-5.6-sol` high o max). La
-unit no lo cambia: el perfil nativo del rol lo fija. Cada subagente arranca sin la conversación y relee el código,
+UI/UX en Opus 5.5 high, salvo con riesgo `low`, que baja a Sonnet 5.5 medium; el hack en Opus 5.5 max (en Codex,
+`gpt-5.6-terra` medium y `gpt-5.6-sol` high o max). Fuera de esa bajada, la unit no lo cambia: el perfil nativo del
+rol lo fija. Como mucho 4 subagentes Opus viven a la vez (`agent_runtime.max_parallel_opus`), y todos corren sus
+comandos largos en primer plano y sólo detienen sus propios procesos. Cada subagente arranca sin la conversación y relee el código,
 así que lo caro es lanzar: por eso planifica la sesión, una tarea sin riesgo alto se cierra con su aceptación y
 el Opus queda para juzgar, diagnosticar y diseñar.
 

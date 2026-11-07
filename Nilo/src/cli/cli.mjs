@@ -237,6 +237,9 @@ Uso:
     numeros de los nodos nuevos, y la salida los devuelve (ref, path). Con kind=code, read_set,
     write_set, acceptance, tests y assigned_role se derivan del code_unit; si vienen, deben coincidir. Valida todo y
     devuelve todos los errores juntos (WORK-ADD-INVALID), cada uno con su campo y un ejemplo. --dry-run no escribe.
+    FILE, como todo fichero de entrada, es absoluto o relativo al directorio actual y cae dentro de la instalacion;
+    la ruta del code_unit que nombra es relativa a la raiz. Sin risk, la unit toma el minimo que exige su alcance.
+    definition_review.scope_notes dice que parte de cada write recorta un forbidden.
     Planifica la sesion del orchestrator, con su sesion como autoridad (el hook completa --session-id): cualquier
     unit de cualquier initiative. created_by guarda la sesion. --agent-id, --claim-id, --delegation-id y
     --planning-context ya no planifican (PLANNING-AUTHORITY-PLANNER-RETIRED).
@@ -291,6 +294,8 @@ Uso:
     Identidad (id, kind, created_*) y lo que escribe Nilo (status, relations, decisions, changes) se rechazan con
     WORK-UPDATE-FIELD. Cada cambio deja una entrada en changes[]: campos, valores anteriores, razón, agente y run. Si
     cambia el contrato con el run abierto, lo cierra FAILED (contract-amend): audita el contrato anterior. Después: nilo code:run:start.
+    Si sólo amplía el alcance del code_unit (más write_paths o read_paths, menos forbidden_paths, max_files_changed
+    mayor), el run sigue con su ronda (contract-widen) y la entrega reprobada por el alcance vuelve a juzgarse.
   nilo work:remove --id ID --reason TEXT --session-id ID [--project PATH]
     Retira una unit sin trabajo entregado (READY, BLOCKED o IN_PROGRESS) con la sesion del orchestrator.
     Queda REMOVED con su constancia (removal: razón, agente, estado, run), sale del árbol (un bloque vacío desaparece) y se
@@ -374,6 +379,8 @@ Uso:
     La salida trae launch (la herramienta y sus arguments exactos), model y effort: el orchestrator crea el
     subagente con launch tal cual y nunca deja que herede el modelo de la sesión. launch_prompt es la instrucción
     exacta del subagente: empieza con "Eres el <rol> de la unit" y nombra su prompt y su brief.
+    El perfil sale del rol y del riesgo mas alto de lo delegado (ui-ux con riesgo low baja a Sonnet medium). Con
+    agent_runtime.max_parallel_opus (4) subagentes Opus vivos se rechaza otro (DELEGATION-OPUS-CAP) nombrandolos.
   nilo delegation:complete --delegation-id ID --outcome COMPLETED|BLOCKED|FAILED [--evidence TEXT]
   nilo delegation:list [--project PATH]
   nilo agents:doctor [--project PATH]
@@ -397,6 +404,7 @@ Uso:
   nilo metrics:subagents [--since ISO] [--role ROLE] [--project PATH]
     Resumen de las metricas de cada subagente (duracion, turnos, herramientas, tokens y contexto pico) por rol de
     Nilo y por tipo, desde .Nilo/runtime/metrics/subagents.jsonl. Las registra el hook SubagentStop; no limitan nada.
+    Un subagente cuenta una vez aunque se detenga y se reanude: gana su ultima parada (stops dice cuantas).
   nilo write:gate --path PATH [--agent-id ID] [--project PATH]
     Uso interno del hook PreToolUse de escritura: el veredicto sobre la ruta para el agente del hook. Quien trabaja una
     unit escribe en su reserva y, fuera de toda reserva viva, la extiende; la reserva de otra unit se deniega con su dueno.

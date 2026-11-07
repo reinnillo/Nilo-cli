@@ -6,6 +6,9 @@
   `nilo code:block:diagnose --block BLOQUE --agent-id TU-ID --claim-id UUID --delegation-id UUID --diagnosis PATH
   --culprit UNIT|preexisting`. Con una unit, la siguiente auditoría le da el FAIL con tu diagnóstico. Con
   `preexisting` (la suite ya fallaba sin el bloque), el fallo pasa a seguimiento de la sesión del orchestrator.
+- Mientras ese seguimiento siga abierto, otro bloque que falle en las mismas validaciones no necesita debugger:
+  `next` le da a la sesión `nilo code:block:diagnose --block BLOQUE --cite BLOQUE-CITADO --session-id ID` con las
+  dos salidas. Si es la misma falla, la cita; si no, delega el debugger como siempre.
 
 - `ESCALATED` y `DEBUGGING` dejan la unit en `BLOCKED` porque sólo el debugger continúa desde ahí. No es una
   decisión del propietario: abre la tarea con `nilo code:run:debug:open --id UNIT`, reclama con
