@@ -43,8 +43,8 @@ const BUDGETS = Object.freeze({
   // Salidas compactas de los comandos que más usa un agente (X3).
   "delegation:add:compact": { max: 1_050, reason: "X3 exige bajar al menos un 60% de los 2075 bytes medidos en 5.11.0; mide ~790 con launch_prompt (R2, 5.14.5), que absorbe brief_command, y ~1000 desde que el launch_prompt trae el claim del subagente y su identidad de registro (#61, 5.20.0)" },
   // El brief de cada rol en su momento del ciclo, con la memoria del proyecto (X4; desde 17.0.0 sin índice).
-  "brief:developer": { max: 2_200, reason: "prompt de la ronda más esquemas de símbolos: 1613 medidos en 5.13.0; 2033 en 17.0.0 con la memoria del proyecto que cita lo que la unit lee, que sustituye a los esquemas del índice (M4)" },
-  "brief:auditor": { max: 700, reason: "candidato, checks, aceptación y pruebas relacionadas: 410 medidos en 5.13.0" },
+  "brief:developer": { max: 2_350, reason: "prompt de la ronda más esquemas de símbolos: 1613 medidos en 5.13.0; 2033 en 17.0.0 con la memoria del proyecto que cita lo que la unit lee, que sustituye a los esquemas del índice (M4); 2241 en 20.1.0 con las reglas de ejecución comunes a todo subagente (A2)" },
+  "brief:auditor": { max: 850, reason: "candidato, checks, aceptación y pruebas relacionadas: 410 medidos en 5.13.0; 775 en 20.1.0 con las reglas de ejecución comunes a todo subagente (A2)" },
   "code:run:show:compact": { max: 600, reason: "X3 exige bajar al menos un 70%; una ronda entregada mide 350 compacta" },
 });
 

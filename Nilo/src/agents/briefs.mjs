@@ -28,6 +28,21 @@ import { isOpenStatus } from "#work/unit-states";
 
 export { BRIEF_ROLES };
 
+/**
+ * Cómo trabaja cualquier subagente (A2, 20.1.0), en una sola fuente: cada brief
+ * las lleva como sección y el lanzamiento de un rol sin brief, en su prompt. En
+ * #92 un debugger esperó con Monitor y se detuvo y reanudó 22 veces, cada vez
+ * con su contexto entero, y varios agentes en paralelo se pararon procesos
+ * unos a otros.
+ */
+export const EXECUTION_RULES = Object.freeze([
+  "Comandos largos (suites, builds) en primer plano con su timeout; sin Monitor ni esperas en segundo plano: cada reanudación se paga entera.",
+  "Detén sólo los procesos que lanzaste tú.",
+]);
+
+/** Las reglas en una línea, para el prompt de un lanzamiento sin brief. */
+export const executionRulesLine = () => EXECUTION_RULES.join(" ");
+
 export const DEFAULT_BRIEF_BUDGETS = Object.freeze({ developer: 12_000, "ui-ux": 12_000, auditor: 4_000, debugger: 4_000 });
 
 const MAX_LISTED = 20;
@@ -143,7 +158,9 @@ export async function roleBrief({ project = ".", role, id, budget } = {}) {
   const scope = scopeOf(item, run);
   const limit = Number.isInteger(budget) && budget > 0 ? budget : DEFAULT_BRIEF_BUDGETS[role];
   const built = await BUILDERS[role](root, item, run, scope, initiativeId);
-  const brief = { role, role_prompt: `.Nilo/prompts/${role}.md`, unit: { id: item.id, status: item.status, goal: item.goal, kind: item.kind ?? null }, ...built.sections };
+  // Las reglas de ejecución no se recortan por presupuesto: valen para todo rol (A2, 20.1.0).
+  const brief = { role, role_prompt: `.Nilo/prompts/${role}.md`, unit: { id: item.id, status: item.status, goal: item.goal, kind: item.kind ?? null },
+    execution_rules: EXECUTION_RULES, ...built.sections };
   const omitted = [];
   for (const section of built.drop) {
     if (size(brief) <= limit) break;

@@ -181,3 +181,27 @@ test("sin memoria el brief sale igual, sin índice ni secciones que lo pidan", a
   assert.equal(developer.affected_modules, undefined);
   assert.ok(developer.prompt);
 });
+
+test("A2 (20.1.0): las reglas de ejecución salen de una fuente: todo brief las lleva aunque recorte, y un lanzamiento sin brief en su prompt", async (t) => {
+  const data = await proyecto(); t.after(data.cleanup);
+  const { EXECUTION_RULES, executionRulesLine } = await import("#agents/briefs");
+  assert.ok(EXECUTION_RULES.some((rule) => /primer plano con su timeout; sin Monitor/.test(rule)));
+  assert.ok(EXECUTION_RULES.some((rule) => /sólo los procesos que lanzaste tú/.test(rule)));
+  const reglas = async (roles) => {
+    for (const role of roles) {
+      const brief = await roleBrief({ project: data.root, role, id: UNIT, budget: 1 });
+      assert.deepEqual(brief.execution_rules, EXECUTION_RULES, `${role}: aunque el presupuesto recorte el resto`);
+    }
+  };
+  await startCodeRun({ project: data.root, workItemId: UNIT });
+  await reglas(["developer", "ui-ux"]);
+  await entregar(data, 1);
+  await reglas(["auditor", "debugger"]);
+  // El auditor lee las reglas en el brief de cada unit: su lanzamiento no las repite.
+  const auditor = await actuar(data, "auditor", "aud-reglas");
+  assert.equal(auditor.delegation.launch_prompt.includes(executionRulesLine()), false);
+  // Un rol sin brief (explorer, hack) las lleva en el prompt de su lanzamiento.
+  const explorer = await createDelegation({ project: data.root, sessionId: data.session.session_id, id: UNIT, role: "explorer", agentId: "exp-reglas",
+    objective: "Explorar el modulo base sin tocarlo" });
+  assert.ok(explorer.launch_prompt.endsWith(executionRulesLine()), explorer.launch_prompt);
+});

@@ -17,6 +17,7 @@ import { readHarnessConfig } from "#install/install";
 import { gitIdentityBlockers } from "#install/git-identity";
 import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
 import { RISK_LEVELS } from "#work/unit-definition";
+import { executionRulesLine } from "#agents/briefs";
 
 export const AGENT_ROLES = ROLE_IDS;
 
@@ -333,7 +334,9 @@ function subagentLaunchPrompt({ role, id, block = null, briefCommand, objective,
   const context = block
     ? ` Contexto: ${block.units.map((unit) => `\`nilo brief --role ${role} --id ${unit}\``).join(", ")}.`
     : briefCommand ? ` Contexto: \`${briefCommand}\`.` : "";
-  return `${opening} Prompt: \`.Nilo/prompts/${role}.md\`.${claim}${context} Objetivo: ${objective.trim().replace(/\.?$/, ".")} No delegues.`;
+  // Un rol con brief lee ahí las reglas de ejecución; uno sin brief las lleva aquí (A2, 20.1.0).
+  const rules = block || briefCommand ? "" : ` ${executionRulesLine()}`;
+  return `${opening} Prompt: \`.Nilo/prompts/${role}.md\`.${claim}${context} Objetivo: ${objective.trim().replace(/\.?$/, ".")} No delegues.${rules}`;
 }
 
 export async function listRoles(project = ".") {
