@@ -32,6 +32,61 @@ async function perfilCompleto(root) {
   await setOwnerProfile({ project: root, scope: "project", field: "owner", value: "alex", apply: true });
 }
 
+test("la identidad de proyecto validada prevalece sobre la del usuario", async (t) => {
+  const data = await fixture("identidad-proyecto"); t.after(data.cleanup);
+  execFileSync("git", ["init", "-q"], { cwd: data.root });
+  await perfilCompleto(data.root);
+  for (const [field, value] of Object.entries({ name: "Andrea Pérez", email: "andrea@example.org", phone: "+57 300 123 4567", organization: "Ejemplo", role: "Dueña", location: "Medellín", timezone: "America/Bogota", links: { github: "https://github.com/andrea" } })) {
+    await setOwnerProfile({ project: data.root, scope: "project", field, value: JSON.stringify(value), apply: true });
+  }
+  const effective = (await loadOwnerProfile(data.root)).effective;
+  assert.equal(effective.name, "Andrea Pérez");
+  assert.equal(effective.email, "andrea@example.org");
+  assert.equal(effective.links.github, "https://github.com/andrea");
+  for (const [field, value] of Object.entries({ email: "invalid", phone: "abc", timezone: "Mars/Olympus", links: { web: "http://example.org" } })) {
+    await assert.rejects(setOwnerProfile({ project: data.root, scope: "project", field, value: JSON.stringify(value), apply: true }));
+  }
+});
+
+test("la identidad privada exige que git ignore el perfil y no lo rastree", async (t) => {
+  const data = await fixture("perfil-privado"); t.after(data.cleanup);
+  execFileSync("git", ["init", "-q"], { cwd: data.root });
+  const update = () => setOwnerProfile({ project: data.root, scope: "project", field: "email", value: "owner@example.org", apply: true });
+  await writeFile(join(data.root, ".gitignore"), "");
+  await assert.rejects(update(), /OWNER-PROFILE-NOT-PRIVATE/);
+  await writeFile(join(data.root, ".gitignore"), "/.Nilo/\n");
+  execFileSync("git", ["add", "-f", ".Nilo/OWNER.md"], { cwd: data.root });
+  await assert.rejects(update(), /OWNER-PROFILE-NOT-PRIVATE/);
+  execFileSync("git", ["rm", "--cached", "-q", ".Nilo/OWNER.md"], { cwd: data.root });
+  await update();
+  await writeFile(join(data.root, ".gitignore"), "");
+  const action = await nextAction({ project: data.root });
+  assert.ok(action.blockers.some((item) => item.code === "OWNER-PROFILE-NOT-PRIVATE"));
+});
+
+test("un perfil 1.0.0 confirmado conserva su hash y su estado", async (t) => {
+  const data = await fixture("perfil-antiguo"); t.after(data.cleanup);
+  const path = join(data.root, ".Nilo", "OWNER.md");
+  await writeFile(path, renderOwnerProfile({ schema_version: "1.0.0", owner: "alex", git_account: null }));
+  await setOwnerProfile({ project: data.root, scope: "project", apply: true });
+  const before = await readFile(path, "utf8");
+  const profile = await loadOwnerProfile(data.root);
+  assert.equal(profile.project.state, "confirmed");
+  assert.equal(profile.project.frontmatter.schema_version, "1.0.0");
+  assert.equal(await readFile(path, "utf8"), before);
+});
+
+test("scm none no permite filtrar identidad en un repositorio Git que contiene el proyecto", async (t) => {
+  const data = await fixture("git-con-scm-none"); t.after(data.cleanup);
+  execFileSync("git", ["init", "-q"], { cwd: data.root });
+  const configPath = join(data.root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.scm = { provider: "none" };
+  await writeFile(configPath, JSON.stringify(config));
+  await writeFile(join(data.root, ".gitignore"), "");
+  await assert.rejects(setOwnerProfile({ project: data.root, scope: "project", field: "email", value: "owner@example.org", apply: true }), /OWNER-PROFILE-NOT-PRIVATE/);
+});
+
 test("init deja una plantilla de proyecto sin datos personales que no cambia nada", async (t) => {
   const data = await fixture("plantilla"); t.after(data.cleanup);
   const text = await readFile(join(data.root, ".Nilo", "OWNER.md"), "utf8");
@@ -65,14 +120,12 @@ test("owner:show fusiona usuario y proyecto, y nunca imprime secretos", async (t
   assert.match(mismatch.warnings[0], /OWNER-PROFILE-ALIAS-UNKNOWN/);
 });
 
-test("owner:set rechaza secretos, correos en el proyecto, campos desconocidos y la clave pública", async (t) => {
+test("owner:set rechaza secretos, campos inválidos y la clave pública", async (t) => {
   const data = await fixture("rechazos"); t.after(data.cleanup);
   await assert.rejects(setOwnerProfile({ project: data.root, scope: "user", field: "accounts.personal.gh_token", value: "ghp_x", apply: true }),
     /OWNER-PROFILE-SECRET-FORBIDDEN/);
-  await assert.rejects(setOwnerProfile({ project: data.root, scope: "project", field: "owner", value: "alex@example.invalid", apply: true }),
-    /OWNER-PROFILE-PERSONAL-DATA-FORBIDDEN/);
   await assert.rejects(setOwnerProfile({ project: data.root, scope: "project", field: "email", value: "x", apply: true }),
-    /OWNER-PROFILE-FIELD-UNKNOWN/);
+    /OWNER-PROFILE-EMAIL-INVALID/);
   await assert.rejects(setOwnerProfile({ project: data.root, scope: "user", field: "signing_public_key", value: "x", apply: true }),
     /OWNER-SET-FIELD-RESERVED: signing_public_key .*Nilo ya no usa clave del propietario/);
   await assert.rejects(setOwnerProfile({ project: data.root, scope: "project", field: "standing_approvals", value: [], apply: true }),
@@ -90,7 +143,7 @@ test("OWNER.md se queda con identidad y cuentas Git: defaults no se escribe y un
     /OWNER-SET-FIELD-RESERVED: defaults .*memoria del proyecto con nilo memory:add --type feedback/);
   await perfilCompleto(data.root);
   const shown = await showOwnerProfile({ project: data.root });
-  assert.deepEqual(Object.keys(shown.effective).sort(), ["accounts", "aliases", "git_account", "id", "name", "rules"]);
+  assert.deepEqual(Object.keys(shown.effective).sort(), ["accounts", "aliases", "email", "git_account", "id", "links", "location", "name", "organization", "phone", "role", "rules", "timezone"]);
   assert.match(await readFile(join(data.home, "OWNER.md"), "utf8"), /las preferencias de trabajo van en la memoria del proyecto/);
 
   // Un perfil de antes con defaults: se lee, se reconfirma y no aporta nada al perfil efectivo.

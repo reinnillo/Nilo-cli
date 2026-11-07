@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 
@@ -18,15 +19,14 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
  *
  * Dos niveles:
  *   - usuario (`~/.nilo/OWNER.md`, o `NILO_HOME`): identidad y cuentas Git;
- *   - proyecto (`.Nilo/OWNER.md`): alias del propietario y cuenta del repo,
- *     sin correos ni claves (el archivo se commitea).
+ *   - proyecto (`.Nilo/OWNER.md`): identidad privada y cuenta del repo.
  *
  * El frontmatter es JSON entre `---`: JSON es YAML válido, se lee sin parser
  * propio y no admite ambigüedad. La prosa de debajo es del propietario y Nilo
  * la conserva tal cual.
  */
 
-export const OWNER_PROFILE_SCHEMA_VERSION = "1.0.0";
+export const OWNER_PROFILE_SCHEMA_VERSION = "1.1.0";
 export const PROFILE_FILE = "OWNER.md";
 
 const FENCE = "---";
@@ -43,7 +43,7 @@ const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/;
  */
 const FIELDS = Object.freeze({
   user: new Set(["schema_version", "id", "name", "email", "aliases", "accounts", "rules", "signing_public_key", "defaults"]),
-  project: new Set(["schema_version", "owner", "git_account", "standing_approvals"]),
+  project: new Set(["schema_version", "owner", "git_account", "standing_approvals", "name", "email", "phone", "organization", "role", "location", "timezone", "links"]),
 });
 const RESERVED_FIELDS = new Set(["schema_version", "signing_public_key", "standing_approvals", "defaults"]);
 
@@ -233,7 +233,11 @@ export async function loadOwnerProfile(project = ".") {
   return {
     root, user, project: projectLevel, drift, warnings,
     effective: {
-      id, name: userData.name ?? null, aliases,
+      id, name: projectData.name ?? userData.name ?? null, aliases,
+      email: projectData.email ?? userData.email ?? null,
+      phone: projectData.phone ?? null, organization: projectData.organization ?? null,
+      role: projectData.role ?? null, location: projectData.location ?? null,
+      timezone: projectData.timezone ?? null, links: projectData.links ?? {},
       git_account: projectData.git_account ?? null,
       accounts: userData.accounts ?? {},
       rules: userData.rules ?? [],
@@ -266,12 +270,23 @@ function assertNoSecrets(value, path) {
   }
 }
 
-function assertNoEmail(value, path) {
-  if (typeof value === "string" && EMAIL.test(value)) {
-    throw new Error(`OWNER-PROFILE-PERSONAL-DATA-FORBIDDEN: ${path}: el perfil del proyecto se commitea y no lleva correos; va en el perfil de usuario`);
+function assertProfilePrivate(root) {
+  const path = ".Nilo/OWNER.md";
+  const run = (args) => spawnSync("git", args, { cwd: root, encoding: "utf8", windowsHide: true, env: { ...process.env, LC_ALL: "C" } });
+  const repository = run(["rev-parse", "--is-inside-work-tree"]);
+  if (repository.status !== 0) {
+    if (repository.status === 128 && /not a git repository/i.test(repository.stderr ?? "")) return;
+    throw new Error(`OWNER-PROFILE-PRIVACY-UNKNOWN: no se pudo comprobar Git: ${repository.error?.message ?? repository.stderr}`);
   }
-  if (Array.isArray(value)) value.forEach((entry, index) => assertNoEmail(entry, `${path}[${index}]`));
-  else if (value && typeof value === "object") for (const [key, entry] of Object.entries(value)) assertNoEmail(entry, `${path}.${key}`);
+  const tracked = run(["--literal-pathspecs", "ls-files", "--error-unmatch", "--", path]);
+  const ignored = run(["check-ignore", "-q", "--", path]);
+  if (![0, 1].includes(tracked.status) || ![0, 1].includes(ignored.status)) throw new Error("OWNER-PROFILE-PRIVACY-UNKNOWN: Git no pudo comprobar el perfil");
+  if (tracked.status === 0 || ignored.status !== 0) throw new Error("OWNER-PROFILE-NOT-PRIVATE: .Nilo/OWNER.md está rastreado o no está ignorado; retíralo del índice y ejecuta nilo upgrade");
+}
+
+function hasProjectIdentity(frontmatter) {
+  return ["name", "email", "phone", "organization", "role", "location", "timezone", "links"]
+    .some((key) => frontmatter[key] != null && (key !== "links" || Object.keys(frontmatter.links).length));
 }
 
 /** Valida el frontmatter completo de un nivel: campos admitidos, sin secretos y con sus reglas propias. */
@@ -282,7 +297,23 @@ export function validateProfileFrontmatter(scope, frontmatter) {
     }
   }
   assertNoSecrets(frontmatter, scope);
-  if (scope === "project") assertNoEmail(frontmatter, scope);
+  if (scope === "project") {
+    for (const key of ["name", "email", "phone", "organization", "role", "location", "timezone"]) {
+      const value = frontmatter[key];
+      if (value != null && (typeof value !== "string" || !value.trim() || /[\r\n]/.test(value))) throw new Error(`OWNER-PROFILE-FIELD-INVALID: ${key} debe ser texto no vacío`);
+    }
+    if (frontmatter.email != null && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(frontmatter.email)) throw new Error("OWNER-PROFILE-EMAIL-INVALID: correo inválido");
+    if (frontmatter.phone != null && !/^\+?[0-9 ()-]{7,25}$/.test(frontmatter.phone)) throw new Error("OWNER-PROFILE-PHONE-INVALID: teléfono inválido");
+    if (frontmatter.timezone != null) {
+      try { new Intl.DateTimeFormat("en", { timeZone: frontmatter.timezone }); } catch { throw new Error("OWNER-PROFILE-TIMEZONE-INVALID: zona horaria IANA inválida"); }
+    }
+    if (frontmatter.links != null) {
+      if (typeof frontmatter.links !== "object" || Array.isArray(frontmatter.links)) throw new Error("OWNER-PROFILE-LINKS-INVALID: links debe ser un objeto");
+      for (const [network, value] of Object.entries(frontmatter.links)) {
+        if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(network) || typeof value !== "string" || !value.trim() || /\s/.test(value) || (!/^https:\/\/[^\s]+$/.test(value) && !/^@?[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(value))) throw new Error(`OWNER-PROFILE-LINKS-INVALID: ${network}`);
+      }
+    }
+  }
   for (const [key, value] of Object.entries(frontmatter)) {
     FIELD_VALIDATORS.get(`${scope}:${key}`)?.(value, frontmatter);
   }
@@ -356,6 +387,7 @@ export async function setOwnerProfile({ project = ".", scope, field, value, appl
     setPath(frontmatter, String(field), parseValue(value));
   }
   validateProfileFrontmatter(scope, frontmatter);
+  if (scope === "project" && hasProjectIdentity(frontmatter)) assertProfilePrivate(root);
   const hash = frontmatterHash(frontmatter);
   const changed = hash !== current.sha256 || !current.exists;
   const result = { applied: apply, scope, path: current.path, field: field ?? null, changed,
@@ -434,6 +466,13 @@ export async function ownerProfileBlockers(project = ".") {
   const blockers = profile.drift.map((entry) => ({ code: "OWNER-PROFILE-DRIFT", scope: entry.scope,
     detail: `${entry.detail}: la identidad del perfil queda inactiva hasta reconfirmarlo`,
     command: `nilo owner:set --scope ${entry.scope} --apply`, owner_decision: true }));
+  if (profile.project.state === "confirmed" && hasProjectIdentity(profile.project.frontmatter)) {
+    try { assertProfilePrivate(profile.root); } catch (error) {
+      if (!String(error.message).startsWith("OWNER-PROFILE-NOT-PRIVATE:")) throw error;
+      blockers.push({ code: "OWNER-PROFILE-NOT-PRIVATE", scope: "project", detail: error.message,
+        command: "nilo upgrade", owner_decision: true });
+    }
+  }
   for (const warning of profile.warnings) {
     blockers.push({ code: warning.split(":")[0], detail: warning, command: "nilo owner:show", owner_decision: true });
   }
