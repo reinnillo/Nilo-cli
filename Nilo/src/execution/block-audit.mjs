@@ -12,6 +12,7 @@ import { scmFor } from "#core/scm";
 import { deployAfterPass } from "#execution/deploy";
 import { markStaleMemory } from "#knowledge/memory";
 import { uncommittedCandidatePaths } from "#quality/candidate-plan";
+import { mountBlockTree } from "#execution/block-tree";
 import { declaredFailureClass } from "#execution/failure-taxonomy";
 import { annotatePass, assertCheckCoverage, assertFindingChecks, passBlockers, splitFindingChecks, withCommitRejection, assertDiagnosis, auditTarget, failedCommandDrift, judgeDelivery,
   normalizeCheckResults, recordJudgement, requireRoundActor, runAuditSuite, withSuiteFailures } from "#execution/code-run";
@@ -218,18 +219,29 @@ export async function acceptBlock({ project = ".", block: ref, sessionId, runCom
  * que declaró el auditor, o `null` si los juzga la aceptación.
  */
 async function closeBlock({ root, state, runs, judge, checksOf, runCommand }) {
-  const { agentId, claimId, delegationId, model } = judge;
+  // La aceptación de cada unit y la suite corren en el árbol del bloque, sin lo
+  // que otras units llevan a medias (S1, 20.1.0); se quita al terminar de juzgar.
+  const tree = await mountBlockTree(root, { block: state.block, units: state.awaiting.map((unit) => ({ unit, run: runs.get(unit).run })) });
+  let judgedBlock;
+  try { judgedBlock = await judgeBlock({ root, state, runs, judge, checksOf, runCommand, tree: tree.path }); }
+  finally { await tree.release(); }
+  return judgedBlock.result ?? recordBlock({ root, state, runs, judge, ...judgedBlock });
+}
+
+/** Los veredictos de cada unit y la suite, en el árbol del bloque; o `result` si el bloque para antes de juzgar. */
+async function judgeBlock({ root, state, runs, judge, checksOf, runCommand, tree }) {
+  const { agentId, claimId, model } = judge;
   const units = state.awaiting;
   const judged = [];
   for (const unit of units) {
     const { run } = runs.get(unit);
     judged.push({ unit, judgement: await judgeDelivery({ root, id: unit, document: run, agentId, claimId, checkResults: checksOf(unit),
-      runCommand }) });
+      runCommand, tree }) });
   }
   // Lo instalado no es lo del lockfile y una aceptación falló: el árbol no es
   // reproducible y ninguna unit es culpable hasta instalar (H3, 9.0.0).
   const acceptanceDrift = failedCommandDrift(judged.flatMap((entry) => entry.judgement.commands));
-  if (acceptanceDrift.length) return blockedByDependencies({ root, state, agentId, claimId, model, drift: acceptanceDrift, suite: [] });
+  if (acceptanceDrift.length) return { result: await blockedByDependencies({ root, state, agentId, claimId, model, drift: acceptanceDrift, suite: [] }) };
   // La suite del proyecto, una vez por bloque y sólo con todas en PASS: una entrega
   // que ya falla no la gasta, y su culpable no es ambiguo.
   const record = await readBlockRecord(root, state.block);
@@ -238,11 +250,11 @@ async function closeBlock({ root, state, runs, judge, checksOf, runCommand }) {
   const followUps = plan.missing.map(missingValidationFollowUp);
   let suite = [];
   if (judged.every((entry) => entry.judgement.result === "PASS") && plan.validations.length) {
-    suite = await runAuditSuite({ root, unitId: units[0], validations: plan.validations, runCommand, claimId, owner: agentId });
+    suite = await runAuditSuite({ root, unitId: units[0], validations: plan.validations, runCommand, claimId, owner: agentId, tree });
     const failed = suite.filter((entry) => entry.exit_code !== 0);
     const suiteDrift = failedCommandDrift(failed);
-    if (suiteDrift.length) return blockedByDependencies({ root, state, agentId, claimId, model, drift: suiteDrift, suite });
-    if (failed.length && !diagnosis) return blockedBySuite({ root, state, agentId, claimId, model, suite, followUps });
+    if (suiteDrift.length) return { result: await blockedByDependencies({ root, state, agentId, claimId, model, drift: suiteDrift, suite }) };
+    if (failed.length && !diagnosis) return { result: await blockedBySuite({ root, state, agentId, claimId, model, suite, followUps }) };
     if (failed.length && diagnosis.culprit === "preexisting") {
       followUps.push(...failed.map((entry) => preexistingFailureFollowUp(entry, units, diagnosis)));
     } else if (failed.length) {
@@ -251,6 +263,13 @@ async function closeBlock({ root, state, runs, judge, checksOf, runCommand }) {
         `diagnóstico del debugger ${diagnosis.agent_id}: ${diagnosis.diagnosis.proposed_change}`);
     }
   }
+  return { judged, suite, followUps, diagnosis };
+}
+
+/** Con los veredictos: los commits, el registro de cada unit y del bloque, el despliegue y la memoria. */
+async function recordBlock({ root, state, runs, judge, judged, suite, followUps, diagnosis }) {
+  const { agentId, claimId, delegationId, model } = judge;
+  const units = state.awaiting;
   // Las units juzgadas en PASS sólo se retienen si alguna hermana reprobó (su commit espera a la del bloque entero)
   // o si se rechaza el commit de una dependencia suya del bloque (`commitUnits`).
   const passed = judged.every((entry) => entry.judgement.result === "PASS");

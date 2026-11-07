@@ -1,0 +1,75 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { mountBlockTree } from "#execution/block-tree";
+import { createBaseSnapshot } from "#core/snapshot";
+
+/**
+ * S1 (20.1.0): el árbol donde se juzga un bloque es HEAD más lo reservado por
+ * sus units, con el entorno instalado enlazado. Con git y sin él. Quitarlo no
+ * toca nunca lo enlazado: son las dependencias del proyecto.
+ */
+
+const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+async function write(root, path, content) {
+  await mkdir(join(root, path, ".."), { recursive: true });
+  await writeFile(join(root, path), content);
+}
+
+async function project(t, provider) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), `nilo-block-tree-${provider}-`)));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await write(root, ".Nilo/config.json", `${JSON.stringify({ scm: { provider } })}\n`);
+  await write(root, "a.txt", "a en HEAD\n");
+  await write(root, "dir/b.txt", "b\n");
+  await write(root, ".gitignore", "/.Nilo/\nnode_modules/\n.env\n");
+  if (provider === "git") {
+    git(root, ["init", "-q"]); git(root, ["config", "user.email", "nilo@example.invalid"]); git(root, ["config", "user.name", "Nilo"]);
+    git(root, ["config", "core.autocrlf", "false"]);
+    git(root, ["add", "."]); git(root, ["commit", "-q", "-m", "base"]);
+  } else await createBaseSnapshot(root);
+  // El entorno instalado, que la revisión no guarda.
+  await write(root, "node_modules/dep/index.js", "module.exports = 1;\n");
+  return root;
+}
+
+for (const provider of ["git", "none"]) {
+  test(`${provider}: el árbol del bloque es HEAD sin lo ajeno, con el entorno enlazado, y quitarlo no toca el proyecto`, async (t) => {
+    const root = await project(t, provider);
+    // Trabajo a medias de otra unit, sin reservar por este bloque.
+    await write(root, "ajeno.txt", "a medias\n");
+    if (provider === "git") await write(root, "a.txt", "a a medias\n");
+    const tree = await mountBlockTree(root, { block: "x/P-000/B-000", units: [] });
+    assert.equal(await readFile(join(tree.path, "a.txt"), "utf8"), "a en HEAD\n");
+    assert.equal(await readFile(join(tree.path, "dir", "b.txt"), "utf8"), "b\n");
+    assert.equal(existsSync(join(tree.path, "ajeno.txt")), false, "lo ajeno sin commitear no está");
+    assert.equal(await readFile(join(tree.path, "node_modules", "dep", "index.js"), "utf8"), "module.exports = 1;\n");
+    assert.equal(existsSync(join(tree.path, ".Nilo")), false, "el árbol no es una instalación");
+
+    await tree.release();
+    assert.equal(existsSync(tree.path), false);
+    assert.equal(await readFile(join(root, "node_modules", "dep", "index.js"), "utf8"), "module.exports = 1;\n", "lo enlazado sigue en el proyecto");
+    assert.equal(await readFile(join(root, "ajeno.txt"), "utf8"), "a medias\n");
+    if (provider === "git") assert.equal(git(root, ["worktree", "list"]).split("\n").length, 1, "no queda worktree");
+  });
+}
+
+test("none: si la base no guarda el contenido de algo cambiado y ajeno, el bloque para y lo dice", async (t) => {
+  const root = await project(t, "none");
+  await write(root, "a.txt", "a a medias\n");
+  await assert.rejects(mountBlockTree(root, { block: "x/P-000/B-000", units: [] }),
+    /BLOCK-TREE-UNAVAILABLE: .*SCM-REVISION-CONTENT-MISSING: .*a\.txt.*no se juzga sobre el árbol compartido/s);
+  assert.equal(await readFile(join(root, "node_modules", "dep", "index.js"), "utf8"), "module.exports = 1;\n");
+});
+
+test("git sin repositorio: el árbol no se monta y el bloque para con el error", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "nilo-block-tree-sin-repo-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await write(root, ".Nilo/config.json", `${JSON.stringify({ scm: { provider: "git" } })}\n`);
+  await assert.rejects(mountBlockTree(root, { block: "x/P-000/B-000", units: [] }), /BLOCK-TREE-UNAVAILABLE: .*SCM-REPOSITORY-MISSING/s);
+});

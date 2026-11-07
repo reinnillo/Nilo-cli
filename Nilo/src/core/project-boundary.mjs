@@ -73,6 +73,8 @@ const UNLISTABLE = new Set(["EACCES", "EPERM", "ENOENT"]);
 export function projectTree(root, { stopAt = [INSTALLATION_MARKER] } = {}) {
   const files = [];
   const directories = [];
+  // Lo que no es contenido (`SKIP_DIRECTORIES`): dependencias, builds y cachés que hay instalados.
+  const skipped = [];
   const queue = [""];
   while (queue.length) {
     const current = queue.shift();
@@ -86,14 +88,15 @@ export function projectTree(root, { stopAt = [INSTALLATION_MARKER] } = {}) {
     for (const entry of entries) {
       const path = current ? `${current}/${entry.name}` : entry.name;
       if (entry.isFile()) files.push(path);
-      else if (entry.isDirectory() && !SKIP_DIRECTORIES.has(entry.name)
+      else if (entry.isDirectory() && SKIP_DIRECTORIES.has(entry.name)) skipped.push(path);
+      else if (entry.isDirectory()
         && !stopAt.some((marker) => existsSync(join(root, path, marker)))) {
         directories.push(path);
         queue.push(path);
       }
     }
   }
-  return { files: files.sort(), directories: directories.sort() };
+  return { files: files.sort(), directories: directories.sort(), skipped: skipped.sort() };
 }
 
 /**

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { acceptBlock } from "#execution/block-audit";
@@ -80,4 +81,27 @@ test("subir el riesgo de una unit de su bloque lleva el cierre al auditor", asyn
   assert.equal((await blockAuditState(root, block)).closer, "acceptance");
   await updateAuthorizedUnit({ project: root, id: UNIT, spec: { risk: "high" }, reason: "La unit toca cobros y el propietario sube su riesgo" });
   assert.equal((await blockAuditState(root, block)).closer, "auditor");
+});
+
+test("S1 (20.1.0): la aceptación y la suite del bloque corren sin el trabajo a medias de otras units y con lo que entregaron las suyas", async (t) => {
+  const { root, block, sessionId } = await bloque(t, "medium");
+  const delivered = (await readCodeRun(root, UNIT)).rounds[0].developer.diff.changed_paths;
+  // Otra unit, de otro bloque del mismo repo, deja un fichero a medias que rompe el lint.
+  await mkdir(join(root, "web"), { recursive: true });
+  await writeFile(join(root, "web", "roto.mjs"), "export const = ;\n", "utf8");
+  const trees = [];
+  const lint = async ({ tree, command }) => {
+    trees.push(tree);
+    const broken = existsSync(join(tree ?? root, "web", "roto.mjs"));
+    const missing = delivered.filter((path) => !existsSync(join(tree ?? root, path)));
+    const failed = broken || missing.length > 0;
+    return { exit_code: failed ? 1 : 0, stdout: "", stderr: failed ? `${command}: ${broken ? "web/roto.mjs no parsea" : `falta ${missing.join(", ")}`}` : "",
+      started_at: new Date().toISOString(), finished_at: new Date().toISOString(), enforcement: null };
+  };
+  const result = await acceptBlock({ project: root, block, sessionId, runCommand: lint });
+  assert.equal(result.verdict, "PASS", JSON.stringify(result.findings));
+  assert.ok(trees.length >= 2, "la aceptación de la unit y las validaciones del proyecto");
+  assert.ok(trees.every((tree) => typeof tree === "string" && tree !== root), "todas en el árbol del bloque");
+  assert.ok(trees.every((tree) => !existsSync(tree)), "el árbol se quita al terminar");
+  assert.equal(await readFile(join(root, "web", "roto.mjs"), "utf8"), "export const = ;\n", "lo ajeno sigue donde estaba");
 });

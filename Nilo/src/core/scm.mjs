@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
-import { projectTree } from "#core/project-boundary";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { REPO_MARKERS, projectTree } from "#core/project-boundary";
 import { blobAt, candidate, changedPaths, git, gitResult, hashWorkingFile, isAncestor, workingTreePaths } from "#core/git";
 import { commitSnapshot, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotLineage,
   workingHash, workingManifest } from "#core/snapshot";
@@ -63,6 +63,20 @@ function gitProvider(root) {
      * con lo que había al empezar (R3, 20.1.0).
      */
     untrackedPaths: () => untrackedPaths(root),
+    /**
+     * Monta `revision` en `directory`, fuera del árbol de trabajo (S1, 20.1.0): un
+     * worktree sin rama, que comparte objetos con el repositorio y no lo toca.
+     * Lo quita `dematerialize`.
+     */
+    materialize: (revision, directory) => { git(root, ["worktree", "add", "--detach", "--force", directory, revision]); },
+    dematerialize: (directory) => {
+      git(root, ["worktree", "remove", "--force", directory], { optional: true });
+      rmSync(directory, { recursive: true, force: true });
+      git(root, ["worktree", "prune"], { optional: true });
+    },
+    /** Lo instalado que la revisión no guarda: lo que git ignora (dependencias, builds, `.env`), un directorio entero en una línea. */
+    environmentPaths: () => lines(git(root, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"], { optional: true }))
+      .map((path) => path.replace(/\/+$/, "")),
     /** El `--stat` de `paths` frente a `base`: lo trackeado y lo nuevo sin trackear. */
     diffStat: (base, paths) => {
       if (!paths.length) return "";
@@ -159,6 +173,30 @@ function noneProvider(root) {
     changedSince,
     // La instantánea guarda todo el árbol: nada queda fuera de su base.
     untrackedPaths: () => [],
+    /**
+     * Escribe en `directory` lo que la instantánea guarda (S1, 20.1.0). La base de
+     * un proyecto guarda hashes, no contenido: un fichero cambiado desde entonces
+     * y sin congelar no se puede reconstruir, y montar falla nombrándolo. `skip`
+     * son las rutas que quien monta va a escribir después.
+     */
+    materialize: (revision, directory, { skip = () => false } = {}) => {
+      const found = snapshot(revision);
+      const missing = [];
+      for (const path of Object.keys(found.files)) {
+        if (skip(path)) continue;
+        const bytes = snapshotBlob(root, found, path);
+        if (bytes === null) { missing.push(path); continue; }
+        mkdirSync(dirname(join(directory, path)), { recursive: true });
+        writeFileSync(join(directory, path), bytes);
+      }
+      if (missing.length) {
+        throw new Error(`SCM-REVISION-CONTENT-MISSING: la instantánea ${found.id.slice(0, 12)} no guarda el contenido de `
+          + `${missing.slice(0, 10).join(", ")}${missing.length > 10 ? ` y ${missing.length - 10} más` : ""}: cambió después y nadie lo congeló`);
+      }
+    },
+    dematerialize: (directory) => rmSync(directory, { recursive: true, force: true }),
+    /** Lo instalado que la instantánea no mide: los directorios de dependencias, builds y cachés. */
+    environmentPaths: () => projectTree(root, { stopAt: REPO_MARKERS }).skipped,
     diffStat: (base, paths) => {
       const before = filesAt(base);
       return paths.map((path) => {
@@ -322,6 +360,17 @@ function workspaceProvider(root, repositories) {
     }),
     changedSince: (revision) => repositories.flatMap((repository) => listed(repository, repository.provider.changedSince(revisionOf(revision, repository)))),
     untrackedPaths: () => repositories.flatMap((repository) => listed(repository, repository.provider.untrackedPaths())),
+    /** Cada repo en su prefijo, la raíz primero; se quitan en orden inverso para que el de fuera no borre al anidado. */
+    materialize: (revision, directory, { skip = () => false } = {}) => {
+      for (const repository of repositories) {
+        repository.provider.materialize(revisionOf(revision, repository) ?? "HEAD", repository.prefix ? join(directory, repository.prefix) : directory,
+          { skip: (path) => skip(outer(repository, path)) });
+      }
+    },
+    dematerialize: (directory) => {
+      for (const repository of [...repositories].reverse()) repository.provider.dematerialize(repository.prefix ? join(directory, repository.prefix) : directory);
+    },
+    environmentPaths: () => repositories.flatMap((repository) => listed(repository, repository.provider.environmentPaths())),
     diffStat: (base, paths) => grouped(paths).map(([repository, local]) => {
       const stat = repository.provider.diffStat(revisionOf(base, repository), local);
       return stat && repository.prefix ? `${repository.prefix}/:\n${stat}` : stat;
