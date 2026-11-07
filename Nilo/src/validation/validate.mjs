@@ -76,7 +76,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
       check(canonicalJson(config[section]) === canonicalJson(expected), `${section}-policy`, "no es la política del paquete; nilo upgrade --apply la repone", errors);
     }
     const agentRuntimeFields = Object.keys(CANONICAL_CONFIG.agentRuntime);
-    allowedKeys(config.agent_runtime, agentRuntimeFields, [...agentRuntimeFields, "autonomy"], "config-agent-runtime", errors);
+    allowedKeys(config.agent_runtime, agentRuntimeFields, [...agentRuntimeFields, "autonomy", "max_parallel_opus"], "config-agent-runtime", errors);
     check(config.agent_runtime?.default_role === "orchestrator", "agent-default-role", config.agent_runtime?.default_role, errors);
     for (const validation of config.quality?.validations ?? []) {
       allowedKeys(validation, ["id", "category", "scope", "command"], ["id", "category", "scope", "command", "cwd"], `quality-validation ${validation?.id}`, errors);

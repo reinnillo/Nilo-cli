@@ -145,6 +145,11 @@
         "truthful_delegation_receipts": {
           "const": true
         },
+        "max_parallel_opus": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Subagentes en el modelo pesado (Opus) vivos a la vez; 4 por defecto, 0 lo desactiva (A3, 20.1.0)."
+        },
         "autonomy": {
           "type": "object",
           "additionalProperties": false,

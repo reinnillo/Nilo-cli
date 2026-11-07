@@ -18,6 +18,7 @@ import { gitIdentityBlockers } from "#install/git-identity";
 import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
 import { RISK_LEVELS } from "#work/unit-definition";
 import { executionRulesLine } from "#agents/briefs";
+import { describeLive, heavyModel, opusCapacity } from "#agents/opus-cap";
 
 export const AGENT_ROLES = ROLE_IDS;
 
@@ -237,6 +238,14 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     reasoning_tier: roleProfile.reasoning_tier,
   } : null;
   const resolvedModel = assertDelegationModel(roleProfile, model);
+  // Un subagente Opus más sólo si cabe en el tope (A3, 20.1.0); volver a delegar a uno vivo no suma otro.
+  if (heavyModel(session.provider, resolvedModel)) {
+    const capacity = await opusCapacity(root);
+    if (capacity.full && !capacity.live.some((entry) => entry.agent_id === agentId)) {
+      throw new Error(`DELEGATION-OPUS-CAP: hay ${capacity.live.length} subagentes Opus vivos y el tope es ${capacity.limit}: `
+        + `${describeLive(capacity)}. Delega cuando uno termine y suelte su claim, o sube agent_runtime.max_parallel_opus en .Nilo/config.json`);
+    }
+  }
   // Claude lanza siempre el tipo nativo del rol: sin él no hay a quién lanzar, y la integración lo repone.
   if (session.provider === "claude" && !(await hasNativeProfile(root, role))) {
     throw new Error(`DELEGATION-NATIVE-PROFILE-MISSING: falta .claude/agents/${nativeProfileName(role)}.md, el perfil nativo del rol ${role}; reponlo con nilo agents:integration --apply`);

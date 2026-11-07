@@ -15,6 +15,7 @@ import { fieldClass } from "#work/unit-fields";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { CONTRACT_AMEND_EVENT, ESCALATE_PLANNER_EVENT, debugOpening, debugOutcomes, readCodeRun } from "#execution/code-run";
 import { openBlockFollowUps, preexistingCitations } from "#work/block-follow-ups";
+import { describeLive, heavyLaunch, opusCapacity } from "#agents/opus-cap";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
 import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
@@ -721,20 +722,57 @@ function delegatedClaim(step, { delegations, sessions, initiative = null }, unit
     why: `${step.why}; el claim lo toma el subagente con su launch_prompt, no el orchestrator` };
 }
 
+/** El rol y el proveedor de un `delegation:add`, y si lanzaría el modelo pesado; o null si el comando no delega. */
+function delegationLaunchOf(command, agents, risk) {
+  const [, role] = String(command ?? "").match(/^nilo delegation:add .*--role (\S+)/) ?? [];
+  if (!role) return null;
+  const provider = agents.sessions.find((session) => session.default_role === "orchestrator")?.provider ?? "claude";
+  // Un bloque se delega a su auditor o su debugger, que no bajan por riesgo.
+  return { role, heavy: heavyLaunch(provider, role, /--block /.test(command) ? null : risk) };
+}
+
+/**
+ * Con el tope de subagentes Opus lleno (A3, 20.1.0), `next` no propone otra
+ * delegación Opus: el paso espera, nombra a las vivas y deja pasar lo que no
+ * espera a un Opus. `delegation:add` la rechazaría igual.
+ */
+async function cappedDelegation(step, item, agents, capacity) {
+  const launch = delegationLaunchOf(step?.command, agents, item.risk);
+  if (!launch?.heavy) return step;
+  const measured = await capacity();
+  if (!measured.full) return step;
+  return { do: `Esperar a que un subagente Opus termine antes de delegar ${item.id} al ${launch.role}`, command: "nilo status", capped: true,
+    why: `el tope de subagentes Opus vivos (${measured.limit}) está lleno: ${describeLive(measured)}. Cuando uno suelte su claim, `
+      + `${step.command}; mientras, sigue lo que no espera a un Opus (agent_runtime.max_parallel_opus lo cambia)` };
+}
+
 /**
  * El lote lanzable con el comando de cada unit (L4, 9.0.0): el mismo que daría
  * su paso (`delegation:add`, o el claim del subagente ya delegado), para que el
- * orchestrator las delegue a la vez. Lo que espera va con su motivo.
+ * orchestrator las delegue a la vez. Lo que espera va con su motivo; también lo
+ * que pasaría del tope de subagentes Opus (A3, 20.1.0).
  */
-async function launchPayload(root, { agents, ...context }) {
+async function launchPayload(root, { agents, capacity, ...context }) {
   const batch = await launchBatch(root, context);
   if (!batch || (!batch.units.length && !batch.waiting.length)) return null;
-  const units = batch.units.map(({ write_set: _writeSet, ...entry }) => {
+  const waiting = [...batch.waiting];
+  let free = null;
+  const units = [];
+  for (const { write_set: _writeSet, ...entry } of batch.units) {
     const step = delegatedClaim({ do: `Lanzar ${entry.unit}`, command: `nilo claim --id ${entry.unit} --owner OWNER --role ${entry.role ?? "ROLE"}`,
       why: `lista en la fase ${batch.phase}, sin dependencias abiertas y con su write-set libre` }, { ...agents, initiative: batch.initiative }, entry.unit);
-    return { ...entry, command: step.command, ...(step.actor ? { actor: step.actor } : {}) };
-  });
-  return { initiative: batch.initiative, phase: batch.phase, units, ...(batch.waiting.length ? { waiting: batch.waiting } : {}) };
+    if (delegationLaunchOf(step.command, agents, entry.risk ?? (await getWorkItem(root, entry.unit)).item.risk)?.heavy) {
+      const measured = await capacity();
+      free ??= measured.free;
+      if (free <= 0) {
+        waiting.push({ unit: entry.unit, reason: "opus-cap", detail: `el tope de subagentes Opus vivos (${measured.limit}) está lleno: ${describeLive(measured)}` });
+        continue;
+      }
+      free -= 1;
+    }
+    units.push({ ...entry, command: step.command, ...(step.actor ? { actor: step.actor } : {}) });
+  }
+  return { initiative: batch.initiative, phase: batch.phase, units, ...(waiting.length ? { waiting } : {}) };
 }
 
 /**
@@ -1045,6 +1083,9 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
       command: `nilo work:show --id ${unit}` });
   }
 
+  // El tope de subagentes Opus (A3, 20.1.0) se mide una vez y sólo si algún paso delega a uno.
+  let measuredCapacity = null;
+  const capacity = async () => (measuredCapacity ??= await opusCapacity(root));
   /** El paso de una unit y lo que hace falta para describirla. */
   const plan = async (item) => {
     const run = await readCodeRun(root, item.id).catch(() => null);
@@ -1066,14 +1107,14 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
           amendment: await amendmentContext(root, item, run, agents.sessions), delegations: agents.delegations,
           block: blocks.blockOfUnit.get(item.id) ?? null, sessions: agents.sessions, initiative, history });
     const unknown = step ? null : noPathToDone(item, run, claim);
-    step = withKnownValues(step ?? unknown.step, claim, { ...agents, initiative }, item.id, item);
+    step = await cappedDelegation(withKnownValues(step ?? unknown.step, claim, { ...agents, initiative }, item.id, item), item, agents, capacity);
     return { item, run, roles, claim, initiative, step, unknown };
   };
 
   // El lote es de la initiative de la primera candidata (L4): la del foco si lo hay.
   const head = candidates[0] ?? startable.find(inFocus) ?? startable[0] ?? null;
   const launch = head ? await launchPayload(root, { initiative: initiativeOf.get(head.id) ?? (await getWorkItem(root, head.id)).initiative_id,
-    items, order, initiativeOf, claims, holds, phases, outside: outsideWrites, agents }) : null;
+    items, order, initiativeOf, claims, holds, phases, outside: outsideWrites, agents, capacity }) : null;
   // El paso del orchestrator (S1, 9.0.0): el primero sin `actor` de las candidatas.
   // Lo que el lote deja esperando no da paso (su claim fallaría), y lo que está
   // con un subagente sólo es el paso si no queda nada del orchestrator: entonces
@@ -1083,7 +1124,8 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   let delegated = null;
   for (const item of candidates.filter((entry) => !waiting.has(entry.id))) {
     const planned = await plan(item);
-    if (!planned.step.actor) { chosen = planned; break; }
+    // Una delegación Opus con el tope lleno (A3, 20.1.0) espera como la de un subagente: sigue lo que no espera.
+    if (!planned.step.actor && !planned.step.capped) { chosen = planned; break; }
     delegated ??= planned;
   }
   const fallback = candidates.find((entry) => waiting.has(entry.id)) ?? head;
