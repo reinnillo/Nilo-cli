@@ -8,7 +8,7 @@ import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, reg
 import { assertStoreIntegrity } from "#work/store-journal";
 import { SESSION_RETIRED_ERROR, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, requiredPlacementError, reviewUnitPlacement } from "#work/unit-placement";
 import { NODE_DECLARATIONS, declarationErrors, isPhaseKind, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
-import { reviewUnitDefinition, undeclaredRisk } from "#work/unit-definition";
+import { RISK_LEVELS, reviewUnitDefinition, undeclaredRisk } from "#work/unit-definition";
 import { assertNoCrossInitiativeWait } from "#work/initiative-dependencies";
 import { initiativeScope } from "#work/initiative-scope";
 import { isClosed, isOpenStatus, UNIT_STATUSES } from "#work/unit-states";
@@ -83,7 +83,7 @@ export const reviewDefinition = (item) => ({ ...addOversizeSignals(reviewUnitDef
   scope_notes: item?.code_unit ? reviewCodeUnit(item.code_unit).scope_notes ?? [] : [] });
 
 const ID = UPPER_ID;
-const RISKS = new Set(["docs", "low", "medium", "high", "critical", "l5"]);
+const RISKS = new Set(RISK_LEVELS);
 const STATUSES = new Set(UNIT_STATUSES);
 const REMOVAL_KEYS = Object.freeze(["reason", "agent_id", "delegation_id", "session_id", "removed_at", "status_when_removed", "run", "working_tree_changes"]);
 /**

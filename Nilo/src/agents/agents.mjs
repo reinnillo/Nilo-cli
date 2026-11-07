@@ -16,6 +16,7 @@ import { hasNativeProfile, nativeProfileName } from "#agents/native-profiles";
 import { readHarnessConfig } from "#install/install";
 import { gitIdentityBlockers } from "#install/git-identity";
 import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
+import { RISK_LEVELS } from "#work/unit-definition";
 
 export const AGENT_ROLES = ROLE_IDS;
 
@@ -175,7 +176,10 @@ export const LAUNCHERS = Object.freeze({ claude: "Agent", codex: "spawn_agent" }
  */
 export function delegationLaunch(profile) {
   if (profile.provider === "claude") {
-    return { tool: LAUNCHERS.claude, arguments: { subagent_type: nativeProfileName(profile.role) } };
+    // El perfil nativo lleva el modelo del rol; un lanzamiento que baja por riesgo lo sustituye (A1, 20.1.0).
+    const native = providerRoleProfile("claude", profile.role).model;
+    return { tool: LAUNCHERS.claude, arguments: { subagent_type: nativeProfileName(profile.role),
+      ...(profile.model && profile.model !== native ? { model: profile.model } : {}) } };
   }
   if (profile.provider === "codex") return { tool: LAUNCHERS.codex, arguments: { model: profile.model, reasoning_effort: profile.thinking } };
   return null;
@@ -223,7 +227,10 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   // El modelo es del rol (M1, 20.0.0); la ruta de la unit queda escrita con sus
   // señales: el orchestrator no necesita reconstruir por qué era rutina o control.
   const executionRoute = item ? resolveExecutionRoute(item) : null;
-  const roleProfile = providerRoleProfile(session.provider, role);
+  // El perfil del lanzamiento sale del rol y del riesgo más alto de lo que se delega (A1, 20.1.0).
+  const delegated = block ? block.items : item ? [item] : [];
+  const risk = delegated.map((entry) => entry.risk).sort((left, right) => RISK_LEVELS.indexOf(right) - RISK_LEVELS.indexOf(left))[0] ?? null;
+  const roleProfile = providerRoleProfile(session.provider, role, { risk });
   const routing = executionRoute ? {
     route: executionRoute.route, source: executionRoute.source, reasons: executionRoute.reasons,
     reasoning_tier: roleProfile.reasoning_tier,

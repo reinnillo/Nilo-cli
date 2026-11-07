@@ -26,7 +26,9 @@
  * por fricción: `docs` y `low` no exigen nada.
  */
 
-const ORDER = Object.freeze(["docs", "low", "medium", "high", "critical", "l5"]);
+/** Los riesgos de una unit, de menor a mayor: la única fuente de su orden. */
+export const RISK_LEVELS = Object.freeze(["docs", "low", "medium", "high", "critical", "l5"]);
+const ORDER = RISK_LEVELS;
 const LEVEL = Object.freeze(Object.fromEntries(ORDER.map((value, index) => [value, index])));
 
 /**

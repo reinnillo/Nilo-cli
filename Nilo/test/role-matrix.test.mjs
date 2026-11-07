@@ -59,6 +59,9 @@ const APPROVED_MODEL_MATRIX = {
   explorer: { claude: ["sonnet", "medium"], codex: ["gpt-5.6-terra", "medium"] },
 };
 
+/** A1 (20.1.0, decisión del propietario): ui-ux con riesgo low o menos baja a Sonnet medio. */
+const LOWERED_UI_UX = { claude: ["sonnet", "medium"], codex: ["gpt-5.6-terra", "medium"] };
+
 test("el perfil declara modelo y razonamiento para los 7 roles en claude y codex", async () => {
   assert.deepEqual(Object.keys(APPROVED_MODEL_MATRIX).sort(), [...ROLE_IDS].sort());
   for (const role of ROLE_IDS) {
@@ -294,27 +297,38 @@ test("harness-maintainer esta retirado en todas partes, no solo en consumidores"
 });
 
 // M1 (20.0.0): el modelo es del rol. Hasta 19.x una tarea básica (ruta execution)
-// lo bajaba y el auditor tenía un piso; ahora ninguna señal de la unit lo cambia.
-test("el perfil de cada rol es fijo: ninguna ruta, riesgo ni entregable de la unit lo cambia, tampoco en la delegación", async (t) => {
+// lo bajaba y el auditor tenía un piso; ahora ninguna señal de la unit lo cambia,
+// salvo la bajada por riesgo que declara la tabla (A1, 20.1.0): ui-ux en low o menos.
+test("el perfil de cada rol es fijo salvo la bajada por riesgo de la tabla: ui-ux de riesgo low en Sonnet medio", async (t) => {
   assert.deepEqual(REASONING_TIERS, ["basic", "standard", "max"]);
   for (const role of ROLE_IDS) {
     for (const provider of PROVIDER_IDS) {
       const profile = providerRoleProfile(provider, role);
       assert.deepEqual([profile.model, profile.thinking], APPROVED_MODEL_MATRIX[role][provider], `${provider}/${role}`);
       assert.equal(profile.tier_reason, undefined, `${provider}/${role}`);
+      for (const risk of ["docs", "low", "medium", "high", "critical", "l5"]) {
+        const lowered = role === "ui-ux" && ["docs", "low"].includes(risk);
+        assert.deepEqual([providerRoleProfile(provider, role, { risk }).model, providerRoleProfile(provider, role, { risk }).thinking],
+          lowered ? LOWERED_UI_UX[provider] : APPROVED_MODEL_MATRIX[role][provider], `${provider}/${role} con riesgo ${risk}`);
+      }
     }
   }
+  assert.deepEqual(roleModelMatrix().lowered_by_risk, { "ui-ux": { up_to: "low", reasoning_tier: "basic",
+    claude: { model: "sonnet", thinking: "medium" }, codex: { model: "gpt-5.6-terra", thinking: "medium" } } });
   const data = await fixture(); t.after(data.cleanup);
   const session = await startAgentSession({ project: data.root, provider: "claude", supportsSubagents: true });
-  for (const [risk, deliverable] of [["low", null], ["critical", "report"]]) {
+  for (const [risk, deliverable] of [["low", null], ["medium", null], ["critical", "report"]]) {
     const id = `FIJO-${risk.toUpperCase()}`;
     await addAuthorizedWorkItem({ project: data.root, id, goal: `Unit de riesgo ${risk} que juzga el auditor`, risk, deliverable,
       readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["npm test"], assignedRole: "ui-ux" });
     for (const role of ["auditor", "ui-ux"]) {
       const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id, role,
         agentId: `${role}-${risk}`, mode: "sequential", objective: "Trabajar la unit con el perfil de su rol." });
-      assert.deepEqual([delegation.model, delegation.effort], APPROVED_MODEL_MATRIX[role].claude, `${role} con riesgo ${risk}`);
-      assert.deepEqual(delegation.launch.arguments, { subagent_type: `nilo-${role}` }, "el perfil nativo fija modelo y esfuerzo");
+      const lowered = role === "ui-ux" && risk === "low";
+      assert.deepEqual([delegation.model, delegation.effort], lowered ? LOWERED_UI_UX.claude : APPROVED_MODEL_MATRIX[role].claude, `${role} con riesgo ${risk}`);
+      // El perfil nativo sigue en el tier del rol: el lanzamiento que baja nombra su modelo, el resto no.
+      assert.deepEqual(delegation.launch.arguments, lowered ? { subagent_type: `nilo-${role}`, model: "sonnet" } : { subagent_type: `nilo-${role}` });
+      assert.equal(delegation.role_profile.lowered_by_risk, lowered ? "low" : undefined);
     }
   }
 });

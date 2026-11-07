@@ -1,3 +1,5 @@
+import { RISK_LEVELS } from "#work/unit-definition";
+
 export const ROLE_CATALOG = Object.freeze({
   orchestrator: role("control-plane", "coordination-and-planning", false,
     [".Nilo/runtime/agents/**", ".Nilo/work/queue/**", ".Nilo/sessions/**", ".Nilo/docs/**", ".Nilo/knowledge/**"],
@@ -150,6 +152,23 @@ export const ROLE_REASONING_TIER = Object.freeze({
 export const REASONING_TIERS = Object.freeze(["basic", "standard", "max"]);
 
 /**
+ * La bajada por riesgo (A1, 20.1.0; decisión del propietario, 2026-11-07): un
+ * rol puede bajar de tier cuando lo que se le delega no pasa de un riesgo. El
+ * agente UI/UX sigue en Opus alto porque Sonnet «no es lo bastante creativo para
+ * interfaces competitivas», pero una unit de riesgo `low` (estilos localizados,
+ * ajustes de presentación) no pide eso. El riesgo lo dice la unit: las reglas que
+ * impiden declararlo por debajo del alcance sacan de `low` lo que toca API o datos.
+ */
+export const ROLE_RISK_TIER = Object.freeze({ "ui-ux": Object.freeze({ up_to: "low", tier: "basic" }) });
+
+/** El tier de un rol para lo que se le delega: el suyo o, si el riesgo no pasa de su techo, el de su bajada. */
+export function roleTier(roleId, risk = null) {
+  const lowered = ROLE_RISK_TIER[roleId];
+  const level = RISK_LEVELS.indexOf(risk);
+  return lowered && level !== -1 && level <= RISK_LEVELS.indexOf(lowered.up_to) ? lowered.tier : ROLE_REASONING_TIER[roleId];
+}
+
+/**
  * El tier es agnóstico del proveedor; el ID de modelo no lo es. Un proveedor sin
  * entrada aquí no recibe un modelo inventado: recibe el tier declarado y
  * `model_policy: "no-provider-mapping"`.
@@ -177,8 +196,10 @@ export const PROVIDER_MODEL_TIERS = Object.freeze({
  * y explorar con sondas registradas no necesitan Opus.
  */
 export const BASIC_ROLE_MODELS = Object.freeze({
-  claude: Object.freeze({ developer: Object.freeze({ model: "sonnet", thinking: "medium" }), explorer: Object.freeze({ model: "sonnet", thinking: "medium" }) }),
-  codex: Object.freeze({ developer: Object.freeze({ model: "gpt-5.6-terra", thinking: "medium" }), explorer: Object.freeze({ model: "gpt-5.6-terra", thinking: "medium" }) }),
+  claude: Object.freeze({ developer: Object.freeze({ model: "sonnet", thinking: "medium" }), explorer: Object.freeze({ model: "sonnet", thinking: "medium" }),
+    "ui-ux": Object.freeze({ model: "sonnet", thinking: "medium" }) }),
+  codex: Object.freeze({ developer: Object.freeze({ model: "gpt-5.6-terra", thinking: "medium" }), explorer: Object.freeze({ model: "gpt-5.6-terra", thinking: "medium" }),
+    "ui-ux": Object.freeze({ model: "gpt-5.6-terra", thinking: "medium" }) }),
 });
 
 // Bundled profiles are presets, not an allow-list of supported providers.
@@ -200,10 +221,15 @@ function tierMapping(provider, roleId, tier) {
   return Object.hasOwn(byTier, tier) ? byTier[tier] : null;
 }
 
-export function providerRoleProfile(provider, roleId) {
+/**
+ * El perfil de un rol. Con `risk` (el más alto de lo que se le delega), el de su
+ * lanzamiento: puede bajar de tier (`roleTier`). Sin él, el del perfil nativo,
+ * que no conoce la unit y sigue en el tier del rol.
+ */
+export function providerRoleProfile(provider, roleId, { risk = null } = {}) {
   assertProviderId(provider);
   if (!ROLE_IDS.includes(roleId)) throw new Error(`Rol desconocido: ${roleId}`);
-  const reasoningTier = ROLE_REASONING_TIER[roleId];
+  const reasoningTier = roleTier(roleId, risk);
   const selected = tierMapping(provider, roleId, reasoningTier);
   return {
     provider,
@@ -215,6 +241,8 @@ export function providerRoleProfile(provider, roleId) {
     model: selected ? selected.model : null,
     thinking: selected ? selected.thinking : null,
     model_policy: selected ? "profile-binding" : "no-provider-mapping",
+    // Lo que se le delega bajó el tier del rol: el lanzamiento dice por qué.
+    ...(reasoningTier !== ROLE_REASONING_TIER[roleId] ? { lowered_by_risk: risk } : {}),
   };
 }
 
@@ -242,7 +270,13 @@ export function roleModelMatrix(profileFor = providerRoleProfile) {
     }
     roles[roleId] = entry;
   }
-  return { providers: PROVIDER_IDS, tiers: REASONING_TIERS, roles, errors };
+  // Las bajadas por riesgo, con el modelo que dan en cada proveedor (A1, 20.1.0).
+  const loweredByRisk = Object.fromEntries(Object.entries(ROLE_RISK_TIER).map(([roleId, lowered]) => [roleId, { up_to: lowered.up_to,
+    reasoning_tier: lowered.tier, ...Object.fromEntries(PROVIDER_IDS.map((provider) => {
+      const profile = providerRoleProfile(provider, roleId, { risk: lowered.up_to });
+      return [provider, { model: profile.model, thinking: profile.thinking }];
+    })) }]));
+  return { providers: PROVIDER_IDS, tiers: REASONING_TIERS, roles, lowered_by_risk: loweredByRisk, errors };
 }
 
 export function roleCatalogDocument() {
