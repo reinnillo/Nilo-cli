@@ -74,8 +74,13 @@ function addOversizeSignals(baseReview, item) {
   };
 }
 
-/** La revisión de la definición que exige work:add, con las señales de sobredimensión. */
-export const reviewDefinition = (item) => addOversizeSignals(reviewUnitDefinition(item), item);
+/**
+ * La revisión de la definición que exige work:add, con las señales de
+ * sobredimensión y, en una unit de código, qué parte de cada write recorta un
+ * forbidden (R2, 20.1.0): la dice la revisión del code_unit, no se recalcula.
+ */
+export const reviewDefinition = (item) => ({ ...addOversizeSignals(reviewUnitDefinition(item), item),
+  scope_notes: item?.code_unit ? reviewCodeUnit(item.code_unit).scope_notes ?? [] : [] });
 
 const ID = UPPER_ID;
 const RISKS = new Set(["docs", "low", "medium", "high", "critical", "l5"]);
@@ -497,7 +502,7 @@ export async function reviewNewWorkItem(root, { goal, risk = "medium", readSet =
   await validatePathScope(root, item, { writing: true });
   // Una unit mal definida arrastra su defecto a todo lo que viene despues: el
   // auditor ejecuta su aceptacion y el gate de auditoria lee su riesgo.
-  const definition = addOversizeSignals(reviewUnitDefinition(item), item);
+  const definition = reviewDefinition(item);
   if (!definition.ok) throw new Error(`UNIT-DEFINITION-INCOMPLETE: ${definition.blocking.join("; ")}`);
   for (const dependency of item.depends_on) {
     if (dependency === item.id) throw new Error("Una unit no puede depender de sí misma");

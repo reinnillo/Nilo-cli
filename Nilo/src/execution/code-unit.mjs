@@ -306,10 +306,20 @@ export function scopeFitsWorkSet(envelope, paths) {
  * quiere y prohibirlo dejaba `forbidden_paths` sin uso posible. La precedencia
  * no está en duda —`verifyDiffScope` da siempre la palabra al forbidden—, así
  * que sólo queda contradicción cuando el write nace muerto: un forbidden que
- * contiene todo lo que el write autorizaba.
+ * contiene todo lo que el write autorizaba. El recorte parcial no es error,
+ * pero se dice (R2, 20.1.0): quien planifica ve qué parte del write no podrá
+ * escribirse antes de delegar, no en la auditoría.
  */
 function forbiddenCancelsWrite(write, forbidden) {
   return patternContains(forbidden, write);
+}
+
+/** Cada par write/forbidden que se cruza sin anularse: el forbidden recorta ese write. */
+function scopeTrims(writePaths, forbiddenPaths) {
+  return writePaths.flatMap((write) => forbiddenPaths
+    .filter((forbidden) => patternsIntersect(write, forbidden) && !forbiddenCancelsWrite(write, forbidden))
+    .map((forbidden) => ({ write, forbidden,
+      note: `scope.forbidden_paths ${forbidden} recorta scope.write_paths ${write}: lo que caiga en ${forbidden} no se podrá escribir` })));
 }
 
 function reviewScope(scope, errors) {
@@ -331,7 +341,8 @@ function reviewScope(scope, errors) {
       }
     }
   }
-  return { read_paths: readPaths, write_paths: writePaths, forbidden_paths: forbiddenPaths, max_files_changed: maximum };
+  return { read_paths: readPaths, write_paths: writePaths, forbidden_paths: forbiddenPaths, max_files_changed: maximum,
+    trims: scopeTrims(writePaths, forbiddenPaths) };
 }
 
 function reviewGuidance(guidance, errors) {
@@ -452,7 +463,8 @@ export function reviewCodeUnit(value) {
   const outcome = textAt(objective.outcome, "objective.outcome", 12, errors);
   const nonGoals = textListAt(objective.non_goals, "objective.non_goals", 0, errors);
 
-  const scope = reviewScope(root.scope, errors);
+  const { trims, ...scope } = reviewScope(root.scope, errors);
+  const scopeNotes = trims.map((trim) => trim.note);
 
   const contractValue = objectAt(root.contract, "contract", errors) ?? {};
   const contract = {
@@ -466,7 +478,7 @@ export function reviewCodeUnit(value) {
   const acceptance = reviewAcceptance(root.acceptance, errors);
   const externalContracts = reviewExternalContracts(root.external_contract_refs, errors);
 
-  if (errors.length) return { ok: false, errors, unit: null };
+  if (errors.length) return { ok: false, errors, scope_notes: scopeNotes, unit: null };
   const unit = {
     id,
     title,
@@ -477,7 +489,7 @@ export function reviewCodeUnit(value) {
     acceptance,
     ...(externalContracts === undefined ? {} : { external_contract_refs: externalContracts }),
   };
-  return { ok: true, errors, warnings: unfulfillableExpectations(unit), unit };
+  return { ok: true, errors, warnings: unfulfillableExpectations(unit), scope_notes: scopeNotes, unit };
 }
 
 export function validateCodeUnit(value) {

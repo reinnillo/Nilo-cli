@@ -1501,7 +1501,7 @@ export async function runCli(args) {
     // La advertencia se imprime con la unit, no en vez de ella: una unit que
     // nadie puede satisfacer se ve antes de delegarla, no al chocar el
     // implementador con su propio alcance.
-    printJson({ ...review.unit, warnings: review.warnings });
+    printJson({ ...review.unit, warnings: review.warnings, scope_notes: review.scope_notes });
     return;
   }
 

@@ -337,7 +337,9 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
       const review = await reviewUnitPlacement(root, move.destination, id);
       if (!review.ok) throw new Error(`UNIT-PLACEMENT-FAILED: ${review.reason}`);
     }
-    return { status: "updated", work_item_id: id, change, item: written, ...(move?.moved ? { placement: move.after } : {}),
+    // Lo que un forbidden recorta del write se dice al cambiarlo, como en work:add (R2, 20.1.0).
+    return { status: "updated", work_item_id: id, change, item: written, scope_notes: reviewDefinition(written).scope_notes,
+      ...(move?.moved ? { placement: move.after } : {}),
       next: contract && run ? `nilo code:run:start --id ${id}` : null };
   });
 }

@@ -108,4 +108,9 @@ test("un forbidden que contiene al write lo anula; uno que lo recorta no", () =>
   assert.equal(cancels("src/**/*.css", "src/**"), true, "el prefijo estático no lo veía: el write empieza con un comodín tras src");
   assert.equal(cancels("src/**", "src/migrations/**"), false);
   assert.equal(cancels("src/x/*/y.css", "src/x/logo/**"), false);
+  // El recorte parcial se dice (R2): qué write y qué forbidden; uno disjunto o uno que anula no es recorte.
+  assert.deepEqual(unit("src/x/*/y.css", "src/x/logo/**").scope_notes,
+    ["scope.forbidden_paths src/x/logo/** recorta scope.write_paths src/x/*/y.css: lo que caiga en src/x/logo/** no se podrá escribir"]);
+  assert.deepEqual(unit("src/**", "test/**").scope_notes, []);
+  assert.deepEqual(unit("src/x/*/y.css", "src/x/**").scope_notes, []);
 });

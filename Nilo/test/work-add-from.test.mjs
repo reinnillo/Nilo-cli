@@ -168,3 +168,21 @@ test("la CLI lee la unit y su code_unit de ficheros del proyecto, y el error sal
   assert.match(error.message, /- code_unit: /);
   assert.match(error.message, /- execution_profile: /);
 });
+
+test("un forbidden que recorta un write se dice al crear y al cambiar la unit; uno que lo anula se rechaza (R2, 20.1.0)", async (t) => {
+  const data = await fixture("recortes"); t.after(data.cleanup);
+  const withScope = (write_paths, forbidden_paths) => ({ ...codeUnit(), scope: { ...codeUnit().scope, write_paths, forbidden_paths } });
+  const item = await addWorkItemFromSpec({ project: data.root, ...data.identity,
+    spec: specDeCodigo({ code_unit: withScope(["src/**", "test/paths.test.mjs"], ["src/migrations/**"]) }) });
+  assert.deepEqual(item.definition_review.scope_notes,
+    ["scope.forbidden_paths src/migrations/** recorta scope.write_paths src/**: lo que caiga en src/migrations/** no se podrá escribir"]);
+  // Un forbidden que contiene al write con un comodín delante del primer directorio: el prefijo estático no lo veía.
+  await assert.rejects(addWorkItemFromSpec({ project: data.root, ...data.identity,
+    spec: specDeCodigo({ code_unit: withScope(["src/**/*.mjs"], ["src/**"]) }) }), /src\/\*\* anula por completo scope\.write_paths src\/\*\*\/\*\.mjs/);
+
+  const { updateWorkUnit } = await import("#work/work-update");
+  const updated = await updateWorkUnit({ project: data.root, id: item.id, reason: "Acotar lo que la unit puede escribir", ...data.identity,
+    spec: { code_unit: { ...withScope(["src/**", "test/paths.test.mjs"], ["src/legacy/*.mjs"]), id: item.id } } });
+  assert.deepEqual(updated.scope_notes,
+    ["scope.forbidden_paths src/legacy/*.mjs recorta scope.write_paths src/**: lo que caiga en src/legacy/*.mjs no se podrá escribir"]);
+});
