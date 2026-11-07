@@ -482,6 +482,9 @@ Uso:
     registra su diagnostico (cause, minimal_reproduction, proposed_change) y el culpable: una unit del bloque o
     preexisting si la suite ya fallaba sin el. La siguiente auditoria del bloque lo aplica: el FAIL va al
     culpable; con preexisting, el fallo pasa a seguimiento y el bloque puede pasar.
+  nilo code:block:diagnose --block INITIATIVE/B-000 --cite INITIATIVE/B-000 --session-id ID
+    La sesion cita el diagnostico preexisting de otro bloque cuyo seguimiento sigue abierto y cubre cada
+    validacion que fallo: no lanza otro debugger ni abre otro seguimiento. next lo propone con las dos salidas.
   nilo uninstall --project PATH [--apply]
 
 Salida para agentes:
@@ -784,6 +787,7 @@ function parseArgs(args) {
     else if (arg === "--role") options.role = args[++index];
     else if (arg === "--outcome") options.outcome = args[++index];
     else if (arg === "--culprit") options.culprit = args[++index];
+    else if (arg === "--cite") options.cite = args[++index];
     else if (arg === "--agent-id") options.agentId = args[++index];
     else if (arg === "--run-id") options.runId = args[++index];
     else if (arg === "--reason") options.reason = args[++index];
@@ -1606,9 +1610,10 @@ export async function runCli(args) {
   }
 
   if (command === "code:block:diagnose") {
-    const diagnosis = await readProjectJsonInput(options.project, options.diagnosis, "diagnosis");
+    // Con --cite, la sesión cita un diagnóstico preexisting abierto de otro bloque (S2, 20.1.0): no hay fichero de diagnóstico.
+    const diagnosis = options.cite === undefined ? (await readProjectJsonInput(options.project, options.diagnosis, "diagnosis")).value : undefined;
     printJson(await diagnoseBlock({ project: options.project, block: options.block, agentId: options.agentId, claimId: options.claimId,
-      delegationId: options.delegationId, model: options.model, diagnosis: diagnosis.value, culprit: options.culprit }));
+      delegationId: options.delegationId, model: options.model, diagnosis, culprit: options.culprit, cite: options.cite, sessionId: options.sessionId }));
     return;
   }
 

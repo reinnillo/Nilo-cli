@@ -1,6 +1,6 @@
 import { readHarnessConfig } from "#install/install";
 import { listFindings } from "#governance/findings";
-import { readBlockRecord, recordedBlocks } from "#work/block-record";
+import { awaitingDiagnosis, readBlockRecord, recordedBlocks } from "#work/block-record";
 
 /**
  * Los seguimientos abiertos de los bloques (H2, 9.0.0). Se abren en el registro
@@ -36,4 +36,46 @@ export async function openBlockFollowUps(root) {
     }
   }
   return open;
+}
+
+/** El final de la salida de una validación que falló: lo que se compara a ojo. */
+function outputTail(entry) {
+  return (entry?.stderr || entry?.stdout || "").trim().split("\n").slice(-6).join("\n").slice(-800);
+}
+
+/** Las validaciones que fallaron en la última auditoría BLOCKED del registro, con su salida. */
+function blockedFailures(record) {
+  const audit = awaitingDiagnosis(record) ?? [...record.entries].reverse().find((entry) => entry.kind === "audit" && entry.verdict === "BLOCKED");
+  return (audit?.suite ?? []).filter((entry) => entry.exit_code !== 0).map((entry) => ({ id: entry.id, command: entry.command, output: outputTail(entry) }));
+}
+
+/**
+ * Lo que un bloque BLOCKED por la suite puede citar (S2, 20.1.0). Un diagnóstico
+ * `preexisting` es un hecho del proyecto —la suite falla sin el bloque—, y su
+ * seguimiento abierto es su registro: vale para cualquier bloque mientras siga
+ * abierto. Se puede citar el bloque cuyos seguimientos `preexisting-failure`
+ * abiertos cubren cada validación que falló en `ref`. Cada candidato trae la
+ * causa que dio su debugger y su salida, junto a la de `ref`: quien cita compara
+ * las dos y decide si es la misma falla. Hasta 20.0.0 el diagnóstico vivía en el
+ * registro de un bloque y el siguiente con la misma falla pedía otro debugger.
+ */
+export async function preexistingCitations(root, ref) {
+  const failures = blockedFailures(await readBlockRecord(root, ref));
+  if (!failures.length) return { failures, candidates: [] };
+  const byBlock = new Map();
+  for (const followUp of await openBlockFollowUps(root)) {
+    if (followUp.kind !== "preexisting-failure" || followUp.block === ref) continue;
+    byBlock.set(followUp.block, [...(byBlock.get(followUp.block) ?? []), followUp]);
+  }
+  const candidates = [];
+  for (const [block, followUps] of byBlock) {
+    const covered = new Set(followUps.map((entry) => entry.validation));
+    if (!failures.every((failure) => covered.has(failure.id))) continue;
+    const record = await readBlockRecord(root, block);
+    const diagnosis = [...record.entries].reverse().find((entry) => entry.kind === "diagnosis" && entry.culprit === "preexisting");
+    const cited = new Set(failures.map((failure) => failure.id));
+    candidates.push({ block, follow_ups: followUps.filter((entry) => cited.has(entry.validation)).map((entry) => entry.id),
+      diagnosis: diagnosis?.diagnosis ?? null, failures: blockedFailures(record).filter((failure) => cited.has(failure.id)) });
+  }
+  return { failures, candidates: candidates.sort((left, right) => left.block.localeCompare(right.block)) };
 }

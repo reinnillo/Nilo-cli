@@ -13,6 +13,7 @@ import { deployAfterPass } from "#execution/deploy";
 import { markStaleMemory } from "#knowledge/memory";
 import { uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { mountBlockTree } from "#execution/block-tree";
+import { preexistingCitations } from "#work/block-follow-ups";
 import { declaredFailureClass } from "#execution/failure-taxonomy";
 import { annotatePass, assertCheckCoverage, assertFindingChecks, passBlockers, splitFindingChecks, withCommitRejection, assertDiagnosis, auditTarget, failedCommandDrift, judgeDelivery,
   normalizeCheckResults, recordJudgement, requireRoundActor, runAuditSuite, withSuiteFailures } from "#execution/code-run";
@@ -256,7 +257,9 @@ async function judgeBlock({ root, state, runs, judge, checksOf, runCommand, tree
     if (suiteDrift.length) return { result: await blockedByDependencies({ root, state, agentId, claimId, model, drift: suiteDrift, suite }) };
     if (failed.length && !diagnosis) return { result: await blockedBySuite({ root, state, agentId, claimId, model, suite, followUps }) };
     if (failed.length && diagnosis.culprit === "preexisting") {
-      followUps.push(...failed.map((entry) => preexistingFailureFollowUp(entry, units, diagnosis)));
+      // Un diagnóstico citado (S2, 20.1.0) ya tiene su seguimiento abierto en el bloque citado: no se abre otro.
+      const cited = new Set(diagnosis.cited?.validations ?? []);
+      followUps.push(...failed.filter((entry) => !cited.has(entry.id)).map((entry) => preexistingFailureFollowUp(entry, units, diagnosis)));
     } else if (failed.length) {
       const target = judged.find((entry) => entry.unit === diagnosis.culprit);
       target.judgement = withSuiteFailures(runs.get(target.unit).run, target.judgement, failed,
@@ -378,8 +381,9 @@ async function blockedByDependencies({ root, state, agentId, claimId, model, dri
  * veredictos: los aplica la siguiente auditoría del bloque, que sigue siendo del
  * auditor. Suelta el bloque al terminar.
  */
-export async function diagnoseBlock({ project = ".", block: ref, agentId, claimId, delegationId, model = null, diagnosis, culprit } = {}) {
+export async function diagnoseBlock({ project = ".", block: ref, agentId, claimId, delegationId, model = null, diagnosis, culprit, cite, sessionId } = {}) {
   const root = await resolveProject(project);
+  if (cite !== undefined) return citePreexisting({ root, ref, cite, sessionId, agentId, diagnosis, culprit });
   const state = await blockAuditState(root, ref);
   if (state.ready !== "debug") {
     throw new Error(`BLOCK-NOT-AWAITING-DIAGNOSIS: ${state.block} no espera diagnóstico; sólo se diagnostica un bloque cuya suite falló en su última auditoría`);
@@ -399,4 +403,39 @@ export async function diagnoseBlock({ project = ".", block: ref, agentId, claimI
   await releaseBlockClaim({ project: root, block: state.block, claimId, owner: agentId, via: "code:block:diagnose" });
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, culprit, diagnosis: value, record: recordPath, diagnosed_at: at,
     next: `el auditor vuelve a auditar el bloque: nilo code:block:audit --block ${state.block}` };
+}
+
+/**
+ * `nilo code:block:diagnose --block B --cite C --session-id ID` (S2, 20.1.0): la
+ * sesión cita el diagnóstico `preexisting` del bloque C, cuyo seguimiento sigue
+ * abierto y cubre cada validación que falló en B, sin lanzar otro debugger.
+ * Decide ella si es la misma falla (`next` le pone las dos salidas delante); si
+ * no lo es, delega el debugger como siempre. El diagnóstico citado no abre otro
+ * seguimiento: la falla es la misma y su seguimiento ya está abierto.
+ */
+async function citePreexisting({ root, ref, cite, sessionId, agentId, diagnosis, culprit }) {
+  if (agentId !== undefined || diagnosis !== undefined || culprit !== undefined) {
+    throw new Error("BLOCK-DIAGNOSIS-CITE-EXCLUSIVE: --cite trae el diagnóstico y el culpable (preexisting) del bloque citado y lo firma la "
+      + "sesión con --session-id; sin --agent-id, --diagnosis ni --culprit");
+  }
+  const { session } = await requirePlanningAuthority(root, { sessionId });
+  const state = await blockAuditState(root, ref);
+  if (state.ready !== "debug") {
+    throw new Error(`BLOCK-NOT-AWAITING-DIAGNOSIS: ${state.block} no espera diagnóstico; sólo se diagnostica un bloque cuya suite falló en su última auditoría`);
+  }
+  const { failures, candidates } = await preexistingCitations(root, state.block);
+  const citation = candidates.find((entry) => entry.block === cite);
+  if (!citation || !citation.diagnosis) {
+    throw new Error(`BLOCK-DIAGNOSIS-CITE-INVALID: ${cite} no tiene un diagnóstico preexisting con seguimiento abierto para `
+      + `${failures.map((entry) => entry.id).join(", ")}; ${candidates.length ? `se puede citar ${candidates.map((entry) => entry.block).join(", ")}` : "no hay nada que citar"}. `
+      + `Si la falla es otra, el debugger la diagnostica: nilo delegation:add --session-id ${session.session_id} --block ${state.block} --role debugger --agent-id ID --objective TEXT`);
+  }
+  const at = new Date().toISOString();
+  const recordPath = await appendBlockEntry(root, state.block, { kind: "diagnosis", at, agent_id: ORCHESTRATOR_ACTOR, session_id: session.session_id,
+    model: null, culprit: "preexisting", diagnosis: citation.diagnosis,
+    cited: { block: citation.block, follow_ups: citation.follow_ups, validations: failures.map((entry) => entry.id) } });
+  return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, culprit: "preexisting", diagnosis: citation.diagnosis,
+    cited: { block: citation.block, follow_ups: citation.follow_ups }, record: recordPath, diagnosed_at: at,
+    next: `el bloque se vuelve a juzgar: ${state.closer === "acceptance" ? `nilo code:block:accept --block ${state.block} --session-id ${session.session_id}`
+      : `nilo code:block:audit --block ${state.block}`}` };
 }

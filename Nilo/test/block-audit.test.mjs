@@ -890,3 +890,74 @@ test("sin git, un DIRECT-CANDIDATE se ancla a la instantánea, el PASS del bloqu
   const verificado = await verifyFindings(root, b);
   assert.equal(verificado.ok, true, verificado.errors.join("\n"));
 });
+
+// --- S2 (20.1.0): un preexisting con su seguimiento abierto vale para el proyecto ---
+
+/** Un bloque cerrado con la suite diagnosticada preexisting: su seguimiento queda abierto. */
+async function conPreexistente(t, name) {
+  const { root, units } = await bloque(t, name);
+  await conValidaciones(root, [{ id: "suite", category: "unit", scope: ".", command: SUITE }, { id: "otra", category: "unit", scope: ".", command: INTEGRACION }]);
+  for (const unit of units) await entregar(root, unit, units);
+  await auditarConSuite(root, units, ejecutorDeSuite([SUITE]));
+  await diagnoseBlock({ project: root, block: BLOCK, ...await debuggerDelBloque(root, units), diagnosis: DIAGNOSIS, culprit: "preexisting" });
+  const [seguimiento] = (await auditarConSuite(root, units, ejecutorDeSuite([SUITE]))).follow_ups;
+  return { root, units, seguimiento };
+}
+
+/** Otro bloque del mismo proyecto, con una unit entregada cuya suite falla en `fallan`. */
+async function segundoBloque(root, fallan) {
+  const { acceptBlock } = await import("#execution/block-audit");
+  const { blockOf } = await import("#work/blocks");
+  const { planningSession } = await import("./support/planning.mjs");
+  await mkdir(join(root, "src", "d"), { recursive: true });
+  const nueva = codeUnit("d");
+  const item = await addAuthorizedWorkItem({ project: root, goal: "Construir el helper d en otro bloque del proyecto", kind: "code", risk: "medium",
+    readSet: nueva.scope.read_paths, writeSet: nueva.scope.write_paths, acceptance: nueva.acceptance.checks, tests: [nueva.acceptance.test_command],
+    codeUnit: nueva, assignedRole: "developer" });
+  await startCodeRun({ project: root, workItemId: item.id });
+  const claim = await claimWorkItem({ project: root, id: item.id, owner: "dev-d", role: "developer", ttlSeconds: 900 });
+  await writeFile(join(root, "src", "d", "helper.mjs"), "export const helper = 4;\n", "utf8");
+  await recordDeveloperRound({ project: root, id: item.id, agentId: "dev-d", claimId: claim.claim_id, delegationId: await delegar(root, "dev-d", "developer", item.id),
+    response: { summary: "Construido el helper d", files_changed: ["src/d/helper.mjs"], assumptions: [],
+      direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
+  const block = (await blockOf(root, item.id)).ref;
+  const sessionId = await planningSession(root);
+  const accept = (failing) => acceptBlock({ project: root, block, sessionId, runCommand: ejecutorDeSuite(failing).run });
+  assert.equal((await accept(fallan)).verdict, "BLOCKED");
+  return { unit: item.id, block, sessionId, accept };
+}
+
+test("S2: otro bloque con la misma validación rota cita el preexisting abierto: sin debugger ni seguimiento nuevo", async (t) => {
+  const { root, seguimiento } = await conPreexistente(t, "cita-preexistente");
+  const otro = await segundoBloque(root, [SUITE]);
+  const step = (await nextAction({ project: root })).next;
+  assert.equal(step.command, `nilo code:block:diagnose --block ${otro.block} --cite ${BLOCK} --session-id ${otro.sessionId}`);
+  assert.match(step.why, new RegExp(`seguimiento ${seguimiento.id} sigue abierto.*Ahora: suite: AssertionError: la suite falla.*Entonces: suite: AssertionError: la suite falla`));
+  assert.match(step.why, /si no, el debugger la diagnostica: nilo delegation:add .*--role debugger/);
+  assert.deepEqual(checkCliCommand(step.command).errors, [], "el comando que propone next existe");
+
+  await assert.rejects(diagnoseBlock({ project: root, block: otro.block, cite: otro.block, sessionId: otro.sessionId }), /BLOCK-DIAGNOSIS-CITE-INVALID: .*se puede citar/);
+  await assert.rejects(diagnoseBlock({ project: root, block: otro.block, cite: BLOCK, sessionId: otro.sessionId, culprit: "preexisting" }), /BLOCK-DIAGNOSIS-CITE-EXCLUSIVE/);
+  const citado = await diagnoseBlock({ project: root, block: otro.block, cite: BLOCK, sessionId: otro.sessionId });
+  assert.deepEqual([citado.culprit, citado.cited.block, citado.cited.follow_ups], ["preexisting", BLOCK, [seguimiento.id]]);
+  assert.equal(citado.diagnosis.cause, DIAGNOSIS.cause);
+
+  const cerrado = await otro.accept([SUITE]);
+  assert.equal(cerrado.verdict, "PASS");
+  assert.deepEqual(cerrado.follow_ups, [], "la falla ya tiene su seguimiento abierto en el bloque citado");
+  assert.equal((await getWorkItem(root, otro.unit)).item.status, "DONE");
+});
+
+test("S2: con el seguimiento cerrado ya no se cita, y una validación que nadie diagnosticó va al debugger", async (t) => {
+  const { root, units, seguimiento } = await conPreexistente(t, "cita-cerrada");
+  // La otra validación rota no la cubre ningún preexisting: no hay qué citar.
+  const otro = await segundoBloque(root, [SUITE, INTEGRACION]);
+  assert.match((await nextAction({ project: root })).next.command, new RegExp(`^nilo delegation:add .*--block ${otro.block} --role debugger `));
+  await assert.rejects(diagnoseBlock({ project: root, block: otro.block, cite: BLOCK, sessionId: otro.sessionId }), /BLOCK-DIAGNOSIS-CITE-INVALID: .*no hay nada que citar/);
+
+  // Cerrado el seguimiento (finding enlazado a la unit que lo arregla), ni siquiera la misma validación se cita.
+  await createFinding({ project: root, id: units[0], findingId: seguimiento.id, classification: "RELATED-FOLLOW-UP", summary: "La suite ya fallaba sin el bloque",
+    causality: "La validación suite falla en la base, antes del bloque", paths: ["src/a/base.mjs"], evidence: ["src/a/base.mjs"], targetId: otro.unit });
+  const { preexistingCitations } = await import("#work/block-follow-ups");
+  assert.deepEqual((await preexistingCitations(root, otro.block)).candidates, []);
+});

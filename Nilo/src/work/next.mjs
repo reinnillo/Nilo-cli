@@ -14,7 +14,7 @@ import { dependencyResolver } from "#work/dependency-graph";
 import { fieldClass } from "#work/unit-fields";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { CONTRACT_AMEND_EVENT, ESCALATE_PLANNER_EVENT, debugOpening, debugOutcomes, readCodeRun } from "#execution/code-run";
-import { openBlockFollowUps } from "#work/block-follow-ups";
+import { openBlockFollowUps, preexistingCitations } from "#work/block-follow-ups";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
 import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
@@ -333,7 +333,11 @@ async function blockAuditHolds(root, items, initiativeOf) {
   for (const item of items.filter((entry) => entry.kind === "code")) {
     const block = await blockContaining(root, initiativeOf.get(item.id), item.id);
     if (!block) continue;
-    if (!states.has(block.ref)) states.set(block.ref, await blockAuditState(root, block.ref));
+    if (!states.has(block.ref)) {
+      const state = await blockAuditState(root, block.ref);
+      // Un bloque BLOCKED por la suite puede citar un preexisting abierto de otro (S2, 20.1.0).
+      states.set(block.ref, state.ready === "debug" ? { ...state, citations: await preexistingCitations(root, block.ref) } : state);
+    }
     const state = states.get(block.ref);
     blockOfUnit.set(item.id, state);
     const phase = state.units.find((entry) => entry.unit === item.id)?.phase;
@@ -437,6 +441,19 @@ function blockDebugStep(item, claim, state, { delegations = [], sessions = [], i
       why: `para diagnosticar la suite del bloque; lo ejecuta el subagente ${delegation.agent_id}, no el orchestrator; si no está en marcha, relánzalo con su launch_prompt` };
   }
   const session = orchestratorSession(sessions, item.id, initiative);
+  const delegate = `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --block ${state.block} --role debugger --agent-id ID --objective TEXT`;
+  // Un preexisting con su seguimiento abierto vale para el proyecto (S2, 20.1.0): se
+  // cita en vez de pagar otro debugger, si la sesión ve que es la misma falla.
+  const [citable] = state.citations?.candidates ?? [];
+  if (citable) {
+    const outputs = (failures) => failures.map((entry) => `${entry.id}: ${entry.output || "(sin salida)"}`).join(" | ");
+    return { do: `Citar el diagnóstico preexisting de ${citable.block} si la suite de ${state.block} falla por lo mismo`,
+      command: `nilo code:block:diagnose --block ${state.block} --cite ${citable.block} --session-id ${session?.session_id ?? "SESSION"}`,
+      why: `la suite del proyecto falló con el bloque entero (${failures}). ${citable.block} la diagnosticó preexisting `
+        + `(${citable.diagnosis?.cause ?? "sin causa"}) y su seguimiento ${citable.follow_ups.join(", ")} sigue abierto. `
+        + `Ahora: ${outputs(state.citations.failures)}. Entonces: ${outputs(citable.failures)}. Si es la misma falla, cítala: no se lanza `
+        + `otro debugger ni se abre otro seguimiento; si no, el debugger la diagnostica: ${delegate}` };
+  }
   return { do: `Delegar al debugger la suite del bloque ${state.block}`,
     command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --block ${state.block} --role debugger --agent-id ID `
       + "--objective TEXT",
