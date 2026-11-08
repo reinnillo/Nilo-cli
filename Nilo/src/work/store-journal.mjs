@@ -169,7 +169,11 @@ export async function storeDrift(root, { initiatives = null, store = WORK_STORE 
   for (const [path, entry] of last) {
     if (entry.sha256 !== null && !onDisk.has(path)) drift.push(divergence(path, entry, null));
   }
-  return restorable(root, store, drift).sort((left, right) => left.path.localeCompare(right.path));
+  // Sin diario no hay con qué comparar: el almacén es de antes de él (o se borró), y lo que lo
+  // adopta es `upgrade`, no el comando que lo cambia.
+  const journaled = await hasJournal(root, store);
+  const found = journaled ? drift : drift.map((entry) => (entry.problem === "unrecorded" ? { ...entry, problem: "unjournaled" } : entry));
+  return restorable(root, store, found).sort((left, right) => left.path.localeCompare(right.path));
 }
 
 /** Cómo se recupera cada fichero lo dice el control de versiones del proyecto: sin git no hay versión anterior. */
@@ -182,6 +186,10 @@ function restorable(root, store, drift) {
 export function driftRemedy(entry, { store = WORK_STORE } = {}) {
   const path = shown(store, entry.path);
   if (entry.problem === "unreadable") return `${path} tiene la línea ${entry.line} ilegible; restáuralo (${entry.restore})`;
+  if (entry.problem === "unjournaled") {
+    return `${path} no tiene diario (el almacén es de antes de él, o el diario se borró): nilo upgrade --apply adopta ${store.label} `
+      + "tal como está; si no reconoces lo que hay, restáuralo antes";
+  }
   if (entry.problem === "missing") return `${path} falta y su última escritura fue ${entry.event}; restáuralo (${entry.restore})`;
   if (entry.problem === "changed") {
     return `${path} no es lo que escribió ${entry.event} (diario ${short(entry.recorded)}, en disco ${short(entry.actual)}); `

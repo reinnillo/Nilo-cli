@@ -107,6 +107,8 @@ test("none: sin el diario, lo que hay no lo escribió ningún comando: borrarlo 
   const { root } = await project(t);
   await rm(join(snapshotPaths(root).directory, "journal"), { recursive: true, force: true });
   await assertRejected(root, "diario borrado");
+  // Sin diario no hay con qué comparar: el remedio es el de un almacén anterior a él, y no acusa.
+  await assert.rejects(scmFor(root).verify(), /\.Nilo\/scm\/HEAD no tiene diario \(el almacén es de antes de él, o el diario se borró\): nilo upgrade --apply adopta/);
 });
 
 test("scm:use none y upgrade no disparan la detección; upgrade siembra el diario de un almacén anterior a 21.1.0", async (t) => {
