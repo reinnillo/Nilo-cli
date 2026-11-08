@@ -81,7 +81,9 @@ Uso:
     con repos anidados, agrupado por el repo que contiene cada ruta y su proveedor (repositories).
   nilo scm:commit --path PATH [--path PATH] --summary TEXT [--project PATH]
     Congela esas rutas tal como estan, y solo ellas, cada una en el repo que la contiene: un commit por repo
-    git y una instantanea en la raiz sin git. Con repos anidados, commits dice que commit hizo cada repo.
+    git y una instantanea en la raiz sin git. Con repos anidados, commits dice que commit hizo cada repo. Sin git,
+    un fichero de credenciales (.env*, claves privadas) es entorno y no se congela (SCM-PATH-EXCLUDED), y HEAD
+    y las instantaneas llevan su diario: lo cambiado fuera de la CLI se rechaza con SCM-STORE-OUT-OF-BAND.
   nilo doctor [--project PATH]
   nilo validate [--project PATH] [--scope global-health|integrity]
   nilo agents:integration [--project PATH] [--apply] [--remove]

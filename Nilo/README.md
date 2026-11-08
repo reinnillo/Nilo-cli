@@ -89,7 +89,8 @@ Todo bloque se juzga entero cuando todas sus units de código entregaron. Si alg
 que nombran la unit culpable. Si no, la sesión lo cierra con `nilo code:block:accept --block REF`: Nilo corre la
 aceptación de cada unit y las validaciones del proyecto, y la salida real de cada comando decide, sin lanzar un
 auditor. Un FAIL devuelve al developer sólo esa unit; cada una tiene 3, después entra el debugger y, si sigue, la
-sesión decide. Con el bloque en PASS, Nilo hace un commit por unit y por repo con lo de su reserva, y las units quedan en `DONE`. El debugger se
+sesión decide. Dentro del bloque, una unit de código construye sobre la entrega de su hermana también en el fichero que las dos
+escriben: la reserva de la entregada no la retiene, porque el bloque juzga las dos juntas. Con el bloque en PASS, Nilo hace un commit por unit y por repo con lo de su reserva, y las units quedan en `DONE`. El debugger se
 pide cuando hace falta, desde desarrollo o auditoría, sin gastar ronda. El bloque se juzga en un árbol aparte con HEAD y
 lo de sus units, sin lo que otras llevan a medias; una falla de la suite que ya estaba (`preexisting`) se cita desde
 otro bloque mientras su seguimiento siga abierto, sin otro debugger. Ampliar el alcance de una unit con `work:update`
@@ -177,6 +178,17 @@ distingue a cada proyecto lo descubre la exploración). Una unit lee y escribe e
 ruta en el repo git más cercano que la contiene (o con instantáneas en la raíz, si no es un repo), y con el PASS hace un
 commit por unit en cada repo que tocó, con la cuenta Git de ese repo. Fuera de la instalación, o dentro de otra
 instalación anidada, no se escribe. Las pruebas corren en el host.
+
+## Lo que la CLI escribe en .Nilo
+
+Una tabla dice quién escribe cada área de `.Nilo/`. Un agente redacta los borradores de los comandos
+(`.Nilo/runtime/planning/`), la evidencia, los hallazgos de la exploración, la memoria y `docs`; lo demás
+(instantáneas, claims, runs, hooks, configuración, el perfil del propietario) sólo cambia con la CLI, y el gate de
+escritura lo deniega con el comando que lo cambia. Lo que se cambia por fuera, por Bash u otro proceso, se detecta al
+leerlo: el almacén de trabajo y el de instantáneas llevan su diario (`WORK-STORE-OUT-OF-BAND`,
+`SCM-STORE-OUT-OF-BAND`), y `doctor` y `next` comparan los hooks con los que genera Nilo (`AGENT-HOOKS-DRIFT`,
+`nilo agents:hooks:sync --apply`). Eso hace visible el atajo; no resiste a quien falsifica a propósito con el mismo
+usuario del sistema, porque la CLI corre como el agente. La barrera dura (otro usuario, sandbox, permisos) es del host.
 
 ## Distribución de una sola vía
 
@@ -352,6 +364,13 @@ otra aprobación en `/hooks`, y la identidad de cada sesión es un hash de su `s
 credenciales dejan de autoaprobar herramientas. La [matriz de compatibilidad](docs/agent-delegation.md#compatibilidad-por-host)
 separa lo verificado en un host real de lo simulado y lo pendiente.
 
+21.1.0 cierra los issues abiertos. Dentro de un bloque, la reserva de una unit entregada no retiene a su hermana
+(#90). Sin git, la instantánea se lee con el límite de repos de ahora y deja las credenciales como entorno, y
+`scm:status` y `scm:commit` dicen el repo de cada ruta (#93). Y el gate deniega lo que en `.Nilo/` sólo cambia la
+CLI, el almacén de instantáneas lleva su diario y los hooks se comparan con los que genera Nilo (#95): un agente
+que escribía con Edit en `.Nilo/runtime` o `.Nilo/config.json` recibe el comando que lo cambia, y un proyecto
+sin git necesita `upgrade --apply` para sembrar el diario de `.Nilo/scm`.
+
 ## Distribución privada y actualizaciones
 
 La organización entrega un tarball y su checksum por un canal privado. No se
@@ -407,8 +426,11 @@ git diff --check
 Un proyecto que no es un repositorio Git (la raíz que agrupa varios repos, código
 heredado que se retirará) se instala igual: `init` lo detecta y lo deja con
 `scm.provider: none`, y Nilo mide, congela y audita con instantáneas propias en
-`.Nilo/scm/`. `nilo scm:status` dice qué está sin congelar, `nilo scm:commit`
-congela rutas y `nilo scm:use --provider git|none` cambia de proveedor.
+`.Nilo/scm/`. `nilo scm:status` dice qué está sin congelar, por repo, `nilo scm:commit`
+congela rutas (y dice qué commit hizo cada repo) y `nilo scm:use --provider git|none` cambia de proveedor.
+Lo guardado se lee con el límite de repos de ahora: una carpeta que pasó a ser repo ya no es de la raíz. Los
+ficheros de credenciales (`.env*`, claves privadas) son entorno, como lo que git ignora: no se miden ni se
+congelan, y el árbol del bloque los copia.
 
 Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
 `init` no sustituye esa migración.

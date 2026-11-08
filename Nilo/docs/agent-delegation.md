@@ -459,6 +459,15 @@ puede no estar, y nunca autoaprueba (21.0.0): lo que no deniega lo decide el
 host, y la extensión de una reserva se le cuenta al agente como contexto. Hasta
 20.x respondía `allow` y saltaba la evaluación de permisos del host.
 
+En `.Nilo/` no hay reservas: decide la tabla de propiedad (21.1.0). Lo que
+redacta un agente (`runtime/planning/`, `runtime/evidence/`,
+`exploration/drafts/`, la memoria, `docs/` y las respuestas del Human-Gate) lo
+decide el host; lo que sólo cambia la CLI (instantáneas, claims, runs, hooks,
+configuración, el perfil del propietario…) se deniega con el comando que lo
+cambia. El gate sólo ve Edit, Write y NotebookEdit: lo que llega por Bash se
+detecta al leerlo (diarios, objetos verificados y hooks comparados con lo que
+genera Nilo), y la barrera dura contra el mismo usuario del sistema es del host.
+
 ## Taxonomía de fallos de auditoría
 
 Cada FAIL o BLOCKED de una auditoría (`code:block:audit` para el código) guarda
