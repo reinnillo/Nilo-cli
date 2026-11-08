@@ -74,6 +74,20 @@ test("el informe no incluye los datos privados del perfil del proyecto", async (
   assert.doesNotMatch(sent, /Andrea Privada|andrea@example.org|300 123 4567|andrea/);
 });
 
+test("feedback rechaza capturar el perfil y oculta sus datos en texto y capturas", async (t) => {
+  const data = await fixture("captura-privada"); t.after(data.cleanup);
+  await setOwnerProfile({ project: data.root, scope: "project", fields: { name: "Andrea Privada", email: "andrea@example.org", phone: "+57 300 123 4567", links: { github: "andrea-privada" } }, apply: true });
+  const runner = tracker();
+  await assert.rejects(sendFeedback({ project: data.root, title: "Falla", detail: "Detalle", outputFile: ".Nilo/OWNER.md", runner }), /FEEDBACK-OWNER-PRIVATE/);
+  await writeFile(join(data.root, "salida.txt"), "Contacto andrea@example.org / +57 300 123 4567 / andrea-privada");
+  await sendFeedback({ project: data.root, title: "Falla de Andrea Privada", detail: "andrea@example.org", outputFile: "salida.txt", runner });
+  assert.doesNotMatch(runner.body(), /Andrea Privada|andrea@example.org|300 123 4567|andrea-privada/);
+  await writeFile(join(data.root, ".Nilo", "OWNER.md"), "---\n{mal}\n---\n");
+  const nextRunner = tracker();
+  await assert.rejects(sendFeedback({ project: data.root, title: "Falla", detail: "Detalle", runner: nextRunner }), /FEEDBACK-OWNER-UNREADABLE/);
+  assert.equal(nextRunner.calls.length, 0);
+});
+
 test("publica aunque el tracker rechace el label y un fallo de creación no deja nada", async (t) => {
   const data = await fixture("label-ausente"); t.after(data.cleanup);
   const labelMissing = tracker({ label: { ok: false, stderr: "label 'nilo-feedback' not found" } });
@@ -255,6 +269,17 @@ test("harness:feedback:comment redacta y sólo comenta informes propios del trac
   assert.equal(ajeno.calls.some((call) => call.args[1] === "comment"), false);
   await assert.rejects(() => commentFeedback({ project: data.root, issue: 42, body: " ", runner: ajeno }), /requiere --body/);
   await nothingSaved(data.root);
+});
+
+test("los comentarios tampoco publican el perfil ni sus datos", async (t) => {
+  const data = await fixture("comentar-perfil"); t.after(data.cleanup);
+  await setOwnerProfile({ project: data.root, scope: "project", fields: { name: "Andrea Privada", email: "andrea@example.org" }, apply: true });
+  const runner = trackerConIssues();
+  await assert.rejects(commentFeedback({ project: data.root, issue: 42, body: "Detalle", outputFile: ".Nilo/OWNER.md", runner }), /FEEDBACK-OWNER-PRIVATE/);
+  await writeFile(join(data.root, "salida.txt"), "andrea@example.org");
+  await commentFeedback({ project: data.root, issue: 42, body: "Andrea Privada", outputFile: "salida.txt", runner });
+  const args = runner.calls.find((call) => call.args[1] === "comment").args;
+  assert.doesNotMatch(args[args.indexOf("--body") + 1], /Andrea Privada|andrea@example.org/);
 });
 
 // F1 (12.1.0): el consumidor es el origin de la instalación: el de su raíz y, si no

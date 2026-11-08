@@ -25,8 +25,8 @@
  *     la otra dirección, para los comentarios que se leen del issue.
  */
 
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile, realpath } from "node:fs/promises";
+import { join, relative } from "node:path";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readJson, sha256 } from "#core/json";
@@ -37,6 +37,7 @@ import { unitRoleStatus } from "#agents/role-requirements";
 import { VERSION } from "#core/version";
 import { resolveGitAccount, runGh } from "#install/git-identity";
 import { scmFor } from "#core/scm";
+import { isOwnerAuthorityPath, readProfileLevel } from "#governance/owner-profile";
 
 const KINDS = new Set(["bug", "regression", "proposal", "question"]);
 /** Suficiente para un stack trace o una salida de `validate`; no para un log entero. */
@@ -116,6 +117,9 @@ async function unitSnapshot(root, id) {
 async function capture(root, relativePath) {
   if (!relativePath) return null;
   const absolute = underRoot(root, relativePath);
+  const actual = await realpath(absolute);
+  if (isOwnerAuthorityPath(relative(root, absolute), root) || isOwnerAuthorityPath(relative(root, actual), root)
+    || isOwnerAuthorityPath(actual, root)) throw new Error("FEEDBACK-OWNER-PRIVATE: el perfil del propietario no se puede adjuntar al feedback");
   const raw = await readFile(absolute, "utf8");
   const redacted = redactUntrustedText(raw).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
   const truncated = redacted.length > MAX_CAPTURE_CHARS;
@@ -125,6 +129,32 @@ async function capture(root, relativePath) {
     original_chars: redacted.length,
     text: truncated ? `${redacted.slice(0, MAX_CAPTURE_CHARS)}\n[...truncado por harness:feedback]` : redacted,
   };
+}
+
+/** El perfil se lee incluso en deriva: un error de lectura no debe publicar datos sin filtrar. */
+async function ownerRedactor(root) {
+  const levels = await Promise.all([readProfileLevel("user", root), readProfileLevel("project", root)]);
+  const values = new Set();
+  const collect = (value) => {
+    if (typeof value === "string" && value.trim()) values.add(value.normalize("NFC"));
+    else if (Array.isArray(value)) value.forEach(collect);
+    else if (value && typeof value === "object") Object.values(value).forEach(collect);
+  };
+  for (const level of levels) {
+    if (level.error) throw new Error(`FEEDBACK-OWNER-UNREADABLE: no se puede proteger el perfil ${level.scope}: ${level.error}`);
+    for (const key of ["id", "aliases", "owner", "name", "email", "phone", "organization", "role", "location", "timezone", "links"]) collect(level.frontmatter[key]);
+    for (const account of Object.values(level.frontmatter.accounts ?? {})) {
+      if (account && typeof account === "object") for (const key of ["login", "name", "email", "signing_key", "ssh_key"]) collect(account[key]);
+    }
+  }
+  const patterns = [...values].sort((a, b) => b.length - a.length).map((value) => new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu"));
+  const redact = (value) => {
+    if (typeof value === "string") return patterns.reduce((text, pattern) => text.replace(pattern, "[dato privado]"), value.normalize("NFC"));
+    if (Array.isArray(value)) return value.map(redact);
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, redact(entry)]));
+    return value;
+  };
+  return redact;
 }
 
 function renderMarkdown(report) {
@@ -323,7 +353,8 @@ async function publisher(root, runner) {
 export async function sendFeedback({ project = ".", title, detail, kind = "bug", command = null, outputFile = null, unit = null,
   runner = runProcess } = {}) {
   const root = await resolveProject(project);
-  const report = await buildReport(root, { title, detail, kind, command, outputFile, unit });
+  const redact = await ownerRedactor(root);
+  const report = redact(await buildReport(root, { title, detail, kind, command, outputFile, unit }));
   try {
     const { consumer, identity } = await publisher(root, runner);
     const body = publicationBody(report, consumer);
@@ -419,8 +450,9 @@ export async function showFeedback({ project = ".", issue, runner = runProcess }
 export async function commentFeedback({ project = ".", issue, body, outputFile = null, runner = runProcess } = {}) {
   const number = issueNumber(issue);
   const root = await resolveProject(project);
-  const text = clean(body, "--body", MAX_COMMENT_CHARS);
-  const output = await capture(root, outputFile);
+  const redact = await ownerRedactor(root);
+  const text = redact(clean(body, "--body", MAX_COMMENT_CHARS));
+  const output = redact(await capture(root, outputFile));
   try {
     const { consumer, identity } = await publisher(root, runner);
     const value = await viewIssue(root, number, runner, identity.env);
