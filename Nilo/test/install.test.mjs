@@ -21,6 +21,161 @@ async function fixture(name = "project with spaces") {
   return { root, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
 
+test("doctor no acredita el adaptador de Nilo por un AGENTS.md ajeno", async (t) => {
+  const { root, cleanup } = await fixture("foreign-instructions");
+  t.after(cleanup);
+  await applyInstallPlan(await buildInstallPlan({ project: root }));
+  await writeFile(join(root, "AGENTS.md"), "Instrucciones de otro proyecto.\n", "utf8");
+  const check = (await doctor(root)).checks.find((entry) => entry.id === "agents");
+  assert.notEqual(check.status, "PASS", "un archivo ajeno no demuestra que Codex descubra Nilo");
+  assert.match(check.detail, /difiere.*no verificadas/i);
+});
+
+test("doctor distingue adaptador instalado, ausente y manifiesto ilegible sin afirmar carga por el host", async (t) => {
+  const { root, cleanup } = await fixture("adapter-diagnostic");
+  t.after(cleanup);
+  await applyInstallPlan(await buildInstallPlan({ project: root }));
+  const check = async () => (await doctor(root)).checks.find((entry) => entry.id === "agents");
+  assert.match((await check()).detail, /instalado.*no verificada/i);
+  await rm(join(root, "AGENTS.md"));
+  assert.match((await check()).detail, /ausente/i);
+  await writeFile(join(root, "AGENTS.md"), "ajeno");
+  await writeFile(join(root, ".Nilo", "manifest.json"), "{");
+  assert.match((await check()).detail, /manifiesto.*no verific/i);
+});
+
+test("doctor señala AGENTS.override.md que puede desplazar el adaptador raíz en Codex", async (t) => {
+  const { root, cleanup } = await fixture("override");
+  t.after(cleanup);
+  await applyInstallPlan(await buildInstallPlan({ project: root }));
+  await writeFile(join(root, "AGENTS.override.md"), "Instrucciones propias.\n");
+  const check = (await doctor(root)).checks.find((entry) => entry.id === "agents");
+  assert.match(check.detail, /AGENTS\.override\.md.*Codex/i);
+});
+
+test("init y upgrade conservan activas instrucciones ajenas y no duplican su adaptador", async (t) => {
+  const { root, cleanup } = await fixture("active-instructions");
+  t.after(cleanup);
+  const foreign = "# Reglas propias\nNo modificar contratos externos.\n";
+  const claude = "# Instrucciones de Claude\nConservar decisiones.\n";
+  await writeFile(join(root, "AGENTS.md"), foreign);
+  await writeFile(join(root, "CLAUDE.md"), claude);
+  await applyInstallPlan(await buildInstallPlan({ project: root }));
+  const check = async () => {
+    const agents = await readFile(join(root, "AGENTS.md"), "utf8");
+    const content = await readFile(join(root, "CLAUDE.md"), "utf8");
+    assert.ok(agents.includes(foreign));
+    assert.ok(content.includes(claude));
+    assert.equal((agents.match(/Nilo abre tu sesión al arrancar/g) ?? []).length, 1);
+    assert.equal((content.match(/@AGENTS\.md/g) ?? []).length, 1);
+  };
+  await check();
+  assert.match((await doctor(root)).checks.find((entry) => entry.id === "agents").detail, /instrucciones ajenas.*conflicto/i);
+  const ignore = await readFile(join(root, ".gitignore"), "utf8");
+  assert.doesNotMatch(ignore, /^\/AGENTS\.md$/m, "no oculta instrucciones ajenas a Git");
+  assert.doesNotMatch(ignore, /^\/CLAUDE\.md$/m, "no oculta instrucciones ajenas a Git");
+  await applyInstallPlan(await buildInstallPlan({ project: root }));
+  await check();
+  await applyUpgrade({ project: root, apply: true });
+  await check();
+});
+
+test("init rechaza marcadores ambiguos o un adaptador legado modificado sin sobrescribirlos", async (t) => {
+  const { root, cleanup } = await fixture("ambiguous-instructions");
+  t.after(cleanup);
+  await applyInstallPlan(await buildInstallPlan({ project: root }));
+  const path = join(root, "AGENTS.md");
+  const changed = (await readFile(path, "utf8")) + "\nRegla propia.\n";
+  await writeFile(path, changed);
+  await assert.rejects(buildInstallPlan({ project: root }), /gestionado fue modificado/);
+  assert.equal(await readFile(path, "utf8"), changed);
+  const ambiguous = "<!-- NILO:START -->\npropio\n";
+  await writeFile(path, ambiguous);
+  await assert.rejects(buildInstallPlan({ project: root }), /Marcadores Nilo ambiguos/);
+  assert.equal(await readFile(path, "utf8"), ambiguous);
+});
+
+test("init no pisa instrucciones que cambian después de crear el plan", async (t) => {
+  const { root, cleanup } = await fixture("concurrent-instructions");
+  t.after(cleanup);
+  const path = join(root, "AGENTS.md");
+  await writeFile(path, "Primera regla.\n");
+  const plan = await buildInstallPlan({ project: root });
+  await writeFile(path, "Regla nueva.\n");
+  await assert.rejects(applyInstallPlan(plan), /AGENTS\.md.*cambi/);
+  assert.equal(await readFile(path, "utf8"), "Regla nueva.\n");
+});
+
+test("los marcadores sólo autorizan sustituir el bloque que acredita el manifiesto", async (t) => {
+  const { root, cleanup } = await fixture("unowned-markers");
+  t.after(cleanup);
+  const path = join(root, "AGENTS.md");
+  const foreign = "<!-- NILO:START -->\nRegla ajena.\n<!-- NILO:END -->\n";
+  await writeFile(path, foreign);
+  await assert.rejects(buildInstallPlan({ project: root }), /bloque.*no verific/i);
+  assert.equal(await readFile(path, "utf8"), foreign);
+});
+
+test("upgrade preserva cambios fuera del bloque y rechaza cambios dentro", async (t) => {
+  const { root, cleanup } = await fixture("block-integrity");
+  t.after(cleanup);
+  const path = join(root, "AGENTS.md");
+  await writeFile(path, "Regla original.\n");
+  await applyInstallPlan(await buildInstallPlan({ project: root }));
+  const original = await readFile(path, "utf8");
+  await writeFile(path, original.replace("Regla original.", "Regla actualizada."));
+  assert.doesNotMatch((await validateProject(root)).warnings.join("\n"), /managed modified: AGENTS\.md/);
+  assert.match((await doctor(root)).checks.find((entry) => entry.id === "agents").detail, /adaptador instalado/);
+  await applyUpgrade({ project: root, apply: true });
+  const updated = await readFile(path, "utf8");
+  assert.match(updated, /Regla actualizada/);
+  const modified = updated.replace("Nilo abre tu sesión", "Nilo nunca abre tu sesión");
+  await writeFile(path, modified);
+  assert.match((await validateProject(root)).warnings.join("\n"), /managed modified: AGENTS\.md/);
+  assert.match((await doctor(root)).checks.find((entry) => entry.id === "agents").detail, /difiere/);
+  await assert.rejects(applyUpgrade({ project: root, apply: true }), /bloque.*no verific/i);
+  assert.equal(await readFile(path, "utf8"), modified);
+});
+
+test("uninstall conserva archivos de instrucciones mixtos aunque coincidan con el manifiesto", async (t) => {
+  const { root, cleanup } = await fixture("mixed-uninstall");
+  t.after(cleanup);
+  const path = join(root, "AGENTS.md");
+  await writeFile(path, "Reglas del propietario.\n");
+  await applyInstallPlan(await buildInstallPlan({ project: root }));
+  await uninstallGenerated({ project: root, apply: true });
+  const after = await readFile(path, "utf8");
+  assert.ok(after.includes("Reglas del propietario.\n"));
+  assert.doesNotMatch(after, /NILO:START|Nilo abre tu sesión/);
+});
+
+test("uninstall quita sólo el bloque verificado aunque el propietario haya cambiado su contenido externo", async (t) => {
+  const { root, cleanup } = await fixture("changed-mixed-uninstall");
+  t.after(cleanup);
+  const path = join(root, "AGENTS.md");
+  await writeFile(path, "Regla original.\n");
+  await applyInstallPlan(await buildInstallPlan({ project: root }));
+  const content = await readFile(path, "utf8");
+  await writeFile(path, content.replace("Regla original", "Regla actualizada"));
+  await uninstallGenerated({ project: root, apply: true });
+  const remaining = await readFile(path, "utf8");
+  assert.match(remaining, /Regla actualizada/);
+  assert.doesNotMatch(remaining, /NILO:START/);
+});
+
+test("un archivo ajeno idéntico al adaptador no se ignora ni se elimina", async (t) => {
+  const { root, cleanup } = await fixture("identical-foreign-instructions");
+  t.after(cleanup);
+  const path = join(root, "CLAUDE.md");
+  await writeFile(path, "@AGENTS.md\n");
+  await applyInstallPlan(await buildInstallPlan({ project: root }));
+  await applyInstallPlan(await buildInstallPlan({ project: root }));
+  await applyUpgrade({ project: root, apply: true });
+  assert.doesNotMatch(await readFile(join(root, ".gitignore"), "utf8"), /^\/CLAUDE\.md$/m);
+  await uninstallGenerated({ project: root, apply: true });
+  assert.equal(await readFile(path, "utf8"), "@AGENTS.md\n");
+});
+
 test("monta harness sin sembrar documentación humana vacía", async (t) => {
   const { root, cleanup } = await fixture();
   t.after(cleanup);
@@ -122,13 +277,14 @@ test("guarda byte a byte las instrucciones que reemplaza y no toca la memoria de
     assert.equal(await readFile(join(root, entry.preserved_at), "utf8"), content, `${path} se guarda tal cual`);
   }
   assert.match(await readFile(join(root, "AGENTS.md"), "utf8"), /Nilo abre tu sesión al arrancar/);
-  assert.equal(await readFile(join(root, "CLAUDE.md"), "utf8"), "@AGENTS.md\n");
+  assert.ok((await readFile(join(root, "CLAUDE.md"), "utf8")).startsWith(claude));
+  assert.match(await readFile(join(root, "CLAUDE.md"), "utf8"), /@AGENTS\.md/);
   assert.equal(await readFile(join(root, ".claude", "nested", "memory", "architecture.md"), "utf8"), "El servicio de pagos es aislado.\n");
   assert.equal(await exists(join(root, ".Nilo", "knowledge", "project", "catalog.json")), false, "no hay catálogo");
   const gitignore = await readFile(join(root, ".gitignore"), "utf8");
   assert.match(gitignore, /^\/\.Nilo\/$/m);
-  assert.match(gitignore, /^\/AGENTS\.md$/m);
-  assert.match(gitignore, /^\/CLAUDE\.md$/m);
+  assert.doesNotMatch(gitignore, /^\/AGENTS\.md$/m);
+  assert.doesNotMatch(gitignore, /^\/CLAUDE\.md$/m);
   // Las instrucciones ya son las de Nilo: un segundo init no guarda nada.
   assert.deepEqual((await applyInstallPlan(await buildInstallPlan({ project: root }))).preservedInstructions, []);
 });

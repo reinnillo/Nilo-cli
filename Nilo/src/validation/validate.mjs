@@ -1,7 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { CANONICAL_CONFIG } from "#install/install";
-import { canonicalJson, sha256 } from "#core/json";
+import { CANONICAL_CONFIG, managedContentMatches } from "#install/install";
+import { canonicalJson } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { listClaims } from "#work/claims";
 import { listWorkItems, validateWorkItem } from "#work/work-items";
@@ -152,8 +152,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
     }
     if (entry.kind === "documentation" || entry.kind === "runtime-state"
       || entry.path === ".Nilo/CURRENT.json" || entry.path === ".Nilo/HANDOFF.md") continue;
-    const actual = sha256(await readFile(path));
-    if (actual !== entry.sha256) warnings.push(`managed modified: ${entry.path}`);
+    if (!managedContentMatches(entry, await readFile(path))) warnings.push(`managed modified: ${entry.path}`);
   }
   return {
     root,

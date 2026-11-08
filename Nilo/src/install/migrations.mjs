@@ -15,7 +15,7 @@ import { archivedUnitLocations, storeContent, unitFileName, unitLocations } from
 import { assertStoreIntegrity, upgradeJournal } from "#work/store-journal";
 import { NODE_LEVELS, isNodeNumber, locateUnitInTree, readInitiativeTree } from "#work/unit-placement";
 import { RENAMED_PHASE_KINDS, RESTRUCTURE_MARK, declarationErrors, isMarkedForRestructure, isPhaseKind } from "#work/phase-kinds";
-import { CANONICAL_CONFIG, HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, instructionAdapters, integrationSummary, isHarnessProductRepo } from "#install/install";
+import { CANONICAL_CONFIG, HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, instructionAdapters, instructionBlockHash, integrationSummary, isHarnessProductRepo } from "#install/install";
 import { agentIntegrationStatus, removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
 import { openUnitsWritingOutside } from "#install/release-11-migration";
 import { config13, release13Archive } from "#install/release-13-migration";
@@ -334,7 +334,8 @@ async function buildTargets(root, config, scm = null) {
     target(root, ".Nilo/schema/initiative-plan.schema.json", await renderTemplate("nilo/initiative-plan.schema.json", context)),
     target(root, ".Nilo/schema/finding.schema.json", await renderTemplate("nilo/finding.schema.json", context)),
     target(root, ".Nilo/schema/finding-verification.schema.json", await renderTemplate("nilo/finding-verification.schema.json", context)),
-    ...(await instructionAdapters(context)).map((adapter) => target(root, adapter.relativePath, adapter.content, "integration")),
+    ...(await instructionAdapters(context, root)).filter((adapter) => !adapter.unmanaged)
+      .map((adapter) => target(root, adapter.relativePath, adapter.content, "integration")),
     target(root, ".Nilo/roles/catalog.json", `${JSON.stringify(roleCatalogDocument(), null, 2)}\n`),
     target(root, ".Nilo/ownership.json", `${JSON.stringify(ownershipDocument(), null, 2)}\n`),
     target(root, ".Nilo/ROLES.md", await renderTemplate("nilo/ROLES.md", context)),
@@ -419,6 +420,9 @@ async function buildManifest(root, targets, retirements = []) {
     const entry = manifest.managed.find((candidate) => candidate.path === item.relative_path);
     if (entry) Object.assign(entry, { sha256: digest, kind: item.kind });
     else manifest.managed.push({ path: item.relative_path, sha256: digest, kind: item.kind });
+    const managed = entry ?? manifest.managed.at(-1);
+    const blockHash = item.kind === "integration" ? instructionBlockHash(item.content) : null;
+    if (blockHash) managed.block_sha256 = blockHash; else delete managed.block_sha256;
   }
   manifest.managed.sort((a, b) => a.path.localeCompare(b.path));
   return { path, content: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`) };

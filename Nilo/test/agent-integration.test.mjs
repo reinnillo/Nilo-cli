@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { applyUpgrade } from "#install/migrations";
 import { resolveProject } from "#core/paths";
@@ -28,6 +30,34 @@ async function fixture(name) {
 
 const record = (root) => join(root, ".Nilo", "runtime", "agents", "integration.json");
 const blocker = async (root) => (await nextAction({ project: root })).blockers.find((entry) => entry.code === "AGENT-INTEGRATION-STALE") ?? null;
+
+test("los hooks Codex preservan rutas especiales en PowerShell y shell POSIX y detectan integración antigua", async (t) => {
+  const data = await fixture("proyecto $nilo 'comillas' y espacios"); t.after(data.cleanup);
+  const path = join(data.root, ".codex", "hooks.json");
+  const hooks = JSON.parse(await readFile(path, "utf8"));
+  for (const event of ["SessionStart", "UserPromptSubmit", "Stop"]) {
+    const handler = hooks.hooks[event][0].hooks[0];
+    assert.match(handler.commandWindows, /^& '/, `${event} necesita un comando PowerShell`);
+  }
+  if (process.platform === "win32") {
+    const handler = hooks.hooks.SessionStart[0].hooks[0];
+    const result = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", handler.commandWindows], {
+      input: JSON.stringify({ hook_event_name: "SessionStart", session_id: "TEST-WINDOWS" }), encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(JSON.parse(result.stdout).hookSpecificOutput.additionalContext, /TEST-WINDOWS/);
+  }
+  const shell = process.platform === "win32" ? "C:\\Program Files\\Git\\bin\\bash.exe" : "/bin/sh";
+  if (existsSync(shell)) {
+    const handler = hooks.hooks.SessionStart[0].hooks[0];
+    const result = spawnSync(shell, ["-c", handler.command], {
+      input: JSON.stringify({ hook_event_name: "SessionStart", session_id: "TEST-POSIX" }), encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(JSON.parse(result.stdout).hookSpecificOutput.additionalContext, /TEST-POSIX/);
+  }
+  delete hooks.hooks.SessionStart[0].hooks[0].commandWindows;
+  await writeFile(path, JSON.stringify(hooks));
+  assert.equal((await agentIntegrationStatus(data.root)).status, "stale");
+});
 
 test("un proyecto nuevo sale de init con la integración instalada y al día", async (t) => {
   const data = await fixture("nuevo"); t.after(data.cleanup);

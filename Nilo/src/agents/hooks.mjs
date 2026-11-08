@@ -180,8 +180,13 @@ export function memorySettings(root) {
 /** Las claves de primer nivel que Nilo fija en la configuración local; las del propietario se guardan para `--remove`. */
 const niloSettings = (root) => ({ ...sessionModelSettings(), ...memorySettings(root) });
 
-function hookEntry(handlerPath, matcher, timeout = 15) {
-  const entry = { hooks: [{ type: "command", command: `"${process.execPath}" "${handlerPath}"`, timeout }] };
+const powershellLiteral = (value) => `'${value.replaceAll("'", "''")}'`;
+const posixLiteral = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+
+function hookEntry(handlerPath, matcher, timeout = 15, provider = "claude") {
+  const command = provider === "codex" ? `${posixLiteral(process.execPath)} ${posixLiteral(handlerPath)}` : `"${process.execPath}" "${handlerPath}"`;
+  const entry = { hooks: [{ type: "command", command,
+    ...(provider === "codex" ? { commandWindows: `& ${powershellLiteral(process.execPath)} ${powershellLiteral(handlerPath)}` } : {}), timeout }] };
   return matcher ? { matcher, ...entry } : entry;
 }
 
@@ -267,7 +272,7 @@ function hookDocument(base, provider, handlers) {
   const events = hooksFor(provider);
   for (const event of new Set(events.map((entry) => entry.event))) {
     hooks[event] = [...(hooks[event] ?? []), ...events.filter((entry) => entry.event === event)
-      .map(({ handler, matcher }) => hookEntry(handlers[handler].path, matcher, HANDLERS[handler].timeout))];
+      .map(({ handler, matcher }) => hookEntry(handlers[handler].path, matcher, HANDLERS[handler].timeout, provider))];
   }
   return hooks;
 }
@@ -317,6 +322,12 @@ export async function agentIntegrationStatus(project = ".") {
   }
   if (!Object.values(codexHooks?.hooks ?? {}).some((entries) => (entries ?? []).some(isNiloHook)) || !hasNiloSettings(codexConfig ?? "")) {
     return { status: "missing", detail: "la integración de Codex (.codex/hooks.json y .codex/config.toml) no está instalada", command: fix };
+  }
+  for (const { event, handler, matcher } of hooksFor("codex")) {
+    const expected = hookEntry(join(paths.hooks, HANDLERS[handler].file), matcher, HANDLERS[handler].timeout, "codex");
+    const present = (codexHooks.hooks?.[event] ?? []).some((entry) => entry.matcher === expected.matcher
+      && entry.hooks?.some((hook) => hook.command === expected.hooks[0].command && hook.commandWindows === expected.hooks[0].commandWindows));
+    if (!present) return { status: "stale", detail: `el hook ${event} de Codex falta o tiene un comando desactualizado`, command: fix };
   }
   if (record.version !== VERSION) {
     return { status: "stale", detail: `la integración la escribió Nilo ${record.version}; el CLI es ${VERSION}`, command: fix };

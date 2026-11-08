@@ -202,14 +202,14 @@ for (const [failureClass, route] of [["AMBIGUOUS_REQUIREMENT", "planner-decision
     const root = await fixture(t, "decision");
     await escalarPorClase(root, failureClass);
     await decidir(root);
-    const step = (await nextAction({ project: root })).next;
+    const step = (await nextAction({ project: root, sessionId: await planningSession(root) })).next;
     await assertAmendStep(root, step);
     assert.match(step.why, new RegExp(`${failureClass} \\(${route}\\)`));
     assert.match(step.why, /--role debugger/, "si la decisión mantiene el contrato, la vía del debugger sigue nombrada");
     assert.ok(!step.owner_decision, "la decisión ya está tomada: aplicarla es trabajo de la sesión");
 
     await updateAuthorizedUnit({ project: root, id: UNIT, spec: { code_unit: AMENDED }, reason: REASON });
-    const after = (await nextAction({ project: root })).next;
+    const after = (await nextAction({ project: root, sessionId: await planningSession(root) })).next;
     assert.equal(after.command, `nilo code:run:start --id ${UNIT}`);
     assert.match(after.why, /enmendado/);
   });
@@ -219,7 +219,7 @@ test("next: tras una decisión de arquitectura sigue la vía del debugger", asyn
   const root = await fixture(t, "arquitectura");
   await escalarPorClase(root, "ARCHITECTURAL_CONFLICT");
   await decidir(root);
-  const step = (await nextAction({ project: root })).next;
+  const step = (await nextAction({ project: root, sessionId: await planningSession(root) })).next;
   assert.doesNotMatch(step.command, /work:update/);
   // N2 (9.0.0): abrir va antes de reclamar.
   assert.equal(step.command, `nilo code:run:debug:open --id ${UNIT}`, "con la decisión registrada sigue el debugger");
@@ -229,7 +229,7 @@ test("next: tras una decisión de arquitectura sigue la vía del debugger", asyn
 test("next: un run FAILED por el debugger lo decide la sesión con la causa, y su decisión de mantener el contrato reabre el ciclo (N1)", async (t) => {
   const root = await fixture(t, "fallido");
   await fallarPorDebugger(root);
-  const payload = await nextAction({ project: root });
+  const payload = await nextAction({ project: root, sessionId: await planningSession(root) });
   assert.equal(payload.next.command, `nilo decision:record --id ${UNIT} --session-id ${await planningSession(root)} --decision TEXT`);
   assert.match(payload.next.why, /LOCAL_IMPLEMENTATION/);
   assert.ok(payload.next.why.includes(DIAGNOSIS.cause), payload.next.why);
@@ -238,14 +238,14 @@ test("next: un run FAILED por el debugger lo decide la sesión con la causa, y s
   assert.ok(!payload.next.owner_decision, "enmendar o mantener el contrato lo decide la sesión, no el propietario");
   // Una decisión anterior al fallo responde a otra pregunta; la de después mantiene el contrato y reabre el ciclo.
   await decidir(root);
-  assert.equal((await nextAction({ project: root })).next.command, `nilo code:run:start --id ${UNIT}`);
+  assert.equal((await nextAction({ project: root, sessionId: await planningSession(root) })).next.command, `nilo code:run:start --id ${UNIT}`);
 });
 
 test("next: la limitación aceptada de un run FAILED se nombra", async (t) => {
   const root = await fixture(t, "fallido-aceptado");
   await fallarPorDebugger(root);
   await aceptarLimitacion(root, "ROUTER-SCOPE-01");
-  const accepted = (await nextAction({ project: root })).next;
+  const accepted = (await nextAction({ project: root, sessionId: await planningSession(root) })).next;
   assert.match(accepted.why, /ROUTER-SCOPE-01/, "la limitación aceptada que el contrato todavía exige se nombra");
 });
 
@@ -259,7 +259,7 @@ test("next: un run FAILED tras una escalación de requisito sin enmienda propone
   await recordDebuggerRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
     delegationId: await delegar(root, claim.owner, "debugger"), diagnosis: DIAGNOSIS, outcome: "FAILED" });
   await soltar(root);
-  const step = (await nextAction({ project: root })).next;
+  const step = (await nextAction({ project: root, sessionId: await planningSession(root) })).next;
   await assertAmendStep(root, step);
   assert.match(step.why, /FAILED/);
 });
@@ -268,7 +268,7 @@ test("next: un run FAILED tras una escalación de requisito sin enmienda propone
 test("next: una unit BLOCKED sin run va a la decisión de la sesión, no a enmendar un contrato", async (t) => {
   const root = await fixture(t, "sin-run", { kind: "general", writeSet: ["docs/**"] });
   await updateWorkItem(root, UNIT, { status: "BLOCKED" });
-  const step = (await nextAction({ project: root })).next;
+  const step = (await nextAction({ project: root, sessionId: await planningSession(root) })).next;
   assert.match(step.command, new RegExp(`^nilo decision:record --id ${UNIT} --session-id `));
   assert.doesNotMatch(step.command, /work:update/);
 });
@@ -277,9 +277,9 @@ test("next: con una limitación aceptada durante el run, una escalación del deb
   const root = await fixture(t, "escalado-aceptado");
   await agotarRondas(root);
   await soltar(root);
-  assert.equal((await nextAction({ project: root })).next.command, `nilo code:run:debug:open --id ${UNIT}`, "sin decisión, la vía es la del debugger");
+  assert.equal((await nextAction({ project: root, sessionId: await planningSession(root) })).next.command, `nilo code:run:debug:open --id ${UNIT}`, "sin decisión, la vía es la del debugger");
   await aceptarLimitacion(root, "ROUTER-SCOPE-01");
-  const step = (await nextAction({ project: root })).next;
+  const step = (await nextAction({ project: root, sessionId: await planningSession(root) })).next;
   await assertAmendStep(root, step);
   assert.match(step.why, /ROUTER-SCOPE-01/);
   assert.match(step.why, /--role debugger/);
@@ -318,12 +318,12 @@ test("#70: una reducción de alcance decidida a mitad de ciclo llega al contrato
   await soltar(root);
   // El propietario acepta la limitación; antes, next repetía el paso genérico del bloqueo.
   await aceptarLimitacion(root, "VISTAS-ROUTER-SCOPE-01");
-  const step = (await nextAction({ project: root })).next;
+  const step = (await nextAction({ project: root, sessionId: await planningSession(root) })).next;
   await assertAmendStep(root, step);
   assert.match(step.why, /VISTAS-ROUTER-SCOPE-01/);
 
   await updateAuthorizedUnit({ project: root, id: UNIT, spec: { code_unit: AMENDED }, reason: REASON });
-  assert.equal((await nextAction({ project: root })).next.command, `nilo code:run:start --id ${UNIT}`);
+  assert.equal((await nextAction({ project: root, sessionId: await planningSession(root) })).next.command, `nilo code:run:start --id ${UNIT}`);
   const fresh = await startCodeRun({ project: root, workItemId: UNIT });
   assert.deepEqual(fresh.unit.acceptance.checks, AMENDED.acceptance.checks);
   await entregar(root);
@@ -409,7 +409,7 @@ test("C1: una entrega reprobada por max_files_changed vuelve a juzgarse al subir
   assert.equal(widened.debug_rounds.length, 0);
   assert.equal(result.change.run.state_after, "AUDITING");
   assert.equal((await getWorkItem(root, UNIT)).item.status, "AWAITING_AUDIT");
-  assert.match((await nextAction({ project: root })).next.command, /--block|code:block:accept/, "lo siguiente es juzgar el bloque");
+  assert.match((await nextAction({ project: root, sessionId: await planningSession(root) })).next.command, /--block|code:block:accept/, "lo siguiente es juzgar el bloque");
 
   const passed = await auditarCon(root, [PASS_CHECK], 0);
   assert.deepEqual([passed.state, passed.round], ["COMPLETED", 1]);

@@ -56,10 +56,59 @@ const ROOT_GITIGNORE_ENTRIES = Object.freeze(["/.Nilo/", "/AGENTS.md", "/CLAUDE.
  */
 export const CLAUDE_IMPORT = "@AGENTS.md\n";
 
-/** Los adaptadores de raíz que escriben `init` y `upgrade`: una sola fuente, AGENTS.md, y su import. */
-export async function instructionAdapters(context) {
-  return [{ relativePath: "AGENTS.md", content: await renderTemplate("root/INSTRUCTIONS.md", context) },
+export const INSTRUCTION_START = "<!-- NILO:START -->";
+export const INSTRUCTION_END = "<!-- NILO:END -->";
+
+export function instructionBlockRange(content) {
+  const text = String(content);
+  const start = text.indexOf(INSTRUCTION_START), end = text.indexOf(INSTRUCTION_END);
+  if (start < 0 || end < start || text.indexOf(INSTRUCTION_START, start + 1) !== -1 || text.indexOf(INSTRUCTION_END, end + 1) !== -1) return null;
+  return { start, end: end + INSTRUCTION_END.length };
+}
+
+export function instructionBlockHash(content) {
+  const range = instructionBlockRange(content);
+  return range ? sha256(String(content).slice(range.start, range.end)) : null;
+}
+
+export function managedContentMatches(entry, content) {
+  return Boolean(entry && (entry.sha256 === sha256(content)
+    || (entry.kind === "integration" && ["AGENTS.md", "CLAUDE.md"].includes(entry.path)
+      && typeof entry.block_sha256 === "string" && instructionBlockHash(content) === entry.block_sha256)));
+}
+
+/** Conserva el contenido ajeno activo; sólo sustituye un bloque identificable de Nilo. */
+export async function instructionAdapters(context, root) {
+  const desired = [{ relativePath: "AGENTS.md", content: await renderTemplate("root/INSTRUCTIONS.md", context) },
     { relativePath: "CLAUDE.md", content: CLAUDE_IMPORT }];
+  if (!root) return desired;
+  let manifest = null;
+  try { manifest = JSON.parse(await readFile(join(root, ".Nilo", "manifest.json"), "utf8")); }
+  catch (error) { if (error.code !== "ENOENT") throw error; }
+  for (const adapter of desired) {
+    let previous;
+    try { previous = await readFile(join(root, adapter.relativePath), "utf8"); }
+    catch (error) { if (error.code === "ENOENT") { adapter.expected_sha256 = null; continue; } throw error; }
+    adapter.expected_sha256 = sha256(previous);
+    const starts = previous.split(INSTRUCTION_START).length - 1;
+    const ends = previous.split(INSTRUCTION_END).length - 1;
+    const block = `${INSTRUCTION_START}\n${adapter.content.trimEnd()}\n${INSTRUCTION_END}`;
+    const entry = manifest?.managed?.find((item) => item.path === adapter.relativePath);
+    if (starts || ends) {
+      const range = instructionBlockRange(previous);
+      if (!range) throw new Error(`Marcadores Nilo ambiguos en ${adapter.relativePath}`);
+      if (!managedContentMatches(entry, previous)) {
+        throw new Error(`El bloque de ${adapter.relativePath} no verificable con el manifiesto; conserva y revisa sus instrucciones`);
+      }
+      adapter.content = previous.slice(0, range.start) + block + previous.slice(range.end);
+      continue;
+    }
+    if (previous === adapter.content) { if (!entry) adapter.unmanaged = true; continue; }
+    if (entry && sha256(previous) === entry.sha256) continue;
+    if (entry) throw new Error(`${adapter.relativePath} gestionado fue modificado; conserva y revisa sus instrucciones antes de actualizar`);
+    adapter.content = `${previous}${previous.endsWith("\n") || !previous ? "" : "\n"}\n${block}\n`;
+  }
+  return desired;
 }
 
 function officialInstructionSources(root, actions) {
@@ -283,7 +332,8 @@ export async function buildInstallPlan({
         content: await renderTemplate("nilo/runtime.gitignore", context),
         kind: "harness",
       },
-      ...(await instructionAdapters(context)).map((adapter) => ({ path: join(root, adapter.relativePath), content: adapter.content, kind: "integration" })),
+      ...(await instructionAdapters(context, root)).map((adapter) => ({ path: join(root, adapter.relativePath), content: adapter.content,
+        expected_sha256: adapter.expected_sha256, unmanaged: adapter.unmanaged, kind: "integration" })),
     );
     for (const role of ROLE_IDS) {
       candidates.push({ path: join(root, ".Nilo", "prompts", `${role}.md`),
@@ -302,13 +352,15 @@ export async function buildInstallPlan({
       // Los adapters de raíz son contrato de Nilo. Antes de reemplazarlos,
       // applyInstallPlan importa el contenido existente como referencia no
       // verificada y conserva la fuente original intacta.
-      action: candidate.kind === "integration" ? "replace" : (await exists(candidate.path)) ? "preserve" : "create",
+      action: candidate.unmanaged ? "preserve" : candidate.kind === "integration" ? "replace" : (await exists(candidate.path)) ? "preserve" : "create",
     });
   }
   {
     const gitignorePath = join(root, ".gitignore");
+    const mixed = new Set(actions.filter((action) => action.kind === "integration" && (action.unmanaged || action.content.includes(INSTRUCTION_START)))
+      .map((action) => `/${action.relativePath}`));
     actions.push({ path: gitignorePath, relativePath: ".gitignore", kind: "integration",
-      entries: ROOT_GITIGNORE_ENTRIES, action: "merge" });
+      entries: ROOT_GITIGNORE_ENTRIES.filter((entry) => !mixed.has(entry)), action: "merge" });
   }
   {
     // Se gestiona lo que `init` escribe entero, como hace `upgrade`: lo creado y
@@ -318,7 +370,8 @@ export async function buildInstallPlan({
     // las suelta del manifest.
     const managed = actions
       .filter((action) => (action.action === "create" || action.action === "replace") && !isDerivedView(action.relativePath))
-      .map((action) => ({ path: action.relativePath, sha256: sha256(action.content), kind: action.kind }));
+      .map((action) => ({ path: action.relativePath, sha256: sha256(action.content), kind: action.kind,
+        ...(action.kind === "integration" && instructionBlockHash(action.content) ? { block_sha256: instructionBlockHash(action.content) } : {}) }));
     const manifestPath = join(root, ".Nilo", "manifest.json");
     actions.push({
       path: manifestPath,
@@ -346,6 +399,12 @@ export async function buildInstallPlan({
 
 export async function applyInstallPlan(plan, { dryRun = false, baseline = true } = {}) {
   const result = { created: [], preserved: [], replaced: [], updated: [], preservedInstructions: [], dryRun };
+  const assertUnchanged = async (action) => {
+    let current = null;
+    try { current = sha256(await readFile(action.path)); } catch (error) { if (error.code !== "ENOENT") throw error; }
+    if (current !== action.expected_sha256) throw new Error(`${action.relativePath} cambió después del plan; vuelve a planificar`);
+  };
+  if (!dryRun) for (const action of plan.actions.filter((entry) => entry.action === "replace")) await assertUnchanged(action);
   for (const action of plan.actions) {
     if (action.action === "replace" || action.action === "merge") continue;
     if (action.action === "preserve") {
@@ -372,6 +431,7 @@ export async function applyInstallPlan(plan, { dryRun = false, baseline = true }
     result.preservedInstructions.push({ path: source.relativePath, preserved_at: copy });
   }
   for (const action of plan.actions.filter((entry) => entry.action === "replace")) {
+    await assertUnchanged(action);
     await writeFile(action.path, action.content, "utf8");
     result.replaced.push(action.relativePath);
   }

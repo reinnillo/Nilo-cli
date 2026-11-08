@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { CLAUDE_IMPORT, applyInstallPlan, buildInstallPlan } from "#install/install";
 import { applyUpgrade } from "#install/migrations";
 import { resolveProject } from "#core/paths";
+import { sha256 } from "#core/json";
 
 /**
  * Una sola fuente de instrucciones (I1, 17.0.0): AGENTS.md lleva el adaptador y
@@ -51,6 +52,10 @@ test("upgrade de un proyecto con dos copias del adaptador deja CLAUDE.md como im
   const root = await fixture(t);
   const copy = await readFile(join(root, "AGENTS.md"), "utf8");
   await writeFile(join(root, "CLAUDE.md"), copy, "utf8");
+  const manifestPath = join(root, ".Nilo", "manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  manifest.managed.find((entry) => entry.path === "CLAUDE.md").sha256 = sha256(copy);
+  await writeFile(manifestPath, JSON.stringify(manifest));
   await applyUpgrade({ project: root, apply: true });
   await assertSingleSource(root);
 });

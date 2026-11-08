@@ -507,7 +507,7 @@ test("next conduce un bloque de principio a fin: lo entregado espera a la culpab
   const ejecutar = conductor(root, units, session, { fallan: [b] });
   const pasos = [];
   for (let paso = 0; paso < 80; paso += 1) {
-    const payload = await nextAction({ project: root });
+    const payload = await nextAction({ project: root, sessionId: session.session_id });
     if (!payload.active) break;
     const { command } = payload.next;
     pasos.push({ unit: payload.active.unit_id, status: payload.active.status, command, blocks: payload.blocks ?? null });
@@ -930,7 +930,7 @@ async function segundoBloque(root, fallan) {
 test("S2: otro bloque con la misma validación rota cita el preexisting abierto: sin debugger ni seguimiento nuevo", async (t) => {
   const { root, seguimiento } = await conPreexistente(t, "cita-preexistente");
   const otro = await segundoBloque(root, [SUITE]);
-  const step = (await nextAction({ project: root })).next;
+  const step = (await nextAction({ project: root, sessionId: otro.sessionId })).next;
   assert.equal(step.command, `nilo code:block:diagnose --block ${otro.block} --cite ${BLOCK} --session-id ${otro.sessionId}`);
   assert.match(step.why, new RegExp(`seguimiento ${seguimiento.id} sigue abierto.*Ahora: suite: AssertionError: la suite falla.*Entonces: suite: AssertionError: la suite falla`));
   assert.match(step.why, /si no, el debugger la diagnostica: nilo delegation:add .*--role debugger/);

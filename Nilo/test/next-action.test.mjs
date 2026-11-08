@@ -15,7 +15,7 @@ import { writeDecision } from "#work/reservations";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { checkCliCommand, runCli } from "#cli/cli";
 import { qualityDoctor } from "#quality/quality-doctor";
-import { addAuthorizedWorkItem, asExistingInstallation } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, asExistingInstallation, planningSession } from "./support/planning.mjs";
 import { createDelegation, sessionHook, startAgentSession } from "#agents/agents";
 
 const CODE_UNIT = Object.freeze({
@@ -41,6 +41,39 @@ async function fixture(name, { risk = "medium", code = false, assignedRole = nul
     ...(code ? { kind: "code", codeUnit: CODE_UNIT, assignedRole: "developer" } : assignedRole ? { assignedRole } : {}) });
   return { root, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
+
+test("next usa la sesión explícita de la conversación y no la última sesión histórica", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-next-session-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  await applyInstallPlan(await buildInstallPlan({ project: parent, name: "Next" }));
+  await asExistingInstallation(parent);
+  await startAgentSession({ project: parent, provider: "codex", sessionId: "SESION-A" });
+  await startAgentSession({ project: parent, provider: "codex", sessionId: "SESION-B" });
+  const path = join(parent, ".Nilo", "runtime", "agents", "sessions", "SESION-B.json");
+  const latest = JSON.parse(await readFile(path, "utf8"));
+  await writeFile(path, JSON.stringify({ ...latest, started_at: "9999-01-01T00:00:00.000Z" }));
+  const report = await nextAction({ project: parent, sessionId: "SESION-A" });
+  assert.match(report.next.command, /--session-id SESION-A/);
+  for (const sessionId of [undefined, "DESCONOCIDA"]) {
+    const next = (await nextAction({ project: parent, sessionId })).next;
+    assert.doesNotMatch(JSON.stringify(next), /SESION-A|SESION-B/);
+    assert.match(JSON.stringify(next.prerequisites), /SessionStart/);
+    assert.equal(next.prerequisites[0].command, "nilo next --session-id SESSION");
+  }
+});
+
+test("next no convierte un almacén de sesiones o delegaciones corrupto en ausencia", async (t) => {
+  const data = await fixture("corrupt-agent-store");
+  t.after(data.cleanup);
+  const directories = ["sessions", "delegations"];
+  for (const directory of directories) {
+    const path = join(data.root, ".Nilo", "runtime", "agents", directory, "corrupt.json");
+    await mkdir(join(path, ".."), { recursive: true });
+    await writeFile(path, "{");
+    await assert.rejects(nextAction({ project: data.root }), /JSON|position|property/i);
+    await rm(path);
+  }
+});
 
 test("next nombra la unit reclamada, su claim y el comando exacto siguiente", async (t) => {
   const data = await fixture("reclamada"); t.after(data.cleanup);
@@ -244,7 +277,7 @@ test("en un proyecto vacío, next da el work:add del orchestrator con su sesión
 
   // La sesión del orchestrator la abre el hook de SessionStart (S1, 14.0.0), no un paso de next.
   await sessionHook({ project: root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "S-VACIO" } });
-  const payload = await nextAction({ project: root });
+  const payload = await nextAction({ project: root, sessionId: "S-VACIO" });
   assert.ok(Buffer.byteLength(JSON.stringify(payload)) < 4096, "el paso sigue cabiendo en un turno");
   assert.equal(payload.next.command, "nilo work:add --from PATH --session-id S-VACIO");
   assert.equal(payload.next.prerequisites, undefined, "la sesión ya existe: no hay nada que hacer antes");
@@ -274,7 +307,7 @@ test("con sólo una sesión ligada a una unit, next planifica con ella y llega a
   const sessionPath = join(harnessPaths(root).runtime, "agents", "sessions", `${session.session_id}.json`);
   await writeFile(sessionPath, JSON.stringify({ ...JSON.parse(await readFile(sessionPath, "utf8")), work_item_id: "UNIT-CERRADA" }), "utf8");
 
-  const { next } = await nextAction({ project: root });
+  const { next } = await nextAction({ project: root, sessionId: "SESION-LIGADA" });
   assert.equal(next.command, "nilo work:add --from PATH --session-id SESION-LIGADA");
   assert.equal(next.prerequisites, undefined, "la sesión ya existe: no hay que delegar ni reclamar nada antes");
   await cli([...rellenar(next.command), "--project", root]);
@@ -298,7 +331,8 @@ test("en AUDITING, next distingue un claim que nunca existió de uno vencido, y 
 
   // Sin delegación de auditor, el claim no es del orchestrator: primero se delega el bloque (#61; U1, 9.0.0).
   const block = (await blockOf(data.root, "UNIT-NEXT")).ref;
-  const sinClaim = (await nextAction({ project: data.root })).next;
+  const sessionId = await planningSession(data.root);
+  const sinClaim = (await nextAction({ project: data.root, sessionId })).next;
   assert.match(sinClaim.command, new RegExp(`^nilo delegation:add --session-id (?!SESSION)\\S+ --block ${block} --role auditor --agent-id ID `));
   assert.doesNotMatch(sinClaim.why, /venci/);
 
@@ -309,7 +343,7 @@ test("en AUDITING, next distingue un claim que nunca existió de uno vencido, y 
 
   const claimPath = join(harnessPaths(data.root).claims, "UNIT-NEXT.json");
   await writeFile(claimPath, JSON.stringify({ ...claim, expires_at: new Date(Date.now() - 1000).toISOString() }), "utf8");
-  const vencido = (await nextAction({ project: data.root })).next;
+  const vencido = (await nextAction({ project: data.root, sessionId })).next;
   assert.match(vencido.command, new RegExp(`^nilo delegation:add --session-id (?!SESSION)\\S+ --block ${block} --role auditor --agent-id aud-1 `));
   assert.match(vencido.why, /el claim del auditor aud-1 venció/);
 });
@@ -317,13 +351,13 @@ test("en AUDITING, next distingue un claim que nunca existió de uno vencido, y 
 test("el claim de un rol delegado lo toma el subagente: next delega primero y después lo nombra (#61)", async (t) => {
   const data = await fixture("claim-delegado", { code: true }); t.after(data.cleanup);
   await startCodeRun({ project: data.root, workItemId: "UNIT-NEXT" });
-  const sinDelegacion = (await nextAction({ project: data.root })).next;
+  const sinDelegacion = (await nextAction({ project: data.root, sessionId: await planningSession(data.root) })).next;
   assert.match(sinDelegacion.command, /^nilo delegation:add --session-id (?!SESSION)\S+ --id UNIT-NEXT --role developer --agent-id ID /);
   assert.equal(sinDelegacion.guide, "delegation-launch");
   assert.match(sinDelegacion.why, /DEVELOPING/, "conserva por qué toca este rol");
 
   await startAgentSession({ project: data.root, provider: "claude", sessionId: "S-61", supportsSubagents: true, workItemId: "UNIT-NEXT" });
-  assert.match((await nextAction({ project: data.root })).next.command, /--session-id S-61 /, "la sesión que ya existe");
+  assert.match((await nextAction({ project: data.root, sessionId: "S-61" })).next.command, /--session-id S-61 /, "la sesión que ya existe");
   const delegation = await createDelegation({ project: data.root, sessionId: "S-61", id: "UNIT-NEXT", role: "developer",
     agentId: "dev-61", objective: "Implementar la unit delegada" });
   const conDelegacion = (await nextAction({ project: data.root })).next;

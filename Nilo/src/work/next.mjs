@@ -538,8 +538,8 @@ function unitStep(item, roles, run, claim, context = {}) {
 }
 
 /** Abrir la sesión del orchestrator: la abre el hook de SessionStart de la integración. */
-const OPEN_SESSION = Object.freeze({ do: "Abrir la sesión del orchestrator", command: "nilo agents:integration --apply",
-  why: "la sesión del orchestrator la abre el hook de SessionStart de la integración: instálala y abre una sesión nueva" });
+const OPEN_SESSION = Object.freeze({ do: "Identificar la sesión del orchestrator", command: "nilo next --session-id SESSION",
+  why: "usa el id que entregó SessionStart; si no llegó, verifica integración y confianza de hooks y abre una sesión nueva" });
 
 /**
  * Lo que un comando de planificación exige: la sesión del orchestrator, que es
@@ -552,7 +552,7 @@ function sessionRoute(sessions) {
   return { session, identity: `--session-id ${session?.session_id ?? "SESSION"}`, prerequisites: session ? [] : [OPEN_SESSION] };
 }
 
-/** La sesión del orchestrator más reciente: la del hook de SessionStart de esta conversación. */
+/** De las sesiones filtradas por la identidad explícita, la del orchestrator. */
 function latestOrchestratorSession(sessions) {
   return sessions.filter((session) => session.default_role === "orchestrator")
     .sort((left, right) => String(right.started_at ?? "").localeCompare(String(left.started_at ?? "")))[0] ?? null;
@@ -679,15 +679,16 @@ function latestDelegation(delegations, matches) {
     .sort((left, right) => Date.parse(left.dispatched_at ?? 0) - Date.parse(right.dispatched_at ?? 0)).at(-1) ?? null;
 }
 
-/** La initiative que trabaja la última sesión del orchestrator, o null si esa sesión no trabaja ninguna. */
+/** La initiative de la sesión indicada, o null si no trabaja ninguna. */
 async function sessionFocus(root, sessions) {
   const latest = latestOrchestratorSession(sessions);
   const initiative = await sessionInitiative(root, latest);
   return initiative ? { initiative_id: initiative, session_id: latest.session_id } : null;
 }
 
-async function knownAgents(root) {
-  return { delegations: await listDelegations(root).catch(() => []), sessions: await listAgentSessions(root).catch(() => []) };
+async function knownAgents(root, sessionId) {
+  const sessions = await listAgentSessions(root);
+  return { delegations: await listDelegations(root), sessions: sessions.filter((session) => sessionId && session.session_id === sessionId) };
 }
 
 /**
@@ -1057,12 +1058,12 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     .filter((entry) => entry.initiative_id === EXPLORATION_INITIATIVE).map((entry) => entry.item.id)) : null;
   const startable = eligible.filter((item) => !phases.has(item.id) && (!exploring || exploring.has(item.id)));
 
-  // El foco es la initiative que trabaja la última sesión del orchestrator (#79):
+  // El foco es la initiative que trabaja la sesión indicada del orchestrator (#79):
   // sin él, `next` ordenaba todo el proyecto y ofrecía una unit de backlog
   // mientras la sesión trabajaba otra initiative. Dentro del foco, y después
   // fuera de él, la unit activa es la que alguien reclamó: es el único estado que
   // dice en qué se está trabajando, y sobrevive a cualquier compactación.
-  const agents = await knownAgents(root);
+  const agents = await knownAgents(root, sessionId);
   const focus = await sessionFocus(root, agents.sessions);
   const initiativeOf = new Map([...(await unitLocations(root)).values()].map((entry) => [entry.item.id, entry.initiative_id]));
   const inFocus = (item) => Boolean(focus) && initiativeOf.get(item.id) === focus.initiative_id;

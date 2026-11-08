@@ -136,7 +136,7 @@ if (!payload) {
     hookSpecificOutput: { hookEventName: event, additionalContext: [
       "<nilo-estado-no-disponible>",
       `Nilo no pudo recalcular el estado del proyecto: ${cause}.`,
-      "Lo que recuerdas del estado puede estar desfasado. No infieras el paso: ejecuta `nilo next` y, si vuelve a",
+      "Lo que recuerdas del estado puede estar desfasado. No infieras el paso: ejecuta `nilo next --session-id ID` con el id de tu sesión y, si vuelve a",
       "fallar, repórtalo con `nilo harness:feedback --kind bug` con esta causa.",
       "</nilo-estado-no-disponible>",
     ].join("\n") } }));

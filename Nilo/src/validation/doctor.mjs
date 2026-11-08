@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { join, resolve } from "node:path";
 import { scmFor } from "#core/scm";
 import { headId as snapshotHead } from "#core/snapshot";
+import { instructionBlockRange, managedContentMatches } from "#install/install";
 
 async function exists(path) {
   try {
@@ -41,12 +42,35 @@ function rootVersionControl(root) {
       + "git init, o nilo scm:use --provider none para medir con instantáneas de Nilo" };
 }
 
+async function instructionCheck(root) {
+  const path = join(root, "AGENTS.md");
+  let content;
+  try { content = await readFile(path); } catch (error) {
+    if (error.code === "ENOENT") return { id: "agents", status: "WARN", detail: `${path}: ausente` };
+    throw error;
+  }
+  let manifest;
+  try { manifest = JSON.parse(await readFile(join(root, ".Nilo", "manifest.json"), "utf8")); } catch (error) {
+    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+    return { id: "agents", status: "WARN", detail: `${path}: manifiesto ausente o inválido; adaptador no verificable` };
+  }
+  const entry = Array.isArray(manifest?.managed) ? manifest.managed.find((item) => item?.path === "AGENTS.md") : null;
+  if (!/^[a-f0-9]{64}$/.test(entry?.sha256 ?? "")) {
+    return { id: "agents", status: "WARN", detail: `${path}: manifiesto sin hash del adaptador; no verificable` };
+  }
+  const text = content.toString("utf8");
+  const range = instructionBlockRange(text);
+  const foreign = range && (text.slice(0, range.start) + text.slice(range.end)).trim();
+  return { id: "agents", status: "WARN", detail: managedContentMatches(entry, content)
+    ? `${path}: adaptador instalado; carga por el host no verificada${foreign ? "; instrucciones ajenas activas: revisa posibles conflictos" : ""}`
+    : `${path}: difiere del adaptador gestionado; procedencia y carga no verificadas` };
+}
+
 export async function doctor(project = ".") {
   const root = resolve(project);
   const checks = [];
   const configPath = join(root, ".Nilo", "config.json");
   const currentPath = join(root, ".Nilo", "CURRENT.json");
-  const agentsPath = join(root, "AGENTS.md");
   let config = null;
   if (await exists(configPath)) {
     try {
@@ -62,7 +86,12 @@ export async function doctor(project = ".") {
   checks.push({ id: "current", status: (await exists(currentPath)) ? "PASS" : "FAIL", detail: currentPath });
   // Las vistas humanas son derivadas y pueden no existir en una instalación
   // limpia; su ausencia no es corrupción del estado administrado.
-  checks.push({ id: "agents", status: (await exists(agentsPath)) ? "PASS" : "WARN", detail: agentsPath });
+  const instructions = await instructionCheck(root);
+  if (await exists(join(root, "AGENTS.override.md"))) {
+    instructions.detail += "; AGENTS.override.md en esta raíz puede desplazar AGENTS.md en Codex; revisa su contenido";
+  }
+  instructions.detail += "; instrucciones globales, anidadas y contexto previo no inspeccionados";
+  checks.push(instructions);
 
   if (await exists(configPath)) {
     try {

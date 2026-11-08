@@ -1393,7 +1393,7 @@ test("next lleva al auditor del bloque, sin aprovisionar nada", async (t) => {
   await entregar(data.root, documento.unit_id, ["src/feature.mjs"]);
   assert.equal((await readCodeRun(data.root, documento.unit_id)).state, "AUDITING");
   // La ronda ya soltó el claim del developer (H1): el paso es delegar el bloque a su auditor, que lo reclama (#61; U1, 9.0.0).
-  assert.match((await nextAction({ project: data.root })).next.command,
+  assert.match((await nextAction({ project: data.root, sessionId: await planningSession(data.root) })).next.command,
     new RegExp(`^nilo delegation:add --session-id (?!SESSION)\\S+ --block ${block} --role auditor `));
 
   // Un claim de developer que sigue vivo —de una versión anterior— se anuncia
@@ -1745,7 +1745,7 @@ test("una escalacion que exige decision no se abre al debugger hasta que la sesi
 
   // next lo anticipa: decide la sesión, sin delegación, sin claim y sin preguntar al propietario.
   const sessionId = await planningSession(data.root);
-  const paso1 = (await nextAction({ project: data.root })).next;
+  const paso1 = (await nextAction({ project: data.root, sessionId })).next;
   assert.equal(paso1.command, `nilo decision:record --id ${id} --session-id ${sessionId} --decision TEXT`);
   assert.match(paso1.why, /AMBIGUOUS_REQUIREMENT \(planner-decision\)/);
   assert.match(paso1.why, /CODE-RUN-DECISION-REQUIRED/);

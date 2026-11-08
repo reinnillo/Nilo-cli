@@ -82,7 +82,12 @@ test("roles:doctor exige las guías que next nombra, y upgrade las repone con pr
 
 test("upgrade adelgaza el adaptador de un proyecto ya montado", async (t) => {
   const data = await fixture("adaptador"); t.after(data.cleanup);
-  await writeFile(join(data.root, "CLAUDE.md"), `# Adaptador anterior\n\n${"texto largo de otra versión\n".repeat(300)}`, "utf8");
+  const original = await readFile(join(data.root, "CLAUDE.md"), "utf8");
+  const changed = `# Adaptador anterior\n\n${"texto largo de otra versión\n".repeat(300)}`;
+  await writeFile(join(data.root, "CLAUDE.md"), changed, "utf8");
+  await assert.rejects(applyUpgrade({ project: data.root, apply: true }), /gestionado fue modificado/);
+  assert.equal(await readFile(join(data.root, "CLAUDE.md"), "utf8"), changed);
+  await writeFile(join(data.root, "CLAUDE.md"), original, "utf8");
   await applyUpgrade({ project: data.root, apply: true });
   assert.equal(await readFile(join(data.root, "CLAUDE.md"), "utf8"), "@AGENTS.md\n");
   const adapter = await readFile(join(data.root, "AGENTS.md"), "utf8");

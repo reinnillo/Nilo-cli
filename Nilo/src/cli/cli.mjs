@@ -145,6 +145,7 @@ Uso:
     siguiente, calculado del estado persistido. Es la fuente de verdad del agente
     y reemplaza inferir el paso desde la documentacion. Una unit retenida por una
     pregunta del Human-Gate no se elige mientras haya otro trabajo.
+    --session-id identifica esta conversacion: sin el, next no atribuye una sesion historica ni su autoridad.
     --write-path anade el veredicto del gate de escritura para esa ruta (allow|deny), sin registrar nada; sin --agent-id, el del orchestrator.
     --compact (o NILO_AGENT=1) da el estado en JSON de una linea, sin ruta absoluta
     ni textos fijos (precedencia y politica de sesion). --full devuelve el payload completo.

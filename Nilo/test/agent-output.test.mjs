@@ -152,7 +152,7 @@ test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t)
   const guides = new Set();
   for (let step = 0; step < 30; step += 1) {
     if ((await getWorkItem(root, UNIT)).item.status === "DONE") break;
-    const payload = compact("next", await nextAction({ project: root }));
+    const payload = compact("next", await nextAction({ project: root, sessionId: session.session_id }));
     assert.ok(!payload.next.owner_decision, `next pidió una decisión del propietario: ${payload.next.command}`);
     const { name, flags } = flagsOf(payload.next.command);
     trail.push(name);

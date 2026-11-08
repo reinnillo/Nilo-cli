@@ -37,7 +37,7 @@ for (const risk of ["docs", "low", "medium"]) {
   test(`un bloque de riesgo ${risk} se cierra con su aceptación: next lo propone, la sesión lo cierra y nadie delega un auditor`, async (t) => {
     const { root, block, sessionId } = await bloque(t, risk);
     assert.equal((await blockAuditState(root, block)).closer, "acceptance");
-    const step = (await nextAction({ project: root })).next;
+    const step = (await nextAction({ project: root, sessionId })).next;
     assert.equal(step.command, `nilo code:block:accept --block ${block} --session-id ${sessionId}`);
     const head = gitIn(root, ["rev-parse", "HEAD"]);
     const result = await acceptBlock({ project: root, block, sessionId, runCommand: ejecuta() });
@@ -71,7 +71,7 @@ for (const risk of ["high", "critical"]) {
     await assert.rejects(acceptBlock({ project: root, block, sessionId, runCommand: ejecuta() }),
       new RegExp(`BLOCK-NEEDS-AUDITOR: ${block.replace("/", "\\/")} tiene units de riesgo alto \\(${UNIT} \\(${risk}\\)\\)`));
     await assert.rejects(claimBlock({ project: root, block, owner: "orchestrator", role: "orchestrator" }), /BLOCK-CLAIM-REFUSED/);
-    assert.match((await nextAction({ project: root })).next.command, new RegExp(`^nilo delegation:add --session-id \\S+ --block ${block.replace("/", "\\/")} --role auditor `));
+    assert.match((await nextAction({ project: root, sessionId })).next.command, new RegExp(`^nilo delegation:add --session-id \\S+ --block ${block.replace("/", "\\/")} --role auditor `));
     assert.equal((await readCodeRun(root, UNIT)).state, "AUDITING", "el rechazo no toca el run");
   });
 }

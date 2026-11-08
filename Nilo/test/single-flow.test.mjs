@@ -74,7 +74,7 @@ test("un pedido de una unit va del orchestrator al developer, a su aceptación, 
   await writeFile(join(root, "pedido.json"), JSON.stringify(pedido()), "utf8");
 
   // Sin units abiertas, el paso es del orchestrator con su sesión; desde 20.0.0 no hay vía del planner, ni para un árbol.
-  const first = (await nextAction({ project: root })).next;
+  const first = (await nextAction({ project: root, sessionId: SESSION })).next;
   assert.equal(first.command, `nilo work:add --from PATH --session-id ${SESSION}`);
   assert.equal(first.prerequisites, undefined);
   assert.ok(!(first.alternatives ?? []).some((command) => /planner|claim:planning/.test(command)), "ninguna alternativa delega al planner");
@@ -83,7 +83,7 @@ test("un pedido de una unit va del orchestrator al developer, a su aceptación, 
 
   const ejecutados = [];
   for (let paso = 0; paso < 20 && (await getWorkItem(root, unit.id)).item.status !== "DONE"; paso += 1) {
-    const { next } = await nextAction({ project: root });
+    const { next } = await nextAction({ project: root, sessionId: SESSION });
     ejecutados.push(next.command);
     await ejecutar(root, next.command);
   }
@@ -106,7 +106,7 @@ test("con despliegue autorizado, el pedido termina desplegado: commit, despliegu
 
   const ejecutados = [];
   for (let paso = 0; paso < 20; paso += 1) {
-    const { next } = await nextAction({ project: root });
+    const { next } = await nextAction({ project: root, sessionId: SESSION });
     if ((await getWorkItem(root, unit.id)).item.status === "DONE" && next?.command !== "nilo deploy") break;
     ejecutados.push(next.command);
     if (next.command === "nilo deploy") assert.equal((await runDeploy({ project: root })).status, "DEPLOYED");

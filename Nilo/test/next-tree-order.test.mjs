@@ -84,7 +84,7 @@ test("sin árboles marcados next no añade restructure al payload", async (t) =>
 
 // #79: next ofrecía una unit de backlog de otra initiative, anterior en el árbol,
 // mientras la sesión del orchestrator trabajaba otra por orden del propietario.
-test("next prioriza la initiative de la última sesión del orchestrator y sólo sale de ella cuando no tiene nada elegible", async (t) => {
+test("next prioriza la initiative de la sesión indicada y sólo sale de ella cuando no tiene nada elegible", async (t) => {
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
   const backlog = await addAuthorizedWorkItem({ project: root, ...unit("backlog", "un follow-up sin relación"), ...PHASE });
@@ -102,16 +102,17 @@ test("next prioriza la initiative de la última sesión del orchestrator y sólo
   assert.equal(libre.active.focus, undefined);
 
   await abrir({ sessionId: "sesion-marco", workItemId: marco.id });
-  const enFoco = await checkedNextAction({ project: root });
+  assert.equal((await checkedNextAction({ project: root })).active.unit_id, backlog.id, "sin identidad no adopta una sesión histórica");
+  const enFoco = await checkedNextAction({ project: root, sessionId: "sesion-marco" });
   assert.equal(enFoco.active.unit_id, marco.id);
   assert.deepEqual(enFoco.active.focus, { initiative_id: "upg-gastos-marco", session_id: "sesion-marco", outside: false });
   // Un claim vivo fuera del foco no se lo lleva.
   await claimWorkItem({ project: root, id: backlog.id, owner: "planner-otro", role: "orchestrator", ttlSeconds: 300 });
-  assert.equal((await checkedNextAction({ project: root })).active.unit_id, marco.id);
+  assert.equal((await checkedNextAction({ project: root, sessionId: "sesion-marco" })).active.unit_id, marco.id);
 
   // Sin nada elegible en el foco, sigue lo demás y lo dice.
   await updateWorkItem(root, marco.id, { status: "DONE" });
-  const fuera = await checkedNextAction({ project: root });
+  const fuera = await checkedNextAction({ project: root, sessionId: "sesion-marco" });
   assert.equal(fuera.active.unit_id, backlog.id);
   assert.equal(fuera.active.focus.outside, true);
 });

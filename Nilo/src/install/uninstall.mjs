@@ -1,6 +1,12 @@
 import { readFile, rm } from "node:fs/promises";
-import { sha256 } from "#core/json";
+import { sha256, writeTextAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, underRoot } from "#core/paths";
+import { instructionBlockHash, instructionBlockRange } from "#install/install";
+
+function withoutInstructionBlock(content) {
+  const range = instructionBlockRange(content);
+  return range ? content.slice(0, range.start) + content.slice(range.end) : null;
+}
 
 export async function planUninstall(project = ".") {
   const root = await resolveProject(project);
@@ -11,8 +17,15 @@ export async function planUninstall(project = ".") {
   for (const entry of manifest.managed ?? []) {
     const path = underRoot(root, entry.path);
     if (!(await exists(path))) actions.push({ path: entry.path, action: "missing" });
-    else if (sha256(await readFile(path)) === entry.sha256) actions.push({ path: entry.path, action: "remove" });
-    else actions.push({ path: entry.path, action: "preserve_modified" });
+    else {
+      const content = await readFile(path);
+      const mixed = ["AGENTS.md", "CLAUDE.md"].includes(entry.path) && withoutInstructionBlock(content.toString("utf8")) !== null;
+      if (mixed && entry.block_sha256 && instructionBlockHash(content) === entry.block_sha256) {
+        actions.push({ path: entry.path, action: "remove_block", sha256: sha256(content) });
+      } else if (sha256(content) !== entry.sha256) actions.push({ path: entry.path, action: "preserve_modified" });
+      else if (mixed) actions.push({ path: entry.path, action: "remove_block", sha256: entry.sha256 });
+      else actions.push({ path: entry.path, action: "remove" });
+    }
   }
   // El manifest se elimina al final sólo si no hay archivos modificados que dependan de su evidencia.
   actions.push({ path: ".Nilo/manifest.json", action: actions.some((entry) => entry.action === "preserve_modified") ? "preserve_manifest" : "remove_last" });
@@ -28,6 +41,13 @@ export async function uninstallGenerated({ project = ".", apply = false } = {}) 
     if (action.action === "remove") {
       await rm(underRoot(plan.root, action.path), { force: true });
       removed.push(action.path);
+    } else if (action.action === "remove_block") {
+      const path = underRoot(plan.root, action.path);
+      const content = await readFile(path, "utf8");
+      const remaining = withoutInstructionBlock(content);
+      if (sha256(content) !== action.sha256 || remaining === null) throw new Error(`${action.path} cambió durante uninstall; se conserva`);
+      await writeTextAtomic(path, remaining);
+      preserved.push(action.path);
     } else if (action.action.startsWith("preserve")) {
       preserved.push(action.path);
     }

@@ -1,8 +1,8 @@
 # Orchestrator — sesión principal, delegación y gate de cierre
 
 - Eres el `orchestrator` de esta sesión, de principio a fin; el propietario no tiene que pedírtelo. No lanzas un
-  agente orchestrator: tú coordinas y delegas. Nilo abre tu sesión al arrancar y te da su `--session-id`.
-- `nilo next` manda sobre qué toca ahora; ejecútalo también siempre que dudes. Cuando trae `guide`, léela
+  agente orchestrator: tú coordinas y delegas. Si el hook de SessionStart está activo y aprobado, Nilo abre tu sesión al arrancar y te da su `--session-id`; si no llegó, no la des por abierta.
+- `nilo next --session-id ID`, con el id de esta sesión, manda sobre qué toca ahora; ejecútalo cuando dudes. Cuando trae `guide`, léela
   antes de actuar: el procedimiento llega en ese momento, no antes.
 - Perfil vacío: lee `nilo guide human-gate`.
 - Delega lecturas grandes y consulta la memoria antes de leer ficheros enteros.

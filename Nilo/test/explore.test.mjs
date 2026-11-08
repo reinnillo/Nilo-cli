@@ -103,24 +103,24 @@ async function otherUnit(root, sessionId) {
 test("tras init, next sólo ofrece explorar hasta que haya informe, y con el informe vuelve el resto del trabajo", async (t) => {
   const { root, sessionId } = await exploringProject(t);
   const other = await otherUnit(root, sessionId);
-  const before = await nextAction({ project: root });
+  const before = await nextAction({ project: root, sessionId });
   assert.equal(before.next.command, `nilo explore --session-id ${sessionId}`, "lo primero es explorar");
   assert.equal(before.next.guide, "explore");
   assert.equal(before.active, null, "el resto del trabajo no se ofrece");
   assert.equal(before.exploration.required, true);
 
   const opened = await startExploration({ project: root, sessionId });
-  const exploring = await nextAction({ project: root });
+  const exploring = await nextAction({ project: root, sessionId });
   assert.ok(opened.explorers.some(({ unit }) => unit === exploring.active?.unit_id), "sólo se trabaja la exploración");
   assert.ok(!(exploring.launch?.units ?? []).some((entry) => entry.unit === other.id));
 
   await writeExplorationReport({ project: root });
-  const after = await nextAction({ project: root });
+  const after = await nextAction({ project: root, sessionId });
   assert.equal(after.exploration?.required, undefined, "con el informe deja de ser obligatoria");
   assert.deepEqual(after.exploration.report, { file: "EXPLORACION.md" });
   const offered = new Set([after.active?.unit_id, ...(after.launch?.units ?? []).map((entry) => entry.unit)]);
   assert.ok(offered.has(other.id) || [...offered].some((unit) => opened.explorers.some((entry) => entry.unit === unit)), "el trabajo vuelve al orden del árbol");
-  const order = await nextAction({ project: root });
+  const order = await nextAction({ project: root, sessionId });
   assert.ok(order.open_units >= opened.explorers.length + 2, "la exploración pendiente sigue en el plan, sin retener nada");
 });
 
@@ -129,12 +129,12 @@ test("en una instalación existente la exploración se propone sin bloquear, e i
   const config = join(root, ".Nilo", "config.json");
   const { exploration: _exploration, ...existing } = JSON.parse(await readFile(config, "utf8"));
   await writeFile(config, `${JSON.stringify(existing, null, 2)}\n`, "utf8");
-  const idle = await nextAction({ project: root });
+  const idle = await nextAction({ project: root, sessionId });
   assert.match(idle.next.command, /^nilo work:add --from PATH --session-id /, "el paso sigue siendo el pedido");
   assert.ok(idle.next.alternatives.includes(`nilo explore --session-id ${sessionId}`));
   assert.equal(idle.exploration.proposed, "nilo explore");
   const other = await otherUnit(root, sessionId);
-  assert.equal((await nextAction({ project: root })).active.unit_id, other.id, "no bloquea lo que está en curso");
+  assert.equal((await nextAction({ project: root, sessionId })).active.unit_id, other.id, "no bloquea lo que está en curso");
 
   const parent = await mkdtemp(join(tmpdir(), "nilo-explorar-init-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
