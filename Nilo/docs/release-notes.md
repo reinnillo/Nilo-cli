@@ -1,5 +1,40 @@
 # Notas de release
 
+## 21.2.0
+
+Agentes de otro proveedor: el orchestrator encarga una tarea concreta a la CLI de Claude, Codex o Gemini instalada en
+la máquina, con el permiso del propietario pedido una vez por initiative.
+
+**Encargar a otro proveedor.** Un subagente es siempre del proveedor de la sesión. Ahora, si en la máquina está la
+CLI de otro, el orchestrator puede encargarle una tarea en la que es mejor, como imágenes y trabajo visual a Codex.
+`nilo external:list` observa cuáles hay instaladas y su versión, en qué es buena cada una y si ya hay permiso en la
+initiative. `nilo external:run --session-id ID --initiative ID --provider P --task-file FICHERO [--write]` la lanza
+sin interacción: sólo desde la sesión del orchestrator, sólo otro proveedor (el suyo se delega con `delegation:add`)
+y sólo en la initiative de la sesión. La tarea va por stdin y en la línea de comandos sólo van argumentos fijos.
+Sin `--write` sólo lee; con `--write` trabaja en el `out/` de su run. Codex lo confina con su sandbox; en Claude y
+Gemini va instruido y el run lo dice. Devuelve su último mensaje y lo que produjo, y `.Nilo/runtime/external/<run>/`
+guarda el registro, la salida y el estado (`COMPLETED`, `FAILED`, `TIMED_OUT`). Llevar lo producido al proyecto es
+trabajo de una unit.
+
+**El permiso es de la initiative.** Usar otro proveedor gasta la cuenta del propietario en él. La primera vez en una
+initiative, Nilo añade la pregunta a su Human-Gate y el run falla con `EXTERNAL-CONSENT-PENDING` hasta que se
+responda. La pregunta no retiene ninguna unit: una pregunta del Human-Gate puede ahora no retener units (`retains:
+false`). «No autorizar» vale para toda la initiative; otra initiative lo vuelve a pedir, y el gate del proyecto no
+vale. Una CLI que no está instalada no se pregunta.
+
+**El proceso externo no orquesta.** Arranca en el proyecto y cargaría el adaptador y los hooks del orchestrator.
+Lleva `NILO_EXTERNAL_RUN` en su entorno: los hooks de sesión, contexto, autonomía y métricas de subagentes no actúan
+en él, y los de protección (write gate, git guard, claim, credenciales) sí. El adaptador le dice que siga sólo su
+instrucción.
+
+**Evidencia.** En Windows, un run real de Codex CLI 0.159.0 desde una sesión Claude y otro de Claude Code 2.1.319
+desde una sesión Codex pidieron el permiso, leyeron el proyecto y no abrieron ninguna sesión de orchestrator. Gemini
+no estaba instalado: su invocación sigue sin contrastar.
+
+**Al actualizar.** `upgrade --apply` instala la guía `external-agents` y reescribe el adaptador y los hooks
+generados. Hasta entonces `doctor` y `next` señalan la deriva de los hooks; en Codex hay que volver a aprobarlos en
+`/hooks`.
+
 ## 21.1.0
 
 Los issues abiertos (#90, #93, #95), arreglados en el módulo dueño de cada decisión y no en el caso reportado.

@@ -1,4 +1,4 @@
-# Nilo 21.1.0
+# Nilo 21.2.0
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 
@@ -377,6 +377,11 @@ separa lo verificado en un host real de lo simulado y lo pendiente.
 CLI, el almacén de instantáneas lleva su diario y los hooks se comparan con los que genera Nilo (#95): un agente
 que escribía con Edit en `.Nilo/runtime` o `.Nilo/config.json` recibe el comando que lo cambia, y un proyecto
 sin git necesita `upgrade --apply` para sembrar el diario de `.Nilo/scm`.
+
+21.2.0 deja que el orchestrator encargue una tarea concreta a la CLI de otro proveedor instalada en la máquina
+(Claude, Codex, Gemini) con `nilo external:run`, con el permiso del propietario pedido una vez por initiative en su
+Human-Gate y sin retener units. `upgrade --apply` instala la guía `external-agents` y actualiza el adaptador y los
+hooks: en Codex hay que volver a aprobarlos en `/hooks`.
 
 ## Distribución privada y actualizaciones
 
