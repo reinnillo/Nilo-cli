@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:nilo:schema:delegation-1.0.0",
   "type": "object",
-  "required": ["schema_version", "delegation_id", "session_id", "work_item_id", "from_role", "to_role", "agent_id", "mode", "objective", "status", "dispatched_at"],
+  "required": ["schema_version", "delegation_id", "session_id", "work_item_id", "from_role", "to_role", "agent_id", "mode", "objective", "status"],
   "properties": {
     "schema_version": { "const": "1.0.0" },
     "delegation_id": { "type": "string", "minLength": 3 },
     "session_id": { "type": "string", "minLength": 3 },
-    "work_item_id": { "type": "string", "minLength": 3 },
+    "work_item_id": { "type": ["string", "null"], "minLength": 3 },
     "from_role": { "const": "orchestrator" },
     "to_role": { "enum": ["architect", "planner", "explorer", "product-designer", "ui-ux", "developer", "auditor", "debugger", "hack", "security-adversary", "skill-curator", "frontend-developer", "plan-maintainer", "harness-maintainer"] },
     "agent_id": { "type": "string", "minLength": 1 },
@@ -21,7 +21,7 @@
       "additionalProperties": false,
       "required": ["tool", "arguments"],
       "properties": {
-        "tool": { "enum": ["Agent", "spawn_agent"] },
+        "tool": { "enum": ["Agent", "spawn_agent", "collaboration.spawn_agent"] },
         "arguments": { "type": "object" }
       }
     },
@@ -38,9 +38,16 @@
     },
     "thinking": { "type": ["string", "null"], "description": "hasta 13.x: el esfuerzo; desde 14.0.0 es effort" },
     "launch_contract": { "type": "object", "description": "hasta 13.x: el contrato de lanzamiento; desde 14.0.0 es launch" },
-    "status": { "enum": ["DISPATCHED", "COMPLETED", "BLOCKED", "FAILED"] },
+    "status": { "enum": ["PREPARED", "DISPATCHED", "COMPLETED", "BLOCKED", "FAILED"] },
+    "prepared_at": { "type": "string", "format": "date-time" },
+    "runtime_agent_id": { "type": "string", "minLength": 1 },
+    "launch_evidence": { "type": "object" },
     "evidence": { "type": "array", "items": { "type": "string" } },
     "dispatched_at": { "type": "string", "format": "date-time" },
     "completed_at": { "type": "string", "format": "date-time" }
-  }
+  },
+  "allOf": [
+    { "if": { "properties": { "status": { "const": "PREPARED" } }, "required": ["status"] }, "then": { "required": ["prepared_at"] } },
+    { "if": { "properties": { "status": { "const": "DISPATCHED" } }, "required": ["status"] }, "then": { "required": ["dispatched_at"] } }
+  ]
 }

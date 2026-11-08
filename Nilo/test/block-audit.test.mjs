@@ -8,7 +8,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { unitFile } from "#work/unit-ref";
 import { claimBlock, claimWorkItem, listClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
-import { createDelegation, startAgentSession } from "#agents/agents";
+import { createDelegation, startAgentSession } from "./support/simulated-delegation.mjs";
 import { completeUnitDelegations } from "#agents/delegation-store";
 import { developerBrief, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { nextAction } from "#work/next";
@@ -19,7 +19,7 @@ import { blockAuditState } from "#work/block-state";
 import { auditCategories, auditValidationPlan } from "#quality/audit-validations";
 import { createFinding, listFindings, resolveFinding, verifyFindings } from "#governance/findings";
 import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, delegar, ejecuta, gitIn } from "./support/code-cycle.mjs";
-import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, planningSession } from "./support/planning.mjs";
 import { createBaseSnapshot } from "#core/snapshot";
 import { scmFor } from "#core/scm";
 
@@ -181,7 +181,7 @@ test("un auditor no toma una unit de código sola: el error da el comando del bl
   }
   assert.deepEqual(await listClaims(root), []);
   // Tampoco se delega sola: el subagente no podría reclamarla.
-  const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true, workItemId: units[0] });
+  const session = await startAgentSession({ project: root, provider: "claude", workItemId: units[0] });
   await assert.rejects(createDelegation({ project: root, sessionId: session.session_id, id: units[0], role: "auditor", agentId: AUDITOR,
     objective: "Auditar la unit sola" }),
   new RegExp(`DELEGATION-AUDIT-BY-BLOCK: .*nilo delegation:add --session-id ${session.session_id} --block ${BLOCK.replace("/", ".")} --role auditor`));
@@ -189,7 +189,7 @@ test("un auditor no toma una unit de código sola: el error da el comando del bl
 
 test("la delegación del bloque cubre sus units, pide reclamar el bloque y se completa al cerrar la última", async (t) => {
   const { root, units } = await bloque(t, "delegacion-bloque");
-  const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true, workItemId: units[0] });
+  const session = await startAgentSession({ project: root, provider: "claude", workItemId: units[0] });
   const objective = "Auditar el bloque entero contra la unión de write-sets";
   await assert.rejects(createDelegation({ project: root, sessionId: session.session_id, block: BLOCK, role: "developer", agentId: "dev-a",
     objective }), /DELEGATION-BLOCK-ROLE/);
@@ -218,7 +218,7 @@ test("la delegación del bloque cubre sus units, pide reclamar el bloque y se co
 
 /** La delegación del bloque y su claim, como los tomaría el subagente auditor. */
 async function auditorDelBloque(root, units, auditor = AUDITOR) {
-  const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true, workItemId: units[0] });
+  const session = await startAgentSession({ project: root, provider: "claude", workItemId: units[0] });
   const delegacion = await createDelegation({ project: root, sessionId: session.session_id, block: BLOCK, role: "auditor", agentId: auditor,
     objective: "Auditar el bloque entero contra la unión de write-sets" });
   const claim = await claimBlock({ project: root, block: BLOCK, owner: auditor, role: "auditor" });
@@ -503,7 +503,7 @@ function conductor(root, units, session, { fallan = [] } = {}) {
 test("next conduce un bloque de principio a fin: lo entregado espera a la culpable, un auditor audita el bloque y las tres cierran", async (t) => {
   const { root, units } = await bloque(t, "next-bloque", { risk: "high" });
   const [, b] = units;
-  const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true, workItemId: units[0] });
+  const session = await startAgentSession({ project: root, provider: "claude", workItemId: units[0] });
   const ejecutar = conductor(root, units, session, { fallan: [b] });
   const pasos = [];
   for (let paso = 0; paso < 80; paso += 1) {
@@ -569,7 +569,7 @@ async function auditarConSuite(root, units, ejecutor) {
 }
 
 async function debuggerDelBloque(root, units, agent = "dbg-bloque") {
-  const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true, workItemId: units[0] });
+  const session = await startAgentSession({ project: root, provider: "claude", workItemId: units[0] });
   const delegacion = await createDelegation({ project: root, sessionId: session.session_id, block: BLOCK, role: "debugger", agentId: agent,
     objective: "Diagnosticar la suite del bloque" });
   const claim = await claimBlock({ project: root, block: BLOCK, owner: agent, role: "debugger" });
@@ -617,7 +617,7 @@ test("si la suite falla con el bloque entero, queda BLOCKED sin gastar ronda y e
   assert.equal(estado.ready, "debug");
   assert.deepEqual(estado.suite_failures, [{ id: "suite", category: "unit", command: SUITE, exit_code: 1 }]);
   assert.deepEqual(await claimsDelBloque(root), [], "el auditor soltó el bloque");
-  assert.match((await nextAction({ project: root })).next.command, new RegExp(`^nilo delegation:add .*--block ${BLOCK} --role debugger `));
+  assert.match((await nextAction({ project: root, sessionId: await planningSession(root) })).next.command, new RegExp(`^nilo delegation:add .*--block ${BLOCK} --role debugger `));
   await assert.rejects(auditarConSuite(root, units, ejecutorDeSuite([SUITE])), /BLOCK-AWAITS-DIAGNOSIS/);
 
   const debuggerActor = await debuggerDelBloque(root, units);
@@ -908,7 +908,6 @@ async function conPreexistente(t, name) {
 async function segundoBloque(root, fallan) {
   const { acceptBlock } = await import("#execution/block-audit");
   const { blockOf } = await import("#work/blocks");
-  const { planningSession } = await import("./support/planning.mjs");
   await mkdir(join(root, "src", "d"), { recursive: true });
   const nueva = codeUnit("d");
   const item = await addAuthorizedWorkItem({ project: root, goal: "Construir el helper d en otro bloque del proyecto", kind: "code", risk: "medium",
@@ -952,7 +951,7 @@ test("S2: con el seguimiento cerrado ya no se cita, y una validación que nadie 
   const { root, units, seguimiento } = await conPreexistente(t, "cita-cerrada");
   // La otra validación rota no la cubre ningún preexisting: no hay qué citar.
   const otro = await segundoBloque(root, [SUITE, INTEGRACION]);
-  assert.match((await nextAction({ project: root })).next.command, new RegExp(`^nilo delegation:add .*--block ${otro.block} --role debugger `));
+  assert.match((await nextAction({ project: root, sessionId: otro.sessionId })).next.command, new RegExp(`^nilo delegation:add .*--block ${otro.block} --role debugger `));
   await assert.rejects(diagnoseBlock({ project: root, block: otro.block, cite: BLOCK, sessionId: otro.sessionId }), /BLOCK-DIAGNOSIS-CITE-INVALID: .*no hay nada que citar/);
 
   // Cerrado el seguimiento (finding enlazado a la unit que lo arregla), ni siquiera la misma validación se cita.

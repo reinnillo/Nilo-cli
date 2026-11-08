@@ -7,7 +7,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { readJson } from "#core/json";
 import { unitFile } from "#work/unit-ref";
-import { createDelegation, startAgentSession } from "#agents/agents";
+import { createDelegation, startAgentSession } from "./support/simulated-delegation.mjs";
 import { claimWorkItem } from "#work/claims";
 import { opusCapacity } from "#agents/opus-cap";
 import { validateProject } from "#validation/validate";
@@ -39,11 +39,11 @@ async function proyecto(t, limit) {
     units[letra] = (await addAuthorizedWorkItem({ project: root, id: unit.id, goal: `Pantalla ${letra} del agente UI/UX`, kind: "code", risk,
       readSet: [area], writeSet: [area], acceptance: unit.acceptance.checks, tests: [unit.acceptance.test_command], codeUnit: unit, assignedRole: "ui-ux" })).id;
   }
-  const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true });
+  const session = await startAgentSession({ project: root, provider: "claude" });
   const delegar = (letra, agentId = `ui-${letra}`) => createDelegation({ project: root, sessionId: session.session_id, id: units[letra], role: "ui-ux",
     agentId, mode: "sequential", objective: "Diseñar e implementar la pantalla de la unit." });
   const reclamar = (letra, owner = `ui-${letra}`) => claimWorkItem({ project: root, id: units[letra], owner, role: "ui-ux", ttlSeconds: 900 });
-  return { root, units, delegar, reclamar };
+  return { root, units, delegar, reclamar, sessionId: session.session_id };
 }
 
 test("con el tope lleno, delegation:add rechaza otro Opus nombrando a los vivos; uno en Sonnet o volver a uno vivo sí entra", async (t) => {
@@ -56,7 +56,7 @@ test("con el tope lleno, delegation:add rechaza otro Opus nombrando a los vivos;
   assert.equal((await data.delegar("a")).model, "opus", "volver a delegar a un subagente vivo no suma otro");
 
   // next no propone la delegación que se rechazaría: la deja esperando con su motivo.
-  const payload = await nextAction({ project: data.root });
+  const payload = await nextAction({ project: data.root, sessionId: data.sessionId });
   assert.equal(emittedCommands(payload).some((command) => /delegation:add .*--id UI-C /.test(command)), false);
   const espera = payload.launch?.waiting?.find((entry) => entry.unit === data.units.c) ?? (payload.next.capped ? payload.next : null);
   assert.ok(espera, JSON.stringify(payload.next));

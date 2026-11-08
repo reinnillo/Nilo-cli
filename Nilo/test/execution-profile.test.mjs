@@ -5,7 +5,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { createDelegation, startAgentSession } from "#agents/agents";
+import { createDelegation, startAgentSession, declareSubagentCapability } from "#agents/agents";
+import { completeDelegation, confirmDelegationLaunch } from "#agents/delegation-store";
 import { providerRoleProfile } from "#agents/roles";
 import { getWorkItem } from "#work/work-items";
 import { assertExecutionProfile, deriveExecutionProfile, isTestPath, moduleOf, resolveExecutionRoute } from "#work/execution-profile";
@@ -36,7 +37,8 @@ const unitInput = (root, id, { scope, executionProfile, risk = "medium" } = {}) 
 });
 
 async function delegateDeveloper(root, id, provider = "claude") {
-  const session = await startAgentSession({ project: root, provider, sessionId: `s-${provider}-${id.toLowerCase()}`, supportsSubagents: true, workItemId: id });
+  const session = await startAgentSession({ project: root, provider, sessionId: `s-${provider}-${id.toLowerCase()}`, workItemId: id });
+  await declareSubagentCapability({ project: root, sessionId: session.session_id, state: "reported_available", runtime: provider === "claude" ? "claude-code" : "collaboration", evidence: ["Superficie simulada en la prueba"] });
   return createDelegation({ project: root, sessionId: session.session_id, id, role: "developer", agentId: `dev-${id}`, mode: "sequential",
     objective: "Implementar la unit segun su perfil de ejecucion." });
 }
@@ -191,10 +193,11 @@ test("una unit de codigo anterior al perfil se enruta a control hasta que un pla
   const before = await delegateDeveloper(data.root, "LEGACY-UNIT");
   assert.equal(before.model, "sonnet", "el modelo es del rol (M1, 20.0.0): la ruta conservadora no lo sube");
   assert.equal(before.routing.source, "legacy-conservative");
+  await completeDelegation({ project: data.root, delegationId: before.delegation_id, outcome: "BLOCKED", evidence: ["El host simulado no lanzó la delegación"] });
 
   await updateAuthorizedUnit({ project: data.root, id: "LEGACY-UNIT", spec: { execution_profile: FIXTURE_EXECUTION_PROFILE }, reason: "El planner declara el perfil de una unit anterior" });
   const after = await delegateDeveloper(data.root, "LEGACY-UNIT", "codex");
-  assert.equal(after.model, "gpt-5.6-terra");
+  assert.equal(after.model, null);
   assert.equal(after.routing.source, "declared");
 });
 
@@ -321,12 +324,13 @@ test("una unit con perfil 1.0.0 en disco sigue en control hasta que un planner l
   const before = await delegateDeveloper(data.root, "V10-UNIT");
   assert.equal(before.model, "sonnet");
   assert.equal(before.routing.source, "declared");
+  await completeDelegation({ project: data.root, delegationId: before.delegation_id, outcome: "BLOCKED", evidence: ["El host simulado no lanzó la delegación"] });
 
   await updateAuthorizedUnit({ project: data.root, id: "V10-UNIT", spec: { execution_profile: FIXTURE_EXECUTION_PROFILE }, reason: "El planner declara el perfil de una unit anterior" });
   const declared = (await getWorkItem(data.root, "V10-UNIT")).item;
   assert.equal(declared.execution_profile.schema_version, "1.1.0");
   assert.equal(declared.execution_profile.route, "execution");
-  assert.equal((await delegateDeveloper(data.root, "V10-UNIT", "codex")).model, "gpt-5.6-terra");
+  assert.equal((await delegateDeveloper(data.root, "V10-UNIT", "codex")).model, null);
 });
 
 test("un perfil 1.1.0 editado a mano sigue rechazado", async (t) => {
@@ -362,12 +366,18 @@ test("el lanzamiento nombra siempre el perfil nativo y no pasa model ni effort: 
   await addAuthorizedWorkItem(unitInput(data.root, "NATIVE-CTRL", { executionProfile: { ...FIXTURE_EXECUTION_PROFILE, ambiguity: "high" } }));
   const basica = (await delegateDeveloper(data.root, "NATIVE-BASIC")).launch;
   assert.equal(basica.tool, "Agent");
-  assert.deepEqual(basica.arguments, { subagent_type: "nilo-developer" });
+  assert.equal(basica.arguments.subagent_type, "nilo-developer");
+  assert.ok(basica.arguments.prompt && basica.arguments.description);
+  assert.equal(basica.arguments.model, undefined);
   const control = (await delegateDeveloper(data.root, "NATIVE-CTRL")).launch;
-  assert.deepEqual(control.arguments, { subagent_type: "nilo-developer" }, "el frontmatter fija Sonnet medium para las dos rutas");
-  // Codex no tiene perfiles nativos: recibe siempre modelo y esfuerzo.
-  assert.deepEqual((await delegateDeveloper(data.root, "NATIVE-BASIC", "codex")).launch.arguments,
-    { model: "gpt-5.6-terra", reasoning_effort: "medium" });
+  assert.equal(control.arguments.subagent_type, "nilo-developer");
+  assert.equal(control.arguments.model, undefined, "el frontmatter fija Sonnet medium para las dos rutas");
+  // La superficie observada de colaboración hereda el modelo, salvo autorización explícita para cambiarlo.
+  await addAuthorizedWorkItem(unitInput(data.root, "NATIVE-CODEX"));
+  const codex = (await delegateDeveloper(data.root, "NATIVE-CODEX", "codex")).launch.arguments;
+  assert.ok(codex.task_name && codex.message);
+  assert.equal(codex.model, undefined);
+  assert.equal(codex.reasoning_effort, undefined);
   // Sin el perfil nativo no hay a quién lanzar: se repone, no se cae a general-purpose.
   await rm(join(data.root, ".claude", "agents", "nilo-developer.md"));
   await addAuthorizedWorkItem(unitInput(data.root, "NATIVE-MISS"));
@@ -381,11 +391,15 @@ test("una unit de código del agente UI/UX se delega, se reclama y abre su ciclo
   await addAuthorizedWorkItem({ ...unitInput(data.root, "UI-UNIT"), assignedRole: "ui-ux" });
   const { item } = await getWorkItem(data.root, "UI-UNIT");
   assert.deepEqual([item.kind, item.assigned_role, item.execution_profile.route], ["code", "ui-ux", "execution"]);
-  const session = await startAgentSession({ project: data.root, provider: "claude", sessionId: "s-ui", supportsSubagents: true, workItemId: "UI-UNIT" });
+  const session = await startAgentSession({ project: data.root, provider: "claude", sessionId: "s-ui", workItemId: "UI-UNIT" });
+  await declareSubagentCapability({ project: data.root, sessionId: session.session_id, state: "reported_available", runtime: "claude-code", evidence: ["Superficie simulada en la prueba"] });
   const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id: "UI-UNIT", role: "ui-ux", agentId: "ui-1",
     mode: "sequential", objective: "Diseñar e implementar la pantalla de la unit." });
   assert.deepEqual([delegation.model, delegation.effort], ["opus", "high"], "el agente UI/UX trabaja en Opus high");
-  assert.deepEqual(delegation.launch, { tool: "Agent", arguments: { subagent_type: "nilo-ui-ux" } });
+  assert.equal(delegation.launch.tool, "Agent");
+  assert.equal(delegation.launch.arguments.subagent_type, "nilo-ui-ux");
+  assert.equal(delegation.launch.arguments.prompt, delegation.launch_prompt);
+  await confirmDelegationLaunch({ project: data.root, delegationId: delegation.delegation_id, sessionId: session.session_id, runtimeAgentId: "simulated-ui-agent" });
   assert.match(delegation.launch_prompt, /^Eres el ui-ux de la unit UI-UNIT\. Prompt: `\.Nilo\/prompts\/ui-ux\.md`\..*--role ui-ux/);
   const { startCodeRun } = await import("#execution/code-run");
   const { claimWorkItem } = await import("#work/claims");

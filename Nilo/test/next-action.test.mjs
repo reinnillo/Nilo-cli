@@ -16,7 +16,8 @@ import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { checkCliCommand, runCli } from "#cli/cli";
 import { qualityDoctor } from "#quality/quality-doctor";
 import { addAuthorizedWorkItem, asExistingInstallation, planningSession } from "./support/planning.mjs";
-import { createDelegation, sessionHook, startAgentSession } from "#agents/agents";
+import { sessionHook } from "#agents/agents";
+import { createDelegation, startAgentSession } from "./support/simulated-delegation.mjs";
 
 const CODE_UNIT = Object.freeze({
   id: "UNIT-NEXT", title: "Anadir el helper de rutas",
@@ -303,7 +304,7 @@ test("con sólo una sesión ligada a una unit, next planifica con ella y llega a
       phase_exit_criteria: "El análisis está revisado", block_scope: ["docs/**"],
       block_title: TEXTOS["block-title"] } }), "utf8");
   // La sesión quedó ligada a una unit que ya se cerró.
-  const session = await startAgentSession({ project: root, provider: "codex", sessionId: "SESION-LIGADA", supportsSubagents: true });
+  const session = await startAgentSession({ project: root, provider: "codex", sessionId: "SESION-LIGADA" });
   const sessionPath = join(harnessPaths(root).runtime, "agents", "sessions", `${session.session_id}.json`);
   await writeFile(sessionPath, JSON.stringify({ ...JSON.parse(await readFile(sessionPath, "utf8")), work_item_id: "UNIT-CERRADA" }), "utf8");
 
@@ -356,7 +357,7 @@ test("el claim de un rol delegado lo toma el subagente: next delega primero y de
   assert.equal(sinDelegacion.guide, "delegation-launch");
   assert.match(sinDelegacion.why, /DEVELOPING/, "conserva por qué toca este rol");
 
-  await startAgentSession({ project: data.root, provider: "claude", sessionId: "S-61", supportsSubagents: true, workItemId: "UNIT-NEXT" });
+  await startAgentSession({ project: data.root, provider: "claude", sessionId: "S-61", workItemId: "UNIT-NEXT" });
   assert.match((await nextAction({ project: data.root, sessionId: "S-61" })).next.command, /--session-id S-61 /, "la sesión que ya existe");
   const delegation = await createDelegation({ project: data.root, sessionId: "S-61", id: "UNIT-NEXT", role: "developer",
     agentId: "dev-61", objective: "Implementar la unit delegada" });
@@ -375,7 +376,9 @@ test("un rol sin asignar no pasa por delegation:add y uno asignado sí (#61)", a
   const general = (await nextAction({ project: data.root })).next;
   assert.equal(general.command, "nilo claim --id UNIT-NEXT --owner OWNER --role ROLE");
   const designer = await fixture("claim-designer", { assignedRole: "ui-ux" }); t.after(designer.cleanup);
-  assert.match((await nextAction({ project: designer.root })).next.command, /^nilo delegation:add .*--role ui-ux /);
+  assert.match((await nextAction({ project: designer.root, sessionId: await planningSession(designer.root) })).next.command, /^nilo delegation:add .*--role ui-ux /);
+  // Sin una sesión identificada no hay a quién atribuir la capacidad de delegar: next pide identificarla.
+  assert.equal((await nextAction({ project: designer.root })).next.command, "nilo next --session-id SESSION");
 });
 
 test("la comprobación de parseo rechaza lo que la CLI no acepta, sin ejecutar nada", () => {

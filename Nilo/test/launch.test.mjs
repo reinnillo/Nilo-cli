@@ -98,7 +98,7 @@ test("L4: el lote es de la fase abierta, y lo que pisa, depende o espera al prop
   assert.notEqual(lote.phase, antes.phase);
   assert.deepEqual(ids(lote.units), ["UNIT-A", "UNIT-B"]);
   assert.deepEqual(lote.units.map((entry) => entry.prepare), ["nilo code:run:start --id UNIT-A", "nilo code:run:start --id UNIT-B"]);
-  assert.match(lote.units[0].command, /^nilo delegation:add --session-id \S+ --id UNIT-A --role developer /);
+  assert.equal(lote.units[0].command, "nilo next --session-id SESSION", "sin sesión identificada no inventa un lanzamiento");
   assert.deepEqual(lote.waiting, [
     { unit: "UNIT-C", reason: "reservation", with: "UNIT-A" },
     { unit: "UNIT-D", reason: "depends_on", on: ["UNIT-B"] },

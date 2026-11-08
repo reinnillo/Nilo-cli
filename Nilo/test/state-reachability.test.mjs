@@ -14,7 +14,7 @@ import { unitStatusForRunState } from "#execution/code-run-status";
 import { sendFeedback } from "#runtime/harness-feedback";
 import { ROLE_IDS } from "#agents/roles";
 import { isOpenStatus } from "#work/unit-states";
-import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, planningSession } from "./support/planning.mjs";
 import { ACTORS, DIAGNOSIS, DISCOVERY_L5, RETEST_L5, UNIT, auditar, claimHeredado, claimVivo, delegar, ejecutar, entregar,
   agotarRondas, parsear, proyecto, reclamar, soltar, vencer } from "./support/code-cycle.mjs";
 
@@ -151,7 +151,7 @@ async function seguirNext(root, label, maxSteps = 40) {
   for (let step = 0; step < maxSteps; step += 1) {
     const { item } = await getWorkItem(root, UNIT);
     if (item.status === "DONE") return concluir("DONE");
-    const payload = await nextAction({ project: root });
+    const payload = await nextAction({ project: root, sessionId: await planningSession(root) });
     if (payload.blockers.some((entry) => entry.code === "NO-PATH-TO-DONE")) return concluir("NO-PATH-TO-DONE", { next: payload.next });
     if (payload.next.owner_decision) return concluir("OWNER-DECISION", { next: payload.next });
     // H1 (9.0.0): las pruebas corren en el host; ningún camino de next manda a aprovisionar.
@@ -290,7 +290,7 @@ test("un estado que ninguna regla reconoce publica NO-PATH-TO-DONE con el feedba
   const run = JSON.parse(await readFile(path, "utf8"));
   await writeFile(path, JSON.stringify({ ...run, state: "PENDING" }), "utf8");
 
-  const payload = await nextAction({ project: root });
+  const payload = await nextAction({ project: root, sessionId: await planningSession(root) });
   const blocker = payload.blockers.find((entry) => entry.code === "NO-PATH-TO-DONE");
   assert.ok(blocker, JSON.stringify(payload.next));
   assert.equal(blocker.unit_id, UNIT);

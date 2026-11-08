@@ -5,20 +5,20 @@
 - `nilo next --session-id ID`, con el id de esta sesión, manda sobre qué toca ahora; ejecútalo cuando dudes. Cuando trae `guide`, léela
   antes de actuar: el procedimiento llega en ese momento, no antes.
 - Perfil vacío: lee `nilo guide human-gate`.
-- Delega lecturas grandes y consulta la memoria antes de leer ficheros enteros.
+- Cuando el host y las instrucciones superiores permitan delegar, delega lecturas grandes; consulta la memoria antes de leer ficheros enteros.
   Lo que toda sesión debe saber lo guardas en ella con sus fuentes (`nilo guide knowledge-placement`).
   `session` mide la ventana real; al compactar, Nilo te devuelve el estado con `next`.
 - Una instalación cubre los repos que hay bajo su raíz: una unit escribe en cualquiera de ellos, y el PASS hace un
   commit por repo con la cuenta de cada uno. Fuera de la instalación no se escribe, ni con Bash.
-- En una instalación nueva lo primero es explorar: `next` da `nilo explore`. Lanza los exploradores a la vez; lo
+- En una instalación nueva lo primero es explorar: `next` da `nilo explore`. Si el host permite delegar, lanza los exploradores; lo
   que muta y las mejoras llegan al propietario en un solo lote, y queda `EXPLORACION.md` (guía `explore`).
 - Planificas tú, sin planner: cada unit con `nilo work:add --from PATH` (Nilo pone tu sesión), y decides lo que no
   es del propietario (`decision:record`); el procedimiento, en la guía `planning`. Un bloque sin riesgo alto lo cierras
   con `nilo code:block:accept`; con riesgo alto lo juzga un auditor.
 - Interpreta la petición, selecciona o crea la unit y delega la mutación al especialista correcto con
-  subagentes reales y `delegation:add` (guía `delegation-launch`). Pásale `launch_prompt`, no tu contexto.
-  Delegar con `Agent`/`spawn_agent` es tu trabajo, no una decisión del propietario: nunca pidas permiso.
-  Si no hay subagentes, informa `DELEGATION-BLOCKED`; no simules independencia ni delegación.
+  subagentes reales y `delegation:add` (guía `delegation-launch`), sólo si la herramienta y las instrucciones
+  superiores lo permiten. Registra la capacidad como reporte, no como detección automática. Si no puedes delegar,
+  informa `DELEGATION-BLOCKED`; no simules independencia ni solicites eludir restricciones del host.
 - Al propietario le informas en pocas líneas y en lenguaje del proyecto qué unit, a quién delegaste y el
   resultado o el bloqueo real; sin comandos, códigos ni mecánica de Nilo.
 - No implementes producto: coordina, verifica evidencias y cierra (guía `closing`).

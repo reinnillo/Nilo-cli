@@ -384,6 +384,8 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
         + "cada una y las validaciones del proyecto, sin auditor; un FAIL devuelve sólo la culpable a su developer y, con todas en PASS, "
         + "hace un commit por unit y las cierra; la aceptación corre en el host" };
   }
+  const pending = preparedDelegationStep(delegations, sessions, (entry) => entry.block === state.block && entry.to_role === "auditor");
+  if (pending) return pending;
   if (live && (claim.role !== "auditor" || claim.block !== state.block)) {
     return releaseFor(item.id, claim, `el auditor del bloque ${state.block}`, `toca auditar el bloque entero y el claim vivo de ${claim.role} lo bloquea`);
   }
@@ -405,6 +407,8 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
       why: `para auditar el bloque entero; lo ejecuta el subagente ${delegation.agent_id}, no el orchestrator; si no está en marcha, relánzalo con su launch_prompt` };
   }
   const session = orchestratorSession(sessions, item.id, initiative);
+  const capability = capabilityStep(session);
+  if (capability) return capability;
   // Un claim vencido y uno que nunca existió piden lo mismo, pero no dicen lo
   // mismo: el vencido nombra al auditor que lo tenía, y se le vuelve a delegar.
   const vencido = expired?.role === "auditor" ? expired.owner : null;
@@ -422,6 +426,8 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
  * veredicto lo aplica la siguiente auditoría.
  */
 function blockDebugStep(item, claim, state, { delegations = [], sessions = [], initiative = null } = {}) {
+  const pending = preparedDelegationStep(delegations, sessions, (entry) => entry.block === state.block && entry.to_role === "debugger");
+  if (pending) return pending;
   const failures = (state.suite_failures ?? []).map((entry) => `${entry.id} (exit ${entry.exit_code})`).join(", ");
   const live = claim && !claim.expired;
   if (live && (claim.role !== "debugger" || claim.block !== state.block)) {
@@ -455,6 +461,8 @@ function blockDebugStep(item, claim, state, { delegations = [], sessions = [], i
         + `Ahora: ${outputs(state.citations.failures)}. Entonces: ${outputs(citable.failures)}. Si es la misma falla, cítala: no se lanza `
         + `otro debugger ni se abre otro seguimiento; si no, el debugger la diagnostica: ${delegate}` };
   }
+  const capability = capabilityStep(session);
+  if (capability) return capability;
   return { do: `Delegar al debugger la suite del bloque ${state.block}`,
     command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --block ${state.block} --role debugger --agent-id ID `
       + "--objective TEXT",
@@ -706,10 +714,32 @@ function orchestratorSession(sessions, unitId, initiative = null) {
     ?? orchestrators.find((entry) => !entry.work_item_id && entry.planning_context === undefined) ?? null;
 }
 
+function preparedDelegationStep(delegations, sessions, matches) {
+  const ids = new Set(sessions.filter((session) => session.default_role === "orchestrator").map((session) => session.session_id));
+  const pending = delegations.find((entry) => entry.status === "PREPARED" && matches(entry));
+  if (!pending) return null;
+  return { do: "Resolver la delegación preparada", command: "nilo delegation:list",
+    why: ids.has(pending.session_id)
+      ? `la delegación ${pending.delegation_id} está preparada, no confirmada; revisa launch y confirma la respuesta del host o ciérrala como bloqueada`
+      : `la delegación ${pending.delegation_id} de otra sesión sigue preparada; no crees otra hasta resolverla` };
+}
+
+function capabilityStep(session) {
+  if (!session) return OPEN_SESSION;
+  const capability = session.subagent_capability;
+  if (capability?.state === "reported_available" && capability.runtime) return null;
+  if (capability?.state === "unavailable") return { do: "Informar el bloqueo de delegación", command: "nilo session:list",
+    why: "DELEGATION-BLOCKED: el llamador reportó que el host no permite delegar; no simules agentes" };
+  return { do: "Comprobar la capacidad de delegar", command: `nilo session:capability --session-id ${session.session_id} --state STATE --runtime RUNTIME --evidence TEXT`,
+    why: "la capacidad es desconocida; comprueba herramienta, superficie e instrucciones superiores antes de declararla; omite runtime si no está disponible" };
+}
+
 function delegatedClaim(step, { delegations, sessions, initiative = null }, unitId) {
   const [, owner, role] = step.command.match(/^nilo claim --id \S+ --owner (\S+) --role (\S+)/) ?? [];
   if (!DELEGATE_ROLE_IDS.includes(role)) return step;
   const named = owner === "OWNER" ? null : owner;
+  const pending = preparedDelegationStep(delegations, sessions, (entry) => delegationCovers(entry, unitId) && entry.to_role === role && (!named || entry.agent_id === named));
+  if (pending) return pending;
   const delegation = openDelegation(delegations, unitId, role, named);
   if (delegation) {
     return { ...step, command: step.command.replace(`--owner ${owner}`, `--owner ${delegation.agent_id}`),
@@ -717,6 +747,8 @@ function delegatedClaim(step, { delegations, sessions, initiative = null }, unit
       why: `${step.why}; lo ejecuta el subagente ${delegation.agent_id}, no el orchestrator; si no está en marcha, relánzalo con su launch_prompt` };
   }
   const session = orchestratorSession(sessions, unitId, initiative);
+  const capability = capabilityStep(session);
+  if (capability) return capability;
   return { do: `Delegar la unit al ${role}, que la reclama con su agent_id`,
     command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --id ${unitId} --role ${role} --agent-id ${named ?? "ID"} `
       + "--objective TEXT",
@@ -869,6 +901,7 @@ const COMMAND_GUIDES = Object.freeze([
   [/^nilo explore\b/, "explore"],
   [/^nilo memory:/, "knowledge-placement"],
   [/^nilo delegation:add\b/, "delegation-launch"],
+  [/^nilo (?:delegation:list|session:capability)\b/, "delegation-launch"],
   [/^nilo (?:claim|release) /, "claim-handoff"],
   [/^nilo history:record\b/, "closing"],
   [/^nilo harness:feedback\b/, "harness-feedback"],

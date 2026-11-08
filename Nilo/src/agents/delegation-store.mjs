@@ -5,6 +5,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
 import { delegationCovers } from "#agents/delegation-scope";
 import { isOpenStatus } from "#work/unit-states";
+import { withLock } from "#core/lock";
 
 /**
  * Los ficheros de sesiones y delegaciones de agente, sin la regla que las crea.
@@ -37,18 +38,49 @@ export async function listDelegations(project = ".") {
   return readDirectory(agentPaths(root).delegations);
 }
 
+/** Registra la respuesta comunicada por quien llamó al host; no pretende verificarla por sí misma. */
+export async function confirmDelegationLaunch({ project = ".", delegationId, sessionId, runtimeAgentId } = {}) {
+  assertString(delegationId, "delegation-id");
+  assertString(sessionId, "session-id");
+  assertString(runtimeAgentId, "runtime-agent-id");
+  if (!/^[A-Za-z0-9._-]+$/.test(delegationId)) throw new Error("delegation-id inválido");
+  const root = await resolveProject(project);
+  const withFollowup = (entry) => entry.launch?.tool === "collaboration.spawn_agent"
+    ? { ...entry, followup: { tool: "collaboration.followup_task", arguments: { target: runtimeAgentId, message: entry.launch_prompt } } }
+    : entry;
+  return withLock(harnessPaths(root).locks, "control", async () => {
+    const directory = agentPaths(root).delegations;
+    const path = join(directory, `${delegationId}.json`);
+    const current = await readJson(path);
+    if (current.session_id !== sessionId) throw new Error("session no corresponde a la delegación");
+    if (current.status === "DISPATCHED" && current.runtime_agent_id === runtimeAgentId) return withFollowup(current);
+    if (current.status !== "PREPARED") throw new Error("la delegación no está preparada");
+    const collision = (await readDirectory(directory)).some((entry) => entry.delegation_id !== delegationId
+      && entry.session_id === sessionId && entry.status === "DISPATCHED" && entry.runtime_agent_id === runtimeAgentId);
+    if (collision) throw new Error("runtime-agent-id ya pertenece a otra delegación activa");
+    const now = new Date().toISOString();
+    const updated = { ...current, status: "DISPATCHED", runtime_agent_id: runtimeAgentId, dispatched_at: now,
+      launch_evidence: { source: "caller_report", reported_at: now } };
+    await writeJsonAtomic(path, updated);
+    return withFollowup(updated);
+  });
+}
+
 export async function completeDelegation({ project = ".", delegationId, outcome, evidence = [] } = {}) {
   assertString(delegationId, "delegation-id");
   if (!new Set(["COMPLETED", "BLOCKED", "FAILED"]).has(outcome)) throw new Error("outcome debe ser COMPLETED, BLOCKED o FAILED");
   if (!Array.isArray(evidence) || evidence.some((entry) => typeof entry !== "string")) throw new Error("evidence debe ser una lista");
   const root = await resolveProject(project);
-  const path = join(agentPaths(root).delegations, `${delegationId}.json`);
-  if (!(await exists(path))) throw new Error(`Delegación inexistente: ${delegationId}`);
-  const current = await readJson(path);
-  if (current.status !== "DISPATCHED") throw new Error("La delegación ya fue completada");
-  const next = { ...current, status: outcome, evidence, completed_at: new Date().toISOString() };
-  await writeJsonAtomic(path, next);
-  return next;
+  if (!/^[A-Za-z0-9._-]+$/.test(delegationId)) throw new Error("delegation-id inválido");
+  return withLock(harnessPaths(root).locks, "control", async () => {
+    const path = join(agentPaths(root).delegations, `${delegationId}.json`);
+    if (!(await exists(path))) throw new Error(`Delegación inexistente: ${delegationId}`);
+    const current = await readJson(path);
+    if (current.status !== "DISPATCHED" && !(current.status === "PREPARED" && outcome !== "COMPLETED")) throw new Error("La delegación ya fue completada o no fue lanzada");
+    const next = { ...current, status: outcome, evidence, completed_at: new Date().toISOString() };
+    await writeJsonAtomic(path, next);
+    return next;
+  });
 }
 
 /**

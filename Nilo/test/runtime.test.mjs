@@ -10,7 +10,7 @@ import { generateCurrent, renderCurrentHandoff, writeHandoff } from "#work/hando
 import { recordHistory } from "#work/history";
 import { validateProject } from "#validation/validate";
 import { execFileSync } from "node:child_process";
-import { createDelegation, startAgentSession } from "#agents/agents";
+import { createDelegation, startAgentSession } from "./support/simulated-delegation.mjs";
 import { listDelegations } from "#agents/delegation-store";
 import { acceptFindingLimitation, createFinding, resolveFinding, verifyFindings } from "#governance/findings";
 import { ACTIVE_TEST_QUESTION } from "#governance/security";
@@ -402,7 +402,7 @@ test("llegar a DONE completa las delegaciones de la unit y deja las de otro cont
   git(root, ["add", "."]);
   git(root, ["commit", "-m", "baseline"]);
   await add(root, "WORK-001", ["src/**"], "medium");
-  await startAgentSession({ project: root, provider: "codex", sessionId: "cierre-session", supportsSubagents: true });
+  await startAgentSession({ project: root, provider: "codex", sessionId: "cierre-session" });
   const delegar = (extra) => createDelegation({ project: root, sessionId: "cierre-session", mode: "sequential", ...extra });
   const developerDelegation = await delegar({ id: "WORK-001", role: "developer", agentId: "dev", objective: "Implementar la unidad WORK-001" });
   const auditorDelegation = await delegar({ id: "WORK-001", role: "auditor", agentId: "aud", objective: "Auditar la unidad WORK-001" });

@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan, isHarnessProductRepo } from "#install/install";
-import { agentRuntimeDoctor, createDelegation, roleMatrixDoctor, startAgentSession } from "#agents/agents";
+import { agentRuntimeDoctor, createDelegation, roleMatrixDoctor, startAgentSession, declareSubagentCapability } from "#agents/agents";
 import { ASSIGNABLE_ROLE_IDS, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, REASONING_TIERS, ownerDecisionBlock, providerRoleProfile, roleContractBlock, roleModelMatrix } from "#agents/roles";
 import { addWorkItem } from "#work/work-items";
 import { claimWorkItem } from "#work/claims";
@@ -100,7 +100,8 @@ test("la sesión y la delegación transportan el modelo y el nivel del perfil", 
   const data = await fixture(); t.after(data.cleanup);
   await addAuthorizedWorkItem({ project: data.root, id: "PROFILE-001", goal: "Comprobar perfiles declarados por rol",
     risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Perfiles auditables"], tests: ["node --test"] });
-  const session = await startAgentSession({ project: data.root, provider: "codex", sessionId: "codex-profile", supportsSubagents: true, workItemId: "PROFILE-001" });
+  const session = await startAgentSession({ project: data.root, provider: "codex", sessionId: "codex-profile", workItemId: "PROFILE-001" });
+  await declareSubagentCapability({ project: data.root, sessionId: session.session_id, state: "reported_available", runtime: "collaboration", evidence: ["Superficie simulada en la prueba"] });
   assert.equal(session.role_profile.model, "gpt-5.6-sol");
   assert.equal(session.role_profile.thinking, "high");
   assert.equal(session.role_profile.model_policy, "profile-binding");
@@ -110,8 +111,8 @@ test("la sesión y la delegación transportan el modelo y el nivel del perfil", 
       role, agentId: `profile-${role}`, mode: "sequential", objective: "Verificar el perfil declarado del rol." });
     assert.equal(delegation.role_profile.model, model, role);
     assert.equal(delegation.role_profile.thinking, thinking, role);
-    assert.equal(delegation.model, model, role);
-    assert.equal(delegation.effort, thinking, role);
+    assert.equal(delegation.model, null, `${role}: el modelo efectivo lo hereda del host`);
+    assert.equal(delegation.effort, null, `${role}: el esfuerzo efectivo lo hereda del host`);
   }
 });
 
@@ -254,7 +255,7 @@ test("una delegación histórica a un rol retirado sigue siendo legible", async 
   const data = await fixture(); t.after(data.cleanup);
   await addAuthorizedWorkItem({ project: data.root, id: "UNIT-HIST", goal: "Unit con historial previo a la fusión",
     risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
-  const session = await startAgentSession({ project: data.root, provider: "claude", supportsSubagents: true });
+  const session = await startAgentSession({ project: data.root, provider: "claude" });
   const delegations = join(data.root, ".Nilo", "runtime", "agents", "delegations");
   await mkdir(delegations, { recursive: true });
   // Escrita por 2.1.6: el historial es inmutable y no puede volverse inválido.
@@ -316,7 +317,8 @@ test("el perfil de cada rol es fijo salvo la bajada por riesgo de la tabla: ui-u
   assert.deepEqual(roleModelMatrix().lowered_by_risk, { "ui-ux": { up_to: "low", reasoning_tier: "basic",
     claude: { model: "sonnet", thinking: "medium" }, codex: { model: "gpt-5.6-terra", thinking: "medium" } } });
   const data = await fixture(); t.after(data.cleanup);
-  const session = await startAgentSession({ project: data.root, provider: "claude", supportsSubagents: true });
+  const session = await startAgentSession({ project: data.root, provider: "claude" });
+  await declareSubagentCapability({ project: data.root, sessionId: session.session_id, state: "reported_available", runtime: "claude-code", evidence: ["Superficie simulada en la prueba"] });
   for (const [risk, deliverable] of [["low", null], ["medium", null], ["critical", "report"]]) {
     const id = `FIJO-${risk.toUpperCase()}`;
     await addAuthorizedWorkItem({ project: data.root, id, goal: `Unit de riesgo ${risk} que juzga el auditor`, risk, deliverable,
@@ -327,7 +329,10 @@ test("el perfil de cada rol es fijo salvo la bajada por riesgo de la tabla: ui-u
       const lowered = role === "ui-ux" && risk === "low";
       assert.deepEqual([delegation.model, delegation.effort], lowered ? LOWERED_UI_UX.claude : APPROVED_MODEL_MATRIX[role].claude, `${role} con riesgo ${risk}`);
       // El perfil nativo sigue en el tier del rol: el lanzamiento que baja nombra su modelo, el resto no.
-      assert.deepEqual(delegation.launch.arguments, lowered ? { subagent_type: `nilo-${role}`, model: "sonnet" } : { subagent_type: `nilo-${role}` });
+      assert.equal(delegation.launch.arguments.subagent_type, `nilo-${role}`);
+      assert.ok(delegation.launch.arguments.prompt);
+      assert.ok(delegation.launch.arguments.description);
+      assert.equal(delegation.launch.arguments.model, lowered ? "sonnet" : undefined);
       assert.equal(delegation.role_profile.lowered_by_risk, lowered ? "low" : undefined);
     }
   }

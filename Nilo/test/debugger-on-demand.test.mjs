@@ -13,7 +13,7 @@ import { auditBlock } from "#execution/block-audit";
 import { blockAuditState } from "#work/block-state";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, UNIT, agotarRondas, auditarBloque, claimVivo, delegar, ejecuta, ejecutar, gitIn, proyecto, reclamar } from "./support/code-cycle.mjs";
-import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, planningSession } from "./support/planning.mjs";
 
 /**
  * Debugger a demanda (N2, 9.0.0): developer, auditor u orchestrator lo piden
@@ -183,17 +183,17 @@ test("siguiendo a next, una sesión pedida en desarrollo pasa por el debugger, v
   const developer = await reclamar(root, "developer");
   await openDebuggingTask({ project: root, id: UNIT, claimId: developer.claim_id, reason: RAZON });
 
-  let step = (await nextAction({ project: root })).next;
+  let step = (await nextAction({ project: root, sessionId: await planningSession(root) })).next;
   assert.match(step.command, /--role debugger/, "con la sesión abierta, sigue el debugger");
   assert.match(step.why, new RegExp(`la pidió developer desde DEVELOPING: ${RAZON}`));
   await ejecutar(root, step.command);
-  step = (await nextAction({ project: root })).next;
-  if (/^nilo claim /.test(step.command)) { await ejecutar(root, step.command); step = (await nextAction({ project: root })).next; }
+  step = (await nextAction({ project: root, sessionId: await planningSession(root) })).next;
+  if (/^nilo claim /.test(step.command)) { await ejecutar(root, step.command); step = (await nextAction({ project: root, sessionId: await planningSession(root) })).next; }
   assert.match(step.command, /^nilo code:run:debug .*--outcome DEVELOPING\|FAILED$/);
   assert.match(step.why, /vuelve al developer en la misma ronda \(DEVELOPING\)/);
   await ejecutar(root, step.command);
   assert.equal((await readCodeRun(root, UNIT)).state, "DEVELOPING");
-  assert.match((await nextAction({ project: root })).next.command, /--role developer/, "el developer retoma su ronda");
+  assert.match((await nextAction({ project: root, sessionId: await planningSession(root) })).next.command, /--role developer/, "el developer retoma su ronda");
 
   // Una sesión por escalación cuenta igual: con las dos gastadas, la unit la decide la sesión.
   await agotarRondas(root);
@@ -204,5 +204,5 @@ test("siguiendo a next, una sesión pedida en desarrollo pasa por el debugger, v
   await auditarBloque(root, { checks: [FAIL_CHECK], runCommand: ejecuta({ exitCode: 1 }) });
   const terminado = await readCodeRun(root, UNIT);
   assert.equal(terminado.state, "FAILED", "un FAIL sin presupuesto tras la segunda sesión no vuelve a escalar");
-  assert.match((await nextAction({ project: root })).next.command, /^nilo decision:record --id \S+ --session-id \S+ --decision TEXT$/);
+  assert.match((await nextAction({ project: root, sessionId: await planningSession(root) })).next.command, /^nilo decision:record --id \S+ --session-id \S+ --decision TEXT$/);
 });

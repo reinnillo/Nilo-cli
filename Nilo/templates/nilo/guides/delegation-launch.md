@@ -1,22 +1,21 @@
 # Guía: lanzar un subagente
 
-`delegation:add` devuelve `launch_prompt`, `launch`, el `model` y el `effort` que tocan y, en una unit, su
-`brief_command`. Con ellos:
+La sesión empieza con capacidad desconocida. Verifica qué herramientas expone el host y qué permiten las
+instrucciones superiores. Si no puedes delegar, informa `DELEGATION-BLOCKED`; no simules una delegación.
+Si puedes, registra tu declaración y su evidencia con `nilo session:capability --session-id ID --state
+reported_available --runtime RUNTIME --evidence TEXTO`. Es un reporte tuyo, no una detección del host.
 
-- Crea el subagente con `launch.tool` y `launch.arguments` exactamente como vienen: jamás dejes que herede el
-  modelo de la sesión.
-- En Claude Code es `Agent` con el tipo nativo `nilo-<rol>`, cuyo frontmatter fija modelo y esfuerzo; no lo
-  cambies por `general-purpose`. Si `launch.arguments` trae `model`, lo delegado bajó el tier del rol por su
-  riesgo (UI/UX con riesgo `low` va en Sonnet): pásalo. Los perfiles los instalan `init` y `upgrade`; si falta uno,
-  `nilo agents:integration --apply` lo repone.
-- En Codex es `spawn_agent` con `model` y `reasoning_effort`, siempre.
-- Si el runtime no puede aplicar el modelo o el esfuerzo, completa la delegación como `BLOCKED`.
+`delegation:add` devuelve `PREPARED` y `launch`: aún no demuestra que haya nacido un agente. Llama la herramienta
+de esa superficie con sus argumentos y, al recibir el id real, registra `nilo delegation:started --session-id ID
+--delegation-id ID --runtime-agent-id ID`. Si falla, cierra la preparación con `delegation:complete --outcome BLOCKED`.
+En `collaboration` el primer mensaje pide al agente esperar; tras registrar el id, envía la llamada `followup`
+que devuelve el registro. La espera depende de que el subagente obedezca: no es un bloqueo del host. El modelo se
+hereda; no fuerces un modelo o esfuerzo. En Claude Code
+la superficie declarada es `claude-code` y la llamada usa el tipo nativo del rol, descripción y prompt.
 - Como mucho `agent_runtime.max_parallel_opus` (4) subagentes Opus viven a la vez: con el tope lleno
   `delegation:add` responde `DELEGATION-OPUS-CAP` con los vivos y `next` te deja esperar; sigue con lo que no
   necesita un Opus y delega cuando uno suelte su claim.
-- Si no hay subagentes, informa `DELEGATION-BLOCKED` en una línea; no simules la delegación ni lo conviertas
-  en una pregunta al propietario.
-- Pasa `launch_prompt` como instrucción del subagente, sin añadirle tu contexto. Empieza con
+- `launch_prompt` es la instrucción del subagente, sin añadirle tu contexto. Empieza con
   `Eres el <rol> de la unit`, que le dice que no es el orchestrator, y nombra su prompt, el claim que toma él con
   su `agent_id`, la identidad con la que registra, su `brief_command` (`nilo brief --role ROL --id UNIT`) y el
   objetivo. No reclames la unit por él. El brief le da lo que necesita y le dice cómo pedir lo que omitió.

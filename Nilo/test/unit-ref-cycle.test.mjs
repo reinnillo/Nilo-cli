@@ -8,7 +8,7 @@ import { resolveProject } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { BASES, CODE_UNIT, PASS_CHECK, ejecutar, gitIn } from "./support/code-cycle.mjs";
-import { addAuthorizedWorkItem, withClosedSibling } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, planningSession, withClosedSibling } from "./support/planning.mjs";
 
 const { id: _legado, ...CONTRATO } = CODE_UNIT;
 const ALFA = "alfa-uno/U-000";
@@ -65,7 +65,7 @@ test("dos initiatives con su U-000 completan su ciclo en paralelo sin compartir 
 
   const trail = [];
   for (let step = 0; step < 60 && !(await terminada(root, ALFA) && await terminada(root, BETA)); step += 1) {
-    const payload = await nextAction({ project: root });
+    const payload = await nextAction({ project: root, sessionId: await planningSession(root) });
     assert.equal(payload.next.owner_decision ?? false, false, `decisión del propietario tras ${trail.join(" → ")}`);
     // next imprime siempre la referencia completa, nunca el número suelto.
     assert.doesNotMatch(payload.next.command, /--id U-\d{3}\b/);

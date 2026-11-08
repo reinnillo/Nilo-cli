@@ -16,6 +16,17 @@
     "risk": { "type": ["string", "null"] },
     "conflicts": { "type": "integer", "minimum": 0 },
     "supports_subagents": { "type": "boolean" },
+    "subagent_capability": {
+      "type": "object",
+      "required": ["state", "runtime", "evidence", "source"],
+      "properties": {
+        "state": { "enum": ["unknown", "reported_available", "unavailable"] },
+        "runtime": { "type": ["string", "null"] },
+        "evidence": { "type": "array", "items": { "type": "string" } },
+        "source": { "enum": ["not_observed", "caller_report"] },
+        "reported_at": { "type": "string", "format": "date-time" }
+      }
+    },
     "fallback": { "const": "DELEGATION-BLOCKED" },
     "execution_enforcement": { "enum": ["APPROVAL-REQUIRED-FAIL-CLOSED", "UNAVAILABLE"] },
     "role_matrix": { "enum": ["COMPLETE", "INVALID"] },

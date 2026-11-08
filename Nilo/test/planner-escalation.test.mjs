@@ -15,7 +15,7 @@ import { recordHistory } from "#work/history";
 import { getWorkItem } from "#work/work-items";
 import { escalateCodeRun, readCodeRun, startCodeRun } from "#execution/code-run";
 import { nextAction } from "#work/next";
-import { addAuthorizedWorkItem, addCodeUnit, decideAsOrchestrator, declareHumanGateAsPlanner, withClosedSibling } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, addCodeUnit, decideAsOrchestrator, declareHumanGateAsPlanner, planningSession, withClosedSibling } from "./support/planning.mjs";
 
 // P2 (9.0.0): el Human-Gate es de la planificación. Sólo quien planifica escribe
 // preguntas (y Nilo por sus propias vías); un rol que trabaja una unit escala
@@ -78,7 +78,7 @@ test("una pregunta de la sesión retiene sólo las units que afecta", async (t) 
   await declareHumanGateAsPlanner({ project: data.root, initiative: INITIATIVE, questions: [pregunta(["UNIT-PAGOS"])] });
   const [question] = (await readHumanGate(data.root, INITIATIVE)).questions;
   assert.deepEqual([question.source, question.affects], ["orchestrator", ["UNIT-PAGOS"]]);
-  const step = await nextAction({ project: data.root });
+  const step = await nextAction({ project: data.root, sessionId: await planningSession(data.root) });
   assert.doesNotMatch(JSON.stringify(step.next), /UNIT-PAGOS/, "la retenida no se trabaja");
   assert.match(JSON.stringify(step.next), /UNIT-UI/, "la otra sigue");
 });
@@ -94,11 +94,11 @@ test("una unit general BLOCKED la decide la sesión con motivo, y con la decisi�
   await recordHistory({ project: data.root, id: "UNIT-D", role: "ui-ux", outcome: "BLOCKED", runId: "pd-1-r1", agentId: "pd-1",
     reason: "El requisito no dice si el pago admite cuotas", evidence: [] });
   assert.equal((await getWorkItem(data.root, "UNIT-D")).item.status, "BLOCKED");
-  let step = (await nextAction({ project: data.root })).next;
+  let step = (await nextAction({ project: data.root, sessionId: await planningSession(data.root) })).next;
   assert.match(step.command, /^nilo decision:record --id UNIT-D --session-id \S+ --decision TEXT$/);
   assert.match(step.why, /human-gate:add/);
   await decideAsOrchestrator(data.root, "UNIT-D", "Sin cuotas en esta versión: el contrato no las pide");
-  step = (await nextAction({ project: data.root })).next;
+  step = (await nextAction({ project: data.root, sessionId: await planningSession(data.root) })).next;
   assert.match(step.command, /^nilo (claim --id UNIT-D .*--role ui-ux|delegation:add .*--id UNIT-D --role ui-ux)/);
 });
 
@@ -119,7 +119,7 @@ test("el developer de un ciclo de código escala: el run termina con su motivo y
   assert.equal(run.state, "FAILED");
   assert.deepEqual([run.transitions.at(-1).event, run.transitions.at(-1).actor], ["escalate-planner", "dev-1"]);
   assert.equal((await readCodeRun(data.root, "UNIT-C")).state, "FAILED");
-  const step = (await nextAction({ project: data.root })).next;
+  const step = (await nextAction({ project: data.root, sessionId: await planningSession(data.root) })).next;
   assert.match(step.command, /^nilo decision:record --id UNIT-C --session-id \S+ --decision TEXT$/);
   assert.match(step.why, /dos lecturas del redondeo/, "la sesión recibe el motivo del developer");
   await assert.rejects(escalateCodeRun({ ...identity, reason: "Otra vez, con el run ya terminado" }), /CODE-RUN-STATE-INVALID/);

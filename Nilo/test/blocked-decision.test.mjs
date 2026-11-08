@@ -8,7 +8,7 @@ import { claimWorkItem } from "#work/claims";
 import { recordHistory } from "#work/history";
 import { readCodeRun } from "#execution/code-run";
 import { ACTORS, UNIT, agotarRondas, claimVivo, delegar, proyecto, soltar, tokens } from "./support/code-cycle.mjs";
-import { decideAsOrchestrator } from "./support/planning.mjs";
+import { decideAsOrchestrator, planningSession } from "./support/planning.mjs";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 
 /**
@@ -43,11 +43,11 @@ async function estado(root) {
  * ejecuta; si antes pide delegar ese rol, se delega y se vuelve a preguntar.
  */
 async function claimPropuesto(root, executor) {
-  let command = tokens((await nextAction({ project: root })).next.command);
+  let command = tokens((await nextAction({ project: root, sessionId: await planningSession(root) })).next.command);
   const roleOf = (tokens) => tokens[tokens.indexOf("--role") + 1];
   if (command[1] === "delegation:add" && roleOf(command) === executor) {
     await delegar(root, actor(executor), executor);
-    command = tokens((await nextAction({ project: root })).next.command);
+    command = tokens((await nextAction({ project: root, sessionId: await planningSession(root) })).next.command);
   }
   assert.deepEqual(command.slice(0, 2), ["nilo", "claim"], `next propone reclamar la unit, no ${command.join(" ")}`);
   const role = roleOf(command);
@@ -73,7 +73,7 @@ for (const caso of CASOS) {
     assert.equal(await estado(root), "BLOCKED");
 
     // Sin decisión, el paso es decidir y el ejecutor no puede retomarla.
-    assert.match((await nextAction({ project: root })).next.command, new RegExp(`^nilo decision:record --id ${UNIT} --session-id `));
+    assert.match((await nextAction({ project: root, sessionId: await planningSession(root) })).next.command, new RegExp(`^nilo decision:record --id ${UNIT} --session-id `));
     await assert.rejects(claimWorkItem({ project: root, id: UNIT, owner: actor(caso.executor), role: caso.executor, ttlSeconds: 900 }),
       /no puede reclamar .* desde BLOCKED/);
 
@@ -94,7 +94,7 @@ test("unit BLOCKED: una decisión anterior al bloqueo responde a otra pregunta y
   await devolverBloqueada(root, "ui-ux");
   await assert.rejects(claimWorkItem({ project: root, id: UNIT, owner: actor("ui-ux"), role: "ui-ux", ttlSeconds: 900 }),
     /no puede reclamar .* desde BLOCKED/);
-  assert.match((await nextAction({ project: root })).next.command, new RegExp(`^nilo decision:record --id ${UNIT} --session-id `), "sigue esperando la decisión");
+  assert.match((await nextAction({ project: root, sessionId: await planningSession(root) })).next.command, new RegExp(`^nilo decision:record --id ${UNIT} --session-id `), "sigue esperando la decisión");
 });
 
 test("unit BLOCKED con la decisión: sólo la reclama quien la reclamaría en READY, además del debugger", async (t) => {

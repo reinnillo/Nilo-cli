@@ -93,9 +93,12 @@ async function medir(root) {
 
   execFileSync(process.execPath, [CLI, "session:hook", "--host", "claude", "--project", root],
     { encoding: "utf8", input: JSON.stringify({ hook_event_name: "SessionStart", session_id: "S-BUDGET" }) });
+  // La capacidad la declara el orchestrator (C2, 21.0.0); la delegación preparada actúa tras registrar el id del host.
+  nilo(root, ["session:capability", "--session-id", "S-BUDGET", "--state", "reported_available", "--runtime", "claude-code", "--evidence", "Host simulado"]);
   const delegation = nilo(root, ["delegation:add", "--session-id", "S-BUDGET", "--id", UNIT, "--role", "developer",
     "--agent-id", "dev-budget", "--objective", "Implementar la unit de código medida"], { NILO_AGENT: "1" });
   measured["delegation:add:compact"] = bytes(delegation.trim());
+  nilo(root, ["delegation:started", "--delegation-id", JSON.parse(delegation).delegation_id, "--session-id", "S-BUDGET", "--runtime-agent-id", "agente-host"]);
 
   // Los briefs citan la memoria del proyecto (M4, 17.0.0), que sustituye al índice.
   await writeMemory({ project: root, name: "base", description: "base exporta la constante del helper de rutas", body: "src/base.mjs exporta base = 1.", paths: ["src/base.mjs"] });

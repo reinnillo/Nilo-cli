@@ -6,7 +6,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { startAgentSession, createDelegation } from "#agents/agents";
+import { startAgentSession, createDelegation } from "./support/simulated-delegation.mjs";
 import { addWorkItem, updateWorkItem } from "#work/work-items";
 import { updateWorkUnit } from "#work/work-update";
 import { removeWorkUnit } from "#work/work-remove";
@@ -23,7 +23,7 @@ import { validateProject } from "#validation/validate";
 async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), "nilo-planning-authority-")); const root = join(parent, "project");
   await mkdir(root); await applyInstallPlan(await buildInstallPlan({ project: root, name: "Authority" }));
-  await startAgentSession({ project: root, provider: "codex", sessionId: "planning-session", supportsSubagents: true });
+  await startAgentSession({ project: root, provider: "codex", sessionId: "planning-session" });
   return { root, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
 
@@ -128,7 +128,7 @@ test("la CLI retira claim:planning y --planning-context con su sustituto", () =>
 test("una sesión ligada a una unit delega las de su initiative y no las de otra", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const first = await addWorkItem(unit(data));
-  const session = await startAgentSession({ project: data.root, provider: "codex", sessionId: "unit-session", supportsSubagents: true, workItemId: first.id });
+  const session = await startAgentSession({ project: data.root, provider: "codex", sessionId: "unit-session", workItemId: first.id });
   assert.equal(session.initiative_id, "init-a");
   const second = await addWorkItem(inBlock(data, "B-000"));
   const misma = await createDelegation({ project: data.root, sessionId: session.session_id, id: second.id, role: "auditor", agentId: "auditor-3",

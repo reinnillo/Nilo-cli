@@ -29,7 +29,7 @@ async function exploringProject(t) {
   await mkdir(join(created, "src"), { recursive: true });
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Explorar", scm: "none" }));
   const root = await resolveProject(created);
-  const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true });
+  const session = await startAgentSession({ project: root, provider: "claude" });
   return { root, sessionId: session.session_id };
 }
 

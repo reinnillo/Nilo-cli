@@ -40,7 +40,7 @@ test("next trabaja en orden del árbol: P-000/…/U-001 antes que P-001/…/U-00
   assert.deepEqual([...(await workTreeOrder(root)).keys()], ["alfa/U-001", "alfa/U-000", "beta/U-000"]);
   // Sin foco: las sesiones de planificación del fixture fijarían el de beta, la última planificada (#79).
   await new Promise((resolve) => { setTimeout(resolve, 5); });
-  await startAgentSession({ project: root, provider: "claude", sessionId: "sin-foco", supportsSubagents: true });
+  await startAgentSession({ project: root, provider: "claude", sessionId: "sin-foco" });
   assert.equal((await checkedNextAction({ project: root })).active.unit_id, second.id);
   // Terminada la de P-000, sigue la de P-001 y después la otra initiative.
   await updateWorkItem(root, second.id, { status: "DONE" });
@@ -93,7 +93,7 @@ test("next prioriza la initiative de la sesión indicada y sólo sale de ella cu
   assert.deepEqual([...(await workTreeOrder(root)).keys()], [backlog.id, marco.id], "backlog va antes en el árbol");
   // La sesión más reciente decide el foco; dos abiertas en el mismo milisegundo no se pueden ordenar.
   const abrir = async (options) => { await new Promise((resolve) => { setTimeout(resolve, 5); });
-    return startAgentSession({ project: root, provider: "claude", supportsSubagents: true, ...options }); };
+    return startAgentSession({ project: root, provider: "claude", ...options }); };
 
   // Una sesión sin unit ni contexto no fija foco: orden del árbol.
   await abrir({ sessionId: "sesion-libre" });

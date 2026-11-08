@@ -21,7 +21,7 @@ async function fixture(name) {
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Desde fichero" }));
   const root = await resolveProject(created);
-  const session = await startAgentSession({ project: root, provider: "codex", supportsSubagents: true });
+  const session = await startAgentSession({ project: root, provider: "codex" });
   const identity = { sessionId: session.session_id };
   return { root, identity, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }

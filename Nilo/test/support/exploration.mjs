@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { startAgentSession } from "#agents/agents";
+import { startAgentSession } from "./simulated-delegation.mjs";
 import { claimWorkItem } from "#work/claims";
 import { recordRoleOutcome } from "#work/history";
 import { recordProbe } from "#knowledge/probes";
@@ -34,7 +34,7 @@ export async function classifiedFixture(t) {
   await writeFile(join(created, "infra", "app.conf"), "server { location /old { proxy_pass http://127.0.0.1:4000; } }\n", "utf8");
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Gate", scm: "none" }));
   const root = await resolveProject(created);
-  const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true });
+  const session = await startAgentSession({ project: root, provider: "claude" });
   const opened = await startExploration({ project: root, sessionId: session.session_id });
   const usage = await probe(root, "usage", { in_use: false });
   const ports = await probe(root, "ports", { listening: [80, 3000] });

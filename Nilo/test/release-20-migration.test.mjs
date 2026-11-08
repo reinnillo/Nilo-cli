@@ -27,7 +27,7 @@ async function project19(t) {
   const root = join(parent, "project");
   await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Veinte" }));
-  const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true });
+  const session = await startAgentSession({ project: root, provider: "claude" });
   const opened = await startExploration({ project: root, sessionId: session.session_id });
   // Así lo dejaba 19.x: los exploradores y la unit que clasifica, del planner.
   const paths = new Map();

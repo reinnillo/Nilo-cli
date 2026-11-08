@@ -79,8 +79,8 @@ async function openReferences(root, item, initiativeId) {
     add("claim", claim.claim_id, `${claim.owner} tiene el claim vivo de ${claim.role}`,
       `que lo suelte: nilo release --id ${item.id} --claim-id ${claim.claim_id} --owner ${claim.owner}`);
   }
-  for (const delegation of (await listDelegations(root)).filter((entry) => entry.status === "DISPATCHED" && delegationCovers(entry, item.id))) {
-    add("delegación", delegation.delegation_id, `DISPATCHED a ${delegation.agent_id} (${delegation.to_role})`,
+  for (const delegation of (await listDelegations(root)).filter((entry) => ["PREPARED", "DISPATCHED"].includes(entry.status) && delegationCovers(entry, item.id))) {
+    add("delegación", delegation.delegation_id, `${delegation.status} a ${delegation.agent_id} (${delegation.to_role})`,
       `espera a que termine o ciérrala: nilo delegation:complete --delegation-id ${delegation.delegation_id} --outcome FAILED`);
   }
   return references;

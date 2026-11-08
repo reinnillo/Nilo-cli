@@ -10,7 +10,7 @@ import { resolveProject } from "#core/paths";
 import { claimBlock, claimWorkItem, listClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
 import { auditBlock } from "#execution/block-audit";
 import { blockOf } from "#work/blocks";
-import { createDelegation, startAgentSession } from "#agents/agents";
+import { createDelegation, startAgentSession } from "./support/simulated-delegation.mjs";
 import { readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { DEFAULT_BRIEF_BUDGETS, roleBrief } from "#agents/briefs";
 import { writeMemory } from "#knowledge/memory";
@@ -64,7 +64,7 @@ async function proyecto() {
     body: "base(ruta) devuelve la ruta; la prueba importa base.", paths: ["src/base.mjs", "test/base.test.mjs"] });
   await writeMemory({ project: root, name: "fuera", description: "lib queda fuera del módulo base", body: "lib/fuera.mjs", paths: ["lib/fuera.mjs"] });
   await writeMemory({ project: root, name: "convenciones", description: "Las rutas se escriben con barra normal", body: "Sin fuentes." });
-  const session = await startAgentSession({ project: root, provider: "codex", supportsSubagents: true, workItemId: UNIT });
+  const session = await startAgentSession({ project: root, provider: "codex", workItemId: UNIT });
   return { root, session, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
 

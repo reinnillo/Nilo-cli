@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { SESSION_ENV } from "#work/planning-authority";
 import { assertString, canonicalJson, readJson, writeJsonAtomic } from "#core/json";
-import { exists, resolveProject } from "#core/paths";
+import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { withLock } from "#core/lock";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { resolveExecutionRoute } from "#work/execution-profile";
 import { listClaims } from "#work/claims";
@@ -12,6 +13,7 @@ import { placeCommand } from "#work/unit-placement";
 import { blockAuditState, blockAwaitsDiagnosis } from "#work/block-state";
 import { isOpenStatus } from "#work/unit-states";
 import { agentPaths, listDelegations, readDirectory } from "#agents/delegation-store";
+import { delegationCovers } from "#agents/delegation-scope";
 import { hasNativeProfile, nativeProfileName } from "#agents/native-profiles";
 import { readHarnessConfig } from "#install/install";
 import { gitIdentityBlockers } from "#install/git-identity";
@@ -28,23 +30,29 @@ const DELEGATE_ROLES = new Set(DELEGATE_ROLE_IDS);
 const HISTORICAL_ROLES = new Set([...DELEGATE_ROLE_IDS, ...RETIRED_ROLE_IDS]);
 
 /**
- * La capacidad era una auto-declaración que fallaba cerrada: sin
- * `--supports-subagents` la sesión quedaba en `false`, y un agente prudente no
- * la pasaba aunque tuviera `Agent`. Un proveedor con lanzador en
- * `LAUNCHERS` la tiene por defecto; `--without-subagents` es la
- * declaración honesta de un runtime que no la expone.
+ * Las superficies de lanzamiento cuyo esquema se conoce (C2, 21.0.0): el
+ * proveedor al que pertenecen y la herramienta que crea el subagente. Es la
+ * única fuente para validar una declaración y para construir la llamada; un
+ * proveedor sin superficie aquí no recibe una llamada inventada.
  */
-export function providerSupportsSubagents(provider, { supportsSubagents, withoutSubagents } = {}) {
-  if (supportsSubagents && withoutSubagents) throw new Error("session no puede mezclar supports-subagents y without-subagents");
-  if (withoutSubagents) return false;
-  if (supportsSubagents) return true;
-  return Object.hasOwn(LAUNCHERS, provider);
-}
+export const LAUNCH_SURFACES = Object.freeze({
+  "claude-code": Object.freeze({ provider: "claude", tool: "Agent" }),
+  collaboration: Object.freeze({ provider: "codex", tool: "collaboration.spawn_agent" }),
+});
 
+/**
+ * La presencia de un adaptador no acredita que el host exponga la herramienta
+ * ni que las instrucciones vigentes permitan usarla: toda sesión empieza con la
+ * capacidad desconocida, o no disponible si quien la abre lo sabe. La
+ * disponibilidad sólo se registra con `declareSubagentCapability`, que exige
+ * superficie y evidencia; hasta 20.x bastaba nombrar el proveedor.
+ */
 export async function startAgentSession({ project = ".", provider = "generic", sessionId = randomUUID(), supportsSubagents, withoutSubagents, workItemId } = {}) {
   assertProviderId(provider);
   assertString(sessionId, "session-id");
-  const subagents = providerSupportsSubagents(provider, { supportsSubagents, withoutSubagents });
+  if (supportsSubagents !== undefined) {
+    throw new Error("supportsSubagents se retiró en 21.0.0: declara la capacidad con session:capability, su superficie y su evidencia");
+  }
   const root = await resolveProject(project);
   const items = await listWorkItems(root);
   const candidates = items.filter((item) => isOpenStatus(item.status));
@@ -72,7 +80,9 @@ export async function startAgentSession({ project = ".", provider = "generic", s
     work_item_status: active?.status ?? null,
     risk: active?.risk ?? null,
     conflicts: claims.length,
-    supports_subagents: subagents,
+    supports_subagents: false,
+    subagent_capability: { state: withoutSubagents ? "unavailable" : "unknown",
+      runtime: null, evidence: [], source: withoutSubagents ? "caller_report" : "not_observed" },
     fallback: "DELEGATION-BLOCKED",
     execution_enforcement: enforcementReady ? "APPROVAL-REQUIRED-RECEIPT-RECORDED" : "UNAVAILABLE",
     role_matrix: roles.ok ? "COMPLETE" : "INVALID",
@@ -89,6 +99,27 @@ export async function startAgentSession({ project = ".", provider = "generic", s
     // Lo que va a bloquear un commit o un push se dice al abrir la sesión, no al chocar.
     blockers: await gitIdentityBlockers(root),
   };
+}
+
+/** Una declaración del llamador no es una observación automática del host. */
+export async function declareSubagentCapability({ project = ".", sessionId, state, runtime = null, evidence = [] } = {}) {
+  if (typeof sessionId !== "string" || !/^[A-Za-z0-9._-]+$/.test(sessionId)) throw new Error("session-id inválido");
+  if (!["reported_available", "unavailable"].includes(state)) throw new Error("state debe ser reported_available o unavailable");
+  if (!Array.isArray(evidence) || evidence.some((value) => typeof value !== "string" || !value.trim())
+    || (state === "reported_available" && !evidence.length)) throw new Error("evidence debe explicar qué comprobó el llamador");
+  const root = await resolveProject(project);
+  return withLock(harnessPaths(root).locks, "control", async () => {
+    const path = join(agentPaths(root).sessions, `${sessionId}.json`);
+    const session = await readJson(path);
+    if (state === "reported_available" && LAUNCH_SURFACES[runtime]?.provider !== session.provider) {
+      throw new Error(`runtime no verificado para ${session.provider}: ${Object.keys(LAUNCH_SURFACES).join(" o ")} según el proveedor`);
+    }
+    if (state === "unavailable" && runtime !== null) throw new Error("runtime no aplica cuando no está disponible");
+    const capability = { state, runtime, evidence, source: "caller_report", reported_at: new Date().toISOString() };
+    const updated = { ...session, supports_subagents: state === "reported_available", subagent_capability: capability };
+    await writeJsonAtomic(path, updated);
+    return updated;
+  });
 }
 
 /**
@@ -164,26 +195,26 @@ function assertDelegationModel(profile, requested) {
   return profile.model;
 }
 
-/** El lanzador de subagentes de cada proveedor; uno sin entrada no los crea. */
-export const LAUNCHERS = Object.freeze({ claude: "Agent", codex: "spawn_agent" });
-
 /**
- * La llamada exacta con la que el orchestrator crea el subagente (S3, 14.0.0):
- * la herramienta y sus argumentos, sin nada que interpretar. En Claude es
- * siempre el tipo nativo del rol (M3), cuyo frontmatter fija modelo y esfuerzo,
- * que no cambian con la unit (M1, 20.0.0). Codex no tiene
- * perfiles nativos y los recibe siempre. Hasta 13.x esto era un
- * `launch_contract` con su política de razonamiento, su texto de instrucción y
- * un código `LAUNCH-*` por caso, que el orchestrator tenía que leer.
+ * La llamada completa con la que el orchestrator crea el subagente en la
+ * superficie declarada, o `null` si la superficie no es del proveedor o falta un
+ * argumento obligatorio: nunca una llamada parcial. En Claude Code es el tipo
+ * nativo del rol (M3), cuyo frontmatter fija modelo y esfuerzo, con su prompt y
+ * descripción. En la colaboración de Codex son nombre y mensaje: el modelo se
+ * hereda. Hasta 20.x Codex recibía `spawn_agent` con sólo modelo y esfuerzo.
  */
 export function delegationLaunch(profile) {
-  if (profile.provider === "claude") {
+  const surface = LAUNCH_SURFACES[profile.surface];
+  if (!surface || surface.provider !== profile.provider) return null;
+  if (profile.surface === "claude-code" && profile.message && profile.description) {
     // El perfil nativo lleva el modelo del rol; un lanzamiento que baja por riesgo lo sustituye (A1, 20.1.0).
     const native = providerRoleProfile("claude", profile.role).model;
-    return { tool: LAUNCHERS.claude, arguments: { subagent_type: nativeProfileName(profile.role),
+    return { tool: surface.tool, arguments: { subagent_type: nativeProfileName(profile.role), prompt: profile.message, description: profile.description,
       ...(profile.model && profile.model !== native ? { model: profile.model } : {}) } };
   }
-  if (profile.provider === "codex") return { tool: LAUNCHERS.codex, arguments: { model: profile.model, reasoning_effort: profile.thinking } };
+  if (profile.surface === "collaboration" && profile.taskName && profile.message) {
+    return { tool: surface.tool, arguments: { task_name: profile.taskName, message: profile.message } };
+  }
   return null;
 }
 
@@ -204,7 +235,8 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   if (!(await exists(sessionPath))) throw new Error(`Sesión inexistente: ${sessionId}`);
   const session = await readJson(sessionPath);
   if (session.default_role !== "orchestrator") throw new Error("Sólo orchestrator puede delegar");
-  if (mode === "background" && !session.supports_subagents) throw delegationBlocked(session);
+  const capability = session.subagent_capability;
+  if (capability?.state !== "reported_available" || !capability.runtime) throw delegationBlocked(session);
   const block = blockRef === undefined ? null : await blockDelegationTarget(root, blockRef, role);
   const item = id !== undefined ? (await getWorkItem(root, id)).item : block?.representative ?? null;
   // El auditor de código juzga el bloque entero (U1, 9.0.0): un subagente con la
@@ -237,7 +269,9 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     route: executionRoute.route, source: executionRoute.source, reasons: executionRoute.reasons,
     reasoning_tier: roleProfile.reasoning_tier,
   } : null;
-  const resolvedModel = assertDelegationModel(roleProfile, model);
+  const inherited = session.provider === "codex" && capability.runtime === "collaboration";
+  if (inherited && model !== undefined) throw new Error("DELEGATION-MODEL-UNSUPPORTED: esta superficie hereda el modelo del padre");
+  const resolvedModel = inherited ? null : assertDelegationModel(roleProfile, model);
   // Un subagente Opus más sólo si cabe en el tope (A3, 20.1.0); volver a delegar a uno vivo no suma otro.
   if (heavyModel(session.provider, resolvedModel)) {
     const capacity = await opusCapacity(root);
@@ -254,6 +288,12 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   const briefCommand = id !== undefined && BRIEF_ROLES.includes(role) ? `nilo brief --role ${role} --id ${id}` : null;
   const delegationId = randomUUID();
   const launchPrompt = subagentLaunchPrompt({ role, id, block, briefCommand, objective, agentId, delegationId });
+  const initialMessage = inherited
+    ? `${SUBAGENT_MARKER.replace("<rol>", role)}. No ejecutes comandos ni cambies archivos; espera el mensaje de inicio del coordinador.`
+    : launchPrompt;
+  const launch = delegationLaunch({ ...roleProfile, model: resolvedModel, surface: capability.runtime,
+    taskName: `nilo_${delegationId.replaceAll("-", "")}`, message: initialMessage, description: `Trabajar ${role}` });
+  if (!launch) throw new Error("DELEGATION-BLOCKED: no hay contrato de lanzamiento para esta superficie");
   const delegation = {
     schema_version: "1.0.0",
     delegation_id: delegationId,
@@ -270,15 +310,26 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     write_set: block ? block.write_set : item?.write_set ?? [],
     role_profile: roleProfile,
     model: resolvedModel,
-    effort: roleProfile.thinking,
+    effort: inherited ? null : roleProfile.thinking,
     launch_prompt: launchPrompt,
-    launch: delegationLaunch({ ...roleProfile, model: resolvedModel }),
+    launch,
     ...(routing ? { routing } : {}),
-    status: "DISPATCHED",
-    dispatched_at: new Date().toISOString(),
+    status: "PREPARED",
+    prepared_at: new Date().toISOString(),
   };
-  await mkdir(paths.delegations, { recursive: true });
-  await writeJsonAtomic(join(paths.delegations, `${delegation.delegation_id}.json`), delegation);
+  await withLock(harnessPaths(root).locks, "control", async () => {
+    const latestSession = await readJson(sessionPath);
+    if (latestSession.subagent_capability?.state !== "reported_available" || latestSession.subagent_capability.runtime !== capability.runtime) {
+      throw delegationBlocked(latestSession);
+    }
+    // Una preparación sin resolver bloquea otra; volver a delegar al mismo subagente vivo no crea un segundo agente (A3, 20.1.0).
+    const duplicate = (await listDelegations(root)).find((entry) => entry.to_role === role
+      && (entry.status === "PREPARED" || (entry.status === "DISPATCHED" && entry.agent_id !== agentId))
+      && (block ? entry.block === block.ref : delegationCovers(entry, id)));
+    if (duplicate) throw new Error(`${duplicate.status === "PREPARED" ? "DELEGATION-PREPARED" : "DELEGATION-OPEN"}: la delegación ${duplicate.delegation_id} sigue abierta; resuélvela antes de crear otra`);
+    await mkdir(paths.delegations, { recursive: true });
+    await writeJsonAtomic(join(paths.delegations, `${delegation.delegation_id}.json`), delegation);
+  });
   return briefCommand ? { ...delegation, brief_command: briefCommand } : delegation;
 }
 
@@ -315,10 +366,9 @@ async function blockDelegationTarget(root, ref, role) {
  */
 function delegationBlocked(session) {
   const prefix = `DELEGATION-BLOCKED provider=${session.provider} capability=subagents`;
-  const launcher = Object.hasOwn(LAUNCHERS, session.provider) ? LAUNCHERS[session.provider] : null;
-  const message = launcher
-    ? `${prefix}: esta sesión se abrió sin subagentes y ${session.provider} los crea con ${launcher}. Abre una sesión nueva (el hook de SessionStart la abre con subagentes) y delega desde ella. No es una decisión del propietario.`
-    : `${prefix}: ${session.provider} no tiene lanzador de subagentes; hace falta un runtime de la familia ${PROVIDER_IDS.join(" o ")}. Informa el bloqueo en una línea: no es una decisión del propietario.`;
+  const state = session.subagent_capability?.state ?? "unknown";
+  const message = `${prefix}: capacidad ${state}; la integración no puede deducir permisos ni herramientas del proveedor. `
+    + "Si el host expone la herramienta y las instrucciones superiores permiten delegar, declara la superficie y evidencia con el comando session:capability; de lo contrario informa el bloqueo.";
   return Object.assign(new Error(message), { code: "DELEGATION-BLOCKED" });
 }
 

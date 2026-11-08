@@ -83,12 +83,12 @@ test("DELEGATION-BLOCKED dice qué hacer sin pedir una decisión del propietario
   await startAgentSession({ project: data.root, provider: "claude", sessionId: "S-SIN", withoutSubagents: true });
   const claude = delegar("S-SIN").error;
   assert.equal(claude.code, "DELEGATION-BLOCKED");
-  assert.match(claude.message, /^DELEGATION-BLOCKED provider=claude capability=subagents: .*sesión nueva .*hook de SessionStart/);
-  assert.match(claude.message, /No es una decisión del propietario/);
+  assert.match(claude.message, /^DELEGATION-BLOCKED provider=claude capability=subagents: capacidad unavailable/);
+  assert.match(claude.message, /instrucciones superiores permiten delegar/);
 
   await startAgentSession({ project: data.root, provider: "generic", sessionId: "S-GENERIC" });
   const generic = delegar("S-GENERIC").error;
-  assert.match(generic.message, /^DELEGATION-BLOCKED provider=generic capability=subagents: generic no tiene lanzador/);
+  assert.match(generic.message, /^DELEGATION-BLOCKED provider=generic capability=subagents: capacidad unknown/);
   assert.equal(generic.fix, null);
   // session:start se retiró: su error nombra la versión y lo que la sustituye.
   assert.match(data.run(["session:start", "--provider", "claude"]).stderr, /session:start se retiró en 14.0.0: .*hook de SessionStart/);

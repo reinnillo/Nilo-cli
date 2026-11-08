@@ -292,7 +292,8 @@ test("el hook de SessionStart de cada proveedor abre la sesión del orchestrator
   const response = run("claude-session-hook.mjs", "S-CLAUDE");
   assert.match(response.hookSpecificOutput.additionalContext, /--session-id S-CLAUDE/);
   const opened = await session("S-CLAUDE");
-  assert.deepEqual([opened.provider, opened.default_role, opened.supports_subagents, opened.work_item_id], ["claude", "orchestrator", true, null]);
+  assert.deepEqual([opened.provider, opened.default_role, opened.supports_subagents, opened.work_item_id], ["claude", "orchestrator", false, null]);
+  assert.equal(opened.subagent_capability.state, "unknown", "abrir la sesión no prueba que el host permita delegar (C2, 21.0.0)");
   assert.equal(opened.acknowledgement, undefined, "no hay HARNESS-READY que recitar");
   // Reanudar, /clear o compactar disparan SessionStart con el mismo id: no se duplica ni falla.
   assert.match(run("claude-session-hook.mjs", "S-CLAUDE").hookSpecificOutput.additionalContext, /--session-id S-CLAUDE/);

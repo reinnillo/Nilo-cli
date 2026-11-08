@@ -8,7 +8,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { unitFile } from "#work/unit-ref";
 import { claimBlock, claimWorkItem } from "#work/claims";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
-import { createDelegation, startAgentSession } from "#agents/agents";
+import { createDelegation, startAgentSession } from "./support/simulated-delegation.mjs";
 import { readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { auditBlock } from "#execution/block-audit";
 import { blockAuditState } from "#work/block-state";
@@ -105,7 +105,7 @@ const reclamar = (root, id, developer = `dev-${id.slice(-5)}`) => claimWorkItem(
 
 /** El auditor toma el bloque con su delegación y lo juzga: PASS salvo las units de `fallan`. */
 async function auditar(root, block, { fallan = [] } = {}) {
-  const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true });
+  const session = await startAgentSession({ project: root, provider: "claude" });
   const delegacion = await createDelegation({ project: root, sessionId: session.session_id, block, role: "auditor", agentId: AUDITOR,
     objective: "Auditar el bloque entero contra la unión de write-sets" });
   const claim = await claimBlock({ project: root, block, owner: AUDITOR, role: "auditor" });
@@ -134,7 +134,7 @@ test("una cadena a → b → c dentro de un bloque se lanza y entrega sin interv
   const { root, unit, blocks: [block] } = await proyecto(t, "cadena", { depende: { a: ["b"], b: ["c"] } });
   const { a, b, c } = unit;
   const base = gitIn(root, ["rev-parse", "HEAD"]);
-  await startAgentSession({ project: root, provider: "claude", supportsSubagents: true, workItemId: c });
+  await startAgentSession({ project: root, provider: "claude", workItemId: c });
   const antes = await lanzables(root);
   assert.deepEqual(antes.units.map((entry) => entry.unit), [c]);
   assert.deepEqual(antes.waiting.map((entry) => [entry.unit, entry.reason, entry.on]), [[a, "depends_on", [b]], [b, "depends_on", [c]]]);
@@ -210,7 +210,7 @@ test("un FAIL de la dependencia deja seguir a la hermana que ya construyó sobre
   // b y c dependen de a.
   const { root, unit, blocks: [block] } = await proyecto(t, "fail-dependencia", { depende: { b: ["a"], c: ["a"] } });
   const { a, b, c } = unit;
-  await startAgentSession({ project: root, provider: "claude", supportsSubagents: true, workItemId: a });
+  await startAgentSession({ project: root, provider: "claude", workItemId: a });
   for (const id of [a, b, c]) await entregar(root, unit, id);
   const primera = await auditar(root, block, { fallan: [a, b] });
   assert.deepEqual([primera.verdict, [...primera.culprits].sort()], ["FAIL", [a, b].sort()]);

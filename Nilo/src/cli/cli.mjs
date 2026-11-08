@@ -47,8 +47,8 @@ import { addQualityValidation, listQualityValidations, removeQualityValidation }
 import { uninstallGenerated } from "#install/uninstall";
 import { VERSION } from "#core/version";
 import { qualityDoctor } from "#quality/quality-doctor";
-import { agentRuntimeDoctor, createDelegation, listAgentSessions, listRoles, roleMatrixDoctor, sessionHook } from "#agents/agents";
-import { completeDelegation, listDelegations } from "#agents/delegation-store";
+import { agentRuntimeDoctor, createDelegation, declareSubagentCapability, listAgentSessions, listRoles, roleMatrixDoctor, sessionHook } from "#agents/agents";
+import { completeDelegation, confirmDelegationLaunch, listDelegations } from "#agents/delegation-store";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
 import { acceptBlock, auditBlock, diagnoseBlock } from "#execution/block-audit";
@@ -307,7 +307,7 @@ Uso:
     revierten. Una unit entregada no se retira (WORK-REMOVE-DELIVERED): lo que sobre va en otra unit. Tampoco una que algo
     sostiene: unit abierta que depende de ella, hallazgo o seguimiento abierto que la nombra, pregunta pendiente del
     Human-Gate que la nombra en affects (o sobre toda la initiative, si es su última unit), claim vivo o delegación
-    DISPATCHED. WORK-REMOVE-REFERENCED lista cada una con su remedio; nada se quita en cascada.
+    PREPARED o DISPATCHED. WORK-REMOVE-REFERENCED lista cada una con su remedio; nada se quita en cascada.
   nilo work:plan [--project PATH]
   nilo work:plan:write --plan FILE --session-id ID [--project PATH]
     FILE es un manifiesto work-plan 2.0.0 completo, con initiatives[] y el árbol inline; Nilo escribe initiative.json y deja work-plan.json 3.0.0 con IDs.
@@ -374,17 +374,19 @@ Uso:
   nilo session:hook [--host claude|codex] [--project PATH]
     Uso interno del hook de SessionStart: abre la sesión del orchestrator con el session_id de la entrada
     (idempotente al reanudar, tras /clear o al compactar) y le dice su --session-id.
+  nilo session:capability --session-id ID --state reported_available|unavailable [--runtime collaboration|claude-code] [--evidence TEXT] [--project PATH]
+    Registra lo que el llamador comprobó sobre la herramienta y las instrucciones vigentes; no es una detección automática del host.
   nilo session:list [--project PATH]
   nilo delegation:add --session-id ID (--id WORK|--block INITIATIVE/B-000) --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
     [--model ID]
-    --model debe coincidir con el modelo que el perfil del rol declara para el proveedor de la sesión;
-    si se omite se registra el del perfil, y si contradice se rechaza con DELEGATION-MODEL-MISMATCH.
-    La salida trae launch (la herramienta y sus arguments exactos), model y effort: el orchestrator crea el
-    subagente con launch tal cual y nunca deja que herede el modelo de la sesión. launch_prompt es la instrucción
-    exacta del subagente: empieza con "Eres el <rol> de la unit" y nombra su prompt y su brief.
+    Exige capacidad declarada para una superficie admitida. Devuelve PREPARED y la llamada completa: no afirma que
+    el host ya creó el agente. Tras recibir su id, registra delegation:started. En colaboración Codex se hereda el
+    modelo y --model no aplica. En Claude --model debe coincidir con el perfil. launch_prompt nombra su prompt y brief.
     El perfil sale del rol y del riesgo mas alto de lo delegado (ui-ux con riesgo low baja a Sonnet medium). Con
     agent_runtime.max_parallel_opus (4) subagentes Opus vivos se rechaza otro (DELEGATION-OPUS-CAP) nombrandolos.
   nilo delegation:complete --delegation-id ID --outcome COMPLETED|BLOCKED|FAILED [--evidence TEXT]
+  nilo delegation:started --delegation-id ID --session-id ID --runtime-agent-id ID [--project PATH]
+    Registra el identificador comunicado por el llamador tras recibir la respuesta del host.
   nilo delegation:list [--project PATH]
   nilo agents:doctor [--project PATH]
   nilo roles:list [--project PATH]
@@ -502,7 +504,7 @@ Salida para agentes:
   Con --compact o NILO_AGENT=1 (lo fijan los hooks de agents:hooks:sync) la salida JSON va en una linea.
   delegation:add, claim y code:run:*
   devuelven solo identificadores, rutas y resultado, mas ref: la ruta del documento completo.
-  delegation:add trae launch: la herramienta y los argumentos exactos con que se crea el subagente. --full devuelve la salida de siempre.
+  delegation:add trae launch: herramienta y argumentos para la superficie declarada. --full devuelve la salida completa.
 
 Errores:
   En texto, ERROR: ... en stderr. Con --json-errors o NILO_JSON_ERRORS=1, una linea JSON en stderr:
@@ -727,6 +729,8 @@ function parseArgs(args) {
     else if (arg === "--repository") options.repository = args[++index];
     else if (arg === "--session-id") options.sessionId = args[++index];
     else if (arg === "--host") options.host = args[++index];
+    else if (arg === "--runtime") options.runtime = args[++index];
+    else if (arg === "--runtime-agent-id") options.runtimeAgentId = args[++index];
     else if (arg === "--param") options.params.push(args[++index]);
     else if (arg === "--request") options.request = args[++index];
     else if (arg === "--finding") (options.findings ??= []).push(args[++index]);
@@ -1140,6 +1144,7 @@ export async function runCli(args) {
     process.stdout.write(JSON.stringify(await sessionHook({ project: options.project, host: options.host, input: JSON.parse(raw || "{}") })));
     return;
   }
+  if (command === "session:capability") { printJson(await declareSubagentCapability(options)); return; }
   if (command === "autonomy:hook") {
     let raw = "";
     for await (const chunk of process.stdin) raw += chunk;
@@ -1466,6 +1471,7 @@ export async function runCli(args) {
   if (command === "session:list") { printJson(await listAgentSessions(options.project)); return; }
   if (command === "delegation:add") { printJson(await createDelegation(options)); return; }
   if (command === "delegation:complete") { printJson(await completeDelegation(options)); return; }
+  if (command === "delegation:started") { printJson(await confirmDelegationLaunch(options)); return; }
   if (command === "delegation:list") { printJson(await listDelegations(options.project)); return; }
   if (command === "agents:doctor") { const report = await agentRuntimeDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "roles:list") { printJson(await listRoles(options.project)); return; }

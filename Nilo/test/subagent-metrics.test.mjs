@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { createDelegation, startAgentSession } from "#agents/agents";
+import { createDelegation, startAgentSession } from "./support/simulated-delegation.mjs";
 import { readSubagentMetrics, recordSubagentMetrics, subagentMetricsPath, subagentSessionTokens, summarizeSubagentMetrics, transcriptMetrics } from "#runtime/subagent-metrics";
 import { agentPaths } from "#agents/delegation-store";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -66,7 +66,7 @@ test("el hook SubagentStop registra la línea enlazada a la delegación de Nilo 
 
   await addAuthorizedWorkItem({ project: data.root, id: "UNIT-METRICAS", goal: "Unit para medir a sus subagentes", risk: "low",
     readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
-  const session = await startAgentSession({ project: data.root, provider: "claude", supportsSubagents: true, workItemId: "UNIT-METRICAS" });
+  const session = await startAgentSession({ project: data.root, provider: "claude", workItemId: "UNIT-METRICAS" });
   const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id: "UNIT-METRICAS", role: "developer",
     agentId: "dev-metricas", mode: "sequential", objective: "Implementar la unit medida por sus metricas" });
   const path = join(data.parent, "agent-1.jsonl");

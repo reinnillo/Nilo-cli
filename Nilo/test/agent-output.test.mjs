@@ -9,7 +9,8 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
-import { createDelegation, startAgentSession } from "#agents/agents";
+import { declareSubagentCapability, startAgentSession } from "#agents/agents";
+import { createDelegation } from "./support/simulated-delegation.mjs";
 import { acceptBlock, auditBlock } from "#execution/block-audit";
 import { claimBlock } from "#work/claims";
 import { developerBrief, readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
@@ -88,9 +89,14 @@ test("delegation:add y code:run:show adelgazan en modo agente lo que la prueba e
   // La sesión la abre el hook de SessionStart (S1, 14.0.0).
   execFileSync(process.execPath, [CLI, "session:hook", "--host", "claude", "--project", data.root],
     { encoding: "utf8", input: JSON.stringify({ hook_event_name: "SessionStart", session_id: "S-TAMANO" }) });
+  // El orchestrator declara lo que comprobó del host (C2, 21.0.0): abrir la sesión no lo prueba.
+  nilo(data.root, ["session:capability", "--session-id", "S-TAMANO", "--state", "reported_available", "--runtime", "claude-code",
+    "--evidence", "Host simulado en la prueba"]);
   const delegar = (agent, env) => nilo(data.root, ["delegation:add", "--session-id", "S-TAMANO", "--id", UNIT, "--role", "developer",
     "--agent-id", agent, "--objective", "Implementar la unit de código de la prueba"], env);
   const completa = delegar("dev-completo");
+  // Una preparación sin resolver bloquea otra: el host simulado no la lanzó.
+  nilo(data.root, ["delegation:complete", "--delegation-id", JSON.parse(completa).delegation_id, "--outcome", "BLOCKED", "--evidence", "No se lanzó"]);
   const compacta = delegar("dev-compacto", { NILO_AGENT: "1" });
   // Hasta 13.x se medía la proporción frente a la salida completa, que llevaba el
   // launch_contract con su texto; en 14.0.0 (S3) la completa adelgazó y la
@@ -103,19 +109,26 @@ test("delegation:add y code:run:show adelgazan en modo agente lo que la prueba e
     assert.equal(proyectada[key], undefined, `la compacta no repite ${key}`);
   }
   assert.ok(proyectada.delegation_id);
-  // S3 (14.0.0): la llamada exacta, el modelo y el esfuerzo; sin contrato que interpretar.
-  assert.deepEqual(proyectada.launch, JSON.parse(completa).launch);
-  assert.equal(proyectada.launch.tool, "Agent");
-  assert.deepEqual([proyectada.model, proyectada.effort], [JSON.parse(completa).model, JSON.parse(completa).effort]);
-  assert.equal(proyectada.launch_contract, undefined);
+  // La llamada completa de la superficie declarada (C2, 21.0.0), el modelo y el esfuerzo; sin contrato que interpretar.
   const entera = JSON.parse(completa);
-  assert.equal(proyectada.launch_prompt, entera.launch_prompt.replaceAll("dev-completo", "dev-compacto")
-    .replace(entera.delegation_id, proyectada.delegation_id), "la instrucción del subagente sobrevive a la proyección");
-  assert.match(proyectada.launch_prompt, new RegExp(`^Eres el developer de la unit ${UNIT}\\. .*nilo brief --role developer --id ${UNIT}`));
+  const propia = (text) => text.replaceAll("dev-completo", "dev-compacto").replace(entera.delegation_id, proyectada.delegation_id);
+  assert.equal(proyectada.status, "PREPARED", "preparada: aún no prueba que el host creó el agente");
+  assert.deepEqual(proyectada.launch, { ...entera.launch, arguments: { ...entera.launch.arguments, prompt: propia(entera.launch.arguments.prompt) } });
+  assert.equal(proyectada.launch.tool, "Agent");
+  assert.deepEqual([proyectada.model, proyectada.effort], [entera.model, entera.effort]);
+  assert.equal(proyectada.launch_contract, undefined);
+  // La instrucción del subagente sobrevive a la proyección una sola vez: es el prompt de la llamada.
+  assert.equal(entera.launch.arguments.prompt, entera.launch_prompt);
+  assert.equal(proyectada.launch_prompt, undefined, "no repite el prompt que ya lleva launch");
+  assert.match(proyectada.launch.arguments.prompt, new RegExp(`^Eres el developer de la unit ${UNIT}\\. .*nilo brief --role developer --id ${UNIT}`));
   assert.match(proyectada.ref, /^\.Nilo\/runtime\/agents\/delegations\/.+\.json$/);
   assert.ok(await readFile(join(data.root, proyectada.ref), "utf8"), "ref apunta al documento completo");
 
-  const claim = await claimWorkItem({ project: data.root, id: UNIT, owner: "dev-compacto", role: "developer", ttlSeconds: 900 });
+  // Recibida la respuesta del host, se registra su id: sólo entonces la delegación puede actuar.
+  const iniciada = JSON.parse(nilo(data.root, ["delegation:started", "--delegation-id", proyectada.delegation_id, "--session-id", "S-TAMANO",
+    "--runtime-agent-id", "agente-host-1"], { NILO_AGENT: "1" }));
+  assert.deepEqual([iniciada.status, iniciada.runtime_agent_id, iniciada.launch_prompt], ["DISPATCHED", "agente-host-1", undefined]);
+  const claim =await claimWorkItem({ project: data.root, id: UNIT, owner: "dev-compacto", role: "developer", ttlSeconds: 900 });
   await startCodeRun({ project: data.root, workItemId: UNIT });
   await writeFile(join(data.root, "src", "feature.mjs"), "export const feature = 1;\n", "utf8");
   await recordDeveloperRound({ project: data.root, id: UNIT, agentId: "dev-compacto", claimId: claim.claim_id,
@@ -140,7 +153,7 @@ test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t)
   const data = await proyecto("ciclo"); t.after(data.cleanup);
   const root = data.root;
   const compact = (command, value) => projectForAgent(command, value);
-  const session = await startAgentSession({ project: root, provider: "claude", sessionId: "S-CICLO", supportsSubagents: true, workItemId: UNIT });
+  const session = await startAgentSession({ project: root, provider: "claude", sessionId: "S-CICLO", workItemId: UNIT });
   assert.ok(session.session_id);
   const seen = {};
   const delegate = async (role, agentId, block = undefined) => {
@@ -161,7 +174,13 @@ test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t)
       guides.add(payload.next.guide);
       assert.ok((await readGuide({ project: root, topic: payload.next.guide })).content.length > 100);
     }
-    if (name === "delegation:add") {
+    if (name === "session:capability") {
+      // La sesión empieza con la capacidad desconocida: el orchestrator declara lo que comprobó del host (C2, 21.0.0).
+      assert.equal(flags["session-id"], session.session_id);
+      await declareSubagentCapability({ project: root, sessionId: flags["session-id"], state: "reported_available", runtime: "claude-code",
+        evidence: ["Host simulado en la prueba"] });
+      seen.capability = true;
+    } else if (name === "delegation:add") {
       // El claim de un rol delegado lo toma su subagente, así que next delega primero (#61).
       assert.equal(flags["session-id"], session.session_id, "next nombra la sesión que ya existe");
       seen.delegation = await delegate(flags.role, flags["agent-id"] === "ID" ? `${flags.role}-agente` : flags["agent-id"], flags.block);
@@ -202,7 +221,7 @@ test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t)
   assert.ok((await readCodeRun(root, UNIT)).state === "COMPLETED");
   // Sin riesgo alto no hay auditor (A1, 20.0.0): la guía de auditar no hace falta.
   assert.ok(guides.has("claim-handoff") && guides.has("delegation-launch") && !guides.has("audit"), `guías nombradas: ${[...guides].join(", ")}`);
-  for (const paso of ["code:run:develop", "code:block:accept"]) {
+  for (const paso of ["session:capability", "code:run:develop", "code:block:accept"]) {
     assert.ok(trail.includes(paso), `el recorrido no pasó por ${paso}: ${trail.join(" → ")}`);
   }
 });

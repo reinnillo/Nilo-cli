@@ -46,7 +46,7 @@ for (const role of ["architect", "skill-curator", "plan-maintainer", "planner"])
 
 test("toda entrada que recibe un rol rechaza cada rol retirado y nombra a su sucesor", async (t) => {
   const data = await fixture("entradas"); t.after(data.cleanup);
-  const session = await startAgentSession({ project: data.root, provider: "claude", supportsSubagents: true });
+  const session = await startAgentSession({ project: data.root, provider: "claude" });
   for (const role of RETIRED_ROLE_IDS) {
     await assert.rejects(createDelegation({ project: data.root, sessionId: session.session_id, id: "UNIT-R", role, agentId: "a1",
       objective: "trabajo de un rol que ya no existe" }), retired(role), `delegation:add ${role}`);

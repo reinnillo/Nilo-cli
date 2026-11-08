@@ -12,6 +12,7 @@ import { DEFAULT_MAX_ROUNDS, openDebuggingTask, readCodeRun, recordDebuggerRound
 import { recordRoleOutcome } from "#work/history";
 import { recordDecision } from "#work/role-decision";
 import { addAuthorizedWorkItem, planningSession } from "./planning.mjs";
+import { declareSubagentCapability } from "#agents/agents";
 
 /**
  * Ciclo de código de una unit construido por la API pública, con los actores y
@@ -139,6 +140,11 @@ export function parsear(command) {
 /** Lo que haría el agente con cada comando que `next` le da. */
 export async function ejecutar(root, command) {
   const { name, flags } = parsear(command);
+  if (name === "session:capability") {
+    const session = JSON.parse(await readFile(join(harnessPaths(root).runtime, "agents", "sessions", `${flags["session-id"]}.json`), "utf8"));
+    return declareSubagentCapability({ project: root, sessionId: session.session_id, state: "reported_available",
+      runtime: session.provider === "claude" ? "claude-code" : "collaboration", evidence: ["Host simulado del conductor de pruebas"] });
+  }
   // La unit es la del comando: el conductor sirve a cualquier unit, no sólo a UNIT.
   const unit = typeof flags.id === "string" ? flags.id : typeof flags["work-item-id"] === "string" ? flags["work-item-id"] : UNIT;
   const claim = await claimVivo(root, unit);

@@ -1,4 +1,4 @@
-import { startAgentSession } from "#agents/agents";
+import { startAgentSession } from "./simulated-delegation.mjs";
 import { addWorkItem, getWorkItem, reviewNewWorkItem, updateWorkItem } from "#work/work-items";
 import { archiveDoneWork, writeWorkPlan } from "#work/work-plan";
 import { locateUnitInTree } from "#work/unit-placement";
@@ -39,7 +39,7 @@ async function authority(project) {
   if (!authorities.has(project)) {
     authorities.set(project, (async () => {
       await asExistingInstallation(project);
-      const session = await startAgentSession({ project, provider: "codex", supportsSubagents: true });
+      const session = await startAgentSession({ project, provider: "codex" });
       return { sessionId: session.session_id };
     })());
   }

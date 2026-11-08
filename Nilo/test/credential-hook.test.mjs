@@ -5,7 +5,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { createDelegation, sessionHook } from "#agents/agents";
+import { declareSubagentCapability, sessionHook } from "#agents/agents";
+import { createDelegation } from "./support/simulated-delegation.mjs";
 import { completeCredentials, credentialsHook } from "#agents/caller-identity";
 import { bindClaim, claimWorkItem } from "#work/claims";
 import { acceptedFlags, usageEntries } from "#cli/cli";
@@ -28,6 +29,7 @@ async function fixture() {
   await addAuthorizedWorkItem({ project: root, id: UNIT, goal: "Unit para probar las credenciales resueltas", risk: "medium",
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"], assignedRole: "debugger", deliverable: "report" });
   await sessionHook({ project: root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "S-CRED" } });
+  await declareSubagentCapability({ project: root, sessionId: "S-CRED", state: "reported_available", runtime: "claude-code", evidence: ["Host simulado en la prueba"] });
   const delegation = await createDelegation({ project: root, sessionId: "S-CRED", id: UNIT, role: "debugger", agentId: "pl-1",
     mode: "sequential", objective: "Trabajar la unit de las credenciales." });
   const claim = await claimWorkItem({ project: root, id: UNIT, owner: "pl-1", role: "debugger", ttlSeconds: 600 });

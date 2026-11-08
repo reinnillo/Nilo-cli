@@ -40,11 +40,14 @@ const RUNTIME = ".Nilo/runtime";
 
 /**
  * `launch_prompt` ya lleva el `brief_command` (R2, 5.14.5), y `launch` es la
- * llamada exacta con el modelo y el esfuerzo que tocan (S3, 14.0.0).
+ * llamada completa de la superficie declarada (C2, 21.0.0). Cuando la llamada ya
+ * lleva ese texto como su prompt, se entrega una sola copia; `followup` es lo que
+ * `delegation:started` devuelve para enviarlo en colaboración.
  */
 function delegation(value) {
-  return { ...essentials(value, ["to_role", "agent_id", "planning_context", "block", "work_item_ids", "launch_prompt", "model", "effort", "launch"]),
-    ref: `${RUNTIME}/agents/delegations/${value.delegation_id}.json` };
+  const projected = essentials(value, ["to_role", "agent_id", "planning_context", "block", "work_item_ids", "launch_prompt", "model", "effort", "launch", "followup"]);
+  if (value.launch?.arguments?.prompt === value.launch_prompt) delete projected.launch_prompt;
+  return { ...projected, ref: `${RUNTIME}/agents/delegations/${value.delegation_id}.json` };
 }
 
 function claim(value) {
@@ -91,6 +94,8 @@ function brief(value) {
 
 const PROJECTIONS = Object.freeze({
   "delegation:add": delegation,
+  // Tras registrar el id del host sólo falta, en colaboración, enviar el trabajo con `followup`.
+  "delegation:started": (value) => essentials(value, ["to_role", "agent_id", "followup"]),
   "delegation:complete": (value) => essentials(value, ["to_role", "agent_id"]),
   claim,
   "code:run:start": codeRun, "code:run:show": codeRun, "code:run:develop": codeRun,
