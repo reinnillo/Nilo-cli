@@ -49,6 +49,7 @@ import { VERSION } from "#core/version";
 import { qualityDoctor } from "#quality/quality-doctor";
 import { agentRuntimeDoctor, createDelegation, declareSubagentCapability, listAgentSessions, listRoles, roleMatrixDoctor, sessionHook } from "#agents/agents";
 import { completeDelegation, confirmDelegationLaunch, listDelegations } from "#agents/delegation-store";
+import { listExternalAgents } from "#agents/external-agents";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
 import { acceptBlock, auditBlock, diagnoseBlock } from "#execution/block-audit";
@@ -394,6 +395,10 @@ Uso:
   nilo delegation:started --delegation-id ID --session-id ID --runtime-agent-id ID [--project PATH]
     Registra el identificador comunicado por el llamador tras recibir la respuesta del host.
   nilo delegation:list [--project PATH]
+  nilo external:list [--session-id ID] [--initiative ID] [--project PATH]
+    Los agentes de otro proveedor (Claude, Codex, Gemini) por su CLI en esta máquina: si están instalados y su
+    versión (se observa, no se supone), sus fortalezas y el límite de cada acceso. Con la sesión, cuál es su propio
+    proveedor; con la initiative, si el propietario dio permiso para usar cada uno en ella.
   nilo agents:doctor [--project PATH]
     Sesiones y delegaciones persistidas y, por proveedor, qué garantías tienen hook, cuáles no existen y qué
     eventos del host no usa Nilo (contrastados con la versión que nombra). Un hook instalado no prueba que el host
@@ -1482,6 +1487,10 @@ export async function runCli(args) {
   if (command === "delegation:complete") { printJson(await completeDelegation(options)); return; }
   if (command === "delegation:started") { printJson(await confirmDelegationLaunch(options)); return; }
   if (command === "delegation:list") { printJson(await listDelegations(options.project)); return; }
+  if (command === "external:list") {
+    printJson(await listExternalAgents({ project: options.project, sessionId: options.sessionId, initiative: options.initiativeId }));
+    return;
+  }
   if (command === "agents:doctor") { const report = await agentRuntimeDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "roles:list") { printJson(await listRoles(options.project)); return; }
   if (command === "roles:doctor") { const report = await roleMatrixDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }

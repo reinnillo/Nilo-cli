@@ -532,6 +532,10 @@ export function authorizationVerdict(relevant) {
 /** La clave de la autorización que permite usar el agente de un proveedor en una initiative. */
 export const externalConsentKey = (provider) => `external-agent:${provider}`;
 
+/** El veredicto del permiso de un proveedor en el gate de una initiative: la misma regla para pedirlo y para mostrarlo. */
+export const externalConsentVerdict = (gate, provider) => authorizationVerdict((gate?.questions ?? [])
+  .filter((entry) => entry.kind === "authorization" && entry.key === externalConsentKey(provider)));
+
 /**
  * El permiso del propietario para que el orchestrator use el agente de otro
  * proveedor (su cuenta y lo que consume) en una initiative (P1, 21.2.0).
@@ -551,7 +555,7 @@ export async function requireExternalConsent(root, initiativeId, { provider, nam
   if (!(await exists(initiativeDirectory(root, initiativeId)))) throw new Error(`EXTERNAL-INITIATIVE-UNKNOWN: no hay initiative ${initiativeId} en .Nilo/work/queue`);
   const key = externalConsentKey(provider);
   const ask = `pregúntala ahora al propietario: nilo human-gate:list --initiative ${initiativeId}, y registra su respuesta con nilo human-gate:answer`;
-  const verdict = authorizationVerdict((await readHumanGate(root, initiativeId)).questions.filter((entry) => entry.kind === "authorization" && entry.key === key));
+  const verdict = externalConsentVerdict(await readHumanGate(root, initiativeId), provider);
   if (verdict.state === "missing") {
     const added = (await addQuestions(root, initiativeId, [{ kind: "authorization", key, retains: false, header: `Usar ${name}`.slice(0, MAX_HEADER),
       question: `¿Autorizas que en esta iniciativa se use tu cuenta de ${name}, con el consumo que eso le suma, para encargarle tareas concretas?` }],
