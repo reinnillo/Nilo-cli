@@ -148,8 +148,13 @@ test("el gate de escritura nunca pregunta ni autoaprueba: deniega con el remedio
   assert.equal(derivada.permissionDecision, "deny");
   assert.match(derivada.permissionDecisionReason, /^Nilo: .*nilo work:add/);
 
-  const harness = await run({ file_path: join(data.root, ".Nilo", "runtime", "nota.json") });
-  assert.equal(harness.stdout, "");
+  const evidencia = await run({ file_path: join(data.root, ".Nilo", "runtime", "evidence", "nota.txt") });
+  assert.equal(evidencia.stdout, "", "lo que redacta un agente en .Nilo/ lo decide el host (I1, 21.1.0)");
+  for (const area of [["scm", "HEAD"], ["hooks", "claude-write-gate.mjs"], ["runtime", "claims", "X.json"], ["config.json"]]) {
+    const cli = JSON.parse((await run({ file_path: join(data.root, ".Nilo", ...area) })).stdout).hookSpecificOutput;
+    assert.equal(cli.permissionDecision, "deny", area.join("/"));
+    assert.match(cli.permissionDecisionReason, /^Nilo: .*sólo cambia con nilo /, area.join("/"));
+  }
 
   // El almacén de trabajo y su diario sólo cambian con sus comandos (I2, 10.0.0): Edit y Write se niegan con la vía.
   for (const store of [["queue", "fixture", "units", "u.json"], ["queue", "fixture", "initiative.json"], ["queue", "fixture", "human-gate.json"],

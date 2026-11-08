@@ -1,8 +1,14 @@
 import { RISK_LEVELS } from "#work/unit-definition";
 
+/**
+ * El alcance primario de cada rol en `.Nilo/` son áreas que redacta un agente
+ * en la tabla de propiedad (`HARNESS_AREAS`, I1 21.1.0): el bloque de contrato
+ * lo pone en el prompt como autoridad, y hasta 21.0.0 nombraba áreas que el gate
+ * deniega (`.Nilo/work/queue/**`) o que sólo escribe la CLI (`runtime/findings`).
+ */
 export const ROLE_CATALOG = Object.freeze({
   orchestrator: role("control-plane", "coordination-and-planning", false,
-    [".Nilo/runtime/agents/**", ".Nilo/work/queue/**", ".Nilo/sessions/**", ".Nilo/docs/**", ".Nilo/knowledge/**"],
+    [".Nilo/runtime/planning/**", ".Nilo/runtime/human-gate-answers.json", ".Nilo/docs/**", ".Nilo/memory/**"],
     ["product implementation", "fake delegation", "self-audit", "acceptance invention", "unapproved stack decision"],
     "Planifica (units, dependencias, riesgos, write-sets y aceptación verificable), decide lo que no es del propietario, coordina especialistas y aplica gates; no implementa producto."),
   developer: role("implementation", "declared-write-set", true,
@@ -14,7 +20,7 @@ export const ROLE_CATALOG = Object.freeze({
     ["generic design", "scope expansion", "self-audit", "silent test omission"],
     "Dueño de todo lo que ve el usuario: diseña e implementa pantallas, componentes, estilos y recursos con creatividad desbordante, y produce evidencia de las validaciones requeridas."),
   auditor: role("independent-assurance", "candidate-read-and-evidence", true,
-    ["candidate diff", ".Nilo/runtime/evidence/**", ".Nilo/sessions/**"],
+    ["candidate diff", ".Nilo/runtime/evidence/**"],
     ["candidate implementation", "self-certification", "unscoped regression"],
     "Certifica independientemente el candidato y clasifica hallazgos sin implementar correcciones."),
   debugger: role("diagnostics", "diagnosis-only", true,
@@ -22,11 +28,11 @@ export const ROLE_CATALOG = Object.freeze({
     ["product fix", "scope expansion", "second escalation", "self-audit"],
     "Diagnostica una unit bloqueada, entrega causa y reproducción mínima, y permite como máximo una escalación."),
   explorer: role("discovery", "read-only-exploration", true,
-    [".Nilo/exploration/**"],
+    [".Nilo/exploration/drafts/**"],
     ["product writes", "unregistered evidence", "mutation"],
     "Explora un grupo de dimensiones del proyecto con sondas de sólo lectura y registra cada conclusión como hallazgo con su evidencia; no cambia nada."),
   hack: role("L5", "passive-read-only", true,
-    [".Nilo/runtime/security/**", ".Nilo/runtime/findings/**"],
+    [".Nilo/runtime/evidence/**"],
     ["product writes", "fix implementation", "commit", "push", "unapproved active test"],
     "Ataca como un adversario real: discovery pasivo o una prueba activa autorizada en el Human-Gate, y sólo repite el mismo retest seguro."),
 });

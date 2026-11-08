@@ -214,7 +214,7 @@ test("el veredicto de escritura deniega el perfil del propietario y su confirmac
   for (const path of [".Nilo/OWNER.md", ".Nilo/runtime/owner-profile.json", join(data.home, "OWNER.md"), join(data.home, "keys", "owner.pem")]) {
     assert.equal((await writeDecision(data.root, path)).decision, "deny", path);
   }
-  assert.equal((await writeDecision(data.root, ".Nilo/runtime/claims/U.json")).decision, "allow");
+  assert.equal((await writeDecision(data.root, ".Nilo/runtime/planning/owner.json")).decision, "allow", "el borrador de owner:set --from se redacta");
 });
 
 test("el write-gate de Claude deniega Write y Edit sobre los dos OWNER.md", async (t) => {

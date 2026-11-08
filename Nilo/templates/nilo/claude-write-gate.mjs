@@ -16,9 +16,9 @@
 // 20.x devolvía `permissionDecision: allow` y con eso autoaprobaba la herramienta.
 // La extensión de una reserva se le cuenta al agente como contexto, sin decidir.
 //
-// El perfil del propietario (OWNER.md y su confirmación) se deniega siempre: un
-// archivo que el agente puede editar no sería autoridad. Sólo cambia con
-// `nilo owner:set`.
+// En `.Nilo/` decide la tabla de propiedad (I1, 21.1.0): lo que redacta un agente
+// (borradores, evidencia, memoria, docs) sigue al host, y lo que sólo cambia la
+// CLI (scm, claims, hooks, el perfil del propietario…) se deniega con su comando.
 //
 // Contrato (verificado contra el esquema de settings.json): JSON por stdin, JSON
 // por stdout, SIEMPRE exit 0. Un gate que falla no puede bloquear la sesión.

@@ -3,13 +3,12 @@ import { join, posix } from "node:path";
 import { scmFor } from "#core/scm";
 import { projectRelative, writeOutsideProblem } from "#core/project-boundary";
 import { readJson, writeJsonAtomic } from "#core/json";
-import { exists, harnessPaths, isDerivedView } from "#core/paths";
+import { exists, harnessPaths } from "#core/paths";
 import { withLock } from "#core/lock";
 import { pathMatchesPattern, patternsIntersect } from "#execution/code-unit";
 import { unitFile } from "#work/unit-ref";
 import { listWorkItems } from "#work/work-items";
-import { isOwnerAuthorityPath } from "#governance/owner-profile";
-import { WORK_STORE_DRAFTS, isWorkStorePath } from "#work/store-journal";
+import { areaDecision, harnessArea } from "#work/harness-areas";
 import { isUiPath, readUiPaths } from "#work/ui-paths";
 import { UI_ROLE } from "#agents/roles";
 import { DELIVERED_STATUSES, isClosed, isOpenStatus } from "#work/unit-states";
@@ -261,39 +260,30 @@ export async function dropReservation(root, unitId) {
  */
 export async function writeDecision(root, relativePath, { agentId = null, record = false } = {}) {
   if (!relativePath) return { decision: "deny", reason: "no se pudo determinar la ruta a escribir: repite la edición con una ruta del proyecto" };
-  // El perfil del propietario es su identidad: un archivo que el agente puede
-  // editar no sería autoridad, así que sólo `owner:set` lo cambia. El global vive
-  // fuera del proyecto: se decide antes que el límite del repo, cuyo remedio no es el suyo.
+  // Quién escribe cada área de `.Nilo/` lo dice una sola tabla (I1, 21.1.0): lo
+  // que redacta un agente se permite y lo que sólo cambia la CLI se deniega con
+  // su comando. Se consulta con la ruta tal como llega, porque el perfil global
+  // del propietario vive fuera del proyecto y su remedio no es el del límite del
+  // repo, y otra vez relativa al proyecto.
   const given = String(relativePath).replaceAll("\\", "/");
-  if (isOwnerAuthorityPath(given, root)) {
-    return { decision: "deny", reason: `${given} es el perfil del propietario (o su confirmación): sólo cambia con \`nilo owner:set\`.` };
-  }
+  const early = harnessArea(given, root);
+  if (early?.writer === "cli") return areaDecision(early, given);
   // Fuera del proyecto no hay reserva que valga (L2, 11.0.0): la ruta de otro
   // repo llega absoluta o con `..`, y antes caía en «sin reserva viva» y se
   // permitía, o se sumaba a la reserva del developer. Se decide antes que las reservas.
   const outside = await writeOutsideProblem(root, "la escritura", [relativePath]);
   if (outside) return { decision: "deny", reason: outside };
   const path = posix.normalize(projectRelative(root, relativePath));
-  // Las vistas derivadas se regeneran desde el árbol y las units: editarlas a mano no cambia el plan y sí lo desincroniza.
-  if (isDerivedView(path)) {
-    return { decision: "deny",
-      reason: `${path} es una vista derivada: se regenera desde .Nilo/work/queue y no es autoridad editable. Cambia el plan con nilo work:add, nilo work:update o nilo work:plan:write.` };
-  }
-  // Units, árboles y su diario sólo cambian con sus comandos (I2, 10.0.0): editarlos a mano es lo que
-  // `WORK-STORE-OUT-OF-BAND` detecta después; aquí no llega a escribirse.
-  if (isWorkStorePath(path)) {
-    return { decision: "deny",
-      reason: `${path} es del almacén de trabajo: una unit o un árbol sólo cambian con nilo work:add, nilo work:update, nilo work:remove o nilo work:plan:write, `
-        + `y su estado con su run, sus claims y su historia. Redacta el fichero --from en ${WORK_STORE_DRAFTS}.` };
-  }
-  // Un explorador sólo escribe en el estado del arnés: lo que escribe es evidencia y hallazgos (E2, 18.0.0).
+  const area = harnessArea(path, root);
+  // Un explorador sólo escribe lo que redacta un agente en `.Nilo/`: evidencia y hallazgos (E2, 18.0.0).
   const exploring = await explorerUnits(root, agentId);
-  if (exploring.length && !path.startsWith(".Nilo/")) {
+  if (exploring.length && !area) {
     return { decision: "deny", unit: exploring[0], reason: `${exploring.join(", ")} es de la fase de exploración, que es de sólo lectura: no escribe fuera de .Nilo/. `
       + "Lo que encuentres va como hallazgo (nilo explore:finding --from FILE, con el fichero en .Nilo/exploration/drafts/), y lo que haya que cambiar lo autoriza el propietario en el Human-Gate" };
   }
-  // El propio estado del arnés no es producto: reservarlo dejaría al flujo sin poder registrar nada.
-  if (path.startsWith(".Nilo/") || path.startsWith(".claude/")) return { decision: "allow", reason: "estado del harness" };
+  // El estado del arnés no es producto: no se reserva, lo decide su área.
+  if (area) return areaDecision(area, path);
+  if (path.startsWith(".claude/")) return { decision: "allow", reason: "configuración del host" };
 
   const units = await agentUnits(root, agentId);
   // La interfaz es del agente UI/UX (R2, 14.0.0): sólo la escribe quien trabaja una unit suya.

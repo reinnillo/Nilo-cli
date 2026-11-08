@@ -192,14 +192,15 @@ test("next responde el veredicto del gate para una ruta y un agente, sin registr
 // puede arreglar. El gate permite o deniega, y cada denegación dice por qué.
 test("el veredicto de escritura nunca pregunta: permite o deniega con el motivo", async (t) => {
   const data = await fixture("write-nunca-pregunta"); t.after(data.cleanup);
-  // El estado del arnés no es producto: reservarlo dejaría al flujo sin poder registrar nada.
-  assert.equal((await writeDecision(data.root, ".Nilo/runtime/claims/U.json")).decision, "allow");
+  // El estado del arnés no es producto: lo que redacta un agente se permite sin reserva (I1, 21.1.0).
+  assert.equal((await writeDecision(data.root, ".Nilo/runtime/planning/U.json")).decision, "allow");
   assert.equal((await writeDecision(data.root, ".claude/settings.json")).decision, "allow");
   // Sin reservas vivas, la escritura no es de ninguna unit.
   assert.equal((await writeDecision(data.root, "notas/idea.md")).decision, "allow");
   const casos = {
     "sin ruta": [await writeDecision(data.root, null), /ruta/],
     "vista derivada": [await writeDecision(data.root, ".Nilo/work/index.json"), /nilo work:(add|place|plan:write)/],
+    "estado de la CLI": [await writeDecision(data.root, ".Nilo/runtime/claims/U.json"), /nilo claim/],
   };
   for (const [caso, [verdict, remedy]] of Object.entries(casos)) {
     assert.equal(verdict.decision, "deny", caso);

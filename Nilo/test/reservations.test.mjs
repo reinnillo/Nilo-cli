@@ -336,3 +336,43 @@ test("R3 (20.1.0): lo que la reserva ya tenía sin trackear al abrir el run no e
   assert.deepEqual((await candidateChanges(root, UNIT)).candidate.map((entry) => entry.path),
     ["src/nuevo.mjs", "src/previo-borrado.mjs", "src/previo-editado.mjs"]);
 });
+
+// I1 (21.1.0, #95): quién escribe cada área de `.Nilo/` lo dice una sola tabla.
+// Hasta 21.0.0 todo `.Nilo/` era «estado del harness» y se permitía: un agente
+// reescribía con Edit una instantánea, un claim o un hook sin dejar rastro.
+test("I1 (21.1.0): el gate permite lo que redacta un agente en .Nilo/ y deniega lo de la CLI con su comando, a cualquier agente", async (t) => {
+  const { root, claims } = await enParalelo(t, "areas");
+  await ligar(root, claims[UNIT], "ag-unit");
+  const redactable = [".Nilo/runtime/planning/unit.json", ".Nilo/runtime/planning/sub/owner.json", ".Nilo/runtime/human-gate-answers.json",
+    ".Nilo/runtime/evidence/retest.txt", ".Nilo/exploration/drafts/h.json", ".Nilo/memory/MEMORY.md", ".Nilo/memory/proyecto.md", ".Nilo/docs/nota.md"];
+  const deLaCli = {
+    ".Nilo/scm/HEAD": /nilo scm:commit/, ".Nilo/scm/snapshots/abc.json": /nilo scm:commit/, ".Nilo/scm/objects/ab/cd": /nilo scm:commit/,
+    ".Nilo/hooks/claude-write-gate.mjs": /nilo agents:hooks:sync/, ".Nilo/runtime/claims/X.json": /nilo claim/, ".Nilo/runtime/reservations/X.json": /nilo claim/,
+    ".Nilo/runtime/code-runs/X.json": /code:run/, ".Nilo/runtime/findings/X.json": /finding:add/, ".Nilo/runtime/finding-evidence/X.txt": /finding:add/,
+    ".Nilo/config.json": /nilo scm:use/, ".Nilo/manifest.json": /nilo upgrade/, ".Nilo/prompts/developer.md": /nilo upgrade/, ".Nilo/guides/audit.md": /nilo upgrade/,
+    ".Nilo/exploration/findings/H-001.json": /explore:/, ".Nilo/exploration/runs.json": /explore:/, ".Nilo/work/work-plan.json": /work:/,
+    ".Nilo/work/queue/x/units/u.json": /almacén de trabajo/, ".Nilo/work/index.json": /vista derivada/, ".Nilo/OWNER.md": /owner:set/,
+    ".Nilo/CURRENT.json": /nilo generate/, ".Nilo/runtime/nota.json": /comando que lo registra/, ".Nilo/sessions/s.json": /comando que lo registra/,
+    ".Nilo/area-nueva/x.json": /no es un área declarada/, ".Nilo/raro.txt": /no es un área declarada/,
+  };
+  const reservas = async () => JSON.stringify(await liveReservations(root));
+  const antes = await reservas();
+  for (const agente of ["ag-unit", "ag-suelto", null]) {
+    for (const path of redactable) {
+      const veredicto = await escribe(root, path, agente);
+      assert.equal(veredicto.decision, "allow", `${agente} redacta ${path}`);
+      assert.equal(veredicto.extension, undefined, `${path} no es del producto ni se suma a una reserva`);
+    }
+    for (const [path, comando] of Object.entries(deLaCli)) {
+      for (const forma of [path, join(root, path), path.replaceAll("/", "\\")]) {
+        const veredicto = await escribe(root, forma, agente);
+        assert.equal(veredicto.decision, "deny", `${agente} escribe ${forma}`);
+        assert.match(veredicto.reason, comando, `${agente} escribe ${forma}`);
+      }
+    }
+  }
+  assert.equal(await reservas(), antes, "ninguna reserva creció");
+  // La configuración del host sigue fuera de la tabla, y el producto sigue con sus reservas.
+  assert.equal((await escribe(root, ".claude/settings.json")).decision, "allow");
+  assert.equal((await escribe(root, "src/a.mjs", "ag-unit")).unit, UNIT);
+});

@@ -352,3 +352,17 @@ test("el orchestrator registra las validaciones al planificar y ningún rol cond
   assert.ok(nucleo.includes(roleContractBlock("orchestrator")), "orchestrator conserva su bloque de contrato");
   assert.equal((await roleMatrixDoctor(data.root)).ok, true);
 });
+
+// I1 (21.1.0): el contrato del rol, que el prompt lee como autoridad, sólo le da en
+// `.Nilo/` áreas que redacta un agente. Hasta 21.0.0 nombraba `.Nilo/work/queue/**`,
+// que el gate deniega, y `runtime/findings/**`, que sólo escribe la CLI.
+test("el alcance primario de cada rol en .Nilo/ son áreas que redacta un agente en la tabla de propiedad", async () => {
+  const { harnessArea } = await import("#work/harness-areas");
+  const { ROLE_CATALOG } = await import("#agents/roles");
+  for (const [role, value] of Object.entries(ROLE_CATALOG)) {
+    for (const entry of value.primary.filter((path) => path.startsWith(".Nilo/"))) {
+      const sample = entry.replace(/\*\*$/, "muestra.json");
+      assert.equal(harnessArea(sample)?.writer, "agent", `${role}: ${entry}`);
+    }
+  }
+});

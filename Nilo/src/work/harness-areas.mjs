@@ -1,0 +1,80 @@
+import { isDerivedView } from "#core/paths";
+import { isOwnerAuthorityPath } from "#governance/owner-profile";
+import { WORK_STORE_DRAFTS, isWorkStorePath } from "#work/store-journal";
+
+/**
+ * Quién escribe cada área de `.Nilo/` (I1, 21.1.0, #95): una sola tabla.
+ *
+ * Hasta 21.0.0 el gate de escritura trataba todo `.Nilo/` como «estado del
+ * harness» y lo permitía, salvo el almacén de trabajo, las vistas derivadas y el
+ * perfil del propietario, que eran excepciones sueltas. Un agente podía
+ * reescribir con Edit una instantánea de `scm`, un claim o un hook, y nada lo
+ * distinguía de lo que escribió la CLI. Cada fila dice si el área la redacta un
+ * agente (`writer: "agent"`: lo que una guía, un prompt o un comando le manda
+ * escribir) o sólo la cambia la CLI (`writer: "cli"`, con el comando que lo hace).
+ * El gate la consulta; lo que no está declarado bajo `.Nilo/` se deniega, así que
+ * un área nueva tiene que entrar aquí. La primera fila que casa decide.
+ *
+ * El gate sólo ve Edit, Write y NotebookEdit: lo que llega por Bash u otro
+ * proceso lo detecta la lectura (el diario de cada almacén), no esta tabla.
+ */
+const under = (...prefixes) => (path) => prefixes.some((prefix) => (prefix.endsWith("/") ? path.startsWith(prefix) || `${path}/` === prefix : path === prefix));
+
+const DRAFTS_HINT = `Lo que redactas para un comando (--from) va en ${WORK_STORE_DRAFTS}.`;
+const cli = (label, commands) => (path) => `${path} es ${label}: sólo cambia con ${commands}. ${DRAFTS_HINT}`;
+
+export const HARNESS_AREAS = Object.freeze([
+  // Lo que redacta un agente.
+  { id: "drafts", writer: "agent", match: under(WORK_STORE_DRAFTS), label: "borradores que lee un comando (--from, --answers)" },
+  { id: "human-gate-answers", writer: "agent", match: under(".Nilo/runtime/human-gate-answers.json"), label: "respuestas del propietario para human-gate:answer" },
+  { id: "evidence", writer: "agent", match: under(".Nilo/runtime/evidence/"), label: "evidencia que citan los findings (--evidence)" },
+  { id: "exploration-drafts", writer: "agent", match: under(".Nilo/exploration/drafts/"), label: "hallazgos que registra explore:finding --from" },
+  { id: "memory", writer: "agent", match: under(".Nilo/memory/"), label: "la memoria nativa del proveedor (autoMemoryDirectory) y la de memory:add" },
+  { id: "docs", writer: "agent", match: under(".Nilo/docs/"), label: "la documentación del proyecto" },
+  // Lo que sólo cambia la CLI.
+  { id: "owner", writer: "cli", match: (path, root) => isOwnerAuthorityPath(path, root),
+    reason: (path) => `${path} es el perfil del propietario (o su confirmación): sólo cambia con \`nilo owner:set\`.` },
+  // Las vistas derivadas se regeneran desde el árbol y las units: editarlas a mano no cambia el plan y sí lo desincroniza.
+  { id: "derived-views", writer: "cli", match: isDerivedView,
+    reason: (path) => `${path} es una vista derivada: se regenera desde .Nilo/work/queue y no es autoridad editable. Cambia el plan con nilo work:add, nilo work:update o nilo work:plan:write.` },
+  // Units, árboles y su diario sólo cambian con sus comandos (I2, 10.0.0): editarlos a mano es lo que `WORK-STORE-OUT-OF-BAND` detecta después.
+  { id: "work-store", writer: "cli", match: isWorkStorePath,
+    reason: (path) => `${path} es del almacén de trabajo: una unit o un árbol sólo cambian con nilo work:add, nilo work:update, nilo work:remove o nilo work:plan:write, `
+      + `y su estado con su run, sus claims y su historia. Redacta el fichero --from en ${WORK_STORE_DRAFTS}.` },
+  { id: "work", writer: "cli", match: under(".Nilo/work/"), reason: cli("el plan", "los comandos work:* y human-gate:*") },
+  { id: "scm", writer: "cli", match: under(".Nilo/scm/"), reason: cli("el almacén de instantáneas (scm)", "nilo scm:commit o nilo scm:use") },
+  { id: "hooks", writer: "cli", match: under(".Nilo/hooks/"), reason: cli("un hook que genera Nilo", "nilo agents:hooks:sync") },
+  { id: "claims", writer: "cli", match: under(".Nilo/runtime/claims/", ".Nilo/runtime/reservations/"), reason: cli("un claim o una reserva", "nilo claim y los comandos code:run:*") },
+  { id: "code-runs", writer: "cli", match: under(".Nilo/runtime/code-runs/"), reason: cli("el run de una unit", "los comandos code:run:* y code:block:*") },
+  { id: "findings", writer: "cli", match: under(".Nilo/runtime/findings/", ".Nilo/runtime/finding-evidence/"),
+    reason: cli("un finding o la evidencia que fija", "nilo finding:add, finding:resolve, finding:verify o finding:accept-limitation") },
+  { id: "exploration", writer: "cli", match: under(".Nilo/exploration/"), reason: cli("la exploración", "los comandos explore:*") },
+  { id: "config", writer: "cli", match: under(".Nilo/config.json"),
+    reason: cli("la configuración", "nilo scm:use, ui:paths, deploy:config, agents:autonomy, quality:validation:* o upgrade") },
+  { id: "installation", writer: "cli", match: under(".Nilo/manifest.json", ".Nilo/prompts/", ".Nilo/guides/", ".Nilo/roles/", ".Nilo/schema/", ".Nilo/upgrades/", ".Nilo/.gitignore"),
+    reason: cli("parte de la instalación", "nilo upgrade --apply o nilo agents:integration --apply") },
+  { id: "current", writer: "cli", match: under(".Nilo/CURRENT.json", ".Nilo/HANDOFF.md", ".Nilo/context.lock.json"), reason: cli("el estado actual", "nilo generate") },
+  { id: "runtime", writer: "cli", match: under(".Nilo/runtime/", ".Nilo/sessions/"), reason: cli("estado que registran los comandos y los hooks de Nilo", "el comando que lo registra") },
+]);
+
+const UNDECLARED = Object.freeze({ id: "undeclared", writer: "cli",
+  reason: (path) => `${path} no es un área declarada de .Nilo/: lo que escribe un agente va en ${WORK_STORE_DRAFTS}, .Nilo/runtime/evidence/, `
+    + ".Nilo/exploration/drafts/, .Nilo/memory/ o .Nilo/docs/; lo demás lo escribe la CLI." });
+
+/**
+ * El área de `.Nilo/` de una ruta relativa al proyecto (o absoluta, para el
+ * perfil global del propietario), o null si no es de `.Nilo/`. Bajo `.Nilo/`,
+ * lo que ninguna fila declara es `undeclared`, que se deniega.
+ */
+export function harnessArea(projectPath, root = null) {
+  const path = String(projectPath).replaceAll("\\", "/");
+  const row = HARNESS_AREAS.find((area) => area.match(path, root));
+  if (row) return row;
+  return path === ".Nilo" || path.startsWith(".Nilo/") ? UNDECLARED : null;
+}
+
+/** El veredicto del gate para un área: lo redactable se permite, lo de la CLI se deniega con su comando. */
+export function areaDecision(area, path) {
+  if (area.writer === "agent") return { decision: "allow", area: area.id, reason: `${path} es ${area.label}: lo redacta un agente` };
+  return { decision: "deny", area: area.id, reason: area.reason(path) };
+}
