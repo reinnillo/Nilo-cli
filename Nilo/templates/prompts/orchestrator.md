@@ -4,7 +4,8 @@
   agente orchestrator: tú coordinas y delegas. Nilo abre tu sesión al arrancar y te da su `--session-id`.
 - `nilo next` manda sobre qué toca ahora; ejecútalo también siempre que dudes. Cuando trae `guide`, léela
   antes de actuar: el procedimiento llega en ese momento, no antes.
-- Tu contexto es un recurso: delega las lecturas grandes y consulta la memoria antes que leer ficheros enteros.
+- Perfil vacío: lee `nilo guide human-gate`.
+- Delega lecturas grandes y consulta la memoria antes de leer ficheros enteros.
   Lo que toda sesión debe saber lo guardas en ella con sus fuentes (`nilo guide knowledge-placement`).
   `session` mide la ventana real; al compactar, Nilo te devuelve el estado con `next`.
 - Una instalación cubre los repos que hay bajo su raíz: una unit escribe en cualquiera de ellos, y el PASS hace un

@@ -9,6 +9,7 @@ import { claimWorkItem, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
 import { commentFeedback, FEEDBACK_REPOSITORY, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
 import { VERSION } from "#core/version";
+import { setOwnerProfile } from "#governance/owner-profile";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 async function fixture(name) {
@@ -62,6 +63,15 @@ test("harness:feedback abre el issue en un solo paso y no guarda nada en el proy
   assert.match(body, new RegExp(`\`${VERSION.replaceAll(".", "\\.")}\``));
   assert.equal(result.version_mismatch, false);
   await nothingSaved(data.root);
+});
+
+test("el informe no incluye los datos privados del perfil del proyecto", async (t) => {
+  const data = await fixture("perfil-privado"); t.after(data.cleanup);
+  await setOwnerProfile({ project: data.root, scope: "project", fields: { name: "Andrea Privada", email: "andrea@example.org", phone: "+57 300 123 4567", links: { github: "andrea" } }, apply: true });
+  const runner = tracker();
+  const result = await sendFeedback({ project: data.root, title: "Falla", detail: "Detalle", runner });
+  const sent = JSON.stringify({ result, body: runner.body() });
+  assert.doesNotMatch(sent, /Andrea Privada|andrea@example.org|300 123 4567|andrea/);
 });
 
 test("publica aunque el tracker rechace el label y un fallo de creación no deja nada", async (t) => {

@@ -11,6 +11,7 @@ import { loadOwnerProfile, parseOwnerProfile, renderOwnerProfile, setOwnerProfil
 import { syncAgentIntegration } from "#agents/hooks";
 import { writeDecision } from "#work/reservations";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
+import { projectView } from "#view/project-view";
 
 const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
 
@@ -266,4 +267,56 @@ test("owner:set aplica un lote completo de forma atómica y rechaza deriva", asy
   await writeFile(path, renderOwnerProfile({ ...parsed.frontmatter, name: "editado" }, parsed.prose));
   await writeFile(input, JSON.stringify({ name: "Otro nombre" }));
   assert.throws(() => run("--apply"), /OWNER-PROFILE-DRIFT/);
+});
+
+test("el hook recibe nombre y alias, la vista muestra el perfil y el contacto no entra al contexto", async (t) => {
+  const data = await fixture("contexto-propietario"); t.after(data.cleanup);
+  await setOwnerProfile({ project: data.root, scope: "project", fields: { owner: "andrea", name: "Andrea Pérez", email: "andrea@example.org", phone: "+57 300 123 4567" }, apply: true });
+  const view = await projectView(data.root);
+  assert.equal(view.now.owner.name, "Andrea Pérez");
+  assert.equal(view.now.owner.email, "andrea@example.org");
+  await syncAgentIntegration({ project: data.root, apply: true });
+  const hook = join(data.root, ".Nilo", "hooks", "claude-context-hook.mjs");
+  const response = await new Promise((resolve, reject) => {
+    const child = execFile(process.execPath, [hook], { cwd: data.root, env: { ...process.env, NILO_HOME: data.home } },
+      (error, stdout) => error ? reject(error) : resolve(JSON.parse(stdout)));
+    child.stdin.end(JSON.stringify({ hook_event_name: "SessionStart", session_id: "owner-test" }));
+  });
+  const context = response.hookSpecificOutput.additionalContext;
+  assert.match(context, /Andrea Pérez/);
+  assert.match(context, /andrea/);
+  assert.doesNotMatch(context, /andrea@example.org|300 123 4567/);
+});
+
+test("el perfil recuerda si se preguntó por la identidad aunque no se hayan dado datos", async (t) => {
+  const data = await fixture("pregunta-identidad"); t.after(data.cleanup);
+  await assert.rejects(setOwnerProfile({ project: data.root, scope: "project", field: "identity_prompted", value: '"sí"', apply: true }), /OWNER-PROFILE-FIELD-INVALID/);
+  await setOwnerProfile({ project: data.root, scope: "project", field: "identity_prompted", value: "true", apply: true });
+  const shown = await showOwnerProfile({ project: data.root });
+  assert.equal(shown.project.frontmatter.identity_prompted, true);
+  assert.equal(shown.project.state, "confirmed");
+});
+
+test("un alias antiguo con datos de contacto no entra al contexto", async (t) => {
+  const data = await fixture("alias-privado"); t.after(data.cleanup);
+  await assert.rejects(setOwnerProfile({ project: data.root, scope: "project", field: "owner", value: "andrea@example.org", apply: true }), /OWNER-PROFILE-OWNER-INVALID/);
+  for (const value of ["Andrea\n123", "+57 300 123 4567"]) {
+    await setOwnerProfile({ project: data.root, scope: "project", field: "owner", value, apply: true });
+    const payload = await nextAction({ project: data.root });
+    assert.equal(payload.owner.alias, null);
+  }
+});
+
+test("un alias libre con posible contacto tampoco se escribe en un perfil público", async (t) => {
+  const data = await fixture("alias-publico"); t.after(data.cleanup);
+  execFileSync("git", ["init", "-q"], { cwd: data.root });
+  await writeFile(join(data.root, ".gitignore"), "");
+  await assert.rejects(setOwnerProfile({ project: data.root, scope: "project", field: "owner", value: "+57 300 123 4567", apply: true }), /OWNER-PROFILE-NOT-PRIVATE/);
+});
+
+test("el nombre que reciben los agentes no puede ser un dato de contacto", async (t) => {
+  const data = await fixture("nombre-contacto"); t.after(data.cleanup);
+  await setOwnerProfile({ project: data.root, scope: "user", field: "name", value: "andrea@example.org", apply: true });
+  const payload = await nextAction({ project: data.root });
+  assert.equal(payload.owner.name, null);
 });

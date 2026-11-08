@@ -154,7 +154,13 @@ function recent(activity) {
 const NowView = {
   render(ctx) {
     const view = ctx.view;
+    const owner = view.now.owner ?? {};
+    const details = [["Nombre", owner.name], ["Organización", owner.organization], ["Rol", owner.role],
+      ["Ubicación", owner.location], ["Zona horaria", owner.timezone], ["Correo", owner.email], ["Teléfono", owner.phone],
+      ...Object.entries(owner.links ?? {}).map(([network, value]) => [network, value])].filter(([, value]) => value);
+    const profile = details.length ? `<section class="card section" data-section="now"><div class="card-head"><h2>Propietario</h2></div><dl>${details.map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join("")}</dl></section>` : "";
     return `${hero(view)}
+      ${profile}
       <div class="grid grid-2 section">${nextStep(view.now.next)}${overall(view.work)}</div>
       <div class="section">${signals(view)}</div>
       ${stepper(view.flow)}

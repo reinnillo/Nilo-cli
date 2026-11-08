@@ -32,6 +32,9 @@ export const PROFILE_FILE = "OWNER.md";
 const FENCE = "---";
 const SECRET_KEY = /token|password|passwd|secret|private|credential/i;
 const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/;
+export const isOwnerAlias = (value) => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/.test(value);
+export const isOwnerName = (value) => typeof value === "string" && Boolean(value.trim()) && !/[\r\n]/.test(value)
+  && !EMAIL.test(value) && !/\+?\d[\d ()-]{6,}\d/.test(value);
 
 /**
  * Campos que cada nivel admite. Lo que no está aquí se rechaza: un campo
@@ -43,7 +46,7 @@ const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/;
  */
 const FIELDS = Object.freeze({
   user: new Set(["schema_version", "id", "name", "email", "aliases", "accounts", "rules", "signing_public_key", "defaults"]),
-  project: new Set(["schema_version", "owner", "git_account", "standing_approvals", "name", "email", "phone", "organization", "role", "location", "timezone", "links"]),
+  project: new Set(["schema_version", "owner", "git_account", "standing_approvals", "name", "email", "phone", "organization", "role", "location", "timezone", "links", "identity_prompted"]),
 });
 const RESERVED_FIELDS = new Set(["schema_version", "signing_public_key", "standing_approvals", "defaults"]);
 
@@ -288,7 +291,7 @@ function assertProfilePrivate(root) {
 }
 
 function hasProjectIdentity(frontmatter) {
-  return ["name", "email", "phone", "organization", "role", "location", "timezone", "links"]
+  return (frontmatter.owner != null && !isOwnerAlias(frontmatter.owner)) || ["name", "email", "phone", "organization", "role", "location", "timezone", "links"]
     .some((key) => frontmatter[key] != null && (key !== "links" || Object.keys(frontmatter.links).length));
 }
 
@@ -301,6 +304,8 @@ export function validateProfileFrontmatter(scope, frontmatter) {
   }
   assertNoSecrets(frontmatter, scope);
   if (scope === "project") {
+    if (frontmatter.identity_prompted != null && typeof frontmatter.identity_prompted !== "boolean") throw new Error("OWNER-PROFILE-FIELD-INVALID: identity_prompted debe ser booleano");
+    if (frontmatter.name != null && !isOwnerName(frontmatter.name)) throw new Error("OWNER-PROFILE-FIELD-INVALID: name debe ser un nombre sin datos de contacto");
     for (const key of ["name", "email", "phone", "organization", "role", "location", "timezone"]) {
       const value = frontmatter[key];
       if (value != null && (typeof value !== "string" || !value.trim() || /[\r\n]/.test(value))) throw new Error(`OWNER-PROFILE-FIELD-INVALID: ${key} debe ser texto no vacío`);
@@ -320,13 +325,13 @@ export function validateProfileFrontmatter(scope, frontmatter) {
   for (const [key, value] of Object.entries(frontmatter)) {
     FIELD_VALIDATORS.get(`${scope}:${key}`)?.(value, frontmatter);
   }
-  if (frontmatter.id !== undefined && (typeof frontmatter.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/.test(frontmatter.id))) {
+  if (frontmatter.id !== undefined && !isOwnerAlias(frontmatter.id)) {
     throw new Error("OWNER-PROFILE-ID-INVALID: id debe ser 2-64 caracteres de letras, dígitos, punto, guion o guion bajo");
   }
   if (frontmatter.git_account !== undefined && frontmatter.git_account !== null && (typeof frontmatter.git_account !== "string" || !ACCOUNT_ALIAS.test(frontmatter.git_account))) {
     throw new Error("OWNER-PROFILE-GIT-ACCOUNT-INVALID: git_account es el alias de una cuenta del perfil de usuario");
   }
-  if (frontmatter.owner !== undefined && frontmatter.owner !== null && (typeof frontmatter.owner !== "string" || !frontmatter.owner.trim())) {
+  if (frontmatter.owner !== undefined && frontmatter.owner !== null && (typeof frontmatter.owner !== "string" || !frontmatter.owner.trim() || EMAIL.test(frontmatter.owner))) {
     throw new Error("OWNER-PROFILE-OWNER-INVALID: owner es el alias del propietario en el perfil de usuario");
   }
   return frontmatter;

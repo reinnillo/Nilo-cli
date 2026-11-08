@@ -34,7 +34,7 @@ import { blockContaining } from "#work/blocks";
 import { blockAuditState } from "#work/block-state";
 import { unitLocations } from "#work/unit-storage";
 import { DEFAULT_CODE_ROLE, DELEGATE_ROLE_IDS, isCodeRole } from "#agents/roles";
-import { ownerProfileBlockers } from "#governance/owner-profile";
+import { isOwnerAlias, isOwnerName, loadOwnerProfile, ownerProfileBlockers } from "#governance/owner-profile";
 import { gitIdentityBlockers } from "#install/git-identity";
 import { contextVerdict, measureSessionContext } from "#agents/session-context";
 import { agentIntegrationStatus } from "#agents/hooks";
@@ -1008,7 +1008,11 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   const context = measured
     ? { contextTokens: measured.tokens, contextLimit: measured.window, source: measured.source, windowSource: measured.window_source }
     : { contextTokens, contextLimit };
-  const header = { schema_version: NEXT_SCHEMA_VERSION, generated_at: new Date().toISOString(), project: root, authority: NEXT_AUTHORITY };
+  const owner = await loadOwnerProfile(root);
+  const candidateAlias = owner.project.state === "confirmed" ? owner.project.frontmatter.owner ?? owner.effective.id : owner.effective.id;
+  const alias = isOwnerAlias(candidateAlias) ? candidateAlias : null;
+  const header = { schema_version: NEXT_SCHEMA_VERSION, generated_at: new Date().toISOString(), project: root, authority: NEXT_AUTHORITY,
+    owner: { name: isOwnerName(owner.effective.name) ? owner.effective.name : null, alias } };
   // El veredicto del gate sin registrar nada (L1, 9.0.0): sin agent_id es el del orchestrator.
   const write = async () => (writePath === undefined ? {} : { write: { path: writePath, ...await writeDecision(root, writePath, { agentId }) } });
   // El almacén cambiado por fuera de sus comandos va antes que todo (I1, 10.0.0):

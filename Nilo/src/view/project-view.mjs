@@ -10,6 +10,7 @@ import { readRuns } from "#knowledge/exploration-runs";
 import { FINDINGS_DIRECTORY, FINDING_SEVERITIES, listExplorationFindings } from "#knowledge/findings-ledger";
 import { REPORT_FILE } from "#knowledge/exploration-report";
 import { memoryStatus } from "#knowledge/memory";
+import { loadOwnerProfile } from "#governance/owner-profile";
 import { allLiveSubagents } from "#runtime/live-subagents";
 import { summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { readBlockRecord, recordedBlocks } from "#work/block-record";
@@ -163,13 +164,13 @@ async function exploration(root) {
 /** El modelo entero. Cada lector es el del comando que muestra ese dato; nada se escribe. */
 export async function projectView(project = ".", { now = new Date() } = {}) {
   const root = await resolveProject(project);
-  const [name, next, tree, delegations, live, metrics, audits, gateView, explorationView, deploy, memory] = await Promise.all([
+  const [name, next, tree, delegations, live, metrics, audits, gateView, explorationView, deploy, memory, owner] = await Promise.all([
     projectName(root), nextAction({ project: root }), initiativeTrees(root), listDelegations(root), allLiveSubagents(root),
-    summarizeSubagentMetrics({ project: root }), auditRecords(root), gate(root), exploration(root), readDeployState(root), memoryStatus({ project: root }),
+    summarizeSubagentMetrics({ project: root }), auditRecords(root), gate(root), exploration(root), readDeployState(root), memoryStatus({ project: root }), loadOwnerProfile(root),
   ]);
   const workView = await work(root, tree, audits);
   const sections = {
-    now: { next: next.next ?? null, active: next.active ?? null, in_flight: next.in_flight ?? [], blockers: next.blockers ?? [],
+    now: { owner: (({ name, email, phone, organization, role, location, timezone, links }) => ({ name, email, phone, organization, role, location, timezone, links }))(owner.effective), next: next.next ?? null, active: next.active ?? null, in_flight: next.in_flight ?? [], blockers: next.blockers ?? [],
       blocks: next.blocks ?? [], live, signals: { blockers: (next.blockers ?? []).length, human_gate: gateView.pending,
         deploy: deploy.last?.status ?? (deploy.pending.length ? "PENDING" : null) } },
     flow: flow(workView, next.active),

@@ -1,5 +1,14 @@
 # Guía: el Human-Gate de la initiative
 
+## Identidad del propietario
+
+- Consulta `nilo owner:show`. Si el perfil del proyecto está vacío o ausente, pregunta una vez quién es el
+  propietario y qué datos desea guardar. Si entrega datos, ponlos junto con `"identity_prompted": true` en un
+  JSON temporal dentro de `.Nilo/` sólo después de comprobar que Git lo ignora; aplica
+  `nilo owner:set --scope project --from RUTA --apply` y elimina el JSON. Si no desea dar datos, registra
+  `nilo owner:set --scope project --field identity_prompted --value true --apply` y no vuelvas a preguntarlo.
+  El perfil es privado: no incluyas su contacto en informes ni en delegaciones.
+
 - El Human-Gate es lo único que se pregunta al propietario, y es de la initiative. Lo declaras tú al
   planificarla (`nilo human-gate:add --initiative ID --from FILE`) con lo que sólo decide él: producto y
   autorizaciones de efecto externo (release, despliegue, pruebas activas). Lo que decide el flujo no se le
