@@ -98,9 +98,11 @@ no cierra su run: la entrega reprobada por el alcance vuelve a juzgarse.
 ## Agentes y modelos
 
 Cada rol tiene un modelo fijo: developer y explorer en Sonnet 5.5 medium; orchestrator, auditor, debugger y agente
-UI/UX en Opus 5.5 high, salvo con riesgo `low`, que baja a Sonnet 5.5 medium; el hack en Opus 5.5 max (en Codex,
-`gpt-5.6-terra` medium y `gpt-5.6-sol` high o max). Fuera de esa bajada, la unit no lo cambia: el perfil nativo del
-rol lo fija. Como mucho 4 subagentes Opus viven a la vez (`agent_runtime.max_parallel_opus`), y todos corren sus
+UI/UX en Opus 5.5 high, salvo con riesgo `low`, que baja a Sonnet 5.5 medium; el hack en Opus 5.5 max. Fuera de esa
+bajada, la unit no lo cambia: el perfil nativo del rol lo fija. En Codex la matriz declara `gpt-5.6-terra` medium y
+`gpt-5.6-sol` high o max, pero su superficie de colaboración hereda el modelo de la sesión y Nilo no lo fuerza.
+Delegar exige que el orchestrator declare, con evidencia, que el host y sus instrucciones lo permiten
+(`nilo session:capability`); si no, informa `DELEGATION-BLOCKED`. Como mucho 4 subagentes Opus viven a la vez (`agent_runtime.max_parallel_opus`), y todos corren sus
 comandos largos en primer plano y sólo detienen sus propios procesos. Cada subagente arranca sin la conversación y relee el código,
 así que lo caro es lanzar: por eso planifica la sesión, una tarea sin riesgo alto se cierra con su aceptación y
 el Opus queda para juzgar, diagnosticar y diseñar.
@@ -110,8 +112,9 @@ el Opus queda para juzgar, diagnosticar y diseñar.
 - **Agente hack** (`hack`): el adversario L5. Su prueba activa la autoriza el propietario en el Human-Gate.
 - **Explorer** (`explorer`): explora el proyecto con sondas de sólo lectura y registra hallazgos; no cambia nada.
 - **Sin rituales**: el hook de SessionStart abre la sesión del orchestrator, `init` y `upgrade` instalan los
-  perfiles nativos `nilo-<rol>` de Claude Code, y un hook completa las credenciales (`--agent-id`, `--claim-id`,
-  `--delegation-id`) de cada comando de Nilo desde el claim de quien llama, y el `--session-id` de la sesión.
+  perfiles nativos `nilo-<rol>` de Claude Code, y en Claude Code un hook completa las credenciales (`--agent-id`,
+  `--claim-id`, `--delegation-id`) de cada comando de Nilo desde el claim de quien llama, y el `--session-id` de la
+  sesión. Ningún hook de Nilo concede permisos: la autorización sigue siendo del host.
 
 ## Contexto justo a tiempo, una sola fuente y una sola memoria
 
@@ -341,6 +344,14 @@ todos esperan sus comandos en primer plano.
 la muestra en la vista local. Git debe ignorar el perfil y no rastrearlo; los agentes reciben sólo nombre y alias,
 y feedback protege los valores conocidos del perfil al publicar informes y comentarios.
 
+21.0.0 hace verificable la integración con Codex y cambia el contrato de sesión y delegación. La capacidad de
+delegar empieza desconocida y se declara con `nilo session:capability`; `delegation:add` devuelve una delegación
+`PREPARED` con la llamada completa de su superficie y pasa a `DISPATCHED` con `delegation:started`. `AGENTS.md`
+lleva un bloque gestionado que conserva las instrucciones ajenas, los hooks de Codex funcionan en Windows y piden
+otra aprobación en `/hooks`, y la identidad de cada sesión es un hash de su `session_id`. El write gate y el hook de
+credenciales dejan de autoaprobar herramientas. La [matriz de compatibilidad](docs/agent-delegation.md#compatibilidad-por-host)
+separa lo verificado en un host real de lo simulado y lo pendiente.
+
 ## Distribución privada y actualizaciones
 
 La organización entrega un tarball y su checksum por un canal privado. No se
@@ -441,7 +452,9 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
   vuelta, `nilo report` le dice qué pasó; `nilo agents:autonomy --off` lo desactiva.
 - Con Codex también: `agents:integration` escribe `.codex/hooks.json` (autonomía y apertura de sesión) y
   `.codex/config.toml` (la herramienta de preguntas y el proveedor). Codex los carga en un proyecto de confianza
-  y tras aprobarlos una vez en `/hooks`; su contexto se mide con su propio registro.
+  y tras aprobarlos en `/hooks`, otra vez cuando un `upgrade` los cambia; su contexto se mide con su propio
+  registro. Codex no tiene reanclaje por turno, registro de subagentes, credenciales, write gate ni identidad Git
+  de Nilo: `nilo agents:doctor` lo declara por proveedor.
 
 - `claim` reserva una unit de trabajo (o, con `--block`, un bloque entero); `nilo claims` los muestra.
   Planificar no toma claim: la autoridad es la sesión del orchestrator, y `claim:planning` se retiró en 20.0.0.
@@ -459,5 +472,5 @@ producto ni documentación distribuida por este paquete.
   dominios, estado, instalación, flujo de trabajo y garantías que Nilo sí y no
   ofrece.
 - [Delegación de agentes](docs/agent-delegation.md): matriz de modelos fija
-  por rol, perfiles nativos, credenciales resueltas, agentes UI/UX y
-  hack, y límites de Codex.
+  por rol, perfiles nativos, capacidad y protocolo de lanzamiento, credenciales
+  resueltas, agentes UI/UX y hack, Codex y la matriz de compatibilidad por host.

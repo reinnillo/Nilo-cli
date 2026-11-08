@@ -24,6 +24,12 @@ menos baja a `basic`.
 | orchestrator (sesión principal), auditor, debugger, ui-ux (`standard`) | Opus 5.5 high | `gpt-5.6-sol` high |
 | hack (`max`) | Opus 5.5 max | `gpt-5.6-sol` max |
 
+La columna de Codex es la política declarada. La superficie de colaboración de
+Codex no admite fijar modelo ni esfuerzo al lanzar con ese contexto: el
+subagente hereda el modelo de la sesión y Nilo no lo fuerza (21.0.0). Hasta
+20.x `launch` le pasaba `model` y `reasoning_effort` a `spawn_agent`, una
+llamada que el host no aceptaba completa.
+
 - La delegación toma el riesgo más alto de lo que delega. El perfil nativo del
   rol sigue en su tier; un lanzamiento que baja por riesgo nombra su modelo en
   `launch.arguments.model` y deja `role_profile.lowered_by_risk`.
@@ -70,8 +76,11 @@ menos baja a `basic`.
    `planeacion`, `diseno`, `exploracion` o `entrega`) la trabaja en su sesión,
    la reclama como `orchestrator` y registra `COMPLETED`.
 3. La respuesta trae `launch_prompt`, `launch`, `model`, `effort` y, en una
-   unit, `brief_command`. `launch` es la llamada exacta: la herramienta
-   (`Agent` o `spawn_agent`) y sus argumentos. `launch_prompt` es la
+   unit, `brief_command`. `launch` es la llamada completa de la superficie
+   declarada: `Agent` con el tipo nativo, descripción y prompt en Claude Code;
+   `collaboration.spawn_agent` con `task_name` y `message` en Codex. Nunca es
+   una llamada parcial: sin un argumento obligatorio no hay `launch`. La
+   delegación nace `PREPARED` (ver la sección siguiente). `launch_prompt` es la
    instrucción del subagente: empieza con `Eres el <rol> de la unit`, la marca
    con la que ignora el adaptador del orchestrator, y nombra su prompt, el claim
    que toma él mismo con su `agent_id`, la identidad con la que registra, su
@@ -83,8 +92,41 @@ Hasta 13.x la respuesta llevaba un `launch_contract` con su `thinking_policy`,
 un texto de instrucción y un código `LAUNCH-*` por caso que el orchestrator
 tenía que interpretar. Con perfiles nativos siempre, sobraba.
 
+## Capacidad de delegar y protocolo de lanzamiento (21.0.0)
+
+Nombrar el proveedor no prueba que el host exponga la herramienta ni que las
+instrucciones vigentes permitan usarla. Toda sesión empieza con la capacidad
+`unknown`. El orchestrator comprueba qué herramientas tiene y qué le permiten
+las instrucciones superiores, y lo registra:
+
+- `nilo session:capability --session-id ID --state reported_available
+  --runtime claude-code|collaboration --evidence TEXTO`: la superficie tiene que
+  ser del proveedor de la sesión y la evidencia es obligatoria. Queda con
+  `source: caller_report`: es una declaración del agente, no una detección del
+  host.
+- `--state unavailable`: el host o una instrucción superior no lo permiten.
+  Con la capacidad `unknown` o `unavailable`, `delegation:add` rechaza con
+  `DELEGATION-BLOCKED` y el motivo, y el orchestrator lo informa en vez de
+  simular una delegación.
+
+Una delegación empieza `PREPARED` y sólo pasa a `DISPATCHED` cuando se
+registra el identificador que devolvió el host (`nilo delegation:started
+--session-id ID --delegation-id ID --runtime-agent-id ID`). Una preparación que
+falla se cierra con `delegation:complete --outcome BLOCKED`. En colaboración
+el primer mensaje pide al subagente esperar y el trabajo va en el `followup`
+que devuelve el registro; la espera depende de que el subagente obedezca, no
+es un bloqueo del host. Se rechaza otra preparación pendiente y un agente
+distinto con otra delegación viva del mismo rol y alcance; volver a delegar al
+mismo subagente vivo sigue permitido.
+
+`startAgentSession` ya no acepta `supportsSubagents`, y `session:start` con
+`--supports-subagents` o `--without-subagents` sigue retirado. Las sesiones
+anteriores se leen: su `supports_subagents` no se convierte en capacidad
+declarada.
+
 ## Credenciales resueltas
 
+Sólo en Claude Code: Codex no recibe este hook (ver la matriz de compatibilidad).
 El claim que un subagente toma (`nilo claim`) queda ligado a su `agent_id` por
 el hook PostToolUse. Desde 14.0.0 un PreToolUse sobre Bash (`nilo
 credentials:hook`) completa con ese claim, y con la delegación DISPATCHED de su
@@ -97,6 +139,13 @@ flags salen del uso de la ayuda. Nunca toca un comando que no es de Nilo, uno co
 un valor que el modelo ya pasó; los marcadores de `next` (`ID`, `UUID`, …)
 cuentan como ausentes. Como el proveedor reemplaza toda la entrada de la
 herramienta, el hook devuelve el comando entero.
+
+Desde 21.0.0 el hook no autoriza nada: devuelve `updatedInput` sin
+`permissionDecision` y la autorización sigue el flujo del host, incluidas las
+negativas de auto mode. Hasta 20.x devolvía `allow`. Tampoco completa un valor
+persistido que no sea una palabra segura de shell (`owner` con espacios,
+comillas o metacaracteres): deja el comando como estaba y el actor pasa el valor
+explícitamente.
 
 `roles:doctor` comprueba la matriz instalada. `agents:doctor` comprueba las
 sesiones y delegaciones persistidas. Ninguno sustituye la configuración que el
@@ -172,12 +221,82 @@ Nilo. Claude Code carga los subagentes al iniciar la sesión. Hasta 13.x los
 perfiles eran opt-in (`agents:profiles:sync`) y sin ellos el camino genérico no
 podía fijar el esfuerzo.
 
-## Codex: modelo y esfuerzo explícitos
+## Codex: colaboración y modelo heredado
 
-Codex no tiene perfiles nativos: `launch` le da `spawn_agent` con `model` y
-`reasoning_effort` exactos, siempre. La integración de Codex (`.codex/hooks.json`
-y `.codex/config.toml`) abre su sesión y lleva la autonomía, pero no completa
-credenciales.
+Codex no tiene perfiles nativos. Su superficie es `collaboration`: `launch` le
+da `collaboration.spawn_agent` con `task_name` y `message`, y el modelo se
+hereda; `--model` no aplica. La integración de Codex (`.codex/hooks.json` y
+`.codex/config.toml`) abre su sesión al arrancar y lleva la autonomía. No hay
+en Codex reanclaje por turno o compactación, registro de subagentes, claim
+ligado, credenciales completadas, write gate ni identidad Git: tras reanudar o
+compactar, el orchestrator vuelve a ejecutar `nilo next`, y lo que haría un
+hook lo comprueba cada comando al ejecutarse.
+
+Codex sólo carga los hooks de un proyecto de confianza y después de aprobarlos
+en `/hooks`; la aprobación va ligada al hash del hook, así que un `upgrade` que
+lo cambia pide revisarlo otra vez. En Windows el hook usa `commandWindows` con
+el operador `&` de PowerShell; hasta 20.x el comando genérico fallaba allí.
+
+## Compatibilidad por host
+
+Qué garantía tiene un hook de Nilo en cada proveedor. Sale del modelo de hooks
+(`src/agents/hooks.mjs`) y `agents:doctor` la imprime para la instalación;
+una prueba exige que esta tabla coincida. «hook» dice que Nilo lo instala, no
+que el host lo ejecute: eso depende de la confianza, la aprobación y la
+versión. «no soportado» dice que la garantía no existe en ese proveedor.
+
+| Garantía | Claude Code | Codex |
+|---|---|---|
+| `session` | hook | hook |
+| `context` | hook | no soportado |
+| `autonomy` | hook | hook |
+| `subagent` | hook | no soportado |
+| `claim` | hook | no soportado |
+| `credentials` | hook | no soportado |
+| `write` | hook | no soportado |
+| `git` | hook | no soportado |
+
+Los eventos de Codex se contrastaron con el binario de Codex CLI 0.159.0
+(Windows): `SessionStart`, `UserPromptSubmit`, `PreToolUse`,
+`PermissionRequest`, `PostToolUse`, `PreCompact`, `PostCompact`,
+`SubagentStart`, `SubagentStop`, `Stop`, `SessionEnd` e `Interrupt`. Nilo usa
+`SessionStart`, `UserPromptSubmit` y `Stop`; los demás existen en el host y
+Nilo no los instala, así que no se le atribuyen.
+
+### Evidencia
+
+| Host y versión | Qué se comprobó | Cómo | Estado |
+|---|---|---|---|
+| Codex CLI 0.159.0, Windows | carga de `AGENTS.md` en la raíz y desde un subdirectorio, coexistencia con instrucciones previas y `AGENTS.override.md`, tras `init` y `upgrade --apply` | ejecución real en proyectos temporales | verificado |
+| Codex CLI 0.159.0, Windows | `SessionStart` con `commandWindows`, aprobado en `/hooks`: entrega el `--session-id` y registra la sesión `provider=codex` | ejecución real en un proyecto temporal | verificado |
+| Codex CLI 0.159.0, Windows | `UserPromptSubmit` y `Stop` cargados por el host | — | pendiente: exige aprobar los hooks |
+| Codex, Windows y POSIX | cada hook de `.codex/hooks.json` por PowerShell (`commandWindows`) o `sh` (`command`) con arranque, reanudación, limpieza, compactación, turno y cierre; salida contra lo que Codex acepta; CLI desaparecido | `test/codex-hooks-host.test.mjs` (simulación del host; se omite con el motivo si falta el shell) | simulado |
+| Codex | subagentes por la superficie de colaboración | — | pendiente: sin evidencia de host real; la garantía no se afirma |
+| App de escritorio de Codex, macOS y Linux reales | — | — | pendiente |
+| Claude Code | hooks, write gate, credenciales y subagentes | `test/claude-hooks.test.mjs`, `test/credential-hook.test.mjs` y `test/codex-lifecycle.test.mjs` con los handlers generados | simulado |
+
+Un proyecto consumidor que no puede usar Nilo lo investiga sin cambiar el
+código de Nilo. Si el ejecutor falla antes de iniciar el comando (por ejemplo,
+falta `codex-code-mode-host`), es un incidente del entorno, no un resultado ni
+un fallo de Nilo: se diagnostica en sólo lectura (`AGENTS.md`, `.codex/hooks.json`,
+`.Nilo`, `nilo doctor`) y, sin ninguna herramienta de lectura, el agente declara
+el límite y pide la evidencia mínima (`codex --version` y la salida de `nilo
+doctor`). El adaptador raíz lo dice.
+
+### Migración a 21.0.0
+
+- `upgrade` reescribe el bloque gestionado de `AGENTS.md` sólo si coincide con
+  el hash del manifiesto; lo ajeno fuera del bloque se conserva y un bloque
+  alterado o sin procedencia se rechaza en vez de sobrescribirse.
+- Los hooks de Codex cambian de comando: Codex pide aprobarlos otra vez en
+  `/hooks`.
+- Los registros de subagentes vivos con nombre saneado que guardan su
+  `session_id` se migran a la clave con hash; un conflicto detiene el
+  `upgrade` (`SESSION-MIGRATION-CONFLICT`) y los que no prueban su identidad
+  quedan intactos e inactivos, señalados como pendientes de revisión.
+- Las sesiones abiertas antes de 21.0.0 tienen la capacidad `unknown`: hay que
+  declararla con `session:capability` antes de delegar.
+- Las delegaciones anteriores se leen; las nuevas nacen `PREPARED`.
 
 ## Agente UI/UX y rutas de interfaz
 
@@ -336,7 +455,9 @@ fuera de toda reserva viva, la extiende: la ruta se suma a su reserva y su
 entrega dice por qué la tocó. La reserva de otra unit se deniega con la unit y
 su agente. El orchestrator, sin unit propia, escribe sólo fuera de las reservas
 vivas. Nunca pregunta, porque preguntar paraba el flujo a esperar a alguien que
-puede no estar.
+puede no estar, y nunca autoaprueba (21.0.0): lo que no deniega lo decide el
+host, y la extensión de una reserva se le cuenta al agente como contexto. Hasta
+20.x respondía `allow` y saltaba la evaluación de permisos del host.
 
 ## Taxonomía de fallos de auditoría
 

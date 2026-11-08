@@ -231,8 +231,8 @@ aplicaba, y cada lanzamiento se pagaba al precio más alto.
 El perfil de un rol no es evidencia de que el proveedor haya lanzado el modelo
 correcto. Cada `delegation:add` devuelve `launch`, la llamada exacta: en Claude,
 `Agent` con el tipo nativo `nilo-<rol>` y nada más, porque su frontmatter (que
-`init` y `upgrade` instalan) fija modelo y esfuerzo; en Codex, `spawn_agent` con
-`model` y `reasoning_effort`. La
+`init` y `upgrade` instalan) fija modelo y esfuerzo; en Codex, la superficie de
+colaboración recibe `task_name` y `message` y hereda el modelo de la sesión. La
 sesión del orchestrator la abre el hook de SessionStart, y un PreToolUse sobre
 Bash completa las credenciales de los comandos de Nilo desde el claim del
 `agent_id`. La operación, los límites y la recuperación se documentan en

@@ -85,8 +85,8 @@ Uso:
   nilo agents:integration [--project PATH] [--apply] [--remove]
     Integracion de agente con Claude Code, activa por defecto (init la instala y upgrade la activa): hooks que
     reinyectan el estado de next al abrir sesion (incluido tras /clear), en cada turno y antes de compactar; un
-    gate que consulta el write_set al editar (deja escribir dentro y deniega fuera con el comando que lo resuelve;
-    nunca pregunta); la autonomia de la sesion (sigue sin el propietario mientras el trabajo avance); la memoria
+    gate que consulta el write_set al editar (deniega fuera con el comando que lo resuelve y deja al host decidir
+    lo demas; nunca pregunta ni autoaprueba); la autonomia de la sesion (sigue sin el propietario mientras el trabajo avance); la memoria
     automatica en .Nilo/memory (autoMemoryDirectory); la statusline que mide el contexto real; los comandos de
     Nilo autorizados con una sola regla, Bash(nilo:*); y el env de los agentes. Todo va a
     .claude/settings.local.json, que lleva rutas de esta maquina y no se comparte; de .claude/settings.json se
@@ -95,7 +95,8 @@ Uso:
     Para Codex escribe .codex/hooks.json (autonomia y apertura de sesion; va al .gitignore) y, en
     .codex/config.toml, [features] default_mode_request_user_input = true y [shell_environment_policy.set]
     NILO_PROVIDER = "codex", sin tocar lo ajeno. Codex los carga en un proyecto de confianza y tras aprobarlos
-    una vez en /hooks.
+    en /hooks (otra vez si cambian). En Codex no hay reanclaje por turno, registro de subagentes, credenciales,
+    write gate ni identidad Git: agents:doctor lo declara.
   nilo agents:hooks:sync [--project PATH] [--apply]
     Alias de agents:integration.
   nilo report [--project PATH]
@@ -370,7 +371,8 @@ Uso:
   nilo credentials:hook [--project PATH]
     Uso interno del hook PreToolUse de Bash: completa --agent-id, --claim-id y --delegation-id de un comando de
     Nilo desde el claim vivo del agent_id que llama (y el --session-id de los comandos que firma la sesión
-    principal). Sólo flags ausentes, nunca un comando que no es de Nilo.
+    principal). Sólo flags ausentes con valores que son palabras seguras de shell, nunca un comando que no es de
+    Nilo; no autoriza: la decisión de permisos sigue siendo del host.
   nilo session:hook [--host claude|codex] [--project PATH]
     Uso interno del hook de SessionStart: abre la sesión del orchestrator con el session_id de la entrada
     (idempotente al reanudar, tras /clear o al compactar) y le dice su --session-id.
@@ -389,6 +391,9 @@ Uso:
     Registra el identificador comunicado por el llamador tras recibir la respuesta del host.
   nilo delegation:list [--project PATH]
   nilo agents:doctor [--project PATH]
+    Sesiones y delegaciones persistidas y, por proveedor, qué garantías tienen hook, cuáles no existen y qué
+    eventos del host no usa Nilo (contrastados con la versión que nombra). Un hook instalado no prueba que el host
+    lo ejecute.
   nilo roles:list [--project PATH]
   nilo roles:doctor [--project PATH]
   nilo upgrade [--project PATH] [--apply]
