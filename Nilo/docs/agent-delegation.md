@@ -237,6 +237,57 @@ en `/hooks`; la aprobación va ligada al hash del hook, así que un `upgrade` qu
 lo cambia pide revisarlo otra vez. En Windows el hook usa `commandWindows` con
 el operador `&` de PowerShell; hasta 20.x el comando genérico fallaba allí.
 
+## Agentes de otro proveedor (21.2.0)
+
+Un subagente es siempre del proveedor de la sesión: lo crea el host con su
+herramienta. Un agente externo es la CLI de otro proveedor instalada en la
+máquina, que Nilo arranca sin interacción para una tarea concreta, con la cuenta
+del propietario en ese proveedor. `src/agents/external-agents.mjs` es el dueño
+de su catálogo (`EXTERNAL_AGENTS`): cómo se invoca cada una, con qué argumentos
+fijos por acceso, si confina la escritura y con qué versión se contrastó.
+
+- `nilo external:list [--session-id ID] [--initiative ID]` observa cuáles están
+  instaladas (arranca su `--version`) y dice sus fortalezas, cuál es el propio
+  proveedor de la sesión y el estado del permiso en la initiative.
+- `nilo external:run --session-id ID --initiative ID --provider P (--task TEXTO
+  | --task-file FICHERO) [--write] [--timeout-min N]`: sólo la sesión del
+  orchestrator, sólo otro proveedor y sólo en la initiative de la sesión, si
+  está ligada a una. La CLI tiene que estar instalada antes de pedir nada.
+- **Permiso por initiative.** Es una autorización del Human-Gate de esa
+  initiative con clave `external-agent:<proveedor>` y `retains: false`: no
+  retiene ninguna unit, sólo espera la llamada. La añade Nilo la primera vez
+  (`EXTERNAL-CONSENT-PENDING`); «No autorizar» vale para toda la initiative
+  (`EXTERNAL-CONSENT-DENIED`); otra initiative no la tiene y la vuelve a pedir.
+  El gate del proyecto no vale: sobreviviría a las initiatives.
+- **La tarea va por stdin**, precedida de la marca `Eres un agente externo de
+  Nilo`. En Windows las CLIs de npm son shims `.cmd` que sólo arrancan con
+  shell: en la línea de comandos sólo van argumentos fijos y rutas relativas que
+  Nilo genera y comprueba, nunca texto del usuario.
+- **Registro.** `.Nilo/runtime/external/<run>/run.json` guarda sesión,
+  initiative, proveedor, versión de la CLI, acceso, confinamiento, la pregunta
+  que lo autorizó, estado (`RUNNING`, `COMPLETED`, `FAILED`, `TIMED_OUT`),
+  código de salida y lo producido, junto a `stdout.log` y `stderr.log`. El
+  límite de tiempo mata el árbol de procesos.
+- **El proceso externo no orquesta.** Lleva `NILO_EXTERNAL_RUN` en su entorno:
+  los hooks de orquestación (sesión, contexto, autonomía, métricas de
+  subagentes) no actúan en él; los de protección (write gate, git guard, claim,
+  credenciales) sí. El adaptador le dice que siga sólo su instrucción.
+- **Lo producido es un insumo.** Con `--write` trabaja en el `out/` de su run,
+  la única parte del run que un agente puede escribir (`HARNESS_AREAS`).
+  Llevarlo al proyecto es trabajo de una unit, con su claim, su reserva y su
+  auditoría.
+
+| Proveedor | Lectura | Escritura (`--write`) | Contrastado con |
+|---|---|---|---|
+| Codex | `codex exec --sandbox read-only` (confinado) | `--sandbox workspace-write` en `out/` (confinado) | Codex CLI 0.159.0 |
+| Claude | `claude -p --permission-mode dontAsk` (confinado) | `--permission-mode acceptEdits` en `out/` (instruido) | Claude Code 2.1.319 |
+| Gemini | `gemini --approval-mode default` (instruido) | `--approval-mode auto_edit` en `out/` (instruido) | sin contrastar |
+
+Evidencia: en Windows, un run de lectura real de Codex 0.159.0 desde una sesión
+Claude y otro de Claude Code 2.1.319 desde una sesión Codex pidieron el permiso,
+leyeron un fichero del proyecto y no abrieron ninguna sesión de orchestrator.
+Gemini no estaba instalado: su invocación sigue sin evidencia.
+
 ## Compatibilidad por host
 
 Qué garantía tiene un hook de Nilo en cada proveedor. Sale del modelo de hooks
@@ -461,7 +512,8 @@ host, y la extensión de una reserva se le cuenta al agente como contexto. Hasta
 
 En `.Nilo/` no hay reservas: decide la tabla de propiedad (21.1.0). Lo que
 redacta un agente (`runtime/planning/`, `runtime/evidence/`,
-`exploration/drafts/`, la memoria, `docs/` y las respuestas del Human-Gate) lo
+`exploration/drafts/`, la memoria, `docs/`, las respuestas del Human-Gate y,
+desde 21.2.0, el `out/` del run de un agente externo) lo
 decide el host; lo que sólo cambia la CLI (instantáneas, claims, runs, hooks,
 configuración, el perfil del propietario…) se deniega con el comando que lo
 cambia. El gate sólo ve Edit, Write y NotebookEdit: lo que llega por Bash se

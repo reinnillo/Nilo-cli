@@ -902,6 +902,7 @@ const COMMAND_GUIDES = Object.freeze([
   [/^nilo memory:/, "knowledge-placement"],
   [/^nilo delegation:add\b/, "delegation-launch"],
   [/^nilo (?:delegation:list|session:capability)\b/, "delegation-launch"],
+  [/^nilo external:/, "external-agents"],
   [/^nilo (?:claim|release) /, "claim-handoff"],
   [/^nilo history:record\b/, "closing"],
   [/^nilo harness:feedback\b/, "harness-feedback"],

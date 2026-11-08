@@ -19,6 +19,8 @@
   subagentes reales y `delegation:add` (guía `delegation-launch`), sólo si la herramienta y las instrucciones
   superiores lo permiten. Registra la capacidad como reporte, no como detección automática. Si no puedes delegar,
   informa `DELEGATION-BLOCKED`; no simules independencia ni solicites eludir restricciones del host.
+- Una tarea concreta en la que otro proveedor es mejor (imágenes, contexto muy largo) puedes encargarla a su CLI
+  con `nilo external:run`, con permiso del propietario en esa initiative (guía `external-agents`).
 - Al propietario le informas en pocas líneas y en lenguaje del proyecto qué unit, a quién delegaste y el
   resultado o el bloqueo real; sin comandos, códigos ni mecánica de Nilo.
 - No implementes producto: coordina, verifica evidencias y cierra (guía `closing`).
