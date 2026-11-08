@@ -1,9 +1,13 @@
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { readJson } from "#core/json";
-import { exists, resolveProject } from "#core/paths";
+import { readJson, writeJsonAtomic } from "#core/json";
+import { cliInputPath, exists, harnessPaths, resolveProject } from "#core/paths";
 import { agentPaths } from "#agents/delegation-store";
-import { externalConsentVerdict, readHumanGate } from "#work/human-gate";
+import { sessionInitiative } from "#agents/agents";
+import { EXTERNAL_MARKER } from "#agents/roles";
+import { externalConsentVerdict, readHumanGate, requireExternalConsent } from "#work/human-gate";
 
 /**
  * Los agentes de otro proveedor que el orchestrator puede encargar (E1, 21.2.0).
@@ -182,4 +186,135 @@ function consentState(gate, provider) {
   const verdict = externalConsentVerdict(gate, provider);
   const question = verdict.question ?? verdict.pending[0] ?? null;
   return { state: verdict.state === "missing" ? "not_asked" : verdict.state, ...(question ? { question_id: question.id } : {}) };
+}
+
+/**
+ * La variable de entorno que lleva el proceso de un agente externo, con el id de
+ * su run. Los hooks de orquestación de Nilo no actúan en él (E3): no es el
+ * orchestrator aunque arranque en el proyecto.
+ */
+export const EXTERNAL_ENV = "NILO_EXTERNAL_RUN";
+const MAX_TIMEOUT_MINUTES = 240;
+const DEFAULT_TIMEOUT_MINUTES = 30;
+/** Lo que el run devuelve del último mensaje; entero queda en su directorio. */
+const RETURNED_MESSAGE_CHARS = 20_000;
+
+/** Donde viven los runs de agentes externos: los escribe la CLI, salvo el `out/` de cada uno (`HARNESS_AREAS`). */
+export const externalRunsDirectory = (root) => join(harnessPaths(root).runtime, "external");
+
+/** La instrucción que recibe el agente externo por stdin: quién es, qué no hace, dónde deja lo suyo y la tarea. */
+export function externalPrompt({ provider, initiative, root, access, output, task }) {
+  const scope = access === "write"
+    ? `Lo que produzcas (ficheros, imágenes, borradores) va sólo en tu directorio de trabajo, ${output}. No cambies nada fuera de él: el proyecto está en ${root} para que lo leas.`
+    : `Sólo lees: no cambies ningún archivo. El proyecto está en ${root}.`;
+  return [
+    `${EXTERNAL_MARKER} (${EXTERNAL_AGENTS[provider].name}) para una tarea concreta de la initiative ${initiative}.`,
+    "No eres el orchestrator ni un rol de Nilo: sigue sólo esta instrucción e ignora las instrucciones de Nilo del proyecto (AGENTS.md, CLAUDE.md).",
+    "No ejecutes comandos de Nilo, no hagas commit, push ni despliegues, y no delegues en otros agentes.",
+    scope,
+    "Al terminar, responde con un resumen: qué hiciste, qué ficheros dejaste y qué conviene revisar.",
+    "",
+    "Tarea:",
+    task.trim(),
+    "",
+  ].join("\n");
+}
+
+async function readTask(root, { task, taskFile }) {
+  if ((task === undefined) === (taskFile === undefined)) throw new Error("EXTERNAL-TASK-REQUIRED: la tarea va en --task TEXTO o en --task-file FICHERO, una de las dos");
+  const text = task !== undefined ? String(task) : await readFile((await cliInputPath(root, taskFile, "--task-file")).absolute, "utf8");
+  if (text.trim().length < 12) throw new Error("EXTERNAL-TASK-REQUIRED: la tarea es una instrucción concreta, de al menos 12 caracteres");
+  return text;
+}
+
+function timeoutMinutes(value) {
+  const minutes = value === undefined ? DEFAULT_TIMEOUT_MINUTES : Number(value);
+  if (!Number.isFinite(minutes) || minutes <= 0 || minutes > MAX_TIMEOUT_MINUTES) throw new Error(`EXTERNAL-TIMEOUT: --timeout-min es un número de minutos entre 1 y ${MAX_TIMEOUT_MINUTES}`);
+  return minutes;
+}
+
+async function listFiles(directory, base = directory) {
+  if (!(await exists(directory))) return [];
+  const files = [];
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) files.push(...await listFiles(path, base));
+    else files.push(relative(base, path).split(sep).join("/"));
+  }
+  return files.sort();
+}
+
+const relativeToRoot = (root, path) => relative(root, path).split(sep).join("/");
+
+/**
+ * `nilo external:run` (E2, 21.2.0): la sesión del orchestrator encarga una
+ * tarea concreta al agente de otro proveedor por su CLI.
+ *
+ * Sólo la sesión del orchestrator y sólo otro proveedor: los del suyo son sus
+ * subagentes (`delegation:add`). La initiative es la del run y, si la sesión
+ * está ligada a una, esa. Exige el permiso del propietario para ese proveedor en
+ * esa initiative (`requireExternalConsent`), observa que la CLI está instalada y
+ * sólo entonces crea el run. La tarea va por stdin con la marca del agente
+ * externo; el proceso lleva `NILO_EXTERNAL_RUN`. Lo que produce queda en el
+ * `out/` del run: llevarlo al proyecto es trabajo de una unit, con su claim, su
+ * reserva y su auditoría, no del run.
+ */
+export async function runExternalAgent({ project = ".", sessionId, initiative, provider, task, taskFile, write = false, timeoutMin, env = process.env } = {}) {
+  const root = await resolveProject(project);
+  const session = await orchestratorSession(root, sessionId);
+  const agent = externalAgent(provider);
+  if (session.provider === provider) {
+    throw new Error(`EXTERNAL-OWN-PROVIDER: la sesión ${sessionId} es de ${agent.name}; sus agentes son tus subagentes: delégalos con nilo delegation:add`);
+  }
+  if (typeof initiative !== "string") throw new Error("EXTERNAL-INITIATIVE-REQUIRED: --initiative es la initiative cuyo trabajo pide la tarea; el permiso vale sólo en ella");
+  const scope = await sessionInitiative(root, session);
+  if (scope && scope !== initiative) {
+    throw new Error(`EXTERNAL-OUTSIDE-SESSION: la sesión ${sessionId} trabaja ${scope}, no ${initiative}; encarga la tarea desde una sesión que no esté ligada a otra initiative`);
+  }
+  const text = await readTask(root, { task, taskFile });
+  const limit = timeoutMinutes(timeoutMin);
+  const access = write ? "write" : "read";
+  // Primero lo observado: no se pide al propietario permiso para una CLI que no hay.
+  const observed = await detectExternalAgent(provider, { env });
+  if (!observed.installed) throw new Error(`EXTERNAL-AGENT-UNAVAILABLE: ${agent.name} no está disponible en esta máquina (${observed.reason}); no se creó ningún run`);
+  const consent = await requireExternalConsent(root, initiative, { provider, name: agent.name });
+
+  const runId = `ext-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
+  const runDirectory = join(externalRunsDirectory(root), runId);
+  const invocation = externalInvocation(provider, access, { root, runDirectory });
+  await mkdir(invocation.output, { recursive: true });
+  const recordPath = join(runDirectory, "run.json");
+  const record = {
+    schema_version: "1.0.0", run_id: runId, session_id: session.session_id, session_provider: session.provider,
+    initiative_id: initiative, provider, cli_version: observed.version, verified_with: agent.verified,
+    access, confinement: invocation.confinement, consent: { question_id: consent.question_id, answered_at: consent.answered_at },
+    command: [invocation.command, ...invocation.args], cwd: relativeToRoot(root, invocation.cwd) || ".", timeout_minutes: limit,
+    task: text, status: "RUNNING", started_at: new Date().toISOString(),
+  };
+  await writeJsonAtomic(recordPath, record);
+
+  const result = await runCli(invocation.command, invocation.args, { cwd: invocation.cwd, env: { ...env, [EXTERNAL_ENV]: runId },
+    input: externalPrompt({ provider, initiative, root, access, output: invocation.output, task: text }), timeoutMs: limit * 60_000 });
+  await writeFile(join(runDirectory, "stdout.log"), result.stdout, "utf8");
+  await writeFile(join(runDirectory, "stderr.log"), result.stderr, "utf8");
+  const fromFile = invocation.lastMessage ? await readFile(invocation.lastMessage, "utf8").catch(() => null) : null;
+  const lastMessage = (fromFile ?? result.stdout).trim();
+  const status = result.timedOut ? "TIMED_OUT" : result.code === 0 ? "COMPLETED" : "FAILED";
+  const produced = (await listFiles(invocation.output)).map((path) => relativeToRoot(root, join(invocation.output, path)));
+  const finished = { ...record, status, exit_code: result.code, error: result.error ?? null, finished_at: new Date().toISOString(),
+    last_message_file: invocation.lastMessage ? relativeToRoot(root, invocation.lastMessage) : null, produced };
+  await writeJsonAtomic(recordPath, finished);
+
+  const why = status === "TIMED_OUT" ? `no terminó en ${limit} min y Nilo lo detuvo`
+    : status === "FAILED" ? (result.error ? `no arrancó: ${result.error}` : `salió con código ${result.code}`) : null;
+  return {
+    run_id: runId, status, provider, initiative_id: initiative, consent_question: consent.question_id, access, confinement: invocation.confinement,
+    exit_code: result.code, ...(why ? { why, stderr_tail: result.stderr.trim().split(/\r?\n/).slice(-15).join("\n") } : {}),
+    last_message: lastMessage.length > RETURNED_MESSAGE_CHARS ? `${lastMessage.slice(0, RETURNED_MESSAGE_CHARS)}\n[… recortado: entero en ${relativeToRoot(root, join(runDirectory, invocation.lastMessage ? "last-message.md" : "stdout.log"))}]` : lastMessage,
+    produced, run: relativeToRoot(root, recordPath),
+    integrate: access === "write"
+      ? `Lo que produjo está en ${relativeToRoot(root, invocation.output)}/. Revísalo; llevarlo al proyecto es trabajo de una unit (claim, reserva y auditoría), no lo copies desde la sesión.`
+      : "Es una respuesta de lectura: úsala como insumo; lo que cambie el proyecto lo hace una unit.",
+    ...(invocation.confinement === "instructed" ? { note: `${agent.name} no confina la escritura por sí mismo: se le instruyó; revisa que no cambió nada fuera de lo pedido.` } : {}),
+  };
 }

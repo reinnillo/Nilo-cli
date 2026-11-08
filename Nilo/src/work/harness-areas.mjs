@@ -32,6 +32,8 @@ export const HARNESS_AREAS = Object.freeze([
   { id: "exploration-drafts", writer: "agent", match: under(".Nilo/exploration/drafts/"), label: "hallazgos que registra explore:finding --from" },
   { id: "memory", writer: "agent", match: under(".Nilo/memory/"), label: "la memoria nativa del proveedor (autoMemoryDirectory) y la de memory:add" },
   { id: "docs", writer: "agent", match: under(".Nilo/docs/"), label: "la documentación del proyecto" },
+  // Lo que produce un agente de otro proveedor en su run (E2, 21.2.0): su directorio de trabajo. El resto del run es de la CLI.
+  { id: "external-output", writer: "agent", match: (path) => /^\.Nilo\/runtime\/external\/[^/]+\/out\//.test(path), label: "lo que produjo un agente externo en su run" },
   // Lo que sólo cambia la CLI.
   { id: "owner", writer: "cli", match: (path, root) => isOwnerAuthorityPath(path, root),
     reason: (path) => `${path} es el perfil del propietario (o su confirmación): sólo cambia con \`nilo owner:set\`.` },
@@ -47,6 +49,7 @@ export const HARNESS_AREAS = Object.freeze([
   { id: "hooks", writer: "cli", match: under(".Nilo/hooks/"), reason: cli("un hook que genera Nilo", "nilo agents:hooks:sync") },
   { id: "claims", writer: "cli", match: under(".Nilo/runtime/claims/", ".Nilo/runtime/reservations/"), reason: cli("un claim o una reserva", "nilo claim y los comandos code:run:*") },
   { id: "code-runs", writer: "cli", match: under(".Nilo/runtime/code-runs/"), reason: cli("el run de una unit", "los comandos code:run:* y code:block:*") },
+  { id: "external-runs", writer: "cli", match: under(".Nilo/runtime/external/"), reason: cli("el registro de un run de agente externo", "nilo external:run") },
   { id: "findings", writer: "cli", match: under(".Nilo/runtime/findings/", ".Nilo/runtime/finding-evidence/"),
     reason: cli("un finding o la evidencia que fija", "nilo finding:add, finding:resolve, finding:verify o finding:accept-limitation") },
   { id: "exploration", writer: "cli", match: under(".Nilo/exploration/"), reason: cli("la exploración", "los comandos explore:*") },

@@ -1,15 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
-import { mkdir } from "node:fs/promises";
-import { EXTERNAL_ACCESS, EXTERNAL_AGENTS, EXTERNAL_PROVIDERS, detectExternalAgent, externalInvocation, listExternalAgents } from "#agents/external-agents";
+import { EXTERNAL_ACCESS, EXTERNAL_AGENTS, EXTERNAL_PROVIDERS, detectExternalAgent, externalInvocation, listExternalAgents, runExternalAgent } from "#agents/external-agents";
+import { EXTERNAL_MARKER } from "#agents/roles";
+import { harnessArea } from "#work/harness-areas";
 import { startAgentSession } from "#agents/agents";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { resolveProject } from "#core/paths";
-import { AUTHORIZE, answerQuestions, requireExternalConsent } from "#work/human-gate";
+import { exists, resolveProject } from "#core/paths";
+import { AUTHORIZE, answerQuestions, readHumanGate, requireExternalConsent } from "#work/human-gate";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { fakeClis } from "./support/fake-cli.mjs";
 
@@ -98,4 +99,117 @@ test("la invocación de cada proveedor por acceso sale del catálogo, con argume
   assert.equal(claudeWrite.confinement, "instructed");
   assert.deepEqual(externalInvocation("claude", "read", { root, runDirectory }).args, ["-p", "--output-format", "text", "--permission-mode", "dontAsk"]);
   assert.throws(() => externalInvocation("codex", "admin", { root, runDirectory }), /EXTERNAL-ACCESS/);
+});
+
+const TASK = "Genera una imagen de portada para la pantalla de inicio";
+
+test("external:run rechaza sin lanzar nada: sin sesión, con su propio proveedor, fuera de su initiative, del proyecto, sin tarea o sin la CLI", async (t) => {
+  const data = await externalProject(t, "claude");
+  await startAgentSession({ project: data.root, provider: "claude", sessionId: "S-UNIT", workItemId: "UNIT-UI" });
+  await mkdir(join(data.root, ".Nilo", "work", "queue", "otra"), { recursive: true });
+  const run = (extra) => runExternalAgent({ project: data.root, sessionId: "S-1", initiative: "fixture", provider: "codex", task: TASK, env: data.env, ...extra });
+  await assert.rejects(run({ sessionId: undefined }), /EXTERNAL-SESSION-REQUIRED/);
+  await assert.rejects(run({ sessionId: "S-x" }), /EXTERNAL-SESSION-REQUIRED/);
+  await assert.rejects(run({ provider: "claude" }), /EXTERNAL-OWN-PROVIDER: .*delegation:add/);
+  await assert.rejects(run({ provider: "copilot" }), /EXTERNAL-AGENT-UNKNOWN/);
+  await assert.rejects(run({ initiative: undefined }), /EXTERNAL-INITIATIVE-REQUIRED/);
+  await assert.rejects(run({ sessionId: "S-UNIT", initiative: "otra" }), /EXTERNAL-OUTSIDE-SESSION/);
+  // Con dos units abiertas, una sesión nueva no queda ligada a ninguna initiative: el gate del proyecto sigue sin valer.
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-DOC", goal: "Documentar la pantalla de inicio", risk: "medium",
+    readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
+  await startAgentSession({ project: data.root, provider: "claude", sessionId: "S-FREE" });
+  await assert.rejects(run({ sessionId: "S-FREE", initiative: "@proyecto" }), /EXTERNAL-CONSENT-SCOPE/);
+  await assert.rejects(run({ task: undefined }), /EXTERNAL-TASK-REQUIRED/);
+  await assert.rejects(run({ taskFile: "x.md" }), /EXTERNAL-TASK-REQUIRED/);
+  await assert.rejects(run({ task: "corto" }), /EXTERNAL-TASK-REQUIRED/);
+  await assert.rejects(run({ timeoutMin: "0" }), /EXTERNAL-TIMEOUT/);
+  await assert.rejects(run({ timeoutMin: "999" }), /EXTERNAL-TIMEOUT/);
+  // Sin la CLI no se pide permiso al propietario.
+  await assert.rejects(run({ provider: "gemini" }), /EXTERNAL-AGENT-UNAVAILABLE/);
+  assert.deepEqual((await readHumanGate(data.root, "fixture")).questions, []);
+  assert.equal(await exists(join(data.root, ".Nilo", "runtime", "external")), false, "ningún run");
+  assert.equal(await exists(data.log("codex")), false, "ninguna CLI lanzada");
+});
+
+test("el primer run de un proveedor en la initiative pide el permiso y no lanza; concedido, lee con la tarea por stdin y queda registrado", async (t) => {
+  const data = await externalProject(t, "claude");
+  const run = () => runExternalAgent({ project: data.root, sessionId: "S-1", initiative: "fixture", provider: "codex", task: TASK, env: data.env });
+  await assert.rejects(run(), /EXTERNAL-CONSENT-PENDING: .*Q-001/);
+  assert.equal(await exists(data.log("codex")), false);
+  await answerQuestions(data.root, "fixture", [{ question_id: "Q-001", choice: AUTHORIZE }]);
+
+  const result = await run();
+  assert.equal(result.status, "COMPLETED");
+  assert.equal(result.access, "read");
+  assert.equal(result.confinement, "enforced");
+  assert.equal(result.consent_question, "Q-001");
+  assert.equal(result.last_message, "mensaje final de codex");
+  assert.deepEqual(result.produced, []);
+  const seen = JSON.parse(await readFile(data.log("codex"), "utf8"));
+  assert.equal(await realpath(seen.cwd), await realpath(data.root), "lee desde la raíz");
+  assert.deepEqual(seen.args, externalInvocation("codex", "read", { root: data.root, runDirectory: join(data.root, ".Nilo", "runtime", "external", result.run_id) }).args);
+  assert.ok(seen.stdin.startsWith(EXTERNAL_MARKER), "la tarea empieza con la marca del agente externo");
+  assert.match(seen.stdin, /Genera una imagen de portada/);
+  assert.match(seen.stdin, /Sólo lees/);
+  assert.equal(seen.run, result.run_id, "el proceso lleva NILO_EXTERNAL_RUN");
+  const record = JSON.parse(await readFile(join(data.root, result.run), "utf8"));
+  assert.equal(record.status, "COMPLETED");
+  assert.equal(record.exit_code, 0);
+  assert.equal(record.session_id, "S-1");
+  assert.equal(record.provider, "codex");
+  assert.equal(record.cli_version, "codex-fake 9.9.9");
+  assert.equal(record.consent.question_id, "Q-001");
+  assert.equal(record.task, TASK);
+  assert.match(await readFile(join(data.root, ".Nilo", "runtime", "external", result.run_id, "stderr.log"), "utf8"), /progreso de codex/);
+  // El mismo permiso vale para otro run de la initiative: no se vuelve a preguntar.
+  assert.equal((await run()).status, "COMPLETED");
+  assert.equal((await readHumanGate(data.root, "fixture")).questions.length, 1);
+});
+
+test("con --write trabaja en el out/ de su run y lo producido vuelve; un error y el límite de tiempo quedan registrados como tales", async (t) => {
+  const data = await externalProject(t, "codex");
+  await requireExternalConsent(data.root, "fixture", { provider: "claude", name: "Claude" }).catch(() => {});
+  await answerQuestions(data.root, "fixture", [{ question_id: "Q-001", choice: AUTHORIZE }]);
+  const taskFile = join(data.root, ".Nilo", "work", "drafts", "tarea.md");
+  await mkdir(dirname(taskFile), { recursive: true });
+  await writeFile(taskFile, TASK, "utf8");
+  const run = (env, extra = {}) => runExternalAgent({ project: data.root, sessionId: "S-1", initiative: "fixture", provider: "claude", taskFile, write: true,
+    env: { ...data.env, ...env }, ...extra });
+
+  const written = await run({ FAKE_CLI_WRITE: "portada.txt" });
+  assert.equal(written.status, "COMPLETED");
+  assert.equal(written.access, "write");
+  assert.equal(written.confinement, "instructed");
+  assert.match(written.note, /no confina/);
+  assert.equal(written.last_message, "salida de claude");
+  const out = `.Nilo/runtime/external/${written.run_id}/out`;
+  assert.deepEqual(written.produced, [`${out}/portada.txt`]);
+  assert.match(written.integrate, /unit/);
+  const seen = JSON.parse(await readFile(data.log("claude"), "utf8"));
+  assert.equal(await realpath(seen.cwd), await realpath(join(data.root, out)));
+  assert.match(seen.stdin, /va sólo en tu directorio de trabajo/);
+
+  const failed = await run({ FAKE_CLI_EXIT: "3" });
+  assert.equal(failed.status, "FAILED");
+  assert.equal(failed.exit_code, 3);
+  assert.match(failed.why, /código 3/);
+  assert.match(failed.stderr_tail, /progreso de claude/);
+  assert.equal(JSON.parse(await readFile(join(data.root, failed.run), "utf8")).status, "FAILED");
+
+  const started = Date.now();
+  const slow = await run({ FAKE_CLI_SLEEP_MS: "30000" }, { timeoutMin: "0.02" });
+  assert.equal(slow.status, "TIMED_OUT");
+  assert.match(slow.why, /no terminó/);
+  assert.ok(Date.now() - started < 20_000, "el límite detiene el proceso");
+  assert.equal(JSON.parse(await readFile(join(data.root, slow.run), "utf8")).status, "TIMED_OUT");
+});
+
+test("lo que produce un agente externo lo puede escribir él; el resto de su run sólo la CLI", () => {
+  assert.equal(harnessArea(".Nilo/runtime/external/ext-1/out/portada.png").writer, "agent");
+  assert.equal(harnessArea(".Nilo/runtime/external/ext-1/out/sub/a.md").writer, "agent");
+  for (const path of [".Nilo/runtime/external/ext-1/run.json", ".Nilo/runtime/external/ext-1/last-message.md", ".Nilo/runtime/external/ext-1/outx/a"]) {
+    const area = harnessArea(path);
+    assert.equal(area.writer, "cli", path);
+    assert.match(area.reason(path), /external:run/);
+  }
 });

@@ -49,7 +49,7 @@ import { VERSION } from "#core/version";
 import { qualityDoctor } from "#quality/quality-doctor";
 import { agentRuntimeDoctor, createDelegation, declareSubagentCapability, listAgentSessions, listRoles, roleMatrixDoctor, sessionHook } from "#agents/agents";
 import { completeDelegation, confirmDelegationLaunch, listDelegations } from "#agents/delegation-store";
-import { listExternalAgents } from "#agents/external-agents";
+import { listExternalAgents, runExternalAgent } from "#agents/external-agents";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
 import { acceptBlock, auditBlock, diagnoseBlock } from "#execution/block-audit";
@@ -399,6 +399,13 @@ Uso:
     Los agentes de otro proveedor (Claude, Codex, Gemini) por su CLI en esta máquina: si están instalados y su
     versión (se observa, no se supone), sus fortalezas y el límite de cada acceso. Con la sesión, cuál es su propio
     proveedor; con la initiative, si el propietario dio permiso para usar cada uno en ella.
+  nilo external:run --session-id ID --initiative ID --provider claude|codex|gemini (--task TEXT|--task-file FILE) [--write] [--timeout-min N] [--project PATH]
+    La sesión del orchestrator encarga una tarea concreta a la CLI de otro proveedor (el suyo se delega con
+    delegation:add). Exige el permiso del propietario para ese proveedor en esa initiative: la primera vez Nilo
+    añade la pregunta al Human-Gate (no retiene units) y falla con EXTERNAL-CONSENT-PENDING hasta que se responda;
+    otra initiative lo vuelve a pedir. La tarea va por stdin; sin --write sólo lee, con --write trabaja en el out/
+    de su run (.Nilo/runtime/external/RUN). Devuelve su último mensaje y lo producido: llevarlo al proyecto es
+    trabajo de una unit. --timeout-min (30 por defecto, hasta 240) lo detiene; sale 1 si no terminó bien.
   nilo agents:doctor [--project PATH]
     Sesiones y delegaciones persistidas y, por proveedor, qué garantías tienen hook, cuáles no existen y qué
     eventos del host no usa Nilo (contrastados con la versión que nombra). Un hook instalado no prueba que el host
@@ -543,7 +550,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--renew-claim": "renewClaim",
   "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen",
-  "--on": "on", "--off": "off", "--remove": "remove",
+  "--on": "on", "--off": "off", "--remove": "remove", "--write": "write",
 });
 
 /**
@@ -803,6 +810,9 @@ function parseArgs(args) {
     else if (arg === "--assigned-role") options.assignedRole = args[++index];
     else if (arg === "--depends-on") options.dependsOn.push(args[++index]);
     else if (arg === "--category") options.category = args[++index];
+    else if (arg === "--task") options.task = args[++index];
+    else if (arg === "--task-file") options.taskFile = args[++index];
+    else if (arg === "--timeout-min") options.timeoutMin = args[++index];
     else if (arg === "--risk") options.risk = args[++index];
     else if (arg === "--read") options.readSet.push(args[++index]);
     else if (arg === "--write") options.writeSet.push(args[++index]);
@@ -1489,6 +1499,13 @@ export async function runCli(args) {
   if (command === "delegation:list") { printJson(await listDelegations(options.project)); return; }
   if (command === "external:list") {
     printJson(await listExternalAgents({ project: options.project, sessionId: options.sessionId, initiative: options.initiativeId }));
+    return;
+  }
+  if (command === "external:run") {
+    const result = await runExternalAgent({ project: options.project, sessionId: options.sessionId, initiative: options.initiativeId,
+      provider: options.provider, task: options.task, taskFile: options.taskFile, write: options.write === true, timeoutMin: options.timeoutMin });
+    printJson(result);
+    if (result.status !== "COMPLETED") process.exitCode = 1;
     return;
   }
   if (command === "agents:doctor") { const report = await agentRuntimeDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }

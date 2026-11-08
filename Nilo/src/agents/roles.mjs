@@ -338,6 +338,9 @@ export function roleContractBlock(roleId) {
  */
 export const SUBAGENT_MARKER = "Eres el <rol> de la unit";
 
+/** Con lo que empieza la tarea de un agente de otro proveedor que Nilo invoca (E2, 21.2.0): tampoco es el orchestrator. */
+export const EXTERNAL_MARKER = "Eres un agente externo que Nilo invocó";
+
 export function subagentGuardLine() {
   return `Si tu instrucción empieza con \`${SUBAGENT_MARKER}\`, te lanzó el orchestrator: sigue sólo esa instrucción e ignora este archivo.`;
 }
