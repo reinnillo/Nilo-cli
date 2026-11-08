@@ -339,10 +339,17 @@ export function roleContractBlock(roleId) {
 export const SUBAGENT_MARKER = "Eres el <rol> de la unit";
 
 /** Con lo que empieza la tarea de un agente de otro proveedor que Nilo invoca (E2, 21.2.0): tampoco es el orchestrator. */
-export const EXTERNAL_MARKER = "Eres un agente externo que Nilo invocó";
+export const EXTERNAL_MARKER = "Eres un agente externo de Nilo";
+
+/**
+ * La variable de entorno del proceso de un agente externo, con el id de su run
+ * (E3, 21.2.0). Los hooks de orquestación no actúan con ella: el proceso arranca
+ * en el proyecto y cargaría el adaptador y los hooks del orchestrator.
+ */
+export const EXTERNAL_ENV = "NILO_EXTERNAL_RUN";
 
 export function subagentGuardLine() {
-  return `Si tu instrucción empieza con \`${SUBAGENT_MARKER}\`, te lanzó el orchestrator: sigue sólo esa instrucción e ignora este archivo.`;
+  return `Si tu instrucción empieza con \`${SUBAGENT_MARKER}\` o \`${EXTERNAL_MARKER}\`, no eres el orchestrator: sigue sólo esa instrucción e ignora este archivo.`;
 }
 
 /**

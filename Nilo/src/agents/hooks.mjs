@@ -6,7 +6,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { mergeGitignore } from "#core/files";
 import { VERSION } from "#core/version";
 import { CODEX_SETTINGS, hasNiloSettings, withNiloSettings, withoutNiloSettings } from "#agents/codex-config";
-import { DELEGATE_ROLE_IDS, RETIRED_ROLE_IDS, providerRoleProfile } from "#agents/roles";
+import { DELEGATE_ROLE_IDS, EXTERNAL_ENV, RETIRED_ROLE_IDS, providerRoleProfile } from "#agents/roles";
 import { nativeProfilesPlan, removeNativeProfiles, syncNativeProfiles } from "#agents/native-profiles";
 import { MEMORY_DIRECTORY, MEMORY_INDEX } from "#knowledge/memory";
 
@@ -138,19 +138,26 @@ export function providerGuarantees(provider) {
  */
 export const NEXT_TIME_BUDGET_MS = 10_000;
 
-const HANDLERS = Object.freeze({
-  context: { file: "claude-context-hook.mjs", template: "claude-context-hook.mjs", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5 },
+/**
+ * Cada handler con su plantilla. `orchestration` marca los que hacen de la sesión
+ * el orchestrator (abrir su sesión, reanclarla en `next`, decidir si sigue,
+ * contar sus subagentes): no actúan en el proceso de un agente de otro proveedor
+ * que Nilo invocó (`EXTERNAL_ENV`, E3, 21.2.0), que arranca en el proyecto y los
+ * cargaría. Los de protección (write gate, git guard, claim, credenciales) sí.
+ */
+export const HANDLERS = Object.freeze({
+  context: { file: "claude-context-hook.mjs", template: "claude-context-hook.mjs", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5, orchestration: true },
   write: { file: "claude-write-gate.mjs", template: "claude-write-gate.mjs" },
   git: { file: "claude-git-guard.mjs", template: "claude-git-guard.mjs" },
   claim: { file: "claude-claim-hook.mjs", template: "claude-claim-hook.mjs", timeout: 30 },
   // Stop calcula next: el margen del reanclaje.
-  autonomy: { file: "claude-autonomy-hook.mjs", template: "claude-cli-hook.mjs", command: "autonomy:hook", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5 },
-  codexAutonomy: { file: "codex-autonomy-hook.mjs", template: "claude-cli-hook.mjs", command: "autonomy:hook", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5 },
+  autonomy: { file: "claude-autonomy-hook.mjs", template: "claude-cli-hook.mjs", command: "autonomy:hook", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5, orchestration: true },
+  codexAutonomy: { file: "codex-autonomy-hook.mjs", template: "claude-cli-hook.mjs", command: "autonomy:hook", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5, orchestration: true },
   // Corre en cada Bash: el filtro (`match`) evita arrancar la CLI si el comando no es de Nilo.
   credentials: { file: "claude-credential-hook.mjs", template: "claude-cli-hook.mjs", command: "credentials:hook", match: "(^|\\s)nilo\\s", timeout: 15 },
-  session: { file: "claude-session-hook.mjs", template: "claude-cli-hook.mjs", command: "session:hook", args: ["--host", "claude"], timeout: 30 },
-  codexSession: { file: "codex-session-hook.mjs", template: "claude-cli-hook.mjs", command: "session:hook", args: ["--host", "codex"], timeout: 30 },
-  subagent: { file: "claude-subagent-hook.mjs", template: "claude-cli-hook.mjs", command: "metrics:subagent:hook", timeout: 30 },
+  session: { file: "claude-session-hook.mjs", template: "claude-cli-hook.mjs", command: "session:hook", args: ["--host", "claude"], timeout: 30, orchestration: true },
+  codexSession: { file: "codex-session-hook.mjs", template: "claude-cli-hook.mjs", command: "session:hook", args: ["--host", "codex"], timeout: 30, orchestration: true },
+  subagent: { file: "claude-subagent-hook.mjs", template: "claude-cli-hook.mjs", command: "metrics:subagent:hook", timeout: 30, orchestration: true },
   // No es un hook: la statusline recibe la ventana y el uso reales del modelo,
   // que ningún hook recibe, y los deja para `next`.
   statusline: { file: "claude-statusline.mjs", template: "claude-statusline.mjs" },
@@ -339,7 +346,8 @@ async function renderHandlers(root) {
     const template = await readFile(new URL(`../../templates/nilo/${definition.template}`, import.meta.url), "utf8");
     handlers[name] = { path: join(hooks, definition.file),
       content: template.replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "").replaceAll("{{NILO_ARGS}}", JSON.stringify(definition.args ?? [])).replaceAll("{{NILO_MATCH}}", definition.match ?? "")
-        .replaceAll("{{NEXT_TIME_BUDGET_MS}}", String(NEXT_TIME_BUDGET_MS)) };
+        .replaceAll("{{NEXT_TIME_BUDGET_MS}}", String(NEXT_TIME_BUDGET_MS))
+        .replaceAll("{{NILO_ORCHESTRATION}}", String(definition.orchestration === true)).replaceAll("{{NILO_EXTERNAL_ENV}}", EXTERNAL_ENV) };
   }
   return handlers;
 }

@@ -14,6 +14,10 @@ import { appendFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// Un agente de otro proveedor que Nilo invocó lleva su run en el entorno: no es el
+// orchestrator, y un hook de orquestación no actúa en él (fijado en el sync).
+if ({{NILO_ORCHESTRATION}} && process.env["{{NILO_EXTERNAL_ENV}}"]) process.exit(0);
+
 const LOG_DIRECTORY = join(dirname(dirname(fileURLToPath(import.meta.url))), "runtime", "hooks");
 
 function readStdin() {

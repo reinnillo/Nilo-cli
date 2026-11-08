@@ -16,6 +16,10 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+// Un agente de otro proveedor que Nilo invocó lleva su run en el entorno: no es el
+// orchestrator, y el reanclaje en `next` no es para él (fijado en el sync).
+if ({{NILO_ORCHESTRATION}} && process.env["{{NILO_EXTERNAL_ENV}}"]) process.exit(0);
+
 // Este fichero vive en <proyecto>/.Nilo/hooks: la caché de estado es suya y
 // está en el runtime del mismo arnés, no donde diga el cwd de la sesión.
 const CACHE_DIRECTORY = join(dirname(dirname(fileURLToPath(import.meta.url))), "runtime", "context");

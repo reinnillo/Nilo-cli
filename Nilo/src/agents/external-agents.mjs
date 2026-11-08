@@ -6,7 +6,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { cliInputPath, exists, harnessPaths, resolveProject } from "#core/paths";
 import { agentPaths } from "#agents/delegation-store";
 import { sessionInitiative } from "#agents/agents";
-import { EXTERNAL_MARKER } from "#agents/roles";
+import { EXTERNAL_ENV, EXTERNAL_MARKER } from "#agents/roles";
 import { externalConsentVerdict, readHumanGate, requireExternalConsent } from "#work/human-gate";
 
 /**
@@ -188,12 +188,7 @@ function consentState(gate, provider) {
   return { state: verdict.state === "missing" ? "not_asked" : verdict.state, ...(question ? { question_id: question.id } : {}) };
 }
 
-/**
- * La variable de entorno que lleva el proceso de un agente externo, con el id de
- * su run. Los hooks de orquestación de Nilo no actúan en él (E3): no es el
- * orchestrator aunque arranque en el proyecto.
- */
-export const EXTERNAL_ENV = "NILO_EXTERNAL_RUN";
+export { EXTERNAL_ENV };
 const MAX_TIMEOUT_MINUTES = 240;
 const DEFAULT_TIMEOUT_MINUTES = 30;
 /** Lo que el run devuelve del último mensaje; entero queda en su directorio. */
