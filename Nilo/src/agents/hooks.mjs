@@ -84,24 +84,49 @@ const HOOKS = Object.freeze([
 export const hooksFor = (provider) => HOOKS.filter((entry) => entry.providers.includes(provider));
 
 /**
- * Las garantías de identidad, reservas y ciclo de vida que dependen de un hook
- * (C3, 21.0.0). Salen del mismo modelo de hooks: un proveedor sin el hook no
- * tiene la garantía, y no se presenta como si la tuviera. Tenerlo instalado
- * tampoco prueba que el host lo ejecute (confianza, aprobación, versión).
+ * Los eventos de hook que cada host define (C4, 21.0.0): la única tabla contra la
+ * que se comprueba el modelo de arriba, para no instalar un evento que el host no
+ * conoce ni suponer que Codex tiene los de Claude. Los de Codex se contrastaron
+ * con el binario de Codex CLI `verified`; otra versión puede diferir. Que el host
+ * defina un evento no dice que Nilo lo use: lo que no instala no es garantía.
+ */
+export const HOST_EVENTS = Object.freeze({
+  claude: Object.freeze({ verified: null, source: "documentación de hooks de Claude Code",
+    events: Object.freeze(["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PreCompact",
+      "SubagentStart", "SubagentStop", "Stop", "SessionEnd", "Notification"]) }),
+  codex: Object.freeze({ verified: "0.159.0", source: "eventos y validaciones del binario de Codex CLI 0.159.0 (Windows)",
+    events: Object.freeze(["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PreCompact", "PostCompact",
+      "SubagentStart", "SubagentStop", "Stop", "SessionEnd", "Interrupt"]) }),
+});
+
+/**
+ * Las garantías que dependen de un hook (C3 y C4, 21.0.0). Salen del mismo modelo
+ * de hooks: un proveedor sin el hook no tiene la garantía, y no se presenta como
+ * si la tuviera. Tenerlo instalado tampoco prueba que el host lo ejecute
+ * (confianza, aprobación, versión). Cada garantía nombra los handlers que la dan.
  */
 const HOOK_GUARANTEES = Object.freeze({
-  subagent: "registro de subagentes vivos y sus métricas",
-  claim: "claim ligado al agent_id del subagente que lo toma",
-  credentials: "credenciales completadas desde el claim de quien llama",
-  write: "write gate de reservas",
-  git: "identidad Git antes de commit, push y gh",
+  session: { handlers: ["session", "codexSession"], description: "sesión del orchestrator abierta con el session_id del host" },
+  context: { handlers: ["context"], description: "reanclaje de next al abrir, en cada turno, al compactar y al volver un subagente" },
+  autonomy: { handlers: ["autonomy", "codexAutonomy"], description: "presencia del propietario y decisión de seguir al terminar el turno" },
+  subagent: { handlers: ["subagent"], description: "registro de subagentes vivos y sus métricas" },
+  claim: { handlers: ["claim"], description: "claim ligado al agent_id del subagente que lo toma" },
+  credentials: { handlers: ["credentials"], description: "credenciales completadas desde el claim de quien llama" },
+  write: { handlers: ["write"], description: "write gate de reservas (sólo deniega; permitir lo decide el host)" },
+  git: { handlers: ["git"], description: "identidad Git antes de commit, push y gh" },
 });
 
 export function providerGuarantees(provider) {
-  const installed = new Set(hooksFor(provider).map((entry) => entry.handler));
-  const entries = Object.entries(HOOK_GUARANTEES).map(([handler, description]) => ({ guarantee: handler, description }));
-  return { hook_installed: entries.filter((entry) => installed.has(entry.guarantee)),
-    unsupported: entries.filter((entry) => !installed.has(entry.guarantee)),
+  const installed = hooksFor(provider);
+  const handlers = new Set(installed.map((entry) => entry.handler));
+  const entries = Object.entries(HOOK_GUARANTEES).map(([guarantee, { handlers: given, description }]) => ({ guarantee, description,
+    hooked: given.some((handler) => handlers.has(handler)) }));
+  const used = new Set(installed.map((entry) => entry.event));
+  const host = HOST_EVENTS[provider];
+  return { hook_installed: entries.filter((entry) => entry.hooked).map(({ guarantee, description }) => ({ guarantee, description })),
+    unsupported: entries.filter((entry) => !entry.hooked).map(({ guarantee, description }) => ({ guarantee, description })),
+    host_events: { verified: host?.verified ?? null, source: host?.source ?? null,
+      used: [...used], unused: (host?.events ?? []).filter((event) => !used.has(event)) },
     note: "un hook instalado no prueba que el host lo ejecute; sin hook la garantía no existe en este proveedor" };
 }
 
@@ -434,7 +459,8 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     cli: cliEntry(), policy: "default-on", json_errors: true, agent_output: "compact",
     // El gate de escritura nunca pregunta: permite, o deniega con el comando
     // que lo resuelve (P3). El perfil del propietario se deniega siempre.
-    write_gate: "allow|deny-with-remedy; deny-owner-profile",
+    // Nunca autoaprueba (C4, 21.0.0): lo que no deniega lo decide el host.
+    write_gate: "deny-with-remedy|host-decides; deny-owner-profile",
     // Ningún comando de Nilo pide permiso; lo que es del propietario va al Human-Gate.
     permissions: { rule: NILO_RULE },
     preserved_hooks: Object.fromEntries(events.map(({ event }) => [event, (base.hooks?.[event] ?? []).length])),

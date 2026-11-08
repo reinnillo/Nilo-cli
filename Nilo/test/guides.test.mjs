@@ -36,6 +36,19 @@ test("el adaptador cabe en 2 KB y los prompts de orchestrator y auditor bajan al
   assert.ok(await size("prompts/auditor.md") <= MEDIDO_EN_5_11.auditor / 2);
 });
 
+// Un ejecutor que falla antes del comando (C4, 21.0.0) no es un fallo de Nilo ni un
+// resultado: el adaptador lo dice, con el diagnóstico de sólo lectura y la evidencia mínima.
+test("el adaptador trata el fallo del ejecutor como incidente de entorno con diagnóstico de sólo lectura", async () => {
+  const adapter = await readFile(join(PACKAGE, "templates", "root", "INSTRUCTIONS.md"), "utf8");
+  const section = adapter.slice(adapter.indexOf("## Si no puedes ejecutar Nilo"));
+  assert.ok(section.startsWith("## Si no puedes ejecutar Nilo"));
+  assert.match(section, /falla antes del comando/);
+  assert.match(section, /es del entorno, no de Nilo/);
+  assert.match(section, /no es\s+resultado ni se arregla cambiando Nilo/);
+  assert.match(section, /Diagnostica en sólo lectura/);
+  assert.match(section, /pide `codex --version` y `nilo doctor`/);
+});
+
 test("cada guía que next puede nombrar existe, se instala y sólo cita comandos que la CLI tiene", async (t) => {
   const plantillas = (await readdir(join(PACKAGE, "templates", "nilo", "guides"))).map((name) => name.replace(/\.md$/, "")).sort();
   assert.deepEqual(plantillas, [...GUIDE_TOPICS].sort(), "toda guía declarada tiene plantilla y viceversa");

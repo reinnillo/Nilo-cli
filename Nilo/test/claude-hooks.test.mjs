@@ -126,7 +126,10 @@ test("PreCompact mete el estado en el resumen, sin avisar de un fallo: compactar
 
 // El gate ejecutado como lo ejecuta Claude. Nunca pregunta (P3, 8.0.0) y nunca
 // rompe la sesión.
-test("el gate de escritura nunca pregunta, permite lo que no es del flujo y el estado del harness", async (t) => {
+// Permitir no es de Nilo (C4, 21.0.0): una escritura que el gate no deniega queda
+// a la evaluación de permisos del host, incluidas las negativas de auto mode. El
+// gate sólo deniega o calla; nunca emite `permissionDecision: "allow"`.
+test("el gate de escritura nunca pregunta ni autoaprueba: deniega con el remedio o deja la decisión al host", async (t) => {
   const data = await fixture("gate"); t.after(data.cleanup);
   await syncAgentIntegration({ project: data.root, apply: true });
   const gate = join(data.root, ".Nilo", "hooks", "claude-write-gate.mjs");
@@ -139,15 +142,14 @@ test("el gate de escritura nunca pregunta, permite lo que no es del flujo y el e
 
   const producto = await run({ file_path: join(data.root, "src", "app.mjs") });
   assert.equal(producto.error, null, "un gate que falla bloquearía el trabajo");
-  const decision = JSON.parse(producto.stdout).hookSpecificOutput;
-  assert.equal(decision.permissionDecision, "allow", "sin units ni claims, la edición no es del flujo");
+  assert.equal(producto.stdout, "", "sin units ni claims, la edición no es del flujo: decide el host");
 
   const derivada = JSON.parse((await run({ file_path: join(data.root, ".Nilo", "work", "index.json") })).stdout).hookSpecificOutput;
   assert.equal(derivada.permissionDecision, "deny");
   assert.match(derivada.permissionDecisionReason, /^Nilo: .*nilo work:add/);
 
   const harness = await run({ file_path: join(data.root, ".Nilo", "runtime", "nota.json") });
-  assert.equal(JSON.parse(harness.stdout).hookSpecificOutput.permissionDecision, "allow");
+  assert.equal(harness.stdout, "");
 
   // El almacén de trabajo y su diario sólo cambian con sus comandos (I2, 10.0.0): Edit y Write se niegan con la vía.
   for (const store of [["queue", "fixture", "units", "u.json"], ["queue", "fixture", "initiative.json"], ["queue", "fixture", "human-gate.json"],
@@ -163,7 +165,7 @@ test("el gate de escritura nunca pregunta, permite lo que no es del flujo y el e
     }
   }
   const draft = await run({ file_path: join(data.root, ".Nilo", "runtime", "planning", "unit.json") });
-  assert.equal(JSON.parse(draft.stdout).hookSpecificOutput.permissionDecision, "allow", "el --from se redacta fuera del almacén");
+  assert.equal(draft.stdout, "", "el --from se redacta fuera del almacén");
 
   // Fuera del proyecto no se escribe (L2, 11.0.0): sin units ni claims, que antes era «allow», Edit y Write se niegan.
   for (const tool of ["Edit", "Write"]) {
@@ -206,12 +208,17 @@ test("el hook de claim liga el claim al subagente y el gate extiende su reserva 
   assert.equal((await hook("claude-claim-hook.mjs", bash)).error, null);
   assert.equal(JSON.parse(await readFile(join(data.root, ".Nilo", "runtime", "claims", "UNIT-GATE.json"), "utf8")).agent_id, "ag-gate");
 
-  const edita = async (path, agentId) => JSON.parse((await hook("claude-write-gate.mjs", { hook_event_name: "PreToolUse", tool_name: "Edit",
-    ...(agentId ? { agent_id: agentId } : {}), tool_input: { file_path: join(data.root, path) } })).stdout).hookSpecificOutput;
-  assert.equal((await edita("docs/guia.md", "ag-gate")).permissionDecision, "allow");
+  const edita = async (path, agentId) => {
+    const { stdout } = await hook("claude-write-gate.mjs", { hook_event_name: "PreToolUse", tool_name: "Edit",
+      ...(agentId ? { agent_id: agentId } : {}), tool_input: { file_path: join(data.root, path) } });
+    return stdout ? JSON.parse(stdout).hookSpecificOutput : null;
+  };
+  assert.equal(await edita("docs/guia.md", "ag-gate"), null, "dentro de su reserva: decide el host");
+  // La extensión se le cuenta al agente como contexto, sin aprobar la herramienta (C4, 21.0.0).
   const extension = await edita("src/app.mjs", "ag-gate");
-  assert.equal(extension.permissionDecision, "allow");
-  assert.match(extension.permissionDecisionReason, /se suma a la reserva de UNIT-GATE/);
+  assert.equal(extension.permissionDecision, undefined);
+  assert.equal(extension.hookEventName, "PreToolUse");
+  assert.match(extension.additionalContext, /^Nilo: .*se suma a la reserva de UNIT-GATE/);
   const reserva = JSON.parse(await readFile(join(data.root, ".Nilo", "runtime", "reservations", "UNIT-GATE.json"), "utf8"));
   assert.deepEqual(reserva.extensions.map((entry) => [entry.path, entry.agent_id]), [["src/app.mjs", "ag-gate"]]);
   const orchestrator = await edita("src/app.mjs", null);
@@ -223,7 +230,20 @@ test("el hook de claim liga el claim al subagente y el gate extiende su reserva 
   assert.equal((await hook("claude-subagent-hook.mjs", { hook_event_name: "SubagentStop", agent_id: "ag-gate", agent_type: "nilo-developer" })).error, null);
   assert.equal((await getWorkItem(data.root, "UNIT-GATE")).item.status, "READY");
   await assert.rejects(readFile(join(data.root, ".Nilo", "runtime", "claims", "UNIT-GATE.json"), "utf8"), /ENOENT/);
-  assert.equal((await edita("src/app.mjs", null)).permissionDecision, "allow");
+  assert.equal(await edita("src/app.mjs", null), null);
+});
+
+// La familia del fallo (C4, 21.0.0): ningún hook de Nilo concede permisos del host.
+// Las denegaciones de Nilo sí valen; un «allow» suyo sustituiría la decisión del propietario.
+test("ninguna plantilla de hook de Nilo emite permissionDecision allow", async () => {
+  const { readdir } = await import("node:fs/promises");
+  const directory = fileURLToPath(new URL("../templates/nilo/", import.meta.url));
+  const hooks = (await readdir(directory)).filter((name) => name.endsWith(".mjs"));
+  assert.ok(hooks.length >= 5, "se recorren las plantillas de hooks");
+  for (const name of hooks) {
+    const source = await readFile(join(directory, name), "utf8");
+    assert.doesNotMatch(source, /permissionDecision["']?s*:s*["'](?:allow|ask)["']/, name);
+  }
 });
 
 test("un transcript ilegible no rompe el hook: sigue reanclando sin medición", async (t) => {

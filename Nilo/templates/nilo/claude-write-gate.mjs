@@ -9,7 +9,12 @@
 // el `agent_id` del subagente que escribe. Quien trabaja una unit escribe en su
 // reserva y, fuera de toda reserva viva, la extiende; lo reservado por otra unit
 // se deniega con su dueño. Sin `agent_id` escribe el orchestrator, fuera de las
-// reservas vivas. Nunca pregunta (8.0.0): `allow` o `deny` con el motivo.
+// reservas vivas. Nunca pregunta (8.0.0): deniega con el motivo, o calla.
+//
+// Permitir no es de Nilo (C4, 21.0.0): lo que el gate no deniega sigue la
+// evaluación de permisos del host, incluidas las negativas de auto mode. Hasta
+// 20.x devolvía `permissionDecision: allow` y con eso autoaprobaba la herramienta.
+// La extensión de una reserva se le cuenta al agente como contexto, sin decidir.
 //
 // El perfil del propietario (OWNER.md y su confirmación) se deniega siempre: un
 // archivo que el agente puede editar no sería autoridad. Sólo cambia con
@@ -44,8 +49,8 @@ function runNilo(args, cwd) {
   });
 }
 
-const allow = (reason) => JSON.stringify({
-  hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: reason },
+const notice = (reason) => JSON.stringify({
+  hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: `Nilo: ${reason}` },
 });
 
 const input = JSON.parse((await readStdin()) || "{}");
@@ -75,7 +80,7 @@ if (!output) {
 let verdict;
 try { verdict = JSON.parse(output); } catch { verdict = null; }
 if (!verdict?.decision) { process.stdout.write(""); process.exit(0); }
-if (verdict.decision === "allow") { process.stdout.write(allow(verdict.reason)); process.exit(0); }
+if (verdict.decision === "allow") { process.stdout.write(verdict.extension ? notice(verdict.reason) : ""); process.exit(0); }
 
 // Nunca se pregunta (8.0.0): lo que no se permite se deniega con el comando que
 // lo resuelve, para que el agente siga sin esperar al propietario.
