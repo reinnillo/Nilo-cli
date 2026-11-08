@@ -1255,7 +1255,10 @@ export async function runCli(args) {
   }
   // Protocolo de helper de Git: la salida son pares clave=valor, no JSON.
   if (command === "git:credential") { await gitCredential({ login: options.login, action: options.action }); return; }
-  if (command === "owner:set") { printJson(await setOwnerProfile(options)); return; }
+  if (command === "owner:set") {
+    const fields = options.from === undefined ? undefined : await readProjectJson(options.project, options.from, "--from");
+    printJson(await setOwnerProfile({ ...options, fields })); return;
+  }
 
 
   if (command === "next") {

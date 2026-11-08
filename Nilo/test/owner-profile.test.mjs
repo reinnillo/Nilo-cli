@@ -245,3 +245,25 @@ test("la CLI escribe y muestra el perfil con --field y --value", async (t) => {
   const shown = run("owner:show");
   assert.deepEqual(shown.effective.accounts, { trabajo: { login: "alex-work", name: "Alex", email: "alex@work.invalid", transport: "https" } });
 });
+
+test("owner:set aplica un lote completo de forma atómica y rechaza deriva", async (t) => {
+  const data = await fixture("lote"); t.after(data.cleanup);
+  const input = join(data.root, "owner.json");
+  const path = join(data.root, ".Nilo", "OWNER.md");
+  const env = { ...process.env, NILO_HOME: data.home };
+  const run = (...args) => JSON.parse(execFileSync(process.execPath, [CLI, "owner:set", "--scope", "project", "--from", input, "--project", data.root, ...args], { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] }));
+  await writeFile(input, JSON.stringify({ name: "Andrea Pérez", email: "andrea@example.org", links: { github: "andrea" } }));
+  const before = await readFile(path, "utf8");
+  assert.equal(run().status, "preview");
+  assert.equal(await readFile(path, "utf8"), before);
+  assert.equal(run("--apply").status, "updated");
+  const written = await readFile(path, "utf8");
+  assert.equal((await loadOwnerProfile(data.root)).effective.name, "Andrea Pérez");
+  await writeFile(input, JSON.stringify({ name: "Otro nombre", email: "incorrecto" }));
+  assert.throws(() => run("--apply"), /OWNER-PROFILE-EMAIL-INVALID/);
+  assert.equal(await readFile(path, "utf8"), written);
+  const parsed = parseOwnerProfile(written);
+  await writeFile(path, renderOwnerProfile({ ...parsed.frontmatter, name: "editado" }, parsed.prose));
+  await writeFile(input, JSON.stringify({ name: "Otro nombre" }));
+  assert.throws(() => run("--apply"), /OWNER-PROFILE-DRIFT/);
+});

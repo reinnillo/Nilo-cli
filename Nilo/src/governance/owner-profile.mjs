@@ -253,6 +253,9 @@ export async function showOwnerProfile({ project = "." } = {}) {
     frontmatter: withoutSecrets(entry.frontmatter), ...(entry.error ? { error: entry.error } : {}) });
   return { schema_version: OWNER_PROFILE_SCHEMA_VERSION, user: level(profile.user), project: level(profile.project),
     effective: withoutSecrets(profile.effective),
+    identity: { name: profile.effective.name, alias: profile.effective.id, organization: profile.effective.organization,
+      role: profile.effective.role, location: profile.effective.location, timezone: profile.effective.timezone },
+    contact: { email: profile.effective.email, phone: profile.effective.phone }, links: profile.effective.links,
     drift: profile.drift, warnings: profile.warnings, profile_sha256: profile.profile_sha256 };
 }
 
@@ -364,27 +367,29 @@ async function recordLock(scope, root, hash) {
  * contenido actual como del propietario, que es como se sale de una deriva
  * después de revisarla.
  */
-export async function setOwnerProfile({ project = ".", scope, field, value, apply = false, internal = false } = {}) {
+export async function setOwnerProfile({ project = ".", scope, field, value, fields, apply = false, internal = false } = {}) {
   if (!["user", "project"].includes(scope)) throw new Error("OWNER-SET-SCOPE-REQUIRED: owner:set exige --scope user|project");
+  if (fields !== undefined && (field !== undefined || !fields || typeof fields !== "object" || Array.isArray(fields) || !Object.keys(fields).length)) throw new Error("OWNER-SET-FIELDS-INVALID: --from exige un objeto no vacío y no se combina con --field");
   const root = await resolveProject(project);
   const current = await readProfileLevel(scope, root);
   if (current.error) throw new Error(`OWNER-PROFILE-UNREADABLE: ${current.error}; corrige el archivo a mano y reconfirma con owner:set`);
   // Escribir un campo sobre un nivel en deriva reconfirmaría a la vez lo que
   // cambió a mano sin que nadie lo revisara. Primero se revisa y reconfirma.
-  if (field !== undefined && current.state === "drift") {
+  if ((field !== undefined || fields !== undefined) && current.state === "drift") {
     throw new Error(`OWNER-PROFILE-DRIFT: ${current.path} cambió por fuera de owner:set; revísalo y reconfírmalo con `
       + `nilo owner:set --scope ${scope} --apply antes de cambiar ${field}`);
   }
   const frontmatter = structuredClone(current.frontmatter);
   frontmatter.schema_version ??= OWNER_PROFILE_SCHEMA_VERSION;
-  if (field !== undefined) {
-    const topLevel = String(field).split(".")[0];
+  const updates = fields !== undefined ? Object.entries(fields) : field !== undefined ? [[String(field), parseValue(value)]] : [];
+  for (const [path, entry] of updates) {
+    const topLevel = path.split(".")[0];
     if (RESERVED_FIELDS.has(topLevel) && !internal) {
       const why = { signing_public_key: ": Nilo ya no usa clave del propietario", standing_approvals: ": 9.0.0 retiró las aprobaciones de ejecución; los comandos de la unit corren por su carril sin aprobación",
         defaults: ": el perfil es identidad y cuentas Git; una preferencia de trabajo va en la memoria del proyecto con nilo memory:add --type feedback" }[topLevel] ?? "";
       throw new Error(`OWNER-SET-FIELD-RESERVED: ${topLevel} no se escribe con owner:set${why}`);
     }
-    setPath(frontmatter, String(field), parseValue(value));
+    setPath(frontmatter, path, entry);
   }
   validateProfileFrontmatter(scope, frontmatter);
   if (scope === "project" && hasProjectIdentity(frontmatter)) assertProfilePrivate(root);
@@ -396,7 +401,7 @@ export async function setOwnerProfile({ project = ".", scope, field, value, appl
   if (!apply) return { ...result, status: "preview" };
   if (changed) await writeText(current.path, renderOwnerProfile(frontmatter, current.exists ? current.prose : defaultProse(scope)));
   await recordLock(scope, root, hash);
-  return { ...result, status: field === undefined ? "reconfirmed" : (changed ? "updated" : "unchanged") };
+  return { ...result, status: updates.length === 0 ? "reconfirmed" : (changed ? "updated" : "unchanged") };
 }
 
 export function defaultProse(scope) {
