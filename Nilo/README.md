@@ -132,8 +132,13 @@ retiraron en 17.0.0.
 
 ## Perfil del propietario y cuenta Git por repo
 
-El propietario tiene un perfil: `~/.nilo/OWNER.md` con su identidad y sus cuentas Git, y `.Nilo/OWNER.md`, que
-se commitea sin datos personales. Sus preferencias de trabajo no van ahí sino en la memoria del proyecto
+El propietario tiene un perfil: `~/.nilo/OWNER.md` con su identidad y sus cuentas Git, y el perfil privado del
+proyecto `.Nilo/OWNER.md`, con su nombre, contacto, organización, ubicación, zona horaria y redes. El perfil del
+proyecto prevalece sobre el de usuario; Nilo comprueba que Git ignore el archivo y que no esté rastreado antes de
+escribir datos personales. Sin repositorio Git no hay archivo que publicar. `nilo owner:show` agrupa la identidad,
+el contacto y las redes. Para actualizar varios campos, guarda un objeto JSON en un archivo privado dentro de la
+instalación y ejecuta `nilo owner:set --scope project --from RUTA --apply`; sin `--apply` muestra la vista previa.
+El contexto de agentes sólo lleva nombre y alias; el feedback no adjunta el perfil. Sus preferencias de trabajo van en la memoria del proyecto
 (`nilo memory:add --type feedback`). Sólo `nilo owner:set` lo escribe: el write-gate de Claude deniega editarlo y
 una edición a mano lo deja en deriva hasta reconfirmarlo. Una decisión queda a nombre del agente que actúa
 (`approver.source: agent`) o de quien nombre `--approved-by`, nunca del perfil.

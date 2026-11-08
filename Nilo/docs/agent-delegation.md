@@ -1,5 +1,9 @@
 # Delegación de agentes y perfiles de proveedor
 
+El contexto de `next` identifica al propietario sólo por nombre y alias válidos. El correo, teléfono y redes del
+perfil privado no entran al contexto de agentes ni se adjuntan al feedback. Si el perfil del proyecto está vacío,
+el orchestrator sigue la guía `human-gate` para preguntar una vez y registrar la respuesta o la decisión de omitirla.
+
 Nilo separa la política de roles de la ejecución real de un subagente. La
 matriz de roles define el modelo y el esfuerzo de cada rol para cada proveedor;
 una delegación sólo es válida si su perfil coincide con esa matriz. El

@@ -109,11 +109,13 @@ Uso:
     En UserPromptSubmit registra la presencia del propietario; en Stop hace seguir a la sesion con el paso de next.
   nilo owner:show [--project PATH]
     Perfil efectivo del propietario: usuario (~/.nilo/OWNER.md, o NILO_HOME) fusionado con el del
-    proyecto (.Nilo/OWNER.md), su estado (absent|empty|confirmed|drift) y nunca secretos.
-  nilo owner:set --scope user|project [--field CLAVE --value VALOR] --apply [--project PATH]
+    proyecto (.Nilo/OWNER.md), su estado (absent|empty|confirmed|drift), identidad, contacto y redes.
+  nilo owner:set --scope user|project [--field CLAVE --value VALOR | --from FILE] [--apply] [--project PATH]
     Unica via de escritura del perfil: conserva la prosa y registra el hash del frontmatter. VALOR se
-    lee como JSON si lo es (null borra el campo) y CLAVE admite puntos (accounts.trabajo). Sin --field
-    reconfirma el contenido actual: es la salida de OWNER-PROFILE-DRIFT tras revisar una edicion a mano.
+    lee como JSON si lo es (null borra el campo); CLAVE admite puntos (accounts.trabajo). --from lee un
+    objeto JSON de la instalacion y valida todos los cambios juntos. Sin --apply muestra una vista previa.
+    Sin --field ni --from reconfirma el contenido actual tras revisar una edicion que causo deriva.
+    El perfil del proyecto es privado: Git debe ignorarlo y no rastrearlo si contiene datos personales.
     El perfil no aporta identidad a quien aprueba: sin --approved-by, la decision
     queda a nombre del agente del claim o de --agent-id (approver.source: flag|agent).
   nilo git:identity:show [--repository PATH] [--project PATH]
