@@ -1,5 +1,48 @@
 # Notas de release
 
+## 21.0.0
+
+Integración verificable de Nilo con Codex. Nilo deja de suponer que basta nombrar el proveedor para saber qué
+puede hacer el host. Con Codex distingue lo verificado en un host real de lo simulado y lo pendiente. Es una
+versión major: cambian el contrato de sesión y el de delegación.
+
+**Descubrimiento y sesión.** `AGENTS.md` lleva un bloque gestionado con el hash registrado en el manifiesto. `init`
+y `upgrade` conservan las instrucciones ajenas fuera del bloque y rechazan un bloque alterado o sin procedencia en
+vez de sobrescribirlo. `doctor` distingue un adaptador ausente, desviado o instalado, sin afirmar que el host lo
+cargó, y avisa de un `AGENTS.override.md` que puede desplazarlo. Los hooks de Codex usan en Windows
+`commandWindows` con el operador `&` de PowerShell, y en POSIX literales seguros. En Windows el comando genérico
+fallaba y no abría la sesión. Codex pide aprobar otra vez los hooks cambiados en `/hooks`. `next` ya no toma la
+sesión más reciente como si fuera la actual.
+
+**Delegación.** Toda sesión empieza con la capacidad de delegar desconocida. El orchestrator la declara con su
+evidencia (`nilo session:capability`): es un reporte suyo, no una detección del host. Sin esa declaración,
+`delegation:add` responde `DELEGATION-BLOCKED`. Cuando delega, devuelve una delegación `PREPARED` con la llamada
+completa de su superficie: `Agent` con el tipo nativo en Claude Code, o `collaboration.spawn_agent` con `task_name`
+y `message` en Codex, que hereda el modelo. La delegación pasa a `DISPATCHED` cuando `delegation:started` registra
+el id que devolvió el host. Antes, Codex recibía `spawn_agent` sólo con modelo y esfuerzo.
+
+**Identidad y ciclo de vida.** Cada sesión se identifica con un hash de su `session_id`, la misma clave para
+registro de subagentes, contexto, consumo, autonomía y caché del hook. Dos ids distintos ya no comparten
+agentes. Reanudar, limpiar o compactar conserva el registro de subagentes vivos. Un registro ilegible falla sin
+sobrescribirse. `upgrade` migra los registros que prueban su sesión y deja intactos, y señalados, los que no.
+
+**Permisos del host.** Ningún hook de Nilo concede permisos. El write gate sólo deniega: lo que no deniega lo
+decide el host, incluidas las negativas de auto mode, y la extensión de una reserva llega al agente como contexto.
+El hook de credenciales devuelve el comando completado sin autorizarlo y no inserta valores que no sean palabras
+seguras de shell.
+
+**Garantías por proveedor.** `agents:doctor` declara por proveedor qué garantías tienen hook, cuáles no existen y
+qué eventos del host Nilo no usa, contrastados con Codex CLI 0.159.0. En Codex hay apertura de sesión y
+autonomía; no hay reanclaje por turno o compactación, registro de subagentes, claim ligado, credenciales, write
+gate ni identidad Git. Una prueba ejecuta cada hook de Codex por el shell real de la plataforma y valida su salida
+contra lo que Codex acepta. Si el ejecutor falla antes del comando, el adaptador lo trata como incidente del
+entorno: diagnóstico de sólo lectura y, sin lectura, el límite y la evidencia mínima.
+
+**Documentación.** La guía de delegación explica la capacidad, el protocolo, Codex y la migración. Su matriz de
+compatibilidad por host sale del mismo modelo que `agents:doctor`, y una prueba impide que se desvíe. La carga real
+de `UserPromptSubmit` y `Stop`, los subagentes de Codex, la app de escritorio, macOS y Linux siguen pendientes de
+verificación en un host real.
+
 ## 20.2.0
 
 El perfil privado `.Nilo/OWNER.md` guarda la identidad del propietario del proyecto: nombre, correo, teléfono,
