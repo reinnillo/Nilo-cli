@@ -167,7 +167,8 @@ export function frontmatterHash(frontmatter) {
 /** Un frontmatter sin datos propios (la plantilla de `init`) no necesita confirmación. */
 function isEmptyFrontmatter(frontmatter) {
   return Object.entries(frontmatter ?? {}).every(([key, value]) => key === "schema_version"
-    || value === null || (Array.isArray(value) && !value.length));
+    || value === null || (Array.isArray(value) && !value.length)
+    || (key === "links" && value && typeof value === "object" && !Array.isArray(value) && !Object.keys(value).length));
 }
 
 async function readLock(scope, root) {
@@ -423,8 +424,9 @@ export function defaultProse(scope) {
     : [
       "# Perfil del propietario (proyecto)",
       "",
-      "Este archivo se commitea: no lleva correos, claves ni tokens. Referencia al propietario por su alias",
-      "(`owner`, el `id` del perfil de usuario) y fija la cuenta Git del repo (`git_account`).",
+      "Este archivo es privado y queda fuera del repositorio. Guarda la identidad y el contacto del propietario",
+      "del proyecto, su alias (`owner`) y la cuenta Git del repo (`git_account`); no guarda claves ni tokens.",
+      "Antes de guardar datos personales, Nilo comprueba que Git lo ignore y no lo rastree.",
       "",
       "Sólo `nilo owner:set --scope project --field CLAVE --value VALOR --apply` lo modifica. Una edición a",
       "mano desactiva la identidad del perfil hasta que `nilo owner:set --scope project --apply` la",
@@ -433,9 +435,10 @@ export function defaultProse(scope) {
     ].join("\n");
 }
 
-/** Plantilla que `init` crea en `.Nilo/OWNER.md`: sin datos personales. */
+/** Plantilla que `init` crea en `.Nilo/OWNER.md`: campos vacíos y sin datos personales. */
 export function projectProfileTemplate() {
-  return renderOwnerProfile({ schema_version: OWNER_PROFILE_SCHEMA_VERSION, owner: null, git_account: null },
+  return renderOwnerProfile({ schema_version: OWNER_PROFILE_SCHEMA_VERSION, owner: null, git_account: null,
+    name: null, email: null, phone: null, organization: null, role: null, location: null, timezone: null, links: {}, identity_prompted: null },
     defaultProse("project"));
 }
 
