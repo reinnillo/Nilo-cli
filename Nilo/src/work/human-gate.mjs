@@ -486,24 +486,38 @@ export async function requireAuthorization(root, unitId, { header = "Autorizar",
   const initiative = location.initiative_id;
   const list = `nilo human-gate:list --initiative ${initiative}`;
   const gate = await readHumanGate(root, initiative);
-  const relevant = gate.questions.filter((entry) => entry.kind === "authorization" && (!entry.affects.length || entry.affects.includes(unitId)));
-  if (!relevant.length) {
+  const verdict = authorizationVerdict(gate.questions.filter((entry) => entry.kind === "authorization" && (!entry.affects.length || entry.affects.includes(unitId))));
+  if (verdict.state === "missing") {
     const added = (await addQuestions(root, initiative, [{ kind: "authorization", header, question, affects: [unitId] }],
       { source: "nilo", openedBy: { role: "nilo", agent_id: "nilo" } })).questions.at(-1);
     throw new Error(`HUMAN-GATE-AUTHORIZATION-PENDING: ${unitId} actúa fuera de la máquina y necesita la autorización del propietario. `
       + `Nilo añadió ${added.id} ("${added.question}") al Human-Gate de ${initiative}, que sólo retiene ${unitId}: el resto del flujo sigue. `
       + `Pregúntala cuando el propietario esté: ${list}`);
   }
-  const pending = relevant.filter((entry) => !entry.answer);
-  if (pending.length) {
-    throw new Error(`HUMAN-GATE-AUTHORIZATION-PENDING: ${unitId} espera ${pending.map((entry) => `${entry.id} ("${entry.question}")`).join(", ")} `
+  if (verdict.state === "pending") {
+    throw new Error(`HUMAN-GATE-AUTHORIZATION-PENDING: ${unitId} espera ${verdict.pending.map((entry) => `${entry.id} ("${entry.question}")`).join(", ")} `
       + `del Human-Gate de ${initiative}: el resto del flujo sigue. Pregúntala cuando el propietario esté: ${list}`);
   }
-  const denied = relevant.find((entry) => entry.answer.choice !== AUTHORIZE);
-  if (denied) {
-    throw new Error(`HUMAN-GATE-AUTHORIZATION-DENIED: el propietario respondió ${JSON.stringify(denied.answer.choice)} a ${denied.id} `
-      + `("${denied.question}")${denied.answer.note ? `: ${denied.answer.note}` : ""}; la operación de ${unitId} no se ejecuta`);
+  const { question: decided } = verdict;
+  if (verdict.state === "denied") {
+    throw new Error(`HUMAN-GATE-AUTHORIZATION-DENIED: el propietario respondió ${JSON.stringify(decided.answer.choice)} a ${decided.id} `
+      + `("${decided.question}")${decided.answer.note ? `: ${decided.answer.note}` : ""}; la operación de ${unitId} no se ejecuta`);
   }
+  return { initiative_id: initiative, question_id: decided.id, answered_at: decided.answer.answered_at };
+}
+
+/**
+ * Lo que dicen las autorizaciones que rigen una operación (R1, 21.2.0), sea cual
+ * sea la regla que las eligió: ninguna (`missing`), alguna sin responder
+ * (`pending`, con ellas), alguna distinta de «Autorizar» (`denied`, con esa) o
+ * todas concedidas (`granted`, con la más reciente, que es la que se cita).
+ */
+export function authorizationVerdict(relevant) {
+  if (!relevant.length) return { state: "missing", question: null, pending: [] };
+  const pending = relevant.filter((entry) => !entry.answer);
+  if (pending.length) return { state: "pending", question: null, pending };
+  const denied = relevant.find((entry) => entry.answer.choice !== AUTHORIZE);
+  if (denied) return { state: "denied", question: denied, pending: [] };
   const latest = [...relevant].sort((left, right) => Date.parse(right.answer.answered_at) - Date.parse(left.answer.answered_at))[0];
-  return { initiative_id: initiative, question_id: latest.id, answered_at: latest.answer.answered_at };
+  return { state: "granted", question: latest, pending: [] };
 }
