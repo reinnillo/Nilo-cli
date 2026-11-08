@@ -48,15 +48,48 @@ function writeAtomic(path, content) {
 
 const readJsonOrNull = (path) => (existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null);
 
+/**
+ * El límite de lo que mide una instantánea, tal como está ahora: una función que
+ * dice si `path` (relativa, con `/`) queda fuera. Recuerda qué directorio es un
+ * repo durante su vida, así que filtrar los ficheros de una instantánea cuesta
+ * un `stat` por directorio, no por fichero.
+ */
+export function snapshotBoundary(root) {
+  const repositories = new Map();
+  const isRepository = (directory) => {
+    if (!repositories.has(directory)) repositories.set(directory, REPO_MARKERS.some((marker) => existsSync(join(root, directory, marker))));
+    return repositories.get(directory);
+  };
+  return (path) => {
+    const segments = path.split("/");
+    if (segments.slice(0, -1).some((segment) => SKIP_DIRECTORIES.has(segment))) return true;
+    for (let depth = 1; depth < segments.length; depth += 1) if (isRepository(segments.slice(0, depth).join("/"))) return true;
+    return false;
+  };
+}
+
 /** ¿Es `path` (relativa, con `/`) algo que una instantánea no mide? */
 export function excludedFromSnapshot(root, path) {
-  const segments = path.split("/");
-  if (segments.slice(0, -1).some((segment) => SKIP_DIRECTORIES.has(segment))) return true;
-  for (let depth = 1; depth < segments.length; depth += 1) {
-    const directory = join(root, ...segments.slice(0, depth));
-    if (REPO_MARKERS.some((marker) => existsSync(join(directory, marker)))) return true;
-  }
-  return false;
+  return snapshotBoundary(root)(path);
+}
+
+/**
+ * Los ficheros de `snapshot` vistos desde el límite de ahora (#93, 21.1.0): el
+ * único camino a `snapshot.files`. Una carpeta que pasó a ser repo, o que se
+ * volvió entorno, después de guardarse la instantánea ya no es de la raíz: sus
+ * rutas no se montan, no se comparan ni se heredan al congelar, y la próxima
+ * instantánea ya no las lleva. Lo guardado no se reescribe: el id y el `tree`
+ * de una instantánea son los suyos.
+ */
+export function snapshotFiles(root, snapshot) {
+  const excluded = snapshotBoundary(root);
+  return Object.fromEntries(Object.entries(snapshot?.files ?? {}).filter(([path]) => !excluded(path)));
+}
+
+/** El sha256 de `path` en `snapshot` visto desde el límite de ahora, o null. */
+export function snapshotDigest(root, snapshot, path) {
+  const digest = snapshot?.files?.[path];
+  return digest && !excludedFromSnapshot(root, path) ? digest : null;
 }
 
 /** Los ficheros que mide una instantánea, relativos a la raíz y ordenados. */
@@ -178,7 +211,7 @@ export async function commitSnapshot(root, paths, message) {
   mkdirSync(scm.directory, { recursive: true });
   return withLock(scm.directory, "scm", async () => {
     const parent = headId(root);
-    const files = { ...(parent ? readSnapshot(root, parent).files : {}) };
+    const files = parent ? snapshotFiles(root, readSnapshot(root, parent)) : {};
     for (const path of paths) {
       const file = join(root, path);
       if (!existsSync(file)) { delete files[path]; continue; }
@@ -194,7 +227,11 @@ export async function commitSnapshot(root, paths, message) {
 
 /** El contenido de `path` en una instantánea, si Nilo lo guardó o si el fichero sigue igual. */
 export function snapshotBlob(root, snapshot, path) {
-  const digest = snapshot?.files?.[path];
+  return storedContent(root, path, snapshotDigest(root, snapshot, path));
+}
+
+/** El contenido con sha256 `digest` de `path`: su objeto, o el fichero si sigue igual. null si no hay ninguno. */
+export function storedContent(root, path, digest) {
   if (!digest) return null;
   const object = join(snapshotPaths(root).objects, digest);
   if (existsSync(object)) return readFileSync(object);

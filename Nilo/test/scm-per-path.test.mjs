@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { sha256 } from "#core/json";
 import { scmFor } from "#core/scm";
-import { createBaseSnapshot } from "#core/snapshot";
+import { createBaseSnapshot, resolveSnapshot, snapshotBlob, snapshotFiles } from "#core/snapshot";
 
 /**
  * U2 (16.0.0): el control de versiones de la instalación es el de cada repo que
@@ -97,6 +98,66 @@ test("una instalación anidada no es un repo de esta, ni lo que hay dentro de no
   gitInit(join(root, "node_modules", "paquete"));
   assert.deepEqual(scmFor(root).repositories().map((entry) => entry.path), [".", "auth", "servicios/billing"]);
   assert.deepEqual(scmFor(root).workingTreePaths(), []);
+});
+
+/**
+ * #93 (21.1.0, S1): lo que una instantánea guarda se lee con el límite de repos
+ * de ahora. Una carpeta que pasa a ser repo después de la base deja en la cabeza
+ * rutas que ya no son de la raíz y cuyo contenido nunca se guardó.
+ */
+async function folderBecomesRepository(t) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "nilo-scm-path-convertida-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await write(root, ".Nilo/config.json", `${JSON.stringify({ scm: { provider: "none" } })}\n`);
+  await write(root, "README.md", "raíz\n");
+  await write(root, "svc/a.js", "a en la base\n");
+  await write(root, "svc/lib/b.js", "b en la base\n");
+  const base = await createBaseSnapshot(root);
+  await write(root, "svc/a.js", "a en su repo\n");
+  gitInit(join(root, "svc"));
+  return { root, base };
+}
+
+test("none: una carpeta que pasa a repo después de la base no es de la raíz al montar, medir ni comparar", async (t) => {
+  const { root, base } = await folderBecomesRepository(t);
+  const scm = scmFor(root);
+  const directory = join(await realpath(await mkdtemp(join(tmpdir(), "nilo-scm-path-montaje-"))), "tree");
+  t.after(() => rm(join(directory, ".."), { recursive: true, force: true }));
+  scm.materialize("HEAD", directory);
+  assert.equal(await readFile(join(directory, "svc", "a.js"), "utf8"), "a en su repo\n", "se monta desde su repo");
+  assert.equal(await readFile(join(directory, "README.md"), "utf8"), "raíz\n");
+  scm.dematerialize(directory);
+
+  const head = resolveSnapshot(root, "HEAD");
+  assert.deepEqual(Object.keys(snapshotFiles(root, head)), ["README.md"], "la raíz no guarda lo de otro repo");
+  assert.equal(snapshotBlob(root, head, "svc/a.js"), null);
+  assert.equal(String(snapshotBlob(root, head, "README.md")), "raíz\n");
+  assert.equal(scm.isTracked("svc/lib/b.js"), true, "lo responde su repo");
+  assert.deepEqual(scm.workingTreePaths(), []);
+  assert.equal(scm.candidate().commit_sha.includes(base.id), true, "leer no reescribe la cabeza");
+});
+
+test("none: congelar una ruta de la raíz no arrastra a la cabeza nueva lo que hoy es de un repo anidado", async (t) => {
+  const { root, base } = await folderBecomesRepository(t);
+  await write(root, "README.md", "raíz cambiada\n");
+  const frozen = await scmFor(root).commitPaths(["README.md"], ["docs: raíz"]);
+  assert.equal(frozen.exit_code, 0);
+  const head = resolveSnapshot(root, "HEAD");
+  assert.equal(head.parent, base.id);
+  assert.deepEqual(Object.keys(head.files), ["README.md"]);
+  assert.equal(head.tree, sha256(head.files));
+});
+
+test("none: una raíz sin repos anidados lee su cabeza entera y conserva sus ids", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "nilo-scm-path-sin-anidados-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await write(root, ".Nilo/config.json", `${JSON.stringify({ scm: { provider: "none" } })}\n`);
+  await write(root, "svc/a.js", "a\n");
+  const base = await createBaseSnapshot(root);
+  const scm = scmFor(root);
+  assert.deepEqual(scm.candidate(), { commit_sha: base.id, tree_sha: base.tree });
+  assert.equal(scm.contentId("HEAD", "svc/a.js"), base.files["svc/a.js"]);
+  assert.equal(scm.isTracked("svc/a.js"), true);
 });
 
 test("sin repos anidados, la revisión es la del repo de la raíz, como siempre", async (t) => {

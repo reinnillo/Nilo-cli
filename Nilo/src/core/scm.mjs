@@ -2,8 +2,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { dirname, join } from "node:path";
 import { REPO_MARKERS, projectTree } from "#core/project-boundary";
 import { blobAt, candidate, changedPaths, git, gitResult, hashWorkingFile, isAncestor, workingTreePaths } from "#core/git";
-import { commitSnapshot, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotLineage,
-  workingHash, workingManifest } from "#core/snapshot";
+import { commitSnapshot, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotDigest, snapshotFiles,
+  snapshotLineage, storedContent, workingHash, workingManifest } from "#core/snapshot";
 
 /**
  * El control de versiones del proyecto, por un solo sitio (R1, 12.1.0). El flujo
@@ -158,7 +158,8 @@ function noneProvider(root) {
     }
     return found;
   };
-  const filesAt = (revision) => (revision ? snapshot(revision).files : {});
+  // Lo guardado se lee con el límite de ahora (#93): sólo `snapshotFiles` y `snapshotDigest` miran `files`.
+  const filesAt = (revision) => (revision ? snapshotFiles(root, snapshot(revision)) : {});
   const changedSince = (revision) => manifestChanges(filesAt(revision), workingManifest(root)).map((change) => change.path);
   return {
     name: "none",
@@ -169,7 +170,7 @@ function noneProvider(root) {
       const found = snapshot(revision);
       return { commit_sha: found.id, tree_sha: found.tree };
     },
-    changedPaths: (base, head = "HEAD") => manifestChanges(snapshot(base).files, snapshot(head).files),
+    changedPaths: (base, head = "HEAD") => manifestChanges(filesAt(base), filesAt(head)),
     changedSince,
     // La instantánea guarda todo el árbol: nada queda fuera de su base.
     untrackedPaths: () => [],
@@ -182,9 +183,9 @@ function noneProvider(root) {
     materialize: (revision, directory, { skip = () => false } = {}) => {
       const found = snapshot(revision);
       const missing = [];
-      for (const path of Object.keys(found.files)) {
+      for (const [path, digest] of Object.entries(snapshotFiles(root, found))) {
         if (skip(path)) continue;
-        const bytes = snapshotBlob(root, found, path);
+        const bytes = storedContent(root, path, digest);
         if (bytes === null) { missing.push(path); continue; }
         mkdirSync(dirname(join(directory, path)), { recursive: true });
         writeFileSync(join(directory, path), bytes);
@@ -212,7 +213,7 @@ function noneProvider(root) {
       return Boolean(older && newer) && snapshotLineage(root, newer).lineage.some((entry) => entry.id === older.id);
     },
     blobAt: (revision, path) => snapshotBlob(root, resolveSnapshot(root, revision), path),
-    contentId: (revision, path) => resolveSnapshot(root, revision)?.files?.[path] ?? null,
+    contentId: (revision, path) => snapshotDigest(root, resolveSnapshot(root, revision), path),
     revisionDate: (revision) => snapshot(revision).created_at,
     hasRevision: (ref) => resolveSnapshot(root, ref) !== null,
     log: (from, to) => {
@@ -223,7 +224,7 @@ function noneProvider(root) {
         .map((entry) => `${entry.id.slice(0, 12)} ${entry.message.split("\n")[0]}`);
     },
     isIgnored: (path) => excludedFromSnapshot(root, path),
-    isTracked: (path) => Boolean(resolveSnapshot(root, "HEAD")?.files?.[path]),
+    isTracked: (path) => Boolean(snapshotDigest(root, resolveSnapshot(root, "HEAD"), path)),
     canCommit: () => ({ ok: true }),
     commitPaths: async (paths, messages) => {
       const frozen = await commitSnapshot(root, paths, messages.join("\n\n"));

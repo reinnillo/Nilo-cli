@@ -11,7 +11,7 @@ import { ownershipDocument, ROLE_IDS, roleCatalogDocument } from "#agents/roles"
 import { runProbe } from "#knowledge/probes";
 import { projectProfileTemplate } from "#governance/owner-profile";
 import { syncAgentIntegration } from "#agents/hooks";
-import { createBaseSnapshot } from "#core/snapshot";
+import { createBaseSnapshot, snapshotFiles } from "#core/snapshot";
 
 // Auto-test del propio repositorio del Harness. Categoría `harness`, no `unit` ni
 // `integration`: la auditoría corre las de las categorías que pide el riesgo, y
@@ -443,7 +443,7 @@ export async function applyInstallPlan(plan, { dryRun = false, baseline = true }
   // nuevo sale reanclado, medido y con la autonomía de la sesión.
   if (!dryRun) result.agentIntegration = integrationSummary(await syncAgentIntegration({ project: plan.root, apply: true }));
   // Sin git, la base contra la que se mide todo es lo que hay al instalar (S3, 12.1.0).
-  if (!dryRun && baseline && plan.scm === "none") result.scm = scmBaseSummary(await createBaseSnapshot(plan.root));
+  if (!dryRun && baseline && plan.scm === "none") result.scm = scmBaseSummary(plan.root, await createBaseSnapshot(plan.root));
   // La primera evidencia de la exploración (X2, 18.0.0): el inventario de los
   // repos y de los restos que se prueban por fichero, registrado como sonda.
   // Hasta 17.0.0 aquí se leían manifiestos y se afirmaba lo que decían.
@@ -456,8 +456,8 @@ export async function applyInstallPlan(plan, { dryRun = false, baseline = true }
 }
 
 /** Lo que el recibo dice de la instantánea base de un proyecto sin git. */
-export function scmBaseSummary(snapshot) {
-  return { provider: "none", head: snapshot.id, files: Object.keys(snapshot.files).length };
+export function scmBaseSummary(root, snapshot) {
+  return { provider: "none", head: snapshot.id, files: Object.keys(snapshotFiles(root, snapshot)).length };
 }
 
 /** Lo que el recibo de init y upgrade dice de la integración escrita. */

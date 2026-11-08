@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mountBlockTree } from "#execution/block-tree";
-import { createBaseSnapshot } from "#core/snapshot";
+import { commitSnapshot, createBaseSnapshot } from "#core/snapshot";
 
 /**
  * S1 (20.1.0): el árbol donde se juzga un bloque es HEAD más lo reservado por
@@ -65,6 +65,23 @@ test("none: si la base no guarda el contenido de algo cambiado y ajeno, el bloqu
   await assert.rejects(mountBlockTree(root, { block: "x/P-000/B-000", units: [] }),
     /BLOCK-TREE-UNAVAILABLE: .*SCM-REVISION-CONTENT-MISSING: .*a\.txt.*no se juzga sobre el árbol compartido/s);
   assert.equal(await readFile(join(root, "node_modules", "dep", "index.js"), "utf8"), "module.exports = 1;\n");
+});
+
+test("none: una carpeta que pasó a repo después de la base se monta desde su repo y el bloque se juzga (#93)", async (t) => {
+  const root = await project(t, "none");
+  await write(root, "svc/a.js", "a sin medir\n");
+  await write(root, "svc/b.js", "b\n");
+  // Una cabeza vieja que lista rutas de svc/ sin su contenido, como la base del caso.
+  await commitSnapshot(root, ["svc/a.js", "svc/b.js"], "svc todavía era de la raíz");
+  await write(root, "svc/a.js", "a en su repo\n");
+  await rm(join(root, ".Nilo", "scm", "objects"), { recursive: true, force: true });
+  git(join(root, "svc"), ["init", "-q"]); git(join(root, "svc"), ["config", "user.email", "nilo@example.invalid"]);
+  git(join(root, "svc"), ["config", "user.name", "Nilo"]); git(join(root, "svc"), ["config", "core.autocrlf", "false"]);
+  git(join(root, "svc"), ["add", "."]); git(join(root, "svc"), ["commit", "-q", "-m", "base"]);
+  const tree = await mountBlockTree(root, { block: "svc/P-000/B-000", units: [] });
+  t.after(() => tree.release());
+  assert.equal(await readFile(join(tree.path, "svc", "a.js"), "utf8"), "a en su repo\n");
+  assert.equal(await readFile(join(tree.path, "a.txt"), "utf8"), "a en HEAD\n");
 });
 
 test("git sin repositorio: el árbol no se monta y el bloque para con el error", async (t) => {

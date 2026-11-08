@@ -44,7 +44,7 @@ export async function useScmProvider({ project = ".", provider } = {}) {
   if (provider === "git") return { provider, previous };
   const pending = await pendingWork(root);
   const base = await createBaseSnapshot(root, { message: "base: el proyecto pasa a medirse sin git", pending });
-  return { provider, previous, base: { ...scmBaseSummary(base), pending: scmFor(root).workingTreePaths().filter(pending) } };
+  return { provider, previous, base: { ...scmBaseSummary(root, base), pending: scmFor(root).workingTreePaths().filter(pending) } };
 }
 
 /** Qué control de versiones tiene el proyecto, su cabeza y lo que está sin congelar. */
