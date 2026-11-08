@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { dirname, join } from "node:path";
 import { projectTree } from "#core/project-boundary";
 import { blobAt, candidate, changedPaths, git, gitResult, hashWorkingFile, isAncestor, workingTreePaths } from "#core/git";
-import { commitSnapshot, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotDigest, snapshotFiles,
+import { assertSnapshotStore, commitSnapshot, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotDigest, snapshotFiles,
   snapshotEnvironment, snapshotLineage, storedContent, workingHash, workingManifest } from "#core/snapshot";
 
 /**
@@ -40,6 +40,8 @@ function gitProvider(root) {
   return strictOperations(strict, {
     name: "git",
     root,
+    /** Git guarda su propio almacén: lo que Nilo verifica antes de montar o medir es el suyo, que sin git no hay. */
+    verify: async () => {},
     /** ¿Hay un repositorio en el que medir? Lo único que se puede preguntar sin él, con `headId` y `log`. */
     available: () => git(root, ["rev-parse", "--is-inside-work-tree"], { optional: true }) === "true",
     /** La revisión de HEAD, o null si no hay ninguna (sin historia o sin repositorio). */
@@ -137,7 +139,7 @@ function gitProvider(root) {
  * trackear que protege la base de un run (nada: sin base no hay qué proteger) y
  * las revisiones entre dos (ninguna).
  */
-const LENIENT = new Set(["name", "root", "available", "headId", "untrackedPaths", "log", "restoreHint"]);
+const LENIENT = new Set(["name", "root", "available", "headId", "untrackedPaths", "log", "restoreHint", "verify"]);
 
 function strictOperations(strict, provider) {
   return Object.fromEntries(Object.entries(provider)
@@ -164,6 +166,8 @@ function noneProvider(root) {
   return {
     name: "none",
     root,
+    /** Antes de montar, medir un candidato o congelar: `HEAD` y las instantáneas son lo que escribió la CLI (I2, 21.1.0). */
+    verify: () => assertSnapshotStore(root),
     available: () => true,
     headId: () => headId(root),
     candidate: (revision = "HEAD") => {
@@ -345,6 +349,7 @@ function workspaceProvider(root, repositories) {
     /** La ruta del repo que contiene `path` (`.` la raíz), como la nombra `repositories`. */
     repositoryOf: (path) => label(repositoryOf(path)),
     available: () => own.provider.available(),
+    verify: async () => { for (const { provider } of repositories) await provider.verify(); },
     headId: () => compose(repositories.map(({ provider }) => provider.headId())),
     candidate: (revision = "HEAD") => {
       if (single) return own.provider.candidate(revision);

@@ -12,7 +12,8 @@ import { migrateHistoryEvents } from "#work/history";
 import { HUMAN_GATE_FILE } from "#work/human-gate";
 import { generateCurrent } from "#work/handoff";
 import { archivedUnitLocations, storeContent, unitFileName, unitLocations } from "#work/unit-storage";
-import { assertStoreIntegrity, upgradeJournal } from "#work/store-journal";
+import { WORK_STORE, assertStoreIntegrity, upgradeJournal } from "#work/store-journal";
+import { SCM_STORE } from "#core/snapshot";
 import { NODE_LEVELS, isNodeNumber, locateUnitInTree, readInitiativeTree } from "#work/unit-placement";
 import { RENAMED_PHASE_KINDS, RESTRUCTURE_MARK, declarationErrors, isMarkedForRestructure, isPhaseKind } from "#work/phase-kinds";
 import { CANONICAL_CONFIG, HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, instructionAdapters, instructionBlockHash, integrationSummary, isHarnessProductRepo } from "#install/install";
@@ -547,14 +548,19 @@ export async function planUpgrade({ project = "." } = {}) {
     ...sessionRegistry.retirements.filter((entry) => !legacy13.some((archive) => archive.retirements.some((old) => old.relative_path === entry.relative_path)))
       .map((entry) => ({ label: "project", root, ...entry })), ...(ecosystem?.retirements ?? []),
     ...scmCredentials.retirements.map((entry) => ({ label: "project", root, ...entry }))];
-  // Lo que el upgrade escribe del almacén de trabajo queda en su diario, y un
-  // proyecto sin diario (anterior a 10.0.0) lo adopta tal como queda (I1, 10.0.0).
-  const work = ".Nilo/work/";
-  const storeWrites = [...targets.map((item) => ({ item, sha256: sha256(item.content) })), ...retirements.map((item) => ({ item, sha256: null }))]
-    .filter(({ item }) => samePath(item.root, root) && item.relative_path.startsWith(work))
-    .map(({ item, sha256: digest }) => ({ path: item.relative_path.slice(work.length), sha256: digest }));
-  const journal = await upgradeJournal(root, storeWrites);
-  for (const file of journal.files) targets.push(target(root, `${work}${file.path}`, file.content, "runtime-state"));
+  // Lo que el upgrade escribe de un almacén con diario queda en su diario, y un
+  // proyecto sin él lo adopta tal como queda: el de trabajo desde 10.0.0 (I1) y el
+  // de instantáneas desde 21.1.0 (I2), que siembra la cabeza vigente.
+  const written = [...targets.map((item) => ({ item, sha256: sha256(item.content) })), ...retirements.map((item) => ({ item, sha256: null }))];
+  const journaled = [];
+  for (const store of [WORK_STORE, SCM_STORE]) {
+    const prefix = `.Nilo/${store.directory}/`;
+    const storeWrites = written.filter(({ item }) => samePath(item.root, root) && item.relative_path.startsWith(prefix))
+      .map(({ item, sha256: digest }) => ({ path: item.relative_path.slice(prefix.length), sha256: digest }));
+    const journal = await upgradeJournal(root, storeWrites, store);
+    for (const file of journal.files) targets.push(target(root, `${prefix}${file.path}`, file.content, "runtime-state"));
+    if (journal.journaled) journaled.push(store);
+  }
   const projectManifest = await buildManifest(root, targets, retirements);
   targets.push(target(root, ".Nilo/manifest.json", projectManifest.content));
   const actions = [];
@@ -591,7 +597,7 @@ export async function planUpgrade({ project = "." } = {}) {
       next: "no se reclaman ni se lanzan: el planner las replanifica con nilo work:update (write_set dentro de la instalación)" } } : {}),
     workspace_regenerated: workspaceRegenerated, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements, _preserved: preserved,
     _directories: [...stray.directories, ...legacy13.flatMap((entry) => entry.label === "project" ? entry.directories : []), ...legacy15.directories, ...legacy16.directories, ...(ecosystem?.directories ?? [])],
-    _services: ecosystem?.services ?? [], _journaled: journal.journaled };
+    _services: ecosystem?.services ?? [], _journaled: journaled };
 }
 
 async function assertQueueSnapshot(plan) {
@@ -727,7 +733,7 @@ export async function applyUpgrade({ project = ".", apply = false } = {}) {
     : { status: integration.status, detail: integration.detail, action: "sync" };
   if (!apply) return publicPlan;
   // Con diario, el upgrade no reescribe ni adopta lo que cambió por fuera de los comandos.
-  if (plan._journaled) await assertStoreIntegrity(plan.project);
+  for (const store of plan._journaled) await assertStoreIntegrity(plan.project, { store });
   if (plan.idempotent) {
     const history = await migrateHistoryEvents(plan.project); const archive = await archiveDoneWork({ project: plan.project });
     const synced = integrationSummary(await syncAgentIntegration({ project: plan.project, apply: true }));

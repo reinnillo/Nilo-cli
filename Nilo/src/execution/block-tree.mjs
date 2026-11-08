@@ -39,6 +39,8 @@ async function blockChanges(root, units) {
  */
 export async function mountBlockTree(root, { block, units }) {
   const scm = scmFor(root);
+  // Lo que se monta es lo que congeló la CLI (I2, 21.1.0): un almacén cambiado por fuera no llega a juzgarse.
+  await scm.verify();
   const parent = await mkdtemp(join(tmpdir(), "nilo-block-"));
   const path = join(parent, "tree");
   const links = [];

@@ -1,6 +1,7 @@
 import { isDerivedView } from "#core/paths";
+import { SCM_STORE } from "#core/snapshot";
 import { isOwnerAuthorityPath } from "#governance/owner-profile";
-import { WORK_STORE_DRAFTS, isWorkStorePath } from "#work/store-journal";
+import { WORK_STORE_DRAFTS, isStorePath, isWorkStorePath } from "#work/store-journal";
 
 /**
  * Quién escribe cada área de `.Nilo/` (I1, 21.1.0, #95): una sola tabla.
@@ -42,7 +43,7 @@ export const HARNESS_AREAS = Object.freeze([
     reason: (path) => `${path} es del almacén de trabajo: una unit o un árbol sólo cambian con nilo work:add, nilo work:update, nilo work:remove o nilo work:plan:write, `
       + `y su estado con su run, sus claims y su historia. Redacta el fichero --from en ${WORK_STORE_DRAFTS}.` },
   { id: "work", writer: "cli", match: under(".Nilo/work/"), reason: cli("el plan", "los comandos work:* y human-gate:*") },
-  { id: "scm", writer: "cli", match: under(".Nilo/scm/"), reason: cli("el almacén de instantáneas (scm)", "nilo scm:commit o nilo scm:use") },
+  { id: "scm", writer: "cli", match: (path) => isStorePath(path, SCM_STORE), reason: cli("el almacén de instantáneas (scm)", "nilo scm:commit o nilo scm:use") },
   { id: "hooks", writer: "cli", match: under(".Nilo/hooks/"), reason: cli("un hook que genera Nilo", "nilo agents:hooks:sync") },
   { id: "claims", writer: "cli", match: under(".Nilo/runtime/claims/", ".Nilo/runtime/reservations/"), reason: cli("un claim o una reserva", "nilo claim y los comandos code:run:*") },
   { id: "code-runs", writer: "cli", match: under(".Nilo/runtime/code-runs/"), reason: cli("el run de una unit", "los comandos code:run:* y code:block:*") },

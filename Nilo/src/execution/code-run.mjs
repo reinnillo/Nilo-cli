@@ -1022,6 +1022,8 @@ function deliveryExtensions(value) {
  */
 async function developerCandidate(root, diff) {
   const scm = scmFor(root);
+  // El candidato se mide contra lo que congeló la CLI (I2, 21.1.0), no contra una cabeza movida por fuera.
+  await scm.verify();
   if (diff.mode === "commit-range") {
     return { mode: "git", ...scm.candidate(diff.head) };
   }

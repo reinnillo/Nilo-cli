@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { sha256 } from "#core/json";
 import { scmFor } from "#core/scm";
 import { CREDENTIAL_NAMES, SENSITIVE_NAMES } from "#core/untrusted-text";
-import { commitSnapshot, createBaseSnapshot, resolveSnapshot, snapshotFiles, snapshotPaths } from "#core/snapshot";
+import { SCM_STORE, commitSnapshot, createBaseSnapshot, resolveSnapshot, snapshotFiles, snapshotPaths } from "#core/snapshot";
+import { adoptWorkStore } from "#work/store-journal";
 import { mountBlockTree } from "#execution/block-tree";
 import { credentialObjects } from "#install/release-21-1-migration";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
@@ -38,7 +39,7 @@ async function project(t) {
   return root;
 }
 
-/** Una cabeza escrita por una versión anterior, que medía y congelaba `.env`. */
+/** Una cabeza escrita por una versión anterior, que medía y congelaba `.env` y no llevaba diario del almacén (I2, 21.1.0). */
 async function legacyHead(root, paths) {
   const { objects, snapshots, head } = snapshotPaths(root);
   const files = {};
@@ -53,6 +54,7 @@ async function legacyHead(root, paths) {
   await mkdir(snapshots, { recursive: true });
   await writeFile(join(snapshots, `${snapshot.id}.json`), `${JSON.stringify(snapshot, null, 2)}\n`);
   await writeFile(head, `${snapshot.id}\n`);
+  await rm(join(snapshotPaths(root).directory, "journal"), { recursive: true, force: true });
   return snapshot;
 }
 
@@ -86,6 +88,7 @@ test("none: la base no mide credenciales, congelarlas se rechaza con el remedio 
 test("none: una cabeza vieja que lista .env se lee sin él, y el bloque se juzga con el .env cambiado", async (t) => {
   const root = await project(t);
   await legacyHead(root, ["app.js", ".env", "config/.env.production"]);
+  await adoptWorkStore(root, { store: SCM_STORE }); // lo que hace upgrade con un almacén sin diario
   await rm(join(snapshotPaths(root).objects), { recursive: true, force: true });
   await write(root, ".env", "API_KEY=cambiada\n");
   assert.deepEqual(Object.keys(snapshotFiles(root, resolveSnapshot(root, "HEAD"))), ["app.js"]);

@@ -1,10 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { canonicalJson, sha256 } from "#core/json";
 import { withLock } from "#core/lock";
 import { REPO_MARKERS, SKIP_DIRECTORIES, projectTree } from "#core/project-boundary";
 import { CREDENTIAL_NAMES } from "#core/untrusted-text";
+import { assertStoreIntegrity, recordStoreWrite } from "#work/store-journal";
 
 /**
  * Instantáneas de Nilo (S2, 12.1.0): el control de versiones de un proyecto sin
@@ -33,6 +35,44 @@ const SHORT_ID = /^[0-9a-f]{7,64}$/;
 // Un fichero escrito en el mismo instante en que se mide puede cambiar sin que
 // cambien su tamaño ni su fecha: su hash no se recuerda hasta que se asiente.
 const SETTLED_MS = 2000;
+
+/**
+ * El almacén de instantáneas como almacén con diario (I2, 21.1.0, #95): `HEAD` y
+ * `snapshots/` sólo cambian con `scm:commit`, `scm:use` y `upgrade`, y cada
+ * escritura deja su línea en `.Nilo/scm/journal/scm.jsonl`. Lo que difiere se
+ * cambió por fuera de la CLI (Edit, Bash u otro proceso) y se rechaza antes de
+ * congelar, montar o medir un candidato (`SCM-STORE-OUT-OF-BAND`). La comparación
+ * es la del almacén de trabajo (`#work/store-journal`). Los objetos no van al
+ * diario: su nombre es el sha256 de su contenido y se verifican al leerlos. El
+ * índice (`index.json`) es una caché de medidas, no estado.
+ */
+const SNAPSHOT_FILE = /^(?:HEAD|snapshots\/[0-9a-f]{64}\.json)$/;
+export const SCM_STORE = Object.freeze({
+  directory: "scm",
+  areas: Object.freeze([".Nilo/scm/"]),
+  filePattern: SNAPSHOT_FILE,
+  files: async (base) => {
+    const found = existsSync(join(base, "HEAD")) ? ["HEAD"] : [];
+    const folder = join(base, "snapshots");
+    if (existsSync(folder)) for (const name of (await readdir(folder)).filter((entry) => entry.endsWith(".json"))) found.push(`snapshots/${name}`);
+    return found;
+  },
+  journalOf: () => "scm",
+  errorCode: "SCM-STORE-OUT-OF-BAND",
+  eventCode: "SCM-STORE-EVENT",
+  label: "el almacén de instantáneas (.Nilo/scm)",
+  commands: "nilo scm:commit o nilo scm:use",
+  create: "congela lo que haga falta con nilo scm:commit",
+});
+
+/** Falla si `HEAD` o una instantánea no es lo que escribió la CLI. Sin instantáneas ni diario no hay nada que comparar. */
+export const assertSnapshotStore = (root) => assertStoreIntegrity(root, { store: SCM_STORE });
+
+/** El error de un fichero del almacén que no es lo que nombra: cambió por fuera de la CLI. */
+function tampered(path, detail) {
+  return new Error(`SCM-STORE-OUT-OF-BAND: ${path} ${detail}: cambió fuera de los comandos de Nilo (${SCM_STORE.commands}). `
+    + "Restáuralo desde una copia; sin git, Nilo no guarda otra.");
+}
 
 export function snapshotPaths(root) {
   const directory = join(root, ".Nilo", "scm");
@@ -150,8 +190,20 @@ export function headId(root) {
   return existsSync(head) ? readFileSync(head, "utf8").trim() || null : null;
 }
 
+/**
+ * La instantánea `id`, verificada contra su nombre: su id es el sha256 de su
+ * cuerpo y su `tree` el de su manifiesto. Una editada sin recomputarlos se
+ * rechaza al leerla; una reescrita con ids nuevos es un fichero que el diario no
+ * tiene (`assertSnapshotStore`).
+ */
 function readSnapshot(root, id) {
-  return readJsonOrNull(join(snapshotPaths(root).snapshots, `${id}.json`));
+  const found = readJsonOrNull(join(snapshotPaths(root).snapshots, `${id}.json`));
+  if (!found) return null;
+  const { id: declared, tree, ...body } = found;
+  if (declared !== id || sha256(body) !== id || sha256(body.files ?? {}) !== tree) {
+    throw tampered(`.Nilo/scm/snapshots/${id}.json`, "no es la instantánea que nombra (su id o su tree no son el sha256 de su contenido)");
+  }
+  return found;
 }
 
 /**
@@ -189,9 +241,13 @@ export function snapshotRecords(snapshot) {
     { path: ".Nilo/scm/HEAD", content: `${snapshot.id}\n` }];
 }
 
-/** Escribe una instantánea y la hace cabeza. */
-function writeSnapshot(root, snapshot) {
-  for (const record of snapshotRecords(snapshot)) writeAtomic(join(root, record.path), record.content);
+/** Escribe una instantánea y la hace cabeza, cada fichero con su línea en el diario del almacén. */
+async function writeSnapshot(root, snapshot, event) {
+  const prefix = `.Nilo/${SCM_STORE.directory}/`;
+  for (const record of snapshotRecords(snapshot)) {
+    writeAtomic(join(root, record.path), record.content);
+    await recordStoreWrite(root, record.path.slice(prefix.length), sha256(record.content), { event }, SCM_STORE);
+  }
   return snapshot;
 }
 
@@ -211,8 +267,9 @@ export async function createBaseSnapshot(root, options = {}) {
   const paths = snapshotPaths(root);
   mkdirSync(paths.directory, { recursive: true });
   return withLock(paths.directory, "scm", async () => {
+    await assertSnapshotStore(root);
     if (headId(root)) return readSnapshot(root, headId(root));
-    return writeSnapshot(root, baseSnapshot(root, options));
+    return writeSnapshot(root, baseSnapshot(root, options), "scm:base");
   });
 }
 
@@ -237,6 +294,8 @@ export async function commitSnapshot(root, paths, message) {
   const scm = snapshotPaths(root);
   mkdirSync(scm.directory, { recursive: true });
   return withLock(scm.directory, "scm", async () => {
+    // La cabeza nueva hereda de la de ahora: una cambiada por fuera quedaría adoptada como padre.
+    await assertSnapshotStore(root);
     const parent = headId(root);
     const files = parent ? snapshotFiles(root, readSnapshot(root, parent)) : {};
     for (const path of paths) {
@@ -248,7 +307,7 @@ export async function commitSnapshot(root, paths, message) {
       if (!existsSync(object)) writeAtomic(object, bytes);
       files[path] = digest;
     }
-    return writeSnapshot(root, buildSnapshot({ parent, message, files }));
+    return writeSnapshot(root, buildSnapshot({ parent, message, files }), "scm:commit");
   });
 }
 
@@ -257,11 +316,19 @@ export function snapshotBlob(root, snapshot, path) {
   return storedContent(root, path, snapshotDigest(root, snapshot, path));
 }
 
-/** El contenido con sha256 `digest` de `path`: su objeto, o el fichero si sigue igual. null si no hay ninguno. */
+/**
+ * El contenido con sha256 `digest` de `path`: su objeto, o el fichero si sigue
+ * igual. null si no hay ninguno. Un objeto que no es el contenido que nombra se
+ * rechaza (I2, 21.1.0): devolverlo montaría un árbol que nadie congeló.
+ */
 export function storedContent(root, path, digest) {
   if (!digest) return null;
   const object = join(snapshotPaths(root).objects, digest);
-  if (existsSync(object)) return readFileSync(object);
+  if (existsSync(object)) {
+    const bytes = readFileSync(object);
+    if (sha256(bytes) !== digest) throw tampered(`.Nilo/scm/objects/${digest}`, `no es el contenido de ${path} que nombra`);
+    return bytes;
+  }
   const file = join(root, path);
   if (!existsSync(file)) return null;
   const bytes = readFileSync(file);
