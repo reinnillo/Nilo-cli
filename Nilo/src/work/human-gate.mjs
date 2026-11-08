@@ -124,9 +124,16 @@ export function normalizeQuestion(input, { units, id, source, openedBy, now }) {
   const key = input?.key ?? null;
   if (key !== null && !(typeof key === "string" && /^[a-z0-9:_.-]{1,80}$/.test(key))) throw invalid(`${label}: key es un identificador corto (a-z, 0-9, : _ . -)`);
   if (!SOURCES.has(source)) throw invalid(`${label}: source es orchestrator o nilo`);
+  // Una pregunta que no retiene units (P1, 21.2.0): lo que espera su respuesta es
+  // una operación, no trabajo de la initiative. Se guarda sólo cuando es false:
+  // las ya escritas no lo llevan y retienen como siempre.
+  const retains = input?.retains ?? true;
+  if (typeof retains !== "boolean") throw invalid(`${label}: retains es true o false`);
+  if (!retains && affects.length) throw invalid(`${label}: una pregunta que no retiene units no nombra ninguna en affects`);
   return { id, kind, header, question, options, recommended,
     multi_select: kind === "authorization" ? false : input?.multi_select === true,
     affects: [...new Set(affects)].sort(), needed_before: neededBefore, source, ...(key ? { key } : {}),
+    ...(retains ? {} : { retains: false }),
     opened_by: openedBy ?? null, opened_at: now, answer: null };
 }
 
@@ -230,7 +237,7 @@ export const pendingQuestions = (gate) => (gate?.questions ?? []).filter((questi
  */
 export function unitHolds(gate, unitId, phases) {
   const wanted = new Set(["work", ...[phases].flat()]);
-  return pendingQuestions(gate).filter((question) => wanted.has(question.needed_before)
+  return pendingQuestions(gate).filter((question) => question.retains !== false && wanted.has(question.needed_before)
     && (!question.affects.length || question.affects.includes(unitId)));
 }
 
@@ -520,4 +527,44 @@ export function authorizationVerdict(relevant) {
   if (denied) return { state: "denied", question: denied, pending: [] };
   const latest = [...relevant].sort((left, right) => Date.parse(right.answer.answered_at) - Date.parse(left.answer.answered_at))[0];
   return { state: "granted", question: latest, pending: [] };
+}
+
+/** La clave de la autorización que permite usar el agente de un proveedor en una initiative. */
+export const externalConsentKey = (provider) => `external-agent:${provider}`;
+
+/**
+ * El permiso del propietario para que el orchestrator use el agente de otro
+ * proveedor (su cuenta y lo que consume) en una initiative (P1, 21.2.0).
+ *
+ * Es una autorización del gate de esa initiative, con su clave por proveedor y
+ * sin retener units: lo único que espera su respuesta es la llamada externa.
+ * Vale sólo en esa initiative; otra no la tiene y la vuelve a pedir. El gate del
+ * proyecto no vale: sobreviviría a las initiatives. Sin pregunta, Nilo la añade
+ * y la llamada espera; pendiente, espera; «No autorizar», no se usa en esa
+ * initiative. Concedida, devuelve la pregunta, que el run cita.
+ */
+export async function requireExternalConsent(root, initiativeId, { provider, name = provider } = {}) {
+  if (initiativeId === PROJECT_GATE) {
+    throw new Error(`EXTERNAL-CONSENT-SCOPE: el permiso de un agente externo es de una initiative, no del proyecto (${PROJECT_GATE}); nombra la initiative del trabajo`);
+  }
+  assertString(initiativeId, "initiative", { pattern: INITIATIVE_ID });
+  if (!(await exists(initiativeDirectory(root, initiativeId)))) throw new Error(`EXTERNAL-INITIATIVE-UNKNOWN: no hay initiative ${initiativeId} en .Nilo/work/queue`);
+  const key = externalConsentKey(provider);
+  const ask = `pregúntala ahora al propietario: nilo human-gate:list --initiative ${initiativeId}, y registra su respuesta con nilo human-gate:answer`;
+  const verdict = authorizationVerdict((await readHumanGate(root, initiativeId)).questions.filter((entry) => entry.kind === "authorization" && entry.key === key));
+  if (verdict.state === "missing") {
+    const added = (await addQuestions(root, initiativeId, [{ kind: "authorization", key, retains: false, header: `Usar ${name}`.slice(0, MAX_HEADER),
+      question: `¿Autorizas que en esta iniciativa se use tu cuenta de ${name}, con el consumo que eso le suma, para encargarle tareas concretas?` }],
+    { source: "nilo", openedBy: { role: "nilo", agent_id: "nilo" } })).questions.at(-1);
+    throw new Error(`EXTERNAL-CONSENT-PENDING: usar ${name} en ${initiativeId} necesita el permiso del propietario, que vale sólo para esta initiative. `
+      + `Nilo añadió ${added.id} ("${added.question}") a su Human-Gate; no retiene ninguna unit, sólo esta llamada: ${ask}`);
+  }
+  if (verdict.state === "pending") {
+    throw new Error(`EXTERNAL-CONSENT-PENDING: usar ${name} en ${initiativeId} espera ${verdict.pending.map((entry) => `${entry.id} ("${entry.question}")`).join(", ")}; ${ask}`);
+  }
+  if (verdict.state === "denied") {
+    throw new Error(`EXTERNAL-CONSENT-DENIED: el propietario respondió ${JSON.stringify(verdict.question.answer.choice)} a ${verdict.question.id}: `
+      + `${name} no se usa en ${initiativeId}${verdict.question.answer.note ? ` (${verdict.question.answer.note})` : ""}. Haz la tarea con los agentes de tu proveedor`);
+  }
+  return { initiative_id: initiativeId, question_id: verdict.question.id, answered_at: verdict.question.answer.answered_at };
 }
