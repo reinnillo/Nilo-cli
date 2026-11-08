@@ -1,5 +1,39 @@
 # Notas de release
 
+## 21.1.0
+
+Los issues abiertos (#90, #93, #95), arreglados en el módulo dueño de cada decisión y no en el caso reportado.
+
+**Reservas dentro del bloque (#90).** Una unit de código construye sobre la entrega de su hermana también en su
+reserva. La regla «dos units de código del mismo bloque» vive en un solo predicado (`blockSiblings`) que leen la
+dependencia y la reserva. La reserva sin titular de una unit entregada ya no retiene a otra unit de código de su
+bloque, y `claim`, el lote de lanzamiento y `next` dicen lo mismo. Hasta ahora, una hermana que dependía de la otra y
+escribía el mismo fichero quedaba en bloqueo mutuo: la reserva esperaba el cierre, y el cierre esperaba la entrega.
+Lo mismo pasaba con la culpable que vuelve tras un FAIL. Con titular, o desde otro bloque, la reserva sigue
+reteniendo.
+
+**Instantáneas sin git (#93).** Lo que una instantánea guarda se lee con el límite de repos de ahora. Una carpeta
+que pasó a ser repo después de la base ya no es de la raíz al montar, comparar ni heredar al congelar, y el bloque
+que sólo toca otro repo se audita. Antes fallaba siempre con `SCM-REVISION-CONTENT-MISSING`. Los ficheros de
+credenciales (`.env*` y claves privadas) son entorno, como lo que git ignora: no se miden, congelarlos se rechaza con
+`SCM-PATH-EXCLUDED`, el árbol del bloque los copia y `upgrade` borra de `.Nilo/scm/objects` las copias que sólo
+guardaban credenciales, sin pasarlas por el backup. `scm:commit` dice qué commit hizo cada repo y `scm:status`
+agrupa lo sin congelar por repo.
+
+**Lo que la CLI escribe en `.Nilo` (#95).** Una sola tabla de propiedad (`HARNESS_AREAS`) dice quién escribe cada
+área. Un agente redacta los borradores de los comandos (`.Nilo/runtime/planning/`), la evidencia, los hallazgos de
+la exploración, la memoria y `docs`. Lo demás lo deniega el gate de escritura con el comando que lo cambia, y lo no
+declarado también. El almacén de instantáneas lleva su diario y se verifica antes de congelar, montar o medir un
+candidato. Una instantánea se comprueba contra su id y un objeto contra su nombre: lo cambiado por fuera, también
+por Bash, es `SCM-STORE-OUT-OF-BAND`. `doctor` y `next` comparan los hooks instalados con los que genera Nilo
+(`AGENT-HOOKS-DRIFT`) y `agents:hooks:sync --apply` los repone. Eso detecta el atajo. No resiste a quien falsifica
+a propósito con el mismo usuario del sistema: la barrera dura es del host.
+
+**Al actualizar.** `upgrade --apply` siembra el diario de `.Nilo/scm` en un proyecto sin git. Hasta entonces,
+congelar, montar y medir responden `SCM-STORE-OUT-OF-BAND` con ese remedio. Un agente que escribía con Edit en
+`.Nilo/runtime`, `.Nilo/config.json` o `.Nilo/hooks` recibe ahora el comando que lo cambia. El alcance de cada rol
+en su prompt sólo nombra áreas que redacta un agente.
+
 ## 21.0.0
 
 Integración verificable de Nilo con Codex. Nilo deja de suponer que basta nombrar el proveedor para saber qué
