@@ -97,10 +97,14 @@ export function externalInvocation(provider, access, { root, runDirectory }) {
  */
 export function runCli(command, args, { cwd, env = process.env, input = "", timeoutMs, onSpawn } = {}) {
   const windows = process.platform === "win32";
+  const unsafe = [command, ...args].find((value) => !SAFE_ARGUMENT.test(value));
+  if (unsafe !== undefined) throw new Error(`EXTERNAL-ARGUMENT-UNSAFE: ${JSON.stringify(unsafe)} no puede ir en una línea de comandos`);
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn(command, args, { cwd, env, shell: windows, windowsHide: true, detached: !windows });
+      // Con shell, Node concatena los argumentos sin escaparlos (DEP0190): la línea la arma Nilo con los que ya comprobó.
+      child = windows ? spawn([command, ...args].join(" "), { cwd, env, shell: true, windowsHide: true })
+        : spawn(command, args, { cwd, env, shell: false, windowsHide: true, detached: true });
     } catch (error) {
       resolve({ code: null, stdout: "", stderr: "", error: error.message, timedOut: false });
       return;
