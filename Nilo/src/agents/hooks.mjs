@@ -326,6 +326,24 @@ function hookDocument(base, provider, handlers) {
 
 const readOptional = async (path) => ((await exists(path)) ? readJson(path) : null);
 
+/**
+ * Cada handler tal como lo escribe `agents:hooks:sync`: su ruta en `.Nilo/hooks`
+ * y su contenido, desde su plantilla y el CLI de esta máquina. Es el único
+ * generador: el sync lo escribe y el estado de la integración compara lo
+ * instalado con él (I3, 21.1.0).
+ */
+async function renderHandlers(root) {
+  const { hooks } = integrationPaths(root);
+  const handlers = {};
+  for (const [name, definition] of Object.entries(HANDLERS)) {
+    const template = await readFile(new URL(`../../templates/nilo/${definition.template}`, import.meta.url), "utf8");
+    handlers[name] = { path: join(hooks, definition.file),
+      content: template.replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "").replaceAll("{{NILO_ARGS}}", JSON.stringify(definition.args ?? [])).replaceAll("{{NILO_MATCH}}", definition.match ?? "")
+        .replaceAll("{{NEXT_TIME_BUDGET_MS}}", String(NEXT_TIME_BUDGET_MS)) };
+  }
+  return handlers;
+}
+
 /** El registro de la integración escrita: qué versión y qué CLI la escribieron. */
 export async function readAgentIntegration(project = ".") {
   const root = await resolveProject(project);
@@ -382,6 +400,16 @@ export async function agentIntegrationStatus(project = ".") {
   if (record.cli !== cliEntry() || !(await exists(record.cli))) {
     return { status: "stale", detail: `los handlers citan un CLI que ya no está ahí (${record.cli})`, command: fix };
   }
+  // Los hooks instalados son los que genera esta versión (I3, 21.1.0): uno que falta
+  // o difiere ya no hace lo que Nilo cree que hace (el gate, el reanclaje, la autonomía).
+  const drifted = [];
+  for (const entry of Object.values(await renderHandlers(root))) {
+    if ((await readText(entry.path)) !== entry.content) drifted.push(relative(root, entry.path).replaceAll("\\", "/"));
+  }
+  if (drifted.length) {
+    return { status: "stale", code: "AGENT-HOOKS-DRIFT", detail: `${drifted.join(", ")} no es lo que genera Nilo ${VERSION} (falta o cambió después de escribirse, `
+      + "por una edición o por otra versión): nilo agents:hooks:sync --apply los repone", command: "nilo agents:hooks:sync --apply" };
+  }
   // Los perfiles nativos (M3, 14.0.0) son parte de la integración: sin ellos el lanzamiento no tiene tipo que nombrar.
   let profiles;
   try { profiles = await nativeProfilesPlan(root); } catch (error) {
@@ -412,13 +440,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   const root = await resolveProject(project);
   const paths = integrationPaths(root);
 
-  const handlers = {};
-  for (const [name, definition] of Object.entries(HANDLERS)) {
-    const template = await readFile(new URL(`../../templates/nilo/${definition.template}`, import.meta.url), "utf8");
-    handlers[name] = { path: join(paths.hooks, definition.file),
-      content: template.replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "").replaceAll("{{NILO_ARGS}}", JSON.stringify(definition.args ?? [])).replaceAll("{{NILO_MATCH}}", definition.match ?? "")
-        .replaceAll("{{NEXT_TIME_BUDGET_MS}}", String(NEXT_TIME_BUDGET_MS)) };
-  }
+  const handlers = await renderHandlers(root);
 
   const local = (await readOptional(paths.local)) ?? {};
   const shared = await readOptional(paths.shared);

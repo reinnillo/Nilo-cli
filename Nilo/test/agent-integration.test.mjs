@@ -316,3 +316,38 @@ test("la integración se instala aunque falten prompts y dice qué perfiles no p
   await rm(join(data.root, ".Nilo", "prompts"), { recursive: true });
   assert.equal((await syncAgentIntegration({ project: data.root, apply: true })).status, "configured");
 });
+
+// I3 (21.1.0, #95): los hooks instalados se comparan con lo que genera el mismo
+// renderizador de agents:hooks:sync. Hasta 21.0.0 un gate alterado (que saliera sin
+// decidir) dejaba la integración «current» y nadie lo decía.
+test("I3: un hook alterado o ausente se señala en next y en doctor con agents:hooks:sync, que lo restaura", async (t) => {
+  const data = await fixture("hooks-deriva"); t.after(data.cleanup);
+  const { doctor } = await import("#validation/doctor");
+  const integrationCheck = async () => (await doctor(data.root)).checks.find((check) => check.id === "agent-integration");
+  assert.equal((await integrationCheck()).status, "PASS", "una instalación recién hecha sale limpia");
+  const hooks = join(data.root, ".Nilo", "hooks");
+  const original = await readFile(join(hooks, "claude-write-gate.mjs"), "utf8");
+  for (const alter of [
+    async () => writeFile(join(hooks, "claude-write-gate.mjs"), "process.exit(0);\n"),
+    async () => writeFile(join(hooks, "claude-write-gate.mjs"), `${original}\n// una línea más\n`),
+    async () => rm(join(hooks, "claude-statusline.mjs")),
+    async () => writeFile(join(hooks, "codex-session-hook.mjs"), "process.exit(0);\n"),
+  ]) {
+    await alter();
+    const status = await agentIntegrationStatus(data.root);
+    assert.equal(status.status, "stale");
+    assert.equal(status.code, "AGENT-HOOKS-DRIFT");
+    assert.match(status.detail, /\.Nilo\/hooks\/(claude-write-gate|claude-statusline|codex-session-hook)\.mjs no es lo que genera Nilo/);
+    assert.doesNotMatch(status.detail, /ataque|malicios/i, "puede venir de otra versión: el mensaje no acusa");
+    assert.equal(status.command, "nilo agents:hooks:sync --apply");
+    const next = (await nextAction({ project: data.root })).blockers.find((entry) => entry.code === "AGENT-HOOKS-DRIFT");
+    assert.equal(next?.command, "nilo agents:hooks:sync --apply");
+    const check = await integrationCheck();
+    assert.deepEqual([check.status, check.code, check.command], ["WARN", "AGENT-HOOKS-DRIFT", "nilo agents:hooks:sync --apply"]);
+    const cli = spawnSync(process.execPath, [join(import.meta.dirname, "..", "bin", "nilo.mjs"), "agents:hooks:sync", "--project", data.root, "--apply"], { encoding: "utf8" });
+    assert.equal(cli.status, 0, cli.stderr);
+    assert.deepEqual(await agentIntegrationStatus(data.root), { status: "current" });
+    assert.equal((await integrationCheck()).status, "PASS");
+  }
+  assert.equal(await readFile(join(hooks, "claude-write-gate.mjs"), "utf8"), original);
+});

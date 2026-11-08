@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { scmFor } from "#core/scm";
 import { headId as snapshotHead } from "#core/snapshot";
 import { instructionBlockRange, managedContentMatches } from "#install/install";
+import { agentIntegrationStatus } from "#agents/hooks";
 
 async function exists(path) {
   try {
@@ -92,6 +93,15 @@ export async function doctor(project = ".") {
   }
   instructions.detail += "; instrucciones globales, anidadas y contexto previo no inspeccionados";
   checks.push(instructions);
+
+  // La integración de agente y sus hooks, comparados con lo que genera Nilo (I3, 21.1.0): un hook
+  // que falta o difiere ya no decide lo que Nilo cree, y el remedio es el mismo venga de donde venga.
+  if (await exists(configPath)) {
+    const integration = await agentIntegrationStatus(root);
+    checks.push(integration.status === "current"
+      ? { id: "agent-integration", status: "PASS", detail: "hooks, statusline y perfiles como los genera esta versión" }
+      : { id: "agent-integration", status: "WARN", ...(integration.code ? { code: integration.code } : {}), detail: integration.detail, command: integration.command });
+  }
 
   if (await exists(configPath)) {
     try {

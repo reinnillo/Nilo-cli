@@ -851,7 +851,7 @@ async function blockersFor(root) {
   if (await exists(harnessPaths(root).config)) {
     const integration = await agentIntegrationStatus(root);
     if (integration.status !== "current") {
-      blockers.push({ code: "AGENT-INTEGRATION-STALE", detail: integration.detail, command: integration.command });
+      blockers.push({ code: integration.code ?? "AGENT-INTEGRATION-STALE", detail: integration.detail, command: integration.command });
     }
   }
   return { blockers };
