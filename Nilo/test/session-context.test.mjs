@@ -136,7 +136,8 @@ test("un transcript ilegible, compactado tras el último turno o de una ruta rar
   }
   // Un session_id con rutas no escapa del runtime.
   assert.ok(sessionContextPath(data.root, "../../fuera").startsWith(join(data.root, ".Nilo", "runtime", "context")));
-  assert.equal(sessionContextPath(data.root, ".."), null);
+  assert.ok(sessionContextPath(data.root, "..").startsWith(join(data.root, ".Nilo", "runtime", "context")));
+  assert.notEqual(sessionContextPath(data.root, ".."), sessionContextPath(data.root, "."));
 });
 
 /**

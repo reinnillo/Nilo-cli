@@ -124,14 +124,15 @@ async function auditRecords(root) {
   return records;
 }
 
-function agents(delegations, live, metrics) {
+function agents(delegations, registry, metrics) {
+  // Una delegación PREPARED aún no tiene `dispatched_at` (C2, 21.0.0): se ordena por cuándo se preparó.
   const shown = delegations.map((delegation) => ({ id: delegation.delegation_id, role: delegation.to_role, agent_id: delegation.agent_id ?? null,
     unit: delegation.work_item_id ?? null, block: delegation.block ?? null, units: delegation.work_item_ids ?? [],
     planning_context: delegation.planning_context ?? null, objective: delegation.objective ?? null, model: delegation.model ?? null,
-    effort: delegation.effort ?? null, status: delegation.status, dispatched_at: delegation.dispatched_at ?? null,
+    effort: delegation.effort ?? null, status: delegation.status, prepared_at: delegation.prepared_at ?? null, dispatched_at: delegation.dispatched_at ?? null,
     completed_at: delegation.completed_at ?? null }))
-    .sort((left, right) => String(left.dispatched_at).localeCompare(String(right.dispatched_at)));
-  return { delegations: shown, live, metrics: { total: metrics.total, by_role: metrics.by_role } };
+    .sort((left, right) => String(left.dispatched_at ?? left.prepared_at).localeCompare(String(right.dispatched_at ?? right.prepared_at)));
+  return { delegations: shown, live: registry.agents, pending_review: registry.pending_review, metrics: { total: metrics.total, by_role: metrics.by_role } };
 }
 
 /** Las preguntas pendientes con sus opciones y la fecha en que se abrieron, por initiative, con el comando que responde cada opción. */
@@ -164,18 +165,18 @@ async function exploration(root) {
 /** El modelo entero. Cada lector es el del comando que muestra ese dato; nada se escribe. */
 export async function projectView(project = ".", { now = new Date() } = {}) {
   const root = await resolveProject(project);
-  const [name, next, tree, delegations, live, metrics, audits, gateView, explorationView, deploy, memory, owner] = await Promise.all([
+  const [name, next, tree, delegations, registry, metrics, audits, gateView, explorationView, deploy, memory, owner] = await Promise.all([
     projectName(root), nextAction({ project: root }), initiativeTrees(root), listDelegations(root), allLiveSubagents(root),
     summarizeSubagentMetrics({ project: root }), auditRecords(root), gate(root), exploration(root), readDeployState(root), memoryStatus({ project: root }), loadOwnerProfile(root),
   ]);
   const workView = await work(root, tree, audits);
   const sections = {
     now: { owner: (({ name, email, phone, organization, role, location, timezone, links }) => ({ name, email, phone, organization, role, location, timezone, links }))(owner.effective), next: next.next ?? null, active: next.active ?? null, in_flight: next.in_flight ?? [], blockers: next.blockers ?? [],
-      blocks: next.blocks ?? [], live, signals: { blockers: (next.blockers ?? []).length, human_gate: gateView.pending,
+      blocks: next.blocks ?? [], live: registry.agents, live_pending_review: registry.pending_review, signals: { blockers: (next.blockers ?? []).length, human_gate: gateView.pending,
         deploy: deploy.last?.status ?? (deploy.pending.length ? "PENDING" : null) } },
     flow: flow(workView, next.active),
     work: workView,
-    agents: agents(delegations, live, metrics),
+    agents: agents(delegations, registry, metrics),
     audits,
     gate: gateView,
     exploration: explorationView,

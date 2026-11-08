@@ -79,8 +79,9 @@ async function filesUnder(root, relativeDirectory) {
  * se retiran. `config` es el `config.json` que se va a reescribir: se archiva tal
  * cual estaba.
  */
-export async function release13Archive(root, { configBytes = null } = {}) {
-  return archiveRetired(root, { archiveDirectory: LEGACY_ARCHIVE_13, directories: RETIRED_DIRECTORIES, files: RETIRED_FILES,
+export async function release13Archive(root, { configBytes = null, preserveRuntimeContext = false } = {}) {
+  const directories = preserveRuntimeContext ? RETIRED_DIRECTORIES.filter((path) => path !== ".Nilo/runtime/context") : RETIRED_DIRECTORIES;
+  return archiveRetired(root, { archiveDirectory: LEGACY_ARCHIVE_13, directories, files: RETIRED_FILES,
     harnessFiles: RETIRED_HARNESS_FILES, configBytes });
 }
 

@@ -180,7 +180,9 @@ export async function paintStatusline({ root, input = {}, env = {}, now = new Da
     await rename(`${path}.${process.pid}.tmp`, path);
   }
   const hook = safe ? await readJsonFile(join(harnessPaths(root).runtime, "context", `hook-${safe}.json`)) : null;
-  const live = safe ? (await liveSubagents(root, input.session_id)).filter((agent) => !agent.stale) : [];
+  const registry = safe ? await liveSubagents(root, input.session_id) : { agents: [], pending_review: [] };
+  // Con un registro antiguo sin revisar, la lista puede estar incompleta: se dice, no se pinta vacía (C3, 21.0.0).
+  const live = [...registry.agents.filter((agent) => !agent.stale), ...registry.pending_review.map(() => ({ role: "registro por revisar" }))];
   const usage = safe ? await updateSessionUsage(root, input.session_id, input.transcript_path) : null;
   const sub = safe ? await subagentSessionTokens(root, input.session_id) : null;
   const state = {

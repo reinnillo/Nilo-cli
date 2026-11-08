@@ -23,16 +23,16 @@ process.env.NILO_HOME = join(tmpdir(), `nilo-home-credentials-${process.pid}`);
 
 const UNIT = "UNIT-CRED";
 
-async function fixture() {
+async function fixture(owner = "pl-1") {
   const root = await mkdtemp(join(tmpdir(), "nilo-credentials-"));
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Credenciales" }));
   await addAuthorizedWorkItem({ project: root, id: UNIT, goal: "Unit para probar las credenciales resueltas", risk: "medium",
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"], assignedRole: "debugger", deliverable: "report" });
   await sessionHook({ project: root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "S-CRED" } });
   await declareSubagentCapability({ project: root, sessionId: "S-CRED", state: "reported_available", runtime: "claude-code", evidence: ["Host simulado en la prueba"] });
-  const delegation = await createDelegation({ project: root, sessionId: "S-CRED", id: UNIT, role: "debugger", agentId: "pl-1",
+  const delegation = await createDelegation({ project: root, sessionId: "S-CRED", id: UNIT, role: "debugger", agentId: owner,
     mode: "sequential", objective: "Trabajar la unit de las credenciales." });
-  const claim = await claimWorkItem({ project: root, id: UNIT, owner: "pl-1", role: "debugger", ttlSeconds: 600 });
+  const claim = await claimWorkItem({ project: root, id: UNIT, owner, role: "debugger", ttlSeconds: 600 });
   await bindClaim({ project: root, claimId: claim.claim_id, agentId: "ag-claude-1" });
   return { root, claim, delegation, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
@@ -43,7 +43,7 @@ const hook = (root, command, extra = {}) => credentialsHook({ project: root, acc
 test("completa los flags ausentes de un comando de Nilo con el claim y la delegación del agent_id", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const output = await hook(data.root, `nilo history:record --id ${UNIT} --role debugger --outcome COMPLETED`, { agent_id: "ag-claude-1" });
-  assert.equal(output.hookSpecificOutput.permissionDecision, "allow");
+  assert.equal(output.hookSpecificOutput.permissionDecision, undefined, "completar credenciales no autoriza el comando");
   assert.deepEqual(output.hookSpecificOutput.updatedInput, { command: `nilo history:record --id ${UNIT} --role debugger --outcome COMPLETED --agent-id pl-1`,
     description: "probar" }, "reescribe el comando entero y conserva el resto de la entrada");
 
@@ -54,6 +54,12 @@ test("completa los flags ausentes de un comando de Nilo con el claim y la delega
     command: `nilo code:run:develop --id ${UNIT} --agent-id otro --claim-id UUID --response "mi respuesta.json"` });
   assert.equal(given.command, `nilo code:run:develop --id ${UNIT} --agent-id otro --claim-id ${data.claim.claim_id} --response "mi respuesta.json" --delegation-id ${data.delegation.delegation_id}`);
   assert.deepEqual(given.filled, ["--claim-id", "--delegation-id"]);
+});
+
+test("no inserta metacaracteres de un owner en un comando de shell", async (t) => {
+  const data = await fixture("agente;echo-peligro"); t.after(data.cleanup);
+  const result = await hook(data.root, `nilo history:record --id ${UNIT} --role debugger --outcome COMPLETED`, { agent_id: "ag-claude-1" });
+  assert.deepEqual(result, {});
 });
 
 test("cada comando que actúa con un claim recibe el suyo: la lista sale de la ayuda", async (t) => {

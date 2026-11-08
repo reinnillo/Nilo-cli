@@ -60,6 +60,7 @@ const RUN_STATE = {
   FAILED: { label: "Por decidir", tone: "blocked", icon: "block" },
 };
 const DELEGATION_STATUS = {
+  PREPARED: { label: "Preparada", tone: "muted", icon: "clock" },
   DISPATCHED: { label: "En curso", tone: "active", icon: "play" },
   COMPLETED: { label: "Terminada", tone: "done", icon: "check" },
   BLOCKED: { label: "Bloqueada", tone: "blocked", icon: "block" },
@@ -135,3 +136,11 @@ function compact(number) {
   return String(number);
 }
 const tokenTotal = (tokens) => Object.values(tokens ?? {}).reduce((sum, value) => sum + (Number.isFinite(value) ? value : 0), 0);
+
+/** Un registro antiguo sin revisar puede guardar agentes vivos: la lista no se da por completa (C3, 21.0.0). */
+function pendingReview(paths = []) {
+  if (!paths.length) return "";
+  const subject = paths.length === 1 ? "Un registro antiguo de subagentes está" : `${paths.length} registros antiguos de subagentes están`;
+  return `<div class="empty">${icon("alert")} ${subject} sin revisar: esta lista puede estar incompleta. `
+    + "Ejecuta <code>nilo upgrade --apply</code> y revisa los que no puedan verificarse.</div>";
+}

@@ -1,6 +1,8 @@
 import { open, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { harnessPaths } from "#core/paths";
+import { safeSessionName } from "#core/session-key";
+export { safeSessionName } from "#core/session-key";
 
 /**
  * Medida real del contexto de una sesión del proveedor.
@@ -45,12 +47,6 @@ export function contextVerdict({ contextTokens, contextLimit, source = "explicit
 /** Hasta dónde se lee el final del transcript buscando el último turno. */
 const TRANSCRIPT_TAIL_BYTES = 512 * 1024;
 const TRANSCRIPT_MAX_BYTES = 16 * 1024 * 1024;
-
-/** Un session_id es texto del proveedor: se reduce a un nombre de fichero seguro. */
-export function safeSessionName(sessionId) {
-  const safe = String(sessionId ?? "").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100);
-  return safe && !/^\.+$/.test(safe) ? safe : null;
-}
 
 export function sessionContextPath(root, sessionId) {
   const safe = safeSessionName(sessionId);

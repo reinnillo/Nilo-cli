@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { safeSessionName } from "#agents/session-context";
+import { legacySessionName } from "#core/session-key";
 
 /**
  * Subagentes vivos de cada sesión (SL1, 7.0.0).
@@ -11,13 +12,37 @@ import { safeSessionName } from "#agents/session-context";
  * varios subagentes en background a la vez. Hasta 6.x nada registraba qué
  * subagentes estaban vivos: la métrica de un subagente sólo se escribía al
  * terminar (`SubagentStop`). Aquí `SubagentStart` lo añade, `SubagentStop` lo
- * retira y `SessionStart` vacía el registro de su sesión, en
+ * retira y `SessionStart` conserva el registro de su sesión, en
  * `.Nilo/runtime/context/agents-<session>.json`.
  */
 
 export function liveSubagentsPath(root, sessionId) {
   const safe = safeSessionName(sessionId);
   return safe ? join(harnessPaths(root).runtime, "context", `agents-${safe}.json`) : null;
+}
+
+/**
+ * Un registro con el nombre saneado de hasta 20.x (C3, 21.0.0): ese nombre podía
+ * unir dos sesiones, así que no identifica a ninguna. `upgrade` migra los que
+ * guardan su `session_id`; los demás quedan pendientes de revisión.
+ */
+export function isLegacyRegistryName(name) {
+  return name.startsWith("agents-") && name.endsWith(".json") && !/^agents-s-[0-9a-f]{64}\.json$/.test(name);
+}
+
+const LEGACY_REMEDY = "ejecuta nilo upgrade --apply y revisa los registros que no puedan verificarse";
+
+async function legacyRegistryOf(root, sessionId) {
+  const name = legacySessionName(sessionId);
+  const relative = name ? `.Nilo/runtime/context/agents-${name}.json` : null;
+  return relative && await exists(join(root, relative)) ? relative : null;
+}
+
+/** Las rutas de registros antiguos sin migrar: mientras existan, una lista de vivos puede estar incompleta. */
+export async function pendingRegistryReview(root) {
+  const directory = join(harnessPaths(root).runtime, "context");
+  if (!(await exists(directory))) return [];
+  return (await readdir(directory)).filter(isLegacyRegistryName).sort().map((name) => `.Nilo/runtime/context/${name}`);
 }
 
 /** El rol de Nilo de un subagente: `nilo-<rol>` es `<rol>`; cualquier otro tipo se muestra tal cual. */
@@ -27,12 +52,12 @@ export function subagentRole(agentType) {
   return type.startsWith("nilo-") && type.length > "nilo-".length ? type.slice("nilo-".length) : type;
 }
 
-async function readRegistry(path) {
+async function readRegistry(path, expectedSessionId) {
   if (!path || !(await exists(path))) return [];
-  try {
-    const value = JSON.parse(await readFile(path, "utf8"));
-    return Array.isArray(value?.agents) ? value.agents : [];
-  } catch { return []; }
+  const value = JSON.parse(await readFile(path, "utf8"));
+  if (!Array.isArray(value?.agents)) throw new Error(`Registro de subagentes inválido: ${path}`);
+  if (value.session_id !== expectedSessionId) throw new Error(`Identidad de registro inválida: ${path}`);
+  return value.agents;
 }
 
 async function writeRegistry(path, sessionId, agents) {
@@ -56,7 +81,9 @@ export async function trackSubagent({ project = ".", input = {}, now = new Date(
   if (!["SessionStart", "SubagentStart", "SubagentStop"].includes(event)) return { tracked: false, reason: `evento ${event ?? "ausente"}` };
   const lock = `subagents-${safeSessionName(input.session_id)}`;
   return withLock(harnessPaths(root).locks, lock, async () => {
-    const agents = event === "SessionStart" ? [] : await readRegistry(path);
+    // Escribir el registro nuevo junto a uno antiguo partiría el estado de la sesión en dos.
+    if (await legacyRegistryOf(root, input.session_id)) throw new Error(`SESSION-REGISTRY-MIGRATION: hay un registro antiguo cuya identidad debe revisarse; ${LEGACY_REMEDY}`);
+    const agents = await readRegistry(path, input.session_id);
     const others = agents.filter((agent) => agent.agent_id !== (input.agent_id ?? null));
     const next = event === "SubagentStart" && input.agent_id
       ? [...others, { agent_id: input.agent_id, agent_type: input.agent_type ?? null, role: subagentRole(input.agent_type),
@@ -71,9 +98,12 @@ export async function trackSubagent({ project = ".", input = {}, now = new Date(
 /**
  * Los subagentes que siguen vivos en la sesión. Uno cuyo transcript declarado
  * ya no existe se cayó sin `SubagentStop`: se marca `stale`, no se esconde.
+ * `pending_review` nombra el registro antiguo que podría ser de esta sesión:
+ * mientras exista, la lista no se presenta como completa.
  */
 export async function liveSubagents(root, sessionId) {
-  return withStaleness(await readRegistry(liveSubagentsPath(root, sessionId)));
+  const legacy = await legacyRegistryOf(root, sessionId);
+  return { agents: await withStaleness(await readRegistry(liveSubagentsPath(root, sessionId), sessionId)), pending_review: legacy ? [legacy] : [] };
 }
 
 async function withStaleness(agents) {
@@ -88,13 +118,14 @@ async function withStaleness(agents) {
  */
 export async function allLiveSubagents(root) {
   const directory = join(harnessPaths(root).runtime, "context");
-  if (!(await exists(directory))) return [];
+  if (!(await exists(directory))) return { agents: [], pending_review: [] };
   const out = [];
-  for (const name of (await readdir(directory)).filter((entry) => /^agents-.+\.json$/.test(entry)).sort()) {
+  const names = await readdir(directory);
+  for (const name of names.filter((entry) => entry.startsWith("agents-") && entry.endsWith(".json") && !isLegacyRegistryName(entry)).sort()) {
     const path = join(directory, name);
-    let sessionId;
-    try { sessionId = JSON.parse(await readFile(path, "utf8"))?.session_id ?? null; } catch { sessionId = null; }
-    for (const agent of await withStaleness(await readRegistry(path))) out.push({ session_id: sessionId, ...agent });
+    const sessionId = JSON.parse(await readFile(path, "utf8"))?.session_id;
+    if (typeof sessionId !== "string" || liveSubagentsPath(root, sessionId) !== path) throw new Error(`Identidad de registro inválida: ${path}`);
+    for (const agent of await withStaleness(await readRegistry(path, sessionId))) out.push({ session_id: sessionId, ...agent });
   }
-  return out;
+  return { agents: out, pending_review: await pendingRegistryReview(root) };
 }

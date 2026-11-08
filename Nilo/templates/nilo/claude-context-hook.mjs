@@ -14,11 +14,13 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 // Este fichero vive en <proyecto>/.Nilo/hooks: la caché de estado es suya y
 // está en el runtime del mismo arnés, no donde diga el cwd de la sesión.
 const CACHE_DIRECTORY = join(dirname(dirname(fileURLToPath(import.meta.url))), "runtime", "context");
+const CLI = String.raw`{{NILO_CLI}}`;
+const { safeSessionName } = await import(pathToFileURL(join(dirname(dirname(CLI)), "src", "core", "session-key.mjs")).href);
 
 function readStdin() {
   return new Promise((resolve) => {
@@ -85,8 +87,8 @@ function fingerprint(payload) {
 
 /** Un session_id es texto del proveedor: se reduce a un nombre de fichero seguro. */
 function cachePath(sessionId) {
-  const safe = String(sessionId).replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100);
-  return safe && !/^\.+$/.test(safe) ? join(CACHE_DIRECTORY, `hook-${safe}.json`) : null;
+  const safe = safeSessionName(sessionId);
+  return safe ? join(CACHE_DIRECTORY, `hook-${safe}.json`) : null;
 }
 
 async function readCache(path) {
@@ -117,7 +119,7 @@ const DELTA_EVENTS = new Set(["UserPromptSubmit", "PostToolUse"]);
 // La medida del contexto la hace Nilo con los datos reales de esta sesión: la
 // statusline guarda la ventana y el uso por session_id, y el transcript da el
 // último turno si la statusline no escribió.
-const args = [String.raw`{{NILO_CLI}}`, "next", "--project", ROOT, "--compact"];
+const args = [CLI, "next", "--project", ROOT, "--compact"];
 if (input.session_id) args.push("--session-id", String(input.session_id));
 if (input.transcript_path) args.push("--transcript", String(input.transcript_path));
 

@@ -23,6 +23,7 @@ import { release15Archive } from "#install/release-15-migration";
 import { ECOSYSTEM_LOCATOR, ecosystemArchive, legacyEcosystemRoot, release16Archive, withoutRequestDependencies } from "#install/release-16-migration";
 import { release17Archive } from "#install/release-17-migration";
 import { release20Archive, release20Successor } from "#install/release-20-migration";
+import { sessionRegistryMigration } from "#install/release-21-session-migration";
 import { retiredWatchFiles } from "#install/release-12-migration";
 import { scmMigration } from "#install/release-12-1-migration";
 import { strayHarnessDirectories } from "#install/release-12-2-migration";
@@ -448,7 +449,7 @@ export const UPGRADE_FROM = "11.0.0";
 async function assertUpgradableVersion(project) {
   const manifest = await readJson(join(project, ".Nilo", "manifest.json")).catch(() => null);
   const version = manifest?.product?.version ?? null;
-  if (versionAtLeast(version, UPGRADE_FROM)) return;
+  if (versionAtLeast(version, UPGRADE_FROM)) return version;
   throw new Error(`UPGRADE-FROM-TOO-OLD: el proyecto está en Nilo ${version ?? "anterior a 11.0.0"} y ${VERSION} sólo sube desde ${UPGRADE_FROM}. `
     + "Súbelo primero a 12.x (npx -y nilo-cli@12 upgrade --apply --project RUTA) y después con esta versión");
 }
@@ -475,7 +476,7 @@ export async function planUpgrade({ project = "." } = {}) {
   const root = await resolveProject(project);
   const configPath = join(root, ".Nilo", "config.json");
   await assertEcosystemRoot(root, await readJson(configPath).catch(() => null));
-  await assertUpgradableVersion(root);
+  const installedVersion = await assertUpgradableVersion(root);
   const config = await readJson(configPath);
   const scm = await scmMigration(root, config);
   const { targets, configReport } = await buildTargets(root, config, scm);
@@ -513,7 +514,7 @@ export async function planUpgrade({ project = "." } = {}) {
   const configBytes = config.schema_version === CANONICAL_CONFIG.version ? null : await readFile(configPath);
   const legacy13 = [];
   {
-    const archive = await release13Archive(root, { configBytes });
+    const archive = await release13Archive(root, { configBytes, preserveRuntimeContext: versionAtLeast(installedVersion, "13.0.0") });
     for (const entry of archive.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
     legacy13.push({ label: "project", root, configBytes, ...archive });
   }
@@ -528,6 +529,8 @@ export async function planUpgrade({ project = "." } = {}) {
   // 20.0.0 (P3): lo vivo del planner se archiva en `.Nilo/runtime/legacy-20/`.
   const legacy20 = await release20Archive(root);
   for (const entry of legacy20.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
+  const sessionRegistry = await sessionRegistryMigration(root);
+  for (const entry of sessionRegistry.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
   // M1: en la raíz de un ecosistema de antes, las instalaciones de sus servicios, el localizador y el gobierno.
   const ecosystem = await ecosystemArchive(root);
   for (const entry of ecosystem?.targets ?? []) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
@@ -537,7 +540,9 @@ export async function planUpgrade({ project = "." } = {}) {
     ...legacy15.retirements.map((entry) => ({ label: "project", root: root, ...entry })),
     ...legacy16.retirements.map((entry) => ({ label: "project", root: root, ...entry })),
     ...legacy17.retirements.map((entry) => ({ label: "project", root: root, ...entry })),
-    ...legacy20.retirements.map((entry) => ({ label: "project", root: root, ...entry })), ...(ecosystem?.retirements ?? [])];
+    ...legacy20.retirements.map((entry) => ({ label: "project", root: root, ...entry })),
+    ...sessionRegistry.retirements.filter((entry) => !legacy13.some((archive) => archive.retirements.some((old) => old.relative_path === entry.relative_path)))
+      .map((entry) => ({ label: "project", root, ...entry })), ...(ecosystem?.retirements ?? [])];
   // Lo que el upgrade escribe del almacén de trabajo queda en su diario, y un
   // proyecto sin diario (anterior a 10.0.0) lo adopta tal como queda (I1, 10.0.0).
   const work = ".Nilo/work/";
@@ -564,6 +569,7 @@ export async function planUpgrade({ project = "." } = {}) {
   const planBody = { schema_version: TARGET_VERSION, migration: "universal-to-2.1.0", project: root,
     mode: INSTALLATION_MODE, from: config.schema_version, to: TARGET_VERSION, actions, created_at: new Date().toISOString() };
   return { ...planBody,
+    ...(sessionRegistry.unverified.length ? { unverified_session_records: sessionRegistry.unverified } : {}),
     ...(treeRenumbering.length ? { tree_renumbering: treeRenumbering } : {}),
     ...(unitStates.length ? { unit_states: unitStates } : {}),
     ...(legacy13.some((entry) => entry.archived.length) ? { legacy_13: Object.fromEntries(legacy13.filter((entry) => entry.archived.length)

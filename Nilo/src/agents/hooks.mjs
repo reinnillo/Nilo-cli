@@ -73,8 +73,8 @@ const HOOKS = Object.freeze([
   { event: "UserPromptSubmit", handler: "codexAutonomy", providers: CODEX },
   { event: "Stop", handler: "codexAutonomy", providers: CODEX },
   // Subagentes (S1, SL1): cada uno se registra vivo al arrancar, deja sus métricas
-  // al terminar y sale del registro; al abrir sesión el registro empieza vacío.
-  // Nunca bloquea.
+  // al terminar y sale del registro. Abrir, reanudar o compactar la sesión conserva
+  // el registro (C3, 21.0.0): la falta de un evento no prueba que un agente terminó.
   { event: "SubagentStart", handler: "subagent", providers: CLAUDE },
   { event: "SubagentStop", handler: "subagent", providers: CLAUDE },
   { event: "SessionStart", handler: "subagent", providers: CLAUDE },
@@ -82,6 +82,28 @@ const HOOKS = Object.freeze([
 
 /** Los hooks que instala un proveedor, en el orden del modelo. */
 export const hooksFor = (provider) => HOOKS.filter((entry) => entry.providers.includes(provider));
+
+/**
+ * Las garantías de identidad, reservas y ciclo de vida que dependen de un hook
+ * (C3, 21.0.0). Salen del mismo modelo de hooks: un proveedor sin el hook no
+ * tiene la garantía, y no se presenta como si la tuviera. Tenerlo instalado
+ * tampoco prueba que el host lo ejecute (confianza, aprobación, versión).
+ */
+const HOOK_GUARANTEES = Object.freeze({
+  subagent: "registro de subagentes vivos y sus métricas",
+  claim: "claim ligado al agent_id del subagente que lo toma",
+  credentials: "credenciales completadas desde el claim de quien llama",
+  write: "write gate de reservas",
+  git: "identidad Git antes de commit, push y gh",
+});
+
+export function providerGuarantees(provider) {
+  const installed = new Set(hooksFor(provider).map((entry) => entry.handler));
+  const entries = Object.entries(HOOK_GUARANTEES).map(([handler, description]) => ({ guarantee: handler, description }));
+  return { hook_installed: entries.filter((entry) => installed.has(entry.guarantee)),
+    unsupported: entries.filter((entry) => !installed.has(entry.guarantee)),
+    note: "un hook instalado no prueba que el host lo ejecute; sin hook la garantía no existe en este proveedor" };
+}
 
 /**
  * Lo que el hook de contexto espera a `next` (S2, 9.0.0). Pasado el plazo lo

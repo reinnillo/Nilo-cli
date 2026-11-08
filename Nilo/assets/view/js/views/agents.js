@@ -8,7 +8,8 @@ function delegationTarget(delegation) {
 
 function timeline(delegations, now) {
   if (!delegations.length) return '<div class="empty">Todavía no se delegó nada</div>';
-  const times = delegations.map((delegation) => Date.parse(delegation.dispatched_at)).filter(Number.isFinite);
+  const since = (delegation) => delegation.dispatched_at ?? delegation.prepared_at;
+  const times = delegations.map((delegation) => Date.parse(since(delegation))).filter(Number.isFinite);
   const start = Math.min(...times);
   const end = Math.max(now, ...delegations.map((delegation) => Date.parse(delegation.completed_at ?? "") || 0));
   const span = Math.max(end - start, 60_000);
@@ -18,12 +19,12 @@ function timeline(delegations, now) {
   const nowMark = `<span class="now-mark" data-l="${at(now)}" title="ahora"></span>`;
   const lanes = roles.map((role) => {
     const bars = delegations.filter((delegation) => delegation.role === role).map((delegation) => {
-      const from = Date.parse(delegation.dispatched_at);
+      const from = Date.parse(since(delegation));
       const to = delegation.completed_at ? Date.parse(delegation.completed_at) : now;
       const status = meta(DELEGATION_STATUS, delegation.status);
       const target = delegationTarget(delegation);
       const tip = [delegation.objective, `${delegation.model ?? "modelo sin dato"}${delegation.effort ? ` · esfuerzo ${delegation.effort}` : ""}`,
-        `${fullDate(delegation.dispatched_at)} → ${delegation.completed_at ? fullDate(delegation.completed_at) : "sigue"} (${duration(to - from)})`].filter(Boolean).join("\n");
+        `${fullDate(since(delegation))} →${delegation.completed_at ? fullDate(delegation.completed_at) : "sigue"} (${duration(to - from)})`].filter(Boolean).join("\n");
       const href = delegation.unit ? `#/trabajo?unit=${encodeURIComponent(delegation.unit)}` : "#/agentes";
       return `<a class="bar tone-${status.tone} ${delegation.status === "DISPATCHED" ? "open" : ""}" href="${href}" data-l="${at(from)}" data-w="${Math.max(at(to) - at(from), 0.8)}"
         data-tip="${esc(tip)}" data-tip-title="${esc(`${roleLabel(role)} · ${target} · ${status.label}`)}" aria-label="${esc(`${roleLabel(role)} en ${target}: ${status.label}`)}"><span>${esc(target)}</span></a>`;
@@ -36,12 +37,12 @@ function timeline(delegations, now) {
     return `<span class="tick" data-l="${(index / 4) * 100}">${esc(label)}</span>`;
   }).join("");
   return `<div class="lanes">${lanes}<div class="lane axis"><div class="lane-name"></div><div class="lane-track">${ticks}</div></div></div>
-    <div class="legend">${["DISPATCHED", "COMPLETED", "BLOCKED", "FAILED"].map((key) => `<span><i class="seg-${meta(DELEGATION_STATUS, key).tone}"></i>${esc(meta(DELEGATION_STATUS, key).label)}</span>`).join("")}</div>`;
+    <div class="legend">${["PREPARED", "DISPATCHED", "COMPLETED", "BLOCKED", "FAILED"].map((key) => `<span><i class="seg-${meta(DELEGATION_STATUS, key).tone}"></i>${esc(meta(DELEGATION_STATUS, key).label)}</span>`).join("")}</div>`;
 }
 
-function liveAgents(live) {
-  if (!live.length) return '<div class="empty">Ningún subagente vivo ahora</div>';
-  return `<div class="live-grid">${live.map((agent) => `<div class="live-agent tone-${agent.stale ? "muted" : "active"}">
+function liveAgents(live, pending = []) {
+  if (!live.length) return pendingReview(pending) || '<div class="empty">Ningún subagente vivo ahora</div>';
+  return `${pendingReview(pending)}<div class="live-grid">${live.map((agent) => `<div class="live-agent tone-${agent.stale ? "muted" : "active"}">
       <span class="flight-role">${icon(meta(ROLE, agent.role).icon)}</span>
       <span class="min0"><b>${esc(agent.role ?? agent.agent_type ?? "subagente")}</b><br><span class="muted small">desde ${timeTag(agent.started_at)}${agent.background ? " · en segundo plano" : ""}</span></span>
       ${agent.stale ? '<span class="chip tone-muted">Caído</span>' : `<span class="chip tone-active">${icon("play", "spin")}Vivo</span>`}
@@ -84,7 +85,7 @@ const AgentsView = {
     return `<div class="view-title"><h1>Agentes</h1><p>${plural(agents.delegations.length, "delegación", "delegaciones")} · ${open} en curso · ${plural(agents.live.length, "subagente vivo", "subagentes vivos")}</p></div>
       <section class="card" data-section="agents"><div class="card-head"><h2>Quién trabajó en qué</h2><span class="muted small">pasa el cursor por una barra para ver su objetivo</span></div>${timeline(agents.delegations, now)}</section>
       <div class="grid grid-2 section">
-        <section class="card" data-section="agents now"><div class="card-head"><h2>Vivos ahora</h2></div>${liveAgents(agents.live)}</section>
+        <section class="card" data-section="agents now"><div class="card-head"><h2>Vivos ahora</h2></div>${liveAgents(agents.live, agents.pending_review)}</section>
         <section class="card" data-section="agents"><div class="card-head"><h2>Consumo por rol</h2></div>${usage(agents.metrics)}</section>
       </div>
       ${delegationList(agents.delegations)}`;

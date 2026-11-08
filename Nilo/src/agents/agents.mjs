@@ -15,6 +15,7 @@ import { isOpenStatus } from "#work/unit-states";
 import { agentPaths, listDelegations, readDirectory } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
 import { hasNativeProfile, nativeProfileName } from "#agents/native-profiles";
+import { providerGuarantees } from "#agents/hooks";
 import { readHarnessConfig } from "#install/install";
 import { gitIdentityBlockers } from "#install/git-identity";
 import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
@@ -468,5 +469,7 @@ export async function agentRuntimeDoctor(project = ".") {
     if (!sessionIds.has(delegation.session_id)) errors.push(`${delegation.delegation_id}: sesión inexistente`);
     if (!HISTORICAL_ROLES.has(delegation.to_role)) errors.push(`${delegation.delegation_id}: rol desconocido`);
   }
-  return { ok: errors.length === 0, errors, sessions: sessions.length, delegations: delegations.length, role_matrix: matrix };
+  // Lo que cada proveedor garantiza por hook y lo que no (C3, 21.0.0): sin declararlo, Codex parecería tener lo de Claude.
+  const guarantees = Object.fromEntries(PROVIDER_IDS.map((provider) => [provider, providerGuarantees(provider)]));
+  return { ok: errors.length === 0, errors, sessions: sessions.length, delegations: delegations.length, role_matrix: matrix, guarantees };
 }

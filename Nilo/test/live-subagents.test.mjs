@@ -18,7 +18,7 @@ async function fixture(name) {
 
 const SESSION = "sesion-principal";
 const event = (root, hook_event_name, agent = {}) => trackSubagent({ project: root, input: { hook_event_name, session_id: SESSION, cwd: root, ...agent } });
-const alive = async (root) => (await liveSubagents(root, SESSION)).map((agent) => `${agent.agent_id}:${agent.role}`).sort();
+const alive = async (root) => (await liveSubagents(root, SESSION)).agents.map((agent) => `${agent.agent_id}:${agent.role}`).sort();
 
 function runHook(root, input) {
   return new Promise((resolve) => {
@@ -54,17 +54,17 @@ test("con tres subagentes que arrancan y terminan fuera de orden, el registro di
   const [first, second] = await Promise.all([event(data.root, "SubagentStop", arch), event(data.root, "SubagentStop", dev2)]);
   assert.equal(first.tracked && second.tracked, true);
   assert.deepEqual(await alive(data.root), []);
-  const stored = (await liveSubagents(data.root, SESSION));
+  const stored = (await liveSubagents(data.root, SESSION)).agents;
   assert.deepEqual(stored, []);
 });
 
-test("SessionStart vacía el registro de su sesión y no toca el de otra", async (t) => {
+test("SessionStart conserva los agentes de su sesión y no toca los de otra", async (t) => {
   const data = await fixture("reinicio"); t.after(data.cleanup);
   await event(data.root, "SubagentStart", { agent_id: "a-1", agent_type: "nilo-auditor" });
   await trackSubagent({ project: data.root, input: { hook_event_name: "SubagentStart", session_id: "otra", cwd: data.root, agent_id: "a-2", agent_type: "Plan" } });
   await event(data.root, "SessionStart");
-  assert.deepEqual(await alive(data.root), []);
-  assert.deepEqual((await liveSubagents(data.root, "otra")).map((agent) => agent.role), ["Plan"]);
+  assert.deepEqual(await alive(data.root), ["a-1:auditor"]);
+  assert.deepEqual((await liveSubagents(data.root, "otra")).agents.map((agent) => agent.role), ["Plan"]);
 });
 
 test("un subagente cuyo transcript desapareció sin SubagentStop se marca caído, no se esconde", async (t) => {
@@ -73,7 +73,7 @@ test("un subagente cuyo transcript desapareció sin SubagentStop se marca caído
   await writeFile(transcript, "{}\n");
   await event(data.root, "SubagentStart", { agent_id: "a-vivo", agent_type: "nilo-developer", agent_transcript_path: transcript });
   await event(data.root, "SubagentStart", { agent_id: "a-caido", agent_type: "nilo-auditor", agent_transcript_path: join(data.parent, "no-existe.jsonl") });
-  const agents = await liveSubagents(data.root, SESSION);
+  const { agents } = await liveSubagents(data.root, SESSION);
   assert.deepEqual(agents.map((agent) => [agent.agent_id, agent.stale ?? false]), [["a-vivo", false], ["a-caido", true]]);
 });
 
@@ -88,6 +88,8 @@ test("la integración registra SubagentStart, SubagentStop y SessionStart en el 
   assert.equal(started.stdout, "");
   assert.deepEqual(await alive(data.root), ["a-hook:planner"]);
   await runHook(data.root, { hook_event_name: "SessionStart", cwd: data.root, session_id: SESSION, source: "clear" });
+  assert.deepEqual(await alive(data.root), ["a-hook:planner"]);
+  await runHook(data.root, { hook_event_name: "SubagentStop", cwd: data.root, session_id: SESSION, agent_id: "a-hook", agent_type: "nilo-planner" });
   assert.deepEqual(await alive(data.root), []);
 });
 
@@ -96,7 +98,7 @@ test("allLiveSubagents junta los vivos de todas las sesiones, cada uno con la su
   await event(data.root, "SubagentStart", { agent_id: "a-1", agent_type: "nilo-developer" });
   await trackSubagent({ project: data.root, input: { hook_event_name: "SubagentStart", session_id: "otra", cwd: data.root, agent_id: "a-2", agent_type: "nilo-auditor",
     agent_transcript_path: join(data.parent, "no-existe.jsonl") } });
-  const agents = await allLiveSubagents(data.root);
+  const { agents } = await allLiveSubagents(data.root);
   assert.deepEqual(agents.map((agent) => [agent.session_id, agent.agent_id, agent.role, agent.stale ?? false]).sort(),
     [["otra", "a-2", "auditor", true], [SESSION, "a-1", "developer", false]]);
 });

@@ -11,6 +11,7 @@ import { NEXT_TIME_BUDGET_MS, NILO_RULE, syncAgentIntegration } from "#agents/ho
 import { claimWorkItem } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { safeSessionName } from "#core/session-key";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-hooks-"));
@@ -336,7 +337,7 @@ test("si la caché no se puede leer ni escribir, el turno inyecta completo", asy
   const hook = await hookRunner(data.root);
   await hook("SessionStart");
   // Un directorio donde va el fichero de caché: ni se lee ni se escribe.
-  const cache = join(data.root, ".Nilo", "runtime", "context", "hook-sesion-x1.json");
+  const cache = join(data.root, ".Nilo", "runtime", "context", `hook-${safeSessionName("sesion-x1")}.json`);
   await rm(cache, { force: true });
   await mkdir(cache, { recursive: true });
   const turno = await hook("UserPromptSubmit");

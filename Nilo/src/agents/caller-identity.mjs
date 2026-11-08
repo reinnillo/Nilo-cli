@@ -161,6 +161,9 @@ export async function completeCredentials({ project = ".", command, agentId = nu
   const known = await knownValues(root, { agentId, sessionId }, name, words);
   const filled = flags.filter((flag) => known[flag]);
   if (!filled.length) return null;
+  // Los valores se insertan sin comillas en Bash. No convertir datos persistidos
+  // en operadores ni expandirlos; si alguno no es una palabra segura, no reescribir.
+  if (filled.some((flag) => typeof known[flag] !== "string" || !/^[A-Za-z0-9._:@/-]+$/.test(known[flag]))) return null;
   let next = String(command);
   // De atrás hacia delante, para que las posiciones de lo que queda sigan valiendo.
   const replacements = [];
@@ -179,8 +182,8 @@ export async function completeCredentials({ project = ".", command, agentId = nu
 /**
  * `nilo credentials:hook`: el PreToolUse de Bash. Si completa algo, devuelve el
  * comando entero en `updatedInput` (el proveedor reemplaza toda la entrada de la
- * herramienta) y lo autoriza: es un comando de Nilo, que la integración ya
- * autoriza con `Bash(nilo:*)`. Si no, no dice nada.
+ * herramienta). La autorización corresponde al host y sigue su flujo normal.
+ * Si no completa nada, no dice nada.
  */
 export async function credentialsHook({ project = ".", input = {}, accepts }) {
   if ((input.hook_event_name ?? "PreToolUse") !== "PreToolUse" || input.tool_name !== "Bash") return {};
@@ -188,7 +191,6 @@ export async function credentialsHook({ project = ".", input = {}, accepts }) {
   if (typeof command !== "string") return {};
   const completed = await completeCredentials({ project, command, agentId: input.agent_id ?? null, sessionId: input.session_id ?? null, accepts });
   if (!completed) return {};
-  return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow",
-    permissionDecisionReason: `Nilo completó ${completed.filled.join(", ")} con lo que ya sabe de quien llama`,
+  return { hookSpecificOutput: { hookEventName: "PreToolUse",
     updatedInput: { ...input.tool_input, command: completed.command } } };
 }

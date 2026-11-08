@@ -10,6 +10,7 @@ import { createDelegation, startAgentSession } from "#agents/agents";
 import { claimWorkItem } from "#work/claims";
 import { nextAction } from "#work/next";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { safeSessionName } from "#core/session-key";
 
 async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), "nilo-next-posicion-"));
@@ -61,7 +62,7 @@ test("el hook de contexto deja la posición, el tamaño y el rol en su caché", 
   const first = await tree(root);
   const run = await runContextHook(root, { hook_event_name: "SessionStart", session_id: "sesion-hook", cwd: root, source: "startup" });
   assert.equal(run.error, null);
-  const cache = JSON.parse(await readFile(join(root, ".Nilo", "runtime", "context", "hook-sesion-hook.json"), "utf8"));
+  const cache = JSON.parse(await readFile(join(root, ".Nilo", "runtime", "context", `hook-${safeSessionName("sesion-hook")}.json`), "utf8"));
   assert.equal(cache.unit, first.id);
   assert.deepEqual(cache.placement, { initiative: INITIATIVE, phase: "P-000", block: "B-000", unit: "U-000" });
   assert.deepEqual(cache.initiative_size, { phases: 2, blocks: 3, units: 4 });

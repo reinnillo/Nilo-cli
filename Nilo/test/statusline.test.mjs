@@ -8,6 +8,7 @@ import { resolveProject } from "#core/paths";
 import { STATUSLINE_REFRESH_SECONDS } from "#agents/hooks";
 import { clip, paintStatusline, renderStatusline } from "#agents/statusline";
 import { trackSubagent } from "#runtime/live-subagents";
+import { safeSessionName } from "#core/session-key";
 
 const STATE = {
   roles: ["architect"], placement: { initiative: "creacion-componente-btnSubmint", phase: "P-000", block: "B-009", unit: "U-000" },
@@ -76,7 +77,7 @@ test("la statusline pinta los subagentes vivos, lo que dejó el hook y lo consum
   t.after(() => rm(parent, { recursive: true, force: true }));
   const session = "sesion-sl";
   await mkdir(join(root, ".Nilo", "runtime", "context"), { recursive: true });
-  await writeFile(join(root, ".Nilo", "runtime", "context", `hook-${session}.json`), JSON.stringify({ unit: "btn/U-000", step: "Implementar el botón",
+  await writeFile(join(root, ".Nilo", "runtime", "context", `hook-${safeSessionName(session)}.json`), JSON.stringify({ unit: "btn/U-000", step: "Implementar el botón",
     placement: { initiative: "btn", phase: "P-000", block: "B-000", unit: "U-000" }, actor_role: "developer" }));
   const transcript = join(parent, "sesion.jsonl");
   await writeFile(transcript, `${JSON.stringify({ type: "assistant", message: { id: "m1", usage: { input_tokens: 1000, output_tokens: 500, cache_read_input_tokens: 3500 } } })}\n`);

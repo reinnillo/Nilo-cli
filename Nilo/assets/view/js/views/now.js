@@ -138,7 +138,8 @@ function inFlight(view) {
     </li>`);
   return `<section class="card" data-section="now agents">
     <div class="card-head"><h2>En marcha</h2><span class="spacer"></span><a class="small" href="#/agentes">Agentes ${icon("arrow")}</a></div>
-    ${rows.length || live.length ? `<ul class="flights">${[...rows, ...live].join("")}</ul>` : '<div class="empty">Ningún agente trabaja ahora</div>'}
+    ${pendingReview(view.now.live_pending_review)}
+    ${rows.length || live.length ? `<ul class="flights">${[...rows, ...live].join("")}</ul>` : view.now.live_pending_review?.length ? "" : '<div class="empty">Ningún agente trabaja ahora</div>'}
   </section>`;
 }
 

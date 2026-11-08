@@ -79,15 +79,15 @@ test("cada hook generado, con el cwd en una subcarpeta o en un servicio anidado,
       assert.match(decision.permissionDecisionReason, /nilo work:add/, target);
     }
   }
-  assert.deepEqual((await liveSubagents(root, "s-cd-1111")).map((agent) => agent.agent_id).sort(), ["agente-a", "agente-b"]);
+  assert.deepEqual((await liveSubagents(root, "s-cd-1111")).agents.map((agent) => agent.agent_id).sort(), ["agente-a", "agente-b"]);
   assert.ok((await readPresence(root))["s-cd-1111"], "la presencia de la sesión es de la raíz");
-  assert.deepEqual(await liveSubagents(nested, "s-cd-1111"), []);
+  assert.deepEqual(await liveSubagents(nested, "s-cd-1111"), { agents: [], pending_review: [] });
   assert.deepEqual(await strayHarness(root), []);
 });
 
 test("los manejadores del CLI usan el proyecto que se les pasa, no el cwd de la entrada", async (t) => {
   const { root, sub } = await fixture(t);
   await trackSubagent({ project: root, input: { hook_event_name: "SubagentStart", cwd: sub, session_id: "s-2", agent_id: "x" } });
-  assert.deepEqual((await liveSubagents(root, "s-2")).map((agent) => agent.agent_id), ["x"]);
+  assert.deepEqual((await liveSubagents(root, "s-2")).agents.map((agent) => agent.agent_id), ["x"]);
   assert.equal(await exists(join(sub, ".Nilo")), false);
 });
