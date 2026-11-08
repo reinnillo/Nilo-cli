@@ -24,6 +24,7 @@ import { ECOSYSTEM_LOCATOR, ecosystemArchive, legacyEcosystemRoot, release16Arch
 import { release17Archive } from "#install/release-17-migration";
 import { release20Archive, release20Successor } from "#install/release-20-migration";
 import { sessionRegistryMigration } from "#install/release-21-session-migration";
+import { credentialObjects } from "#install/release-21-1-migration";
 import { retiredWatchFiles } from "#install/release-12-migration";
 import { scmMigration } from "#install/release-12-1-migration";
 import { strayHarnessDirectories } from "#install/release-12-2-migration";
@@ -534,6 +535,8 @@ export async function planUpgrade({ project = "." } = {}) {
   // M1: en la raíz de un ecosistema de antes, las instalaciones de sus servicios, el localizador y el gobierno.
   const ecosystem = await ecosystemArchive(root);
   for (const entry of ecosystem?.targets ?? []) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
+  // 21.1.0 (S2, #93): sin git, las credenciales que se congelaron salen de `.Nilo/scm/objects/`.
+  const scmCredentials = await credentialObjects(root);
   // 12.0.0 (G1): los ficheros del vigilante del relevo, que ya no existe.
   const retirements = [...await retiredRoleFiles(root), ...await retiredWatchFiles(root), ...stray.retirements,
     ...legacy13.flatMap(({ label, root: owner, retirements: retired }) => retired.map((entry) => ({ label, root: owner, ...entry }))),
@@ -542,7 +545,8 @@ export async function planUpgrade({ project = "." } = {}) {
     ...legacy17.retirements.map((entry) => ({ label: "project", root: root, ...entry })),
     ...legacy20.retirements.map((entry) => ({ label: "project", root: root, ...entry })),
     ...sessionRegistry.retirements.filter((entry) => !legacy13.some((archive) => archive.retirements.some((old) => old.relative_path === entry.relative_path)))
-      .map((entry) => ({ label: "project", root, ...entry })), ...(ecosystem?.retirements ?? [])];
+      .map((entry) => ({ label: "project", root, ...entry })), ...(ecosystem?.retirements ?? []),
+    ...scmCredentials.retirements.map((entry) => ({ label: "project", root, ...entry }))];
   // Lo que el upgrade escribe del almacén de trabajo queda en su diario, y un
   // proyecto sin diario (anterior a 10.0.0) lo adopta tal como queda (I1, 10.0.0).
   const work = ".Nilo/work/";
@@ -580,6 +584,8 @@ export async function planUpgrade({ project = "." } = {}) {
         request_dependencies_next: "estas units dejan de esperar la petición a otro servicio: el planner decide si su trabajo es otra unit de la que dependan (nilo work:update)" } : {}) } } : {}),
     ...configReport,
     ...(scm ? { scm: scm.report } : {}),
+    ...(scmCredentials.report ? { scm_credentials: { ...scmCredentials.report,
+      detail: "sin git, las credenciales son entorno: sus copias salen de .Nilo/scm/objects sin pasar por el backup, y el fichero de trabajo no se toca" } } : {}),
     ...(stray.report.removed.length ? { stray_harness: stray.report } : {}),
     ...(writingOutside.length ? { units_writing_outside: { units: writingOutside,
       next: "no se reclaman ni se lanzan: el planner las replanifica con nilo work:update (write_set dentro de la instalación)" } } : {}),
@@ -603,7 +609,8 @@ async function createBackup(plan) {
   for (const item of [...plan._targets, ...(plan._retirements ?? []), ...(plan._preserved ?? [])]) {
     // Lo que el archivado puede tocar suele ser ya un target: una sola entrada por fichero.
     const key = `${resolve(item.root)} ${item.relative_path}`.toLowerCase();
-    if (covered.has(key)) continue;
+    // Lo que no debe copiarse en ningún sitio (credenciales que Nilo nunca debió guardar) se borra sin backup.
+    if (covered.has(key) || item.backup === false) continue;
     covered.add(key);
     const existed = await exists(item.path);
     const backupPath = join(backupRoot, "raw", item.label, item.relative_path);

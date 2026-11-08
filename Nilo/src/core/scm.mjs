@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { REPO_MARKERS, projectTree } from "#core/project-boundary";
+import { projectTree } from "#core/project-boundary";
 import { blobAt, candidate, changedPaths, git, gitResult, hashWorkingFile, isAncestor, workingTreePaths } from "#core/git";
 import { commitSnapshot, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotDigest, snapshotFiles,
-  snapshotLineage, storedContent, workingHash, workingManifest } from "#core/snapshot";
+  snapshotEnvironment, snapshotLineage, storedContent, workingHash, workingManifest } from "#core/snapshot";
 
 /**
  * El control de versiones del proyecto, por un solo sitio (R1, 12.1.0). El flujo
@@ -196,8 +196,8 @@ function noneProvider(root) {
       }
     },
     dematerialize: (directory) => rmSync(directory, { recursive: true, force: true }),
-    /** Lo instalado que la instantánea no mide: los directorios de dependencias, builds y cachés. */
-    environmentPaths: () => projectTree(root, { stopAt: REPO_MARKERS }).skipped,
+    /** Lo instalado que la instantánea no mide: dependencias, builds, cachés y credenciales. */
+    environmentPaths: () => snapshotEnvironment(root),
     diffStat: (base, paths) => {
       const before = filesAt(base);
       return paths.map((path) => {

@@ -27,12 +27,24 @@ export function normalizeUntrustedText(value, field = "contenido", { max = MAX_U
   return text;
 }
 
+const CREDENTIAL_WORDS = String.raw`\.env|id_rsa|id_ed25519|private[_-]?key`;
+const namesWith = (words) => new RegExp(String.raw`(^|[._-])(${words})([._-]|$)`, "i");
+
+/**
+ * Ficheros de credenciales (#93, 21.1.0): entornos y claves privadas. Son
+ * entorno de la máquina, no contenido del proyecto: sin git, una instantánea no
+ * los mide ni los congela, como git no versiona lo que ignora. Es el núcleo de
+ * `SENSITIVE_NAMES`; el resto de ese patrón nombra también código (`tokens.ts`,
+ * `cookies.js`), que se versiona aunque no se cite.
+ */
+export const CREDENTIAL_NAMES = namesWith(CREDENTIAL_WORDS);
+
 /**
  * Ficheros que no se leen ni se citan por su nombre: entornos, claves, credenciales,
  * secretos, cookies y tokens. Vivía en el catálogo de knowledge hasta 13.0.0; lo usan
  * el brief del developer y la memoria del proyecto.
  */
-export const SENSITIVE_NAMES = /(^|[._-])(\.env|id_rsa|id_ed25519|credentials?|secrets?|private[_-]?key|cookies?|tokens?)([._-]|$)/i;
+export const SENSITIVE_NAMES = namesWith(`${CREDENTIAL_WORDS}|credentials?|secrets?|cookies?|tokens?`);
 
 /** ¿El texto lleva un secreto con formato conocido? Se descarta entero, no se redacta. */
 export function containsSensitiveMaterial(text) {

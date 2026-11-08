@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { canonicalJson, sha256 } from "#core/json";
 import { withLock } from "#core/lock";
 import { REPO_MARKERS, SKIP_DIRECTORIES, projectTree } from "#core/project-boundary";
+import { CREDENTIAL_NAMES } from "#core/untrusted-text";
 
 /**
  * Instantáneas de Nilo (S2, 12.1.0): el control de versiones de un proyecto sin
@@ -49,6 +50,14 @@ function writeAtomic(path, content) {
 const readJsonOrNull = (path) => (existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null);
 
 /**
+ * ¿Es `path` un fichero de credenciales (#93, 21.1.0)? Sin git no hay un
+ * `.gitignore` que diga que `.env` es entorno: lo dice su nombre
+ * (`CREDENTIAL_NAMES`). No se mide, no se congela y el árbol del bloque lo copia
+ * como copia lo instalado.
+ */
+const credentialPath = (path) => path.split("/").some((segment) => CREDENTIAL_NAMES.test(segment));
+
+/**
  * El límite de lo que mide una instantánea, tal como está ahora: una función que
  * dice si `path` (relativa, con `/`) queda fuera. Recuerda qué directorio es un
  * repo durante su vida, así que filtrar los ficheros de una instantánea cuesta
@@ -62,7 +71,7 @@ export function snapshotBoundary(root) {
   };
   return (path) => {
     const segments = path.split("/");
-    if (segments.slice(0, -1).some((segment) => SKIP_DIRECTORIES.has(segment))) return true;
+    if (segments.slice(0, -1).some((segment) => SKIP_DIRECTORIES.has(segment)) || credentialPath(path)) return true;
     for (let depth = 1; depth < segments.length; depth += 1) if (isRepository(segments.slice(0, depth).join("/"))) return true;
     return false;
   };
@@ -94,7 +103,17 @@ export function snapshotDigest(root, snapshot, path) {
 
 /** Los ficheros que mide una instantánea, relativos a la raíz y ordenados. */
 function projectFiles(root) {
-  return projectTree(root, { stopAt: REPO_MARKERS }).files;
+  return projectTree(root, { stopAt: REPO_MARKERS }).files.filter((path) => !credentialPath(path));
+}
+
+/**
+ * Lo instalado que una instantánea no mide: los directorios de dependencias,
+ * builds y cachés, y los ficheros de credenciales. Es lo que con git sería lo
+ * ignorado: el árbol del bloque lo enlaza o lo copia.
+ */
+export function snapshotEnvironment(root) {
+  const tree = projectTree(root, { stopAt: REPO_MARKERS });
+  return [...tree.skipped, ...tree.files.filter(credentialPath)].sort();
 }
 
 /**
@@ -202,10 +221,18 @@ export async function createBaseSnapshot(root, options = {}) {
  * actualizadas (o quitadas, si ya no existen). Su contenido queda en `objects/`.
  */
 export async function commitSnapshot(root, paths, message) {
-  const excluded = paths.filter((path) => excludedFromSnapshot(root, path));
+  const boundary = snapshotBoundary(root);
+  const excluded = paths.filter(boundary);
   if (excluded.length) {
-    throw new Error(`SCM-PATH-EXCLUDED: ${excluded.join(", ")} no se mide${excluded.length > 1 ? "n" : ""} en las instantáneas `
-      + "(directorio generado, de dependencias o de otro repositorio) y no se puede congelar");
+    const credentials = excluded.filter(credentialPath);
+    const others = excluded.filter((path) => !credentialPath(path));
+    const plural = (list) => (list.length > 1 ? "n" : "");
+    throw new Error(`SCM-PATH-EXCLUDED: ${[
+      credentials.length && `${credentials.join(", ")} es${plural(credentials)} un fichero de credenciales: es entorno de la máquina, no `
+        + "contenido, y sin git Nilo no lo mide ni lo guarda (como git no versiona lo que ignora); quítalo de las rutas a congelar",
+      others.length && `${others.join(", ")} no se mide${plural(others)} en las instantáneas (directorio generado, de dependencias o de otro `
+        + "repositorio) y no se puede congelar",
+    ].filter(Boolean).join("; ")}`);
   }
   const scm = snapshotPaths(root);
   mkdirSync(scm.directory, { recursive: true });
@@ -239,6 +266,25 @@ export function storedContent(root, path, digest) {
   if (!existsSync(file)) return null;
   const bytes = readFileSync(file);
   return sha256(bytes) === digest ? bytes : null;
+}
+
+/**
+ * Los objetos guardados que sólo guardan credenciales (#93, 21.1.0): antes de
+ * 21.1.0 congelar `.env` lo copiaba a `objects/`. Uno que también guarda una ruta
+ * que no es de credenciales es contenido compartido y no está. `{ digest, paths }`.
+ */
+export function credentialOnlyObjects(root) {
+  const { snapshots, objects } = snapshotPaths(root);
+  if (!existsSync(snapshots) || !existsSync(objects)) return [];
+  const references = new Map();
+  for (const name of readdirSync(snapshots).filter((entry) => entry.endsWith(".json"))) {
+    for (const [path, digest] of Object.entries(readJsonOrNull(join(snapshots, name))?.files ?? {})) {
+      if (!references.has(digest)) references.set(digest, new Set());
+      references.get(digest).add(path);
+    }
+  }
+  return readdirSync(objects).filter((digest) => references.has(digest) && [...references.get(digest)].every(credentialPath)).sort()
+    .map((digest) => ({ digest, paths: [...references.get(digest)].sort() }));
 }
 
 /** De `to` hacia atrás hasta `from` (excluida): las instantáneas entre ambas, la más nueva primero. */
