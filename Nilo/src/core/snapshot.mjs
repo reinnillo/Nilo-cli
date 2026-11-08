@@ -6,7 +6,7 @@ import { canonicalJson, sha256 } from "#core/json";
 import { withLock } from "#core/lock";
 import { REPO_MARKERS, SKIP_DIRECTORIES, projectTree } from "#core/project-boundary";
 import { CREDENTIAL_NAMES } from "#core/untrusted-text";
-import { assertStoreIntegrity, recordStoreWrite } from "#work/store-journal";
+import { assertStoreIntegrity, recordStoreWrite } from "#core/store-journal";
 
 /**
  * Instantáneas de Nilo (S2, 12.1.0): el control de versiones de un proyecto sin
@@ -42,7 +42,7 @@ const SETTLED_MS = 2000;
  * escritura deja su línea en `.Nilo/scm/journal/scm.jsonl`. Lo que difiere se
  * cambió por fuera de la CLI (Edit, Bash u otro proceso) y se rechaza antes de
  * congelar, montar o medir un candidato (`SCM-STORE-OUT-OF-BAND`). La comparación
- * es la del almacén de trabajo (`#work/store-journal`). Los objetos no van al
+ * es la de todo almacén (`#core/store-journal`), la misma del de trabajo. Los objetos no van al
  * diario: su nombre es el sha256 de su contenido y se verifican al leerlos. El
  * índice (`index.json`) es una caché de medidas, no estado.
  */
@@ -58,6 +58,8 @@ export const SCM_STORE = Object.freeze({
     return found;
   },
   journalOf: () => "scm",
+  // Sin git, Nilo no guarda otra copia de su propio almacén.
+  restore: (root, path) => `sin git, Nilo no guarda otra copia de ${path}: restáuralo desde una copia de .Nilo/scm`,
   errorCode: "SCM-STORE-OUT-OF-BAND",
   eventCode: "SCM-STORE-EVENT",
   label: "el almacén de instantáneas (.Nilo/scm)",
