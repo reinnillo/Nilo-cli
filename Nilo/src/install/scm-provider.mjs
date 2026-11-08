@@ -47,21 +47,41 @@ export async function useScmProvider({ project = ".", provider } = {}) {
   return { provider, previous, base: { ...scmBaseSummary(root, base), pending: scmFor(root).workingTreePaths().filter(pending) } };
 }
 
-/** Qué control de versiones tiene el proyecto, su cabeza y lo que está sin congelar. */
+/**
+ * Qué control de versiones tiene el proyecto, su cabeza y lo que está sin
+ * congelar. Con repos anidados (#93, 21.1.0), `repositories` agrupa lo sin
+ * congelar por el repo que lo contiene, con su proveedor: es donde se congelará.
+ */
 export async function scmStatus({ project = "." } = {}) {
   const root = await resolveProject(project);
   const scm = scmFor(root);
-  return { provider: scm.name, head: scm.headId(),
-    changed: scm.workingTreePaths().filter((path) => !path.startsWith(".Nilo/")).sort() };
+  const changed = scm.workingTreePaths().filter((path) => !path.startsWith(".Nilo/")).sort();
+  const repositories = scm.repositories();
+  const status = { provider: scm.name, head: scm.headId(), changed };
+  if (repositories.length === 1) return status;
+  return { ...status, repositories: repositories
+    .map((repository) => ({ ...repository, changed: changed.filter((path) => scm.repositoryOf(path) === repository.path) }))
+    .filter((repository) => repository.changed.length) };
 }
 
-/** Congela `paths` con un mensaje: un commit con git, una instantánea sin él. */
+/** Lo que un commit de varios repos ya congeló: `repo sha (rutas)`. */
+const describeCommits = (commits) => commits.map(({ repository, sha, paths }) => `${repository} ${String(sha).slice(0, 12)} (${paths.join(", ")})`).join("; ");
+
+/**
+ * Congela `paths` con un mensaje: cada ruta en el repo que la contiene, un
+ * commit por repo git y una instantánea en la raíz sin git. Con repos anidados
+ * (#93, 21.1.0), `commits` dice qué commit hizo cada repo y con qué rutas; si uno
+ * rechaza, el error lo nombra y dice lo que ya quedó congelado en los anteriores.
+ */
 export async function scmCommit({ project = ".", paths = [], summary } = {}) {
   if (!paths.length) throw new Error("scm:commit requiere al menos un --path");
   if (typeof summary !== "string" || !summary.trim()) throw new Error("scm:commit requiere --summary con el mensaje");
   const root = await resolveProject(project);
   const scm = scmFor(root);
   const frozen = await scm.commitPaths(paths.map((path) => safeRelativePath(path, "--path")), [summary.trim()]);
-  if (frozen.exit_code !== 0) throw new Error(`SCM-COMMIT-REJECTED: ${frozen.command}: ${(frozen.stderr || frozen.stdout).trim()}`);
-  return { provider: scm.name, head: frozen.sha, paths };
+  if (frozen.exit_code !== 0) {
+    throw new Error(`SCM-COMMIT-REJECTED: ${frozen.repository ? `${frozen.repository}: ` : ""}${frozen.command}: ${(frozen.stderr || frozen.stdout).trim()}`
+      + (frozen.commits?.length ? `; ya congelado: ${describeCommits(frozen.commits)}` : ""));
+  }
+  return { provider: scm.name, head: frozen.sha, paths, ...(frozen.commits ? { commits: frozen.commits } : {}) };
 }

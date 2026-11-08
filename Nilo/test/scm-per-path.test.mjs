@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { sha256 } from "#core/json";
 import { scmFor } from "#core/scm";
 import { createBaseSnapshot, resolveSnapshot, snapshotBlob, snapshotFiles } from "#core/snapshot";
+import { scmCommit, scmStatus } from "#install/scm-provider";
 
 /**
  * U2 (16.0.0): el control de versiones de la instalación es el de cada repo que
@@ -158,6 +159,61 @@ test("none: una raíz sin repos anidados lee su cabeza entera y conserva sus ids
   assert.deepEqual(scm.candidate(), { commit_sha: base.id, tree_sha: base.tree });
   assert.equal(scm.contentId("HEAD", "svc/a.js"), base.files["svc/a.js"]);
   assert.equal(scm.isTracked("svc/a.js"), true);
+});
+
+/**
+ * #93 (21.1.0, S3): congelar una ruta la congela en el repo que la contiene. La
+ * salida de `scm:status` y `scm:commit` dice en qué repo cae cada ruta y qué
+ * commit hizo cada uno, en vez de ocultar que se tocaron otros repos.
+ */
+test("none con repos anidados: scm:status agrupa lo sin congelar por repo y scm:commit dice el commit de cada uno", async (t) => {
+  const root = await installation(t, "none");
+  await write(root, "README.md", "raíz cambiada\n");
+  await write(root, "auth/nuevo.go", "nuevo\n");
+  await write(root, "servicios/billing/app.py", "billing cambiado\n");
+  const status = await scmStatus({ project: root });
+  assert.deepEqual(status.changed, ["README.md", "auth/nuevo.go", "servicios/billing/app.py"]);
+  assert.deepEqual(status.repositories, [
+    { path: ".", provider: "none", changed: ["README.md"] },
+    { path: "auth", provider: "git", changed: ["auth/nuevo.go"] },
+    { path: "servicios/billing", provider: "git", changed: ["servicios/billing/app.py"] },
+  ]);
+
+  const frozen = await scmCommit({ project: root, paths: ["servicios/billing/app.py", "README.md", "auth/nuevo.go"], summary: "feat: tres repos" });
+  assert.deepEqual(frozen.commits.map(({ repository, paths }) => [repository, paths]),
+    [[".", ["README.md"]], ["auth", ["auth/nuevo.go"]], ["servicios/billing", ["servicios/billing/app.py"]]]);
+  assert.equal(frozen.commits[0].sha, resolveSnapshot(root, "HEAD").id);
+  assert.equal(frozen.commits[1].sha, run(join(root, "auth"), ["rev-parse", "HEAD"]));
+  assert.equal(frozen.commits[2].sha, run(join(root, "servicios", "billing"), ["rev-parse", "HEAD"]));
+  assert.equal(frozen.head, scmFor(root).headId());
+
+  await write(root, "auth/otro.go", "otro\n");
+  assert.deepEqual((await scmStatus({ project: root })).repositories, [{ path: "auth", provider: "git", changed: ["auth/otro.go"] }],
+    "sólo los repos con algo sin congelar");
+});
+
+test("scm:commit que un repo rechaza dice cuál y lo que ya quedó congelado en los anteriores", async (t) => {
+  const root = await installation(t, "none");
+  await write(root, "auth/nuevo.go", "nuevo\n");
+  await write(root, "servicios/billing/app.py", "billing cambiado\n");
+  await write(root, "servicios/billing/.git/hooks/pre-commit", "#!/bin/sh\necho rechazado por billing >&2\nexit 1\n");
+  run(join(root, "servicios", "billing"), ["config", "core.hooksPath", ".git/hooks"]);
+  await chmod(join(root, "servicios", "billing", ".git", "hooks", "pre-commit"), 0o755);
+  await assert.rejects(scmCommit({ project: root, paths: ["auth/nuevo.go", "servicios/billing/app.py"], summary: "feat: dos" }),
+    /SCM-COMMIT-REJECTED: servicios\/billing: git commit: .*rechazado por billing.*ya congelado: auth [0-9a-f]{12} \(auth\/nuevo\.go\)/s);
+});
+
+test("un solo repo: scm:status y scm:commit conservan su forma", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "nilo-scm-path-forma-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await write(root, ".Nilo/config.json", `${JSON.stringify({ scm: { provider: "none" } })}\n`);
+  await write(root, "a.js", "a\n");
+  await createBaseSnapshot(root);
+  await write(root, "a.js", "a cambiado\n");
+  const status = await scmStatus({ project: root });
+  assert.deepEqual(Object.keys(status).sort(), ["changed", "head", "provider"]);
+  const frozen = await scmCommit({ project: root, paths: ["a.js"], summary: "feat: a" });
+  assert.deepEqual(Object.keys(frozen).sort(), ["head", "paths", "provider"]);
 });
 
 test("sin repos anidados, la revisión es la del repo de la raíz, como siempre", async (t) => {

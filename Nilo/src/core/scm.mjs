@@ -342,6 +342,8 @@ function workspaceProvider(root, repositories) {
     root,
     /** Los repos de la instalación: su ruta y su proveedor. */
     repositories: () => repositories.map((repository) => ({ path: label(repository), provider: repository.provider.name })),
+    /** La ruta del repo que contiene `path` (`.` la raíz), como la nombra `repositories`. */
+    repositoryOf: (path) => label(repositoryOf(path)),
     available: () => own.provider.available(),
     headId: () => compose(repositories.map(({ provider }) => provider.headId())),
     candidate: (revision = "HEAD") => {

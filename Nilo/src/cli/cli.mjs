@@ -77,9 +77,11 @@ Uso:
     Cambia el control de versiones del proyecto. none toma la instantanea base de lo que hay, salvo lo que
     reservan las units en marcha, que cuenta como cambio suyo; git exige que la raiz sea la de un repositorio.
   nilo scm:status [--project PATH]
-    El control de versiones, su cabeza (commit o instantanea) y lo que esta sin congelar fuera de .Nilo.
+    El control de versiones, su cabeza (commit o instantanea) y lo que esta sin congelar fuera de .Nilo;
+    con repos anidados, agrupado por el repo que contiene cada ruta y su proveedor (repositories).
   nilo scm:commit --path PATH [--path PATH] --summary TEXT [--project PATH]
-    Congela esas rutas tal como estan, y solo ellas: un commit con git, una instantanea sin el.
+    Congela esas rutas tal como estan, y solo ellas, cada una en el repo que la contiene: un commit por repo
+    git y una instantanea en la raiz sin git. Con repos anidados, commits dice que commit hizo cada repo.
   nilo doctor [--project PATH]
   nilo validate [--project PATH] [--scope global-health|integrity]
   nilo agents:integration [--project PATH] [--apply] [--remove]
