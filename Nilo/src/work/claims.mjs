@@ -13,7 +13,7 @@ import { auditorIndependence, runAwaitsAudit } from "#work/candidate";
 import { activeTestAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { ROLE_IDS, retiredRoleError } from "#agents/roles";
-import { claimWrites, liveReservations, reservationOverlaps, settleReservation } from "#work/reservations";
+import { claimWrites, retainingReservation, settleReservation } from "#work/reservations";
 import { blockOf, readBlock } from "#work/blocks";
 import { placeCommand } from "#work/unit-placement";
 import { blockAuditState, blockAwaitsDiagnosis } from "#work/block-state";
@@ -267,9 +267,10 @@ async function admitClaim(root, paths, active, { id, owner, role, activeTest = n
   }
   // Quien va a escribir no puede pisar la reserva viva de otra unit (L1, 9.0.0):
   // su write-set y sus extensiones, también la de una unit que ya entregó y
-  // espera auditoría sin claim. El debugger de un bloque sólo diagnostica su suite.
+  // espera auditoría sin claim, salvo la de una hermana de su bloque
+  // (`retainingReservation`). El debugger de un bloque sólo diagnostica su suite.
   if (!blockDiagnosis && claimWrites({ role, write_set: effectiveWriteSet }, item)) {
-    const reserved = (await liveReservations(root)).find((entry) => entry.unit_id !== id && reservationOverlaps(entry, effectiveWriteSet));
+    const reserved = await retainingReservation(root, item, effectiveWriteSet);
     if (reserved) {
       throw new Error(`RESERVATION-CONFLICT: el write-set de ${id} pisa la reserva viva de ${reserved.unit_id} `
         + `(${reserved.holder ? `${reserved.holder.owner}, ${reserved.holder.role}` : `${reserved.status}, con su entrega en el árbol`}); `

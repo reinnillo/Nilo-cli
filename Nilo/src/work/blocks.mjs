@@ -54,6 +54,32 @@ export async function blockOf(root, unitId) {
   return blockContaining(root, initiativeId, unitId);
 }
 
+/**
+ * ¿Construye una unit sobre la entrega de la otra? Sí, si las dos son de código
+ * y del mismo bloque (21.1.0, #90): una unit de código sólo se cierra con el
+ * PASS de su bloque, y el bloque no se audita hasta que entregan todas, así que
+ * lo que una entregó es la base de sus hermanas y el bloque las juzga juntas.
+ * Es la única fuente de la regla: la dependencia se cumple con la entrega
+ * (`dependencyResolver`) y la reserva sin titular no retiene
+ * (`retainingReservation`). Hasta 21.1.0 sólo la conocía la dependencia, y la
+ * reserva de la entregada retenía a la hermana que debía entregar para cerrarla.
+ *
+ * Devuelve el predicado `(left, right)`, sobre units `{ id, kind }`, que
+ * recuerda el bloque de cada unit que lee.
+ */
+export function blockSiblings(root) {
+  const refs = new Map();
+  const refOf = async (id) => {
+    if (!refs.has(id)) refs.set(id, (await blockOf(root, id))?.ref ?? null);
+    return refs.get(id);
+  };
+  return async (left, right) => {
+    if (left?.kind !== "code" || right?.kind !== "code" || left.id === right.id) return false;
+    const block = await refOf(left.id);
+    return block !== null && block === await refOf(right.id);
+  };
+}
+
 /** El bloque de una referencia; `BLOCK-UNKNOWN` si su initiative no lo tiene. */
 export async function readBlock(root, ref) {
   const { initiative_id: initiativeId, block_id: blockId } = parseBlockRef(ref);

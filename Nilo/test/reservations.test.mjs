@@ -177,8 +177,12 @@ test("L1: una unit entregada conserva su reserva sin claim, y ni el gate ni un c
   assert.match(pisada.reason, /reserva de UNIT-DONE \(nadie ahora: está AWAITING_AUDIT/);
   // El auditor no escribe: toma el bloque de la unit entregada sin chocar con nada (U1, 9.0.0).
   await claimBlock({ project: root, block: (await blockOf(root, UNIT)).ref, owner: "aud-unit", role: "auditor", ttlSeconds: 900 });
-  // Una unit cuyo write-set pisa la reserva viva, o una extensión de otra, espera.
-  await addAuthorizedWorkItem({ ...unidad("UNIT-SOLAPA", "src"), project: root });
+  // Una unit de otro bloque cuyo write-set pisa la reserva viva, o una extensión de otra, espera. Una
+  // hermana de su bloque construiría sobre la entrega (21.1.0, #90: block-dependencies.test.mjs).
+  const suyo = await blockOf(root, UNIT);
+  await addAuthorizedWorkItem({ ...unidad("UNIT-SOLAPA", "src"), project: root, initiativeId: suyo.initiative_id,
+    phase: suyo.path.split("/")[0], blockTitle: "Otro bloque sobre src", blockScope: ["src/**"] });
+  assert.notEqual((await blockOf(root, "UNIT-SOLAPA")).ref, suyo.ref);
   await assert.rejects(() => claimWorkItem({ project: root, id: "UNIT-SOLAPA", owner: "dev-solapa", role: "developer", ttlSeconds: 900 }),
     /RESERVATION-CONFLICT: el write-set de UNIT-SOLAPA pisa la reserva viva de UNIT-DONE/);
   await addAuthorizedWorkItem({ ...unidad("UNIT-DOCS", "docs"), project: root });

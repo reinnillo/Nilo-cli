@@ -15,6 +15,7 @@ import { UI_ROLE } from "#agents/roles";
 import { DELIVERED_STATUSES, isClosed, isOpenStatus } from "#work/unit-states";
 import { unitLocation } from "#work/unit-storage";
 import { locateUnitInTree, readInitiativeTree } from "#work/unit-placement";
+import { blockSiblings } from "#work/blocks";
 
 /**
  * La reserva de una unit (9.0.0): las rutas que son suyas mientras trabaja.
@@ -138,8 +139,26 @@ export async function liveReservation(root, item, claims = null) {
   if (!writer && !delivered(item, run)) return null;
   const reservation = await unitReservation(root, item.id, run ? candidateWritePaths(run) : item.write_set ?? []);
   if (!reservation.patterns.length) return null;
-  return { ...reservation, status: item.status, forbidden_paths: run?.unit?.scope?.forbidden_paths ?? [],
+  return { ...reservation, kind: item.kind ?? null, status: item.status, forbidden_paths: run?.unit?.scope?.forbidden_paths ?? [],
     holder: writer ? { owner: writer.owner, role: writer.role, claim_id: writer.claim_id, agent_id: writer.agent_id ?? null } : null };
+}
+
+/**
+ * La reserva viva que retiene a `item` si escribe `writeSet`, o `null` (L1,
+ * 9.0.0): la de otra unit que su write-set pisa. No retiene la de una hermana
+ * del bloque (`blockSiblings`) que entregó y nadie trabaja ahora (21.1.0, #90):
+ * `item` construye sobre esa entrega, que sólo se cierra con el PASS del bloque
+ * que las juzga juntas. Con titular sí retiene: dos escritores no comparten
+ * fichero. `claim` y el lote la preguntan aquí; `reservations` son las vivas, si
+ * ya se leyeron, y `siblings` el predicado del bloque, si ya se tiene.
+ */
+export async function retainingReservation(root, item, writeSet, { reservations = null, siblings = blockSiblings(root) } = {}) {
+  for (const entry of reservations ?? await liveReservations(root)) {
+    if (entry.unit_id === item.id || !reservationOverlaps(entry, writeSet)) continue;
+    if (entry.holder === null && await siblings({ id: entry.unit_id, kind: entry.kind }, item)) continue;
+    return entry;
+  }
+  return null;
 }
 
 /** Las units que el subagente `agentId` trabaja con un claim de escritura ligado a él. */

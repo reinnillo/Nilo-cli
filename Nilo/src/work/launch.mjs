@@ -2,9 +2,10 @@ import { readJson } from "#core/json";
 import { harnessPaths } from "#core/paths";
 import { unitFile } from "#work/unit-ref";
 import { unitPosition } from "#work/unit-placement";
-import { liveReservations, reservationOverlaps } from "#work/reservations";
+import { liveReservations, reservationOverlaps, retainingReservation } from "#work/reservations";
 import { isOpenStatus } from "#work/unit-states";
 import { dependencyResolver } from "#work/dependency-graph";
+import { blockSiblings } from "#work/blocks";
 
 /**
  * El lote lanzable (L4, 9.0.0): las units que el orchestrator puede delegar a
@@ -17,9 +18,10 @@ import { dependencyResolver } from "#work/dependency-graph";
  * ella entran las units
  * `READY` sin claim cuyas dependencias se cumplen (`dependencyResolver`: en
  * `DONE` o, dentro de su bloque, entregadas), que el Human-Gate no
- * retiene y cuyo write-set no pisa ninguna reserva viva ni la de otra unit ya
- * elegida. La elección es voraz en orden del árbol: dos units que se pisan
- * nunca salen juntas, y la segunda espera a que la primera se cierre.
+ * retiene y cuyo write-set no pisa ninguna reserva viva que la retenga
+ * (`retainingReservation`) ni la de otra unit ya elegida. La elección es voraz
+ * en orden del árbol: dos units que se pisan nunca salen juntas, y la segunda
+ * espera a que la primera se cierre o, si es su hermana del bloque, entregue.
  *
  * `items` son las units del proyecto, `order` su rango en el árbol
  * (`workTreeOrder`), `initiativeOf` su initiative, `claims` los claims vivos,
@@ -41,6 +43,7 @@ export async function launchBatch(root, { initiative, items, order, initiativeOf
   const dependency = dependencyResolver(root, { units: items });
   const claimed = new Set(claims.filter((claim) => !claim.expired).map((claim) => claim.work_item_id));
   const reservations = await liveReservations(root);
+  const siblings = blockSiblings(root);
   const units = [];
   const waiting = [];
   for (const item of own.filter((entry) => !phases.has(entry.id) && entry.status === "READY" && !claimed.has(entry.id))) {
@@ -53,7 +56,7 @@ export async function launchBatch(root, { initiative, items, order, initiativeOf
     if (outside.has(item.id)) { waiting.push({ unit: item.id, reason: "write-outside-project", detail: outside.get(item.id) }); continue; }
     if (holds.has(item.id)) { waiting.push({ unit: item.id, reason: "human-gate", questions: holds.get(item.id) }); continue; }
     const writeSet = item.write_set ?? [];
-    const reserved = reservations.find((entry) => entry.unit_id !== item.id && reservationOverlaps(entry, writeSet));
+    const reserved = await retainingReservation(root, item, writeSet, { reservations, siblings });
     if (reserved) { waiting.push({ unit: item.id, reason: "reservation", with: reserved.unit_id }); continue; }
     const sibling = units.find((entry) => reservationOverlaps({ patterns: entry.write_set }, writeSet));
     if (sibling) { waiting.push({ unit: item.id, reason: "reservation", with: sibling.unit }); continue; }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
@@ -39,23 +39,27 @@ const REASON = "La unit se construye sobre lo que entrega su hermana";
 const DESARROLLO = { phaseTitle: "Construcción", phaseKind: "desarrollo", phaseDeliverable: "Los helpers construidos",
   phaseExitCriteria: "Sus units están en DONE" };
 
-function codeUnit(letra) {
+function codeUnit(letra, comparte = []) {
   const area = `src/${letra}/**`;
   return { ...CODE_UNIT, title: `Construir el helper ${letra}`,
-    scope: { read_paths: ["src/**"], write_paths: [area], forbidden_paths: [], max_files_changed: 5 },
+    scope: { read_paths: ["src/**"], write_paths: [area, ...comparte], forbidden_paths: [], max_files_changed: 5 },
     implementation_guidance: { ...CODE_UNIT.implementation_guidance, references: [`src/${letra}/base.mjs`] } };
 }
 
 /**
  * Un proyecto git con `bloques` (listas de letras, una unit de código por letra)
  * en una fase, y `depende` (`letra → letras`) escrito con `work:update`, como lo
- * haría el planner. Devuelve las units por letra y la referencia de cada bloque.
+ * haría el planner. `comparten` (`letra → patrones`) suma rutas al write-set de
+ * esa unit, para que se pise con otra. Devuelve las units por letra y la
+ * referencia de cada bloque.
  */
-async function proyecto(t, name, { bloques = [["a", "b", "c"]], depende = {} } = {}) {
+async function proyecto(t, name, { bloques = [["a", "b", "c"]], depende = {}, comparten = {} } = {}) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-block-deps-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, name);
   for (const letra of bloques.flat()) await mkdir(join(created, "src", letra), { recursive: true });
+  await mkdir(join(created, "src", "comun"), { recursive: true });
+  await writeFile(join(created, "src", "comun", "runner.mjs"), "export const pasos = [];\n", "utf8");
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Bloque con dependencias" }), { baseline: false });
   const configPath = join(created, ".Nilo", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
@@ -70,7 +74,7 @@ async function proyecto(t, name, { bloques = [["a", "b", "c"]], depende = {} } =
       const placement = index > 0 ? { phase: "P-000", block }
         : numero === 0 ? { ...DESARROLLO, blockTitle: "Helpers del bloque", blockScope: ["src/**"] }
           : { phase: "P-000", blockTitle: `Helpers del bloque ${numero}`, blockScope: ["src/**"] };
-      const spec = codeUnit(letra);
+      const spec = codeUnit(letra, comparten[letra]);
       const item = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, goal: `Construir el helper ${letra} de forma verificable`,
         kind: "code", risk: "medium", readSet: spec.scope.read_paths, writeSet: spec.scope.write_paths, acceptance: spec.acceptance.checks,
         tests: [spec.acceptance.test_command], codeUnit: spec, assignedRole: "developer", ...placement });
@@ -85,19 +89,24 @@ async function proyecto(t, name, { bloques = [["a", "b", "c"]], depende = {} } =
   return { root, unit, blocks: refs };
 }
 
+const RUNNER = "src/comun/runner.mjs";
 const relink = (root, id, dependsOn) => updateAuthorizedUnit({ project: root, id, spec: { depends_on: dependsOn }, reason: REASON });
 const rutaDe = (unit, id) => `src/${Object.keys(unit).find((letra) => unit[letra] === id)}/helper.mjs`;
 
-/** El developer de la unit la reclama (abre el run en la primera ronda), escribe en su write-set sin commitear y registra la entrega. */
-async function entregar(root, unit, id, { contenido = 1 } = {}) {
+/**
+ * El developer de la unit la reclama (abre el run en la primera ronda), escribe en su write-set sin commitear y registra la entrega.
+ * Con `comun`, además añade una línea suya a `src/comun/runner.mjs`, el fichero que se pisa con sus hermanas.
+ */
+async function entregar(root, unit, id, { contenido = 1, comun = false } = {}) {
   const developer = `dev-${id.slice(-5)}`;
   if (!(await exists(unitFile(harnessPaths(root).codeRuns, id)))) await startCodeRun({ project: root, workItemId: id });
   const claim = await reclamar(root, id, developer);
   const path = rutaDe(unit, id);
   await writeFile(join(root, path), `export const helper = ${contenido};\n`, "utf8");
+  if (comun) await appendFile(join(root, RUNNER), `pasos.push(${JSON.stringify(`${id}-${contenido}`)});\n`, "utf8");
   return recordDeveloperRound({ project: root, id, agentId: developer, claimId: claim.claim_id,
     delegationId: await delegar(root, developer, "developer", id),
-    response: { summary: `Construido ${path}`, files_changed: [path], assumptions: [],
+    response: { summary: `Construido ${path}`, files_changed: comun ? [path, RUNNER] : [path], assumptions: [],
       direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
 }
 
@@ -290,3 +299,93 @@ test("un ciclo dentro del bloque se rechaza sin escribir", async (t) => {
   assert.deepEqual((await getWorkItem(root, a)).item.depends_on, []);
 });
 
+
+/**
+ * Hermanas del bloque que se pisan (21.1.0, #90). La reserva de una unit que
+ * entregó la protege de otro trabajo hasta que se cierra, y una unit de código
+ * sólo se cierra con el PASS de su bloque, que espera a que entreguen todas: si
+ * la reserva retuviera a una hermana del bloque, cada una esperaría a la otra.
+ * Dentro del bloque, la reserva sin titular de una hermana entregada no retiene;
+ * con titular, dos escritores no comparten fichero; entre bloques, sí retiene.
+ */
+const pisaRunner = (letras, patron = RUNNER) => Object.fromEntries(letras.map((letra) => [letra, [patron]]));
+const lanzadas = async (root) => (await lanzables(root)).units.map((entry) => entry.unit);
+const esperando = async (root, id) => (await lanzables(root)).waiting.find((entry) => entry.unit === id) ?? null;
+
+async function cerrarBloque(root, block, ids) {
+  const auditado = await auditar(root, block);
+  assert.deepEqual([auditado.verdict, auditado.culprits], ["PASS", []], JSON.stringify(auditado.units));
+  for (const id of ids) assert.equal(await estado(root, id), "DONE");
+  assert.equal(gitIn(root, ["status", "--porcelain", "--", "src"]), "", "el bloque commitea todo lo que entregaron sus units");
+  return auditado;
+}
+
+for (const [caso, comparten] of [["la misma ruta", pisaRunner(["a", "b"])],
+  ["un patrón que cubre la ruta de la otra", { a: ["src/comun/**"], b: [RUNNER] }]]) {
+  test(`una hermana que depende de otra y pisa su write-set (${caso}) construye sobre su entrega: claim, lote y next la admiten y el bloque juzga las dos`, async (t) => {
+    const { root, unit, blocks: [block] } = await proyecto(t, `pisa-${comparten.a[0].length}`, { bloques: [["a", "b"]], depende: { b: ["a"] }, comparten });
+    const { a, b } = unit;
+    await startAgentSession({ project: root, provider: "claude", workItemId: a });
+    await entregar(root, unit, a, { comun: true });
+    assert.equal(await estado(root, a), "AWAITING_AUDIT");
+    assert.deepEqual(await lanzadas(root), [b], "next lanza a la hermana que construye sobre la entrega");
+    await assert.rejects(claimBlock({ project: root, block, owner: AUDITOR, role: "auditor" }), /BLOCK-CLAIM-REFUSED/, "el bloque aún no está completo");
+    await entregar(root, unit, b, { comun: true });
+    await cerrarBloque(root, block, [a, b]);
+    const runner = await readFile(join(root, RUNNER), "utf8");
+    assert.ok(runner.indexOf(`${a}-1`) >= 0 && runner.indexOf(`${b}-1`) > runner.indexOf(`${a}-1`), `el árbol del bloque lleva las dos entregas: ${runner}`);
+  });
+}
+
+test("una cadena a → b → c que pisa la misma ruta avanza entrega a entrega hasta la auditoría del bloque", async (t) => {
+  const { root, unit, blocks: [block] } = await proyecto(t, "pisa-cadena", { depende: { b: ["a"], c: ["b"] }, comparten: pisaRunner(["a", "b", "c"]) });
+  const { a, b, c } = unit;
+  await startAgentSession({ project: root, provider: "claude", workItemId: a });
+  await entregar(root, unit, a, { comun: true });
+  assert.deepEqual(await lanzadas(root), [b]);
+  await entregar(root, unit, b, { comun: true });
+  assert.deepEqual(await lanzadas(root), [c], "c construye sobre b y, a través de ella, sobre a");
+  await entregar(root, unit, c, { comun: true });
+  await cerrarBloque(root, block, [a, b, c]);
+});
+
+test("tras un FAIL, la culpable vuelve a escribir la ruta que comparte con la hermana que ya construyó sobre ella", async (t) => {
+  const { root, unit, blocks: [block] } = await proyecto(t, "pisa-fail", { bloques: [["a", "b"]], depende: { b: ["a"] }, comparten: pisaRunner(["a", "b"]) });
+  const { a, b } = unit;
+  await entregar(root, unit, a, { comun: true });
+  await entregar(root, unit, b, { comun: true });
+  const primera = await auditar(root, block, { fallan: [a] });
+  assert.deepEqual([primera.verdict, primera.culprits], ["FAIL", [a]]);
+  assert.equal((await readCodeRun(root, b)).state, "AUDITING", "b espera a juzgarse con la corrección de a");
+  assert.deepEqual(await lanzadas(root), [a], "la reserva de b, que espera sin titular, no retiene a la culpable");
+  await entregar(root, unit, a, { contenido: 2, comun: true });
+  await cerrarBloque(root, block, [a, b]);
+});
+
+test("hermanas del bloque sin dependencia que se pisan no escriben a la vez, y la segunda construye sobre la entrega de la primera", async (t) => {
+  const { root, unit, blocks: [block] } = await proyecto(t, "pisa-hermanas", { bloques: [["a", "b"]], comparten: pisaRunner(["a", "b"]) });
+  const { a, b } = unit;
+  await startAgentSession({ project: root, provider: "claude", workItemId: a });
+  assert.deepEqual(await lanzadas(root), [a]);
+  assert.deepEqual(await esperando(root, b), { unit: b, reason: "reservation", with: a });
+  await startCodeRun({ project: root, workItemId: a });
+  await reclamar(root, a);
+  await startCodeRun({ project: root, workItemId: b });
+  await assert.rejects(reclamar(root, b), new RegExp(`RESERVATION-CONFLICT: el write-set de ${b} pisa la reserva viva de ${a}`),
+    "con su developer trabajándola, la reserva de a retiene");
+  assert.deepEqual(await esperando(root, b), { unit: b, reason: "reservation", with: a });
+  await rm(unitFile(harnessPaths(root).claims, a));
+  await entregar(root, unit, a, { comun: true });
+  assert.deepEqual(await lanzadas(root), [b]);
+  await entregar(root, unit, b, { comun: true });
+  await cerrarBloque(root, block, [a, b]);
+});
+
+test("la misma pareja en bloques distintos sigue chocando: la entrega de otro bloque no es una base sobre la que construir", async (t) => {
+  const { root, unit } = await proyecto(t, "pisa-bloques", { bloques: [["a", "b"], ["c"]], comparten: pisaRunner(["a", "c"]) });
+  const { a, c } = unit;
+  await entregar(root, unit, a, { comun: true });
+  await startCodeRun({ project: root, workItemId: c });
+  await assert.rejects(reclamar(root, c), new RegExp(`RESERVATION-CONFLICT: el write-set de ${c} pisa la reserva viva de ${a}`));
+  assert.ok(!(await lanzadas(root)).includes(c));
+});

@@ -1,6 +1,6 @@
 import { isClosed, satisfiesDependency } from "#work/unit-states";
 import { unitLocation } from "#work/unit-storage";
-import { blockOf } from "#work/blocks";
+import { blockSiblings } from "#work/blocks";
 import { codeRunDeliveries, readUnitCodeRun, runAwaitsAudit } from "#work/candidate";
 
 /**
@@ -58,19 +58,10 @@ function unitVerdict(ref, status) {
  */
 export function dependencyResolver(root, { units = [] } = {}) {
   const known = new Map(units.map((unit) => [unit.id, unit]));
-  const blocks = new Map();
-  const blockRefOf = async (id) => {
-    if (!blocks.has(id)) blocks.set(id, (await blockOf(root, id))?.ref ?? null);
-    return blocks.get(id);
-  };
-  const sameBlock = async (item, dependent) => {
-    const block = await blockRefOf(dependent.id);
-    return block !== null && block === await blockRefOf(item.id);
-  };
-  // La regla del bloque: las dos de código, en el mismo bloque, y la dependencia entregada esperando su
-  // auditoría o la hermana ya construida sobre ella.
-  const deliveredInBlock = async (item, dependent) => dependent?.kind === "code" && item.kind === "code"
-    && await sameBlock(item, dependent)
+  const siblings = blockSiblings(root);
+  // La regla del bloque (`blockSiblings`), con la dependencia entregada esperando su auditoría o la hermana
+  // ya construida sobre ella.
+  const deliveredInBlock = async (item, dependent) => await siblings(item, dependent)
     && (await runAwaitsAudit(root, item) || codeRunDeliveries(await readUnitCodeRun(root, dependent.id)).length > 0);
   return async (ref, dependent = null) => {
     if (!known.has(ref)) known.set(ref, (await unitLocation(root, ref, { archived: true }))?.item ?? null);
