@@ -1,4 +1,4 @@
-# Nilo 20.1.0
+# Nilo 20.2.0
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 
@@ -336,6 +336,10 @@ run. Los ficheros de entrada se nombran como en cualquier CLI y una unit sin `ri
 bloque se juzga en un árbol aparte, sin el trabajo a medias de otras units, y una falla `preexisting` se cita desde
 otro bloque sin otro debugger. UI/UX con riesgo `low` va en Sonnet, como mucho 4 subagentes Opus viven a la vez y
 todos esperan sus comandos en primer plano.
+
+20.2.0 guarda la identidad privada del propietario en el perfil del proyecto, permite actualizarla por lote y
+la muestra en la vista local. Git debe ignorar el perfil y no rastrearlo; los agentes reciben sólo nombre y alias,
+y feedback protege los valores conocidos del perfil al publicar informes y comentarios.
 
 ## Distribución privada y actualizaciones
 

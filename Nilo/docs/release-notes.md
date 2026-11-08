@@ -1,5 +1,21 @@
 # Notas de release
 
+## 20.2.0
+
+El perfil privado `.Nilo/OWNER.md` guarda la identidad del propietario del proyecto: nombre, correo, teléfono,
+organización, rol, ubicación, zona horaria y redes. Sus datos prevalecen sobre los del perfil de usuario. Antes
+de escribir datos personales, Nilo comprueba que Git ignore el archivo y no lo rastree, también cuando el proyecto
+usa instantáneas; los perfiles confirmados de la versión anterior siguen válidos.
+
+`owner:set --scope project --from FILE --apply` valida y aplica un objeto JSON completo, sin escribir nada ante
+errores o deriva. Sin `--apply` muestra una vista previa. `owner:show` agrupa identidad, contacto y redes; `init`
+crea los campos vacíos y `upgrade` conserva el perfil confirmado.
+
+El contexto de agentes recibe sólo nombre y alias válidos, y `nilo view` muestra el perfil localmente. El
+orchestrator pregunta una sola vez si el perfil está vacío y registra la decisión de omitirlo. `harness:feedback`
+rechaza adjuntar el perfil y oculta sus valores conocidos en informes, capturas y comentarios; si no puede leer el
+perfil, no publica el informe.
+
 ## 20.1.0
 
 Lo que una sesión real pagó de más (#92). Un informe de costo de 9 units, 16
