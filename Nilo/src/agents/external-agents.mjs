@@ -197,6 +197,7 @@ function superviseRun(root, record) {
   let child = null;
   let queue = Promise.resolve();
   let stopped = false;
+  let interrupting = null;
   const write = (patch) => {
     current = { ...current, ...patch };
     const snapshot = current;
@@ -205,19 +206,23 @@ function superviseRun(root, record) {
   };
   const timer = setInterval(() => { if (!stopped) write({ heartbeat_at: new Date().toISOString() }); }, HEARTBEAT_MS);
   timer.unref?.();
-  const onSignal = async (signal) => {
+  const onSignal = (signal) => {
     if (stopped) return;
     stopped = true;
     clearInterval(timer);
-    if (child) await killTree(child);
-    const at = new Date().toISOString();
-    await write({ status: "INTERRUPTED", finished_at: at, interrupted: { by: "signal", signal, at } });
-    process.exit(signal === "SIGINT" ? 130 : 143);
+    interrupting = (async () => {
+      if (child) await killTree(child);
+      const at = new Date().toISOString();
+      await write({ status: "INTERRUPTED", finished_at: at, interrupted: { by: "signal", signal, at } });
+      process.exit(signal === "SIGINT" ? 130 : 143);
+    })();
   };
   for (const signal of RUNNER_SIGNALS) process.on(signal, onSignal);
   return {
     attach(spawned) { child = spawned; if (spawned.pid) write({ child_pid: spawned.pid }); },
     async stop() {
+      // Matar el árbol hace terminar a la CLI: el final lo escribe el manejador de la señal, no quien esperaba a la CLI.
+      if (interrupting) await interrupting;
       stopped = true;
       clearInterval(timer);
       for (const signal of RUNNER_SIGNALS) process.off(signal, onSignal);
