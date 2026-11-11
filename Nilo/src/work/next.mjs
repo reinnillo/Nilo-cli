@@ -40,6 +40,7 @@ import { contextVerdict, measureSessionContext } from "#agents/session-context";
 import { agentIntegrationStatus } from "#agents/hooks";
 import { openView } from "#runtime/view-registry";
 import { externalInput, externalNeedStep } from "#agents/external-need";
+import { markStaleRuns } from "#agents/external-runs";
 
 /**
  * La única respuesta a "¿qué toca ahora?", en un payload que cabe en un turno.
@@ -1060,6 +1061,8 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   }
   const items = await listWorkItems(root);
   const claims = await listClaims(root);
+  // Un run externo que perdió a quien lo lanzó lo marca el primer lector (K2, 21.3.0): lo que sigue lo lee ya cortado.
+  const interruptedRuns = await markStaleRuns(root, { detectedBy: "next" });
   // En orden del árbol: fase, bloque y unit por su número (7.0.0). Una
   // unit fuera de todo árbol va detrás, por su id.
   const order = await workTreeOrder(root);
@@ -1251,6 +1254,8 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     ...(restructure.length ? { restructure } : {}),
     ...(external.size ? { external_needs: [...external].map(([unit, need]) => pruneEmpty({ unit, state: need.state, provider: need.provider,
       questions: need.questions, why: need.why ?? need.step?.why, guide: "external-agents" })) } : {}),
+    ...(interruptedRuns.length ? { external_interrupted: interruptedRuns.map((run) => pruneEmpty({ run: run.run_id, provider: run.provider,
+      unit: run.work_item_id, orphan_pid: run.interrupted.orphan_pid })) } : {}),
     ...explorationPayload(exploration),
     ...(memory ? { memory: (({ step: _step, ...proposal }) => proposal)(memory) } : {}),
     ...(launch ? { launch } : {}),

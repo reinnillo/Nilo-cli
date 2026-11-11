@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join, relative, sep } from "node:path";
 import { readJson } from "#core/json";
 import { cliInputPath, exists, resolveProject } from "#core/paths";
 import { agentPaths } from "#agents/delegation-store";
-import { externalRunDirectory, externalRunPath, newExternalRunId, writeExternalRun } from "#agents/external-runs";
+import { HEARTBEAT_MS, externalRunDirectory, externalRunPath, listExternalRuns, markStaleRuns, newExternalRunId, writeExternalRun } from "#agents/external-runs";
 import { sessionInitiative } from "#agents/agents";
 import { EXTERNAL_ENV, EXTERNAL_MARKER } from "#agents/roles";
 import { EXTERNAL_CAPABILITIES, capabilityAccess } from "#agents/external-capabilities";
@@ -165,13 +166,65 @@ export function runCli(command, args, { cwd, env = process.env, input = "", time
   });
 }
 
+/** Mata la CLI y sus descendientes; resuelve cuando ya no viven (en Windows, cuando taskkill termina). */
 function killTree(child) {
-  if (!child.pid) return;
+  if (!child.pid) return Promise.resolve();
   if (process.platform === "win32") {
-    spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => child.kill());
-    return;
+    return new Promise((done) => {
+      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" })
+        .on("error", () => { child.kill(); done(); }).on("exit", () => done());
+    });
   }
   try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
+  return Promise.resolve();
+}
+
+/** Las señales con que muere quien lanza un run: Ctrl+C, la terminación, la consola o la sesión que se cierra (y Ctrl+Break en Windows). */
+const RUNNER_SIGNALS = Object.freeze(["SIGINT", "SIGTERM", "SIGHUP", ...(process.platform === "win32" ? ["SIGBREAK"] : [])]);
+
+/**
+ * Quien lanza un run lo vigila mientras dura (K2, 21.3.0): lo reescribe con un
+ * latido, guarda el pid de la CLI y, si recibe una señal que lo mata, mata
+ * antes el árbol de la CLI y registra `INTERRUPTED`. Si muere sin poder hacerlo
+ * (`kill -9`, `taskkill /F`, un corte de luz), el latido deja de avanzar y el
+ * primer lector lo marca (`markStaleRuns`). Las escrituras van en cola: el
+ * latido nunca pisa el final. Un latido que no se pudo escribir no detiene el
+ * run: queda en el registro (`heartbeat_error`) y, si no vuelve a escribirse,
+ * el lector lo trata como muerto, que es lo prudente.
+ */
+function superviseRun(root, record) {
+  let current = record;
+  let child = null;
+  let queue = Promise.resolve();
+  let stopped = false;
+  const write = (patch) => {
+    current = { ...current, ...patch };
+    const snapshot = current;
+    queue = queue.then(() => writeExternalRun(root, snapshot)).catch((error) => { current = { ...current, heartbeat_error: error.message }; });
+    return queue;
+  };
+  const timer = setInterval(() => { if (!stopped) write({ heartbeat_at: new Date().toISOString() }); }, HEARTBEAT_MS);
+  timer.unref?.();
+  const onSignal = async (signal) => {
+    if (stopped) return;
+    stopped = true;
+    clearInterval(timer);
+    if (child) await killTree(child);
+    const at = new Date().toISOString();
+    await write({ status: "INTERRUPTED", finished_at: at, interrupted: { by: "signal", signal, at } });
+    process.exit(signal === "SIGINT" ? 130 : 143);
+  };
+  for (const signal of RUNNER_SIGNALS) process.on(signal, onSignal);
+  return {
+    attach(spawned) { child = spawned; if (spawned.pid) write({ child_pid: spawned.pid }); },
+    async stop() {
+      stopped = true;
+      clearInterval(timer);
+      for (const signal of RUNNER_SIGNALS) process.off(signal, onSignal);
+      await queue;
+      return current;
+    },
+  };
 }
 
 /**
@@ -243,6 +296,7 @@ export async function listExternalAgents({ project = ".", sessionId, initiative,
   const root = await resolveProject(project);
   const session = sessionId === undefined ? null : await orchestratorSession(root, sessionId);
   const gate = initiative === undefined ? null : await readHumanGate(root, initiative);
+  const interrupted = await markStaleRuns(root, { detectedBy: "external:list" });
   const detected = await Promise.all(EXTERNAL_PROVIDERS.map((provider) => detectExternalAgent(provider, { env })));
   const agents = detected.map((observed) => {
     const agent = EXTERNAL_AGENTS[observed.provider];
@@ -252,6 +306,8 @@ export async function listExternalAgents({ project = ".", sessionId, initiative,
       ...(gate ? { consent: consentState(gate, observed.provider) } : {}) };
   });
   return { agents, ...(session ? { session_provider: session.provider } : {}), ...(gate ? { initiative_id: initiative } : {}),
+    ...(interrupted.length ? { interrupted: interrupted.map((run) => ({ run_id: run.run_id, provider: run.provider, work_item_id: run.work_item_id ?? null,
+      ...run.interrupted, why: "quien lo lanzó dejó de latir: el run quedó INTERRUPTED; si queda su CLI viva, su pid es orphan_pid" })) } : {}),
     run: "nilo external:run --session-id ID --initiative ID --provider PROVEEDOR (--task TEXTO | --task-file FICHERO) [--write]" };
 }
 
@@ -432,6 +488,15 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
   const text = unit?.need && task === undefined && taskFile === undefined ? unitTask(unit) : await readTask(root, { task, taskFile });
   const limit = timeoutMinutes(timeoutMin);
   const access = write || (unit?.need && capabilityAccess(unit.need.capability) === "write") ? "write" : "read";
+  // Un run que perdió a quien lo lanzó no cuenta como vivo (K2); uno vivo para la misma unit y proveedor no se duplica.
+  await markStaleRuns(root, { detectedBy: "external:run" });
+  if (unit) {
+    const live = (await listExternalRuns(root, { unit: unit.id, provider })).find((run) => run.status === "RUNNING");
+    if (live) {
+      throw new Error(`EXTERNAL-RUN-IN-PROGRESS: ${unit.id} ya tiene vivo el run ${live.run_id} de ${agent.name} (latido ${live.heartbeat_at ?? live.started_at}); `
+        + "espera a que termine: dos runs del mismo proveedor para la misma unit escribirían lo mismo dos veces");
+    }
+  }
   // Primero lo observado: no se pide al propietario permiso para una CLI que no hay.
   const observed = await detectExternalAgent(provider, { env });
   if (!observed.installed) throw new Error(`EXTERNAL-AGENT-UNAVAILABLE: ${agent.name} no está disponible en esta máquina (${observed.reason}); no se creó ningún run`);
@@ -450,11 +515,15 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
     access, confinement: invocation.confinement, consent: { question_id: consent.question_id, answered_at: consent.answered_at },
     command: [invocation.command, ...invocation.args], cwd: relativeToRoot(root, invocation.cwd) || ".", timeout_minutes: limit,
     task: text, status: "RUNNING", started_at: new Date().toISOString(),
+    runner: { pid: process.pid, host: hostname() }, heartbeat_at: new Date().toISOString(),
   };
   await writeExternalRun(root, record);
 
+  const supervisor = superviseRun(root, record);
   const result = await runCli(invocation.command, invocation.args, { cwd: invocation.cwd, env: { ...env, [EXTERNAL_ENV]: runId },
-    input: externalPrompt({ provider, initiative, root, access, output: invocation.output, task: text }), timeoutMs: limit * 60_000 });
+    input: externalPrompt({ provider, initiative, root, access, output: invocation.output, task: text }), timeoutMs: limit * 60_000,
+    onSpawn: (child) => supervisor.attach(child) });
+  const supervised = await supervisor.stop();
   await writeFile(join(runDirectory, "stdout.log"), result.stdout, "utf8");
   await writeFile(join(runDirectory, "stderr.log"), result.stderr, "utf8");
   // Por qué terminó (K1, 21.3.0): la salida estructurada, el código de salida y, al final, los patrones del catálogo.
@@ -468,7 +537,7 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
   // El mensaje entero queda en su fichero: last-message.md con -o, o el que Nilo escribe del resultado estructurado.
   const messageFile = invocation.lastMessage ?? (structured ? join(runDirectory, "last-message.md") : null);
   if (messageFile && !invocation.lastMessage) await writeFile(messageFile, lastMessage, "utf8");
-  const finished = { ...record, status, exit_code: result.code, error: result.error ?? null, finished_at: new Date().toISOString(),
+  const finished = { ...supervised, status, exit_code: result.code, error: result.error ?? null, finished_at: new Date().toISOString(),
     provider_session: structured?.session_id ?? invocation.providerSession ?? null,
     ...(ending.message ? { ending_message: ending.message } : {}), ...(ending.resets_at !== undefined ? { resets_at: ending.resets_at } : {}),
     last_message_file: messageFile ? relativeToRoot(root, messageFile) : null, produced, ...(!completed && produced.length ? { partial: true } : {}) };

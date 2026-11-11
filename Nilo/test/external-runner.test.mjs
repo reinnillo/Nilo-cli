@@ -1,0 +1,160 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { exists, resolveProject } from "#core/paths";
+import { startAgentSession } from "#agents/agents";
+import { listExternalAgents, runExternalAgent } from "#agents/external-agents";
+import { STALE_AFTER_MS, externalRunPath, markStaleRuns, readExternalRun, writeExternalRun } from "#agents/external-runs";
+import { AUTHORIZE, answerQuestions, requireExternalConsent } from "#work/human-gate";
+import { addWorkItemFromSpec } from "#work/work-items";
+import { asExistingInstallation } from "./support/planning.mjs";
+import { fakeClis } from "./support/fake-cli.mjs";
+
+const PACKAGE = fileURLToPath(new URL("..", import.meta.url));
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+async function project(t) {
+  const directory = await mkdtemp(join(tmpdir(), "nilo runner "));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const created = join(directory, "proyecto");
+  await mkdir(created);
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Runner" }));
+  const root = await resolveProject(created);
+  await asExistingInstallation(root);
+  await startAgentSession({ project: root, provider: "claude", sessionId: "S-claude" });
+  const unit = (await addWorkItemFromSpec({ project: root, sessionId: "S-claude", spec: {
+    goal: "Los recursos visuales de la pantalla de inicio", kind: "general", risk: "low", deliverable: "report", assigned_role: "ui-ux",
+    write_set: ["docs/portada.md"], acceptance: ["La portada tiene su imagen"], tests: [],
+    needs_external: { capability: "image-generation", required: true, purpose: "La imagen de portada de la pantalla de inicio, en PNG" },
+    placement: { initiative: "portada", initiative_purpose: "Dar a la pantalla de inicio su imagen", initiative_release: "La pantalla de inicio con su portada",
+      phase: { title: "Diseño de la portada", kind: "diseno", deliverable: "La portada diseñada", exit_criteria: "Sus units terminan en DONE" },
+      block: { title: "Imagen de portada", scope: ["docs/**"] } } } })).id;
+  await requireExternalConsent(root, "portada", { provider: "codex", name: "Codex" }).catch(() => {});
+  await answerQuestions(root, "portada", [{ question_id: "Q-001", choice: AUTHORIZE }]);
+  return { root, unit, ...(await fakeClis(directory, ["codex", "claude"])) };
+}
+
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const killAll = (pid) => (process.platform === "win32" ? spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" }) : (() => { try { process.kill(-pid, "SIGKILL"); } catch {} })());
+
+/**
+ * Un proceso de Nilo real que lanza un run largo de la unit. `emit` hace que,
+ * en cuanto la CLI arranca, el proceso se mande la señal a sí mismo: en Windows
+ * no hay forma de enviar SIGTERM a otro proceso sin matarlo en seco.
+ */
+function launcher(data, { emit = null } = {}) {
+  const script = `
+    import { runExternalAgent } from "#agents/external-agents";
+    import { listExternalRuns } from "#agents/external-runs";
+    import { existsSync } from "node:fs";
+    const root = ${JSON.stringify(data.root)};
+    const watching = ${JSON.stringify(emit)} && (async () => {
+      for (;;) {
+        await new Promise((done) => setTimeout(done, 100));
+        const [run] = await listExternalRuns(root).catch(() => []);
+        if (run?.child_pid && existsSync(${JSON.stringify(data.log("codex"))})) { process.emit(${JSON.stringify(emit)}, ${JSON.stringify(emit)}); return; }
+      }
+    })();
+    await runExternalAgent({ project: root, sessionId: "S-claude", id: ${JSON.stringify(data.unit)}, provider: "codex" });
+  `;
+  return spawn(process.execPath, ["--input-type=module", "-e", script], { cwd: PACKAGE, env: { ...data.env, FAKE_CLI_SLEEP_MS: "60000" }, stdio: "ignore" });
+}
+
+async function runWithChild(root) {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const directory = join(root, ".Nilo", "runtime", "external");
+    const [name] = (await exists(directory)) ? (await readdir(directory)).filter((entry) => entry.startsWith("ext-")) : [];
+    if (name) {
+      const run = await readExternalRun(root, name).catch(() => null);
+      if (run?.child_pid) return run;
+    }
+    await pause(100);
+  }
+  throw new Error("el run no llegó a arrancar su CLI");
+}
+
+/** El pid de la CLI falsa, cuando ya escribió su registro. */
+async function fakePid(data) {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const logged = await readFile(data.log("codex"), "utf8").catch(() => null);
+    if (logged) return JSON.parse(logged).pid;
+    await pause(100);
+  }
+  throw new Error("la CLI falsa no llegó a registrarse");
+}
+
+const exited = (child) => new Promise((done) => (child.exitCode !== null ? done(child.exitCode) : child.on("exit", (code, signal) => done(code ?? signal))));
+
+test("si quien lanza recibe una señal que lo mata, mata antes la CLI y su árbol y el run queda INTERRUPTED", async (t) => {
+  const data = await project(t);
+  const posix = process.platform !== "win32";
+  const nilo = launcher(data, { emit: posix ? null : "SIGTERM" });
+  const run = await runWithChild(data.root);
+  assert.equal(run.status, "RUNNING");
+  assert.equal(run.runner.pid, nilo.pid, "guarda quién lo lanzó");
+  assert.ok(run.heartbeat_at);
+  const fake = await fakePid(data);
+  if (posix) nilo.kill("SIGTERM");
+  await exited(nilo);
+  const after = await readExternalRun(data.root, run.run_id);
+  assert.equal(after.status, "INTERRUPTED");
+  assert.equal(after.interrupted.by, "signal");
+  assert.equal(after.interrupted.signal, "SIGTERM");
+  for (let attempt = 0; attempt < 50 && (alive(run.child_pid) || alive(fake)); attempt += 1) await pause(100);
+  assert.equal(alive(run.child_pid), false, "la CLI murió con quien la lanzó");
+  assert.equal(alive(fake), false, "y su descendiente también");
+});
+
+test("si quien lanza muere sin poder registrarlo, el primer lector marca el run INTERRUPTED e informa la CLI huérfana sin matarla", async (t) => {
+  const data = await project(t);
+  const nilo = launcher(data);
+  const run = await runWithChild(data.root);
+  const fake = await fakePid(data);
+  try {
+    // kill -9 o taskkill /F sin /T: el proceso de Nilo muere en seco y su CLI sigue.
+    if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(nilo.pid), "/F"], { stdio: "ignore" });
+    else nilo.kill("SIGKILL");
+    await exited(nilo);
+    assert.equal((await readExternalRun(data.root, run.run_id)).status, "RUNNING", "nadie pudo escribir el final");
+    // Con el latido reciente, todavía cuenta como vivo.
+    assert.deepEqual(await markStaleRuns(data.root, { detectedBy: "prueba" }), []);
+    // Sin latido desde hace más del margen, el primer lector lo marca.
+    const stale = new Date(Date.now() - STALE_AFTER_MS - 1000).toISOString();
+    await writeExternalRun(data.root, { ...(await readExternalRun(data.root, run.run_id)), heartbeat_at: stale });
+    const listed = await listExternalAgents({ project: data.root, env: data.env });
+    assert.deepEqual(listed.interrupted.map((entry) => [entry.run_id, entry.by, entry.detected_by, entry.orphan_pid]),
+      [[run.run_id, "heartbeat", "external:list", run.child_pid]]);
+    const after = await readExternalRun(data.root, run.run_id);
+    assert.equal(after.status, "INTERRUPTED");
+    assert.equal(after.interrupted.last_heartbeat, stale);
+    assert.equal(alive(fake), true, "no se mata un pid a ciegas: puede ser de otro proceso");
+    assert.deepEqual(await markStaleRuns(data.root, { detectedBy: "prueba" }), [], "una vez marcado no se vuelve a marcar");
+  } finally {
+    // La huérfana tiene su cwd en el run: muere antes de que se borre el proyecto.
+    killAll(run.child_pid); killAll(fake);
+    for (let attempt = 0; attempt < 50 && (alive(fake) || alive(run.child_pid)); attempt += 1) await pause(100);
+  }
+});
+
+test("un run de 21.2.x que quedó RUNNING sin latido lo marca el lector por su arranque; uno vivo de la unit impide lanzar otro", async (t) => {
+  const data = await project(t);
+  const old = { schema_version: "1.0.0", run_id: "ext-old1-abc123", provider: "codex", initiative_id: "portada", status: "RUNNING",
+    started_at: "2026-11-01T10:00:00.000Z" };
+  await writeExternalRun(data.root, old);
+  const [marked] = await markStaleRuns(data.root, { detectedBy: "next" });
+  assert.equal(marked.run_id, old.run_id);
+  assert.equal(marked.interrupted.last_heartbeat, null);
+  assert.equal(Object.hasOwn(marked.interrupted, "orphan_pid"), false, "sin pid guardado no hay huérfano que informar");
+
+  const live = { ...old, run_id: "ext-live1-abc123", work_item_id: data.unit, heartbeat_at: new Date().toISOString() };
+  await writeExternalRun(data.root, live);
+  await assert.rejects(runExternalAgent({ project: data.root, sessionId: "S-claude", id: data.unit, provider: "codex", env: data.env }),
+    /EXTERNAL-RUN-IN-PROGRESS: .*ext-live1-abc123/);
+  assert.equal(await exists(data.log("codex")), false, "no se lanzó nada");
+  assert.equal(await exists(externalRunPath(data.root, live.run_id)), true);
+});

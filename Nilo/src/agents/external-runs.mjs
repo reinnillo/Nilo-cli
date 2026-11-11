@@ -41,6 +41,39 @@ export async function readExternalRun(root, runId) {
 }
 
 /**
+ * El latido de un run vivo (K2, 21.3.0): quien lo lanzó lo reescribe cada
+ * `HEARTBEAT_MS`. Un `RUNNING` cuyo último latido (o su arranque, en un run de
+ * 21.2.x, que no latía) tiene más de `STALE_AFTER_MS` perdió a quien lo lanzó:
+ * murió por el límite de la herramienta, la sesión cerrada o un reinicio. El
+ * margen es de ocho latidos para que una máquina cargada no lo dé por muerto.
+ */
+export const HEARTBEAT_MS = 15_000;
+export const STALE_AFTER_MS = 120_000;
+
+/**
+ * Marca `INTERRUPTED` cada `RUNNING` sin latido reciente y los devuelve. Lo
+ * llama el primer lector (`next`, `external:list`, `external:run`), con su
+ * nombre en `detected_by`. No mata nada: un pid se reutiliza y podría ser de
+ * otro proceso; el de la CLI que quedó huérfana se informa (`orphan_pid`) para
+ * que lo mire quien administra la máquina. Si el run seguía vivo, su próximo
+ * latido o su final lo vuelven a escribir.
+ */
+export async function markStaleRuns(root, { detectedBy, staleAfterMs = STALE_AFTER_MS, now = Date.now() } = {}) {
+  const marked = [];
+  for (const run of await listExternalRuns(root)) {
+    if (run.status !== "RUNNING") continue;
+    const beat = Date.parse(run.heartbeat_at ?? run.started_at);
+    if (Number.isFinite(beat) && now - beat < staleAfterMs) continue;
+    const interrupted = { ...run, status: "INTERRUPTED", finished_at: new Date(now).toISOString(),
+      interrupted: { by: "heartbeat", detected_by: detectedBy ?? null, last_heartbeat: run.heartbeat_at ?? null,
+        ...(run.child_pid ? { orphan_pid: run.child_pid, host: run.runner?.host ?? null } : {}) } };
+    await writeExternalRun(root, interrupted);
+    marked.push(interrupted);
+  }
+  return marked;
+}
+
+/**
  * Los runs, del más antiguo al más reciente, filtrados por unit, proveedor o
  * initiative. Un directorio sin `run.json` legible no es un run.
  */
