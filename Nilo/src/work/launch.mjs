@@ -57,7 +57,7 @@ export async function launchBatch(root, { initiative, items, order, initiativeOf
     if (outside.has(item.id)) { waiting.push({ unit: item.id, reason: "write-outside-project", detail: outside.get(item.id) }); continue; }
     if (holds.has(item.id)) { waiting.push({ unit: item.id, reason: "human-gate", questions: holds.get(item.id) }); continue; }
     // Antes de delegarla, lo que necesita de otro proveedor (W2, 21.3.0): su paso es el run, o esperar.
-    if (external.has(item.id)) { waiting.push({ unit: item.id, reason: "external-input", state: external.get(item.id).state }); continue; }
+    if (external.has(item.id) && external.get(item.id).state !== "without") { waiting.push({ unit: item.id, reason: "external-input", state: external.get(item.id).state }); continue; }
     const writeSet = item.write_set ?? [];
     const reserved = await retainingReservation(root, item, writeSet, { reservations, siblings });
     if (reserved) { waiting.push({ unit: item.id, reason: "reservation", with: reserved.unit_id }); continue; }

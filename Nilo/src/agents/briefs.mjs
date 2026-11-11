@@ -146,7 +146,7 @@ export async function externalBriefSection(root, item) {
   if (!item.needs_external && !runs.length) return null;
   return { need: item.needs_external ?? null,
     runs: runs.map((run) => ({ run: run.run_id, provider: run.provider, status: run.status,
-      out: `.Nilo/runtime/external/${run.run_id}/out/`, last_message: run.last_message_file ?? `.Nilo/runtime/external/${run.run_id}/stdout.log`,
+      out: `${run.out ?? `.Nilo/runtime/external/${run.run_id}/out`}/`, ...(run.resumed_from ? { resumed_from: run.resumed_from } : {}), last_message: run.last_message_file ?? `.Nilo/runtime/external/${run.run_id}/stdout.log`,
       produced: (run.produced ?? []).map((path) => (run.status === "COMPLETED" ? { path } : { path, partial: true })) })),
     how: "Lo producido es un insumo: llévalo a tu write-set dentro de tu unit; lo partial es de un run que no terminó bien" };
 }

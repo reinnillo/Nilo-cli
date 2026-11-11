@@ -58,7 +58,8 @@ export async function providerPause(root, provider, { now = Date.now() } = {}) {
 }
 
 async function writePause(root, provider, pause) {
-  await writeJsonAtomic(statePath(root, provider), { provider, pause, updated_at: new Date().toISOString() });
+  const state = await readProviderState(root, provider);
+  await writeJsonAtomic(statePath(root, provider), { ...state, provider, pause, updated_at: new Date().toISOString() });
 }
 
 /**
@@ -91,6 +92,18 @@ export async function activePauses(root, { now = Date.now() } = {}) {
     if (pause) pauses.push({ provider, ...pause });
   }
   return pauses;
+}
+
+/**
+ * Lo que la última detección vio de la CLI (K4, 21.3.0): si no estaba
+ * instalada, `missing` con el motivo, para que `next` no la proponga sin
+ * arrancar nada; instalada, se borra.
+ */
+export async function recordProviderPresence(root, provider, observed) {
+  const state = await readProviderState(root, provider);
+  const missing = observed.installed ? null : { reason: observed.reason, at: new Date().toISOString() };
+  if (!missing && !state.missing) return;
+  await writeJsonAtomic(statePath(root, provider), { ...state, provider, missing, updated_at: new Date().toISOString() });
 }
 
 /** La sesión del proveedor volvió a estar iniciada: se levanta su pausa `AUTH`. */

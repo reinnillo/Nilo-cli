@@ -399,7 +399,8 @@ Uso:
     Los agentes de otro proveedor (Claude, Codex, Gemini) por su CLI en esta máquina: si están instalados y su
     versión (se observa, no se supone), sus fortalezas y el límite de cada acceso. Con la sesión, cuál es su propio
     proveedor; con la initiative, si el propietario dio permiso para usar cada uno en ella.
-  nilo external:run --session-id ID --initiative ID --provider claude|codex|gemini (--task TEXT|--task-file FILE) [--write] [--timeout-min N] [--project PATH]
+  nilo external:run --session-id ID (--initiative ID|--id UNIT) --provider claude|codex|gemini (--task TEXT|--task-file FILE) [--write] [--timeout-min N] [--project PATH]
+  nilo external:run --session-id ID --resume RUN [--task TEXT|--task-file FILE] [--timeout-min N] [--project PATH]
     La sesión del orchestrator encarga una tarea concreta a la CLI de otro proveedor (el suyo se delega con
     delegation:add). Exige el permiso del propietario para ese proveedor en esa initiative: la primera vez Nilo
     añade la pregunta al Human-Gate (no retiene units) y falla con EXTERNAL-CONSENT-PENDING hasta que se responda;
@@ -812,6 +813,7 @@ function parseArgs(args) {
     else if (arg === "--category") options.category = args[++index];
     else if (arg === "--task") options.task = args[++index];
     else if (arg === "--task-file") options.taskFile = args[++index];
+    else if (arg === "--resume") options.resume = args[++index];
     else if (arg === "--timeout-min") options.timeoutMin = args[++index];
     else if (arg === "--risk") options.risk = args[++index];
     else if (arg === "--read") options.readSet.push(args[++index]);
@@ -1513,7 +1515,7 @@ export async function runCli(args) {
   }
   if (command === "external:run") {
     const result = await runExternalAgent({ project: options.project, sessionId: options.sessionId, initiative: options.initiativeId, id: options.id,
-      provider: options.provider, task: options.task, taskFile: options.taskFile, write: options.write === true, timeoutMin: options.timeoutMin });
+      provider: options.provider, resume: options.resume, task: options.task, taskFile: options.taskFile, write: options.write === true, timeoutMin: options.timeoutMin });
     printJson(result);
     if (result.status !== "COMPLETED") process.exitCode = 1;
     return;

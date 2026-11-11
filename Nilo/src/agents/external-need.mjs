@@ -1,64 +1,146 @@
 import { readHumanGate, externalConsentVerdict } from "#work/human-gate";
-import { EXTERNAL_AGENTS, providerHas, providersWith } from "#agents/external-agents";
+import { getWorkItem, updateWorkItem } from "#work/work-items";
+import { CUT_ENDINGS, EXTERNAL_AGENTS, providerHas, providersWith } from "#agents/external-agents";
 import { listExternalRuns } from "#agents/external-runs";
+import { describePause, externalSettings, providerPause, readProviderState } from "#agents/external-providers";
 
 /**
- * Lo que `next` hace con una unit que necesita otro proveedor (W2, 21.3.0): una
- * sola regla, `externalNeedStep`, para que el cuándo no dependa de la memoria
- * del orchestrator.
+ * Lo que `next` hace con una unit que necesita otro proveedor (W2 y K4,
+ * 21.3.0): una sola regla, `externalNeedStep`, para que el cuándo y el qué
+ * hacer con un corte no dependan de la memoria del orchestrator.
  *
  * Sólo mira una unit `READY` cuyo `needs_external` no cubre el proveedor de la
- * sesión: antes de delegar su rol, el insumo. No arranca ninguna CLI (`next`
- * corre en cada turno): lo instalado lo observa `external:run`, que es quien
- * lanza. Devuelve null si la unit sigue por su camino normal, o el estado:
- * - `run`: el paso es el run ligado a la unit, con el proveedor que toca;
- * - `consent`: su permiso espera al propietario; la unit queda retenida por esa
- *   pregunta y el resto del flujo sigue;
- * - `wait`: nadie puede darle el insumo y lo necesita (`required`); sólo esa unit
- *   espera, con el motivo.
+ * sesión y que no tiene todavía un run completado: antes de delegar su rol, el
+ * insumo. No arranca ninguna CLI (`next` corre en cada turno): lee los runs de
+ * la unit, el gate de su initiative y el estado de cada proveedor (su pausa y
+ * si la última detección no lo encontró). Devuelve null si la unit sigue por
+ * su camino normal, o uno de estos estados, en este orden:
+ *
+ * 1. (null) hay un run completado: se delega el rol con el insumo.
+ *    `running`: hay un run vivo de la unit; se espera a que termine.
+ * 2. `resume`: el último run se cortó a medio trabajo, guardó la sesión del
+ *    proveedor y ese proveedor está disponible: `external:run --resume`.
+ *    `run`: el proveedor que toca está disponible; se lanza (de nuevo, si el
+ *    anterior falló o no guardó sesión, con sus borradores en la tarea).
+ *    `consent`: su permiso espera al propietario; la unit queda retenida por esa
+ *    pregunta y el resto del flujo sigue.
+ * 3. `alternative`: el que toca está en pausa, sin permiso o ausente, y otro
+ *    proveedor con la capacidad no lo está: se le encarga (pide su permiso si
+ *    falta).
+ * 4. `wait`: sin alternativa y `required`: sólo esa unit espera, con el motivo y
+ *    la hora a la que vuelve el proveedor; al vencer la pausa, la regla vuelve a
+ *    dar `resume` o `run`.
+ * 5. `without`: sin alternativa y no `required`: el rol sigue sin el insumo y
+ *    Nilo registra la decisión en la unit, para que la auditoría la vea.
+ * 6. Con el tope de intentos de la unit (`external.max_attempts`, las
+ *    reanudaciones incluidas) se trata como sin alternativa: nunca un bucle.
  */
-export async function externalNeedStep(root, { item, initiative, sessionProvider = null, sessionId = null }) {
+export async function externalNeedStep(root, { item, initiative, sessionProvider = null, sessionId = null, now = Date.now() }) {
   const need = item.needs_external;
   if (!need || item.status !== "READY" || providerHas(sessionProvider, need.capability)) return null;
   const runs = await listExternalRuns(root, { unit: item.id });
   if (runs.some((run) => run.status === "COMPLETED")) return null;
-  const candidates = providersWith(need.capability).filter((provider) => provider !== sessionProvider);
-  const gate = await readHumanGate(root, initiative);
-  const verdicts = candidates.map((provider) => ({ provider, verdict: externalConsentVerdict(gate, provider) }));
-  const usable = verdicts.filter((entry) => entry.verdict.state !== "denied");
-  const chosen = usable.find((entry) => entry.verdict.state === "granted") ?? usable.find((entry) => entry.verdict.state === "missing")
-    ?? usable[0] ?? null;
   const session = sessionId ?? "SESSION";
-  const capability = need.capability;
-  if (chosen?.verdict.state === "pending") {
-    const questions = chosen.verdict.pending.map((question) => question.id);
-    return { state: "consent", provider: chosen.provider, questions,
-      why: `${item.id} necesita ${capability} de ${EXTERNAL_AGENTS[chosen.provider].name} y su permiso (${questions.join(", ")}) espera al propietario` };
+  const live = runs.find((run) => run.status === "RUNNING");
+  if (live) {
+    return { state: "running", provider: live.provider, why: `${item.id} espera el run ${live.run_id} de ${EXTERNAL_AGENTS[live.provider].name}, que sigue vivo`,
+      step: { do: `Esperar el run externo de ${item.id}`, command: "nilo external:list", why: `el run ${live.run_id} sigue vivo (latido ${live.heartbeat_at ?? live.started_at}); su final lo dice el run` } };
   }
-  if (chosen) {
-    const name = EXTERNAL_AGENTS[chosen.provider].name;
-    return { state: "run", provider: chosen.provider,
-      step: { do: `Encargar a ${name} lo que ${item.id} necesita antes de delegar su rol`,
-        command: `nilo external:run --session-id ${session} --id ${item.id} --provider ${chosen.provider}`,
-        why: `${item.id} declara needs_external (${capability}: ${need.purpose}) y tu proveedor no la tiene. Sin --task, la tarea es ese propósito; `
-          + `el run queda ligado a la unit y el brief de su rol trae lo que produzca`
-          + (chosen.verdict.state === "missing" ? `. La primera vez Nilo pide el permiso de ${name} en ${initiative} y el run espera la respuesta` : "") } };
+  const { max_attempts: cap } = await externalSettings(root);
+  if (runs.length >= cap) {
+    return withoutAlternative(root, item, need, session, `${item.id} ya lleva ${runs.length} intentos externos (el tope es ${cap}, external.max_attempts) y ninguno completó`);
   }
-  const denied = verdicts.map((entry) => EXTERNAL_AGENTS[entry.provider].name).join(", ") || "ningún proveedor la tiene";
-  if (!need.required) return null;
-  return waitState(item, session, `${item.id} necesita ${capability} y no hay quien se la dé (${denied}: sin permiso en ${initiative}); la declaró required`);
+  const gate = await readHumanGate(root, initiative);
+  const availability = new Map();
+  for (const provider of providersWith(need.capability).filter((entry) => entry !== sessionProvider)) {
+    availability.set(provider, await providerAvailability(root, gate, provider, now));
+  }
+  const last = runs.at(-1) ?? null;
+  // El que toca: el del último intento, si lo hubo; si no, el primero del catálogo que no esté descartado.
+  const preferred = last && availability.has(last.provider) ? last.provider
+    : [...availability.keys()].find((provider) => !UNUSABLE.has(availability.get(provider).state)) ?? [...availability.keys()][0] ?? null;
+  const chosen = preferred ? { provider: preferred, ...availability.get(preferred) } : null;
+  if (chosen && !UNUSABLE.has(chosen.state)) return usableStep(item, need, session, initiative, chosen, last);
+  const alternative = [...availability].find(([provider, entry]) => provider !== preferred && !UNUSABLE.has(entry.state));
+  if (alternative) {
+    const step = usableStep(item, need, session, initiative, { provider: alternative[0], ...alternative[1] }, null);
+    return { ...step, state: step.state === "consent" ? "consent" : "alternative",
+      why: `${chosen ? `${EXTERNAL_AGENTS[chosen.provider].name} ${chosen.why}` : "ninguno lo tenía"}; ${EXTERNAL_AGENTS[alternative[0]].name} también tiene ${need.capability}` };
+  }
+  const reasons = [...availability].map(([provider, entry]) => `${EXTERNAL_AGENTS[provider].name} ${entry.why}`).join("; ") || "ningún proveedor la tiene";
+  const pause = chosen?.pause ?? null;
+  return withoutAlternative(root, item, need, session, `${item.id} necesita ${need.capability} y nadie puede dársela ahora: ${reasons}`, pause);
+}
+
+/** Lo que descarta a un proveedor para esta unit. */
+const UNUSABLE = new Set(["denied", "paused", "missing"]);
+
+/**
+ * Si un proveedor puede encargarse ahora, sin arrancar su CLI: su permiso en la
+ * initiative, su pausa y lo que vio la última detección.
+ */
+async function providerAvailability(root, gate, provider, now) {
+  const verdict = externalConsentVerdict(gate, provider);
+  if (verdict.state === "denied") return { state: "denied", why: `no tiene permiso en esta initiative (${verdict.question.id})` };
+  const pause = await providerPause(root, provider, { now });
+  if (pause) return { state: "paused", pause, why: `está en pausa: ${describePause(EXTERNAL_AGENTS[provider], pause)}` };
+  const { missing } = await readProviderState(root, provider);
+  if (missing) return { state: "missing", why: `no estaba instalado la última vez (${missing.reason})` };
+  if (verdict.state === "pending") return { state: "consent", questions: verdict.pending.map((question) => question.id), why: "espera el permiso del propietario" };
+  return { state: verdict.state === "granted" ? "ready" : "ask", why: verdict.state === "granted" ? "está disponible" : "no tiene el permiso pedido todavía" };
+}
+
+/** El paso con un proveedor disponible: reanudar el run cortado, lanzar uno nuevo o esperar su permiso. */
+function usableStep(item, need, session, initiative, chosen, last) {
+  const name = EXTERNAL_AGENTS[chosen.provider].name;
+  if (chosen.state === "consent") {
+    return { state: "consent", provider: chosen.provider, questions: chosen.questions,
+      why: `${item.id} necesita ${need.capability} de ${name} y su permiso (${chosen.questions.join(", ")}) espera al propietario` };
+  }
+  const cut = last && last.provider === chosen.provider && CUT_ENDINGS.includes(last.status) && last.provider_session && EXTERNAL_AGENTS[last.provider].resume;
+  if (cut) {
+    return { state: "resume", provider: chosen.provider,
+      step: { do: `Reanudar el run de ${name} que ${item.id} dejó a medias`,
+        command: `nilo external:run --session-id ${session} --resume ${last.run_id}`,
+        why: `el run ${last.run_id} terminó ${last.status} con la sesión de ${name} guardada: se continúa esa sesión, que escribe en el mismo out/ ` } };
+  }
+  const again = last ? ` (el run ${last.run_id} terminó ${last.status}${last.provider_session ? "" : " sin sesión que reanudar"}: se lanza de nuevo con sus borradores en la tarea)` : "";
+  return { state: "run", provider: chosen.provider,
+    step: { do: `Encargar a ${name} lo que ${item.id} necesita antes de delegar su rol`,
+      command: `nilo external:run --session-id ${session} --id ${item.id} --provider ${chosen.provider}`,
+      why: `${item.id} declara needs_external (${need.capability}: ${need.purpose}) y tu proveedor no la tiene${again}. Sin --task, la tarea es ese propósito; `
+        + "el run queda ligado a la unit y el brief de su rol trae lo que produzca"
+        + (chosen.state === "ask" ? `. La primera vez Nilo pide el permiso de ${name} en ${initiative} y el run espera la respuesta` : "") } };
 }
 
 /**
- * Sólo esa unit espera: el resto del flujo sigue. Si llega a ser lo único que
- * queda, el paso es que la sesión decida: quitar la necesidad, dejarla
- * `required: false` para seguir sin el insumo, o pedir otro proveedor.
+ * Sin nadie que pueda darle el insumo: si lo necesita (`required`), sólo esa
+ * unit espera; si no, sigue sin él y la decisión queda en la unit.
  */
-function waitState(item, session, why) {
-  return { state: "wait", why,
+async function withoutAlternative(root, item, need, session, why, pause = null) {
+  if (!need.required) return { state: "without", why: `${why}; no la declaró required: el rol sigue sin el insumo y Nilo lo registra en la unit`, record: why };
+  const until = pause?.until ? ` Vuelve hacia ${pause.until}: entonces next propone reanudar.` : "";
+  return { state: "wait", why: `${why}.${until}`,
     step: { do: `Decidir cómo sigue ${item.id} sin el insumo de otro proveedor`,
       command: `nilo work:update --id ${item.id} --from PATH --reason TEXT --session-id ${session}`,
-      why: `${why}. Es lo único que queda: PATH quita needs_external o lo deja required:false para que el rol siga sin el insumo` } };
+      why: `${why}; sólo ${item.id} espera.${until} Es lo único que queda: PATH quita needs_external o lo deja required:false para que el rol siga sin el insumo` } };
+}
+
+/**
+ * La decisión de Nilo de seguir sin el insumo (rama 5): una entrada en las
+ * `decisions` de la unit, con la capacidad que faltó y los runs que lo
+ * intentaron, una sola vez por capacidad. La auditoría la lee como cualquier
+ * otra decisión.
+ */
+export async function recordProceedingWithout(root, unitId, reason) {
+  const { item } = await getWorkItem(root, unitId);
+  const capability = item.needs_external?.capability;
+  if (!capability || (item.decisions ?? []).some((entry) => entry.external?.capability === capability)) return null;
+  const runs = (await listExternalRuns(root, { unit: unitId })).map((run) => ({ run: run.run_id, provider: run.provider, status: run.status }));
+  const decision = { role: "nilo", agent_id: "nilo", decided_at: new Date().toISOString(),
+    decision: `Sigue sin el insumo externo (${capability}): ${reason}`, external: { capability, runs } };
+  await updateWorkItem(root, unitId, { decisions: [...(item.decisions ?? []), decision] }, null, { event: "external-without", actor: "nilo" });
+  return decision;
 }
 
 /**

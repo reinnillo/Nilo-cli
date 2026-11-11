@@ -39,7 +39,7 @@ import { gitIdentityBlockers } from "#install/git-identity";
 import { contextVerdict, measureSessionContext } from "#agents/session-context";
 import { agentIntegrationStatus } from "#agents/hooks";
 import { openView } from "#runtime/view-registry";
-import { externalInput, externalNeedStep } from "#agents/external-need";
+import { externalInput, externalNeedStep, recordProceedingWithout } from "#agents/external-need";
 import { markStaleRuns } from "#agents/external-runs";
 import { activePauses, describePause } from "#agents/external-providers";
 import { EXTERNAL_AGENTS } from "#agents/external-agents";
@@ -1118,13 +1118,15 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   for (const item of startable) {
     const need = await externalNeedStep(root, { item, initiative: initiativeOf.get(item.id), sessionProvider: orchestrator?.provider ?? null,
       sessionId: orchestrator?.session_id ?? null });
+    // Sin nadie que dé un insumo que no es required (K4): el rol sigue sin él y la decisión queda en la unit.
+    if (need?.state === "without") await recordProceedingWithout(root, item.id, need.record);
     if (need) external.set(item.id, need);
   }
   const consentHolds = new Map([...external].filter(([, need]) => need.state === "consent").map(([id, need]) => [id, need.questions]));
   const holds = await humanGateHolds(root, startable, initiativeOf, consentHolds);
   // Una unit de código entregada mientras una hermana de su bloque trabaja la espera (8.1.0; U1, 9.0.0).
   const blocks = await blockAuditHolds(root, startable, initiativeOf);
-  const workable = startable.filter((item) => !holds.has(item.id) && !blocks.holds.has(item.id) && external.get(item.id)?.state !== "wait");
+  const workable = startable.filter((item) => !holds.has(item.id) && !blocks.holds.has(item.id) && !EXTERNAL_WAITING.has(external.get(item.id)?.state));
   // Las reclamadas primero, después las que no están bloqueadas y al final las bloqueadas, cada grupo en orden del árbol.
   const claimed = (item) => claims.some((claim) => claim.work_item_id === item.id);
   const ordered = (pool) => [...pool.filter(claimed), ...pool.filter((item) => !claimed(item) && item.status !== "BLOCKED"),
@@ -1157,7 +1159,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
         command: "nilo human-gate:list",
         why: `todo el trabajo elegible espera respuestas del Human-Gate (${[...new Set([...holds.values()].flat())].join(", ")}); `
           + "pregúntalas en lote con la herramienta de opción múltiple y registra lo que responda", owner_decision: true }
-      : external.get(item.id)?.step ?? unitStep(item, roles, run, claim, {
+      : externalStepOf(external.get(item.id)) ?? unitStep(item, roles, run, claim, {
           expired: claim ? null : await lastExpiredClaim(root, item.id),
           amendment: await amendmentContext(root, item, run, agents.sessions), delegations: agents.delegations,
           block: blocks.blockOfUnit.get(item.id) ?? null, sessions: agents.sessions, initiative, history });
@@ -1180,7 +1182,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   // con un subagente sólo es el paso si no queda nada del orchestrator: entonces
   // dice a quién se espera.
   // El run externo de una unit sí es paso del orchestrator: espera en el lote, no en la elección (W2, 21.3.0).
-  const waiting = new Set((launch?.waiting ?? []).filter((entry) => !(entry.reason === "external-input" && entry.state === "run")).map((entry) => entry.unit));
+  const waiting = new Set((launch?.waiting ?? []).filter((entry) => !(entry.reason === "external-input" && EXTERNAL_ACTIONS.has(entry.state))).map((entry) => entry.unit));
   let chosen = null;
   let delegated = null;
   for (const item of candidates.filter((entry) => !waiting.has(entry.id))) {
@@ -1277,6 +1279,16 @@ async function externalPausesPayload(root) {
   return { external_paused: pauses.map((pause) => ({ provider: pause.provider, reason: pause.reason, until: pause.until,
     why: describePause(EXTERNAL_AGENTS[pause.provider], pause) })) };
 }
+
+/**
+ * Los estados de `externalNeedStep` (K4, 21.3.0) según lo que hacen con la
+ * unit: los que son un paso del orchestrator (lanzar, reanudar, otro
+ * proveedor), los que la dejan esperando sola (un run vivo, nadie que dé un
+ * insumo required) y `without`, que no la retiene.
+ */
+const EXTERNAL_ACTIONS = new Set(["run", "resume", "alternative"]);
+const EXTERNAL_WAITING = new Set(["running", "wait"]);
+const externalStepOf = (need) => (need && need.state !== "without" ? need.step ?? null : null);
 
 /** La vista abierta del proyecto (F1, 18.1.0): su URL, para dársela al propietario. */
 async function openViewUrl(root) {

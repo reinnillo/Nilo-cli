@@ -7,6 +7,8 @@ import { execFileSync } from "node:child_process";
 import { EXTERNAL_ACCESS, EXTERNAL_AGENTS, EXTERNAL_PROVIDERS, detectExternalAgent, externalInvocation, listExternalAgents, runExternalAgent } from "#agents/external-agents";
 import { EXTERNAL_MARKER } from "#agents/roles";
 import { harnessArea } from "#work/harness-areas";
+import { listExternalRuns } from "#agents/external-runs";
+import { readProviderState } from "#agents/external-providers";
 import { startAgentSession } from "#agents/agents";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { exists, resolveProject } from "#core/paths";
@@ -160,7 +162,9 @@ test("external:run rechaza sin lanzar nada: sin sesión, con su propio proveedor
   // Sin la CLI no se pide permiso al propietario.
   await assert.rejects(run({ provider: "gemini" }), /EXTERNAL-AGENT-UNAVAILABLE/);
   assert.deepEqual((await readHumanGate(data.root, "fixture")).questions, []);
-  assert.equal(await exists(join(data.root, ".Nilo", "runtime", "external")), false, "ningún run");
+  assert.deepEqual(await listExternalRuns(data.root), [], "ningún run");
+  // La CLI ausente queda dicha en el estado del proveedor (K4, 21.3.0): next no la propone sin arrancar nada.
+  assert.match((await readProviderState(data.root, "gemini")).missing.reason, /gemini/);
   assert.equal(await exists(data.log("codex")), false, "ninguna CLI lanzada");
 });
 
