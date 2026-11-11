@@ -578,11 +578,20 @@ export const unconfinedConsentVerdict = (gate, provider) => keyedVerdict(gate, u
  * autorice para esa initiative y ese proveedor, sabiendo el riesgo. Nilo la
  * añade al ver que la comprobación falla; nunca la deduce de la configuración
  * del usuario. No retiene units: sólo el run.
+ *
+ * Si Nilo conoce la causa y dejó preparado el arreglo de la máquina (#98,
+ * 21.4.0), la pregunta lo recomienda primero: `remedy` es su riesgo en palabras
+ * corrientes. No autorizar es esperar a ese arreglo, y lo dice.
  */
-export function ensureUnconfinedConsent(root, initiativeId, { provider, name = provider } = {}) {
+export function ensureUnconfinedConsent(root, initiativeId, { provider, name = provider, remedy = null } = {}) {
+  const head = `En esta máquina no arranca el aislamiento con que ${name} protege tus archivos.`;
+  const risk = `${name} podría escribir en todo el proyecto y en el resto de la máquina`;
+  const ask = `¿Autorizas que en esta iniciativa ${name} trabaje sin ese aislamiento?`;
   return ensureKeyedAuthorization(root, initiativeId, { key: unconfinedConsentKey(provider), header: "Sin aislar",
-    question: `En esta máquina no arranca el aislamiento con que ${name} protege tus archivos. Sin él, ${name} podría escribir en todo el proyecto `
-      + `y en el resto de la máquina; la otra salida es que quien administra la máquina lo arregle. ¿Autorizas que en esta iniciativa ${name} trabaje sin ese aislamiento?`,
+    question: remedy
+      ? `${head} Lo recomendado es que quien administra la máquina aplique el ajuste que Nilo dejó preparado. ${remedy} `
+        + `Sin aislamiento, ${risk}. Si no lo autorizas, ${name} espera a ese ajuste. ${ask}`
+      : `${head} Sin él, ${risk}; la otra salida es que quien administra la máquina lo arregle. ${ask}`,
     scopeError: `EXTERNAL-CONSENT-SCOPE: correr sin aislamiento se autoriza en una initiative, no en el proyecto (${PROJECT_GATE})` });
 }
 

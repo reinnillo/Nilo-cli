@@ -2,6 +2,7 @@ import { readHumanGate, externalConsentVerdict, unconfinedConsentVerdict } from 
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { CUT_ENDINGS, EXTERNAL_AGENTS, providerHas, providersWith } from "#agents/external-agents";
 import { capabilityAccess } from "#agents/external-capabilities";
+import { awaitingFix } from "#agents/external-confinement";
 import { listExternalRuns } from "#agents/external-runs";
 import { describePause, externalSettings, providerPause, readProviderState } from "#agents/external-providers";
 
@@ -86,13 +87,15 @@ async function providerAvailability(root, gate, provider, access, now) {
   if (verdict.state === "denied") return { state: "denied", why: `no tiene permiso en esta initiative (${verdict.question.id})` };
   const pause = await providerPause(root, provider, { now });
   if (pause) return { state: "paused", pause, why: `está en pausa: ${describePause(EXTERNAL_AGENTS[provider], pause)}` };
-  const { missing, confinement } = await readProviderState(root, provider);
+  const { missing, confinement, confinement_cause: cause } = await readProviderState(root, provider);
   if (missing) return { state: "missing", why: `no estaba instalado la última vez (${missing.reason})` };
   const agent = EXTERNAL_AGENTS[provider];
   const sandboxDown = agent.access[access].confinement === "enforced" && confinement?.[access] && confinement[access] !== "enforced";
   const unconfined = sandboxDown ? unconfinedConsentVerdict(gate, provider) : null;
+  // Sin aislamiento no se usa; con él arreglado y observado, sí (#98): la denegación espera a ese arreglo.
   if (sandboxDown && (!agent.unconfined || unconfined.state === "denied")) {
-    return { state: "denied", why: `su aislamiento no arranca en esta máquina y ${agent.unconfined ? `el propietario no autorizó correr sin él (${unconfined.question.id})` : "no puede correr sin él"}` };
+    return { state: "denied", why: `su aislamiento no arranca en esta máquina y ${agent.unconfined ? `el propietario no autorizó correr sin él (${unconfined.question.id})` : "no puede correr sin él"}: `
+      + awaitingFix(cause?.profile_file) };
   }
   const pending = [...(unconfined?.state === "pending" ? unconfined.pending : []), ...(verdict.state === "pending" ? verdict.pending : [])];
   if (pending.length) return { state: "consent", questions: pending.map((question) => question.id), why: "espera el permiso del propietario" };

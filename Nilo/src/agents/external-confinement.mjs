@@ -103,6 +103,14 @@ function apparmorProfile(path) {
 }
 
 /**
+ * Qué pasa con un proveedor cuyo aislamiento no arranca y al que el propietario
+ * no autorizó correr sin él: espera al arreglo de la máquina, y la siguiente
+ * detección lo ve. La misma frase en `external:run` y en `next`.
+ */
+export const awaitingFix = (profileFile = null) => `espera al arreglo de la máquina${profileFile ? ` que Nilo dejó preparado en ${profileFile}` : ""}: `
+  + "cuando quien administra la máquina lo aplique, nilo external:list lo vuelve a observar y se usa aislado";
+
+/**
  * Lo que el administrador hace con un diagnóstico: los pasos (texto, no se
  * ejecutan), cómo deshacerlo y el riesgo de cada salida en palabras corrientes.
  * `profileFile` es dónde Nilo dejó el perfil (absoluta) y `shown`, cómo se

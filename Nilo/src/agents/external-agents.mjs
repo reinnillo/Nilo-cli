@@ -7,7 +7,7 @@ import { readJson } from "#core/json";
 import { cliInputPath, exists, resolveProject } from "#core/paths";
 import { agentPaths } from "#agents/delegation-store";
 import { HEARTBEAT_MS, externalRunDirectory, externalRunPath, externalRunsDirectory, listExternalRuns, markStaleRuns, newExternalRunId, readExternalRun, writeExternalRun } from "#agents/external-runs";
-import { confinementRemedy, diagnoseConfinement, systemHost } from "#agents/external-confinement";
+import { awaitingFix, confinementRemedy, diagnoseConfinement, systemHost } from "#agents/external-confinement";
 import { sessionInitiative } from "#agents/agents";
 import { EXTERNAL_ENV, EXTERNAL_MARKER } from "#agents/roles";
 import { EXTERNAL_CAPABILITIES, capabilityAccess } from "#agents/external-capabilities";
@@ -454,7 +454,7 @@ export async function planExternalNeed({ project = ".", unit, sessionId, env = p
     if (!observed.installed) { unavailable.push({ provider, reason: observed.reason }); continue; }
     const access = capabilityAccess(need.capability);
     const sandbox = EXTERNAL_AGENTS[provider].access[access].confinement === "enforced" && observed.confinement[access] !== "enforced" && EXTERNAL_AGENTS[provider].unconfined
-      ? await ensureUnconfinedConsent(root, initiative, { provider, name: EXTERNAL_AGENTS[provider].name }) : null;
+      ? await ensureUnconfinedConsent(root, initiative, { provider, name: EXTERNAL_AGENTS[provider].name, remedy: observed.confinement_check?.remedy?.risks.remedy ?? null }) : null;
     const { verdict, added } = await ensureExternalConsent(root, initiative, { provider, name: EXTERNAL_AGENTS[provider].name });
     const asked = [sandbox?.added?.id, added?.id].filter(Boolean);
     return { capability: need.capability, provider, access, consent: verdictState(verdict),
@@ -526,13 +526,30 @@ async function listFiles(directory, base = directory) {
 
 const relativeToRoot = (root, path) => relative(root, path).split(sep).join("/");
 
+/**
+ * Lo que se le dice al orchestrator de un sandbox que no arranca: con causa
+ * conocida (#98), la causa, el arreglo preparado con sus pasos y el riesgo de
+ * cada salida; sin ella, que es cosa de quien administra la máquina.
+ */
+function machineFix(check) {
+  const meanwhile = "Mientras tanto, encarga la tarea a otro proveedor o hazla con tus subagentes.";
+  const remedy = check?.remedy;
+  if (!remedy) return `Arreglar el sandbox es cosa de quien administra la máquina. ${meanwhile}`;
+  return [`Causa: ${check.why}.`,
+    `Lo recomendado: que quien administra la máquina aplique el arreglo que Nilo dejó preparado${remedy.profile_file ? ` en ${remedy.profile_file}` : ""}.`,
+    `Pasos: ${remedy.steps.map((step, index) => `${index + 1}) ${step}`).join(" ")}`,
+    `Para deshacerlo: ${remedy.undo.join(" && ")}.`,
+    `Riesgos: ${Object.values(remedy.risks).join(" ")}`, meanwhile].join("\n");
+}
+
 function confinementUnavailable(agent, check, { initiative = null, verdict = null, asked = [] } = {}) {
   const seen = check ? `\`${check.command}\` ${check.reason}${check.output ? `:\n${check.output}\n` : ""}` : "no se pudo comprobar";
-  const admin = "Arreglar el sandbox es cosa de quien administra la máquina; mientras tanto, encarga la tarea a otro proveedor o hazla con tus subagentes.";
+  const admin = machineFix(check);
   const head = `EXTERNAL-CONFINEMENT-UNAVAILABLE: ${agent.name} aísla su trabajo con su propio sandbox, y en esta máquina ese sandbox no arranca (${seen}). `;
   if (!agent.unconfined || !verdict) return new Error(`${head}Nilo no lo lanza sin aislamiento: no se creó ningún run ni se pidió permiso. ${admin}`);
   if (verdict.state === "denied") {
-    return new Error(`${head}El propietario no autorizó correr sin aislamiento (${verdict.question.id}): ${agent.name} no se usa en ${initiative}; no se creó ningún run. ${admin}`);
+    return new Error(`${head}El propietario no autorizó correr sin aislamiento (${verdict.question.id}): ${agent.name} no se usa sin él en ${initiative}; `
+      + `${awaitingFix(check?.remedy?.profile_file)}. No se creó ningún run. ${admin}`);
   }
   const pending = asked.length ? asked : verdict.pending.map((question) => question.id);
   return new Error(`${head}Correr sin aislamiento sólo vale con la autorización del propietario para ${initiative}: Nilo la espera en su Human-Gate (${pending.join(", ")}), `
@@ -660,7 +677,7 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
   let unconfined = null;
   if (agent.access[access].confinement === "enforced" && observed.confinement[access] !== "enforced") {
     if (!agent.unconfined) throw confinementUnavailable(agent, observed.confinement_check);
-    const { verdict } = await ensureUnconfinedConsent(root, initiative, { provider, name: agent.name });
+    const { verdict } = await ensureUnconfinedConsent(root, initiative, { provider, name: agent.name, remedy: observed.confinement_check?.remedy?.risks.remedy ?? null });
     const regular = verdict.state === "denied" ? null : await ensureExternalConsent(root, initiative, { provider, name: agent.name });
     if (verdict.state !== "granted") {
       // Lo que espera al propietario: las dos preguntas, recién añadidas o de antes.

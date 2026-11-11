@@ -38,8 +38,8 @@ async function project(t) {
   }
   const clis = await fakeClis(directory, ["codex", "claude"]);
   const broken = { ...clis.env, FAKE_CLI_SANDBOX_EXIT: "1" };
-  const run = (initiative, env = {}) => runExternalAgent({ project: root, sessionId: "S-claude", id: units[initiative], provider: "codex",
-    env: { ...broken, FAKE_CLI_WRITE: "imagen.png", ...env } });
+  const run = (initiative, env = {}, host = undefined) => runExternalAgent({ project: root, sessionId: "S-claude", id: units[initiative], provider: "codex",
+    env: { ...broken, FAKE_CLI_WRITE: "imagen.png", ...env }, ...(host ? { host } : {}) });
   return { root, units, broken, run, ...clis };
 }
 
@@ -80,15 +80,50 @@ test("sin la autorización no hay run sin aislamiento: Nilo la pide en palabras 
   assert.equal((await readHumanGate(data.root, "logo")).questions.length, 2, "ninguna pregunta nueva");
 });
 
-test("denegada, el proveedor no se usa en esa initiative, y next no lo propone", async (t) => {
+test("denegada, el proveedor no se usa sin aislamiento en esa initiative, y next no lo propone hasta que se vuelva a observar el aislamiento", async (t) => {
   const data = await project(t);
   await assert.rejects(data.run("portada"), /EXTERNAL-CONFINEMENT-UNAVAILABLE/);
   await answerQuestions(data.root, "portada", [{ question_id: "Q-001", choice: DENY }, { question_id: "Q-002", choice: AUTHORIZE }]);
-  await assert.rejects(data.run("portada"), /no autorizó correr sin aislamiento \(Q-001\): Codex no se usa en portada/);
+  // Lo que significa denegar (#98): no sin aislamiento; con el aislamiento arreglado y observado, sí.
+  await assert.rejects(data.run("portada"), /no autorizó correr sin aislamiento \(Q-001\): Codex no se usa sin él en portada.*nilo external:list/s);
   const step = await externalNeedStep(data.root, { item: { id: data.units.portada, status: "READY", needs_external: IMAGE }, initiative: "portada",
     sessionProvider: "claude", sessionId: "S-claude" });
   assert.equal(step.state, "wait");
-  assert.match(step.why, /aislamiento no arranca en esta máquina y el propietario no autorizó correr sin él \(Q-001\)/);
+  assert.match(step.why, /aislamiento no arranca en esta máquina y el propietario no autorizó correr sin él \(Q-001\).*nilo external:list/);
+});
+
+/** Ubuntu 24.04 tal como lo trae (#98): la restricción de AppArmor deja a bubblewrap sin espacio de usuario. */
+const ubuntu = (probe = 1) => ({ platform: "linux", exists: async () => false, resolve: async () => "/usr/bin/bwrap", probe: async () => probe,
+  read: async (file) => ({ "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1", "/proc/sys/kernel/unprivileged_userns_clone": "1" })[file] ?? null });
+
+test("con un arreglo de la máquina conocido, Nilo lo propone primero: el rechazo da la causa, los pasos y los riesgos, la pregunta lo recomienda y, denegada, el proveedor espera a ese arreglo y corre aislado cuando se observa (#98)", async (t) => {
+  const data = await project(t);
+  const host = ubuntu();
+  const error = await data.run("portada", {}, host).catch((caught) => caught.message);
+  assert.match(error, /^EXTERNAL-CONFINEMENT-UNAVAILABLE: /);
+  assert.match(error, /AppArmor .* \/usr\/bin\/bwrap no lo tiene/);
+  assert.match(error, /Lo recomendado: que quien administra la máquina aplique el arreglo que Nilo dejó preparado en .*apparmor-bwrap.*sudo apparmor_parser -r \/etc\/apparmor\.d\/bwrap.*nilo external:list/s);
+  assert.match(error, /sólo deja al programa con que el agente se aísla.*todos los programas.*todos los permisos de tu usuario/s);
+  assert.doesNotMatch(error, /Arreglar el sandbox es cosa de quien administra la máquina/);
+  const [unconfined] = (await readHumanGate(data.root, "portada")).questions;
+  assert.match(unconfined.question, /Lo recomendado es que quien administra la máquina aplique el ajuste que Nilo dejó preparado\. El perfil sólo deja .* Si no lo autorizas, Codex espera a ese ajuste\. ¿Autorizas/);
+  assert.deepEqual([unconfined.header, unconfined.question].flatMap(technicalFragments), []);
+
+  // Denegada: espera al arreglo, en external:run y en next, con el paso de volver a observar.
+  await answerQuestions(data.root, "portada", [{ question_id: "Q-001", choice: DENY }, { question_id: "Q-002", choice: AUTHORIZE }]);
+  await assert.rejects(data.run("portada", {}, host), /Codex no se usa sin él en portada; espera al arreglo de la máquina que Nilo dejó preparado en .*apparmor-bwrap: cuando quien administra la máquina lo aplique, nilo external:list lo vuelve a observar/s);
+  const item = { id: data.units.portada, status: "READY", needs_external: IMAGE };
+  const step = await externalNeedStep(data.root, { item, initiative: "portada", sessionProvider: "claude", sessionId: "S-claude" });
+  assert.equal(step.state, "wait");
+  assert.match(step.why, /espera al arreglo de la máquina que Nilo dejó preparado en .*apparmor-bwrap.*nilo external:list/);
+
+  // El administrador aplica el perfil: la siguiente detección lo ve y el run corre aislado, sin preguntas nuevas.
+  const result = await runExternalAgent({ project: data.root, sessionId: "S-claude", id: data.units.portada, provider: "codex",
+    env: { ...data.env, FAKE_CLI_WRITE: "imagen.png" }, host: ubuntu(0) });
+  assert.equal(result.status, "COMPLETED");
+  assert.equal(result.confinement, "enforced");
+  assert.equal((await readHumanGate(data.root, "portada")).questions.length, 2);
+  assert.equal(await externalNeedStep(data.root, { item, initiative: "portada", sessionProvider: "claude", sessionId: "S-claude" }), null, "con el run completado, se delega el rol");
 });
 
 test("al planificar, si el sandbox del proveedor elegido no arranca, la autorización va en el mismo lote que su permiso", async (t) => {
