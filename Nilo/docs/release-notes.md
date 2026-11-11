@@ -1,5 +1,53 @@
 # Notas de release
 
+## 21.3.0
+
+Cuándo usar otro proveedor lo dice la unit, no la memoria del orchestrator. Y si ese proveedor se corta a medio
+trabajo, Nilo lo sabe, lo registra y sigue por la vía que corresponde.
+
+**La unit declara lo que necesita.** Hasta ahora usar la CLI de otro proveedor dependía sólo del criterio del
+orchestrator: ningún dato decía qué necesitaba una tarea ni quién podía hacerlo. Cada proveedor declara ahora sus
+capacidades (`image-generation`, `long-context`, `long-reasoning`, `code-review`), y una unit puede declarar
+`needs_external { capability, required, purpose }` al planificarla. Si el proveedor de la sesión la tiene, la hacen
+sus subagentes. Si no, `work:add` elige el primer proveedor instalado que la tiene y deja su permiso en el
+Human-Gate, en el mismo lote que el resto y sin retener units.
+
+**`next` propone el run.** Antes de delegar el rol de esa unit, el paso es `nilo external:run --id UNIT --provider
+P`: el run queda ligado a la unit, su tarea por defecto es el `purpose` y el acceso, el de la capacidad. Mientras el
+permiso espera, sólo esa unit espera. Con el run hecho, `next` delega el rol con lo producido y el brief lo trae.
+
+**Un run dice por qué terminó.** Codex corre con `--json` y Claude con `--output-format json` y una sesión que fija
+Nilo, contrastados en este host. El final sale de esa salida estructurada: `EXHAUSTED` (cupo agotado, con la hora a
+la que vuelve si el proveedor la da), `AUTH` (la sesión en la máquina no está iniciada o caducó), `UNAVAILABLE`,
+`TIMED_OUT`, `INTERRUPTED` o `FAILED`. Un mensaje que no se reconoce es `FAILED`, nunca un agotado inventado. Lo
+que dejó un run que no terminó bien sale `partial`.
+
+**El run sobrevive a quien lo lanzó.** Antes, si el proceso de Nilo moría a mitad (el límite de tiempo de la
+herramienta, la sesión cerrada, un reinicio), el run quedaba `RUNNING` para siempre. Ahora late mientras corre. Si
+quien lo lanzó recibe una señal, mata antes la CLI y registra `INTERRUPTED`; si muere sin poder hacerlo, el primer
+lector (`next`, `external:list`, `external:run`) lo marca e informa la CLI huérfana sin matar ningún pid.
+
+**Un proveedor agotado queda en pausa.** Tras un `EXHAUSTED`, nadie vuelve a lanzarlo hasta que vuelva su cupo (o
+durante `external.pause_minutes`, 60 por defecto); tras un `AUTH`, hasta que el propietario inicie su sesión
+(`codex login`, `claude auth login`), que Nilo comprueba solo. `external:run` lo rechaza con
+`EXTERNAL-PROVIDER-PAUSED` y `next` lo dice en palabras corrientes.
+
+**`next` sabe qué hacer con un corte.** Con la sesión del proveedor guardada, `external:run --resume RUN` la
+continúa en el mismo `out/`. Si ese proveedor no puede, se propone otro con la misma capacidad. Si nadie puede y la
+unit lo necesita, sólo ella espera, con la hora de vuelta; si no lo necesita, sigue sin el insumo y Nilo deja la
+decisión en la unit para la auditoría. `external.max_attempts` (3) limita los intentos por unit: nunca un bucle.
+
+**Correr sin aislamiento, sólo si el propietario lo autoriza (#97).** En un servidor donde el sandbox de Codex no
+arranca, `external:run` no lo lanzaba y no había otra vía. Ahora Nilo pregunta al propietario, junto con el permiso
+de usar Codex, si autoriza en esa initiative que trabaje sin aislamiento, diciendo el riesgo y que la otra salida es
+arreglar la máquina. Concedido, el run lo declara (`confinement: "none"`); denegado, Codex no se usa en esa
+initiative. Nunca se deduce de la configuración del usuario.
+
+**Al actualizar.** Ejecuta `nilo upgrade --apply`: lleva cada unit al schema 1.6.0 (sólo cambia la versión) e
+instala el prompt del orchestrator y las guías `external-agents`, `planning` y `human-gate`. Hasta entonces, leer
+una unit falla con `WORK-ITEM-SCHEMA-OUTDATED`. La sección `external` de `.Nilo/config.json` es opcional: sin
+ella valen 60 minutos de pausa y 3 intentos.
+
 ## 21.2.1
 
 Lo que reportó un proyecto real (#96, #97 y una initiative parada en Codex), arreglado en el módulo dueño de cada

@@ -1,4 +1,4 @@
-# Nilo 21.2.1
+# Nilo 21.3.0
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 
@@ -393,6 +393,13 @@ del bloque: su carpeta queda vacía (#96). Antes de lanzar un run de Codex, Nilo
 la máquina, y un run `--write` que no deja nada sale `EMPTY` (#97). Una unit de código se puede reasignar al agente
 UI/UX con `nilo work:update` (`{"assigned_role": "ui-ux"}`). `upgrade --apply` instala el prompt del developer y
 las guías nuevas.
+
+21.3.0 hace predecible cuándo se usa otro proveedor y qué pasa si se corta. La unit declara lo que necesita
+(`needs_external`), el permiso se pide al planificarla y `next` propone el run antes de delegar su rol. Un run dice
+por qué terminó (cupo agotado, sesión cerrada, proceso muerto…), el proveedor agotado queda en pausa y `next`
+reanuda su sesión, pasa a otro proveedor, hace esperar sólo esa unit o sigue sin el insumo, siempre con tope. En un
+servidor donde el sandbox de Codex no arranca, el propietario puede autorizar que trabaje sin él (#97).
+`upgrade --apply` lleva las units al schema 1.6.0 e instala el prompt del orchestrator y las guías nuevas.
 
 ## Distribución privada y actualizaciones
 
