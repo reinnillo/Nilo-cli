@@ -341,6 +341,27 @@ function confinementUnavailable(agent, check) {
 }
 
 /**
+ * La unit a la que se liga un run (W2, 21.3.0): su initiative manda (una
+ * `--initiative` distinta es un error) y, si declara `needs_external`, el
+ * proveedor tiene que tener esa capacidad.
+ */
+async function runUnit(root, { id, named, provider }) {
+  const { item, initiative_id: initiative } = await getWorkItem(root, id);
+  if (named !== undefined && named !== initiative) {
+    throw new Error(`EXTERNAL-INITIATIVE-MISMATCH: ${id} es de la initiative ${initiative}, no de ${named}; con --id la initiative sale de la unit`);
+  }
+  const need = item.needs_external ?? null;
+  if (need && !providerHas(provider, need.capability)) {
+    throw new Error(`EXTERNAL-CAPABILITY-MISSING: ${id} necesita ${need.capability} y ${EXTERNAL_AGENTS[provider].name} no la tiene; `
+      + `la tienen ${providersWith(need.capability).map((entry) => EXTERNAL_AGENTS[entry].name).join(", ")}`);
+  }
+  return { id: item.id, goal: item.goal, initiative, need };
+}
+
+/** La tarea de un run ligado a una unit sin `--task`: lo que la unit encarga y para qué. */
+const unitTask = (unit) => `${unit.need.purpose.trim()}\n\nEs para la unit ${unit.id} del proyecto, cuyo objetivo es: ${unit.goal.trim()}`;
+
+/**
  * `nilo external:run` (E2, 21.2.0): la sesión del orchestrator encarga una
  * tarea concreta al agente de otro proveedor por su CLI.
  *
@@ -353,21 +374,24 @@ function confinementUnavailable(agent, check) {
  * `out/` del run: llevarlo al proyecto es trabajo de una unit, con su claim, su
  * reserva y su auditoría, no del run.
  */
-export async function runExternalAgent({ project = ".", sessionId, initiative, provider, task, taskFile, write = false, timeoutMin, env = process.env } = {}) {
+export async function runExternalAgent({ project = ".", sessionId, initiative: named, id, provider, task, taskFile, write = false, timeoutMin, env = process.env } = {}) {
   const root = await resolveProject(project);
   const session = await orchestratorSession(root, sessionId);
   const agent = externalAgent(provider);
   if (session.provider === provider) {
     throw new Error(`EXTERNAL-OWN-PROVIDER: la sesión ${sessionId} es de ${agent.name}; sus agentes son tus subagentes: delégalos con nilo delegation:add`);
   }
-  if (typeof initiative !== "string") throw new Error("EXTERNAL-INITIATIVE-REQUIRED: --initiative es la initiative cuyo trabajo pide la tarea; el permiso vale sólo en ella");
+  const unit = id === undefined ? null : await runUnit(root, { id, named, provider });
+  const initiative = unit?.initiative ?? named;
+  if (typeof initiative !== "string") throw new Error("EXTERNAL-INITIATIVE-REQUIRED: --initiative es la initiative cuyo trabajo pide la tarea (o --id, la unit que lo necesita); el permiso vale sólo en ella");
   const scope = await sessionInitiative(root, session);
   if (scope && scope !== initiative) {
     throw new Error(`EXTERNAL-OUTSIDE-SESSION: la sesión ${sessionId} trabaja ${scope}, no ${initiative}; encarga la tarea desde una sesión que no esté ligada a otra initiative`);
   }
-  const text = await readTask(root, { task, taskFile });
+  // Ligado a una unit con su necesidad, la tarea por defecto es su propósito, y el acceso, el de la capacidad.
+  const text = unit?.need && task === undefined && taskFile === undefined ? unitTask(unit) : await readTask(root, { task, taskFile });
   const limit = timeoutMinutes(timeoutMin);
-  const access = write ? "write" : "read";
+  const access = write || (unit?.need && capabilityAccess(unit.need.capability) === "write") ? "write" : "read";
   // Primero lo observado: no se pide al propietario permiso para una CLI que no hay.
   const observed = await detectExternalAgent(provider, { env });
   if (!observed.installed) throw new Error(`EXTERNAL-AGENT-UNAVAILABLE: ${agent.name} no está disponible en esta máquina (${observed.reason}); no se creó ningún run`);
@@ -382,7 +406,7 @@ export async function runExternalAgent({ project = ".", sessionId, initiative, p
   const recordPath = externalRunPath(root, runId);
   const record = {
     schema_version: "1.0.0", run_id: runId, session_id: session.session_id, session_provider: session.provider,
-    initiative_id: initiative, provider, cli_version: observed.version, verified_with: agent.verified,
+    initiative_id: initiative, ...(unit ? { work_item_id: unit.id, ...(unit.need ? { capability: unit.need.capability } : {}) } : {}), provider, cli_version: observed.version, verified_with: agent.verified,
     access, confinement: invocation.confinement, consent: { question_id: consent.question_id, answered_at: consent.answered_at },
     command: [invocation.command, ...invocation.args], cwd: relativeToRoot(root, invocation.cwd) || ".", timeout_minutes: limit,
     task: text, status: "RUNNING", started_at: new Date().toISOString(),
@@ -408,7 +432,7 @@ export async function runExternalAgent({ project = ".", sessionId, initiative, p
       : status === "EMPTY" ? `terminó con código 0 sin dejar nada en ${out}: un run --write que no produce no entregó` : null;
   const completed = status === "COMPLETED";
   return {
-    run_id: runId, status, provider, initiative_id: initiative, consent_question: consent.question_id, access, confinement: invocation.confinement,
+    run_id: runId, status, provider, initiative_id: initiative, ...(unit ? { work_item_id: unit.id } : {}), consent_question: consent.question_id, access, confinement: invocation.confinement,
     exit_code: result.code, ...(why ? { why, stderr_tail: tail(result.stderr, 15) } : {}),
     last_message: lastMessage.length > RETURNED_MESSAGE_CHARS ? `${lastMessage.slice(0, RETURNED_MESSAGE_CHARS)}\n[… recortado: entero en ${relativeToRoot(root, join(runDirectory, invocation.lastMessage ? "last-message.md" : "stdout.log"))}]` : lastMessage,
     produced, run: relativeToRoot(root, recordPath),

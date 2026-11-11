@@ -7,13 +7,16 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { startAgentSession } from "#agents/agents";
+import { declareSubagentCapability, startAgentSession } from "#agents/agents";
 import { CAPABILITY_IDS, EXTERNAL_CAPABILITIES } from "#agents/external-capabilities";
-import { EXTERNAL_AGENTS, EXTERNAL_PROVIDERS, planExternalNeed, providersWith } from "#agents/external-agents";
+import { EXTERNAL_AGENTS, EXTERNAL_PROVIDERS, planExternalNeed, providersWith, runExternalAgent } from "#agents/external-agents";
+import { listExternalRuns } from "#agents/external-runs";
+import { externalBriefSection } from "#agents/briefs";
+import { nextAction } from "#work/next";
 import { addWorkItemFromSpec, getWorkItem, validateWorkItem } from "#work/work-items";
 import { updateWorkUnit } from "#work/work-update";
 import { UNIT_SCHEMA_VERSION } from "#work/unit-fields";
-import { readHumanGate } from "#work/human-gate";
+import { AUTHORIZE, answerQuestions, readHumanGate, requireExternalConsent } from "#work/human-gate";
 import { applyUpgrade } from "#install/migrations";
 import { asExistingInstallation } from "./support/planning.mjs";
 import { fakeClis } from "./support/fake-cli.mjs";
@@ -31,6 +34,7 @@ async function project(t) {
   const root = await resolveProject(created);
   await asExistingInstallation(root);
   for (const provider of ["claude", "codex"]) await startAgentSession({ project: root, provider, sessionId: `S-${provider}` });
+  await declareSubagentCapability({ project: root, sessionId: "S-claude", state: "reported_available", runtime: "claude-code", evidence: ["Agent disponible"] });
   return { root, ...(await fakeClis(directory, ["codex", "claude"])) };
 }
 
@@ -154,4 +158,77 @@ test("una unit del schema anterior no se lee hasta upgrade, que sólo le cambia 
   const migrated = JSON.parse(await readFile(path, "utf8"));
   assert.deepEqual(migrated, { ...stored, schema_version: UNIT_SCHEMA_VERSION });
   assert.equal((await getWorkItem(data.root, created.id)).item.schema_version, UNIT_SCHEMA_VERSION);
+});
+
+test("external:run --id liga el run a la unit: su initiative, su capacidad, su propósito como tarea y el acceso de la capacidad", async (t) => {
+  const data = await project(t);
+  const unit = (await addWorkItemFromSpec({ project: data.root, spec: designSpec(IMAGE), sessionId: "S-claude" })).id;
+  const run = (extra) => runExternalAgent({ project: data.root, sessionId: "S-claude", id: unit, provider: "codex", env: { ...data.env, FAKE_CLI_WRITE: "portada.png" }, ...extra });
+  await assert.rejects(run({ initiative: "otra" }), /EXTERNAL-INITIATIVE-MISMATCH: .*portada/);
+  await assert.rejects(run({ provider: "gemini" }), /EXTERNAL-CAPABILITY-MISSING: .*image-generation.*Codex/);
+  await assert.rejects(run(), /EXTERNAL-CONSENT-PENDING: .*Q-001/);
+  await answerQuestions(data.root, "portada", [{ question_id: "Q-001", choice: AUTHORIZE }]);
+  const result = await run();
+  assert.equal(result.status, "COMPLETED");
+  assert.equal(result.work_item_id, unit);
+  assert.equal(result.initiative_id, "portada");
+  assert.equal(result.access, "write", "image-generation deja ficheros: el run es --write sin pedirlo");
+  const seen = JSON.parse(await readFile(data.log("codex"), "utf8"));
+  assert.match(seen.stdin, /La imagen de portada de la pantalla de inicio, en PNG[\s\S]*portada\/U-000/);
+  const [record] = await listExternalRuns(data.root, { unit });
+  assert.equal(record.work_item_id, unit);
+  assert.equal(record.capability, "image-generation");
+});
+
+test("next propone el run antes de delegar el rol, retiene sólo esa unit mientras su permiso espera, y tras el run delega con lo producido", async (t) => {
+  const data = await project(t);
+  const unit = (await addWorkItemFromSpec({ project: data.root, spec: designSpec(IMAGE), sessionId: "S-claude" })).id;
+  const step = async () => nextAction({ project: data.root, sessionId: "S-claude" });
+
+  // Sin permiso todavía: el paso es el run, que lo pide la primera vez.
+  let payload = await step();
+  assert.equal(payload.next.command, `nilo external:run --session-id S-claude --id ${unit} --provider codex`);
+  assert.match(payload.next.why, /primera vez Nilo pide el permiso de Codex/);
+  assert.equal(payload.next.guide, "external-agents");
+  assert.deepEqual(payload.external_needs.map((entry) => [entry.unit, entry.state]), [[unit, "run"]]);
+  assert.ok(!(payload.launch?.units ?? []).some((entry) => entry.unit === unit), "no se delega antes del insumo");
+
+  // Pedido el permiso: la unit queda retenida por esa pregunta; sin otro trabajo, el paso es preguntar.
+  await assert.rejects(runExternalAgent({ project: data.root, sessionId: "S-claude", id: unit, provider: "codex", env: data.env }), /EXTERNAL-CONSENT-PENDING/);
+  payload = await step();
+  assert.equal(payload.next.command, "nilo human-gate:list");
+  assert.deepEqual(payload.external_needs.map((entry) => [entry.state, entry.questions]), [["consent", ["Q-001"]]]);
+  // Con otra unit sin necesidad, el resto del flujo sigue: el paso es la otra.
+  const other = (await addWorkItemFromSpec({ project: data.root, spec: { ...designSpec(), goal: "La guía de estilo de la pantalla de inicio",
+    placement: { initiative: "portada", phase: "P-000", block: "B-000" } }, sessionId: "S-claude" })).id;
+  payload = await step();
+  assert.match(payload.next.command, new RegExp(`--id ${other} `));
+
+  // Concedido, el paso de la unit vuelve a ser el run; hecho, se delega con lo producido.
+  await answerQuestions(data.root, "portada", [{ question_id: "Q-001", choice: AUTHORIZE }]);
+  await updateWorkUnit({ project: data.root, id: other, spec: { depends_on: [unit] }, reason: "La guía de estilo usa la imagen de portada", sessionId: "S-claude" });
+  payload = await step();
+  assert.equal(payload.next.command, `nilo external:run --session-id S-claude --id ${unit} --provider codex`);
+  const result = await runExternalAgent({ project: data.root, sessionId: "S-claude", id: unit, provider: "codex", env: { ...data.env, FAKE_CLI_WRITE: "portada.png" } });
+  payload = await step();
+  assert.match(payload.next.command, new RegExp(`--id ${unit} .*--role ui-ux`));
+  assert.deepEqual(payload.next.external_input, [{ run: result.run_id, provider: "codex", capability: "image-generation", produced: result.produced,
+    last_message: `.Nilo/runtime/external/${result.run_id}/last-message.md` }]);
+  assert.equal(payload.external_needs, undefined, "con el run completado ya no espera nada");
+});
+
+test("el brief del rol trae los runs ligados, su estado y lo producido, con lo de un run fallido marcado partial", async (t) => {
+  const data = await project(t);
+  const unit = (await addWorkItemFromSpec({ project: data.root, spec: designSpec(IMAGE), sessionId: "S-claude" })).id;
+  await requireExternalConsent(data.root, "portada", { provider: "codex", name: "Codex" }).catch(() => {});
+  await answerQuestions(data.root, "portada", [{ question_id: "Q-001", choice: AUTHORIZE }]);
+  const failed = await runExternalAgent({ project: data.root, sessionId: "S-claude", id: unit, provider: "codex",
+    env: { ...data.env, FAKE_CLI_WRITE: "borrador.png", FAKE_CLI_EXIT: "1" } });
+  const done = await runExternalAgent({ project: data.root, sessionId: "S-claude", id: unit, provider: "codex", env: { ...data.env, FAKE_CLI_WRITE: "portada.png" } });
+  const { item } = await getWorkItem(data.root, unit);
+  const section = await externalBriefSection(data.root, item);
+  assert.deepEqual(section.need, IMAGE);
+  assert.deepEqual(section.runs.map((run) => [run.run, run.status]), [[failed.run_id, "FAILED"], [done.run_id, "COMPLETED"]]);
+  assert.deepEqual(section.runs[0].produced, [{ path: failed.produced[0], partial: true }]);
+  assert.deepEqual(section.runs[1].produced, [{ path: done.produced[0] }]);
 });

@@ -9,6 +9,7 @@ import { validateExternalContractsForUnit } from "#knowledge/external-service-co
 import { memoryFor } from "#knowledge/memory";
 import { BRIEF_ROLES, retiredRoleError } from "#agents/roles";
 import { isOpenStatus } from "#work/unit-states";
+import { listExternalRuns } from "#agents/external-runs";
 
 /**
  * Briefs por rol (X4, 5.13.0): lo que cada agente necesita en este momento, y
@@ -134,6 +135,22 @@ async function debuggerSections(root, item, run, scope) {
   return { sections, drop: ["hypotheses", "failed_rounds"], how: { failed_rounds: `nilo code:run:show --id ${item.id} --full`, hypotheses: `nilo code:run:log --id ${item.id}` } };
 }
 
+/**
+ * Lo que otro proveedor hizo para la unit (W2, 21.3.0): cada run ligado, su
+ * estado y lo que dejó en su `out/`. Lo de un run que no terminó bien está
+ * marcado `partial`: es un borrador, no un insumo. No se recorta: es el
+ * insumo que la unit declaró necesitar.
+ */
+export async function externalBriefSection(root, item) {
+  const runs = await listExternalRuns(root, { unit: item.id });
+  if (!item.needs_external && !runs.length) return null;
+  return { need: item.needs_external ?? null,
+    runs: runs.map((run) => ({ run: run.run_id, provider: run.provider, status: run.status,
+      out: `.Nilo/runtime/external/${run.run_id}/out/`, last_message: run.last_message_file ?? `.Nilo/runtime/external/${run.run_id}/stdout.log`,
+      produced: (run.produced ?? []).map((path) => (run.status === "COMPLETED" ? { path } : { path, partial: true })) })),
+    how: "Lo producido es un insumo: llévalo a tu write-set dentro de tu unit; lo partial es de un run que no terminó bien" };
+}
+
 // El agente UI/UX trabaja su unit de código con el mismo ciclo que el developer (R1, 14.0.0).
 const BUILDERS = { developer: developerSections, "ui-ux": developerSections, auditor: auditorSections, debugger: debuggerSections };
 
@@ -158,9 +175,10 @@ export async function roleBrief({ project = ".", role, id, budget } = {}) {
   const scope = scopeOf(item, run);
   const limit = Number.isInteger(budget) && budget > 0 ? budget : DEFAULT_BRIEF_BUDGETS[role];
   const built = await BUILDERS[role](root, item, run, scope, initiativeId);
+  const external = await externalBriefSection(root, item);
   // Las reglas de ejecución no se recortan por presupuesto: valen para todo rol (A2, 20.1.0).
   const brief = { role, role_prompt: `.Nilo/prompts/${role}.md`, unit: { id: item.id, status: item.status, goal: item.goal, kind: item.kind ?? null },
-    execution_rules: EXECUTION_RULES, ...built.sections };
+    execution_rules: EXECUTION_RULES, ...(external ? { external } : {}), ...built.sections };
   const omitted = [];
   for (const section of built.drop) {
     if (size(brief) <= limit) break;

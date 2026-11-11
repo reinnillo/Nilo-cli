@@ -39,6 +39,7 @@ import { gitIdentityBlockers } from "#install/git-identity";
 import { contextVerdict, measureSessionContext } from "#agents/session-context";
 import { agentIntegrationStatus } from "#agents/hooks";
 import { openView } from "#runtime/view-registry";
+import { externalInput, externalNeedStep } from "#agents/external-need";
 
 /**
  * La única respuesta a "¿qué toca ahora?", en un payload que cabe en un turno.
@@ -863,15 +864,15 @@ async function blockersFor(root) {
  * afecta en su fase, o si depende de otra retenida: su prerequisito no avanza
  * hasta que el propietario responda. Esperar no retiene claims ni para el resto.
  */
-async function humanGateHolds(root, items, initiativeOf) {
+async function humanGateHolds(root, items, initiativeOf, base = new Map()) {
   const gates = new Map();
   for (const initiative of new Set(items.map((item) => initiativeOf.get(item.id)).filter(Boolean))) {
     gates.set(initiative, await readHumanGate(root, initiative));
   }
   const holds = new Map();
   for (const item of items) {
-    const questions = unitHolds(gates.get(initiativeOf.get(item.id)), item.id, gatePhase(item)).map((question) => question.id);
-    if (questions.length) holds.set(item.id, questions);
+    const questions = [...unitHolds(gates.get(initiativeOf.get(item.id)), item.id, gatePhase(item)).map((question) => question.id), ...(base.get(item.id) ?? [])];
+    if (questions.length) holds.set(item.id, [...new Set(questions)]);
   }
   for (let changed = true; changed;) {
     changed = false;
@@ -1105,10 +1106,20 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   // que afecta, en su fase, y a las que dependen de ellas. Hasta 7.1.2 una unit
   // esperando al propietario se elegía primero y su paso era esperar: el relevo
   // paraba la sesión entera aunque hubiera otro trabajo.
-  const holds = await humanGateHolds(root, startable, initiativeOf);
+  // Lo que una unit necesita de otro proveedor (W2, 21.3.0): el run antes de delegar su rol; su permiso
+  // pendiente la retiene como una pregunta del gate, y sin quien se lo dé, sólo ella espera.
+  const orchestrator = latestOrchestratorSession(agents.sessions);
+  const external = new Map();
+  for (const item of startable) {
+    const need = await externalNeedStep(root, { item, initiative: initiativeOf.get(item.id), sessionProvider: orchestrator?.provider ?? null,
+      sessionId: orchestrator?.session_id ?? null });
+    if (need) external.set(item.id, need);
+  }
+  const consentHolds = new Map([...external].filter(([, need]) => need.state === "consent").map(([id, need]) => [id, need.questions]));
+  const holds = await humanGateHolds(root, startable, initiativeOf, consentHolds);
   // Una unit de código entregada mientras una hermana de su bloque trabaja la espera (8.1.0; U1, 9.0.0).
   const blocks = await blockAuditHolds(root, startable, initiativeOf);
-  const workable = startable.filter((item) => !holds.has(item.id) && !blocks.holds.has(item.id));
+  const workable = startable.filter((item) => !holds.has(item.id) && !blocks.holds.has(item.id) && external.get(item.id)?.state !== "wait");
   // Las reclamadas primero, después las que no están bloqueadas y al final las bloqueadas, cada grupo en orden del árbol.
   const claimed = (item) => claims.some((claim) => claim.work_item_id === item.id);
   const ordered = (pool) => [...pool.filter(claimed), ...pool.filter((item) => !claimed(item) && item.status !== "BLOCKED"),
@@ -1141,24 +1152,30 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
         command: "nilo human-gate:list",
         why: `todo el trabajo elegible espera respuestas del Human-Gate (${[...new Set([...holds.values()].flat())].join(", ")}); `
           + "pregúntalas en lote con la herramienta de opción múltiple y registra lo que responda", owner_decision: true }
-      : unitStep(item, roles, run, claim, {
+      : external.get(item.id)?.step ?? unitStep(item, roles, run, claim, {
           expired: claim ? null : await lastExpiredClaim(root, item.id),
           amendment: await amendmentContext(root, item, run, agents.sessions), delegations: agents.delegations,
           block: blocks.blockOfUnit.get(item.id) ?? null, sessions: agents.sessions, initiative, history });
     const unknown = step ? null : noPathToDone(item, run, claim);
     step = await cappedDelegation(withKnownValues(step ?? unknown.step, claim, { ...agents, initiative }, item.id, item), item, agents, capacity);
+    // El insumo que otro proveedor ya produjo viaja con el paso que delega el rol (W2, 21.3.0).
+    if (item.needs_external && /^nilo (?:claim|delegation:add|code:run:start) /.test(step?.command ?? "")) {
+      const input = await externalInput(root, item.id);
+      if (input.length) step = { ...step, external_input: input };
+    }
     return { item, run, roles, claim, initiative, step, unknown };
   };
 
   // El lote es de la initiative de la primera candidata (L4): la del foco si lo hay.
   const head = candidates[0] ?? startable.find(inFocus) ?? startable[0] ?? null;
   const launch = head ? await launchPayload(root, { initiative: initiativeOf.get(head.id) ?? (await getWorkItem(root, head.id)).initiative_id,
-    items, order, initiativeOf, claims, holds, phases, outside: outsideWrites, agents, capacity }) : null;
+    items, order, initiativeOf, claims, holds, phases, outside: outsideWrites, external, agents, capacity }) : null;
   // El paso del orchestrator (S1, 9.0.0): el primero sin `actor` de las candidatas.
   // Lo que el lote deja esperando no da paso (su claim fallaría), y lo que está
   // con un subagente sólo es el paso si no queda nada del orchestrator: entonces
   // dice a quién se espera.
-  const waiting = new Set((launch?.waiting ?? []).map((entry) => entry.unit));
+  // El run externo de una unit sí es paso del orchestrator: espera en el lote, no en la elección (W2, 21.3.0).
+  const waiting = new Set((launch?.waiting ?? []).filter((entry) => !(entry.reason === "external-input" && entry.state === "run")).map((entry) => entry.unit));
   let chosen = null;
   let delegated = null;
   for (const item of candidates.filter((entry) => !waiting.has(entry.id))) {
@@ -1232,6 +1249,8 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     ...(gates.pending ? { human_gate: { pending: gates.pending, initiatives: gates.initiatives.map((entry) => entry.initiative_id),
       command: "nilo human-gate:list", guide: "human-gate" } } : {}),
     ...(restructure.length ? { restructure } : {}),
+    ...(external.size ? { external_needs: [...external].map(([unit, need]) => pruneEmpty({ unit, state: need.state, provider: need.provider,
+      questions: need.questions, why: need.why ?? need.step?.why, guide: "external-agents" })) } : {}),
     ...explorationPayload(exploration),
     ...(memory ? { memory: (({ step: _step, ...proposal }) => proposal)(memory) } : {}),
     ...(launch ? { launch } : {}),

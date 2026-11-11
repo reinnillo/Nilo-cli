@@ -1512,7 +1512,7 @@ export async function runCli(args) {
     return;
   }
   if (command === "external:run") {
-    const result = await runExternalAgent({ project: options.project, sessionId: options.sessionId, initiative: options.initiativeId,
+    const result = await runExternalAgent({ project: options.project, sessionId: options.sessionId, initiative: options.initiativeId, id: options.id,
       provider: options.provider, task: options.task, taskFile: options.taskFile, write: options.write === true, timeoutMin: options.timeoutMin });
     printJson(result);
     if (result.status !== "COMPLETED") process.exitCode = 1;
