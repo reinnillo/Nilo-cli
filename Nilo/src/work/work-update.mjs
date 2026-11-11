@@ -109,6 +109,8 @@ const RULES = Object.freeze({
     if (!Array.isArray(value)) throw invalid("depends_on debe ser la lista completa de referencias de las que depende la unit");
     return { depends_on: [...new Set(value)].sort() };
   },
+  // Lo que la unit necesita de otro proveedor (W1, 21.3.0); null lo quita. Su forma la valida la unit entera.
+  needs_external: (value) => ({ needs_external: value }),
   // La forma de work:add --from; null lo quita (un riesgo que deja de ser l5).
   security: (value) => ({ security: value === null ? null : { level: "L5", mode: value?.mode, phase: value?.phase,
     surfaces: [...new Set(value?.surfaces ?? [])].sort(), rollback: value?.rollback ?? null, safe_test: value?.safe_test ?? null,

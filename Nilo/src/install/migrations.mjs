@@ -30,6 +30,7 @@ import { retiredWatchFiles } from "#install/release-12-migration";
 import { scmMigration } from "#install/release-12-1-migration";
 import { strayHarnessDirectories } from "#install/release-12-2-migration";
 import { isOpenStatus } from "#work/unit-states";
+import { PREVIOUS_UNIT_SCHEMA_VERSION, UNIT_SCHEMA_VERSION } from "#work/unit-fields";
 
 const TARGET_VERSION = "2.1.0";
 // El modo del plan y del backup: desde 16.0.0 hay uno solo, la instalación con los repos que hay bajo ella.
@@ -146,7 +147,10 @@ function unitConverter(root) {
         ?? RETIRED_ROLE_REPLACEMENT[raw.assigned_role];
       const { item, requests } = withoutRequestDependencies(replacement ? { ...raw, assigned_role: replacement } : raw);
       if (requests.length && !archived) requestDependencies.push({ unit: raw.id, status: raw.status, requests });
-      return replacement || requests.length ? item : raw;
+      // 1.6.0 (21.3.0) sólo añade un campo opcional: la unit anterior cambia de versión y nada más.
+      const outdated = raw.schema_version === PREVIOUS_UNIT_SCHEMA_VERSION;
+      if (!replacement && !requests.length && !outdated) return raw;
+      return outdated ? { ...item, schema_version: UNIT_SCHEMA_VERSION } : item;
     },
     async targets() { return []; },
   };

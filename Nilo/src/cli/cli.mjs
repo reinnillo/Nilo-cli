@@ -49,7 +49,7 @@ import { VERSION } from "#core/version";
 import { qualityDoctor } from "#quality/quality-doctor";
 import { agentRuntimeDoctor, createDelegation, declareSubagentCapability, listAgentSessions, listRoles, roleMatrixDoctor, sessionHook } from "#agents/agents";
 import { completeDelegation, confirmDelegationLaunch, listDelegations } from "#agents/delegation-store";
-import { listExternalAgents, runExternalAgent } from "#agents/external-agents";
+import { listExternalAgents, planExternalNeed, runExternalAgent } from "#agents/external-agents";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
 import { acceptBlock, auditBlock, diagnoseBlock } from "#execution/block-audit";
@@ -1064,6 +1064,16 @@ async function serveView(options) {
 // cualquier CLI (E1, 20.1.0): `cliInputPath` es el único resolutor. Una ruta
 // escrita dentro de otro fichero (`code_unit` de un `--from`) no depende de
 // desde dónde se ejecuta: con `fromRoot` se lee relativa a la raíz.
+/**
+ * Lo escrito por work:add o work:update con lo que la planificación hizo con su
+ * `needs_external` (W1, 21.3.0): quién lo cubre y el permiso que Nilo dejó en el
+ * Human-Gate. Sin necesidad, lo escrito tal cual.
+ */
+async function withExternalNeed(options, unit, written) {
+  const need = await planExternalNeed({ project: options.project, unit, sessionId: options.sessionId });
+  return need ? { ...written, external_need: need } : written;
+}
+
 async function readProjectJson(project, path, label, { fromRoot = false } = {}) {
   return (await readProjectJsonInput(project, path, label, { fromRoot })).value;
 }
@@ -1327,7 +1337,7 @@ export async function runCli(args) {
     const item = await addWorkItemFromSpec({ project: options.project, spec, source: options.from, codeUnit, dryRun: options.dryRun,
       agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, sessionId: options.sessionId });
     if (!options.dryRun) await generateCurrent(options.project);
-    printJson(item);
+    printJson(options.dryRun ? item : await withExternalNeed(options, item.id, item));
     return;
   }
 
@@ -1335,7 +1345,7 @@ export async function runCli(args) {
     if (options.codeUnitPath !== undefined) options.codeUnit = await readProjectJson(options.project, options.codeUnitPath, "--code-unit");
     const item = await addWorkItem({ ...options, executionProfile: options.profile });
     await generateCurrent(options.project);
-    printJson(item);
+    printJson(await withExternalNeed(options, item.id, item));
     return;
   }
 
@@ -1369,7 +1379,7 @@ export async function runCli(args) {
     const result = await updateWorkUnit({ project: options.project, id: options.id, spec, reason: options.reason,
       agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, sessionId: options.sessionId });
     await generateCurrent(options.project);
-    printJson(result);
+    printJson(result.change.fields.includes("needs_external") ? await withExternalNeed(options, options.id, result) : result);
     return;
   }
 

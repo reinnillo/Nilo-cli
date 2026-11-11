@@ -13,9 +13,13 @@
  * primero a 12.x (`UPGRADE_FROM`). No hay lectura de dos formas.
  * 1.4.0 (10.0.0): `created_by`, `changes[]` y `REMOVED`. 1.5.0 (10.1.0, E1):
  * `depends_on` admitía una petición a otro servicio (`request:<servicio>/REQ-…`);
- * las peticiones salen en 16.0.0 (U4) y `upgrade` quita las que quedaron.
+ * las peticiones salen en 16.0.0 (U4) y `upgrade` quita las que quedaron. 1.6.0
+ * (21.3.0, W1): `needs_external`, opcional; `upgrade` sólo cambia la versión.
  */
-export const UNIT_SCHEMA_VERSION = "1.5.0";
+export const UNIT_SCHEMA_VERSION = "1.6.0";
+
+/** La versión anterior, la única que `upgrade` convierte a la vigente. */
+export const PREVIOUS_UNIT_SCHEMA_VERSION = "1.5.0";
 
 /** Las clases de campo, con quién los cambia. */
 export const FIELD_CLASSES = Object.freeze({
@@ -54,6 +58,8 @@ export const UNIT_FIELDS = Object.freeze({
   assigned_role: field("planning", { tree: true }),
   deliverable: field("planning", { tree: true }),
   security: field("planning"),
+  // Lo que la unit necesita de otro proveedor (W1, 21.3.0): se decide al planificarla.
+  needs_external: field("planning"),
   status: field("runtime"),
   updated_at: field("runtime"),
   relations: field("runtime"),

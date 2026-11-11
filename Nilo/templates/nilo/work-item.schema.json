@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:nilo:schema:work-item-1.5.0",
+  "$id": "urn:nilo:schema:work-item-1.6.0",
   "title": "Nilo work item",
   "type": "object",
   "additionalProperties": false,
   "required": ["$schema", "schema_version", "id", "goal", "status", "risk", "read_set", "write_set", "acceptance", "tests", "relations", "assigned_role", "depends_on", "security", "created_by", "changes", "created_at", "updated_at"],
   "properties": {
     "$schema": { "const": "../schema/work-item.schema.json" },
-    "schema_version": { "const": "1.5.0" },
+    "schema_version": { "const": "1.6.0" },
     "id": { "type": "string", "pattern": "^(?:(?:(?=[a-zA-Z0-9-]{3,80}(?![a-zA-Z0-9-]))[a-z][a-zA-Z0-9]*(?:-[a-zA-Z0-9]+)*|[A-Z0-9][A-Z0-9._-]{2,79})/U-\\d{3,}|[A-Z0-9][A-Z0-9._-]{2,79})$" },
     "goal": { "type": "string", "minLength": 12 },
     "status": { "enum": ["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "BLOCKED", "DONE", "REMOVED"] },
@@ -56,6 +56,22 @@
     },
     "human_gate": { "type": ["string", "null"], "description": "Heredado de 7.x y de sólo lectura: nadie lo lee ni lo escribe desde 8.0.0; upgrade lo convierte en las units abiertas y lo conserva en las cerradas" },
     "deliverable": { "enum": ["code", "report", null] },
+    "needs_external": {
+      "description": "Lo que la unit necesita de otro proveedor (21.3.0): next propone el run antes de delegar su rol.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["capability", "required", "purpose"],
+          "properties": {
+            "capability": { "enum": ["image-generation", "long-context", "long-reasoning", "code-review"] },
+            "required": { "type": "boolean", "description": "true: sin el insumo la unit espera; false: sigue sin él, con la decisión registrada" },
+            "purpose": { "type": "string", "minLength": 12 }
+          }
+        }
+      ]
+    },
     "execution_profile": {
       "type": "object",
       "additionalProperties": false,

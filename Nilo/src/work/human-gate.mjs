@@ -533,8 +533,39 @@ export function authorizationVerdict(relevant) {
 export const externalConsentKey = (provider) => `external-agent:${provider}`;
 
 /** El veredicto del permiso de un proveedor en el gate de una initiative: la misma regla para pedirlo y para mostrarlo. */
-export const externalConsentVerdict = (gate, provider) => authorizationVerdict((gate?.questions ?? [])
-  .filter((entry) => entry.kind === "authorization" && entry.key === externalConsentKey(provider)));
+export const externalConsentVerdict = (gate, provider) => keyedVerdict(gate, externalConsentKey(provider));
+
+/** El veredicto de las autorizaciones con una clave: las que añade Nilo, que las reencuentra por ella. */
+export const keyedVerdict = (gate, key) => authorizationVerdict((gate?.questions ?? []).filter((entry) => entry.kind === "authorization" && entry.key === key));
+
+/**
+ * Una autorización de Nilo con clave en el gate de una initiative, sin retener
+ * units: su veredicto y, si no había ninguna, la pregunta que Nilo acaba de
+ * añadir (`added`). Pedirla por adelantado (al planificar, W1 de 21.3.0) y
+ * exigirla al ejecutar son la misma regla: la de aquí.
+ */
+async function ensureKeyedAuthorization(root, initiativeId, { key, header, question, scopeError }) {
+  if (initiativeId === PROJECT_GATE) throw new Error(scopeError);
+  assertString(initiativeId, "initiative", { pattern: INITIATIVE_ID });
+  if (!(await exists(initiativeDirectory(root, initiativeId)))) throw new Error(`EXTERNAL-INITIATIVE-UNKNOWN: no hay initiative ${initiativeId} en .Nilo/work/queue`);
+  const verdict = keyedVerdict(await readHumanGate(root, initiativeId), key);
+  if (verdict.state !== "missing") return { verdict, added: null };
+  const gate = await addQuestions(root, initiativeId, [{ kind: "authorization", key, retains: false, header: header.slice(0, MAX_HEADER), question }],
+    { source: "nilo", openedBy: { role: "nilo", agent_id: "nilo" } });
+  return { verdict: keyedVerdict(gate, key), added: gate.questions.at(-1) };
+}
+
+/**
+ * El permiso de un proveedor en una initiative, pedido sin esperar: si falta,
+ * Nilo añade la pregunta y devuelve el veredicto (pendiente). Lo usan
+ * `requireExternalConsent` al lanzar y la planificación de una unit que
+ * necesita otro proveedor, para que la pregunta vaya en el mismo lote.
+ */
+export function ensureExternalConsent(root, initiativeId, { provider, name = provider } = {}) {
+  return ensureKeyedAuthorization(root, initiativeId, { key: externalConsentKey(provider), header: `Usar ${name}`,
+    question: `¿Autorizas que en esta iniciativa se use tu cuenta de ${name}, con el consumo que eso le suma, para encargarle tareas concretas?`,
+    scopeError: `EXTERNAL-CONSENT-SCOPE: el permiso de un agente externo es de una initiative, no del proyecto (${PROJECT_GATE}); nombra la initiative del trabajo` });
+}
 
 /**
  * El permiso del propietario para que el orchestrator use el agente de otro
@@ -548,18 +579,9 @@ export const externalConsentVerdict = (gate, provider) => authorizationVerdict((
  * initiative. Concedida, devuelve la pregunta, que el run cita.
  */
 export async function requireExternalConsent(root, initiativeId, { provider, name = provider } = {}) {
-  if (initiativeId === PROJECT_GATE) {
-    throw new Error(`EXTERNAL-CONSENT-SCOPE: el permiso de un agente externo es de una initiative, no del proyecto (${PROJECT_GATE}); nombra la initiative del trabajo`);
-  }
-  assertString(initiativeId, "initiative", { pattern: INITIATIVE_ID });
-  if (!(await exists(initiativeDirectory(root, initiativeId)))) throw new Error(`EXTERNAL-INITIATIVE-UNKNOWN: no hay initiative ${initiativeId} en .Nilo/work/queue`);
-  const key = externalConsentKey(provider);
+  const { verdict, added } = await ensureExternalConsent(root, initiativeId, { provider, name });
   const ask = `pregúntala ahora al propietario: nilo human-gate:list --initiative ${initiativeId}, y registra su respuesta con nilo human-gate:answer`;
-  const verdict = externalConsentVerdict(await readHumanGate(root, initiativeId), provider);
-  if (verdict.state === "missing") {
-    const added = (await addQuestions(root, initiativeId, [{ kind: "authorization", key, retains: false, header: `Usar ${name}`.slice(0, MAX_HEADER),
-      question: `¿Autorizas que en esta iniciativa se use tu cuenta de ${name}, con el consumo que eso le suma, para encargarle tareas concretas?` }],
-    { source: "nilo", openedBy: { role: "nilo", agent_id: "nilo" } })).questions.at(-1);
+  if (added) {
     throw new Error(`EXTERNAL-CONSENT-PENDING: usar ${name} en ${initiativeId} necesita el permiso del propietario, que vale sólo para esta initiative. `
       + `Nilo añadió ${added.id} ("${added.question}") a su Human-Gate; no retiene ninguna unit, sólo esta llamada: ${ask}`);
   }

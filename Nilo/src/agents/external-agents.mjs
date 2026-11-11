@@ -7,7 +7,9 @@ import { agentPaths } from "#agents/delegation-store";
 import { externalRunDirectory, externalRunPath, newExternalRunId, writeExternalRun } from "#agents/external-runs";
 import { sessionInitiative } from "#agents/agents";
 import { EXTERNAL_ENV, EXTERNAL_MARKER } from "#agents/roles";
-import { externalConsentVerdict, readHumanGate, requireExternalConsent } from "#work/human-gate";
+import { CAPABILITY_IDS, EXTERNAL_CAPABILITIES, capabilityAccess } from "#agents/external-capabilities";
+import { ensureExternalConsent, externalConsentVerdict, readHumanGate, requireExternalConsent } from "#work/human-gate";
+import { getWorkItem } from "#work/work-items";
 
 /**
  * Los agentes de otro proveedor que el orchestrator puede encargar (E1, 21.2.0).
@@ -36,25 +38,30 @@ import { externalConsentVerdict, readHumanGate, requireExternalConsent } from "#
  * - `verified`: la versión de la CLI con cuya ayuda se contrastaron los
  *   argumentos, como `HOST_EVENTS`; `null` si no se pudo contrastar. Otra versión
  *   puede diferir.
- * - `strengths`: una línea para que el orchestrator elija a quién encargar qué.
+ * - `capabilities` (W1, 21.3.0): lo que sabe hacer, del vocabulario cerrado de
+ *   `EXTERNAL_CAPABILITIES`. Vale también cuando es el proveedor de la sesión:
+ *   sus subagentes lo tienen. `strengths` es su lectura para el orchestrator.
  */
+const agentEntry = ({ vendor, capabilities, ...entry }) => Object.freeze({ ...entry, vendor, capabilities: Object.freeze(capabilities),
+  strengths: `modelos de ${vendor}: ${capabilities.map((capability) => EXTERNAL_CAPABILITIES[capability].label).join("; ")}` });
+
 export const EXTERNAL_AGENTS = Object.freeze({
-  claude: Object.freeze({ name: "Claude", command: "claude", version: Object.freeze(["--version"]), verified: "2.1.319",
-    strengths: "modelos de Anthropic: razonamiento largo, código y revisión cuidadosa",
+  claude: agentEntry({ name: "Claude", vendor: "Anthropic", command: "claude", version: Object.freeze(["--version"]), verified: "2.1.319",
+    capabilities: ["long-reasoning", "code-review"],
     access: Object.freeze({
       read: Object.freeze({ args: (paths) => ["-p", "--output-format", "text", "--permission-mode", "dontAsk"], confinement: "enforced" }),
       write: Object.freeze({ args: (paths) => ["-p", "--output-format", "text", "--permission-mode", "acceptEdits", "--add-dir", paths.root], confinement: "instructed" }),
     }), lastMessage: "stdout" }),
-  codex: Object.freeze({ name: "Codex", command: "codex", version: Object.freeze(["--version"]), verified: "0.159.0",
-    strengths: "modelos de OpenAI: generación y edición de imágenes, trabajo visual y una segunda opinión sobre código",
+  codex: agentEntry({ name: "Codex", vendor: "OpenAI", command: "codex", version: Object.freeze(["--version"]), verified: "0.159.0",
+    capabilities: ["image-generation", "code-review"],
     access: Object.freeze({
       read: Object.freeze({ args: (paths) => ["exec", "--skip-git-repo-check", "--color", "never", "--sandbox", "read-only", "-o", paths.lastMessage, "-"], confinement: "enforced" }),
       write: Object.freeze({ args: (paths) => ["exec", "--skip-git-repo-check", "--color", "never", "--sandbox", "workspace-write", "-o", paths.lastMessage, "-"], confinement: "enforced" }),
     }), lastMessage: "file",
     // Contrastada en 0.159.0 (Windows) y en 0.164.0-alpha.11.1 (Linux, donde bubblewrap no arranca y sale 1).
     confinementCheck: Object.freeze({ args: Object.freeze(["sandbox", "--", "node", "--version"]), verified: "0.159.0" }) }),
-  gemini: Object.freeze({ name: "Gemini", command: "gemini", version: Object.freeze(["--version"]), verified: null,
-    strengths: "modelos de Google: contexto muy largo, para leer muchos ficheros o documentos a la vez",
+  gemini: agentEntry({ name: "Gemini", vendor: "Google", command: "gemini", version: Object.freeze(["--version"]), verified: null,
+    capabilities: ["long-context"],
     access: Object.freeze({
       read: Object.freeze({ args: (paths) => ["--approval-mode", "default"], confinement: "instructed" }),
       write: Object.freeze({ args: (paths) => ["--approval-mode", "auto_edit", "--include-directories", paths.root], confinement: "instructed" }),
@@ -222,12 +229,59 @@ export async function listExternalAgents({ project = ".", sessionId, initiative,
     run: "nilo external:run --session-id ID --initiative ID --provider PROVEEDOR (--task TEXTO | --task-file FICHERO) [--write]" };
 }
 
-/** El permiso de un proveedor en un gate: sin pedir, pendiente, concedido o denegado. */
-function consentState(gate, provider) {
-  const verdict = externalConsentVerdict(gate, provider);
+/** Los proveedores que tienen una capacidad, en el orden del catálogo. */
+export const providersWith = (capability) => EXTERNAL_PROVIDERS.filter((provider) => EXTERNAL_AGENTS[provider].capabilities.includes(capability));
+
+/** ¿La tiene el proveedor (el de la sesión, con sus subagentes)? */
+export const providerHas = (provider, capability) => Boolean(provider && Object.hasOwn(EXTERNAL_AGENTS, provider)
+  && EXTERNAL_AGENTS[provider].capabilities.includes(capability));
+
+/** El proveedor de una sesión registrada, o null si no se nombra o no existe. */
+async function sessionProvider(root, sessionId) {
+  if (typeof sessionId !== "string" || !/^[A-Za-z0-9._-]+$/.test(sessionId)) return null;
+  const path = join(agentPaths(root).sessions, `${sessionId}.json`);
+  return (await exists(path)) ? (await readJson(path)).provider ?? null : null;
+}
+
+/**
+ * Lo que la planificación hace con el `needs_external` de una unit (W1,
+ * 21.3.0), al crearla o cambiarlo: si el proveedor de la sesión tiene la
+ * capacidad, nada (la hacen sus subagentes); si no, elige el primer proveedor
+ * instalado que la tiene y deja su permiso en el Human-Gate de la initiative
+ * (`ensureExternalConsent`), para que vaya en el mismo lote que el resto. Sin
+ * ninguno instalado, la unit queda creada y la necesidad sin proveedor: lo dice.
+ */
+export async function planExternalNeed({ project = ".", unit, sessionId, env = process.env } = {}) {
+  const root = await resolveProject(project);
+  const { item, initiative_id: initiative } = await getWorkItem(root, unit);
+  const need = item.needs_external;
+  if (!need) return null;
+  const own = await sessionProvider(root, sessionId);
+  if (providerHas(own, need.capability)) {
+    return { capability: need.capability, covered_by: own, why: `${EXTERNAL_AGENTS[own].name}, el proveedor de la sesión, la tiene: la hacen tus subagentes y no se pide nada` };
+  }
+  const candidates = providersWith(need.capability).filter((provider) => provider !== own);
+  const unavailable = [];
+  for (const provider of candidates) {
+    const observed = await detectExternalAgent(provider, { env });
+    if (!observed.installed) { unavailable.push({ provider, reason: observed.reason }); continue; }
+    const { verdict, added } = await ensureExternalConsent(root, initiative, { provider, name: EXTERNAL_AGENTS[provider].name });
+    return { capability: need.capability, provider, access: capabilityAccess(need.capability), consent: verdictState(verdict),
+      ...(added ? { asked: added.id, why: `Nilo añadió ${added.id} al Human-Gate de ${initiative}: pregúntala en el lote (nilo human-gate:list)` } : {}) };
+  }
+  return { capability: need.capability, provider: null, unavailable,
+    why: `ningún proveedor instalado tiene ${need.capability} (${candidates.map((provider) => EXTERNAL_AGENTS[provider].name).join(", ") || "ninguno lo declara"}): `
+      + (need.required ? "la unit esperará sin el insumo hasta que haya uno o la replanifiques" : "la unit seguirá sin el insumo") };
+}
+
+/** Un veredicto de autorización como lo lee el orchestrator: estado y la pregunta que lo dice. */
+function verdictState(verdict) {
   const question = verdict.question ?? verdict.pending[0] ?? null;
   return { state: verdict.state === "missing" ? "not_asked" : verdict.state, ...(question ? { question_id: question.id } : {}) };
 }
+
+/** El permiso de un proveedor en un gate: sin pedir, pendiente, concedido o denegado. */
+const consentState = (gate, provider) => verdictState(externalConsentVerdict(gate, provider));
 
 export { EXTERNAL_ENV };
 const MAX_TIMEOUT_MINUTES = 240;
