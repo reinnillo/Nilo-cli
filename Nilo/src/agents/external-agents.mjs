@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { readJson } from "#core/json";
@@ -7,7 +8,8 @@ import { agentPaths } from "#agents/delegation-store";
 import { externalRunDirectory, externalRunPath, newExternalRunId, writeExternalRun } from "#agents/external-runs";
 import { sessionInitiative } from "#agents/agents";
 import { EXTERNAL_ENV, EXTERNAL_MARKER } from "#agents/roles";
-import { CAPABILITY_IDS, EXTERNAL_CAPABILITIES, capabilityAccess } from "#agents/external-capabilities";
+import { EXTERNAL_CAPABILITIES, capabilityAccess } from "#agents/external-capabilities";
+import { classifyEnding, parseStructured } from "#agents/external-failures";
 import { ensureExternalConsent, externalConsentVerdict, readHumanGate, requireExternalConsent } from "#work/human-gate";
 import { getWorkItem } from "#work/work-items";
 
@@ -33,8 +35,14 @@ import { getWorkItem } from "#work/work-items";
  *   que demuestra que ese sandbox arranca en esta máquina (#97, 21.2.1) y la
  *   versión con que se contrastó. Un `enforced` así no se da por hecho: es lo
  *   que observa `detectExternalAgent`.
- * - `lastMessage`: Codex escribe su último mensaje en un fichero (`-o`); las
- *   demás lo dan por stdout.
+ * - `lastMessage`: Codex escribe su último mensaje en un fichero (`-o`), Claude
+ *   lo da en su resultado JSON (`structured`) y Gemini por stdout.
+ * - `output` (K1, 21.3.0): la salida estructurada de la CLI y de dónde sale el
+ *   id de su sesión: `assigned` lo fija Nilo (Claude, `--session-id`),
+ *   `reported` lo dice la CLI (Codex, `thread_id`). null si no la da.
+ * - `endings`: los patrones de texto con que se reconoce un final cuando la
+ *   salida estructurada no da su clase (`classifyEnding`), con la versión con que
+ *   se contrastaron; `null` mientras no haya una muestra real.
  * - `verified`: la versión de la CLI con cuya ayuda se contrastaron los
  *   argumentos, como `HOST_EVENTS`; `null` si no se pudo contrastar. Otra versión
  *   puede diferir.
@@ -49,15 +57,28 @@ export const EXTERNAL_AGENTS = Object.freeze({
   claude: agentEntry({ name: "Claude", vendor: "Anthropic", command: "claude", version: Object.freeze(["--version"]), verified: "2.1.319",
     capabilities: ["long-reasoning", "code-review"],
     access: Object.freeze({
-      read: Object.freeze({ args: (paths) => ["-p", "--output-format", "text", "--permission-mode", "dontAsk"], confinement: "enforced" }),
-      write: Object.freeze({ args: (paths) => ["-p", "--output-format", "text", "--permission-mode", "acceptEdits", "--add-dir", paths.root], confinement: "instructed" }),
-    }), lastMessage: "stdout" }),
+      read: Object.freeze({ args: (paths) => ["-p", "--output-format", "json", "--permission-mode", "dontAsk", "--session-id", paths.session], confinement: "enforced" }),
+      write: Object.freeze({ args: (paths) => ["-p", "--output-format", "json", "--permission-mode", "acceptEdits", "--add-dir", paths.root, "--session-id", paths.session], confinement: "instructed" }),
+    }), lastMessage: "structured",
+    // Contrastado en 2.1.322: un resultado JSON con session_id, is_error, subtype, api_error_status y result.
+    output: Object.freeze({ format: "claude-json", session: "assigned", verified: "2.1.322" }),
+    endings: Object.freeze({ verified: null, patterns: Object.freeze({
+      EXHAUSTED: /usage limit reached|hit your (?:usage )?limit|rate limit|out of (?:extra )?usage/i,
+      AUTH: /invalid api key|please run \/login|oauth token (?:has )?expired|not logged in|authentication_error/i,
+      UNAVAILABLE: /overloaded|service unavailable|internal server error/i }) }) }),
   codex: agentEntry({ name: "Codex", vendor: "OpenAI", command: "codex", version: Object.freeze(["--version"]), verified: "0.159.0",
     capabilities: ["image-generation", "code-review"],
     access: Object.freeze({
-      read: Object.freeze({ args: (paths) => ["exec", "--skip-git-repo-check", "--color", "never", "--sandbox", "read-only", "-o", paths.lastMessage, "-"], confinement: "enforced" }),
-      write: Object.freeze({ args: (paths) => ["exec", "--skip-git-repo-check", "--color", "never", "--sandbox", "workspace-write", "-o", paths.lastMessage, "-"], confinement: "enforced" }),
+      read: Object.freeze({ args: (paths) => ["exec", "--skip-git-repo-check", "--color", "never", "--json", "--sandbox", "read-only", "-o", paths.lastMessage, "-"], confinement: "enforced" }),
+      write: Object.freeze({ args: (paths) => ["exec", "--skip-git-repo-check", "--color", "never", "--json", "--sandbox", "workspace-write", "-o", paths.lastMessage, "-"], confinement: "enforced" }),
     }), lastMessage: "file",
+    // Contrastado en 0.159.0: eventos JSONL (thread.started con thread_id, item.completed, turn.completed; error y turn.failed con su mensaje).
+    output: Object.freeze({ format: "codex-jsonl", session: "reported", verified: "0.159.0" }),
+    // Codex no da un código del error en sus eventos: sólo el mensaje. Sin una muestra real de cada final, verified es null.
+    endings: Object.freeze({ verified: null, patterns: Object.freeze({
+      EXHAUSTED: /usage limit|rate limit|429 Too Many Requests|quota/i,
+      AUTH: /401 Unauthorized|not logged in|please (?:log ?in|run codex login)|token could not be refreshed|refresh token/i,
+      UNAVAILABLE: /overloaded|503 Service Unavailable|502 Bad Gateway|stream disconnected/i }) }),
     // Contrastada en 0.159.0 (Windows) y en 0.164.0-alpha.11.1 (Linux, donde bubblewrap no arranca y sale 1).
     confinementCheck: Object.freeze({ args: Object.freeze(["sandbox", "--", "node", "--version"]), verified: "0.159.0" }) }),
   gemini: agentEntry({ name: "Gemini", vendor: "Google", command: "gemini", version: Object.freeze(["--version"]), verified: null,
@@ -65,7 +86,10 @@ export const EXTERNAL_AGENTS = Object.freeze({
     access: Object.freeze({
       read: Object.freeze({ args: (paths) => ["--approval-mode", "default"], confinement: "instructed" }),
       write: Object.freeze({ args: (paths) => ["--approval-mode", "auto_edit", "--include-directories", paths.root], confinement: "instructed" }),
-    }), lastMessage: "stdout" }),
+    }), lastMessage: "stdout",
+    output: null,
+    endings: Object.freeze({ verified: null, patterns: Object.freeze({
+      EXHAUSTED: /RESOURCE_EXHAUSTED|quota|429/i, AUTH: /UNAUTHENTICATED|login required|\b401\b/i, UNAVAILABLE: /\bUNAVAILABLE\b|\b503\b/i }) }) }),
 });
 
 export const EXTERNAL_PROVIDERS = Object.freeze(Object.keys(EXTERNAL_AGENTS));
@@ -89,17 +113,19 @@ const relativePath = (from, to) => relative(from, to).split(sep).join("/") || ".
  * cwd de `write`. Las rutas que van en argumentos son relativas al cwd, así que
  * ni un proyecto con espacios en su ruta llega a la línea de comandos.
  */
-export function externalInvocation(provider, access, { root, runDirectory }) {
+export function externalInvocation(provider, access, { root, runDirectory, providerSession = null }) {
   const agent = externalAgent(provider);
   if (!EXTERNAL_ACCESS.includes(access)) throw new Error(`EXTERNAL-ACCESS: el acceso es ${EXTERNAL_ACCESS.join(" o ")}`);
   const output = join(runDirectory, "out");
   const cwd = access === "write" ? output : root;
   const lastMessageFile = join(runDirectory, "last-message.md");
-  const args = agent.access[access].args({ root: relativePath(cwd, root), lastMessage: relativePath(cwd, lastMessageFile) });
+  // La sesión del proveedor que Nilo fija de antemano (Claude): así un run cortado se puede reanudar (K1, 21.3.0).
+  const session = agent.output?.session === "assigned" ? providerSession ?? randomUUID() : null;
+  const args = agent.access[access].args({ root: relativePath(cwd, root), lastMessage: relativePath(cwd, lastMessageFile), session });
   const unsafe = args.find((value) => !SAFE_ARGUMENT.test(value));
   if (unsafe !== undefined) throw new Error(`EXTERNAL-ARGUMENT-UNSAFE: ${JSON.stringify(unsafe)} no puede ir en la línea de comandos de ${agent.command}`);
   return { command: agent.command, args, cwd, output, lastMessage: agent.lastMessage === "file" ? lastMessageFile : null,
-    confinement: agent.access[access].confinement };
+    confinement: agent.access[access].confinement, providerSession: session };
 }
 
 /**
@@ -340,6 +366,20 @@ function confinementUnavailable(agent, check) {
     + "máquina; mientras tanto, encarga la tarea a otro proveedor o hazla con tus subagentes.");
 }
 
+/** Por qué no entregó un run, en palabras del orchestrator; null si entregó. */
+function endingWhy(agent, { status, limit, out, result, ending }) {
+  const said = ending.message ? `: ${firstLine(ending.message)}` : "";
+  const reasons = {
+    TIMED_OUT: `no terminó en ${limit} min y Nilo lo detuvo`,
+    UNAVAILABLE: result.error ? `no arrancó: ${result.error}` : `${agent.name} no respondió (servicio no disponible)${said}`,
+    EXHAUSTED: `${agent.name} agotó el cupo de la cuenta${ending.resets_at ? `; vuelve hacia ${ending.resets_at}` : ""}${said}`,
+    AUTH: `la sesión de ${agent.name} en esta máquina no está iniciada o caducó${said}`,
+    FAILED: `salió con código ${result.code}${said}`,
+    EMPTY: `terminó con código 0 sin dejar nada en ${out}: un run --write que no produce no entregó`,
+  };
+  return reasons[status] ?? null;
+}
+
 /**
  * La unit a la que se liga un run (W2, 21.3.0): su initiative manda (una
  * `--initiative` distinta es un error) y, si declara `needs_external`, el
@@ -417,25 +457,31 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
     input: externalPrompt({ provider, initiative, root, access, output: invocation.output, task: text }), timeoutMs: limit * 60_000 });
   await writeFile(join(runDirectory, "stdout.log"), result.stdout, "utf8");
   await writeFile(join(runDirectory, "stderr.log"), result.stderr, "utf8");
+  // Por qué terminó (K1, 21.3.0): la salida estructurada, el código de salida y, al final, los patrones del catálogo.
+  const structured = parseStructured(agent.output?.format ?? null, result.stdout);
   const fromFile = invocation.lastMessage ? await readFile(invocation.lastMessage, "utf8").catch(() => null) : null;
-  const lastMessage = (fromFile ?? result.stdout).trim();
+  const lastMessage = (fromFile ?? structured?.last_message ?? (agent.output ? "" : result.stdout)).trim();
   const produced = (await listFiles(invocation.output)).map((path) => relativeToRoot(root, join(invocation.output, path)));
-  // El código de salida dice que la CLI terminó; un --write que no dejó nada no entregó (#97).
-  const status = result.timedOut ? "TIMED_OUT" : result.code !== 0 ? "FAILED" : access === "write" && !produced.length ? "EMPTY" : "COMPLETED";
+  const ending = classifyEnding({ access, result, structured, patterns: agent.endings?.patterns, produced });
+  const status = ending.status;
+  const completed = status === "COMPLETED";
+  // El mensaje entero queda en su fichero: last-message.md con -o, o el que Nilo escribe del resultado estructurado.
+  const messageFile = invocation.lastMessage ?? (structured ? join(runDirectory, "last-message.md") : null);
+  if (messageFile && !invocation.lastMessage) await writeFile(messageFile, lastMessage, "utf8");
   const finished = { ...record, status, exit_code: result.code, error: result.error ?? null, finished_at: new Date().toISOString(),
-    last_message_file: invocation.lastMessage ? relativeToRoot(root, invocation.lastMessage) : null, produced };
+    provider_session: structured?.session_id ?? invocation.providerSession ?? null,
+    ...(ending.message ? { ending_message: ending.message } : {}), ...(ending.resets_at !== undefined ? { resets_at: ending.resets_at } : {}),
+    last_message_file: messageFile ? relativeToRoot(root, messageFile) : null, produced, ...(!completed && produced.length ? { partial: true } : {}) };
   await writeExternalRun(root, finished);
 
   const out = `${relativeToRoot(root, invocation.output)}/`;
-  const why = status === "TIMED_OUT" ? `no terminó en ${limit} min y Nilo lo detuvo`
-    : status === "FAILED" ? (result.error ? `no arrancó: ${result.error}` : `salió con código ${result.code}`)
-      : status === "EMPTY" ? `terminó con código 0 sin dejar nada en ${out}: un run --write que no produce no entregó` : null;
-  const completed = status === "COMPLETED";
+  const why = endingWhy(agent, { status, limit, out, result, ending });
   return {
     run_id: runId, status, provider, initiative_id: initiative, ...(unit ? { work_item_id: unit.id } : {}), consent_question: consent.question_id, access, confinement: invocation.confinement,
     exit_code: result.code, ...(why ? { why, stderr_tail: tail(result.stderr, 15) } : {}),
-    last_message: lastMessage.length > RETURNED_MESSAGE_CHARS ? `${lastMessage.slice(0, RETURNED_MESSAGE_CHARS)}\n[… recortado: entero en ${relativeToRoot(root, join(runDirectory, invocation.lastMessage ? "last-message.md" : "stdout.log"))}]` : lastMessage,
-    produced, run: relativeToRoot(root, recordPath),
+    last_message: lastMessage.length > RETURNED_MESSAGE_CHARS ? `${lastMessage.slice(0, RETURNED_MESSAGE_CHARS)}\n[… recortado: entero en ${relativeToRoot(root, messageFile ?? join(runDirectory, "stdout.log"))}]` : lastMessage,
+    produced, ...(finished.partial ? { partial: true } : {}), ...(finished.provider_session ? { provider_session: finished.provider_session } : {}),
+    ...(ending.resets_at ? { resets_at: ending.resets_at } : {}), run: relativeToRoot(root, recordPath),
     review: completed
       ? `${agent.name} terminó con código 0: eso dice que la CLI acabó, no que la tarea saliera. Lee last_message, que es su informe, antes de usar nada; si dice que no pudo, el run no sirve aunque esté COMPLETED.`
       : `El run no entregó. Lee why, stderr_tail y last_message, que suele decir qué se lo impidió, antes de volver a encargarlo.`,

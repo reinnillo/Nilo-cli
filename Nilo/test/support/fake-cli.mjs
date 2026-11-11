@@ -6,11 +6,20 @@ import { dirname, join } from "node:path";
  * la cuenta de nadie. Cada una es un shim con el nombre de la CLI (`codex.cmd` en
  * Windows, como las de npm; un script `sh` en POSIX) que llama a un programa de
  * Node. Con `--version` imprime su versión; si no, deja en `FAKE_CLI_LOG/<cli>.json`
- * sus argumentos, cwd, stdin y la variable de entorno del run, escribe su último
+ * sus argumentos, cwd, stdin, pid y la variable de entorno del run, escribe su último
  * mensaje en `-o` si se lo pasan, y obedece `FAKE_CLI_EXIT`, `FAKE_CLI_SLEEP_MS`
  * y `FAKE_CLI_WRITE` (un fichero que crea en su cwd). `sandbox -- …` es la
  * comprobación del aislamiento: sale con `FAKE_CLI_SANDBOX_EXIT` (0 por defecto)
- * y, si falla, con el error de bubblewrap de #97.
+ * y, si falla, con el error de bubblewrap de #97. `login status` y `auth status`
+ * dicen la sesión (`FAKE_CLI_LOGGED_OUT` la cierra).
+ *
+ * La salida imita la estructurada de cada CLI, contrastada en Codex 0.159.0 y
+ * Claude 2.1.322 (K1, 21.3.0): con `--json`, los eventos JSONL de Codex (su
+ * `thread_id`); con `--output-format json`, el resultado JSON de Claude (el
+ * `session_id` de `--session-id` o `--resume`). `FAKE_CLI_ERROR` hace que el run
+ * termine con el error que cada una daría: `exhausted`, `auth`, `unavailable` o
+ * `unknown`. `FAKE_CLI_STDERR` añade una línea a stderr, como el `AuthRequired`
+ * de un MCP ajeno que Codex imprime en un run sano.
  */
 const PROGRAM = String.raw`
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -23,20 +32,47 @@ if (args[0] === "sandbox") {
   process.exit(code);
 }
 if (args.includes("--version")) { console.log(name + "-fake 9.9.9"); process.exit(0); }
+const loggedOut = process.env.FAKE_CLI_LOGGED_OUT === "1";
+if (args[0] === "login" && args[1] === "status") { console.log(loggedOut ? "Not logged in" : "Logged in using ChatGPT"); process.exit(loggedOut ? 1 : 0); }
+if (args[0] === "auth" && args[1] === "status") { console.log(JSON.stringify({ loggedIn: !loggedOut, authMethod: "claude.ai" })); process.exit(0); }
+const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null);
+const resumed = args[0] === "exec" && args[1] === "resume" ? args[2] : after("--resume");
 let stdin = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => { stdin += chunk; });
 process.stdin.on("end", async () => {
   const log = process.env.FAKE_CLI_LOG;
-  if (log) { mkdirSync(log, { recursive: true }); writeFileSync(join(log, name + ".json"), JSON.stringify({ args, cwd: process.cwd(), stdin, run: process.env.NILO_EXTERNAL_RUN ?? null })); }
+  if (log) { mkdirSync(log, { recursive: true }); writeFileSync(join(log, name + ".json"), JSON.stringify({ args, cwd: process.cwd(), stdin, pid: process.pid, run: process.env.NILO_EXTERNAL_RUN ?? null })); }
   const sleep = Number(process.env.FAKE_CLI_SLEEP_MS ?? 0);
   if (sleep) await new Promise((done) => setTimeout(done, sleep));
   if (process.env.FAKE_CLI_WRITE) writeFileSync(resolve(process.env.FAKE_CLI_WRITE), "producido por " + name);
+  const failure = process.env.FAKE_CLI_ERROR ?? null;
+  const reset = Number(process.env.FAKE_CLI_RESET_EPOCH ?? Math.floor(Date.now() / 1000) + 3600);
   const output = args.indexOf("-o");
-  if (output >= 0) writeFileSync(resolve(args[output + 1]), "mensaje final de " + name);
-  console.log("salida de " + name);
+  if (output >= 0 && !failure) writeFileSync(resolve(args[output + 1]), "mensaje final de " + name);
+  if (args.includes("--json")) {
+    const codex = { exhausted: "You've hit your usage limit. Upgrade to Pro or try again in 2 hours 30 minutes.",
+      auth: "unexpected status 401 Unauthorized: Your access token could not be refreshed", unavailable: "unexpected status 503 Service Unavailable",
+      unknown: "algo raro que ninguna clase reconoce" };
+    console.log(JSON.stringify({ type: "thread.started", thread_id: resumed ?? process.env.FAKE_CLI_THREAD ?? "0199aaaa-1111-7222-8333-444455556666" }));
+    console.log(JSON.stringify({ type: "turn.started" }));
+    if (failure) {
+      console.log(JSON.stringify({ type: "error", message: codex[failure] }));
+      console.log(JSON.stringify({ type: "turn.failed", error: { message: codex[failure] } }));
+    } else {
+      console.log(JSON.stringify({ type: "item.completed", item: { id: "item_0", type: "agent_message", text: "mensaje final de " + name } }));
+      console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }));
+    }
+  } else if (after("--output-format") === "json") {
+    const claude = { exhausted: [429, "Claude AI usage limit reached|" + reset], auth: [401, "Invalid API key · Please run /login"],
+      unavailable: [529, "API Error: Overloaded"], unknown: [null, "algo raro que ninguna clase reconoce"] };
+    const [status, text] = failure ? claude[failure] : [null, "salida de " + name];
+    console.log(JSON.stringify({ type: "result", subtype: failure ? "error_during_execution" : "success", is_error: Boolean(failure),
+      api_error_status: status, result: text, session_id: after("--session-id") ?? resumed }));
+  } else console.log("salida de " + name);
   console.error("progreso de " + name);
-  process.exit(Number(process.env.FAKE_CLI_EXIT ?? 0));
+  if (process.env.FAKE_CLI_STDERR) console.error(process.env.FAKE_CLI_STDERR);
+  process.exit(failure ? 1 : Number(process.env.FAKE_CLI_EXIT ?? 0));
 });
 `;
 

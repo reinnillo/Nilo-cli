@@ -116,16 +116,21 @@ test("la invocación de cada proveedor por acceso sale del catálogo, con argume
     }
   }
   const codexRead = externalInvocation("codex", "read", { root, runDirectory });
-  assert.deepEqual(codexRead.args, ["exec", "--skip-git-repo-check", "--color", "never", "--sandbox", "read-only", "-o", ".Nilo/runtime/external/ext-1/last-message.md", "-"]);
+  assert.deepEqual(codexRead.args, ["exec", "--skip-git-repo-check", "--color", "never", "--json", "--sandbox", "read-only", "-o", ".Nilo/runtime/external/ext-1/last-message.md", "-"]);
+  assert.equal(codexRead.providerSession, null, "Codex dice su sesión (thread_id); no la fija Nilo");
   assert.equal(codexRead.lastMessage, join(runDirectory, "last-message.md"));
   const codexWrite = externalInvocation("codex", "write", { root, runDirectory });
-  assert.deepEqual(codexWrite.args.slice(4, 8), ["--sandbox", "workspace-write", "-o", "../last-message.md"]);
+  assert.deepEqual(codexWrite.args.slice(4, 9), ["--json", "--sandbox", "workspace-write", "-o", "../last-message.md"]);
   assert.equal(codexWrite.confinement, "enforced");
-  const claudeWrite = externalInvocation("claude", "write", { root, runDirectory });
-  assert.deepEqual(claudeWrite.args, ["-p", "--output-format", "text", "--permission-mode", "acceptEdits", "--add-dir", "../../../../.."]);
+  const claudeWrite = externalInvocation("claude", "write", { root, runDirectory, providerSession: "0b7c2a3e-1111-4222-8333-444455556666" });
+  assert.deepEqual(claudeWrite.args, ["-p", "--output-format", "json", "--permission-mode", "acceptEdits", "--add-dir", "../../../../..",
+    "--session-id", "0b7c2a3e-1111-4222-8333-444455556666"]);
+  assert.equal(claudeWrite.providerSession, "0b7c2a3e-1111-4222-8333-444455556666");
   assert.equal(claudeWrite.lastMessage, null);
   assert.equal(claudeWrite.confinement, "instructed");
-  assert.deepEqual(externalInvocation("claude", "read", { root, runDirectory }).args, ["-p", "--output-format", "text", "--permission-mode", "dontAsk"]);
+  const claudeRead = externalInvocation("claude", "read", { root, runDirectory });
+  assert.match(claudeRead.providerSession, /^[0-9a-f-]{36}$/, "Nilo fija la sesión de Claude de antemano para poder reanudarla");
+  assert.deepEqual(claudeRead.args, ["-p", "--output-format", "json", "--permission-mode", "dontAsk", "--session-id", claudeRead.providerSession]);
   assert.throws(() => externalInvocation("codex", "admin", { root, runDirectory }), /EXTERNAL-ACCESS/);
 });
 
