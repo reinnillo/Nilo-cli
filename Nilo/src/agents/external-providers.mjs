@@ -97,14 +97,20 @@ export async function activePauses(root, { now = Date.now() } = {}) {
 /**
  * Lo que la última detección vio de la CLI (K4 y K5, 21.3.0), para que `next`
  * decida sin arrancar nada: si no estaba instalada, `missing` con el motivo;
- * instalada, el aislamiento observado de cada acceso (`confinement`).
+ * instalada, el aislamiento observado de cada acceso (`confinement`) y, si no
+ * arranca por una causa conocida, cuál y dónde quedó su arreglo
+ * (`confinement_cause`, #98).
  */
 export async function recordProviderPresence(root, provider, observed) {
   const state = await readProviderState(root, provider);
   const missing = observed.installed ? null : { reason: observed.reason, at: new Date().toISOString() };
   const confinement = observed.installed ? observed.confinement : state.confinement ?? null;
-  if (JSON.stringify([missing?.reason ?? null, confinement]) === JSON.stringify([state.missing?.reason ?? null, state.confinement ?? null])) return;
-  await writeJsonAtomic(statePath(root, provider), { ...state, provider, missing, confinement, updated_at: new Date().toISOString() });
+  const check = observed.confinement_check;
+  const cause = !observed.installed ? state.confinement_cause ?? null
+    : check?.cause ? { cause: check.cause, ...(check.remedy?.profile_file ? { profile_file: check.remedy.profile_file } : {}) } : null;
+  const seen = (entry) => JSON.stringify([entry.missing?.reason ?? null, entry.confinement ?? null, entry.confinement_cause ?? null]);
+  if (seen({ missing, confinement, confinement_cause: cause }) === seen(state)) return;
+  await writeJsonAtomic(statePath(root, provider), { ...state, provider, missing, confinement, confinement_cause: cause, updated_at: new Date().toISOString() });
 }
 
 /** La sesión del proveedor volvió a estar iniciada: se levanta su pausa `AUTH`. */

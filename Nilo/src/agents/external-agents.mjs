@@ -2,11 +2,12 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { readJson } from "#core/json";
 import { cliInputPath, exists, resolveProject } from "#core/paths";
 import { agentPaths } from "#agents/delegation-store";
-import { HEARTBEAT_MS, externalRunDirectory, externalRunPath, listExternalRuns, markStaleRuns, newExternalRunId, readExternalRun, writeExternalRun } from "#agents/external-runs";
+import { HEARTBEAT_MS, externalRunDirectory, externalRunPath, externalRunsDirectory, listExternalRuns, markStaleRuns, newExternalRunId, readExternalRun, writeExternalRun } from "#agents/external-runs";
+import { confinementRemedy, diagnoseConfinement, systemHost } from "#agents/external-confinement";
 import { sessionInitiative } from "#agents/agents";
 import { EXTERNAL_ENV, EXTERNAL_MARKER } from "#agents/roles";
 import { EXTERNAL_CAPABILITIES, capabilityAccess } from "#agents/external-capabilities";
@@ -36,7 +37,9 @@ import { getWorkItem } from "#work/work-items";
  * - `confinementCheck`: en la CLI que confina con un sandbox propio, el comando
  *   que demuestra que ese sandbox arranca en esta máquina (#97, 21.2.1) y la
  *   versión con que se contrastó. Un `enforced` así no se da por hecho: es lo
- *   que observa `detectExternalAgent`.
+ *   que observa `detectExternalAgent`. `helper` (#98, 21.4.0) dice qué usa por
+ *   debajo en cada plataforma y cómo se prueba solo: con eso se diagnostica por
+ *   qué no arranca (`diagnoseConfinement`).
  * - `lastMessage`: Codex escribe su último mensaje en un fichero (`-o`), Claude
  *   lo da en su resultado JSON (`structured`) y Gemini por stdout.
  * - `output` (K1, 21.3.0): la salida estructurada de la CLI y de dónde sale el
@@ -106,7 +109,11 @@ export const EXTERNAL_AGENTS = Object.freeze({
       AUTH: /401 Unauthorized|not logged in|please (?:log ?in|run codex login)|token could not be refreshed|refresh token/i,
       UNAVAILABLE: /overloaded|503 Service Unavailable|502 Bad Gateway|stream disconnected/i }) }),
     // Contrastada en 0.159.0 (Windows) y en 0.164.0-alpha.11.1 (Linux, donde bubblewrap no arranca y sale 1).
-    confinementCheck: Object.freeze({ args: Object.freeze(["sandbox", "--", "node", "--version"]), verified: "0.159.0" }) }),
+    // En Linux aísla con el bubblewrap del sistema: lo vio el strace del reportero de #98 con 0.167.0-alpha.4.1. La prueba
+    // directa del ayudante (crear su espacio de usuario y de red) no se pudo contrastar en este host: verified null.
+    confinementCheck: Object.freeze({ args: Object.freeze(["sandbox", "--", "node", "--version"]), verified: "0.159.0",
+      helper: Object.freeze({ linux: Object.freeze({ command: "bwrap", verified: "0.167.0-alpha.4.1",
+        probe: Object.freeze({ args: Object.freeze(["--ro-bind", "/", "/", "--unshare-user", "--unshare-net", "true"]), verified: null }) }) }) }) }),
   gemini: agentEntry({ name: "Gemini", vendor: "Google", command: "gemini", version: Object.freeze(["--version"]), verified: null,
     capabilities: ["long-context"],
     access: Object.freeze({
@@ -196,6 +203,9 @@ export function runCli(command, args, { cwd, env = process.env, input = "", time
   });
 }
 
+/** La máquina en que corre Nilo, de la que salen los hechos que diagnostican un sandbox que no arranca (#98). */
+const SYSTEM_HOST = systemHost({ run: runCli });
+
 /** Mata la CLI y sus descendientes; resuelve cuando ya no viven (en Windows, cuando taskkill termina). */
 function killTree(child) {
   if (!child.pid) return Promise.resolve();
@@ -268,12 +278,12 @@ function superviseRun(root, record) {
  * la sesión. Con shell, un comando que no existe no falla al arrancar: lo dice
  * su código de salida. Instalada, su `confinement` es el observado.
  */
-export async function detectExternalAgent(provider, { env = process.env, timeoutMs = 20_000 } = {}) {
+export async function detectExternalAgent(provider, { env = process.env, timeoutMs = 20_000, host = SYSTEM_HOST, root = null } = {}) {
   const agent = externalAgent(provider);
   const result = await runCli(agent.command, agent.version, { env, timeoutMs });
   const version = firstLine(result.stdout) || firstLine(result.stderr);
   if (result.code === 0 && version) {
-    const check = await observeConfinement(agent, { env, timeoutMs });
+    const check = await observeConfinement(agent, { env, timeoutMs, host, root });
     return { provider, installed: true, version, confinement: observedConfinement(agent, check), ...(check ? { confinement_check: check } : {}) };
   }
   const reason = result.timedOut ? `${agent.command} ${agent.version.join(" ")} no respondió en ${timeoutMs / 1000} s`
@@ -284,10 +294,11 @@ export async function detectExternalAgent(provider, { env = process.env, timeout
 
 /**
  * Arranca el sandbox de la CLI con un comando inocuo (#97): `enforced` si sale
- * 0, `unavailable` si sale con otro código (con su salida, que dice por qué), y
- * `unverified` si no se pudo comprobar. null si la CLI no confina con sandbox.
+ * 0, `unavailable` si sale con otro código (con su salida), y `unverified` si
+ * no se pudo comprobar. null si la CLI no confina con sandbox. Un `unavailable`
+ * lleva su causa observada en la máquina (#98): `diagnosis`, o `cause: null`.
  */
-async function observeConfinement(agent, { env, timeoutMs }) {
+async function observeConfinement(agent, { env, timeoutMs, host, root }) {
   if (!agent.confinementCheck) return null;
   const { args } = agent.confinementCheck;
   const command = [agent.command, ...args].join(" ");
@@ -297,7 +308,23 @@ async function observeConfinement(agent, { env, timeoutMs }) {
   if (result.timedOut || result.error) {
     return { status: "unverified", command, reason: result.timedOut ? `no respondió en ${timeoutMs / 1000} s` : `no arrancó: ${result.error}`, output };
   }
-  return { status: "unavailable", command, reason: `salió con código ${result.code}`, output };
+  const check = { status: "unavailable", command, reason: `salió con código ${result.code}`, output };
+  const diagnosis = await diagnoseConfinement(agent, check, host, { env, timeoutMs });
+  if (!diagnosis) return { ...check, cause: null };
+  return { ...check, cause: diagnosis.cause, why: diagnosis.why, remedy: await prepareRemedy(root, diagnosis) };
+}
+
+/**
+ * El arreglo de un diagnóstico. Con proyecto, el perfil queda escrito en su
+ * runtime y los pasos lo instalan desde ahí; sin proyecto, va en la respuesta.
+ */
+async function prepareRemedy(root, diagnosis) {
+  if (!diagnosis.profile) return confinementRemedy(diagnosis);
+  if (!root) return { ...confinementRemedy(diagnosis), profile: diagnosis.profile.text };
+  const file = join(externalRunsDirectory(root), "host", "apparmor-bwrap");
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, diagnosis.profile.text, "utf8");
+  return confinementRemedy(diagnosis, { profileFile: file, shown: relativeToRoot(root, file) });
 }
 
 /**
@@ -320,8 +347,8 @@ export async function observeSession(provider, { env = process.env, timeoutMs = 
  * detección con proyecto, para que `next`, que no arranca CLIs, lea lo último
  * que se observó venga de `external:run`, `external:list` o la planificación.
  */
-export async function observeProvider(root, provider, { env = process.env } = {}) {
-  const observed = await detectExternalAgent(provider, { env });
+export async function observeProvider(root, provider, { env = process.env, host = SYSTEM_HOST } = {}) {
+  const observed = await detectExternalAgent(provider, { env, host, root });
   await recordProviderPresence(root, provider, observed);
   return observed;
 }
@@ -366,12 +393,12 @@ export async function orchestratorSession(root, sessionId) {
  * sesión, cuál es su propio proveedor (sus agentes son subagentes, no externos);
  * con una initiative, el estado del permiso del propietario para cada uno.
  */
-export async function listExternalAgents({ project = ".", sessionId, initiative, env = process.env } = {}) {
+export async function listExternalAgents({ project = ".", sessionId, initiative, env = process.env, host = SYSTEM_HOST } = {}) {
   const root = await resolveProject(project);
   const session = sessionId === undefined ? null : await orchestratorSession(root, sessionId);
   const gate = initiative === undefined ? null : await readHumanGate(root, initiative);
   const interrupted = await markStaleRuns(root, { detectedBy: "external:list" });
-  const detected = await Promise.all(EXTERNAL_PROVIDERS.map((provider) => observeProvider(root, provider, { env })));
+  const detected = await Promise.all(EXTERNAL_PROVIDERS.map((provider) => observeProvider(root, provider, { env, host })));
   const pauses = new Map();
   for (const observed of detected) pauses.set(observed.provider, observed.installed ? await currentPause(root, observed.provider, { env }) : await providerPause(root, observed.provider));
   const agents = detected.map((observed) => {
@@ -411,7 +438,7 @@ async function sessionProvider(root, sessionId) {
  * (`ensureExternalConsent`), para que vaya en el mismo lote que el resto. Sin
  * ninguno instalado, la unit queda creada y la necesidad sin proveedor: lo dice.
  */
-export async function planExternalNeed({ project = ".", unit, sessionId, env = process.env } = {}) {
+export async function planExternalNeed({ project = ".", unit, sessionId, env = process.env, host = SYSTEM_HOST } = {}) {
   const root = await resolveProject(project);
   const { item, initiative_id: initiative } = await getWorkItem(root, unit);
   const need = item.needs_external;
@@ -423,7 +450,7 @@ export async function planExternalNeed({ project = ".", unit, sessionId, env = p
   const candidates = providersWith(need.capability).filter((provider) => provider !== own);
   const unavailable = [];
   for (const provider of candidates) {
-    const observed = await observeProvider(root, provider, { env });
+    const observed = await observeProvider(root, provider, { env, host });
     if (!observed.installed) { unavailable.push({ provider, reason: observed.reason }); continue; }
     const access = capabilityAccess(need.capability);
     const sandbox = EXTERNAL_AGENTS[provider].access[access].confinement === "enforced" && observed.confinement[access] !== "enforced" && EXTERNAL_AGENTS[provider].unconfined
@@ -589,7 +616,7 @@ const unitTask = (unit) => `${unit.need.purpose.trim()}\n\nEs para la unit ${uni
  * reserva y su auditoría, no del run.
  */
 export async function runExternalAgent({ project = ".", sessionId, initiative: named, id: unitId, provider: requested, resume, task, taskFile, write = false, timeoutMin,
-  env = process.env } = {}) {
+  env = process.env, host = SYSTEM_HOST } = {}) {
   const root = await resolveProject(project);
   const session = await orchestratorSession(root, sessionId);
   // Reanudar (K4, 21.3.0): el run cortado dice el proveedor, su sesión, la unit, el acceso y el out/ donde sigue.
@@ -626,7 +653,7 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
   const pause = await currentPause(root, provider, { env });
   if (pause) throw new Error(`EXTERNAL-PROVIDER-PAUSED: ${describePause(agent, pause)}. No se creó ningún run`);
   // Primero lo observado: no se pide al propietario permiso para una CLI que no hay.
-  const observed = await observeProvider(root, provider, { env });
+  const observed = await observeProvider(root, provider, { env, host });
   if (!observed.installed) throw new Error(`EXTERNAL-AGENT-UNAVAILABLE: ${agent.name} no está disponible en esta máquina (${observed.reason}); no se creó ningún run`);
   // Un límite que la CLI debía garantizar y no se pudo observar no se cambia por correr sin él (#97), salvo que el
   // propietario lo autorice para esta initiative (K5, 21.3.0). Se pregunta junto con el permiso del proveedor: un solo lote.
