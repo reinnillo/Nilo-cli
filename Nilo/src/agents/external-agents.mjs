@@ -344,22 +344,29 @@ export async function runExternalAgent({ project = ".", sessionId, initiative, p
   await writeFile(join(runDirectory, "stderr.log"), result.stderr, "utf8");
   const fromFile = invocation.lastMessage ? await readFile(invocation.lastMessage, "utf8").catch(() => null) : null;
   const lastMessage = (fromFile ?? result.stdout).trim();
-  const status = result.timedOut ? "TIMED_OUT" : result.code === 0 ? "COMPLETED" : "FAILED";
   const produced = (await listFiles(invocation.output)).map((path) => relativeToRoot(root, join(invocation.output, path)));
+  // El código de salida dice que la CLI terminó; un --write que no dejó nada no entregó (#97).
+  const status = result.timedOut ? "TIMED_OUT" : result.code !== 0 ? "FAILED" : access === "write" && !produced.length ? "EMPTY" : "COMPLETED";
   const finished = { ...record, status, exit_code: result.code, error: result.error ?? null, finished_at: new Date().toISOString(),
     last_message_file: invocation.lastMessage ? relativeToRoot(root, invocation.lastMessage) : null, produced };
   await writeJsonAtomic(recordPath, finished);
 
+  const out = `${relativeToRoot(root, invocation.output)}/`;
   const why = status === "TIMED_OUT" ? `no terminó en ${limit} min y Nilo lo detuvo`
-    : status === "FAILED" ? (result.error ? `no arrancó: ${result.error}` : `salió con código ${result.code}`) : null;
+    : status === "FAILED" ? (result.error ? `no arrancó: ${result.error}` : `salió con código ${result.code}`)
+      : status === "EMPTY" ? `terminó con código 0 sin dejar nada en ${out}: un run --write que no produce no entregó` : null;
+  const completed = status === "COMPLETED";
   return {
     run_id: runId, status, provider, initiative_id: initiative, consent_question: consent.question_id, access, confinement: invocation.confinement,
-    exit_code: result.code, ...(why ? { why, stderr_tail: result.stderr.trim().split(/\r?\n/).slice(-15).join("\n") } : {}),
+    exit_code: result.code, ...(why ? { why, stderr_tail: tail(result.stderr, 15) } : {}),
     last_message: lastMessage.length > RETURNED_MESSAGE_CHARS ? `${lastMessage.slice(0, RETURNED_MESSAGE_CHARS)}\n[… recortado: entero en ${relativeToRoot(root, join(runDirectory, invocation.lastMessage ? "last-message.md" : "stdout.log"))}]` : lastMessage,
     produced, run: relativeToRoot(root, recordPath),
-    integrate: access === "write"
-      ? `Lo que produjo está en ${relativeToRoot(root, invocation.output)}/. Revísalo; llevarlo al proyecto es trabajo de una unit (claim, reserva y auditoría), no lo copies desde la sesión.`
-      : "Es una respuesta de lectura: úsala como insumo; lo que cambie el proyecto lo hace una unit.",
+    review: completed
+      ? `${agent.name} terminó con código 0: eso dice que la CLI acabó, no que la tarea saliera. Lee last_message, que es su informe, antes de usar nada; si dice que no pudo, el run no sirve aunque esté COMPLETED.`
+      : `El run no entregó. Lee why, stderr_tail y last_message, que suele decir qué se lo impidió, antes de volver a encargarlo.`,
+    ...(completed ? { integrate: access === "write"
+      ? `Lo que produjo está en ${out}. Revísalo; llevarlo al proyecto es trabajo de una unit (claim, reserva y auditoría), no lo copies desde la sesión.`
+      : "Es una respuesta de lectura: úsala como insumo; lo que cambie el proyecto lo hace una unit." } : {}),
     ...(invocation.confinement === "instructed" ? { note: `${agent.name} no confina la escritura por sí mismo: se le instruyó; revisa que no cambió nada fuera de lo pedido.` } : {}),
   };
 }

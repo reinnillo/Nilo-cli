@@ -172,7 +172,8 @@ test("el primer run de un proveedor en la initiative pide el permiso y no lanza;
   assert.equal(result.confinement, "enforced");
   assert.equal(result.consent_question, "Q-001");
   assert.equal(result.last_message, "mensaje final de codex");
-  assert.deepEqual(result.produced, []);
+  assert.deepEqual(result.produced, [], "una lectura no produce: termina COMPLETED sin ficheros");
+  assert.match(result.review, /no que la tarea saliera.*last_message/s);
   const seen = JSON.parse(await readFile(data.log("codex"), "utf8"));
   assert.equal(await realpath(seen.cwd), await realpath(data.root), "lee desde la raíz");
   assert.deepEqual(seen.args, externalInvocation("codex", "read", { root: data.root, runDirectory: join(data.root, ".Nilo", "runtime", "external", result.run_id) }).args);
@@ -216,6 +217,19 @@ test("con --write trabaja en el out/ de su run y lo producido vuelve; un error y
   const seen = JSON.parse(await readFile(data.log("claude"), "utf8"));
   assert.equal(await realpath(seen.cwd), await realpath(join(data.root, out)));
   assert.match(seen.stdin, /va sólo en tu directorio de trabajo/);
+
+  assert.match(written.review, /terminó.*no que la tarea saliera.*last_message/s);
+
+  // Sale 0 sin dejar nada (#97): la CLI terminó, pero un --write que no produjo no entregó.
+  const empty = await run({});
+  assert.equal(empty.status, "EMPTY");
+  assert.equal(empty.exit_code, 0);
+  assert.deepEqual(empty.produced, []);
+  assert.match(empty.why, /código 0 sin dejar nada en .*out\//);
+  assert.match(empty.stderr_tail, /progreso de claude/);
+  assert.equal(empty.last_message, "salida de claude", "su informe vuelve: suele decir por qué no pudo");
+  assert.equal(Object.hasOwn(empty, "integrate"), false, "no hay nada que integrar");
+  assert.equal(JSON.parse(await readFile(join(data.root, empty.run), "utf8")).status, "EMPTY");
 
   const failed = await run({ FAKE_CLI_EXIT: "3" });
   assert.equal(failed.status, "FAILED");
