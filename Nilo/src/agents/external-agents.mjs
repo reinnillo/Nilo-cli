@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { readJson, writeJsonAtomic } from "#core/json";
-import { cliInputPath, exists, harnessPaths, resolveProject } from "#core/paths";
+import { readJson } from "#core/json";
+import { cliInputPath, exists, resolveProject } from "#core/paths";
 import { agentPaths } from "#agents/delegation-store";
+import { externalRunDirectory, externalRunPath, newExternalRunId, writeExternalRun } from "#agents/external-runs";
 import { sessionInitiative } from "#agents/agents";
 import { EXTERNAL_ENV, EXTERNAL_MARKER } from "#agents/roles";
 import { externalConsentVerdict, readHumanGate, requireExternalConsent } from "#work/human-gate";
@@ -235,9 +235,6 @@ const DEFAULT_TIMEOUT_MINUTES = 30;
 /** Lo que el run devuelve del último mensaje; entero queda en su directorio. */
 const RETURNED_MESSAGE_CHARS = 20_000;
 
-/** Donde viven los runs de agentes externos: los escribe la CLI, salvo el `out/` de cada uno (`HARNESS_AREAS`). */
-export const externalRunsDirectory = (root) => join(harnessPaths(root).runtime, "external");
-
 /** La instrucción que recibe el agente externo por stdin: quién es, qué no hace, dónde deja lo suyo y la tarea. */
 export function externalPrompt({ provider, initiative, root, access, output, task }) {
   const scope = access === "write"
@@ -324,11 +321,11 @@ export async function runExternalAgent({ project = ".", sessionId, initiative, p
   if (agent.access[access].confinement === "enforced" && observed.confinement[access] !== "enforced") throw confinementUnavailable(agent, observed.confinement_check);
   const consent = await requireExternalConsent(root, initiative, { provider, name: agent.name });
 
-  const runId = `ext-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
-  const runDirectory = join(externalRunsDirectory(root), runId);
+  const runId = newExternalRunId();
+  const runDirectory = externalRunDirectory(root, runId);
   const invocation = externalInvocation(provider, access, { root, runDirectory });
   await mkdir(invocation.output, { recursive: true });
-  const recordPath = join(runDirectory, "run.json");
+  const recordPath = externalRunPath(root, runId);
   const record = {
     schema_version: "1.0.0", run_id: runId, session_id: session.session_id, session_provider: session.provider,
     initiative_id: initiative, provider, cli_version: observed.version, verified_with: agent.verified,
@@ -336,7 +333,7 @@ export async function runExternalAgent({ project = ".", sessionId, initiative, p
     command: [invocation.command, ...invocation.args], cwd: relativeToRoot(root, invocation.cwd) || ".", timeout_minutes: limit,
     task: text, status: "RUNNING", started_at: new Date().toISOString(),
   };
-  await writeJsonAtomic(recordPath, record);
+  await writeExternalRun(root, record);
 
   const result = await runCli(invocation.command, invocation.args, { cwd: invocation.cwd, env: { ...env, [EXTERNAL_ENV]: runId },
     input: externalPrompt({ provider, initiative, root, access, output: invocation.output, task: text }), timeoutMs: limit * 60_000 });
@@ -349,7 +346,7 @@ export async function runExternalAgent({ project = ".", sessionId, initiative, p
   const status = result.timedOut ? "TIMED_OUT" : result.code !== 0 ? "FAILED" : access === "write" && !produced.length ? "EMPTY" : "COMPLETED";
   const finished = { ...record, status, exit_code: result.code, error: result.error ?? null, finished_at: new Date().toISOString(),
     last_message_file: invocation.lastMessage ? relativeToRoot(root, invocation.lastMessage) : null, produced };
-  await writeJsonAtomic(recordPath, finished);
+  await writeExternalRun(root, finished);
 
   const out = `${relativeToRoot(root, invocation.output)}/`;
   const why = status === "TIMED_OUT" ? `no terminó en ${limit} min y Nilo lo detuvo`
