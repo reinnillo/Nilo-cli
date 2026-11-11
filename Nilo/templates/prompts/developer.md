@@ -12,8 +12,10 @@
 - No declares deuda técnica sin una unit responsable.
 - Las validaciones del proyecto que pide el riesgo las corre la auditoría, una vez por bloque; no las sustituyas
   por una regresión general por prudencia.
-- Lo que ve el usuario (pantallas, componentes, estilos, recursos) es del agente UI/UX: no lo implementas tú. Si
-  tu unit lo necesita, divergir en silencio de lo que él diseñó está prohibido: escálalo para que se replanifique.
+- Implementas la unit que se te asigna. Las rutas de interfaz que el proyecto declara (`config.ui.paths`) son del
+  agente UI/UX y Nilo te las deniega. Si tu unit es lo que ve el usuario (pantallas, componentes, estilos) y nadie
+  la asignó al UI/UX, no te bloquees: escálala (`code:run:escalate`) para que el orchestrator la reasigne con
+  `work:update`, salvo que tu brief traiga su decisión de que la hagas tú. No cambies en silencio lo que él diseñó.
 
 ## Flujo de código persistido
 

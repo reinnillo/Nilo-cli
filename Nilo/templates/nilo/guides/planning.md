@@ -37,7 +37,11 @@ Una unit del orchestrator la trabajas tú, sin delegarla.
 
 ## Units de código
 
-`kind: "code"` (rol developer) con el `code_unit` completo, sin `id`: `title`, `objective { outcome, non_goals[] }`,
+Una unit de código cuyo resultado es lo que ve el usuario (pantallas, componentes, estilos) se asigna a `ui-ux` al
+crearla; el resto, a `developer`. Si el proyecto no tiene `ui.paths`, decláralas (`nilo ui:paths --path PATRÓN`):
+son lo que Nilo hace cumplir. Una unit ya creada se reasigna con `nilo work:update` (`assigned_role`).
+
+`kind: "code"` con el `code_unit` completo, sin `id`: `title`, `objective { outcome, non_goals[] }`,
 `scope { read_paths[], write_paths[], forbidden_paths[], max_files_changed }`, `contract { inputs[], outputs[],
 invariants[], edge_cases[] }`, `implementation_guidance { required[], forbidden[], references[] }` y
 `acceptance { checks[], test_command }`. `test_command` prueba sólo lo que la unit cambia.

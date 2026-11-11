@@ -79,8 +79,8 @@ function fieldErrors(item, spec) {
     else if (!admitsField(name, kind)) errors.push(`${name}: sólo se admite con kind=${UNIT_FIELDS[name].kinds.join("|")}`);
     else if (fieldClassName === "contract" && !writableContract(kind).includes(name)) {
       errors.push(`${name}: en kind=code se deriva del code_unit; cámbialo en el code_unit`);
-    } else if (name === "assigned_role" && kind === "code") errors.push("assigned_role: kind=code se asigna a developer");
-    else if (fieldClassName !== "placement" && !RULES[name]) errors.push(`${name}: todavía no tiene regla de cambio`);
+    // Qué rol admite una unit de código lo dice `validateWorkItem` (`CODE_ROLES`), igual que en work:add (U1, 21.2.1).
+    } else if (fieldClassName !== "placement" && !RULES[name]) errors.push(`${name}: todavía no tiene regla de cambio`);
   }
   return errors;
 }

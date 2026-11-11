@@ -7,8 +7,10 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { fieldClass } from "#work/unit-fields";
-import { FIXTURE_EXECUTION_PROFILE, updateAuthorizedUnit } from "./support/planning.mjs";
-import { UNIT, proyecto } from "./support/code-cycle.mjs";
+import { readCodeRun, startCodeRun } from "#execution/code-run";
+import { FIXTURE_EXECUTION_PROFILE, planningSession, updateAuthorizedUnit } from "./support/planning.mjs";
+import { UNIT, proyecto, reclamar, soltar } from "./support/code-cycle.mjs";
+import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 
 /**
  * `work:update` (A1, 10.0.0) es la U del CRUD de units: el planner cambia
@@ -93,7 +95,7 @@ test("en kind=code, el perfil se declara y lo derivado del code_unit no se escri
   const before = (await getWorkItem(root, UNIT)).item;
   const raw = await bytes(root);
   for (const [spec, error] of [[{ read_set: ["src/**"] }, /read_set: en kind=code se deriva del code_unit/],
-    [{ assigned_role: "auditor" }, /assigned_role: kind=code se asigna a developer/],
+    [{ assigned_role: "auditor" }, /WORK-UPDATE-INVALID: CODE-UNIT-ROLE-MISMATCH: kind=code debe asignarse a developer o ui-ux/],
     [{ execution_profile: { deterministic: true } }, /EXECUTION-PROFILE-INCOMPLETE/]]) {
     await assert.rejects(update(root, spec), error, JSON.stringify(spec));
   }
@@ -105,6 +107,40 @@ test("en kind=code, el perfil se declara y lo derivado del code_unit no se escri
   assert.deepEqual(change.fields, ["execution_profile"]);
   assert.deepEqual(change.previous.execution_profile, before.execution_profile);
 });
+
+/**
+ * Qué es interfaz lo decide una sola regla (U1, 21.2.1): una unit de código se
+ * asigna a cualquiera de `CODE_ROLES`, también al cambiarla, como en work:add.
+ * El caso de ITResolve: una unit de developer que escribe `.jsx` y `.css` en un
+ * proyecto sin `ui.paths`, que el developer no implementa porque es interfaz.
+ */
+for (const open of [false, true]) {
+  test(`una unit de código ${open ? "con su run abierto " : ""}se reasigna a ui-ux y next pasa al rol nuevo sin repetir el del developer`, async (t) => {
+    const root = await fixture(t, open ? "ui-run" : "ui", {});
+    const sessionId = await planningSession(root);
+    if (open) {
+      await startCodeRun({ project: root, workItemId: UNIT });
+      await reclamar(root, "developer");
+      // Un claim vivo del developer retiene el cambio: el developer escala y suelta.
+      await assert.rejects(update(root, { assigned_role: "ui-ux" }), /WORK-UPDATE-CLAIM-LIVE/);
+      await soltar(root);
+    }
+    const { item, change } = await update(root, { assigned_role: "ui-ux" });
+    assert.equal(item.assigned_role, "ui-ux");
+    assert.deepEqual(change.fields, ["assigned_role"]);
+    assert.deepEqual(change.previous, { assigned_role: "developer" });
+    if (open) {
+      const run = await readCodeRun(root, UNIT);
+      assert.equal(run.state === "COMPLETED" || run.state === "FAILED", false, "reasignar no cierra el run");
+      assert.equal(change.run.run_id, run.run_id);
+    } else await startCodeRun({ project: root, workItemId: UNIT });
+    const after = (await nextAction({ project: root, sessionId })).next;
+    assert.match(after.command, /ui-ux/);
+    assert.doesNotMatch(after.command, /developer/);
+    await assert.rejects(reclamar(root, "developer"), /requiere rol ui-ux/);
+    assert.equal((await reclamar(root, "ui-ux", "ui-a")).role, "ui-ux");
+  });
+}
 
 test("en kind=general, lo que la unit lee, escribe y acepta se cambia; el perfil no existe", async (t) => {
   const root = await fixture(t, "general");
