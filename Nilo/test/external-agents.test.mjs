@@ -65,13 +65,41 @@ test("external:list dice, con la sesión, cuál es su propio proveedor y, con la
 test("una CLI instalada se observa con su versión; una ausente sale no instalada con el motivo", async (t) => {
   const directory = await scratch(t);
   const { env } = await fakeClis(directory, ["codex", "claude"]);
-  assert.deepEqual(await detectExternalAgent("codex", { env }), { provider: "codex", installed: true, version: "codex-fake 9.9.9" });
-  assert.deepEqual(await detectExternalAgent("claude", { env }), { provider: "claude", installed: true, version: "claude-fake 9.9.9" });
+  assert.deepEqual(await detectExternalAgent("codex", { env }), { provider: "codex", installed: true, version: "codex-fake 9.9.9",
+    confinement: { read: "enforced", write: "enforced" }, confinement_check: { status: "enforced", command: "codex sandbox -- node --version" } });
+  assert.deepEqual(await detectExternalAgent("claude", { env }), { provider: "claude", installed: true, version: "claude-fake 9.9.9",
+    confinement: { read: "enforced", write: "instructed" } });
   const missing = await detectExternalAgent("gemini", { env });
   assert.equal(missing.installed, false);
   assert.equal(missing.version, null);
   assert.match(missing.reason, /gemini/);
   await assert.rejects(async () => detectExternalAgent("copilot", { env }), /EXTERNAL-AGENT-UNKNOWN/);
+});
+
+test("el aislamiento por sandbox se observa: si no arranca, external:list lo dice y external:run rechaza sin lanzar ni pedir permiso (#97)", async (t) => {
+  const data = await externalProject(t, "claude");
+  const broken = { ...data.env, FAKE_CLI_SANDBOX_EXIT: "1" };
+  const observed = await detectExternalAgent("codex", { env: broken });
+  assert.equal(observed.installed, true);
+  assert.deepEqual(observed.confinement, { read: "unavailable", write: "unavailable" });
+  assert.equal(observed.confinement_check.status, "unavailable");
+  assert.match(observed.confinement_check.reason, /código 1/);
+  assert.match(observed.confinement_check.output, /bwrap: loopback/);
+  // Claude no confina con un sandbox propio: su límite sigue siendo el declarado.
+  assert.deepEqual((await detectExternalAgent("claude", { env: broken })).confinement, { read: "enforced", write: "instructed" });
+
+  const listed = await listExternalAgents({ project: data.root, env: broken });
+  const codex = listed.agents.find((agent) => agent.provider === "codex");
+  assert.deepEqual(codex.confinement, { read: "unavailable", write: "unavailable" });
+  assert.equal(codex.confinement_check.status, "unavailable");
+
+  for (const write of [false, true]) {
+    await assert.rejects(runExternalAgent({ project: data.root, sessionId: "S-1", initiative: "fixture", provider: "codex", task: TASK, write, env: broken }),
+      /EXTERNAL-CONFINEMENT-UNAVAILABLE: Codex .*codex sandbox -- node --version.*código 1.*bwrap: loopback.*no se creó ningún run/s);
+  }
+  assert.deepEqual((await readHumanGate(data.root, "fixture")).questions, [], "no se pide permiso para lo que no puede correr");
+  assert.equal(await exists(join(data.root, ".Nilo", "runtime", "external")), false, "ningún run");
+  assert.equal(await exists(data.log("codex")), false, "ninguna tarea lanzada");
 });
 
 test("la invocación de cada proveedor por acceso sale del catálogo, con argumentos fijos y rutas relativas aunque el proyecto tenga espacios", async (t) => {

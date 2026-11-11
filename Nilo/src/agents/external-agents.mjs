@@ -24,8 +24,13 @@ import { externalConsentVerdict, readHumanGate, requireExternalConsent } from "#
  *   dejar lo que produce. Nunca llevan texto del usuario: la tarea va por stdin
  *   (en Windows las CLIs de npm son shims `.cmd` que sólo arrancan con shell, y
  *   un texto libre en la línea de `cmd.exe` se interpretaría).
- * - `confinement`: si la CLI garantiza ese límite (`enforced`, su sandbox o su
- *   modo de permisos) o sólo se le instruye en la tarea (`instructed`).
+ * - `confinement`: el límite que se declara para ese acceso: la CLI lo garantiza
+ *   (`enforced`, su sandbox o su modo de permisos) o sólo se le instruye en la
+ *   tarea (`instructed`).
+ * - `confinementCheck`: en la CLI que confina con un sandbox propio, el comando
+ *   que demuestra que ese sandbox arranca en esta máquina (#97, 21.2.1) y la
+ *   versión con que se contrastó. Un `enforced` así no se da por hecho: es lo
+ *   que observa `detectExternalAgent`.
  * - `lastMessage`: Codex escribe su último mensaje en un fichero (`-o`); las
  *   demás lo dan por stdout.
  * - `verified`: la versión de la CLI con cuya ayuda se contrastaron los
@@ -45,7 +50,9 @@ export const EXTERNAL_AGENTS = Object.freeze({
     access: Object.freeze({
       read: Object.freeze({ args: (paths) => ["exec", "--skip-git-repo-check", "--color", "never", "--sandbox", "read-only", "-o", paths.lastMessage, "-"], confinement: "enforced" }),
       write: Object.freeze({ args: (paths) => ["exec", "--skip-git-repo-check", "--color", "never", "--sandbox", "workspace-write", "-o", paths.lastMessage, "-"], confinement: "enforced" }),
-    }), lastMessage: "file" }),
+    }), lastMessage: "file",
+    // Contrastada en 0.159.0 (Windows) y en 0.164.0-alpha.11.1 (Linux, donde bubblewrap no arranca y sale 1).
+    confinementCheck: Object.freeze({ args: Object.freeze(["sandbox", "--", "node", "--version"]), verified: "0.159.0" }) }),
   gemini: Object.freeze({ name: "Gemini", command: "gemini", version: Object.freeze(["--version"]), verified: null,
     strengths: "modelos de Google: contexto muy largo, para leer muchos ficheros o documentos a la vez",
     access: Object.freeze({
@@ -135,22 +142,53 @@ function killTree(child) {
 }
 
 /**
- * ¿Está instalada la CLI de un proveedor? Se observa arrancándola con sus
- * argumentos de versión, no se supone por el proveedor de la sesión. Con shell,
- * un comando que no existe no falla al arrancar: lo dice su código de salida.
+ * ¿Está instalada la CLI de un proveedor, y aísla lo que declara? Se observa
+ * arrancándola con sus argumentos de versión, no se supone por el proveedor de
+ * la sesión. Con shell, un comando que no existe no falla al arrancar: lo dice
+ * su código de salida. Instalada, su `confinement` es el observado.
  */
 export async function detectExternalAgent(provider, { env = process.env, timeoutMs = 20_000 } = {}) {
   const agent = externalAgent(provider);
   const result = await runCli(agent.command, agent.version, { env, timeoutMs });
   const version = firstLine(result.stdout) || firstLine(result.stderr);
-  if (result.code === 0 && version) return { provider, installed: true, version };
+  if (result.code === 0 && version) {
+    const check = await observeConfinement(agent, { env, timeoutMs });
+    return { provider, installed: true, version, confinement: observedConfinement(agent, check), ...(check ? { confinement_check: check } : {}) };
+  }
   const reason = result.timedOut ? `${agent.command} ${agent.version.join(" ")} no respondió en ${timeoutMs / 1000} s`
     : result.error ? `${agent.command} no arrancó: ${result.error}`
       : `${agent.command} ${agent.version.join(" ")} salió con código ${result.code}${version ? `: ${version}` : ""}`;
-  return { provider, installed: false, version: null, reason };
+  return { provider, installed: false, version: null, reason, confinement: observedConfinement(agent, null) };
+}
+
+/**
+ * Arranca el sandbox de la CLI con un comando inocuo (#97): `enforced` si sale
+ * 0, `unavailable` si sale con otro código (con su salida, que dice por qué), y
+ * `unverified` si no se pudo comprobar. null si la CLI no confina con sandbox.
+ */
+async function observeConfinement(agent, { env, timeoutMs }) {
+  if (!agent.confinementCheck) return null;
+  const { args } = agent.confinementCheck;
+  const command = [agent.command, ...args].join(" ");
+  const result = await runCli(agent.command, args, { env, timeoutMs });
+  if (result.code === 0) return { status: "enforced", command };
+  const output = tail(`${result.stdout}\n${result.stderr}`, 15);
+  if (result.timedOut || result.error) {
+    return { status: "unverified", command, reason: result.timedOut ? `no respondió en ${timeoutMs / 1000} s` : `no arrancó: ${result.error}`, output };
+  }
+  return { status: "unavailable", command, reason: `salió con código ${result.code}`, output };
+}
+
+/** El límite de cada acceso: el declarado, salvo el `enforced` de un sandbox comprobable, que es lo observado (sin observar, `unverified`). */
+function observedConfinement(agent, check) {
+  return Object.fromEntries(EXTERNAL_ACCESS.map((access) => {
+    const declared = agent.access[access].confinement;
+    return [access, declared === "enforced" && agent.confinementCheck ? check?.status ?? "unverified" : declared];
+  }));
 }
 
 const firstLine = (text) => String(text ?? "").split(/\r?\n/).map((line) => line.trim()).find(Boolean)?.slice(0, 200) ?? "";
+const tail = (text, count) => String(text ?? "").trim().split(/\r?\n/).filter((line) => line.trim()).slice(-count).join("\n");
 
 /** La sesión del orchestrator que pide, o un error con el motivo. */
 export async function orchestratorSession(root, sessionId) {
@@ -177,7 +215,6 @@ export async function listExternalAgents({ project = ".", sessionId, initiative,
     const agent = EXTERNAL_AGENTS[observed.provider];
     const own = session?.provider === observed.provider;
     return { ...observed, name: agent.name, strengths: agent.strengths, verified_with: agent.verified,
-      confinement: Object.fromEntries(EXTERNAL_ACCESS.map((access) => [access, agent.access[access].confinement])),
       ...(session ? { own_provider: own } : {}),
       ...(gate ? { consent: consentState(gate, observed.provider) } : {}) };
   });
@@ -245,6 +282,13 @@ async function listFiles(directory, base = directory) {
 
 const relativeToRoot = (root, path) => relative(root, path).split(sep).join("/");
 
+function confinementUnavailable(agent, check) {
+  const seen = check ? `\`${check.command}\` ${check.reason}${check.output ? `:\n${check.output}\n` : ""}` : "no se pudo comprobar";
+  return new Error(`EXTERNAL-CONFINEMENT-UNAVAILABLE: ${agent.name} aísla su trabajo con su propio sandbox, y en esta máquina ese sandbox no arranca `
+    + `(${seen}). Nilo no lo lanza sin aislamiento: no se creó ningún run ni se pidió permiso. Arreglar el sandbox es cosa de quien administra la `
+    + "máquina; mientras tanto, encarga la tarea a otro proveedor o hazla con tus subagentes.");
+}
+
 /**
  * `nilo external:run` (E2, 21.2.0): la sesión del orchestrator encarga una
  * tarea concreta al agente de otro proveedor por su CLI.
@@ -276,6 +320,8 @@ export async function runExternalAgent({ project = ".", sessionId, initiative, p
   // Primero lo observado: no se pide al propietario permiso para una CLI que no hay.
   const observed = await detectExternalAgent(provider, { env });
   if (!observed.installed) throw new Error(`EXTERNAL-AGENT-UNAVAILABLE: ${agent.name} no está disponible en esta máquina (${observed.reason}); no se creó ningún run`);
+  // Un límite que la CLI debía garantizar y no se pudo observar no se cambia por correr sin él (#97).
+  if (agent.access[access].confinement === "enforced" && observed.confinement[access] !== "enforced") throw confinementUnavailable(agent, observed.confinement_check);
   const consent = await requireExternalConsent(root, initiative, { provider, name: agent.name });
 
   const runId = `ext-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;

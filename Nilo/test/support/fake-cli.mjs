@@ -8,12 +8,20 @@ import { dirname, join } from "node:path";
  * Node. Con `--version` imprime su versión; si no, deja en `FAKE_CLI_LOG/<cli>.json`
  * sus argumentos, cwd, stdin y la variable de entorno del run, escribe su último
  * mensaje en `-o` si se lo pasan, y obedece `FAKE_CLI_EXIT`, `FAKE_CLI_SLEEP_MS`
- * y `FAKE_CLI_WRITE` (un fichero que crea en su cwd).
+ * y `FAKE_CLI_WRITE` (un fichero que crea en su cwd). `sandbox -- …` es la
+ * comprobación del aislamiento: sale con `FAKE_CLI_SANDBOX_EXIT` (0 por defecto)
+ * y, si falla, con el error de bubblewrap de #97.
  */
 const PROGRAM = String.raw`
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 const [name, ...args] = process.argv.slice(2);
+if (args[0] === "sandbox") {
+  const code = Number(process.env.FAKE_CLI_SANDBOX_EXIT ?? 0);
+  if (code) console.error("bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted");
+  else console.log("v99.0.0");
+  process.exit(code);
+}
 if (args.includes("--version")) { console.log(name + "-fake 9.9.9"); process.exit(0); }
 let stdin = "";
 process.stdin.setEncoding("utf8");
