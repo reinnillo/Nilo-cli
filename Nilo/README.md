@@ -1,4 +1,4 @@
-# Nilo 21.2.0
+# Nilo 21.2.1
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 
@@ -383,6 +383,12 @@ sin git necesita `upgrade --apply` para sembrar el diario de `.Nilo/scm`.
 (Claude, Codex, Gemini) con `nilo external:run`, con el permiso del propietario pedido una vez por initiative en su
 Human-Gate y sin retener units. `upgrade --apply` instala la guía `external-agents` y actualiza el adaptador y los
 hooks: en Codex hay que volver a aprobarlos en `/hooks`.
+
+21.2.1 arregla lo que reportó un proyecto real. Un repo anidado iniciado y sin commits ya no impide montar el árbol
+del bloque: su carpeta queda vacía (#96). Antes de lanzar un run de Codex, Nilo comprueba que su sandbox arranca en
+la máquina, y un run `--write` que no deja nada sale `EMPTY` (#97). Una unit de código se puede reasignar al agente
+UI/UX con `nilo work:update` (`{"assigned_role": "ui-ux"}`). `upgrade --apply` instala el prompt del developer y
+las guías nuevas.
 
 ## Distribución privada y actualizaciones
 

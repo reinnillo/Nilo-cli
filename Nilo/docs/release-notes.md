@@ -1,5 +1,39 @@
 # Notas de release
 
+## 21.2.1
+
+Lo que reportó un proyecto real (#96, #97 y una initiative parada en Codex), arreglado en el módulo dueño de cada
+decisión.
+
+**Un repo sin commits no tiene nada que montar (#96).** Si un repo git anidado está iniciado y no tiene ningún
+commit (por ejemplo, una carpeta de datos), aceptar o auditar un bloque fallaba con `BLOCK-TREE-UNAVAILABLE … fatal:
+invalid reference: HEAD`, aunque el bloque no tocara ese repo. La regla «un repo sin historia no tiene revisión» ya
+la usaba el candidato. Ahora la comparte el montaje del árbol, que deja la carpeta de ese repo vacía y monta el
+resto. Un proyecto git sin repositorio sigue fallando con `SCM-REPOSITORY-MISSING`.
+
+**El aislamiento de Codex se comprueba (#97).** `external:list` decía `confinement: enforced` sin comprobarlo. En un
+servidor donde el sandbox de Codex (bubblewrap) no arranca, el run salía `COMPLETED` sin haber podido leer ni
+escribir nada. Ahora Nilo ejecuta `codex sandbox -- node --version` al detectar la CLI. Si sale con error,
+`confinement` es `unavailable`, con la salida, y `external:run` no lanza el run
+(`EXTERNAL-CONFINEMENT-UNAVAILABLE`) ni pide permiso al propietario. Arreglar el sandbox es de quien administra la
+máquina.
+
+**El estado dice lo que Nilo comprobó (#97).** Un run `--write` que termina sin dejar nada en `out/` sale `EMPTY`,
+no `COMPLETED`, con `why` y el final de stderr, y el comando sale con 1. Todo resultado lleva `review`: `COMPLETED`
+dice que la CLI terminó, no que la tarea saliera, y `last_message` es su informe, que hay que leer siempre.
+
+**Interfaz asignable al agente UI/UX.** `work:update` rechazaba cambiar `assigned_role` en una unit de código con
+una regla anterior a que `ui-ux` fuera un rol de código. Así, una unit de developer que escribía `.jsx` y `.css`
+quedaba parada: el developer no la implementaba porque su prompt decía que la interfaz es del UI/UX, y el UI/UX no
+podía reclamarla. Ahora `work:update` admite los mismos roles que `work:add`. El developer implementa la unit que
+se le asigna, y si es interfaz que nadie asignó al UI/UX, la escala para que la reasignen. La guía de planificación
+dice que esas units van a `ui-ux` al crearlas y que hay que declarar `ui.paths`.
+
+**Al actualizar.** `upgrade --apply` reescribe el prompt del developer y las guías `planning` y `external-agents`.
+Una unit parada como la del reporte se desbloquea desde la sesión del orchestrator con `nilo work:update --id UNIT
+--from FICHERO --reason TEXTO`, con `{"assigned_role": "ui-ux"}` en el fichero. Si el developer tiene el claim, que
+lo suelte antes.
+
 ## 21.2.0
 
 Agentes de otro proveedor: el orchestrator encarga una tarea concreta a la CLI de Claude, Codex o Gemini instalada en
