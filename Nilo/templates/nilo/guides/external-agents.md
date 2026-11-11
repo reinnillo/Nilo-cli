@@ -20,7 +20,11 @@ su permiso, y ese permiso vale para una initiative.
   qué forma. Recibe la marca que le dice que no es el orchestrator; los hooks de orquestación no actúan en él.
 - Lo que devuelve (su último mensaje y los ficheros de `out/`) es un insumo, no una entrega: llevarlo al proyecto es
   trabajo de una unit, con su claim, su reserva y su auditoría. No lo copies desde la sesión.
-- Codex confina la escritura con su sandbox; Claude y Gemini sólo reciben la instrucción (el run lo dice en
-  `confinement`). Con `--write` en esos dos, revisa que no cambió nada fuera de `out/`.
-- Si el run sale `FAILED` o `TIMED_OUT`, lee `why` y `stderr_tail`; no lo repitas en bucle. Una CLI que no está
+- Codex confina con su sandbox, y Nilo comprueba que ese sandbox arranca en la máquina (`external:list` lo dice en
+  `confinement` y `confinement_check`). Si no arranca, `external:run` no lo lanza (`EXTERNAL-CONFINEMENT-UNAVAILABLE`)
+  ni pregunta al propietario: arreglarlo es de quien administra la máquina; mientras, usa otro proveedor o tus
+  subagentes. Claude y Gemini sólo reciben la instrucción: con `--write`, revisa que no cambiaron nada fuera de `out/`.
+- Lee siempre `last_message`: es su informe. `COMPLETED` dice que la CLI terminó, no que la tarea saliera, y el
+  mensaje puede decir que no pudo. Un `--write` que termina sin dejar nada en `out/` es `EMPTY`. Si sale `EMPTY`,
+  `FAILED` o `TIMED_OUT`, lee `why`, `stderr_tail` y `last_message`; no lo repitas en bucle. Una CLI que no está
   instalada no se pide al propietario (`EXTERNAL-AGENT-UNAVAILABLE`).

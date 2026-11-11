@@ -265,9 +265,21 @@ fijos por acceso, si confina la escritura y con qué versión se contrastó.
   Nilo genera y comprueba, nunca texto del usuario.
 - **Registro.** `.Nilo/runtime/external/<run>/run.json` guarda sesión,
   initiative, proveedor, versión de la CLI, acceso, confinamiento, la pregunta
-  que lo autorizó, estado (`RUNNING`, `COMPLETED`, `FAILED`, `TIMED_OUT`),
-  código de salida y lo producido, junto a `stdout.log` y `stderr.log`. El
-  límite de tiempo mata el árbol de procesos.
+  que lo autorizó, estado (`RUNNING`, `COMPLETED`, `EMPTY`, `FAILED`,
+  `TIMED_OUT`), código de salida y lo producido, junto a `stdout.log` y
+  `stderr.log`. El límite de tiempo mata el árbol de procesos.
+- **El estado dice lo que Nilo comprobó (21.2.1, #97).** `COMPLETED` es que la
+  CLI terminó con código 0, no que la tarea saliera: el resultado lo dice en
+  `review` y manda leer `last_message`, que es su informe. Un `--write` que
+  termina con 0 sin dejar nada en `out/` es `EMPTY`, con `why` y el final de
+  stderr, y el comando sale con 1.
+- **El aislamiento se observa (21.2.1, #97).** Para la CLI que confina con un
+  sandbox propio, el catálogo declara el comando que demuestra que arranca
+  (`confinementCheck`). `detectExternalAgent` lo ejecuta, y `confinement` de
+  cada acceso es lo observado: `enforced`, `unavailable` (sale con otro código;
+  la salida va en `confinement_check`) o `unverified` (no se pudo comprobar).
+  `external:run` no lanza un run cuyo límite declarado no se observó
+  (`EXTERNAL-CONFINEMENT-UNAVAILABLE`), antes de pedir permiso y sin crear run.
 - **El proceso externo no orquesta.** Lleva `NILO_EXTERNAL_RUN` en su entorno:
   los hooks de orquestación (sesión, contexto, autonomía, métricas de
   subagentes) no actúan en él; los de protección (write gate, git guard, claim,
@@ -287,6 +299,15 @@ Evidencia: en Windows, un run de lectura real de Codex 0.159.0 desde una sesión
 Claude y otro de Claude Code 2.1.319 desde una sesión Codex pidieron el permiso,
 leyeron un fichero del proyecto y no abrieron ninguna sesión de orchestrator.
 Gemini no estaba instalado: su invocación sigue sin evidencia.
+
+Confinamiento observado (21.2.1). Claude y Gemini no tienen comprobación: su
+límite es el modo de permisos de la CLI o la instrucción, como se declara.
+
+| Host | CLI | `codex sandbox -- node --version` | `confinement` |
+|---|---|---|---|
+| Windows 11 | Codex CLI 0.159.0 | sale 0 | `enforced` |
+| Ubuntu 24.04 con `kernel.apparmor_restrict_unprivileged_userns=1` | Codex CLI 0.164.0-alpha.11.1 | `bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted`, sale 1 | `unavailable`: el run no se lanza |
+| macOS | — | sin evidencia | — |
 
 ## Compatibilidad por host
 
