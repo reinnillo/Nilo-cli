@@ -372,8 +372,30 @@ Human-Gate de la initiative, que Nilo añade junto con el permiso del proveedor
 (también al planificar) y que dice el riesgo en palabras corrientes. Concedida,
 el run usa el modo sin aislamiento del catálogo (`unconfined`), declara
 `confinement: "none"` y la instrucción le pone el límite; denegada, el
-proveedor no se usa en esa initiative. Nunca se deduce de la configuración del
-usuario.
+proveedor no se usa sin aislamiento en esa initiative y espera al arreglo de la
+máquina. Nunca se deduce de la configuración del usuario.
+
+**Por qué no arranca y su arreglo (#98, 21.4.0).** El catálogo declara qué usa
+el sandbox por debajo en cada plataforma (`confinementCheck.helper`: en Codex,
+`bwrap` en Linux). `diagnoseConfinement` (`src/agents/external-confinement.mjs`)
+saca la causa de hechos de la máquina, nunca del texto del error:
+
+| Causa | Hechos | Arreglo |
+|---|---|---|
+| `userns-disabled` | `kernel.unprivileged_userns_clone` = 0 o `user.max_user_namespaces` = 0 | el ajuste de `sysctl`, que vale para toda la máquina |
+| `apparmor-userns-restricted` | `kernel.apparmor_restrict_unprivileged_userns` = 1 | un perfil de AppArmor con `userns` sólo para la ruta real de `bwrap` |
+| `null` | otro caso, o la prueba directa del ayudante sale 0 | ninguno: no se inventa |
+
+La prueba directa (`bwrap --ro-bind / / --unshare-user --unshare-net true`)
+separa el bloqueo del ayudante del de la CLI. No se pudo contrastar en el host
+de desarrollo (`verified: null`). El perfil es el que verificó el reportero en
+Ubuntu 24.04 con AppArmor 4.0.1 y bubblewrap 0.9.0. Nilo lo escribe en
+`.Nilo/runtime/external/host/apparmor-bwrap` y entrega los pasos sin
+ejecutarlos. Si ya hay un `/etc/apparmor.d/bwrap`, propone revisarlo, no
+sobrescribirlo. El rechazo del run, la pregunta del Human-Gate (en palabras
+corrientes) y `next` recomiendan ese arreglo antes que correr sin aislamiento.
+La causa queda en el estado del proveedor (`confinement_cause`), así que `next`
+la dice sin arrancar nada.
 
 ## Compatibilidad por host
 

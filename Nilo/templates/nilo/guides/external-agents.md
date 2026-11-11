@@ -53,8 +53,21 @@ Sigue `external_needs` y su paso; no relances a mano ni en bucle:
 ## Aislamiento
 
 Codex confina con su sandbox, y Nilo comprueba que arranca en la máquina (`confinement` y `confinement_check` de
-`external:list`). Si no arranca, `external:run` no lo lanza (`EXTERNAL-CONFINEMENT-UNAVAILABLE`): Nilo pide al
-propietario, junto con el permiso de usar Codex, si autoriza en esa initiative que trabaje sin aislamiento.
-Concedido, el run corre sin él y lo declara (`confinement: "none"`); denegado, Codex no se usa en esa initiative.
-Nunca se deduce de la configuración del usuario. Arreglar el sandbox es de quien administra la máquina. Claude y
-Gemini sólo reciben la instrucción: con `--write`, revisa que no cambiaron nada fuera de `out/`.
+`external:list`). Si no arranca, Nilo mira por qué en la máquina y no en el texto del error:
+`confinement_check.cause` es `apparmor-userns-restricted` (Ubuntu 23.10 en adelante, sin perfil para bubblewrap),
+`userns-disabled` (espacios de usuario cerrados para todos) o `null` (no se sabe). Con causa conocida,
+`confinement_check.remedy` trae el arreglo: el perfil de AppArmor, que Nilo deja escrito en
+`.Nilo/runtime/external/host/`, los pasos, cómo deshacerlo y el riesgo de cada salida. Nilo no ejecuta nada de eso.
+
+Las salidas, en este orden:
+
+1. Que quien administra la máquina aplique el arreglo. Pásale los pasos de `remedy` tal cual. Después,
+   `nilo external:list` lo vuelve a observar y Codex corre aislado, sin preguntas nuevas.
+2. Otro proveedor con la capacidad, o tus subagentes.
+3. Trabajar sin aislamiento. `external:run` no lo lanza sin autorización (`EXTERNAL-CONFINEMENT-UNAVAILABLE`): Nilo
+   pide al propietario, junto con el permiso de usar Codex, si autoriza en esa initiative que trabaje sin él. La
+   pregunta recomienda el arreglo cuando lo hay. Concedido, el run corre sin aislamiento y lo declara
+   (`confinement: "none"`). Denegado, Codex no se usa sin aislamiento y espera al arreglo. Nunca se deduce de la
+   configuración del usuario.
+
+Claude y Gemini sólo reciben la instrucción: con `--write`, revisa que no cambiaron nada fuera de `out/`.
