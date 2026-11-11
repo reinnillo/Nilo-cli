@@ -11,6 +11,7 @@ import { sessionInitiative } from "#agents/agents";
 import { EXTERNAL_ENV, EXTERNAL_MARKER } from "#agents/roles";
 import { EXTERNAL_CAPABILITIES, capabilityAccess } from "#agents/external-capabilities";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
+import { describePause, liftAuthPause, providerPause, recordProviderEnding } from "#agents/external-providers";
 import { ensureExternalConsent, externalConsentVerdict, readHumanGate, requireExternalConsent } from "#work/human-gate";
 import { getWorkItem } from "#work/work-items";
 
@@ -41,6 +42,9 @@ import { getWorkItem } from "#work/work-items";
  * - `output` (K1, 21.3.0): la salida estructurada de la CLI y de dónde sale el
  *   id de su sesión: `assigned` lo fija Nilo (Claude, `--session-id`),
  *   `reported` lo dice la CLI (Codex, `thread_id`). null si no la da.
+ * - `auth` (K3, 21.3.0): cómo se ve que la sesión de la cuenta en esa CLI está
+ *   iniciada (lo que levanta una pausa `AUTH`) y con qué comando la inicia el
+ *   propietario. null si la CLI no lo dice sin interacción.
  * - `endings`: los patrones de texto con que se reconoce un final cuando la
  *   salida estructurada no da su clase (`classifyEnding`), con la versión con que
  *   se contrastaron; `null` mientras no haya una muestra real.
@@ -63,6 +67,8 @@ export const EXTERNAL_AGENTS = Object.freeze({
     }), lastMessage: "structured",
     // Contrastado en 2.1.322: un resultado JSON con session_id, is_error, subtype, api_error_status y result.
     output: Object.freeze({ format: "claude-json", session: "assigned", verified: "2.1.322" }),
+    // Contrastado en 2.1.322: `claude auth status` imprime un JSON con loggedIn.
+    auth: Object.freeze({ args: Object.freeze(["auth", "status"]), loggedIn: "json-logged-in", login: "claude auth login", verified: "2.1.322" }),
     endings: Object.freeze({ verified: null, patterns: Object.freeze({
       EXHAUSTED: /usage limit reached|hit your (?:usage )?limit|rate limit|out of (?:extra )?usage/i,
       AUTH: /invalid api key|please run \/login|oauth token (?:has )?expired|not logged in|authentication_error/i,
@@ -75,6 +81,8 @@ export const EXTERNAL_AGENTS = Object.freeze({
     }), lastMessage: "file",
     // Contrastado en 0.159.0: eventos JSONL (thread.started con thread_id, item.completed, turn.completed; error y turn.failed con su mensaje).
     output: Object.freeze({ format: "codex-jsonl", session: "reported", verified: "0.159.0" }),
+    // Contrastado en 0.159.0: `codex login status` sale 0 con «Logged in using ChatGPT».
+    auth: Object.freeze({ args: Object.freeze(["login", "status"]), loggedIn: "exit-zero", login: "codex login", verified: "0.159.0" }),
     // Codex no da un código del error en sus eventos: sólo el mensaje. Sin una muestra real de cada final, verified es null.
     endings: Object.freeze({ verified: null, patterns: Object.freeze({
       EXHAUSTED: /usage limit|rate limit|429 Too Many Requests|quota/i,
@@ -88,7 +96,7 @@ export const EXTERNAL_AGENTS = Object.freeze({
       read: Object.freeze({ args: (paths) => ["--approval-mode", "default"], confinement: "instructed" }),
       write: Object.freeze({ args: (paths) => ["--approval-mode", "auto_edit", "--include-directories", paths.root], confinement: "instructed" }),
     }), lastMessage: "stdout",
-    output: null,
+    output: null, auth: null,
     endings: Object.freeze({ verified: null, patterns: Object.freeze({
       EXHAUSTED: /RESOURCE_EXHAUSTED|quota|429/i, AUTH: /UNAUTHENTICATED|login required|\b401\b/i, UNAVAILABLE: /\bUNAVAILABLE\b|\b503\b/i }) }) }),
 });
@@ -270,6 +278,33 @@ async function observeConfinement(agent, { env, timeoutMs }) {
   return { status: "unavailable", command, reason: `salió con código ${result.code}`, output };
 }
 
+/**
+ * ¿Está iniciada la sesión de la cuenta en la CLI? true o false si la CLI lo
+ * dice (`auth` del catálogo), null si no se puede saber sin interacción.
+ */
+export async function observeSession(provider, { env = process.env, timeoutMs = 20_000 } = {}) {
+  const agent = externalAgent(provider);
+  if (!agent.auth) return null;
+  const result = await runCli(agent.command, agent.auth.args, { env, timeoutMs });
+  if (result.timedOut || result.error) return null;
+  if (agent.auth.loggedIn === "exit-zero") return result.code === 0;
+  const parsed = (() => { try { return JSON.parse(result.stdout); } catch { return null; } })();
+  return typeof parsed?.loggedIn === "boolean" ? parsed.loggedIn : null;
+}
+
+/**
+ * La pausa vigente del proveedor (K3, 21.3.0), salvo la de una sesión que el
+ * propietario ya volvió a iniciar: esa se levanta aquí, al observarla.
+ */
+async function currentPause(root, provider, { env }) {
+  const pause = await providerPause(root, provider);
+  if (pause?.reason === "AUTH" && await observeSession(provider, { env }) === true) {
+    await liftAuthPause(root, provider);
+    return null;
+  }
+  return pause;
+}
+
 /** El límite de cada acceso: el declarado, salvo el `enforced` de un sandbox comprobable, que es lo observado (sin observar, `unverified`). */
 function observedConfinement(agent, check) {
   return Object.fromEntries(EXTERNAL_ACCESS.map((access) => {
@@ -303,10 +338,14 @@ export async function listExternalAgents({ project = ".", sessionId, initiative,
   const gate = initiative === undefined ? null : await readHumanGate(root, initiative);
   const interrupted = await markStaleRuns(root, { detectedBy: "external:list" });
   const detected = await Promise.all(EXTERNAL_PROVIDERS.map((provider) => detectExternalAgent(provider, { env })));
+  const pauses = new Map();
+  for (const observed of detected) pauses.set(observed.provider, observed.installed ? await currentPause(root, observed.provider, { env }) : await providerPause(root, observed.provider));
   const agents = detected.map((observed) => {
     const agent = EXTERNAL_AGENTS[observed.provider];
     const own = session?.provider === observed.provider;
-    return { ...observed, name: agent.name, strengths: agent.strengths, verified_with: agent.verified,
+    const pause = pauses.get(observed.provider);
+    return { ...observed, name: agent.name, strengths: agent.strengths, capabilities: agent.capabilities, verified_with: agent.verified,
+      ...(pause ? { pause: { ...pause, why: describePause(agent, pause) } } : {}),
       ...(session ? { own_provider: own } : {}),
       ...(gate ? { consent: consentState(gate, observed.provider) } : {}) };
   });
@@ -502,6 +541,9 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
         + "espera a que termine: dos runs del mismo proveedor para la misma unit escribirían lo mismo dos veces");
     }
   }
+  // Un proveedor en pausa no se lanza ni gasta (K3): ni un agotado antes de su reinicio ni una sesión cerrada.
+  const pause = await currentPause(root, provider, { env });
+  if (pause) throw new Error(`EXTERNAL-PROVIDER-PAUSED: ${describePause(agent, pause)}. No se creó ningún run`);
   // Primero lo observado: no se pide al propietario permiso para una CLI que no hay.
   const observed = await detectExternalAgent(provider, { env });
   if (!observed.installed) throw new Error(`EXTERNAL-AGENT-UNAVAILABLE: ${agent.name} no está disponible en esta máquina (${observed.reason}); no se creó ningún run`);
@@ -547,6 +589,7 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
     ...(ending.message ? { ending_message: ending.message } : {}), ...(ending.resets_at !== undefined ? { resets_at: ending.resets_at } : {}),
     last_message_file: messageFile ? relativeToRoot(root, messageFile) : null, produced, ...(!completed && produced.length ? { partial: true } : {}) };
   await writeExternalRun(root, finished);
+  const paused = await recordProviderEnding(root, finished);
 
   const out = `${relativeToRoot(root, invocation.output)}/`;
   const why = endingWhy(agent, { status, limit, out, result, ending });
@@ -556,6 +599,7 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
     last_message: lastMessage.length > RETURNED_MESSAGE_CHARS ? `${lastMessage.slice(0, RETURNED_MESSAGE_CHARS)}\n[… recortado: entero en ${relativeToRoot(root, messageFile ?? join(runDirectory, "stdout.log"))}]` : lastMessage,
     produced, ...(finished.partial ? { partial: true } : {}), ...(finished.provider_session ? { provider_session: finished.provider_session } : {}),
     ...(ending.resets_at ? { resets_at: ending.resets_at } : {}), run: relativeToRoot(root, recordPath),
+    ...(paused ? { provider_paused: { ...paused, why: describePause(agent, paused) } } : {}),
     review: completed
       ? `${agent.name} terminó con código 0: eso dice que la CLI acabó, no que la tarea saliera. Lee last_message, que es su informe, antes de usar nada; si dice que no pudo, el run no sirve aunque esté COMPLETED.`
       : `El run no entregó. Lee why, stderr_tail y last_message, que suele decir qué se lo impidió, antes de volver a encargarlo.`,

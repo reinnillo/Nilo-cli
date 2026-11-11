@@ -41,6 +41,8 @@ import { agentIntegrationStatus } from "#agents/hooks";
 import { openView } from "#runtime/view-registry";
 import { externalInput, externalNeedStep } from "#agents/external-need";
 import { markStaleRuns } from "#agents/external-runs";
+import { activePauses, describePause } from "#agents/external-providers";
+import { EXTERNAL_AGENTS } from "#agents/external-agents";
 
 /**
  * La única respuesta a "¿qué toca ahora?", en un payload que cabe en un turno.
@@ -1254,6 +1256,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     ...(restructure.length ? { restructure } : {}),
     ...(external.size ? { external_needs: [...external].map(([unit, need]) => pruneEmpty({ unit, state: need.state, provider: need.provider,
       questions: need.questions, why: need.why ?? need.step?.why, guide: "external-agents" })) } : {}),
+    ...await externalPausesPayload(root),
     ...(interruptedRuns.length ? { external_interrupted: interruptedRuns.map((run) => pruneEmpty({ run: run.run_id, provider: run.provider,
       unit: run.work_item_id, orphan_pid: run.interrupted.orphan_pid })) } : {}),
     ...explorationPayload(exploration),
@@ -1262,6 +1265,17 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     ...await openViewUrl(root),
     session: contextVerdict(context),
     ...await write() };
+}
+
+/**
+ * Los proveedores externos en pausa (K3, 21.3.0), en palabras corrientes: nadie
+ * los lanza mientras dura, y si es la sesión cerrada, lo que hace el propietario.
+ */
+async function externalPausesPayload(root) {
+  const pauses = await activePauses(root);
+  if (!pauses.length) return {};
+  return { external_paused: pauses.map((pause) => ({ provider: pause.provider, reason: pause.reason, until: pause.until,
+    why: describePause(EXTERNAL_AGENTS[pause.provider], pause) })) };
 }
 
 /** La vista abierta del proyecto (F1, 18.1.0): su URL, para dársela al propietario. */

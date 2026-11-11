@@ -49,6 +49,8 @@ export const HARNESS_AREAS = Object.freeze([
   { id: "hooks", writer: "cli", match: under(".Nilo/hooks/"), reason: cli("un hook que genera Nilo", "nilo agents:hooks:sync") },
   { id: "claims", writer: "cli", match: under(".Nilo/runtime/claims/", ".Nilo/runtime/reservations/"), reason: cli("un claim o una reserva", "nilo claim y los comandos code:run:*") },
   { id: "code-runs", writer: "cli", match: under(".Nilo/runtime/code-runs/"), reason: cli("el run de una unit", "los comandos code:run:* y code:block:*") },
+  // El estado de cada proveedor externo (K3, 21.3.0): su pausa la escriben external:run y external:list, nadie a mano.
+  { id: "external-providers", writer: "cli", match: under(".Nilo/runtime/external/providers/"), reason: cli("el estado de un proveedor externo (su pausa)", "nilo external:run o nilo external:list") },
   { id: "external-runs", writer: "cli", match: under(".Nilo/runtime/external/"), reason: cli("el registro de un run de agente externo", "nilo external:run") },
   { id: "findings", writer: "cli", match: under(".Nilo/runtime/findings/", ".Nilo/runtime/finding-evidence/"),
     reason: cli("un finding o la evidencia que fija", "nilo finding:add, finding:resolve, finding:verify o finding:accept-limitation") },

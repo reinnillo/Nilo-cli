@@ -9,6 +9,7 @@ import { startAgentSession } from "#agents/agents";
 import { EXTERNAL_AGENTS, runExternalAgent } from "#agents/external-agents";
 import { RUN_ENDINGS, classifyEnding, parseStructured, resetsAt } from "#agents/external-failures";
 import { readExternalRun } from "#agents/external-runs";
+import { providersDirectory } from "#agents/external-providers";
 import { AUTHORIZE, answerQuestions, requireExternalConsent } from "#work/human-gate";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { fakeClis } from "./support/fake-cli.mjs";
@@ -65,6 +66,9 @@ test("cuándo vuelve el cupo sólo se saca de una forma que no es ambigua", () =
 
 const TASK = "Genera una imagen de portada para la pantalla de inicio";
 
+/** Sin el estado de los proveedores: sus pausas se prueban en external-providers.test.mjs. */
+const unpause = (root) => rm(providersDirectory(root), { recursive: true, force: true });
+
 /** Un proyecto con una initiative y el permiso de Codex y de Claude concedido, y las sesiones de orchestrator de cada uno. */
 async function consented(t) {
   const directory = await mkdtemp(join(tmpdir(), "nilo endings "));
@@ -90,6 +94,8 @@ test("cada final de cada CLI queda con su clase, su mensaje, la sesión del prov
   const expected = { exhausted: "EXHAUSTED", auth: "AUTH", unavailable: "UNAVAILABLE", unknown: "FAILED" };
   for (const [provider, sessionId] of Object.entries(cases)) {
     for (const [failure, status] of Object.entries(expected)) {
+      // Esta prueba es de la clase de cada final: la pausa que deja un agotado o una sesión cerrada es de K3.
+      await unpause(data.root);
       const result = await runExternalAgent({ project: data.root, sessionId, initiative: "fixture", provider, task: TASK,
         env: { ...data.env, FAKE_CLI_ERROR: failure, FAKE_CLI_RESET_EPOCH: "1893456000" } });
       assert.equal(result.status, status, `${provider} ${failure}`);
@@ -104,6 +110,7 @@ test("cada final de cada CLI queda con su clase, su mensaje, la sesión del prov
       }
     }
   }
+  await unpause(data.root);
   // Bien, con el ruido real de un MCP en stderr: COMPLETED, con el último mensaje de la salida estructurada y la sesión.
   const codex = await runExternalAgent({ project: data.root, sessionId: "S-claude", initiative: "fixture", provider: "codex", task: TASK,
     env: { ...data.env, FAKE_CLI_STDERR: CODEX_MCP_NOISE } });
@@ -125,6 +132,7 @@ test("lo que deja un run que no terminó bien se lista como partial", async (t) 
   assert.equal(cut.partial, true);
   assert.deepEqual(cut.produced, [`.Nilo/runtime/external/${cut.run_id}/out/borrador.png`]);
   assert.equal((await readExternalRun(data.root, cut.run_id)).partial, true);
+  await unpause(data.root);
   const done = await runExternalAgent({ project: data.root, sessionId: "S-claude", initiative: "fixture", provider: "codex", task: TASK, write: true,
     env: { ...data.env, FAKE_CLI_WRITE: "portada.png" } });
   assert.equal(done.status, "COMPLETED");
