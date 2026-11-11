@@ -1,4 +1,4 @@
-# Nilo 21.3.0
+# Nilo 21.4.0
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 
@@ -400,6 +400,12 @@ por qué terminó (cupo agotado, sesión cerrada, proceso muerto…), el proveed
 reanuda su sesión, pasa a otro proveedor, hace esperar sólo esa unit o sigue sin el insumo, siempre con tope. En un
 servidor donde el sandbox de Codex no arranca, el propietario puede autorizar que trabaje sin él (#97).
 `upgrade --apply` lleva las units al schema 1.6.0 e instala el prompt del orchestrator y las guías nuevas.
+
+21.4.0 dice por qué no arranca ese sandbox, con hechos de la máquina, y propone primero el arreglo seguro (#98). En
+Ubuntu 23.10 en adelante es un perfil de AppArmor sólo para bubblewrap: Nilo lo deja escrito, con los pasos para
+quien administra la máquina, cómo deshacerlo y el riesgo de cada salida. El rechazo del run, la pregunta del
+Human-Gate y `next` lo recomiendan antes que trabajar sin aislamiento. No autorizar es esperar a ese arreglo, y
+`nilo external:list` lo vuelve a observar. `upgrade --apply` instala las guías nuevas.
 
 ## Distribución privada y actualizaciones
 

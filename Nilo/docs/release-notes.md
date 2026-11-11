@@ -1,5 +1,35 @@
 # Notas de release
 
+## 21.4.0
+
+Cuando el aislamiento de otro proveedor no arranca, Nilo dice por qué y propone primero el arreglo seguro de la
+máquina, no trabajar sin él (#98).
+
+**Por qué no arranca, con hechos de la máquina.** Hasta ahora Nilo veía que el sandbox de Codex no arrancaba, pero
+no por qué: la única salida que llegaba al propietario era trabajar sin aislamiento, la menos segura. El catálogo
+declara ahora qué usa el sandbox por debajo en cada plataforma (en Linux, bubblewrap). Nilo saca la causa de los
+ajustes de la máquina, de la ruta real de bubblewrap y de una prueba directa de bubblewrap, nunca del texto del
+error. Hay tres resultados posibles:
+
+- `apparmor-userns-restricted`: Ubuntu 23.10 en adelante, sin perfil para bubblewrap.
+- `userns-disabled`: los espacios de usuario están cerrados para todos los programas.
+- `null`: Nilo no conoce la causa, y entonces no inventa ningún arreglo.
+
+**El arreglo, preparado y sin ejecutar.** Con causa conocida, `external:list` trae el arreglo en
+`confinement_check.remedy`. En Ubuntu es un perfil de AppArmor sólo para bubblewrap, el mismo patrón que Ubuntu usa
+para VS Code o Chrome. Nilo lo deja escrito en `.Nilo/runtime/external/host/apparmor-bwrap` con los pasos para
+validarlo, instalarlo y cargarlo, cómo deshacerlo y el riesgo de cada salida. Nilo no ejecuta `sudo` ni instala
+nada. Si ya hay un `/etc/apparmor.d/bwrap`, propone revisarlo en vez de sobrescribirlo.
+
+**La vía segura va primero.** El rechazo `EXTERNAL-CONFINEMENT-UNAVAILABLE` da la causa, los pasos y los riesgos.
+Cuando hay arreglo, la pregunta del Human-Gate lo recomienda en palabras corrientes y dice que no autorizar es
+esperar a ese arreglo. Denegar sólo vale mientras el aislamiento no arranca, y ahora `external:run` y `next` lo
+dicen. Cuando quien administra la máquina aplica el arreglo, `nilo external:list` lo vuelve a observar y Codex corre
+aislado sin preguntas nuevas.
+
+Para actualizar: `nilo upgrade --project RUTA --apply` instala las guías `external-agents` y `human-gate` nuevas.
+No cambia ningún schema.
+
 ## 21.3.0
 
 Cuándo usar otro proveedor lo dice la unit, no la memoria del orchestrator. Y si ese proveedor se corta a medio
