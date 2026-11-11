@@ -84,6 +84,35 @@ test("none: una carpeta que pasó a repo después de la base se monta desde su r
   assert.equal(await readFile(join(tree.path, "a.txt"), "utf8"), "a en HEAD\n");
 });
 
+function nestedRepository(root, prefix, { commit }) {
+  const at = join(root, prefix);
+  git(at, ["init", "-q"]); git(at, ["config", "user.email", "nilo@example.invalid"]); git(at, ["config", "user.name", "Nilo"]);
+  git(at, ["config", "core.autocrlf", "false"]);
+  if (commit) { git(at, ["add", "."]); git(at, ["commit", "-q", "-m", "base"]); }
+}
+
+for (const provider of ["git", "none"]) {
+  test(`${provider}: un repo anidado sin commits no tiene revisión que montar: su carpeta queda vacía y el resto se monta (#96)`, async (t) => {
+    const root = await project(t, provider);
+    await write(root, "svc/a.js", "a en su repo\n");
+    nestedRepository(root, "svc", { commit: true });
+    // Datos que nadie congela, en un repo iniciado y sin historia, como `storage/` del caso.
+    await write(root, "storage/datos.bin", "datos\n");
+    nestedRepository(root, "storage", { commit: false });
+    const tree = await mountBlockTree(root, { block: "svc/P-000/B-000", units: [] });
+    assert.equal(await readFile(join(tree.path, "a.txt"), "utf8"), "a en HEAD\n");
+    assert.equal(await readFile(join(tree.path, "svc", "a.js"), "utf8"), "a en su repo\n");
+    assert.equal(existsSync(join(tree.path, "storage")), true, "la carpeta del repo sin historia está");
+    assert.equal(existsSync(join(tree.path, "storage", "datos.bin")), false, "sin revisión no hay contenido que montar");
+
+    await tree.release();
+    assert.equal(existsSync(tree.path), false);
+    assert.equal(await readFile(join(root, "storage", "datos.bin"), "utf8"), "datos\n", "quitar el árbol no toca el repo");
+    assert.throws(() => git(join(root, "storage"), ["rev-parse", "--verify", "HEAD"]), "el repo sigue sin historia");
+    for (const repo of ["svc", "storage"]) assert.equal(git(join(root, repo), ["worktree", "list"]).split("\n").length, 1, `${repo}: no queda worktree`);
+  });
+}
+
 test("git sin repositorio: el árbol no se monta y el bloque para con el error", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "nilo-block-tree-sin-repo-")));
   t.after(() => rm(root, { recursive: true, force: true }));

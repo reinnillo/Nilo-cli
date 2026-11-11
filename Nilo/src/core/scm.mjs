@@ -46,6 +46,13 @@ function gitProvider(root) {
     available: () => git(root, ["rev-parse", "--is-inside-work-tree"], { optional: true }) === "true",
     /** La revisión de HEAD, o null si no hay ninguna (sin historia o sin repositorio). */
     headId: () => git(root, ["rev-parse", "--verify", "--quiet", "HEAD"], { optional: true }) || null,
+    /**
+     * ¿Un repositorio iniciado y sin ninguna revisión (#96)? Su HEAD no apunta a
+     * nada que montar. Sin repositorio no lo es: `headId` también da null, pero
+     * medir ahí sigue fallando con `SCM-REPOSITORY-MISSING`.
+     */
+    unborn: () => git(root, ["rev-parse", "--is-inside-work-tree"], { optional: true }) === "true"
+      && !git(root, ["rev-parse", "--verify", "--quiet", "HEAD"], { optional: true }),
     /** `{ commit_sha, tree_sha }` de una revisión; falla si no existe. */
     candidate: (revision = "HEAD") => candidate(root, revision),
     /** `[{ status, path }]` entre dos revisiones. */
@@ -139,7 +146,7 @@ function gitProvider(root) {
  * trackear que protege la base de un run (nada: sin base no hay qué proteger) y
  * las revisiones entre dos (ninguna).
  */
-const LENIENT = new Set(["name", "root", "available", "headId", "untrackedPaths", "log", "restoreHint", "verify"]);
+const LENIENT = new Set(["name", "root", "available", "headId", "unborn", "untrackedPaths", "log", "restoreHint", "verify"]);
 
 function strictOperations(strict, provider) {
   return Object.fromEntries(Object.entries(provider)
@@ -170,6 +177,8 @@ function noneProvider(root) {
     verify: () => assertSnapshotStore(root),
     available: () => true,
     headId: () => headId(root),
+    /** Sin instantánea base no hay «repo sin historia»: montar o medir falla diciendo cómo crearla. */
+    unborn: () => false,
     candidate: (revision = "HEAD") => {
       const found = snapshot(revision);
       return { commit_sha: found.id, tree_sha: found.tree };
@@ -323,6 +332,15 @@ function workspaceProvider(root, repositories) {
     if (typeof revision === "string" && revision.startsWith(COMPOSITE)) return decodeComposite(revision).get(repository.prefix) ?? null;
     return !repository.prefix || revision === "HEAD" ? revision : null;
   };
+  /**
+   * La revisión de `repository` que existe (#96): la de `revisionOf` (o
+   * `fallback` si no tiene), salvo HEAD en un repo sin historia, que no apunta
+   * a nada. Una sola regla para el candidato y para montar.
+   */
+  const presentRevisionOf = (revision, repository, { fallback = null } = {}) => {
+    const id = revisionOf(revision, repository) ?? fallback;
+    return id === "HEAD" && repository.provider.unborn() ? null : id;
+  };
   const compose = (ids) => {
     if (single) return ids[0] ?? null;
     const present = repositories.map((repository, index) => [repository.prefix, ids[index]]).filter(([, id]) => id);
@@ -354,8 +372,8 @@ function workspaceProvider(root, repositories) {
     candidate: (revision = "HEAD") => {
       if (single) return own.provider.candidate(revision);
       const parts = repositories.map((repository) => {
-        const id = revisionOf(revision, repository);
-        return !id || (id === "HEAD" && !repository.provider.headId()) ? null : repository.provider.candidate(id);
+        const id = presentRevisionOf(revision, repository);
+        return id ? repository.provider.candidate(id) : null;
       });
       return { commit_sha: compose(parts.map((part) => part?.commit_sha)), tree_sha: compose(parts.map((part) => part?.tree_sha)) };
     },
@@ -368,11 +386,17 @@ function workspaceProvider(root, repositories) {
     }),
     changedSince: (revision) => repositories.flatMap((repository) => listed(repository, repository.provider.changedSince(revisionOf(revision, repository)))),
     untrackedPaths: () => repositories.flatMap((repository) => listed(repository, repository.provider.untrackedPaths())),
-    /** Cada repo en su prefijo, la raíz primero; se quitan en orden inverso para que el de fuera no borre al anidado. */
+    /**
+     * Cada repo en su prefijo, la raíz primero; se quitan en orden inverso para
+     * que el de fuera no borre al anidado. Un repo sin revisión que montar deja su
+     * carpeta vacía: no tiene contenido congelado.
+     */
     materialize: (revision, directory, { skip = () => false } = {}) => {
       for (const repository of repositories) {
-        repository.provider.materialize(revisionOf(revision, repository) ?? "HEAD", repository.prefix ? join(directory, repository.prefix) : directory,
-          { skip: (path) => skip(outer(repository, path)) });
+        const target = repository.prefix ? join(directory, repository.prefix) : directory;
+        const id = presentRevisionOf(revision, repository, { fallback: "HEAD" });
+        if (!id) { mkdirSync(target, { recursive: true }); continue; }
+        repository.provider.materialize(id, target, { skip: (path) => skip(outer(repository, path)) });
       }
     },
     dematerialize: (directory) => {
