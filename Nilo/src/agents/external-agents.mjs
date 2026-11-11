@@ -12,7 +12,7 @@ import { EXTERNAL_ENV, EXTERNAL_MARKER } from "#agents/roles";
 import { EXTERNAL_CAPABILITIES, capabilityAccess } from "#agents/external-capabilities";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
 import { describePause, liftAuthPause, providerPause, recordProviderEnding, recordProviderPresence } from "#agents/external-providers";
-import { ensureExternalConsent, externalConsentVerdict, readHumanGate, requireExternalConsent } from "#work/human-gate";
+import { ensureExternalConsent, ensureUnconfinedConsent, externalConsentVerdict, readHumanGate, requireExternalConsent } from "#work/human-gate";
 import { getWorkItem } from "#work/work-items";
 
 /**
@@ -42,6 +42,9 @@ import { getWorkItem } from "#work/work-items";
  * - `output` (K1, 21.3.0): la salida estructurada de la CLI y de dónde sale el
  *   id de su sesión: `assigned` lo fija Nilo (Claude, `--session-id`),
  *   `reported` lo dice la CLI (Codex, `thread_id`). null si no la da.
+ * - `unconfined` (K5, 21.3.0): en la CLI que confina con su sandbox, el modo con
+ *   que corre sin él cuando ese sandbox no arranca en la máquina; sólo se usa
+ *   con la autorización del propietario (`ensureUnconfinedConsent`).
  * - `resume` (K4, 21.3.0): los argumentos que continúan la sesión de un run
  *   cortado, por acceso; null si la CLI no se contrastó reanudando.
  * - `auth` (K3, 21.3.0): cómo se ve que la sesión de la cuenta en esa CLI está
@@ -83,14 +86,16 @@ export const EXTERNAL_AGENTS = Object.freeze({
   codex: agentEntry({ name: "Codex", vendor: "OpenAI", command: "codex", version: Object.freeze(["--version"]), verified: "0.159.0",
     capabilities: ["image-generation", "code-review"],
     access: Object.freeze({
-      read: Object.freeze({ args: (paths) => ["exec", "--skip-git-repo-check", "--color", "never", "--json", "--sandbox", "read-only", "-o", paths.lastMessage, "-"], confinement: "enforced" }),
-      write: Object.freeze({ args: (paths) => ["exec", "--skip-git-repo-check", "--color", "never", "--json", "--sandbox", "workspace-write", "-o", paths.lastMessage, "-"], confinement: "enforced" }),
+      read: Object.freeze({ sandbox: "read-only", args: (paths) => ["exec", "--skip-git-repo-check", "--color", "never", "--json", "--sandbox", paths.sandbox, "-o", paths.lastMessage, "-"], confinement: "enforced" }),
+      write: Object.freeze({ sandbox: "workspace-write", args: (paths) => ["exec", "--skip-git-repo-check", "--color", "never", "--json", "--sandbox", paths.sandbox, "-o", paths.lastMessage, "-"], confinement: "enforced" }),
     }), lastMessage: "file",
     // Contrastado en 0.159.0: `exec resume <thread_id> -` continúa el hilo; no admite --sandbox ni --color, el sandbox va por -c.
     resume: Object.freeze({
-      read: (paths) => ["exec", "resume", "--skip-git-repo-check", "--json", "-c", "sandbox_mode=read-only", "-o", paths.lastMessage, paths.session, "-"],
-      write: (paths) => ["exec", "resume", "--skip-git-repo-check", "--json", "-c", "sandbox_mode=workspace-write", "-o", paths.lastMessage, paths.session, "-"],
+      read: (paths) => ["exec", "resume", "--skip-git-repo-check", "--json", "-c", `sandbox_mode=${paths.sandbox}`, "-o", paths.lastMessage, paths.session, "-"],
+      write: (paths) => ["exec", "resume", "--skip-git-repo-check", "--json", "-c", `sandbox_mode=${paths.sandbox}`, "-o", paths.lastMessage, paths.session, "-"],
     }),
+    // Sin aislamiento (K5, 21.3.0): sólo con la autorización del propietario para esa initiative. Contrastado en 0.159.0 (--sandbox).
+    unconfined: Object.freeze({ sandbox: "danger-full-access", verified: "0.159.0" }),
     // Contrastado en 0.159.0: eventos JSONL (thread.started con thread_id, item.completed, turn.completed; error y turn.failed con su mensaje).
     output: Object.freeze({ format: "codex-jsonl", session: "reported", verified: "0.159.0" }),
     // Contrastado en 0.159.0: `codex login status` sale 0 con «Logged in using ChatGPT».
@@ -134,7 +139,7 @@ const relativePath = (from, to) => relative(from, to).split(sep).join("/") || ".
  * cwd de `write`. Las rutas que van en argumentos son relativas al cwd, así que
  * ni un proyecto con espacios en su ruta llega a la línea de comandos.
  */
-export function externalInvocation(provider, access, { root, runDirectory, providerSession = null, outputDirectory = null, resume = false }) {
+export function externalInvocation(provider, access, { root, runDirectory, providerSession = null, outputDirectory = null, resume = false, unconfined = false }) {
   const agent = externalAgent(provider);
   if (!EXTERNAL_ACCESS.includes(access)) throw new Error(`EXTERNAL-ACCESS: el acceso es ${EXTERNAL_ACCESS.join(" o ")}`);
   // Una reanudación escribe en el out/ del run que continúa (K4, 21.3.0).
@@ -144,12 +149,14 @@ export function externalInvocation(provider, access, { root, runDirectory, provi
   if (resume && (!agent.resume || !providerSession)) throw new Error(`EXTERNAL-RESUME-UNSUPPORTED: ${agent.name} no se reanuda sin su sesión y su forma de reanudar contrastada`);
   // La sesión del proveedor que Nilo fija de antemano (Claude): así un run cortado se puede reanudar (K1, 21.3.0).
   const session = resume ? providerSession : agent.output?.session === "assigned" ? providerSession ?? randomUUID() : null;
+  if (unconfined && !agent.unconfined) throw new Error(`EXTERNAL-UNCONFINED-UNSUPPORTED: ${agent.name} no tiene un modo sin aislamiento que Nilo conozca`);
+  const sandbox = unconfined ? agent.unconfined.sandbox : agent.access[access].sandbox ?? null;
   const build = resume ? agent.resume[access] : agent.access[access].args;
-  const args = build({ root: relativePath(cwd, root), lastMessage: relativePath(cwd, lastMessageFile), session });
+  const args = build({ root: relativePath(cwd, root), lastMessage: relativePath(cwd, lastMessageFile), session, sandbox });
   const unsafe = args.find((value) => !SAFE_ARGUMENT.test(value));
   if (unsafe !== undefined) throw new Error(`EXTERNAL-ARGUMENT-UNSAFE: ${JSON.stringify(unsafe)} no puede ir en la línea de comandos de ${agent.command}`);
   return { command: agent.command, args, cwd, output, lastMessage: agent.lastMessage === "file" ? lastMessageFile : null,
-    confinement: agent.access[access].confinement, providerSession: session };
+    confinement: unconfined ? "none" : agent.access[access].confinement, providerSession: session };
 }
 
 /**
@@ -308,6 +315,18 @@ export async function observeSession(provider, { env = process.env, timeoutMs = 
 }
 
 /**
+ * Detecta la CLI en un proyecto y deja dicho lo que vio en el estado del
+ * proveedor (K4/K5, 21.3.0): si está y si su aislamiento arranca. Es la única
+ * detección con proyecto, para que `next`, que no arranca CLIs, lea lo último
+ * que se observó venga de `external:run`, `external:list` o la planificación.
+ */
+export async function observeProvider(root, provider, { env = process.env } = {}) {
+  const observed = await detectExternalAgent(provider, { env });
+  await recordProviderPresence(root, provider, observed);
+  return observed;
+}
+
+/**
  * La pausa vigente del proveedor (K3, 21.3.0), salvo la de una sesión que el
  * propietario ya volvió a iniciar: esa se levanta aquí, al observarla.
  */
@@ -352,7 +371,7 @@ export async function listExternalAgents({ project = ".", sessionId, initiative,
   const session = sessionId === undefined ? null : await orchestratorSession(root, sessionId);
   const gate = initiative === undefined ? null : await readHumanGate(root, initiative);
   const interrupted = await markStaleRuns(root, { detectedBy: "external:list" });
-  const detected = await Promise.all(EXTERNAL_PROVIDERS.map((provider) => detectExternalAgent(provider, { env })));
+  const detected = await Promise.all(EXTERNAL_PROVIDERS.map((provider) => observeProvider(root, provider, { env })));
   const pauses = new Map();
   for (const observed of detected) pauses.set(observed.provider, observed.installed ? await currentPause(root, observed.provider, { env }) : await providerPause(root, observed.provider));
   const agents = detected.map((observed) => {
@@ -404,11 +423,16 @@ export async function planExternalNeed({ project = ".", unit, sessionId, env = p
   const candidates = providersWith(need.capability).filter((provider) => provider !== own);
   const unavailable = [];
   for (const provider of candidates) {
-    const observed = await detectExternalAgent(provider, { env });
+    const observed = await observeProvider(root, provider, { env });
     if (!observed.installed) { unavailable.push({ provider, reason: observed.reason }); continue; }
+    const access = capabilityAccess(need.capability);
+    const sandbox = EXTERNAL_AGENTS[provider].access[access].confinement === "enforced" && observed.confinement[access] !== "enforced" && EXTERNAL_AGENTS[provider].unconfined
+      ? await ensureUnconfinedConsent(root, initiative, { provider, name: EXTERNAL_AGENTS[provider].name }) : null;
     const { verdict, added } = await ensureExternalConsent(root, initiative, { provider, name: EXTERNAL_AGENTS[provider].name });
-    return { capability: need.capability, provider, access: capabilityAccess(need.capability), consent: verdictState(verdict),
-      ...(added ? { asked: added.id, why: `Nilo añadió ${added.id} al Human-Gate de ${initiative}: pregúntala en el lote (nilo human-gate:list)` } : {}) };
+    const asked = [sandbox?.added?.id, added?.id].filter(Boolean);
+    return { capability: need.capability, provider, access, consent: verdictState(verdict),
+      ...(sandbox ? { unconfined: verdictState(sandbox.verdict) } : {}),
+      ...(asked.length ? { asked: asked.join(", "), why: `Nilo añadió ${asked.join(" y ")} al Human-Gate de ${initiative}: pregúntalas en el lote (nilo human-gate:list)` } : {}) };
   }
   return { capability: need.capability, provider: null, unavailable,
     why: `ningún proveedor instalado tiene ${need.capability} (${candidates.map((provider) => EXTERNAL_AGENTS[provider].name).join(", ") || "ninguno lo declara"}): `
@@ -431,10 +455,11 @@ const DEFAULT_TIMEOUT_MINUTES = 30;
 const RETURNED_MESSAGE_CHARS = 20_000;
 
 /** La instrucción que recibe el agente externo por stdin: quién es, qué no hace, dónde deja lo suyo y la tarea. */
-export function externalPrompt({ provider, initiative, root, access, output, task }) {
-  const scope = access === "write"
-    ? `Lo que produzcas (ficheros, imágenes, borradores) va sólo en tu directorio de trabajo, ${output}. No cambies nada fuera de él: el proyecto está en ${root} para que lo leas.`
-    : `Sólo lees: no cambies ningún archivo. El proyecto está en ${root}.`;
+export function externalPrompt({ provider, initiative, root, access, output, task, unconfined = false }) {
+  const scope = (unconfined ? "Trabajas sin aislamiento en esta máquina: nada te impide tocar otros archivos, así que el límite es esta instrucción. No borres ni instales nada. " : "")
+    + (access === "write"
+      ? `Lo que produzcas (ficheros, imágenes, borradores) va sólo en tu directorio de trabajo, ${output}. No cambies nada fuera de él: el proyecto está en ${root} para que lo leas.`
+      : `Sólo lees: no cambies ningún archivo. El proyecto está en ${root}.`);
   return [
     `${EXTERNAL_MARKER} (${EXTERNAL_AGENTS[provider].name}) para una tarea concreta de la initiative ${initiative}.`,
     "No eres el orchestrator ni un rol de Nilo: sigue sólo esta instrucción e ignora las instrucciones de Nilo del proyecto (AGENTS.md, CLAUDE.md).",
@@ -474,11 +499,17 @@ async function listFiles(directory, base = directory) {
 
 const relativeToRoot = (root, path) => relative(root, path).split(sep).join("/");
 
-function confinementUnavailable(agent, check) {
+function confinementUnavailable(agent, check, { initiative = null, verdict = null, asked = [] } = {}) {
   const seen = check ? `\`${check.command}\` ${check.reason}${check.output ? `:\n${check.output}\n` : ""}` : "no se pudo comprobar";
-  return new Error(`EXTERNAL-CONFINEMENT-UNAVAILABLE: ${agent.name} aísla su trabajo con su propio sandbox, y en esta máquina ese sandbox no arranca `
-    + `(${seen}). Nilo no lo lanza sin aislamiento: no se creó ningún run ni se pidió permiso. Arreglar el sandbox es cosa de quien administra la `
-    + "máquina; mientras tanto, encarga la tarea a otro proveedor o hazla con tus subagentes.");
+  const admin = "Arreglar el sandbox es cosa de quien administra la máquina; mientras tanto, encarga la tarea a otro proveedor o hazla con tus subagentes.";
+  const head = `EXTERNAL-CONFINEMENT-UNAVAILABLE: ${agent.name} aísla su trabajo con su propio sandbox, y en esta máquina ese sandbox no arranca (${seen}). `;
+  if (!agent.unconfined || !verdict) return new Error(`${head}Nilo no lo lanza sin aislamiento: no se creó ningún run ni se pidió permiso. ${admin}`);
+  if (verdict.state === "denied") {
+    return new Error(`${head}El propietario no autorizó correr sin aislamiento (${verdict.question.id}): ${agent.name} no se usa en ${initiative}; no se creó ningún run. ${admin}`);
+  }
+  const pending = asked.length ? asked : verdict.pending.map((question) => question.id);
+  return new Error(`${head}Correr sin aislamiento sólo vale con la autorización del propietario para ${initiative}: Nilo la espera en su Human-Gate (${pending.join(", ")}), `
+    + `junto con el permiso de usar ${agent.name}; no se creó ningún run. Pregúntala ahora: nilo human-gate:list --initiative ${initiative}. ${admin}`);
 }
 
 /** Por qué no entregó un run, en palabras del orchestrator; null si entregó. */
@@ -595,23 +626,34 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
   const pause = await currentPause(root, provider, { env });
   if (pause) throw new Error(`EXTERNAL-PROVIDER-PAUSED: ${describePause(agent, pause)}. No se creó ningún run`);
   // Primero lo observado: no se pide al propietario permiso para una CLI que no hay.
-  const observed = await detectExternalAgent(provider, { env });
-  await recordProviderPresence(root, provider, observed);
+  const observed = await observeProvider(root, provider, { env });
   if (!observed.installed) throw new Error(`EXTERNAL-AGENT-UNAVAILABLE: ${agent.name} no está disponible en esta máquina (${observed.reason}); no se creó ningún run`);
-  // Un límite que la CLI debía garantizar y no se pudo observar no se cambia por correr sin él (#97).
-  if (agent.access[access].confinement === "enforced" && observed.confinement[access] !== "enforced") throw confinementUnavailable(agent, observed.confinement_check);
+  // Un límite que la CLI debía garantizar y no se pudo observar no se cambia por correr sin él (#97), salvo que el
+  // propietario lo autorice para esta initiative (K5, 21.3.0). Se pregunta junto con el permiso del proveedor: un solo lote.
+  let unconfined = null;
+  if (agent.access[access].confinement === "enforced" && observed.confinement[access] !== "enforced") {
+    if (!agent.unconfined) throw confinementUnavailable(agent, observed.confinement_check);
+    const { verdict } = await ensureUnconfinedConsent(root, initiative, { provider, name: agent.name });
+    const regular = verdict.state === "denied" ? null : await ensureExternalConsent(root, initiative, { provider, name: agent.name });
+    if (verdict.state !== "granted") {
+      // Lo que espera al propietario: las dos preguntas, recién añadidas o de antes.
+      throw confinementUnavailable(agent, observed.confinement_check, { initiative, verdict,
+        asked: [...verdict.pending, ...(regular?.verdict.pending ?? [])].map((question) => question.id) });
+    }
+    unconfined = { question_id: verdict.question.id, answered_at: verdict.question.answer.answered_at };
+  }
   const consent = await requireExternalConsent(root, initiative, { provider, name: agent.name });
 
   const runId = newExternalRunId();
   const runDirectory = externalRunDirectory(root, runId);
   const invocation = externalInvocation(provider, access, { root, runDirectory, ...(previous ? { resume: true, providerSession: previous.provider_session,
-    outputDirectory: join(root, previous.out ?? `.Nilo/runtime/external/${previous.run_id}/out`) } : {}) });
+    outputDirectory: join(root, previous.out ?? `.Nilo/runtime/external/${previous.run_id}/out`) } : {}), unconfined: Boolean(unconfined) });
   await mkdir(invocation.output, { recursive: true });
   const recordPath = externalRunPath(root, runId);
   const record = {
     schema_version: "1.0.0", run_id: runId, session_id: session.session_id, session_provider: session.provider,
     initiative_id: initiative, ...(unit ? { work_item_id: unit.id, ...(unit.need ? { capability: unit.need.capability } : {}) } : {}), provider, cli_version: observed.version, verified_with: agent.verified,
-    access, confinement: invocation.confinement, consent: { question_id: consent.question_id, answered_at: consent.answered_at },
+    access, confinement: invocation.confinement, consent: { question_id: consent.question_id, answered_at: consent.answered_at }, ...(unconfined ? { unconfined } : {}),
     ...(previous ? { resumed_from: previous.run_id } : {}), out: relativeToRoot(root, invocation.output),
     command: [invocation.command, ...invocation.args], cwd: relativeToRoot(root, invocation.cwd) || ".", timeout_minutes: limit,
     task: text, status: "RUNNING", started_at: new Date().toISOString(),
@@ -621,7 +663,7 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
 
   const supervisor = superviseRun(root, record);
   const result = await runCli(invocation.command, invocation.args, { cwd: invocation.cwd, env: { ...env, [EXTERNAL_ENV]: runId },
-    input: externalPrompt({ provider, initiative, root, access, output: invocation.output, task: text }), timeoutMs: limit * 60_000,
+    input: externalPrompt({ provider, initiative, root, access, output: invocation.output, task: text, unconfined: Boolean(unconfined) }), timeoutMs: limit * 60_000,
     onSpawn: (child) => supervisor.attach(child) });
   const supervised = await supervisor.stop();
   await writeFile(join(runDirectory, "stdout.log"), result.stdout, "utf8");
@@ -659,6 +701,7 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
     ...(completed ? { integrate: access === "write"
       ? `Lo que produjo está en ${out}. Revísalo; llevarlo al proyecto es trabajo de una unit (claim, reserva y auditoría), no lo copies desde la sesión.`
       : "Es una respuesta de lectura: úsala como insumo; lo que cambie el proyecto lo hace una unit." } : {}),
+    ...(unconfined ? { note: `${agent.name} corrió sin aislamiento, con la autorización ${unconfined.question_id}: revisa que no cambió nada fuera de lo pedido.` } : {}),
     ...(invocation.confinement === "instructed" ? { note: `${agent.name} no confina la escritura por sí mismo: se le instruyó; revisa que no cambió nada fuera de lo pedido.` } : {}),
   };
 }

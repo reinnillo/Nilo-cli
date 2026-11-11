@@ -567,6 +567,25 @@ export function ensureExternalConsent(root, initiativeId, { provider, name = pro
     scopeError: `EXTERNAL-CONSENT-SCOPE: el permiso de un agente externo es de una initiative, no del proyecto (${PROJECT_GATE}); nombra la initiative del trabajo` });
 }
 
+/** La clave de la autorización para que el agente de un proveedor corra sin el aislamiento que su CLI no puede dar (K5, 21.3.0). */
+export const unconfinedConsentKey = (provider) => `external-agent-unconfined:${provider}`;
+
+export const unconfinedConsentVerdict = (gate, provider) => keyedVerdict(gate, unconfinedConsentKey(provider));
+
+/**
+ * Correr sin aislamiento (K5, 21.3.0, #97): cuando el sandbox de la CLI no
+ * arranca en la máquina, la única vía de usarla es que el propietario lo
+ * autorice para esa initiative y ese proveedor, sabiendo el riesgo. Nilo la
+ * añade al ver que la comprobación falla; nunca la deduce de la configuración
+ * del usuario. No retiene units: sólo el run.
+ */
+export function ensureUnconfinedConsent(root, initiativeId, { provider, name = provider } = {}) {
+  return ensureKeyedAuthorization(root, initiativeId, { key: unconfinedConsentKey(provider), header: "Sin aislar",
+    question: `En esta máquina no arranca el aislamiento con que ${name} protege tus archivos. Sin él, ${name} podría escribir en todo el proyecto `
+      + `y en el resto de la máquina; la otra salida es que quien administra la máquina lo arregle. ¿Autorizas que en esta iniciativa ${name} trabaje sin ese aislamiento?`,
+    scopeError: `EXTERNAL-CONSENT-SCOPE: correr sin aislamiento se autoriza en una initiative, no en el proyecto (${PROJECT_GATE})` });
+}
+
 /**
  * El permiso del propietario para que el orchestrator use el agente de otro
  * proveedor (su cuenta y lo que consume) en una initiative (P1, 21.2.0).

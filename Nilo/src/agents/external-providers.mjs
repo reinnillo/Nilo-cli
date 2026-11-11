@@ -95,15 +95,16 @@ export async function activePauses(root, { now = Date.now() } = {}) {
 }
 
 /**
- * Lo que la última detección vio de la CLI (K4, 21.3.0): si no estaba
- * instalada, `missing` con el motivo, para que `next` no la proponga sin
- * arrancar nada; instalada, se borra.
+ * Lo que la última detección vio de la CLI (K4 y K5, 21.3.0), para que `next`
+ * decida sin arrancar nada: si no estaba instalada, `missing` con el motivo;
+ * instalada, el aislamiento observado de cada acceso (`confinement`).
  */
 export async function recordProviderPresence(root, provider, observed) {
   const state = await readProviderState(root, provider);
   const missing = observed.installed ? null : { reason: observed.reason, at: new Date().toISOString() };
-  if (!missing && !state.missing) return;
-  await writeJsonAtomic(statePath(root, provider), { ...state, provider, missing, updated_at: new Date().toISOString() });
+  const confinement = observed.installed ? observed.confinement : state.confinement ?? null;
+  if (JSON.stringify([missing?.reason ?? null, confinement]) === JSON.stringify([state.missing?.reason ?? null, state.confinement ?? null])) return;
+  await writeJsonAtomic(statePath(root, provider), { ...state, provider, missing, confinement, updated_at: new Date().toISOString() });
 }
 
 /** La sesión del proveedor volvió a estar iniciada: se levanta su pausa `AUTH`. */

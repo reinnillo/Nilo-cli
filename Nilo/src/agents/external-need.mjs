@@ -1,6 +1,7 @@
-import { readHumanGate, externalConsentVerdict } from "#work/human-gate";
+import { readHumanGate, externalConsentVerdict, unconfinedConsentVerdict } from "#work/human-gate";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { CUT_ENDINGS, EXTERNAL_AGENTS, providerHas, providersWith } from "#agents/external-agents";
+import { capabilityAccess } from "#agents/external-capabilities";
 import { listExternalRuns } from "#agents/external-runs";
 import { describePause, externalSettings, providerPause, readProviderState } from "#agents/external-providers";
 
@@ -53,7 +54,7 @@ export async function externalNeedStep(root, { item, initiative, sessionProvider
   const gate = await readHumanGate(root, initiative);
   const availability = new Map();
   for (const provider of providersWith(need.capability).filter((entry) => entry !== sessionProvider)) {
-    availability.set(provider, await providerAvailability(root, gate, provider, now));
+    availability.set(provider, await providerAvailability(root, gate, provider, capabilityAccess(need.capability), now));
   }
   const last = runs.at(-1) ?? null;
   // El que toca: el del último intento, si lo hubo; si no, el primero del catálogo que no esté descartado.
@@ -77,16 +78,25 @@ const UNUSABLE = new Set(["denied", "paused", "missing"]);
 
 /**
  * Si un proveedor puede encargarse ahora, sin arrancar su CLI: su permiso en la
- * initiative, su pausa y lo que vio la última detección.
+ * initiative, su pausa y lo que vio la última detección (si estaba y si su
+ * aislamiento arrancaba; sin él, la autorización de correr sin aislamiento, K5).
  */
-async function providerAvailability(root, gate, provider, now) {
+async function providerAvailability(root, gate, provider, access, now) {
   const verdict = externalConsentVerdict(gate, provider);
   if (verdict.state === "denied") return { state: "denied", why: `no tiene permiso en esta initiative (${verdict.question.id})` };
   const pause = await providerPause(root, provider, { now });
   if (pause) return { state: "paused", pause, why: `está en pausa: ${describePause(EXTERNAL_AGENTS[provider], pause)}` };
-  const { missing } = await readProviderState(root, provider);
+  const { missing, confinement } = await readProviderState(root, provider);
   if (missing) return { state: "missing", why: `no estaba instalado la última vez (${missing.reason})` };
-  if (verdict.state === "pending") return { state: "consent", questions: verdict.pending.map((question) => question.id), why: "espera el permiso del propietario" };
+  const agent = EXTERNAL_AGENTS[provider];
+  const sandboxDown = agent.access[access].confinement === "enforced" && confinement?.[access] && confinement[access] !== "enforced";
+  const unconfined = sandboxDown ? unconfinedConsentVerdict(gate, provider) : null;
+  if (sandboxDown && (!agent.unconfined || unconfined.state === "denied")) {
+    return { state: "denied", why: `su aislamiento no arranca en esta máquina y ${agent.unconfined ? `el propietario no autorizó correr sin él (${unconfined.question.id})` : "no puede correr sin él"}` };
+  }
+  const pending = [...(unconfined?.state === "pending" ? unconfined.pending : []), ...(verdict.state === "pending" ? verdict.pending : [])];
+  if (pending.length) return { state: "consent", questions: pending.map((question) => question.id), why: "espera el permiso del propietario" };
+  if (unconfined?.state === "missing") return { state: "ask", why: "su aislamiento no arranca: external:run pedirá correr sin él" };
   return { state: verdict.state === "granted" ? "ready" : "ask", why: verdict.state === "granted" ? "está disponible" : "no tiene el permiso pedido todavía" };
 }
 

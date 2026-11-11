@@ -78,7 +78,7 @@ test("una CLI instalada se observa con su versión; una ausente sale no instalad
   await assert.rejects(async () => detectExternalAgent("copilot", { env }), /EXTERNAL-AGENT-UNKNOWN/);
 });
 
-test("el aislamiento por sandbox se observa: si no arranca, external:list lo dice y external:run rechaza sin lanzar ni pedir permiso (#97)", async (t) => {
+test("el aislamiento por sandbox se observa: si no arranca, external:list lo dice y external:run no lanza: pide en un lote correr sin él y el permiso del proveedor (#97)", async (t) => {
   const data = await externalProject(t, "claude");
   const broken = { ...data.env, FAKE_CLI_SANDBOX_EXIT: "1" };
   const observed = await detectExternalAgent("codex", { env: broken });
@@ -97,10 +97,13 @@ test("el aislamiento por sandbox se observa: si no arranca, external:list lo dic
 
   for (const write of [false, true]) {
     await assert.rejects(runExternalAgent({ project: data.root, sessionId: "S-1", initiative: "fixture", provider: "codex", task: TASK, write, env: broken }),
-      /EXTERNAL-CONFINEMENT-UNAVAILABLE: Codex .*codex sandbox -- node --version.*código 1.*bwrap: loopback.*no se creó ningún run/s);
+      /EXTERNAL-CONFINEMENT-UNAVAILABLE: Codex .*codex sandbox -- node --version.*código 1.*bwrap: loopback.*Human-Gate \(Q-001, Q-002\).*no se creó ningún run/s);
   }
-  assert.deepEqual((await readHumanGate(data.root, "fixture")).questions, [], "no se pide permiso para lo que no puede correr");
-  assert.equal(await exists(join(data.root, ".Nilo", "runtime", "external")), false, "ningún run");
+  // Desde 21.3.0 (K5) la única vía de usarlo en esta máquina es que el propietario autorice correr sin aislamiento:
+  // Nilo la añade junto con el permiso del proveedor, una vez, sin retener units.
+  assert.deepEqual((await readHumanGate(data.root, "fixture")).questions.map((question) => [question.key, question.retains]),
+    [["external-agent-unconfined:codex", false], ["external-agent:codex", false]]);
+  assert.deepEqual(await listExternalRuns(data.root), [], "ningún run");
   assert.equal(await exists(data.log("codex")), false, "ninguna tarea lanzada");
 });
 
