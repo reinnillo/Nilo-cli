@@ -118,7 +118,11 @@ el Opus queda para juzgar, diagnosticar y diseñar.
   cada initiative Nilo añade la pregunta al Human-Gate (sin retener units) y el run espera la respuesta; otra
   initiative la vuelve a pedir. La tarea va por stdin, el proceso externo no hace de orchestrator y lo que produce
   queda en su run para que una unit lo integre. Desde 21.2.1, Nilo comprueba que el sandbox de Codex arranca en la
-  máquina antes de usarlo, y un run `--write` que no deja nada sale `EMPTY`, no `COMPLETED`.
+  máquina antes de usarlo, y un run `--write` que no deja nada sale `EMPTY`, no `COMPLETED`. Desde 21.3.0 la unit
+  declara lo que necesita de otro proveedor (`needs_external`), el permiso se pide al planificarla y `next` propone
+  el run antes de delegar su rol. Si ese proveedor se corta a medio trabajo (cupo agotado, sesión cerrada, proceso
+  muerto), el run dice por qué, el proveedor queda en pausa y `next` reanuda su sesión, pasa a otro proveedor,
+  hace esperar sólo esa unit o sigue sin el insumo, siempre con tope.
 - **Sin rituales**: el hook de SessionStart abre la sesión del orchestrator, `init` y `upgrade` instalan los
   perfiles nativos `nilo-<rol>` de Claude Code, y en Claude Code un hook completa las credenciales (`--agent-id`,
   `--claim-id`, `--delegation-id`) de cada comando de Nilo desde el claim de quien llama, y el `--session-id` de la

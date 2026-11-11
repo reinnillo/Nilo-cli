@@ -34,8 +34,9 @@
 - Después sigue solo.
  Una pregunta sin responder retiene sólo las units que afecta: `next` trabaja el resto.
   No la repitas cada turno ni esperes a que responda.
-- El permiso para usar el agente de otro proveedor lo añade Nilo, sin retener units, la primera vez que lo pides
-  en la initiative (guía `external-agents`); pregúntalo como las demás.
+- El permiso para usar el agente de otro proveedor lo añade Nilo, sin retener units, al planificar una unit que lo
+  necesita o la primera vez que lo pides en la initiative (guía `external-agents`); pregúntalo como las demás. Si su
+  aislamiento no arranca en la máquina, Nilo añade además si autoriza que trabaje sin él.
 - Sólo tú escribes preguntas. Si a mitad del trabajo surge algo que sólo decide el propietario, quien trabaja
   la unit lo escala por la vía de su resultado (`BLOCKED` con el motivo, o `nilo code:run:escalate` en un ciclo
   de código). Tú decides con motivo (`nilo decision:record`) o lo preguntas reteniendo sólo esa unit, y `next`

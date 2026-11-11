@@ -1,30 +1,60 @@
 # Guía: agentes de otro proveedor
 
 Tus subagentes son de tu proveedor (`delegation:add`). Si en la máquina hay instalada la CLI de otro (Claude,
-Codex, Gemini), puedes encargarle una tarea concreta en la que es mejor: por ejemplo, imágenes y trabajo visual a
-Codex, o leer muchos documentos a la vez a Gemini. Usa la cuenta del propietario en ese proveedor, así que sólo con
-su permiso, y ese permiso vale para una initiative.
+Codex, Gemini), puede hacer para una unit lo que tu proveedor no hace: imágenes y trabajo visual (Codex), contexto
+muy largo para leer muchos documentos a la vez (Gemini). Usa la cuenta del propietario en ese proveedor, así que
+sólo con su permiso, y ese permiso vale para una initiative.
 
-- `nilo external:list --session-id ID --initiative ID` dice cuáles hay instaladas (se observa, no se supone), su
-  versión, en qué es buena cada una, cuál es la tuya (no es externa) y si el propietario ya dio permiso en esa
-  initiative.
-- Encarga con `nilo external:run --session-id ID --initiative ID --provider PROVEEDOR --task-file FICHERO`
-  (redacta la tarea en `.Nilo/work/drafts/`; `--task TEXTO` si es corta). Sin `--write` sólo lee y responde; con
-  `--write` deja lo que produce en el `out/` de su run. `--timeout-min` lo detiene (30 por defecto).
-- La primera vez en la initiative falla con `EXTERNAL-CONSENT-PENDING` y Nilo añade la pregunta a su Human-Gate. No
-  retiene ninguna unit: el resto del flujo sigue. Pregúntala en cuanto el propietario esté, como cualquier otra
-  (`nilo human-gate:list`, guía `human-gate`), y vuelve a lanzar el run. Si ya sabes al planificar que usarás otro
-  proveedor, lánzalo entonces para que la pregunta vaya en el mismo lote. «No autorizar» vale para toda la
-  initiative: haz la tarea con tus subagentes. Otra initiative vuelve a pedirlo.
-- La tarea es concreta y se basta sola: el agente externo no conoce Nilo ni tu conversación. Di qué entregar y en
-  qué forma. Recibe la marca que le dice que no es el orchestrator; los hooks de orquestación no actúan en él.
-- Lo que devuelve (su último mensaje y los ficheros de `out/`) es un insumo, no una entrega: llevarlo al proyecto es
-  trabajo de una unit, con su claim, su reserva y su auditoría. No lo copies desde la sesión.
-- Codex confina con su sandbox, y Nilo comprueba que ese sandbox arranca en la máquina (`external:list` lo dice en
-  `confinement` y `confinement_check`). Si no arranca, `external:run` no lo lanza (`EXTERNAL-CONFINEMENT-UNAVAILABLE`)
-  ni pregunta al propietario: arreglarlo es de quien administra la máquina; mientras, usa otro proveedor o tus
-  subagentes. Claude y Gemini sólo reciben la instrucción: con `--write`, revisa que no cambiaron nada fuera de `out/`.
-- Lee siempre `last_message`: es su informe. `COMPLETED` dice que la CLI terminó, no que la tarea saliera, y el
-  mensaje puede decir que no pudo. Un `--write` que termina sin dejar nada en `out/` es `EMPTY`. Si sale `EMPTY`,
-  `FAILED` o `TIMED_OUT`, lee `why`, `stderr_tail` y `last_message`; no lo repitas en bucle. Una CLI que no está
-  instalada no se pide al propietario (`EXTERNAL-AGENT-UNAVAILABLE`).
+## Cuándo: lo dice la unit
+
+- Al planificar, la unit declara lo que necesita: `needs_external { capability, required, purpose }`. Las
+  capacidades son `image-generation`, `long-context`, `long-reasoning` y `code-review`; `nilo external:list` dice cuál
+  tiene cada proveedor, cuáles están instaladas (se observa, no se supone) y cuál es la tuya. `required: true` es
+  que sin ese insumo la unit no puede entregarse; `false`, que puede seguir sin él. `purpose` es la tarea, en una
+  frase que se baste sola: el agente externo no conoce Nilo ni tu conversación.
+- Si tu proveedor tiene la capacidad, la hacen tus subagentes y no se pide nada. Si no, `work:add` (o `work:update`)
+  elige el primer proveedor instalado que la tiene y deja su permiso en el Human-Gate: va en el mismo lote que el
+  resto y no retiene ninguna unit. Pregúntalo como las demás (guía `human-gate`).
+- `next` propone el run antes de delegar el rol de la unit: `nilo external:run --session-id ID --id UNIT --provider
+  PROVEEDOR`. Con `--id` el run queda ligado a la unit; sin `--task`, la tarea es su `purpose` y el acceso el de la
+  capacidad (una imagen deja ficheros en el `out/` del run). Mientras su permiso espera, sólo esa unit espera.
+- Hecho el run, `next` delega el rol con `external_input` (lo producido) y el brief del rol trae los runs de la unit.
+  Lo producido es un insumo: llevarlo al proyecto es trabajo de la unit, con su claim, su reserva y su auditoría.
+- Un encargo suelto, sin unit: `nilo external:run --session-id ID --initiative ID --provider PROVEEDOR
+  (--task TEXTO | --task-file FICHERO) [--write]`.
+
+## Cómo terminó: lee siempre el run
+
+- `last_message` es su informe. `COMPLETED` dice que la CLI terminó, no que la tarea saliera: el mensaje puede decir
+  que no pudo. Un `--write` que termina sin dejar nada en `out/` es `EMPTY`.
+- Si se cortó, el run dice por qué, desde la salida estructurada de la CLI: `EXHAUSTED` (agotó el cupo de la
+  cuenta; con `resets_at` si lo dijo), `AUTH` (su sesión en la máquina no está iniciada o caducó), `UNAVAILABLE` (no
+  arrancó o el servicio no respondió), `TIMED_OUT` (`--timeout-min`, 30 por defecto) o `INTERRUPTED` (murió quien
+  lo lanzó). `FAILED` es cualquier otro error. Lo que dejó un run que no terminó bien sale `partial`: es un borrador.
+- `EXHAUSTED` y `AUTH` dejan al proveedor en pausa: nadie lo lanza hasta que vuelva su cupo (o, sin hora, durante
+  `external.pause_minutes`) o hasta que el propietario inicie su sesión (`codex login`, `claude auth login`); Nilo lo
+  comprueba solo. `external:run` lo rechaza con `EXTERNAL-PROVIDER-PAUSED` y `next` lo dice en `external_paused`.
+- Un run cuyo proceso murió sin poder registrarlo lo marca `INTERRUPTED` el primer lector; si quedó su CLI viva, su
+  pid sale como `orphan_pid`. Nilo no mata un pid a ciegas.
+
+## Qué hace `next` con un corte
+
+Sigue `external_needs` y su paso; no relances a mano ni en bucle:
+
+1. Con la sesión del proveedor guardada y el proveedor disponible, reanuda: `nilo external:run --session-id ID
+   --resume RUN` continúa esa sesión y escribe en el mismo `out/`. Sin sesión, o tras un `FAILED`, lanza otro run,
+   que nombra los borradores de los anteriores.
+2. Con ese proveedor en pausa, sin permiso o sin la CLI, propone otro que tenga la capacidad (pide su permiso si falta).
+3. Sin nadie y `required`: sólo esa unit espera, con la hora a la que vuelve el proveedor; al vencer, propone reanudar.
+   Si es lo único que queda, decides tú con `work:update` (quitar la necesidad o dejarla `required: false`).
+4. Sin nadie y no `required`: el rol sigue sin el insumo y Nilo deja la decisión en la unit, para la auditoría.
+5. Con `external.max_attempts` intentos (3 por defecto, reanudaciones incluidas) se trata como sin nadie.
+
+## Aislamiento
+
+Codex confina con su sandbox, y Nilo comprueba que arranca en la máquina (`confinement` y `confinement_check` de
+`external:list`). Si no arranca, `external:run` no lo lanza (`EXTERNAL-CONFINEMENT-UNAVAILABLE`): Nilo pide al
+propietario, junto con el permiso de usar Codex, si autoriza en esa initiative que trabaje sin aislamiento.
+Concedido, el run corre sin él y lo declara (`confinement: "none"`); denegado, Codex no se usa en esa initiative.
+Nunca se deduce de la configuración del usuario. Arreglar el sandbox es de quien administra la máquina. Claude y
+Gemini sólo reciben la instrucción: con `--write`, revisa que no cambiaron nada fuera de `out/`.

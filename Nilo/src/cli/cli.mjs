@@ -397,8 +397,10 @@ Uso:
   nilo delegation:list [--project PATH]
   nilo external:list [--session-id ID] [--initiative ID] [--project PATH]
     Los agentes de otro proveedor (Claude, Codex, Gemini) por su CLI en esta máquina: si están instalados y su
-    versión (se observa, no se supone), sus fortalezas y el límite de cada acceso. Con la sesión, cuál es su propio
-    proveedor; con la initiative, si el propietario dio permiso para usar cada uno en ella.
+    versión (se observa, no se supone), sus capacidades, el límite de cada acceso y su pausa (cupo agotado o sesión
+    cerrada; una sesión que el propietario ya inició levanta la pausa). Con la sesión, cuál es su propio proveedor;
+    con la initiative, si el propietario dio permiso para usar cada uno en ella. Marca INTERRUPTED los runs que
+    perdieron a quien los lanzó.
   nilo external:run --session-id ID (--initiative ID|--id UNIT) --provider claude|codex|gemini (--task TEXT|--task-file FILE) [--write] [--timeout-min N] [--project PATH]
   nilo external:run --session-id ID --resume RUN [--task TEXT|--task-file FILE] [--timeout-min N] [--project PATH]
     La sesión del orchestrator encarga una tarea concreta a la CLI de otro proveedor (el suyo se delega con
@@ -407,6 +409,11 @@ Uso:
     otra initiative lo vuelve a pedir. La tarea va por stdin; sin --write sólo lee, con --write trabaja en el out/
     de su run (.Nilo/runtime/external/RUN). Devuelve su último mensaje y lo producido: llevarlo al proyecto es
     trabajo de una unit. --timeout-min (30 por defecto, hasta 240) lo detiene; sale 1 si no terminó bien.
+    --id liga el run a la unit: la initiative sale de ella y, si declara needs_external, la tarea por defecto es su
+    purpose y el acceso el de su capacidad. El estado dice por qué terminó: COMPLETED, EMPTY, EXHAUSTED, AUTH,
+    UNAVAILABLE, TIMED_OUT, INTERRUPTED o FAILED; un proveedor agotado o sin sesión queda en pausa
+    (EXTERNAL-PROVIDER-PAUSED). --resume RUN continúa la sesión del proveedor de un run cortado en el mismo out/.
+    Si el sandbox del proveedor no arranca, sólo corre sin él con la autorización del propietario en la initiative.
   nilo agents:doctor [--project PATH]
     Sesiones y delegaciones persistidas y, por proveedor, qué garantías tienen hook, cuáles no existen y qué
     eventos del host no usa Nilo (contrastados con la versión que nombra). Un hook instalado no prueba que el host

@@ -291,8 +291,8 @@ fijos por acceso, si confina la escritura y con qué versión se contrastó.
 
 | Proveedor | Lectura | Escritura (`--write`) | Contrastado con |
 |---|---|---|---|
-| Codex | `codex exec --sandbox read-only` (confinado) | `--sandbox workspace-write` en `out/` (confinado) | Codex CLI 0.159.0 |
-| Claude | `claude -p --permission-mode dontAsk` (confinado) | `--permission-mode acceptEdits` en `out/` (instruido) | Claude Code 2.1.319 |
+| Codex | `codex exec --json --sandbox read-only` (confinado) | `--sandbox workspace-write` en `out/` (confinado) | Codex CLI 0.159.0 |
+| Claude | `claude -p --output-format json --permission-mode dontAsk --session-id <uuid>` (confinado) | `--permission-mode acceptEdits` en `out/` (instruido) | Claude Code 2.1.319; la salida JSON y la sesión, 2.1.322 |
 | Gemini | `gemini --approval-mode default` (instruido) | `--approval-mode auto_edit` en `out/` (instruido) | sin contrastar |
 
 Evidencia: en Windows, un run de lectura real de Codex 0.159.0 desde una sesión
@@ -306,8 +306,74 @@ límite es el modo de permisos de la CLI o la instrucción, como se declara.
 | Host | CLI | `codex sandbox -- node --version` | `confinement` |
 |---|---|---|---|
 | Windows 11 | Codex CLI 0.159.0 | sale 0 | `enforced` |
-| Ubuntu 24.04 con `kernel.apparmor_restrict_unprivileged_userns=1` | Codex CLI 0.164.0-alpha.11.1 | `bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted`, sale 1 | `unavailable`: el run no se lanza |
+| Ubuntu 24.04 con `kernel.apparmor_restrict_unprivileged_userns=1` | Codex CLI 0.164.0-alpha.11.1 | `bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted`, sale 1 | `unavailable`: sin la autorización del propietario el run no se lanza (21.3.0) |
 | macOS | — | sin evidencia | — |
+
+### Cuándo, cómo terminó y qué pasa si se corta (21.3.0)
+
+Hasta 21.2.x usar otro proveedor dependía sólo del criterio del orchestrator, y
+cualquier final se reducía al código de salida. Los dueños, por pregunta:
+
+- **¿Quién sabe hacer qué?** `src/agents/external-capabilities.mjs`: un
+  vocabulario cerrado (`image-generation`, `long-context`, `long-reasoning`,
+  `code-review`), cada capacidad con el acceso de su run. El catálogo declara
+  las de cada proveedor, también cuando es el de la sesión.
+- **¿Qué necesita una unit?** Su `needs_external { capability, required,
+  purpose }` (schema 1.6.0, clase `planning`). `work:add` y `work:update`
+  dicen quién lo cubre (`planExternalNeed`): el proveedor de la sesión, o el
+  primero instalado que lo tiene, con su permiso en el Human-Gate.
+- **¿Qué hace `next`?** `externalNeedStep` (`src/agents/external-need.mjs`),
+  una sola regla y sin arrancar ninguna CLI: el run antes de delegar el rol,
+  reanudar, otro proveedor, esperar sólo esa unit o seguir sin el insumo con la
+  decisión registrada, siempre con `external.max_attempts`.
+- **¿Cómo terminó?** `src/agents/external-failures.mjs`: la salida
+  estructurada de la CLI, después el código de salida y, al final, los
+  patrones del catálogo (`endings`, con `verified`). Un mensaje desconocido es
+  `FAILED`.
+- **¿Sigue vivo?** `src/agents/external-runs.mjs`: el almacén de runs, el
+  latido y `markStaleRuns`, que llaman `next`, `external:list` y
+  `external:run`.
+- **¿Se puede lanzar ese proveedor?** `src/agents/external-providers.mjs`: su
+  pausa, si la última detección lo encontró y su aislamiento observado
+  (`.Nilo/runtime/external/providers/`, sólo de la CLI).
+
+| Final | Qué dice | Consecuencia |
+|---|---|---|
+| `COMPLETED` | la CLI terminó bien (con `--write`, dejó algo) | levanta la pausa del proveedor; `next` delega el rol con el insumo |
+| `EMPTY` | `--write` terminó bien sin dejar nada | se relanza de cero |
+| `EXHAUSTED` | agotó el cupo de la cuenta (`resets_at` si lo dijo) | pausa hasta `resets_at` o `external.pause_minutes` (60); se reanuda al vencer |
+| `AUTH` | la sesión de la cuenta en la CLI no está iniciada o caducó | pausa sin plazo hasta que una detección la ve iniciada; lo hace el propietario |
+| `UNAVAILABLE` | la CLI no arrancó o el servicio no respondió | se reanuda o se relanza, dentro del tope |
+| `TIMED_OUT` | Nilo lo detuvo al cumplirse `--timeout-min` | se reanuda, dentro del tope |
+| `INTERRUPTED` | murió quien lo lanzó: señal (registrada por el runner) o sin latido (la marca el lector, con `orphan_pid`) | se reanuda, dentro del tope |
+| `FAILED` | cualquier otro error | se relanza de cero con los borradores en la tarea |
+
+Lo que deja un run que no terminó bien es `partial`. «Se reanuda» exige la
+sesión del proveedor guardada (`provider_session`): `external:run --resume RUN`
+la continúa y escribe en el mismo `out/`.
+
+| Proveedor | Salida estructurada | Sesión | Reanudar | Sesión iniciada | Sin aislamiento |
+|---|---|---|---|---|---|
+| Codex | `--json`: `thread.started`, `item.completed`, `turn.completed`, `error`/`turn.failed` | `thread_id` que da la CLI | `codex exec resume <id> -` (el sandbox con `-c sandbox_mode=…`) | `codex login status` sale 0 | `--sandbox danger-full-access`, con autorización |
+| Claude | `--output-format json`: `is_error`, `subtype`, `api_error_status`, `result`, `session_id` | `--session-id` que fija Nilo | `claude -p --resume <id>` | `claude auth status` (`loggedIn`) | — (no confina con sandbox) |
+| Gemini | — | — | — | — | — |
+
+Evidencia (2026-11-11, Windows): un run trivial real de Codex 0.159.0 y otro de
+Claude Code 2.1.322 dieron esa salida, y su reanudación continuó la misma
+sesión. El stderr del run sano de Codex traía un `AuthRequired` de un servidor
+MCP ajeno: por eso los patrones se aplican al mensaje de error estructurado y
+sólo sin él al stderr. No hay muestra real de un agotado ni de una sesión
+caducada: sus patrones quedan `verified: null` y en Claude manda
+`api_error_status` (429, 401/403, 5xx).
+
+**Correr sin aislamiento (K5, #97).** Si el sandbox de Codex no arranca, la
+única vía es la autorización `external-agent-unconfined:<proveedor>` del
+Human-Gate de la initiative, que Nilo añade junto con el permiso del proveedor
+(también al planificar) y que dice el riesgo en palabras corrientes. Concedida,
+el run usa el modo sin aislamiento del catálogo (`unconfined`), declara
+`confinement: "none"` y la instrucción le pone el límite; denegada, el
+proveedor no se usa en esa initiative. Nunca se deduce de la configuración del
+usuario.
 
 ## Compatibilidad por host
 
