@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 
@@ -91,4 +91,49 @@ export async function listExternalRuns(root, { unit, provider, initiative } = {}
     runs.push(record);
   }
   return runs.sort((left, right) => String(left.started_at).localeCompare(String(right.started_at)) || left.run_id.localeCompare(right.run_id));
+}
+
+/** Los ficheros bajo `out` (relativo a la raíz), relativos a la raíz y con `/`: lo que produjo un run. */
+export async function producedFiles(root, out) {
+  const base = join(root, out);
+  const walk = async (directory) => {
+    if (!(await exists(directory))) return [];
+    const files = [];
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) files.push(...await walk(path));
+      else files.push(relative(root, path).split(sep).join("/"));
+    }
+    return files;
+  };
+  return (await walk(base)).sort();
+}
+
+/**
+ * ¿Terminó sin que su informe llegara a la sesión? (B1, 21.5.0). Un run nace
+ * con `delivered_at: null` y lo fija la respuesta que lleva su informe
+ * (`external:run` al esperar, `external:status --run`). Un run anterior a
+ * 21.5.0 no tiene el campo: su informe viajó por el stdout de quien lo lanzó.
+ */
+export const undelivered = (run) => run.status !== "RUNNING" && run.delivered_at === null;
+
+const seconds = (from, to) => (Number.isFinite(Date.parse(from)) ? Math.max(0, Math.round((to - Date.parse(from)) / 1000)) : null);
+
+/**
+ * Un run como lo leen `external:status`, `next`, los hooks y la vista
+ * (21.5.0): su estado, su latido, cuánto lleva, su límite, lo producido (en
+ * uno vivo, lo que hay ya en su `out/`) y si falta entregarlo. Una sola
+ * lectura para que ninguno guarde el estado aparte.
+ */
+export async function externalRunSummary(root, run, { now = Date.now() } = {}) {
+  const live = run.status === "RUNNING";
+  return Object.fromEntries(Object.entries({
+    run: run.run_id, unit: run.work_item_id ?? null, initiative: run.initiative_id ?? null, provider: run.provider, status: run.status,
+    started_at: run.started_at ?? null, finished_at: run.finished_at ?? null,
+    heartbeat_age_s: live ? seconds(run.heartbeat_at ?? run.started_at, now) : null,
+    elapsed_s: seconds(run.started_at, live ? now : Date.parse(run.finished_at ?? "") || now),
+    timeout_minutes: run.timeout_minutes ?? null,
+    produced: live && run.out ? await producedFiles(root, run.out) : run.produced ?? [],
+    delivered: run.delivered_at === undefined ? null : run.delivered_at !== null,
+  }).filter(([, value]) => value !== null));
 }

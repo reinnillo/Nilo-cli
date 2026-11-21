@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { exists, resolveProject } from "#core/paths";
 import { startAgentSession } from "#agents/agents";
-import { listExternalAgents, runExternalAgent } from "#agents/external-agents";
-import { STALE_AFTER_MS, externalRunPath, markStaleRuns, readExternalRun, writeExternalRun } from "#agents/external-runs";
+import { listExternalAgents, runExternalAgent, waitExternalRun } from "#agents/external-agents";
+import { STALE_AFTER_MS, externalRunPath, markStaleRuns, readExternalRun, undelivered, writeExternalRun } from "#agents/external-runs";
 import { AUTHORIZE, answerQuestions, requireExternalConsent } from "#work/human-gate";
 import { addWorkItemFromSpec } from "#work/work-items";
 import { asExistingInstallation } from "./support/planning.mjs";
@@ -43,13 +43,14 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
 const killAll = (pid) => (process.platform === "win32" ? spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" }) : (() => { try { process.kill(-pid, "SIGKILL"); } catch {} })());
 
 /**
- * Un proceso de Nilo real que lanza un run largo de la unit. `emit` hace que,
+ * Un proceso de Nilo real que lanza un run de la unit. `inline` hace que el
+ * supervisor corra en ese mismo proceso en vez de desacoplado, y `emit` que,
  * en cuanto la CLI arranca, el proceso se mande la señal a sí mismo: en Windows
  * no hay forma de enviar SIGTERM a otro proceso sin matarlo en seco.
  */
-function launcher(data, { emit = null } = {}) {
+function launcher(data, { emit = null, inline = false, sleep = "60000" } = {}) {
   const script = `
-    import { runExternalAgent } from "#agents/external-agents";
+    import { runExternalAgent, superviseExternalRun } from "#agents/external-agents";
     import { listExternalRuns } from "#agents/external-runs";
     import { existsSync } from "node:fs";
     const root = ${JSON.stringify(data.root)};
@@ -60,9 +61,10 @@ function launcher(data, { emit = null } = {}) {
         if (run?.child_pid && existsSync(${JSON.stringify(data.log("codex"))})) { process.emit(${JSON.stringify(emit)}, ${JSON.stringify(emit)}); return; }
       }
     })();
-    await runExternalAgent({ project: root, sessionId: "S-claude", id: ${JSON.stringify(data.unit)}, provider: "codex" });
+    await runExternalAgent({ project: root, sessionId: "S-claude", id: ${JSON.stringify(data.unit)}, provider: "codex",
+      ...(${inline} ? { background: true, supervise: (project, runId, env) => { superviseExternalRun({ project, runId, env }); } } : {}) });
   `;
-  return spawn(process.execPath, ["--input-type=module", "-e", script], { cwd: PACKAGE, env: { ...data.env, FAKE_CLI_SLEEP_MS: "60000" }, stdio: "ignore" });
+  return spawn(process.execPath, ["--input-type=module", "-e", script], { cwd: PACKAGE, env: { ...data.env, FAKE_CLI_SLEEP_MS: sleep, FAKE_CLI_WRITE: "portada.png" }, stdio: "ignore" });
 }
 
 async function runWithChild(root) {
@@ -90,13 +92,19 @@ async function fakePid(data) {
 
 const exited = (child) => new Promise((done) => (child.exitCode !== null ? done(child.exitCode) : child.on("exit", (code, signal) => done(code ?? signal))));
 
-test("si quien lanza recibe una señal que lo mata, mata antes la CLI y su árbol y el run queda INTERRUPTED", async (t) => {
+/** Mata en seco a quien lanzó y a todo su árbol, como la herramienta de segundo plano de un host. */
+function killLauncherTree(child) {
+  if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  else { try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); } }
+}
+
+test("si el supervisor recibe una señal que lo mata, mata antes la CLI y su árbol y el run queda INTERRUPTED", async (t) => {
   const data = await project(t);
   const posix = process.platform !== "win32";
-  const nilo = launcher(data, { emit: posix ? null : "SIGTERM" });
+  const nilo = launcher(data, { inline: true, emit: posix ? null : "SIGTERM" });
   const run = await runWithChild(data.root);
   assert.equal(run.status, "RUNNING");
-  assert.equal(run.runner.pid, nilo.pid, "guarda quién lo lanzó");
+  assert.equal(run.runner.pid, nilo.pid, "el supervisor se nombra en runner");
   assert.ok(run.heartbeat_at);
   const fake = await fakePid(data);
   if (posix) nilo.kill("SIGTERM");
@@ -106,17 +114,43 @@ test("si quien lanza recibe una señal que lo mata, mata antes la CLI y su árbo
   assert.equal(after.interrupted.by, "signal");
   assert.equal(after.interrupted.signal, "SIGTERM");
   for (let attempt = 0; attempt < 50 && (alive(run.child_pid) || alive(fake)); attempt += 1) await pause(100);
-  assert.equal(alive(run.child_pid), false, "la CLI murió con quien la lanzó");
+  assert.equal(alive(run.child_pid), false, "la CLI murió con su supervisor");
   assert.equal(alive(fake), false, "y su descendiente también");
 });
 
-test("si quien lanza muere sin poder registrarlo, el primer lector marca el run INTERRUPTED e informa la CLI huérfana sin matarla", async (t) => {
+test("el run sobrevive a la muerte de quien lo lanzó, aunque se mate su árbol entero: queda con su final real y sin entregar (#99)", async (t) => {
   const data = await project(t);
-  const nilo = launcher(data);
+  const nilo = launcher(data, { sleep: "3000" });
+  const run = await runWithChild(data.root);
+  assert.notEqual(run.runner.pid, nilo.pid, "el supervisor no es quien lanzó");
+  killLauncherTree(nilo);
+  await exited(nilo);
+  const finished = await waitExternalRun(data.root, run.run_id, { detectedBy: "prueba" });
+  assert.equal(finished.status, "COMPLETED", "la CLI terminó bien y su final lo escribió su supervisor");
+  assert.equal(finished.delivered_at, null, "nadie recibió su informe");
+  assert.equal(undelivered(finished), true);
+});
+
+test("con --background devuelve el run al instante y su final se lee del registro, sin ser el run", async (t) => {
+  const data = await project(t);
+  const started = await runExternalAgent({ project: data.root, sessionId: "S-claude", id: data.unit, provider: "codex", background: true,
+    env: { ...data.env, FAKE_CLI_SLEEP_MS: "1500", FAKE_CLI_WRITE: "portada.png" } });
+  assert.equal(started.status, "RUNNING");
+  assert.equal(started.status_command, `nilo external:status --run ${started.run_id} --wait`);
+  assert.match(started.why, /tabla de procesos/);
+  const finished = await waitExternalRun(data.root, started.run_id, { detectedBy: "prueba" });
+  assert.equal(finished.status, "COMPLETED");
+  assert.ok(finished.runner.host);
+  assert.equal(undelivered(finished), true);
+});
+
+test("si el supervisor muere sin poder registrarlo, el primer lector marca el run INTERRUPTED e informa la CLI huérfana sin matarla", async (t) => {
+  const data = await project(t);
+  const nilo = launcher(data, { inline: true });
   const run = await runWithChild(data.root);
   const fake = await fakePid(data);
   try {
-    // kill -9 o taskkill /F sin /T: el proceso de Nilo muere en seco y su CLI sigue.
+    // kill -9 o taskkill /F sin /T: el supervisor muere en seco y su CLI sigue.
     if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(nilo.pid), "/F"], { stdio: "ignore" });
     else nilo.kill("SIGKILL");
     await exited(nilo);

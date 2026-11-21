@@ -1,12 +1,13 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { readJson } from "#core/json";
 import { cliInputPath, exists, resolveProject } from "#core/paths";
 import { agentPaths } from "#agents/delegation-store";
-import { HEARTBEAT_MS, externalRunDirectory, externalRunPath, externalRunsDirectory, listExternalRuns, markStaleRuns, newExternalRunId, readExternalRun, writeExternalRun } from "#agents/external-runs";
+import { HEARTBEAT_MS, externalRunDirectory, externalRunPath, externalRunsDirectory, listExternalRuns, markStaleRuns, newExternalRunId, producedFiles, readExternalRun, writeExternalRun } from "#agents/external-runs";
 import { awaitingFix, confinementRemedy, diagnoseConfinement, systemHost } from "#agents/external-confinement";
 import { sessionInitiative } from "#agents/agents";
 import { EXTERNAL_ENV, EXTERNAL_MARKER } from "#agents/roles";
@@ -513,17 +514,6 @@ function timeoutMinutes(value) {
   return minutes;
 }
 
-async function listFiles(directory, base = directory) {
-  if (!(await exists(directory))) return [];
-  const files = [];
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) files.push(...await listFiles(path, base));
-    else files.push(relative(base, path).split(sep).join("/"));
-  }
-  return files.sort();
-}
-
 const relativeToRoot = (root, path) => relative(root, path).split(sep).join("/");
 
 /**
@@ -633,7 +623,7 @@ const unitTask = (unit) => `${unit.need.purpose.trim()}\n\nEs para la unit ${uni
  * reserva y su auditoría, no del run.
  */
 export async function runExternalAgent({ project = ".", sessionId, initiative: named, id: unitId, provider: requested, resume, task, taskFile, write = false, timeoutMin,
-  env = process.env, host = SYSTEM_HOST } = {}) {
+  background = false, env = process.env, host = SYSTEM_HOST, supervise = detachSupervisor } = {}) {
   const root = await resolveProject(project);
   const session = await orchestratorSession(root, sessionId);
   // Reanudar (K4, 21.3.0): el run cortado dice el proveedor, su sesión, la unit, el acceso y el out/ donde sigue.
@@ -700,16 +690,95 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
     ...(previous ? { resumed_from: previous.run_id } : {}), out: relativeToRoot(root, invocation.output), ...(invocation.providerSession ? { provider_session: invocation.providerSession } : {}),
     command: [invocation.command, ...invocation.args], cwd: relativeToRoot(root, invocation.cwd) || ".", timeout_minutes: limit,
     task: text, status: "RUNNING", started_at: new Date().toISOString(),
-    runner: { pid: process.pid, host: hostname() }, heartbeat_at: new Date().toISOString(),
+    // El supervisor se nombra a sí mismo al arrancar; hasta entonces, el latido es el del lanzamiento (B1, 21.5.0).
+    runner: null, heartbeat_at: new Date().toISOString(), delivered_at: null,
   };
   await writeExternalRun(root, record);
+  try {
+    await supervise(root, runId, env);
+  } catch (error) {
+    const failed = await writeExternalRun(root, { ...record, status: "FAILED", error: `no arrancó su supervisor: ${error.message}`, finished_at: new Date().toISOString(), delivered_at: new Date().toISOString() });
+    throw new Error(`EXTERNAL-SUPERVISOR-FAILED: el run ${failed.run_id} no arrancó su supervisor (${error.message}); quedó FAILED sin lanzar ${agent.name}`);
+  }
+  if (background) {
+    return { run_id: runId, status: "RUNNING", provider, initiative_id: initiative, ...(unit ? { work_item_id: unit.id } : {}), ...(previous ? { resumed_from: previous.run_id } : {}),
+      run: relativeToRoot(root, externalRunPath(root, runId)), status_command: `nilo external:status --run ${runId} --wait`,
+      why: `${agent.name} corre con su propio supervisor, desacoplado de este proceso: el run sigue aunque se cierre quien lo lanzó. `
+        + "Su estado está en su registro: consúltalo con status_command, no por la tabla de procesos (un pid se reutiliza y un pgrep coincide consigo mismo); next lo lista en in_flight y te avisa cuando termine." };
+  }
+  return deliverExternalRun(root, await waitExternalRun(root, runId, { detectedBy: "external:run" }));
+}
 
+/** El ejecutable de Nilo con que se arranca el supervisor de un run. */
+const NILO_BIN = fileURLToPath(new URL("../../bin/nilo.mjs", import.meta.url));
+
+/**
+ * Un proceso intermedio arranca el supervisor desacoplado y sale: el
+ * supervisor no queda como hijo de quien lanzó el run, así que ni matar su
+ * árbol (`taskkill /T`, la herramienta de segundo plano del host) ni su grupo
+ * de procesos lo alcanzan. Su stderr va a `supervisor.log` del run.
+ */
+const DETACH = `const { spawn } = require("node:child_process"); const { openSync } = require("node:fs");
+const [log, ...args] = JSON.parse(process.argv[1]);
+spawn(process.execPath, args, { detached: true, windowsHide: true, stdio: ["ignore", "ignore", openSync(log, "a")] }).unref();`;
+
+/**
+ * Arranca \`nilo external:supervise\` para el run, fuera del árbol de quien
+ * llama (B1, 21.5.0). Resuelve cuando el proceso intermedio salió bien.
+ */
+export function detachSupervisor(root, runId, env = process.env) {
+  const args = [NILO_BIN, "external:supervise", "--run", runId, "--project", root];
+  const log = join(externalRunDirectory(root, runId), "supervisor.log");
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["-e", DETACH, JSON.stringify([log, ...args])], { env, detached: true, windowsHide: true, stdio: "ignore" });
+    child.on("error", reject);
+    child.on("exit", (code, signal) => (code === 0 ? resolve() : reject(new Error(`el proceso que lo desacopla salió con ${code ?? signal}`))));
+  });
+}
+
+/**
+ * \`nilo external:supervise --run ID\` (B1, 21.5.0, interno): el dueño de la
+ * vida de un run. Se nombra en \`runner\`, late, corre la CLI con su límite y
+ * cierra el run (\`closeExternalRun\`). Todo lo que necesita está en el
+ * registro: el comando, su cwd, la tarea y el límite. No devuelve el informe a
+ * nadie: queda en el registro.
+ */
+export async function superviseExternalRun({ project = ".", runId, env = process.env } = {}) {
+  const root = await resolveProject(project);
+  const run = await readExternalRun(root, runId);
+  if (run.status !== "RUNNING" || run.runner) throw new Error(`EXTERNAL-RUN-SUPERVISED: el run ${runId} ${run.runner ? `ya tiene supervisor (pid ${run.runner.pid})` : `terminó ${run.status}`}`);
+  const record = { ...run, runner: { pid: process.pid, host: hostname() }, heartbeat_at: new Date().toISOString() };
+  await writeExternalRun(root, record);
   const supervisor = superviseRun(root, record);
-  const result = await runCli(invocation.command, invocation.args, { cwd: invocation.cwd, env: { ...env, [EXTERNAL_ENV]: runId },
-    input: externalPrompt({ provider, initiative, root, access, output: invocation.output, task: text, unconfined: Boolean(unconfined) }), timeoutMs: limit * 60_000,
-    onSpawn: (child) => supervisor.attach(child) });
-  const supervised = await supervisor.stop();
-  return externalRunReport(root, await closeExternalRun(root, supervised, result));
+  const [command, ...args] = run.command;
+  const output = join(root, run.out);
+  const result = await runCli(command, args, { cwd: join(root, run.cwd), env: { ...env, [EXTERNAL_ENV]: runId },
+    input: externalPrompt({ provider: run.provider, initiative: run.initiative_id, root, access: run.access, output, task: run.task, unconfined: Boolean(run.unconfined) }),
+    timeoutMs: run.timeout_minutes * 60_000, onSpawn: (child) => supervisor.attach(child) });
+  return closeExternalRun(root, await supervisor.stop(), result);
+}
+
+/** Cada cuánto relee el registro quien espera un run. */
+const WAIT_INTERVAL_MS = 250;
+
+/**
+ * Espera a que el run llegue a un estado final leyendo su registro (B1,
+ * 21.5.0): quien espera no es el run, y si muere, el run sigue. Un supervisor
+ * que deja de latir lo marca \`markStaleRuns\` como a cualquier otro.
+ */
+export async function waitExternalRun(root, runId, { detectedBy, intervalMs = WAIT_INTERVAL_MS } = {}) {
+  for (;;) {
+    await markStaleRuns(root, { detectedBy });
+    const run = await readExternalRun(root, runId);
+    if (run.status !== "RUNNING") return run;
+    await new Promise((done) => setTimeout(done, intervalMs));
+  }
+}
+
+/** Entrega el informe de un run terminado: lo devuelve y fija \`delivered_at\` si faltaba (B1, 21.5.0). */
+export async function deliverExternalRun(root, run) {
+  const delivered = run.delivered_at === null ? await writeExternalRun(root, { ...run, delivered_at: new Date().toISOString() }) : run;
+  return externalRunReport(root, delivered);
 }
 
 /** Donde una CLI deja su último mensaje en un fichero (`-o`); null si lo da de otra forma. */
@@ -725,7 +794,6 @@ const lastMessagePath = (root, run) => (externalAgent(run.provider).lastMessage 
 export async function closeExternalRun(root, run, result) {
   const agent = externalAgent(run.provider);
   const runDirectory = externalRunDirectory(root, run.run_id);
-  const output = join(root, run.out);
   await writeFile(join(runDirectory, "stdout.log"), result.stdout, "utf8");
   await writeFile(join(runDirectory, "stderr.log"), result.stderr, "utf8");
   // Por qué terminó (K1, 21.3.0): la salida estructurada, el código de salida y, al final, los patrones del catálogo.
@@ -733,7 +801,7 @@ export async function closeExternalRun(root, run, result) {
   const ownFile = lastMessagePath(root, run);
   const fromFile = ownFile ? await readFile(ownFile, "utf8").catch(() => null) : null;
   const lastMessage = (fromFile ?? structured?.last_message ?? (agent.output ? "" : result.stdout)).trim();
-  const produced = (await listFiles(output)).map((path) => relativeToRoot(root, join(output, path)));
+  const produced = await producedFiles(root, run.out);
   const ending = classifyEnding({ access: run.access, result, structured, patterns: agent.endings?.patterns, produced });
   const completed = ending.status === "COMPLETED";
   // El mensaje entero queda en su fichero: last-message.md con -o, o el que Nilo escribe del resultado estructurado.

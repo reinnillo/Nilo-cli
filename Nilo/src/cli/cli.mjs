@@ -49,7 +49,7 @@ import { VERSION } from "#core/version";
 import { qualityDoctor } from "#quality/quality-doctor";
 import { agentRuntimeDoctor, createDelegation, declareSubagentCapability, listAgentSessions, listRoles, roleMatrixDoctor, sessionHook } from "#agents/agents";
 import { completeDelegation, confirmDelegationLaunch, listDelegations } from "#agents/delegation-store";
-import { listExternalAgents, planExternalNeed, runExternalAgent } from "#agents/external-agents";
+import { listExternalAgents, planExternalNeed, runExternalAgent, superviseExternalRun } from "#agents/external-agents";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
 import { acceptBlock, auditBlock, diagnoseBlock } from "#execution/block-audit";
@@ -401,8 +401,8 @@ Uso:
     cerrada; una sesión que el propietario ya inició levanta la pausa). Con la sesión, cuál es su propio proveedor;
     con la initiative, si el propietario dio permiso para usar cada uno en ella. Marca INTERRUPTED los runs que
     perdieron a quien los lanzó.
-  nilo external:run --session-id ID (--initiative ID|--id UNIT) --provider claude|codex|gemini (--task TEXT|--task-file FILE) [--write] [--timeout-min N] [--project PATH]
-  nilo external:run --session-id ID --resume RUN [--task TEXT|--task-file FILE] [--timeout-min N] [--project PATH]
+  nilo external:run --session-id ID (--initiative ID|--id UNIT) --provider claude|codex|gemini (--task TEXT|--task-file FILE) [--write] [--timeout-min N] [--background] [--project PATH]
+  nilo external:run --session-id ID --resume RUN [--task TEXT|--task-file FILE] [--timeout-min N] [--background] [--project PATH]
     La sesión del orchestrator encarga una tarea concreta a la CLI de otro proveedor (el suyo se delega con
     delegation:add). Exige el permiso del propietario para ese proveedor en esa initiative: la primera vez Nilo
     añade la pregunta al Human-Gate (no retiene units) y falla con EXTERNAL-CONSENT-PENDING hasta que se responda;
@@ -414,6 +414,11 @@ Uso:
     UNAVAILABLE, TIMED_OUT, INTERRUPTED o FAILED; un proveedor agotado o sin sesión queda en pausa
     (EXTERNAL-PROVIDER-PAUSED). --resume RUN continúa la sesión del proveedor de un run cortado en el mismo out/.
     Si el sandbox del proveedor no arranca, sólo corre sin él con la autorización del propietario en la initiative.
+    El run corre con su propio supervisor, desacoplado de quien lo lanza: si este proceso muere, el run sigue y su
+    final queda en el registro. Sin --background espera ese final y devuelve el informe; con --background devuelve
+    el run_id al instante y su status_command. No compruebes un run por la tabla de procesos: lee su registro.
+  nilo external:supervise --run RUN [--project PATH]
+    Interno: el supervisor que external:run arranca para cada run. Late, corre la CLI con su límite y cierra el run.
   nilo agents:doctor [--project PATH]
     Sesiones y delegaciones persistidas y, por proveedor, qué garantías tienen hook, cuáles no existen y qué
     eventos del host no usa Nilo (contrastados con la versión que nombra). Un hook instalado no prueba que el host
@@ -558,7 +563,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--renew-claim": "renewClaim",
   "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen",
-  "--on": "on", "--off": "off", "--remove": "remove", "--write": "write",
+  "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background",
 });
 
 /**
@@ -838,6 +843,7 @@ function parseArgs(args) {
     else if (arg === "--cite") options.cite = args[++index];
     else if (arg === "--agent-id") options.agentId = args[++index];
     else if (arg === "--run-id") options.runId = args[++index];
+    else if (arg === "--run") options.run = args[++index];
     else if (arg === "--reason") options.reason = args[++index];
     else if (arg === "--evidence") options.evidence.push(args[++index]);
     else if (arg === "--head") options.head = args[++index];
@@ -1522,9 +1528,15 @@ export async function runCli(args) {
   }
   if (command === "external:run") {
     const result = await runExternalAgent({ project: options.project, sessionId: options.sessionId, initiative: options.initiativeId, id: options.id,
-      provider: options.provider, resume: options.resume, task: options.task, taskFile: options.taskFile, write: options.write === true, timeoutMin: options.timeoutMin });
+      provider: options.provider, resume: options.resume, task: options.task, taskFile: options.taskFile, write: options.write === true, timeoutMin: options.timeoutMin,
+      background: options.background === true });
     printJson(result);
-    if (result.status !== "COMPLETED") process.exitCode = 1;
+    if (result.status !== "COMPLETED" && result.status !== "RUNNING") process.exitCode = 1;
+    return;
+  }
+  if (command === "external:supervise") {
+    const run = await superviseExternalRun({ project: options.project, runId: options.run });
+    if (run.status !== "COMPLETED") process.exitCode = 1;
     return;
   }
   if (command === "agents:doctor") { const report = await agentRuntimeDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
