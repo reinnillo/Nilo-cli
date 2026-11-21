@@ -693,12 +693,11 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
   const invocation = externalInvocation(provider, access, { root, runDirectory, ...(previous ? { resume: true, providerSession: previous.provider_session,
     outputDirectory: join(root, previous.out ?? `.Nilo/runtime/external/${previous.run_id}/out`) } : {}), unconfined: Boolean(unconfined) });
   await mkdir(invocation.output, { recursive: true });
-  const recordPath = externalRunPath(root, runId);
   const record = {
     schema_version: "1.0.0", run_id: runId, session_id: session.session_id, session_provider: session.provider,
     initiative_id: initiative, ...(unit ? { work_item_id: unit.id, ...(unit.need ? { capability: unit.need.capability } : {}) } : {}), provider, cli_version: observed.version, verified_with: agent.verified,
     access, confinement: invocation.confinement, consent: { question_id: consent.question_id, answered_at: consent.answered_at }, ...(unconfined ? { unconfined } : {}),
-    ...(previous ? { resumed_from: previous.run_id } : {}), out: relativeToRoot(root, invocation.output),
+    ...(previous ? { resumed_from: previous.run_id } : {}), out: relativeToRoot(root, invocation.output), ...(invocation.providerSession ? { provider_session: invocation.providerSession } : {}),
     command: [invocation.command, ...invocation.args], cwd: relativeToRoot(root, invocation.cwd) || ".", timeout_minutes: limit,
     task: text, status: "RUNNING", started_at: new Date().toISOString(),
     runner: { pid: process.pid, host: hostname() }, heartbeat_at: new Date().toISOString(),
@@ -710,42 +709,74 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
     input: externalPrompt({ provider, initiative, root, access, output: invocation.output, task: text, unconfined: Boolean(unconfined) }), timeoutMs: limit * 60_000,
     onSpawn: (child) => supervisor.attach(child) });
   const supervised = await supervisor.stop();
+  return externalRunReport(root, await closeExternalRun(root, supervised, result));
+}
+
+/** Donde una CLI deja su último mensaje en un fichero (`-o`); null si lo da de otra forma. */
+const lastMessagePath = (root, run) => (externalAgent(run.provider).lastMessage === "file" ? join(externalRunDirectory(root, run.run_id), "last-message.md") : null);
+
+/**
+ * El cierre de un run (R1, 21.5.0): con el registro y el resultado de la CLI,
+ * deja sus logs, decide por qué terminó (K1, 21.3.0), lo que produjo y la pausa
+ * del proveedor, y escribe el final. Todo lo que dice el informe del run queda
+ * en el registro y en su directorio: lo lee `externalRunReport`, en el proceso
+ * que sea.
+ */
+export async function closeExternalRun(root, run, result) {
+  const agent = externalAgent(run.provider);
+  const runDirectory = externalRunDirectory(root, run.run_id);
+  const output = join(root, run.out);
   await writeFile(join(runDirectory, "stdout.log"), result.stdout, "utf8");
   await writeFile(join(runDirectory, "stderr.log"), result.stderr, "utf8");
   // Por qué terminó (K1, 21.3.0): la salida estructurada, el código de salida y, al final, los patrones del catálogo.
   const structured = parseStructured(agent.output?.format ?? null, result.stdout);
-  const fromFile = invocation.lastMessage ? await readFile(invocation.lastMessage, "utf8").catch(() => null) : null;
+  const ownFile = lastMessagePath(root, run);
+  const fromFile = ownFile ? await readFile(ownFile, "utf8").catch(() => null) : null;
   const lastMessage = (fromFile ?? structured?.last_message ?? (agent.output ? "" : result.stdout)).trim();
-  const produced = (await listFiles(invocation.output)).map((path) => relativeToRoot(root, join(invocation.output, path)));
-  const ending = classifyEnding({ access, result, structured, patterns: agent.endings?.patterns, produced });
-  const status = ending.status;
-  const completed = status === "COMPLETED";
+  const produced = (await listFiles(output)).map((path) => relativeToRoot(root, join(output, path)));
+  const ending = classifyEnding({ access: run.access, result, structured, patterns: agent.endings?.patterns, produced });
+  const completed = ending.status === "COMPLETED";
   // El mensaje entero queda en su fichero: last-message.md con -o, o el que Nilo escribe del resultado estructurado.
-  const messageFile = invocation.lastMessage ?? (structured ? join(runDirectory, "last-message.md") : null);
-  if (messageFile && !invocation.lastMessage) await writeFile(messageFile, lastMessage, "utf8");
-  const finished = { ...supervised, status, exit_code: result.code, error: result.error ?? null, finished_at: new Date().toISOString(),
-    provider_session: structured?.session_id ?? invocation.providerSession ?? null,
+  const messageFile = ownFile ?? (structured ? join(runDirectory, "last-message.md") : null);
+  if (messageFile && fromFile === null) await writeFile(messageFile, lastMessage, "utf8");
+  const finished = { ...run, status: ending.status, exit_code: result.code, error: result.error ?? null, finished_at: new Date().toISOString(),
+    provider_session: structured?.session_id ?? run.provider_session ?? null,
     ...(ending.message ? { ending_message: ending.message } : {}), ...(ending.resets_at !== undefined ? { resets_at: ending.resets_at } : {}),
     last_message_file: messageFile ? relativeToRoot(root, messageFile) : null, produced, ...(!completed && produced.length ? { partial: true } : {}) };
-  await writeExternalRun(root, finished);
   const paused = await recordProviderEnding(root, finished);
+  return writeExternalRun(root, { ...finished, ...(paused ? { provider_paused: paused } : {}) });
+}
 
-  const out = `${relativeToRoot(root, invocation.output)}/`;
-  const why = endingWhy(agent, { status, limit, out, result, ending });
+/**
+ * El informe de un run terminado, leído sólo de su registro y su directorio
+ * (R1, 21.5.0): lo que dijo, lo producido, por qué no entregó y qué hacer.
+ */
+export async function externalRunReport(root, run) {
+  const agent = externalAgent(run.provider);
+  const runDirectory = externalRunDirectory(root, run.run_id);
+  const read = (path) => readFile(join(root, path), "utf8").catch(() => "");
+  const stdoutLog = relativeToRoot(root, join(runDirectory, "stdout.log"));
+  const lastMessage = (run.last_message_file ? await read(run.last_message_file) : agent.output ? "" : await read(stdoutLog)).trim();
+  const completed = run.status === "COMPLETED";
+  const out = `${run.out}/`;
+  const why = endingWhy(agent, { status: run.status, limit: run.timeout_minutes, out, result: { code: run.exit_code, error: run.error },
+    ending: { message: run.ending_message, resets_at: run.resets_at } });
+  const paused = run.provider_paused ?? null;
   return {
-    run_id: runId, status, provider, initiative_id: initiative, ...(unit ? { work_item_id: unit.id } : {}), ...(previous ? { resumed_from: previous.run_id } : {}), consent_question: consent.question_id, access, confinement: invocation.confinement,
-    exit_code: result.code, ...(why ? { why, stderr_tail: tail(result.stderr, 15) } : {}),
-    last_message: lastMessage.length > RETURNED_MESSAGE_CHARS ? `${lastMessage.slice(0, RETURNED_MESSAGE_CHARS)}\n[… recortado: entero en ${relativeToRoot(root, messageFile ?? join(runDirectory, "stdout.log"))}]` : lastMessage,
-    produced, ...(finished.partial ? { partial: true } : {}), ...(finished.provider_session ? { provider_session: finished.provider_session } : {}),
-    ...(ending.resets_at ? { resets_at: ending.resets_at } : {}), run: relativeToRoot(root, recordPath),
+    run_id: run.run_id, status: run.status, provider: run.provider, initiative_id: run.initiative_id, ...(run.work_item_id ? { work_item_id: run.work_item_id } : {}),
+    ...(run.resumed_from ? { resumed_from: run.resumed_from } : {}), consent_question: run.consent.question_id, access: run.access, confinement: run.confinement,
+    exit_code: run.exit_code, ...(why ? { why, stderr_tail: tail(await read(relativeToRoot(root, join(runDirectory, "stderr.log"))), 15) } : {}),
+    last_message: lastMessage.length > RETURNED_MESSAGE_CHARS ? `${lastMessage.slice(0, RETURNED_MESSAGE_CHARS)}\n[… recortado: entero en ${run.last_message_file ?? stdoutLog}]` : lastMessage,
+    produced: run.produced ?? [], ...(run.partial ? { partial: true } : {}), ...(run.provider_session ? { provider_session: run.provider_session } : {}),
+    ...(run.resets_at ? { resets_at: run.resets_at } : {}), run: relativeToRoot(root, externalRunPath(root, run.run_id)),
     ...(paused ? { provider_paused: { ...paused, why: describePause(agent, paused) } } : {}),
     review: completed
       ? `${agent.name} terminó con código 0: eso dice que la CLI acabó, no que la tarea saliera. Lee last_message, que es su informe, antes de usar nada; si dice que no pudo, el run no sirve aunque esté COMPLETED.`
       : `El run no entregó. Lee why, stderr_tail y last_message, que suele decir qué se lo impidió, antes de volver a encargarlo.`,
-    ...(completed ? { integrate: access === "write"
+    ...(completed ? { integrate: run.access === "write"
       ? `Lo que produjo está en ${out}. Revísalo; llevarlo al proyecto es trabajo de una unit (claim, reserva y auditoría), no lo copies desde la sesión.`
       : "Es una respuesta de lectura: úsala como insumo; lo que cambie el proyecto lo hace una unit." } : {}),
-    ...(unconfined ? { note: `${agent.name} corrió sin aislamiento, con la autorización ${unconfined.question_id}: revisa que no cambió nada fuera de lo pedido.` } : {}),
-    ...(invocation.confinement === "instructed" ? { note: `${agent.name} no confina la escritura por sí mismo: se le instruyó; revisa que no cambió nada fuera de lo pedido.` } : {}),
+    ...(run.unconfined ? { note: `${agent.name} corrió sin aislamiento, con la autorización ${run.unconfined.question_id}: revisa que no cambió nada fuera de lo pedido.` } : {}),
+    ...(run.confinement === "instructed" ? { note: `${agent.name} no confina la escritura por sí mismo: se le instruyó; revisa que no cambió nada fuera de lo pedido.` } : {}),
   };
 }
