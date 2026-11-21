@@ -66,6 +66,17 @@ const DELEGATION_STATUS = {
   BLOCKED: { label: "Bloqueada", tone: "blocked", icon: "block" },
   FAILED: { label: "Fallida", tone: "blocked", icon: "alert" },
 };
+const EXTERNAL_RUN_STATUS = {
+  RUNNING: { label: "Corriendo", tone: "active", icon: "play" },
+  COMPLETED: { label: "Completado", tone: "done", icon: "check" },
+  EMPTY: { label: "Sin producir", tone: "waiting", icon: "alert" },
+  EXHAUSTED: { label: "Sin cupo", tone: "waiting", icon: "clock" },
+  AUTH: { label: "Sin sesión", tone: "blocked", icon: "alert" },
+  UNAVAILABLE: { label: "Servicio caído", tone: "waiting", icon: "alert" },
+  TIMED_OUT: { label: "Sin tiempo", tone: "waiting", icon: "clock" },
+  INTERRUPTED: { label: "Cortado", tone: "blocked", icon: "block" },
+  FAILED: { label: "Falló", tone: "blocked", icon: "block" },
+};
 const VERDICT = {
   PASS: { label: "PASS", tone: "done", icon: "check" },
   FAIL: { label: "FAIL", tone: "blocked", icon: "block" },

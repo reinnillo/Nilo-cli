@@ -49,6 +49,20 @@ function liveAgents(live, pending = []) {
     </div>`).join("")}</div>`;
 }
 
+/** Los runs de otro proveedor (W1, 21.5.0): vivos, sin entregar y los últimos, con el comando que los consulta. */
+function externalRuns(runs = []) {
+  if (!runs.length) return '<div class="empty">Ningún agente de otro proveedor ha corrido todavía</div>';
+  const rows = runs.map((run) => `<tr>
+      <td>${chip(EXTERNAL_RUN_STATUS, run.status, { spin: true })}${run.delivered === false && run.status !== "RUNNING" ? ' <span class="chip tone-waiting">Sin leer</span>' : ""}</td>
+      <td>${esc(run.provider)}</td>
+      <td class="mono">${run.unit ? `<a href="#/trabajo?unit=${encodeURIComponent(run.unit)}">${esc(run.unit)}</a>` : esc(run.initiative ?? "")}</td>
+      <td class="muted small">${run.status === "RUNNING" ? `latido hace ${esc(String(run.heartbeat_age_s ?? "—"))} s · ${esc(duration((run.elapsed_s ?? 0) * 1000))} de ${esc(String(run.timeout_minutes ?? "—"))} min` : timeTag(run.finished_at)}</td>
+      <td class="muted small">${plural((run.produced ?? []).length, "fichero", "ficheros")}</td>
+      <td><code>${esc(run.command)}</code></td>
+    </tr>`).join("");
+  return `<div class="table-scroll"><table class="table"><thead><tr><th>Estado</th><th>Proveedor</th><th>Para</th><th>Tiempo</th><th>Producido</th><th>Consultar</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
 function usage(metrics) {
   const rows = Object.entries(metrics.by_role ?? {}).map(([role, entry]) => ({ role, runs: entry.runs, tokens: tokenTotal(entry.tokens), avg: entry.avg_duration_ms }));
   if (!rows.length) return '<div class="empty">Sin métricas de subagentes todavía</div>';
@@ -88,6 +102,7 @@ const AgentsView = {
         <section class="card" data-section="agents now"><div class="card-head"><h2>Vivos ahora</h2></div>${liveAgents(agents.live, agents.pending_review)}</section>
         <section class="card" data-section="agents"><div class="card-head"><h2>Consumo por rol</h2></div>${usage(agents.metrics)}</section>
       </div>
+      <section class="card section" data-section="agents external"><div class="card-head"><h2>Agentes de otro proveedor</h2><span class="muted small">su estado sale del registro de cada run</span></div>${externalRuns(agents.external_runs)}</section>
       ${delegationList(agents.delegations)}`;
   },
 };

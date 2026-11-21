@@ -12,6 +12,7 @@ import { REPORT_FILE } from "#knowledge/exploration-report";
 import { memoryStatus } from "#knowledge/memory";
 import { loadOwnerProfile } from "#governance/owner-profile";
 import { allLiveSubagents } from "#runtime/live-subagents";
+import { externalRunSummary, listExternalRuns, undelivered } from "#agents/external-runs";
 import { summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { readBlockRecord, recordedBlocks } from "#work/block-record";
 import { PROJECT_GATE, answerCommand, humanGatePath, listHumanGates, readHumanGate } from "#work/human-gate";
@@ -124,7 +125,25 @@ async function auditRecords(root) {
   return records;
 }
 
-function agents(delegations, registry, metrics) {
+/** Cuántos runs externos ya entregados muestra la vista, los más recientes. */
+const RECENT_EXTERNAL_RUNS = 10;
+
+/**
+ * Los runs de agentes de otro proveedor (W1, 21.5.0), del registro y sin
+ * escribir nada: los vivos, los terminados cuyo informe no llegó a la sesión y
+ * los últimos entregados, cada uno con el comando que lo consulta.
+ */
+async function externalRuns(root) {
+  const runs = await listExternalRuns(root);
+  const live = runs.filter((run) => run.status === "RUNNING");
+  const pending = runs.filter(undelivered);
+  const recent = runs.filter((run) => run.status !== "RUNNING" && !undelivered(run)).slice(-RECENT_EXTERNAL_RUNS).reverse();
+  return Promise.all([...live, ...pending, ...recent].map(async (run) => ({ ...await externalRunSummary(root, run),
+    command: run.status === "RUNNING" ? `nilo external:status --run ${run.run_id} --wait` : `nilo external:status --run ${run.run_id}`,
+    source: `.Nilo/runtime/external/${run.run_id}/run.json` })));
+}
+
+function agents(delegations, registry, metrics, external = []) {
   // Una delegación PREPARED aún no tiene `dispatched_at` (C2, 21.0.0): se ordena por cuándo se preparó.
   const shown = delegations.map((delegation) => ({ id: delegation.delegation_id, role: delegation.to_role, agent_id: delegation.agent_id ?? null,
     unit: delegation.work_item_id ?? null, block: delegation.block ?? null, units: delegation.work_item_ids ?? [],
@@ -132,7 +151,7 @@ function agents(delegations, registry, metrics) {
     effort: delegation.effort ?? null, status: delegation.status, prepared_at: delegation.prepared_at ?? null, dispatched_at: delegation.dispatched_at ?? null,
     completed_at: delegation.completed_at ?? null }))
     .sort((left, right) => String(left.dispatched_at ?? left.prepared_at).localeCompare(String(right.dispatched_at ?? right.prepared_at)));
-  return { delegations: shown, live: registry.agents, pending_review: registry.pending_review, metrics: { total: metrics.total, by_role: metrics.by_role } };
+  return { delegations: shown, live: registry.agents, pending_review: registry.pending_review, external_runs: external, metrics: { total: metrics.total, by_role: metrics.by_role } };
 }
 
 /** Las preguntas pendientes con sus opciones y la fecha en que se abrieron, por initiative, con el comando que responde cada opción. */
@@ -169,6 +188,8 @@ export async function projectView(project = ".", { now = new Date() } = {}) {
     projectName(root), nextAction({ project: root }), initiativeTrees(root), listDelegations(root), allLiveSubagents(root),
     summarizeSubagentMetrics({ project: root }), auditRecords(root), gate(root), exploration(root), readDeployState(root), memoryStatus({ project: root }), loadOwnerProfile(root),
   ]);
+  // Después de next: es el primer lector que marca un run sin latido (K2), y la vista lo muestra ya cortado.
+  const external = await externalRuns(root);
   const workView = await work(root, tree, audits);
   const sections = {
     now: { owner: (({ name, email, phone, organization, role, location, timezone, links }) => ({ name, email, phone, organization, role, location, timezone, links }))(owner.effective), next: next.next ?? null, active: next.active ?? null, in_flight: next.in_flight ?? [], blockers: next.blockers ?? [],
@@ -176,7 +197,7 @@ export async function projectView(project = ".", { now = new Date() } = {}) {
         deploy: deploy.last?.status ?? (deploy.pending.length ? "PENDING" : null) } },
     flow: flow(workView, next.active),
     work: workView,
-    agents: agents(delegations, registry, metrics),
+    agents: agents(delegations, registry, metrics, external),
     audits,
     gate: gateView,
     exploration: explorationView,

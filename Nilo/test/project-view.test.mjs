@@ -8,6 +8,7 @@ import { exists, resolveProject } from "#core/paths";
 import { CODE_RUN_STATES, LEGAL_TRANSITIONS } from "#execution/code-run";
 import { snapshotPaths } from "#core/snapshot";
 import { listDelegations } from "#agents/delegation-store";
+import { writeExternalRun } from "#agents/external-runs";
 import { listHumanGates, readHumanGate } from "#work/human-gate";
 import { runCli } from "#cli/cli";
 import { listWorkItems } from "#work/work-items";
@@ -166,4 +167,29 @@ test("un proyecto recién explorado: los hallazgos por gravedad y la corrida, si
   assert.ok(view.exploration.findings.every((finding) => finding.title && finding.dimension));
   for (const finding of view.exploration.findings) assert.ok(await exists(join(root, finding.source)), finding.source);
   await agreesWithCommands(root, view);
+});
+
+test("los runs de otro proveedor salen junto a los subagentes: vivos, sin entregar y los últimos entregados, del registro y sin escribir nada (W1, 21.5.0)", async (t) => {
+  const root = await emptyProject(t);
+  const run = (run_id, fields) => writeExternalRun(root, { schema_version: "1.0.0", run_id, provider: "codex", initiative_id: "portada", access: "write",
+    started_at: "2026-11-20T10:00:00.000Z", out: `.Nilo/runtime/external/${run_id}/out`, produced: [], timeout_minutes: 30, delivered_at: null, ...fields });
+  await run("ext-v1-aaaaaa", { status: "COMPLETED", finished_at: "2026-11-20T10:05:00.000Z", delivered_at: "2026-11-20T10:06:00.000Z", produced: ["a.png"] });
+  await run("ext-v2-bbbbbb", { status: "EXHAUSTED", finished_at: "2026-11-20T10:07:00.000Z", work_item_id: "portada/U-000" });
+  await run("ext-v3-cccccc", { status: "RUNNING", started_at: new Date().toISOString(), heartbeat_at: new Date().toISOString() });
+  await run("ext-v4-dddddd", { status: "FAILED", finished_at: "2026-11-20T10:09:00.000Z", delivered_at: "2026-11-20T10:10:00.000Z" });
+  // Un run de antes de 21.5.0 no sabe si se entregó: va con los entregados.
+  await run("ext-v0-eeeeee", { status: "COMPLETED", finished_at: "2026-11-19T10:05:00.000Z", started_at: "2026-11-19T10:00:00.000Z", delivered_at: undefined });
+  const before = await footprint(root);
+  const view = await projectView(root);
+  assert.deepEqual(await footprint(root), before, "construir la vista no escribe");
+  const shown = view.agents.external_runs;
+  assert.deepEqual(shown.map((entry) => [entry.run, entry.status, entry.delivered ?? null]), [
+    ["ext-v3-cccccc", "RUNNING", false], ["ext-v2-bbbbbb", "EXHAUSTED", false],
+    ["ext-v4-dddddd", "FAILED", true], ["ext-v1-aaaaaa", "COMPLETED", true], ["ext-v0-eeeeee", "COMPLETED", null]]);
+  assert.equal(shown[0].command, "nilo external:status --run ext-v3-cccccc --wait");
+  assert.equal(typeof shown[0].heartbeat_age_s, "number");
+  assert.equal(shown[1].command, "nilo external:status --run ext-v2-bbbbbb");
+  assert.equal(shown[1].unit, "portada/U-000");
+  assert.deepEqual(shown[3].produced, ["a.png"]);
+  assert.equal(shown[3].source, ".Nilo/runtime/external/ext-v1-aaaaaa/run.json");
 });
