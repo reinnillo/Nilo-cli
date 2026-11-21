@@ -8,7 +8,7 @@ import { harnessPaths, resolveProject } from "#core/paths";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { declareSubagentCapability, startAgentSession } from "#agents/agents";
 import { externalInvocation, runExternalAgent } from "#agents/external-agents";
-import { externalNeedStep } from "#agents/external-need";
+import { externalNeedStep, unitRunsStep } from "#agents/external-need";
 import { readExternalRun, writeExternalRun } from "#agents/external-runs";
 import { providersDirectory } from "#agents/external-providers";
 import { AUTHORIZE, DENY, answerQuestions, ensureExternalConsent } from "#work/human-gate";
@@ -182,10 +182,10 @@ test("6: con el tope de intentos de la unit, nunca otro run: se trata como sin a
 test("un run vivo de la unit se espera, y una CLI que la última detección no encontró no se propone", async (t) => {
   const data = await project(t);
   await data.consent("codex");
-  await data.record("codex", "RUNNING", { heartbeat_at: new Date().toISOString() });
-  const running = await data.step();
+  const live = await data.record("codex", "RUNNING", { heartbeat_at: new Date().toISOString() });
+  const running = await unitRunsStep(data.root, { item: { id: data.unit } });
   assert.equal(running.state, "running");
-  assert.equal(running.step.command, "nilo external:list");
+  assert.equal(running.step.command, `nilo external:status --run ${live.run_id} --wait`);
   await rm(join(data.root, ".Nilo", "runtime", "external"), { recursive: true, force: true });
   // external:run deja dicho que la CLI no está; next no la vuelve a proponer.
   const missing = { ...data.env, PATH: data.env.PATH.split(process.platform === "win32" ? ";" : ":").slice(1).join(process.platform === "win32" ? ";" : ":") };

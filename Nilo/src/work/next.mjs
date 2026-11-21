@@ -39,8 +39,8 @@ import { gitIdentityBlockers } from "#install/git-identity";
 import { contextVerdict, measureSessionContext } from "#agents/session-context";
 import { agentIntegrationStatus } from "#agents/hooks";
 import { openView } from "#runtime/view-registry";
-import { externalInput, externalNeedStep, recordProceedingWithout } from "#agents/external-need";
-import { markStaleRuns } from "#agents/external-runs";
+import { externalInput, externalNeedStep, recordProceedingWithout, unitRunsStep } from "#agents/external-need";
+import { externalRunSummary, listExternalRuns, markStaleRuns, undelivered } from "#agents/external-runs";
 import { activePauses, describePause } from "#agents/external-providers";
 import { EXTERNAL_AGENTS } from "#agents/external-agents";
 
@@ -1016,7 +1016,21 @@ async function inFlight(root, open, { claims, agents, initiativeOf, blockStates 
     blocks.push(pruneEmpty({ block: ref, delivered: state.awaiting, working: state.working, ready: state.ready,
       holder: blockHolder(claims, agents.delegations, ref) }));
   }
-  return pruneEmpty({ in_flight: units, blocks });
+  return pruneEmpty({ in_flight: units, blocks, external_runs: await externalRunsInFlight(root) });
+}
+
+/**
+ * Los runs externos en curso o sin entregar (N1, 21.5.0), con unit o sólo con
+ * initiative, leídos del registro: los vivos con su latido y cómo esperarlos,
+ * y los terminados cuyo informe no llegó a la sesión con cómo leerlo.
+ */
+async function externalRunsInFlight(root) {
+  const runs = (await listExternalRuns(root)).filter((run) => run.status === "RUNNING" || undelivered(run));
+  return Promise.all(runs.map(async (run) => {
+    const { run: id, unit, initiative, provider, status, heartbeat_age_s, elapsed_s, timeout_minutes, produced } = await externalRunSummary(root, run);
+    return pruneEmpty({ run: id, unit, initiative, provider, status, heartbeat_age_s, elapsed_s, timeout_minutes, produced,
+      command: status === "RUNNING" ? `nilo external:status --run ${id} --wait` : `nilo external:status --run ${id}` });
+  }));
 }
 
 /** Cuántas rutas sin dueño lista `next`; el total va aparte. */
@@ -1116,7 +1130,8 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   const orchestrator = latestOrchestratorSession(agents.sessions);
   const external = new Map();
   for (const item of startable) {
-    const need = await externalNeedStep(root, { item, initiative: initiativeOf.get(item.id), sessionProvider: orchestrator?.provider ?? null,
+    // Primero lo que dice el registro de runs (N1, 21.5.0), con o sin needs_external; después, el run que falta.
+    const need = await unitRunsStep(root, { item }) ?? await externalNeedStep(root, { item, initiative: initiativeOf.get(item.id), sessionProvider: orchestrator?.provider ?? null,
       sessionId: orchestrator?.session_id ?? null });
     // Sin nadie que dé un insumo que no es required (K4): el rol sigue sin él y la decisión queda en la unit.
     if (need?.state === "without") await recordProceedingWithout(root, item.id, need.record);
@@ -1256,8 +1271,8 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     ...(gates.pending ? { human_gate: { pending: gates.pending, initiatives: gates.initiatives.map((entry) => entry.initiative_id),
       command: "nilo human-gate:list", guide: "human-gate" } } : {}),
     ...(restructure.length ? { restructure } : {}),
-    ...(external.size ? { external_needs: [...external].map(([unit, need]) => pruneEmpty({ unit, state: need.state, provider: need.provider,
-      questions: need.questions, why: need.why ?? need.step?.why, guide: "external-agents" })) } : {}),
+    ...(external.size ? { external_needs: [...external].map(([unit, need]) => pruneEmpty({ unit, state: need.state, provider: need.provider, run: need.run,
+      questions: need.questions, why: need.why ?? need.step?.why, command: need.step?.command, guide: "external-agents" })) } : {}),
     ...await externalPausesPayload(root),
     ...(interruptedRuns.length ? { external_interrupted: interruptedRuns.map((run) => pruneEmpty({ run: run.run_id, provider: run.provider,
       unit: run.work_item_id, orphan_pid: run.interrupted.orphan_pid })) } : {}),
@@ -1286,7 +1301,7 @@ async function externalPausesPayload(root) {
  * proveedor), los que la dejan esperando sola (un run vivo, nadie que dé un
  * insumo required) y `without`, que no la retiene.
  */
-const EXTERNAL_ACTIONS = new Set(["run", "resume", "alternative"]);
+const EXTERNAL_ACTIONS = new Set(["run", "resume", "alternative", "review"]);
 const EXTERNAL_WAITING = new Set(["running", "wait"]);
 const externalStepOf = (need) => (need && need.state !== "without" ? need.step ?? null : null);
 

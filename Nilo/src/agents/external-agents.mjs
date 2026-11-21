@@ -704,7 +704,7 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
     return { run_id: runId, status: "RUNNING", provider, initiative_id: initiative, ...(unit ? { work_item_id: unit.id } : {}), ...(previous ? { resumed_from: previous.run_id } : {}),
       run: relativeToRoot(root, externalRunPath(root, runId)), status_command: `nilo external:status --run ${runId} --wait`,
       why: `${agent.name} corre con su propio supervisor, desacoplado de este proceso: el run sigue aunque se cierre quien lo lanzó. `
-        + "Su estado está en su registro: consúltalo con status_command, no por la tabla de procesos (un pid se reutiliza y un pgrep coincide consigo mismo); next lo lista en in_flight y te avisa cuando termine." };
+        + "Su estado está en su registro: consúltalo con status_command, no por la tabla de procesos (un pid se reutiliza y un pgrep coincide consigo mismo); next lo lista en external_runs y el contexto de la sesión avisa cuando termine." };
   }
   return deliverExternalRun(root, await waitExternalRun(root, runId, { detectedBy: "external:run" }));
 }

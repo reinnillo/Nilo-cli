@@ -3,8 +3,40 @@ import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { CUT_ENDINGS, EXTERNAL_AGENTS, providerHas, providersWith } from "#agents/external-agents";
 import { capabilityAccess } from "#agents/external-capabilities";
 import { awaitingFix } from "#agents/external-confinement";
-import { listExternalRuns } from "#agents/external-runs";
+import { listExternalRuns, undelivered } from "#agents/external-runs";
 import { describePause, externalSettings, providerPause, readProviderState } from "#agents/external-providers";
+
+/**
+ * Lo que el registro de runs dice de una unit (N1, 21.5.0), tenga o no
+ * `needs_external`: hasta 21.4.0 `next` sólo veía el run de una unit que lo
+ * declaraba, y uno lanzado con `--task-file` para otra no existía para él (#99).
+ * Va antes que `externalNeedStep`, que sólo decide el run que falta:
+ *
+ * - `running`: un run de la unit sigue vivo (su latido lo dice); la unit espera
+ *   en vez de delegarse, con el paso que espera su final leyendo el registro.
+ * - `review`: el último run terminado no entregó su informe a la sesión; leerlo
+ *   es el paso antes de delegar su rol, y lo entrega.
+ *
+ * null si el registro no pide nada. No arranca nada ni mira procesos.
+ */
+export async function unitRunsStep(root, { item }) {
+  const runs = await listExternalRuns(root, { unit: item.id });
+  const live = runs.find((run) => run.status === "RUNNING");
+  if (live) {
+    const name = EXTERNAL_AGENTS[live.provider]?.name ?? live.provider;
+    return { state: "running", provider: live.provider, run: live.run_id, why: `${item.id} espera el run ${live.run_id} de ${name}, que sigue vivo`,
+      step: { do: `Esperar el run externo de ${item.id}`, command: `nilo external:status --run ${live.run_id} --wait`,
+        why: `el run ${live.run_id} sigue vivo (latido ${live.heartbeat_at ?? live.started_at}): su final lo escribe su supervisor en el registro; `
+          + "no lo compruebes por la tabla de procesos" } };
+  }
+  const pending = runs.filter(undelivered).at(-1);
+  if (!pending) return null;
+  const name = EXTERNAL_AGENTS[pending.provider]?.name ?? pending.provider;
+  return { state: "review", provider: pending.provider, run: pending.run_id,
+    why: `el run ${pending.run_id} de ${name} terminó ${pending.status} y su informe no llegó a la sesión`,
+    step: { do: `Revisar el run de ${name} que terminó para ${item.id}`, command: `nilo external:status --run ${pending.run_id}`,
+      why: `el run ${pending.run_id} terminó ${pending.status} y nadie leyó su informe: léelo antes de delegar el rol de ${item.id}; al leerlo queda entregado` } };
+}
 
 /**
  * Lo que `next` hace con una unit que necesita otro proveedor (W2 y K4,
@@ -18,8 +50,8 @@ import { describePause, externalSettings, providerPause, readProviderState } fro
  * si la última detección no lo encontró). Devuelve null si la unit sigue por
  * su camino normal, o uno de estos estados, en este orden:
  *
- * 1. (null) hay un run completado: se delega el rol con el insumo.
- *    `running`: hay un run vivo de la unit; se espera a que termine.
+ * 1. (null) hay un run completado: se delega el rol con el insumo. Un run vivo
+ *    o sin entregar lo decide antes `unitRunsStep`.
  * 2. `resume`: el último run se cortó a medio trabajo, guardó la sesión del
  *    proveedor y ese proveedor está disponible: `external:run --resume`.
  *    `run`: el proveedor que toca está disponible; se lanza (de nuevo, si el
@@ -43,11 +75,6 @@ export async function externalNeedStep(root, { item, initiative, sessionProvider
   const runs = await listExternalRuns(root, { unit: item.id });
   if (runs.some((run) => run.status === "COMPLETED")) return null;
   const session = sessionId ?? "SESSION";
-  const live = runs.find((run) => run.status === "RUNNING");
-  if (live) {
-    return { state: "running", provider: live.provider, why: `${item.id} espera el run ${live.run_id} de ${EXTERNAL_AGENTS[live.provider].name}, que sigue vivo`,
-      step: { do: `Esperar el run externo de ${item.id}`, command: "nilo external:list", why: `el run ${live.run_id} sigue vivo (latido ${live.heartbeat_at ?? live.started_at}); su final lo dice el run` } };
-  }
   const { max_attempts: cap } = await externalSettings(root);
   if (runs.length >= cap) {
     return withoutAlternative(root, item, need, session, `${item.id} ya lleva ${runs.length} intentos externos (el tope es ${cap}, external.max_attempts) y ninguno completó`);
