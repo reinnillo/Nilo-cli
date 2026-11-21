@@ -40,7 +40,7 @@ import { contextVerdict, measureSessionContext } from "#agents/session-context";
 import { agentIntegrationStatus } from "#agents/hooks";
 import { openView } from "#runtime/view-registry";
 import { externalInput, externalNeedStep, recordProceedingWithout, unitRunsStep } from "#agents/external-need";
-import { externalRunSummary, listExternalRuns, markStaleRuns, undelivered } from "#agents/external-runs";
+import { announceFinishedRuns, externalRunSummary, listExternalRuns, markStaleRuns, undelivered } from "#agents/external-runs";
 import { activePauses, describePause } from "#agents/external-providers";
 import { EXTERNAL_AGENTS } from "#agents/external-agents";
 
@@ -1274,6 +1274,8 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     ...(external.size ? { external_needs: [...external].map(([unit, need]) => pruneEmpty({ unit, state: need.state, provider: need.provider, run: need.run,
       questions: need.questions, why: need.why ?? need.step?.why, command: need.step?.command, guide: "external-agents" })) } : {}),
     ...await externalPausesPayload(root),
+    // El final de un run llega a la sesión del orchestrator una vez (T1, 21.5.0): el hook de contexto inyecta este next.
+    ...(orchestrator ? await externalFinishedPayload(root) : {}),
     ...(interruptedRuns.length ? { external_interrupted: interruptedRuns.map((run) => pruneEmpty({ run: run.run_id, provider: run.provider,
       unit: run.work_item_id, orphan_pid: run.interrupted.orphan_pid })) } : {}),
     ...explorationPayload(exploration),
@@ -1282,6 +1284,19 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     ...await openViewUrl(root),
     session: contextVerdict(context),
     ...await write() };
+}
+
+/**
+ * Los runs que terminaron sin que su informe llegara a la sesión y que aún no
+ * se le nombraron (T1, 21.5.0): se nombran una vez, con su estado y el comando
+ * que entrega su informe. Mientras no se lea, sigue en `external_runs`.
+ */
+async function externalFinishedPayload(root) {
+  const runs = await announceFinishedRuns(root);
+  if (!runs.length) return {};
+  return { external_finished: runs.map((run) => pruneEmpty({ run: run.run_id, unit: run.work_item_id, initiative: run.initiative_id, provider: run.provider,
+    status: run.status, command: `nilo external:status --run ${run.run_id}`,
+    why: `el run de ${EXTERNAL_AGENTS[run.provider]?.name ?? run.provider} terminó ${run.status} y su informe no llegó a la sesión: léelo con command antes de seguir con lo que dependa de él` })) };
 }
 
 /**

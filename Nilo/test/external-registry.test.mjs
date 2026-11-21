@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -119,4 +120,43 @@ test("toda forma de lanzar y todo final: el run está en external_runs, su unit 
       assert.equal((payload.external_needs ?? []).some((entry) => entry.state === "review" || entry.run === run_id), false, label);
     }
   }
+});
+
+/** El hook de contexto ejecutado como Claude Code: devuelve el contexto que inyecta. */
+function contextHook(root, event) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(process.execPath, [join(root, ".Nilo", "hooks", "claude-context-hook.mjs")], { cwd: root }, (error, stdout) => {
+      if (error) reject(error); else resolve(JSON.parse(stdout).hookSpecificOutput.additionalContext);
+    });
+    child.stdin.end(JSON.stringify({ cwd: root, session_id: "S-claude", hook_event_name: event }));
+  });
+}
+
+test("el final de un run llega a la sesión del orchestrator una vez: SessionStart o UserPromptSubmit lo nombran y no se repite; uno entregado no aparece (T1)", async (t) => {
+  const data = await project(t);
+  const record = (run_id, fields) => writeExternalRun(data.root, { schema_version: "1.0.0", run_id, provider: "codex", initiative_id: "portada", access: "read",
+    status: "COMPLETED", started_at: "2026-11-20T10:00:00.000Z", finished_at: "2026-11-20T10:02:00.000Z", out: `.Nilo/runtime/external/${run_id}/out`, produced: [],
+    confinement: "enforced", consent: { question_id: "Q-001" }, delivered_at: null, ...fields });
+  await record("ext-t1-aaaaaa", { work_item_id: data.plain });
+  await record("ext-t2-bbbbbb", { delivered_at: "2026-11-20T10:03:00.000Z" });
+
+  // Quien no es la sesión del orchestrator (la vista, un subagente) no se lleva el aviso.
+  assert.equal((await nextAction({ project: data.root })).external_finished, undefined);
+
+  const opened = await contextHook(data.root, "SessionStart");
+  const named = (context) => JSON.parse(context.slice(context.indexOf("{"), context.lastIndexOf("}") + 1)).external_finished ?? [];
+  assert.deepEqual(named(opened).map((entry) => [entry.run, entry.unit, entry.status, entry.command]),
+    [["ext-t1-aaaaaa", data.plain, "COMPLETED", "nilo external:status --run ext-t1-aaaaaa"]], "se nombra el terminado sin entregar, no el entregado");
+  assert.match(opened, /ext-t1-aaaaaa/);
+  assert.doesNotMatch(opened, /ext-t2-bbbbbb/);
+
+  const turn = await contextHook(data.root, "UserPromptSubmit");
+  assert.doesNotMatch(turn, /external_finished/, "no se repite");
+
+  // Uno que termina después se nombra en el turno siguiente.
+  await record("ext-t3-cccccc", { status: "EXHAUSTED" });
+  const later = await contextHook(data.root, "UserPromptSubmit");
+  assert.deepEqual(named(later).map((entry) => [entry.run, entry.status]), [["ext-t3-cccccc", "EXHAUSTED"]]);
+  // Sigue sin entregar hasta que se lee: next lo mantiene en external_runs.
+  assert.deepEqual((await data.step()).external_runs.map((entry) => entry.run), ["ext-t1-aaaaaa", "ext-t3-cccccc"]);
 });

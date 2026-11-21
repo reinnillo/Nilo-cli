@@ -117,6 +117,18 @@ export async function producedFiles(root, out) {
  */
 export const undelivered = (run) => run.status !== "RUNNING" && run.delivered_at === null;
 
+/**
+ * Los runs terminados sin entregar que todavía no se nombraron a la sesión
+ * (T1, 21.5.0), anotados como nombrados (`announced_at`): el contexto de la
+ * sesión avisa una vez de cada uno. Sigue sin entregar hasta que alguien lea su
+ * informe; el aviso sólo no se repite.
+ */
+export async function announceFinishedRuns(root, { now = Date.now() } = {}) {
+  const fresh = (await listExternalRuns(root)).filter((run) => undelivered(run) && !run.announced_at);
+  const at = new Date(now).toISOString();
+  return Promise.all(fresh.map((run) => writeExternalRun(root, { ...run, announced_at: at })));
+}
+
 const seconds = (from, to) => (Number.isFinite(Date.parse(from)) ? Math.max(0, Math.round((to - Date.parse(from)) / 1000)) : null);
 
 /**
