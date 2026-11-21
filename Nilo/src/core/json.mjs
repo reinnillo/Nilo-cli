@@ -23,6 +23,29 @@ export async function writeJsonAtomic(path, value) {
   await writeTextAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
+/**
+ * Reemplazar un fichero en Windows falla con EPERM, EACCES o EBUSY mientras
+ * otro proceso lo tiene abierto, aunque sólo lo esté leyendo: MoveFileEx no
+ * reemplaza un destino con handles abiertos. Es la plataforma, no un fallo de
+ * la escritura: la lectura dura milisegundos. Se reintenta con un tope
+ * (`REPLACE_ATTEMPTS`, unos 2 s en total) y, pasado, el error sale. En POSIX el
+ * rename reemplaza aunque haya lectores y no se reintenta nada.
+ */
+const REPLACE_BUSY = new Set(["EPERM", "EACCES", "EBUSY"]);
+const REPLACE_ATTEMPTS = 20;
+
+async function replaceFile(from, to) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (error) {
+      if (process.platform !== "win32" || !REPLACE_BUSY.has(error.code) || attempt >= REPLACE_ATTEMPTS) throw error;
+      await new Promise((done) => setTimeout(done, 10 * attempt));
+    }
+  }
+}
+
 export async function writeTextAtomic(path, text) {
   await mkdir(dirname(path), { recursive: true });
   const temporary = `${path}.nilo-${randomUUID()}.tmp`;
@@ -33,7 +56,7 @@ export async function writeTextAtomic(path, text) {
     await handle.sync();
     await handle.close();
     handle = undefined;
-    await rename(temporary, path);
+    await replaceFile(temporary, path);
   } finally {
     if (handle) await handle.close();
     await rm(temporary, { force: true });
