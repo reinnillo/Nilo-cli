@@ -9,7 +9,7 @@ flujo está, qué pasó y qué espera de él, sin leer ficheros. Tú sigues trab
 - `--no-open` no abre el navegador (un servidor sin escritorio) y `--port N` fija el puerto. Sólo escucha en
   127.0.0.1 y sólo sirve lecturas: la página no cambia nada del proyecto.
 - Las secciones: «Ahora» (el paso actual, el siguiente y lo que bloquea), «Trabajo» (el árbol con su avance y el
-  ciclo de cada unit), «Agentes» (cada delegación en el tiempo), «Actividad», «Decisiones» (las preguntas del
+  ciclo de cada unit), «Agentes» (cada delegación en el tiempo y los runs de otro proveedor), «Actividad», «Decisiones» (las preguntas del
   Human-Gate con el comando de cada opción, los hallazgos y la memoria) y «Ficheros».
 - Para compartirla sin el repo: `nilo view --export FILE` deja un solo HTML con el estado de ese momento. Lleva
   lo que se ve en la página, sin ficheros sensibles y con los secretos redactados; aun así, revisa a quién se lo

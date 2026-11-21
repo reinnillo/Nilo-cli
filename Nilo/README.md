@@ -122,7 +122,9 @@ el Opus queda para juzgar, diagnosticar y diseñar.
   declara lo que necesita de otro proveedor (`needs_external`), el permiso se pide al planificarla y `next` propone
   el run antes de delegar su rol. Si ese proveedor se corta a medio trabajo (cupo agotado, sesión cerrada, proceso
   muerto), el run dice por qué, el proveedor queda en pausa y `next` reanuda su sesión, pasa a otro proveedor,
-  hace esperar sólo esa unit o sigue sin el insumo, siempre con tope.
+  hace esperar sólo esa unit o sigue sin el insumo, siempre con tope. Desde 21.5.0 cada run vive con su propio
+  supervisor, desacoplado de quien lo lanzó: `--background` no bloquea la sesión, `nilo external:status` dice en
+  qué está, `next` lo ve aunque la unit no lo declare y su final llega a la sesión.
 - **Sin rituales**: el hook de SessionStart abre la sesión del orchestrator, `init` y `upgrade` instalan los
   perfiles nativos `nilo-<rol>` de Claude Code, y en Claude Code un hook completa las credenciales (`--agent-id`,
   `--claim-id`, `--delegation-id`) de cada comando de Nilo desde el claim de quien llama, y el `--session-id` de la
@@ -406,6 +408,14 @@ Ubuntu 23.10 en adelante es un perfil de AppArmor sólo para bubblewrap: Nilo lo
 quien administra la máquina, cómo deshacerlo y el riesgo de cada salida. El rechazo del run, la pregunta del
 Human-Gate y `next` lo recomiendan antes que trabajar sin aislamiento. No autorizar es esperar a ese arreglo, y
 `nilo external:list` lo vuelve a observar. `upgrade --apply` instala las guías nuevas.
+
+21.5.0 hace que un run de otro proveedor no dependa de quien lo lanzó (#99). Corre con su propio supervisor, así
+que sigue aunque se cierre la herramienta que lo lanzó, y su final queda en su registro. `external:run
+--background` devuelve el run al instante y `nilo external:status` dice en qué está, sin mirar la tabla de
+procesos. `next` ve los runs aunque la unit no declare `needs_external`: la unit espera mientras su run vive y, al
+terminar, propone leer su informe antes de delegar su rol. El contexto de la sesión avisa una vez de cada run que
+termina, y `nilo view` los muestra junto a los subagentes. `upgrade --apply` instala el prompt del orchestrator y
+la guía nueva.
 
 ## Distribución privada y actualizaciones
 

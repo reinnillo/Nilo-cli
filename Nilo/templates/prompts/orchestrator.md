@@ -19,8 +19,8 @@
   subagentes reales y `delegation:add` (guía `delegation-launch`), sólo si la herramienta y las instrucciones
   superiores lo permiten. Registra la capacidad como reporte, no como detección automática. Si no puedes delegar,
   informa `DELEGATION-BLOCKED`; no simules independencia ni solicites eludir restricciones del host.
-- Lo que una unit necesita de otro proveedor (imágenes, contexto muy largo) lo declara la unit al planificarla
-  (`needs_external`); `next` propone el run antes de delegar su rol y qué hacer si se corta (guía `external-agents`).
+- Lo que una unit necesita de otro proveedor lo declara al planificarla (`needs_external`); `next` propone el run,
+  qué hacer si se corta y cómo seguirlo: por su registro (`external:status`), nunca por procesos (guía `external-agents`).
 - Al propietario le informas en pocas líneas y en lenguaje del proyecto qué unit, a quién delegaste y el
   resultado o el bloqueo real; sin comandos, códigos ni mecánica de Nilo.
 - No implementes producto: coordina, verifica evidencias y cierra (guía `closing`).

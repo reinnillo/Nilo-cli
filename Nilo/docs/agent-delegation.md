@@ -331,8 +331,8 @@ cualquier final se reducía al código de salida. Los dueños, por pregunta:
   patrones del catálogo (`endings`, con `verified`). Un mensaje desconocido es
   `FAILED`.
 - **¿Sigue vivo?** `src/agents/external-runs.mjs`: el almacén de runs, el
-  latido y `markStaleRuns`, que llaman `next`, `external:list` y
-  `external:run`.
+  latido y `markStaleRuns`, que llaman `next`, `external:list`,
+  `external:run` y `external:status`.
 - **¿Se puede lanzar ese proveedor?** `src/agents/external-providers.mjs`: su
   pausa, si la última detección lo encontró y su aislamiento observado
   (`.Nilo/runtime/external/providers/`, sólo de la CLI).
@@ -345,7 +345,7 @@ cualquier final se reducía al código de salida. Los dueños, por pregunta:
 | `AUTH` | la sesión de la cuenta en la CLI no está iniciada o caducó | pausa sin plazo hasta que una detección la ve iniciada; lo hace el propietario |
 | `UNAVAILABLE` | la CLI no arrancó o el servicio no respondió | se reanuda o se relanza, dentro del tope |
 | `TIMED_OUT` | Nilo lo detuvo al cumplirse `--timeout-min` | se reanuda, dentro del tope |
-| `INTERRUPTED` | murió quien lo lanzó: señal (registrada por el runner) o sin latido (la marca el lector, con `orphan_pid`) | se reanuda, dentro del tope |
+| `INTERRUPTED` | murió su supervisor: señal (la registra él) o sin latido (la marca el lector, con `orphan_pid`) | se reanuda, dentro del tope |
 | `FAILED` | cualquier otro error | se relanza de cero con los borradores en la tarea |
 
 Lo que deja un run que no terminó bien es `partial`. «Se reanuda» exige la
@@ -396,6 +396,52 @@ sobrescribirlo. El rechazo del run, la pregunta del Human-Gate (en palabras
 corrientes) y `next` recomiendan ese arreglo antes que correr sin aislamiento.
 La causa queda en el estado del proveedor (`confinement_cause`), así que `next`
 la dice sin arrancar nada.
+
+### Un run vive con su supervisor y se sigue por su registro (21.5.0, #99)
+
+Hasta 21.4.0 el proceso que lanzaba un run era a la vez quien lo supervisaba y
+el único canal de su resultado (su stdout). Para no bloquear, la sesión lo
+lanzaba con la herramienta de segundo plano del host: si esa herramienta lo
+cerraba, el run moría con él, y su final sólo lo veía quien leyera ese stdout.
+`next` veía el run de una unit que lo declaraba (`needs_external`), no el de
+otra. En #99 un `pgrep -f` que coincidió con su propia línea de comandos dio por
+vivo dos horas un run terminado.
+
+- **Supervisor.** `external:run` hace en primer plano todo lo que puede
+  rechazar (permiso, pausa, aislamiento, run vivo duplicado), escribe el run
+  `RUNNING` y arranca `nilo external:supervise --run RUN` fuera del árbol de
+  quien llama: un proceso intermedio lo lanza desacoplado y sale, así que ni
+  matar el árbol de quien lanzó (`taskkill /T`) ni su grupo de procesos lo
+  alcanzan. El supervisor se nombra en `runner`, late, corre la CLI con su
+  límite y cierra el run (`closeExternalRun`); su stderr va a
+  `supervisor.log`. El informe sale sólo del registro (`externalRunReport`).
+- **Esperar.** Sin `--background`, `external:run` espera leyendo el registro y
+  devuelve el mismo informe que antes. Con `--background` devuelve `run_id` y
+  `status_command` al instante. `external:status --run RUN [--wait]` dice el
+  estado (latido, tiempo corrido, límite, lo producido) o el informe del run
+  terminado; `--id` y `--initiative` listan los resúmenes.
+- **Entregado.** Un run nace con `delivered_at: null` y lo fija la respuesta que
+  lleva su informe. Un run anterior a 21.5.0 no tiene el campo: su informe viajó
+  por el stdout de quien lo lanzó.
+- **`next`.** `unitRunsStep` (`src/agents/external-need.mjs`) lee el registro
+  de toda unit, con o sin `needs_external`, antes que `externalNeedStep`: con
+  un run vivo la unit espera (`external:status --run RUN --wait`); con uno
+  terminado sin entregar, el paso es leerlo antes de delegar su rol.
+  `external_runs` lista los vivos y los sin entregar, también los de sólo una
+  initiative.
+- **Aviso.** La primera vez que `next` corre con la sesión del orchestrator
+  tras el final de un run sin entregar, lo nombra en `external_finished` y anota
+  `announced_at`: el hook de contexto de Claude Code lo inyecta al abrir sesión o
+  en el turno siguiente. En Codex, sin ese hook, lo trae el `next` del
+  orchestrator. La vista y los subagentes no consumen el aviso.
+- **Escritura entre procesos.** En Windows, reemplazar un fichero que otro
+  proceso lee falla con EPERM mientras dura la lectura: `writeTextAtomic`
+  reintenta ese reemplazo con un tope de unos 2 s y, pasado, da el error.
+- **Riesgos que quedan.** En Windows, un proceso huérfano conserva el pid de su
+  padre muerto: un `taskkill /T` sobre un pid reutilizado podría alcanzarlo. Si
+  el host termina con un job de Windows que mata a sus miembros, el supervisor
+  muere con él; en los dos casos el latido lo marca `INTERRUPTED` y el run se
+  reanuda.
 
 ## Compatibilidad por host
 

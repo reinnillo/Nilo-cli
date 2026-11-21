@@ -23,18 +23,37 @@ sólo con su permiso, y ese permiso vale para una initiative.
 - Un encargo suelto, sin unit: `nilo external:run --session-id ID --initiative ID --provider PROVEEDOR
   (--task TEXTO | --task-file FICHERO) [--write]`.
 
+## Lanzar sin bloquearte y seguir el run
+
+- Cada run corre con su propio supervisor, desacoplado de quien lo lanzó: si tu herramienta de segundo plano se
+  cierra o mata a `external:run`, el run sigue y su final queda en su registro.
+- Sin `--background`, `external:run` espera ese final leyendo el registro y devuelve el informe. Para no
+  bloquear la sesión, añade `--background`: devuelve `run_id` y `status_command` al instante. No hace falta
+  lanzarlo con la herramienta de segundo plano del host.
+- En qué está un run lo dice `nilo external:status --run RUN`: estado, latido, tiempo corrido, límite y lo
+  producido hasta ahora; `--wait` espera su final sin ser el run. `--id UNIT` o `--initiative ID` listan sus runs.
+- **No compruebes un run por la tabla de procesos** (`pgrep`, `ps`, `tasklist`): un pid se reutiliza y un
+  `pgrep -f` coincide con su propia línea de comandos, y un run terminado parecería vivo durante horas. La verdad
+  es el registro.
+- `next` lee los runs del registro, declare o no la unit `needs_external`: `external_runs` lista los vivos y los
+  terminados sin leer, una unit con un run vivo espera en vez de delegarse, y un run terminado cuyo informe no te
+  llegó da el paso de leerlo (`nilo external:status --run RUN`) antes de delegar el rol. El contexto de la sesión
+  te avisa una vez de cada run que termina (`external_finished`).
+- Leer el informe (`external:status --run` sobre un run terminado, o `external:run` sin `--background`) lo deja
+  entregado: deja de pedirse.
+
 ## Cómo terminó: lee siempre el run
 
 - `last_message` es su informe. `COMPLETED` dice que la CLI terminó, no que la tarea saliera: el mensaje puede decir
   que no pudo. Un `--write` que termina sin dejar nada en `out/` es `EMPTY`.
 - Si se cortó, el run dice por qué, desde la salida estructurada de la CLI: `EXHAUSTED` (agotó el cupo de la
   cuenta; con `resets_at` si lo dijo), `AUTH` (su sesión en la máquina no está iniciada o caducó), `UNAVAILABLE` (no
-  arrancó o el servicio no respondió), `TIMED_OUT` (`--timeout-min`, 30 por defecto) o `INTERRUPTED` (murió quien
-  lo lanzó). `FAILED` es cualquier otro error. Lo que dejó un run que no terminó bien sale `partial`: es un borrador.
+  arrancó o el servicio no respondió), `TIMED_OUT` (`--timeout-min`, 30 por defecto) o `INTERRUPTED` (murió su
+  supervisor, por ejemplo con un reinicio de la máquina). `FAILED` es cualquier otro error. Lo que dejó un run que no terminó bien sale `partial`: es un borrador.
 - `EXHAUSTED` y `AUTH` dejan al proveedor en pausa: nadie lo lanza hasta que vuelva su cupo (o, sin hora, durante
   `external.pause_minutes`) o hasta que el propietario inicie su sesión (`codex login`, `claude auth login`); Nilo lo
   comprueba solo. `external:run` lo rechaza con `EXTERNAL-PROVIDER-PAUSED` y `next` lo dice en `external_paused`.
-- Un run cuyo proceso murió sin poder registrarlo lo marca `INTERRUPTED` el primer lector; si quedó su CLI viva, su
+- Un run cuyo supervisor murió sin poder registrarlo (deja de latir) lo marca `INTERRUPTED` el primer lector; si quedó su CLI viva, su
   pid sale como `orphan_pid`. Nilo no mata un pid a ciegas.
 
 ## Qué hace `next` con un corte
