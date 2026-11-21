@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { readJson } from "#core/json";
 import { cliInputPath, exists, resolveProject } from "#core/paths";
 import { agentPaths } from "#agents/delegation-store";
-import { HEARTBEAT_MS, externalRunDirectory, externalRunPath, externalRunsDirectory, listExternalRuns, markStaleRuns, newExternalRunId, producedFiles, readExternalRun, writeExternalRun } from "#agents/external-runs";
+import { HEARTBEAT_MS, externalRunDirectory, externalRunPath, externalRunsDirectory, externalRunSummary, listExternalRuns, markStaleRuns, newExternalRunId, producedFiles, readExternalRun, undelivered, writeExternalRun } from "#agents/external-runs";
 import { awaitingFix, confinementRemedy, diagnoseConfinement, systemHost } from "#agents/external-confinement";
 import { sessionInitiative } from "#agents/agents";
 import { EXTERNAL_ENV, EXTERNAL_MARKER } from "#agents/roles";
@@ -779,6 +779,37 @@ export async function waitExternalRun(root, runId, { detectedBy, intervalMs = WA
 export async function deliverExternalRun(root, run) {
   const delivered = run.delivered_at === null ? await writeExternalRun(root, { ...run, delivered_at: new Date().toISOString() }) : run;
   return externalRunReport(root, delivered);
+}
+
+/**
+ * `nilo external:status` (V1, 21.5.0): en qué está un run, leído de su
+ * registro y no de la tabla de procesos. Con `--run`, el run vivo con su latido
+ * y su límite, o el informe del terminado, que así queda entregado; con `--id`
+ * o `--initiative` (o sin filtro), el resumen de cada run. `--wait` espera a un
+ * estado final sin ser el run: si quien espera muere, el run sigue.
+ */
+export async function externalRunStatus({ project = ".", run: runId, id, initiative, wait = false } = {}) {
+  const root = await resolveProject(project);
+  if ([runId, id, initiative].filter((value) => value !== undefined).length > 1) {
+    throw new Error("EXTERNAL-STATUS-FILTER: --run, --id o --initiative, sólo uno");
+  }
+  const detectedBy = "external:status";
+  if (runId !== undefined) {
+    await markStaleRuns(root, { detectedBy });
+    const run = wait ? await waitExternalRun(root, runId, { detectedBy }) : await readExternalRun(root, runId);
+    if (run.status !== "RUNNING") return deliverExternalRun(root, run);
+    return { ...await externalRunSummary(root, run), heartbeat_at: run.heartbeat_at ?? null, runner: run.runner ?? null,
+      status_command: `nilo external:status --run ${run.run_id} --wait`,
+      why: "sigue vivo: lo dice el latido de su supervisor en el registro. Espéralo con status_command; su informe llega al terminar." };
+  }
+  const filter = { ...(id !== undefined ? { unit: id } : {}), ...(initiative !== undefined ? { initiative } : {}) };
+  for (;;) {
+    await markStaleRuns(root, { detectedBy });
+    const runs = await listExternalRuns(root, filter);
+    if (wait && runs.some((run) => run.status === "RUNNING")) { await new Promise((done) => setTimeout(done, WAIT_INTERVAL_MS)); continue; }
+    return { runs: await Promise.all(runs.map(async (run) => ({ ...await externalRunSummary(root, run),
+      ...(run.status === "RUNNING" ? { status_command: `nilo external:status --run ${run.run_id} --wait` } : undelivered(run) ? { review: `nilo external:status --run ${run.run_id}` } : {}) }))) };
+  }
 }
 
 /** Donde una CLI deja su último mensaje en un fichero (`-o`); null si lo da de otra forma. */

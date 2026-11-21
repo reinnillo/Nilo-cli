@@ -49,7 +49,7 @@ import { VERSION } from "#core/version";
 import { qualityDoctor } from "#quality/quality-doctor";
 import { agentRuntimeDoctor, createDelegation, declareSubagentCapability, listAgentSessions, listRoles, roleMatrixDoctor, sessionHook } from "#agents/agents";
 import { completeDelegation, confirmDelegationLaunch, listDelegations } from "#agents/delegation-store";
-import { listExternalAgents, planExternalNeed, runExternalAgent, superviseExternalRun } from "#agents/external-agents";
+import { externalRunStatus, listExternalAgents, planExternalNeed, runExternalAgent, superviseExternalRun } from "#agents/external-agents";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
 import { acceptBlock, auditBlock, diagnoseBlock } from "#execution/block-audit";
@@ -417,6 +417,10 @@ Uso:
     El run corre con su propio supervisor, desacoplado de quien lo lanza: si este proceso muere, el run sigue y su
     final queda en el registro. Sin --background espera ese final y devuelve el informe; con --background devuelve
     el run_id al instante y su status_command. No compruebes un run por la tabla de procesos: lee su registro.
+  nilo external:status [--run RUN|--id UNIT|--initiative ID] [--wait] [--project PATH]
+    En qué está un run externo, leído de su registro: estado, latido, tiempo corrido, límite y lo producido. Con
+    --run, el informe de un run terminado (que así queda entregado); con --id o --initiative, el resumen de sus
+    runs. --wait espera a un estado final sin ser el run. Un run inexistente da EXTERNAL-RUN-UNKNOWN.
   nilo external:supervise --run RUN [--project PATH]
     Interno: el supervisor que external:run arranca para cada run. Late, corre la CLI con su límite y cierra el run.
   nilo agents:doctor [--project PATH]
@@ -563,7 +567,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--renew-claim": "renewClaim",
   "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen",
-  "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background",
+  "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait",
 });
 
 /**
@@ -1532,6 +1536,12 @@ export async function runCli(args) {
       background: options.background === true });
     printJson(result);
     if (result.status !== "COMPLETED" && result.status !== "RUNNING") process.exitCode = 1;
+    return;
+  }
+  if (command === "external:status") {
+    const result = await externalRunStatus({ project: options.project, run: options.run, id: options.id, initiative: options.initiativeId, wait: options.wait === true });
+    printJson(result);
+    if (options.run !== undefined && result.status !== "COMPLETED" && result.status !== "RUNNING") process.exitCode = 1;
     return;
   }
   if (command === "external:supervise") {
