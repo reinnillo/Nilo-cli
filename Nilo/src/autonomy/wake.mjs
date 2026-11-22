@@ -9,6 +9,9 @@ import { EXTERNAL_AGENTS } from "#agents/external-agents";
 import { liveLease, ownerPresence } from "#agents/relay-state";
 import { executableStep } from "#agents/relay";
 import { nextAction } from "#work/next";
+import { initiativePriority } from "#work/work-plan";
+import { comparePriority } from "#work/priority";
+import { liveUnattended } from "#autonomy/unattended";
 
 /**
  * `nilo wake` (W1, 21.6.0): el tick que corre el timer del sistema. No llama a
@@ -60,7 +63,8 @@ async function decideProject(machine, project, { now }) {
   }
   const executable = executableStep(payload);
   if (!executable.ok) return { ...base, ...skip("nothing-executable", `next no tiene nada ejecutable sin el propietario: ${executable.reason}`) };
-  return { ...base, outcome: "ready", step: { do: payload.next.do, command: payload.next.command, initiative: payload.active?.initiative_id ?? null } };
+  const initiative = payload.active?.initiative_id ?? null;
+  return { ...base, outcome: "ready", priority: await initiativePriority(root, initiative), step: { do: payload.next.do, command: payload.next.command, initiative } };
 }
 
 /** En una PC, ¿está inactiva y enchufada? null si se puede seguir; si no, el motivo. */
@@ -99,14 +103,27 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
       const pc = await pcReason(machine, probe);
       if (pc) return record("skipped", pc.reason, pc.why);
       const projects = [];
+      for (const project of machine.projects) projects.push(await decideProject(machine, project, { now: at }));
+      // Turno entre proyectos (P2): primero el trabajo de más prioridad, con la misma regla que next; a igual, el orden de registro.
+      const ready = projects.map((decision, index) => ({ decision, index })).filter(({ decision }) => decision.outcome === "ready")
+        .sort((left, right) => comparePriority(left.decision.priority, right.decision.priority) || left.index - right.index);
+      // Una sesión a la vez por cuenta: la que ya corre en cualquier proyecto de la máquina, o la que se abre en este tick.
+      const busy = new Map();
       for (const project of machine.projects) {
-        const decision = await decideProject(machine, project, { now: at });
-        if (decision.outcome !== "ready") { projects.push(decision); continue; }
+        const live = await liveUnattended(project.root, { now: at.getTime() });
+        if (live && !busy.has(project.account)) busy.set(project.account, `la sesión desatendida ${live.session_id} de ${project.root} sigue con ella`);
+      }
+      for (const { decision, index } of ready) {
+        if (busy.has(decision.account)) {
+          projects[index] = { ...decision, ...skip("account-busy", `la cuenta ${decision.account} ya trabaja: ${busy.get(decision.account)}`) };
+          continue;
+        }
         try {
           const session = await launch({ root: decision.root, account: decision.account, step: decision.step, wakeId, env, machine, now: at });
-          projects.push({ ...decision, outcome: "launched", reason: "launched", why: `next tiene trabajo ejecutable: ${decision.step.do}`, session });
+          projects[index] = { ...decision, outcome: "launched", reason: "launched", why: `next tiene trabajo ejecutable: ${decision.step.do}`, session };
+          busy.set(decision.account, `este despertar abrió su sesión en ${decision.root}${decision.priority ? `, de prioridad ${decision.priority}` : ""}`);
         } catch (error) {
-          projects.push({ ...decision, outcome: "failed", reason: "launch-failed", why: `no se pudo lanzar la sesión desatendida: ${error.message}` });
+          projects[index] = { ...decision, outcome: "failed", reason: "launch-failed", why: `no se pudo lanzar la sesión desatendida: ${error.message}` };
         }
       }
       const outcome = outcomeOf(projects);

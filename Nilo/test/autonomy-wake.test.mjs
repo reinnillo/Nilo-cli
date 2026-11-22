@@ -162,3 +162,38 @@ test("la sonda de cada sistema se lee igual: minutos inactiva y si está enchufa
   assert.deepEqual(parseLinuxProbe(null, [{ type: "Battery", online: "" }]), { idle_minutes: null, on_ac: false });
   assert.deepEqual(parseLinuxProbe(null, []), { idle_minutes: null, on_ac: true }, "un sobremesa sin batería está enchufado");
 });
+
+test("turno entre proyectos: con la misma cuenta se lanza sólo el trabajo de más prioridad; con cuentas distintas, los dos (P2)", async (t) => {
+  const { setInitiativePriority } = await import("#work/work-plan");
+  const { nextAction } = await import("#work/next");
+  const same = await machine(t, { accounts: ["claude:cuenta-a", "claude:cuenta-a"] });
+  await same.activate();
+  const initiative = (await nextAction({ project: same.projects[1] })).active.initiative_id;
+  await setInitiativePriority({ project: same.projects[1], initiativeId: initiative, priority: "1" });
+  const record = await same.wake();
+  assert.deepEqual(reasons(record), ["account-busy", "launched"], "el registrado segundo tiene la prioridad 1: va primero");
+  assert.equal(record.projects[1].priority, 1);
+  assert.match(record.projects[0].why, /claude:cuenta-a ya trabaja: este despertar abrió su sesión en .*, de prioridad 1/);
+  assert.equal(same.launches.length, 1);
+  assert.equal(same.launches[0].root, same.projects[1]);
+  // Sin prioridades, el orden de registro.
+  const plain = await machine(t, { accounts: ["claude:cuenta-a", "claude:cuenta-a"] });
+  await plain.activate();
+  assert.deepEqual(reasons(await plain.wake()), ["launched", "account-busy"]);
+  const distinct = await machine(t, { accounts: ["claude:cuenta-a", "claude:cuenta-b"] });
+  await distinct.activate();
+  assert.deepEqual(reasons(await distinct.wake()), ["launched", "launched"]);
+});
+
+test("una sesión desatendida viva de una cuenta, en cualquier proyecto de la máquina, la deja ocupada (P2)", async (t) => {
+  const { launchUnattended } = await import("#autonomy/unattended");
+  const { readMachine } = await import("#autonomy/machine");
+  const data = await machine(t, { accounts: ["claude:cuenta-a", "claude:cuenta-a", "claude:cuenta-b"] });
+  // Con el reloj real: la sesión se abre ahora y su latido es de ahora.
+  await data.activate(new Date(Date.now() - 60_000).toISOString(), new Date(Date.now() + 3_600_000).toISOString());
+  await launchUnattended({ root: data.projects[0], account: "claude:cuenta-a", env: data.env, machine: await readMachine(data.env), now: new Date(),
+    detach: async () => {} });
+  const record = await data.wake({ now: new Date().toISOString() });
+  assert.deepEqual(reasons(record), ["account-busy", "account-busy", "launched"]);
+  assert.match(record.projects[1].why, /la sesión desatendida una-.* sigue con ella/);
+});

@@ -758,3 +758,11 @@ export async function setInitiativePriority({ project = ".", initiativeId, prior
     order: (await activeTrees(paths)).map((entry) => ({ initiative_id: entry.id, priority: entry.priority ?? null })),
     why: "next trabaja las initiatives en este orden y wake elige entre proyectos con la misma regla" };
 }
+
+/** La prioridad de una initiative activa, o null (sin prioridad o sin árbol). */
+export async function initiativePriority(project, initiativeId) {
+  if (typeof initiativeId !== "string" || !INITIATIVE_ID.test(initiativeId)) return null;
+  const root = await resolveProject(project);
+  const tree = await readFile(join(harnessPaths(root).queue, initiativeId, "initiative.json"), "utf8").then(JSON.parse).catch(() => null);
+  return isPriority(tree?.priority) ? tree.priority : null;
+}
