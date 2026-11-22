@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { UI_VENDOR } from "#view/bundle";
 import { exportView } from "#view/export";
 import { FIXTURE_PLACEMENT, declareHumanGateAsPlanner, withClosedSibling } from "./support/planning.mjs";
 import { UNIT, entregar, proyecto } from "./support/code-cycle.mjs";
@@ -52,8 +53,9 @@ test("un texto con </script> no cierra el script de los datos", async (t) => {
   await exportView({ project: root, out });
   const html = await readFile(out, "utf8");
   const scripts = html.match(/<script[\s>]/g) ?? [];
-  assert.equal(scripts.length, 2, "el de datos y el de la página, ninguno más");
-  assert.equal(html.match(/<\/script>/g).length, 2);
+  // El de datos, uno por librería de terceros (R1, 22.3.0) y el de la página, ninguno más.
+  assert.equal(scripts.length, 2 + UI_VENDOR.length);
+  assert.equal(html.match(/<\/script>/g).length, 2 + UI_VENDOR.length);
 });
 
 test("nilo view --export escribe la copia y dice dónde", async (t) => {

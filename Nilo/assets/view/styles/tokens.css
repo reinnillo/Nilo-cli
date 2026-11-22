@@ -29,6 +29,15 @@
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --gutter: 16px;
+
+  /* Movimiento (M1, 22.3.0): lo lee `motion.js`; las curvas son nombres de GSAP. */
+  --motion-fast: 160ms;
+  --motion-base: 320ms;
+  --motion-slow: 640ms;
+  --motion-stagger: 40ms;
+  --motion-ease: power3.out;
+  --motion-ease-spring: back.out(1.4);
+  --motion-flash: var(--accent-soft);
 }
 
 @media (prefers-color-scheme: dark) {
