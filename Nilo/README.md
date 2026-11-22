@@ -123,6 +123,12 @@ abierta. Sustituye a `dashboard`, retirado en 13.0.0. El consumo que muestra sal
 para todos los proveedores: el Observatorio lo reparte por proveedor, modelo y rol en el tiempo, dice cómo terminó
 cada ejecución, lo cruza con rondas y auditorías, y lleva de cada cifra a su fuente.
 
+La página se mueve sólo con lo que cambia (y nada con «reducir movimiento»): transiciones entre secciones,
+contadores que suben desde su valor anterior, barras con inercia y una pregunta pendiente que late hasta que se
+responde. Ctrl+K abre una paleta para saltar a cualquier unit, delegación, run o fichero, y la máquina del tiempo
+pinta el trabajo como estaba en cualquier momento de la actividad. Las animaciones usan GSAP, que viaja dentro del
+paquete con su versión, licencia y sha256 comprobados (`assets/view/vendor/`); la página no carga nada de fuera.
+
 ## Units en paralelo, reservas y juicio por bloque
 
 Lanzar varios agentes a la vez es el proceso normal. `next` da el lote lanzable (`launch`): las units listas de

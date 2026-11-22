@@ -37,3 +37,14 @@ flujo está, qué pasó y qué espera de él, sin leer ficheros. Tú sigues trab
   - Los filtros (rango, proveedor, modelo, rol, initiative) van en el enlace (`#/observatorio?proveedor=codex`).
     Una barra o una celda filtra sus ejecuciones, y cada ejecución lleva a su delegación, su run y la línea del
     registro que guarda su medición. La copia exportada muestra lo agregado, sin filtros.
+- La página se mueve sólo con lo que cambia: al cambiar de sección, el indicador de la pestaña viaja y el contenido
+  entra escalonado; en vivo, destella sólo lo que llegó, los contadores suben desde su valor anterior, las barras
+  llegan con inercia, un chip rebota al cambiar de estado y las barras de las delegaciones abiertas crecen con el
+  tiempo. La actividad entra escalonada y aparece al hacer scroll, y una pregunta pendiente del Human-Gate late hasta
+  que se responde. Con «reducir movimiento» en el sistema no se anima nada, y con la pestaña oculta se pausa.
+- **Ctrl+K** (⌘K en Mac) abre la paleta: escribe para saltar a una sección, una unit (por su id o su referencia),
+  una delegación, un run o un fichero. Se usa entera con teclado: flechas, Intro para ir y Escape para cerrar.
+- **La máquina del tiempo** (el botón del reloj): un deslizador sobre la actividad pinta las units, las delegaciones
+  y las preguntas del Human-Gate como estaban en cada instante, y un aviso dice que se ve el pasado. Lo reconstruye
+  deshaciendo el efecto que cada registro dejó en la actividad; el siguiente paso y los totales son siempre los de
+  ahora. «Volver a ahora» o la última parada del deslizador vuelven al estado actual.

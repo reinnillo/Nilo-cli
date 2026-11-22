@@ -1,5 +1,37 @@
 # Notas de release
 
+## 22.3.0
+
+La vista se mueve: `nilo view` anima sólo lo que cambió, respeta «reducir movimiento», gana una paleta de comandos
+y una máquina del tiempo, y las librerías de navegador de terceros viajan verificadas dentro del paquete.
+
+- **Librerías de terceros verificadas.** GSAP 3.15.1 con Flip y ScrollTrigger viaja en `assets/view/vendor/` con un
+  manifiesto de versión, licencia y sha256 y su aviso de licencias (`LICENSES.md`: la licencia estándar sin cargo de
+  GSAP, https://gsap.com/standard-license). `nilo view` las sirve desde su propio origen con el CSP intacto,
+  `--export` las incrusta, y `verify:package` falla si un fichero no casa con su sha256, pierde su cabecera de
+  licencia, no está declarado o no va en el tarball. Pesan 143 636 bytes sin comprimir.
+- **Repintado por sección.** La página ya no reemplaza la vista entera en cada cambio: compara cada sección por su
+  clave y su huella y sólo reemplaza la que cambió, así que la búsqueda, el foco y el scroll se conservan solos.
+- **Una capa de movimiento.** Todas las animaciones pasan por una sola capa con duraciones y curvas en los tokens.
+  Con «reducir movimiento» no se anima nada y con la pestaña oculta se pausa.
+- **Transiciones y destello.** El indicador de la pestaña viaja al cambiar de sección y el contenido entra
+  escalonado; en vivo destella sólo lo que llegó a una sección que cambió.
+- **Microanimaciones.** Los contadores suben desde su valor anterior, las barras llegan con inercia, un chip rebota
+  al cambiar de estado y las barras de las delegaciones abiertas crecen en tiempo real.
+- **Actividad y Human-Gate.** La actividad entra escalonada y aparece al hacer scroll; una pregunta pendiente late
+  hasta que se responde y para con el siguiente aviso en vivo.
+- **Profundidad.** Las tarjetas se inclinan con el cursor (sólo con ratón o lápiz) y sus capas se mueven con
+  paralaje; el vidrio, el grano y el brillo son tokens, comprobados con contraste AA en claro y oscuro. Para
+  cumplirlo, la cabecera es algo más opaca y el texto secundario del tema claro algo más oscuro.
+- **Paleta de comandos.** Ctrl+K (⌘K) salta a una sección, unit, delegación, run o fichero; se usa entera con
+  teclado y lector de pantalla.
+- **Efectos en la actividad.** Cada evento lleva `effect` (`{ref, field, from, to}`): lo que cambió, puesto por el
+  registro dueño (code-run, delegación, registro de bloque, Human-Gate, diario del almacén, exploración) y no
+  deducido de su frase. El modelo de la vista lleva también las preguntas ya respondidas (`gate.answered`).
+- **Máquina del tiempo.** Un deslizador sobre la actividad pinta las units, las delegaciones y las preguntas como
+  estaban en cualquier instante, y la vista dice que muestra el pasado.
+- La guía `view`, el README y la arquitectura lo cuentan.
+
 ## 22.2.0
 
 El Observatorio: `nilo view` muestra cuánto consume cada agente y cada modelo de todos los proveedores, por rol y

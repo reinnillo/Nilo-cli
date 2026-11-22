@@ -697,7 +697,10 @@ sólo mostraba el árbol de units, y ningún paso del flujo la ofrecía.
   dueño: el comando que responde cada opción del Human-Gate lo escribe `answerCommand` (`#work/human-gate`).
 - **La actividad.** `projectActivity` une el diario del almacén (sólo lo que planifica la sesión del orchestrator), las transiciones de
   cada code-run, las delegaciones, las auditorías, diagnósticos y despliegues de cada bloque, el Human-Gate y la
-  exploración con un mismo esquema, `{at, kind, actor, ref, title, source}`, de lo más reciente a lo más antiguo.
+  exploración con un mismo esquema, `{at, kind, actor, ref, title, source, effect}`, de lo más reciente a lo más
+  antiguo. `effect` (`{ref, field, from, to}`) es lo que el evento cambió, puesto por el registro dueño y nunca
+  deducido de `title`: la máquina del tiempo de la página (`assets/view/js/timeline.js`) lo deshace hacia atrás para
+  pintar las units, las delegaciones y las preguntas de un instante.
 - **Los ficheros.** El inventario sale de las rutas de `harnessPaths()`, no de un recorrido a ciegas, etiqueta
   cada fichero por su zona, no lista los nombres sensibles y redacta los secretos al leer. El Markdown se renderiza
   en el servidor con un subconjunto propio y escapado, probado contra cada plantilla y generador de Nilo; no hay
@@ -706,14 +709,24 @@ sólo mostraba el árbol de units, y ningún paso del flujo la ofrecía.
   `fs.watch` de `.Nilo/` agrupa ráfagas, reconstruye el modelo y la actividad (como mucho una reconstrucción en
   curso y otra pendiente) y avisa por SSE sólo de las secciones cuya huella cambió. Cada aviso lleva su número de
   orden, el contenido de esas secciones y los cambios de estado del trabajo (`#view/changes`, que compara los dos
-  modelos por sus campos): la página aplica en orden lo que el servidor calculó, sin volver a pedir el modelo. La
-  página conserva lo que el lector tenía delante: la búsqueda, el foco y la fila a la vista.
+  modelos por sus campos): la página aplica en orden lo que el servidor calculó, sin volver a pedir el modelo.
+  Repinta por sección (`patch.js`): cada nodo se compara por su clave y su huella y sólo se reemplaza el que
+  cambió, así que lo conservado mantiene su foco, su scroll y lo escrito.
 - **El consumo.** `#view/usage-view` es el único lector del consumo en la vista: la sección `usage` (series,
   totales, finales, pausas y la matriz rol × modelo) y `/api/usage` (lo mismo filtrado, con cada ejecución y sus
   ficheros) salen del registro de consumo, `activePauses`, los code-runs, los registros de bloque y el árbol.
-- **El frontend.** `assets/view/`: CSS y JS de navegador sin dependencias ni compilación, concatenados por
+- **El frontend.** `assets/view/`: CSS y JS de navegador sin dependencias npm ni compilación, concatenados por
   `uiBundle()` en una sola función. Ese mismo resultado lo sirve `nilo view` y lo incrusta `nilo view --export
   FILE`, un HTML autónomo con el modelo, la actividad y los ficheros, para compartir sin el repo.
+- **Librerías de terceros.** Viajan como ficheros en `assets/view/vendor/` con `manifest.json` (nombre, versión,
+  licencia, fichero y sha256) y `LICENSES.md`. `#view/vendor` es su único lector: el servidor sirve en `/vendor/`
+  sólo lo del manifiesto y comprobado contra su sha256, `--export` lo incrusta, y `verify:package` falla si un
+  fichero no casa, perdió su cabecera de licencia, no está declarado o no va en el tarball.
+- **El movimiento.** `motion.js` es la única capa que llama a GSAP, con las duraciones y curvas de los tokens
+  (`--motion-*`): sin GSAP, con «reducir movimiento» o con la pestaña oculta no crea animaciones y deja el estado
+  final. Las vistas sólo declaran qué es cada cosa (`data-count-key`, `data-bar-key`, `data-state-key`,
+  `data-pulse-key`, `data-tilt`, `data-depth`) y `micro.js` y `depth.js` animan lo que entró al repintar desde su
+  valor anterior.
 - **El flujo la ofrece.** `.Nilo/runtime/view.json` registra la URL, la raíz y el pid de la vista abierta.
   `openView` (`#runtime/view-registry`) la da sólo si es de esta raíz y su proceso vive: con ella, el siguiente
   `nilo view` reutiliza el servidor y `next` trae `view.url`. `#view/launch` es dueño de su ciclo de vida: `nilo view`
