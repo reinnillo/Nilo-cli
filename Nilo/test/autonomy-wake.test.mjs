@@ -1,0 +1,163 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { resolveProject } from "#core/paths";
+import { installAutonomy } from "#autonomy/autonomy";
+import { machinePaths } from "#autonomy/machine";
+import { activateAutonomy, deactivateAutonomy } from "#autonomy/window";
+import { runWake, wakeRuns } from "#autonomy/wake";
+import { recordPresence } from "#agents/relay-state";
+import { recordProviderEnding } from "#agents/external-providers";
+import { addAuthorizedWorkItem, asExistingInstallation } from "./support/planning.mjs";
+
+const at = (iso) => new Date(iso);
+const NOW = "2026-11-22T12:00:00.000Z";
+
+/**
+ * Una máquina con dos proyectos de Nilo, cada uno con una unit que next puede
+ * trabajar sin el propietario, y un periodo activo. `launches` registra lo que
+ * se lanzó: la CLI del host nunca arranca aquí.
+ */
+async function machine(t, { type = "server", accounts = ["claude:cuenta-a", "claude:cuenta-b"], units = true } = {}) {
+  const directory = await mkdtemp(join(tmpdir(), "nilo wake "));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const env = { NILO_HOME: join(directory, "nilo-home") };
+  const projects = [];
+  for (const [index, account] of accounts.entries()) {
+    const created = join(directory, `proyecto-${index}`);
+    await mkdir(created);
+    await applyInstallPlan(await buildInstallPlan({ project: created, name: `Wake ${index}` }));
+    const root = await resolveProject(created);
+    await asExistingInstallation(root);
+    if (units) {
+      await addAuthorizedWorkItem({ project: root, id: `UNIT-${index}`, goal: "Documentar la puesta en marcha del servicio", risk: "low",
+        readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
+    }
+    await installAutonomy({ project: root, type, account, env, platform: "linux", home: join(directory, "home"), run: () => ({ code: 0, stdout: "", stderr: "" }) });
+    projects.push(root);
+  }
+  const launches = [];
+  const launch = async (request) => { launches.push(request); return { session_id: `unattended-${launches.length}` }; };
+  const wake = (options = {}) => runWake({ env, now: () => at(options.now ?? NOW), launch, probe: options.probe ?? (() => ({ idle_minutes: 60, on_ac: true })), ...options.extra });
+  const activate = (start = "2026-11-22T00:00:00.000Z", end = "2026-11-23T00:00:00.000Z") => writeFile(machinePaths(env).window,
+    JSON.stringify({ schema_version: "1.0.0", starts_at: start, ends_at: end, zone: "UTC", set_by: "owner", set_at: start }));
+  await mkdir(env.NILO_HOME, { recursive: true });
+  return { directory, env, projects, launches, wake, activate };
+}
+
+const reasons = (record) => record.projects.map((entry) => entry.reason);
+
+test("fuera del periodo no se lanza nada: sin periodo, antes de su inicio, después de su final o cerrado con off (W1)", async (t) => {
+  const data = await machine(t);
+  const none = await data.wake();
+  assert.deepEqual([none.outcome, none.reason], ["skipped", "inactive"]);
+  assert.match(none.why, /sin periodo de activación/);
+  await data.activate("2026-11-22T13:00:00.000Z", "2026-11-22T20:00:00.000Z");
+  assert.equal((await data.wake()).reason, "inactive", "antes de su inicio");
+  assert.equal((await data.wake({ now: "2026-11-22T20:00:00.000Z" })).reason, "inactive", "en su final");
+  await data.activate();
+  await deactivateAutonomy({ env: data.env, now: at("2026-11-22T11:00:00.000Z") });
+  const closed = await data.wake();
+  assert.equal(closed.reason, "inactive");
+  assert.match(closed.why, /autonomy:off/);
+  assert.equal(data.launches.length, 0);
+});
+
+test("el apagado de administrador y una máquina sin registro no lanzan, y lo dicen (W1)", async (t) => {
+  const data = await machine(t);
+  await data.activate();
+  await writeFile(machinePaths(data.env).environment, "NILO_WAKE_DISABLED=1\n");
+  const disabled = await data.wake();
+  assert.deepEqual([disabled.outcome, disabled.reason], ["skipped", "disabled"]);
+  await rm(machinePaths(data.env).environment);
+  await rm(machinePaths(data.env).machine);
+  assert.equal((await data.wake()).reason, "not-installed");
+  assert.equal(data.launches.length, 0);
+});
+
+test("en una PC sólo se trabaja inactiva y enchufada; lo que no se puede leer cuenta como no (W1)", async (t) => {
+  const data = await machine(t, { type: "pc" });
+  await data.activate();
+  assert.equal((await data.wake({ probe: () => ({ idle_minutes: 60, on_ac: false }) })).reason, "on-battery");
+  const busy = await data.wake({ probe: () => ({ idle_minutes: 3, on_ac: true }) });
+  assert.equal(busy.reason, "pc-busy");
+  assert.match(busy.why, /hace 3 min: sólo se trabaja tras 15 min inactiva/);
+  assert.equal((await data.wake({ probe: () => ({ idle_minutes: null, on_ac: true }) })).reason, "pc-unknown");
+  assert.equal((await data.wake({ probe: () => ({ idle_minutes: 60, on_ac: null }) })).reason, "pc-unknown");
+  assert.equal(data.launches.length, 0);
+  // Un servidor no pregunta: no tiene escritorio que medir.
+  const server = await machine(t);
+  await server.activate();
+  assert.equal((await server.wake({ probe: () => { throw new Error("un servidor no se sondea"); } })).outcome, "launched");
+});
+
+test("con el propietario presente, con la cuenta en pausa o sin nada ejecutable, ese proyecto no se lanza y el registro dice el motivo (W1)", async (t) => {
+  const data = await machine(t, { accounts: ["claude:cuenta-a", "codex:default"] });
+  await data.activate();
+  await recordPresence(data.projects[0], "S-owner", { now: at("2026-11-22T11:55:00.000Z") });
+  await recordProviderEnding(data.projects[1], { run_id: "ext-a1-abc123", provider: "codex", account: "default", status: "EXHAUSTED", resets_at: "2026-11-22T15:00:00.000Z" },
+    { now: at(NOW).getTime() });
+  const record = await data.wake();
+  assert.deepEqual(reasons(record), ["owner-present", "account-paused"]);
+  assert.equal(record.outcome, "skipped");
+  assert.match(record.projects[1].why, /codex:default está en pausa: Codex agotó el cupo/);
+  assert.equal(data.launches.length, 0);
+  // La presencia caduca y la pausa vence: entonces sí.
+  const later = await data.wake({ now: "2026-11-22T15:30:00.000Z" });
+  assert.deepEqual(reasons(later), ["launched", "launched"]);
+
+  const idle = await machine(t, { accounts: ["claude:cuenta-a"], units: false });
+  await idle.activate();
+  const nothing = await idle.wake();
+  assert.deepEqual(reasons(nothing), ["nothing-executable"]);
+  assert.match(nothing.projects[0].why, /next no tiene nada ejecutable/);
+});
+
+test("con todo libre se lanza una sola sesión por proyecto, y dos ticks a la vez no lanzan dos (W1)", async (t) => {
+  const data = await machine(t, { accounts: ["claude:cuenta-a"] });
+  await data.activate();
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const slow = async (request) => { data.launches.push(request); await gate; return { session_id: "unattended-1" }; };
+  const first = runWake({ env: data.env, now: () => at(NOW), launch: slow, probe: () => ({ idle_minutes: 60, on_ac: true }) });
+  await new Promise((resolve) => setTimeout(resolve, 2_000));
+  const second = await runWake({ env: data.env, now: () => at(NOW), launch: slow, probe: () => ({ idle_minutes: 60, on_ac: true }) });
+  release();
+  const launched = await first;
+  assert.deepEqual([second.outcome, second.reason], ["skipped", "locked"]);
+  assert.equal(launched.outcome, "launched");
+  assert.equal(data.launches.length, 1);
+  assert.equal(data.launches[0].root, data.projects[0]);
+  assert.equal(data.launches[0].account, "claude:cuenta-a");
+  assert.match(data.launches[0].step.command, /^nilo /);
+  assert.equal(launched.projects[0].session.session_id, "unattended-1");
+  // Cada despertar queda registrado, también los que no hicieron nada.
+  const listed = await wakeRuns({ env: data.env });
+  assert.deepEqual(listed.wakes.map((wake) => wake.outcome).sort(), ["launched", "skipped"]);
+  assert.equal((await wakeRuns({ env: data.env, project: data.projects[0] })).wakes.length, 1, "por proyecto, sólo los que lo evaluaron");
+});
+
+test("un lanzamiento que falla queda failed con su motivo, y no impide al resto de proyectos (W1)", async (t) => {
+  const data = await machine(t);
+  await data.activate();
+  let calls = 0;
+  const record = await runWake({ env: data.env, now: () => at(NOW), probe: () => ({ idle_minutes: 60, on_ac: true }),
+    launch: async () => { calls += 1; if (calls === 1) throw new Error("claude no está instalado"); return { session_id: "unattended-2" }; } });
+  assert.deepEqual(reasons(record), ["launch-failed", "launched"]);
+  assert.equal(record.outcome, "launched");
+  assert.match(record.projects[0].why, /claude no está instalado/);
+  await assert.rejects(runWake({ env: data.env }), /WAKE-LAUNCHER-REQUIRED/);
+});
+
+test("la sonda de cada sistema se lee igual: minutos inactiva y si está enchufada, null lo que no dice (W1)", async () => {
+  const { parseLinuxProbe, parseMacProbe, parseWindowsProbe } = await import("#autonomy/probe");
+  assert.deepEqual(parseWindowsProbe('{"idle_ms":1260000,"on_ac":true}'), { idle_minutes: 21, on_ac: true });
+  assert.deepEqual(parseWindowsProbe("no es json"), { idle_minutes: null, on_ac: null });
+  assert.deepEqual(parseMacProbe('    |   "HIDIdleTime" = 600000000000', "Now drawing from 'Battery Power'"), { idle_minutes: 10, on_ac: false });
+  assert.deepEqual(parseLinuxProbe("90000\n", [{ type: "Mains", online: "1" }, { type: "Battery", online: "" }]), { idle_minutes: 1, on_ac: true });
+  assert.deepEqual(parseLinuxProbe(null, [{ type: "Battery", online: "" }]), { idle_minutes: null, on_ac: false });
+  assert.deepEqual(parseLinuxProbe(null, []), { idle_minutes: null, on_ac: true }, "un sobremesa sin batería está enchufado");
+});

@@ -1214,7 +1214,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   if (chosen) {
     const { item: target, run, roles, claim, initiative } = chosen;
     const position = await unitPosition(root, initiative, target.id);
-    active = { unit_id: target.id, status: target.status, risk: target.risk, kind: target.kind ?? null,
+    active = { unit_id: target.id, initiative_id: initiative, status: target.status, risk: target.risk, kind: target.kind ?? null,
       goal: target.goal, write_set: target.write_set ?? [], claim,
       // Dónde está, cuánto mide su initiative y quién la tiene ahora: lo que
       // pinta la statusline sin recalcular next.

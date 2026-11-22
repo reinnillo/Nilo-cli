@@ -72,3 +72,15 @@ export function lastPresence(sessions) {
     .filter((entry) => !Number.isNaN(Date.parse(entry.last_prompt_at)))
     .sort((left, right) => Date.parse(right.last_prompt_at) - Date.parse(left.last_prompt_at))[0] ?? null;
 }
+
+/**
+ * ¿Está el propietario presente? Escribió en alguna sesión del proyecto hace
+ * menos de `presence_minutes` (W1, 21.6.0). Es lo que impide a `wake` lanzar y
+ * lo que hace ceder a una sesión desatendida: él gana.
+ */
+export async function ownerPresence(root, { now = new Date() } = {}) {
+  const { presence_minutes: minutes } = await autonomySettings(root);
+  const last = lastPresence(await readPresence(root));
+  const age = last ? now.getTime() - Date.parse(last.last_prompt_at) : null;
+  return { present: age !== null && age >= 0 && age < minutes * 60_000, last_prompt_at: last?.last_prompt_at ?? null, session_id: last?.session_id ?? null, presence_minutes: minutes };
+}

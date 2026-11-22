@@ -24,6 +24,7 @@ import { clearView, openView, registerView } from "#runtime/view-registry";
 import { configureAutonomy } from "#agents/relay-state";
 import { autonomyStatus, installAutonomy, uninstallAutonomy } from "#autonomy/autonomy";
 import { activateAutonomy, deactivateAutonomy } from "#autonomy/window";
+import { wakeRuns } from "#autonomy/wake";
 import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { trackSubagent } from "#runtime/live-subagents";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
@@ -131,6 +132,9 @@ Uso:
   nilo autonomy:off
     Apaga la autonomia en el acto: el final del periodo pasa a ser ahora y la sesion desatendida en curso termina en
     el siguiente latido de su supervisor. Se niega en una sesion desatendida.
+  nilo wake:runs [--since FECHA] [--project PATH]
+    Los despertares de nilo wake, del mas reciente al mas antiguo (los 20 ultimos sin --since): su resultado
+    (skipped, launched o failed), el motivo de cada proyecto y la sesion desatendida que lanzo.
   nilo autonomy:status
     La maquina: su tipo, sus proyectos con su cuenta, el timer, el apagado de administrador y el periodo de
     activacion (si esta activa, cuanto falta para que empiece o acabe, en hora local con su zona).
@@ -611,7 +615,7 @@ const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on"]);
  */
 const INSTALLING = new Set(["init", "mount"]);
 const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "owner:show", "owner:set", "git:credential",
-  "git:identity:guard", "upgrade:verify", "autonomy:status", "autonomy:on", "autonomy:off"]);
+  "git:identity:guard", "upgrade:verify", "autonomy:status", "autonomy:on", "autonomy:off", "wake:runs"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
 
 async function commandProject(command, project) {
@@ -1276,6 +1280,7 @@ export async function runCli(args) {
   if (command === "autonomy:status") { printJson(await autonomyStatus()); return; }
   if (command === "autonomy:on") { printJson(await activateAutonomy({ positionals: options.positionals ?? [] })); return; }
   if (command === "autonomy:off") { printJson(await deactivateAutonomy()); return; }
+  if (command === "wake:runs") { printJson(await wakeRuns({ since: options.since, project: options.project })); return; }
   if (command === "agents:autonomy") {
     printJson(await configureAutonomy({ project: options.project, enabled: options.on ? true : options.off ? false : undefined,
       presenceMinutes: options.presenceMinutes }));

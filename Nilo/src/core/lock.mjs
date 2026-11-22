@@ -26,7 +26,7 @@ export async function withLock(lockRoot, name, operation, { timeoutMs = 5000, st
       } catch {
         // Un lock incompleto se considera vivo hasta staleMs/timeout para no robarlo durante su creación.
       }
-      if (Date.now() - started >= timeoutMs) throw new Error(`Timeout adquiriendo lock ${name}`);
+      if (Date.now() - started >= timeoutMs) throw Object.assign(new Error(`Timeout adquiriendo lock ${name}`), { code: "LOCK-BUSY" });
       await pause(25);
     }
   }
