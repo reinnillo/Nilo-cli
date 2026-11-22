@@ -4,7 +4,7 @@
 // reconstruye sobre el mismo grupo, con la cámara donde estaba.
 
 import { disposeGroup, BUDGET } from "./stage.js";
-import { constellation, orbits, river } from "./layouts.js";
+import { constellation, cycle, orbits, river } from "./layouts.js";
 
 /** La geometría de cada forma, con su tamaño base. */
 const SHAPES = Object.freeze({
@@ -17,10 +17,14 @@ const SHAPES = Object.freeze({
   beacon: (THREE) => new THREE.SphereGeometry(0.7, 16, 12),
   nucleus: (THREE) => new THREE.IcosahedronGeometry(1.8, 1),
   satellite: (THREE) => new THREE.SphereGeometry(0.42, 12, 8),
+  state: (THREE) => new THREE.CapsuleGeometry(0.9, 2.4, 4, 12).rotateZ(Math.PI / 2),
 });
 
+/** Lo que tarda el pulso del ciclo de código en recorrer una transición. */
+export const PULSE_STEP_SECONDS = 0.9;
+
 /** Las formas que se eligen con el puntero o el teclado: las que llevan a otra parte de la vista. */
-const ITEM_SHAPES = new Set(["unit", "particle", "satellite"]);
+const ITEM_SHAPES = new Set(["unit", "particle", "satellite", "state"]);
 
 /** El color de un enlace por su clase: la estructura discreta, las dependencias con el acento y las que cruzan con el de espera. */
 const LINK_TONES = Object.freeze({ tree: "muted", depends: "accent", cross: "waiting" });
@@ -87,9 +91,16 @@ export function buildFromLayout(THREE, layoutOf, data) {
       beam.position.set(...layout.light);
       group.add(beam);
     }
-    const items = layout.nodes.filter((node) => node.href && ITEM_SHAPES.has(node.shape));
+    // El pulso del ciclo de código: una esfera que recorre las transiciones guardadas del run.
+    let pulse = null;
+    if (layout.pulse) {
+      pulse = new THREE.Mesh(new THREE.SphereGeometry(0.45, 16, 12), new THREE.MeshBasicMaterial({ color: color("accent") }));
+      pulse.position.set(...layout.pulse.steps.at(-1).path[1]);
+      group.add(pulse);
+    }
+    const items = layout.nodes.filter((node) => ITEM_SHAPES.has(node.shape));
     const entries = meshes.flatMap((mesh) => byMesh.get(mesh).map((node, index) => ({ mesh, node, index })));
-    return { layout, meshes, byMesh, items, matrix, marker,
+    return { layout, meshes, byMesh, items, matrix, marker, pulse,
       pulsing: entries.filter((entry) => entry.node.pulse), moving: entries.filter((entry) => entry.node.motion),
       orbiting: entries.filter((entry) => entry.node.orbit) };
   }
@@ -142,7 +153,15 @@ export function buildFromLayout(THREE, layoutOf, data) {
           center[2] + Math.sin(angle) * radius * Math.cos(tilt)), scaleOf(node));
       }
       for (const mesh of touched) mesh.instanceMatrix.needsUpdate = true;
+      if (state.pulse) {
+        const steps = state.layout.pulse.steps;
+        const step = steps[Math.floor(seconds / PULSE_STEP_SECONDS) % steps.length];
+        const along = (seconds % PULSE_STEP_SECONDS) / PULSE_STEP_SECONDS;
+        state.pulse.position.copy(new THREE.Vector3(...step.path[0]).lerp(new THREE.Vector3(...step.path[1]), along));
+      }
     },
+    /** El cuerpo del pulso, para la prueba. */
+    pulseMesh: () => state.pulse,
     dispose: clear,
   };
 }
@@ -155,4 +174,6 @@ export const SCENES = Object.freeze({
     build: (THREE, data) => buildFromLayout(THREE, river, data) },
   orbits: { label: "Órbitas de los agentes", sections: ["agents", "usage"], layout: orbits,
     build: (THREE, data) => buildFromLayout(THREE, orbits, data) },
+  cycle: { label: "Ciclo de código", sections: ["work"], layout: cycle,
+    build: (THREE, data) => buildFromLayout(THREE, cycle, data) },
 });

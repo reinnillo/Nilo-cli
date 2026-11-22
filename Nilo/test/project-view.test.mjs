@@ -100,7 +100,10 @@ test("un bloque en desarrollo: la unit entregada con su run y su ronda, el avanc
   assert.deepEqual(block.progress, { done: 1, closed: 1, total: 2 }, "la hermana archivada cuenta en el avance");
   const unit = block.units.find((entry) => entry.ref === UNIT);
   assert.equal(unit.status, "AWAITING_AUDIT");
-  assert.deepEqual(unit.code_run, { state: "AUDITING", round: 1, max_rounds: 3 });
+  const { transitions, ...run } = unit.code_run;
+  assert.deepEqual(run, { state: "AUDITING", round: 1, max_rounds: 3 });
+  assert.deepEqual(transitions.map((entry) => [entry.from, entry.to]), [[null, "PENDING"], ["PENDING", "DEVELOPING"], ["DEVELOPING", "AUDITING"]],
+    "las transiciones guardadas del run, en su orden, para el ciclo de código en 3D");
   for (const node of block.units) assert.ok(await exists(join(root, node.source)), `${node.ref}: ${node.source}`);
   assert.deepEqual(view.work.run_machine, { states: CODE_RUN_STATES, transitions: LEGAL_TRANSITIONS });
   assert.deepEqual(view.flow.current, { initiative: initiative.id, phase: "P-000", kind: "desarrollo" });

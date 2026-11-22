@@ -111,6 +111,39 @@ export function river({ view, look }) {
   return { nodes, links, light, extent: Math.max(24, width * 0.7, lanes.length * LANE) };
 }
 
+/** Dónde va cada estado del ciclo de código: el camino feliz arriba y lo que se desvía debajo. */
+const CYCLE_SPOTS = Object.freeze({ PENDING: [-12, 2, 0], DEVELOPING: [-4, 2, 0], AUDITING: [4, 2, 0], COMPLETED: [12, 2, 0],
+  DEBUGGING: [0, -4, 3], ESCALATED: [8, -4, -3], FAILED: [14, -6, 0] });
+
+/**
+ * S4 · El ciclo de código del run de una unit: los estados y transiciones legales de `run_machine` en 3D, el estado
+ * actual latiendo, y un pulso que recorre en orden las transiciones guardadas del run, ronda por ronda. Un estado que
+ * la tabla no sitúa va en un anillo aparte, para que un estado nuevo del modelo no se pierda.
+ */
+export function cycle({ view, unit: ref, look }) {
+  const machine = view.work.run_machine;
+  const unit = view.work.initiatives.flatMap((initiative) => initiative.phases.flatMap((phase) => phase.blocks.flatMap((block) => block.units)))
+    .find((entry) => entry.ref === ref);
+  const run = unit?.code_run ?? null;
+  const spot = new Map(machine.states.map((state, index) => [state, CYCLE_SPOTS[state]
+    ?? [Math.cos(index) * 16, -8, Math.sin(index) * 16]]));
+  const nodes = machine.states.map((state) => {
+    const tone = look.runTone(state);
+    const current = run?.state === state;
+    return { id: `state:${state}`, shape: "state", position: spot.get(state), tone, glow: current ? 1 : glowOf(tone) * 0.6, pulse: current,
+      label: `${look.runLabel(state)}${current ? " · ahora" : ""}` };
+  });
+  const links = Object.entries(machine.transitions).flatMap(([from, targets]) => targets.filter((to) => spot.has(from) && spot.has(to))
+    .map((to) => ({ from: spot.get(from), to: spot.get(to), kind: from === run?.state ? "depends" : "tree", edge: `${from}→${to}` })));
+  // Las rondas: cada vuelta a DESARROLLANDO tras la primera abre una nueva.
+  let round = 0;
+  const steps = (run?.transitions ?? []).filter((entry) => entry.from && spot.has(entry.from) && spot.has(entry.to)).map((entry) => {
+    if (entry.to === "DEVELOPING" && entry.from !== "DEVELOPING") round += 1;
+    return { from: entry.from, to: entry.to, round: Math.max(1, round), path: [spot.get(entry.from), spot.get(entry.to)] };
+  });
+  return { nodes, links, pulse: steps.length ? { steps } : null, extent: 22 };
+}
+
 /** El núcleo de los subagentes de la propia sesión: el registro de vivos no dice de qué proveedor es el anfitrión. */
 export const SESSION_NUCLEUS = "sesión";
 

@@ -67,6 +67,8 @@ const scene3d = (() => {
       externalTone: (status) => meta(EXTERNAL_RUN_STATUS, status).tone,
       externalLabel: (status) => meta(EXTERNAL_RUN_STATUS, status).label,
       roleLabel,
+      runTone: (state) => meta(RUN_STATE, state).tone,
+      runLabel: (state) => meta(RUN_STATE, state).label,
     };
   }
 
@@ -100,10 +102,10 @@ const scene3d = (() => {
     PREFERENCE,
     look,
     /** El sitio de una escena en una vista: marcado estable, para que repintar no lo reemplace. */
-    card({ kind, title, hint, section }) {
-      return `<section class="card section stage-card" data-key="stage:${esc(kind)}" data-section="${esc(section)}">
+    card({ kind, title, hint, section, unit = null }) {
+      return `<section class="card section stage-card" data-key="stage:${esc(kind)}${unit ? `:${esc(unit)}` : ""}" data-section="${esc(section)}">
         <div class="card-head"><h2>${esc(title)}</h2><span class="muted small">${esc(hint)}</span></div>
-        <div class="stage" data-stage="${esc(kind)}"><div class="stage-canvas"></div></div>
+        <div class="stage" data-stage="${esc(kind)}"${unit ? ` data-unit="${esc(unit)}"` : ""}><div class="stage-canvas"></div></div>
       </section>`;
     },
     unavailable,

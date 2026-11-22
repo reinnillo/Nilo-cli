@@ -156,3 +156,46 @@ test("órbitas: un agente que se detiene sale de la órbita en el siguiente avis
   assert.ok(scene.items().some((item) => item.id === "agent:a2"), "el caído sigue a la vista, apagado");
   scene.dispose();
 });
+
+const { CODE_RUN_STATES, LEGAL_TRANSITIONS } = await import("#execution/code-run");
+const { PULSE_STEP_SECONDS } = await import("../assets/view/scene/scenes.js");
+const runLook = await loadScripts(["format.js"], ["meta", "RUN_STATE"]);
+const cycleLook = { ...look, runTone: (state) => runLook.meta(runLook.RUN_STATE, state).tone, runLabel: (state) => runLook.meta(runLook.RUN_STATE, state).label };
+
+/** Una unit con su run en `state` y dos rondas guardadas: la auditoría devuelve y la segunda pasa. */
+function cycleView(state) {
+  const transitions = [
+    { from: null, to: "PENDING", event: "create" }, { from: "PENDING", to: "DEVELOPING", event: "claim" }, { from: "DEVELOPING", to: "AUDITING", event: "deliver" },
+    { from: "AUDITING", to: "DEVELOPING", event: "reject" }, { from: "DEVELOPING", to: "AUDITING", event: "deliver" }, { from: "AUDITING", to: state, event: "judge" },
+  ];
+  const view = workView();
+  view.work.run_machine = { states: CODE_RUN_STATES, transitions: LEGAL_TRANSITIONS };
+  view.work.initiatives[0].phases[0].blocks[0].units[0].code_run = { state, round: 2, max_rounds: 3, transitions };
+  return view;
+}
+
+test("ciclo de código: un run en cada estado late en el suyo y el pulso recorre sus transiciones guardadas ronda por ronda", () => {
+  for (const state of CODE_RUN_STATES) {
+    const layout = layouts.cycle({ view: cycleView(state), unit: "A-0", look: cycleLook });
+    assert.deepEqual(layout.nodes.filter((node) => node.pulse).map((node) => node.id), [`state:${state}`], state);
+    assert.equal(layout.nodes.length, CODE_RUN_STATES.length, "cada estado del modelo, ninguno inventado");
+    assert.equal(layout.links.length, Object.values(LEGAL_TRANSITIONS).flat().length, "cada transición legal");
+    assert.deepEqual(layout.pulse.steps.map((step) => [step.from, step.to]), [["PENDING", "DEVELOPING"], ["DEVELOPING", "AUDITING"], ["AUDITING", "DEVELOPING"],
+      ["DEVELOPING", "AUDITING"], ["AUDITING", state]], `${state}: el recorrido coincide con lo guardado`);
+    assert.deepEqual(layout.pulse.steps.map((step) => step.round), [1, 1, 2, 2, state === "DEVELOPING" ? 3 : 2], "cada vuelta a desarrollar abre una ronda");
+  }
+  assert.equal(layouts.cycle({ view: workView(), unit: "A-0", look: cycleLook }).pulse, null, "sin run no hay pulso");
+});
+
+test("ciclo de código en Three: el pulso pasa por cada transición en su orden", () => {
+  const scene = SCENES.cycle.build(THREE, { view: cycleView("COMPLETED"), unit: "A-0", look: cycleLook });
+  const steps = scene.layout().pulse.steps;
+  const rounded = (values) => values.map((value) => Math.round(value * 1000) / 1000 + 0);
+  steps.forEach((step, index) => {
+    scene.tick((index + 0.5) * PULSE_STEP_SECONDS);
+    const middle = step.path[0].map((value, axis) => (value + step.path[1][axis]) / 2);
+    assert.deepEqual(rounded(scene.pulseMesh().position.toArray()), rounded(middle), `paso ${index}: a medio camino de ${step.from} a ${step.to}`);
+  });
+  assert.equal(scene.items().length, CODE_RUN_STATES.length, "el teclado recorre los estados");
+  scene.dispose();
+});

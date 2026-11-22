@@ -170,6 +170,11 @@ function runMachine(machine, run) {
     <div class="legend"><span><i class="seg-active"></i>ahora</span><span><i class="seg-ready"></i>puede seguir</span></div>`;
 }
 
+/** El ciclo de código en 3D (S4, 22.4.0): un pulso recorre las transiciones guardadas del run; el diagrama 2D sigue debajo. */
+const cycleStage = (ctx, unit) => (scene3d.enabled(ctx.source)
+  ? scene3d.card({ kind: "cycle", title: "Recorrido del run", section: "work", unit: unit.ref, hint: "el pulso recorre cada transición guardada, ronda por ronda" })
+  : "");
+
 function drawer(ctx, ref) {
   const unit = allUnits(ctx.view.work).find((entry) => entry.ref === ref);
   const close = new URLSearchParams(ctx.route.params);
@@ -192,7 +197,7 @@ function drawer(ctx, ref) {
     <div class="row">${chip(UNIT_STATUS, unit.status, { spin: true })}${unit.code_run ? chip(RUN_STATE, unit.code_run.state, { spin: true }) : ""}${unit.code_run ? rounds(unit.code_run) : ""}<span class="spacer"></span>${sourceLink(unit.source)}</div>
     ${unit.goal && unit.goal !== unit.title ? `<p class="drawer-goal">${esc(unit.goal)}</p>` : ""}
     <dl class="facts">${facts.map(([key, value]) => `<dt>${esc(key)}</dt><dd>${value}</dd>`).join("")}</dl>
-    ${unit.code_run ? `<h3 class="drawer-section">Ciclo de código</h3>${runMachine(ctx.view.work.run_machine, unit.code_run)}` : ""}
+    ${unit.code_run ? `<h3 class="drawer-section">Ciclo de código</h3>${cycleStage(ctx, unit)}${runMachine(ctx.view.work.run_machine, unit.code_run)}` : ""}
     ${audit ? `<h3 class="drawer-section">Última auditoría del bloque</h3><div class="row">${chip(VERDICT, audit.verdict)}<span class="muted small">${audit.actor ? `por ${esc(audit.actor)} · ` : ""}${timeTag(audit.at)}</span>${audit.culprits.length ? `<span class="small">señala a ${audit.culprits.map((culprit) => `<span class="mono">${esc(culprit)}</span>`).join(", ")}</span>` : ""}</div>` : ""}
     <h3 class="drawer-section">Lo que le pasó</h3>
     ${events.length ? `<ol class="mini-timeline">${events.map((entry) => `<li><span class="kind-dot kind-${entry.kind}">${icon(ACTIVITY_ICON[entry.kind] ?? "pulse")}</span><span>${esc(entry.title)}<br><span class="muted small">${entry.actor ? `${esc(entry.actor)} · ` : ""}${timeTag(entry.at)}</span></span></li>`).join("")}</ol>` : '<div class="empty">Sin actividad registrada</div>'}

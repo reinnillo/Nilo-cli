@@ -52,14 +52,16 @@ const shown = (root, path) => (path ? path.slice(root.length + 1).replaceAll("\\
 
 /**
  * El nodo de una unit: su estado real (el del fichero, no el del árbol), su
- * objetivo, su fichero y, si tiene run abierto, su estado y su ronda.
+ * objetivo, su fichero y, si tiene run abierto, su estado, su ronda y sus transiciones.
  */
 async function unitNode(root, node, item, path) {
   const status = item?.status ?? node.status;
   const run = item?.kind === "code" && isOpenStatus(status) ? await findCodeRun(root, item.id) : null;
   return { ref: node.work_item_id, id: node.id ?? null, title: node.title ?? item?.goal ?? node.work_item_id, goal: item?.goal ?? null, status,
     kind: item?.kind ?? null, risk: item?.risk ?? null, role: item?.assigned_role ?? null, depends_on: item?.depends_on ?? [], source: shown(root, path),
-    code_run: run ? { state: run.state, round: run.round, max_rounds: run.max_rounds } : null };
+    // Las transiciones guardadas del run (S4, 22.4.0): el ciclo de código en 3D las recorre en su orden.
+    code_run: run ? { state: run.state, round: run.round, max_rounds: run.max_rounds,
+      transitions: (run.transitions ?? []).map((entry) => ({ from: entry.from ?? null, to: entry.to, event: entry.event ?? null, at: entry.at ?? null })) } : null };
 }
 
 /** El árbol de cada initiative con el avance de cada nodo y la última auditoría de cada bloque. */
