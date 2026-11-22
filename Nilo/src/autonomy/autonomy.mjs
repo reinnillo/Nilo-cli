@@ -2,7 +2,7 @@ import { resolveProject } from "#core/paths";
 import { MACHINE_DEFAULTS, MACHINE_TYPES, assertAttended, assertTokenDate, machinePaths, parseAccount, readMachine, removeMachine, sameRoot, tokenExpiry, wakeSwitch, writeMachine } from "#autonomy/machine";
 import { autonomyTimer, installTimer, systemRun, timerInstalled, uninstallTimer } from "#autonomy/timer";
 import { autonomyWindow } from "#autonomy/window";
-import { liveUnattended } from "#autonomy/unattended";
+import { liveUnattended } from "#autonomy/unattended-store";
 
 /**
  * `nilo autonomy:install|uninstall|status` (M1, 21.6.0): registrar un proyecto

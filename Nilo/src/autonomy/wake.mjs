@@ -11,7 +11,7 @@ import { executableStep } from "#agents/relay";
 import { nextAction } from "#work/next";
 import { initiativePriority } from "#work/work-plan";
 import { comparePriority } from "#work/priority";
-import { liveUnattended } from "#autonomy/unattended";
+import { liveUnattended } from "#autonomy/unattended-store";
 
 /**
  * `nilo wake` (W1, 21.6.0): el tick que corre el timer del sistema. No llama a

@@ -6,6 +6,7 @@ import { withLock } from "#core/lock";
 import { scmFor } from "#core/scm";
 import { appendBlockEntry } from "#work/block-record";
 import { AUTHORIZE, PROJECT_GATE, addQuestions, readHumanGate } from "#work/human-gate";
+import { assertNotUnattended } from "#autonomy/unattended-store";
 
 /**
  * Despliegue tras el PASS (F3, 15.0.0).
@@ -156,8 +157,10 @@ export async function deployAfterPass(root, block, commits) {
  * resultado va al registro de cada bloque desplegado; un fallo deja lo
  * pendiente como estaba.
  */
-export async function runDeploy({ project = ".", runCommand = runShell } = {}) {
+export async function runDeploy({ project = ".", runCommand = runShell, env = process.env } = {}) {
   const root = await resolveProject(project);
+  // Lo desatendido no despliega (L1, 21.6.0): espera a que entre el propietario.
+  await assertNotUnattended(root, "desplegar", { env });
   const command = await deployCommand(root);
   if (!command) throw new Error("DEPLOY-NOT-CONFIGURED: el proyecto no declara cómo se despliega (nilo deploy:config --command TEXT)");
   const { pending } = await readDeployState(root);

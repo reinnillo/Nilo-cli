@@ -18,6 +18,7 @@ import { sessionHook } from "#agents/agents";
 import { agentPaths } from "#agents/delegation-store";
 import { addAuthorizedWorkItem, asExistingInstallation } from "./support/planning.mjs";
 import { fakeClis } from "./support/fake-cli.mjs";
+import { initRepository } from "./support/git-repo.mjs";
 
 /** Un proyecto registrado con una cuenta de Claude, el token de esa cuenta y la CLI falsa del host. */
 async function setup(t, { account = "claude:cuenta-a" } = {}) {
@@ -27,6 +28,7 @@ async function setup(t, { account = "claude:cuenta-a" } = {}) {
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Desatendida" }));
   const root = await resolveProject(created);
+  const git = initRepository(root);
   await asExistingInstallation(root);
   await addAuthorizedWorkItem({ project: root, id: "UNIT-A", goal: "Documentar la puesta en marcha del servicio", risk: "low",
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
@@ -41,7 +43,7 @@ async function setup(t, { account = "claude:cuenta-a" } = {}) {
   const detached = [];
   const detach = async (args) => { detached.push(args); };
   const launch = (request) => launchUnattended({ ...request, detach });
-  return { directory, root, env, clis, window, detached, launch, machine: await readMachine(env) };
+  return { directory, root, env, clis, window, detached, launch, git, machine: await readMachine(env) };
 }
 
 test("wake lanza la sesión desatendida con la cuenta del proyecto; su supervisor la corre, late, la cierra y deja su final en el registro del despertar (W2)", async (t) => {
@@ -183,6 +185,7 @@ test("una sesión desatendida que agota el cupo pausa su cuenta hasta el reinici
   await mkdir(other);
   await applyInstallPlan(await buildInstallPlan({ project: other, name: "Otro" }));
   const otherRoot = await resolveProject(other);
+  initRepository(otherRoot);
   await asExistingInstallation(otherRoot);
   await addAuthorizedWorkItem({ project: otherRoot, id: "UNIT-B", goal: "Documentar el despliegue del servicio", risk: "low",
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
@@ -208,4 +211,51 @@ test("una sesión desatendida que agota el cupo pausa su cuenta hasta el reinici
   const closed = await superviseUnattended({ project: otherRoot, sessionId: auth.session_id, env: { ...data.env, FAKE_CLI_ERROR: "auth" }, beatMs: 50 });
   assert.equal(closed.status, "AUTH");
   assert.equal((await providerPause(otherRoot, "claude", { account: "cuenta-b", now: Date.now() + 30 * 86_400_000 })).reason, "AUTH");
+});
+
+test("lo desatendido es reversible: trabaja en nilo/auto/<initiative> y se lanza con las reglas de denegación del proveedor (L1)", async (t) => {
+  const { UNATTENDED_DENY } = await import("#autonomy/unattended");
+  const data = await setup(t);
+  const wake = await runWake({ env: data.env, launch: data.launch, probe: () => ({ idle_minutes: 60, on_ac: true }) });
+  const { session_id: sessionId, branch } = wake.projects[0].session;
+  const initiative = wake.projects[0].step.initiative;
+  assert.equal(branch, `nilo/auto/${initiative}`);
+  assert.equal(data.git("rev-parse", "--abbrev-ref", "HEAD"), branch, "el repo quedó en la rama de lo desatendido");
+  const session = await readUnattended(data.root, sessionId);
+  assert.deepEqual(session.branch, { name: branch, from: "main" });
+  const settings = session.command[session.command.indexOf("--settings") + 1];
+  assert.equal(settings, `.Nilo/runtime/unattended/${sessionId}/settings.json`, "relativa: ninguna ruta del proyecto llega a la línea de comandos");
+  const deny = JSON.parse(await readFile(join(data.root, settings), "utf8")).permissions.deny;
+  for (const rule of ["Bash(git push:*)", "Bash(nilo deploy:*)", "Bash(nilo autonomy:*)", "Bash(systemctl:*)", "Bash(docker:*)", "Bash(npx prisma migrate:*)"]) assert.ok(deny.includes(rule), rule);
+  assert.deepEqual(deny, [...UNATTENDED_DENY]);
+  // Un segundo despertar en la misma initiative vuelve a su rama sin crearla otra vez.
+  data.git("switch", "-q", "main");
+  await rm(join(data.root, ".Nilo", "runtime", "unattended"), { recursive: true, force: true });
+  const again = await runWake({ env: data.env, launch: data.launch, probe: () => ({ idle_minutes: 60, on_ac: true }) });
+  assert.equal(again.projects[0].session.branch, branch);
+  assert.equal(data.git("rev-parse", "--abbrev-ref", "HEAD"), branch);
+  // Codex: su sandbox de escritura sin red deja fuera el push, el despliegue y las migraciones remotas.
+  const codex = await setup(t, { account: "codex:default" });
+  const launched = await codex.launch({ root: codex.root, account: "codex:default", env: codex.env, machine: codex.machine, step: { initiative } });
+  const command = (await readUnattended(codex.root, launched.session_id)).command;
+  assert.deepEqual(command.slice(command.indexOf("--sandbox"), command.indexOf("--sandbox") + 4), ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=false"]);
+});
+
+test("cada comando de Nilo que publica se niega en una sesión desatendida y no con el propietario (L1)", async (t) => {
+  const { runDeploy } = await import("#execution/deploy");
+  const { guardGitIdentity } = await import("#install/git-identity");
+  const data = await setup(t);
+  const unattended = { ...data.env, NILO_UNATTENDED: "una-abc123-0a1b2c" };
+  await assert.rejects(runDeploy({ project: data.root, env: unattended }), /UNATTENDED-PUBLISH-FORBIDDEN: desplegar publica fuera de la máquina/);
+  const push = await guardGitIdentity({ project: data.root, hook: "claude", command: "git push origin main", env: unattended });
+  assert.deepEqual([push.ok, push.status, push.code], [false, "unattended", "UNATTENDED-PUBLISH-FORBIDDEN"]);
+  assert.equal((await guardGitIdentity({ project: data.root, hook: "pre-push", stdin: "", env: unattended })).status, "unattended", "también desde el hook de git");
+  // Con el propietario: el mismo comando sigue su camino de siempre (aquí, sin despliegue configurado).
+  await assert.rejects(runDeploy({ project: data.root, env: data.env }), /DEPLOY-NOT-CONFIGURED/);
+  assert.notEqual((await guardGitIdentity({ project: data.root, hook: "claude", command: "git push origin main", env: data.env })).status, "unattended");
+  assert.equal((await guardGitIdentity({ project: data.root, hook: "claude", command: "git status", env: unattended })).status !== "unattended", true, "sólo lo que publica");
+  // Quitar la variable del entorno no libra: mientras haya una sesión desatendida viva en el proyecto, se niega igual.
+  await data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine });
+  await assert.rejects(runDeploy({ project: data.root, env: data.env }), /UNATTENDED-PUBLISH-FORBIDDEN/);
+  assert.equal((await guardGitIdentity({ project: data.root, hook: "claude", command: "git push", env: data.env })).status, "unattended");
 });

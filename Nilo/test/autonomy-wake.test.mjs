@@ -13,6 +13,7 @@ import { wakeRuns } from "#autonomy/wake-records";
 import { recordPresence } from "#agents/relay-state";
 import { recordProviderEnding } from "#agents/external-providers";
 import { addAuthorizedWorkItem, asExistingInstallation } from "./support/planning.mjs";
+import { initRepository } from "./support/git-repo.mjs";
 
 const at = (iso) => new Date(iso);
 const NOW = "2026-11-22T12:00:00.000Z";
@@ -32,6 +33,7 @@ async function machine(t, { type = "server", accounts = ["claude:cuenta-a", "cla
     await mkdir(created);
     await applyInstallPlan(await buildInstallPlan({ project: created, name: `Wake ${index}` }));
     const root = await resolveProject(created);
+    initRepository(root);
     await asExistingInstallation(root);
     if (units) {
       await addAuthorizedWorkItem({ project: root, id: `UNIT-${index}`, goal: "Documentar la puesta en marcha del servicio", risk: "low",

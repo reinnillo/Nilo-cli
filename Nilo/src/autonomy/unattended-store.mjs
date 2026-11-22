@@ -1,0 +1,80 @@
+import { randomBytes } from "node:crypto";
+import { readdir } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
+import { readJson, writeJsonAtomic } from "#core/json";
+import { exists, harnessPaths } from "#core/paths";
+import { STALE_AFTER_MS } from "#agents/external-runs";
+import { UNATTENDED_ENV } from "#autonomy/machine";
+
+/**
+ * El almacén de las sesiones desatendidas de un proyecto (W2, 21.6.0):
+ * `.Nilo/runtime/unattended/<id>/session.json`. Lo escribe su supervisor; lo
+ * leen `wake` (una cuenta ocupada), `autonomy:status`, el parte y los comandos
+ * que publican, que se niegan mientras una esté viva (L1). No depende de nada
+ * que lance procesos: lo importan módulos que la sesión no conoce.
+ */
+
+const SESSION_ID = /^una-[a-z0-9]+-[a-f0-9]+$/;
+export const newUnattendedId = () => `una-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
+
+export const unattendedDirectory = (root) => join(harnessPaths(root).runtime, "unattended");
+
+export function unattendedSessionDirectory(root, sessionId) {
+  if (!SESSION_ID.test(String(sessionId))) throw new Error(`UNATTENDED-SESSION-UNKNOWN: ${JSON.stringify(sessionId)} no es una sesión desatendida (una-…)`);
+  return join(unattendedDirectory(root), sessionId);
+}
+
+export const sessionPath = (root, sessionId) => join(unattendedSessionDirectory(root, sessionId), "session.json");
+export const relativeToRoot = (root, path) => relative(root, path).split(sep).join("/");
+
+export async function readUnattended(root, sessionId) {
+  const path = sessionPath(root, sessionId);
+  if (!(await exists(path))) throw new Error(`UNATTENDED-SESSION-UNKNOWN: no hay sesión desatendida ${sessionId} en .Nilo/runtime/unattended`);
+  return readJson(path);
+}
+
+export const writeUnattended = (root, record) => writeJsonAtomic(sessionPath(root, record.session_id), record).then(() => record);
+
+/** Las sesiones desatendidas del proyecto, de la más antigua a la más reciente. */
+export async function listUnattended(root) {
+  const directory = unattendedDirectory(root);
+  if (!(await exists(directory))) return [];
+  const sessions = [];
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !SESSION_ID.test(entry.name)) continue;
+    const record = await readJson(join(directory, entry.name, "session.json")).catch(() => null);
+    if (record) sessions.push(record);
+  }
+  return sessions.sort((left, right) => String(left.started_at).localeCompare(String(right.started_at)));
+}
+
+/** ¿Sigue viva? `RUNNING` con un latido reciente: uno sin latido perdió a su supervisor, como un run externo (K2). */
+export const isAlive = (session, now = Date.now()) => session.status === "RUNNING"
+  && now - Date.parse(session.heartbeat_at ?? session.started_at) < STALE_AFTER_MS;
+
+/** La sesión desatendida viva del proyecto, o null. */
+export async function liveUnattended(root, { now = Date.now() } = {}) {
+  return (await listUnattended(root)).find((session) => isAlive(session, now)) ?? null;
+}
+
+/**
+ * ¿Se pide publicar desde lo desatendido? (L1, 21.6.0). Lo es la propia sesión
+ * (su entorno lleva su id) y cualquier proceso del proyecto mientras haya una
+ * viva: con el propietario presente no la hay, porque su supervisor la termina
+ * al entrar él. Así el agente no se libra quitando la variable de su entorno.
+ * Devuelve la causa, o null.
+ */
+export async function unattendedPublishing(root, { env = process.env, now = Date.now() } = {}) {
+  if (env[UNATTENDED_ENV]) return { session_id: env[UNATTENDED_ENV], source: "entorno" };
+  const live = await liveUnattended(root, { now });
+  return live ? { session_id: live.session_id, source: "registro" } : null;
+}
+
+/** Niega una acción que publica mientras trabaja lo desatendido: espera a que entre el propietario. */
+export async function assertNotUnattended(root, action, { env = process.env } = {}) {
+  const cause = await unattendedPublishing(root, { env });
+  if (cause) {
+    throw new Error(`UNATTENDED-PUBLISH-FORBIDDEN: ${action} publica fuera de la máquina y lo desatendido es reversible: la sesión desatendida ${cause.session_id} `
+      + "trabaja en su rama y lo que publica espera a que entre el propietario");
+  }
+}

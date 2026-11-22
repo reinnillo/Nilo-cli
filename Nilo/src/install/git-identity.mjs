@@ -7,6 +7,7 @@ import { git } from "#core/git";
 import { resolveProject } from "#core/paths";
 import { scmFor, scmProviderName } from "#core/scm";
 import { loadOwnerProfile } from "#governance/owner-profile";
+import { unattendedPublishing } from "#autonomy/unattended-store";
 
 /**
  * Qué cuenta de GitHub es dueña de cada repo (G1, 5.12.0).
@@ -382,10 +383,17 @@ export function feedbackChannelBypass(command = "") {
   return { code: "FEEDBACK-CHANNEL-REQUIRED", reasons: [reason], fix, message: `Nilo: ${reason}. Usa \`${fix}\`.` };
 }
 
-export async function guardGitIdentity({ project = ".", repository = null, hook, stdin = "", command = "" } = {}) {
+export async function guardGitIdentity({ project = ".", repository = null, hook, stdin = "", command = "", env = process.env } = {}) {
   // Antes que la identidad: vale aunque el proyecto no tenga cuentas en el perfil.
   const bypass = hook === "claude" ? feedbackChannelBypass(command) : null;
   if (bypass) return { ok: false, hook, status: "feedback-channel", ...bypass };
+  // Lo desatendido no publica (L1, 21.6.0): un push espera a que entre el propietario, desde la sesión o desde el hook de git.
+  const pushing = hook === "pre-push" || (hook === "claude" && /\bgit\b[^;&|]*\bpush\b/.test(command));
+  const unattended = pushing ? await unattendedPublishing(await resolveProject(project), { env }) : null;
+  if (unattended) {
+    const reason = `la sesión desatendida ${unattended.session_id} trabaja en su rama: el push espera a que entre el propietario`;
+    return { ok: false, hook, status: "unattended", code: "UNATTENDED-PUBLISH-FORBIDDEN", reasons: [reason], message: `Nilo: ${reason}.` };
+  }
   const resolution = await resolveGitAccount(project, { repository });
   if (resolution.status !== "resolved") {
     return { ok: true, hook, status: resolution.status, reason: resolution.reason, blocked: [] };
