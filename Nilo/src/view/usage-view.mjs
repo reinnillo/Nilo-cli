@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { exists } from "#core/paths";
 import { agentPaths } from "#agents/delegation-store";
 import { activePauses } from "#agents/external-providers";
 import { codeRunPath } from "#execution/code-run";
@@ -155,12 +156,18 @@ export async function usageContext(root) {
   }
   const rounds = new Map();
   for (const document of documents) if (Number.isFinite(document.round) && document.round > 0) (rounds.get(document.unit_id) ?? rounds.set(document.unit_id, []).get(document.unit_id)).push(document.round);
+  // El run de código que se enlaza es el vigente de la unit, si existe: una unit del registro sin run no lleva a ningún fichero.
+  const runFiles = new Map();
+  for (const unit of rounds.keys()) {
+    const path = codeRunPath(root, unit);
+    if (await exists(path)) runFiles.set(unit, path);
+  }
   const firstAudit = new Map();
   for (const ref of blocks) {
     const first = (await readBlockRecord(root, ref)).entries.find((entry) => entry.kind === "audit" && entry.verdict);
     if (first) firstAudit.set(ref, first.verdict);
   }
-  return { units, rounds, firstAudit };
+  return { units, rounds, runFiles, firstAudit };
 }
 
 /**
@@ -194,7 +201,7 @@ function matrix(entries, { units, rounds, firstAudit }) {
 async function collect(root, filters, { now, context }) {
   const valid = usageFilters(filters);
   const [entries, pauses, crossed] = await Promise.all([readUsage(root, valid), activePauses(root, { now: now.getTime() }), context ?? usageContext(root)]);
-  return { entries, view: aggregate(entries, { filters: valid, pauses, crossed }) };
+  return { entries, crossed, view: aggregate(entries, { filters: valid, pauses, crossed }) };
 }
 
 function aggregate(entries, { filters, pauses, crossed }) {
@@ -215,12 +222,12 @@ export async function usageView(root, filters = {}, { now = new Date(), context 
 }
 
 /** De dónde sale una ejecución: la línea del registro, y su delegación, su run externo y el run de código de su unit si los tiene. */
-function sources(root, entry) {
+function sources(root, entry, { runFiles }) {
   const shown = (path) => path.slice(root.length + 1).replaceAll("\\", "/");
   return { ledger: shown(usageLedgerPath(root)),
     delegation: entry.delegation_id ? shown(join(agentPaths(root).delegations, `${entry.delegation_id}.json`)) : null,
     external_run: entry.source === "external-run" && entry.run_id ? `.Nilo/runtime/external/${entry.run_id}/run.json` : null,
-    code_run: entry.unit ? shown(codeRunPath(root, entry.unit)) : null };
+    code_run: runFiles.has(entry.unit) ? shown(runFiles.get(entry.unit)) : null };
 }
 
 /**
@@ -231,12 +238,12 @@ export async function usageDetail(root, params = {}, { now = new Date() } = {}) 
   const limitRaw = params instanceof URLSearchParams ? params.get("limit") : params.limit;
   const limit = limitRaw === undefined || limitRaw === null || limitRaw === "" ? DETAIL_LIMIT : Number.parseInt(limitRaw, 10);
   if (!Number.isInteger(limit) || limit < 1) throw filterError(`limit debe ser un entero positivo, no ${JSON.stringify(limitRaw)}`);
-  const { entries: found, view } = await collect(root, params, { now, context: null });
+  const { entries: found, crossed, view } = await collect(root, params, { now, context: null });
   const entries = [...found].sort((left, right) => String(right.recorded_at).localeCompare(String(left.recorded_at)));
   const executions = entries.slice(0, limit).map((entry) => ({ key: entry.key ?? null, source: entry.source, provider: entry.provider, model: entry.model ?? null,
     role: entry.role ?? null, initiative: entry.initiative ?? null, unit: entry.unit ?? null, block: entry.block ?? null, delegation_id: entry.delegation_id ?? null,
     run_id: entry.run_id ?? null, session_id: entry.session_id ?? null, tokens: entry.tokens ?? null, total: entry.tokens ? totalTokens(entry.tokens) : null,
     unmeasured: entry.tokens ? null : entry.unmeasured ?? null, cost_usd: entry.cost_usd ?? null, duration_ms: entry.duration_ms ?? null, turns: entry.turns ?? null,
-    ending: entry.ending ?? null, started_at: entry.started_at ?? null, recorded_at: entry.recorded_at ?? null, sources: sources(root, entry) }));
+    ending: entry.ending ?? null, started_at: entry.started_at ?? null, recorded_at: entry.recorded_at ?? null, sources: sources(root, entry, crossed) }));
   return { ...view, executions, executions_total: entries.length, limit };
 }

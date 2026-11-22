@@ -5,6 +5,7 @@ import { renderShell, uiBundle } from "#view/bundle";
 import { niloFiles, readNiloFile } from "#view/files";
 import { startLive } from "#view/live";
 import { projectView } from "#view/project-view";
+import { usageDetail } from "#view/usage-view";
 
 /**
  * `nilo view` (S1, 18.1.0): sirve la vista del proyecto en loopback, sólo con
@@ -68,12 +69,14 @@ export function viewHandler(root, { routes = {} } = {}) {
         const limit = Number.parseInt(url.searchParams.get("limit") ?? "200", 10);
         return sendJson(response, 200, await projectActivity(root, { since: url.searchParams.get("since"), limit: Number.isFinite(limit) ? limit : 200 }));
       }
+      // El detalle del consumo con filtros (O2, 22.2.0), del mismo lector que la sección `usage`.
+      if (url.pathname === "/api/usage") return sendJson(response, 200, await usageDetail(root, url.searchParams));
       if (url.pathname === "/api/files") return sendJson(response, 200, await niloFiles(root));
       if (url.pathname === "/api/file") return sendJson(response, 200, await readNiloFile(root, url.searchParams.get("path") ?? ""));
       return sendJson(response, 404, { error: { code: "VIEW-NOT-FOUND" } });
     } catch (error) {
-      const known = error.code === "VIEW-FILE-NOT-LISTED";
-      return sendJson(response, known ? 404 : 500, { error: { code: known ? error.code : "VIEW-BUILD-FAILED", message: error.message } });
+      const status = { "VIEW-FILE-NOT-LISTED": 404, "VIEW-USAGE-FILTER": 400 }[error.code] ?? 500;
+      return sendJson(response, status, { error: { code: status === 500 ? "VIEW-BUILD-FAILED" : error.code, message: error.message } });
     }
   };
   return { handler, listening: (host, port) => { hosts = allowedHosts(host, port); } };

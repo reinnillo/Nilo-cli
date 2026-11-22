@@ -11,6 +11,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { clearView, openView, registerView, viewRegistryPath } from "#runtime/view-registry";
 import { SECURITY_HEADERS, startViewServer } from "#view/server";
 import { nextAction } from "#work/next";
+import { recordUsage } from "#runtime/usage-ledger";
 
 /**
  * El servidor de la vista (S1, 18.1.0): sólo loopback, sólo GET, sólo para un
@@ -187,4 +188,41 @@ test("nilo view deja la vista sirviendo y devuelve la terminal; otro la reutiliz
   assert.equal(await exists(viewRegistryPath(root)), false, "--stop quita el registro");
   assert.equal(await answers(launched.url), false, "la URL deja de responder");
   assert.equal(cli(root, "--stop").stopped, false, "sin vista abierta, --stop lo dice sin fallar");
+});
+
+test("/api/usage da el detalle del consumo con cada filtro, rechaza uno inválido y sólo atiende GET (O2, 22.2.0)", async (t) => {
+  const { root, port } = await served(t);
+  const tokens = (output) => ({ input: 1, output, cache_read: 0, cache_write: 0, reasoning: 0 });
+  await recordUsage(root, { source: "subagent", provider: "claude", model: "claude-opus-5-5", agent_id: "a-1", role: "developer", initiative: "ini",
+    delegation_id: "D-1", unit: "ini/U-1", tokens: tokens(10), recorded_at: "2026-11-20T09:00:00.000Z" });
+  await recordUsage(root, { source: "external-run", provider: "codex", model: "gpt-5.5", run_id: "ext-1", initiative: "otra", tokens: tokens(20),
+    recorded_at: "2026-11-21T09:00:00.000Z" });
+  await recordUsage(root, { source: "external-run", provider: "gemini", run_id: "ext-2", initiative: "otra", recorded_at: "2026-11-22T09:00:00.000Z" });
+  const get = async (query) => { const answer = await call(port, `/api/usage${query}`); return { status: answer.status, body: JSON.parse(answer.body) }; };
+
+  const all = await get("");
+  assert.equal(all.status, 200);
+  assert.deepEqual(all.body.executions.map((entry) => entry.provider), ["gemini", "codex", "claude"], "las más recientes primero");
+  assert.equal(all.body.executions_total, 3);
+  assert.deepEqual(all.body.executions[2].sources, { ledger: ".Nilo/runtime/metrics/usage.jsonl", delegation: ".Nilo/runtime/agents/delegations/D-1.json",
+    external_run: null, code_run: null }, "una unit sin run de código no enlaza ningún run");
+  assert.equal(all.body.executions[1].sources.external_run, ".Nilo/runtime/external/ext-1/run.json");
+  assert.deepEqual([all.body.executions[0].total, all.body.executions[0].unmeasured], [null, "el proveedor no informó su uso"], "sin medir no es cero");
+
+  const by = async (query) => (await get(query)).body.executions.map((entry) => entry.provider);
+  assert.deepEqual(await by("?provider=codex"), ["codex"]);
+  assert.deepEqual(await by("?model=claude-opus-5-5"), ["claude"]);
+  assert.deepEqual(await by("?initiative=otra"), ["gemini", "codex"]);
+  assert.deepEqual(await by("?since=2026-11-21T00:00:00.000Z"), ["gemini", "codex"]);
+  assert.deepEqual(await by("?until=2026-11-21T00:00:00.000Z"), ["claude"]);
+  assert.deepEqual(await by("?limit=1"), ["gemini"]);
+  const filtered = await get("?provider=codex");
+  assert.deepEqual([filtered.body.totals.executions, filtered.body.totals.total, filtered.body.filters], [1, 21, { provider: "codex" }], "los agregados también se filtran");
+
+  for (const query of ["?since=ayer", "?proveedor=codex", "?limit=0", "?since=2026-11-22T00:00:00Z&until=2026-11-20T00:00:00Z"]) {
+    const rejected = await get(query);
+    assert.equal(rejected.status, 400, query);
+    assert.equal(rejected.body.error.code, "VIEW-USAGE-FILTER", query);
+  }
+  for (const method of ["POST", "PUT", "DELETE"]) assert.equal((await call(port, "/api/usage", { method })).status, 405, method);
 });
