@@ -48,3 +48,17 @@ flujo está, qué pasó y qué espera de él, sin leer ficheros. Tú sigues trab
   y las preguntas del Human-Gate como estaban en cada instante, y un aviso dice que se ve el pasado. Lo reconstruye
   deshaciendo el efecto que cada registro dejó en la actividad; el siguiente paso y los totales son siempre los de
   ahora. «Volver a ahora» o la última parada del deslizador vuelven al estado actual.
+- **Las escenas 3D** (Three.js, dentro del paquete): «Trabajo» abre la *constelación* (initiatives, fases, bloques y
+  units como grafo, cada unit brillando según su estado y en otro color las dependencias que hacen esperar a otra
+  initiative) y *el río* (las fases de cada initiative como tramos, las units avanzando por ellos y el punto activo
+  del flujo iluminado); «Agentes», *las órbitas* (un núcleo por proveedor y otro para la sesión, con los subagentes y
+  runs vivos girando a la velocidad de su consumo medido y los caídos apagados); y el detalle de una unit con run, su
+  *ciclo de código*, con un pulso que recorre las transiciones guardadas del run ronda por ronda. Se arrastra para
+  girar; con la escena enfocada, la rueda acerca. Con teclado: Tab hasta la escena, flechas para girar, + y - para
+  acercar, N y Mayúsculas+N para recorrer y Intro para abrir lo elegido.
+- Cada escena enlaza su equivalente 2D en la misma vista, que dice lo mismo, y el botón **3D/2D** junto al título
+  cambia de dimensión y se recuerda. En 2D la página no descarga Three. Va en 2D sin elegirlo si el navegador no da
+  WebGL, si el contexto gráfico se pierde y no vuelve, o con «reducir movimiento» (elegir 3D a mano entonces deja un
+  cuadro estático), y la vista dice por qué. La copia de `--export` siempre va en 2D y lo dice.
+- Las escenas cuidan el equipo: densidad de píxeles como mucho 2, 60 cuadros por segundo con bajada a 30 (antes
+  baja la densidad que los cuadros), pausa con la pestaña oculta y todo liberado al salir de la sección.

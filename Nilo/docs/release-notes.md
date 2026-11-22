@@ -1,5 +1,39 @@
 # Notas de release
 
+## 22.4.0
+
+Profundidad 3D en `nilo view` con Three.js: la constelación del trabajo, el río del flujo, las órbitas de los agentes
+y el ciclo de código, cargados sólo donde se usan y siempre con su equivalente 2D. Esta release publica también lo de
+22.2.0 (el Observatorio) y 22.3.0 (la vista que se mueve), que no se publicaron por separado.
+
+- **Un escenario 3D.** Un solo módulo crea el renderizador WebGL: cámara orbital que encuadra lo que hay, bucle,
+  pausa con la pestaña oculta, selección con puntero y teclado, recuperación del contexto gráfico (si no vuelve, la
+  vista pasa a 2D y lo dice) y liberación de todo al salir de la sección. Las escenas son módulos ES que la página
+  pide con `import()` la primera vez que hace falta; el CSP no cambia.
+- **Constelación del trabajo** (Trabajo): initiatives, fases, bloques y units como grafo 3D; cada unit brilla con el
+  tono de su estado, como en 2D, y las dependencias que hacen esperar a otra initiative van discontinuas y en otro
+  color. Elegir una unit, con el puntero o con el teclado, abre su detalle.
+- **El río** (Trabajo): las fases de cada initiative como tramos; las units avanzan por el de su fase según su
+  estado, lo bloqueado se queda quieto y el punto activo del flujo se ilumina y se mueve con el siguiente aviso en
+  vivo.
+- **Órbitas de agentes** (Agentes): un núcleo por proveedor del catálogo y otro para la sesión; los subagentes y runs
+  vivos orbitan a la velocidad de su consumo medido y lo caído (un subagente sin transcript, un run cortado sin leer,
+  un proveedor en pausa) se apaga. El modelo de la vista lleva el catálogo (`agents.providers`).
+- **Ciclo de código** (detalle de una unit): la máquina de estados de los code-runs en 3D con un pulso que recorre
+  las transiciones guardadas del run, ronda por ronda. El modelo lleva esas transiciones (`code_run.transitions`).
+- **2D siempre a mano.** Cada escena enlaza su equivalente 2D en la misma vista, y el botón 3D/2D junto al título se
+  recuerda; en 2D no se descarga Three. Sin WebGL, con «reducir movimiento» (elegir 3D a mano deja un cuadro
+  estático) o en la copia de `--export`, la vista va en 2D y dice por qué. La rueda sólo acerca con la escena
+  enfocada, para no secuestrar el scroll de la página.
+- **Presupuesto de rendimiento.** Densidad de píxeles como mucho 2 y 60 cuadros por segundo con bajada a 30, bajando
+  antes la densidad que los cuadros; las units van en una malla instanciada por forma, comprobado con 500 units.
+- **Three.js 0.187.0 dentro del paquete.** Esa versión no publica ficheros minificados, así que `three.core.js` y
+  `three.module.js` viajan tal cual en `assets/view/vendor/` con su licencia MIT en `LICENSES.md`. El manifiesto
+  gana `license_header`, el texto que cada cabecera de licencia conserva y que `verify:package` comprueba. Three pesa
+  2 133 699 bytes sin comprimir y unos 420 KB en el tarball, que pasa de 922 278 bytes (22.1.0) a 1 645 754 bytes con
+  todo lo de 22.2.0 a 22.4.0.
+- La guía `view`, el README (con una captura de la constelación) y la arquitectura lo cuentan.
+
 ## 22.3.0
 
 La vista se mueve: `nilo view` anima sólo lo que cambió, respeta «reducir movimiento», gana una paleta de comandos

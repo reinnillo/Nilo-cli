@@ -719,7 +719,7 @@ sólo mostraba el árbol de units, y ningún paso del flujo la ofrecía.
   `uiBundle()` en una sola función. Ese mismo resultado lo sirve `nilo view` y lo incrusta `nilo view --export
   FILE`, un HTML autónomo con el modelo, la actividad y los ficheros, para compartir sin el repo.
 - **Librerías de terceros.** Viajan como ficheros en `assets/view/vendor/` con `manifest.json` (nombre, versión,
-  licencia, fichero y sha256) y `LICENSES.md`. `#view/vendor` es su único lector: el servidor sirve en `/vendor/`
+  licencia, el texto que conserva su cabecera de licencia, fichero y sha256) y `LICENSES.md`. `#view/vendor` es su único lector: el servidor sirve en `/vendor/`
   sólo lo del manifiesto y comprobado contra su sha256, `--export` lo incrusta, y `verify:package` falla si un
   fichero no casa, perdió su cabecera de licencia, no está declarado o no va en el tarball.
 - **El movimiento.** `motion.js` es la única capa que llama a GSAP, con las duraciones y curvas de los tokens
@@ -727,6 +727,14 @@ sólo mostraba el árbol de units, y ningún paso del flujo la ofrecía.
   final. Las vistas sólo declaran qué es cada cosa (`data-count-key`, `data-bar-key`, `data-state-key`,
   `data-pulse-key`, `data-tilt`, `data-depth`) y `micro.js` y `depth.js` animan lo que entró al repintar desde su
   valor anterior.
+- **Las escenas 3D.** Módulos ES en `assets/view/scene/`, fuera del bundle: `nilo view` los sirve en `/scene/` (sólo
+  los de `UI_SCENE`) y Three desde `/vendor/`, y `scene3d.js` los carga con `import()` la primera vez que una
+  vista pinta un contenedor `[data-stage]`; en 2D o en la copia exportada no se piden. `stage.js` es el único que
+  crea un renderizador: cámara orbital, bucle, presupuesto, pausa, selección con puntero y teclado, pérdida del
+  contexto y liberación. `layouts.js` es una función pura del modelo a nodos, enlaces y animaciones por escena, con
+  los tonos y etiquetas que le pasa la página desde las mismas tablas que pinta en 2D; `scenes.js` pasa cualquier
+  disposición a Three con una malla instanciada por forma. Tras cada repintado, `scene3d.sync` monta lo que entró,
+  actualiza sólo si cambió la huella de las secciones de la escena y libera lo que salió.
 - **El flujo la ofrece.** `.Nilo/runtime/view.json` registra la URL, la raíz y el pid de la vista abierta.
   `openView` (`#runtime/view-registry`) la da sólo si es de esta raíz y su proceso vive: con ella, el siguiente
   `nilo view` reutiliza el servidor y `next` trae `view.url`. `#view/launch` es dueño de su ciclo de vida: `nilo view`

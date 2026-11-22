@@ -129,6 +129,14 @@ responde. Ctrl+K abre una paleta para saltar a cualquier unit, delegación, run 
 pinta el trabajo como estaba en cualquier momento de la actividad. Las animaciones usan GSAP, que viaja dentro del
 paquete con su versión, licencia y sha256 comprobados (`assets/view/vendor/`); la página no carga nada de fuera.
 
+![La constelación del trabajo en nilo view: initiatives, fases, bloques y units en 3D, cada unit con el color de su estado](docs/img/nilo-view-3d.jpg)
+
+Las secciones Trabajo y Agentes ganan profundidad en 3D con Three.js, también dentro del paquete: la constelación
+del trabajo, el río del flujo con el punto activo iluminado, las órbitas de los agentes de cada proveedor y, en el
+detalle de una unit, su ciclo de código recorrido transición a transición. Cada escena se usa con teclado, enlaza su
+equivalente 2D y un botón 3D/2D que se recuerda vuelve al plano; sin WebGL, con «reducir movimiento» o en la copia
+exportada la vista va en 2D y lo dice.
+
 ## Units en paralelo, reservas y juicio por bloque
 
 Lanzar varios agentes a la vez es el proceso normal. `next` da el lote lanzable (`launch`): las units listas de
