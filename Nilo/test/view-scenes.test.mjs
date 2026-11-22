@@ -79,3 +79,36 @@ test("constelación en Three: una malla instanciada por forma, el color de cada 
   scene.dispose();
   assert.equal(scene.group.children.length, 0, "liberada, no queda nada en el grupo");
 });
+
+/** El modelo con su flujo: las fases de cada initiative y el punto activo en `current`. */
+function flowView(current) {
+  const view = workView();
+  view.work.initiatives[0].phases.push(phase("P2", [block("A", "K2", [unit("A-9", "IN_PROGRESS")])]));
+  view.flow = { initiatives: view.work.initiatives.map(({ id, title, status, phases }) => ({ id, title, status,
+    phases: phases.map(({ id: phaseId, kind, title: phaseTitle, status: phaseStatus }) => ({ id: phaseId, kind, title: phaseTitle, status: phaseStatus })) })), current };
+  view.section_hash = { work: "w1", flow: JSON.stringify(current) };
+  return view;
+}
+
+test("río: cada fase es un tramo, lo que está en curso avanza, lo bloqueado se queda quieto y lo cerrado llega", () => {
+  const layout = layouts.river({ view: flowView({ initiative: "A", phase: "P1" }), look });
+  assert.equal(layout.nodes.filter((node) => node.shape === "segment").length, 3, "A tiene dos fases y B una");
+  const particles = new Map(layout.nodes.filter((node) => node.shape === "particle").map((node) => [node.status, node]));
+  assert.ok(particles.get("IN_PROGRESS").motion, "en curso avanza");
+  assert.equal(particles.get("BLOCKED").motion, null, "bloqueada, quieta");
+  assert.equal(particles.get("DONE").motion, null);
+  assert.ok(particles.get("DONE").position[0] > particles.get("READY").position[0], "lo cerrado va al final del tramo y lo listo al principio");
+});
+
+test("río: cambiar la fase activa mueve la luz en el siguiente aviso", () => {
+  const scene = SCENES.river.build(THREE, { view: flowView({ initiative: "A", phase: "P1" }), look });
+  const lightAt = () => scene.group.children.find((child) => child.isPointLight)?.position.x;
+  const first = lightAt();
+  assert.equal(scene.layout().nodes.filter((node) => node.shape === "beacon").length, 1, "un solo punto activo");
+  scene.update({ view: flowView({ initiative: "A", phase: "P2" }), look });
+  assert.ok(lightAt() > first, "la luz pasa al tramo de la fase siguiente");
+  scene.update({ view: flowView(null), look });
+  assert.equal(lightAt(), undefined, "sin punto activo no hay luz");
+  scene.tick(1.5);
+  scene.dispose();
+});

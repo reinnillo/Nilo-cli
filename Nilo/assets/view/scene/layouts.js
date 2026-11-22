@@ -63,3 +63,50 @@ export function constellation({ view, look }) {
   }
   return { nodes, links, extent: Math.max(24, ring + 14, initiatives.reduce((max, initiative) => Math.max(max, initiative.phases.length * 7 + 10), 0)) };
 }
+
+/** Dónde va una unit dentro del tramo de su fase, según su tono: lo listo entra, lo que está en curso avanza, lo cerrado llega. */
+const RIVER_STAGE = Object.freeze({ ready: [0.08, 0.2], active: [0.25, 0.75], waiting: [0.7, 0.82], blocked: [0.45, 0.45], done: [0.92, 0.92], muted: [0.97, 0.97] });
+const SEGMENT = 12;
+const LANE = 7;
+
+/**
+ * S2 · El río: cada initiative es un cauce y sus fases, tramos en orden. Sus units son partículas dentro del tramo de
+ * su fase: lo que está en curso avanza por él, lo bloqueado se queda quieto y lo cerrado llega al final. El punto
+ * activo del flujo (`flow.current`) se ilumina.
+ */
+export function river({ view, look }) {
+  const nodes = [];
+  const links = [];
+  const units = new Map(view.work.initiatives.map((initiative) => [initiative.id,
+    new Map(initiative.phases.map((phase) => [phase.id, phase.blocks.flatMap((block) => block.units)]))]));
+  const lanes = view.flow.initiatives;
+  const width = Math.max(1, ...lanes.map((lane) => lane.phases.length)) * SEGMENT;
+  let light = null;
+  lanes.forEach((lane, laneIndex) => {
+    const z = (laneIndex - (lanes.length - 1) / 2) * LANE;
+    lane.phases.forEach((phase, phaseIndex) => {
+      const x0 = phaseIndex * SEGMENT - width / 2;
+      const center = [x0 + SEGMENT / 2, 0, z];
+      const current = view.flow.current?.initiative === lane.id && view.flow.current?.phase === phase.id;
+      const tone = look.unitTone(phase.status);
+      nodes.push({ id: `segment:${lane.id}/${phase.id}`, shape: "segment", position: center, scale: [SEGMENT - 0.6, 0.25, 3.2], tone,
+        glow: current ? 1 : glowOf(tone) * 0.7, label: `${lane.title} · fase ${phase.title}${current ? " · punto activo" : ""}` });
+      if (current) {
+        light = [center[0], 4, z];
+        nodes.push({ id: `beacon:${lane.id}/${phase.id}`, shape: "beacon", position: [center[0], 2.4, z], tone: "accent", glow: 1, pulse: true, label: `Punto activo: ${phase.title}` });
+      }
+      if (phaseIndex > 0) links.push({ from: [x0 - 0.3, 0, z], to: [x0 + 0.3, 0, z], kind: "tree" });
+      (units.get(lane.id)?.get(phase.id) ?? []).forEach((unit, index) => {
+        const unitTone = look.unitTone(unit.status);
+        const [start, end] = RIVER_STAGE[unitTone] ?? RIVER_STAGE.muted;
+        const across = ((index % 5) - 2) * 0.55;
+        const from = [x0 + start * SEGMENT, 0.45, z + across];
+        const to = [x0 + end * SEGMENT, 0.45, z + across];
+        nodes.push({ id: `unit:${unit.ref}`, shape: "particle", position: from, tone: unitTone, glow: glowOf(unitTone), status: unit.status,
+          motion: start === end ? null : { from, to, speed: 0.12, offset: (index * 0.37) % 1 },
+          label: `${unit.id ?? unit.ref} · ${look.unitLabel(unit.status)} · ${phase.title}`, href: unitHref(unit.ref) });
+      });
+    });
+  });
+  return { nodes, links, light, extent: Math.max(24, width * 0.7, lanes.length * LANE) };
+}

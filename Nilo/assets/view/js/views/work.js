@@ -217,6 +217,8 @@ const WorkView = {
     // La constelación (S1, 22.4.0): el mismo árbol y las mismas dependencias que debajo, en 3D.
     const constellation = scene3d.enabled(ctx.source) && units.length
       ? scene3d.card({ kind: "constellation", title: "Constelación", section: "work", hint: "arrastra para girar · N recorre las units · Intro abre su detalle" })
+        // El río (S2, 22.4.0): las mismas fases y units como tramos por los que avanzan, con el punto activo iluminado.
+        + scene3d.card({ kind: "river", title: "El río del flujo", section: "flow work", hint: "cada tramo es una fase; la luz marca el punto activo" })
       : "";
     return `<div class="view-title"><h1>Trabajo</h1><p>${plural(work.progress.total, "unit", "units")} · ${percent(work.progress.done, work.progress.total)}% hecho</p></div>
       ${constellation}

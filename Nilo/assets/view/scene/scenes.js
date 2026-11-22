@@ -4,7 +4,7 @@
 // reconstruye sobre el mismo grupo, con la cámara donde estaba.
 
 import { disposeGroup, BUDGET } from "./stage.js";
-import { constellation } from "./layouts.js";
+import { constellation, river } from "./layouts.js";
 
 /** La geometría de cada forma, con su tamaño base. */
 const SHAPES = Object.freeze({
@@ -12,7 +12,13 @@ const SHAPES = Object.freeze({
   phase: (THREE) => new THREE.TorusGeometry(2, 0.12, 8, 32).rotateX(Math.PI / 2),
   block: (THREE) => new THREE.BoxGeometry(0.9, 0.9, 0.9),
   unit: (THREE) => new THREE.SphereGeometry(0.38, 12, 8),
+  segment: (THREE) => new THREE.BoxGeometry(1, 1, 1),
+  particle: (THREE) => new THREE.SphereGeometry(0.24, 10, 6),
+  beacon: (THREE) => new THREE.SphereGeometry(0.7, 16, 12),
 });
+
+/** Las formas que se eligen con el puntero o el teclado: las que llevan a otra parte de la vista. */
+const ITEM_SHAPES = new Set(["unit", "particle"]);
 
 /** El color de un enlace por su clase: la estructura discreta, las dependencias con el acento y las que cruzan con el de espera. */
 const LINK_TONES = Object.freeze({ tree: "muted", depends: "accent", cross: "waiting" });
@@ -25,6 +31,8 @@ export function buildFromLayout(THREE, layoutOf, data) {
   const group = new THREE.Group();
   const look = data.look;
   const color = (tone) => new THREE.Color(look.colors[tone] ?? look.colors.muted);
+  const scaleOf = (node, factor = 1) => (node.scale ? new THREE.Vector3(...node.scale).multiplyScalar(factor)
+    : new THREE.Vector3(1, 1, 1).multiplyScalar((node.size ?? 1) * factor));
   let state = null;
 
   function shade(node) {
@@ -42,8 +50,7 @@ export function buildFromLayout(THREE, layoutOf, data) {
       if (!nodes.length) continue;
       const mesh = new THREE.InstancedMesh(geometryOf(THREE), new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.1 }), nodes.length);
       nodes.forEach((node, index) => {
-        const size = node.size ?? 1;
-        matrix.compose(new THREE.Vector3(...node.position), new THREE.Quaternion(), new THREE.Vector3(size, size, size));
+        matrix.compose(new THREE.Vector3(...node.position), new THREE.Quaternion(), scaleOf(node));
         mesh.setMatrixAt(index, matrix);
         mesh.setColorAt(index, shade(node));
       });
@@ -72,9 +79,16 @@ export function buildFromLayout(THREE, layoutOf, data) {
     const sun = new THREE.DirectionalLight(0xffffff, 1.6);
     sun.position.set(20, 40, 30);
     group.add(sun);
-    const items = layout.nodes.filter((node) => node.href && node.shape === "unit");
-    const pulsing = meshes.flatMap((mesh) => byMesh.get(mesh).map((node, index) => ({ mesh, node, index })).filter((entry) => entry.node.pulse));
-    return { layout, meshes, byMesh, items, pulsing, marker, matrix };
+    // El punto activo del flujo se ilumina: una luz de acento sobre él.
+    if (layout.light) {
+      const beam = new THREE.PointLight(color("accent"), 60, 30);
+      beam.position.set(...layout.light);
+      group.add(beam);
+    }
+    const items = layout.nodes.filter((node) => node.href && ITEM_SHAPES.has(node.shape));
+    const entries = meshes.flatMap((mesh) => byMesh.get(mesh).map((node, index) => ({ mesh, node, index })));
+    return { layout, meshes, byMesh, items, matrix, marker,
+      pulsing: entries.filter((entry) => entry.node.pulse), moving: entries.filter((entry) => entry.node.motion) };
   }
 
   function clear() {
@@ -86,12 +100,13 @@ export function buildFromLayout(THREE, layoutOf, data) {
   return {
     group,
     view: { radius: state.layout.extent * 1.6, target: [0, 0, 0] },
+    /** La disposición que se pinta ahora: para la prueba. */
+    layout: () => state.layout,
     /** Lo que se puede elegir con el puntero. */
     pickables: () => state.meshes,
     items: () => state.items,
     pick(hit) {
-      const nodes = state.byMesh.get(hit.object);
-      const node = nodes?.[hit.instanceId];
+      const node = state.byMesh.get(hit.object)?.[hit.instanceId];
       return node?.href ? node : null;
     },
     focus(index) {
@@ -103,16 +118,19 @@ export function buildFromLayout(THREE, layoutOf, data) {
       clear();
       state = build(next);
     },
-    /** Lo que late: las units en curso crecen y menguan. */
+    /** Lo que se mueve: lo que late crece y mengua, y lo que avanza recorre su tramo. */
     tick(seconds) {
-      if (!state.pulsing.length) return;
-      const scale = 1 + Math.sin(seconds * 4) * 0.18;
       const touched = new Set();
-      for (const { mesh, node, index } of state.pulsing) {
-        const size = (node.size ?? 1) * scale;
-        state.matrix.compose(new THREE.Vector3(...node.position), new THREE.Quaternion(), new THREE.Vector3(size, size, size));
+      const place = (mesh, index, position, scale) => {
+        state.matrix.compose(position, new THREE.Quaternion(), scale);
         mesh.setMatrixAt(index, state.matrix);
         touched.add(mesh);
+      };
+      const beat = 1 + Math.sin(seconds * 4) * 0.18;
+      for (const { mesh, node, index } of state.pulsing) place(mesh, index, new THREE.Vector3(...node.position), scaleOf(node, beat));
+      for (const { mesh, node, index } of state.moving) {
+        const { from, to, speed, offset } = node.motion;
+        place(mesh, index, new THREE.Vector3(...from).lerp(new THREE.Vector3(...to), (offset + seconds * speed) % 1), scaleOf(node));
       }
       for (const mesh of touched) mesh.instanceMatrix.needsUpdate = true;
     },
@@ -120,8 +138,10 @@ export function buildFromLayout(THREE, layoutOf, data) {
   };
 }
 
-/** Las escenas por nombre: `{ label, sections, build(THREE, data) }`. */
+/** Las escenas por nombre: `{ label, sections, layout, build(THREE, data) }`. */
 export const SCENES = Object.freeze({
   constellation: { label: "Constelación del trabajo", sections: ["work"], layout: constellation,
     build: (THREE, data) => buildFromLayout(THREE, constellation, data) },
+  river: { label: "El río del flujo", sections: ["flow", "work"], layout: river,
+    build: (THREE, data) => buildFromLayout(THREE, river, data) },
 });
