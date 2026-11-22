@@ -174,3 +174,38 @@ test("la desatendida que termina suelta su mando: el siguiente despertar no espe
   const next = await runWake({ env: data.env, launch: data.launch, probe: () => ({ idle_minutes: 60, on_ac: true }) });
   assert.deepEqual(next.projects.map((entry) => entry.reason), ["launched"]);
 });
+
+test("una sesión desatendida que agota el cupo pausa su cuenta hasta el reinicio: wake no la relanza, y otra cuenta de la máquina sí trabaja (Q1)", async (t) => {
+  const { providerPause } = await import("#agents/external-providers");
+  const data = await setup(t);
+  // Un segundo proyecto en la misma máquina, con otra cuenta.
+  const other = join(data.directory, "otro");
+  await mkdir(other);
+  await applyInstallPlan(await buildInstallPlan({ project: other, name: "Otro" }));
+  const otherRoot = await resolveProject(other);
+  await asExistingInstallation(otherRoot);
+  await addAuthorizedWorkItem({ project: otherRoot, id: "UNIT-B", goal: "Documentar el despliegue del servicio", risk: "low",
+    readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
+  await installAutonomy({ project: otherRoot, type: "server", account: "claude:cuenta-b", env: data.env, platform: "linux", home: join(data.directory, "home"), run: () => ({ code: 0, stdout: "", stderr: "" }) });
+  const machine = await readMachine(data.env);
+  await data.window(Date.now() - 60_000, Date.now() + 5 * 3_600_000);
+  const session = await data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine });
+  const resets = Math.floor(Date.now() / 1000) + 2 * 3600;
+  const ended = await superviseUnattended({ project: data.root, sessionId: session.session_id, env: { ...data.env, FAKE_CLI_ERROR: "exhausted", FAKE_CLI_RESET_EPOCH: String(resets) }, beatMs: 50 });
+  assert.equal(ended.status, "EXHAUSTED");
+  assert.equal(ended.account_paused.reason, "EXHAUSTED");
+  const pause = await providerPause(data.root, "claude", { account: "cuenta-a" });
+  assert.equal(pause.until, new Date(resets * 1000).toISOString());
+  assert.equal(await providerPause(data.root, "claude", { account: "cuenta-b" }), null);
+  const wake = await runWake({ env: data.env, launch: data.launch, probe: () => ({ idle_minutes: 60, on_ac: true }) });
+  assert.deepEqual(wake.projects.map((entry) => [entry.account, entry.reason]), [["claude:cuenta-a", "account-paused"], ["claude:cuenta-b", "launched"]]);
+  // Pasado el reinicio, la cuenta vuelve a trabajar.
+  const after = await runWake({ env: data.env, launch: data.launch, now: () => new Date((resets + 60) * 1000), probe: () => ({ idle_minutes: 60, on_ac: true }) });
+  assert.equal(after.projects[0].reason, "launched");
+
+  // Una sesión caída (AUTH) no vence por tiempo: espera al propietario.
+  const auth = await data.launch({ root: otherRoot, account: "claude:cuenta-b", env: data.env, machine });
+  const closed = await superviseUnattended({ project: otherRoot, sessionId: auth.session_id, env: { ...data.env, FAKE_CLI_ERROR: "auth" }, beatMs: 50 });
+  assert.equal(closed.status, "AUTH");
+  assert.equal((await providerPause(otherRoot, "claude", { account: "cuenta-b", now: Date.now() + 30 * 86_400_000 })).reason, "AUTH");
+});

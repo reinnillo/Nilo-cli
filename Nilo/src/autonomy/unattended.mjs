@@ -7,6 +7,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { EXTERNAL_AGENTS, detachNilo, runCli, superviseProcess } from "#agents/external-agents";
 import { HEARTBEAT_MS, STALE_AFTER_MS } from "#agents/external-runs";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
+import { recordProviderEnding } from "#agents/external-providers";
 import { ownerPresence, releaseUnattendedLease } from "#agents/relay-state";
 import { UNATTENDED_ENV, accountEnvironmentPath, parseAccount, readEnvironmentFile } from "#autonomy/machine";
 import { autonomyWindow, windowRemainingMs } from "#autonomy/window";
@@ -178,11 +179,15 @@ export async function closeUnattended(root, session, result, { env = process.env
   const finished = { ...session, status: ending.status, exit_code: result.code, error: result.error ?? null, finished_at: session.finished_at ?? new Date().toISOString(),
     ...(ending.message ? { ending_message: ending.message } : {}), ...(ending.resets_at !== undefined ? { resets_at: ending.resets_at } : {}),
     ...(structured?.last_message ? { last_message: structured.last_message.slice(0, 4_000) } : {}) };
+  // Un cupo agotado o una sesión caída es un estado de la cuenta, no de la tarea (Q1): la pausa como a un run (K3) y nadie la relanza mientras dure.
+  const paused = await recordProviderEnding(root, { run_id: session.session_id, provider: session.provider, account: parseAccount(session.account).name,
+    status: finished.status, resets_at: finished.resets_at ?? null });
+  if (paused) finished.account_paused = paused;
   await writeUnattended(root, finished);
   await releaseUnattendedLease(root, session.session_id);
   if (session.wake_id) {
     await updateWakeProject(env, session.wake_id, root, { session: { session_id: session.session_id, status: finished.status, finished_at: finished.finished_at,
-      ...(finished.interrupted ? { interrupted: finished.interrupted.by } : {}) } });
+      ...(finished.interrupted ? { interrupted: finished.interrupted.by } : {}), ...(paused ? { account_paused: { reason: paused.reason, until: paused.until } } : {}) } });
   }
   return finished;
 }
