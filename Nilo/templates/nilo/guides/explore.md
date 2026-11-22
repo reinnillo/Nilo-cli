@@ -28,7 +28,7 @@ todos los días. Exploración e inspección no corren a la vez.
 1. Lee tu contrato: tus dimensiones, sus categorías de detección y sus sondas.
 2. Inventario: `nilo explore:probe --type inventory` tiene los repos y los restos de la instalación. Lo que corre
    se pregunta con sondas: `nilo explore:probe` da el catálogo, y `nilo explore:probe --type TIPO --param
-   NOMBRE=VALOR` corre una, aquí o con `--host ALIAS` en un servidor del propietario.
+   NOMBRE=VALOR` corre una, en esta máquina: otra se inspecciona con su propio Nilo y la lees en el hub (`nilo hub:show`).
 3. No corras otros comandos por tu cuenta: la evidencia sólo admite sondas registradas y `ruta:línea`, así que lo
    que corras fuera no prueba nada. El gate de escritura no te deja escribir fuera de `.Nilo/`.
 4. Cada conclusión es un hallazgo. Redacta el fichero en `.Nilo/exploration/drafts/` y regístralo con

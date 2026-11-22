@@ -57,6 +57,21 @@ contraseñas versionadas y la salud de sus servicios locales, sin gastar tokens.
 desde la última inspección y lo que falló, los exploradores. Lo de riesgo bajo se arregla en la rama
 `nilo/auto/mantenimiento`; lo de riesgo alto se le pregunta al propietario, y lo crítico abre además un issue.
 
+## Un solo Nilo en muchas máquinas
+
+Cada máquina tiene su Nilo, su cuenta y sus proyectos, y todas comparten un hub: un repo Git privado
+(`nilo hub:init --remote URL` en la primera, `nilo hub:join --remote URL` en las demás, cada una con su clave de
+despliegue). Cada máquina publica su ficha y la de sus proyectos, sin modelo y sin secretos: qué corre, sus cuentas
+por nombre, propósito, stack, contratos que expone, initiatives y hallazgos graves. Al abrir sesión, un índice
+compacto del hub entra en el contexto: un proyecto nuevo en otra máquina ya sabe del principal sin que nadie se lo
+explique (`nilo hub:show` trae el detalle).
+
+Ningún Nilo trabaja sobre otra máquina por ssh. Lo que cruza máquinas es una initiative compartida: el coordinador
+deja el encargo de cada parte en el hub (`nilo initiative:share`), el `wake` de la otra máquina lo toma y lo trabaja
+con su propia cuenta, y al terminar publica su contrato y su entrega (`nilo hub:part:deliver`). Las units del
+coordinador que la esperaban quedan listas sólo entonces, y mientras tanto `next` dice en qué está la otra parte.
+`nilo hub:report` junta las preguntas y el parte de todas las máquinas. Guía `hub`.
+
 ## Exploración: la verdad es lo que corre
 
 Una instalación nueva se explora antes de cualquier otro trabajo: `next` sólo ofrece `nilo explore` hasta que
@@ -68,7 +83,8 @@ lectura: detecta, prueba y propone, y nada se declara muerto por su nombre o su 
   agentes y configuración local sin ignorar.
 - **Sondas.** `nilo explore:probe --type TIPO` corre una consulta fija de sólo lectura (contenedores, procesos,
   puertos, tareas, proxy, tráfico, esquema, almacenamiento, comparación por sha256, uso, definiciones, http), en
-  la máquina o con `--host` por ssh. Queda como evidencia con su huella, y ningún secreto se guarda en claro.
+  esta máquina (otra se inspecciona con su propio Nilo). Queda como evidencia con su huella, y ningún secreto se
+  guarda en claro.
 - **Hallazgos.** Un `explorer` por grupo de dimensiones, todos en paralelo y en Sonnet: infraestructura
   (topología, despliegue y operación), datos y seguridad, y código (arquitectura, pruebas, metodología, prácticas
   e interfaz). Cada conclusión es un hallazgo
@@ -443,6 +459,13 @@ procesos. `next` ve los runs aunque la unit no declare `needs_external`: la unit
 terminar, propone leer su informe antes de delegar su rol. El contexto de la sesión avisa una vez de cada run que
 termina, y `nilo view` los muestra junto a los subagentes. `upgrade --apply` instala el prompt del orchestrator y
 la guía nueva.
+
+22.0.0 junta todas las máquinas del propietario en un hub Git privado y retira el trabajo sobre otra máquina por
+ssh. `nilo explore:probe --host` ya no existe (`PROBE-HOST-RETIRED`): cada máquina se inspecciona con su propio Nilo
+y lo publica en su ficha, y lo que se necesita de otra es una initiative compartida (`nilo initiative:share`) que esa
+máquina trabaja con su cuenta. Las sesiones llevan reglas de denegación de `ssh`, `scp` y `rsync`. `upgrade --apply`
+da al proyecto su identidad estable, registra la máquina, lista las sondas que se tomaron por ssh (se conservan como
+evidencia) y propone `nilo hub:join`. Guía `hub`.
 
 ## Distribución privada y actualizaciones
 

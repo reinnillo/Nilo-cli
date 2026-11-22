@@ -21,6 +21,7 @@ El código se separa por dominios bajo `src/`. Las importaciones internas usan e
 | `work` | Units y sus estados, árbol y fases, claims, reservas, lote lanzable, historia, handoff y plan de trabajo. |
 | `agents` | Perfiles de rol, sesiones, delegaciones, briefs, hooks, autonomía de la sesión y guías. |
 | `autonomy` | La máquina: su registro y sus cuentas, el timer del sistema, el periodo de activación, `wake`, la sesión desatendida, el parte de lo desatendido y los incidentes urgentes (21.6.0); el interruptor y el vencimiento de la inspección diaria (21.7.0). |
+| `hub` | Un solo Nilo en muchas máquinas (22.0.0): el hub Git privado (clon, rutas por escritor, filtro de material sensible y sincronización), las fichas de máquina y proyecto, los contratos entre proyectos, el índice de contexto, las initiatives compartidas (encargo, buzón, estado y entrega de cada parte) y el parte de todas las máquinas. |
 | `execution` | Carril de ejecución (el host), flujo developer–auditor–debugger y juicio por bloque (auditor o aceptación). |
 | `quality` | Validaciones del proyecto, las que pide el riesgo en una auditoría y el candidato de una unit. |
 | `governance` | Hallazgos, evidencia, seguridad y perfil del propietario. |
@@ -47,6 +48,11 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 | ¿Cuándo puede trabajar lo desatendido y con qué cuenta? | `src/autonomy/window.mjs` (`autonomyWindow`: el periodo que activa el propietario, siempre con final) y `src/autonomy/machine.mjs` (el registro, las cuentas sin tokens, el apagado de administrador y `assertAttended`) | `test/autonomy-window.test.mjs` y `test/autonomy-machine.test.mjs` | — |
 | ¿Despierta Nilo, qué proyecto y por qué no? | `src/autonomy/wake.mjs` (`runWake`: cada motivo en orden, el turno por prioridad y la cuenta ocupada) con `src/work/priority.mjs` (el comparador único que también ordena `next`) | `test/autonomy-wake.test.mjs` (una prueba por motivo) y `test/initiative-priority.test.mjs` | — |
 | ¿Qué hace, hasta cuándo y con qué límites una sesión desatendida? | `src/autonomy/unattended.mjs` (`launchUnattended`, `superviseUnattended`, `closeUnattended`, `UNATTENDED_DENY`), `src/autonomy/unattended-store.mjs` (`assertNotUnattended`) y el lease de `src/agents/relay-state.mjs` | `test/autonomy-unattended.test.mjs` | — |
+| ¿Cómo se llaman esta máquina y este proyecto, aunque cambien de ruta? | `src/autonomy/identity.mjs` (`machineIdentity` en `NILO_HOME/identity.json`, `projectIdentity` en `.Nilo/identity.json`: se crean una vez y sólo se leen) | `test/identity.test.mjs` | — |
+| ¿Quién puede escribir cada ruta del hub y qué llega a commitearse? | `src/hub/hub.mjs` (`writeRefusal`: un solo escritor por ruta; `sensitiveContent`: el detector de la memoria sobre el texto y cada hoja JSON; `hubSync`: commit de lo propio, fetch, rebase y push con el protocolo) | `test/hub.test.mjs` (dos máquinas con un remoto desnudo: la familia de escritura y la sincronización simultánea) | — |
+| ¿Qué dice cada máquina y cada proyecto de sí mismos, y qué sabe una sesión de las demás? | `src/hub/cards.mjs` (`machineCard`, `projectCard`, `publishCards`), `src/hub/report.mjs` (`machineSections`, `hubReport`) y `src/hub/hub-index.mjs` (`hubIndex` dentro de `HUB_INDEX_BUDGET`, `showHub`), que inyecta `sessionHook` | `test/hub-cards.test.mjs`, `test/hub-index.test.mjs` y `test/hub-shares.test.mjs` (S4) | — |
+| ¿Cómo se publica y se ancla el contrato de un proyecto para otro? | `src/hub/contracts.mjs` (`publishHubContract`, `readHubContract`) y `src/hub/contract-digest.mjs` (`contractDigest`, `contractProblem`: la huella, una sola) | `test/hub-contracts.test.mjs` | — |
+| ¿Cómo cruza el trabajo de una máquina a otra sin que una opere la otra? | `src/hub/shares.mjs` (`shareInitiative`, `takeMailbox` en `wake`, `deliverPart`), `src/hub/parts.mjs` (`partState`, `publishPartStatuses`) y `src/hub/part-state.mjs` (`partVerdict`: la dependencia `part:` que juzga `dependencyResolver`) | `test/hub-shares.test.mjs` (de punta a punta: A encarga, el `wake` de B lo trabaja con su cuenta, B entrega y la unit de A queda lista) | — |
 | ¿Por qué no arranca el sandbox de una CLI externa y cómo se arregla? | `src/agents/external-confinement.mjs` (`diagnoseConfinement`: la causa por hechos de la máquina; `confinementRemedy`: el arreglo preparado y sus riesgos; `awaitingFix`), con el ayudante declarado en `confinementCheck.helper` del catálogo | `test/external-confinement.test.mjs` y `test/external-unconfined.test.mjs` | #98 |
 | ¿Qué fase de una initiative está abierta? | `src/work/work-plan.mjs` (`phaseGate`) | `test/phase-order.test.mjs` y `test/tree-standard.test.mjs` | — |
 | ¿Dónde corren las pruebas? | `src/execution/execution-policy.mjs` (`authorizeOperation`: el host) | `test/host-lane.test.mjs` | #42 |
@@ -499,7 +505,8 @@ nueva y se demuestra contra el sistema vivo, en cinco pasos:
    último commit, y los restos que se prueban por fichero. `init` lo registra como la primera sonda.
 2. **Sondas** (`src/knowledge/probes.mjs`, `nilo explore:probe`). Un catálogo cerrado (contenedores, procesos,
    puertos, tareas, proxy, tráfico, esquema, almacenamiento, comparación por sha256, uso, definiciones, http). Cada
-   tipo tiene su consulta fija por plataforma, en la máquina o por ssh. El agente elige tipo y parámetros, nunca el
+   tipo tiene su consulta fija por plataforma, en esta máquina (desde 22.0.0 ninguna sonda va por ssh: cada máquina
+   se inspecciona a sí misma y lo publica en el hub). El agente elige tipo y parámetros, nunca el
    comando. Cada corrida queda con su huella, y lo que se guarda va redactado. Una sonda que no corre queda
    `unavailable` y no prueba nada.
 3. **Hallazgos** (`src/knowledge/findings-ledger.mjs`, `nilo explore:finding`). Cada uno lleva dimensión,

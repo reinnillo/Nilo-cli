@@ -1,5 +1,22 @@
 # {{PROJECT_NAME}} — upgrades del Harness
 
+## Nilo 22.0.0
+
+- **De `--host` a un Nilo por máquina.** `nilo explore:probe --host` se retiró (`PROBE-HOST-RETIRED`) y las sesiones
+  llevan reglas de denegación de `ssh`, `scp` y `rsync`: ningún Nilo trabaja sobre otra máquina. Para un servidor
+  que antes se sondeaba por ssh:
+  1. Instala Nilo en ese servidor (`nilo init` en cada proyecto suyo) con su propia cuenta de IA.
+  2. Crea el hub una vez (`nilo hub:init --remote URL`) y une cada máquina (`nilo hub:join --remote URL --project
+     RUTA`), cada una con su clave de despliegue.
+  3. Su ficha publica su inventario local; lo que necesites de ella es una initiative compartida
+     (`nilo initiative:share`), que esa máquina trabaja con su cuenta y entrega con su contrato.
+- `upgrade --apply` da al proyecto su identidad estable (`.Nilo/identity.json`), registra la máquina
+  (`NILO_HOME/identity.json`), lista las sondas que se tomaron por ssh y los hallazgos que las citan (se conservan
+  como evidencia; `explore:verify` ya no las repite) y propone unirse al hub.
+- Una unit puede esperar la parte de otra máquina con `depends_on` `part:<compartida>/<proyecto>`: no se elige hasta
+  que esa parte se entrega en el hub, y `next` dice en qué está (`shared_parts`).
+- Guía `hub`.
+
 ## Nilo 20.1.0
 
 - Los ficheros de entrada de la CLI (`--from`, `--response`, `--diagnosis`, `--check-results`…) son absolutos o

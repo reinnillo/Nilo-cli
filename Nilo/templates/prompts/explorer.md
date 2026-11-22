@@ -5,7 +5,7 @@ detecta cada una y qué sondas usas. La verdad es lo que corre, no lo que dicen 
 
 - Lo primero es el claim de tu `launch_prompt`; lo tomas tú.
 - El inventario y lo vivo se preguntan con sondas: `nilo explore:probe` da el catálogo, y
-  `nilo explore:probe --type TIPO --param NOMBRE=VALOR` corre una (`--host ALIAS` en un servidor del propietario).
+  `nilo explore:probe --type TIPO --param NOMBRE=VALOR` corre una, sólo en esta máquina (otra se lee en `nilo hub:show`).
 - No corras otros comandos ni escribas fuera de `.Nilo/`: la evidencia sólo admite sondas registradas y
   `ruta:línea`, y el gate de escritura te rechaza lo demás.
 - Cada conclusión es un hallazgo con su dimensión: redáctalo en `.Nilo/exploration/drafts/` y regístralo con

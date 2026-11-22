@@ -1,5 +1,40 @@
 # Notas de release
 
+## 22.0.0
+
+Un solo Nilo en muchas máquinas. Cada máquina (servidor o PC) tiene su Nilo, su cuenta de IA y sus proyectos, y
+todas comparten un hub: un repo Git privado que hace de memoria común. Ningún Nilo trabaja sobre otra máquina por
+ssh: lo que cruza máquinas es una initiative compartida que cada una hace con su propia cuenta. Es un major porque
+retira `explore:probe --host`.
+
+- **Identidad.** La máquina (`NILO_HOME/identity.json`) y cada proyecto (`.Nilo/identity.json`) reciben un id estable
+  que no depende de la ruta.
+- **El hub.** `nilo hub:init --remote URL` lo crea en un repo vacío y `nilo hub:join --remote URL` une cada máquina,
+  con su propia clave de despliegue; `nilo hub:sync` baja y sube. Cada ruta tiene un solo escritor (`nodes/<máquina>`,
+  `projects/<proyecto>` de su casa, el encargo del coordinador y cada parte), así el rebase es limpio, y lo que se
+  escribe fuera de las rutas propias o con forma de secreto se rechaza antes de commitear (`HUB-PATH-FOREIGN`,
+  `HUB-SENSITIVE`, `HUB-SYNC-REFUSED`). Un push que no avanza rápido se resuelve con el mismo fetch y rebase.
+- **Fichas sin modelo.** Cada máquina publica la suya (qué es, sus proyectos, sus cuentas por nombre, su último
+  despertar a la hora, su inventario local, sus preguntas del Human-Gate y su parte) y la de cada proyecto del que
+  es casa (propósito, stack, contratos que expone, initiatives con prioridad, hallazgos abiertos graves), en cada
+  `hub:sync` y en cada `wake` con la autonomía activa.
+- **Contexto.** SessionStart inyecta un índice compacto del hub dentro de un presupuesto fijo y nombra lo que no cupo;
+  `nilo hub:show` trae una ficha o un contrato enteros. `nilo hub:report` junta las preguntas y el parte de todas las
+  máquinas desde cualquiera.
+- **Contratos entre proyectos.** `nilo hub:contract:publish --id ID --from FILE` los publica quien expone, con la
+  revisión de su código y su huella; `nilo hub:contract:read --project-id ID --id ID [--pin]` los lee y ancla quien
+  consume. Uno alterado no valida; uno anclado que cambió no se pisa.
+- **Initiatives compartidas.** `nilo initiative:share` deja en el hub el encargo de una parte (objetivo y contrato
+  esperado). El `wake` de esa máquina lo toma del buzón, crea la initiative local ligada y la trabaja con su cuenta;
+  `nilo hub:part:deliver` marca la entrega con la huella del contrato. En el coordinador, una unit con `depends_on`
+  `part:<compartida>/<proyecto>` sólo queda lista con la parte entregada, y `next` dice en qué está la otra
+  (`shared_parts`: trabajando, en pausa hasta X, esperando al propietario o sin despertar), según lo que publicó.
+- **Una sola vía.** `nilo explore:probe --host` se retiró (`PROBE-HOST-RETIRED`, que nombra la vía nueva); las
+  sesiones, atendidas y desatendidas, llevan reglas de denegación de `ssh`, `scp` y `rsync`.
+- **Migración.** `upgrade --apply` da al proyecto su identidad, registra la máquina, lista las sondas tomadas por ssh y
+  los hallazgos que las citan (se conservan; `explore:verify` ya no las repite) y propone `nilo hub:join`.
+- Guía `hub`; UPGRADES explica cómo pasar de `--host` a un Nilo por máquina.
+
 ## 21.7.0
 
 Sin initiatives que trabajar, Nilo inspecciona el proyecto una vez al día, si el propietario lo enciende para ese
