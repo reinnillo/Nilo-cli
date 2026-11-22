@@ -36,7 +36,7 @@ async function lived(t) {
   return root;
 }
 
-const sameShape = (entry) => assert.deepEqual(Object.keys(entry).sort(), ["actor", "at", "kind", "ref", "source", "title"]);
+const sameShape = (entry) => assert.deepEqual(Object.keys(entry).sort(), ["actor", "at", "effect", "kind", "ref", "source", "title"]);
 
 test("cada momento del ciclo de una unit sale una vez, con su tipo, su fuente y en orden de lo más reciente a lo más antiguo", async (t) => {
   const root = await lived(t);
@@ -101,4 +101,58 @@ test("cada «ver la fuente» de la actividad y del modelo abre un fichero del in
     assert.ok(pointed.length > 5);
     for (const path of pointed) assert.ok(listed.has(path), `${path} no está en el inventario`);
   }
+});
+
+/**
+ * La familia de T1 (22.3.0): cada evento lleva su efecto `{ ref, field, from, to }`
+ * puesto por su fuente dueña, y los efectos de una misma cosa se encadenan: el
+ * `from` de cada uno es el `to` del anterior. Así se pueden deshacer hacia atrás
+ * sin leer ninguna frase.
+ */
+test("cada tipo de evento lleva su efecto estructurado y los de una misma cosa se encadenan (T1, 22.3.0)", async (t) => {
+  const { appendBlockEntry } = await import("#work/block-record");
+  const { EFFECT_FIELDS } = await import("#view/activity");
+  const root = await lived(t);
+  const block = (await projectActivity(root, { limit: null })).find((entry) => entry.kind === "audit").ref;
+  const later = (seconds) => new Date(Date.now() + seconds * 1000).toISOString();
+  await appendBlockEntry(root, block, { kind: "diagnosis", at: later(1), agent_id: "dbg-a", culprit: UNIT });
+  await appendBlockEntry(root, block, { kind: "deploy", at: later(2), command: "npm run deploy", exit_code: 1, passed: false });
+  await appendBlockEntry(root, block, { kind: "deploy", at: later(3), command: "npm run deploy", exit_code: 0, passed: true });
+  const events = await projectActivity(root, { limit: null });
+  assert.deepEqual(Object.keys(EFFECT_FIELDS).sort(), [...ACTIVITY_KINDS].sort(), "cada tipo declara los campos que cambia");
+  for (const kind of ACTIVITY_KINDS.filter((entry) => entry !== "exploration")) assert.ok(events.some((entry) => entry.kind === kind), kind);
+  for (const entry of events) {
+    assert.deepEqual(Object.keys(entry.effect).sort(), ["field", "from", "ref", "to"], entry.title);
+    assert.ok(typeof entry.effect.ref === "string" && entry.effect.ref, entry.title);
+    assert.ok(EFFECT_FIELDS[entry.kind].includes(entry.effect.field), `${entry.kind}: ${entry.effect.field}`);
+    assert.notEqual(entry.effect.to, null, entry.title);
+  }
+  // Encadenados por cosa y campo, de lo más antiguo a lo más reciente (el plan, por sha256, empieza en lo que adoptó el diario).
+  const chains = new Map();
+  for (const entry of [...events].reverse().filter((item) => item.kind !== "plan")) {
+    const key = `${entry.effect.ref}|${entry.effect.field}`;
+    if (chains.has(key)) assert.equal(entry.effect.from, chains.get(key), `${key}: ${entry.title}`);
+    chains.set(key, entry.effect.to);
+  }
+  const effect = (kind, to) => events.find((entry) => entry.kind === kind && entry.effect.to === to)?.effect;
+  assert.deepEqual(effect("deploy", "DEPLOYED"), { ref: block, field: "deploy", from: "FAILED", to: "DEPLOYED" });
+  assert.deepEqual(effect("diagnosis", UNIT), { ref: block, field: "diagnosis.culprit", from: null, to: UNIT });
+  assert.equal(effect("answer", "ANSWERED").from, "PENDING");
+  assert.equal(effect("question", "PENDING").ref, effect("answer", "ANSWERED").ref, "la respuesta cierra la misma pregunta que se abrió");
+  assert.deepEqual(events.filter((entry) => entry.kind === "plan" && entry.effect.field === "planned").map((entry) => entry.effect.from), 
+    events.filter((entry) => entry.kind === "plan" && entry.effect.field === "planned").map(() => false));
+});
+
+test("los hitos de una exploración encadenan su etapa (T1, 22.3.0)", async (t) => {
+  const { root } = await classifiedFixture(t);
+  const stages = (await projectActivity(root, { limit: null })).filter((entry) => entry.kind === "exploration").reverse().map((entry) => entry.effect);
+  assert.equal(stages[0].from, null);
+  assert.equal(stages[0].to, "started");
+  for (let index = 1; index < stages.length; index += 1) assert.equal(stages[index].from, stages[index - 1].to);
+});
+
+test("ningún efecto se deduce de la frase: activity.mjs no lee title para ponerlo (T1, 22.3.0)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../src/view/activity.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /\.title\b/);
 });
