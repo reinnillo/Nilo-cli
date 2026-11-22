@@ -14,7 +14,7 @@ const ASSETS = fileURLToPath(new URL("../../assets/view/", import.meta.url));
 
 export const UI_STYLES = Object.freeze(["tokens.css", "base.css", "components.css", "views.css"]);
 export const UI_SCRIPTS = Object.freeze(["format.js", "dom.js", "patch.js", "motion.js", "micro.js", "depth.js", "source.js", "views/now.js", "views/work.js", "views/agents.js",
-  "views/observatory.js", "views/activity.js", "views/decisions.js", "views/files.js", "palette.js", "main.js"]);
+  "views/observatory.js", "views/activity.js", "views/decisions.js", "views/files.js", "palette.js", "timeline.js", "main.js"]);
 
 /**
  * Las librerías de `assets/view/vendor/` que carga la página, en orden, antes

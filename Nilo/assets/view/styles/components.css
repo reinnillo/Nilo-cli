@@ -174,3 +174,17 @@ details[open] > summary .caret { transform: rotate(90deg); }
 .palette-empty { padding: 14px; text-align: center; }
 .palette-help { margin: 0; padding: 8px 14px; border-top: 1px solid var(--border); }
 .palette-help kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; margin-right: 2px; }
+
+/* Máquina del tiempo (T2, 22.3.0): el aviso de que se ve el pasado y el deslizador, fuera de la vista. */
+.past-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 8px; padding: 8px 12px; border-radius: var(--radius-sm);
+  background: var(--waiting-soft); color: var(--text); border: 1px solid var(--waiting); font-size: 13.5px; }
+.past-banner .icon { color: var(--waiting); }
+.timebar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 800; width: min(760px, calc(100% - 2 * var(--gutter)));
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 10px 14px;
+  background: color-mix(in srgb, var(--surface) var(--glass-opacity), transparent); backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-lg); }
+.timebar[hidden] { display: none; }
+.timebar-label { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; }
+.timebar input[type="range"] { width: 100%; accent-color: var(--accent); }
+.timebar-at { font-variant-numeric: tabular-nums; color: var(--text-2); white-space: nowrap; }
+@media (max-width: 640px) { .timebar { grid-template-columns: 1fr auto; } .timebar-label { display: none; } }

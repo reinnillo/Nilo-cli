@@ -13,7 +13,7 @@ const ROUTES = [
 const app = document.getElementById("app");
 const source = createSource();
 const state = { view: null, activity: [], files: null, liveState: source.live ? "connecting" : "static", lastVisit: memory.get("visit"), error: null,
-  seq: 0, changes: [] };
+  seq: 0, changes: [], travelling: false, at: null };
 memory.set("visit", new Date().toISOString());
 
 function route() {
@@ -30,13 +30,27 @@ function navigate(id, params = {}) {
 
 /** Lo registrado después de la visita anterior; sin ella (primera vez o sin almacenamiento), nada es nuevo. */
 const isNew = (iso) => Boolean(state.lastVisit && iso && iso > state.lastVisit);
-const context = () => ({ ...state, route: route(), source, navigate, isNew, repaint: () => render() });
+/**
+ * Lo que se pinta: el modelo de ahora o, con la máquina del tiempo en un
+ * instante (T2, 22.3.0), el de entonces y la actividad hasta ese instante. Se
+ * calcula una vez por modelo, actividad e instante.
+ */
+let shownCache = null;
+function shown() {
+  if (!state.at || !state.view) return { view: state.view, activity: state.activity, past: false };
+  if (shownCache?.view !== state.view || shownCache?.activity !== state.activity || shownCache?.at !== state.at) {
+    shownCache = { view: state.view, activity: state.activity, at: state.at,
+      shown: { view: rewind(state.view, state.activity, state.at), activity: state.activity.filter((entry) => entry.at <= state.at), past: true } };
+  }
+  return shownCache.shown;
+}
+const context = () => ({ ...state, ...shown(), route: route(), source, navigate, isNew, repaint: () => render() });
 
 function badges() {
-  const view = state.view;
+  const { view, activity } = shown();
   if (!view) return {};
   const open = view.agents.delegations.filter((delegation) => delegation.status === "DISPATCHED").length;
-  const fresh = state.activity.filter((entry) => isNew(entry.at)).length;
+  const fresh = activity.filter((entry) => isNew(entry.at)).length;
   return {
     ahora: view.now.signals.blockers ? { value: view.now.signals.blockers, tone: "blocked" } : null,
     agentes: open ? { value: open, tone: "active" } : null,
@@ -46,7 +60,7 @@ function badges() {
 }
 
 function shell() {
-  const view = state.view;
+  const { view, past } = shown();
   const current = route();
   const marks = badges();
   const live = source.live
@@ -60,6 +74,7 @@ function shell() {
         <span class="brand-tools">
           <span class="live" data-state="${source.live ? state.liveState : "static"}"><span class="live-dot"></span>${esc(live)}</span>
           ${source.live ? `<button class="icon-button" type="button" data-action="refresh" aria-label="Actualizar ahora" title="Actualizar ahora">${icon("refresh")}</button>` : ""}
+          <button class="icon-button" type="button" data-action="travel" aria-pressed="${state.travelling}" aria-controls="timebar" aria-label="Máquina del tiempo" title="Máquina del tiempo">${icon("clock")}</button>
           <button class="icon-button" type="button" data-action="theme" aria-label="Cambiar tema claro u oscuro" title="Tema">${icon(darkTheme() ? "sun" : "moon")}</button>
         </span>
       </div>
@@ -68,6 +83,8 @@ function shell() {
         const here = entry.id === current.id;
         return `<a class="tab" href="#/${entry.id}" ${here ? 'aria-current="page"' : ""} title="${esc(entry.label)} (${index + 1})">${icon(entry.icon)}${esc(entry.label)}${mark ? `<span class="badge tone-${mark.tone}">${mark.value}</span>` : ""}${here ? '<span class="tab-indicator" data-flip-id="tab-indicator" aria-hidden="true"></span>' : ""}</a>`;
       }).join("")}</nav>
+      ${past ? `<div class="past-banner">${icon("clock")}<span>Así estaba el proyecto el <b>${esc(fullDate(state.at))}</b>: las units, las delegaciones y las preguntas, como entonces; el siguiente paso y los totales son los de ahora.</span>
+        <button class="button" type="button" data-action="now">Volver a ahora</button></div>` : ""}
     </div></header>
     <main id="main" data-key="main" tabindex="-1"></main>`;
 }
@@ -113,6 +130,7 @@ function render({ changed = [] } = {}) {
   else motion.flash(changedNodes(fresh, changed));
   mountedRoute = current.id;
   view.settled?.(main, context(), { fresh, entered });
+  syncTimebar();
 }
 
 async function load({ view = true, activity = true } = {}) {
@@ -153,6 +171,50 @@ function renderChanges() {
   setHtml(band, state.changes.length ? `<div class="live-changes-head">${icon("pulse")}<b>Último cambio</b> ${timeTag(state.changes[0].at)}
       <button class="icon-button" type="button" data-action="dismiss-changes" aria-label="Ocultar los cambios" title="Ocultar">${icon("close")}</button></div>
     <ul>${state.changes.map((change) => `<li><a href="${esc(changeHref(change))}">${esc(changeText(change))}</a></li>`).join("")}</ul>` : "");
+}
+
+/** Los instantes de la actividad, de lo más antiguo a lo más reciente: las paradas del deslizador. */
+const instants = () => [...new Set(state.activity.map((entry) => entry.at))].sort();
+
+/**
+ * La máquina del tiempo (T2, 22.3.0): un deslizador sobre la actividad, fuera
+ * de `#app` para que repintar no lo reemplace mientras se arrastra. Su última
+ * parada es «ahora»; cada una de las anteriores, un instante de la actividad.
+ */
+function timebar() {
+  let bar = document.getElementById("timebar");
+  if (!bar) {
+    bar = document.createElement("aside");
+    bar.id = "timebar";
+    bar.className = "timebar";
+    bar.hidden = true;
+    bar.setAttribute("aria-label", "Máquina del tiempo");
+    bar.innerHTML = `<label class="timebar-label" for="timebar-range">${icon("clock")}Máquina del tiempo</label>
+      <input id="timebar-range" type="range" min="0" step="1">
+      <output class="timebar-at" for="timebar-range"></output>
+      <button class="button" type="button" data-action="now">Ahora</button>`;
+    document.body.append(bar);
+    $("input", bar).addEventListener("input", (event) => {
+      const stops = instants();
+      const index = Number(event.target.value);
+      state.at = index >= stops.length ? null : stops[index];
+      render();
+    });
+  }
+  return bar;
+}
+
+function syncTimebar() {
+  if (!state.travelling && !document.getElementById("timebar")) return;
+  const bar = timebar();
+  bar.hidden = !state.travelling;
+  const stops = instants();
+  const input = $("input", bar);
+  input.max = String(stops.length);
+  input.value = String(state.at ? Math.max(0, stops.indexOf(state.at)) : stops.length);
+  const text = state.at ? fullDate(state.at) : "ahora";
+  input.setAttribute("aria-valuetext", text);
+  $("output", bar).textContent = text;
 }
 
 /** La actividad, la última pedida gana: una respuesta que llega tarde no pisa a la siguiente. */
@@ -223,6 +285,8 @@ function bindGlobal() {
     if (action === "theme") toggleTheme();
     if (action === "refresh") { await load(); render(); }
     if (action === "dismiss-changes") { state.changes = []; renderChanges(); }
+    if (action === "travel") { state.travelling = !state.travelling; if (!state.travelling) state.at = null; render(); if (state.travelling) $("#timebar input")?.focus(); }
+    if (action === "now") { state.at = null; render(); }
   });
   // La búsqueda y los controles de la vista, delegados: un nodo conservado al repintar no acumula manejadores.
   document.addEventListener("input", (event) => {

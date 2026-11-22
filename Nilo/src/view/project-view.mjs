@@ -158,6 +158,18 @@ function agents(delegations, registry, external = []) {
 async function gate(root) {
   const listed = await listHumanGates({ project: root });
   const initiatives = [];
+  // Las ya respondidas (T2, 22.3.0): la máquina del tiempo las pinta como estaban antes de responderse.
+  const answered = [];
+  for (const id of [PROJECT_GATE, ...(await initiativeTrees(root)).trees.map((tree) => tree.id)]) {
+    for (const question of (await readHumanGate(root, id))?.questions ?? []) {
+      if (!question.answer?.answered_at) continue;
+      answered.push({ initiative_id: id, project_gate: id === PROJECT_GATE, source: shown(root, humanGatePath(root, id)), id: question.id,
+        kind: question.kind ?? null, header: question.header, question: question.question, affects: question.affects ?? [],
+        needed_before: question.needed_before ?? null, options: (question.options ?? []).map((option) => ({ label: option.label, description: option.description ?? null })),
+        recommended: question.recommended ?? null, multi_select: question.multi_select === true, opened_at: question.opened_at ?? null,
+        answered_at: question.answer.answered_at });
+    }
+  }
   for (const entry of listed.initiatives) {
     const stored = new Map(((await readHumanGate(root, entry.initiative_id))?.questions ?? []).map((question) => [question.id, question]));
     initiatives.push({ initiative_id: entry.initiative_id, project_gate: entry.initiative_id === PROJECT_GATE, answer: entry.answer, source: shown(root, humanGatePath(root, entry.initiative_id)), questions: entry.questions.map((question) => {
@@ -168,7 +180,7 @@ async function gate(root) {
         recommended: full.recommended ?? null, multi_select: full.multi_select === true, opened_at: full.opened_at ?? null };
     }) });
   }
-  return { pending: listed.pending, initiatives };
+  return { pending: listed.pending, initiatives, answered };
 }
 
 async function exploration(root) {
