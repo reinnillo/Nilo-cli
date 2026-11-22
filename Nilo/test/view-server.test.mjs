@@ -135,7 +135,7 @@ test("un registro que viajó con una copia del proyecto no es la vista abierta d
   assert.equal((await nextAction({ project: original })).view, undefined, "sin vista abierta, next no trae view");
 });
 
-/** La primera salida JSON de `nilo view`, que imprime la URL antes de quedarse sirviendo. */
+/** La primera salida JSON de `nilo view --foreground`, que imprime la URL antes de quedarse sirviendo. */
 function firstJson(child) {
   return new Promise((resolve, reject) => {
     let text = "";
@@ -147,19 +147,44 @@ function firstJson(child) {
   });
 }
 
-test("nilo view sirve la página y la registra, y un segundo nilo view abre la misma", async (t) => {
+const cli = (root, ...args) => {
+  const result = spawnSync(process.execPath, [bin, "view", ...args, "--project", root], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+};
+
+const answers = async (url) => { try { return (await fetch(new URL("/api/view", url))).status === 200; } catch { return false; } };
+
+test("nilo view --foreground sirve en la terminal y la registra, y un nilo view abre la misma", async (t) => {
   const defer = teardown(t);
   const root = await installed(t, defer);
-  const child = spawn(process.execPath, [bin, "view", "--no-open", "--port", "0", "--project", root], { stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [bin, "view", "--foreground", "--no-open", "--port", "0", "--project", root], { stdio: ["ignore", "pipe", "pipe"] });
   const stopped = new Promise((resolve) => { child.once("exit", resolve); });
   const stop = async () => { if (child.exitCode === null) child.kill(); await stopped; };
   defer(stop);
   const first = await firstJson(child);
   assert.equal(first.reused, false);
+  assert.equal(first.pid, child.pid);
   assert.match(first.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
-  assert.equal((await fetch(new URL("/api/view", first.url))).status, 200);
+  assert.equal(await answers(first.url), true);
   assert.equal((await openView(root)).url, first.url);
-  const second = spawnSync(process.execPath, [bin, "view", "--no-open", "--project", root], { encoding: "utf8" });
-  assert.equal(second.status, 0, second.stderr);
-  assert.deepEqual({ ...JSON.parse(second.stdout), browser: null }, { url: first.url, reused: true, pid: child.pid, browser: null });
+  assert.deepEqual({ ...cli(root, "--no-open"), browser: null }, { url: first.url, reused: true, pid: child.pid, browser: null });
+});
+
+test("nilo view deja la vista sirviendo y devuelve la terminal; otro la reutiliza y --stop la cierra (L1, 22.2.0)", async (t) => {
+  const defer = teardown(t);
+  const root = await installed(t, defer);
+  defer(async () => { if (await openView(root)) cli(root, "--stop"); });
+  const launched = cli(root, "--no-open", "--port", "0");
+  assert.equal(launched.reused, false);
+  assert.notEqual(launched.pid, process.pid);
+  assert.equal(await answers(launched.url), true, "el proceso de la vista sigue sirviendo después de que nilo view terminó");
+  assert.equal((await openView(root)).pid, launched.pid);
+  assert.deepEqual({ ...cli(root, "--no-open"), browser: null }, { url: launched.url, reused: true, pid: launched.pid, browser: null });
+  const stopped = cli(root, "--stop");
+  assert.deepEqual(stopped, { stopped: true, url: launched.url, pid: launched.pid, exited: true });
+  assert.equal(await openView(root), null);
+  assert.equal(await exists(viewRegistryPath(root)), false, "--stop quita el registro");
+  assert.equal(await answers(launched.url), false, "la URL deja de responder");
+  assert.equal(cli(root, "--stop").stopped, false, "sin vista abierta, --stop lo dice sin fallar");
 });

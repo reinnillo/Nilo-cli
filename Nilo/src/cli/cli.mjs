@@ -17,10 +17,9 @@ import { configureDeploy, runDeploy } from "#execution/deploy";
 import { credentialsHook } from "#agents/caller-identity";
 import { absenceReport, autonomyHook } from "#agents/relay";
 import { projectView } from "#view/project-view";
-import { startViewServer } from "#view/server";
+import { foregroundView, launchView, stopView } from "#view/launch";
 import { exportView } from "#view/export";
 import { openInBrowser } from "#view/browser";
-import { clearView, openView, registerView } from "#runtime/view-registry";
 import { configureAutonomy } from "#agents/relay-state";
 import { autonomyStatus, installAutonomy, setInspection, uninstallAutonomy } from "#autonomy/autonomy";
 import { runInspection } from "#knowledge/inspection";
@@ -343,9 +342,12 @@ Uso:
     Anota la initiative que llevo al flujo una mejora aprobada, o la vuelta atras que dejo su limpieza.
   nilo explore:findings [--project PATH]
     Los hallazgos registrados, por numero.
-  nilo view [--port N] [--no-open] [--project PATH]
+  nilo view [--port N] [--no-open] [--foreground] [--project PATH]
     Abre en el navegador una pagina local con lo que hace Nilo, en que punto del flujo esta y que espera del
-    propietario. Solo escucha en 127.0.0.1 y no escribe nada; si ya hay una abierta, abre esa. Ctrl+C la cierra.
+    propietario. La deja sirviendo en su propio proceso y devuelve la terminal con la URL; si ya hay una abierta,
+    abre esa. Solo escucha en 127.0.0.1 y no escribe nada. --foreground la sirve en esta terminal hasta Ctrl+C.
+  nilo view --stop [--project PATH]
+    Cierra la vista abierta del proyecto.
   nilo view --json [--project PATH]
     El estado del proyecto para su propietario en un solo modelo: que hace Nilo ahora, el flujo, el arbol con su avance,
     agentes, auditorias, Human-Gate, exploracion, despliegue y memoria. No escribe nada.
@@ -699,7 +701,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   // reanclar justo entonces.
   "--renew-claim": "renewClaim",
   "--help": "help", "-h": "help",
-  "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen",
+  "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen", "--stop": "stop", "--foreground": "foreground",
   "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--pin": "pin",
 });
 
@@ -1208,23 +1210,6 @@ function printJson(value) {
   else console.log(JSON.stringify(value, null, 2));
 }
 
-/**
- * `nilo view`: abre la vista que ya hay o levanta una, la registra para que la
- * encuentren el siguiente `nilo view` y `next`, y la sirve hasta Ctrl+C.
- */
-async function serveView(options) {
-  const root = await resolveProject(options.project ?? ".");
-  const open = async (url) => (options.noOpen ? { opened: false, reason: "--no-open" } : openInBrowser(url));
-  const existing = await openView(root);
-  if (existing) { printJson({ url: existing.url, reused: true, pid: existing.pid, browser: await open(existing.url) }); return; }
-  const view = await startViewServer({ project: root, port: Number.isInteger(options.port) ? options.port : null });
-  await registerView(root, { url: view.url });
-  printJson({ url: view.url, reused: false, stop: "Ctrl+C cierra la vista", browser: await open(view.url) });
-  await new Promise((resolve) => { process.once("SIGINT", resolve); process.once("SIGTERM", resolve); });
-  await view.close();
-  await clearView(root);
-}
-
 // Los ficheros de entrada son JSON dentro de la instalación, nombrados como en
 // cualquier CLI (E1, 20.1.0): `cliInputPath` es el único resolutor. Una ruta
 // escrita dentro de otro fichero (`code_unit` de un `--from`) no depende de
@@ -1396,7 +1381,13 @@ export async function runCli(args) {
   if (command === "view") {
     if (options.json) { printJson(await projectView(options.project)); return; }
     if (options.export !== undefined) { printJson(await exportView({ project: options.project, out: options.export })); return; }
-    await serveView(options);
+    // El ciclo de vida de la vista abierta es de #view/launch (L1, 22.2.0): aquí sólo se elige cuál.
+    const root = await resolveProject(options.project ?? ".");
+    const port = Number.isInteger(options.port) ? options.port : null;
+    const open = async (url) => (options.noOpen ? { opened: false, reason: "--no-open" } : openInBrowser(url));
+    if (options.stop) { printJson(await stopView(root)); return; }
+    if (options.foreground) { await foregroundView(root, { port, open, report: printJson }); return; }
+    printJson(await launchView(root, { port, open }));
     return;
   }
   if (command === "autonomy:install") { printJson(await installAutonomy({ project: options.project, type: options.type, account: options.account, tokenCreated: options.tokenCreated })); return; }

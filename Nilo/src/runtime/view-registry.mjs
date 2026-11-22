@@ -14,7 +14,7 @@ import { exists, harnessPaths } from "#core/paths";
 export const viewRegistryPath = (root) => join(harnessPaths(root).runtime, "view.json");
 
 /** ¿Sigue vivo el proceso? Sin permiso para señalarlo, existe. */
-function alive(pid) {
+export function processAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
 }
@@ -25,7 +25,7 @@ export async function openView(root) {
   if (!(await exists(path))) return null;
   let entry;
   try { entry = JSON.parse(await readFile(path, "utf8")); } catch { return null; }
-  return typeof entry?.url === "string" && entry.root === root && alive(entry.pid) ? entry : null;
+  return typeof entry?.url === "string" && entry.root === root && processAlive(entry.pid) ? entry : null;
 }
 
 export async function registerView(root, { url, pid = process.pid, now = new Date() }) {
