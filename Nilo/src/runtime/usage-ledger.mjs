@@ -120,3 +120,34 @@ export function usageTotals(entries) {
   return { ...totalsOf(entries), by_provider: group("provider", "sin-proveedor"), by_model: group("model", "sin-modelo"),
     by_role: group("role", "sin-delegacion"), by_source: group("source", "sin-fuente") };
 }
+
+/** Donde los subagentes dejaban sus métricas hasta 22.0.0. Sólo lo lee la importación de `upgrade` (U1). */
+const LEGACY_SUBAGENTS = ".Nilo/runtime/metrics/subagents.jsonl";
+
+/** Los tokens de una línea de `subagents.jsonl`: el vocabulario de Anthropic de antes de 22.1.0 (`cache_creation`). */
+const legacyTokens = (tokens) => (tokens && typeof tokens === "object"
+  ? addTokens(emptyTokens(), { input: tokens.input, output: tokens.output, cache_read: tokens.cache_read, cache_write: tokens.cache_creation ?? tokens.cache_write })
+  : null);
+
+/**
+ * La importación de `subagents.jsonl` al registro (U1, 22.1.0), sin escribirla:
+ * el contenido del registro con cada línea antigua como medición de un
+ * subagente de Claude, y el fichero que se retira. Las líneas antiguas van
+ * delante de las que ya hubiera: si un subagente se midió también después,
+ * gana su medición nueva. Sin `subagents.jsonl` no hay nada que hacer, así que
+ * un segundo `upgrade` deja el registro igual.
+ */
+export async function legacySubagentImport(root) {
+  const path = join(root, LEGACY_SUBAGENTS);
+  if (!(await exists(path))) return { target: null, retirement: null, imported: 0 };
+  const legacy = (await readFile(path, "utf8")).split("\n").filter(Boolean).flatMap((line) => {
+    try { const entry = JSON.parse(line); return entry && typeof entry === "object" && !Array.isArray(entry) ? [entry] : []; } catch { return []; }
+  });
+  const imported = legacy.map((entry) => {
+    const measurement = { ...entry, source: "subagent", provider: "claude", tokens: legacyTokens(entry.tokens), unmeasured: entry.tokens ? null : "la línea de subagents.jsonl no tenía tokens" };
+    return JSON.stringify(normalizeMeasurement(measurement, new Date(entry.recorded_at ?? Date.now())));
+  });
+  const current = (await exists(usageLedgerPath(root))) ? await readFile(usageLedgerPath(root), "utf8") : "";
+  const content = `${[...imported, ...current.split("\n").filter(Boolean)].join("\n")}${imported.length || current ? "\n" : ""}`;
+  return { target: { relative_path: ".Nilo/runtime/metrics/usage.jsonl", content }, retirement: { relative_path: LEGACY_SUBAGENTS, path }, imported: imported.length };
+}

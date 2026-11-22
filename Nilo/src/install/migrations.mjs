@@ -28,6 +28,7 @@ import { sessionRegistryMigration } from "#install/release-21-session-migration"
 import { credentialObjects } from "#install/release-21-1-migration";
 import { providerAccountMigration } from "#install/release-21-6-migration";
 import { release22Migration } from "#install/release-22-migration";
+import { usageLedgerMigration } from "#install/release-22-1-migration";
 import { machineIdentity } from "#autonomy/identity";
 import { retiredWatchFiles } from "#install/release-12-migration";
 import { scmMigration } from "#install/release-12-1-migration";
@@ -551,6 +552,9 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
   // 22.0.0 (U1): la identidad del proyecto, las sondas que se tomaron por ssh y la propuesta de unirse al hub.
   const release22 = await release22Migration(root, { env });
   for (const entry of release22.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
+  // 22.1.0 (U1): las métricas de subagentes pasan al registro de consumo.
+  const usageLedger = await usageLedgerMigration(root);
+  for (const entry of usageLedger.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
   // 12.0.0 (G1): los ficheros del vigilante del relevo, que ya no existe.
   const retirements = [...await retiredRoleFiles(root), ...await retiredWatchFiles(root), ...stray.retirements,
     ...legacy13.flatMap(({ label, root: owner, retirements: retired }) => retired.map((entry) => ({ label, root: owner, ...entry }))),
@@ -561,7 +565,8 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
     ...sessionRegistry.retirements.filter((entry) => !legacy13.some((archive) => archive.retirements.some((old) => old.relative_path === entry.relative_path)))
       .map((entry) => ({ label: "project", root, ...entry })), ...(ecosystem?.retirements ?? []),
     ...scmCredentials.retirements.map((entry) => ({ label: "project", root, ...entry })),
-    ...providerAccounts.retirements.map((entry) => ({ label: "project", root, ...entry }))];
+    ...providerAccounts.retirements.map((entry) => ({ label: "project", root, ...entry })),
+    ...usageLedger.retirements.map((entry) => ({ label: "project", root, ...entry }))];
   // Lo que el upgrade escribe de un almacén con diario queda en su diario, y un
   // proyecto sin él lo adopta tal como queda: el de trabajo desde 10.0.0 (I1) y el
   // de instantáneas desde 21.1.0 (I2), que siembra la cabeza vigente.
@@ -604,6 +609,7 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
         request_dependencies_next: "estas units dejan de esperar la petición a otro servicio: el planner decide si su trabajo es otra unit de la que dependan (nilo work:update)" } : {}) } } : {}),
     ...configReport,
     release_22: release22.report,
+    ...(usageLedger.report ? { usage_ledger: usageLedger.report } : {}),
     ...(scm ? { scm: scm.report } : {}),
     ...(scmCredentials.report ? { scm_credentials: { ...scmCredentials.report,
       detail: "sin git, las credenciales son entorno: sus copias salen de .Nilo/scm/objects sin pasar por el backup, y el fichero de trabajo no se toca" } } : {}),
