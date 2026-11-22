@@ -109,3 +109,12 @@ test("con 10 000 mediciones la sección se construye dentro del presupuesto del 
   assert.equal(usage.totals.executions, 10_000);
   assert.ok(ms < 3_000, `${ms} ms`);
 });
+
+test("el frontend lleva el Observatorio y su bundle es JavaScript válido (V1, 22.2.0)", async () => {
+  const { UI_SCRIPTS, uiBundle } = await import("#view/bundle");
+  assert.ok(UI_SCRIPTS.includes("views/observatory.js"));
+  const bundle = await uiBundle();
+  assert.doesNotThrow(() => new Function(bundle.script));
+  assert.match(bundle.script, /id: "observatorio"/);
+  for (const token of ["--series-1", "--heat-7"]) assert.ok(bundle.styles.includes(token), token);
+});

@@ -4,6 +4,7 @@ const ROUTES = [
   { id: "ahora", label: "Ahora", icon: "home", view: () => NowView },
   { id: "trabajo", label: "Trabajo", icon: "layers", view: () => WorkView },
   { id: "agentes", label: "Agentes", icon: "users", view: () => AgentsView },
+  { id: "observatorio", label: "Observatorio", icon: "chart", view: () => ObservatoryView },
   { id: "actividad", label: "Actividad", icon: "pulse", view: () => ActivityView },
   { id: "decisiones", label: "Decisiones", icon: "scale", view: () => DecisionsView },
   { id: "ficheros", label: "Ficheros", icon: "folder", view: () => FilesView },
@@ -234,7 +235,7 @@ function bindGlobal() {
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? "");
     if (event.key === "Escape") { document.activeElement?.blur?.(); route().view().escape?.(context()); return; }
     if (typing) return;
-    if (/^[1-6]$/.test(event.key)) { navigate(ROUTES[Number(event.key) - 1].id); event.preventDefault(); }
+    if (/^[1-7]$/.test(event.key)) { navigate(ROUTES[Number(event.key) - 1].id); event.preventDefault(); }
     if (event.key === "/") { const search = $("main .search"); if (search) { search.focus(); event.preventDefault(); } }
   });
   addEventListener("hashchange", async () => {

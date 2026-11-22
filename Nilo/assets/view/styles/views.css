@@ -265,3 +265,47 @@
 .j-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .j-lines > li { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
 .j-lines > li > details > summary { min-width: 0; }
+
+/* Observatorio (V1–V3, 22.2.0) */
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--gutter); }
+.kpi { display: grid; gap: 2px; }
+.kpi-value { font-size: 26px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.kpi-label { font-size: 12.5px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.04em; }
+.kpi-note { font-size: 12.5px; color: var(--text-2); }
+.chart { width: 100%; height: auto; display: block; overflow: visible; }
+.chart text { fill: var(--text-3); font-size: 11px; font-family: var(--font); }
+.chart .grid-line { stroke: var(--border); stroke-width: 1; }
+.chart .hit { fill: transparent; }
+.chart .bucket:hover .hit, .chart .bucket:focus .hit { fill: var(--surface-3); opacity: 0.5; }
+.chart .bucket:focus { outline: none; }
+.series-1 { fill: var(--series-1); background: var(--series-1); } .series-2 { fill: var(--series-2); background: var(--series-2); }
+.series-3 { fill: var(--series-3); background: var(--series-3); } .series-4 { fill: var(--series-4); background: var(--series-4); }
+.series-5 { fill: var(--series-5); background: var(--series-5); } .series-6 { fill: var(--series-6); background: var(--series-6); }
+.series-7 { fill: var(--series-7); background: var(--series-7); } .series-8 { fill: var(--series-8); background: var(--series-8); }
+.series-other { fill: var(--series-other); background: var(--series-other); }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.hbars { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.hbars li { display: grid; grid-template-columns: minmax(110px, 30%) 1fr auto; gap: 10px; align-items: center; font-size: 13px; }
+.hbars .hbar-track { height: 10px; background: var(--surface-3); border-radius: 4px; overflow: hidden; display: flex; gap: 2px; }
+.hbars .hbar-track span { display: block; height: 100%; border-radius: 0 4px 4px 0; }
+.hbars a, .hbars .hbar-name { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hbars .hbar-value { color: var(--text); font-variant-numeric: tabular-nums; }
+.as-table summary { cursor: pointer; color: var(--text-3); font-size: 12.5px; margin-top: 10px; }
+.filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: var(--gutter); }
+.filters label { display: grid; gap: 3px; font-size: 12px; color: var(--text-3); }
+.filters select, .filters input { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); }
+.heatmap { border-collapse: separate; border-spacing: 2px; font-size: 12.5px; }
+.heatmap th { color: var(--text-3); font-weight: 600; text-align: left; padding: 4px 8px; white-space: nowrap; }
+.heatmap td { min-width: 92px; height: 44px; padding: 0; border-radius: 4px; text-align: center; background: var(--surface-2); }
+.heatmap td a, .heatmap td span { display: grid; place-content: center; height: 100%; color: var(--heat-ink-low); text-decoration: none; padding: 2px 6px; }
+.heatmap td small { font-size: 10.5px; opacity: 0.85; }
+.heatmap td.empty-cell span { color: var(--text-3); }
+.heat-1 { background: var(--heat-1) !important; } .heat-2 { background: var(--heat-2) !important; } .heat-3 { background: var(--heat-3) !important; }
+.heat-4 { background: var(--heat-4) !important; } .heat-5 { background: var(--heat-5) !important; } .heat-6 { background: var(--heat-6) !important; }
+.heat-7 { background: var(--heat-7) !important; }
+.heat-4 a, .heat-5 a, .heat-6 a, .heat-7 a { color: var(--heat-ink-high) !important; }
+.heat-legend { display: flex; align-items: center; gap: 2px; font-size: 12px; color: var(--text-3); margin-top: 8px; }
+.heat-legend i { display: inline-block; width: 22px; height: 10px; border-radius: 2px; }
+ul.plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.bar-neutral { background: var(--text-3); }
+.tip div { white-space: pre-line; }
