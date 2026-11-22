@@ -575,7 +575,7 @@ Uso:
   nilo metrics [--id ID] [--project PATH]
   nilo metrics:subagents [--since ISO] [--role ROLE] [--project PATH]
     Resumen de las metricas de cada subagente (duracion, turnos, herramientas, tokens y contexto pico) por rol de
-    Nilo y por tipo, desde .Nilo/runtime/metrics/subagents.jsonl. Las registra el hook SubagentStop; no limitan nada.
+    Nilo y por tipo, desde el registro de consumo (.Nilo/runtime/metrics/usage.jsonl). Las registra el hook SubagentStop; no limitan nada.
     Un subagente cuenta una vez aunque se detenga y se reanude: gana su ultima parada (stops dice cuantas).
   nilo write:gate --path PATH [--agent-id ID] [--project PATH]
     Uso interno del hook PreToolUse de escritura: el veredicto sobre la ruta para el agente del hook. Quien trabaja una

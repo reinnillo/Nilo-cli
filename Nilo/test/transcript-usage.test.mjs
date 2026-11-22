@@ -7,7 +7,8 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { readSessionUsage, responseUsage, updateSessionUsage } from "#runtime/transcript-usage";
 import { anthropicTokens, codexTokens, totalTokens } from "#runtime/usage-formats";
-import { subagentMetricsPath, subagentSessionTokens, transcriptMetrics } from "#runtime/subagent-metrics";
+import { subagentSessionTokens, transcriptMetrics } from "#runtime/subagent-metrics";
+import { recordUsage } from "#runtime/usage-ledger";
 
 async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), "nilo-tokens-"));
@@ -61,11 +62,11 @@ test("la sesión se suma de forma incremental: un transcript que crece entre dos
 test("sub suma lo que consumieron los subagentes terminados de esa sesión, aparte de la sesión principal", async (t) => {
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
-  await mkdir(join(root, ".Nilo", "runtime", "metrics"), { recursive: true });
   // Cada subagente con su agent_id: dos de la sesión y uno de otra (M1, 20.1.0: un agent_id es un subagente).
-  const line = (agent, session, tokens) => JSON.stringify({ agent_id: agent, session_id: session, tokens });
-  await writeFile(subagentMetricsPath(root), [line("a", "sesion-2", { input: 10, output: 20, cache_read: 40, cache_write: 30, reasoning: 0 }),
-    line("b", "otra", { input: 1000, output: 0, cache_read: 0, cache_write: 0, reasoning: 0 }), line("c", "sesion-2", { input: 1, output: 2, cache_read: 4, cache_write: 3, reasoning: 0 })].join("\n") + "\n");
+  const line = (agent, session, tokens) => recordUsage(root, { source: "subagent", provider: "claude", agent_id: agent, session_id: session, tokens });
+  await line("a", "sesion-2", { input: 10, output: 20, cache_read: 40, cache_write: 30, reasoning: 0 });
+  await line("b", "otra", { input: 1000, output: 0, cache_read: 0, cache_write: 0, reasoning: 0 });
+  await line("c", "sesion-2", { input: 1, output: 2, cache_read: 4, cache_write: 3, reasoning: 0 });
   const sub = await subagentSessionTokens(root, "sesion-2");
   assert.deepEqual(sub, { tokens: { input: 11, output: 22, cache_read: 44, cache_write: 33, reasoning: 0 }, total: 110, subagents: 2 });
 
@@ -77,7 +78,7 @@ test("sub suma lo que consumieron los subagentes terminados de esa sesión, apar
   assert.deepEqual(await subagentSessionTokens(root, "sesion-2"), sub, "la sesión principal no se mezcla con sus subagentes");
 
   // Otra parada de "a" trae su transcript acumulado: sustituye a la anterior, no se suma.
-  await appendFile(subagentMetricsPath(root), `${line("a", "sesion-2", { input: 12, output: 20, cache_read: 40, cache_write: 30, reasoning: 0 })}\n`);
+  await line("a", "sesion-2", { input: 12, output: 20, cache_read: 40, cache_write: 30, reasoning: 0 });
   assert.deepEqual((await subagentSessionTokens(root, "sesion-2")).tokens, { input: 13, output: 22, cache_read: 44, cache_write: 33, reasoning: 0 });
 });
 

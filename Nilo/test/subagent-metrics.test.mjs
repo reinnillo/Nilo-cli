@@ -2,12 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { createDelegation, startAgentSession } from "./support/simulated-delegation.mjs";
-import { readSubagentMetrics, recordSubagentMetrics, subagentMetricsPath, subagentSessionTokens, summarizeSubagentMetrics, transcriptMetrics } from "#runtime/subagent-metrics";
+import { readSubagentMetrics, recordSubagentMetrics, subagentSessionTokens, summarizeSubagentMetrics, transcriptMetrics } from "#runtime/subagent-metrics";
+import { usageLedgerPath } from "#runtime/usage-ledger";
 import { agentPaths } from "#agents/delegation-store";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -76,11 +78,14 @@ test("el hook SubagentStop registra la línea enlazada a la delegación de Nilo 
     agent_type: "nilo-developer", agent_transcript_path: path, stop_hook_active: false });
   assert.equal(run.error, null);
   assert.equal(run.stdout, "", "un hook que sólo mide no dice nada: nunca bloquea");
-  const [recorded] = (await readFile(subagentMetricsPath(data.root), "utf8")).trim().split("\n").map((entry) => JSON.parse(entry));
+  const [recorded] = (await readFile(usageLedgerPath(data.root), "utf8")).trim().split("\n").map((entry) => JSON.parse(entry));
   assert.equal(recorded.delegation_id, delegation.delegation_id);
   assert.deepEqual([recorded.role, recorded.unit, recorded.agent_type, recorded.turns, recorded.peak_context],
     ["developer", "UNIT-METRICAS", "nilo-developer", 2, 42_120]);
   assert.equal(recorded.prompt, undefined, "el prompt no se guarda");
+  assert.deepEqual([recorded.source, recorded.provider, recorded.key, recorded.model], ["subagent", "claude", "agent:agent-1", "claude-sonnet-5"],
+    "la medición va al registro de consumo (L2, 22.1.0)");
+  assert.equal(existsSync(join(data.root, ".Nilo", "runtime", "metrics", "subagents.jsonl")), false, "subagents.jsonl deja de escribirse");
 
   // Un subagente ajeno a Nilo también se mide; un transcript que no existe no rompe nada.
   const foreign = join(data.parent, "agent-2.jsonl");
