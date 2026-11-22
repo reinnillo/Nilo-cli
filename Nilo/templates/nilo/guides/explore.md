@@ -13,6 +13,16 @@ lectura: detecta, prueba y propone. Lo que muta lo autoriza el propietario en el
   `next` la propone sin parar lo que está en curso.
 - Un ecosistema grande se acota: una corrida por host o por repo, citando en cada hallazgo de dónde sale.
 
+## La inspección diaria: la exploración sobre lo que cambió
+
+La exploración es la auditoría completa al planificar; la inspección (guía `autonomy`) es la revisión recurrente.
+`nilo inspect:explore` abre la initiative `inspeccion-proyecto` con los mismos exploradores, pero su brief sólo lleva
+lo commiteado desde la **línea base** (el HEAD de la última pasada con modelo terminada) y lo que marcó `nilo
+inspect`. Si te toca uno, no salgas de ese alcance. La línea base avanza cuando el triage (`nilo inspect:triage`)
+cierra la pasada; la primera vez, sin nada marcado, sólo se fija. Lo que registras durante una pasada es de ella, va
+por su huella (repetido no se duplica) y, como puede llegar entero al propietario, title y proof van en palabras de
+todos los días. Exploración e inspección no corren a la vez.
+
 ## Explorador (un grupo de dimensiones)
 
 1. Lee tu contrato: tus dimensiones, sus categorías de detección y sus sondas.

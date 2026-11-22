@@ -1,5 +1,34 @@
 # Notas de release
 
+## 21.7.0
+
+Sin initiatives que trabajar, Nilo inspecciona el proyecto una vez al día, si el propietario lo enciende para ese
+proyecto. Primero con lo que el proyecto responde gratis, después con exploradores sólo sobre lo que cambió, y lo
+encontrado pasa a trabajo o a pregunta.
+
+- **Activable por proyecto.** `nilo autonomy:inspect:on|off [--project PATH]` guarda el interruptor en el registro de
+  la máquina (`NILO_HOME`), que el agente no escribe. Apagado por defecto y al instalar; reinstalar lo conserva;
+  activar la autonomía no lo enciende. Se niega en una sesión desatendida. `autonomy:status` y el parte dicen en qué
+  proyectos está encendido, la última inspección y la próxima, o que espera a un periodo activo.
+- **Capa sin modelo.** `nilo inspect` corre las validaciones que el proyecto declara y, de cada ecosistema detectado
+  (npm, Go, Cargo, Python), la compilación, las pruebas y la auditoría de dependencias que no declare, cada una con
+  su límite de tiempo; el detector de material sensible sobre lo versionado; y otra vez las sondas http de la
+  exploración contra esta máquina. Cada fallo es un hallazgo con huella: repetido se actualiza, arreglado se
+  resuelve, descartado por el propietario no vuelve si no cambia.
+- **Capa con modelo.** `nilo inspect:explore --session-id ID` abre `inspeccion-proyecto` con los exploradores que pide
+  el alcance, cuyo brief sólo lleva lo commiteado desde la línea base (el HEAD de la última pasada terminada) y lo que
+  marcó `nilo inspect`. Sin cambios y con la primera capa limpia, no se lanza.
+- **Del hallazgo al trabajo.** `nilo inspect:triage --session-id ID`: riesgo bajo es una unit de la initiative
+  `mantenimiento`, trabajada en `nilo/auto/mantenimiento`; riesgo alto, una autorización del Human-Gate del proyecto
+  que no retiene nada; lo crítico abre además un issue. Concedida, se vuelve trabajo; negada, el hallazgo se descarta.
+- **`wake` la programa.** Sin trabajo de initiatives, con la inspección encendida, el periodo activo y vencida (24
+  horas desde la última, mirado sólo dentro del periodo: tras un apagado o un periodo cerrado, una sola), abre la
+  sesión de inspección; si no, el motivo es `inspect-off` o `inspect-not-due`. Su supervisor la termina si el
+  propietario apaga la inspección.
+- **Corrección.** El adaptador del orchestrator ya no repite lo que dicen la prompt de la sesión desatendida y `next`
+  (21.6.0 lo había pasado de su techo de contexto).
+- Guías `autonomy` (la inspección diaria) y `explore` (la línea base).
+
 ## 21.6.0
 
 Nilo despierta solo, y sólo en el periodo que el propietario activa. Hasta ahora sólo trabajaba cuando alguien

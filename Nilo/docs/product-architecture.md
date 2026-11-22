@@ -20,7 +20,7 @@ El código se separa por dominios bajo `src/`. Las importaciones internas usan e
 | `knowledge` | La exploración (inventario, sondas, hallazgos, clasificación, informe y salidas), la memoria del proyecto y los contratos externos. |
 | `work` | Units y sus estados, árbol y fases, claims, reservas, lote lanzable, historia, handoff y plan de trabajo. |
 | `agents` | Perfiles de rol, sesiones, delegaciones, briefs, hooks, autonomía de la sesión y guías. |
-| `autonomy` | La máquina: su registro y sus cuentas, el timer del sistema, el periodo de activación, `wake`, la sesión desatendida, el parte de lo desatendido y los incidentes urgentes (21.6.0). |
+| `autonomy` | La máquina: su registro y sus cuentas, el timer del sistema, el periodo de activación, `wake`, la sesión desatendida, el parte de lo desatendido y los incidentes urgentes (21.6.0); el interruptor y el vencimiento de la inspección diaria (21.7.0). |
 | `execution` | Carril de ejecución (el host), flujo developer–auditor–debugger y juicio por bloque (auditor o aceptación). |
 | `quality` | Validaciones del proyecto, las que pide el riesgo en una auditoría y el candidato de una unit. |
 | `governance` | Hallazgos, evidencia, seguridad y perfil del propietario. |
@@ -72,6 +72,10 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 | ¿Esta ruta es de esta instalación? | `src/core/project-boundary.mjs` (`outsideProject`, `writeOutsideProblem`: fuera de la raíz o dentro de una instalación anidada) y `unitWriteOutsideProblem` en `src/work/work-items.mjs` | `test/project-boundary.test.mjs` y `test/multi-repo.test.mjs` | #86 |
 | ¿Qué se puede preguntar a lo que corre? | `src/knowledge/probes.mjs` (`PROBE_TYPES`: catálogo cerrado con su consulta fija por plataforma; `runProbe` y `recordProbe`, con la huella de la salida y sin secretos en claro) | `test/explore-probes.test.mjs` y `test/explore-inventory.test.mjs` | — |
 | ¿Qué prueba exige cada clase de hallazgo? | `src/knowledge/findings-ledger.mjs` (`CLASS_EVIDENCE` y `normalizeFinding`) | `test/explore-findings.test.mjs` | — |
+| ¿Se inspecciona este proyecto y cuándo vence? | `src/autonomy/machine.mjs` (`projectInspection`, `assertInspectionAllowed`: el interruptor por proyecto en `NILO_HOME`) y `src/autonomy/inspection-schedule.mjs` (`inspectionDue`: 24 horas desde el último lanzamiento, mirado sólo dentro del periodo) | `test/autonomy-machine.test.mjs` y `test/autonomy-wake.test.mjs` | — |
+| ¿Qué comprueba la inspección sin modelo y es el mismo hallazgo que ayer? | `src/knowledge/inspection.mjs` (`projectChecks`, `runInspection`) y `src/knowledge/findings-ledger.mjs` (`upsertInspectionFinding`, `resolveInspectionFinding`: la huella y el ciclo abierto, resuelto, descartado) | `test/inspection.test.mjs` | — |
+| ¿Qué revisa la capa con modelo y hasta dónde se revisó? | `src/knowledge/inspection-explore.mjs` (`inspectionScope`, `startInspectionExplore`) y `src/knowledge/inspection-runs.mjs` (`inspectionBaseline`) | `test/inspection-explore.test.mjs` | — |
+| ¿Un hallazgo de la inspección es trabajo o una pregunta? | `src/knowledge/findings-ledger.mjs` (`inspectionRisk`) y `src/knowledge/inspection-triage.mjs` (`triageInspection`) | `test/inspection-triage.test.mjs` | — |
 | ¿Cuándo nace una unit de limpieza y quién la autorizó? | `src/knowledge/explore.mjs` (`classifyExploration` pregunta en un lote, `applyExploration` crea sólo lo concedido) y `src/work/human-gate.mjs` (`linkAuthorization`, `requireAuthorization`) | `test/explore-gate.test.mjs` | — |
 | ¿Qué dice el informe de la exploración? | `src/knowledge/exploration-report.mjs` (`renderReport`, `reportStatus`), generado de los hallazgos | `test/explore-report.test.mjs` | — |
 | ¿Qué ve el propietario y de dónde sale? | `src/view/project-view.mjs` (`projectView`: compone los lectores dueños, no lee ficheros de estado ni escribe) y `src/view/activity.mjs` (`projectActivity`) | `test/project-view.test.mjs`, `test/view-activity.test.mjs` | — |
@@ -427,6 +431,16 @@ prompt no es presencia, su Stop no empuja fuera del periodo ni sin el lease. Lo
 que publica (`deploy`, el push) consulta `src/autonomy/unattended-store.mjs`. El
 parte (`src/autonomy/report.mjs`) y los issues urgentes (`src/autonomy/incidents.mjs`)
 cierran el ciclo.
+
+Desde 21.7.0, sin trabajo de initiatives, `wake` lanza la inspección diaria si el
+propietario la encendió para ese proyecto (`autonomy:inspect:on`, en el registro de
+la máquina) y venció (`src/autonomy/inspection-schedule.mjs`). La sesión de
+inspección corre la capa sin modelo (`src/knowledge/inspection.mjs`), la capa con
+modelo sólo sobre lo commiteado desde la línea base y lo que aquélla marcó
+(`src/knowledge/inspection-explore.mjs`) y el triage
+(`src/knowledge/inspection-triage.mjs`): lo de riesgo bajo es trabajo de la
+initiative `mantenimiento`, lo de riesgo alto una autorización del Human-Gate del
+proyecto. Su supervisor la termina si se apaga la inspección.
 
 ## Despliegue tras el PASS
 
