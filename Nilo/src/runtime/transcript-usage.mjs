@@ -34,6 +34,18 @@ export function responseUsage(lines, seen = new Set()) {
   return responses;
 }
 
+/** El último modelo que respondió en unas líneas de transcript (el sintético de Claude Code no cuenta), o `fallback`. */
+export function lastModel(lines, fallback = null) {
+  let model = fallback;
+  for (const line of lines) {
+    let entry;
+    try { entry = JSON.parse(line); } catch { continue; }
+    const name = entry?.type === "assistant" ? entry.message?.model : null;
+    if (name && name !== "<synthetic>") model = name;
+  }
+  return model;
+}
+
 function usagePath(root, sessionId) {
   const safe = safeSessionName(sessionId);
   return safe ? join(harnessPaths(root).runtime, "context", `usage-${safe}.json`) : null;
@@ -73,9 +85,12 @@ export async function updateSessionUsage(root, sessionId, transcriptPath) {
   const complete = chunk.lastIndexOf(0x0a) + 1;
   if (!complete) return state;
   const seen = new Set(state.responses);
-  const responses = responseUsage(chunk.subarray(0, complete).toString("utf8").split("\n"), seen);
+  const lines = chunk.subarray(0, complete).toString("utf8").split("\n");
+  const responses = responseUsage(lines, seen);
   for (const [id, tokens] of responses) { addTokens(state.tokens, tokens); seen.add(id); }
-  const next = { ...state, offset: state.offset + complete, responses: [...seen], total: totalTokens(state.tokens), updated_at: new Date().toISOString() };
+  const now = new Date().toISOString();
+  const next = { ...state, offset: state.offset + complete, responses: [...seen], total: totalTokens(state.tokens),
+    model: lastModel(lines, state.model ?? null), started_at: state.started_at ?? now, updated_at: now };
   await mkdir(join(path, ".."), { recursive: true });
   // Atómica: la herramienta context la lee mientras la statusline escribe.
   const temporary = `${path}.${process.pid}.tmp`;

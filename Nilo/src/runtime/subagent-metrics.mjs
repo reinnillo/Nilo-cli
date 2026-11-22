@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolveProject } from "#core/paths";
 import { listDelegations } from "#agents/delegation-store";
-import { responseUsage } from "#runtime/transcript-usage";
+import { lastModel, responseUsage } from "#runtime/transcript-usage";
 import { addTokens, contextTokens, emptyTokens, totalTokens } from "#runtime/usage-formats";
 import { readUsage, recordUsage } from "#runtime/usage-ledger";
 import { getWorkItem } from "#work/work-items";
@@ -43,7 +43,6 @@ export function transcriptMetrics(text) {
   let prompt = null;
   let first = null;
   let last = null;
-  let model = null;
   for (const line of lines) {
     let entry;
     try { entry = JSON.parse(line); } catch { continue; }
@@ -53,9 +52,7 @@ export function transcriptMetrics(text) {
     }
     if (entry?.type === "user" && prompt === null) prompt = promptText(entry.message);
     if (entry?.type !== "assistant" || !entry.message) continue;
-    const message = entry.message;
-    model = message.model && message.model !== "<synthetic>" ? message.model : model;
-    for (const block of Array.isArray(message.content) ? message.content : []) {
+    for (const block of Array.isArray(entry.message.content) ? entry.message.content : []) {
       if (block?.type === "tool_use" && block.name) tools[block.name] = (tools[block.name] ?? 0) + 1;
     }
   }
@@ -68,7 +65,7 @@ export function transcriptMetrics(text) {
   return { prompt, started_at: first, ended_at: last,
     duration_ms: first && last ? Date.parse(last) - Date.parse(first) : null,
     turns: responses.size, tools: Object.fromEntries(Object.entries(tools).sort(([left], [right]) => left.localeCompare(right))),
-    tokens: totals, peak_context: peak, model };
+    tokens: totals, peak_context: peak, model: lastModel(lines) };
 }
 
 /**

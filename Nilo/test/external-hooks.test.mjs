@@ -53,6 +53,7 @@ const INPUTS = Object.freeze({
   autonomy: { hook_event_name: "UserPromptSubmit", session_id: "S-EXT", prompt: "hola" },
   codexAutonomy: { hook_event_name: "UserPromptSubmit", session_id: "S-EXT", prompt: "hola" },
   subagent: { hook_event_name: "SubagentStart", session_id: "S-EXT", agent_id: "agente-1", agent_type: "nilo-developer" },
+  usage: { hook_event_name: "Stop", session_id: "S-EXT", stop_hook_active: false },
   write: { hook_event_name: "PreToolUse", session_id: "S-EXT", tool_name: "Write", tool_input: { file_path: ".Nilo/config.json", content: "{}" } },
   git: { hook_event_name: "PreToolUse", session_id: "S-EXT", tool_name: "Bash", tool_input: { command: "git push origin main" } },
   credentials: { hook_event_name: "PreToolUse", session_id: "S-EXT", tool_name: "Bash", tool_input: { command: "nilo claim --id U-1 --role developer" } },
@@ -63,7 +64,7 @@ test("con la variable del run externo, los hooks de orquestación no responden n
   const handlers = Object.entries(HANDLERS).filter(([, definition]) => definition.template !== "claude-statusline.mjs");
   assert.deepEqual(handlers.map(([name]) => name).sort(), Object.keys(INPUTS).sort(), "cada handler tiene su entrada en la prueba");
   const orchestration = handlers.filter(([, definition]) => definition.orchestration).map(([name]) => name).sort();
-  assert.deepEqual(orchestration, ["autonomy", "codexAutonomy", "codexSession", "context", "session", "subagent"]);
+  assert.deepEqual(orchestration, ["autonomy", "codexAutonomy", "codexSession", "context", "session", "subagent", "usage"]);
   for (const [name, definition] of handlers) {
     const external = { ...process.env, [EXTERNAL_ENV]: "ext-prueba" };
     const plain = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== EXTERNAL_ENV));

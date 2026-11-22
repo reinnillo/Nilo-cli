@@ -36,6 +36,7 @@ import { deliverPart, shareInitiative } from "#hub/shares";
 import { hubReport } from "#hub/report";
 import { launchUnattended, superviseUnattended } from "#autonomy/unattended";
 import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
+import { recordSessionUsage } from "#runtime/session-usage";
 import { trackSubagent } from "#runtime/live-subagents";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { applyGitIdentity, checkGitIdentity, gitCredential, guardGitIdentity, installGitHooks, showGitIdentity } from "#install/git-identity";
@@ -585,6 +586,9 @@ Uso:
   nilo metrics:subagent:hook [--project PATH]
     Uso interno de los hooks SubagentStart, SubagentStop y SessionStart: lee su entrada por stdin, mantiene el
     registro de subagentes vivos de la sesion y, al terminar uno, registra sus metricas y suelta los claims ligados a el.
+  nilo metrics:session:hook --host claude|codex [--project PATH]
+    Uso interno del hook Stop: al terminar cada turno deja en el registro de consumo lo que lleva gastado la sesion
+    principal, sacado de lo que entrega su anfitrion. Sin un formato contrastado queda sin medir, con su motivo.
   nilo finding:add --id ID --finding-id ID --classification CLASS --summary TEXT [--causality TEXT] [--path PATH] [--evidence PATH] [--target-id ID]
     Un RELATED-FOLLOW-UP sin --target-id abre un seguimiento del bloque de la unit: next lo da a la sesion, que crea
     la unit que lo asume y lo enlaza con finding:add --finding-id FU-... --target-id UNIT.
@@ -1373,6 +1377,14 @@ export async function runCli(args) {
     const failed = results.find((result) => result.status === "rejected");
     if (failed) throw failed.reason;
     // Sólo registra, mide y suelta: la respuesta del hook nunca bloquea.
+    process.stdout.write("{}");
+    return;
+  }
+  if (command === "metrics:session:hook") {
+    let raw = "";
+    for await (const chunk of process.stdin) raw += chunk;
+    await recordSessionUsage({ project: options.project, host: options.host, input: JSON.parse(raw || "{}") });
+    // Sólo mide: la respuesta del hook nunca bloquea.
     process.stdout.write("{}");
     return;
   }

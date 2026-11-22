@@ -33,7 +33,7 @@ import { REMOTE_SHELL_DENY } from "#autonomy/machine";
 // El marcador tiene que reconocer la ruta tal como quedó escrita, y en Windows
 // eso lleva `\`. Compararla con `/` hacía que un segundo sync no reconociera su
 // propio hook y acumulara una copia por ejecución.
-const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|autonomy-hook|subagent-hook|claim-hook|request-hook|session-hook|credential-hook)|codex-(?:relay|autonomy|session)-hook|context-gate)\.mjs/i;
+const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|autonomy-hook|subagent-hook|claim-hook|request-hook|session-hook|credential-hook|usage-hook)|codex-(?:relay|autonomy|session|usage)-hook|context-gate)\.mjs/i;
 
 /**
  * Qué se reancla y qué se vigila.
@@ -73,6 +73,8 @@ const HOOKS = Object.freeze([
   { event: "Stop", handler: "autonomy", providers: CLAUDE },
   { event: "UserPromptSubmit", handler: "codexAutonomy", providers: CODEX },
   { event: "Stop", handler: "codexAutonomy", providers: CODEX },
+  // Consumo de la sesión principal (F1, 22.1.0): al terminar cada turno, su medición va al registro de consumo.
+  { event: "Stop", handler: "usage", providers: CLAUDE },
   // Subagentes (S1, SL1): cada uno se registra vivo al arrancar, deja sus métricas
   // al terminar y sale del registro. Abrir, reanudar o compactar la sesión conserva
   // el registro (C3, 21.0.0): la falta de un evento no prueba que un agente terminó.
@@ -111,6 +113,7 @@ const HOOK_GUARANTEES = Object.freeze({
   context: { handlers: ["context"], description: "reanclaje de next al abrir, en cada turno, al compactar y al volver un subagente" },
   autonomy: { handlers: ["autonomy", "codexAutonomy"], description: "presencia del propietario y decisión de seguir al terminar el turno" },
   subagent: { handlers: ["subagent"], description: "registro de subagentes vivos y sus métricas" },
+  usage: { handlers: ["usage"], description: "consumo de la sesión principal en el registro de consumo, al terminar cada turno" },
   claim: { handlers: ["claim"], description: "claim ligado al agent_id del subagente que lo toma" },
   credentials: { handlers: ["credentials"], description: "credenciales completadas desde el claim de quien llama" },
   write: { handlers: ["write"], description: "write gate de reservas (sólo deniega; permitir lo decide el host)" },
@@ -159,6 +162,7 @@ export const HANDLERS = Object.freeze({
   session: { file: "claude-session-hook.mjs", template: "claude-cli-hook.mjs", command: "session:hook", args: ["--host", "claude"], timeout: 30, orchestration: true },
   codexSession: { file: "codex-session-hook.mjs", template: "claude-cli-hook.mjs", command: "session:hook", args: ["--host", "codex"], timeout: 30, orchestration: true },
   subagent: { file: "claude-subagent-hook.mjs", template: "claude-cli-hook.mjs", command: "metrics:subagent:hook", timeout: 30, orchestration: true },
+  usage: { file: "claude-usage-hook.mjs", template: "claude-cli-hook.mjs", command: "metrics:session:hook", args: ["--host", "claude"], timeout: 30, orchestration: true },
   // No es un hook: la statusline recibe la ventana y el uso reales del modelo,
   // que ningún hook recibe, y los deja para `next`.
   statusline: { file: "claude-statusline.mjs", template: "claude-statusline.mjs" },

@@ -457,6 +457,7 @@ versión. «no soportado» dice que la garantía no existe en ese proveedor.
 | `context` | hook | no soportado |
 | `autonomy` | hook | hook |
 | `subagent` | hook | no soportado |
+| `usage` | hook | no soportado |
 | `claim` | hook | no soportado |
 | `credentials` | hook | no soportado |
 | `write` | hook | no soportado |
