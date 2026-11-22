@@ -1,0 +1,115 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { exists, resolveProject } from "#core/paths";
+import { autonomyStatus, installAutonomy, uninstallAutonomy } from "#autonomy/autonomy";
+import { machinePaths, machineProblems, parseAccount, readMachine, wakeSwitch } from "#autonomy/machine";
+import { autonomyTimer } from "#autonomy/timer";
+import { providerAccount } from "#agents/external-providers";
+
+async function machine(t) {
+  const directory = await mkdtemp(join(tmpdir(), "nilo machine "));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const home = join(directory, "home");
+  const env = { NILO_HOME: join(directory, "nilo-home") };
+  const projects = [];
+  for (const name of ["uno", "dos"]) { await mkdir(join(directory, name)); projects.push(await resolveProject(join(directory, name))); }
+  const calls = [];
+  const run = (command, args) => { calls.push([command, ...args].join(" ")); return { code: 0, stdout: "", stderr: "" }; };
+  return { directory, home, env, projects, calls, run };
+}
+
+const listTree = async (path) => ((await exists(path)) ? (await readdir(path, { recursive: true })).sort() : []);
+
+test("los tres timers tienen su forma: systemd con Persistent=true, la tarea del Programador de tareas y el agente de launchd (M1)", () => {
+  const options = { home: "/home/ana", niloHome: "/home/ana/.nilo", node: "/usr/bin/node", cli: "/opt/nilo/bin/nilo.mjs", intervalMinutes: 15 };
+  const linux = autonomyTimer({ ...options, platform: "linux" });
+  assert.equal(linux.kind, "systemd");
+  const [service, timer] = linux.files;
+  assert.match(service.path.replaceAll("\\", "/"), /\.config\/systemd\/user\/nilo-wake\.service$/);
+  assert.match(service.content, /^Type=oneshot$/m);
+  assert.match(service.content, /^ExecStart="\/usr\/bin\/node" "\/opt\/nilo\/bin\/nilo\.mjs" wake$/m);
+  assert.match(service.content, /^Environment="NILO_HOME=\/home\/ana\/\.nilo"$/m);
+  assert.match(timer.content, /^OnCalendar=\*:0\/15$/m);
+  assert.match(timer.content, /^Persistent=true$/m, "un tick perdido con la máquina apagada corre al encenderla");
+  assert.match(timer.content, /^WantedBy=timers\.target$/m);
+  assert.deepEqual(linux.enable.map(([command, args]) => [command, ...args].join(" ")), ["systemctl --user daemon-reload", "systemctl --user enable --now nilo-wake.timer"]);
+
+  const windows = autonomyTimer({ ...options, platform: "win32" });
+  assert.equal(windows.kind, "schtasks");
+  assert.deepEqual(windows.files, []);
+  assert.deepEqual(windows.enable[0], ["schtasks", ["/Create", "/TN", "Nilo\\wake", "/SC", "MINUTE", "/MO", "15", "/TR", '"/usr/bin/node" "/opt/nilo/bin/nilo.mjs" wake', "/F"]]);
+  assert.deepEqual(windows.disable[0], ["schtasks", ["/Delete", "/TN", "Nilo\\wake", "/F"]]);
+
+  const mac = autonomyTimer({ ...options, platform: "darwin" });
+  assert.equal(mac.kind, "launchd");
+  assert.match(mac.files[0].path.replaceAll("\\", "/"), /Library\/LaunchAgents\/dev\.nilo\.wake\.plist$/);
+  assert.match(mac.files[0].content, /<key>StartInterval<\/key><integer>900<\/integer>/);
+  assert.match(mac.files[0].content, /<string>wake<\/string>/);
+  assert.throws(() => autonomyTimer({ ...options, platform: "aix" }), /AUTONOMY-PLATFORM-UNSUPPORTED/);
+});
+
+test("instalar registra el proyecto con su cuenta y deja la autonomía apagada; reinstalar no duplica; desinstalar deja la máquina como estaba (M1)", async (t) => {
+  const data = await machine(t);
+  const before = { home: await listTree(data.home), nilo: await listTree(data.env.NILO_HOME) };
+  const install = (project, account, type = "server") => installAutonomy({ project, type, account, env: data.env, platform: "linux", home: data.home, run: data.run });
+  const installed = await install(data.projects[0], "claude:cuenta-a");
+  assert.equal(installed.status, "installed");
+  assert.match(installed.autonomy, /apagada: instalar no la activa/);
+  assert.equal(await exists(machinePaths(data.env).window), false, "instalar no crea el periodo de activación");
+  assert.equal(await exists(join(data.home, ".config", "systemd", "user", "nilo-wake.timer")), true);
+  // Reinstalar: el mismo proyecto no se duplica, los mismos ficheros se reescriben.
+  await install(data.projects[0], "claude:cuenta-b");
+  await install(data.projects[1], "codex:default");
+  const registered = await readMachine(data.env);
+  assert.deepEqual(registered.projects.map((entry) => [entry.root, entry.account]), [[data.projects[0], "claude:cuenta-b"], [data.projects[1], "codex:default"]]);
+  assert.equal(data.calls.filter((call) => call === "systemctl --user enable --now nilo-wake.timer").length, 3);
+  assert.equal((await readFile(join(data.env.NILO_HOME, "machine.json"), "utf8")).includes("TOKEN"), false);
+  // La cuenta del proyecto es la del proveedor que la tiene; otro proveedor usa default.
+  assert.equal(await providerAccount(data.projects[0], "claude", { env: data.env }), "cuenta-b");
+  assert.equal(await providerAccount(data.projects[0], "codex", { env: data.env }), "default");
+
+  const status = await autonomyStatus({ env: data.env, platform: "linux", home: data.home, run: data.run });
+  assert.equal(status.installed, true);
+  assert.equal(status.timer.installed, true);
+  assert.equal(status.projects.length, 2);
+
+  assert.equal((await uninstallAutonomy({ project: data.projects[0], env: data.env, platform: "linux", home: data.home, run: data.run })).status, "project-removed");
+  assert.equal(await exists(join(data.home, ".config", "systemd", "user", "nilo-wake.timer")), true, "el otro proyecto lo sigue usando");
+  const removed = await uninstallAutonomy({ project: data.projects[1], env: data.env, platform: "linux", home: data.home, run: data.run });
+  assert.equal(removed.status, "uninstalled");
+  assert.ok(data.calls.includes("systemctl --user disable --now nilo-wake.timer"));
+  assert.deepEqual((await listTree(data.home)).filter((entry) => /nilo-wake/.test(entry)), []);
+  assert.equal(await exists(machinePaths(data.env).machine), false);
+  assert.deepEqual((await listTree(data.env.NILO_HOME)).filter((entry) => !before.nilo.includes(entry)), []);
+});
+
+test("una cuenta es PROVEEDOR:NOMBRE, el registro se valida y una sesión desatendida no instala (M1)", async (t) => {
+  const data = await machine(t);
+  assert.deepEqual(parseAccount("claude:cuenta-a"), { provider: "claude", name: "cuenta-a", key: "claude:cuenta-a" });
+  for (const bad of ["cuenta-a", "gemini:x", "claude:", "claude:a b", "claude:../x"]) assert.throws(() => parseAccount(bad), /AUTONOMY-ACCOUNT-INVALID/);
+  assert.deepEqual(machineProblems({ type: "laptop", projects: [] }), ["type es server o pc"]);
+  assert.match(machineProblems({ type: "pc", projects: [{ root: "/a", account: "claude:x" }, { root: "/a", account: "codex:y" }] }).join(";"), /repite un proyecto/);
+  await assert.rejects(installAutonomy({ project: data.projects[0], account: "claude:x", env: data.env, platform: "linux", home: data.home, run: data.run }), /AUTONOMY-TYPE-REQUIRED/);
+  await assert.rejects(installAutonomy({ project: data.projects[0], type: "pc", account: "claude:x", env: { ...data.env, NILO_UNATTENDED: "wake-1" }, platform: "linux", home: data.home, run: data.run }),
+    /AUTONOMY-UNATTENDED-FORBIDDEN/);
+  // Un timer que no se puede activar es un error con su salida, no un éxito.
+  const failing = () => ({ code: 1, stdout: "", stderr: "Failed to connect to bus" });
+  await assert.rejects(installAutonomy({ project: data.projects[0], type: "server", account: "claude:x", env: data.env, platform: "linux", home: data.home, run: failing }),
+    /AUTONOMY-TIMER-FAILED: `systemctl --user daemon-reload` salió con 1: Failed to connect to bus/);
+});
+
+test("el apagado de administrador sale del entorno del timer o de NILO_HOME/autonomy.env (M1)", async (t) => {
+  const data = await machine(t);
+  assert.equal((await wakeSwitch(data.env)).disabled, false);
+  assert.equal((await wakeSwitch({ ...data.env, NILO_WAKE_DISABLED: "1" })).disabled, true);
+  await mkdir(data.env.NILO_HOME, { recursive: true });
+  await writeFile(machinePaths(data.env).environment, "# del propietario\nexport NILO_WAKE_DISABLED=\"1\"\n", "utf8");
+  const switched = await wakeSwitch(data.env);
+  assert.equal(switched.disabled, true);
+  assert.equal(switched.source, machinePaths(data.env).environment);
+  const status = await autonomyStatus({ env: data.env, platform: "linux", home: data.home, run: data.run });
+  assert.equal(status.disabled.disabled, true);
+});

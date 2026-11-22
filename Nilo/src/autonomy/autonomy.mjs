@@ -1,0 +1,74 @@
+import { resolveProject } from "#core/paths";
+import { MACHINE_DEFAULTS, MACHINE_TYPES, assertAttended, machinePaths, parseAccount, readMachine, removeMachine, sameRoot, wakeSwitch, writeMachine } from "#autonomy/machine";
+import { autonomyTimer, installTimer, systemRun, timerInstalled, uninstallTimer } from "#autonomy/timer";
+
+/**
+ * `nilo autonomy:install|uninstall|status` (M1, 21.6.0): registrar un proyecto
+ * de la máquina con su cuenta, el timer que corre `wake` y lo que hay.
+ */
+
+const timerFor = (machine, { env, platform, home }) => autonomyTimer({ platform, ...(home ? { home } : {}), niloHome: machinePaths(env).home,
+  intervalMinutes: machine?.interval_minutes ?? MACHINE_DEFAULTS.interval_minutes });
+
+/**
+ * Registra el proyecto con su cuenta y escribe el timer. Reinstalar actualiza
+ * el registro del proyecto y reescribe el timer: no duplica nada. No crea el
+ * periodo de activación: la autonomía sigue apagada hasta `autonomy:on`.
+ */
+export async function installAutonomy({ project = ".", type, account, env = process.env, platform = process.platform, home, run = systemRun, now = new Date() } = {}) {
+  assertAttended(env, "instalar la autonomía");
+  const root = await resolveProject(project);
+  const current = await readMachine(env);
+  const machineType = type ?? current?.type;
+  if (!MACHINE_TYPES.includes(machineType)) throw new Error(`AUTONOMY-TYPE-REQUIRED: --type ${MACHINE_TYPES.join("|")}: un servidor siempre encendido o una PC, que sólo trabaja inactiva y enchufada`);
+  const { key } = parseAccount(account ?? current?.projects.find((entry) => sameRoot(entry.root, root))?.account);
+  const projects = (current?.projects ?? []).filter((entry) => !sameRoot(entry.root, root));
+  const previous = current?.projects.find((entry) => sameRoot(entry.root, root));
+  const machine = { ...(current ?? {}), type: machineType, projects: [...projects, { root, account: key, registered_at: previous?.registered_at ?? now.toISOString() }] };
+  delete machine.updated_at;
+  await writeMachine(machine, env);
+  const timer = timerFor(machine, { env, platform, home });
+  const commands = await installTimer(timer, { run });
+  return { status: "installed", machine: { type: machineType, projects: machine.projects.map(({ root: path, account: name }) => ({ root: path, account: name })) },
+    timer: { kind: timer.kind, files: timer.files.map((file) => file.path), commands, ...(timer.note ? { note: timer.note } : {}) },
+    autonomy: "apagada: instalar no la activa. Actívala por un periodo con nilo autonomy:on AAAA-MM-DD HH:MM AAAA-MM-DD HH:MM",
+    account_environment: key.endsWith(":default") ? "la cuenta default es la que la CLI tenga iniciada en esta máquina"
+      : `el token de ${key} va en ${machinePaths(env).accounts}: Nilo sólo lo lee al lanzar la sesión de esa cuenta` };
+}
+
+/**
+ * Quita el proyecto del registro. Sin proyectos, quita también el timer y el
+ * registro: la máquina queda como antes de instalar.
+ */
+export async function uninstallAutonomy({ project = ".", env = process.env, platform = process.platform, home, run = systemRun } = {}) {
+  assertAttended(env, "desinstalar la autonomía");
+  const root = await resolveProject(project);
+  const current = await readMachine(env);
+  if (!current) return { status: "not-installed", why: "esta máquina no tiene registro de autonomía" };
+  const projects = current.projects.filter((entry) => !sameRoot(entry.root, root));
+  if (projects.length) {
+    const machine = { ...current, projects };
+    delete machine.updated_at;
+    await writeMachine(machine, env);
+    return { status: "project-removed", remaining: projects.map((entry) => entry.root), timer: "sigue: otros proyectos de la máquina lo usan" };
+  }
+  const timer = timerFor(current, { env, platform, home });
+  const commands = await uninstallTimer(timer, { run });
+  await removeMachine(env);
+  return { status: "uninstalled", timer: { kind: timer.kind, removed: timer.files.map((file) => file.path), commands } };
+}
+
+/** Lo que hay en la máquina: su tipo, sus proyectos con su cuenta, el timer y el apagado de administrador. */
+export async function autonomyStatus({ env = process.env, platform = process.platform, home, run = systemRun } = {}) {
+  const machine = await readMachine(env);
+  const switched = await wakeSwitch(env);
+  if (!machine) {
+    return { installed: false, ...(switched.disabled ? { disabled: switched } : {}),
+      install: "nilo autonomy:install --type server|pc --account PROVEEDOR:CUENTA --project PATH" };
+  }
+  const timer = timerFor(machine, { env, platform, home });
+  return { installed: true, type: machine.type, projects: machine.projects.map(({ root, account }) => ({ root, account })),
+    timer: { kind: timer.kind, installed: await timerInstalled(timer, { run }), interval_minutes: machine.interval_minutes },
+    limits: { max_session_minutes: machine.max_session_minutes, ...(machine.type === "pc" ? { idle_minutes: machine.idle_minutes } : {}) },
+    ...(switched.disabled ? { disabled: { ...switched, why: "el apagado de administrador está puesto: wake no lanza nada" } } : {}) };
+}

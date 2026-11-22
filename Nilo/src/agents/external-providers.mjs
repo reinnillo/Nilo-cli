@@ -4,6 +4,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { exists } from "#core/paths";
 import { readHarnessConfig } from "#install/install";
 import { externalRunsDirectory } from "#agents/external-runs";
+import { machineProject, parseAccount } from "#autonomy/machine";
 
 /**
  * El estado de cada cuenta de un proveedor externo (K3, 21.3.0; R1, 21.6.0):
@@ -59,9 +60,15 @@ export function providerStatePath(root, provider, account = DEFAULT_ACCOUNT) {
   return join(providersDirectory(root), `${provider}@${account}.json`);
 }
 
-/** La cuenta con que trabaja un proveedor en este proyecto. */
-export async function providerAccount(root, provider) {
-  return DEFAULT_ACCOUNT;
+/**
+ * La cuenta con que trabaja un proveedor en este proyecto: la que el registro
+ * de la máquina le asigna (M1, 21.6.0) si es de ese proveedor; si no, `default`.
+ */
+export async function providerAccount(root, provider, { env = process.env } = {}) {
+  const registered = await machineProject(root, env);
+  if (!registered) return DEFAULT_ACCOUNT;
+  const { provider: owner, name } = parseAccount(registered.account);
+  return owner === provider ? name : DEFAULT_ACCOUNT;
 }
 
 const accountOf = async (root, provider, account) => account ?? await providerAccount(root, provider);

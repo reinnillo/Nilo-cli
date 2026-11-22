@@ -22,6 +22,7 @@ import { exportView } from "#view/export";
 import { openInBrowser } from "#view/browser";
 import { clearView, openView, registerView } from "#runtime/view-registry";
 import { configureAutonomy } from "#agents/relay-state";
+import { autonomyStatus, installAutonomy, uninstallAutonomy } from "#autonomy/autonomy";
 import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { trackSubagent } from "#runtime/live-subagents";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
@@ -113,6 +114,16 @@ Uso:
   nilo autonomy:hook [--project PATH]
     Uso interno del hook de autonomia (Claude Code y Codex): lee la entrada del hook por stdin y escribe su respuesta.
     En UserPromptSubmit registra la presencia del propietario; en Stop hace seguir a la sesion con el paso de next.
+  nilo autonomy:install --type server|pc --account PROVEEDOR:CUENTA [--project PATH]
+    Registra el proyecto en esta maquina (NILO_HOME/machine.json) con la cuenta de IA con que trabaja (claude:cuenta-a,
+    codex:default; sin tokens: el de cada cuenta lo pone el propietario en NILO_HOME/accounts/PROVEEDOR@CUENTA.env) y
+    escribe el timer del sistema que corre nilo wake: systemd con Persistent=true en Linux, el Programador de tareas en
+    Windows, launchd en macOS. Reinstalar no duplica. Instalar no activa la autonomia. NILO_WAKE_DISABLED=1 en el entorno
+    o en NILO_HOME/autonomy.env la apaga por encima de todo.
+  nilo autonomy:uninstall [--project PATH]
+    Quita el proyecto del registro; sin proyectos, quita tambien el timer y el registro.
+  nilo autonomy:status
+    La maquina: su tipo, sus proyectos con su cuenta, el timer y el apagado de administrador.
   nilo owner:show [--project PATH]
     Perfil efectivo del propietario: usuario (~/.nilo/OWNER.md, o NILO_HOME) fusionado con el del
     proyecto (.Nilo/OWNER.md), su estado (absent|empty|confirmed|drift), identidad, contacto y redes.
@@ -587,7 +598,7 @@ const POSITIONAL_COMMANDS = new Set(["guide"]);
  */
 const INSTALLING = new Set(["init", "mount"]);
 const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "owner:show", "owner:set", "git:credential",
-  "git:identity:guard", "upgrade:verify"]);
+  "git:identity:guard", "upgrade:verify", "autonomy:status"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
 
 async function commandProject(command, project) {
@@ -878,6 +889,7 @@ function parseArgs(args) {
     else if (arg === "--rebuild" || arg === "--max-files" || arg === "--max-file-bytes" || arg === "--limit") throw retired(arg);
     else if (arg === "--planning-context") throw retired(arg);
     else if (arg === "--budget") options.budget = Number(args[++index]);
+    else if (arg === "--account") options.account = args[++index];
     else if (POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--") && options.positional === undefined) options.positional = arg;
     else throw new Error(`Argumento desconocido: ${arg}`);
   }
@@ -1245,6 +1257,9 @@ export async function runCli(args) {
     await serveView(options);
     return;
   }
+  if (command === "autonomy:install") { printJson(await installAutonomy({ project: options.project, type: options.type, account: options.account })); return; }
+  if (command === "autonomy:uninstall") { printJson(await uninstallAutonomy({ project: options.project })); return; }
+  if (command === "autonomy:status") { printJson(await autonomyStatus()); return; }
   if (command === "agents:autonomy") {
     printJson(await configureAutonomy({ project: options.project, enabled: options.on ? true : options.off ? false : undefined,
       presenceMinutes: options.presenceMinutes }));
