@@ -31,6 +31,7 @@ import { wakeRuns } from "#autonomy/wake-records";
 import { runWake } from "#autonomy/wake";
 import { initHub, joinHub, publishHub } from "#hub/commands";
 import { publishHubContract, readHubContract } from "#hub/contracts";
+import { showHub } from "#hub/hub-index";
 import { launchUnattended, superviseUnattended } from "#autonomy/unattended";
 import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { trackSubagent } from "#runtime/live-subagents";
@@ -187,6 +188,10 @@ Uso:
     Baja lo de las demas maquinas y sube lo propio: commitea solo sus rutas, rebasa sobre el remoto y, si otra maquina
     subio entre medias, vuelve a bajar y rebasar. Un cambio fuera de sus rutas o con material sensible se rechaza
     antes de commitear (HUB-SYNC-REFUSED). Con --project, anade ese proyecto a los que publica esta maquina.
+  nilo hub:show [--machine ID] [--project-id ID] [--contract PROYECTO/ID]
+    El detalle del hub, de lo ultimo que bajo esta maquina: la ficha entera de una maquina o de un proyecto, o un
+    contrato; sin flags, el indice entero (una linea por maquina, proyecto y contrato). Al abrir sesion, SessionStart
+    inyecta ese indice dentro de un presupuesto fijo y nombra lo que no cupo («N mas: nilo hub:show»).
   nilo hub:contract:publish --id ID --from FILE [--project PATH]
     El proyecto que expone publica en el hub el contrato de lo que ofrece a otros proyectos (FILE: un objeto JSON
     con lo que el consumidor necesita: operacion, peticion y respuesta, identidad, autorizacion, red), con la
@@ -695,7 +700,7 @@ const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on"]);
 const INSTALLING = new Set(["init", "mount"]);
 const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "owner:show", "owner:set", "git:credential",
   "git:identity:guard", "upgrade:verify", "autonomy:status", "autonomy:on", "autonomy:off", "wake:runs", "wake",
-  "hub:init", "hub:join", "hub:sync"]);
+  "hub:init", "hub:join", "hub:sync", "hub:show"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
 
 async function commandProject(command, project) {
@@ -991,6 +996,7 @@ function parseArgs(args) {
     else if (arg === "--token-created") options.tokenCreated = args[++index];
     else if (arg === "--remote") options.remote = args[++index];
     else if (arg === "--project-id") options.projectId = args[++index];
+    else if (arg === "--machine") options.machine = args[++index];
     else if (POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--") && options.positional === undefined) options.positional = arg;
     else if (MULTI_POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--")) (options.positionals ??= []).push(arg);
     else throw new Error(`Argumento desconocido: ${arg}`);
@@ -1377,6 +1383,7 @@ export async function runCli(args) {
   if (command === "hub:contract:publish") {
     printJson(await publishHubContract({ project: options.project, id: options.id, document: await readProjectJson(options.project, options.from, "--from") })); return;
   }
+  if (command === "hub:show") { printJson(await showHub({ machine: options.machine, projectId: options.projectId, contract: options.contractPath })); return; }
   if (command === "hub:contract:read") { printJson(await readHubContract({ project: options.project, projectId: options.projectId, id: options.id, pin: options.pin === true })); return; }
   if (command === "wake:runs") { printJson(await wakeRuns({ since: options.since, project: options.project })); return; }
   if (command === "agents:autonomy") {

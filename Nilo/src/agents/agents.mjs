@@ -24,6 +24,7 @@ import { executionRulesLine } from "#agents/briefs";
 import { describeLive, heavyModel, opusCapacity } from "#agents/opus-cap";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { takeLease } from "#agents/relay-state";
+import { hubIndex } from "#hub/hub-index";
 
 export const AGENT_ROLES = ROLE_IDS;
 
@@ -161,8 +162,10 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   if (env.CLAUDE_ENV_FILE && SESSION_ENV_VALUE.test(session.session_id)) {
     await appendFile(env.CLAUDE_ENV_FILE, `export ${SESSION_ENV}=${session.session_id}\n`, "utf8");
   }
+  // Lo que la sesión sabe de las demás máquinas sin que nadie lo explique (H4, 22.0.0): el índice del hub, dentro de su presupuesto.
+  const hub = await hubIndex({ env });
   return { hookSpecificOutput: { hookEventName: "SessionStart",
-    additionalContext: `Nilo abrió tu sesión de orchestrator: --session-id ${session.session_id} (delegation:add la usa).` } };
+    additionalContext: `Nilo abrió tu sesión de orchestrator: --session-id ${session.session_id} (delegation:add la usa).${hub ? `\n\n${hub}` : ""}` } };
 }
 
 /**
