@@ -42,7 +42,7 @@ import { applyGitIdentity, checkGitIdentity, gitCredential, guardGitIdentity, in
 import { unitRoleStatus } from "#agents/role-requirements";
 import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
 import { memoryStatus, removeMemory, writeMemory } from "#knowledge/memory";
-import { parseProbeParams, probeCatalog, runProbe } from "#knowledge/probes";
+import { PROBE_HOST_RETIRED, parseProbeParams, probeCatalog, runProbe } from "#knowledge/probes";
 import { applyExploration, classifyExploration, startExploration, verifyExploration } from "#knowledge/explore";
 import { writeExplorationReport } from "#knowledge/exploration-report";
 import { annotateExplorationFinding, listExplorationFindings, readExplorationFinding, recordExplorationFinding } from "#knowledge/findings-ledger";
@@ -321,12 +321,13 @@ Uso:
     vuelve si no cambia. Cierra la pasada con modelo en curso: su linea base avanza.
   nilo explore:probe [--project PATH]
     El catalogo de sondas de la exploracion: cada tipo, que responde, sus parametros y en que plataforma corre.
-  nilo explore:probe --type TYPE [--param NOMBRE=VALOR] [--host ALIAS] [--project PATH]
+  nilo explore:probe --type TYPE [--param NOMBRE=VALOR] [--project PATH]
     Corre la consulta fija de solo lectura del tipo (repos, containers, processes, ports, schedules, proxy, traffic,
-    schema, storage, compare, usage, definitions, http) en esta maquina o, con --host, por ssh contra el alias de un
-    servidor Linux, y la registra en .Nilo/exploration/probes/ con su id, hora, codigo de salida y el sha256 de su
-    salida. Guarda un resumen y un extracto redactados: ningun secreto en claro. Sin Docker, sin permisos o sin
-    logs queda unavailable con su motivo, y no prueba nada. --param (repetible) da cada parametro del catalogo.
+    schema, storage, compare, usage, definitions, http) en esta maquina y la registra en .Nilo/exploration/probes/ con
+    su id, hora, codigo de salida y el sha256 de su salida. Guarda un resumen y un extracto redactados: ningun secreto
+    en claro. Sin Docker, sin permisos o sin logs queda unavailable con su motivo, y no prueba nada. --param
+    (repetible) da cada parametro del catalogo. --host se retiro en 22.0.0 (PROBE-HOST-RETIRED): ningun Nilo trabaja
+    sobre otra maquina por ssh; esa maquina se inspecciona con su propio Nilo y lo publica en el hub.
   nilo explore:finding --from FILE [--id H-NNN] [--agent-id ID] [--project PATH]
     Registra un hallazgo de la exploracion (o, con --id, reescribe uno que aun no esta en el Human-Gate). FILE trae
     dimension, category, class, severity, subject, title, proof, consequence, impact, action, mutates, effect,
@@ -1459,8 +1460,10 @@ export async function runCli(args) {
   if (command === "inspect:explore") { printJson(await startInspectionExplore({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "explore:findings") { printJson({ findings: await listExplorationFindings(await resolveProject(options.project)) }); return; }
   if (command === "explore:probe") {
+    // La vía por ssh se retiró en 22.0.0 (X1): se dice cuál es la nueva, no un «desconocido».
+    if (options.host !== undefined) throw new Error(PROBE_HOST_RETIRED);
     printJson(options.type === undefined ? { types: probeCatalog() }
-      : await runProbe({ project: options.project, type: options.type, params: parseProbeParams(options.params), host: options.host ?? null }));
+      : await runProbe({ project: options.project, type: options.type, params: parseProbeParams(options.params) }));
     return;
   }
   if (command === "deploy:config") { printJson(await configureDeploy({ project: options.project, command: options.command })); return; }

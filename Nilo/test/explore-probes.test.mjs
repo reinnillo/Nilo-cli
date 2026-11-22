@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -8,8 +8,10 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { PROBE_TYPE_IDS, listProbes, parseAccessLine, parseNginx, probeArgv, probeCatalog, probeParams, readProbe, runProbe,
+import { PROBE_TYPE_IDS, listProbes, parseAccessLine, parseNginx, probeCatalog, probeParams, readProbe, runProbe,
   summarizeTrafficAt } from "#knowledge/probes";
+import { REMOTE_SHELL_DENY } from "#autonomy/machine";
+import { UNATTENDED_DENY } from "#autonomy/unattended";
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-sondas-${process.pid}`);
 const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
@@ -29,7 +31,7 @@ function fakeExecutor(responses) {
   const calls = [];
   const executor = async (argv) => {
     calls.push(argv);
-    const key = argv[0] === "ssh" ? "ssh" : argv[0];
+    const key = argv[0];
     const response = typeof responses[key] === "function" ? responses[key](argv) : responses[key];
     return response ?? { code: null, stdout: "", stderr: "", missing: true };
   };
@@ -117,18 +119,26 @@ test("una sonda que no se puede correr queda unavailable con su motivo: sin el p
   assert.deepEqual({ valid: invalid.summary.valid, problem: invalid.summary.problem }, { valid: false, problem: "service \"api\" refers to undefined volume datos" });
 });
 
-test("--host corre la misma consulta por ssh contra el alias, con cada argumento entre comillas", async (t) => {
+test("--host se retiró: explore:probe lo rechaza nombrando la vía nueva y ninguna sonda llama a ssh (X1, 22.0.0)", async (t) => {
   const root = await fixture(t);
-  assert.deepEqual(probeArgv(["sh", "-c", "echo \"$1\"", "nilo-probe", "it's"], "prod"),
-    ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "prod", "--", "'sh' '-c' 'echo \"$1\"' 'nilo-probe' 'it'\\''s'"]);
-  const { executor, calls } = fakeExecutor({ ssh: { code: 0, stdout: "LISTEN 0 511 0.0.0.0:8080 0.0.0.0:*\n", stderr: "" } });
-  // Un servidor por ssh es Linux aunque Nilo corra en Windows.
-  const probe = await runProbe({ project: root, type: "ports", host: "prod", executor, platform: "win32" });
-  assert.deepEqual(calls, [["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "prod", "--", "'ss' '-ltnH'"]]);
-  assert.deepEqual({ host: probe.host, platform: probe.platform, listening: probe.summary.listening }, { host: "prod", platform: "linux", listening: [8080] });
-  for (const host of ["-oProxyCommand=x", "prod;id", "user@host name"]) {
-    await assert.rejects(runProbe({ project: root, type: "ports", host, executor }), /PROBE-HOST-INVALID/, host);
+  const cli = spawnSync(process.execPath, [fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url)), "explore:probe", "--type", "ports", "--host", "prod", "--project", root],
+    { encoding: "utf8" });
+  assert.notEqual(cli.status, 0);
+  assert.match(cli.stderr, /PROBE-HOST-RETIRED: --host se retiró en 22\.0\.0[\s\S]*hub:join[\s\S]*initiative:share/);
+  // Cada tipo corre en esta máquina: ningún argv empieza por ssh, scp ni rsync.
+  const { executor, calls } = fakeExecutor({});
+  for (const type of PROBE_TYPE_IDS) {
+    const params = Object.fromEntries(probeCatalog().find((entry) => entry.type === type).params
+      .filter((spec) => spec.required).map(({ name }) => [name, name === "url" ? "http://localhost:3000/" : name === "route" ? "/" : name === "days" ? "7" : "x"]));
+    await runProbe({ project: root, type, params, executor, platform: "linux" }).catch(() => null);
   }
+  assert.ok(calls.length > 0);
+  assert.deepEqual(calls.filter((argv) => ["ssh", "scp", "rsync"].includes(argv[0])), []);
+});
+
+test("la sesión desatendida y la configuración local de cada proyecto llevan las reglas de denegación de ssh, scp y rsync (X1, 22.0.0)", async () => {
+  for (const rule of REMOTE_SHELL_DENY) assert.ok(UNATTENDED_DENY.includes(rule), rule);
+  assert.deepEqual([...REMOTE_SHELL_DENY], ["Bash(ssh:*)", "Bash(scp:*)", "Bash(rsync:*)"]);
 });
 
 test("ninguna salida guarda un secreto en claro: el resumen y el extracto van redactados y el resto sólo deja su huella", async (t) => {

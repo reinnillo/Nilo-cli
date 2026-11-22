@@ -19,8 +19,8 @@ import { inventoryProject } from "#knowledge/exploration";
  *
  * La sólo lectura se garantiza por construcción: el agente elige el tipo y sus
  * parámetros, nunca el comando. Cada parámetro tiene su patrón y viaja como un
- * argumento aparte, nunca interpolado en un script. Con `--host` la misma
- * consulta corre por ssh contra un alias del propietario (un servidor Linux).
+ * argumento aparte, nunca interpolado en un script. Corre en esta máquina: desde
+ * 22.0.0 no hay vía por ssh hacia otra (cada una se inspecciona a sí misma).
  *
  * Cada corrida queda en `.Nilo/exploration/probes/` con su id, tipo, host,
  * hora, código de salida y el sha256 de su salida. Lo que se guarda de la
@@ -45,7 +45,6 @@ const PATTERNS = Object.freeze({
   days: /^\d{1,3}$/,
   url: /^https?:\/\/[\w.-]+(?::\d{1,5})?(?:\/[\w./%~+@:?&=-]*)?$/,
 });
-const HOST = /^[A-Za-z0-9][\w.@-]{0,127}$/;
 
 const param = (pattern, { required = false, fallback = undefined, description }) => Object.freeze({ pattern, required, fallback, description });
 
@@ -248,14 +247,14 @@ export function parseProbeParams(entries = []) {
   return params;
 }
 
-/** Un argumento para la shell remota de ssh: entre comillas simples, con las suyas escapadas. */
-const quote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
-
-/** El argv con que se corre un comando: tal cual en la máquina, o por ssh contra el alias. */
-export function probeArgv(argv, host = null) {
-  if (!host) return argv;
-  return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "--", argv.map(quote).join(" ")];
-}
+/**
+ * Una sonda corre en la máquina de Nilo y en ninguna otra (X1, 22.0.0): la vía
+ * por ssh (`--host`) se retiró. Cada máquina se inspecciona a sí misma y lo
+ * publica en su ficha del hub.
+ */
+export const PROBE_HOST_RETIRED = "PROBE-HOST-RETIRED: --host se retiró en 22.0.0: un Nilo no trabaja sobre otra máquina por ssh. "
+  + "Esa máquina se inspecciona a sí misma: instala Nilo en ella, únela al hub (nilo hub:join --remote URL --project RUTA) y su ficha publica su inventario; "
+  + "lo que necesites de ella es una initiative compartida (nilo initiative:share)";
 
 /** El ejecutor de verdad: sin shell, con plazo y sin heredar una ventana. */
 export function defaultProbeExecutor(argv, { timeoutMs = TIMEOUT_MS } = {}) {
@@ -285,22 +284,18 @@ function excerptOf(text) {
 }
 
 /**
- * `nilo explore:probe`: corre la consulta fija del tipo, en la máquina o por
- * ssh, y la registra. `executor` y `platform` son para las pruebas.
+ * `nilo explore:probe`: corre la consulta fija del tipo en esta máquina y la
+ * registra. `executor` y `platform` son para las pruebas.
  */
-export async function runProbe({ project = ".", type, params: input = {}, host = null, executor = defaultProbeExecutor, platform = process.platform } = {}) {
+export async function runProbe({ project = ".", type, params: input = {}, executor = defaultProbeExecutor, platform = process.platform } = {}) {
   const root = await resolveProject(project);
   const params = probeParams(type, input);
-  if (host !== null && host !== undefined && (typeof host !== "string" || !HOST.test(host))) {
-    throw probeError("PROBE-HOST-INVALID", `--host es un alias de ssh que declara el propietario (letras, números, . _ @ -): ${host}`);
-  }
-  const target = host ? "linux" : (platform === "win32" ? "win32" : "linux");
+  const target = platform === "win32" ? "win32" : "linux";
   const definition = PROBE_TYPES[type];
   const started = new Date().toISOString();
-  const base = { schema_version: PROBE_SCHEMA_VERSION, id: `${type}-${randomUUID().slice(0, 8)}`, type, host: host ?? "local", platform: target, params, started_at: started };
-  // Lo que se prueba en el proceso (el inventario de la instalación) no corre comandos ni sale de la máquina.
+  const base = { schema_version: PROBE_SCHEMA_VERSION, id: `${type}-${randomUUID().slice(0, 8)}`, type, host: "local", platform: target, params, started_at: started };
+  // Lo que se prueba en el proceso (el inventario de la instalación) no corre comandos.
   if (definition.local) {
-    if (host) return recordProbe(root, { ...base, status: "unavailable", reason: `${type} sólo se corre en la instalación, no por ssh`, exit_code: null, output: "" });
     const summary = clean(await definition.local(root, params));
     return recordProbe(root, { ...base, status: "ok", reason: null, exit_code: 0, output: JSON.stringify(summary), summary });
   }
@@ -313,7 +308,7 @@ export async function runProbe({ project = ".", type, params: input = {}, host =
   const sections = [];
   let primary = null;
   for (const command of commands) {
-    const result = await executor(probeArgv(command.argv, host), { timeoutMs: TIMEOUT_MS });
+    const result = await executor(command.argv, { timeoutMs: TIMEOUT_MS });
     if (!primary && !command.optional) primary = { command, result };
     sections.push({ label: command.label, result });
     if (!command.optional && (result.missing || (result.code !== 0 && !definition.accepts_exit))) break;
@@ -322,14 +317,14 @@ export async function runProbe({ project = ".", type, params: input = {}, host =
   const failed = primary && (primary.result.missing || (primary.result.code !== 0 && !definition.accepts_exit));
   if (failed) {
     const { command, result } = primary;
-    const reason = result.missing ? `no está ${command.argv[0]} en ${host ?? "esta máquina"}`
+    const reason = result.missing ? `no está ${command.argv[0]} en esta máquina`
       : `${command.argv[0]} salió con ${result.code}${firstLine(result.stderr) ? `: ${firstLine(result.stderr)}` : ""}`;
     return recordProbe(root, { ...base, status: "unavailable", reason, exit_code: result.code, output });
   }
   // El resumen se saca de la salida ya redactada: un secreto partido en varias
   // líneas (una clave privada) sólo se reconoce entero.
   const outputs = Object.fromEntries(sections.map(({ label, result }) => [label, { ...result, stdout: redactUntrustedText(result.stdout) }]));
-  const summary = clean(await definition.summarize(outputs, params, { root, host }));
+  const summary = clean(await definition.summarize(outputs, params, { root }));
   return recordProbe(root, { ...base, status: "ok", reason: null, exit_code: primary?.result.code ?? 0, output, summary });
 }
 

@@ -9,6 +9,7 @@ import { CODEX_SETTINGS, hasNiloSettings, withNiloSettings, withoutNiloSettings 
 import { DELEGATE_ROLE_IDS, EXTERNAL_ENV, RETIRED_ROLE_IDS, providerRoleProfile } from "#agents/roles";
 import { nativeProfilesPlan, removeNativeProfiles, syncNativeProfiles } from "#agents/native-profiles";
 import { MEMORY_DIRECTORY, MEMORY_INDEX } from "#knowledge/memory";
+import { REMOTE_SHELL_DENY } from "#autonomy/machine";
 
 
 /**
@@ -260,8 +261,10 @@ function withoutNiloEntries(document, root) {
   if (Object.keys(hooks).length) next.hooks = hooks; else delete next.hooks;
   if (document.permissions) {
     const allow = (document.permissions.allow ?? []).filter((rule) => !isNiloRule(rule));
-    next.permissions = { ...document.permissions, allow };
+    const deny = (document.permissions.deny ?? []).filter((rule) => !REMOTE_SHELL_DENY.includes(rule));
+    next.permissions = { ...document.permissions, allow, deny };
     if (!allow.length) delete next.permissions.allow;
+    if (!deny.length) delete next.permissions.deny;
     if (!Object.keys(next.permissions).length) delete next.permissions;
   }
   if (document.env) {
@@ -473,7 +476,8 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   const previousSession = Object.keys(ownSession).length ? { ...ownSession, saved_at: new Date().toISOString() } : savedSession;
   const replaced = (keys) => keys.some((key) => previousSession?.[key] !== undefined);
   const next = { ...base, ...niloSettings(root), hooks,
-    permissions: { ...(base.permissions ?? {}), allow: [...preservedAllow, NILO_RULE] },
+    // Ninguna sesión trabaja sobre otra máquina por ssh (X1, 22.0.0); los subagentes heredan estas reglas.
+    permissions: { ...(base.permissions ?? {}), allow: [...preservedAllow, NILO_RULE], deny: [...(base.permissions?.deny ?? []), ...REMOTE_SHELL_DENY] },
     env: { ...(base.env ?? {}), ...integrationEnv() },
     // refreshInterval (s): la línea sigue a los subagentes en background mientras la
     // sesión principal espera; sin él sólo se repinta con cada evento.
@@ -492,7 +496,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     // Nunca autoaprueba (C4, 21.0.0): lo que no deniega lo decide el host.
     write_gate: "deny-with-remedy|host-decides; deny-owner-profile",
     // Ningún comando de Nilo pide permiso; lo que es del propietario va al Human-Gate.
-    permissions: { rule: NILO_RULE },
+    permissions: { rule: NILO_RULE, deny: [...REMOTE_SHELL_DENY] },
     preserved_hooks: Object.fromEntries(events.map(({ event }) => [event, (base.hooks?.[event] ?? []).length])),
     statusline: { replaced: Boolean(previous), restore: "nilo agents:integration --remove --apply" },
     session: { ...sessionModelSettings(), replaced: replaced(Object.keys(sessionModelSettings())) },

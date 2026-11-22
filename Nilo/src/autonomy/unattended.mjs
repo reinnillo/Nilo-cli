@@ -10,7 +10,7 @@ import { HEARTBEAT_MS } from "#agents/external-runs";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
 import { recordProviderEnding } from "#agents/external-providers";
 import { ownerPresence, releaseUnattendedLease } from "#agents/relay-state";
-import { UNATTENDED_ENV, accountEnvironmentPath, parseAccount, projectInspection, readEnvironmentFile } from "#autonomy/machine";
+import { REMOTE_SHELL_DENY, UNATTENDED_ENV, accountEnvironmentPath, parseAccount, projectInspection, readEnvironmentFile } from "#autonomy/machine";
 import { INSPECT_MOTIVE } from "#autonomy/inspection-schedule";
 import { MAINTENANCE_INITIATIVE } from "#knowledge/inspection-runs";
 import { autonomyWindow, windowRemainingMs } from "#autonomy/window";
@@ -80,6 +80,8 @@ export const UNATTENDED_DENY = Object.freeze([
   // Migraciones y datos
   "Bash(prisma migrate:*)", "Bash(npx prisma migrate:*)", "Bash(supabase db push:*)", "Bash(npx supabase db push:*)",
   "Bash(knex migrate:*)", "Bash(npx knex migrate:*)", "Bash(alembic upgrade:*)", "Bash(rails db:migrate:*)", "Bash(python manage.py migrate:*)",
+  // Otra máquina (X1, 22.0.0): ningún Nilo trabaja sobre otra por ssh
+  ...REMOTE_SHELL_DENY,
 ]);
 
 /** La línea del host sin interfaz por proveedor: la de la CLI de su catálogo, con la cuenta que trae el entorno. */

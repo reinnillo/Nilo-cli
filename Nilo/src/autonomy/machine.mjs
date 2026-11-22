@@ -40,6 +40,15 @@ export const WAKE_SWITCH = "NILO_WAKE_DISABLED";
  */
 export const UNATTENDED_ENV = "NILO_UNATTENDED";
 
+/**
+ * Ningún Nilo trabaja sobre otra máquina (X1, 22.0.0): el trabajo que cruza
+ * máquinas es una initiative compartida que cada una hace con su cuenta. Son
+ * reglas de denegación del sistema de permisos del proveedor, que se escribe por
+ * patrones de comando: van en la sesión desatendida y en la configuración local
+ * de cada proyecto, de la que heredan los subagentes.
+ */
+export const REMOTE_SHELL_DENY = Object.freeze(["Bash(ssh:*)", "Bash(scp:*)", "Bash(rsync:*)"]);
+
 export const machinePaths = (env = process.env) => {
   const home = ownerHome(env);
   return { home, machine: join(home, "machine.json"), environment: join(home, "autonomy.env"), accounts: join(home, "accounts"),
