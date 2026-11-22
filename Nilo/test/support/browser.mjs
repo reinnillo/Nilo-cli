@@ -50,12 +50,23 @@ class FakeElement {
     this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
     this.parentNode = null;
   }
-  /** Sólo los selectores de atributo por palabra, `[name~="value"]`, que es lo que usa la vista. */
-  closest(selector) {
-    const [, name, word] = /^\[([\w-]+)~="([^"]*)"\]$/.exec(selector) ?? [];
+  /** Los `data-*` en camelCase, como `dataset`. */
+  get dataset() {
+    return Object.fromEntries(this.attributeList.filter(({ name }) => name.startsWith("data-"))
+      .map(({ name, value }) => [name.slice(5).replace(/-(\w)/g, (_, letter) => letter.toUpperCase()), value]));
+  }
+  /** Sólo selectores de atributo, `[name]` y `[name~="value"]`, que es lo que usa la vista con este DOM. */
+  matches(selector) {
+    const [, name, word] = /^\[([\w-]+)(?:~="([^"]*)")?\]$/.exec(selector) ?? [];
     if (!name) throw new Error(`selector no soportado por el DOM falso: ${selector}`);
-    for (let at = this; at; at = at.parentNode) if ((at.getAttribute?.(name) ?? "").split(/\s+/).includes(word)) return at;
+    return this.hasAttribute(name) && (word === undefined || this.getAttribute(name).split(/\s+/).includes(word));
+  }
+  closest(selector) {
+    for (let at = this; at; at = at.parentNode) if (at.matches?.(selector)) return at;
     return null;
+  }
+  querySelectorAll(selector) {
+    return this.children.flatMap((child) => [...(child.matches(selector) ? [child] : []), ...child.querySelectorAll(selector)]);
   }
   contains(node) { for (let at = node; at; at = at.parentNode) if (at === this) return true; return false; }
   get outerHTML() {

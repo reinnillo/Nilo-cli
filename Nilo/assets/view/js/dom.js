@@ -17,18 +17,18 @@ function setHtml(node, html) {
   applyGeometry(node);
 }
 
-/** Una barra de avance apilada: `parts` es [{ value, cls, label }]. */
-function stackedBar(parts, total, { size = "" } = {}) {
+/** Una barra de avance apilada: `parts` es [{ value, cls, label }]; con `key` (M3, 22.3.0), cada tramo crece desde su anchura anterior. */
+function stackedBar(parts, total, { size = "", key = null } = {}) {
   const shown = parts.filter((part) => part.value > 0);
   const label = shown.map((part) => `${part.label}: ${part.value}`).join(", ");
   return `<div class="progress ${size}" role="img" aria-label="${esc(label || "sin trabajo")}">${shown.map((part) =>
-    `<span class="${part.cls}" data-w="${total ? (part.value / total) * 100 : 0}" title="${esc(`${part.label}: ${part.value}`)}"></span>`).join("")}</div>`;
+    `<span class="${part.cls}" data-w="${total ? (part.value / total) * 100 : 0}"${key ? ` data-bar-key="${esc(`${key}:${part.label}`)}"` : ""} title="${esc(`${part.label}: ${part.value}`)}"></span>`).join("")}</div>`;
 }
 
 /** Barra de una unit: hechas sobre el total. */
-function doneBar(progress, { size = "thin" } = {}) {
+function doneBar(progress, { size = "thin", key = null } = {}) {
   return stackedBar([{ value: progress.done, cls: "seg-done", label: "Hechas" },
-    { value: progress.closed - progress.done, cls: "seg-muted", label: "Retiradas" }], progress.total, { size });
+    { value: progress.closed - progress.done, cls: "seg-muted", label: "Retiradas" }], progress.total, { size, key });
 }
 
 function toast(message) {

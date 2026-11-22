@@ -26,7 +26,7 @@ function timeline(delegations, now) {
       const tip = [delegation.objective, `${delegation.model ?? "modelo sin dato"}${delegation.effort ? ` · esfuerzo ${delegation.effort}` : ""}`,
         `${fullDate(since(delegation))} →${delegation.completed_at ? fullDate(delegation.completed_at) : "sigue"} (${duration(to - from)})`].filter(Boolean).join("\n");
       const href = delegation.unit ? `#/trabajo?unit=${encodeURIComponent(delegation.unit)}` : "#/agentes";
-      return `<a class="bar tone-${status.tone} ${delegation.status === "DISPATCHED" ? "open" : ""}" href="${href}" data-l="${at(from)}" data-w="${Math.max(at(to) - at(from), 0.8)}"
+      return `<a class="bar tone-${status.tone} ${delegation.status === "DISPATCHED" ? "open" : ""}" href="${href}" data-l="${at(from)}" data-w="${Math.max(at(to) - at(from), 0.8)}" data-bar-key="delegation:${esc(delegation.id)}"
         data-tip="${esc(tip)}" data-tip-title="${esc(`${roleLabel(role)} · ${target} · ${status.label}`)}" aria-label="${esc(`${roleLabel(role)} en ${target}: ${status.label}`)}"><span>${esc(target)}</span></a>`;
     }).join("");
     return `<div class="lane"><div class="lane-name">${icon(meta(ROLE, role).icon)}${esc(roleLabel(role))}</div><div class="lane-track">${bars}${nowMark}</div></div>`;
@@ -74,7 +74,7 @@ function usage(usageView) {
   const href = (role) => (role === "sin-delegacion" ? "#/observatorio" : `#/observatorio?rol=${encodeURIComponent(role)}`);
   return `<ul class="usage">${rows.sort((left, right) => right.total - left.total).map((row) => `<li>
       <a class="usage-role" href="${esc(href(row.role))}">${icon(meta(ROLE, row.role).icon)}${esc(row.role === "sin-delegacion" ? "sin delegación" : roleLabel(row.role))}</a>
-      <span class="usage-bar"><span class="seg-active" data-w="${(row.total / max) * 100}"></span></span>
+      <span class="usage-bar"><span class="seg-active" data-w="${(row.total / max) * 100}" data-bar-key="usage:${esc(row.role)}"></span></span>
       <span class="usage-value"><b>${esc(compact(row.total))}</b> tok · ${plural(row.executions, "ejecución", "ejecuciones")}${row.unmeasured ? ` · ${row.unmeasured} sin medir` : ""}</span>
     </li>`).join("")}</ul>
     <p class="muted small">Total: ${esc(compact(usageView.totals.total))} tokens en ${plural(usageView.totals.executions, "ejecución", "ejecuciones")} de todos los proveedores. <a href="#/observatorio">Ver el Observatorio</a></p>`;
@@ -83,7 +83,7 @@ function usage(usageView) {
 function delegationList(delegations) {
   if (!delegations.length) return "";
   const rows = [...delegations].reverse().map((delegation) => `<tr>
-      <td>${chip(DELEGATION_STATUS, delegation.status, { spin: true })}</td>
+      <td>${chip(DELEGATION_STATUS, delegation.status, { spin: true, stateKey: `delegation:${delegation.id}` })}</td>
       <td>${icon(meta(ROLE, delegation.role).icon)} ${esc(roleLabel(delegation.role))}</td>
       <td class="mono">${delegation.unit ? `<a href="#/trabajo?unit=${encodeURIComponent(delegation.unit)}">${esc(delegation.unit)}</a>` : esc(delegationTarget(delegation))}</td>
       <td class="objective">${esc(delegation.objective ?? "")}</td>
@@ -97,6 +97,8 @@ function delegationList(delegations) {
 }
 
 const AgentsView = {
+  // Las barras de las delegaciones abiertas crecen con el tiempo (M3, 22.3.0).
+  ticking: (ctx) => ctx.view.agents.delegations.some((delegation) => delegation.status === "DISPATCHED"),
   render(ctx) {
     const { agents } = ctx.view;
     const now = ctx.source.live ? Date.now() : Date.parse(ctx.view.generated_at);

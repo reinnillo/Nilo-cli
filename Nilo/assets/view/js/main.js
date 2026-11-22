@@ -107,6 +107,7 @@ function render({ changed = [] } = {}) {
   }
   if (!entered && searchTerm()) view.search?.(main, searchTerm());
   // Al cambiar de vista, su contenido entra escalonado; en vivo, destella sólo lo que entró en una sección que cambió (M2, 22.3.0).
+  micro.settle(fresh);
   if (entered) motion.enter([...main.children], { stagger: true });
   else motion.flash(changedNodes(fresh, changed));
   mountedRoute = current.id;
@@ -244,6 +245,8 @@ function bindGlobal() {
   });
   // Los «hace x min» se mueven solos.
   setInterval(() => { for (const node of $$("time[datetime]")) node.textContent = ago(node.getAttribute("datetime")); }, 30_000);
+  // Una vista con algo que avanza con el reloj (las delegaciones abiertas en Agentes) se repinta sola; sólo entra lo que cambió (M3, 22.3.0).
+  setInterval(() => { if (source.live && state.view && route().view().ticking?.(context())) render(); }, 10_000);
   bindTips(document.body);
 }
 

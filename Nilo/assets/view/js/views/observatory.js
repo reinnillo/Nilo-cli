@@ -35,10 +35,10 @@ function kpis(usage) {
   const tokens = totals.tokens ?? {};
   const input = (tokens.input ?? 0) + (tokens.cache_read ?? 0) + (tokens.cache_write ?? 0);
   const cache = input ? percent(tokens.cache_read ?? 0, input) : null;
-  const tile = (label, value, note = "") => `<div class="card kpi"><span class="kpi-label">${esc(label)}</span><span class="kpi-value">${esc(value)}</span>${note ? `<span class="kpi-note">${note}</span>` : ""}</div>`;
+  const tile = (label, value, note = "", count = null) => `<div class="card kpi"><span class="kpi-label">${esc(label)}</span><span class="kpi-value"${count ? ` data-count-key="usage:${esc(label)}" data-count="${count.value}" data-count-format="${count.format}"` : ""}>${esc(value)}</span>${note ? `<span class="kpi-note">${note}</span>` : ""}</div>`;
   return `<div class="kpis section" data-section="usage">
-    ${tile("Tokens medidos", compact(totals.total), `en ${plural(totals.measured, "ejecución medida", "ejecuciones medidas")}`)}
-    ${tile("Sin medir", String(totals.unmeasured), totals.unmeasured ? "no cuentan como cero: el proveedor no informó su uso" : "todas las ejecuciones informaron su uso")}
+    ${tile("Tokens medidos", compact(totals.total), `en ${plural(totals.measured, "ejecución medida", "ejecuciones medidas")}`, { value: totals.total, format: "compact" })}
+    ${tile("Sin medir", String(totals.unmeasured), totals.unmeasured ? "no cuentan como cero: el proveedor no informó su uso" : "todas las ejecuciones informaron su uso", { value: totals.unmeasured, format: "integer" })}
     ${tile("Caché aprovechada", cache === null ? "—" : `${cache} %`, "de la entrada, leída de la caché")}
     ${totals.cost_usd === null ? tile("Coste", "—", "ningún proveedor lo informó; Nilo no estima precios") : tile("Coste informado", `${totals.cost_usd.toFixed(2)} US$`, "sólo lo que informó el proveedor")}
     ${tile("Pausas activas", String(usage.pauses.length), usage.pauses.length ? usage.pauses.map((pause) => esc(pause.provider)).join(", ") : "ningún proveedor en pausa")}

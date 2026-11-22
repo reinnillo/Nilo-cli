@@ -106,9 +106,11 @@ const ACTIVITY_ICON = { plan: "map", run: "layers", delegation: "send", audit: "
 const ACTIVITY_LABEL = { plan: "Plan", run: "Código", delegation: "Delegaciones", audit: "Auditorías", diagnosis: "Diagnósticos", deploy: "Despliegues", question: "Preguntas", answer: "Respuestas", exploration: "Exploración" };
 
 const meta = (table, key) => table[key] ?? { label: String(key ?? "—"), tone: "muted", icon: "circle" };
-const chip = (table, key, { spin = false } = {}) => {
+/** Un chip de estado; con `stateKey` (M3, 22.3.0), rebota cuando ese mismo chip cambia de estado. */
+const chip = (table, key, { spin = false, stateKey = null } = {}) => {
   const entry = meta(table, key);
-  return `<span class="chip tone-${entry.tone}">${icon(entry.icon, spin && entry.tone === "active" ? "spin" : "")}${esc(entry.label)}</span>`;
+  const state = stateKey ? ` data-state-key="${esc(stateKey)}" data-state="${esc(key ?? "")}"` : "";
+  return `<span class="chip tone-${entry.tone}"${state}>${icon(entry.icon, spin && entry.tone === "active" ? "spin" : "")}${esc(entry.label)}</span>`;
 };
 const roleLabel = (role) => meta(ROLE, role).label;
 const kindLabel = (kind) => (kind ? meta(PHASE_KIND, kind).label : "Sin tipo");

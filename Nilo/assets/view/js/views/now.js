@@ -42,8 +42,8 @@ function hero(view) {
       <h1 class="hero-line">${esc(line.text)}</h1>
       ${active?.goal ? `<p class="hero-goal">${esc(active.goal)}</p>` : ""}
       <div class="row hero-meta">
-        ${active ? chip(UNIT_STATUS, active.status, { spin: true }) : ""}
-        ${active?.code_run ? chip(RUN_STATE, active.code_run.state, { spin: true }) : ""}
+        ${active ? chip(UNIT_STATUS, active.status, { spin: true, stateKey: `unit:${active.unit_id}` }) : ""}
+        ${active?.code_run ? chip(RUN_STATE, active.code_run.state, { spin: true, stateKey: `run:${active.unit_id}` }) : ""}
         ${rounds(active?.code_run)}
         ${crumbs ? `<a class="crumbs" href="#/trabajo?unit=${encodeURIComponent(active.unit_id)}">${crumbs}</a>` : ""}
       </div>
@@ -66,7 +66,7 @@ function signals(view) {
   const deployTone = deploy === "FAILED" ? "blocked" : deploy === "DEPLOYED" ? "done" : deploy === "PENDING" ? "waiting" : "muted";
   const deployText = { FAILED: "Falló el último", DEPLOYED: "Desplegado", PENDING: "Pendiente" }[deploy] ?? "Sin despliegues";
   const tile = (href, tone, glyph, value, label) => `<a class="card stat tone-${tone}" href="${href}" data-section="now">
-    <span class="stat-icon">${icon(glyph)}</span><span class="stat-text"><span class="stat-value ${typeof value === "number" ? "" : "words"}">${value}</span><span class="stat-label">${esc(label)}</span></span></a>`;
+    <span class="stat-icon">${icon(glyph)}</span><span class="stat-text"><span class="stat-value ${typeof value === "number" ? "" : "words"}"${typeof value === "number" ? ` data-count-key="now:${esc(label)}" data-count="${value}"` : ""}>${value}</span><span class="stat-label">${esc(label)}</span></span></a>`;
   return `<div class="grid grid-3 signals">
     ${tile("#/trabajo?status=BLOCKED", blockers ? "blocked" : "done", blockers ? "block" : "check", blockers, blockers === 1 ? "bloqueo" : "bloqueos")}
     ${tile("#/decisiones", gate ? "waiting" : "done", gate ? "question" : "check", gate, gate === 1 ? "pregunta para ti" : "preguntas para ti")}
@@ -118,9 +118,9 @@ function overall(work) {
   const parts = STATUS_SEGMENTS.map(([status, cls, label]) => ({ value: totals[status] ?? 0, cls, label }));
   return `<section class="card" data-section="work">
     <div class="card-head"><h2>Avance</h2></div>
-    <div class="big-number">${percent(progress.done, progress.total)}<small>%</small></div>
+    <div class="big-number"><span data-count-key="now:percent" data-count="${percent(progress.done, progress.total)}">${percent(progress.done, progress.total)}</span><small>%</small></div>
     <p class="muted small">${progress.done} de ${plural(progress.total, "unit hecha", "units hechas")}</p>
-    ${stackedBar(parts, progress.total, { size: "thick" })}
+    ${stackedBar(parts, progress.total, { size: "thick", key: "now:overall" })}
     <div class="legend">${parts.filter((part) => part.value).map((part) => `<span><i class="${part.cls}"></i>${esc(part.label)} ${part.value}</span>`).join("")}</div>
   </section>`;
 }
@@ -129,7 +129,7 @@ function inFlight(view) {
   const rows = view.now.in_flight.map((entry) => `<li class="flight">
       <span class="flight-role tone-active">${icon(meta(ROLE, entry.role).icon)}</span>
       <span class="ellipsis"><a href="#/trabajo?unit=${encodeURIComponent(entry.unit)}">${esc(entry.unit)}</a> <span class="muted">· ${esc(roleLabel(entry.role))}${entry.agent ? ` ${esc(entry.agent)}` : ""}</span></span>
-      ${entry.run ? chip(RUN_STATE, entry.run, { spin: true }) : chip(UNIT_STATUS, entry.status)}
+      ${entry.run ? chip(RUN_STATE, entry.run, { spin: true, stateKey: `run:${entry.unit}` }) : chip(UNIT_STATUS, entry.status, { stateKey: `unit:${entry.unit}` })}
     </li>`);
   const live = view.now.live.map((agent) => `<li class="flight">
       <span class="flight-role ${agent.stale ? "tone-muted" : "tone-active"}">${icon(meta(ROLE, agent.role).icon)}</span>

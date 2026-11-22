@@ -23,7 +23,7 @@ function unitRow(unit, params) {
       <span class="unit-id mono">${esc(unit.id ?? unit.ref)}</span>
       <span class="unit-title ellipsis">${esc(unit.title)}</span>
       <span class="unit-tags">
-        ${unit.code_run ? chip(RUN_STATE, unit.code_run.state, { spin: true }) : `<span class="chip plain tone-${tone}">${esc(status.label)}</span>`}
+        ${unit.code_run ? chip(RUN_STATE, unit.code_run.state, { spin: true, stateKey: `run:${unit.ref}` }) : `<span class="chip plain tone-${tone}" data-state-key="unit:${esc(unit.ref)}" data-state="${esc(unit.status)}">${esc(status.label)}</span>`}
         ${unit.role ? `<span class="chip plain" title="Rol asignado">${icon(meta(ROLE, unit.role).icon)}${esc(roleLabel(unit.role))}</span>` : ""}
       </span>
     </a>
@@ -39,7 +39,7 @@ function blockCard(block, units, params) {
       <span class="spacer"></span>${verdict}
       <span class="small muted">${block.progress.closed}/${block.progress.total}</span>
     </header>
-    ${doneBar(block.progress)}
+    ${doneBar(block.progress, { key: `block:${block.ref ?? block.id}` })}
     <ul class="units">${units.map((unit) => unitRow(unit, params)).join("")}</ul>
   </article>`;
 }
@@ -70,7 +70,7 @@ function initiativeCard(initiative, keep, params) {
         <span class="ellipsis phase-title">${esc(phase.title)}</span>
         <span class="spacer"></span>
         ${chip(UNIT_STATUS, phase.status)}
-        <span class="phase-bar">${doneBar(phase.progress)}</span>
+        <span class="phase-bar">${doneBar(phase.progress, { key: `phase:${initiative.id}/${phase.id}` })}</span>
         <span class="small muted">${phase.progress.closed}/${phase.progress.total}</span>
       </summary>
       <div class="blocks">${blocks.map((entry) => blockCard(entry.block, entry.units, params)).join("")}</div>
@@ -81,7 +81,7 @@ function initiativeCard(initiative, keep, params) {
     <div class="initiative-head">
       <div class="min0"><h2 class="ellipsis">${esc(initiative.title)}</h2><span class="mono small muted">${esc(initiative.id)}</span></div>
       <span class="spacer"></span>${chip(UNIT_STATUS, initiative.status)}
-      <span class="initiative-progress"><span class="small muted">${percent(initiative.progress.done, initiative.progress.total)}% · ${initiative.progress.done}/${initiative.progress.total}</span>${doneBar(initiative.progress, { size: "" })}</span>
+      <span class="initiative-progress"><span class="small muted">${percent(initiative.progress.done, initiative.progress.total)}% · ${initiative.progress.done}/${initiative.progress.total}</span>${doneBar(initiative.progress, { size: "", key: `initiative:${initiative.id}` })}</span>
     </div>
     ${initiativeScope(initiative)}
     ${phases}
