@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import { basename, join } from "node:path";
-import { readJson, writeJsonAtomic } from "#core/json";
+import { readJson, writeJsonAtomic, IDENTITY_ID } from "#core/json";
 import { exists } from "#core/paths";
 import { ownerHome } from "#governance/owner-profile";
 
@@ -24,8 +24,8 @@ import { ownerHome } from "#governance/owner-profile";
  */
 
 export const IDENTITY_FILE = "identity.json";
-/** Un id: un nombre legible y un sufijo aleatorio que lo hace único (`srv-itresolve-3fa2c1`). */
-export const IDENTITY_ID = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?-[0-9a-f]{6}$/;
+/** Un id: un nombre legible y un sufijo aleatorio que lo hace único (`srv-itresolve-3fa2c1`); su patrón vive en `#core/json`. */
+export { IDENTITY_ID };
 
 const slug = (value, fallback) => {
   const cleaned = String(value ?? "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase()

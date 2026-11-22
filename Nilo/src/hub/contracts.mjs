@@ -1,6 +1,6 @@
 import { join } from "node:path";
-import { assertObject, assertString, readJson, writeJsonAtomic } from "#core/json";
-import { CONTRACT_ID, CONTRACT_PROJECT_ID, assertHubContract, contractDigest } from "#hub/contract-digest";
+import { IDENTITY_ID, UPPER_ID, assertObject, assertString, readJson, writeJsonAtomic } from "#core/json";
+import { assertHubContract, contractDigest } from "#hub/contract-digest";
 import { exists, resolveProject } from "#core/paths";
 import { scmFor } from "#core/scm";
 import { machineIdentity, projectIdentity } from "#autonomy/identity";
@@ -18,8 +18,6 @@ import { publishHub } from "#hub/commands";
  * huella y lo ancla en su proyecto como hoy: uno alterado no valida.
  */
 
-const ID = CONTRACT_ID;
-const PROJECT_ID = CONTRACT_PROJECT_ID;
 export const PINNED_DIRECTORY = join(".Nilo", "knowledge", "hub-contracts");
 export { assertHubContract, contractDigest };
 
@@ -37,7 +35,7 @@ function contractError(code, message) {
  */
 export async function publishHubContract({ project = ".", id, document, env = process.env, now = new Date() } = {}) {
   const root = await resolveProject(project);
-  assertString(id, "--id", { pattern: ID });
+  assertString(id, "--id", { pattern: UPPER_ID });
   assertObject(document, "el documento del contrato (--from)");
   const revision = scmFor(root).headId();
   if (!revision) throw contractError("HUB-CONTRACT-REVISION", `${root} no tiene ninguna revisión que anclar: commitea antes de publicar su contrato`);
@@ -70,8 +68,8 @@ export async function readPinnedHubContract(root, projectId, id) {
  * con otra huella no se pisa: el cambio se revisa antes.
  */
 export async function readHubContract({ project = ".", projectId, id, pin = false, env = process.env, now = new Date() } = {}) {
-  assertString(projectId, "--project-id", { pattern: PROJECT_ID });
-  assertString(id, "--id", { pattern: ID });
+  assertString(projectId, "--project-id", { pattern: IDENTITY_ID });
+  assertString(id, "--id", { pattern: UPPER_ID });
   if (!(await readHubConfig(env))) throw contractError("HUB-NOT-JOINED", "esta máquina no está en ningún hub: nilo hub:join --remote URL");
   let synced = true, why = null;
   try { await hubSync({ env }); } catch (error) { synced = false; why = `se lee lo último que bajó esta máquina: ${error.message}`; }

@@ -1,4 +1,4 @@
-import { canonicalJson, sha256 } from "#core/json";
+import { IDENTITY_ID, UPPER_ID, canonicalJson, sha256 } from "#core/json";
 
 /**
  * La huella de un contrato del hub (H3, 22.0.0), aparte de su publicación: la
@@ -6,8 +6,9 @@ import { canonicalJson, sha256 } from "#core/json";
  * entregó (`#hub/part-state`), que no puede depender de la publicación.
  */
 
-export const CONTRACT_ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
-export const CONTRACT_PROJECT_ID = /^[a-z0-9][a-z0-9-]{0,80}$/;
+/** El id de un contrato es un id de registro (`UPPER_ID`) y el de su proyecto, su identidad: un solo dueño, `#core/json`. */
+export const CONTRACT_ID = UPPER_ID;
+export const CONTRACT_PROJECT_ID = IDENTITY_ID;
 
 function contractError(code, message) {
   const error = new Error(`${code}: ${message}`);

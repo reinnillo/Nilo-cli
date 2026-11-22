@@ -119,6 +119,13 @@ export const NODE_SEQ_ID = describedPattern(/^[PBU]-\d{3,}$/,
  */
 export const UNIT_REF = describedPattern(new RegExp(`^(?:(?:${body(INITIATIVE_SLUG)}|${body(UPPER_ID)})/U-\\d{3,}|${body(UPPER_ID)})$`),
   "referencia de unit <initiative>/U-000 (creacion-componente-btnSubmint/U-000) o id legado en MAYÚSCULAS");
+/**
+ * Id de una máquina o de un proyecto (`#autonomy/identity`, 22.0.0): un nombre
+ * legible y un sufijo aleatorio. Es también el id con que un proyecto firma sus
+ * contratos en el hub.
+ */
+export const IDENTITY_ID = describedPattern(/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?-[0-9a-f]{6}$/,
+  "nombre-xxxxxx: minúsculas, dígitos y guiones, y un sufijo de 6 hexadecimales (itresolve-3fa2c1)");
 /** Identificador de skills y conectores. */
 export const LOWER_ID = describedPattern(/^[a-z0-9][a-z0-9._-]{2,79}$/,
   "minúsculas, 3-80 caracteres de a-z, 0-9, punto, guion o guion bajo");

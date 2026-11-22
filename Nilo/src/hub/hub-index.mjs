@@ -1,5 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { UPPER_ID } from "#core/json";
 import { exists } from "#core/paths";
 import { readMachineIdentity } from "#autonomy/identity";
 import { hubPaths, readHubConfig, readHubFile } from "#hub/hub";
@@ -104,7 +105,7 @@ export async function showHub({ env = process.env, machine, projectId, contract 
   }
   if (contract !== undefined) {
     const [owner, id, ...rest] = String(contract).split("/");
-    if (!segment.test(owner ?? "") || !/^[A-Z0-9][A-Z0-9._-]{2,79}$/.test(id ?? "") || rest.length) {
+    if (!segment.test(owner ?? "") || !UPPER_ID.test(id ?? "") || rest.length) {
       throw new Error(`HUB-SHOW-INVALID: --contract es PROYECTO/ID (itresolve-3fa2c1/INVENTARIO), no ${JSON.stringify(contract)}`);
     }
     return { contract: await read(`projects/${owner}/contracts/${id}.json`, `el contrato ${contract}`) };
