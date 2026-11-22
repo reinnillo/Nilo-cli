@@ -1,6 +1,7 @@
 import { hubInit, hubJoin, readHubConfig, syncHub } from "#hub/hub";
 import { publishCards } from "#hub/cards";
 import { publishPartStatuses } from "#hub/parts";
+import { machineSections } from "#hub/report";
 
 /**
  * Los comandos del hub tal como los llama la CLI y `wake`: cada sincronización
@@ -10,7 +11,11 @@ import { publishPartStatuses } from "#hub/parts";
  */
 
 // Las fichas y, de cada parte que trabaja esta máquina, su estado (S3).
-const publisher = (env, now) => async () => { await publishCards({ env, now }); await publishPartStatuses({ env, now }); };
+const publisher = (env, now) => async () => {
+  // Con el Human-Gate y el parte de sus proyectos en la ficha de la máquina (S4).
+  await publishCards({ env, now, extra: (projects) => machineSections(projects, { env, now }) });
+  await publishPartStatuses({ env, now });
+};
 
 export const initHub = ({ remote, project = null, env = process.env, now = new Date() } = {}) =>
   hubInit({ remote, project, env, now, prepare: publisher(env, now) });

@@ -6,6 +6,8 @@ import { initHub, joinHub } from "#hub/commands";
 import { deliverPart, readPartRecord, requestPath, shareInitiative } from "#hub/shares";
 import { publishHub } from "#hub/commands";
 import { publishHubContract } from "#hub/contracts";
+import { hubReport } from "#hub/report";
+import { declareQuestions } from "#work/human-gate";
 import { nextAction } from "#work/next";
 import { dependencyStatus } from "#work/dependency-graph";
 import { recordProviderEnding } from "#agents/external-providers";
@@ -161,4 +163,24 @@ test("la entrega: las units de A quedan listas sólo con la parte entregada, y m
   payload = await nextA();
   assert.equal(partOf(payload), undefined, "una parte entregada ya no espera");
   assert.equal((await asMachine(data.a, () => dependencyStatus(data.projectA, shared.dependency))).satisfied, true);
+});
+
+test("una pregunta pendiente en B aparece en el parte que se pide desde A, con dónde se responde (S4)", async (t) => {
+  const data = await sharedFixture(t);
+  const sessionB = await planningSession(data.projectB);
+  await asExistingInstallation(data.projectB);
+  await addAuthorizedWorkItem({ project: data.projectB, ...coordinatorUnit("agentes-tactical", "documentar los agentes") });
+  await declareQuestions({ project: data.projectB, initiative: "agentes-tactical", sessionId: sessionB,
+    questions: [{ header: "Ventana", question: "¿Se puede reiniciar el servicio de TacticalRMM esta noche?", options: [{ label: "Sí", description: "esta noche" }, { label: "No", description: "otro día" }] }] });
+  await publishHub({ env: data.b });
+
+  const report = await hubReport({ env: data.a });
+  assert.equal(report.pending, 1);
+  const [entry] = report.human_gate;
+  assert.equal(entry.machine, data.idB);
+  assert.equal(entry.project_id, data.pidB);
+  assert.equal(entry.initiatives[0].questions[0].question, "¿Se puede reiniciar el servicio de TacticalRMM esta noche?");
+  assert.match(entry.answer, new RegExp(`en la máquina ${data.idB}`));
+  assert.deepEqual(report.machines.map((machine) => machine.machine_id).sort(), [data.idA, data.idB].sort());
+  assert.ok(report.machines.find((machine) => machine.machine_id === data.idB).report.some((project) => project.project_id === data.pidB), "el parte de B viaja en su ficha");
 });

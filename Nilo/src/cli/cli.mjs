@@ -33,6 +33,7 @@ import { initHub, joinHub, publishHub } from "#hub/commands";
 import { publishHubContract, readHubContract } from "#hub/contracts";
 import { showHub } from "#hub/hub-index";
 import { deliverPart, shareInitiative } from "#hub/shares";
+import { hubReport } from "#hub/report";
 import { launchUnattended, superviseUnattended } from "#autonomy/unattended";
 import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { trackSubagent } from "#runtime/live-subagents";
@@ -202,6 +203,10 @@ Uso:
     parte; en la maquina del coordinador, las units que la esperaban (depends_on part:COMPARTIDA/PARTE) quedan listas.
     Mientras no entrega, cada sincronizacion publica en que esta: trabajando, en pausa hasta X o esperando al
     propietario, y next del coordinador lo dice.
+  nilo hub:report
+    El parte de todas las maquinas, desde cualquiera: baja lo ultimo del hub (sin red, lo ultimo que bajo, y lo dice)
+    y junta lo que cada una publico en su ficha: las preguntas del Human-Gate que esperan al propietario en sus
+    proyectos, con en que maquina se responden, y su parte (periodo, despertares y sesiones desatendidas).
   nilo hub:show [--machine ID] [--project-id ID] [--contract PROYECTO/ID]
     El detalle del hub, de lo ultimo que bajo esta maquina: la ficha entera de una maquina o de un proyecto, o un
     contrato; sin flags, el indice entero (una linea por maquina, proyecto y contrato). Al abrir sesion, SessionStart
@@ -714,7 +719,7 @@ const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on"]);
 const INSTALLING = new Set(["init", "mount"]);
 const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "owner:show", "owner:set", "git:credential",
   "git:identity:guard", "upgrade:verify", "autonomy:status", "autonomy:on", "autonomy:off", "wake:runs", "wake",
-  "hub:init", "hub:join", "hub:sync", "hub:show"]);
+  "hub:init", "hub:join", "hub:sync", "hub:show", "hub:report"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
 
 async function commandProject(command, project) {
@@ -1406,6 +1411,7 @@ export async function runCli(args) {
   if (command === "hub:part:deliver") {
     printJson(await deliverPart({ project: options.project, share: options.share, contract: options.contractPath ?? null, sessionId: options.sessionId })); return;
   }
+  if (command === "hub:report") { printJson(await hubReport()); return; }
   if (command === "hub:show") { printJson(await showHub({ machine: options.machine, projectId: options.projectId, contract: options.contractPath })); return; }
   if (command === "hub:contract:read") { printJson(await readHubContract({ project: options.project, projectId: options.projectId, id: options.id, pin: options.pin === true })); return; }
   if (command === "wake:runs") { printJson(await wakeRuns({ since: options.since, project: options.project })); return; }
