@@ -199,3 +199,48 @@ test("una sesión desatendida viva de una cuenta, en cualquier proyecto de la m�
   assert.deepEqual(reasons(record), ["account-busy", "account-busy", "launched"]);
   assert.match(record.projects[1].why, /la sesión desatendida una-.* sigue con ella/);
 });
+
+test("lo urgente abre un issue con gh: uno por incidente, su repetición el mismo día no, al día siguiente sí, y uno resuelto que vuelve es otro (A2)", async (t) => {
+  const { appendBlockEntry } = await import("#work/block-record");
+  const { projectIncidents } = await import("#autonomy/incidents");
+  const data = await machine(t, { accounts: ["claude:cuenta-a"] });
+  await data.activate("2026-11-22T00:00:00.000Z", "2026-11-25T00:00:00.000Z");
+  const root = data.projects[0];
+  const calls = [];
+  const gh = (args, { cwd }) => { calls.push({ args, cwd }); return { code: 0, stdout: `https://github.com/duena/proyecto/issues/${calls.length}\n`, stderr: "" }; };
+  const wake = (now) => runWake({ env: data.env, now: () => at(now), launch: async () => ({ session_id: "unattended-x" }), probe: () => ({ idle_minutes: 60, on_ac: true }), gh });
+  // La cuenta se quedó sin sesión y la última auditoría de un bloque rompió el build.
+  await recordProviderEnding(root, { run_id: "una-abc123-0a1b2c", provider: "claude", account: "cuenta-a", status: "AUTH" }, { now: at(NOW).getTime() });
+  await appendBlockEntry(root, "fixture/B-000", { kind: "audit", at: NOW, verdict: "BLOCKED", culprits: [], units: [], findings: [],
+    suite: [{ id: "build", category: "build", command: "npm run build", exit_code: 2 }, { id: "unit", category: "unit", command: "npm test", exit_code: 0 }] });
+  const first = await wake(NOW);
+  assert.deepEqual(first.projects[0].incidents.map((entry) => [entry.key, entry.status]),
+    [["build-broken:fixture/B-000", "opened"], ["account-auth:claude:cuenta-a", "opened"]]);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0].args.slice(0, 3), ["issue", "create", "--title"]);
+  assert.match(calls[0].args[3], /el build del bloque fixture\/B-000 está roto/);
+  assert.match(calls[0].args[5], /`npm run build` salió con 2/);
+  assert.equal(calls[0].cwd, root, "en el repo del proyecto");
+  assert.equal(first.projects[0].incidents[0].issue, "https://github.com/duena/proyecto/issues/1");
+  // El mismo día, no se repite.
+  const again = await wake("2026-11-22T18:00:00.000Z");
+  assert.deepEqual(again.projects[0].incidents.map((entry) => entry.status), ["already-open", "already-open"]);
+  assert.equal(calls.length, 2);
+  // Al día siguiente, sin resolver, uno más por cada uno.
+  await wake("2026-11-23T12:30:00.000Z");
+  assert.equal(calls.length, 4);
+  // Resuelto (la sesión vuelve a estar iniciada), sale del registro; si vuelve, es otro incidente.
+  const { liftAuthPause } = await import("#agents/external-providers");
+  await liftAuthPause(root, "claude", { account: "cuenta-a" });
+  await wake("2026-11-23T13:00:00.000Z");
+  await recordProviderEnding(root, { run_id: "una-abc123-0a1b2d", provider: "claude", account: "cuenta-a", status: "AUTH" }, { now: at("2026-11-23T13:10:00.000Z").getTime() });
+  const back = await wake("2026-11-23T13:30:00.000Z");
+  assert.equal(back.projects[0].incidents.find((entry) => entry.key === "account-auth:claude:cuenta-a").status, "opened");
+  // Un gh que falla queda dicho en el registro.
+  const failing = await runWake({ env: data.env, now: () => at("2026-11-24T14:00:00.000Z"), launch: async () => ({}), probe: () => ({ idle_minutes: 60, on_ac: true }),
+    gh: () => ({ code: 1, stdout: "", stderr: "gh: To get started with GitHub CLI, please run: gh auth login" }) });
+  assert.match(failing.projects[0].incidents.find((entry) => entry.status === "failed").error, /gh auth login/);
+  // La pregunta crítica: todo lo ejecutable espera al Human-Gate.
+  const waiting = await projectIncidents(root, { ownerWaiting: { pending: 2, initiatives: ["fixture"] } });
+  assert.match(waiting.find((entry) => entry.key === "human-gate:fixture").body, /espera 2 pregunta\(s\) del Human-Gate/);
+});

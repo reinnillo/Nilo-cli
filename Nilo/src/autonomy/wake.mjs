@@ -4,6 +4,7 @@ import { machineEnvironment, machinePaths, parseAccount, readMachine, sameRoot, 
 import { autonomyWindow } from "#autonomy/window";
 import { probeMachine } from "#autonomy/probe";
 import { newWakeId, writeWakeRecord } from "#autonomy/wake-records";
+import { projectIncidents, raiseIncidents, systemGh } from "#autonomy/incidents";
 import { describePause, providerPause } from "#agents/external-providers";
 import { EXTERNAL_AGENTS } from "#agents/external-agents";
 import { liveLease, ownerPresence } from "#agents/relay-state";
@@ -62,7 +63,9 @@ async function decideProject(machine, project, { now }) {
     return { ...base, outcome: "failed", reason: "next-failed", why: `next no respondió: ${error.message}` };
   }
   const executable = executableStep(payload);
-  if (!executable.ok) return { ...base, ...skip("nothing-executable", `next no tiene nada ejecutable sin el propietario: ${executable.reason}`) };
+  // Todo lo ejecutable espera al Human-Gate: es lo que A2 avisa con un issue.
+  const waiting = payload.next?.owner_decision && payload.human_gate?.pending ? { owner_waiting: { pending: payload.human_gate.pending, initiatives: payload.human_gate.initiatives } } : {};
+  if (!executable.ok) return { ...base, ...skip("nothing-executable", `next no tiene nada ejecutable sin el propietario: ${executable.reason}`, waiting) };
   const initiative = payload.active?.initiative_id ?? null;
   return { ...base, outcome: "ready", priority: await initiativePriority(root, initiative), step: { do: payload.next.do, command: payload.next.command, initiative } };
 }
@@ -84,7 +87,7 @@ async function pcReason(machine, probe) {
  * Un tick. `launch` abre la sesión desatendida de un proyecto (W2) y devuelve su
  * resumen; `probe` lee la PC. Los dos se sustituyen en las pruebas.
  */
-export async function runWake({ env: timerEnv = process.env, now = () => new Date(), launch, probe = () => probeMachine() } = {}) {
+export async function runWake({ env: timerEnv = process.env, now = () => new Date(), launch, probe = () => probeMachine(), gh = systemGh } = {}) {
   if (typeof launch !== "function") throw new Error("WAKE-LAUNCHER-REQUIRED: wake necesita con qué lanzar la sesión desatendida");
   const env = await machineEnvironment(timerEnv);
   const wakeId = newWakeId();
@@ -125,6 +128,12 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
         } catch (error) {
           projects[index] = { ...decision, outcome: "failed", reason: "launch-failed", why: `no se pudo lanzar la sesión desatendida: ${error.message}` };
         }
+      }
+      // Lo urgente abre un issue en el repo del proyecto (A2), salvo donde alguien tiene el mando y ya lo ve.
+      for (const [index, entry] of projects.entries()) {
+        if (["missing", "owner-present", "lease"].includes(entry.reason)) continue;
+        const incidents = await projectIncidents(entry.root, { ownerWaiting: entry.owner_waiting ?? null });
+        if (incidents.length) projects[index] = { ...entry, incidents: await raiseIncidents(entry.root, incidents, { gh, now: at }) };
       }
       const outcome = outcomeOf(projects);
       return record(outcome, outcome === "skipped" ? "no-work" : null, outcome === "skipped" ? "ningún proyecto tenía trabajo que lanzar" : null, projects);
