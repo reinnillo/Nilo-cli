@@ -103,7 +103,12 @@ const AgentsView = {
     const { agents } = ctx.view;
     const now = ctx.source.live ? Date.now() : Date.parse(ctx.view.generated_at);
     const open = agents.delegations.filter((delegation) => delegation.status === "DISPATCHED").length;
+    // Las órbitas (S3, 22.4.0): los mismos vivos y runs que «Vivos ahora» y «Agentes de otro proveedor», en 3D.
+    const orbitsCard = scene3d.enabled(ctx.source)
+      ? scene3d.card({ kind: "orbits", title: "Órbitas", section: "agents usage", hint: "cada núcleo es un proveedor; gira más rápido quien más consume" })
+      : "";
     return `<div class="view-title"><h1>Agentes</h1><p>${plural(agents.delegations.length, "delegación", "delegaciones")} · ${open} en curso · ${plural(agents.live.length, "subagente vivo", "subagentes vivos")}</p></div>
+      ${orbitsCard}
       <section class="card" data-section="agents"><div class="card-head"><h2>Quién trabajó en qué</h2><span class="muted small">pasa el cursor por una barra para ver su objetivo</span></div>${timeline(agents.delegations, now)}</section>
       <div class="grid grid-2 section">
         <section class="card" data-section="agents now"><div class="card-head"><h2>Vivos ahora</h2></div>${liveAgents(agents.live, agents.pending_review)}</section>

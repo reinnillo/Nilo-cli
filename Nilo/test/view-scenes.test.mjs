@@ -14,9 +14,11 @@ const layouts = await import("../assets/view/scene/layouts.js");
 const { SCENES } = await import("../assets/view/scene/scenes.js");
 
 const COLORS = { ready: "#64748b", active: "#2f6fe0", waiting: "#b26a00", blocked: "#c2321f", done: "#1d7f4e", muted: "#8a93a0", accent: "#3a5bd9" };
-const format = await loadScripts(["format.js"], ["toneOfUnit", "meta", "UNIT_STATUS"]);
+const format = await loadScripts(["format.js"], ["toneOfUnit", "meta", "UNIT_STATUS", "EXTERNAL_RUN_STATUS", "roleLabel"]);
 /** El `look` que construye la página, con las tablas de `format.js`. */
-export const look = { colors: COLORS, unitTone: format.toneOfUnit, unitLabel: (status) => format.meta(format.UNIT_STATUS, status).label };
+export const look = { colors: COLORS, unitTone: format.toneOfUnit, unitLabel: (status) => format.meta(format.UNIT_STATUS, status).label,
+  externalTone: (status) => format.meta(format.EXTERNAL_RUN_STATUS, status).tone, externalLabel: (status) => format.meta(format.EXTERNAL_RUN_STATUS, status).label,
+  roleLabel: format.roleLabel };
 
 const unit = (ref, status, extra = {}) => ({ ref, id: ref, title: `unit ${ref}`, status, depends_on: [], code_run: null, ...extra });
 const block = (initiative, id, units) => ({ id, ref: `${initiative}/${id}`, title: id, status: "IN_PROGRESS", progress: {}, units });
@@ -110,5 +112,47 @@ test("río: cambiar la fase activa mueve la luz en el siguiente aviso", () => {
   scene.update({ view: flowView(null), look });
   assert.equal(lightAt(), undefined, "sin punto activo no hay luz");
   scene.tick(1.5);
+  scene.dispose();
+});
+
+/** Agentes: uno vivo y otro caído en la sesión; de otro proveedor, uno corriendo, uno cortado sin leer y uno ya entregado. */
+function agentsView({ live = true, paused = [] } = {}) {
+  return {
+    section_hash: { agents: String(live), usage: "u" },
+    agents: {
+      providers: ["codex", "claude", "gemini"],
+      live: [...(live ? [{ agent_id: "a1", role: "developer" }] : []), { agent_id: "a2", role: "auditor", stale: true }],
+      external_runs: [
+        { run: "r1", provider: "codex", status: "RUNNING", unit: "U-1" },
+        { run: "r2", provider: "gemini", status: "INTERRUPTED", delivered: false },
+        { run: "r3", provider: "claude", status: "COMPLETED", delivered: true },
+      ],
+    },
+    usage: { totals: { by_role: { developer: { total: 1_000_000 }, auditor: { total: 10 } }, by_provider: { codex: { total: 20 } } }, pauses: paused.map((provider) => ({ provider })) },
+  };
+}
+
+test("órbitas: un núcleo por proveedor del catálogo y la sesión; lo vivo orbita a la velocidad de su consumo y lo caído se apaga", () => {
+  const layout = layouts.orbits({ view: agentsView({ paused: ["gemini"] }), look });
+  const nuclei = layout.nodes.filter((node) => node.shape === "nucleus");
+  assert.deepEqual(nuclei.map((node) => node.id), ["nucleus:sesión", "nucleus:codex", "nucleus:claude", "nucleus:gemini"]);
+  assert.equal(nuclei.find((node) => node.id === "nucleus:gemini").lit, false, "un proveedor en pausa se apaga");
+  const satellites = new Map(layout.nodes.filter((node) => node.shape === "satellite").map((node) => [node.id, node]));
+  assert.deepEqual([...satellites.keys()].sort(), ["agent:a1", "agent:a2", "run:r1", "run:r2"], "lo ya entregado no orbita");
+  assert.equal(satellites.get("agent:a2").lit, false, "el subagente caído se apaga");
+  assert.equal(satellites.get("agent:a2").orbit, null, "y se detiene");
+  assert.equal(satellites.get("run:r2").lit, false, "el run cortado sin leer se apaga");
+  assert.ok(satellites.get("agent:a1").orbit.speed > satellites.get("run:r1").orbit.speed, "quien más consume gira más rápido");
+  assert.equal(satellites.get("run:r1").href, "#/trabajo?unit=U-1");
+});
+
+test("órbitas: un agente que se detiene sale de la órbita en el siguiente aviso", () => {
+  const scene = SCENES.orbits.build(THREE, { view: agentsView(), look });
+  const ids = () => scene.layout().nodes.filter((node) => node.shape === "satellite").map((node) => node.id);
+  assert.ok(ids().includes("agent:a1"));
+  scene.tick(2);
+  scene.update({ view: agentsView({ live: false }), look });
+  assert.ok(!ids().includes("agent:a1"));
+  assert.ok(scene.items().some((item) => item.id === "agent:a2"), "el caído sigue a la vista, apagado");
   scene.dispose();
 });

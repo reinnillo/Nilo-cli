@@ -4,7 +4,7 @@
 // reconstruye sobre el mismo grupo, con la cámara donde estaba.
 
 import { disposeGroup, BUDGET } from "./stage.js";
-import { constellation, river } from "./layouts.js";
+import { constellation, orbits, river } from "./layouts.js";
 
 /** La geometría de cada forma, con su tamaño base. */
 const SHAPES = Object.freeze({
@@ -15,10 +15,12 @@ const SHAPES = Object.freeze({
   segment: (THREE) => new THREE.BoxGeometry(1, 1, 1),
   particle: (THREE) => new THREE.SphereGeometry(0.24, 10, 6),
   beacon: (THREE) => new THREE.SphereGeometry(0.7, 16, 12),
+  nucleus: (THREE) => new THREE.IcosahedronGeometry(1.8, 1),
+  satellite: (THREE) => new THREE.SphereGeometry(0.42, 12, 8),
 });
 
 /** Las formas que se eligen con el puntero o el teclado: las que llevan a otra parte de la vista. */
-const ITEM_SHAPES = new Set(["unit", "particle"]);
+const ITEM_SHAPES = new Set(["unit", "particle", "satellite"]);
 
 /** El color de un enlace por su clase: la estructura discreta, las dependencias con el acento y las que cruzan con el de espera. */
 const LINK_TONES = Object.freeze({ tree: "muted", depends: "accent", cross: "waiting" });
@@ -88,7 +90,8 @@ export function buildFromLayout(THREE, layoutOf, data) {
     const items = layout.nodes.filter((node) => node.href && ITEM_SHAPES.has(node.shape));
     const entries = meshes.flatMap((mesh) => byMesh.get(mesh).map((node, index) => ({ mesh, node, index })));
     return { layout, meshes, byMesh, items, matrix, marker,
-      pulsing: entries.filter((entry) => entry.node.pulse), moving: entries.filter((entry) => entry.node.motion) };
+      pulsing: entries.filter((entry) => entry.node.pulse), moving: entries.filter((entry) => entry.node.motion),
+      orbiting: entries.filter((entry) => entry.node.orbit) };
   }
 
   function clear() {
@@ -118,7 +121,7 @@ export function buildFromLayout(THREE, layoutOf, data) {
       clear();
       state = build(next);
     },
-    /** Lo que se mueve: lo que late crece y mengua, y lo que avanza recorre su tramo. */
+    /** Lo que se mueve: lo que late crece y mengua, lo que avanza recorre su tramo y lo que orbita gira a su velocidad. */
     tick(seconds) {
       const touched = new Set();
       const place = (mesh, index, position, scale) => {
@@ -132,6 +135,12 @@ export function buildFromLayout(THREE, layoutOf, data) {
         const { from, to, speed, offset } = node.motion;
         place(mesh, index, new THREE.Vector3(...from).lerp(new THREE.Vector3(...to), (offset + seconds * speed) % 1), scaleOf(node));
       }
+      for (const { mesh, node, index } of state.orbiting) {
+        const { center, radius, speed, phase, tilt } = node.orbit;
+        const angle = phase + seconds * speed;
+        place(mesh, index, new THREE.Vector3(center[0] + Math.cos(angle) * radius, Math.sin(angle) * radius * Math.sin(tilt),
+          center[2] + Math.sin(angle) * radius * Math.cos(tilt)), scaleOf(node));
+      }
       for (const mesh of touched) mesh.instanceMatrix.needsUpdate = true;
     },
     dispose: clear,
@@ -144,4 +153,6 @@ export const SCENES = Object.freeze({
     build: (THREE, data) => buildFromLayout(THREE, constellation, data) },
   river: { label: "El río del flujo", sections: ["flow", "work"], layout: river,
     build: (THREE, data) => buildFromLayout(THREE, river, data) },
+  orbits: { label: "Órbitas de los agentes", sections: ["agents", "usage"], layout: orbits,
+    build: (THREE, data) => buildFromLayout(THREE, orbits, data) },
 });

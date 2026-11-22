@@ -110,3 +110,66 @@ export function river({ view, look }) {
   });
   return { nodes, links, light, extent: Math.max(24, width * 0.7, lanes.length * LANE) };
 }
+
+/** El núcleo de los subagentes de la propia sesión: el registro de vivos no dice de qué proveedor es el anfitrión. */
+export const SESSION_NUCLEUS = "sesión";
+
+/** La velocidad de una órbita según el consumo medido, en escala logarítmica entre 0,15 y 1 vuelta por unidad. */
+function speedOf(total, max) {
+  if (!max) return 0.15;
+  return 0.15 + 0.85 * (Math.log1p(total ?? 0) / Math.log1p(max));
+}
+
+/**
+ * S3 · Las órbitas de los agentes: un núcleo por proveedor del catálogo y otro para la sesión. Los subagentes vivos
+ * orbitan la sesión y los runs vivos de otro proveedor, su núcleo, a la velocidad de su consumo medido (sección
+ * `usage`): por rol los subagentes, por proveedor los runs. Lo caído se apaga y se detiene: un subagente sin
+ * transcript, un run terminado mal cuyo informe no llegó, o un proveedor en pausa.
+ */
+export function orbits({ view, look }) {
+  const nodes = [];
+  const usage = view.usage?.totals ?? {};
+  const byRole = usage.by_role ?? {};
+  const byProvider = usage.by_provider ?? {};
+  const max = Math.max(0, ...Object.values(byRole).map((entry) => entry.total ?? 0), ...Object.values(byProvider).map((entry) => entry.total ?? 0));
+  const paused = new Set((view.usage?.pauses ?? []).map((pause) => pause.provider));
+  const centers = [SESSION_NUCLEUS, ...(view.agents.providers ?? [])];
+  const spread = Math.max(14, centers.length * 6);
+  const centerOf = new Map(centers.map((name, index) => {
+    const angle = (index / centers.length) * Math.PI * 2;
+    return [name, [Math.cos(angle) * spread, 0, Math.sin(angle) * spread]];
+  }));
+  for (const name of centers) {
+    const lit = !paused.has(name);
+    nodes.push({ id: `nucleus:${name}`, shape: "nucleus", position: centerOf.get(name), tone: lit ? "accent" : "muted", glow: lit ? 0.9 : 0.3, lit,
+      label: name === SESSION_NUCLEUS ? "Subagentes de la sesión" : `${name}${lit ? "" : " · en pausa"}` });
+  }
+  const satellites = [];
+  for (const agent of view.agents.live ?? []) {
+    const lit = !agent.stale;
+    satellites.push({ around: SESSION_NUCLEUS, id: `agent:${agent.agent_id ?? agent.id ?? satellites.length}`, lit, tone: lit ? "active" : "muted",
+      speed: lit ? speedOf(byRole[agent.role]?.total, max) : 0, label: `${look.roleLabel(agent.role ?? agent.agent_type ?? "subagente")} · ${lit ? "vivo" : "caído"}`,
+      href: "#/agentes" });
+  }
+  for (const run of view.agents.external_runs ?? []) {
+    const live = run.status === "RUNNING";
+    const fallen = !live && run.delivered === false && run.status !== "COMPLETED";
+    if (!live && !fallen) continue;
+    satellites.push({ around: centerOf.has(run.provider) ? run.provider : SESSION_NUCLEUS, id: `run:${run.run}`, lit: live, tone: look.externalTone(run.status),
+      speed: live ? speedOf(byProvider[run.provider]?.total, max) : 0, label: `${run.provider} · ${look.externalLabel(run.status)}${run.unit ? ` · ${run.unit}` : ""}`,
+      href: run.unit ? unitHref(run.unit) : "#/agentes" });
+  }
+  const ringOf = new Map();
+  for (const satellite of satellites) {
+    const ring = ringOf.get(satellite.around) ?? 0;
+    ringOf.set(satellite.around, ring + 1);
+    const center = centerOf.get(satellite.around);
+    const radius = 3.2 + ring * 1.1;
+    const phase = ring * GOLDEN * 2;
+    const tilt = 0.25 + (ring % 3) * 0.3;
+    const position = [center[0] + Math.cos(phase) * radius, Math.sin(phase) * radius * Math.sin(tilt), center[2] + Math.sin(phase) * radius * Math.cos(tilt)];
+    nodes.push({ id: satellite.id, shape: "satellite", position, tone: satellite.tone, glow: satellite.lit ? 1 : 0.2, lit: satellite.lit,
+      orbit: satellite.speed ? { center, radius, speed: satellite.speed, phase, tilt } : null, label: satellite.label, href: satellite.href });
+  }
+  return { nodes, links: [], extent: spread + 10 };
+}

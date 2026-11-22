@@ -64,6 +64,9 @@ const scene3d = (() => {
       colors: Object.fromEntries(TONES.map((tone) => [tone, style.getPropertyValue(`--${tone}`).trim() || "#8a93a0"])),
       unitTone: toneOfUnit,
       unitLabel: (status) => meta(UNIT_STATUS, status).label,
+      externalTone: (status) => meta(EXTERNAL_RUN_STATUS, status).tone,
+      externalLabel: (status) => meta(EXTERNAL_RUN_STATUS, status).label,
+      roleLabel,
     };
   }
 

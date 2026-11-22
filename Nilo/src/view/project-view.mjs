@@ -12,6 +12,7 @@ import { REPORT_FILE } from "#knowledge/exploration-report";
 import { memoryStatus } from "#knowledge/memory";
 import { loadOwnerProfile } from "#governance/owner-profile";
 import { allLiveSubagents } from "#runtime/live-subagents";
+import { EXTERNAL_PROVIDERS } from "#agents/external-agents";
 import { externalRunSummary, listExternalRuns, undelivered } from "#agents/external-runs";
 import { readBlockRecord, recordedBlocks } from "#work/block-record";
 import { PROJECT_GATE, answerCommand, humanGatePath, listHumanGates, readHumanGate } from "#work/human-gate";
@@ -151,7 +152,8 @@ function agents(delegations, registry, external = []) {
     effort: delegation.effort ?? null, status: delegation.status, prepared_at: delegation.prepared_at ?? null, dispatched_at: delegation.dispatched_at ?? null,
     completed_at: delegation.completed_at ?? null }))
     .sort((left, right) => String(left.dispatched_at ?? left.prepared_at).localeCompare(String(right.dispatched_at ?? right.prepared_at)));
-  return { delegations: shown, live: registry.agents, pending_review: registry.pending_review, external_runs: external };
+  // El catálogo de proveedores (S3, 22.4.0): las órbitas dibujan un núcleo por cada uno, haya corrido o no.
+  return { delegations: shown, live: registry.agents, pending_review: registry.pending_review, external_runs: external, providers: [...EXTERNAL_PROVIDERS] };
 }
 
 /** Las preguntas pendientes con sus opciones y la fecha en que se abrieron, por initiative, con el comando que responde cada opción. */
