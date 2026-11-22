@@ -52,7 +52,7 @@ function shell() {
   const live = source.live
     ? { live: "En vivo", connecting: "Conectando…", error: "Sin conexión" }[state.liveState]
     : `Copia · ${new Date(source.exportedAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}`;
-  return `<header class="topbar"><div class="topbar-inner">
+  return `<header class="topbar" data-key="topbar" data-keyed><div class="topbar-inner" data-keyed>
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">N</span>
         <span class="brand-name">${esc(view?.project.name ?? "Nilo")}</span>
@@ -68,57 +68,43 @@ function shell() {
         return `<a class="tab" href="#/${entry.id}" ${entry.id === current.id ? 'aria-current="page"' : ""} title="${esc(entry.label)} (${index + 1})">${icon(entry.icon)}${esc(entry.label)}${mark ? `<span class="badge tone-${mark.tone}">${mark.value}</span>` : ""}</a>`;
       }).join("")}</nav>
     </div></header>
-    <main id="main" tabindex="-1"></main>`;
+    <main id="main" data-key="main" tabindex="-1"></main>`;
 }
+
+/** Lo escrito en la búsqueda de la vista, para filtrar también lo que entra al repintar. */
+const searchTerm = () => ($("main .search")?.value ?? "").trim().toLowerCase();
 
 /**
- * Lo que el lector tenía delante antes de repintar: la búsqueda escrita y el
- * primer elemento con `data-anchor` a la vista. Lo que llega arriba no lo mueve;
- * arriba del todo, se queda arriba para verlo.
+ * Repinta por sección (R2, 22.3.0): la cabecera y cada sección de la vista se
+ * comparan por su clave y su huella, y sólo se reemplaza lo que cambió. Lo que
+ * se conserva mantiene su foco, su scroll y lo escrito; lo que entra recupera lo
+ * abierto o cerrado por su `data-key` y el filtro de la búsqueda.
  */
-function readingPoint() {
-  const search = $("main .search");
-  const anchor = scrollY > 0 ? $$("main [data-anchor]").find((node) => node.getBoundingClientRect().bottom > 0) : null;
-  return { section: mountedRoute, scroll: scrollY, term: search?.value ?? "", typing: Boolean(search) && document.activeElement === search,
-    anchor: anchor ? { key: anchor.dataset.anchor, top: anchor.getBoundingClientRect().top } : null };
-}
-
-function restoreReadingPoint(point, main) {
-  const search = $(".search", main);
-  if (search && point.section === mountedRoute && point.term) {
-    search.value = point.term;
-    search.dispatchEvent(new Event("input"));
-  }
-  if (search && point.typing) search.focus();
-  if (point.section !== mountedRoute) return;
-  const anchor = point.anchor && $$("[data-anchor]", main).find((node) => node.dataset.anchor === point.anchor.key);
-  scrollTo(0, anchor ? scrollY + anchor.getBoundingClientRect().top - point.anchor.top : point.scroll);
-}
-
 let mountedRoute = null;
 function render({ changed = [] } = {}) {
   if (!state.view) {
+    mountedRoute = null;
     setHtml(app, state.error ? `<main><div class="empty">${icon("alert")} No se pudo leer el estado: ${esc(state.error)}</div></main>` : '<p class="boot">Cargando el estado de Nilo…</p>');
     return;
   }
-  const point = readingPoint();
   const open = new Set($$("details[data-key][open]").map((node) => node.dataset.key));
   const closed = new Set($$("details[data-key]:not([open])").map((node) => node.dataset.key));
-  setHtml(app, shell());
+  patchChildren(app, shell());
   app.removeAttribute("aria-busy");
   const current = route();
   const view = current.view();
   const main = $("#main");
-  setHtml(main, view.render(context()));
-  for (const node of $$("details[data-key]", main)) {
+  const entered = mountedRoute !== current.id;
+  if (entered) main.replaceChildren();
+  const fresh = patchChildren(main, view.render(context()));
+  for (const node of fresh.flatMap((root) => within("details[data-key]", root))) {
     if (open.has(node.dataset.key)) node.open = true;
     if (closed.has(node.dataset.key)) node.open = false;
   }
-  view.mount?.(main, context());
-  for (const section of changed) for (const node of $$(`[data-section~="${section}"]`, main)) node.classList.add("flash");
+  if (!entered && searchTerm()) view.search?.(main, searchTerm());
+  for (const section of changed) for (const node of fresh.flatMap((root) => within(`[data-section~="${section}"]`, root))) node.classList.add("flash");
   mountedRoute = current.id;
-  restoreReadingPoint(point, main);
-  view.settled?.(main, context());
+  view.settled?.(main, context(), { fresh, entered });
 }
 
 async function load({ view = true, activity = true } = {}) {
@@ -229,6 +215,13 @@ function bindGlobal() {
     if (action === "theme") toggleTheme();
     if (action === "refresh") { await load(); render(); }
     if (action === "dismiss-changes") { state.changes = []; renderChanges(); }
+  });
+  // La búsqueda y los controles de la vista, delegados: un nodo conservado al repintar no acumula manejadores.
+  document.addEventListener("input", (event) => {
+    if (event.target.matches?.("main .search")) route().view().search?.($("#main"), searchTerm());
+  });
+  document.addEventListener("change", (event) => {
+    if (event.target.closest?.("main")) route().view().change?.(event.target, context());
   });
   document.addEventListener("keydown", (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;

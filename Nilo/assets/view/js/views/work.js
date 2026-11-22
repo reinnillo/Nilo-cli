@@ -215,20 +215,20 @@ const WorkView = {
     }).join("");
     const cards = work.initiatives.map((initiative) => initiativeCard(initiative, keep, base)).join("");
     return `<div class="view-title"><h1>Trabajo</h1><p>${plural(work.progress.total, "unit", "units")} · ${percent(work.progress.done, work.progress.total)}% hecho</p></div>
-      <div class="filters">${filters}<span class="spacer"></span><input class="search" type="search" placeholder="Buscar unit (/)" aria-label="Buscar unit"></div>
+      <div class="filters" data-keyed>${filters}<span class="spacer"></span><input class="search" type="search" placeholder="Buscar unit (/)" aria-label="Buscar unit"></div>
       ${cards || `<div class="empty">${units.length ? "Ninguna unit en este filtro" : "Todavía no hay trabajo planificado"}</div>`}
       ${dependencyGraph(work)}
       ${params.get("unit") ? drawer(ctx, params.get("unit")) : ""}`;
   },
-  mount(root, ctx) {
-    const search = $(".search", root);
-    search?.addEventListener("input", () => {
-      const term = search.value.trim().toLowerCase();
-      for (const row of $$(".unit-row", root)) row.hidden = Boolean(term) && !row.dataset.text.includes(term);
-      for (const block of $$(".block", root)) block.hidden = $$(".unit-row", block).every((row) => row.hidden);
-      for (const phase of $$(".phase", root)) { phase.hidden = $$(".block", phase).every((block) => block.hidden); if (term) phase.open = true; }
-    });
-    if (ctx.route.params.get("unit")) $(".drawer .icon-button", root)?.focus();
+  search(root, term) {
+    for (const row of $$(".unit-row", root)) row.hidden = Boolean(term) && !row.dataset.text.includes(term);
+    for (const block of $$(".block", root)) block.hidden = $$(".unit-row", block).every((row) => row.hidden);
+    for (const phase of $$(".phase", root)) { phase.hidden = $$(".block", phase).every((block) => block.hidden); if (term) phase.open = true; }
+  },
+  // El cajón que se acaba de abrir recibe el foco; uno que sólo se conservó al repintar, no lo roba.
+  settled(root, ctx, { fresh }) {
+    const drawer = ctx.route.params.get("unit") ? $(".drawer", root) : null;
+    if (drawer && fresh.some((node) => node.contains(drawer))) $(".icon-button", drawer)?.focus();
   },
   escape(ctx) {
     if (!ctx.route.params.get("unit")) return;

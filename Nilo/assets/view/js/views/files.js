@@ -126,18 +126,14 @@ const FilesView = {
     if (!ctx.files) return '<div class="view-title"><h1>Ficheros</h1></div><div class="empty">Leyendo el inventario…</div>';
     const path = ctx.route.params.get("path");
     return `<div class="view-title"><h1>Ficheros</h1><p>${plural(ctx.files.length, "fichero", "ficheros")} que escribe Nilo, sin los sensibles</p></div>
-      <div class="files-layout ${path ? "has-file" : ""}">
-        <aside class="card files-list"><input class="search" type="search" placeholder="Buscar fichero (/)" aria-label="Buscar fichero">${ctx.files.length ? fileList(ctx.files, path) : '<div class="empty">Nilo todavía no escribió nada</div>'}</aside>
+      <div class="files-layout ${path ? "has-file" : ""}" data-keyed>
+        <aside class="card files-list" data-keyed><input class="search" type="search" placeholder="Buscar fichero (/)" aria-label="Buscar fichero">${ctx.files.length ? fileList(ctx.files, path) : '<div class="empty">Nilo todavía no escribió nada</div>'}</aside>
         ${path ? viewer(ctx, path) : '<section class="card viewer viewer-empty"><div class="empty">Elige un fichero, o pulsa «ver la fuente» en cualquier tarjeta</div></section>'}
       </div>`;
   },
-  mount(root) {
-    const search = $(".search", root);
-    search?.addEventListener("input", () => {
-      const term = search.value.trim().toLowerCase();
-      for (const row of $$(".files li", root)) row.hidden = Boolean(term) && !row.dataset.text.includes(term);
-      for (const group of $$(".file-group", root)) { group.hidden = $$("li", group).every((row) => row.hidden); if (term) group.open = true; }
-    });
+  search(root, term) {
+    for (const row of $$(".files li", root)) row.hidden = Boolean(term) && !row.dataset.text.includes(term);
+    for (const group of $$(".file-group", root)) { group.hidden = $$("li", group).every((row) => row.hidden); if (term) group.open = true; }
   },
   // Al abrir otro fichero, el visor se pone a la vista (en móvil va debajo de la lista).
   settled(root, ctx) {

@@ -3,10 +3,13 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
+/** `root` y sus descendientes que casan con `selector`. */
+const within = (selector, root) => [...(root.matches?.(selector) ? [root] : []), ...$$(selector, root)];
+
 /** Aplica `data-w` (porcentaje de anchura) y `data-l` (desplazamiento) tras pintar HTML. */
 function applyGeometry(root) {
-  for (const node of $$("[data-w]", root)) node.style.width = `${node.dataset.w}%`;
-  for (const node of $$("[data-l]", root)) node.style.left = `${node.dataset.l}%`;
+  for (const node of within("[data-w]", root)) node.style.width = `${node.dataset.w}%`;
+  for (const node of within("[data-l]", root)) node.style.left = `${node.dataset.l}%`;
 }
 
 function setHtml(node, html) {

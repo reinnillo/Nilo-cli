@@ -24,7 +24,7 @@ function eventHref(entry, units) {
 function eventRow(entry, ctx, units, arrived) {
   const fresh = ctx.isNew(entry.at);
   const link = eventHref(entry, units);
-  return `<li class="event ${fresh ? "is-new" : ""} ${arrived ? "flash" : ""}" data-anchor="${esc(eventKey(entry))}" data-text="${esc(`${entry.title} ${entry.actor ?? ""} ${entry.ref ?? ""}`.toLowerCase())}">
+  return `<li class="event ${fresh ? "is-new" : ""} ${arrived ? "flash" : ""}" data-key="${esc(eventKey(entry))}" data-text="${esc(`${entry.title} ${entry.actor ?? ""} ${entry.ref ?? ""}`.toLowerCase())}">
     <span class="kind-dot kind-${entry.kind}" title="${esc(ACTIVITY_LABEL[entry.kind] ?? entry.kind)}">${icon(ACTIVITY_ICON[entry.kind] ?? "pulse")}</span>
     <div class="event-body">
       <div class="event-title">${link ? `<a href="${link}">${esc(entry.title)}</a>` : esc(entry.title)}${fresh ? '<span class="chip tone-accent new-mark">nuevo</span>' : ""}</div>
@@ -58,18 +58,14 @@ const ActivityView = {
     const fresh = events.filter((entry) => ctx.isNew(entry.at)).length;
     return `<div class="view-title"><h1>Actividad</h1><p>${plural(events.length, "momento registrado", "momentos registrados")}</p></div>
       ${fresh ? `<div class="banner tone-accent">${icon("star")}${plural(fresh, "cosa nueva", "cosas nuevas")} desde tu última visita (${esc(ago(ctx.lastVisit))})</div>` : ""}
-      <div class="filters">${filters}<span class="spacer"></span><input class="search" type="search" placeholder="Buscar en la actividad (/)" aria-label="Buscar en la actividad"></div>
-      <section>${groups.length ? groups.map((group) => `<div class="moment">
+      <div class="filters" data-keyed>${filters}<span class="spacer"></span><input class="search" type="search" placeholder="Buscar en la actividad (/)" aria-label="Buscar en la actividad"></div>
+      <section data-keyed>${groups.length ? groups.map((group) => `<div class="moment" data-key="${esc(group.moment)}" data-keyed>
           <h2 class="moment-title">${esc(group.moment)} <span class="badge soft">${group.entries.length}</span></h2>
-          <ol class="events">${group.entries.map((entry) => eventRow(entry, ctx, units, Boolean(previous) && !previous.has(eventKey(entry)))).join("")}</ol>
+          <ol class="events" data-keyed>${group.entries.map((entry) => eventRow(entry, ctx, units, Boolean(previous) && !previous.has(eventKey(entry)))).join("")}</ol>
         </div>`).join("") : '<div class="empty">Todavía no pasó nada</div>'}</section>`;
   },
-  mount(root) {
-    const search = $(".search", root);
-    search?.addEventListener("input", () => {
-      const term = search.value.trim().toLowerCase();
-      for (const row of $$(".event", root)) row.hidden = Boolean(term) && !row.dataset.text.includes(term);
-      for (const moment of $$(".moment", root)) moment.hidden = $$(".event", moment).every((row) => row.hidden);
-    });
+  search(root, term) {
+    for (const row of $$(".event", root)) row.hidden = Boolean(term) && !row.dataset.text.includes(term);
+    for (const moment of $$(".moment", root)) moment.hidden = $$(".event", moment).every((row) => row.hidden);
   },
 };

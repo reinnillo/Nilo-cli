@@ -92,7 +92,7 @@ function modelBars(usage) {
   const models = Object.entries(usage.totals.by_model).map(([model, entry]) => ({ model, ...entry })).sort((left, right) => right.total - left.total);
   if (!models.length) return '<div class="empty">Sin ejecuciones registradas</div>';
   const max = Math.max(...models.map((entry) => entry.total), 1);
-  const list = `<ul class="hbars">${models.map((entry) => `<li data-anchor="model:${esc(entry.model)}">
+  const list = `<ul class="hbars">${models.map((entry) => `<li data-key="model:${esc(entry.model)}">
       <span class="hbar-name" title="${esc(entry.model)}">${esc(entry.model)}</span>
       <span class="hbar-track" role="img" aria-label="${esc(`${entry.model}: ${compact(entry.total)} tokens`)}"><span class="bar-neutral" data-w="${(entry.total / max) * 100}"></span></span>
       <span class="hbar-value">${esc(compact(entry.total))} tok${entry.unmeasured ? ` · <span class="muted">${entry.unmeasured} sin medir</span>` : ""}</span>
@@ -269,7 +269,7 @@ function filtersBar(model, params, filters, live) {
 function executionsList(found, params) {
   if (!found) return '<div class="empty">Cargando las ejecuciones…</div>';
   if (!found.executions.length) return '<div class="empty">Ninguna ejecución con estos filtros</div>';
-  const rows = found.executions.slice(0, SHOWN_EXECUTIONS).map((entry) => `<tr data-anchor="exec:${esc(entry.key ?? entry.recorded_at)}">
+  const rows = found.executions.slice(0, SHOWN_EXECUTIONS).map((entry) => `<tr data-key="exec:${esc(entry.key ?? entry.recorded_at)}">
       <td class="muted small">${timeTag(entry.recorded_at)}</td>
       <td>${esc(entry.provider)}<br><span class="mono small muted">${esc(entry.model ?? "sin modelo")}</span></td>
       <td>${entry.role ? `<a href="${esc(withParams(params, { rol: entry.role }))}">${esc(roleLabel(entry.role))}</a>` : '<span class="muted">sesión</span>'}</td>
@@ -317,9 +317,7 @@ const ObservatoryView = {
       ${unmeasuredList(usage)}
       <p class="muted small section">Fuente: ${sourceLink(model.source, model.source)}. Se mide lo que informa cada proveedor y nunca se estima.</p>`;
   },
-  mount(main, ctx) {
-    for (const control of main.querySelectorAll("[data-filter]")) {
-      control.addEventListener("change", () => { location.hash = withParams(ctx.route.params, { [control.dataset.filter]: control.value }); });
-    }
+  change(control, ctx) {
+    if (control.dataset.filter) location.hash = withParams(ctx.route.params, { [control.dataset.filter]: control.value });
   },
 };
