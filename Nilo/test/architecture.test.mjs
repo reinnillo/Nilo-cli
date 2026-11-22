@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const source = join(root, "src");
-const domains = new Set(["agents", "cli", "core", "execution", "governance", "install", "knowledge", "quality", "runtime", "validation", "view", "work"]);
+const domains = new Set(["agents", "autonomy", "cli", "core", "execution", "governance", "install", "knowledge", "quality", "runtime", "validation", "view", "work"]);
 
 async function modules(directory = source) {
   const entries = await readdir(directory, { withFileTypes: true });
