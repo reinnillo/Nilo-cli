@@ -1,0 +1,80 @@
+# Guía: autonomía de la máquina
+
+Nilo puede despertar solo, sin que nadie abra una sesión: un timer del sistema corre `nilo wake`, que decide sin
+gastar tokens si hay trabajo y, si lo hay, abre una **sesión desatendida** del orchestrator con la cuenta de IA de
+ese proyecto. Sólo trabaja en el periodo que el propietario activa, en una rama propia y sin publicar nada.
+
+## Instalar el timer en cada máquina
+
+Una vez por proyecto, desde el proyecto:
+
+- `nilo autonomy:install --type server --account claude:cuenta-a --token-created 2026-11-20`
+  - `--type`: `server` (siempre encendido) o `pc` (sólo trabaja inactiva y enchufada; inactiva es sin uso desde hace
+    15 minutos, `idle_minutes` en el registro).
+  - `--account PROVEEDOR:CUENTA`: la cuenta con que se abre la sesión de ese proyecto (`claude:…` o `codex:…`).
+    `codex:default` o `claude:default` es la que la CLI tenga iniciada en la máquina.
+  - `--token-created`: el día en que generaste el token de la cuenta, para avisarte antes de que caduque.
+- Escribe el timer del sistema: un timer de usuario de systemd con `Persistent=true` en Linux (un tick perdido con la
+  máquina apagada corre al encenderla), una tarea del Programador de tareas en Windows y un agente de launchd en
+  macOS. Corre cada 15 minutos (`interval_minutes`). Reinstalar no duplica nada.
+- En un servidor Linux sin sesión iniciada, el timer de usuario sólo corre con linger: `sudo loginctl enable-linger $USER`.
+- El registro vive en `NILO_HOME/machine.json` (por defecto `~/.nilo`): el tipo de máquina, los proyectos y la cuenta
+  de cada uno, por nombre. El agente no puede escribir ahí.
+- `nilo autonomy:status` dice qué hay: proyectos, cuentas, timer, el periodo, la caducidad de cada token y la sesión
+  desatendida en curso. `nilo autonomy:uninstall` quita el proyecto; sin proyectos, quita el timer y el registro.
+
+**Instalar no activa nada.** Hasta que el propietario activa un periodo, `wake` no lanza.
+
+## Activar por un periodo y apagar
+
+- `nilo autonomy:on 2026-11-22 22:00 2026-11-23 07:00`: día y hora de inicio y de final, en hora local de la
+  máquina. Los cuatro son obligatorios: sin final no se activa, para que olvidar apagarla no gaste el cupo. Responde
+  con el periodo que entendió, su zona y su duración (un servidor suele estar en UTC: míralo). Un inicio pasado activa
+  ya; un `on` nuevo reemplaza al anterior.
+- `nilo autonomy:off`: la apaga en el acto. La sesión desatendida en curso termina en el siguiente latido de su
+  supervisor.
+- Ni `on` ni `off` se pueden ejecutar desde una sesión desatendida: lo desatendido no alarga su propio periodo.
+- `NILO_WAKE_DISABLED=1` en el entorno del timer o en `NILO_HOME/autonomy.env` es el apagado de administrador: manda
+  sobre todo lo demás.
+
+## Cuentas y tokens
+
+- Nilo no guarda tokens. El de una cuenta va en `NILO_HOME/accounts/PROVEEDOR@CUENTA.env`, que escribe el propietario:
+  para una suscripción de Claude, `CLAUDE_CODE_OAUTH_TOKEN=…` con el token de `claude setup-token` (dura un año). Nilo
+  sólo lo lee al abrir la sesión de esa cuenta.
+- Con una API key (`ANTHROPIC_API_KEY` en ese fichero), `max_budget_usd` en el registro de la máquina pone un tope de
+  gasto por sesión. Con suscripción el tope es el tiempo: Claude Code no expone el uso del plan a un proceso, así que
+  la reserva del propietario es el periodo que activa.
+- `nilo doctor` y el parte avisan desde 30 días antes de que caduque el token.
+- Una sesión que termina por cupo agotado pausa esa cuenta hasta su reinicio; una con la sesión caída, hasta que el
+  propietario la inicie o ponga un token nuevo. Mientras tanto nadie la relanza; otra cuenta de la máquina sigue.
+
+## Qué decide `wake`
+
+En cada tick, del más barato al más caro: el apagado de administrador, el periodo activo, en una PC la inactividad y
+la corriente, y por proyecto quién tiene el mando (el lease de la sesión que lo tiene), la presencia del propietario,
+la pausa de la cuenta y si `next` tiene algo ejecutable sin el propietario. Entre proyectos, primero el trabajo de
+más prioridad (`nilo initiative:priority`, la misma regla que sigue `next`), y una sesión a la vez por cuenta. Cada
+tick queda registrado con su motivo: `nilo wake:runs`.
+
+## Qué hace y qué no hace una sesión desatendida
+
+- Es una sesión de orchestrator normal, sin interfaz (`claude -p`, `codex exec`), con la prompt de seguir `next`
+  hasta que no haya nada ejecutable. Termina sola: no se encadenan sesiones.
+- Su tope de tiempo es el menor entre el de la máquina (`max_session_minutes`, 120) y el final del periodo.
+- Trabaja en la rama `nilo/auto/<initiative>`: lo que haga es reversible y la rama principal espera al propietario.
+- No publica: `nilo deploy` y un `git push` se niegan mientras haya una sesión desatendida viva en el proyecto, y la
+  sesión se lanza con reglas de denegación del proveedor para push, servicios y migraciones (en Codex, su sandbox de
+  escritura sin red).
+- Lo que es del propietario va al Human-Gate y espera: no lo decide ella.
+- El propietario gana: en cuanto escribe en su sesión, toma el mando, la desatendida deja de empujar y su supervisor
+  la termina.
+
+## Al volver
+
+- `nilo report` trae el parte: el periodo (activo hasta cuándo, o apagado), los despertares (los que lanzaron o
+  fallaron, y los demás contados por motivo) y lo que hizo cada sesión desatendida, con su rama.
+- En la sesión del propietario, `next` nombra una vez cada sesión desatendida que terminó (`unattended_finished`):
+  cuéntaselo en pocas líneas, revisa su trabajo en su rama antes de integrarlo y deja que él decida qué publicar.
+- Lo urgente no espera al parte: un build roto en la última auditoría de un bloque, una cuenta sin sesión o todo el
+  trabajo esperando al Human-Gate abren un issue en el repo del proyecto, uno por incidente y como mucho uno al día.

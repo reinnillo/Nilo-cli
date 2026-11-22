@@ -1312,7 +1312,7 @@ async function unattendedFinishedPayload(root) {
   const sessions = await announceFinishedUnattended(root);
   if (!sessions.length) return {};
   const window = await autonomyWindow();
-  return { unattended_finished: { sessions: sessions.map(unattendedSummary), window: { state: window.state, why: window.why }, command: "nilo report",
+  return { unattended_finished: { sessions: sessions.map(unattendedSummary), window: { state: window.state, why: window.why }, command: "nilo report", guide: "autonomy",
     why: "mientras no estabas, wake abrió estas sesiones desatendidas: lo que hicieron quedó en su rama; cuéntaselo al propietario y revisa su trabajo antes de integrarlo" } };
 }
 

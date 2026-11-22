@@ -30,6 +30,26 @@ declara cómo se despliega (`nilo deploy:config --command TEXT`, autorizado una 
 proyecto), `next` propone `nilo deploy`: nunca se despliega antes del juicio, y un despliegue que falla deja lo
 aprobado pendiente con su salida en el registro del bloque.
 
+## Despierta solo, en el periodo que el propietario activa
+
+Nilo ya no depende de que alguien abra una sesión. En cada máquina (un servidor siempre encendido o una PC), un timer
+del sistema corre `nilo wake` cada pocos minutos: sin llamar a ningún modelo decide si hay trabajo y, si lo hay, abre
+una sesión desatendida del orchestrator con la cuenta de IA de ese proyecto (`claude -p`, `codex exec`), supervisada
+como un run externo. `nilo autonomy:install --type server|pc --account claude:cuenta-a` registra el proyecto en
+`NILO_HOME/machine.json` y escribe el timer (systemd con `Persistent=true`, el Programador de tareas, launchd); los
+tokens los pone el propietario en el fichero de cada cuenta y Nilo no los guarda.
+
+Instalar no activa nada. El propietario la activa por un único periodo con final, `nilo autonomy:on 2026-11-22 22:00
+2026-11-23 07:00`, y la apaga cuando quiere con `nilo autonomy:off`: así no se queda sin cupo sin saberlo. Fuera del
+periodo, con él presente, con la sesión de otro al mando, con la cuenta agotada o, en una PC, en uso o con batería,
+`wake` no lanza, y cada despertar queda registrado con su motivo (`nilo wake:runs`). Entre proyectos va primero el
+trabajo de más prioridad (`nilo initiative:priority`, la misma regla que sigue `next`), una sesión por cuenta.
+
+Lo desatendido es reversible: trabaja en `nilo/auto/<initiative>`, no publica (push, despliegue, servicios y
+migraciones se niegan en Nilo y en las reglas del proveedor) y cede en cuanto el propietario escribe. Al volver,
+`nilo report` dice qué despertó, qué hizo cada sesión y hasta cuándo sigue activa; lo urgente (un build roto, una
+cuenta sin sesión, todo esperando al Human-Gate) abre un issue en el repo. Guía `autonomy`.
+
 ## Exploración: la verdad es lo que corre
 
 Una instalación nueva se explora antes de cualquier otro trabajo: `next` sólo ofrece `nilo explore` hasta que

@@ -19,7 +19,8 @@ El código se separa por dominios bajo `src/`. Las importaciones internas usan e
 | `install` | Planes de montaje, entorno, upgrade, backup, rollback y desinstalación segura. |
 | `knowledge` | La exploración (inventario, sondas, hallazgos, clasificación, informe y salidas), la memoria del proyecto y los contratos externos. |
 | `work` | Units y sus estados, árbol y fases, claims, reservas, lote lanzable, historia, handoff y plan de trabajo. |
-| `agents` | Perfiles de rol, sesiones, delegaciones, briefs, hooks, autonomía y guías. |
+| `agents` | Perfiles de rol, sesiones, delegaciones, briefs, hooks, autonomía de la sesión y guías. |
+| `autonomy` | La máquina: su registro y sus cuentas, el timer del sistema, el periodo de activación, `wake`, la sesión desatendida, el parte de lo desatendido y los incidentes urgentes (21.6.0). |
 | `execution` | Carril de ejecución (el host), flujo developer–auditor–debugger y juicio por bloque (auditor o aceptación). |
 | `quality` | Validaciones del proyecto, las que pide el riesgo en una auditoría y el candidato de una unit. |
 | `governance` | Hallazgos, evidencia, seguridad y perfil del propietario. |
@@ -43,6 +44,9 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 | ¿Qué sabe hacer cada proveedor, qué necesita una unit y cuándo se usa otro? | `src/agents/external-capabilities.mjs` (el vocabulario cerrado), `needs_external` de la unit (`src/work/unit-fields.mjs`), `planExternalNeed` al planificar y `externalNeedStep` (`src/agents/external-need.mjs`) en `next` | `test/external-need.test.mjs` y `test/external-cuts.test.mjs` (una prueba por rama) | — |
 | ¿Por qué terminó un run externo, sigue vivo y se puede lanzar su proveedor? | `src/agents/external-failures.mjs` (`classifyEnding`), `src/agents/external-runs.mjs` (el almacén, el latido y `markStaleRuns`) y `src/agents/external-providers.mjs` (la pausa, la presencia y el aislamiento observado) | `test/external-endings.test.mjs`, `test/external-runner.test.mjs` y `test/external-providers.test.mjs` | — |
 | ¿Quién vive un run externo, en qué está y llegó su informe a la sesión? | `src/agents/external-agents.mjs` (`detachSupervisor` y `superviseExternalRun`: el supervisor desacoplado; `closeExternalRun` y `externalRunReport`: el cierre y el informe desde el registro; `externalRunStatus`), `src/agents/external-runs.mjs` (`externalRunSummary`, `delivered_at`, `announceFinishedRuns`) y `unitRunsStep` (`src/agents/external-need.mjs`) en `next` | `test/external-runner.test.mjs` (sobrevive a la muerte de quien lo lanzó), `test/external-status.test.mjs`, `test/external-registry.test.mjs` (toda forma de lanzar y todo final) y `test/atomic-write.test.mjs` | #99 |
+| ¿Cuándo puede trabajar lo desatendido y con qué cuenta? | `src/autonomy/window.mjs` (`autonomyWindow`: el periodo que activa el propietario, siempre con final) y `src/autonomy/machine.mjs` (el registro, las cuentas sin tokens, el apagado de administrador y `assertAttended`) | `test/autonomy-window.test.mjs` y `test/autonomy-machine.test.mjs` | — |
+| ¿Despierta Nilo, qué proyecto y por qué no? | `src/autonomy/wake.mjs` (`runWake`: cada motivo en orden, el turno por prioridad y la cuenta ocupada) con `src/work/priority.mjs` (el comparador único que también ordena `next`) | `test/autonomy-wake.test.mjs` (una prueba por motivo) y `test/initiative-priority.test.mjs` | — |
+| ¿Qué hace, hasta cuándo y con qué límites una sesión desatendida? | `src/autonomy/unattended.mjs` (`launchUnattended`, `superviseUnattended`, `closeUnattended`, `UNATTENDED_DENY`), `src/autonomy/unattended-store.mjs` (`assertNotUnattended`) y el lease de `src/agents/relay-state.mjs` | `test/autonomy-unattended.test.mjs` | — |
 | ¿Por qué no arranca el sandbox de una CLI externa y cómo se arregla? | `src/agents/external-confinement.mjs` (`diagnoseConfinement`: la causa por hechos de la máquina; `confinementRemedy`: el arreglo preparado y sus riesgos; `awaitingFix`), con el ayudante declarado en `confinementCheck.helper` del catálogo | `test/external-confinement.test.mjs` y `test/external-unconfined.test.mjs` | #98 |
 | ¿Qué fase de una initiative está abierta? | `src/work/work-plan.mjs` (`phaseGate`) | `test/phase-order.test.mjs` y `test/tree-standard.test.mjs` | — |
 | ¿Dónde corren las pruebas? | `src/execution/execution-policy.mjs` (`authorizeOperation`: el host) | `test/host-lane.test.mjs` | #42 |
@@ -402,6 +406,27 @@ propietario con una foto del estado, y nunca bloquea su mensaje.
 A la vuelta, `nilo report` resume desde su último mensaje las units que
 cambiaron, los commits, las decisiones abiertas y el paso actual, sacado del
 estado de Nilo y de git.
+
+Desde 21.6.0 una sesión también se abre sin nadie delante. El registro de la
+máquina (`src/autonomy/machine.mjs`, `NILO_HOME/machine.json`) dice su tipo, sus
+proyectos y la cuenta de cada uno, y el timer del sistema (`src/autonomy/timer.mjs`)
+corre `nilo wake`. `wake` (`src/autonomy/wake.mjs`) no llama a ningún modelo: bajo
+un candado de máquina pregunta el apagado de administrador, el periodo de
+activación (`src/autonomy/window.mjs`, la única fuente del «cuándo»), en una PC la
+inactividad y la corriente (`src/autonomy/probe.mjs`) y, por proyecto, el lease de
+mando y la presencia del propietario (`src/agents/relay-state.mjs`), la pausa de
+la cuenta en todos los proyectos que la usan y lo ejecutable de `next`; ordena por
+la prioridad de las initiatives (`src/work/priority.mjs`) y abre una sesión por
+cuenta. La sesión desatendida (`src/autonomy/unattended.mjs`) es el host sin
+interfaz con la cuenta del proyecto, en `nilo/auto/<initiative>` y con reglas de
+denegación, lanzada por un supervisor desacoplado (`detachNilo`) que late con el
+mismo `superviseProcess` que un run externo, la termina al cerrarse el periodo o
+entrar el propietario y la cierra con la taxonomía de K1; un cupo agotado o una
+sesión caída pausan la cuenta. Sus hooks la reconocen por `NILO_UNATTENDED`: su
+prompt no es presencia, su Stop no empuja fuera del periodo ni sin el lease. Lo
+que publica (`deploy`, el push) consulta `src/autonomy/unattended-store.mjs`. El
+parte (`src/autonomy/report.mjs`) y los issues urgentes (`src/autonomy/incidents.mjs`)
+cierran el ciclo.
 
 ## Despliegue tras el PASS
 

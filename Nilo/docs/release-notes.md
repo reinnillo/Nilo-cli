@@ -1,5 +1,37 @@
 # Notas de release
 
+## 21.6.0
+
+Nilo despierta solo, y sólo en el periodo que el propietario activa. Hasta ahora sólo trabajaba cuando alguien
+abría una sesión; ahora un timer del sistema corre `nilo wake`, que decide sin gastar tokens si hay trabajo y abre
+una sesión desatendida del orchestrator con la cuenta de esa máquina.
+
+- **La máquina y su timer.** `nilo autonomy:install --type server|pc --account PROVEEDOR:CUENTA [--token-created
+  FECHA]` registra el proyecto en `NILO_HOME/machine.json` con su cuenta, por nombre y sin tokens (el de cada cuenta
+  va en `NILO_HOME/accounts/PROVEEDOR@CUENTA.env`), y escribe el timer: systemd con `Persistent=true` en Linux, el
+  Programador de tareas en Windows, launchd en macOS. `autonomy:uninstall` y `autonomy:status`.
+  `NILO_WAKE_DISABLED=1` es el apagado de administrador.
+- **Un periodo con final.** Instalar no activa nada: `nilo autonomy:on AAAA-MM-DD HH:MM AAAA-MM-DD HH:MM` activa la
+  autonomía por un único periodo, en hora local con su zona, y `nilo autonomy:off` la apaga en el acto y termina la
+  sesión en curso.
+- **`nilo wake`.** Sin modelo y con candado de máquina: apagado, periodo, en una PC inactividad y corriente, y por
+  proyecto el lease de mando, la presencia del propietario, la pausa de la cuenta y `next`. Cada despertar queda
+  registrado con su motivo (`nilo wake:runs`).
+- **La sesión desatendida.** `claude -p` o `codex exec` con la cuenta del proyecto, supervisada como un run de
+  21.5.0, con tope de tiempo que no pasa del final del periodo; termina cuando `next` no tiene nada ejecutable, al
+  cerrarse el periodo o cuando el propietario escribe (él gana el lease).
+- **Prioridad.** `nilo initiative:priority --initiative ID --priority N|none` la fija el propietario; `next` trabaja
+  las initiatives en ese orden y `wake` elige entre proyectos con la misma regla, una sesión a la vez por cuenta.
+- **Cupo.** La pausa de un proveedor pasa a ser de una cuenta (`upgrade` mueve el estado a la cuenta `default`); una
+  sesión desatendida agotada o sin sesión pausa su cuenta y nadie la relanza. `doctor` y el parte avisan 30 días
+  antes de que caduque el token de una cuenta. Claude Code no expone el uso del plan, así que no hay umbral de uso.
+- **Límites.** Lo desatendido trabaja en `nilo/auto/<initiative>`; `nilo deploy` y el push se niegan mientras haya una
+  sesión desatendida viva, y la sesión se lanza con reglas de denegación para push, servicios y migraciones.
+- **Avisos.** `nilo report` incluye el periodo, los despertares y lo que hizo cada sesión; `next` lo nombra una vez al
+  propietario. Lo urgente (build roto, cuenta sin sesión, todo esperando al Human-Gate) abre un issue en el repo, uno
+  por incidente y como mucho uno al día.
+- Guía nueva: `autonomy`.
+
 ## 21.4.0
 
 Cuando el aislamiento de otro proveedor no arranca, Nilo dice por qué y propone primero el arreglo seguro de la
