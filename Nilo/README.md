@@ -1,4 +1,4 @@
-# Nilo 22.1.0
+# Nilo 22.4.0
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 
@@ -495,6 +495,13 @@ unit y final, en un vocabulario de tokens que no es el de un solo proveedor. Se 
 nunca se estima: lo que no tiene un formato contrastado (Gemini) queda sin medir con su motivo, y el coste sólo
 aparece si el proveedor lo da. `metrics:subagents`, `nilo metrics` y la statusline leen de ahí, y `upgrade --apply`
 pasa al registro las métricas de `subagents.jsonl`.
+
+22.2.0, 22.3.0 y 22.4.0 cambian sólo la vista, y se publican juntas en 22.4.0. `nilo view` gana el Observatorio
+(el consumo de cada proveedor, modelo y rol en el tiempo, leído del registro de consumo), se lanza en su propio
+proceso (`nilo view --stop` la cierra), anima sólo lo que cambia con GSAP, trae paleta de comandos (Ctrl+K) y
+máquina del tiempo, y abre escenas 3D con Three.js en Trabajo y Agentes, con un botón 3D/2D que se recuerda. GSAP y
+Three viajan dentro del paquete con su licencia y sha256 comprobados, así que el tarball crece de unos 0,9 MB a unos
+1,6 MB. No hay nada que migrar: `upgrade --apply` sólo repone la guía `view`.
 
 ## Distribución privada y actualizaciones
 
