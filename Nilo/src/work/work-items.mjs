@@ -9,6 +9,7 @@ import { assertStoreIntegrity } from "#work/store-journal";
 import { SESSION_RETIRED_ERROR, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, requiredPlacementError, reviewUnitPlacement } from "#work/unit-placement";
 import { NODE_DECLARATIONS, declarationErrors, isPhaseKind, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
 import { RISK_LEVELS, reviewUnitDefinition, undeclaredRisk } from "#work/unit-definition";
+import { isPartRef, partVerdict } from "#hub/part-state";
 import { assertNoCrossInitiativeWait } from "#work/initiative-dependencies";
 import { initiativeScope } from "#work/initiative-scope";
 import { isClosed, isOpenStatus, UNIT_STATUSES } from "#work/unit-states";
@@ -255,7 +256,8 @@ export function validateWorkItem(value) {
       throw new Error(`REQUEST-DEPENDENCY-RETIRED: ${item.id ?? "work-item"} espera ${dependency}, una petición a otro servicio; las peticiones se retiraron en 16.0.0 `
         + "y nilo upgrade --apply quita esa dependencia y la lista para replanificarla");
     }
-    assertString(dependency, "work-item.depends_on", { pattern: UNIT_REF });
+    // Una parte de una initiative compartida (S3, 22.0.0): part:<compartida>/<proyecto>.
+    if (!isPartRef(dependency)) assertString(dependency, "work-item.depends_on", { pattern: UNIT_REF });
   }
   const security = normalizeSecurityProfile(item.security ?? null, item.tests ?? []);
   if (item.risk === "l5" && !security) throw new Error("work-item L5 requiere perfil security");
@@ -515,7 +517,9 @@ export async function reviewNewWorkItem(root, { goal, risk: declaredRisk, readSe
   if (!definition.ok) throw new Error(`UNIT-DEFINITION-INCOMPLETE: ${definition.blocking.join("; ")}`);
   for (const dependency of item.depends_on) {
     if (dependency === item.id) throw new Error("Una unit no puede depender de sí misma");
-    await getWorkItem(root, dependency);
+    if (isPartRef(dependency)) {
+      if ((await partVerdict(dependency)).status === null) throw new Error(`depends_on: ${dependency} no es un encargo del hub de esta máquina (nilo initiative:share lo crea)`);
+    } else await getWorkItem(root, dependency);
   }
   return { item, definition, build };
 }
@@ -650,6 +654,10 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
   if (!Array.isArray(dependencies)) fail("depends_on", "debe ser una lista de ids");
   else {
     for (const dependency of dependencies) {
+      if (typeof dependency === "string" && isPartRef(dependency)) {
+        if ((await partVerdict(dependency)).status === null) fail("depends_on", `${dependency} no es un encargo del hub de esta máquina (nilo initiative:share lo crea; nilo hub:sync baja lo último)`);
+        continue;
+      }
       if (typeof dependency !== "string" || !UNIT_REF.test(dependency)) { fail("depends_on", `id inválido: ${JSON.stringify(dependency)}`); continue; }
       await getWorkItem(root, dependency).catch(() => fail("depends_on", `no existe la unit ${dependency}`));
     }

@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import { UPPER_ID, assertObject, assertString, canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
+import { assertObject, assertString, readJson, writeJsonAtomic } from "#core/json";
+import { CONTRACT_ID, CONTRACT_PROJECT_ID, assertHubContract, contractDigest } from "#hub/contract-digest";
 import { exists, resolveProject } from "#core/paths";
 import { scmFor } from "#core/scm";
 import { machineIdentity, projectIdentity } from "#autonomy/identity";
@@ -17,29 +18,15 @@ import { publishHub } from "#hub/commands";
  * huella y lo ancla en su proyecto como hoy: uno alterado no valida.
  */
 
-const ID = UPPER_ID;
-const PROJECT_ID = /^[a-z0-9][a-z0-9-]{0,80}$/;
+const ID = CONTRACT_ID;
+const PROJECT_ID = CONTRACT_PROJECT_ID;
 export const PINNED_DIRECTORY = join(".Nilo", "knowledge", "hub-contracts");
+export { assertHubContract, contractDigest };
 
 function contractError(code, message) {
   const error = new Error(`${code}: ${message}`);
   error.code = code;
   return error;
-}
-
-/** La huella de un contrato: su id, su proyecto, la revisión y el documento, en JSON canónico. */
-export const contractDigest = ({ id, project_id: projectId, revision, document }) => sha256(canonicalJson({ id, project_id: projectId, revision, document }));
-
-/** Un contrato tal como está, o el error que dice qué no cuadra. */
-export function assertHubContract(contract, label = "el contrato") {
-  if (!contract || typeof contract !== "object") throw contractError("HUB-CONTRACT-INVALID", `${label} no es un objeto`);
-  if (!ID.test(contract.id ?? "") || !PROJECT_ID.test(contract.project_id ?? "") || typeof contract.revision !== "string") {
-    throw contractError("HUB-CONTRACT-INVALID", `${label} no tiene id, project_id y revisión`);
-  }
-  if (contract.contract_sha256 !== contractDigest(contract)) {
-    throw contractError("HUB-CONTRACT-TAMPERED", `${label} ${contract.project_id}/${contract.id} no coincide con su huella: el contenido cambió después de publicarse`);
-  }
-  return contract;
 }
 
 /**

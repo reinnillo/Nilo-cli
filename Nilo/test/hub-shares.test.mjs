@@ -3,7 +3,13 @@ import assert from "node:assert/strict";
 import { projectIdentity } from "#autonomy/identity";
 import { hubSync, readHubFile, writeHubFile } from "#hub/hub";
 import { initHub, joinHub } from "#hub/commands";
-import { readPartRecord, requestPath, shareInitiative } from "#hub/shares";
+import { deliverPart, readPartRecord, requestPath, shareInitiative } from "#hub/shares";
+import { publishHub } from "#hub/commands";
+import { publishHubContract } from "#hub/contracts";
+import { nextAction } from "#work/next";
+import { dependencyStatus } from "#work/dependency-graph";
+import { recordProviderEnding } from "#agents/external-providers";
+import { execFileSync } from "node:child_process";
 import { installAutonomy } from "#autonomy/autonomy";
 import { machinePaths } from "#autonomy/machine";
 import { runWake } from "#autonomy/wake";
@@ -102,4 +108,57 @@ test("de punta a punta: el wake de B toma el encargo, crea su initiative ligada 
   const revised = await b.wake();
   assert.deepEqual(revised.hub.mailbox.taken.map((entry) => [entry.initiative, entry.revision]), [["parte-inventario-equipos", 2]]);
   assert.equal((await listWorkItems(data.projectB)).filter((item) => item.goal.includes(shared.share_id)).length, 2);
+});
+
+/** `next` y la validación de `depends_on` leen el hub de la máquina del proceso: aquí, la que se pida. */
+async function asMachine(env, operation) {
+  const previous = process.env.NILO_HOME;
+  process.env.NILO_HOME = env.NILO_HOME;
+  try { return await operation(); } finally { if (previous === undefined) delete process.env.NILO_HOME; else process.env.NILO_HOME = previous; }
+}
+
+test("la entrega: las units de A quedan listas sólo con la parte entregada, y mientras tanto next dice en qué está B, con su pausa y su until (S3)", async (t) => {
+  const data = await sharedFixture(t);
+  const b = await awake(data, data.b, data.projectB, "claude:cuenta-b");
+  await asExistingInstallation(data.projectA);
+  const shared = await data.share();
+  const waiting = await asMachine(data.a, () => addAuthorizedWorkItem({ project: data.projectA, ...coordinatorUnit("inventario-equipos", "pintar el inventario que entrega Tactical"),
+    dependsOn: [shared.dependency] }));
+  await asMachine(data.a, () => assert.rejects(addAuthorizedWorkItem({ project: data.projectA, ...coordinatorUnit("inventario-equipos", "una parte que no existe"),
+    dependsOn: [`part:${data.pidA}.otra/${data.pidB}`] }), /no es un encargo del hub/));
+  const nextA = () => asMachine(data.a, async () => { await hubSync({ env: data.a }); return nextAction({ project: data.projectA }); });
+  const partOf = (payload) => payload.shared_parts?.find((entry) => entry.ref === shared.dependency);
+
+  // Antes de que B despierte: sin despertar.
+  let payload = await nextA();
+  assert.equal(partOf(payload).state, "requested");
+  assert.match(partOf(payload).why, /sin despertar: aún no tomó el encargo/);
+  assert.deepEqual(partOf(payload).units, [waiting.id]);
+  assert.notEqual(payload.active?.unit_id, waiting.id, "la unit que espera la parte no se elige");
+
+  // B toma el encargo y trabaja: A lo ve.
+  await b.wake();
+  payload = await nextA();
+  assert.equal(partOf(payload).state, "working");
+  assert.match(partOf(payload).why, /trabajando en su parte \(según publicó el /);
+
+  // La cuenta de B se agota: A ve la pausa con su until.
+  await recordProviderEnding(data.projectB, { run_id: "una-abc123-0a1b2c", provider: "claude", account: "cuenta-b", status: "EXHAUSTED", resets_at: "2026-11-22T18:00:00.000Z" },
+    { now: Date.parse("2026-11-22T12:30:00.000Z") });
+  await publishHub({ env: data.b, now: new Date("2026-11-22T12:40:00.000Z") });
+  payload = await nextA();
+  assert.deepEqual([partOf(payload).state, partOf(payload).until], ["paused", "2026-11-22T18:00:00.000Z"]);
+  assert.match(partOf(payload).why, /en pausa hasta 2026-11-22T18:00:00.000Z/);
+
+  // B entrega: sin el contrato esperado publicado no puede; con él, la unit de A queda lista.
+  const sessionB = await planningSession(data.projectB);
+  await assert.rejects(deliverPart({ project: data.projectB, share: shared.share_id, sessionId: sessionB, env: data.b }), /PART-CONTRACT-MISSING/);
+  const gitB = (...args) => execFileSync("git", args, { cwd: data.projectB, encoding: "utf8" });
+  gitB("add", "-A"); gitB("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "tactical");
+  const contract = await publishHubContract({ project: data.projectB, id: "INVENTARIO", document: { operation: "GET /inventario" }, env: data.b });
+  const delivered = await deliverPart({ project: data.projectB, share: shared.share_id, sessionId: sessionB, env: data.b });
+  assert.equal(delivered.contract.contract_sha256, contract.contract_sha256);
+  payload = await nextA();
+  assert.equal(partOf(payload), undefined, "una parte entregada ya no espera");
+  assert.equal((await asMachine(data.a, () => dependencyStatus(data.projectA, shared.dependency))).satisfied, true);
 });

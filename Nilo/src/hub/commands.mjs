@@ -1,13 +1,16 @@
 import { hubInit, hubJoin, readHubConfig, syncHub } from "#hub/hub";
 import { publishCards } from "#hub/cards";
+import { publishPartStatuses } from "#hub/parts";
 
 /**
  * Los comandos del hub tal como los llama la CLI y `wake`: cada sincronización
- * publica antes las fichas de la máquina y de sus proyectos (H2, 22.0.0), así
+ * publica antes las fichas de la máquina y de sus proyectos (H2, 22.0.0) y el
+ * estado de las partes que trabaja (S3), así
  * lo que las demás leen es el estado de ahora.
  */
 
-const publisher = (env, now) => () => publishCards({ env, now });
+// Las fichas y, de cada parte que trabaja esta máquina, su estado (S3).
+const publisher = (env, now) => async () => { await publishCards({ env, now }); await publishPartStatuses({ env, now }); };
 
 export const initHub = ({ remote, project = null, env = process.env, now = new Date() } = {}) =>
   hubInit({ remote, project, env, now, prepare: publisher(env, now) });

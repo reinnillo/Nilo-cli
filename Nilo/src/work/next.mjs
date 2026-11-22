@@ -921,6 +921,23 @@ function guideFor(command) {
   return COMMAND_GUIDES.find(([pattern]) => pattern.test(command ?? ""))?.[1] ?? null;
 }
 
+/**
+ * Las partes de otras máquinas que esperan units de aquí (S3, 22.0.0): en qué
+ * está cada una, según lo que publicó en el hub (trabajando, en pausa hasta X,
+ * esperando al propietario o sin despertar), con las units que esperan.
+ */
+function sharedParts(waitingParts) {
+  const byRef = new Map();
+  for (const [unit, parts] of waitingParts) {
+    for (const part of parts) {
+      const entry = byRef.get(part.ref) ?? { ref: part.ref, ...(part.part ?? {}), state: part.status, why: part.why, units: [] };
+      entry.units.push(unit);
+      byRef.set(part.ref, entry);
+    }
+  }
+  return [...byRef.values()];
+}
+
 function withGuides(step, blockers) {
   const guided = blockers.map((blocker) => {
     const guide = BLOCKER_GUIDES[blocker.code] ?? guideFor(blocker.command);
@@ -1091,10 +1108,16 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   // No adelantar una unit cuyo prerequisito sigue bloqueado: `claim` la va a
   // rechazar igual, pero `next` debe ahorrar esa ronda y ofrecer trabajo viable.
   const blockedDependencies = new Map();
+  // Lo que espera a la parte de otra máquina (S3, 22.0.0): no se elige, y no es un bloqueo que resolver aquí.
+  const waitingParts = new Map();
   for (const item of open) {
-    const blocked = [];
-    for (const ref of item.depends_on ?? []) if ((await dependency(ref, item)).blocking) blocked.push(ref);
+    const blocked = [], parts = [];
+    for (const ref of item.depends_on ?? []) {
+      const verdict = await dependency(ref, item);
+      if (verdict.kind === "part") { if (!verdict.satisfied) parts.push(verdict); } else if (verdict.blocking) blocked.push(ref);
+    }
     if (blocked.length) blockedDependencies.set(item.id, blocked);
+    if (parts.length) waitingParts.set(item.id, parts);
   }
   // Ni una que escribe fuera de la instalación (G1, 11.0.0): no se abre, la replanifica la sesión.
   const outsideWrites = new Map();
@@ -1102,7 +1125,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     const problem = await unitWriteOutsideProblem(root, item);
     if (problem) outsideWrites.set(item.id, problem);
   }
-  const eligible = open.filter((item) => !blockedDependencies.has(item.id) && !outsideWrites.has(item.id));
+  const eligible = open.filter((item) => !blockedDependencies.has(item.id) && !waitingParts.has(item.id) && !outsideWrites.has(item.id));
   // Una fase no se abre hasta cerrar la anterior (A2, 9.0.0): sus units READY
   // esperan, y lo que se elige o se lanza sale de las que se pueden abrir.
   const phases = await phaseGate(root, items);
@@ -1232,6 +1255,11 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     step = { do: `Resolver el bloqueo de ${dependencies.join(", ")} antes de abrir ${dependent}`,
       command: `nilo history --id ${dependencies[0]}`,
       why: `${dependent} depende de ${dependencies.join(", ")} en estado BLOCKED; no hay otra unit elegible` };
+  } else if (waitingParts.size) {
+    // Sin comando: esperar a otra máquina no es trabajo de esta sesión, ni lo es de un wake.
+    const [dependent, [part]] = waitingParts.entries().next().value;
+    step = { do: `Esperar la parte de ${part.part?.project ?? part.ref} antes de abrir ${dependent}`, wait: true,
+      why: `${dependent} depende de ${part.ref}: ${part.why}. La trabaja su máquina con su cuenta; esta no hace nada por ella. Si el encargo no sirve, se corrige con otro (nilo initiative:share)` };
   } else if (outsideWrites.size) {
     const [unit, problem] = outsideWrites.entries().next().value;
     step = outsideWriteStep(agents.sessions, unit, problem);
@@ -1244,7 +1272,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     step = firstUnitStep(agents.sessions);
     if (!exploration.open && !exploration.report.exists) step = { ...step, alternatives: [...(step.alternatives ?? []), exploreStep(agents.sessions).command] };
   }
-  const idle = !chosen && !blockedDependencies.size && !outsideWrites.size && !restructure.length;
+  const idle = !chosen && !blockedDependencies.size && !waitingParts.size && !outsideWrites.size && !restructure.length;
 
   // Lo aprobado y commiteado se despliega antes de seguir (F3, 15.0.0): es un paso
   // del orchestrator, corto, y lo que espera la autorización o falló es un bloqueo.
@@ -1268,6 +1296,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   return { ...header,
     active, next: guided.step, blockers: guided.blockers,
     open_units: open.length, blocked_dependencies: Object.fromEntries(blockedDependencies),
+    ...(waitingParts.size ? { shared_parts: sharedParts(waitingParts) } : {}),
     ...await inFlight(root, open, { claims, agents, initiativeOf, blockStates: blocks.blockOfUnit }),
     ...(await unownedChanges(root) ?? {}),
     ...(gates.pending ? { human_gate: { pending: gates.pending, initiatives: gates.initiatives.map((entry) => entry.initiative_id),

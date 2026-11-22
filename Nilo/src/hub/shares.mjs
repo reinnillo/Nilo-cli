@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { INITIATIVE_ID, assertString, canonicalJson, readJson, writeJsonAtomic } from "#core/json";
-import { containingProject, exists, harnessPaths, resolveProject } from "#core/paths";
+import { INITIATIVE_ID, assertString, canonicalJson } from "#core/json";
+import { containingProject, exists, resolveProject } from "#core/paths";
 import { sameRoot } from "#autonomy/machine";
 import { createComposedUnit } from "#work/work-items";
 import { machineIdentity, projectIdentity } from "#autonomy/identity";
@@ -9,6 +9,11 @@ import { requirePlanningAuthority } from "#work/planning-authority";
 import { readInitiativeTree } from "#work/unit-placement";
 import { HUB_SEGMENT, hubPaths, hubProjects, hubSync, projectOwner, readHubConfig, readHubFile, writeHubFile } from "#hub/hub";
 import { publishHub } from "#hub/commands";
+import { CONTRACT_ID, assertHubContract } from "#hub/contract-digest";
+import { partRef, requestPath } from "#hub/part-state";
+import { localParts, readPartRecord, writePartRecord } from "#hub/parts";
+export { localParts, readPartRecord } from "#hub/parts";
+export { PART_REF, partRef, partStatusPath, requestPath } from "#hub/part-state";
 
 /**
  * Las initiatives compartidas (S1, 22.0.0): el trabajo que cruza máquinas.
@@ -23,7 +28,6 @@ import { publishHub } from "#hub/commands";
  * escribe, y el hub sólo deja escribir su `request/` a la casa de ese proyecto.
  */
 
-const CONTRACT_ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
 const OBJECTIVE_MIN = 10;
 
 function shareError(code, message) {
@@ -33,12 +37,7 @@ function shareError(code, message) {
 }
 
 export const shareId = (projectId, initiative) => `${projectId}.${initiative}`;
-export const requestPath = (share, partProject) => `initiatives/${share}/request/${partProject}.json`;
-export const partStatusPath = (share, machine) => `initiatives/${share}/parts/${machine}/status.json`;
 
-/** La referencia de `depends_on` con que una unit del coordinador espera a una parte (S3). */
-export const PART_REF = /^part:([A-Za-z0-9][A-Za-z0-9._-]{0,160})\/([a-z0-9][a-z0-9-]{0,80})$/;
-export const partRef = (share, partProject) => `part:${share}/${partProject}`;
 
 /**
  * `nilo initiative:share --initiative ID --part PROYECTO --objective TEXT
@@ -92,25 +91,8 @@ export async function shareInitiative({ project = ".", initiative, part, objecti
  * para la parte.
  */
 
-/** Dónde guarda un proyecto la parte que trabaja: la compartida, su initiative local y el origen. */
-export const partsDirectory = (root) => join(harnessPaths(root).runtime, "hub", "parts");
-const partRecordPath = (root, share) => join(partsDirectory(root), `${share}.json`);
 // Planificar la parte es escribir el plan de este proyecto: su alcance es el estado de plan.
 export const PART_SCOPE = ".Nilo/work";
-
-export async function readPartRecord(root, share) {
-  const path = partRecordPath(root, share);
-  return (await exists(path)) ? readJson(path) : null;
-}
-
-/** Las partes que trabaja el proyecto. */
-export async function localParts(root) {
-  const directory = partsDirectory(root);
-  if (!(await exists(directory))) return [];
-  const records = [];
-  for (const name of (await readdir(directory)).filter((entry) => entry.endsWith(".json")).sort()) records.push(await readJson(join(directory, name)));
-  return records;
-}
 
 const MAX_PART_SLUG = 40;
 
@@ -188,10 +170,39 @@ export async function takeMailbox({ env = process.env, now = new Date() } = {}) 
     if (record && record.revision >= request.revision) continue;
     const initiative = record?.initiative ?? await freeInitiativeName(root, request.coordinator.initiative);
     const unit = await createPartUnit(root, initiative, request, { revised: Boolean(record) });
-    await writeJsonAtomic(partRecordPath(root, share), { schema_version: "1.0.0", share_id: share, initiative,
+    await writePartRecord(root, { schema_version: "1.0.0", share_id: share, initiative,
       origin: { hub: config.remote, share, part: request.part.project_id }, coordinator: request.coordinator, objective: request.objective,
       expected_contract: request.expected_contract ?? null, revision: request.revision, taken_at: now.toISOString(), delivered: record?.delivered ?? null });
     taken.push({ share, project: root, initiative, unit: unit.id, revision: request.revision });
   }
   return { status: offline ? "offline" : "synced", ...(offline ? { why: `se leyó lo último que bajó esta máquina: ${offline}` } : {}), taken, ...(skipped.length ? { skipped } : {}) };
+}
+
+/**
+ * `nilo hub:part:deliver --share ID [--contract ID] --session-id ID` (S3,
+ * 22.0.0): la sesión de la parte marca su entrega. Si el encargo esperaba un
+ * contrato, tiene que estar publicado por este proyecto en el hub (y se entrega
+ * con su huella); el coordinador sólo lo da por cumplido con esa huella. Después
+ * publica el estado y sincroniza.
+ */
+export async function deliverPart({ project = ".", share, contract = null, sessionId, env = process.env, now = new Date() } = {}) {
+  const root = await resolveProject(project);
+  const record = HUB_SEGMENT.test(share ?? "") ? await readPartRecord(root, share) : null;
+  if (!record) throw shareError("PART-UNKNOWN", `este proyecto no trabaja ninguna parte de ${JSON.stringify(share ?? null)}: sus partes las toma wake del hub`);
+  await requirePlanningAuthority(root, { sessionId, adds: record.initiative, env });
+  const expected = contract ?? record.expected_contract;
+  if (record.expected_contract && expected !== record.expected_contract) {
+    throw shareError("PART-CONTRACT-MISMATCH", `el encargo espera el contrato ${record.expected_contract}, no ${expected}`);
+  }
+  let delivered = null;
+  if (expected) {
+    const { project_id: projectId } = await projectIdentity(root);
+    const published = await readHubFile(env, `projects/${projectId}/contracts/${expected}.json`);
+    if (!published) throw shareError("PART-CONTRACT-MISSING", `${expected} no está publicado en el hub: nilo hub:contract:publish --id ${expected} --from FILE, y después entrega`);
+    assertHubContract(published, "el contrato publicado");
+    delivered = { project_id: projectId, id: expected, contract_sha256: published.contract_sha256, revision: published.revision };
+  }
+  await writePartRecord(root, { ...record, delivered: { at: now.toISOString(), ...(delivered ? { contract: delivered } : {}) } });
+  const sync = await publishHub({ project: root, env, now });
+  return { status: "delivered", share_id: share, initiative: record.initiative, ...(delivered ? { contract: delivered } : {}), pushed: sync.pushed };
 }

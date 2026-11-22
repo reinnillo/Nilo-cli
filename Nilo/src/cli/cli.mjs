@@ -32,7 +32,7 @@ import { runWake } from "#autonomy/wake";
 import { initHub, joinHub, publishHub } from "#hub/commands";
 import { publishHubContract, readHubContract } from "#hub/contracts";
 import { showHub } from "#hub/hub-index";
-import { shareInitiative } from "#hub/shares";
+import { deliverPart, shareInitiative } from "#hub/shares";
 import { launchUnattended, superviseUnattended } from "#autonomy/unattended";
 import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { trackSubagent } from "#runtime/live-subagents";
@@ -196,6 +196,12 @@ Uso:
     cuenta. Repetirlo igual no cambia nada; con otro objetivo o contrato es un encargo nuevo (otra revision), que es
     como se corrige un contrato que no sirve. Devuelve la dependencia part:COMPARTIDA/PARTE que una unit de la
     initiative pone en su depends_on para esperar la entrega.
+  nilo hub:part:deliver --share ID --session-id ID [--contract ID] [--project PATH]
+    La parte marca su entrega, con la sesion de su orchestrator: si el encargo esperaba un contrato, tiene que estar
+    publicado por este proyecto en el hub (hub:contract:publish) y se entrega con su huella. Publica el estado de la
+    parte; en la maquina del coordinador, las units que la esperaban (depends_on part:COMPARTIDA/PARTE) quedan listas.
+    Mientras no entrega, cada sincronizacion publica en que esta: trabajando, en pausa hasta X o esperando al
+    propietario, y next del coordinador lo dice.
   nilo hub:show [--machine ID] [--project-id ID] [--contract PROYECTO/ID]
     El detalle del hub, de lo ultimo que bajo esta maquina: la ficha entera de una maquina o de un proyecto, o un
     contrato; sin flags, el indice entero (una linea por maquina, proyecto y contrato). Al abrir sesion, SessionStart
@@ -1006,6 +1012,7 @@ function parseArgs(args) {
     else if (arg === "--project-id") options.projectId = args[++index];
     else if (arg === "--machine") options.machine = args[++index];
     else if (arg === "--part") options.part = args[++index];
+    else if (arg === "--share") options.share = args[++index];
     else if (POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--") && options.positional === undefined) options.positional = arg;
     else if (MULTI_POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--")) (options.positionals ??= []).push(arg);
     else throw new Error(`Argumento desconocido: ${arg}`);
@@ -1395,6 +1402,9 @@ export async function runCli(args) {
   if (command === "initiative:share") {
     printJson(await shareInitiative({ project: options.project, initiative: options.initiativeId, part: options.part, objective: options.objective,
       contract: options.contractPath ?? null, sessionId: options.sessionId })); return;
+  }
+  if (command === "hub:part:deliver") {
+    printJson(await deliverPart({ project: options.project, share: options.share, contract: options.contractPath ?? null, sessionId: options.sessionId })); return;
   }
   if (command === "hub:show") { printJson(await showHub({ machine: options.machine, projectId: options.projectId, contract: options.contractPath })); return; }
   if (command === "hub:contract:read") { printJson(await readHubContract({ project: options.project, projectId: options.projectId, id: options.id, pin: options.pin === true })); return; }

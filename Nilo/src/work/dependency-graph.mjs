@@ -2,6 +2,7 @@ import { isClosed, satisfiesDependency } from "#work/unit-states";
 import { unitLocation } from "#work/unit-storage";
 import { blockSiblings } from "#work/blocks";
 import { codeRunDeliveries, readUnitCodeRun, runAwaitsAudit } from "#work/candidate";
+import { isPartRef, partVerdict } from "#hub/part-state";
 
 /**
  * El juicio del grafo de dependencias de las units (A2, 10.0.0): un solo
@@ -19,7 +20,7 @@ import { codeRunDeliveries, readUnitCodeRun, runAwaitsAudit } from "#work/candid
 export function detectCycles(entries, archived = new Map()) {
   const ids = new Set(entries.map((entry) => entry.id)); const byId = new Map(entries.map((entry) => [entry.id, entry])); const visiting = new Set(); const visited = new Set();
   const satisfied = (id) => archived.has(id) && satisfiesDependency(archived.get(id));
-  const walk = (id) => { if (satisfied(id)) return; if (visiting.has(id)) throw new Error(`ciclo de dependencias: ${id}`); if (visited.has(id)) return; visiting.add(id); const entry = byId.get(id); for (const next of entry.item.depends_on ?? []) { if (!ids.has(next) && !satisfied(next)) throw new Error(`depends_on huérfano: ${id} -> ${next}`); walk(next); } visiting.delete(id); visited.add(id); };
+  const walk = (id) => { if (satisfied(id)) return; if (visiting.has(id)) throw new Error(`ciclo de dependencias: ${id}`); if (visited.has(id)) return; visiting.add(id); const entry = byId.get(id); for (const next of entry.item.depends_on ?? []) { if (isPartRef(next)) continue; if (!ids.has(next) && !satisfied(next)) throw new Error(`depends_on huérfano: ${id} -> ${next}`); walk(next); } visiting.delete(id); visited.add(id); };
   for (const entry of entries) { for (const relation of entry.item.relations ?? []) if (!ids.has(relation.work_item_id) && !archived.has(relation.work_item_id)) throw new Error(`relación huérfana: ${entry.id} -> ${relation.work_item_id}`); walk(entry.id); }
 }
 
@@ -56,7 +57,7 @@ function unitVerdict(ref, status) {
  * unit general de por medio, que cierra sin la auditoría del bloque, sigue
  * exigiendo DONE.
  */
-export function dependencyResolver(root, { units = [] } = {}) {
+export function dependencyResolver(root, { units = [], env = process.env } = {}) {
   const known = new Map(units.map((unit) => [unit.id, unit]));
   const siblings = blockSiblings(root);
   // La regla del bloque (`blockSiblings`), con la dependencia entregada esperando su auditoría o la hermana
@@ -64,6 +65,8 @@ export function dependencyResolver(root, { units = [] } = {}) {
   const deliveredInBlock = async (item, dependent) => await siblings(item, dependent)
     && (await runAwaitsAudit(root, item) || codeRunDeliveries(await readUnitCodeRun(root, dependent.id)).length > 0);
   return async (ref, dependent = null) => {
+    // Una parte de una initiative compartida (S3, 22.0.0) no es una unit: la juzga lo que su máquina publicó en el hub.
+    if (isPartRef(ref)) return partVerdict(ref, env);
     if (!known.has(ref)) known.set(ref, (await unitLocation(root, ref, { archived: true }))?.item ?? null);
     const item = known.get(ref);
     const verdict = unitVerdict(ref, item?.status ?? null);

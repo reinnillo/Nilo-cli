@@ -17,6 +17,7 @@ import { assertStoreIntegrity } from "#work/store-journal";
 import { assertInitiativeTree, locateUnitInTree, normalizePlacement, readInitiativeTree, removeUnitFromTree, reviewUnitPlacement } from "#work/unit-placement";
 import { archivedStatuses, nodeNumber } from "#work/work-plan";
 import { dependencyResolver, detectCycles } from "#work/dependency-graph";
+import { isPartRef } from "#hub/part-state";
 import { assertNoCrossInitiativeWait } from "#work/initiative-dependencies";
 
 /**
@@ -187,6 +188,11 @@ async function assertDependencies(root, { item, next, initiativeId }) {
     if (status === null) { problems.push(`${id}: no existe la unit`); continue; }
     if (never) {
       problems.push(`${id}: está ${status} y no se va a terminar; una dependencia suya no se satisface nunca`);
+      continue;
+    }
+    // Una parte de otra máquina (S3, 22.0.0) no vive en ninguna fase de aquí: sólo cuenta el claim ya pasado.
+    if (isPartRef(id)) {
+      if (PAST_THE_CLAIM.has(item.status) && !satisfied) problems.push(`${id}: la parte está ${status} y ${item.id} está ${item.status}; su claim ya pasó el control de dependencias`);
       continue;
     }
     const found = await getWorkItem(root, id);
