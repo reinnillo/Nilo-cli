@@ -24,6 +24,8 @@ function createSource() {
         throw new NotIncluded("Este fichero no va en la copia: es grande o el total ya llegaba al límite. Ábrelo con nilo view.");
       },
       events: () => null,
+      // La copia lleva el consumo agregado del modelo, sin el detalle: filtrar necesita nilo view.
+      usage: null,
     };
   }
   return {
@@ -33,5 +35,6 @@ function createSource() {
     files: () => getJson("/api/files"),
     file: (path) => getJson(`/api/file?path=${encodeURIComponent(path)}`),
     events: () => new EventSource("/api/events"),
+    usage: (query) => getJson(`/api/usage${query ? `?${query}` : ""}`),
   };
 }

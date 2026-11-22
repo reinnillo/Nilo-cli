@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { exists } from "#core/paths";
 import { agentPaths } from "#agents/delegation-store";
 import { activePauses } from "#agents/external-providers";
+import { externalRunPath, listExternalRuns } from "#agents/external-runs";
 import { codeRunPath } from "#execution/code-run";
 import { readRunDocuments } from "#execution/routing-trace";
 import { usageLedgerPath, readUsage, usageTotals } from "#runtime/usage-ledger";
@@ -26,7 +27,7 @@ import { initiativeTrees } from "#work/work-plan";
  * tokens: los totales, las series y la matriz sólo suman lo medido.
  */
 
-export const USAGE_FILTERS = Object.freeze(["since", "until", "provider", "model", "initiative"]);
+export const USAGE_FILTERS = Object.freeze(["since", "until", "provider", "model", "role", "initiative"]);
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -145,7 +146,7 @@ function unmeasuredReasons(entries) {
  * auditoría de cada bloque.
  */
 export async function usageContext(root) {
-  const [{ trees, items }, documents, blocks] = await Promise.all([initiativeTrees(root), readRunDocuments(root), recordedBlocks(root)]);
+  const [{ trees, items }, documents, blocks, externalRuns] = await Promise.all([initiativeTrees(root), readRunDocuments(root), recordedBlocks(root), listExternalRuns(root)]);
   const units = new Map();
   for (const tree of trees) {
     for (const phase of tree.phases ?? []) {
@@ -167,7 +168,9 @@ export async function usageContext(root) {
     const first = (await readBlockRecord(root, ref)).entries.find((entry) => entry.kind === "audit" && entry.verdict);
     if (first) firstAudit.set(ref, first.verdict);
   }
-  return { units, rounds, runFiles, firstAudit };
+  // Igual con los runs de otro proveedor: sólo se enlaza el que tiene registro.
+  const externalFiles = new Map(externalRuns.map((run) => [run.run_id, externalRunPath(root, run.run_id)]));
+  return { units, rounds, runFiles, externalFiles, firstAudit };
 }
 
 /**
@@ -222,11 +225,11 @@ export async function usageView(root, filters = {}, { now = new Date(), context 
 }
 
 /** De dónde sale una ejecución: la línea del registro, y su delegación, su run externo y el run de código de su unit si los tiene. */
-function sources(root, entry, { runFiles }) {
+function sources(root, entry, { runFiles, externalFiles }) {
   const shown = (path) => path.slice(root.length + 1).replaceAll("\\", "/");
   return { ledger: shown(usageLedgerPath(root)),
     delegation: entry.delegation_id ? shown(join(agentPaths(root).delegations, `${entry.delegation_id}.json`)) : null,
-    external_run: entry.source === "external-run" && entry.run_id ? `.Nilo/runtime/external/${entry.run_id}/run.json` : null,
+    external_run: externalFiles.has(entry.run_id) ? shown(externalFiles.get(entry.run_id)) : null,
     code_run: runFiles.has(entry.unit) ? shown(runFiles.get(entry.unit)) : null };
 }
 

@@ -35,6 +35,9 @@ function areas(root) {
     { label: "Runs de código", directory: paths.codeRuns },
     { label: "Auditorías de bloque", directory: join(paths.runtime, "block-audits") },
     { label: "Delegaciones y sesiones", directory: paths.agents },
+    // El registro de cada run de otro proveedor (V3, 22.2.0): la vista y el Observatorio enlazan su run.json. Lo que
+    // el agente produjo no se lista: es salida de un agente externo, no estado de Nilo.
+    { label: "Runs de otro proveedor", directory: join(paths.runtime, "external"), only: "run.json" },
     { label: "Claims", directory: paths.claims },
     { label: "Hallazgos de auditoría", directory: paths.findings },
     { label: "Despliegue", file: join(paths.runtime, "deploy.json") },
@@ -49,10 +52,10 @@ const shown = (root, path) => path.slice(root.length + 1).replaceAll("\\", "/");
 const formatOf = (name) => FORMATS[Object.keys(FORMATS).find((extension) => name.endsWith(extension))] ?? null;
 const listed = (name) => formatOf(name) && !SENSITIVE_NAMES.test(name);
 
-async function filesUnder(directory) {
+async function filesUnder(directory, only = null) {
   if (!(await exists(directory))) return [];
   const entries = await readdir(directory, { recursive: true, withFileTypes: true });
-  return entries.filter((entry) => entry.isFile() && listed(entry.name)).map((entry) => join(entry.parentPath, entry.name));
+  return entries.filter((entry) => entry.isFile() && listed(entry.name) && (!only || entry.name === only)).map((entry) => join(entry.parentPath, entry.name));
 }
 
 /** El inventario: `{ path, label, format, size, modified_at }`, por zona y ruta. */
@@ -60,7 +63,7 @@ export async function niloFiles(project = ".") {
   const root = await resolveProject(project);
   const files = [];
   for (const area of areas(root)) {
-    const paths = area.file ? ((await exists(area.file)) && listed(basename(area.file)) ? [area.file] : []) : await filesUnder(area.directory);
+    const paths = area.file ? ((await exists(area.file)) && listed(basename(area.file)) ? [area.file] : []) : await filesUnder(area.directory, area.only);
     for (const path of paths.sort()) {
       const info = await stat(path);
       files.push({ path: shown(root, path), label: area.label, format: formatOf(path), size: info.size, modified_at: info.mtime.toISOString() });

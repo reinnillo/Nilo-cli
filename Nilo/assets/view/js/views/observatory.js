@@ -46,7 +46,7 @@ function kpis(usage) {
 }
 
 /** Tokens por proveedor en el tiempo: barras apiladas por hora o por día, con el valor de cada tramo al pasar el cursor. */
-function timeChart(usage, order) {
+function timeChart(usage, order, barHref = () => null) {
   const { series } = usage;
   const names = Object.keys(series.by_provider);
   if (!series.buckets.length || !names.length) return '<div class="empty">Todavía no hay tokens medidos en el tiempo</div>';
@@ -73,8 +73,11 @@ function timeChart(usage, order) {
     }).join("");
     const tip = [...names.filter((name) => series.by_provider[name][index] > 0).map((name) => `${name}: ${compact(series.by_provider[name][index])} tok`),
       `${plural(series.executions[index], "ejecución", "ejecuciones")}${series.unmeasured[index] ? ` · ${series.unmeasured[index]} sin medir` : ""}`].join("\n");
-    return `<g class="bucket" tabindex="0" data-tip="${esc(tip)}" data-tip-title="${esc(bucketLabel(bucket, series.bucket))}"
+    // Con servidor, cada barra es un enlace que filtra su tramo (V3); en la copia, sólo se enfoca.
+    const href = barHref(bucket, series.bucket);
+    const group = `<g class="bucket" ${href ? "" : 'tabindex="0"'} data-tip="${esc(tip)}" data-tip-title="${esc(bucketLabel(bucket, series.bucket))}"
       aria-label="${esc(`${bucketLabel(bucket, series.bucket)}: ${compact(sums[index])} tokens`)}"><rect class="hit" x="${left + index * step}" y="${top}" width="${step}" height="${plot.h}"/>${segments}</g>`;
+    return href ? `<a href="${esc(href)}">${group}</a>` : group;
   }).join("");
   const ticks = [...new Set([0, Math.floor((series.buckets.length - 1) / 2), series.buckets.length - 1])].map((index) =>
     `<text x="${left + index * step + step / 2}" y="${height - 6}" text-anchor="middle">${esc(bucketLabel(series.buckets[index], series.bucket))}</text>`).join("");
@@ -172,9 +175,9 @@ function matrixView(usage, metricKey, cellHref = () => null) {
   const metric = MATRIX_METRICS[metricKey] ?? MATRIX_METRICS.rondas;
   const values = cells.map(metric.value).filter((value) => value !== null);
   const scale = metric.scale ?? [Math.min(...values, 0), Math.max(...values, 0)];
-  const byKey = new Map(cells.map((cell) => [`${cell.role} ${cell.model}`, cell]));
+  const byKey = new Map(cells.map((cell) => [JSON.stringify([cell.role, cell.model]), cell]));
   const body = roles.map((role) => `<tr><th scope="row">${icon(meta(ROLE, role).icon)} ${esc(roleLabel(role))}</th>${models.map((model) => {
-    const cell = byKey.get(`${role} ${model}`);
+    const cell = byKey.get(JSON.stringify([role, model]));
     if (!cell) return '<td class="empty-cell"><span aria-label="sin ejecuciones">—</span></td>';
     const value = metric.value(cell);
     const support = plural(cell.executions, "ejecución", "ejecuciones");
@@ -205,14 +208,101 @@ function matrixHref(metric) {
   return `#/${path || "observatorio"}?${params}`;
 }
 
+// Filtros y detalle (V3, 22.2.0): los filtros viven en el hash para compartir el enlace; el detalle lo da
+// /api/usage con el mismo lector que la sección `usage`. La copia exportada no tiene servidor: muestra lo agregado.
+const FILTER_PARAMS = { desde: "since", hasta: "until", proveedor: "provider", modelo: "model", rol: "role", initiative: "initiative" };
+const BUCKET_MS = { hour: 3_600_000, day: 86_400_000 };
+const SHOWN_EXECUTIONS = 50;
+
+/** Un día suelto (`2026-11-20`) es el día entero: desde su inicio o hasta su final. */
+function filterValue(name, value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  return name === "hasta" ? `${value}T23:59:59.999Z` : `${value}T00:00:00.000Z`;
+}
+
+/** Los filtros del hash, en los nombres de la página, y su consulta para /api/usage. */
+function activeFilters(params) {
+  const filters = Object.fromEntries(Object.keys(FILTER_PARAMS).map((name) => [name, params.get(name) ?? ""]).filter(([, value]) => value));
+  const query = new URLSearchParams(Object.entries(filters).map(([name, value]) => [FILTER_PARAMS[name], filterValue(name, value)])).toString();
+  return { filters, query };
+}
+
+function withParams(params, changes) {
+  const next = new URLSearchParams(params);
+  for (const [name, value] of Object.entries(changes)) { if (value === null || value === "") next.delete(name); else next.set(name, value); }
+  return `#/observatorio${next.toString() ? `?${next}` : ""}`;
+}
+
+/**
+ * Lo último pedido a /api/usage: la consulta y la huella de `usage` con que se
+ * pidió. Si cambia cualquiera de las dos se vuelve a pedir, y una respuesta que
+ * llega tarde no pisa a la siguiente.
+ */
+const detail = { key: null, data: null, error: null, pending: null };
+
+function wantDetail(ctx, query) {
+  if (!ctx.source.usage) return null;
+  const key = `${query}|${ctx.view.section_hash?.usage ?? ""}`;
+  if (detail.key === key) return detail;
+  detail.key = key;
+  detail.error = null;
+  const pending = ctx.source.usage(query)
+    .then((data) => { if (detail.pending === pending) { detail.data = { query, ...data }; detail.pending = null; ctx.repaint(); } })
+    .catch((error) => { if (detail.pending === pending) { detail.error = error.message; detail.pending = null; ctx.repaint(); } });
+  detail.pending = pending;
+  return detail;
+}
+
+function filtersBar(model, params, filters, live) {
+  if (!live) return '<p class="muted small section">En la copia no se filtra: lleva el consumo agregado de cuando se exportó. Ábrela con <code>nilo view</code> para filtrar y ver cada ejecución.</p>';
+  const select = (name, label, options) => `<label>${esc(label)}<select data-filter="${name}"><option value="">Todos</option>${options.map((option) =>
+    `<option value="${esc(option)}" ${params.get(name) === option ? "selected" : ""}>${esc(option)}</option>`).join("")}</select></label>`;
+  const day = (name, label) => `<label>${esc(label)}<input type="date" data-filter="${name}" value="${esc((params.get(name) ?? "").slice(0, 10))}"></label>`;
+  const role = params.get("rol");
+  return `<div class="filters" role="search" aria-label="Filtros del consumo">${day("desde", "Desde")}${day("hasta", "Hasta")}
+    ${select("proveedor", "Proveedor", model.providers)}${select("modelo", "Modelo", model.models)}${select("initiative", "Initiative", model.initiatives)}
+    ${role ? `<a class="chip tone-accent" href="${esc(withParams(params, { rol: null }))}" title="Quitar el filtro de rol">rol: ${esc(roleLabel(role))} ${icon("close")}</a>` : ""}
+    ${Object.keys(filters).length ? '<a class="button" href="#/observatorio">Quitar filtros</a>' : ""}</div>`;
+}
+
+/** Cada ejecución con su delegación, su run y el fichero que guarda su medición. */
+function executionsList(found, params) {
+  if (!found) return '<div class="empty">Cargando las ejecuciones…</div>';
+  if (!found.executions.length) return '<div class="empty">Ninguna ejecución con estos filtros</div>';
+  const rows = found.executions.slice(0, SHOWN_EXECUTIONS).map((entry) => `<tr data-anchor="exec:${esc(entry.key ?? entry.recorded_at)}">
+      <td class="muted small">${timeTag(entry.recorded_at)}</td>
+      <td>${esc(entry.provider)}<br><span class="mono small muted">${esc(entry.model ?? "sin modelo")}</span></td>
+      <td>${entry.role ? `<a href="${esc(withParams(params, { rol: entry.role }))}">${esc(roleLabel(entry.role))}</a>` : '<span class="muted">sesión</span>'}</td>
+      <td class="mono">${entry.unit ? `<a href="#/trabajo?unit=${encodeURIComponent(entry.unit)}">${esc(entry.unit)}</a>` : esc(entry.block ?? entry.initiative ?? "")}</td>
+      <td>${entry.total === null ? `<span class="chip tone-muted" title="${esc(entry.unmeasured ?? "")}">Sin medir</span>` : `<b>${esc(compact(entry.total))}</b> tok`}${entry.cost_usd === null ? "" : ` · ${entry.cost_usd.toFixed(2)} US$`}</td>
+      <td>${entry.ending ? chip(EXTERNAL_RUN_STATUS, entry.ending) : ""} <span class="muted small">${entry.duration_ms === null ? "" : esc(duration(entry.duration_ms))}${entry.turns === null ? "" : ` · ${entry.turns} turnos`}</span></td>
+      <td class="small">${[sourceLink(entry.sources.delegation, "delegación"), sourceLink(entry.sources.external_run, "run externo"), sourceLink(entry.sources.code_run, "run de código"),
+        sourceLink(entry.sources.ledger, "medición")].filter(Boolean).join("<br>")}</td>
+    </tr>`).join("");
+  const more = found.executions_total > SHOWN_EXECUTIONS ? `<p class="muted small">Se ven las ${SHOWN_EXECUTIONS} más recientes de ${found.executions_total}; filtra para acotar.</p>` : "";
+  return `<div class="table-scroll"><table class="table"><thead><tr><th>Cuándo</th><th>Proveedor y modelo</th><th>Rol</th><th>Sobre</th><th>Consumo</th><th>Final</th><th>Fuente</th></tr></thead><tbody>${rows}</tbody></table></div>${more}`;
+}
+
 const ObservatoryView = {
   render(ctx) {
-    const usage = ctx.view.usage;
-    const order = usage.providers;
+    const model = ctx.view.usage;
+    const params = ctx.route.params;
+    const { filters, query } = activeFilters(params);
+    const live = Boolean(ctx.source.usage);
+    const state = live ? wantDetail(ctx, query) : null;
+    // Con filtros, las cifras son las de la consulta; mientras no llega, las del modelo, dicho así.
+    const filtered = Boolean(query) && state?.data?.query === query;
+    const usage = filtered ? state.data : model;
+    const order = model.providers;
     const range = usage.range ? `del ${fullDate(usage.range.from)} al ${fullDate(usage.range.to)}` : "sin mediciones todavía";
-    return `<div class="view-title"><h1>Observatorio</h1><p>${plural(usage.totals.executions, "ejecución", "ejecuciones")} · ${plural(order.length, "proveedor", "proveedores")} · ${esc(range)}</p></div>
+    const barHref = live ? (bucket, size) => withParams(params, { desde: bucket, hasta: new Date(Date.parse(bucket) + BUCKET_MS[size] - 1).toISOString() }) : () => null;
+    const cellHref = live ? (cell) => withParams(params, { rol: cell.role === "sin-rol" ? null : cell.role, modelo: cell.model === "sin-modelo" ? null : cell.model }) : () => null;
+    const note = query && !filtered ? `<p class="muted small">${state?.error ? `${icon("alert")} No se pudo filtrar: ${esc(state.error)}` : "Aplicando los filtros… mientras tanto se ve todo el consumo."}</p>` : "";
+    const found = state?.data?.query === query ? state.data : null;
+    return `<div class="view-title"><h1>Observatorio</h1><p>${plural(usage.totals.executions, "ejecución", "ejecuciones")} · ${plural(Object.keys(usage.totals.by_provider).length, "proveedor", "proveedores")} · ${esc(range)}${filtered ? " · filtrado" : ""}</p></div>
+      ${filtersBar(model, params, filters, live)}${note}
       ${kpis(usage)}
-      <section class="card section" data-section="usage"><div class="card-head"><h2>Tokens por proveedor en el tiempo</h2><span class="muted small">${usage.series.bucket === "day" ? "por día" : "por hora"} · pasa el cursor por una barra</span></div>${timeChart(usage, order)}</section>
+      <section class="card section" data-section="usage"><div class="card-head"><h2>Tokens por proveedor en el tiempo</h2><span class="muted small">${usage.series.bucket === "day" ? "por día" : "por hora"} · ${live ? "una barra filtra ese tramo" : "pasa el cursor por una barra"}</span></div>${timeChart(usage, order, barHref)}</section>
       <div class="grid grid-2 section">
         <section class="card" data-section="usage"><div class="card-head"><h2>Tokens por modelo</h2><span class="muted small">el modelo tal como lo informa su proveedor</span></div>${modelBars(usage)}</section>
         <section class="card" data-section="usage"><div class="card-head"><h2>Caché aprovechada</h2></div>${cacheBar(usage)}</section>
@@ -222,8 +312,14 @@ const ObservatoryView = {
         <section class="card" data-section="usage"><div class="card-head"><h2>Cómo terminaron</h2></div>${endingsList(usage)}</section>
         <section class="card" data-section="usage"><div class="card-head"><h2>Pausas activas</h2></div>${pausesList(usage)}</section>
       </div>
-      <section class="card section" data-section="usage"><div class="card-head"><h2>Rol × modelo</h2><span class="muted small">cada celda dice cuántas ejecuciones la sostienen</span></div>${matrixView(usage, ctx.route.params.get("metrica"))}</section>
+      <section class="card section" data-section="usage"><div class="card-head"><h2>Rol × modelo</h2><span class="muted small">cada celda dice cuántas ejecuciones la sostienen${live ? "; una celda filtra sus ejecuciones" : ""}</span></div>${matrixView(usage, params.get("metrica"), cellHref)}</section>
+      ${live ? `<section class="card section" data-section="usage" id="ejecuciones"><div class="card-head"><h2>Ejecuciones</h2><span class="muted small">cada una lleva a su delegación, su run y el fichero que guarda su medición</span></div>${executionsList(found, params)}</section>` : ""}
       ${unmeasuredList(usage)}
-      <p class="muted small section">Fuente: ${sourceLink(usage.source, usage.source)}. Se mide lo que informa cada proveedor y nunca se estima.</p>`;
+      <p class="muted small section">Fuente: ${sourceLink(model.source, model.source)}. Se mide lo que informa cada proveedor y nunca se estima.</p>`;
+  },
+  mount(main, ctx) {
+    for (const control of main.querySelectorAll("[data-filter]")) {
+      control.addEventListener("change", () => { location.hash = withParams(ctx.route.params, { [control.dataset.filter]: control.value }); });
+    }
   },
 };

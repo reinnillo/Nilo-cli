@@ -12,6 +12,7 @@ import { clearView, openView, registerView, viewRegistryPath } from "#runtime/vi
 import { SECURITY_HEADERS, startViewServer } from "#view/server";
 import { nextAction } from "#work/next";
 import { recordUsage } from "#runtime/usage-ledger";
+import { writeExternalRun } from "#agents/external-runs";
 
 /**
  * El servidor de la vista (S1, 18.1.0): sólo loopback, sólo GET, sólo para un
@@ -206,13 +207,14 @@ test("/api/usage da el detalle del consumo con cada filtro, rechaza uno inválid
   assert.equal(all.body.executions_total, 3);
   assert.deepEqual(all.body.executions[2].sources, { ledger: ".Nilo/runtime/metrics/usage.jsonl", delegation: ".Nilo/runtime/agents/delegations/D-1.json",
     external_run: null, code_run: null }, "una unit sin run de código no enlaza ningún run");
-  assert.equal(all.body.executions[1].sources.external_run, ".Nilo/runtime/external/ext-1/run.json");
+  assert.equal(all.body.executions[1].sources.external_run, null, "un run sin registro no enlaza ningún fichero");
   assert.deepEqual([all.body.executions[0].total, all.body.executions[0].unmeasured], [null, "el proveedor no informó su uso"], "sin medir no es cero");
 
   const by = async (query) => (await get(query)).body.executions.map((entry) => entry.provider);
   assert.deepEqual(await by("?provider=codex"), ["codex"]);
   assert.deepEqual(await by("?model=claude-opus-5-5"), ["claude"]);
   assert.deepEqual(await by("?initiative=otra"), ["gemini", "codex"]);
+  assert.deepEqual(await by("?role=developer"), ["claude"]);
   assert.deepEqual(await by("?since=2026-11-21T00:00:00.000Z"), ["gemini", "codex"]);
   assert.deepEqual(await by("?until=2026-11-21T00:00:00.000Z"), ["claude"]);
   assert.deepEqual(await by("?limit=1"), ["gemini"]);
@@ -225,4 +227,24 @@ test("/api/usage da el detalle del consumo con cada filtro, rechaza uno inválid
     assert.equal(rejected.body.error.code, "VIEW-USAGE-FILTER", query);
   }
   for (const method of ["POST", "PUT", "DELETE"]) assert.equal((await call(port, "/api/usage", { method })).status, 405, method);
+});
+
+test("del detalle de una ejecución se llega al fichero de su run externo, que la vista sirve (V3, 22.2.0)", async (t) => {
+  const { root, port } = await served(t);
+  await writeExternalRun(root, { schema_version: "1.0.0", run_id: "ext-v3-aaaaaa", provider: "codex", initiative_id: "otra", access: "write", status: "COMPLETED",
+    started_at: "2026-11-20T10:00:00.000Z", finished_at: "2026-11-20T10:05:00.000Z", out: ".Nilo/runtime/external/ext-v3-aaaaaa/out", produced: [], timeout_minutes: 30, delivered_at: null });
+  await mkdir(join(root, ".Nilo", "runtime", "external", "ext-v3-aaaaaa", "out"), { recursive: true });
+  await writeFile(join(root, ".Nilo", "runtime", "external", "ext-v3-aaaaaa", "out", "informe.md"), "# salida del agente");
+  await recordUsage(root, { source: "external-run", provider: "codex", model: "gpt-5.5", run_id: "ext-v3-aaaaaa", initiative: "otra", role: "developer",
+    tokens: { input: 1, output: 2, cache_read: 0, cache_write: 0, reasoning: 0 } });
+  const detail = JSON.parse((await call(port, "/api/usage?provider=codex&role=developer")).body);
+  const [execution] = detail.executions;
+  assert.equal(execution.sources.external_run, ".Nilo/runtime/external/ext-v3-aaaaaa/run.json");
+  for (const path of [execution.sources.external_run, execution.sources.ledger]) {
+    const answer = await call(port, `/api/file?path=${encodeURIComponent(path)}`);
+    assert.equal(answer.status, 200, path);
+  }
+  const listed = JSON.parse((await call(port, "/api/files")).body).map((file) => file.path);
+  assert.ok(listed.includes(".Nilo/runtime/external/ext-v3-aaaaaa/run.json"));
+  assert.ok(!listed.some((path) => path.includes("/out/")), "lo que produjo el agente no es estado de Nilo y no se lista");
 });
