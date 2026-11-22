@@ -1,6 +1,7 @@
 import { resolveProject } from "#core/paths";
 import { MACHINE_DEFAULTS, MACHINE_TYPES, assertAttended, machinePaths, parseAccount, readMachine, removeMachine, sameRoot, wakeSwitch, writeMachine } from "#autonomy/machine";
 import { autonomyTimer, installTimer, systemRun, timerInstalled, uninstallTimer } from "#autonomy/timer";
+import { autonomyWindow } from "#autonomy/window";
 
 /**
  * `nilo autonomy:install|uninstall|status` (M1, 21.6.0): registrar un proyecto
@@ -58,16 +59,17 @@ export async function uninstallAutonomy({ project = ".", env = process.env, plat
   return { status: "uninstalled", timer: { kind: timer.kind, removed: timer.files.map((file) => file.path), commands } };
 }
 
-/** Lo que hay en la máquina: su tipo, sus proyectos con su cuenta, el timer y el apagado de administrador. */
-export async function autonomyStatus({ env = process.env, platform = process.platform, home, run = systemRun } = {}) {
+/** Lo que hay en la máquina: su tipo, sus proyectos con su cuenta, el timer, el apagado de administrador y el periodo de activación. */
+export async function autonomyStatus({ env = process.env, platform = process.platform, home, run = systemRun, now = new Date() } = {}) {
   const machine = await readMachine(env);
   const switched = await wakeSwitch(env);
+  const window = await autonomyWindow({ env, now });
   if (!machine) {
-    return { installed: false, ...(switched.disabled ? { disabled: switched } : {}),
+    return { installed: false, window, ...(switched.disabled ? { disabled: switched } : {}),
       install: "nilo autonomy:install --type server|pc --account PROVEEDOR:CUENTA --project PATH" };
   }
   const timer = timerFor(machine, { env, platform, home });
-  return { installed: true, type: machine.type, projects: machine.projects.map(({ root, account }) => ({ root, account })),
+  return { installed: true, window, type: machine.type, projects: machine.projects.map(({ root, account }) => ({ root, account })),
     timer: { kind: timer.kind, installed: await timerInstalled(timer, { run }), interval_minutes: machine.interval_minutes },
     limits: { max_session_minutes: machine.max_session_minutes, ...(machine.type === "pc" ? { idle_minutes: machine.idle_minutes } : {}) },
     ...(switched.disabled ? { disabled: { ...switched, why: "el apagado de administrador está puesto: wake no lanza nada" } } : {}) };

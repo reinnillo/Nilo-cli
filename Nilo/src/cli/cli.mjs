@@ -23,6 +23,7 @@ import { openInBrowser } from "#view/browser";
 import { clearView, openView, registerView } from "#runtime/view-registry";
 import { configureAutonomy } from "#agents/relay-state";
 import { autonomyStatus, installAutonomy, uninstallAutonomy } from "#autonomy/autonomy";
+import { activateAutonomy, deactivateAutonomy } from "#autonomy/window";
 import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { trackSubagent } from "#runtime/live-subagents";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
@@ -122,8 +123,17 @@ Uso:
     o en NILO_HOME/autonomy.env la apaga por encima de todo.
   nilo autonomy:uninstall [--project PATH]
     Quita el proyecto del registro; sin proyectos, quita tambien el timer y el registro.
+  nilo autonomy:on AAAA-MM-DD HH:MM AAAA-MM-DD HH:MM
+    Activa la autonomia por un unico periodo, con dia y hora de inicio y de final en hora local de la maquina
+    (los cuatro obligatorios: sin final no se activa). Fuera de el, nilo wake no lanza nada. Un inicio pasado activa
+    ya; un on nuevo reemplaza al anterior. Confirma el periodo interpretado con su zona y su duracion. Se niega en
+    una sesion desatendida.
+  nilo autonomy:off
+    Apaga la autonomia en el acto: el final del periodo pasa a ser ahora y la sesion desatendida en curso termina en
+    el siguiente latido de su supervisor. Se niega en una sesion desatendida.
   nilo autonomy:status
-    La maquina: su tipo, sus proyectos con su cuenta, el timer y el apagado de administrador.
+    La maquina: su tipo, sus proyectos con su cuenta, el timer, el apagado de administrador y el periodo de
+    activacion (si esta activa, cuanto falta para que empiece o acabe, en hora local con su zona).
   nilo owner:show [--project PATH]
     Perfil efectivo del propietario: usuario (~/.nilo/OWNER.md, o NILO_HOME) fusionado con el del
     proyecto (.Nilo/OWNER.md), su estado (absent|empty|confirmed|drift), identidad, contacto y redes.
@@ -587,6 +597,9 @@ const BOOLEAN_FLAGS = Object.freeze({
  */
 const POSITIONAL_COMMANDS = new Set(["guide"]);
 
+/** Comandos que reciben varios argumentos sin flag, en orden: el periodo de autonomy:on (M2, 21.6.0). */
+const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on"]);
+
 /**
  * Sobre qué proyecto trabaja un comando (P1, 12.2.0): la instalación de Nilo que
  * contiene `--project` (por defecto, el cwd), resuelta aquí una sola vez. Los que
@@ -598,7 +611,7 @@ const POSITIONAL_COMMANDS = new Set(["guide"]);
  */
 const INSTALLING = new Set(["init", "mount"]);
 const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "owner:show", "owner:set", "git:credential",
-  "git:identity:guard", "upgrade:verify", "autonomy:status"]);
+  "git:identity:guard", "upgrade:verify", "autonomy:status", "autonomy:on", "autonomy:off"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
 
 async function commandProject(command, project) {
@@ -891,6 +904,7 @@ function parseArgs(args) {
     else if (arg === "--budget") options.budget = Number(args[++index]);
     else if (arg === "--account") options.account = args[++index];
     else if (POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--") && options.positional === undefined) options.positional = arg;
+    else if (MULTI_POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--")) (options.positionals ??= []).push(arg);
     else throw new Error(`Argumento desconocido: ${arg}`);
   }
   return { command, options };
@@ -1260,6 +1274,8 @@ export async function runCli(args) {
   if (command === "autonomy:install") { printJson(await installAutonomy({ project: options.project, type: options.type, account: options.account })); return; }
   if (command === "autonomy:uninstall") { printJson(await uninstallAutonomy({ project: options.project })); return; }
   if (command === "autonomy:status") { printJson(await autonomyStatus()); return; }
+  if (command === "autonomy:on") { printJson(await activateAutonomy({ positionals: options.positionals ?? [] })); return; }
+  if (command === "autonomy:off") { printJson(await deactivateAutonomy()); return; }
   if (command === "agents:autonomy") {
     printJson(await configureAutonomy({ project: options.project, enabled: options.on ? true : options.off ? false : undefined,
       presenceMinutes: options.presenceMinutes }));
