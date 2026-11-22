@@ -2,6 +2,7 @@ import { sameRoot } from "#autonomy/machine";
 import { autonomyWindow } from "#autonomy/window";
 import { wakeRuns } from "#autonomy/wake-records";
 import { listUnattended, writeUnattended } from "#autonomy/unattended-store";
+import { projectInspectionStatus } from "#autonomy/inspection-schedule";
 
 /**
  * Lo que pasó sin el propietario (A1, 21.6.0): los despertares desde su última
@@ -42,6 +43,7 @@ export async function autonomyReport(root, since, { env = process.env, now = new
   }
   const sessions = (await listUnattended(root)).filter((session) => !since || Date.parse(session.started_at) >= Date.parse(since));
   return { window: { state: window.state, active: window.active, ...(window.starts_at ? { starts_at: window.starts_at, ends_at: window.ends_at } : {}), why: window.why },
+    inspection: await projectInspectionStatus(root, { env, now }),
     wakes: { total: launched.length + failed.length + Object.values(skipped).reduce((sum, count) => sum + count, 0), launched, failed, skipped },
     unattended: sessions.map(unattendedSummary) };
 }

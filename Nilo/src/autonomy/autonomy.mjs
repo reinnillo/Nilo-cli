@@ -1,8 +1,9 @@
 import { resolveProject } from "#core/paths";
-import { MACHINE_DEFAULTS, MACHINE_TYPES, assertAttended, assertTokenDate, machinePaths, parseAccount, readMachine, removeMachine, sameRoot, tokenExpiry, wakeSwitch, writeMachine } from "#autonomy/machine";
+import { MACHINE_DEFAULTS, MACHINE_TYPES, assertAttended, assertTokenDate, inspectionOf, machinePaths, parseAccount, readMachine, removeMachine, sameRoot, tokenExpiry, wakeSwitch, writeMachine } from "#autonomy/machine";
 import { autonomyTimer, installTimer, systemRun, timerInstalled, uninstallTimer } from "#autonomy/timer";
 import { autonomyWindow } from "#autonomy/window";
 import { liveUnattended } from "#autonomy/unattended-store";
+import { describeInspection } from "#autonomy/inspection-schedule";
 
 /**
  * `nilo autonomy:install|uninstall|status` (M1, 21.6.0): registrar un proyecto
@@ -28,7 +29,9 @@ export async function installAutonomy({ project = ".", type, account, tokenCreat
   const previous = current?.projects.find((entry) => sameRoot(entry.root, root));
   // La fecha del token de la cuenta, no el token (Q2): con ella se avisa antes de que caduque.
   const accounts = { ...(current?.accounts ?? {}), ...(tokenCreated === undefined ? {} : { [key]: { ...(current?.accounts?.[key] ?? {}), token_created_at: assertTokenDate(tokenCreated) } }) };
-  const machine = { ...(current ?? {}), type: machineType, accounts, projects: [...projects, { root, account: key, registered_at: previous?.registered_at ?? now.toISOString() }] };
+  const machine = { ...(current ?? {}), type: machineType, accounts, projects: [...projects, { root, account: key, registered_at: previous?.registered_at ?? now.toISOString(),
+    // Reinstalar conserva la inspección que eligió el propietario; instalar no la enciende (E1, 21.7.0).
+    ...(previous?.inspect ? { inspect: previous.inspect } : {}) }] };
   delete machine.updated_at;
   await writeMachine(machine, env);
   const timer = timerFor(machine, { env, platform, home });
@@ -73,13 +76,45 @@ export async function autonomyStatus({ env = process.env, platform = process.pla
   }
   const timer = timerFor(machine, { env, platform, home });
   const projects = [];
-  for (const { root, account } of machine.projects) {
+  for (const project of machine.projects) {
+    const { root, account } = project;
     const live = await liveUnattended(root, { now: now.getTime() });
     const token = tokenExpiry(machine, account, now);
-    projects.push({ root, account, ...(token ? { token } : {}), ...(live ? { unattended: { session_id: live.session_id, started_at: live.started_at, heartbeat_at: live.heartbeat_at } } : {}) });
+    projects.push({ root, account, inspection: describeInspection(project, window), ...(token ? { token } : {}), ...(live ? { unattended: { session_id: live.session_id, started_at: live.started_at, heartbeat_at: live.heartbeat_at } } : {}) });
   }
   return { installed: true, window, type: machine.type, projects,
     timer: { kind: timer.kind, installed: await timerInstalled(timer, { run }), interval_minutes: machine.interval_minutes },
     limits: { max_session_minutes: machine.max_session_minutes, ...(machine.type === "pc" ? { idle_minutes: machine.idle_minutes } : {}) },
     ...(switched.disabled ? { disabled: { ...switched, why: "el apagado de administrador está puesto: wake no lanza nada" } } : {}) };
+}
+
+/**
+ * `nilo autonomy:inspect:on|off [--project PATH]` (E1, 21.7.0): enciende o apaga
+ * la inspección diaria de un proyecto registrado. Activar la autonomía no la
+ * enciende: el periodo dice cuándo puede trabajar lo desatendido y esto, si en
+ * este proyecto se inspecciona. Apagarla no borra lo que ya creó (sus hallazgos
+ * y la initiative de mantenimiento): eso es trabajo como cualquier otro.
+ */
+export async function setInspection({ project = ".", enabled, env = process.env, now = new Date() } = {}) {
+  if (typeof enabled !== "boolean") throw new Error("AUTONOMY-INSPECT-INVALID: la inspección se enciende (on) o se apaga (off)");
+  assertAttended(env, `${enabled ? "encender" : "apagar"} la inspección`);
+  const root = await resolveProject(project);
+  const current = await readMachine(env);
+  const entry = current?.projects.find((candidate) => sameRoot(candidate.root, root));
+  if (!entry) {
+    throw new Error(`AUTONOMY-NOT-REGISTERED: ${root} no está registrado en esta máquina; regístralo antes con `
+      + `nilo autonomy:install --type server|pc --account PROVEEDOR:CUENTA --project ${root}`);
+  }
+  const before = inspectionOf(entry);
+  const changed = before.enabled !== enabled;
+  const inspect = { enabled, changed_at: !changed && before.changed_at ? before.changed_at : now.toISOString() };
+  const machine = { ...current, projects: current.projects.map((candidate) => (candidate === entry ? { ...candidate, inspect } : candidate)) };
+  delete machine.updated_at;
+  await writeMachine(machine, env);
+  const window = await autonomyWindow({ env, now });
+  const described = describeInspection({ ...entry, inspect }, window);
+  return { status: enabled ? "on" : "off", project: root, changed, inspection: described,
+    why: enabled ? described.why
+      : "apagada: wake no la lanza y la sesión de inspección en curso termina en el siguiente latido de su supervisor; "
+        + "los hallazgos y la initiative de mantenimiento ya creados se quedan" };
 }

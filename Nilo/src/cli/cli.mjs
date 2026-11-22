@@ -22,7 +22,7 @@ import { exportView } from "#view/export";
 import { openInBrowser } from "#view/browser";
 import { clearView, openView, registerView } from "#runtime/view-registry";
 import { configureAutonomy } from "#agents/relay-state";
-import { autonomyStatus, installAutonomy, uninstallAutonomy } from "#autonomy/autonomy";
+import { autonomyStatus, installAutonomy, setInspection, uninstallAutonomy } from "#autonomy/autonomy";
 import { activateAutonomy, deactivateAutonomy } from "#autonomy/window";
 import { wakeRuns } from "#autonomy/wake-records";
 import { runWake } from "#autonomy/wake";
@@ -130,6 +130,14 @@ Uso:
     uso del plan: Claude Code no lo expone a un proceso; la reserva del propietario es el periodo de activacion.
   nilo autonomy:uninstall [--project PATH]
     Quita el proyecto del registro; sin proyectos, quita tambien el timer y el registro.
+  nilo autonomy:inspect:on [--project PATH]
+    Enciende la inspeccion diaria del proyecto registrado (apagada por defecto y al instalar; reinstalar conserva lo
+    elegido). Solo corre dentro del periodo de autonomy:on: si esta cerrado, lo dice y espera. Activar la autonomia no
+    la enciende. Un proyecto sin registrar es un error. Se niega en una sesion desatendida.
+  nilo autonomy:inspect:off [--project PATH]
+    Apaga la inspeccion diaria del proyecto: wake no la lanza y la sesion de inspeccion en curso termina en el
+    siguiente latido de su supervisor. Los hallazgos y la initiative de mantenimiento ya creados se quedan. Se niega
+    en una sesion desatendida.
   nilo autonomy:on AAAA-MM-DD HH:MM AAAA-MM-DD HH:MM
     Activa la autonomia por un unico periodo, con dia y hora de inicio y de final en hora local de la maquina
     (los cuatro obligatorios: sin final no se activa). Fuera de el, nilo wake no lanza nada. Un inicio pasado activa
@@ -156,8 +164,9 @@ Uso:
     Los despertares de nilo wake, del mas reciente al mas antiguo (los 20 ultimos sin --since): su resultado
     (skipped, launched o failed), el motivo de cada proyecto y la sesion desatendida que lanzo.
   nilo autonomy:status
-    La maquina: su tipo, sus proyectos con su cuenta, el timer, el apagado de administrador y el periodo de
-    activacion (si esta activa, cuanto falta para que empiece o acabe, en hora local con su zona).
+    La maquina: su tipo, sus proyectos con su cuenta y su inspeccion (encendida o no, y si espera a un periodo
+    activo), el timer, el apagado de administrador y el periodo de activacion (si esta activa, cuanto falta para que
+    empiece o acabe, en hora local con su zona).
   nilo owner:show [--project PATH]
     Perfil efectivo del propietario: usuario (~/.nilo/OWNER.md, o NILO_HOME) fusionado con el del
     proyecto (.Nilo/OWNER.md), su estado (absent|empty|confirmed|drift), identidad, contacto y redes.
@@ -1299,6 +1308,9 @@ export async function runCli(args) {
   }
   if (command === "autonomy:install") { printJson(await installAutonomy({ project: options.project, type: options.type, account: options.account, tokenCreated: options.tokenCreated })); return; }
   if (command === "autonomy:uninstall") { printJson(await uninstallAutonomy({ project: options.project })); return; }
+  if (command === "autonomy:inspect:on" || command === "autonomy:inspect:off") {
+    printJson(await setInspection({ project: options.project, enabled: command === "autonomy:inspect:on" })); return;
+  }
   if (command === "autonomy:status") { printJson(await autonomyStatus()); return; }
   if (command === "autonomy:on") { printJson(await activateAutonomy({ positionals: options.positionals ?? [] })); return; }
   if (command === "autonomy:off") { printJson(await deactivateAutonomy()); return; }

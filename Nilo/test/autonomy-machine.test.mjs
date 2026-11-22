@@ -4,8 +4,8 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { exists, resolveProject } from "#core/paths";
-import { autonomyStatus, installAutonomy, uninstallAutonomy } from "#autonomy/autonomy";
-import { machinePaths, machineProblems, parseAccount, readMachine, wakeSwitch } from "#autonomy/machine";
+import { autonomyStatus, installAutonomy, setInspection, uninstallAutonomy } from "#autonomy/autonomy";
+import { UNATTENDED_ENV, assertInspectionAllowed, machinePaths, machineProblems, parseAccount, projectInspection, readMachine, wakeSwitch } from "#autonomy/machine";
 import { autonomyTimer } from "#autonomy/timer";
 import { providerAccount } from "#agents/external-providers";
 
@@ -144,4 +144,50 @@ test("el token de una cuenta avisa desde 30 días antes de su año y no antes, e
   assert.match(check.detail, /caduca el .* \(en \d+ días\): genera otro con claude setup-token/);
   const report = await absenceReport({ project: data.projects[0] });
   assert.equal(report.token_warnings[0].account, "claude:cuenta-a");
+});
+
+test("la inspección la enciende y la apaga el propietario por proyecto: apagada sin campo y al instalar, reinstalar la conserva, se niega sin registro y en una sesión desatendida (E1, 21.7.0)", async (t) => {
+  const { env, projects: [uno, dos], home, run } = await machineFixture(t);
+  const install = (project) => installAutonomy({ project, type: "server", account: "claude:default", env, platform: "linux", home, run });
+  const now = new Date("2026-11-22T12:00:00.000Z");
+  await assert.rejects(setInspection({ project: uno, enabled: true, env, now }), /AUTONOMY-NOT-REGISTERED: .*nilo autonomy:install/);
+  await install(uno);
+  assert.equal((await readMachine(env)).projects[0].inspect, undefined, "instalar no la enciende");
+  assert.deepEqual(await projectInspection(uno, env), { registered: true, enabled: false, changed_at: null });
+  assert.deepEqual(await projectInspection(dos, env), { registered: false, enabled: false, changed_at: null });
+
+  const on = await setInspection({ project: uno, enabled: true, env, now });
+  assert.equal(on.status, "on");
+  assert.equal(on.changed, true);
+  assert.match(on.why, /espera a un periodo activo/, "con el periodo cerrado dice que espera a autonomy:on");
+  assert.deepEqual(await projectInspection(uno, env), { registered: true, enabled: true, changed_at: now.toISOString() });
+  await install(uno);
+  assert.equal((await projectInspection(uno, env)).enabled, true, "reinstalar conserva lo que eligió el propietario");
+  await install(dos);
+  assert.equal((await projectInspection(dos, env)).enabled, false, "encender uno no enciende otro");
+
+  const status = await autonomyStatus({ env, platform: "linux", home, run, now });
+  assert.deepEqual(status.projects.map((project) => [project.root, project.inspection.enabled]), [[uno, true], [dos, false]]);
+  assert.equal(status.projects[0].inspection.waiting, true);
+
+  const unattended = { ...env, [UNATTENDED_ENV]: "unattended-1" };
+  await assert.rejects(setInspection({ project: uno, enabled: false, env: unattended, now }), /AUTONOMY-UNATTENDED-FORBIDDEN/);
+  await assert.rejects(setInspection({ project: dos, enabled: true, env: unattended, now }), /AUTONOMY-UNATTENDED-FORBIDDEN/);
+  await assert.rejects(assertInspectionAllowed(dos, unattended, "inspeccionar"), /INSPECT-OFF/);
+  assert.equal((await assertInspectionAllowed(uno, unattended, "inspeccionar")).enabled, true);
+  assert.equal(await assertInspectionAllowed(dos, env, "inspeccionar"), null, "a mano el propietario inspecciona siempre");
+
+  const off = await setInspection({ project: uno, enabled: false, env, now: new Date("2026-11-23T08:00:00.000Z") });
+  assert.equal(off.status, "off");
+  assert.match(off.why, /se quedan/);
+  assert.deepEqual(await projectInspection(uno, env), { registered: true, enabled: false, changed_at: "2026-11-23T08:00:00.000Z" });
+});
+
+test("un machine.json de 21.6.0 sin inspect sigue siendo válido y uno con inspect mal formado se rechaza (E1, 21.7.0)", () => {
+  const base = { type: "server", projects: [{ root: "/srv/a", account: "claude:default" }] };
+  assert.deepEqual(machineProblems(base), []);
+  assert.deepEqual(machineProblems({ ...base, projects: [{ ...base.projects[0], inspect: { enabled: true, changed_at: "2026-11-22T12:00:00.000Z" } }] }), []);
+  for (const inspect of [true, { enabled: "si", changed_at: "2026-11-22T12:00:00.000Z" }, { enabled: true }, { enabled: false, changed_at: "ayer" }, []]) {
+    assert.match(machineProblems({ ...base, projects: [{ ...base.projects[0], inspect }] }).join(";"), /projects\[0\]\.inspect/);
+  }
 });

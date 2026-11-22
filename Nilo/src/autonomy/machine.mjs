@@ -74,6 +74,11 @@ export function machineProblems(value) {
   for (const [index, project] of (Array.isArray(value.projects) ? value.projects : []).entries()) {
     if (typeof project?.root !== "string" || !project.root) problems.push(`projects[${index}].root es la ruta del proyecto`);
     try { parseAccount(project?.account); } catch (error) { problems.push(`projects[${index}].account: ${error.message}`); }
+    // Opcional (E1, 21.7.0): un registro de 21.6.0 no lo lleva y se lee con la inspección apagada.
+    if (project?.inspect !== undefined && !(project.inspect && typeof project.inspect === "object" && !Array.isArray(project.inspect)
+      && typeof project.inspect.enabled === "boolean" && Number.isFinite(Date.parse(project.inspect.changed_at)))) {
+      problems.push(`projects[${index}].inspect es { enabled: true|false, changed_at: instante ISO }`);
+    }
   }
   const roots = (value.projects ?? []).map((project) => comparable(project?.root ?? ""));
   if (new Set(roots).size !== roots.length) problems.push("projects repite un proyecto");
@@ -116,6 +121,37 @@ export async function removeMachine(env = process.env) {
 export async function machineProject(root, env = process.env) {
   const machine = await readMachine(env).catch(() => null);
   return machine?.projects.find((project) => sameRoot(project.root, root)) ?? null;
+}
+
+/**
+ * ¿Se inspecciona este proyecto? (E1, 21.7.0). Es la única respuesta: la leen
+ * `wake`, `nilo inspect`, la capa con modelo, el supervisor y el parte.
+ *
+ * Activar la autonomía decide el «cuándo» (el periodo de M2); que se inspeccione
+ * un proyecto es otra decisión, del «qué», que el propietario toma proyecto a
+ * proyecto. Vive en el registro de la máquina, en `NILO_HOME`, que el agente no
+ * escribe: una sesión desatendida no puede encender su propia inspección. Sin
+ * el campo, o sin registro, está apagada.
+ */
+export const inspectionOf = (project) => ({ enabled: project?.inspect?.enabled === true, changed_at: project?.inspect?.changed_at ?? null });
+
+export async function projectInspection(root, env = process.env) {
+  const project = await machineProject(root, env);
+  return { registered: Boolean(project), ...inspectionOf(project) };
+}
+
+/**
+ * Lo que una sesión desatendida no hace con la inspección del proyecto apagada:
+ * inspeccionar. El propietario, a mano, sí: la capa sin modelo no gasta tokens.
+ */
+export async function assertInspectionAllowed(root, env, action) {
+  if (!env?.[UNATTENDED_ENV]) return null;
+  const inspection = await projectInspection(root, env);
+  if (!inspection.enabled) {
+    throw new Error(`INSPECT-OFF: ${action} no corre en una sesión desatendida (${env[UNATTENDED_ENV]}) con la inspección de ${root} apagada; `
+      + "la enciende el propietario con nilo autonomy:inspect:on");
+  }
+  return inspection;
 }
 
 /**
