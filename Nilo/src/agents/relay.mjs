@@ -4,7 +4,7 @@ import { exists, resolveProject } from "#core/paths";
 import { nextAction } from "#work/next";
 import { listWorkItems } from "#work/work-items";
 import { listHumanGates } from "#work/human-gate";
-import { autonomySettings, lastPresence, readPresence, recordPresence, relayPaths } from "#agents/relay-state";
+import { autonomySettings, lastPresence, ownerPresence, readPresence, recordPresence, relayPaths, takeLease } from "#agents/relay-state";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { autonomyWindow } from "#autonomy/window";
 
@@ -98,8 +98,12 @@ async function continueSession(root, input, payload) {
 export async function evaluateTurnEnd({ root, input, env = process.env }) {
   if (!input.session_id || pendingWork(input)) return {};
   if (!(await autonomySettings(root)).enabled) return {};
+  const unattended = env[UNATTENDED_ENV] || null;
   // Una sesión desatendida no sigue fuera de su periodo de activación (W2, 21.6.0): termina y su supervisor la cierra.
-  if (env[UNATTENDED_ENV] && !(await autonomyWindow({ env })).active) return {};
+  if (unattended && !(await autonomyWindow({ env })).active) return {};
+  // El fin de turno renueva el lease (W3); una desatendida que ya no lo tiene, o con el propietario presente, le cede el mando.
+  const lease = await takeLease(root, input.session_id, { unattended });
+  if (unattended && (!lease.held || (await ownerPresence(root)).present)) return {};
   const payload = await nextAction({ project: root, sessionId: input.session_id, transcriptPath: input.transcript_path });
   return executableStep(payload).ok ? continueSession(root, input, payload) : {};
 }
@@ -133,7 +137,11 @@ export async function autonomyHook({ project = ".", input = {}, env = process.en
   const event = input.hook_event_name;
   if (event === "UserPromptSubmit") {
     // La prompt de una sesión desatendida es la de `wake`, no un mensaje del propietario (W2, 21.6.0): no es presencia.
-    if (!env[UNATTENDED_ENV]) await recordPresence(root, input.session_id, { snapshot: await stateSnapshot(root) });
+    if (!env[UNATTENDED_ENV]) {
+      await recordPresence(root, input.session_id, { snapshot: await stateSnapshot(root) });
+      // El propietario toma el mando de su sesión (W3, 21.6.0): si una desatendida lo tenía, cede.
+      await takeLease(root, input.session_id);
+    }
     return {};
   }
   if (event === "Stop") return evaluateTurnEnd({ root, input, env });

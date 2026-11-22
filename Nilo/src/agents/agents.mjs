@@ -23,6 +23,7 @@ import { RISK_LEVELS } from "#work/unit-definition";
 import { executionRulesLine } from "#agents/briefs";
 import { describeLive, heavyModel, opusCapacity } from "#agents/opus-cap";
 import { UNATTENDED_ENV } from "#autonomy/machine";
+import { takeLease } from "#agents/relay-state";
 
 export const AGENT_ROLES = ROLE_IDS;
 
@@ -152,6 +153,8 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   if (!PROVIDER_IDS.includes(host)) throw new Error(`--host debe ser ${PROVIDER_IDS.join(" o ")}`);
   if ((input.hook_event_name ?? "SessionStart") !== "SessionStart" || !input.session_id) return {};
   const session = await openOrchestratorSession({ project, provider: host, sessionId: String(input.session_id), unattended: env[UNATTENDED_ENV] || null });
+  // La sesión que se abre toma el mando del proyecto (W3, 21.6.0); una desatendida no se lo quita a nadie vivo.
+  await takeLease(session.project ?? await resolveProject(project), session.session_id, { unattended: env[UNATTENDED_ENV] || null });
   // La sesión queda en el entorno de los comandos que siguen (E3, 20.1.0) para que
   // un error la nombre. No da autoridad: el entorno llega también a la Bash de
   // los subagentes y nada en él los distingue; la autoridad sigue en el flag.

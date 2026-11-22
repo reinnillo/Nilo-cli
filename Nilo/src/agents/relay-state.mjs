@@ -84,3 +84,50 @@ export async function ownerPresence(root, { now = new Date() } = {}) {
   const age = last ? now.getTime() - Date.parse(last.last_prompt_at) : null;
   return { present: age !== null && age >= 0 && age < minutes * 60_000, last_prompt_at: last?.last_prompt_at ?? null, session_id: last?.session_id ?? null, presence_minutes: minutes };
 }
+
+/**
+ * Una sola sesión al mando de un proyecto (W3, 21.6.0): un lease con caducidad
+ * en `.Nilo/runtime/relay/lease.json`. Lo toma la sesión del orchestrator al
+ * abrirse y lo renuevan sus hooks (cada mensaje del propietario, cada fin de
+ * turno). `wake` no lanza mientras haya uno vivo. Si el propietario entra en
+ * otra sesión, el lease pasa a la suya: él gana, y la desatendida deja de
+ * empujar. Uno caducado no retiene a nadie: tiene un final, a diferencia de
+ * esperar a que el agente esté libre, que puede no llegar nunca.
+ */
+export const LEASE_MINUTES = 30;
+
+const leasePath = (root) => join(relayPaths(root).directory, "lease.json");
+
+export async function readLease(root) {
+  const path = leasePath(root);
+  return (await exists(path)) ? readJson(path).catch(() => null) : null;
+}
+
+/** El lease vivo, o null si no hay o caducó. */
+export async function liveLease(root, { now = new Date() } = {}) {
+  const lease = await readLease(root);
+  return lease && Date.parse(lease.expires_at) > now.getTime() ? lease : null;
+}
+
+/**
+ * Toma o renueva el lease para una sesión. Una sesión del propietario lo toma
+ * aunque otra lo tenga; una desatendida no se lo quita a nadie vivo. Devuelve
+ * si quedó en sus manos y, si no, quién lo tiene.
+ */
+export async function takeLease(root, sessionId, { unattended = null, now = new Date() } = {}) {
+  if (!sessionId) return { held: false, holder: null };
+  const current = await liveLease(root, { now });
+  if (current && current.holder !== sessionId && unattended) return { held: false, holder: current.holder, unattended: current.unattended ?? null };
+  const lease = { holder: sessionId, unattended, taken_at: current?.holder === sessionId ? current.taken_at : now.toISOString(),
+    renewed_at: now.toISOString(), expires_at: new Date(now.getTime() + LEASE_MINUTES * 60_000).toISOString(),
+    ...(current && current.holder !== sessionId ? { took_from: current.holder } : {}) };
+  await mkdir(relayPaths(root).directory, { recursive: true });
+  await writeJsonAtomic(leasePath(root), lease);
+  return { held: true, holder: sessionId, ...(lease.took_from ? { took_from: lease.took_from } : {}) };
+}
+
+/** La sesión desatendida que termina suelta su lease, para que el siguiente despertar no espere a que caduque. */
+export async function releaseUnattendedLease(root, unattended) {
+  const lease = await readLease(root);
+  if (lease?.unattended && lease.unattended === unattended) await writeJsonAtomic(leasePath(root), { ...lease, expires_at: new Date().toISOString(), released: true });
+}

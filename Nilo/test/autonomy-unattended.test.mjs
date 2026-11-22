@@ -13,7 +13,7 @@ import { runWake } from "#autonomy/wake";
 import { wakeRuns } from "#autonomy/wake-records";
 import { WAKE_PROMPT, launchUnattended, listUnattended, readUnattended, superviseUnattended } from "#autonomy/unattended";
 import { autonomyHook, evaluateTurnEnd } from "#agents/relay";
-import { readPresence } from "#agents/relay-state";
+import { readLease, readPresence } from "#agents/relay-state";
 import { sessionHook } from "#agents/agents";
 import { agentPaths } from "#agents/delegation-store";
 import { addAuthorizedWorkItem, asExistingInstallation } from "./support/planning.mjs";
@@ -129,4 +129,48 @@ test("por la CLI: el supervisor desacoplado (unattended:supervise --run) corre l
   }
   assert.equal(current.status, "COMPLETED");
   assert.notEqual(current.runner.pid, process.pid, "lo cerró su propio supervisor, no este proceso");
+});
+
+test("una sola sesión al mando: con un lease vivo o el propietario presente wake no lanza, y un lease caducado no retiene (W3)", async (t) => {
+  const data = await setup(t);
+  const wake = () => runWake({ env: data.env, launch: data.launch, probe: () => ({ idle_minutes: 60, on_ac: true }) });
+  // La sesión interactiva del propietario se abre: toma el mando.
+  await sessionHook({ project: data.root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "S-owner" }, env: data.env });
+  const held = await wake();
+  assert.deepEqual(held.projects.map((entry) => entry.reason), ["lease"]);
+  assert.match(held.projects[0].why, /S-owner tiene el mando hasta/);
+  // Su lease caduca sin renovarse: ya no retiene.
+  const lease = await readLease(data.root);
+  await writeFile(join(data.root, ".Nilo", "runtime", "relay", "lease.json"), JSON.stringify({ ...lease, expires_at: new Date(Date.now() - 1_000).toISOString() }));
+  assert.deepEqual((await wake()).projects.map((entry) => entry.reason), ["launched"]);
+  // El propietario escribe: presencia y mando, y no se lanza.
+  await autonomyHook({ project: data.root, input: { hook_event_name: "UserPromptSubmit", session_id: "S-owner" }, env: data.env });
+  assert.deepEqual((await wake()).projects.map((entry) => entry.reason), ["lease"]);
+});
+
+test("la sesión desatendida cede al entrar el propietario: su supervisor la termina y su Stop deja de empujar (W3)", async (t) => {
+  const data = await setup(t);
+  const session = await data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine });
+  const unattendedEnv = { ...data.env, NILO_UNATTENDED: session.session_id };
+  await sessionHook({ project: data.root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "S-auto" }, env: unattendedEnv });
+  assert.equal((await readLease(data.root)).unattended, session.session_id, "la desatendida toma el mando al abrirse");
+  const running = superviseUnattended({ project: data.root, sessionId: session.session_id, env: { ...data.env, FAKE_CLI_SLEEP_MS: "20000" }, beatMs: 100 });
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  await autonomyHook({ project: data.root, input: { hook_event_name: "UserPromptSubmit", session_id: "S-owner" }, env: data.env });
+  assert.equal((await readLease(data.root)).holder, "S-owner", "el propietario gana el mando");
+  assert.deepEqual(await evaluateTurnEnd({ root: data.root, input: { session_id: "S-auto" }, env: unattendedEnv }), {}, "la desatendida deja de empujar");
+  const ended = await running;
+  assert.equal(ended.status, "INTERRUPTED");
+  assert.equal(ended.interrupted.by, "owner");
+  assert.equal((await readLease(data.root)).holder, "S-owner", "cerrarla no suelta el mando del propietario");
+});
+
+test("la desatendida que termina suelta su mando: el siguiente despertar no espera a que caduque (W3)", async (t) => {
+  const data = await setup(t);
+  const session = await data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine });
+  await sessionHook({ project: data.root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "S-auto" }, env: { ...data.env, NILO_UNATTENDED: session.session_id } });
+  await superviseUnattended({ project: data.root, sessionId: session.session_id, env: data.env, beatMs: 50 });
+  assert.equal((await readLease(data.root)).released, true);
+  const next = await runWake({ env: data.env, launch: data.launch, probe: () => ({ idle_minutes: 60, on_ac: true }) });
+  assert.deepEqual(next.projects.map((entry) => entry.reason), ["launched"]);
 });

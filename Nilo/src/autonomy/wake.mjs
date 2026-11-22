@@ -6,7 +6,7 @@ import { probeMachine } from "#autonomy/probe";
 import { newWakeId, writeWakeRecord } from "#autonomy/wake-records";
 import { describePause, providerPause } from "#agents/external-providers";
 import { EXTERNAL_AGENTS } from "#agents/external-agents";
-import { ownerPresence } from "#agents/relay-state";
+import { liveLease, ownerPresence } from "#agents/relay-state";
 import { executableStep } from "#agents/relay";
 import { nextAction } from "#work/next";
 
@@ -46,6 +46,10 @@ async function decideProject(machine, project, { now }) {
   const base = { root: project.root, account: project.account };
   const root = await containingProject(project.root).catch(() => null);
   if (!root || !sameRoot(root, project.root)) return { ...base, ...skip("missing", `${project.root} ya no es un proyecto de Nilo: quítalo con nilo autonomy:uninstall --project ${project.root}`) };
+  const lease = await liveLease(root, { now });
+  if (lease) {
+    return { ...base, ...skip("lease", `la sesión ${lease.holder}${lease.unattended ? ` (desatendida ${lease.unattended})` : ""} tiene el mando hasta ${lease.expires_at}`) };
+  }
   const presence = await ownerPresence(root, { now });
   if (presence.present) return { ...base, ...skip("owner-present", `el propietario escribió el ${presence.last_prompt_at}: él tiene el mando`) };
   const pause = await accountPause(machine, project.account, now);

@@ -7,7 +7,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { EXTERNAL_AGENTS, detachNilo, runCli, superviseProcess } from "#agents/external-agents";
 import { HEARTBEAT_MS, STALE_AFTER_MS } from "#agents/external-runs";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
-import { ownerPresence } from "#agents/relay-state";
+import { ownerPresence, releaseUnattendedLease } from "#agents/relay-state";
 import { UNATTENDED_ENV, accountEnvironmentPath, parseAccount, readEnvironmentFile } from "#autonomy/machine";
 import { autonomyWindow, windowRemainingMs } from "#autonomy/window";
 import { updateWakeProject } from "#autonomy/wake-records";
@@ -179,6 +179,7 @@ export async function closeUnattended(root, session, result, { env = process.env
     ...(ending.message ? { ending_message: ending.message } : {}), ...(ending.resets_at !== undefined ? { resets_at: ending.resets_at } : {}),
     ...(structured?.last_message ? { last_message: structured.last_message.slice(0, 4_000) } : {}) };
   await writeUnattended(root, finished);
+  await releaseUnattendedLease(root, session.session_id);
   if (session.wake_id) {
     await updateWakeProject(env, session.wake_id, root, { session: { session_id: session.session_id, status: finished.status, finished_at: finished.finished_at,
       ...(finished.interrupted ? { interrupted: finished.interrupted.by } : {}) } });
