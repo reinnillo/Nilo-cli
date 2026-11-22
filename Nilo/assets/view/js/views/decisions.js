@@ -27,7 +27,7 @@ function questionCard(question, entry, units) {
       ${commandBox(option.answer)}
     </li>`).join("");
   return `<article class="card question tone-waiting">
-    <div class="row"><span class="chip tone-waiting">${icon("question")}${esc(QUESTION_KIND[question.kind] ?? "Pregunta")}</span>
+    <div class="row"><span class="chip tone-waiting" data-pulse-key="${esc(`question:${entry.initiative_id}/${question.id}`)}">${icon("question")}${esc(QUESTION_KIND[question.kind] ?? "Pregunta")}</span>
       <span class="chip plain">${icon("clock")}${esc(NEEDED_BEFORE[question.needed_before] ?? question.needed_before)}</span>
       <span class="mono small muted">${esc(question.id)}</span><span class="spacer"></span><span class="muted small">${question.opened_at ? `abierta ${timeTag(question.opened_at)}` : ""}</span></div>
     <h3 class="question-head">${esc(question.header)}</h3>

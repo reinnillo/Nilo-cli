@@ -14,6 +14,8 @@ async function layer() {
     count: (node, from, to) => calls.push({ kind: "count", key: node.dataset.countKey, from, to }),
     grow: (node, from, to) => calls.push({ kind: "grow", key: node.dataset.barKey, from, to }),
     pop: (node) => calls.push({ kind: "pop", key: node.dataset.stateKey }),
+    pulse: (node) => calls.push({ kind: "pulse", node }),
+    stop: (node) => calls.push({ kind: "stop", node }),
   };
   const { micro } = await loadScripts(["dom.js", "micro.js"], ["micro"], { motion, compact: String });
   return { micro, calls };
@@ -55,6 +57,34 @@ test("las vistas declaran contadores, barras y chips con clave, y Agentes se rep
   assert.match(agents, /data-bar-key="delegation:/);
   assert.match(agents, /ticking: \(ctx\) => ctx\.view\.agents\.delegations\.some\(\(delegation\) => delegation\.status === "DISPATCHED"\)/);
   assert.match(work, /stateKey: `run:\$\{unit\.ref\}`/);
-  assert.match(main, /micro\.settle\(fresh\)/);
+  assert.match(main, /micro\.settle\(fresh, main\)/);
   assert.match(main, /route\(\)\.view\(\)\.ticking\?\.\(context\(\)\)/);
+});
+
+test("la pregunta pendiente late hasta que se responde: al llegar el aviso en vivo sin ella, el latido para (M4, 22.3.0)", async () => {
+  const { micro, calls } = await layer();
+  const main = h("main", {});
+  const question = () => h("article", {}, h("span", { class: "chip", "data-pulse-key": "question:I-1/Q-001" }, "Decisión"));
+  const pending = main.appendChild(question());
+  micro.settle([pending], main);
+  const chip = pending.children[0];
+  assert.deepEqual(calls.map((call) => [call.kind, call.node]), [["pulse", chip]]);
+  // Un repintado que la conserva no la vuelve a latir ni la para.
+  micro.settle([], main);
+  assert.equal(calls.length, 1);
+  // Se respondió: el siguiente aviso en vivo la quita de la página.
+  pending.remove();
+  const answered = main.appendChild(h("div", { class: "empty" }, "Nada espera tu respuesta"));
+  micro.settle([answered], main);
+  assert.deepEqual(calls.map((call) => [call.kind, call.node]), [["pulse", chip], ["stop", chip]]);
+});
+
+test("Actividad entra escalonada y lo de abajo aparece con el scroll; las preguntas pendientes declaran su latido (M4, 22.3.0)", async () => {
+  const read = (name) => readFile(new URL(`../assets/view/js/${name}`, import.meta.url), "utf8");
+  const [activity, decisions, main] = await Promise.all(["views/activity.js", "views/decisions.js", "main.js"].map(read));
+  assert.match(activity, /motion\.enter\(\[/);
+  assert.match(activity, /motion\.reveal\(rows\)/);
+  assert.match(decisions, /data-pulse-key="\$\{esc\(`question:/);
+  assert.match(main, /micro\.settle\(fresh, main\)/);
+  assert.match(main, /view\.enter \? view\.enter\(main, context\(\)\)/);
 });

@@ -107,8 +107,9 @@ function render({ changed = [] } = {}) {
   }
   if (!entered && searchTerm()) view.search?.(main, searchTerm());
   // Al cambiar de vista, su contenido entra escalonado; en vivo, destella sólo lo que entró en una sección que cambió (M2, 22.3.0).
-  micro.settle(fresh);
-  if (entered) motion.enter([...main.children], { stagger: true });
+  micro.settle(fresh, main);
+  // Una vista puede entrar a su manera (Actividad, escalonada y con el scroll); si no, sus secciones entran escalonadas.
+  if (entered) view.enter ? view.enter(main, context()) : motion.enter([...main.children], { stagger: true });
   else motion.flash(changedNodes(fresh, changed));
   mountedRoute = current.id;
   view.settled?.(main, context(), { fresh, entered });

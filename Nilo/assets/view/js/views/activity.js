@@ -59,6 +59,12 @@ const ActivityView = {
           <ol class="events" data-keyed>${group.entries.map((entry) => eventRow(entry, ctx, units)).join("")}</ol>
         </div>`).join("") : '<div class="empty">Todavía no pasó nada</div>'}</section>`;
   },
+  // Al entrar, lo que se ve llega escalonado y lo de más abajo aparece al hacer scroll (M4, 22.3.0).
+  enter(root) {
+    const rows = $$(".event", root);
+    motion.enter([...$$(".view-title, .filters", root), ...rows.filter((row) => row.getBoundingClientRect().top < innerHeight)], { stagger: true });
+    motion.reveal(rows);
+  },
   search(root, term) {
     for (const row of $$(".event", root)) row.hidden = Boolean(term) && !row.dataset.text.includes(term);
     for (const moment of $$(".moment", root)) moment.hidden = $$(".event", moment).every((row) => row.hidden);

@@ -54,7 +54,7 @@ function hero(view) {
 function nextStep(next) {
   if (!next) return "";
   return `<section class="card next ${next.owner_decision ? "tone-waiting owner" : ""}" data-section="now">
-    <div class="card-head"><h2>Siguiente paso</h2><span class="spacer"></span>${next.owner_decision ? `<span class="chip tone-waiting">${icon("question")}Te toca a ti</span>` : ""}</div>
+    <div class="card-head"><h2>Siguiente paso</h2><span class="spacer"></span>${next.owner_decision ? `<span class="chip tone-waiting" data-pulse-key="now:owner">${icon("question")}Te toca a ti</span>` : ""}</div>
     <p class="next-do">${esc(next.do)}</p>
     ${next.why ? `<p class="muted next-why">${esc(next.why)}</p>` : ""}
     ${commandBox(next.command)}
