@@ -1,0 +1,28 @@
+{
+  "libraries": [
+    {
+      "name": "gsap",
+      "version": "3.15.1",
+      "license": "Standard 'no charge' license: https://gsap.com/standard-license.",
+      "license_url": "https://gsap.com/standard-license",
+      "file": "gsap.min.js",
+      "sha256": "3d1bea374ab1b703cc5c4105358eec63c4465efdc573931dc116e34a0a190c1b"
+    },
+    {
+      "name": "gsap/Flip",
+      "version": "3.15.1",
+      "license": "Standard 'no charge' license: https://gsap.com/standard-license.",
+      "license_url": "https://gsap.com/standard-license",
+      "file": "Flip.min.js",
+      "sha256": "6e9434933eb2b67373947cdb30e70fdba59b68bb8fa480df4251917c71574199"
+    },
+    {
+      "name": "gsap/ScrollTrigger",
+      "version": "3.15.1",
+      "license": "Standard 'no charge' license: https://gsap.com/standard-license.",
+      "license_url": "https://gsap.com/standard-license",
+      "file": "ScrollTrigger.min.js",
+      "sha256": "b5bb360661f478f0ff6ffa11500d8ce5e2b6aaf6f7288237cdca3aac9548035a"
+    }
+  ]
+}

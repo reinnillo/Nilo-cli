@@ -6,6 +6,7 @@ import { niloFiles, readNiloFile } from "#view/files";
 import { startLive } from "#view/live";
 import { projectView } from "#view/project-view";
 import { usageDetail } from "#view/usage-view";
+import { vendorFile } from "#view/vendor";
 
 /**
  * `nilo view` (S1, 18.1.0): sirve la vista del proyecto en loopback, sólo con
@@ -63,6 +64,11 @@ export function viewHandler(root, { routes = {} } = {}) {
       if (url.pathname === "/app.js" || url.pathname === "/app.css") {
         bundle ??= await uiBundle();
         return url.pathname === "/app.js" ? send(response, 200, "js", bundle.script) : send(response, 200, "css", bundle.styles);
+      }
+      // Las librerías de terceros: sólo las del manifiesto, comprobadas contra su sha256 (R1, 22.3.0).
+      if (url.pathname.startsWith("/vendor/")) {
+        const content = await vendorFile(url.pathname.slice("/vendor/".length));
+        return content === null ? sendJson(response, 404, { error: { code: "VIEW-NOT-FOUND" } }) : send(response, 200, "js", content);
       }
       if (url.pathname === "/api/view") return sendJson(response, 200, await projectView(root));
       if (url.pathname === "/api/activity") {

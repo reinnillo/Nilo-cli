@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { escapeHtml } from "#view/markdown";
+import { vendorFile } from "#view/vendor";
 
 /**
  * El frontend de la vista (18.1.0): CSS y JS de navegador en `assets/view/`,
@@ -15,17 +16,28 @@ export const UI_STYLES = Object.freeze(["tokens.css", "base.css", "components.cs
 export const UI_SCRIPTS = Object.freeze(["format.js", "dom.js", "source.js", "views/now.js", "views/work.js", "views/agents.js",
   "views/observatory.js", "views/activity.js", "views/decisions.js", "views/files.js", "main.js"]);
 
+/**
+ * Las librerías de `assets/view/vendor/` que carga la página, en orden, antes
+ * del frontend (R1, 22.3.0). Van como ficheros propios: `nilo view` las sirve
+ * en `/vendor/` desde su propio origen y `--export` las incrusta.
+ */
+export const UI_VENDOR = Object.freeze([]);
+
 async function concatenated(directory, names) {
   const parts = [];
   for (const name of names) parts.push(`/* ${name} */\n${await readFile(`${ASSETS}${directory}/${name}`, "utf8")}`);
   return parts.join("\n");
 }
 
-/** El CSS y el JS del frontend, cada uno en una pieza. */
+/** El CSS y el JS del frontend, cada uno en una pieza, y las librerías de terceros comprobadas contra su sha256. */
 export async function uiBundle() {
-  const [styles, scripts] = await Promise.all([concatenated("styles", UI_STYLES), concatenated("js", UI_SCRIPTS)]);
-  return { styles, script: `(() => {\n"use strict";\n${scripts}\n})();\n` };
+  const [styles, scripts, vendor] = await Promise.all([concatenated("styles", UI_STYLES), concatenated("js", UI_SCRIPTS),
+    Promise.all(UI_VENDOR.map(async (file) => ({ file, content: await vendorFile(file) })))]);
+  return { styles, script: `(() => {\n"use strict";\n${scripts}\n})();\n`, vendor };
 }
+
+/** Un script incrustado: un `</script` del código no lo cierra antes de tiempo. */
+const inlineScript = (code) => `<script>${code.replace(/<\/script/gi, "<\\/script")}</script>`;
 
 const BACKSLASH = String.fromCharCode(92);
 // `<` cerraría el <script>; U+2028 y U+2029 son saltos de línea para JavaScript.
@@ -43,8 +55,8 @@ export function embeddableJson(value) {
 export function renderShell({ title, inline = null }) {
   const head = inline ? `<style>${inline.styles}</style>` : '<link rel="stylesheet" href="/app.css">';
   const body = inline
-    ? `<script id="nilo-data" type="application/json">${embeddableJson(inline.data)}</script><script>${inline.script.replace(/<\/script/gi, "<\\/script")}</script>`
-    : '<script src="/app.js" defer></script>';
+    ? `<script id="nilo-data" type="application/json">${embeddableJson(inline.data)}</script>${(inline.vendor ?? []).map((library) => inlineScript(library.content)).join("")}${inlineScript(inline.script)}`
+    : `${UI_VENDOR.map((file) => `<script src="/vendor/${file}" defer></script>`).join("")}<script src="/app.js" defer></script>`;
   return `<!doctype html>
 <html lang="es">
 <head>

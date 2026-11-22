@@ -2,3 +2,4 @@
 *.mjs text eol=lf
 *.json text eol=lf
 *.md text eol=lf
+Nilo/assets/view/vendor/*.js -text

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { vendorProblems } from "#view/vendor";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const prohibitedContent = ["reinnillo-labs/" + "HARNESS", "gh release " + "upload", "gh issue " + "create"];
@@ -31,7 +32,12 @@ export async function verifyPackage() {
       }
     }
   }
-  return { files: files.length };
+  // Las librerías de terceros de la vista (R1, 22.3.0): cada una casa con su sha256 y va en el tarball.
+  const vendorPrefix = "assets/view/vendor/";
+  const packed = new Set(files.filter((path) => path.startsWith(vendorPrefix)).map((path) => path.slice(vendorPrefix.length)));
+  const problems = await vendorProblems(resolve(root, vendorPrefix), { packed });
+  if (problems.length) throw new Error(`PACKAGE_VENDOR_INVALID: ${problems.join("; ")}`);
+  return { files: files.length, vendor: packed.size };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await verifyPackage();
