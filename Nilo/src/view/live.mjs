@@ -5,6 +5,7 @@ import { snapshotPaths } from "#core/snapshot";
 import { REPORT_FILE } from "#knowledge/exploration-report";
 import { viewRegistryPath } from "#runtime/view-registry";
 import { projectActivity } from "#view/activity";
+import { workChanges } from "#view/changes";
 import { VIEW_SECTIONS, projectView } from "#view/project-view";
 
 /**
@@ -13,6 +14,13 @@ import { VIEW_SECTIONS, projectView } from "#view/project-view";
  * avisa por Server-Sent Events sólo de las secciones cuya huella cambió (y de la
  * actividad, si cambió su cabeza). Un cambio que no mueve el modelo, como el
  * contexto de sesión que escriben los hooks en cada turno, no avisa a nadie.
+ *
+ * Cada aviso lleva lo que se calculó, no sólo qué cambió (E1, 22.2.0): hasta
+ * 22.1.0 la página volvía a pedir `/api/view`, que reconstruía otro modelo, y
+ * con dos avisos seguidos la respuesta del primero podía llegar después y
+ * dejar en pantalla el estado viejo. Ahora `ready` trae el modelo entero y cada
+ * `update` su número de orden (`seq`), el contenido de las secciones que
+ * cambiaron y los cambios de estado del trabajo (`#view/changes`).
  *
  * Lo que la propia vista escribe o refresca no se observa: su registro y la
  * caché de stat de las instantáneas sin git.
@@ -53,10 +61,10 @@ export function watchState(root, { onChange, onError = () => {}, debounceMs = 25
   return () => { clearTimeout(timer); state.close(); report.close(); };
 }
 
-/** Las huellas de lo que la página muestra: cada sección del modelo y la cabeza de la actividad. */
+/** Lo que la página muestra: el modelo, y las huellas de cada sección y de la cabeza de la actividad. */
 async function fingerprint(root) {
   const [view, activity] = await Promise.all([projectView(root), projectActivity(root, { limit: ACTIVITY_HEAD })]);
-  return { generated_at: view.generated_at, hashes: { ...view.section_hash, activity: sha256(JSON.stringify(activity)) } };
+  return { view, generated_at: view.generated_at, hashes: { ...view.section_hash, activity: sha256(JSON.stringify(activity)) } };
 }
 
 /**
@@ -67,6 +75,7 @@ async function fingerprint(root) {
 export async function startLive(root, { debounceMs = 250, onRebuild = () => {} } = {}) {
   const clients = new Set();
   let last = await fingerprint(root);
+  let seq = 0;
   let queue = Promise.resolve();
   let heartbeat = null;
   const broadcast = (event, data) => {
@@ -85,9 +94,14 @@ export async function startLive(root, { debounceMs = 250, onRebuild = () => {} }
       try {
         const next = await fingerprint(root);
         const sections = [...VIEW_SECTIONS, "activity"].filter((section) => next.hashes[section] !== last.hashes[section]);
+        const changes = sections.length ? workChanges(last.view, next.view) : [];
         last = next;
-        if (sections.length) broadcast("update", { sections, generated_at: next.generated_at });
-        onRebuild({ paths, sections, ms: Date.now() - started });
+        if (sections.length) {
+          seq += 1;
+          const content = Object.fromEntries(sections.filter((section) => section !== "activity").map((section) => [section, next.view[section]]));
+          broadcast("update", { seq, sections, content, changes, generated_at: next.generated_at, section_hash: next.view.section_hash });
+        }
+        onRebuild({ paths, sections, changes, ms: Date.now() - started });
       } catch (error) {
         broadcast("build-error", { message: error.message });
         onRebuild({ paths, error, ms: Date.now() - started });
@@ -98,7 +112,8 @@ export async function startLive(root, { debounceMs = 250, onRebuild = () => {} }
   const connect = (request, response) => {
     response.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", Connection: "keep-alive",
       "X-Content-Type-Options": "nosniff" });
-    response.write(`retry: 2000\nevent: ready\ndata: ${JSON.stringify({ generated_at: last.generated_at })}\n\n`);
+    // El modelo entero con el último número de orden: al conectar o reconectar, la página parte de lo mismo que el canal.
+    response.write(`retry: 2000\nevent: ready\ndata: ${JSON.stringify({ seq, generated_at: last.generated_at, view: last.view })}\n\n`);
     clients.add(response);
     heartbeat ??= setInterval(() => { for (const client of clients) client.write(": ping\n\n"); }, HEARTBEAT_MS);
     heartbeat.unref?.();

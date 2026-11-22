@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { harnessPaths } from "#core/paths";
 import { startViewServer } from "#view/server";
 import { withClosedSibling } from "./support/planning.mjs";
-import { UNIT, entregar, proyecto } from "./support/code-cycle.mjs";
+import { UNIT, auditar, entregar, proyecto } from "./support/code-cycle.mjs";
 
 /**
  * La vista en vivo (S2, 18.1.0): un cambio del estado llega a la página como un
@@ -71,4 +71,48 @@ test("el contexto de sesión no avisa; entregar una unit avisa de work y de la a
   for (const section of ["work", "activity", "now"]) assert.ok(sections.has(section), section);
   assert.ok(rebuilds.every((entry) => !entry.error), "ninguna reconstrucción falló");
   t.diagnostic(`reconstrucción: ${Math.max(...rebuilds.map((entry) => entry.ms))} ms la más lenta`);
+});
+
+test("cada aviso lleva su orden, el contenido de lo que cambió y los cambios de estado del trabajo (E1, 22.2.0)", async (t) => {
+  const steps = [];
+  t.after(async () => { for (const step of steps.reverse()) await step(); });
+  const parent = await mkdtemp(join(tmpdir(), "nilo-en-vivo-"));
+  steps.push(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "orden");
+  await withClosedSibling(root, UNIT);
+  const view = await startViewServer({ project: root, port: 0 });
+  steps.push(() => view.close());
+  const stream = await subscribe(view.url);
+  steps.push(() => stream.close());
+
+  const ready = stream.events.find((event) => event.name === "ready").data;
+  assert.equal(ready.seq, 0);
+  const unitIn = (work) => work.initiatives.flatMap((initiative) => initiative.phases.flatMap((phase) => phase.blocks.flatMap((block) => block.units)))
+    .find((unit) => unit.ref.endsWith(UNIT));
+  const before = unitIn(ready.view.work).status;
+
+  // Dos cambios seguidos del mismo trabajo: entregar y auditar.
+  await entregar(root);
+  await settle(800);
+  await view.live.idle();
+  await auditar(root);
+  await settle(800);
+  await view.live.idle();
+
+  const updates = stream.events.filter((event) => event.name === "update").map((event) => event.data);
+  assert.ok(updates.length >= 2, "un aviso por cambio");
+  assert.deepEqual(updates.map((update) => update.seq), updates.map((_, index) => index + 1), "el orden crece de uno en uno");
+  for (const update of updates) {
+    for (const section of update.sections.filter((name) => name !== "activity")) assert.ok(update.content[section], `${section} viaja en el aviso`);
+    assert.ok(update.section_hash?.work, "con las huellas del modelo que se calculó");
+  }
+  const last = updates.findLast((update) => update.content.work);
+  const after = unitIn(last.content.work).status;
+  assert.notEqual(after, before, "la unit cambió de estado");
+  const changes = updates.flatMap((update) => update.changes);
+  const ofUnit = changes.filter((change) => change.entity === "unit" && change.id.endsWith(UNIT));
+  assert.ok(ofUnit.length >= 1, JSON.stringify(changes));
+  assert.equal(ofUnit[0].from, before);
+  assert.equal(ofUnit.at(-1).to, after);
+  assert.ok(changes.some((change) => change.entity === "code_run" && change.field === "state"), "el ciclo de código dice de qué estado a cuál");
 });

@@ -155,3 +155,41 @@ function pendingReview(paths = []) {
   return `<div class="empty">${icon("alert")} ${subject} sin revisar: esta lista puede estar incompleta. `
     + "Ejecuta <code>nilo upgrade --apply</code> y revisa los que no puedan verificarse.</div>";
 }
+
+// Cambios de estado que trae cada aviso en vivo (E1, 22.2.0): qué entidad, de qué estado a cuál y adónde lleva.
+const CHANGE_ENTITY = {
+  initiative: { label: "Initiative", route: "trabajo", table: UNIT_STATUS },
+  phase: { label: "Fase", route: "trabajo", table: UNIT_STATUS },
+  block: { label: "Bloque", route: "trabajo", table: UNIT_STATUS },
+  unit: { label: "Unit", route: "trabajo", table: UNIT_STATUS },
+  code_run: { label: "Ciclo", route: "trabajo", table: RUN_STATE },
+  delegation: { label: "Delegación", route: "agentes", table: DELEGATION_STATUS },
+  external_run: { label: "Run externo", route: "agentes", table: EXTERNAL_RUN_STATUS },
+  question: { label: "Pregunta", route: "decisiones", table: { OPEN: { label: "Abierta", tone: "waiting", icon: "question" } } },
+  subagent: { label: "Subagente", route: "agentes", table: { LIVE: { label: "Vivo", tone: "active", icon: "play" }, STALE: { label: "Caído", tone: "muted", icon: "minus" } } },
+  deploy: { label: "Despliegue", route: "ahora", table: {} },
+};
+// Lo que significa que una entidad aparezca o deje de estar.
+const CHANGE_GONE = { question: "Respondida", subagent: "Terminó", delegation: "Retirada", external_run: "Fuera de la lista" };
+
+/** Una palabra para el valor de un campo cambiado: el estado de su tabla, la ronda o el veredicto. */
+function changeValue(change, value) {
+  if (value === null || value === undefined) return change.from === null ? "—" : CHANGE_GONE[change.entity] ?? "Retirada";
+  if (change.field === "round") return `ronda ${value}`;
+  if (change.field === "audit") return meta(VERDICT, value).label;
+  return meta(CHANGE_ENTITY[change.entity]?.table ?? {}, value).label;
+}
+
+/** El cambio en una línea: «Unit U-1 · En curso → Hecha»; si aparece, sólo su estado. */
+function changeText(change) {
+  const entity = CHANGE_ENTITY[change.entity]?.label ?? change.entity;
+  const field = change.field === "audit" ? " · auditoría" : "";
+  const states = change.from === null ? changeValue(change, change.to) : `${changeValue(change, change.from)} → ${changeValue(change, change.to)}`;
+  return `${entity} ${change.label ?? change.id}${field} · ${states}`;
+}
+
+/** Adónde lleva un cambio: la unit en el árbol, o la vista de su entidad. */
+function changeHref(change) {
+  if (change.entity === "unit" || change.entity === "code_run") return `#/trabajo?unit=${encodeURIComponent(change.id)}`;
+  return `#/${CHANGE_ENTITY[change.entity]?.route ?? "ahora"}`;
+}

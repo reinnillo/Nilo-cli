@@ -147,3 +147,16 @@ details[open] > summary .caret { transform: rotate(90deg); }
 .md-front dd { margin: 0; }
 .md-body .md-right { text-align: right; }
 .md-body .md-center { text-align: center; }
+
+/* Banda de cambios en vivo (E1, 22.2.0): los últimos cambios de estado, cada uno lleva a su sitio. */
+.live-changes {
+  position: fixed; right: 18px; bottom: 18px; z-index: 50; width: min(380px, calc(100vw - 36px));
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-lg);
+  padding: 10px 12px; font-size: 13px;
+}
+.live-changes[hidden] { display: none; }
+.live-changes-head { display: flex; align-items: center; gap: 6px; color: var(--text-2); margin-bottom: 4px; }
+.live-changes-head .icon-button { margin-left: auto; }
+.live-changes ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.live-changes li:first-child a { font-weight: 600; color: var(--text); }
+.live-changes a { color: var(--text-2); }

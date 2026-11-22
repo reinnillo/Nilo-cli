@@ -11,7 +11,8 @@ const ROUTES = [
 
 const app = document.getElementById("app");
 const source = createSource();
-const state = { view: null, activity: [], files: null, liveState: source.live ? "connecting" : "static", lastVisit: memory.get("visit"), error: null };
+const state = { view: null, activity: [], files: null, liveState: source.live ? "connecting" : "static", lastVisit: memory.get("visit"), error: null,
+  seq: 0, changes: [] };
 memory.set("visit", new Date().toISOString());
 
 function route() {
@@ -131,17 +132,78 @@ async function load({ view = true, activity = true } = {}) {
   }
 }
 
+/** Cuántos cambios recientes se ven en la banda en vivo. */
+const RECENT_CHANGES = 6;
+
+/**
+ * La banda de cambios (E1, 22.2.0): fuera de `#app`, para que repintar la vista
+ * no la reemplace y un lector de pantalla anuncie sólo lo que llega.
+ */
+function changesBand() {
+  let band = document.getElementById("live-changes");
+  if (!band) {
+    band = document.createElement("aside");
+    band.id = "live-changes";
+    band.className = "live-changes";
+    band.setAttribute("aria-live", "polite");
+    band.setAttribute("aria-label", "Cambios en vivo");
+    document.body.append(band);
+  }
+  return band;
+}
+
+function renderChanges() {
+  const band = changesBand();
+  band.hidden = !state.changes.length;
+  setHtml(band, state.changes.length ? `<div class="live-changes-head">${icon("pulse")}<b>Último cambio</b> ${timeTag(state.changes[0].at)}
+      <button class="icon-button" type="button" data-action="dismiss-changes" aria-label="Ocultar los cambios" title="Ocultar">${icon("close")}</button></div>
+    <ul>${state.changes.map((change) => `<li><a href="${esc(changeHref(change))}">${esc(changeText(change))}</a></li>`).join("")}</ul>` : "");
+}
+
+/** La actividad, la última pedida gana: una respuesta que llega tarde no pisa a la siguiente. */
+let activityRequest = 0;
+async function refreshActivity() {
+  const mine = ++activityRequest;
+  try {
+    const activity = await source.activity();
+    if (mine !== activityRequest) return false;
+    state.activity = activity;
+    return true;
+  } catch (error) {
+    state.error = error.message;
+    return false;
+  }
+}
+
+/**
+ * El canal en vivo. `ready` trae el modelo entero y su número de orden; cada
+ * `update`, el contenido de las secciones que cambiaron y los cambios de estado.
+ * Un aviso con un número ya visto no se aplica: lo que se pinta es siempre lo
+ * último que calculó el servidor, sin volver a pedir el modelo.
+ */
 function connect() {
   const events = source.events();
   if (!events) return;
-  events.addEventListener("ready", () => { state.liveState = "live"; render(); });
-  events.addEventListener("update", async (event) => {
-    const { sections } = JSON.parse(event.data);
-    const modelChanged = sections.some((section) => section !== "activity");
-    await load({ view: modelChanged, activity: sections.includes("activity") });
-    render({ changed: sections });
+  events.addEventListener("ready", (event) => {
+    const data = JSON.parse(event.data);
+    if (data.view) { state.view = data.view; state.seq = data.seq ?? 0; state.error = null; }
+    state.liveState = "live";
+    render();
   });
-  events.addEventListener("build-error", (event) => { state.error = JSON.parse(event.data).message; });
+  events.addEventListener("update", async (event) => {
+    const data = JSON.parse(event.data);
+    if (!state.view || data.seq <= state.seq) return;
+    state.seq = data.seq;
+    state.view = { ...state.view, ...data.content, generated_at: data.generated_at, section_hash: data.section_hash };
+    state.error = null;
+    if (data.changes?.length) {
+      state.changes = [...data.changes.map((change) => ({ ...change, at: data.generated_at })).reverse(), ...state.changes].slice(0, RECENT_CHANGES);
+      renderChanges();
+    }
+    render({ changed: data.sections });
+    if (data.sections.includes("activity") && await refreshActivity()) render({ changed: ["activity"] });
+  });
+  events.addEventListener("build-error", (event) => { state.error = JSON.parse(event.data).message; render(); });
   events.onerror = () => { state.liveState = "error"; render(); };
 }
 
@@ -165,6 +227,7 @@ function bindGlobal() {
     const action = event.target.closest("[data-action]")?.dataset.action;
     if (action === "theme") toggleTheme();
     if (action === "refresh") { await load(); render(); }
+    if (action === "dismiss-changes") { state.changes = []; renderChanges(); }
   });
   document.addEventListener("keydown", (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
