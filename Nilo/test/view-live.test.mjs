@@ -5,6 +5,7 @@ import { get } from "node:http";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { harnessPaths } from "#core/paths";
+import { recordUsage } from "#runtime/usage-ledger";
 import { startViewServer } from "#view/server";
 import { withClosedSibling } from "./support/planning.mjs";
 import { UNIT, auditar, entregar, proyecto } from "./support/code-cycle.mjs";
@@ -115,4 +116,24 @@ test("cada aviso lleva su orden, el contenido de lo que cambió y los cambios de
   assert.equal(ofUnit[0].from, before);
   assert.equal(ofUnit.at(-1).to, after);
   assert.ok(changes.some((change) => change.entity === "code_run" && change.field === "state"), "el ciclo de código dice de qué estado a cuál");
+});
+
+test("una medición nueva del registro de consumo avisa sólo de usage (O1, 22.2.0)", async (t) => {
+  const steps = [];
+  t.after(async () => { for (const step of steps.reverse()) await step(); });
+  const parent = await mkdtemp(join(tmpdir(), "nilo-en-vivo-"));
+  steps.push(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "consumo");
+  const view = await startViewServer({ project: root, port: 0 });
+  steps.push(() => view.close());
+  const stream = await subscribe(view.url);
+  steps.push(() => stream.close());
+  await recordUsage(root, { source: "external-run", provider: "codex", model: "gpt-5.5", run_id: "ext-vivo", tokens: { input: 1, output: 2, cache_read: 0, cache_write: 0, reasoning: 0 } });
+  await settle(800);
+  await view.live.idle();
+  const updates = stream.events.filter((event) => event.name === "update").map((event) => event.data);
+  assert.equal(updates.length, 1);
+  assert.deepEqual(updates[0].sections, ["usage"]);
+  assert.equal(updates[0].content.usage.totals.executions, 1);
+  assert.deepEqual(updates[0].changes, [], "una medición no es un cambio de estado del trabajo");
 });

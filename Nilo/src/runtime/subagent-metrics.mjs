@@ -133,7 +133,10 @@ export async function summarizeSubagentMetrics({ project = ".", since, role } = 
   const lines = await readSubagentMetrics(root, { since, role });
   const group = (key) => {
     const groups = new Map();
-    for (const line of lines) groups.set(line[key] ?? "sin-delegacion", [...(groups.get(line[key] ?? "sin-delegacion") ?? []), line]);
+    for (const line of lines) {
+      const name = line[key] ?? "sin-delegacion";
+      if (groups.has(name)) groups.get(name).push(line); else groups.set(name, [line]);
+    }
     return Object.fromEntries([...groups.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([name, entries]) => [name, aggregate(entries)]));
   };
   return { source: ".Nilo/runtime/metrics/usage.jsonl", ...(since ? { since } : {}), ...(role ? { role } : {}),

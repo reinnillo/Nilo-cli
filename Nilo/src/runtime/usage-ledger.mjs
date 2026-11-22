@@ -113,7 +113,7 @@ export function usageTotals(entries) {
     const groups = new Map();
     for (const entry of entries) {
       const name = entry[field] ?? empty;
-      groups.set(name, [...(groups.get(name) ?? []), entry]);
+      if (groups.has(name)) groups.get(name).push(entry); else groups.set(name, [entry]);
     }
     return Object.fromEntries([...groups.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([name, group]) => [name, totalsOf(group)]));
   };

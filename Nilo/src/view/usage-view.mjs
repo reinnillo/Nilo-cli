@@ -1,0 +1,242 @@
+import { join } from "node:path";
+import { agentPaths } from "#agents/delegation-store";
+import { activePauses } from "#agents/external-providers";
+import { codeRunPath } from "#execution/code-run";
+import { readRunDocuments } from "#execution/routing-trace";
+import { usageLedgerPath, readUsage, usageTotals } from "#runtime/usage-ledger";
+import { addTokens, emptyTokens, totalTokens } from "#runtime/usage-formats";
+import { readBlockRecord, recordedBlocks } from "#work/block-record";
+import { initiativeTrees } from "#work/work-plan";
+
+/**
+ * El consumo que ve el Observatorio (O1 y O2, 22.2.0), de un solo lector.
+ *
+ * Hasta 22.1.0 la vista sólo llevaba `agents.metrics`: totales por rol de los
+ * subagentes de Claude, sin proveedor, modelo, tiempo ni final. Aquí sale del
+ * registro de consumo (`#runtime/usage-ledger`, el único dueño) y de las pausas
+ * de los proveedores (`activePauses`), y se cruza con lo que dice el resultado
+ * del trabajo: los code-runs (rondas), los registros de bloque (auditorías) y
+ * el árbol (units terminadas). No abre ningún fichero por su cuenta.
+ *
+ * - `usageView` da los agregados: la sección `usage` del modelo de la vista.
+ * - `usageDetail` añade las ejecuciones con sus fuentes: `/api/usage`.
+ *
+ * Una ejecución sin medir cuenta aparte (`unmeasured`) y nunca como cero
+ * tokens: los totales, las series y la matriz sólo suman lo medido.
+ */
+
+export const USAGE_FILTERS = Object.freeze(["since", "until", "provider", "model", "initiative"]);
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+/** Por debajo de este rango las series van por hora; por encima, por día. */
+export const HOURLY_SPAN_MS = 48 * HOUR;
+const DETAIL_LIMIT = 500;
+const LEDGER = ".Nilo/runtime/metrics/usage.jsonl";
+
+function filterError(message) {
+  return Object.assign(new Error(`VIEW-USAGE-FILTER: ${message}`), { code: "VIEW-USAGE-FILTER" });
+}
+
+/**
+ * Los filtros de una consulta, validados: fechas ISO en `since` y `until`,
+ * texto no vacío en el resto. Un filtro que no existe es un error: callarlo
+ * daría cifras sin filtrar como si lo estuvieran.
+ */
+export function usageFilters(params = {}) {
+  const entries = params instanceof URLSearchParams ? [...params.entries()] : Object.entries(params);
+  const filters = {};
+  for (const [name, raw] of entries) {
+    if (name === "limit") continue;
+    if (!USAGE_FILTERS.includes(name)) throw filterError(`${name} no es un filtro (${USAGE_FILTERS.join(", ")})`);
+    const value = typeof raw === "string" ? raw.trim() : raw;
+    if (value === undefined || value === null || value === "") continue;
+    if (typeof value !== "string") throw filterError(`${name} debe ser texto`);
+    if ((name === "since" || name === "until") && Number.isNaN(Date.parse(value))) throw filterError(`${name} debe ser una fecha ISO, no ${JSON.stringify(value)}`);
+    filters[name] = value;
+  }
+  if (filters.since && filters.until && Date.parse(filters.since) > Date.parse(filters.until)) throw filterError("since va después de until");
+  return filters;
+}
+
+const timeOf = (entry) => Date.parse(entry.recorded_at);
+const average = (values) => (values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) : null);
+const numbers = (entries, field) => entries.map((entry) => entry[field]).filter((value) => Number.isFinite(value) && value >= 0);
+
+function measuredTotals(entries) {
+  const tokens = emptyTokens();
+  let cost = null;
+  for (const entry of entries) {
+    if (entry.tokens) addTokens(tokens, entry.tokens);
+    if (Number.isFinite(entry.cost_usd)) cost = (cost ?? 0) + entry.cost_usd;
+  }
+  return { executions: entries.length, measured: entries.filter((entry) => entry.tokens).length, unmeasured: entries.filter((entry) => !entry.tokens).length,
+    tokens, total: totalTokens(tokens), cost_usd: cost };
+}
+
+function groupBy(entries, keyOf) {
+  const groups = new Map();
+  for (const entry of entries) {
+    const key = keyOf(entry);
+    if (groups.has(key)) groups.get(key).push(entry); else groups.set(key, [entry]);
+  }
+  return groups;
+}
+
+/** Tokens por proveedor y por modelo en el tiempo: por hora en menos de 48 h, por día si no. */
+function series(entries) {
+  const timed = entries.filter((entry) => Number.isFinite(timeOf(entry)));
+  if (!timed.length) return { bucket: null, buckets: [], executions: [], unmeasured: [], by_provider: {}, by_model: {} };
+  const times = timed.map(timeOf);
+  const [first, last] = [Math.min(...times), Math.max(...times)];
+  const size = last - first < HOURLY_SPAN_MS ? HOUR : DAY;
+  const floor = (time) => Math.floor(time / size) * size;
+  const buckets = [];
+  for (let time = floor(first); time <= floor(last); time += size) buckets.push(time);
+  const index = (entry) => (floor(timeOf(entry)) - buckets[0]) / size;
+  const zeros = () => buckets.map(() => 0);
+  const executions = zeros();
+  const unmeasured = zeros();
+  const dimension = (field, empty) => {
+    const out = {};
+    for (const entry of timed) {
+      if (!entry.tokens) continue;
+      const name = entry[field] ?? empty;
+      (out[name] ??= zeros())[index(entry)] += totalTokens(entry.tokens);
+    }
+    return Object.fromEntries(Object.entries(out).sort(([left], [right]) => left.localeCompare(right)));
+  };
+  for (const entry of timed) {
+    executions[index(entry)] += 1;
+    if (!entry.tokens) unmeasured[index(entry)] += 1;
+  }
+  return { bucket: size === HOUR ? "hour" : "day", buckets: buckets.map((time) => new Date(time).toISOString()), executions, unmeasured,
+    by_provider: dimension("provider", "sin-proveedor"), by_model: dimension("model", "sin-modelo") };
+}
+
+/** Una fila por proveedor y modelo: lo medido, lo sin medir, el coste informado, la duración y los turnos. */
+function rows(entries) {
+  return [...groupBy(entries, (entry) => JSON.stringify([entry.provider ?? "sin-proveedor", entry.model ?? "sin-modelo"])).entries()]
+    .map(([key, group]) => {
+      const [provider, model] = JSON.parse(key);
+      const durations = numbers(group, "duration_ms");
+      const turns = numbers(group, "turns");
+      return { provider, model, ...measuredTotals(group), duration: { measured: durations.length, avg_ms: average(durations) },
+        turns: { measured: turns.length, avg: average(turns) } };
+    })
+    .sort((left, right) => right.total - left.total || left.provider.localeCompare(right.provider) || left.model.localeCompare(right.model));
+}
+
+/** Cómo terminó cada ejecución que informa su final (los runs externos); las que no lo informan van en `sin-final`. */
+function endings(entries) {
+  return Object.fromEntries([...groupBy(entries, (entry) => entry.ending ?? "sin-final").entries()].map(([name, group]) => [name, group.length])
+    .sort(([left], [right]) => left.localeCompare(right)));
+}
+
+function unmeasuredReasons(entries) {
+  return Object.fromEntries([...groupBy(entries.filter((entry) => !entry.tokens), (entry) => entry.unmeasured ?? "sin motivo").entries()]
+    .map(([reason, group]) => [reason, group.length]));
+}
+
+/**
+ * Lo que la matriz cruza con el consumo, leído de sus dueños: el estado y el
+ * bloque de cada unit (el árbol), las rondas de cada run de código y la primera
+ * auditoría de cada bloque.
+ */
+export async function usageContext(root) {
+  const [{ trees, items }, documents, blocks] = await Promise.all([initiativeTrees(root), readRunDocuments(root), recordedBlocks(root)]);
+  const units = new Map();
+  for (const tree of trees) {
+    for (const phase of tree.phases ?? []) {
+      for (const block of phase.blocks ?? []) {
+        for (const node of block.units ?? []) units.set(node.work_item_id, { status: items.get(node.work_item_id)?.status ?? node.status, block: `${tree.id}/${block.id}` });
+      }
+    }
+  }
+  const rounds = new Map();
+  for (const document of documents) if (Number.isFinite(document.round) && document.round > 0) (rounds.get(document.unit_id) ?? rounds.set(document.unit_id, []).get(document.unit_id)).push(document.round);
+  const firstAudit = new Map();
+  for (const ref of blocks) {
+    const first = (await readBlockRecord(root, ref)).entries.find((entry) => entry.kind === "audit" && entry.verdict);
+    if (first) firstAudit.set(ref, first.verdict);
+  }
+  return { units, rounds, firstAudit };
+}
+
+/**
+ * La matriz rol × modelo: por celda, cuántas ejecuciones la sostienen, las
+ * rondas medias de los runs de sus units, cuántos de sus bloques pasaron la
+ * primera auditoría y los tokens por unit terminada. Una métrica sin datos es
+ * null (la celda se ve vacía), nunca cero.
+ */
+function matrix(entries, { units, rounds, firstAudit }) {
+  const cells = [...groupBy(entries, (entry) => JSON.stringify([entry.role ?? "sin-rol", entry.model ?? "sin-modelo"])).entries()].map(([key, group]) => {
+    const [role, model] = JSON.parse(key);
+    const unitIds = [...new Set(group.flatMap((entry) => [entry.unit, ...(entry.units ?? [])]).filter(Boolean))];
+    const runRounds = unitIds.flatMap((unit) => rounds.get(unit) ?? []);
+    const blockRefs = [...new Set([...group.map((entry) => entry.block), ...unitIds.map((unit) => units.get(unit)?.block)].filter(Boolean))];
+    const audited = blockRefs.filter((ref) => firstAudit.has(ref));
+    const done = group.filter((entry) => entry.tokens && entry.unit && units.get(entry.unit)?.status === "DONE");
+    const doneUnits = new Set(done.map((entry) => entry.unit));
+    return { role, model, executions: group.length, measured: group.filter((entry) => entry.tokens).length,
+      total: totalTokens(measuredTotals(group).tokens),
+      rounds: { runs: runRounds.length, avg: runRounds.length ? runRounds.reduce((sum, value) => sum + value, 0) / runRounds.length : null },
+      first_pass: { audits: audited.length, passed: audited.filter((ref) => firstAudit.get(ref) === "PASS").length,
+        rate: audited.length ? audited.filter((ref) => firstAudit.get(ref) === "PASS").length / audited.length : null },
+      tokens_per_done_unit: { units: doneUnits.size, value: doneUnits.size ? Math.round(done.reduce((sum, entry) => sum + totalTokens(entry.tokens), 0) / doneUnits.size) : null } };
+  });
+  const roles = [...new Set(cells.map((cell) => cell.role))].sort();
+  const models = [...new Set(cells.map((cell) => cell.model))].sort();
+  return { roles, models, cells };
+}
+
+/** Las mediciones filtradas y sus agregados, de una sola lectura del registro. */
+async function collect(root, filters, { now, context }) {
+  const valid = usageFilters(filters);
+  const [entries, pauses, crossed] = await Promise.all([readUsage(root, valid), activePauses(root, { now: now.getTime() }), context ?? usageContext(root)]);
+  return { entries, view: aggregate(entries, { filters: valid, pauses, crossed }) };
+}
+
+function aggregate(entries, { filters, pauses, crossed }) {
+  const times = entries.map(timeOf).filter(Number.isFinite);
+  const totals = usageTotals(entries);
+  return { source: LEDGER, filters,
+    range: times.length ? { from: new Date(Math.min(...times)).toISOString(), to: new Date(Math.max(...times)).toISOString() } : null,
+    totals: { executions: totals.executions, measured: totals.measured, unmeasured: totals.unmeasured, tokens: totals.tokens, total: totals.total, cost_usd: totals.cost_usd,
+      by_provider: totals.by_provider, by_model: totals.by_model, by_role: totals.by_role, by_source: totals.by_source },
+    unmeasured_reasons: unmeasuredReasons(entries),
+    providers: Object.keys(totals.by_provider), models: Object.keys(totals.by_model), initiatives: [...new Set(entries.map((entry) => entry.initiative).filter(Boolean))].sort(),
+    series: series(entries), rows: rows(entries), endings: endings(entries), pauses, matrix: matrix(entries, crossed) };
+}
+
+/** Los agregados del consumo con los filtros dados: la sección `usage` del modelo, sin filtros. */
+export async function usageView(root, filters = {}, { now = new Date(), context = null } = {}) {
+  return (await collect(root, filters, { now, context })).view;
+}
+
+/** De dónde sale una ejecución: la línea del registro, y su delegación, su run externo y el run de código de su unit si los tiene. */
+function sources(root, entry) {
+  const shown = (path) => path.slice(root.length + 1).replaceAll("\\", "/");
+  return { ledger: shown(usageLedgerPath(root)),
+    delegation: entry.delegation_id ? shown(join(agentPaths(root).delegations, `${entry.delegation_id}.json`)) : null,
+    external_run: entry.source === "external-run" && entry.run_id ? `.Nilo/runtime/external/${entry.run_id}/run.json` : null,
+    code_run: entry.unit ? shown(codeRunPath(root, entry.unit)) : null };
+}
+
+/**
+ * `/api/usage`: los agregados con los filtros y las ejecuciones que los
+ * sostienen, las más recientes primero, hasta `limit`.
+ */
+export async function usageDetail(root, params = {}, { now = new Date() } = {}) {
+  const limitRaw = params instanceof URLSearchParams ? params.get("limit") : params.limit;
+  const limit = limitRaw === undefined || limitRaw === null || limitRaw === "" ? DETAIL_LIMIT : Number.parseInt(limitRaw, 10);
+  if (!Number.isInteger(limit) || limit < 1) throw filterError(`limit debe ser un entero positivo, no ${JSON.stringify(limitRaw)}`);
+  const { entries: found, view } = await collect(root, params, { now, context: null });
+  const entries = [...found].sort((left, right) => String(right.recorded_at).localeCompare(String(left.recorded_at)));
+  const executions = entries.slice(0, limit).map((entry) => ({ key: entry.key ?? null, source: entry.source, provider: entry.provider, model: entry.model ?? null,
+    role: entry.role ?? null, initiative: entry.initiative ?? null, unit: entry.unit ?? null, block: entry.block ?? null, delegation_id: entry.delegation_id ?? null,
+    run_id: entry.run_id ?? null, session_id: entry.session_id ?? null, tokens: entry.tokens ?? null, total: entry.tokens ? totalTokens(entry.tokens) : null,
+    unmeasured: entry.tokens ? null : entry.unmeasured ?? null, cost_usd: entry.cost_usd ?? null, duration_ms: entry.duration_ms ?? null, turns: entry.turns ?? null,
+    ending: entry.ending ?? null, started_at: entry.started_at ?? null, recorded_at: entry.recorded_at ?? null, sources: sources(root, entry) }));
+  return { ...view, executions, executions_total: entries.length, limit };
+}

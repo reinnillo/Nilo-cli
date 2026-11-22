@@ -20,6 +20,7 @@ import { nextAction } from "#work/next";
 import { NODE_DECLARATIONS, PHASE_KINDS, declarationErrors } from "#work/phase-kinds";
 import { UNIT_STATUSES, isClosed, isOpenStatus, satisfiesDependency } from "#work/unit-states";
 import { initiativeTrees } from "#work/work-plan";
+import { usageView } from "#view/usage-view";
 
 /**
  * La vista del proyecto para su propietario (M1, 18.1.0): qué hace Nilo ahora,
@@ -37,7 +38,7 @@ import { initiativeTrees } from "#work/work-plan";
  */
 
 export const VIEW_SCHEMA_VERSION = "1.0.0";
-export const VIEW_SECTIONS = Object.freeze(["now", "flow", "work", "agents", "audits", "gate", "exploration", "deploy", "memory"]);
+export const VIEW_SECTIONS = Object.freeze(["now", "flow", "work", "agents", "audits", "gate", "exploration", "deploy", "memory", "usage"]);
 
 const progressOf = (units) => ({ done: units.filter((unit) => unit.status === "DONE").length,
   closed: units.filter((unit) => isClosed(unit.status)).length, total: units.length });
@@ -184,9 +185,10 @@ async function exploration(root) {
 /** El modelo entero. Cada lector es el del comando que muestra ese dato; nada se escribe. */
 export async function projectView(project = ".", { now = new Date() } = {}) {
   const root = await resolveProject(project);
-  const [name, next, tree, delegations, registry, metrics, audits, gateView, explorationView, deploy, memory, owner] = await Promise.all([
+  const [name, next, tree, delegations, registry, metrics, audits, gateView, explorationView, deploy, memory, owner, usage] = await Promise.all([
     projectName(root), nextAction({ project: root }), initiativeTrees(root), listDelegations(root), allLiveSubagents(root),
     summarizeSubagentMetrics({ project: root }), auditRecords(root), gate(root), exploration(root), readDeployState(root), memoryStatus({ project: root }), loadOwnerProfile(root),
+    usageView(root, {}, { now }),
   ]);
   // Después de next: es el primer lector que marca un run sin latido (K2), y la vista lo muestra ya cortado.
   const external = await externalRuns(root);
@@ -203,6 +205,8 @@ export async function projectView(project = ".", { now = new Date() } = {}) {
     exploration: explorationView,
     deploy,
     memory: { entries: memory.entries, budget: memory.budget },
+    // El consumo de todos los proveedores (O1, 22.2.0): agregados del registro de consumo; el detalle va por /api/usage.
+    usage,
   };
   const sectionHash = Object.fromEntries(VIEW_SECTIONS.map((section) => [section, sha256(JSON.stringify(sections[section]))]));
   return { schema_version: VIEW_SCHEMA_VERSION, generated_at: now.toISOString(), project: { name, root }, ...sections, section_hash: sectionHash };

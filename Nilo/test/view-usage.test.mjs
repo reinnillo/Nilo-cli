@@ -1,0 +1,111 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { appendFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { resolveProject } from "#core/paths";
+import { recordProviderEnding } from "#agents/external-providers";
+import { normalizeMeasurement, readUsage, recordUsage, usageLedgerPath, usageTotals } from "#runtime/usage-ledger";
+import { projectView } from "#view/project-view";
+import { usageView } from "#view/usage-view";
+
+/**
+ * La sección `usage` de la vista (O1, 22.2.0): sale sólo del registro de
+ * consumo y de las pausas de los proveedores, con las mismas cifras que el
+ * registro, y lo que no se midió cuenta aparte, nunca como cero tokens.
+ */
+
+async function installed(t) {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-consumo-vista-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const created = join(parent, "proyecto");
+  await mkdir(created);
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Consumo" }));
+  return resolveProject(created);
+}
+
+const tokens = (input, output, cacheRead = 0) => ({ input, output, cache_read: cacheRead, cache_write: 0, reasoning: 0 });
+
+/** Tres proveedores, dos modelos de Claude, una ejecución sin medir y dos finales distintos. */
+async function threeProviders(root, at = (hour) => `2026-11-20T${String(hour).padStart(2, "0")}:15:00.000Z`) {
+  await recordUsage(root, { source: "subagent", provider: "claude", model: "claude-opus-5-5", agent_id: "a-1", role: "developer", initiative: "ini",
+    tokens: tokens(10, 100, 1000), duration_ms: 60_000, turns: 4, recorded_at: at(9) });
+  await recordUsage(root, { source: "subagent", provider: "claude", model: "claude-sonnet-5-5", agent_id: "a-2", role: "auditor", initiative: "ini",
+    tokens: tokens(5, 50), duration_ms: 30_000, turns: 2, recorded_at: at(10) });
+  await recordUsage(root, { source: "external-run", provider: "codex", model: "gpt-5.5", run_id: "ext-1", initiative: "otra", tokens: tokens(200, 20, 80),
+    ending: "COMPLETED", cost_usd: 0.25, recorded_at: at(11) });
+  await recordUsage(root, { source: "external-run", provider: "gemini", run_id: "ext-2", initiative: "otra", unmeasured: "sin formato contrastado",
+    ending: "EXHAUSTED", recorded_at: at(11) });
+}
+
+test("con el registro vacío la sección existe, sin series ni filas, y entra en la huella del modelo", async (t) => {
+  const root = await installed(t);
+  const view = await projectView(root);
+  assert.ok(view.section_hash.usage);
+  assert.deepEqual([view.usage.totals.executions, view.usage.totals.total, view.usage.range], [0, 0, null]);
+  assert.deepEqual(view.usage.series.buckets, []);
+  assert.deepEqual(view.usage.rows, []);
+  assert.deepEqual(view.usage.pauses, []);
+  assert.equal(view.usage.source, ".Nilo/runtime/metrics/usage.jsonl");
+});
+
+test("tres proveedores dan en la vista los mismos totales que el registro, y lo sin medir cuenta aparte", async (t) => {
+  const root = await installed(t);
+  await threeProviders(root);
+  const { usage } = await projectView(root);
+  const ledger = usageTotals(await readUsage(root));
+  assert.deepEqual([usage.totals.executions, usage.totals.measured, usage.totals.unmeasured, usage.totals.total], [ledger.executions, ledger.measured, ledger.unmeasured, ledger.total]);
+  assert.deepEqual(usage.totals.by_provider, ledger.by_provider);
+  assert.deepEqual(usage.totals.by_model, ledger.by_model);
+  assert.deepEqual(usage.providers, ["claude", "codex", "gemini"]);
+  assert.equal(usage.totals.unmeasured, 1);
+  assert.deepEqual(usage.unmeasured_reasons, { "sin formato contrastado": 1 });
+  const gemini = usage.rows.find((row) => row.provider === "gemini");
+  assert.deepEqual([gemini.executions, gemini.measured, gemini.unmeasured, gemini.total], [1, 0, 1, 0], "la fila sin medir dice que no se midió");
+  assert.equal(usage.series.by_provider.gemini, undefined, "lo sin medir no dibuja una serie de ceros");
+  assert.equal(usage.totals.cost_usd, 0.25, "el coste sólo cuando el proveedor lo informa");
+  assert.equal(usage.rows.find((row) => row.model === "claude-opus-5-5").duration.avg_ms, 60_000);
+  assert.deepEqual(usage.endings, { COMPLETED: 1, EXHAUSTED: 1, "sin-final": 2 });
+});
+
+test("las series van por hora en menos de 48 h y por día si no, contiguas y con lo sin medir aparte", async (t) => {
+  const root = await installed(t);
+  await threeProviders(root);
+  const hourly = await usageView(root);
+  assert.equal(hourly.series.bucket, "hour");
+  assert.deepEqual(hourly.series.buckets, ["09", "10", "11"].map((hour) => `2026-11-20T${hour}:00:00.000Z`));
+  assert.deepEqual(hourly.series.by_provider.claude, [1110, 55, 0]);
+  assert.deepEqual(hourly.series.by_provider.codex, [0, 0, 300]);
+  assert.deepEqual([hourly.series.executions, hourly.series.unmeasured], [[1, 1, 2], [0, 0, 1]]);
+
+  await recordUsage(root, { source: "session", provider: "claude", model: "claude-opus-5-5", session_id: "s-1", tokens: tokens(1, 1), recorded_at: "2026-11-23T08:00:00.000Z" });
+  const daily = await usageView(root);
+  assert.equal(daily.series.bucket, "day");
+  assert.deepEqual(daily.series.buckets, ["20", "21", "22", "23"].map((day) => `2026-11-${day}T00:00:00.000Z`));
+  assert.deepEqual(daily.series.by_model["claude-opus-5-5"], [1110, 0, 0, 2]);
+});
+
+test("las pausas activas de los proveedores van en la sección", async (t) => {
+  const root = await installed(t);
+  const until = new Date(Date.now() + 3_600_000).toISOString();
+  await recordProviderEnding(root, { provider: "codex", status: "EXHAUSTED", run_id: "ext-9", resets_at: until });
+  const { usage } = await projectView(root);
+  assert.deepEqual(usage.pauses.map((pause) => [pause.provider, pause.reason, pause.until]), [["codex", "EXHAUSTED", until]]);
+});
+
+test("con 10 000 mediciones la sección se construye dentro del presupuesto del modo en vivo", async (t) => {
+  const root = await installed(t);
+  const start = Date.parse("2026-11-01T00:00:00.000Z");
+  const lines = Array.from({ length: 10_000 }, (_, index) => ({ source: "subagent", provider: ["claude", "codex", "gemini"][index % 3], model: `m-${index % 7}`,
+    agent_id: `a-${index}`, role: ["developer", "auditor", "debugger"][index % 3], tokens: tokens(index % 50, 10), recorded_at: new Date(start + index * 60_000).toISOString() }));
+  await recordUsage(root, lines[0]);
+  await appendFile(usageLedgerPath(root), lines.slice(1).map((line) => `${JSON.stringify(normalizeMeasurement(line))}
+`).join(""), "utf8");
+  const started = Date.now();
+  const usage = await usageView(root);
+  const ms = Date.now() - started;
+  t.diagnostic(`usageView con 10 000 mediciones: ${ms} ms`);
+  assert.equal(usage.totals.executions, 10_000);
+  assert.ok(ms < 3_000, `${ms} ms`);
+});
