@@ -691,7 +691,7 @@ sólo mostraba el árbol de units, y ningún paso del flujo la ofrecía.
 
 - **Un modelo, de los lectores dueños.** `projectView(root)` (`src/view/project-view.mjs`) compone `nextAction`,
   el árbol, los code-runs, las auditorías de bloque, las delegaciones, los subagentes vivos, el Human-Gate, la
-  exploración, el despliegue, la memoria y las métricas, cada dato del lector que usa el comando que lo muestra. No
+  exploración, el despliegue, la memoria y el consumo, cada dato del lector que usa el comando que lo muestra. No
   abre un fichero de estado ni escribe nada: si un dato no tiene lector, el lector se crea en su dominio. Lleva una
   huella por sección (`section_hash`) y `nilo view --json` lo imprime. Lo que se le pide al propietario sale de su
   dueño: el comando que responde cada opción del Human-Gate lo escribe `answerCommand` (`#work/human-gate`).
@@ -704,14 +704,20 @@ sólo mostraba el árbol de units, y ningún paso del flujo la ofrecía.
   dependencias. Cada «ver la fuente» de la página es un fichero de ese inventario.
 - **El servidor.** `node:http` sólo en loopback, sólo GET y sólo para un `Host` que es él mismo, con CSP estricta.
   `fs.watch` de `.Nilo/` agrupa ráfagas, reconstruye el modelo y la actividad (como mucho una reconstrucción en
-  curso y otra pendiente) y avisa por SSE sólo de las secciones cuya huella cambió. La página conserva lo que el
-  lector tenía delante: la búsqueda, el foco y la fila a la vista.
+  curso y otra pendiente) y avisa por SSE sólo de las secciones cuya huella cambió. Cada aviso lleva su número de
+  orden, el contenido de esas secciones y los cambios de estado del trabajo (`#view/changes`, que compara los dos
+  modelos por sus campos): la página aplica en orden lo que el servidor calculó, sin volver a pedir el modelo. La
+  página conserva lo que el lector tenía delante: la búsqueda, el foco y la fila a la vista.
+- **El consumo.** `#view/usage-view` es el único lector del consumo en la vista: la sección `usage` (series,
+  totales, finales, pausas y la matriz rol × modelo) y `/api/usage` (lo mismo filtrado, con cada ejecución y sus
+  ficheros) salen del registro de consumo, `activePauses`, los code-runs, los registros de bloque y el árbol.
 - **El frontend.** `assets/view/`: CSS y JS de navegador sin dependencias ni compilación, concatenados por
   `uiBundle()` en una sola función. Ese mismo resultado lo sirve `nilo view` y lo incrusta `nilo view --export
   FILE`, un HTML autónomo con el modelo, la actividad y los ficheros, para compartir sin el repo.
 - **El flujo la ofrece.** `.Nilo/runtime/view.json` registra la URL, la raíz y el pid de la vista abierta.
   `openView` (`#runtime/view-registry`) la da sólo si es de esta raíz y su proceso vive: con ella, el siguiente
-  `nilo view` reutiliza el servidor y `next` trae `view.url`. El adaptador pide ofrecerla una vez por sesión; la
+  `nilo view` reutiliza el servidor y `next` trae `view.url`. `#view/launch` es dueño de su ciclo de vida: `nilo view`
+  la deja sirviendo en un proceso propio y vuelve con la URL, `--stop` lo termina y quita el registro. El adaptador pide ofrecerla una vez por sesión; la
   guía es `nilo guide view`.
 - **Sólo lectura.** Responder al Human-Gate o lanzar pasos desde la página exigiría un token contra CSRF y una
   segunda vía de mutación al lado del CLI: cada acción se muestra como su comando, con botón de copiar.

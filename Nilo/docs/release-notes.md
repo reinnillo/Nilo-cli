@@ -1,5 +1,33 @@
 # Notas de release
 
+## 22.2.0
+
+El Observatorio: `nilo view` muestra cuánto consume cada agente y cada modelo de todos los proveedores, por rol y
+en el tiempo, cómo terminó cada ejecución, y lleva de cada cifra a su fuente. Además, la vista se lanza con un
+comando que devuelve la terminal, y cada aviso en vivo dice exactamente qué cambió.
+
+- **`nilo view` lanza y `--stop` cierra.** `nilo view` deja la vista sirviendo en su propio proceso, abre el
+  navegador y termina con la URL; si ya hay una abierta, la reutiliza. `nilo view --stop` la cierra y quita su
+  registro. `--foreground` la sirve en la terminal hasta Ctrl+C, como antes.
+- **Avisos en vivo precisos.** Cada aviso trae su número de orden, el contenido de lo que cambió tal como lo calculó
+  el servidor y la lista de cambios de estado: qué unit, bloque, fase, run de código (y su ronda), delegación, run
+  externo, pregunta del Human-Gate, subagente o despliegue pasó de qué estado a cuál. La página los aplica en orden
+  sin volver a pedir el modelo, así que una respuesta lenta ya no deja en pantalla un estado viejo, y una banda
+  muestra los últimos cambios con enlace a su sitio.
+- **El Observatorio.** Una vista nueva con tokens medidos y sin medir (aparte, nunca como cero), caché aprovechada,
+  coste sólo si el proveedor lo informa, tokens por proveedor en el tiempo (por hora o por día), por modelo, duración
+  y turnos, cómo terminaron las ejecuciones y las pausas activas de cada cuenta. Cada gráfica lleva leyenda y su
+  tabla equivalente, en claro y en oscuro.
+- **Rol × modelo.** Un mapa de calor con rondas por run, auditorías pasadas a la primera y tokens por unit terminada,
+  cruzando el registro de consumo con los code-runs y los registros de bloque. Cada celda dice cuántas ejecuciones la
+  sostienen, y una sin datos se ve vacía, no en cero.
+- **Filtros y detalle.** Rango, proveedor, modelo, rol e initiative van en el enlace. Una barra o una celda filtra
+  sus ejecuciones, y cada una lleva a su delegación, su run y la línea del registro que guarda su medición.
+  `/api/usage` (sólo GET) da ese detalle con el mismo lector que la sección `usage` del modelo.
+- **Una sola cifra.** «Consumo por rol» de la vista Agentes lee la misma sección que el Observatorio, con todos los
+  proveedores; `agents.metrics` sale del modelo de la vista.
+- La guía `view`, el README, la ayuda de la CLI y la arquitectura lo cuentan.
+
 ## 22.1.0
 
 Un solo registro de consumo para todos los proveedores. Hasta ahora sólo se medían los subagentes de Claude: la

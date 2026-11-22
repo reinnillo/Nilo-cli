@@ -103,19 +103,25 @@ lectura: detecta, prueba y propone, y nada se declara muerto por su nombre o su 
 
 ## Nilo a la vista
 
-![La sección «Ahora» de nilo view: lo que hace Nilo, el siguiente paso, el avance, las señales y el flujo](docs/img/nilo-view.png)
+![El Observatorio de nilo view: tokens por proveedor en el tiempo, por modelo, caché aprovechada y la matriz rol × modelo](docs/img/nilo-view.png)
 
 `nilo view` abre en el navegador una página local y en vivo para seguir el trabajo sin leer ficheros: qué hace
 Nilo ahora y qué viene, el flujo de seis fases con la actual marcada, el árbol de trabajo con su avance y el ciclo
-de cada unit, cada delegación en carriles por rol, la actividad agrupada por momento, las preguntas del
+de cada unit, cada delegación en carriles por rol, el Observatorio con el consumo de cada proveedor, modelo y rol,
+la actividad agrupada por momento, las preguntas del
 Human-Gate con el comando que responde cada opción, los hallazgos de la exploración por gravedad, la memoria y los
-ficheros de Nilo (Markdown renderizado y JSON como árbol). Se actualiza sola con cada cambio de `.Nilo/`.
+ficheros de Nilo (Markdown renderizado y JSON como árbol). Se actualiza sola con cada cambio de `.Nilo/`, y una
+banda dice qué unit, run, delegación o pregunta cambió de estado.
+
+`nilo view` la deja sirviendo en su propio proceso y te devuelve la terminal con la URL; `nilo view --stop` la
+cierra.
 
 Es de sólo lectura y sólo escucha en loopback. Lo que dice sale de los mismos lectores que `next`, `work:list`,
 `delegation:list` y `human-gate:list` (`nilo view --json` imprime ese modelo). `nilo view --export FILE` deja un
 solo HTML para compartir sin el repo. El orchestrator la ofrece una vez por sesión, y `next` trae su URL si hay una
 abierta. Sustituye a `dashboard`, retirado en 13.0.0. El consumo que muestra sale del registro de consumo, el mismo
-para todos los proveedores.
+para todos los proveedores: el Observatorio lo reparte por proveedor, modelo y rol en el tiempo, dice cómo terminó
+cada ejecución, lo cruza con rondas y auditorías, y lleva de cada cifra a su fuente.
 
 ## Units en paralelo, reservas y juicio por bloque
 

@@ -4,12 +4,14 @@
 flujo está, qué pasó y qué espera de él, sin leer ficheros. Tú sigues trabajando con `next`.
 
 - Ofrécela una vez por sesión. Si `next` trae `view`, ya hay una abierta: da su URL. Si no, y el propietario
-  quiere verla, lánzala en segundo plano (`nilo view` sirve hasta Ctrl+C) y dale la URL que imprime. Un segundo
-  `nilo view` reutiliza la que hay, así que no hace falta cerrarla para volver a abrirla.
+  quiere verla, ejecuta `nilo view`: la deja sirviendo en su propio proceso, imprime la URL y termina. El
+  propietario puede lanzarla igual desde su terminal. Un segundo `nilo view` reutiliza la que hay; `nilo view --stop`
+  la cierra y `--foreground` la sirve en la terminal hasta Ctrl+C.
 - `--no-open` no abre el navegador (un servidor sin escritorio) y `--port N` fija el puerto. Sólo escucha en
   127.0.0.1 y sólo sirve lecturas: la página no cambia nada del proyecto.
 - Las secciones: «Ahora» (el paso actual, el siguiente y lo que bloquea), «Trabajo» (el árbol con su avance y el
-  ciclo de cada unit), «Agentes» (cada delegación en el tiempo y los runs de otro proveedor), «Actividad», «Decisiones» (las preguntas del
+  ciclo de cada unit), «Agentes» (cada delegación en el tiempo y los runs de otro proveedor), «Observatorio» (el
+  consumo de todos los proveedores), «Actividad», «Decisiones» (las preguntas del
   Human-Gate con el comando de cada opción, los hallazgos y la memoria) y «Ficheros».
 - Para compartirla sin el repo: `nilo view --export FILE` deja un solo HTML con el estado de ese momento. Lleva
   lo que se ve en la página, sin ficheros sensibles y con los secretos redactados; aun así, revisa a quién se lo
@@ -20,3 +22,18 @@ flujo está, qué pasó y qué espera de él, sin leer ficheros. Tú sigues trab
   sesión principal de Claude o Codex al terminar cada turno, y cada run externo o sesión desatendida al cerrarse. Se
   mide lo que el proveedor informa y nunca se estima: un run de Gemini, sin formato contrastado, queda «sin medir»
   con su motivo, y el coste sólo aparece si el proveedor lo da.
+- En vivo, cada cambio llega con lo que el servidor calculó y en orden, y una banda dice qué cambió: qué unit, run,
+  delegación, pregunta o subagente pasó de qué estado a cuál, con enlace a su sitio.
+- El Observatorio lee la sección `usage` (`nilo view --json`) y su detalle filtrado, `/api/usage`:
+  - *Tokens medidos* y *sin medir*: lo sin medir cuenta aparte, nunca como cero.
+  - *Caché aprovechada*: de la entrada, la parte leída de la caché.
+  - *Coste*: sólo el que informa el proveedor; Nilo no tiene precios.
+  - *Tokens por proveedor en el tiempo* (por hora en menos de 48 h, por día si no), *por modelo* (tal como lo
+    informa su proveedor), *duración y turnos* (de las ejecuciones que los informaron), *cómo terminaron* y las
+    *pausas activas* de cada cuenta.
+  - *Rol × modelo*: rondas medias de los runs de código de sus units, cuántos de sus bloques pasaron la primera
+    auditoría y tokens por unit terminada. Cada celda dice cuántas ejecuciones la sostienen; una celda gris no tiene
+    datos para esa métrica.
+  - Los filtros (rango, proveedor, modelo, rol, initiative) van en el enlace (`#/observatorio?proveedor=codex`).
+    Una barra o una celda filtra sus ejecuciones, y cada ejecución lleva a su delegación, su run y la línea del
+    registro que guarda su medición. La copia exportada muestra lo agregado, sin filtros.
