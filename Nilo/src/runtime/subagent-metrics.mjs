@@ -2,7 +2,8 @@ import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { listDelegations } from "#agents/delegation-store";
-import { addTokens, emptyTokens, responseUsage, totalTokens } from "#runtime/transcript-usage";
+import { responseUsage } from "#runtime/transcript-usage";
+import { addTokens, contextTokens, emptyTokens, totalTokens } from "#runtime/usage-formats";
 
 /**
  * Métricas de cada subagente (S1, 6.0.0).
@@ -64,7 +65,7 @@ export function transcriptMetrics(text) {
   let peak = 0;
   for (const usage of responses.values()) {
     addTokens(totals, usage);
-    peak = Math.max(peak, usage.input + usage.cache_creation + usage.cache_read);
+    peak = Math.max(peak, contextTokens(usage));
   }
   return { prompt, started_at: first, ended_at: last,
     duration_ms: first && last ? Date.parse(last) - Date.parse(first) : null,

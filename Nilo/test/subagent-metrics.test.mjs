@@ -53,7 +53,7 @@ test("un transcript de subagente da turnos, herramientas, tokens y contexto pico
   const metrics = transcriptMetrics(transcript("Implementa la unit"));
   assert.equal(metrics.turns, 2);
   assert.deepEqual(metrics.tools, { Bash: 2, Edit: 1 });
-  assert.deepEqual(metrics.tokens, { input: 30, output: 350, cache_creation: 200, cache_read: 47_000 });
+  assert.deepEqual(metrics.tokens, { input: 30, output: 350, cache_read: 47_000, cache_write: 200, reasoning: 0 });
   assert.equal(metrics.peak_context, 20 + 100 + 42_000);
   assert.equal(metrics.duration_ms, 60_000);
   assert.equal(metrics.model, "claude-sonnet-5");

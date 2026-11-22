@@ -2,6 +2,7 @@ import { mkdir, open, readFile, rename, stat, writeFile } from "node:fs/promises
 import { join } from "node:path";
 import { exists, harnessPaths } from "#core/paths";
 import { safeSessionName } from "#agents/session-context";
+import { TOKEN_KEYS, addTokens, anthropicTokens, emptyTokens, totalTokens } from "#runtime/usage-formats";
 
 /**
  * Tokens consumidos según un transcript de Claude Code (SL3, 7.0.0).
@@ -11,28 +12,9 @@ import { safeSessionName } from "#agents/session-context";
  * transcript: cada respuesta del modelo lleva su `usage`. Claude Code escribe
  * una respuesta en varias líneas (una por bloque) con el mismo `message.id` y
  * el mismo `usage`, así que se cuenta por respuesta, no por línea. Es el único
- * sumador: lo usan las métricas de cada subagente y la sesión principal.
+ * sumador: lo usan las métricas de cada subagente y la sesión principal. Los
+ * tokens van en el vocabulario neutral de `#runtime/usage-formats` (R1, 22.1.0).
  */
-
-export const TOKEN_KEYS = Object.freeze(["input", "output", "cache_creation", "cache_read"]);
-
-export function usageTokens(usage = {}) {
-  const value = (key) => (Number.isFinite(usage[key]) ? usage[key] : 0);
-  return { input: value("input_tokens"), output: value("output_tokens"),
-    cache_creation: value("cache_creation_input_tokens"), cache_read: value("cache_read_input_tokens") };
-}
-
-export const emptyTokens = () => Object.fromEntries(TOKEN_KEYS.map((key) => [key, 0]));
-
-/** «tok»: todo lo que pasó por el modelo, entrada (también la de caché) y salida. */
-export function totalTokens(tokens) {
-  return TOKEN_KEYS.reduce((sum, key) => sum + (Number.isFinite(tokens?.[key]) ? tokens[key] : 0), 0);
-}
-
-export function addTokens(target, tokens) {
-  for (const key of TOKEN_KEYS) target[key] += Number.isFinite(tokens?.[key]) ? tokens[key] : 0;
-  return target;
-}
 
 /**
  * Las respuestas nuevas de unas líneas de transcript: `message.id → usage`,
@@ -47,7 +29,7 @@ export function responseUsage(lines, seen = new Set()) {
     if (!message?.usage) continue;
     const id = message.id ?? `linea-${seen.size + responses.size}`;
     if (seen.has(id) || responses.has(id)) continue;
-    responses.set(id, usageTokens(message.usage));
+    responses.set(id, anthropicTokens(message.usage));
   }
   return responses;
 }
@@ -76,7 +58,9 @@ export async function updateSessionUsage(root, sessionId, transcriptPath) {
   if (!path || typeof transcriptPath !== "string" || !transcriptPath || !(await exists(transcriptPath))) return readSessionUsage(root, sessionId);
   const stored = await readSessionUsage(root, sessionId);
   const size = (await stat(transcriptPath)).size;
-  const fresh = !stored || stored.transcript !== transcriptPath || !Number.isInteger(stored.offset) || stored.offset > size;
+  // Un estado en otro vocabulario (anterior a 22.1.0) se vuelve a sumar desde el principio: sus claves no se traducen a mano.
+  const fresh = !stored || stored.transcript !== transcriptPath || !Number.isInteger(stored.offset) || stored.offset > size
+    || !TOKEN_KEYS.every((key) => Number.isFinite(stored.tokens?.[key]));
   const state = fresh ? { transcript: transcriptPath, offset: 0, tokens: emptyTokens(), responses: [] } : stored;
   if (state.offset === size) return state;
   const handle = await open(transcriptPath, "r");
