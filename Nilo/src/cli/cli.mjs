@@ -24,7 +24,9 @@ import { clearView, openView, registerView } from "#runtime/view-registry";
 import { configureAutonomy } from "#agents/relay-state";
 import { autonomyStatus, installAutonomy, uninstallAutonomy } from "#autonomy/autonomy";
 import { activateAutonomy, deactivateAutonomy } from "#autonomy/window";
-import { wakeRuns } from "#autonomy/wake";
+import { wakeRuns } from "#autonomy/wake-records";
+import { runWake } from "#autonomy/wake";
+import { launchUnattended, superviseUnattended } from "#autonomy/unattended";
 import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { trackSubagent } from "#runtime/live-subagents";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
@@ -132,6 +134,15 @@ Uso:
   nilo autonomy:off
     Apaga la autonomia en el acto: el final del periodo pasa a ser ahora y la sesion desatendida en curso termina en
     el siguiente latido de su supervisor. Se niega en una sesion desatendida.
+  nilo wake
+    El tick que corre el timer del sistema, sin modelo: con la autonomia activa (periodo de autonomy:on), sin el
+    apagado de administrador, en una PC inactiva y enchufada, y por proyecto sin el propietario presente, con la
+    cuenta sin pausa y con trabajo ejecutable en next, abre una sesion desatendida (claude -p o codex exec con la
+    cuenta del proyecto) supervisada como un run, con tope de tiempo que no pasa del final del periodo. Deja un
+    registro de cada despertar en NILO_HOME/wake.
+  nilo unattended:supervise --run SESION [--project PATH]
+    Uso interno: el supervisor desacoplado de una sesion desatendida (late, la termina si se cierra el periodo o
+    entra el propietario y deja su final).
   nilo wake:runs [--since FECHA] [--project PATH]
     Los despertares de nilo wake, del mas reciente al mas antiguo (los 20 ultimos sin --since): su resultado
     (skipped, launched o failed), el motivo de cada proyecto y la sesion desatendida que lanzo.
@@ -615,7 +626,7 @@ const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on"]);
  */
 const INSTALLING = new Set(["init", "mount"]);
 const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "owner:show", "owner:set", "git:credential",
-  "git:identity:guard", "upgrade:verify", "autonomy:status", "autonomy:on", "autonomy:off", "wake:runs"]);
+  "git:identity:guard", "upgrade:verify", "autonomy:status", "autonomy:on", "autonomy:off", "wake:runs", "wake"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
 
 async function commandProject(command, project) {
@@ -1280,6 +1291,8 @@ export async function runCli(args) {
   if (command === "autonomy:status") { printJson(await autonomyStatus()); return; }
   if (command === "autonomy:on") { printJson(await activateAutonomy({ positionals: options.positionals ?? [] })); return; }
   if (command === "autonomy:off") { printJson(await deactivateAutonomy()); return; }
+  if (command === "wake") { printJson(await runWake({ launch: launchUnattended })); return; }
+  if (command === "unattended:supervise") { printJson(await superviseUnattended({ project: options.project, sessionId: options.run })); return; }
   if (command === "wake:runs") { printJson(await wakeRuns({ since: options.since, project: options.project })); return; }
   if (command === "agents:autonomy") {
     printJson(await configureAutonomy({ project: options.project, enabled: options.on ? true : options.off ? false : undefined,

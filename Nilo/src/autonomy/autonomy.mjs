@@ -2,6 +2,7 @@ import { resolveProject } from "#core/paths";
 import { MACHINE_DEFAULTS, MACHINE_TYPES, assertAttended, machinePaths, parseAccount, readMachine, removeMachine, sameRoot, wakeSwitch, writeMachine } from "#autonomy/machine";
 import { autonomyTimer, installTimer, systemRun, timerInstalled, uninstallTimer } from "#autonomy/timer";
 import { autonomyWindow } from "#autonomy/window";
+import { liveUnattended } from "#autonomy/unattended";
 
 /**
  * `nilo autonomy:install|uninstall|status` (M1, 21.6.0): registrar un proyecto
@@ -69,7 +70,12 @@ export async function autonomyStatus({ env = process.env, platform = process.pla
       install: "nilo autonomy:install --type server|pc --account PROVEEDOR:CUENTA --project PATH" };
   }
   const timer = timerFor(machine, { env, platform, home });
-  return { installed: true, window, type: machine.type, projects: machine.projects.map(({ root, account }) => ({ root, account })),
+  const projects = [];
+  for (const { root, account } of machine.projects) {
+    const live = await liveUnattended(root, { now: now.getTime() });
+    projects.push({ root, account, ...(live ? { unattended: { session_id: live.session_id, started_at: live.started_at, heartbeat_at: live.heartbeat_at } } : {}) });
+  }
+  return { installed: true, window, type: machine.type, projects,
     timer: { kind: timer.kind, installed: await timerInstalled(timer, { run }), interval_minutes: machine.interval_minutes },
     limits: { max_session_minutes: machine.max_session_minutes, ...(machine.type === "pc" ? { idle_minutes: machine.idle_minutes } : {}) },
     ...(switched.disabled ? { disabled: { ...switched, why: "el apagado de administrador está puesto: wake no lanza nada" } } : {}) };

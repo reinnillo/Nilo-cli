@@ -5,6 +5,8 @@ import { nextAction } from "#work/next";
 import { listWorkItems } from "#work/work-items";
 import { listHumanGates } from "#work/human-gate";
 import { autonomySettings, lastPresence, readPresence, recordPresence, relayPaths } from "#agents/relay-state";
+import { UNATTENDED_ENV } from "#autonomy/machine";
+import { autonomyWindow } from "#autonomy/window";
 
 /**
  * Autonomía de la sesión (A2 y A3, 6.0.0): seguir sin el propietario y el parte
@@ -93,9 +95,11 @@ async function continueSession(root, input, payload) {
  * Qué hacer al terminar un turno. Devuelve la respuesta del hook: `{}` deja
  * parar.
  */
-export async function evaluateTurnEnd({ root, input }) {
+export async function evaluateTurnEnd({ root, input, env = process.env }) {
   if (!input.session_id || pendingWork(input)) return {};
   if (!(await autonomySettings(root)).enabled) return {};
+  // Una sesión desatendida no sigue fuera de su periodo de activación (W2, 21.6.0): termina y su supervisor la cierra.
+  if (env[UNATTENDED_ENV] && !(await autonomyWindow({ env })).active) return {};
   const payload = await nextAction({ project: root, sessionId: input.session_id, transcriptPath: input.transcript_path });
   return executableStep(payload).ok ? continueSession(root, input, payload) : {};
 }
@@ -124,13 +128,14 @@ export async function absenceReport({ project = ".", since = null } = {}) {
  * `nilo autonomy:hook`: presencia del propietario en UserPromptSubmit y la
  * decisión de seguir en Stop. Nunca bloquea un mensaje del propietario.
  */
-export async function autonomyHook({ project = ".", input = {} } = {}) {
+export async function autonomyHook({ project = ".", input = {}, env = process.env } = {}) {
   const root = await resolveProject(project);
   const event = input.hook_event_name;
   if (event === "UserPromptSubmit") {
-    await recordPresence(root, input.session_id, { snapshot: await stateSnapshot(root) });
+    // La prompt de una sesión desatendida es la de `wake`, no un mensaje del propietario (W2, 21.6.0): no es presencia.
+    if (!env[UNATTENDED_ENV]) await recordPresence(root, input.session_id, { snapshot: await stateSnapshot(root) });
     return {};
   }
-  if (event === "Stop") return evaluateTurnEnd({ root, input });
+  if (event === "Stop") return evaluateTurnEnd({ root, input, env });
   return {};
 }

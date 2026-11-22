@@ -208,7 +208,7 @@ export function runCli(command, args, { cwd, env = process.env, input = "", time
 const SYSTEM_HOST = systemHost({ run: runCli });
 
 /** Mata la CLI y sus descendientes; resuelve cuando ya no viven (en Windows, cuando taskkill termina). */
-function killTree(child) {
+export function killTree(child) {
   if (!child.pid) return Promise.resolve();
   if (process.platform === "win32") {
     return new Promise((done) => {
@@ -232,37 +232,56 @@ const RUNNER_SIGNALS = Object.freeze(["SIGINT", "SIGTERM", "SIGHUP", ...(process
  * latido nunca pisa el final. Un latido que no se pudo escribir no detiene el
  * run: queda en el registro (`heartbeat_error`) y, si no vuelve a escribirse,
  * el lector lo trata como muerto, que es lo prudente.
+ *
+ * Es el supervisor de cualquier proceso que Nilo deja corriendo solo: un run
+ * externo y, desde 21.6.0 (W2), la sesión desatendida. `persist` escribe su
+ * registro; `onBeat`, si lo hay, decide en cada latido si el proceso debe
+ * terminar (el periodo de activación se cerró, el propietario entró): devuelve
+ * la causa y el supervisor mata el árbol y registra `INTERRUPTED` con ella.
  */
-function superviseRun(root, record) {
+export function superviseProcess(record, { persist, onBeat = null, beatMs = HEARTBEAT_MS }) {
   let current = record;
   let child = null;
   let queue = Promise.resolve();
   let stopped = false;
   let interrupting = null;
+  let beating = false;
   const write = (patch) => {
     current = { ...current, ...patch };
     const snapshot = current;
-    queue = queue.then(() => writeExternalRun(root, snapshot)).catch((error) => { current = { ...current, heartbeat_error: error.message }; });
+    queue = queue.then(() => persist(snapshot)).catch((error) => { current = { ...current, heartbeat_error: error.message }; });
     return queue;
   };
-  const timer = setInterval(() => { if (!stopped) write({ heartbeat_at: new Date().toISOString() }); }, HEARTBEAT_MS);
-  timer.unref?.();
-  const onSignal = (signal) => {
-    if (stopped) return;
+  const interrupt = (interruption) => {
+    if (stopped) return interrupting;
     stopped = true;
     clearInterval(timer);
     interrupting = (async () => {
       if (child) await killTree(child);
-      const at = new Date().toISOString();
-      await write({ status: "INTERRUPTED", finished_at: at, interrupted: { by: "signal", signal, at } });
-      process.exit(signal === "SIGINT" ? 130 : 143);
+      await write({ status: "INTERRUPTED", finished_at: new Date().toISOString(), interrupted: { ...interruption, at: new Date().toISOString() } });
     })();
+    return interrupting;
+  };
+  const beat = async () => {
+    if (stopped || beating) return;
+    beating = true;
+    try {
+      const cause = onBeat ? await onBeat(current) : null;
+      if (cause) await interrupt(cause);
+      else if (!stopped) await write({ heartbeat_at: new Date().toISOString() });
+    } catch (error) { current = { ...current, heartbeat_error: error.message }; } finally { beating = false; }
+  };
+  const timer = setInterval(beat, beatMs);
+  timer.unref?.();
+  const onSignal = (signal) => {
+    if (stopped) return;
+    interrupt({ by: "signal", signal }).then(() => process.exit(signal === "SIGINT" ? 130 : 143));
   };
   for (const signal of RUNNER_SIGNALS) process.on(signal, onSignal);
   return {
     attach(spawned) { child = spawned; if (spawned.pid) write({ child_pid: spawned.pid }); },
     async stop() {
-      // Matar el árbol hace terminar a la CLI: el final lo escribe el manejador de la señal, no quien esperaba a la CLI.
+      // Matar el árbol hace terminar a la CLI: el final lo escribe quien la interrumpió, no quien esperaba a la CLI.
       if (interrupting) await interrupting;
       stopped = true;
       clearInterval(timer);
@@ -711,30 +730,34 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
 }
 
 /** El ejecutable de Nilo con que se arranca el supervisor de un run. */
-const NILO_BIN = fileURLToPath(new URL("../../bin/nilo.mjs", import.meta.url));
+export const NILO_BIN = fileURLToPath(new URL("../../bin/nilo.mjs", import.meta.url));
 
 /**
  * Un proceso intermedio arranca el supervisor desacoplado y sale: el
  * supervisor no queda como hijo de quien lanzó el run, así que ni matar su
  * árbol (`taskkill /T`, la herramienta de segundo plano del host) ni su grupo
- * de procesos lo alcanzan. Su stderr va a `supervisor.log` del run.
+ * de procesos lo alcanzan. Su stderr va a `log`.
  */
 const DETACH = `const { spawn } = require("node:child_process"); const { openSync } = require("node:fs");
 const [log, ...args] = JSON.parse(process.argv[1]);
 spawn(process.execPath, args, { detached: true, windowsHide: true, stdio: ["ignore", "ignore", openSync(log, "a")] }).unref();`;
 
 /**
- * Arranca \`nilo external:supervise\` para el run, fuera del árbol de quien
- * llama (B1, 21.5.0). Resuelve cuando el proceso intermedio salió bien.
+ * Arranca \`nilo <niloArgs>\` desacoplado de quien llama (B1, 21.5.0): el
+ * supervisor de un run externo y, desde 21.6.0, el de la sesión desatendida.
+ * Resuelve cuando el proceso intermedio salió bien.
  */
-export function detachSupervisor(root, runId, env = process.env) {
-  const args = [NILO_BIN, "external:supervise", "--run", runId, "--project", root];
-  const log = join(externalRunDirectory(root, runId), "supervisor.log");
+export function detachNilo(niloArgs, log, env = process.env) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["-e", DETACH, JSON.stringify([log, ...args])], { env, detached: true, windowsHide: true, stdio: "ignore" });
+    const child = spawn(process.execPath, ["-e", DETACH, JSON.stringify([log, NILO_BIN, ...niloArgs])], { env, detached: true, windowsHide: true, stdio: "ignore" });
     child.on("error", reject);
     child.on("exit", (code, signal) => (code === 0 ? resolve() : reject(new Error(`el proceso que lo desacopla salió con ${code ?? signal}`))));
   });
+}
+
+/** Arranca \`nilo external:supervise\` para el run, fuera del árbol de quien llama (B1, 21.5.0). */
+export function detachSupervisor(root, runId, env = process.env) {
+  return detachNilo(["external:supervise", "--run", runId, "--project", root], join(externalRunDirectory(root, runId), "supervisor.log"), env);
 }
 
 /**
@@ -750,7 +773,7 @@ export async function superviseExternalRun({ project = ".", runId, env = process
   if (run.status !== "RUNNING" || run.runner) throw new Error(`EXTERNAL-RUN-SUPERVISED: el run ${runId} ${run.runner ? `ya tiene supervisor (pid ${run.runner.pid})` : `terminó ${run.status}`}`);
   const record = { ...run, runner: { pid: process.pid, host: hostname() }, heartbeat_at: new Date().toISOString() };
   await writeExternalRun(root, record);
-  const supervisor = superviseRun(root, record);
+  const supervisor = superviseProcess(record, { persist: (snapshot) => writeExternalRun(root, snapshot) });
   const [command, ...args] = run.command;
   const output = join(root, run.out);
   const result = await runCli(command, args, { cwd: join(root, run.cwd), env: { ...env, [EXTERNAL_ENV]: runId },

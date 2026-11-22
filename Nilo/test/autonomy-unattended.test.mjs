@@ -1,0 +1,132 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { resolveProject } from "#core/paths";
+import { readJson } from "#core/json";
+import { installAutonomy } from "#autonomy/autonomy";
+import { machinePaths, readMachine } from "#autonomy/machine";
+import { deactivateAutonomy } from "#autonomy/window";
+import { runWake } from "#autonomy/wake";
+import { wakeRuns } from "#autonomy/wake-records";
+import { WAKE_PROMPT, launchUnattended, listUnattended, readUnattended, superviseUnattended } from "#autonomy/unattended";
+import { autonomyHook, evaluateTurnEnd } from "#agents/relay";
+import { readPresence } from "#agents/relay-state";
+import { sessionHook } from "#agents/agents";
+import { agentPaths } from "#agents/delegation-store";
+import { addAuthorizedWorkItem, asExistingInstallation } from "./support/planning.mjs";
+import { fakeClis } from "./support/fake-cli.mjs";
+
+/** Un proyecto registrado con una cuenta de Claude, el token de esa cuenta y la CLI falsa del host. */
+async function setup(t, { account = "claude:cuenta-a" } = {}) {
+  const directory = await mkdtemp(join(tmpdir(), "nilo unattended "));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const created = join(directory, "proyecto");
+  await mkdir(created);
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Desatendida" }));
+  const root = await resolveProject(created);
+  await asExistingInstallation(root);
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-A", goal: "Documentar la puesta en marcha del servicio", risk: "low",
+    readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
+  const clis = await fakeClis(directory, ["claude", "codex"]);
+  const env = { ...clis.env, NILO_HOME: join(directory, "nilo-home") };
+  await installAutonomy({ project: root, type: "server", account, env, platform: "linux", home: join(directory, "home"), run: () => ({ code: 0, stdout: "", stderr: "" }) });
+  await mkdir(machinePaths(env).accounts, { recursive: true });
+  await writeFile(join(machinePaths(env).accounts, "claude@cuenta-a.env"), "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-falso\n");
+  const window = (start, end) => writeFile(machinePaths(env).window, JSON.stringify({ schema_version: "1.0.0", starts_at: new Date(start).toISOString(),
+    ends_at: new Date(end).toISOString(), zone: "UTC", set_by: "owner", set_at: new Date(start).toISOString() }));
+  await window(Date.now() - 60_000, Date.now() + 3_600_000);
+  const detached = [];
+  const detach = async (args) => { detached.push(args); };
+  const launch = (request) => launchUnattended({ ...request, detach });
+  return { directory, root, env, clis, window, detached, launch, machine: await readMachine(env) };
+}
+
+test("wake lanza la sesión desatendida con la cuenta del proyecto; su supervisor la corre, late, la cierra y deja su final en el registro del despertar (W2)", async (t) => {
+  const data = await setup(t);
+  const wake = await runWake({ env: data.env, launch: data.launch, probe: () => ({ idle_minutes: 60, on_ac: true }) });
+  assert.equal(wake.outcome, "launched");
+  const { session_id: sessionId } = wake.projects[0].session;
+  assert.deepEqual(data.detached, [["unattended:supervise", "--run", sessionId, "--project", data.root]], "el supervisor va desacoplado");
+  const launched = await readUnattended(data.root, sessionId);
+  assert.equal(launched.status, "RUNNING");
+  assert.equal(launched.wake_id, wake.wake_id);
+  assert.ok(launched.timeout_ms <= 3_600_000 && launched.timeout_ms > 3_500_000, "el tope no pasa del final del periodo");
+  assert.deepEqual(launched.command.slice(0, 6), ["claude", "-p", "--output-format", "json", "--permission-mode", "acceptEdits"]);
+
+  const finished = await superviseUnattended({ project: data.root, sessionId, env: data.env, beatMs: 50 });
+  assert.equal(finished.status, "COMPLETED");
+  assert.equal(finished.runner.pid, process.pid);
+  const call = await readJson(data.clis.log("claude"));
+  assert.equal(call.unattended, sessionId, "la sesión lleva su id en el entorno: sus hooks la reconocen");
+  assert.equal(call.token, "set", "con el token de la cuenta del proyecto, leído de su fichero");
+  assert.equal(call.stdin, WAKE_PROMPT);
+  assert.equal(call.args[call.args.indexOf("--session-id") + 1], launched.host_session);
+  assert.equal((await readFile(join(data.root, ".Nilo", "runtime", "unattended", sessionId, "stdout.log"), "utf8")).includes("\"result\""), true);
+  const [record] = (await wakeRuns({ env: data.env })).wakes;
+  assert.deepEqual([record.projects[0].session.session_id, record.projects[0].session.status], [sessionId, "COMPLETED"]);
+  await assert.rejects(superviseUnattended({ project: data.root, sessionId, env: data.env }), /UNATTENDED-SESSION-SUPERVISED/);
+});
+
+test("con reloj inyectado, la sesión termina al llegar el final del periodo; con autonomy:off, en el siguiente latido (W2)", async (t) => {
+  const data = await setup(t);
+  const slow = { ...data.env, FAKE_CLI_SLEEP_MS: "20000" };
+  const first = await data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine });
+  let beats = 0;
+  const later = () => new Date(Date.now() + (beats++ > 0 ? 2 * 3_600_000 : 0));
+  const started = Date.now();
+  const ended = await superviseUnattended({ project: data.root, sessionId: first.session_id, env: slow, beatMs: 100, now: later });
+  assert.equal(ended.status, "INTERRUPTED");
+  assert.equal(ended.interrupted.by, "window");
+  assert.match(ended.interrupted.why, /el periodo terminó/);
+  assert.ok(Date.now() - started < 15_000, "no esperó a que la CLI terminara: se mató su árbol");
+
+  const second = await data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine });
+  const running = superviseUnattended({ project: data.root, sessionId: second.session_id, env: slow, beatMs: 100 });
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  await deactivateAutonomy({ env: data.env });
+  const closed = await running;
+  assert.equal(closed.status, "INTERRUPTED");
+  assert.equal(closed.interrupted.by, "window");
+  assert.match(closed.interrupted.why, /autonomy:off/);
+  await assert.rejects(data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine }), /UNATTENDED-WINDOW-CLOSED/,
+    "fuera del periodo no se abre ninguna");
+});
+
+test("su final sale de la taxonomía de K1: un cupo agotado queda EXHAUSTED con su reinicio (W2)", async (t) => {
+  const data = await setup(t);
+  const session = await data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine });
+  const ended = await superviseUnattended({ project: data.root, sessionId: session.session_id, env: { ...data.env, FAKE_CLI_ERROR: "exhausted" }, beatMs: 50 });
+  assert.equal(ended.status, "EXHAUSTED");
+  assert.ok(ended.resets_at);
+  assert.deepEqual((await listUnattended(data.root)).map((entry) => entry.status), ["EXHAUSTED"]);
+});
+
+test("sus hooks la reconocen: su prompt no es presencia del propietario, la sesión se registra unattended y su Stop no empuja fuera del periodo (W2)", async (t) => {
+  const data = await setup(t);
+  const env = { ...data.env, NILO_UNATTENDED: "una-abc123-0a1b2c" };
+  await autonomyHook({ project: data.root, input: { hook_event_name: "UserPromptSubmit", session_id: "S-auto" }, env });
+  assert.deepEqual(await readPresence(data.root), {}, "la prompt de wake no cuenta como el propietario");
+  await sessionHook({ project: data.root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "S-auto" }, env });
+  const session = await readJson(join(agentPaths(data.root).sessions, "S-auto.json"));
+  assert.equal(session.unattended, "una-abc123-0a1b2c");
+  assert.equal(session.default_role, "orchestrator");
+  const pushing = await evaluateTurnEnd({ root: data.root, input: { session_id: "S-auto" }, env });
+  assert.equal(pushing.decision, "block", "dentro del periodo, sigue con el paso de next");
+  await deactivateAutonomy({ env: data.env });
+  assert.deepEqual(await evaluateTurnEnd({ root: data.root, input: { session_id: "S-auto" }, env }), {}, "fuera del periodo, deja parar");
+});
+
+test("por la CLI: el supervisor desacoplado (unattended:supervise --run) corre la sesión y la cierra aunque quien la lanzó ya no esté (W2)", async (t) => {
+  const data = await setup(t);
+  const session = await launchUnattended({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine });
+  let current = await readUnattended(data.root, session.session_id);
+  for (let waited = 0; current.status === "RUNNING" && waited < 60_000; waited += 250) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    current = await readUnattended(data.root, session.session_id);
+  }
+  assert.equal(current.status, "COMPLETED");
+  assert.notEqual(current.runner.pid, process.pid, "lo cerró su propio supervisor, no este proceso");
+});

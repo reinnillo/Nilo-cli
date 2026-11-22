@@ -31,6 +31,7 @@
     "execution_enforcement": { "enum": ["APPROVAL-REQUIRED-FAIL-CLOSED", "UNAVAILABLE"] },
     "role_matrix": { "enum": ["COMPLETE", "INVALID"] },
     "role_count": { "type": "integer", "minimum": 1 },
-    "started_at": { "type": "string", "format": "date-time" }
+    "started_at": { "type": "string", "format": "date-time" },
+    "unattended": { "type": "string", "pattern": "^una-[a-z0-9]+-[a-f0-9]+$" }
   }
 }

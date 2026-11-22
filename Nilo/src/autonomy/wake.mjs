@@ -1,12 +1,9 @@
-import { randomBytes } from "node:crypto";
-import { readdir, rm } from "node:fs/promises";
-import { join } from "node:path";
-import { readJson, writeJsonAtomic } from "#core/json";
-import { containingProject, exists } from "#core/paths";
+import { containingProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { machineEnvironment, machinePaths, parseAccount, readMachine, sameRoot, wakeSwitch } from "#autonomy/machine";
 import { autonomyWindow } from "#autonomy/window";
 import { probeMachine } from "#autonomy/probe";
+import { newWakeId, writeWakeRecord } from "#autonomy/wake-records";
 import { describePause, providerPause } from "#agents/external-providers";
 import { EXTERNAL_AGENTS } from "#agents/external-agents";
 import { ownerPresence } from "#agents/relay-state";
@@ -29,30 +26,8 @@ import { nextAction } from "#work/next";
  * Un candado de máquina impide que dos ticks a la vez lancen dos sesiones.
  */
 
-const KEEP_RECORDS = 500;
-export const newWakeId = () => `wake-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
-const WAKE_ID = /^wake-[a-z0-9]+-[a-f0-9]+$/;
-
 const outcomeOf = (projects) => (projects.some((entry) => entry.outcome === "launched") ? "launched"
   : projects.some((entry) => entry.outcome === "failed") ? "failed" : "skipped");
-
-async function writeWakeRecord(env, record) {
-  const directory = machinePaths(env).wake;
-  await writeJsonAtomic(join(directory, `${record.wake_id}.json`), record);
-  // Sólo los últimos: el registro es para saber qué pasó, no un archivo que crece sin fin.
-  const names = (await readdir(directory)).filter((name) => WAKE_ID.test(name.replace(/\.json$/, ""))).sort();
-  for (const name of names.slice(0, Math.max(0, names.length - KEEP_RECORDS))) await rm(join(directory, name), { force: true });
-  return record;
-}
-
-/** Reescribe la entrada de un proyecto en el registro de un despertar: lo usa el supervisor para dejar el final de la sesión. */
-export async function updateWakeProject(env, wakeId, root, patch) {
-  const path = join(machinePaths(env).wake, `${wakeId}.json`);
-  if (!(await exists(path))) return null;
-  const record = await readJson(path);
-  const projects = record.projects.map((entry) => (sameRoot(entry.root, root) ? { ...entry, ...patch } : entry));
-  return writeJsonAtomic(path, { ...record, projects }).then(() => ({ ...record, projects }));
-}
 
 /** La pausa de una cuenta vista desde todos los proyectos de la máquina que la usan: una cuenta agotada lo está en todos. */
 async function accountPause(machine, account, now) {
@@ -137,22 +112,4 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
     if (error.code === "LOCK-BUSY") return record("skipped", "locked", "otro wake está decidiendo en esta máquina: dos ticks a la vez no lanzan dos sesiones");
     throw error;
   }
-}
-
-/** `nilo wake:runs`: los despertares, del más reciente al más antiguo, con su resultado y su motivo. */
-export async function wakeRuns({ env = process.env, since, project } = {}) {
-  const directory = machinePaths(env).wake;
-  if (!(await exists(directory))) return { wakes: [] };
-  const names = (await readdir(directory)).filter((name) => WAKE_ID.test(name.replace(/\.json$/, ""))).sort().reverse();
-  const limit = since === undefined ? 20 : Infinity;
-  const wakes = [];
-  for (const name of names) {
-    const record = await readJson(join(directory, name)).catch(() => null);
-    if (!record) continue;
-    if (since !== undefined && Date.parse(record.at) < Date.parse(since)) continue;
-    if (project !== undefined && !record.projects.some((entry) => sameRoot(entry.root, project))) continue;
-    wakes.push(record);
-    if (wakes.length >= limit) break;
-  }
-  return { wakes };
 }

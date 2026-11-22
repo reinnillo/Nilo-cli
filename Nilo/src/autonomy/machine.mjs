@@ -43,7 +43,7 @@ export const UNATTENDED_ENV = "NILO_UNATTENDED";
 export const machinePaths = (env = process.env) => {
   const home = ownerHome(env);
   return { home, machine: join(home, "machine.json"), environment: join(home, "autonomy.env"), accounts: join(home, "accounts"),
-    locks: join(home, "locks"), wake: join(home, "wake"), unattended: join(home, "unattended"), window: join(home, "autonomy-window.json") };
+    locks: join(home, "locks"), wake: join(home, "wake"), window: join(home, "autonomy-window.json") };
 };
 
 /** Una cuenta `proveedor:nombre` partida, o un error que dice la forma. */
@@ -69,6 +69,7 @@ export function machineProblems(value) {
   for (const key of Object.keys(MACHINE_DEFAULTS)) {
     if (value[key] !== undefined && !(Number.isInteger(value[key]) && value[key] > 0)) problems.push(`${key} es un entero mayor que 0`);
   }
+  if (value.max_budget_usd !== undefined && !(typeof value.max_budget_usd === "number" && value.max_budget_usd > 0)) problems.push("max_budget_usd es un número mayor que 0 (sólo cuenta con API key)");
   if (!Array.isArray(value.projects)) problems.push("projects es una lista");
   for (const [index, project] of (Array.isArray(value.projects) ? value.projects : []).entries()) {
     if (typeof project?.root !== "string" || !project.root) problems.push(`projects[${index}].root es la ruta del proyecto`);

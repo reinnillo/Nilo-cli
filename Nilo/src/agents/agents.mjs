@@ -22,6 +22,7 @@ import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED
 import { RISK_LEVELS } from "#work/unit-definition";
 import { executionRulesLine } from "#agents/briefs";
 import { describeLive, heavyModel, opusCapacity } from "#agents/opus-cap";
+import { UNATTENDED_ENV } from "#autonomy/machine";
 
 export const AGENT_ROLES = ROLE_IDS;
 
@@ -48,7 +49,7 @@ export const LAUNCH_SURFACES = Object.freeze({
  * disponibilidad sólo se registra con `declareSubagentCapability`, que exige
  * superficie y evidencia; hasta 20.x bastaba nombrar el proveedor.
  */
-export async function startAgentSession({ project = ".", provider = "generic", sessionId = randomUUID(), supportsSubagents, withoutSubagents, workItemId } = {}) {
+export async function startAgentSession({ project = ".", provider = "generic", sessionId = randomUUID(), supportsSubagents, withoutSubagents, workItemId, unattended = null } = {}) {
   assertProviderId(provider);
   assertString(sessionId, "session-id");
   if (supportsSubagents !== undefined) {
@@ -89,6 +90,8 @@ export async function startAgentSession({ project = ".", provider = "generic", s
     role_matrix: roles.ok ? "COMPLETE" : "INVALID",
     role_count: roles.roles,
     started_at: new Date().toISOString(),
+    // La abrió `nilo wake` sin nadie delante (W2, 21.6.0): el id de su sesión desatendida.
+    ...(unattended ? { unattended } : {}),
   };
   const paths = agentPaths(root);
   await mkdir(paths.sessions, { recursive: true });
@@ -133,12 +136,12 @@ export async function declareSubagentCapability({ project = ".", sessionId, stat
 /** Un valor que el fichero de entorno lee tal cual: sin comillas, espacios ni barras. */
 const SESSION_ENV_VALUE = /^[A-Za-z0-9._-]+$/;
 
-export async function openOrchestratorSession({ project = ".", provider, sessionId } = {}) {
+export async function openOrchestratorSession({ project = ".", provider, sessionId, unattended = null } = {}) {
   const root = await resolveProject(project);
   assertString(sessionId, "session-id");
   const existing = await readJson(join(agentPaths(root).sessions, `${sessionId}.json`)).catch(() => null);
   if (existing) return { ...existing, reused: true };
-  return startAgentSession({ project: root, provider, sessionId });
+  return startAgentSession({ project: root, provider, sessionId, unattended });
 }
 
 /**
@@ -148,7 +151,7 @@ export async function openOrchestratorSession({ project = ".", provider, session
 export async function sessionHook({ project = ".", host = "claude", input = {}, env = process.env } = {}) {
   if (!PROVIDER_IDS.includes(host)) throw new Error(`--host debe ser ${PROVIDER_IDS.join(" o ")}`);
   if ((input.hook_event_name ?? "SessionStart") !== "SessionStart" || !input.session_id) return {};
-  const session = await openOrchestratorSession({ project, provider: host, sessionId: String(input.session_id) });
+  const session = await openOrchestratorSession({ project, provider: host, sessionId: String(input.session_id), unattended: env[UNATTENDED_ENV] || null });
   // La sesión queda en el entorno de los comandos que siguen (E3, 20.1.0) para que
   // un error la nombre. No da autoridad: el entorno llega también a la Bash de
   // los subagentes y nada en él los distingue; la autoridad sigue en el flag.

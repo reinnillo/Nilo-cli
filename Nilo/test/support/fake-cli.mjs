@@ -42,7 +42,7 @@ process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => { stdin += chunk; });
 process.stdin.on("end", async () => {
   const log = process.env.FAKE_CLI_LOG;
-  if (log) { mkdirSync(log, { recursive: true }); writeFileSync(join(log, name + ".json"), JSON.stringify({ args, cwd: process.cwd(), stdin, pid: process.pid, run: process.env.NILO_EXTERNAL_RUN ?? null })); }
+  if (log) { mkdirSync(log, { recursive: true }); writeFileSync(join(log, name + ".json"), JSON.stringify({ args, cwd: process.cwd(), stdin, pid: process.pid, run: process.env.NILO_EXTERNAL_RUN ?? null, unattended: process.env.NILO_UNATTENDED ?? null, token: process.env.CLAUDE_CODE_OAUTH_TOKEN ? "set" : null })); }
   const sleep = Number(process.env.FAKE_CLI_SLEEP_MS ?? 0);
   if (sleep) await new Promise((done) => setTimeout(done, sleep));
   if (process.env.FAKE_CLI_WRITE) writeFileSync(resolve(process.env.FAKE_CLI_WRITE), "producido por " + name);
