@@ -35,7 +35,7 @@ function kpis(usage) {
   const tokens = totals.tokens ?? {};
   const input = (tokens.input ?? 0) + (tokens.cache_read ?? 0) + (tokens.cache_write ?? 0);
   const cache = input ? percent(tokens.cache_read ?? 0, input) : null;
-  const tile = (label, value, note = "", count = null) => `<div class="card kpi"><span class="kpi-label">${esc(label)}</span><span class="kpi-value"${count ? ` data-count-key="usage:${esc(label)}" data-count="${count.value}" data-count-format="${count.format}"` : ""}>${esc(value)}</span>${note ? `<span class="kpi-note">${note}</span>` : ""}</div>`;
+  const tile = (label, value, note = "", count = null) => `<div class="card kpi" data-tilt><span class="kpi-label">${esc(label)}</span><span class="kpi-value"${count ? ` data-count-key="usage:${esc(label)}" data-count="${count.value}" data-count-format="${count.format}"` : ""}>${esc(value)}</span>${note ? `<span class="kpi-note">${note}</span>` : ""}</div>`;
   return `<div class="kpis section" data-section="usage">
     ${tile("Tokens medidos", compact(totals.total), `en ${plural(totals.measured, "ejecución medida", "ejecuciones medidas")}`, { value: totals.total, format: "compact" })}
     ${tile("Sin medir", String(totals.unmeasured), totals.unmeasured ? "no cuentan como cero: el proveedor no informó su uso" : "todas las ejecuciones informaron su uso", { value: totals.unmeasured, format: "integer" })}

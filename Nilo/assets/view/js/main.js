@@ -249,6 +249,7 @@ function bindGlobal() {
   // Una vista con algo que avanza con el reloj (las delegaciones abiertas en Agentes) se repinta sola; sólo entra lo que cambió (M3, 22.3.0).
   setInterval(() => { if (source.live && state.view && route().view().ticking?.(context())) render(); }, 10_000);
   bindTips(document.body);
+  depth.bind(document);
 }
 
 (async () => {

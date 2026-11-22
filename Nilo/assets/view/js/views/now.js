@@ -36,9 +36,9 @@ function hero(view) {
   const place = active?.placement;
   const crumbs = place ? [place.initiative, place.phase, place.block, place.unit].filter(Boolean)
     .map((part, index) => `<span class="crumb">${index ? icon("chevron") : ""}${esc(part)}</span>`).join("") : "";
-  return `<section class="card hero tone-${line.tone}" data-section="now">
-    <div class="hero-icon ${line.tone === "active" ? "pulsing" : ""}">${icon(line.icon)}</div>
-    <div class="hero-body">
+  return `<section class="card hero tone-${line.tone}" data-section="now" data-tilt>
+    <div class="hero-icon ${line.tone === "active" ? "pulsing" : ""}" data-depth="14">${icon(line.icon)}</div>
+    <div class="hero-body" data-depth="5">
       <h1 class="hero-line">${esc(line.text)}</h1>
       ${active?.goal ? `<p class="hero-goal">${esc(active.goal)}</p>` : ""}
       <div class="row hero-meta">
@@ -65,7 +65,7 @@ function signals(view) {
   const { blockers, human_gate: gate, deploy } = view.now.signals;
   const deployTone = deploy === "FAILED" ? "blocked" : deploy === "DEPLOYED" ? "done" : deploy === "PENDING" ? "waiting" : "muted";
   const deployText = { FAILED: "Falló el último", DEPLOYED: "Desplegado", PENDING: "Pendiente" }[deploy] ?? "Sin despliegues";
-  const tile = (href, tone, glyph, value, label) => `<a class="card stat tone-${tone}" href="${href}" data-section="now">
+  const tile = (href, tone, glyph, value, label) => `<a class="card stat tone-${tone}" href="${href}" data-section="now" data-tilt>
     <span class="stat-icon">${icon(glyph)}</span><span class="stat-text"><span class="stat-value ${typeof value === "number" ? "" : "words"}"${typeof value === "number" ? ` data-count-key="now:${esc(label)}" data-count="${value}"` : ""}>${value}</span><span class="stat-label">${esc(label)}</span></span></a>`;
   return `<div class="grid grid-3 signals">
     ${tile("#/trabajo?status=BLOCKED", blockers ? "blocked" : "done", blockers ? "block" : "check", blockers, blockers === 1 ? "bloqueo" : "bloqueos")}
