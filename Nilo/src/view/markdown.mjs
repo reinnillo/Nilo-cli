@@ -38,15 +38,21 @@ function emphasis(text) {
     .replace(/(^|[^\w])_(?=\S)([^_\n]+?)_(?!\w)/g, "$1<em>$2</em>");
 }
 
-/** El texto de una línea: el código en línea se aparta antes de escapar y dar formato. */
+/**
+ * El texto de una línea: el código en línea se aparta antes de escapar y dar
+ * formato, y vuelve en su sitio después. El formato se aplica a la línea
+ * entera, así que una negrita que encierra código (`**De `x` a y.**`) se
+ * reconoce: aplicarlo por tramos entre códigos la partía.
+ */
 export function inline(text) {
   const parts = String(text).split(/(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/);
-  let html = "";
+  const codes = [];
+  let marked = "";
   for (let index = 0; index < parts.length; index += 3) {
-    html += emphasis(escapeHtml(parts[index]));
-    if (index + 2 < parts.length) html += `<code>${escapeHtml(parts[index + 2].trim())}</code>`;
+    marked += escapeHtml(parts[index].replaceAll("\u0000", ""));
+    if (index + 2 < parts.length) marked += `\u0000${codes.push(`<code>${escapeHtml(parts[index + 2].trim())}</code>`) - 1}\u0000`;
   }
-  return html;
+  return emphasis(marked).replace(/\u0000(\d+)\u0000/g, (_match, position) => codes[Number(position)]);
 }
 
 const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;

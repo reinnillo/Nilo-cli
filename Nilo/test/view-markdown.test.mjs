@@ -94,3 +94,11 @@ test("el inventario etiqueta el estado, no lista lo sensible, sólo abre lo list
   const journal = files.find((file) => file.format === "jsonl");
   if (journal) assert.ok(Array.isArray((await readNiloFile(root, journal.path)).lines));
 });
+
+test("una negrita o una cursiva que encierra código en línea se renderiza entera, y el código conserva sus marcas", () => {
+  for (const [source, expected] of [
+    ["**De `--host` a un Nilo.** sigue", "<strong>De <code>--host</code> a un Nilo.</strong> sigue"],
+    ["*con `x` dentro* y `**no**`", "<em>con <code>x</code> dentro</em> y <code>**no**</code>"],
+    ["`a` **b** `c`", "<code>a</code> <strong>b</strong> <code>c</code>"],
+  ]) assert.ok(renderMarkdown(source).includes(expected), `${source} → ${renderMarkdown(source)}`);
+});
