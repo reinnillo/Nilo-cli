@@ -15,6 +15,7 @@ import { initiativePriority } from "#work/work-plan";
 import { comparePriority } from "#work/priority";
 import { liveUnattended } from "#autonomy/unattended-store";
 import { wakeHub } from "#hub/commands";
+import { takeMailbox } from "#hub/shares";
 
 /**
  * `nilo wake` (W1, 21.6.0): el tick que corre el timer del sistema. No llama a
@@ -105,7 +106,7 @@ async function pcReason(machine, probe) {
  * Un tick. `launch` abre la sesión desatendida de un proyecto (W2) y devuelve su
  * resumen; `probe` lee la PC. Los dos se sustituyen en las pruebas.
  */
-export async function runWake({ env: timerEnv = process.env, now = () => new Date(), launch, probe = () => probeMachine(), gh = systemGh, syncHub = wakeHub } = {}) {
+export async function runWake({ env: timerEnv = process.env, now = () => new Date(), launch, probe = () => probeMachine(), gh = systemGh, syncHub = wakeHub, takeMail = takeMailbox } = {}) {
   if (typeof launch !== "function") throw new Error("WAKE-LAUNCHER-REQUIRED: wake necesita con qué lanzar la sesión desatendida");
   const env = await machineEnvironment(timerEnv);
   const wakeId = newWakeId();
@@ -123,6 +124,8 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
       if (!window.active) return record("skipped", "inactive", window.why);
       const pc = await pcReason(machine, probe);
       if (pc) return record("skipped", pc.reason, pc.why);
+      // El buzón del hub (S2, 22.0.0): los encargos para esta máquina se vuelven initiatives locales antes de decidir. Un fallo queda en el registro.
+      const mailbox = await takeMail({ env, now: at }).catch((error) => ({ status: "failed", error: error.message }));
       const projects = [];
       for (const project of machine.projects) {
         const decision = await decideProject(machine, project, { now: at });
@@ -162,7 +165,8 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
       }
       const outcome = outcomeOf(projects);
       // Las fichas de la máquina y de sus proyectos van al hub en cada tick con la autonomía activa (H2, 22.0.0).
-      const hub = await syncHub({ env, now: at });
+      const sync = await syncHub({ env, now: at });
+      const hub = mailbox || sync ? { ...(mailbox ? { mailbox } : {}), ...(sync ? { sync } : {}) } : null;
       return record(outcome, outcome === "skipped" ? "no-work" : null, outcome === "skipped" ? "ningún proyecto tenía trabajo que lanzar" : null, projects, hub);
     }, { timeoutMs: 0, staleMs: 10 * 60_000 });
   } catch (error) {
