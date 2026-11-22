@@ -183,9 +183,10 @@ async function localHealthUrls(root) {
 function healthFinding(url, probe, inspectionId) {
   const kind = KINDS.salud;
   const observed = probe.status === "ok" ? `respondió ${probe.summary?.status}` : `no respondió (${probe.reason})`;
+  const plain = probe.status === "ok" ? `respondió con un error (${probe.summary?.status})` : "no respondió";
   return { source: "inspection", inspection: inspectionId, fingerprint: findingFingerprint(["health", url]),
     detail_sha256: sha256(JSON.stringify({ url, status: probe.status === "ok" ? probe.summary?.status : "unavailable" })), dimension: kind.dimension,
-    category: null, class: "fallo", severity: kind.severity, subject: url, title: kind.title, proof: `La dirección ${url} ${observed} en la revisión de hoy`,
+    category: null, class: "fallo", severity: kind.severity, subject: url, title: kind.title, proof: `La dirección ${url} ${plain} en la revisión de hoy`,
     impact: `sonda ${probe.id}: ${observed}`, action: `Ver por qué el servicio de ${url} no responde y levantarlo`, mutates: false, paths: [],
     evidence: [{ probe: probe.id, type: "http", output_sha256: probe.output_sha256 }], fix_effect: "vivo", recorded_by: "nilo" };
 }

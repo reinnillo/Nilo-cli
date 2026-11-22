@@ -25,6 +25,7 @@ import { configureAutonomy } from "#agents/relay-state";
 import { autonomyStatus, installAutonomy, setInspection, uninstallAutonomy } from "#autonomy/autonomy";
 import { runInspection } from "#knowledge/inspection";
 import { startInspectionExplore } from "#knowledge/inspection-explore";
+import { triageInspection } from "#knowledge/inspection-triage";
 import { activateAutonomy, deactivateAutonomy } from "#autonomy/window";
 import { wakeRuns } from "#autonomy/wake-records";
 import { runWake } from "#autonomy/wake";
@@ -261,6 +262,13 @@ Uso:
     que marco nilo inspect, y la unit que lo convierte en trabajo (inspect:triage). Sin cambios y con la capa sin
     modelo limpia no lanza nada; la primera vez, sin nada marcado, solo fija la linea base. Se niega con la
     exploracion o otra inspeccion en el plan, y en una sesion desatendida con la inspeccion del proyecto apagada.
+  nilo inspect:triage --session-id ID [--project PATH]
+    Del hallazgo al trabajo, con la sesion del orchestrator: cada hallazgo abierto de la inspeccion sin decidir de
+    riesgo bajo (su arreglo cambia solo el repositorio) es una unit de la initiative mantenimiento, que lo
+    desatendido trabaja en su rama; uno de riesgo alto (toca algo vivo, produccion o datos, borra, es de seguridad o
+    critico) es una autorizacion en el Human-Gate del proyecto que no retiene nada, y si es critico wake abre ademas
+    un issue. Una autorizacion concedida se vuelve trabajo de mantenimiento; una negada descarta el hallazgo, que no
+    vuelve si no cambia. Cierra la pasada con modelo en curso: su linea base avanza.
   nilo explore:probe [--project PATH]
     El catalogo de sondas de la exploracion: cada tipo, que responde, sus parametros y en que plataforma corre.
   nilo explore:probe --type TYPE [--param NOMBRE=VALOR] [--host ALIAS] [--project PATH]
@@ -1374,6 +1382,7 @@ export async function runCli(args) {
     return;
   }
   if (command === "inspect") { printJson(await runInspection({ project: options.project })); return; }
+  if (command === "inspect:triage") { printJson(await triageInspection({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "inspect:explore") { printJson(await startInspectionExplore({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "explore:findings") { printJson({ findings: await listExplorationFindings(await resolveProject(options.project)) }); return; }
   if (command === "explore:probe") {

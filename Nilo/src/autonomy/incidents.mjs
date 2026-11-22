@@ -6,6 +6,7 @@ import { exists } from "#core/paths";
 import { lastAudit, readBlockRecord, recordedBlocks } from "#work/block-record";
 import { activePauses } from "#agents/external-providers";
 import { relayPaths } from "#agents/relay-state";
+import { listExplorationFindings } from "#knowledge/findings-ledger";
 
 /**
  * Lo urgente no espera al parte (A2, 21.6.0): mientras trabaja lo desatendido,
@@ -17,7 +18,9 @@ import { relayPaths } from "#agents/relay-state";
  *   validación de la categoría `build` fallando;
  * - una cuenta sin sesión: una pausa `AUTH`, que no vence sola;
  * - una pregunta crítica: todo el trabajo ejecutable espera una respuesta del
- *   Human-Gate, y sin ella lo desatendido no puede seguir.
+ *   Human-Gate, y sin ella lo desatendido no puede seguir;
+ * - un hallazgo crítico de la inspección (T1, 21.7.0) que espera su
+ *   autorización: un secreto en el repositorio, por ejemplo.
  *
  * Uno por incidente, y como mucho uno al día por el mismo mientras siga sin
  * resolverse. Uno resuelto sale del registro: si vuelve, es otro incidente.
@@ -48,6 +51,13 @@ export async function projectIncidents(root, { ownerWaiting = null } = {}) {
     incidents.push({ key: `account-auth:${pause.key}`, title: `Nilo: la cuenta ${pause.key} no tiene sesión`,
       body: `La sesión de ${pause.key} en esta máquina no está iniciada o caducó (${pause.run_id}). Nada desatendido trabaja con ella hasta que el propietario `
         + "la inicie o ponga un token nuevo (`claude setup-token`) en su fichero de cuenta." });
+  }
+  // Lo crítico que encontró la inspección y espera su autorización (T1, 21.7.0): una fuga no espera al parte.
+  for (const finding of (await listExplorationFindings(root)).filter((entry) => entry.source === "inspection" && entry.severity === "critica"
+    && entry.status === "open" && entry.gate && !entry.decision)) {
+    incidents.push({ key: `inspect-critical:${finding.id}`, title: `Nilo: la inspección encontró algo crítico (${finding.id})`,
+      body: `${finding.title}. ${finding.proof}.\n\nEspera tu autorización en el Human-Gate del proyecto (${finding.gate.question_id}): `
+        + "respóndela con `nilo human-gate:list` cuando entres. Hasta entonces lo desatendido no lo toca." });
   }
   if (ownerWaiting) {
     incidents.push({ key: `human-gate:${ownerWaiting.initiatives.join(",")}`, title: "Nilo: el trabajo desatendido espera una respuesta tuya",
