@@ -259,3 +259,40 @@ test("cada comando de Nilo que publica se niega en una sesión desatendida y no 
   await assert.rejects(runDeploy({ project: data.root, env: data.env }), /UNATTENDED-PUBLISH-FORBIDDEN/);
   assert.equal((await guardGitIdentity({ project: data.root, hook: "claude", command: "git push", env: data.env })).status, "unattended");
 });
+
+test("el parte dice los despertares con su motivo y resultado, lo que hizo cada sesión desatendida y el estado del periodo; next lo nombra una vez al propietario (A1)", async (t) => {
+  const { absenceReport } = await import("#agents/relay");
+  const { nextAction } = await import("#work/next");
+  const { startAgentSession } = await import("#agents/agents");
+  const data = await setup(t);
+  const previous = process.env.NILO_HOME;
+  process.env.NILO_HOME = data.env.NILO_HOME;
+  t.after(() => { if (previous === undefined) delete process.env.NILO_HOME; else process.env.NILO_HOME = previous; });
+  // Un despertar que lanza y cuya sesión termina, y otro fuera del periodo.
+  const wake = await runWake({ env: data.env, launch: data.launch, probe: () => ({ idle_minutes: 60, on_ac: true }) });
+  const sessionId = wake.projects[0].session.session_id;
+  await superviseUnattended({ project: data.root, sessionId, env: data.env, beatMs: 50 });
+  await runWake({ env: data.env, launch: data.launch, now: () => new Date(Date.now() + 2 * 3_600_000), probe: () => ({ idle_minutes: 60, on_ac: true }) });
+  const report = await absenceReport({ project: data.root });
+  assert.equal(report.autonomy.window.state, "active");
+  assert.match(report.autonomy.window.why, /activa hasta/);
+  assert.equal(report.autonomy.wakes.launched.length, 1);
+  assert.deepEqual([report.autonomy.wakes.launched[0].session, report.autonomy.wakes.launched[0].status], [sessionId, "COMPLETED"]);
+  assert.deepEqual(report.autonomy.wakes.skipped, { inactive: 1 });
+  assert.equal(report.autonomy.wakes.total, 2);
+  const [done] = report.autonomy.unattended;
+  assert.deepEqual([done.session_id, done.status, done.branch], [sessionId, "COMPLETED", wake.projects[0].session.branch]);
+  assert.equal(done.last_message, "salida de claude");
+  // El contexto de la sesión del propietario lo nombra una vez; una sesión desatendida no lo consume.
+  await sessionHook({ project: data.root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "S-auto" }, env: { ...data.env, NILO_UNATTENDED: "una-abc123-0a1b2c" } });
+  assert.equal(Object.hasOwn(await nextAction({ project: data.root, sessionId: "S-auto" }), "unattended_finished"), false);
+  await startAgentSession({ project: data.root, provider: "claude", sessionId: "S-owner" });
+  const first = await nextAction({ project: data.root, sessionId: "S-owner" });
+  assert.deepEqual(first.unattended_finished.sessions.map((entry) => [entry.session_id, entry.status]), [[sessionId, "COMPLETED"]]);
+  assert.equal(first.unattended_finished.window.state, "active");
+  assert.equal(first.unattended_finished.command, "nilo report");
+  assert.equal(Object.hasOwn(await nextAction({ project: data.root, sessionId: "S-owner" }), "unattended_finished"), false, "una vez");
+  // Apagada, el parte lo dice.
+  await deactivateAutonomy({ env: data.env });
+  assert.equal((await absenceReport({ project: data.root })).autonomy.window.state, "closed");
+});

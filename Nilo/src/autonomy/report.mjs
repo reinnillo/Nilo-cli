@@ -1,0 +1,58 @@
+import { sameRoot } from "#autonomy/machine";
+import { autonomyWindow } from "#autonomy/window";
+import { wakeRuns } from "#autonomy/wake-records";
+import { listUnattended, writeUnattended } from "#autonomy/unattended-store";
+
+/**
+ * Lo que pasó sin el propietario (A1, 21.6.0): los despertares desde su última
+ * presencia, lo que hizo cada sesión desatendida y el estado del periodo de
+ * activación. Lo lleva el parte (`nilo report`) y, una vez por sesión
+ * terminada, el contexto de su primer mensaje (`next`).
+ */
+
+/** Una sesión desatendida en palabras del parte. */
+export function unattendedSummary(session) {
+  return Object.fromEntries(Object.entries({
+    session_id: session.session_id, status: session.status, account: session.account, started_at: session.started_at, finished_at: session.finished_at ?? null,
+    branch: session.branch?.name ?? null, step: session.step?.do ?? null, initiative: session.step?.initiative ?? null,
+    interrupted: session.interrupted ? `${session.interrupted.by}: ${session.interrupted.why ?? session.interrupted.signal ?? ""}`.trim() : null,
+    account_paused: session.account_paused ? { reason: session.account_paused.reason, until: session.account_paused.until } : null,
+    last_message: session.last_message ?? null,
+  }).filter(([, value]) => value !== null));
+}
+
+/**
+ * El parte de la autonomía de un proyecto desde `since` (sin él, lo último): el
+ * periodo, los despertares (los que lanzaron o fallaron, enteros; los que no
+ * hicieron nada, contados por motivo) y las sesiones desatendidas.
+ */
+export async function autonomyReport(root, since, { env = process.env, now = new Date() } = {}) {
+  const window = await autonomyWindow({ env, now });
+  const { wakes } = await wakeRuns({ env, ...(since ? { since } : {}) });
+  const launched = [], failed = [], skipped = {};
+  for (const wake of wakes) {
+    const entry = wake.projects.find((project) => sameRoot(project.root, root));
+    // Un tick que no llegó a los proyectos (fuera del periodo, apagado, PC ocupada) también cuenta, por su motivo.
+    const outcome = entry?.outcome ?? (wake.projects.length ? null : wake.outcome);
+    if (!outcome) continue;
+    const reason = entry?.reason ?? wake.reason;
+    if (outcome === "launched") launched.push({ at: wake.at, session: entry.session?.session_id ?? null, status: entry.session?.status ?? "RUNNING", why: entry.why });
+    else if (outcome === "failed") failed.push({ at: wake.at, reason, why: entry?.why ?? wake.why });
+    else skipped[reason] = (skipped[reason] ?? 0) + 1;
+  }
+  const sessions = (await listUnattended(root)).filter((session) => !since || Date.parse(session.started_at) >= Date.parse(since));
+  return { window: { state: window.state, active: window.active, ...(window.starts_at ? { starts_at: window.starts_at, ends_at: window.ends_at } : {}), why: window.why },
+    wakes: { total: launched.length + failed.length + Object.values(skipped).reduce((sum, count) => sum + count, 0), launched, failed, skipped },
+    unattended: sessions.map(unattendedSummary) };
+}
+
+/**
+ * Las sesiones desatendidas terminadas que aún no se le nombraron al
+ * propietario, anotadas como nombradas: el contexto de su sesión avisa una vez
+ * de cada una, como del final de un run externo (T1, 21.5.0).
+ */
+export async function announceFinishedUnattended(root, { now = Date.now() } = {}) {
+  const fresh = (await listUnattended(root)).filter((session) => session.status !== "RUNNING" && !session.announced_at);
+  const at = new Date(now).toISOString();
+  return Promise.all(fresh.map((session) => writeUnattended(root, { ...session, announced_at: at })));
+}

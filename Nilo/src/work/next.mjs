@@ -42,6 +42,8 @@ import { openView } from "#runtime/view-registry";
 import { externalInput, externalNeedStep, recordProceedingWithout, unitRunsStep } from "#agents/external-need";
 import { announceFinishedRuns, externalRunSummary, listExternalRuns, markStaleRuns, undelivered } from "#agents/external-runs";
 import { activePauses, describePause } from "#agents/external-providers";
+import { announceFinishedUnattended, unattendedSummary } from "#autonomy/report";
+import { autonomyWindow } from "#autonomy/window";
 import { EXTERNAL_AGENTS } from "#agents/external-agents";
 
 /**
@@ -1276,6 +1278,8 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     ...await externalPausesPayload(root),
     // El final de un run llega a la sesión del orchestrator una vez (T1, 21.5.0): el hook de contexto inyecta este next.
     ...(orchestrator ? await externalFinishedPayload(root) : {}),
+    // Lo que hizo lo desatendido llega una vez a la sesión del propietario (A1, 21.6.0), no a otra desatendida.
+    ...(orchestrator && !orchestrator.unattended ? await unattendedFinishedPayload(root) : {}),
     ...(interruptedRuns.length ? { external_interrupted: interruptedRuns.map((run) => pruneEmpty({ run: run.run_id, provider: run.provider,
       unit: run.work_item_id, orphan_pid: run.interrupted.orphan_pid })) } : {}),
     ...explorationPayload(exploration),
@@ -1297,6 +1301,19 @@ async function externalFinishedPayload(root) {
   return { external_finished: runs.map((run) => pruneEmpty({ run: run.run_id, unit: run.work_item_id, initiative: run.initiative_id, provider: run.provider,
     status: run.status, command: `nilo external:status --run ${run.run_id}`,
     why: `el run de ${EXTERNAL_AGENTS[run.provider]?.name ?? run.provider} terminó ${run.status} y su informe no llegó a la sesión: léelo con command antes de seguir con lo que dependa de él` })) };
+}
+
+/**
+ * Las sesiones desatendidas que terminaron sin que el propietario lo supiera
+ * (A1, 21.6.0): se nombran una vez, con lo que hicieron, la rama donde quedó y
+ * el estado del periodo de activación. El parte entero está en `nilo report`.
+ */
+async function unattendedFinishedPayload(root) {
+  const sessions = await announceFinishedUnattended(root);
+  if (!sessions.length) return {};
+  const window = await autonomyWindow();
+  return { unattended_finished: { sessions: sessions.map(unattendedSummary), window: { state: window.state, why: window.why }, command: "nilo report",
+    why: "mientras no estabas, wake abrió estas sesiones desatendidas: lo que hicieron quedó en su rama; cuéntaselo al propietario y revisa su trabajo antes de integrarlo" } };
 }
 
 /**

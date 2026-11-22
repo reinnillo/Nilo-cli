@@ -6,6 +6,7 @@ import { listWorkItems } from "#work/work-items";
 import { listHumanGates } from "#work/human-gate";
 import { autonomySettings, lastPresence, ownerPresence, readPresence, recordPresence, relayPaths, takeLease } from "#agents/relay-state";
 import { UNATTENDED_ENV, tokenWarnings } from "#autonomy/machine";
+import { autonomyReport } from "#autonomy/report";
 import { autonomyWindow } from "#autonomy/window";
 
 /**
@@ -117,7 +118,8 @@ async function pendingHumanGate(root) {
 /**
  * `nilo report`, el parte de ausencia (A3): lo que pasó desde la última vez que
  * el propietario escribió, sacado del estado de Nilo y de git, no de ninguna
- * conversación.
+ * conversación. Desde 21.6.0, también los despertares, las sesiones
+ * desatendidas y el periodo de activación.
  */
 export async function absenceReport({ project = ".", since = null } = {}) {
   const root = await resolveProject(project);
@@ -126,6 +128,8 @@ export async function absenceReport({ project = ".", since = null } = {}) {
   const payload = await nextAction({ project: root });
   const tokens = await tokenWarnings({ root });
   return { since: presence?.last_prompt_at ?? null, units: work.units, commits: work.commits, human_gate: await pendingHumanGate(root),
+    // Lo que hizo la autonomía mientras no estaba (A1, 21.6.0): el periodo, los despertares y cada sesión desatendida.
+    autonomy: await autonomyReport(root, presence?.last_prompt_at ?? null),
     ...(tokens.length ? { token_warnings: tokens.map(({ account, expires_at: expires, days_left: days, why }) => ({ account, expires_at: expires, days_left: days, why })) } : {}),
     next: payload.next ? { do: payload.next.do, command: payload.next.command } : null };
 }
