@@ -27,6 +27,8 @@ import { release20Archive, release20Successor } from "#install/release-20-migrat
 import { sessionRegistryMigration } from "#install/release-21-session-migration";
 import { credentialObjects } from "#install/release-21-1-migration";
 import { providerAccountMigration } from "#install/release-21-6-migration";
+import { release22Migration } from "#install/release-22-migration";
+import { machineIdentity } from "#autonomy/identity";
 import { retiredWatchFiles } from "#install/release-12-migration";
 import { scmMigration } from "#install/release-12-1-migration";
 import { strayHarnessDirectories } from "#install/release-12-2-migration";
@@ -479,7 +481,7 @@ async function assertEcosystemRoot(root, config) {
     + `y se sube la raíz, que archiva la de cada servicio: nilo upgrade --apply --project ${ecosystem ?? "RAÍZ"}`);
 }
 
-export async function planUpgrade({ project = "." } = {}) {
+export async function planUpgrade({ project = ".", env = process.env } = {}) {
   const root = await resolveProject(project);
   const configPath = join(root, ".Nilo", "config.json");
   await assertEcosystemRoot(root, await readJson(configPath).catch(() => null));
@@ -546,6 +548,9 @@ export async function planUpgrade({ project = "." } = {}) {
   // 21.6.0 (R1): el estado de un proveedor externo es el de una cuenta, `default` para lo que había.
   const providerAccounts = await providerAccountMigration(root);
   for (const entry of providerAccounts.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
+  // 22.0.0 (U1): la identidad del proyecto, las sondas que se tomaron por ssh y la propuesta de unirse al hub.
+  const release22 = await release22Migration(root, { env });
+  for (const entry of release22.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
   // 12.0.0 (G1): los ficheros del vigilante del relevo, que ya no existe.
   const retirements = [...await retiredRoleFiles(root), ...await retiredWatchFiles(root), ...stray.retirements,
     ...legacy13.flatMap(({ label, root: owner, retirements: retired }) => retired.map((entry) => ({ label, root: owner, ...entry }))),
@@ -598,6 +603,7 @@ export async function planUpgrade({ project = "." } = {}) {
       ...(requestDependencies.length ? { request_dependencies: requestDependencies,
         request_dependencies_next: "estas units dejan de esperar la petición a otro servicio: el planner decide si su trabajo es otra unit de la que dependan (nilo work:update)" } : {}) } } : {}),
     ...configReport,
+    release_22: release22.report,
     ...(scm ? { scm: scm.report } : {}),
     ...(scmCredentials.report ? { scm_credentials: { ...scmCredentials.report,
       detail: "sin git, las credenciales son entorno: sus copias salen de .Nilo/scm/objects sin pasar por el backup, y el fichero de trabajo no se toca" } } : {}),
@@ -731,8 +737,8 @@ export async function verifyBackup(backupRoot, options = {}) {
   return { ok: true, entries: manifest.entries.length, manifest_sha256 };
 }
 
-export async function applyUpgrade({ project = ".", apply = false } = {}) {
-  const plan = await planUpgrade({ project });
+export async function applyUpgrade({ project = ".", apply = false, env = process.env } = {}) {
+  const plan = await planUpgrade({ project, env });
   const publicPlan = Object.fromEntries(Object.entries(plan).filter(([key]) => !key.startsWith("_")));
   // La integración de agente se activa también cuando no hay nada más que
   // migrar (I2, 6.0.0): un proyecto sin ella, o con la de otra versión, la
@@ -746,7 +752,7 @@ export async function applyUpgrade({ project = ".", apply = false } = {}) {
   if (plan.idempotent) {
     const history = await migrateHistoryEvents(plan.project); const archive = await archiveDoneWork({ project: plan.project });
     const synced = integrationSummary(await syncAgentIntegration({ project: plan.project, apply: true }));
-    return { ...publicPlan, applied: true, idempotent: true, backup: null, history_events: history, archive, agent_integration: synced };
+    return { ...publicPlan, applied: true, idempotent: true, backup: null, history_events: history, archive, agent_integration: synced, machine: await registeredMachine(env) };
   }
   await assertQueueSnapshot(plan);
   const { backupRoot } = await createBackup(plan);
@@ -793,7 +799,17 @@ export async function applyUpgrade({ project = ".", apply = false } = {}) {
   // Fuera del backup: la integración vive en .claude y .mcp.json, y
   // `agents:integration --remove` es quien la deshace.
   const synced = integrationSummary(await syncAgentIntegration({ project: plan.project, apply: true }));
-  return { ...publicPlan, applied: true, idempotent: false, backup: backupRoot, workspace_drift: workspace.drift, receipt, agent_integration: synced };
+  return { ...publicPlan, applied: true, idempotent: false, backup: backupRoot, workspace_drift: workspace.drift, receipt, agent_integration: synced,
+    machine: await registeredMachine(env) };
+}
+
+/**
+ * La máquina queda registrada al subir (U1, 22.0.0): su identidad estable vive
+ * en `NILO_HOME`, fuera del proyecto y de su backup, y se crea una sola vez.
+ */
+async function registeredMachine(env) {
+  const { machine_id: id, name } = await machineIdentity(env);
+  return { machine_id: id, name };
 }
 
 function resolveBackupRoot(project, backup) {
