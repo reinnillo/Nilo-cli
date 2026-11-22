@@ -118,3 +118,39 @@ test("el frontend lleva el Observatorio y su bundle es JavaScript válido (V1, 2
   assert.match(bundle.script, /id: "observatorio"/);
   for (const token of ["--series-1", "--heat-7"]) assert.ok(bundle.styles.includes(token), token);
 });
+
+test("la matriz rol × modelo cruza el registro con los code-runs y las auditorías, y una celda sin datos queda vacía, no en cero (V2, 22.2.0)", async (t) => {
+  const { mkdtemp: temp } = await import("node:fs/promises");
+  const { withClosedSibling } = await import("./support/planning.mjs");
+  const { UNIT, auditar, entregar, proyecto } = await import("./support/code-cycle.mjs");
+  const parent = await temp(join(tmpdir(), "nilo-matriz-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "matriz");
+  await withClosedSibling(root, UNIT);
+  // Dos rondas: la primera auditoría del bloque es FAIL, la segunda PASS; la unit termina.
+  await entregar(root);
+  await auditar(root, { result: "FAIL" });
+  await entregar(root);
+  await auditar(root);
+  await recordUsage(root, { source: "subagent", provider: "claude", model: "claude-opus-5-5", agent_id: "dev-1", role: "developer", unit: UNIT, tokens: tokens(100, 300) });
+  await recordUsage(root, { source: "subagent", provider: "claude", model: "claude-opus-5-5", agent_id: "dev-2", role: "developer", unit: UNIT, tokens: tokens(100, 100) });
+  await recordUsage(root, { source: "subagent", provider: "claude", model: "claude-sonnet-5-5", agent_id: "aud-1", role: "auditor", unit: UNIT, tokens: tokens(50, 50) });
+  await recordUsage(root, { source: "external-run", provider: "gemini", run_id: "ext-1", role: "developer", unit: UNIT, unmeasured: "sin formato" });
+  await recordUsage(root, { source: "session", provider: "claude", model: "claude-opus-5-5", session_id: "s-1", tokens: tokens(5, 5) });
+
+  const { matrix } = await usageView(root);
+  assert.deepEqual(matrix.roles, ["auditor", "developer", "sin-rol"]);
+  assert.deepEqual(matrix.models, ["claude-opus-5-5", "claude-sonnet-5-5", "sin-modelo"]);
+  const cell = (role, model) => matrix.cells.find((entry) => entry.role === role && entry.model === model);
+  const developer = cell("developer", "claude-opus-5-5");
+  assert.deepEqual([developer.executions, developer.measured, developer.total], [2, 2, 600]);
+  assert.deepEqual(developer.rounds, { runs: 1, avg: 2 });
+  assert.deepEqual(developer.first_pass, { audits: 1, passed: 0, rate: 0 }, "un FAIL a la primera es cero, no vacío");
+  assert.deepEqual(developer.tokens_per_done_unit, { units: 1, value: 600 });
+  assert.equal(cell("auditor", "claude-sonnet-5-5").tokens_per_done_unit.value, 100);
+  const unmeasured = cell("developer", "sin-modelo");
+  assert.deepEqual([unmeasured.executions, unmeasured.measured, unmeasured.tokens_per_done_unit.value], [1, 0, null], "sin medir no da cero tokens por unit");
+  const session = cell("sin-rol", "claude-opus-5-5");
+  assert.deepEqual([session.rounds.avg, session.first_pass.rate, session.tokens_per_done_unit.value], [null, null, null], "sin units ni bloques, la celda queda vacía");
+  assert.equal(cell("auditor", "claude-opus-5-5"), undefined, "sin ejecuciones no hay celda");
+});

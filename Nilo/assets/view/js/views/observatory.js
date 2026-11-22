@@ -148,6 +148,63 @@ function unmeasuredList(usage) {
     <ul class="plain">${reasons.map(([reason, count]) => `<li><b>${count}</b> · ${esc(reason)}</li>`).join("")}</ul></section>`;
 }
 
+// La matriz rol × modelo (V2, 22.2.0): tres métricas del resultado del trabajo, cada una con su escala.
+const MATRIX_METRICS = {
+  rondas: { label: "Rondas por run", note: "rondas medias de los runs de código de sus units; menos es mejor",
+    value: (cell) => cell.rounds.avg, count: (cell) => plural(cell.rounds.runs, "run", "runs"), show: (value) => value.toFixed(1) },
+  primera: { label: "Auditorías a la primera", note: "de sus bloques auditados, cuántos pasaron la primera auditoría",
+    value: (cell) => cell.first_pass.rate, count: (cell) => `${cell.first_pass.passed} de ${plural(cell.first_pass.audits, "bloque", "bloques")}`,
+    show: (value) => `${Math.round(value * 100)} %`, scale: [0, 1] },
+  tokens: { label: "Tokens por unit terminada", note: "lo medido en sus units hechas, dividido entre esas units",
+    value: (cell) => cell.tokens_per_done_unit.value, count: (cell) => plural(cell.tokens_per_done_unit.units, "unit", "units"), show: (value) => compact(value) },
+};
+const HEAT_STEPS = 7;
+
+/** El paso de la rampa secuencial de un valor: 1 casi nada, 7 lo más alto de la escala. */
+function heatStep(value, [low, high]) {
+  if (high <= low) return 4;
+  return Math.min(HEAT_STEPS, 1 + Math.floor(((value - low) / (high - low)) * (HEAT_STEPS - 1) + 0.5));
+}
+
+function matrixView(usage, metricKey, cellHref = () => null) {
+  const { roles, models, cells } = usage.matrix;
+  if (!cells.length) return '<div class="empty">Sin ejecuciones con rol y modelo todavía</div>';
+  const metric = MATRIX_METRICS[metricKey] ?? MATRIX_METRICS.rondas;
+  const values = cells.map(metric.value).filter((value) => value !== null);
+  const scale = metric.scale ?? [Math.min(...values, 0), Math.max(...values, 0)];
+  const byKey = new Map(cells.map((cell) => [`${cell.role} ${cell.model}`, cell]));
+  const body = roles.map((role) => `<tr><th scope="row">${icon(meta(ROLE, role).icon)} ${esc(roleLabel(role))}</th>${models.map((model) => {
+    const cell = byKey.get(`${role} ${model}`);
+    if (!cell) return '<td class="empty-cell"><span aria-label="sin ejecuciones">—</span></td>';
+    const value = metric.value(cell);
+    const support = plural(cell.executions, "ejecución", "ejecuciones");
+    const tip = `${support} (${cell.measured} medidas) · ${compact(cell.total)} tok
+${metric.label}: ${value === null ? "sin datos" : metric.show(value)} · ${metric.count(cell)}`;
+    const href = cellHref(cell);
+    const inner = `${value === null ? "sin datos" : `<b>${esc(metric.show(value))}</b>`}<small>${esc(support)}</small>`;
+    const content = href ? `<a href="${esc(href)}">${inner}</a>` : `<span>${inner}</span>`;
+    return `<td class="${value === null ? "empty-cell" : `heat-${heatStep(value, scale)}`}" data-tip="${esc(tip)}" data-tip-title="${esc(`${roleLabel(role)} · ${model}`)}" tabindex="0">${content}</td>`;
+  }).join("")}</tr>`).join("");
+  const tabs = Object.entries(MATRIX_METRICS).map(([key, entry]) => `<a class="button ${key === (MATRIX_METRICS[metricKey] ? metricKey : "rondas") ? "primary" : ""}" href="${esc(matrixHref(key))}">${esc(entry.label)}</a>`).join(" ");
+  const legend = `<div class="heat-legend"><span>${esc(metric.show(scale[0]))}</span>${Array.from({ length: HEAT_STEPS }, (_, index) => `<i class="heat-${index + 1}"></i>`).join("")}<span>${esc(metric.show(scale[1]))}</span>
+    <span class="muted">· una celda gris no tiene datos para esta métrica: no es cero</span></div>`;
+  const table = asTable(["Rol", "Modelo", "Ejecuciones", "Rondas por run", "Auditorías a la primera", "Tokens por unit terminada"], cells.map((cell) => [esc(roleLabel(cell.role)), esc(cell.model),
+    `${cell.executions} (${cell.measured} medidas)`, cell.rounds.avg === null ? "sin datos" : `${cell.rounds.avg.toFixed(1)} · ${cell.rounds.runs} runs`,
+    cell.first_pass.rate === null ? "sin datos" : `${cell.first_pass.passed} de ${cell.first_pass.audits}`,
+    cell.tokens_per_done_unit.value === null ? "sin datos" : `${compact(cell.tokens_per_done_unit.value)} · ${cell.tokens_per_done_unit.units} units`]), "usage:matrix");
+  return `<div class="row section-tight">${tabs}</div><p class="muted small">${esc(metric.note)}</p>
+    <div class="table-scroll"><table class="heatmap"><thead><tr><th></th>${models.map((model) => `<th scope="col" class="mono">${esc(model)}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>
+    ${legend}${table}`;
+}
+
+/** El enlace que cambia la métrica de la matriz conservando el resto de la ruta. */
+function matrixHref(metric) {
+  const [path, query = ""] = location.hash.replace(/^#\/?/, "").split("?");
+  const params = new URLSearchParams(query);
+  params.set("metrica", metric);
+  return `#/${path || "observatorio"}?${params}`;
+}
+
 const ObservatoryView = {
   render(ctx) {
     const usage = ctx.view.usage;
@@ -165,6 +222,7 @@ const ObservatoryView = {
         <section class="card" data-section="usage"><div class="card-head"><h2>Cómo terminaron</h2></div>${endingsList(usage)}</section>
         <section class="card" data-section="usage"><div class="card-head"><h2>Pausas activas</h2></div>${pausesList(usage)}</section>
       </div>
+      <section class="card section" data-section="usage"><div class="card-head"><h2>Rol × modelo</h2><span class="muted small">cada celda dice cuántas ejecuciones la sostienen</span></div>${matrixView(usage, ctx.route.params.get("metrica"))}</section>
       ${unmeasuredList(usage)}
       <p class="muted small section">Fuente: ${sourceLink(usage.source, usage.source)}. Se mide lo que informa cada proveedor y nunca se estima.</p>`;
   },
