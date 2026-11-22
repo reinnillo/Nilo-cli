@@ -118,12 +118,14 @@ Uso:
   nilo autonomy:hook [--project PATH]
     Uso interno del hook de autonomia (Claude Code y Codex): lee la entrada del hook por stdin y escribe su respuesta.
     En UserPromptSubmit registra la presencia del propietario; en Stop hace seguir a la sesion con el paso de next.
-  nilo autonomy:install --type server|pc --account PROVEEDOR:CUENTA [--project PATH]
+  nilo autonomy:install --type server|pc --account PROVEEDOR:CUENTA [--token-created FECHA] [--project PATH]
     Registra el proyecto en esta maquina (NILO_HOME/machine.json) con la cuenta de IA con que trabaja (claude:cuenta-a,
     codex:default; sin tokens: el de cada cuenta lo pone el propietario en NILO_HOME/accounts/PROVEEDOR@CUENTA.env) y
     escribe el timer del sistema que corre nilo wake: systemd con Persistent=true en Linux, el Programador de tareas en
     Windows, launchd en macOS. Reinstalar no duplica. Instalar no activa la autonomia. NILO_WAKE_DISABLED=1 en el entorno
-    o en NILO_HOME/autonomy.env la apaga por encima de todo.
+    o en NILO_HOME/autonomy.env la apaga por encima de todo. --token-created AAAA-MM-DD registra cuando generaste el
+    token de la cuenta (claude setup-token dura un ano): doctor y el parte avisan desde 30 dias antes. No hay umbral de
+    uso del plan: Claude Code no lo expone a un proceso; la reserva del propietario es el periodo de activacion.
   nilo autonomy:uninstall [--project PATH]
     Quita el proyecto del registro; sin proyectos, quita tambien el timer y el registro.
   nilo autonomy:on AAAA-MM-DD HH:MM AAAA-MM-DD HH:MM
@@ -924,6 +926,7 @@ function parseArgs(args) {
     else if (arg === "--budget") options.budget = Number(args[++index]);
     else if (arg === "--account") options.account = args[++index];
     else if (arg === "--priority") options.priority = args[++index];
+    else if (arg === "--token-created") options.tokenCreated = args[++index];
     else if (POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--") && options.positional === undefined) options.positional = arg;
     else if (MULTI_POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--")) (options.positionals ??= []).push(arg);
     else throw new Error(`Argumento desconocido: ${arg}`);
@@ -1292,7 +1295,7 @@ export async function runCli(args) {
     await serveView(options);
     return;
   }
-  if (command === "autonomy:install") { printJson(await installAutonomy({ project: options.project, type: options.type, account: options.account })); return; }
+  if (command === "autonomy:install") { printJson(await installAutonomy({ project: options.project, type: options.type, account: options.account, tokenCreated: options.tokenCreated })); return; }
   if (command === "autonomy:uninstall") { printJson(await uninstallAutonomy({ project: options.project })); return; }
   if (command === "autonomy:status") { printJson(await autonomyStatus()); return; }
   if (command === "autonomy:on") { printJson(await activateAutonomy({ positionals: options.positionals ?? [] })); return; }

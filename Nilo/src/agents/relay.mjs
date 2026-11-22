@@ -5,7 +5,7 @@ import { nextAction } from "#work/next";
 import { listWorkItems } from "#work/work-items";
 import { listHumanGates } from "#work/human-gate";
 import { autonomySettings, lastPresence, ownerPresence, readPresence, recordPresence, relayPaths, takeLease } from "#agents/relay-state";
-import { UNATTENDED_ENV } from "#autonomy/machine";
+import { UNATTENDED_ENV, tokenWarnings } from "#autonomy/machine";
 import { autonomyWindow } from "#autonomy/window";
 
 /**
@@ -124,7 +124,9 @@ export async function absenceReport({ project = ".", since = null } = {}) {
   const presence = since ?? lastPresence(await readPresence(root));
   const work = await workSince(root, presence?.snapshot ?? null);
   const payload = await nextAction({ project: root });
+  const tokens = await tokenWarnings({ root });
   return { since: presence?.last_prompt_at ?? null, units: work.units, commits: work.commits, human_gate: await pendingHumanGate(root),
+    ...(tokens.length ? { token_warnings: tokens.map(({ account, expires_at: expires, days_left: days, why }) => ({ account, expires_at: expires, days_left: days, why })) } : {}),
     next: payload.next ? { do: payload.next.do, command: payload.next.command } : null };
 }
 

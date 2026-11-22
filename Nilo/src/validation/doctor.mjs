@@ -5,6 +5,7 @@ import { scmFor } from "#core/scm";
 import { headId as snapshotHead } from "#core/snapshot";
 import { instructionBlockRange, managedContentMatches } from "#install/install";
 import { agentIntegrationStatus } from "#agents/hooks";
+import { machineProject, readMachine, tokenExpiry } from "#autonomy/machine";
 
 async function exists(path) {
   try {
@@ -111,5 +112,12 @@ export async function doctor(project = ".") {
     }
   }
 
+  // El token de la cuenta con que despierta el proyecto (Q2, 21.6.0): avisa desde 30 días antes de su año.
+  const registered = await machineProject(root);
+  const token = registered ? tokenExpiry(await readMachine(), registered.account) : null;
+  if (token) {
+    checks.push({ id: "autonomy-token", status: token.warn ? "WARN" : "PASS", detail: token.why,
+      ...(token.warn ? { command: `nilo autonomy:install --account ${registered.account} --token-created AAAA-MM-DD` } : {}) });
+  }
   return { root, checks, ok: checks.every((check) => check.status !== "FAIL") };
 }

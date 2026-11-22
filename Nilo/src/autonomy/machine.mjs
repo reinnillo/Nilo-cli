@@ -78,6 +78,10 @@ export function machineProblems(value) {
   const roots = (value.projects ?? []).map((project) => comparable(project?.root ?? ""));
   if (new Set(roots).size !== roots.length) problems.push("projects repite un proyecto");
   if (value.accounts !== undefined && (!value.accounts || typeof value.accounts !== "object" || Array.isArray(value.accounts))) problems.push("accounts es un objeto");
+  for (const [account, entry] of Object.entries(value.accounts && typeof value.accounts === "object" ? value.accounts : {})) {
+    try { parseAccount(account); } catch (error) { problems.push(`accounts.${account}: ${error.message}`); }
+    if (entry?.token_created_at !== undefined) { try { assertTokenDate(entry.token_created_at); } catch (error) { problems.push(`accounts.${account}.token_created_at: ${error.message}`); } }
+  }
   return problems;
 }
 
@@ -156,4 +160,45 @@ export function assertAttended(env, action) {
   if (env?.[UNATTENDED_ENV]) {
     throw new Error(`AUTONOMY-UNATTENDED-FORBIDDEN: ${action} es del propietario y esta es una sesión desatendida (${env[UNATTENDED_ENV]}); lo hace él cuando entre`);
   }
+}
+
+/**
+ * La caducidad del token de una cuenta (Q2, 21.6.0). La cuenta por suscripción
+ * trabaja con un token de `claude setup-token`, que dura un año. Nilo no lo
+ * guarda: sólo la fecha en que el propietario lo generó (`autonomy:install
+ * --token-created`). Desde 30 días antes de su año, `doctor` y el parte lo
+ * avisan; antes, no.
+ */
+export const TOKEN_LIFETIME_DAYS = 365;
+export const TOKEN_WARN_DAYS = 30;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const DAY_MS = 86_400_000;
+
+export function assertTokenDate(value) {
+  const parsed = DATE.test(String(value ?? "")) ? Date.parse(`${value}T00:00:00Z`) : NaN;
+  if (!Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 10) !== value) {
+    throw new Error(`AUTONOMY-TOKEN-DATE: --token-created es la fecha AAAA-MM-DD en que generaste el token de la cuenta, no ${JSON.stringify(value ?? null)}`);
+  }
+  return value;
+}
+
+/** El estado del token de una cuenta, o null si no se registró su fecha. `warn` desde 30 días antes de su año. */
+export function tokenExpiry(machine, account, now = new Date()) {
+  const created = machine?.accounts?.[account]?.token_created_at;
+  if (!created) return null;
+  const expires = Date.parse(`${created}T00:00:00Z`) + TOKEN_LIFETIME_DAYS * DAY_MS;
+  const day = new Date(expires).toISOString().slice(0, 10);
+  const daysLeft = Math.ceil((expires - now.getTime()) / DAY_MS);
+  const warn = daysLeft <= TOKEN_WARN_DAYS;
+  return { account, token_created_at: created, expires_at: day, days_left: daysLeft, warn,
+    why: daysLeft <= 0 ? `el token de ${account} caducó el ${day}: genera otro con claude setup-token y ponlo en su fichero de cuenta`
+      : `el token de ${account} caduca el ${day} (en ${daysLeft} días)${warn ? ": genera otro con claude setup-token antes de esa fecha" : ""}` };
+}
+
+/** Los avisos de token de las cuentas de la máquina (o sólo la de un proyecto): los que ya están en sus 30 días. */
+export async function tokenWarnings({ env = process.env, now = new Date(), root = null } = {}) {
+  const machine = await readMachine(env).catch(() => null);
+  if (!machine) return [];
+  const accounts = root ? machine.projects.filter((project) => sameRoot(project.root, root)).map((project) => project.account) : Object.keys(machine.accounts ?? {});
+  return [...new Set(accounts)].map((account) => tokenExpiry(machine, account, now)).filter((entry) => entry?.warn);
 }

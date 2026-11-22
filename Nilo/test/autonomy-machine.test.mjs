@@ -9,7 +9,7 @@ import { machinePaths, machineProblems, parseAccount, readMachine, wakeSwitch } 
 import { autonomyTimer } from "#autonomy/timer";
 import { providerAccount } from "#agents/external-providers";
 
-async function machine(t) {
+async function machineFixture(t) {
   const directory = await mkdtemp(join(tmpdir(), "nilo machine "));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const home = join(directory, "home");
@@ -52,7 +52,7 @@ test("los tres timers tienen su forma: systemd con Persistent=true, la tarea del
 });
 
 test("instalar registra el proyecto con su cuenta y deja la autonomía apagada; reinstalar no duplica; desinstalar deja la máquina como estaba (M1)", async (t) => {
-  const data = await machine(t);
+  const data = await machineFixture(t);
   const before = { home: await listTree(data.home), nilo: await listTree(data.env.NILO_HOME) };
   const install = (project, account, type = "server") => installAutonomy({ project, type, account, env: data.env, platform: "linux", home: data.home, run: data.run });
   const installed = await install(data.projects[0], "claude:cuenta-a");
@@ -87,7 +87,7 @@ test("instalar registra el proyecto con su cuenta y deja la autonomía apagada; 
 });
 
 test("una cuenta es PROVEEDOR:NOMBRE, el registro se valida y una sesión desatendida no instala (M1)", async (t) => {
-  const data = await machine(t);
+  const data = await machineFixture(t);
   assert.deepEqual(parseAccount("claude:cuenta-a"), { provider: "claude", name: "cuenta-a", key: "claude:cuenta-a" });
   for (const bad of ["cuenta-a", "gemini:x", "claude:", "claude:a b", "claude:../x"]) assert.throws(() => parseAccount(bad), /AUTONOMY-ACCOUNT-INVALID/);
   assert.deepEqual(machineProblems({ type: "laptop", projects: [] }), ["type es server o pc"]);
@@ -102,7 +102,7 @@ test("una cuenta es PROVEEDOR:NOMBRE, el registro se valida y una sesión desate
 });
 
 test("el apagado de administrador sale del entorno del timer o de NILO_HOME/autonomy.env (M1)", async (t) => {
-  const data = await machine(t);
+  const data = await machineFixture(t);
   assert.equal((await wakeSwitch(data.env)).disabled, false);
   assert.equal((await wakeSwitch({ ...data.env, NILO_WAKE_DISABLED: "1" })).disabled, true);
   await mkdir(data.env.NILO_HOME, { recursive: true });
@@ -112,4 +112,36 @@ test("el apagado de administrador sale del entorno del timer o de NILO_HOME/auto
   assert.equal(switched.source, machinePaths(data.env).environment);
   const status = await autonomyStatus({ env: data.env, platform: "linux", home: data.home, run: data.run });
   assert.equal(status.disabled.disabled, true);
+});
+
+test("el token de una cuenta avisa desde 30 días antes de su año y no antes, en el estado, doctor y el parte (Q2)", async (t) => {
+  const { tokenExpiry } = await import("#autonomy/machine");
+  const { doctor } = await import("#validation/doctor");
+  const { absenceReport } = await import("#agents/relay");
+  const { applyInstallPlan, buildInstallPlan } = await import("#install/install");
+  const machine = { accounts: { "claude:cuenta-a": { token_created_at: "2026-01-10" } } };
+  const day = (iso) => new Date(`${iso}T12:00:00Z`);
+  assert.deepEqual([tokenExpiry(machine, "claude:cuenta-a", day("2026-12-10")).warn, tokenExpiry(machine, "claude:cuenta-a", day("2026-12-10")).days_left], [false, 31],
+    "a 31 días, todavía no");
+  const warned = tokenExpiry(machine, "claude:cuenta-a", day("2026-12-11"));
+  assert.deepEqual([warned.warn, warned.expires_at, warned.days_left], [true, "2027-01-10", 30]);
+  assert.match(tokenExpiry(machine, "claude:cuenta-a", day("2027-01-11")).why, /caducó el 2027-01-10/);
+  assert.equal(tokenExpiry(machine, "claude:cuenta-b", day("2027-01-11")), null, "sin fecha registrada no se adivina");
+
+  const data = await machineFixture(t);
+  await applyInstallPlan(await buildInstallPlan({ project: data.projects[0], name: "Token" }));
+  await assert.rejects(installAutonomy({ project: data.projects[0], type: "server", account: "claude:cuenta-a", tokenCreated: "2026-02-30", env: data.env, platform: "linux", home: data.home, run: data.run }),
+    /AUTONOMY-TOKEN-DATE/);
+  const created = new Date(Date.now() - 340 * 86_400_000).toISOString().slice(0, 10);
+  await installAutonomy({ project: data.projects[0], type: "server", account: "claude:cuenta-a", tokenCreated: created, env: data.env, platform: "linux", home: data.home, run: data.run });
+  assert.equal((await readMachine(data.env)).accounts["claude:cuenta-a"].token_created_at, created);
+  assert.equal((await autonomyStatus({ env: data.env, platform: "linux", home: data.home, run: data.run })).projects[0].token.warn, true);
+  const previous = process.env.NILO_HOME;
+  process.env.NILO_HOME = data.env.NILO_HOME;
+  t.after(() => { if (previous === undefined) delete process.env.NILO_HOME; else process.env.NILO_HOME = previous; });
+  const check = (await doctor(data.projects[0])).checks.find((entry) => entry.id === "autonomy-token");
+  assert.equal(check.status, "WARN");
+  assert.match(check.detail, /caduca el .* \(en \d+ días\): genera otro con claude setup-token/);
+  const report = await absenceReport({ project: data.projects[0] });
+  assert.equal(report.token_warnings[0].account, "claude:cuenta-a");
 });

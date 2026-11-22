@@ -1,5 +1,5 @@
 import { resolveProject } from "#core/paths";
-import { MACHINE_DEFAULTS, MACHINE_TYPES, assertAttended, machinePaths, parseAccount, readMachine, removeMachine, sameRoot, wakeSwitch, writeMachine } from "#autonomy/machine";
+import { MACHINE_DEFAULTS, MACHINE_TYPES, assertAttended, assertTokenDate, machinePaths, parseAccount, readMachine, removeMachine, sameRoot, tokenExpiry, wakeSwitch, writeMachine } from "#autonomy/machine";
 import { autonomyTimer, installTimer, systemRun, timerInstalled, uninstallTimer } from "#autonomy/timer";
 import { autonomyWindow } from "#autonomy/window";
 import { liveUnattended } from "#autonomy/unattended";
@@ -17,7 +17,7 @@ const timerFor = (machine, { env, platform, home }) => autonomyTimer({ platform,
  * el registro del proyecto y reescribe el timer: no duplica nada. No crea el
  * periodo de activación: la autonomía sigue apagada hasta `autonomy:on`.
  */
-export async function installAutonomy({ project = ".", type, account, env = process.env, platform = process.platform, home, run = systemRun, now = new Date() } = {}) {
+export async function installAutonomy({ project = ".", type, account, tokenCreated, env = process.env, platform = process.platform, home, run = systemRun, now = new Date() } = {}) {
   assertAttended(env, "instalar la autonomía");
   const root = await resolveProject(project);
   const current = await readMachine(env);
@@ -26,7 +26,9 @@ export async function installAutonomy({ project = ".", type, account, env = proc
   const { key } = parseAccount(account ?? current?.projects.find((entry) => sameRoot(entry.root, root))?.account);
   const projects = (current?.projects ?? []).filter((entry) => !sameRoot(entry.root, root));
   const previous = current?.projects.find((entry) => sameRoot(entry.root, root));
-  const machine = { ...(current ?? {}), type: machineType, projects: [...projects, { root, account: key, registered_at: previous?.registered_at ?? now.toISOString() }] };
+  // La fecha del token de la cuenta, no el token (Q2): con ella se avisa antes de que caduque.
+  const accounts = { ...(current?.accounts ?? {}), ...(tokenCreated === undefined ? {} : { [key]: { ...(current?.accounts?.[key] ?? {}), token_created_at: assertTokenDate(tokenCreated) } }) };
+  const machine = { ...(current ?? {}), type: machineType, accounts, projects: [...projects, { root, account: key, registered_at: previous?.registered_at ?? now.toISOString() }] };
   delete machine.updated_at;
   await writeMachine(machine, env);
   const timer = timerFor(machine, { env, platform, home });
@@ -73,7 +75,8 @@ export async function autonomyStatus({ env = process.env, platform = process.pla
   const projects = [];
   for (const { root, account } of machine.projects) {
     const live = await liveUnattended(root, { now: now.getTime() });
-    projects.push({ root, account, ...(live ? { unattended: { session_id: live.session_id, started_at: live.started_at, heartbeat_at: live.heartbeat_at } } : {}) });
+    const token = tokenExpiry(machine, account, now);
+    projects.push({ root, account, ...(token ? { token } : {}), ...(live ? { unattended: { session_id: live.session_id, started_at: live.started_at, heartbeat_at: live.heartbeat_at } } : {}) });
   }
   return { installed: true, window, type: machine.type, projects,
     timer: { kind: timer.kind, installed: await timerInstalled(timer, { run }), interval_minutes: machine.interval_minutes },
