@@ -52,8 +52,24 @@ const scene3d = (() => {
     mounted.delete(container);
   }
 
-  const printsOf = (view, sections) => sections.map((section) => view.section_hash?.[section] ?? "").join(":");
-  const dataOf = (container, view) => ({ view, unit: container.dataset.unit ?? null, initiative: container.dataset.initiative ?? null });
+  const TONES = ["ready", "active", "waiting", "blocked", "done", "muted", "accent"];
+
+  /**
+   * Cómo se ve cada estado en 3D: los mismos tonos y etiquetas que la vista 2D (las tablas de `format.js`) y los
+   * colores de los tokens del tema que se ve ahora. Las escenas no tienen su propia tabla de estados.
+   */
+  function look() {
+    const style = getComputedStyle(document.documentElement);
+    return {
+      colors: Object.fromEntries(TONES.map((tone) => [tone, style.getPropertyValue(`--${tone}`).trim() || "#8a93a0"])),
+      unitTone: toneOfUnit,
+      unitLabel: (status) => meta(UNIT_STATUS, status).label,
+    };
+  }
+
+  /** La huella de lo que pinta una escena: sus secciones del modelo y los colores del tema. */
+  const printsOf = (view, sections) => [...sections.map((section) => view.section_hash?.[section] ?? ""), JSON.stringify(look().colors)].join(":");
+  const dataOf = (container, view) => ({ view, look: look(), unit: container.dataset.unit ?? null });
 
   async function mount(container, ctx, onLost) {
     const entry = { kind: container.dataset.stage, stage: null, prints: null, released: false };
@@ -79,6 +95,14 @@ const scene3d = (() => {
 
   return {
     PREFERENCE,
+    look,
+    /** El sitio de una escena en una vista: marcado estable, para que repintar no lo reemplace. */
+    card({ kind, title, hint, section }) {
+      return `<section class="card section stage-card" data-key="stage:${esc(kind)}" data-section="${esc(section)}">
+        <div class="card-head"><h2>${esc(title)}</h2><span class="muted small">${esc(hint)}</span></div>
+        <div class="stage" data-stage="${esc(kind)}"><div class="stage-canvas"></div></div>
+      </section>`;
+    },
     unavailable,
     enabled,
     /** Cambia el conmutador 2D/3D y lo recuerda. */

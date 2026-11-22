@@ -182,10 +182,11 @@ test("la órbita de la cámara gira alrededor del objetivo a su distancia", () =
 /** La vista con el controlador cargado y un cargador de escenas falso. */
 async function controller({ live = true, webgl = true, reduced = false, chosen = null } = {}) {
   const stored = new Map(chosen ? [["dimension", chosen]] : []);
-  const { scene3d } = await loadScripts(["scene3d.js"], ["scene3d"], {
+  const { scene3d } = await loadScripts(["format.js", "scene3d.js"], ["scene3d"], {
+    getComputedStyle: () => ({ getPropertyValue: () => "#123456" }),
     memory: { get: (key) => stored.get(key) ?? null, set: (key, value) => stored.set(key, value) },
     matchMedia: (query) => ({ matches: reduced && query.includes("reduced-motion") }),
-    document: { createElement: () => ({ getContext: () => (webgl ? {} : null) }) },
+    document: { documentElement: {}, createElement: () => ({ getContext: () => (webgl ? {} : null) }) },
     location: { hash: "" },
   });
   const stages = [];

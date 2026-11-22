@@ -214,7 +214,12 @@ const WorkView = {
       return `<a class="filter ${entry.tone ? `tone-${entry.tone}` : ""}" href="#/trabajo${query.toString() ? `?${query}` : ""}" aria-pressed="${entry === group}">${esc(entry.label)} <span class="badge soft">${count}</span></a>`;
     }).join("");
     const cards = work.initiatives.map((initiative) => initiativeCard(initiative, keep, base)).join("");
+    // La constelación (S1, 22.4.0): el mismo árbol y las mismas dependencias que debajo, en 3D.
+    const constellation = scene3d.enabled(ctx.source) && units.length
+      ? scene3d.card({ kind: "constellation", title: "Constelación", section: "work", hint: "arrastra para girar · N recorre las units · Intro abre su detalle" })
+      : "";
     return `<div class="view-title"><h1>Trabajo</h1><p>${plural(work.progress.total, "unit", "units")} · ${percent(work.progress.done, work.progress.total)}% hecho</p></div>
+      ${constellation}
       <div class="filters" data-keyed>${filters}<span class="spacer"></span><input class="search" type="search" placeholder="Buscar unit (/)" aria-label="Buscar unit"></div>
       ${cards || `<div class="empty">${units.length ? "Ninguna unit en este filtro" : "Todavía no hay trabajo planificado"}</div>`}
       ${dependencyGraph(work)}
