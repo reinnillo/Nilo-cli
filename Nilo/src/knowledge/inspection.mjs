@@ -74,6 +74,9 @@ function ecosystemDirectories(root) {
   return found;
 }
 
+/** El stack del proyecto: cada ecosistema detectado y su directorio. Lo publica la ficha del proyecto en el hub (H2, 22.0.0). */
+export const projectStack = (root) => ecosystemDirectories(root).map(({ ecosystem, directory }) => ({ ecosystem, directory }));
+
 const inside = (directory, path) => (directory === "." ? path : `${directory}/${path}`);
 
 /** Las comprobaciones genéricas de un ecosistema en un directorio: sólo lo que su manifiesto dice que existe. */

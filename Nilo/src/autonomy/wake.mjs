@@ -14,6 +14,7 @@ import { nextAction } from "#work/next";
 import { initiativePriority } from "#work/work-plan";
 import { comparePriority } from "#work/priority";
 import { liveUnattended } from "#autonomy/unattended-store";
+import { wakeHub } from "#hub/commands";
 
 /**
  * `nilo wake` (W1, 21.6.0): el tick que corre el timer del sistema. No llama a
@@ -104,13 +105,13 @@ async function pcReason(machine, probe) {
  * Un tick. `launch` abre la sesión desatendida de un proyecto (W2) y devuelve su
  * resumen; `probe` lee la PC. Los dos se sustituyen en las pruebas.
  */
-export async function runWake({ env: timerEnv = process.env, now = () => new Date(), launch, probe = () => probeMachine(), gh = systemGh } = {}) {
+export async function runWake({ env: timerEnv = process.env, now = () => new Date(), launch, probe = () => probeMachine(), gh = systemGh, syncHub = wakeHub } = {}) {
   if (typeof launch !== "function") throw new Error("WAKE-LAUNCHER-REQUIRED: wake necesita con qué lanzar la sesión desatendida");
   const env = await machineEnvironment(timerEnv);
   const wakeId = newWakeId();
   const at = now();
-  const record = (outcome, reason, why, projects = []) => writeWakeRecord(env, { schema_version: "1.0.0", wake_id: wakeId, at: at.toISOString(),
-    outcome, reason, why, projects });
+  const record = (outcome, reason, why, projects = [], hub = null) => writeWakeRecord(env, { schema_version: "1.0.0", wake_id: wakeId, at: at.toISOString(),
+    outcome, reason, why, projects, ...(hub ? { hub } : {}) });
   const switched = await wakeSwitch(timerEnv);
   if (switched.disabled) return record("skipped", "disabled", `el apagado de administrador está puesto (${switched.source})`);
   const machine = await readMachine(env).catch((error) => ({ invalid: error.message }));
@@ -160,7 +161,9 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
         if (incidents.length) projects[index] = { ...entry, incidents: await raiseIncidents(entry.root, incidents, { gh, now: at }) };
       }
       const outcome = outcomeOf(projects);
-      return record(outcome, outcome === "skipped" ? "no-work" : null, outcome === "skipped" ? "ningún proyecto tenía trabajo que lanzar" : null, projects);
+      // Las fichas de la máquina y de sus proyectos van al hub en cada tick con la autonomía activa (H2, 22.0.0).
+      const hub = await syncHub({ env, now: at });
+      return record(outcome, outcome === "skipped" ? "no-work" : null, outcome === "skipped" ? "ningún proyecto tenía trabajo que lanzar" : null, projects, hub);
     }, { timeoutMs: 0, staleMs: 10 * 60_000 });
   } catch (error) {
     if (error.code === "LOCK-BUSY") return record("skipped", "locked", "otro wake está decidiendo en esta máquina: dos ticks a la vez no lanzan dos sesiones");

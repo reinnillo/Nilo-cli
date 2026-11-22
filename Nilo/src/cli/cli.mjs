@@ -29,7 +29,7 @@ import { triageInspection } from "#knowledge/inspection-triage";
 import { activateAutonomy, deactivateAutonomy } from "#autonomy/window";
 import { wakeRuns } from "#autonomy/wake-records";
 import { runWake } from "#autonomy/wake";
-import { hubInit, hubJoin, syncHub } from "#hub/hub";
+import { initHub, joinHub, publishHub } from "#hub/commands";
 import { launchUnattended, superviseUnattended } from "#autonomy/unattended";
 import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { trackSubagent } from "#runtime/live-subagents";
@@ -1360,9 +1360,9 @@ export async function runCli(args) {
   if (command === "wake") { printJson(await runWake({ launch: launchUnattended })); return; }
   if (command === "unattended:supervise") { printJson(await superviseUnattended({ project: options.project, sessionId: options.run })); return; }
   if (command === "hub:init" || command === "hub:join") {
-    printJson(await (command === "hub:init" ? hubInit : hubJoin)({ remote: options.remote, project: options.project ?? null })); return;
+    printJson(await (command === "hub:init" ? initHub : joinHub)({ remote: options.remote, project: options.project ?? null })); return;
   }
-  if (command === "hub:sync") { printJson(await syncHub({ project: options.project ?? null })); return; }
+  if (command === "hub:sync") { printJson(await publishHub({ project: options.project ?? null })); return; }
   if (command === "wake:runs") { printJson(await wakeRuns({ since: options.since, project: options.project })); return; }
   if (command === "agents:autonomy") {
     printJson(await configureAutonomy({ project: options.project, enabled: options.on ? true : options.off ? false : undefined,

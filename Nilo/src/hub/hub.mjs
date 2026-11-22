@@ -257,7 +257,7 @@ function assertRemote(remote) {
  * `nilo hub:init --remote URL`: crea el hub en un repo privado vacío y une esta
  * máquina. Un remoto con historia ya es un hub: a ese se une con `hub:join`.
  */
-export async function hubInit({ remote, project = null, env = process.env, now = new Date() } = {}) {
+export async function hubInit({ remote, project = null, env = process.env, now = new Date(), prepare = null } = {}) {
   assertAttended(env, "crear el hub");
   const url = assertRemote(remote);
   const paths = await cloneInto(env, url);
@@ -275,33 +275,35 @@ export async function hubInit({ remote, project = null, env = process.env, now =
     await rm(paths.clone, { recursive: true, force: true });
     throw error;
   }
-  return joined(env, url, project, now, "created");
+  return joined(env, url, project, now, "created", prepare);
 }
 
 /** `nilo hub:join --remote URL`: clona el hub y une esta máquina. Un remoto vacío todavía no es un hub. */
-export async function hubJoin({ remote, project = null, env = process.env, now = new Date() } = {}) {
+export async function hubJoin({ remote, project = null, env = process.env, now = new Date(), prepare = null } = {}) {
   assertAttended(env, "unirse al hub");
   const url = assertRemote(remote);
   const paths = await cloneInto(env, url);
   if (!remoteHasHistory(paths.home, url)) throw hubError("HUB-REMOTE-EMPTY", `${url} está vacío: créalo con nilo hub:init --remote ${url}`);
   must(paths.home, ["clone", "-q", "--branch", HUB_BRANCH, url, paths.clone], `clonar ${url}`);
-  return joined(env, url, project, now, "joined");
+  return joined(env, url, project, now, "joined", prepare);
 }
 
-async function joined(env, remote, project, now, status) {
+async function joined(env, remote, project, now, status, prepare) {
   const { root, projects } = await rememberProject(env, project, null);
   await writeJsonAtomic(hubPaths(env).config, { schema_version: "1.0.0", remote, projects, joined_at: now.toISOString() });
   const identity = await registerMachine(env, now);
+  await prepare?.();
   const sync = await hubSync({ env, message: `${identity.machine_id}: se une al hub` });
   return { status, machine: identity.machine_id, remote, clone: hubPaths(env).clone, projects, ...(root ? { project: root } : {}), sync };
 }
 
 /** `nilo hub:sync [--project PATH]`: añade el proyecto si es una instalación, y baja y sube. */
-export async function syncHub({ project = null, env = process.env } = {}) {
+export async function syncHub({ project = null, env = process.env, prepare = null } = {}) {
   const config = await readHubConfig(env);
   if (config && project) {
     const { projects } = await rememberProject(env, project, config);
     if (projects.length !== config.projects.length) await writeJsonAtomic(hubPaths(env).config, { ...config, projects });
   }
+  await prepare?.();
   return hubSync({ env });
 }

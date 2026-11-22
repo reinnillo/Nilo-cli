@@ -1,28 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { machineIdentity } from "#autonomy/identity";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { hubInit, hubJoin, hubPaths, hubSync, readHubFile, sensitiveContent, writeHubFile } from "#hub/hub";
-
-const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-
-/** Dos máquinas simuladas (dos NILO_HOME) y un remoto Git desnudo en un directorio temporal. */
-export async function twoMachines(t) {
-  const directory = await mkdtemp(join(tmpdir(), "nilo hub "));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const remote = join(directory, "hub.git");
-  await mkdir(remote);
-  git(remote, "init", "-q", "--bare", "-b", "main");
-  const a = { NILO_HOME: join(directory, "maquina-a") };
-  const b = { NILO_HOME: join(directory, "maquina-b") };
-  const idA = (await machineIdentity(a, { host: "servidor-a" })).machine_id;
-  const idB = (await machineIdentity(b, { host: "servidor-b" })).machine_id;
-  return { directory, remote, a, b, idA, idB };
-}
+import { git, twoMachines } from "./support/hub.mjs";
 
 const commits = (env) => Number(git(hubPaths(env).clone, "rev-list", "--count", "HEAD"));
 
