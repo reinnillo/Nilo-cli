@@ -113,7 +113,7 @@ export function buildFromLayout(THREE, layoutOf, data) {
   state = build(data);
   return {
     group,
-    view: { radius: state.layout.extent * 1.6, target: [0, 0, 0] },
+    view: framing(state.layout),
     /** La disposición que se pinta ahora: para la prueba. */
     layout: () => state.layout,
     /** Lo que se puede elegir con el puntero. */
@@ -164,6 +164,19 @@ export function buildFromLayout(THREE, layoutOf, data) {
     pulseMesh: () => state.pulse,
     dispose: clear,
   };
+}
+
+/**
+ * Dónde mira la cámara al abrir una escena: al centro de lo que hay y a la distancia que lo encuadra entero, con lo
+ * que orbita contado en su órbita más lejana. Una escena pequeña se ve cerca; una grande, entera.
+ */
+export function framing(layout) {
+  const reach = (node) => (node.orbit ? node.orbit.radius + 1 : Math.max(...(node.scale ?? [node.size ?? 1])) / 2 + 1);
+  const anchors = layout.nodes.map((node) => ({ at: node.orbit ? node.orbit.center : node.position, reach: reach(node) }));
+  if (!anchors.length) return { target: [0, 0, 0], radius: 20 };
+  const target = [0, 1, 2].map((axis) => anchors.reduce((sum, anchor) => sum + anchor.at[axis], 0) / anchors.length);
+  const span = Math.max(...anchors.map((anchor) => Math.hypot(...anchor.at.map((value, axis) => value - target[axis])) + anchor.reach));
+  return { target, radius: Math.max(10, span * 2.9) };
 }
 
 /** Las escenas por nombre: `{ label, sections, layout, build(THREE, data) }`. */

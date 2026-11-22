@@ -61,7 +61,7 @@ export function constellation({ view, look }) {
     if (!where.has(edge.from) || !where.has(edge.to)) continue;
     links.push({ from: where.get(edge.to), to: where.get(edge.from), kind: edge.cross ? "cross" : "depends", edge: `${edge.from}→${edge.to}` });
   }
-  return { nodes, links, extent: Math.max(24, ring + 14, initiatives.reduce((max, initiative) => Math.max(max, initiative.phases.length * 7 + 10), 0)) };
+  return { nodes, links };
 }
 
 /** Dónde va una unit dentro del tramo de su fase, según su tono: lo listo entra, lo que está en curso avanza, lo cerrado llega. */
@@ -108,7 +108,7 @@ export function river({ view, look }) {
       });
     });
   });
-  return { nodes, links, light, extent: Math.max(24, width * 0.7, lanes.length * LANE) };
+  return { nodes, links, light };
 }
 
 /** Dónde va cada estado del ciclo de código: el camino feliz arriba y lo que se desvía debajo. */
@@ -141,7 +141,7 @@ export function cycle({ view, unit: ref, look }) {
     if (entry.to === "DEVELOPING" && entry.from !== "DEVELOPING") round += 1;
     return { from: entry.from, to: entry.to, round: Math.max(1, round), path: [spot.get(entry.from), spot.get(entry.to)] };
   });
-  return { nodes, links, pulse: steps.length ? { steps } : null, extent: 22 };
+  return { nodes, links, pulse: steps.length ? { steps } : null };
 }
 
 /** El núcleo de los subagentes de la propia sesión: el registro de vivos no dice de qué proveedor es el anfitrión. */
@@ -204,5 +204,5 @@ export function orbits({ view, look }) {
     nodes.push({ id: satellite.id, shape: "satellite", position, tone: satellite.tone, glow: satellite.lit ? 1 : 0.2, lit: satellite.lit,
       orbit: satellite.speed ? { center, radius, speed: satellite.speed, phase, tilt } : null, label: satellite.label, href: satellite.href });
   }
-  return { nodes, links: [], extent: spread + 10 };
+  return { nodes, links: [] };
 }

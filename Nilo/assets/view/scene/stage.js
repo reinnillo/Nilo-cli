@@ -67,7 +67,7 @@ export function createStage(host, { THREE, scene: build, data, reduced = false, 
   canvas.tabIndex = 0;
   canvas.setAttribute("role", "application");
   canvas.setAttribute("aria-roledescription", "escena 3D");
-  canvas.setAttribute("aria-label", `${label}. Flechas para girar, + y - para acercar, N y Mayúsculas+N para recorrer, Intro para abrir.`);
+  canvas.setAttribute("aria-label", `${label}. Flechas para girar, + y - para acercar, N y Mayúsculas+N para recorrer, Intro para abrir; con la escena enfocada, la rueda acerca.`);
   status.className = "stage-status sr-only";
   status.setAttribute("aria-live", "polite");
   host.append(canvas, status);
@@ -177,7 +177,7 @@ export function createStage(host, { THREE, scene: build, data, reduced = false, 
     event.preventDefault();
     action();
   });
-  listen(canvas, "pointerdown", (event) => { drag = { x: event.clientX, y: event.clientY, moved: false }; canvas.setPointerCapture?.(event.pointerId); });
+  listen(canvas, "pointerdown", (event) => { drag = { x: event.clientX, y: event.clientY, moved: false }; canvas.focus?.({ preventScroll: true }); canvas.setPointerCapture?.(event.pointerId); });
   listen(canvas, "pointermove", (event) => {
     if (!drag) return;
     const dx = event.clientX - drag.x;
@@ -193,7 +193,12 @@ export function createStage(host, { THREE, scene: build, data, reduced = false, 
     drag = null;
     if (clicked) pickAt(event.clientX, event.clientY);
   });
-  listen(canvas, "wheel", (event) => { event.preventDefault(); zoom(event.deltaY > 0 ? ZOOM_STEP : 1 / ZOOM_STEP); }, { passive: false });
+  // La rueda acerca sólo con la escena enfocada (tras un clic o Tab) o con Ctrl: si no, la página sigue desplazándose.
+  listen(canvas, "wheel", (event) => {
+    if (env.document.activeElement !== canvas && !event.ctrlKey) return;
+    event.preventDefault();
+    zoom(event.deltaY > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
+  }, { passive: false });
   // La pestaña oculta pausa el bucle; al volver, sigue.
   listen(env.document, "visibilitychange", () => { if (env.document.hidden) stop(); else invalidate(); });
   // Pérdida del contexto WebGL: se espera a que vuelva; si no vuelve, la vista vuelve a 2D. Nunca queda en blanco.

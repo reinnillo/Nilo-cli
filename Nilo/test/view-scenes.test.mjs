@@ -222,3 +222,14 @@ test("presupuesto: 500 units sintéticas caben en una sola malla instanciada y s
   assert.ok(perFrame < 1000 / BUDGET.fps, `animar un cuadro cuesta ${perFrame.toFixed(2)} ms, dentro de los ${(1000 / BUDGET.fps).toFixed(1)} de 60 fps`);
   scene.dispose();
 });
+
+const { framing } = await import("../assets/view/scene/scenes.js");
+
+test("la cámara encuadra lo que hay: una escena pequeña de cerca y una grande entera, con las órbitas dentro", () => {
+  const small = framing({ nodes: [{ position: [0, 0, 0] }, { position: [2, 0, 0] }] });
+  const large = framing({ nodes: [{ position: [-40, 0, 0] }, { position: [40, 0, 0] }] });
+  assert.deepEqual(small.target, [1, 0, 0]);
+  assert.ok(small.radius < large.radius && large.radius >= 40 * 2, `${small.radius} / ${large.radius}`);
+  const orbiting = framing({ nodes: [{ position: [0, 0, 0] }, { position: [9, 0, 0], orbit: { center: [0, 0, 0], radius: 9 } }] });
+  assert.ok(orbiting.radius >= 10 * 2, "la órbita entera cabe");
+});

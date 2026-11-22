@@ -302,3 +302,17 @@ test("cada escena enlaza su equivalente 2D en la misma vista", async () => {
     assert.ok(views.some((code) => code.includes(`data-twin="${twin}"`)), `${twin}: existe en 2D`);
   }
 });
+
+test("la rueda sólo acerca con la escena enfocada o con Ctrl: si no, desplaza la página", () => {
+  const { stage, env } = stageWith();
+  let prevented = 0;
+  const wheel = (extra = {}) => stage.canvas.fire("wheel", { deltaY: 100, preventDefault: () => { prevented += 1; }, ...extra });
+  wheel();
+  assert.equal(prevented, 0, "sin foco, la página se desplaza");
+  wheel({ ctrlKey: true });
+  assert.equal(prevented, 1);
+  env.document.activeElement = stage.canvas;
+  wheel();
+  assert.equal(prevented, 2);
+  stage.dispose();
+});
