@@ -56,3 +56,57 @@ export function codexTokens(usage = {}) {
   return { input: Math.max(0, count(usage.input_tokens) - cached), output: count(usage.output_tokens), cache_read: cached,
     cache_write: count(usage.cache_write_input_tokens), reasoning: count(usage.reasoning_output_tokens) };
 }
+
+const parseJson = (text) => { try { return JSON.parse(text); } catch { return null; } };
+const finite = (value) => (Number.isFinite(value) ? value : null);
+
+/** El reparto por modelo de `claude -p`: `modelUsage` usa claves camelCase. */
+const claudeModelTokens = (usage = {}) => ({ input: count(usage.inputTokens), output: count(usage.outputTokens), cache_read: count(usage.cacheReadInputTokens),
+  cache_write: count(usage.cacheCreationInputTokens), reasoning: count(usage.thinkingTokens) });
+
+/**
+ * Lo que mide cada formato de salida estructurada, desde el stdout entero de
+ * la CLI. Devuelve `{ tokens, model, models, cost_usd, duration_ms, turns }`
+ * o null si la salida no trae su uso. Nunca lanza: una salida que no casa es
+ * «sin medir», no un run roto.
+ */
+export const OUTPUT_USAGE = Object.freeze({
+  /**
+   * `claude -p --output-format json` (contrastado con 2.1.327): `modelUsage`
+   * reparte por modelo (también el auxiliar), `usage` es sólo el principal; el
+   * total es la suma de `modelUsage`. El modelo de la medición es el que más
+   * tokens movió; `models` guarda el reparto tal como lo informa.
+   */
+  "claude-json": (stdout) => {
+    const result = parseJson(String(stdout ?? "").trim());
+    if (!result || result.type !== "result") return null;
+    const byModel = result.modelUsage && typeof result.modelUsage === "object" ? Object.entries(result.modelUsage) : [];
+    if (!byModel.length && !result.usage) return null;
+    const models = Object.fromEntries(byModel.map(([name, usage]) => [name, { tokens: claudeModelTokens(usage), cost_usd: finite(usage?.costUSD) }]));
+    const tokens = byModel.length ? Object.values(models).reduce((sum, entry) => addTokens(sum, entry.tokens), emptyTokens()) : anthropicTokens(result.usage);
+    const model = byModel.length ? Object.entries(models).sort(([, left], [, right]) => totalTokens(right.tokens) - totalTokens(left.tokens))[0][0] : null;
+    return { tokens, model, models: byModel.length ? models : null, cost_usd: finite(result.total_cost_usd), duration_ms: finite(result.duration_ms), turns: finite(result.num_turns) };
+  },
+  /**
+   * `codex exec --json` (contrastado con 0.159.0): cada `turn.completed` trae el
+   * `usage` de su turno. No nombra el modelo ni el coste.
+   */
+  "codex-jsonl": (stdout) => {
+    const turns = String(stdout ?? "").split(/\r?\n/).map((line) => line.trim()).filter((line) => line.startsWith("{")).map(parseJson)
+      .filter((event) => event?.type === "turn.completed" && event.usage && typeof event.usage === "object");
+    if (!turns.length) return null;
+    return { tokens: turns.reduce((sum, event) => addTokens(sum, codexTokens(event.usage)), emptyTokens()), model: null, models: null, cost_usd: null,
+      duration_ms: null, turns: turns.length };
+  },
+});
+
+/**
+ * La medición de una salida según la entrada `output` del catálogo de un
+ * proveedor (`EXTERNAL_AGENTS[p].output`): sus tokens, o null con el motivo.
+ */
+export function outputUsage(output, providerName, stdout) {
+  const adapter = output?.format ? OUTPUT_USAGE[output.format] : null;
+  if (!adapter) return { tokens: null, unmeasured: `${providerName} no tiene un formato de salida contrastado: su uso no se mide` };
+  const measured = adapter(stdout);
+  return measured ?? { tokens: null, unmeasured: `la salida de ${providerName} (${output.format}) no trajo su uso` };
+}

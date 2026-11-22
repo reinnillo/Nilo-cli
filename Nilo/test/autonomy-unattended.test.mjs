@@ -18,6 +18,7 @@ import { sessionHook } from "#agents/agents";
 import { agentPaths } from "#agents/delegation-store";
 import { addAuthorizedWorkItem, asExistingInstallation } from "./support/planning.mjs";
 import { fakeClis } from "./support/fake-cli.mjs";
+import { readUsage } from "#runtime/usage-ledger";
 import { initRepository } from "./support/git-repo.mjs";
 
 /** Un proyecto registrado con una cuenta de Claude, el token de esa cuenta y la CLI falsa del host. */
@@ -70,6 +71,11 @@ test("wake lanza la sesión desatendida con la cuenta del proyecto; su superviso
   const [record] = (await wakeRuns({ env: data.env })).wakes;
   assert.deepEqual([record.projects[0].session.session_id, record.projects[0].session.status], [sessionId, "COMPLETED"]);
   await assert.rejects(superviseUnattended({ project: data.root, sessionId, env: data.env }), /UNATTENDED-SESSION-SUPERVISED/);
+  // Su uso va al registro con la clave de la sesión del host (F2, 22.1.0): la misma que mediría su hook Stop.
+  const [usage, ...others] = await readUsage(data.root, { source: "session" });
+  assert.equal(others.length, 0);
+  assert.deepEqual([usage.key, usage.provider, usage.account, usage.unattended_session, usage.model, usage.ending, usage.cost_usd],
+    [`session:${launched.host_session}`, "claude", "cuenta-a", sessionId, "claude-opus-5-5", "COMPLETED", 0.05]);
 });
 
 test("con reloj inyectado, la sesión termina al llegar el final del periodo; con autonomy:off, en el siguiente latido (W2)", async (t) => {

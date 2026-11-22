@@ -17,7 +17,8 @@ import { dirname, join } from "node:path";
  * Claude 2.1.322 (K1, 21.3.0): con `--json`, los eventos JSONL de Codex (su
  * `thread_id`); con `--output-format json`, el resultado JSON de Claude (el
  * `session_id` de `--session-id` o `--resume`). `FAKE_CLI_ERROR` hace que el run
- * termine con el error que cada una daría: `exhausted`, `auth`, `unavailable` o
+ * termine con el error que cada una daría (el uso que informan imita el de Claude 2.1.327 y Codex
+ * 0.159.0, F2, 22.1.0): `exhausted`, `auth`, `unavailable` o
  * `unknown`. `FAKE_CLI_STDERR` añade una línea a stderr, como el `AuthRequired`
  * de un MCP ajeno que Codex imprime en un run sano.
  */
@@ -61,14 +62,17 @@ process.stdin.on("end", async () => {
       console.log(JSON.stringify({ type: "turn.failed", error: { message: codex[failure] } }));
     } else {
       console.log(JSON.stringify({ type: "item.completed", item: { id: "item_0", type: "agent_message", text: "mensaje final de " + name } }));
-      console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }));
+      console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1200, cached_input_tokens: 1000, cache_write_input_tokens: 0, output_tokens: 30, reasoning_output_tokens: 10 } }));
     }
   } else if (after("--output-format") === "json") {
     const claude = { exhausted: [429, "Claude AI usage limit reached|" + reset], auth: [401, "Invalid API key · Please run /login"],
       unavailable: [529, "API Error: Overloaded"], unknown: [null, "algo raro que ninguna clase reconoce"] };
     const [status, text] = failure ? claude[failure] : [null, "salida de " + name];
     console.log(JSON.stringify({ type: "result", subtype: failure ? "error_during_execution" : "success", is_error: Boolean(failure),
-      api_error_status: status, result: text, session_id: after("--session-id") ?? resumed }));
+      api_error_status: status, result: text, session_id: after("--session-id") ?? resumed, num_turns: 2, duration_ms: 4200, total_cost_usd: 0.05,
+      usage: { input_tokens: 5, cache_creation_input_tokens: 300, cache_read_input_tokens: 700, output_tokens: 40 },
+      modelUsage: { "claude-opus-5-5": { inputTokens: 5, outputTokens: 40, cacheReadInputTokens: 700, cacheCreationInputTokens: 300, thinkingTokens: 0, costUSD: 0.049 },
+        "claude-haiku-5-5": { inputTokens: 100, outputTokens: 2, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, thinkingTokens: 0, costUSD: 0.001 } } }));
   } else console.log("salida de " + name);
   console.error("progreso de " + name);
   if (process.env.FAKE_CLI_STDERR) console.error(process.env.FAKE_CLI_STDERR);

@@ -16,6 +16,8 @@ import { classifyEnding, parseStructured } from "#agents/external-failures";
 import { describePause, liftAuthPause, providerAccount, providerPause, recordProviderEnding, recordProviderPresence } from "#agents/external-providers";
 import { ensureExternalConsent, ensureUnconfinedConsent, externalConsentVerdict, readHumanGate, requireExternalConsent } from "#work/human-gate";
 import { getWorkItem } from "#work/work-items";
+import { outputUsage } from "#runtime/usage-formats";
+import { recordUsage } from "#runtime/usage-ledger";
 
 /**
  * Los agentes de otro proveedor que el orchestrator puede encargar (E1, 21.2.0).
@@ -867,7 +869,20 @@ export async function closeExternalRun(root, run, result) {
     ...(ending.message ? { ending_message: ending.message } : {}), ...(ending.resets_at !== undefined ? { resets_at: ending.resets_at } : {}),
     last_message_file: messageFile ? relativeToRoot(root, messageFile) : null, produced, ...(!completed && produced.length ? { partial: true } : {}) };
   const paused = await recordProviderEnding(root, finished);
-  return writeExternalRun(root, { ...finished, ...(paused ? { provider_paused: paused } : {}) });
+  const closed = await writeExternalRun(root, { ...finished, ...(paused ? { provider_paused: paused } : {}) });
+  // Su uso va al registro de consumo (F2, 22.1.0), con el adaptador de su formato: el registro del run ya está escrito.
+  await recordUsage(root, { source: "external-run", provider: run.provider, account: run.account ?? null, run_id: run.run_id, session_id: null,
+    orchestrator_session: run.session_id ?? null, initiative: run.initiative_id ?? null, unit: run.work_item_id ?? null, capability: run.capability ?? null,
+    role: null, ...runUsage(agent, run, closed, result.stdout) });
+  return closed;
+}
+
+/** Lo que gastó un run según su salida, con su final y su duración (la que informa el proveedor o, sin ella, la del run). */
+function runUsage(agent, run, closed, stdout) {
+  const { duration_ms: reported, ...measured } = outputUsage(agent.output, agent.name, stdout);
+  const elapsed = Date.parse(closed.finished_at) - Date.parse(run.started_at);
+  return { ...measured, duration_ms: reported ?? (Number.isFinite(elapsed) ? elapsed : null), ending: closed.status, started_at: run.started_at ?? null,
+    ...(run.resumed_from ? { resumed_from: run.resumed_from } : {}) };
 }
 
 /**

@@ -16,6 +16,8 @@ import { MAINTENANCE_INITIATIVE } from "#knowledge/inspection-runs";
 import { autonomyWindow, windowRemainingMs } from "#autonomy/window";
 import { updateWakeProject } from "#autonomy/wake-records";
 import { newUnattendedId, readUnattended, relativeToRoot, sessionPath, unattendedSessionDirectory, writeUnattended } from "#autonomy/unattended-store";
+import { outputUsage } from "#runtime/usage-formats";
+import { recordUsage } from "#runtime/usage-ledger";
 export { isAlive, listUnattended, liveUnattended, readUnattended, unattendedDirectory, unattendedSessionDirectory } from "#autonomy/unattended-store";
 
 /**
@@ -213,6 +215,13 @@ export async function closeUnattended(root, session, result, { env = process.env
     status: finished.status, resets_at: finished.resets_at ?? null });
   if (paused) finished.account_paused = paused;
   await writeUnattended(root, finished);
+  // Lo que gastó va al registro de consumo (F2, 22.1.0) con la clave de la sesión del host: si su hook Stop también midió, cuenta una vez.
+  const { duration_ms: reported, ...measured } = outputUsage(agent.output, agent.name, result.stdout ?? "");
+  const elapsed = Date.parse(finished.finished_at) - Date.parse(session.started_at);
+  await recordUsage(root, { source: "session", provider: session.provider, account: parseAccount(session.account).name, role: "orchestrator",
+    session_id: structured?.session_id ?? session.host_session ?? session.session_id, unattended_session: session.session_id, motive: session.motive ?? null,
+    initiative: session.step?.initiative ?? null, ...measured, duration_ms: reported ?? (Number.isFinite(elapsed) ? elapsed : null), ending: finished.status,
+    started_at: session.started_at ?? null });
   await releaseUnattendedLease(root, session.session_id);
   if (session.wake_id) {
     await updateWakeProject(env, session.wake_id, root, { session: { session_id: session.session_id, status: finished.status, finished_at: finished.finished_at,
