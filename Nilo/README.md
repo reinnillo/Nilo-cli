@@ -114,7 +114,8 @@ ficheros de Nilo (Markdown renderizado y JSON como árbol). Se actualiza sola co
 Es de sólo lectura y sólo escucha en loopback. Lo que dice sale de los mismos lectores que `next`, `work:list`,
 `delegation:list` y `human-gate:list` (`nilo view --json` imprime ese modelo). `nilo view --export FILE` deja un
 solo HTML para compartir sin el repo. El orchestrator la ofrece una vez por sesión, y `next` trae su URL si hay una
-abierta. Sustituye a `dashboard`, retirado en 13.0.0.
+abierta. Sustituye a `dashboard`, retirado en 13.0.0. El consumo que muestra sale del registro de consumo, el mismo
+para todos los proveedores.
 
 ## Units en paralelo, reservas y juicio por bloque
 
@@ -466,6 +467,14 @@ y lo publica en su ficha, y lo que se necesita de otra es una initiative compart
 máquina trabaja con su cuenta. Las sesiones llevan reglas de denegación de `ssh`, `scp` y `rsync`. `upgrade --apply`
 da al proyecto su identidad estable, registra la máquina, lista las sondas que se tomaron por ssh (se conservan como
 evidencia) y propone `nilo hub:join`. Guía `hub`.
+
+22.1.0 junta en un solo registro de consumo lo que gasta cada agente de cualquier proveedor
+(`.Nilo/runtime/metrics/usage.jsonl`). Los subagentes de Claude, la sesión principal de Claude o de Codex al
+terminar cada turno, y cada run externo o sesión desatendida al cerrarse dejan su uso con proveedor, modelo, rol,
+unit y final, en un vocabulario de tokens que no es el de un solo proveedor. Se mide lo que el proveedor informa y
+nunca se estima: lo que no tiene un formato contrastado (Gemini) queda sin medir con su motivo, y el coste sólo
+aparece si el proveedor lo da. `metrics:subagents`, `nilo metrics` y la statusline leen de ahí, y `upgrade --apply`
+pasa al registro las métricas de `subagents.jsonl`.
 
 ## Distribución privada y actualizaciones
 

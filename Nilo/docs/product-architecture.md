@@ -564,17 +564,42 @@ Nilo le da a la memoria nativa lo que no tiene:
   o escribir, y la ronda del developer prioriza la lectura con las otras fuentes
   de esas entradas.
 
-## Métricas de subagentes
+## Registro de consumo
 
-El hook SubagentStop lee el transcript de cada subagente y añade una línea a
-`.Nilo/runtime/metrics/subagents.jsonl`: tipo, rol y unit de la delegación de
-Nilo que lo lanzó (por el `delegation_id` de su `launch_prompt`; la unit o, en
-una delegación de bloque, el bloque y sus units), duración, turnos,
-herramientas, tokens y contexto pico. Un subagente que se detiene y se reanuda
-deja una línea por parada con su transcript acumulado: se lee por `agent_id`,
-gana la última y `stops` dice cuántas hubo (20.1.0), en `metrics:subagents` y en
-la statusline. Las métricas sólo miden: no limitan ni bloquean.
-`nilo metrics:subagents [--since] [--role]` lo resume por rol y por tipo.
+Desde 22.1.0 el consumo tiene un solo dueño: `#runtime/usage-ledger`, que es el
+único módulo que abre `.Nilo/runtime/metrics/usage.jsonl`. Cada ejecución medida
+deja una línea con su fuente (`subagent`, `session`, `external-run`), proveedor,
+modelo, cuenta, rol, delegación, initiative, unit, run, sesión, tokens, coste
+informado, duración, turnos y final. El fichero sólo crece; al leer, gana la
+última medición de cada ejecución (`agent:`, `run:`, `session:`), así que un
+subagente reanudado, un run cerrado dos veces o una sesión medida tras cada turno
+cuentan una vez.
+
+Los tokens van en un vocabulario neutral (`#runtime/usage-formats`): `input` (la
+entrada sin caché), `output`, `cache_read`, `cache_write` y `reasoning`, que es
+un desglose de `output` y no suma aparte. Cada formato de proveedor tiene su
+adaptador, contrastado con la versión que se nombra, y ninguna rama por proveedor
+vive fuera de ellos. Nada se estima: sin un formato contrastado, la medición
+queda con `tokens: null` y `unmeasured` dice por qué. El coste es el que informa
+el proveedor, o null: Nilo no tiene tabla de precios.
+
+Las fuentes:
+
+- **Subagentes de Claude.** El hook SubagentStop lee el transcript del subagente:
+  tipo, rol y unit de la delegación que lo lanzó (por el `delegation_id` de su
+  `launch_prompt`; la unit o, en una de bloque, el bloque y sus units), duración,
+  turnos, herramientas, tokens y contexto pico; `stops` dice cuántas paradas hubo.
+- **La sesión principal.** El hook `Stop` de cada anfitrión, al terminar cada
+  turno: en Claude, el transcript sumado con el mismo estado incremental que la
+  statusline; en Codex, el último `token_count` del transcript que su hook nombra
+  (Codex 0.159.0). No corre en el proceso de un agente externo.
+- **Runs externos y sesiones desatendidas.** Al cerrarse, su salida estructurada
+  pasa por el adaptador de su formato (`claude-json`, `codex-jsonl`). Una sesión
+  desatendida se mide con la clave de la sesión de su host, la misma que usaría su
+  hook `Stop`. Gemini no tiene formato contrastado: sus runs quedan sin medir.
+
+`nilo metrics:subagents [--since] [--role]`, `nilo metrics`, la statusline y la
+vista leen del registro. Las métricas sólo miden: no limitan ni bloquean.
 
 ## Perfil del propietario
 

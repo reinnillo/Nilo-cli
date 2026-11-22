@@ -1,5 +1,31 @@
 # Notas de release
 
+## 22.1.0
+
+Un solo registro de consumo para todos los proveedores. Hasta ahora sólo se medían los subagentes de Claude: la
+sesión principal sólo la veía la statusline, y el uso que traía la salida de un run externo se descartaba. Desde
+esta versión cada ejecución deja su uso en `.Nilo/runtime/metrics/usage.jsonl`, medido y nunca estimado.
+
+- **Un dueño.** `#runtime/usage-ledger` es el único módulo que abre el registro. Cada línea lleva fuente
+  (`subagent`, `session`, `external-run`), proveedor, modelo, cuenta, rol, delegación, initiative, unit, run, sesión,
+  tokens, coste, duración, turnos y final. De cada ejecución gana su última medición, así que un subagente reanudado,
+  un run cerrado dos veces o una sesión medida tras cada turno cuentan una vez.
+- **Tokens neutrales.** `input` (sin caché), `output`, `cache_read`, `cache_write` y `reasoning` (un desglose de
+  `output`, no suma aparte), con un adaptador por formato. La entrada en caché de Codex ya no se cuenta dos veces.
+- **Subagentes de Claude.** El hook SubagentStop escribe en el registro; `metrics:subagents`, `nilo metrics` y la
+  statusline leen de él, y `subagents.jsonl` deja de escribirse.
+- **Sesión principal.** Un handler nuevo en el hook `Stop` (`metrics:session:hook`) la mide al terminar cada turno:
+  en Claude, con el mismo sumador del transcript que la statusline; en Codex, con el último `token_count` del
+  transcript que su hook nombra (contrastado en Codex 0.159.0). No mide en el proceso de un agente externo.
+- **Runs externos y sesiones desatendidas.** Al cerrarse dejan su uso, sacado de su salida estructurada: el JSON de
+  `claude -p` (por modelo, con el coste que informa) y los eventos de `codex exec --json`. Gemini no tiene formato
+  contrastado: sus runs quedan sin medir, con su motivo.
+- **Sin estimar ni poner precios.** Lo que el proveedor no informa queda `unmeasured` con el motivo, y el coste sólo
+  es el que da el proveedor.
+- **Migración.** `upgrade --apply` instala los hooks nuevos y pasa al registro cada línea de `subagents.jsonl`, sin
+  perder ni duplicar ninguna; un segundo `upgrade` no cambia nada.
+- La arquitectura, la guía `view`, la ayuda de la CLI y la matriz de compatibilidad por host lo cuentan.
+
 ## 22.0.0
 
 Un solo Nilo en muchas máquinas. Cada máquina (servidor o PC) tiene su Nilo, su cuenta de IA y sus proyectos, y
@@ -95,6 +121,22 @@ una sesión desatendida del orchestrator con la cuenta de esa máquina.
   propietario. Lo urgente (build roto, cuenta sin sesión, todo esperando al Human-Gate) abre un issue en el repo, uno
   por incidente y como mucho uno al día.
 - Guía nueva: `autonomy`.
+
+## 21.5.0
+
+Un run de otro proveedor ya no depende de quien lo lanzó (#99).
+
+- **Desacoplado.** `external:run` valida en primer plano y deja un supervisor propio que late, corre la CLI y
+  cierra el run; sigue aunque se cierre la herramienta que lo lanzó, y su final queda en su registro. Por omisión
+  espera ese final leyendo el registro; con `--background` devuelve el `run_id` al instante.
+- **Consulta por run.** `nilo external:status [--run ID | --id UNIT | --initiative ID] [--wait]` da estado, latido,
+  tiempo corrido, límite, lo producido y el informe, sin mirar la tabla de procesos.
+- **`next` lee los runs del registro.** `in_flight` los lista aunque la unit no declare `needs_external`; una unit
+  con un run vivo espera, y un run terminado sin entregar propone leer su informe antes de delegar su rol.
+- **El final llega a la sesión.** El contexto de SessionStart y UserPromptSubmit nombra una vez cada run terminado
+  que aún no se entregó, y `nilo view` muestra los runs junto a los subagentes.
+- Una escritura atómica ya no falla en Windows porque otro proceso esté leyendo el fichero.
+- `upgrade --apply` instala el prompt del orchestrator y la guía `external-agents` nuevos.
 
 ## 21.4.0
 

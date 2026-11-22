@@ -16,3 +16,7 @@ flujo está, qué pasó y qué espera de él, sin leer ficheros. Tú sigues trab
   mandas.
 - `nilo view --json` imprime el modelo que pinta la página, con las mismas cifras que `next`, `work:list`,
   `delegation:list` y `human-gate:list`.
+- El consumo que ve sale del registro de consumo (`.Nilo/runtime/metrics/usage.jsonl`): subagentes de Claude, la
+  sesión principal de Claude o Codex al terminar cada turno, y cada run externo o sesión desatendida al cerrarse. Se
+  mide lo que el proveedor informa y nunca se estima: un run de Gemini, sin formato contrastado, queda «sin medir»
+  con su motivo, y el coste sólo aparece si el proveedor lo da.

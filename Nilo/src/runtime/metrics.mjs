@@ -8,10 +8,10 @@ import { listWorkItems } from "#work/work-items";
 import { unitKey } from "#work/unit-ref";
 
 /**
- * `nilo metrics`: lo que sólo Nilo sabe de su propio flujo (13.0.0, R5). El uso
- * y el coste los da el proveedor (`/cost`, `/usage`), así que aquí quedan las
+ * `nilo metrics`: lo que sólo Nilo sabe de su propio flujo (13.0.0, R5): las
  * métricas por rol que salen de la historia de cada unit, el enrutamiento y la
- * recuperación de las units de código, y lo que midieron los subagentes.
+ * recuperación de las units de código, y lo que midieron los subagentes, leído
+ * del registro de consumo (`#runtime/usage-ledger`, 22.1.0).
  */
 
 function sum(values) { return values.reduce((total, value) => total + (Number.isFinite(value) ? value : 0), 0); }
