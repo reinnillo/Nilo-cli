@@ -63,16 +63,21 @@ function externalRuns(runs = []) {
   return `<div class="table-scroll"><table class="table"><thead><tr><th>Estado</th><th>Proveedor</th><th>Para</th><th>Tiempo</th><th>Producido</th><th>Consultar</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
-function usage(metrics) {
-  const rows = Object.entries(metrics.by_role ?? {}).map(([role, entry]) => ({ role, runs: entry.runs, tokens: tokenTotal(entry.tokens), avg: entry.avg_duration_ms }));
-  if (!rows.length) return '<div class="empty">Sin métricas de subagentes todavía</div>';
-  const max = Math.max(...rows.map((row) => row.tokens), 1);
-  return `<ul class="usage">${rows.sort((left, right) => right.tokens - left.tokens).map((row) => `<li>
-      <span class="usage-role">${icon(meta(ROLE, row.role).icon)}${esc(roleLabel(row.role))}</span>
-      <span class="usage-bar"><span class="seg-active" data-w="${(row.tokens / max) * 100}"></span></span>
-      <span class="usage-value"><b>${esc(compact(row.tokens))}</b> tok · ${plural(row.runs, "vez", "veces")} · ${esc(duration(row.avg))} de media</span>
+/**
+ * Consumo por rol (X1, 22.2.0): de la sección `usage`, la misma que pinta el Observatorio, con todos los
+ * proveedores. Lo sin medir se cuenta aparte, nunca como cero tokens.
+ */
+function usage(usageView) {
+  const rows = Object.entries(usageView?.totals?.by_role ?? {}).map(([role, entry]) => ({ role, ...entry }));
+  if (!rows.length) return '<div class="empty">Sin consumo registrado todavía</div>';
+  const max = Math.max(...rows.map((row) => row.total), 1);
+  const href = (role) => (role === "sin-delegacion" ? "#/observatorio" : `#/observatorio?rol=${encodeURIComponent(role)}`);
+  return `<ul class="usage">${rows.sort((left, right) => right.total - left.total).map((row) => `<li>
+      <a class="usage-role" href="${esc(href(row.role))}">${icon(meta(ROLE, row.role).icon)}${esc(row.role === "sin-delegacion" ? "sin delegación" : roleLabel(row.role))}</a>
+      <span class="usage-bar"><span class="seg-active" data-w="${(row.total / max) * 100}"></span></span>
+      <span class="usage-value"><b>${esc(compact(row.total))}</b> tok · ${plural(row.executions, "ejecución", "ejecuciones")}${row.unmeasured ? ` · ${row.unmeasured} sin medir` : ""}</span>
     </li>`).join("")}</ul>
-    <p class="muted small">Total: ${esc(compact(tokenTotal(metrics.total?.tokens)))} tokens en ${plural(metrics.total?.runs ?? 0, "subagente", "subagentes")}.</p>`;
+    <p class="muted small">Total: ${esc(compact(usageView.totals.total))} tokens en ${plural(usageView.totals.executions, "ejecución", "ejecuciones")} de todos los proveedores. <a href="#/observatorio">Ver el Observatorio</a></p>`;
 }
 
 function delegationList(delegations) {
@@ -100,7 +105,7 @@ const AgentsView = {
       <section class="card" data-section="agents"><div class="card-head"><h2>Quién trabajó en qué</h2><span class="muted small">pasa el cursor por una barra para ver su objetivo</span></div>${timeline(agents.delegations, now)}</section>
       <div class="grid grid-2 section">
         <section class="card" data-section="agents now"><div class="card-head"><h2>Vivos ahora</h2></div>${liveAgents(agents.live, agents.pending_review)}</section>
-        <section class="card" data-section="agents"><div class="card-head"><h2>Consumo por rol</h2></div>${usage(agents.metrics)}</section>
+        <section class="card" data-section="usage"><div class="card-head"><h2>Consumo por rol</h2></div>${usage(ctx.view.usage)}</section>
       </div>
       <section class="card section" data-section="agents external"><div class="card-head"><h2>Agentes de otro proveedor</h2><span class="muted small">su estado sale del registro de cada run</span></div>${externalRuns(agents.external_runs)}</section>
       ${delegationList(agents.delegations)}`;

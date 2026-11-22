@@ -154,3 +154,17 @@ test("la matriz rol × modelo cruza el registro con los code-runs y las auditor�
   assert.deepEqual([session.rounds.avg, session.first_pass.rate, session.tokens_per_done_unit.value], [null, null, null], "sin units ni bloques, la celda queda vacía");
   assert.equal(cell("auditor", "claude-opus-5-5"), undefined, "sin ejecuciones no hay celda");
 });
+
+test("una sola vía para el consumo: el modelo ya no lleva agents.metrics y la vista Agentes lee la sección usage (X1, 22.2.0)", async (t) => {
+  const { readFile, readdir } = await import("node:fs/promises");
+  const root = await installed(t);
+  await threeProviders(root);
+  const view = await projectView(root);
+  assert.equal(view.agents.metrics, undefined);
+  const directory = new URL("../assets/view/js/", import.meta.url);
+  const files = (await readdir(directory, { recursive: true })).filter((name) => name.endsWith(".js"));
+  for (const name of files) assert.doesNotMatch(await readFile(new URL(name.replaceAll("\\", "/"), directory), "utf8"), /\.metrics\b/, name);
+  const agents = await readFile(new URL("views/agents.js", directory), "utf8");
+  assert.match(agents, /usage\(ctx\.view\.usage\)/, "Consumo por rol pinta la misma sección que el Observatorio");
+  assert.equal(view.usage.totals.by_role.developer.total, 1110, "con las cifras del registro");
+});
