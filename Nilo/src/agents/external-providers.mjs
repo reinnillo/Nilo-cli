@@ -6,8 +6,8 @@ import { readHarnessConfig } from "#install/install";
 import { externalRunsDirectory } from "#agents/external-runs";
 
 /**
- * El estado de cada proveedor externo (K3, 21.3.0): si está en pausa, por qué,
- * qué run la causó y hasta cuándo.
+ * El estado de cada cuenta de un proveedor externo (K3, 21.3.0; R1, 21.6.0):
+ * si está en pausa, por qué, qué run la causó y hasta cuándo.
  *
  * Un run que agota el cupo de la cuenta o encuentra la sesión cerrada (K1) no
  * es un error de la tarea: es un estado del proveedor, que dura más que el run.
@@ -42,54 +42,80 @@ export function externalConfigProblems(value) {
 }
 
 export const providersDirectory = (root) => join(externalRunsDirectory(root), "providers");
-const statePath = (root, provider) => join(providersDirectory(root), `${provider}.json`);
 
-export async function readProviderState(root, provider) {
-  const path = statePath(root, provider);
-  return (await exists(path)) ? readJson(path) : { provider, pause: null };
+/**
+ * La pausa es de una cuenta, no de un proveedor (R1, 21.6.0). Con dos cuentas
+ * de Claude en una máquina, que una agote su cupo no dice nada de la otra: el
+ * estado se guarda por `proveedor:cuenta`. Lo que no tiene cuenta registrada es
+ * la cuenta `default`, la que la CLI tenga iniciada. En disco el nombre es
+ * `<proveedor>@<cuenta>.json`: `:` no vale en un nombre de fichero de Windows.
+ */
+export const DEFAULT_ACCOUNT = "default";
+export const ACCOUNT_NAME = /^[A-Za-z0-9._-]+$/;
+export const accountKey = (provider, account = DEFAULT_ACCOUNT) => `${provider}:${account}`;
+
+export function providerStatePath(root, provider, account = DEFAULT_ACCOUNT) {
+  if (!ACCOUNT_NAME.test(String(account))) throw new Error(`PROVIDER-ACCOUNT-INVALID: ${JSON.stringify(account)} no es un nombre de cuenta (${ACCOUNT_NAME.source})`);
+  return join(providersDirectory(root), `${provider}@${account}.json`);
 }
 
-/** La pausa vigente del proveedor, o null: una `EXHAUSTED` vencida ya no lo es. */
-export async function providerPause(root, provider, { now = Date.now() } = {}) {
-  const { pause } = await readProviderState(root, provider);
+/** La cuenta con que trabaja un proveedor en este proyecto. */
+export async function providerAccount(root, provider) {
+  return DEFAULT_ACCOUNT;
+}
+
+const accountOf = async (root, provider, account) => account ?? await providerAccount(root, provider);
+
+export async function readProviderState(root, provider, { account } = {}) {
+  const name = await accountOf(root, provider, account);
+  const path = providerStatePath(root, provider, name);
+  return (await exists(path)) ? readJson(path) : { provider, account: name, pause: null };
+}
+
+/** La pausa vigente de la cuenta, o null: una `EXHAUSTED` vencida ya no lo es. */
+export async function providerPause(root, provider, { now = Date.now(), account } = {}) {
+  const { pause } = await readProviderState(root, provider, { account });
   if (!pause) return null;
   if (pause.until && Date.parse(pause.until) <= now) return null;
   return pause;
 }
 
-async function writePause(root, provider, pause) {
-  const state = await readProviderState(root, provider);
-  await writeJsonAtomic(statePath(root, provider), { ...state, provider, pause, updated_at: new Date().toISOString() });
+async function writePause(root, provider, account, pause) {
+  const state = await readProviderState(root, provider, { account });
+  await writeJsonAtomic(providerStatePath(root, provider, account), { ...state, provider, account, pause, updated_at: new Date().toISOString() });
 }
 
 /**
- * Lo que un run terminado le hace al estado de su proveedor: `EXHAUSTED` y
- * `AUTH` lo pausan; `COMPLETED` levanta la pausa; el resto no lo cambia (un
- * fallo de la tarea no dice nada del proveedor). Devuelve la pausa que quedó.
+ * Lo que un run terminado le hace al estado de su cuenta: `EXHAUSTED` y `AUTH`
+ * la pausan; `COMPLETED` levanta la pausa; el resto no lo cambia (un fallo de
+ * la tarea no dice nada del proveedor). Devuelve la pausa que quedó.
  */
 export async function recordProviderEnding(root, run, { now = Date.now() } = {}) {
+  const account = await accountOf(root, run.provider, run.account);
   if (run.status === "COMPLETED") {
-    if ((await readProviderState(root, run.provider)).pause) await writePause(root, run.provider, null);
+    if ((await readProviderState(root, run.provider, { account })).pause) await writePause(root, run.provider, account, null);
     return null;
   }
-  if (run.status !== "EXHAUSTED" && run.status !== "AUTH") return providerPause(root, run.provider, { now });
+  if (run.status !== "EXHAUSTED" && run.status !== "AUTH") return providerPause(root, run.provider, { now, account });
   const { pause_minutes: minutes } = await externalSettings(root);
   const until = run.status === "AUTH" ? null : run.resets_at ?? new Date(now + minutes * 60_000).toISOString();
   const pause = { reason: run.status, run_id: run.run_id, since: new Date(now).toISOString(), until,
     ...(run.status === "EXHAUSTED" && !run.resets_at ? { until_source: `external.pause_minutes (${minutes})` } : {}) };
-  await writePause(root, run.provider, pause);
+  await writePause(root, run.provider, account, pause);
   return pause;
 }
 
-/** Las pausas vigentes de todos los proveedores, sin arrancar ninguna CLI: lo que `next` puede decir en cada turno. */
+/** Las pausas vigentes de todas las cuentas, sin arrancar ninguna CLI: lo que `next` puede decir en cada turno. */
 export async function activePauses(root, { now = Date.now() } = {}) {
   const directory = providersDirectory(root);
   if (!(await exists(directory))) return [];
   const pauses = [];
-  for (const name of (await readdir(directory)).filter((entry) => entry.endsWith(".json")).sort()) {
-    const provider = name.slice(0, -".json".length);
-    const pause = await providerPause(root, provider, { now });
-    if (pause) pauses.push({ provider, ...pause });
+  for (const name of (await readdir(directory)).sort()) {
+    const match = /^([a-z0-9-]+)@([A-Za-z0-9._-]+)\.json$/.exec(name);
+    if (!match) continue;
+    const [, provider, account] = match;
+    const pause = await providerPause(root, provider, { now, account });
+    if (pause) pauses.push({ provider, account, key: accountKey(provider, account), ...pause });
   }
   return pauses;
 }
@@ -101,8 +127,9 @@ export async function activePauses(root, { now = Date.now() } = {}) {
  * arranca por una causa conocida, cuál y dónde quedó su arreglo
  * (`confinement_cause`, #98).
  */
-export async function recordProviderPresence(root, provider, observed) {
-  const state = await readProviderState(root, provider);
+export async function recordProviderPresence(root, provider, observed, { account } = {}) {
+  const name = await accountOf(root, provider, account);
+  const state = await readProviderState(root, provider, { account: name });
   const missing = observed.installed ? null : { reason: observed.reason, at: new Date().toISOString() };
   const confinement = observed.installed ? observed.confinement : state.confinement ?? null;
   const check = observed.confinement_check;
@@ -110,13 +137,14 @@ export async function recordProviderPresence(root, provider, observed) {
     : check?.cause ? { cause: check.cause, ...(check.remedy?.profile_file ? { profile_file: check.remedy.profile_file } : {}) } : null;
   const seen = (entry) => JSON.stringify([entry.missing?.reason ?? null, entry.confinement ?? null, entry.confinement_cause ?? null]);
   if (seen({ missing, confinement, confinement_cause: cause }) === seen(state)) return;
-  await writeJsonAtomic(statePath(root, provider), { ...state, provider, missing, confinement, confinement_cause: cause, updated_at: new Date().toISOString() });
+  await writeJsonAtomic(providerStatePath(root, provider, name), { ...state, provider, account: name, missing, confinement, confinement_cause: cause, updated_at: new Date().toISOString() });
 }
 
-/** La sesión del proveedor volvió a estar iniciada: se levanta su pausa `AUTH`. */
-export async function liftAuthPause(root, provider) {
-  const { pause } = await readProviderState(root, provider);
-  if (pause?.reason === "AUTH") await writePause(root, provider, null);
+/** La sesión de la cuenta volvió a estar iniciada: se levanta su pausa `AUTH`. */
+export async function liftAuthPause(root, provider, { account } = {}) {
+  const name = await accountOf(root, provider, account);
+  const { pause } = await readProviderState(root, provider, { account: name });
+  if (pause?.reason === "AUTH") await writePause(root, provider, name, null);
 }
 
 /** La pausa en palabras del orchestrator y del propietario: qué pasa, hasta cuándo y qué hace falta. */

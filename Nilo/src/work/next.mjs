@@ -1306,7 +1306,7 @@ async function externalFinishedPayload(root) {
 async function externalPausesPayload(root) {
   const pauses = await activePauses(root);
   if (!pauses.length) return {};
-  return { external_paused: pauses.map((pause) => ({ provider: pause.provider, reason: pause.reason, until: pause.until,
+  return { external_paused: pauses.map((pause) => ({ provider: pause.provider, account: pause.account, reason: pause.reason, until: pause.until,
     why: describePause(EXTERNAL_AGENTS[pause.provider], pause) })) };
 }
 

@@ -13,7 +13,7 @@ import { sessionInitiative } from "#agents/agents";
 import { EXTERNAL_ENV, EXTERNAL_MARKER } from "#agents/roles";
 import { EXTERNAL_CAPABILITIES, capabilityAccess } from "#agents/external-capabilities";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
-import { describePause, liftAuthPause, providerPause, recordProviderEnding, recordProviderPresence } from "#agents/external-providers";
+import { describePause, liftAuthPause, providerAccount, providerPause, recordProviderEnding, recordProviderPresence } from "#agents/external-providers";
 import { ensureExternalConsent, ensureUnconfinedConsent, externalConsentVerdict, readHumanGate, requireExternalConsent } from "#work/human-gate";
 import { getWorkItem } from "#work/work-items";
 
@@ -685,7 +685,8 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
   await mkdir(invocation.output, { recursive: true });
   const record = {
     schema_version: "1.0.0", run_id: runId, session_id: session.session_id, session_provider: session.provider,
-    initiative_id: initiative, ...(unit ? { work_item_id: unit.id, ...(unit.need ? { capability: unit.need.capability } : {}) } : {}), provider, cli_version: observed.version, verified_with: agent.verified,
+    initiative_id: initiative, ...(unit ? { work_item_id: unit.id, ...(unit.need ? { capability: unit.need.capability } : {}) } : {}), provider,
+    account: await providerAccount(root, provider), cli_version: observed.version, verified_with: agent.verified,
     access, confinement: invocation.confinement, consent: { question_id: consent.question_id, answered_at: consent.answered_at }, ...(unconfined ? { unconfined } : {}),
     ...(previous ? { resumed_from: previous.run_id } : {}), out: relativeToRoot(root, invocation.output), ...(invocation.providerSession ? { provider_session: invocation.providerSession } : {}),
     command: [invocation.command, ...invocation.args], cwd: relativeToRoot(root, invocation.cwd) || ".", timeout_minutes: limit,

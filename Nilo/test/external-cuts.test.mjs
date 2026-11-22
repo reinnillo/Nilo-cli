@@ -10,7 +10,7 @@ import { declareSubagentCapability, startAgentSession } from "#agents/agents";
 import { externalInvocation, runExternalAgent } from "#agents/external-agents";
 import { externalNeedStep, unitRunsStep } from "#agents/external-need";
 import { readExternalRun, writeExternalRun } from "#agents/external-runs";
-import { providersDirectory } from "#agents/external-providers";
+import { providerStatePath } from "#agents/external-providers";
 import { AUTHORIZE, DENY, answerQuestions, ensureExternalConsent } from "#work/human-gate";
 import { addWorkItemFromSpec, getWorkItem } from "#work/work-items";
 import { nextAction } from "#work/next";
@@ -57,7 +57,7 @@ async function project(t, needs = IMAGE) {
   return { root, unit, consent, record, step, ...(await fakeClis(directory, ["codex", "claude"])) };
 }
 
-const pauseProvider = (root, provider, pause) => writeJsonAtomic(join(providersDirectory(root), `${provider}.json`), { provider, pause });
+const pauseProvider = (root, provider, pause) => writeJsonAtomic(providerStatePath(root, provider), { provider, account: "default", pause });
 
 test("1 y 2: un run completado deja seguir al rol; uno cortado con la sesión guardada se reanuda; sin sesión o tras un fallo, se lanza de nuevo", async (t) => {
   const data = await project(t);

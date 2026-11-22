@@ -8,7 +8,9 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { startAgentSession } from "#agents/agents";
 import { listExternalAgents, runExternalAgent } from "#agents/external-agents";
-import { EXTERNAL_DEFAULTS, externalConfigProblems, externalSettings, providerPause, providersDirectory, readProviderState, recordProviderEnding } from "#agents/external-providers";
+import { EXTERNAL_DEFAULTS, activePauses, externalConfigProblems, externalSettings, providerPause, providerStatePath, providersDirectory, readProviderState, recordProviderEnding } from "#agents/external-providers";
+import { providerAccountMigration } from "#install/release-21-6-migration";
+import { applyUpgrade } from "#install/migrations";
 import { AUTHORIZE, answerQuestions, requireExternalConsent } from "#work/human-gate";
 import { harnessArea } from "#work/harness-areas";
 import { nextAction } from "#work/next";
@@ -49,7 +51,7 @@ test("tras un agotado, el proveedor queda en pausa hasta que vuelve su cupo: dos
 
   // La pausa vence sola a su hora; un run completado la levanta.
   const state = await readProviderState(data.root, "codex");
-  await writeJsonAtomic(join(providersDirectory(data.root), "codex.json"), { ...state, pause: { ...state.pause, until: new Date(Date.now() - 1000).toISOString() } });
+  await writeJsonAtomic(providerStatePath(data.root, "codex"), { ...state, pause: { ...state.pause, until: new Date(Date.now() - 1000).toISOString() } });
   assert.equal(await providerPause(data.root, "codex"), null);
   const done = await data.run();
   assert.equal(done.status, "COMPLETED");
@@ -83,7 +85,7 @@ test("una sesión cerrada no vence por tiempo: la levanta una detección que la 
   assert.equal(auth.provider_paused.until, null);
   // Mucho después, con la sesión todavía cerrada: sigue en pausa y dice cómo iniciarla.
   const state = await readProviderState(data.root, "codex");
-  await writeJsonAtomic(join(providersDirectory(data.root), "codex.json"), { ...state, pause: { ...state.pause, since: "2026-01-01T00:00:00.000Z" } });
+  await writeJsonAtomic(providerStatePath(data.root, "codex"), { ...state, pause: { ...state.pause, since: "2026-01-01T00:00:00.000Z" } });
   await assert.rejects(data.run({ FAKE_CLI_LOGGED_OUT: "1" }), /EXTERNAL-PROVIDER-PAUSED: la sesión de Codex .* \(`codex login`\)/);
   const listed = await listExternalAgents({ project: data.root, env: { ...data.env, FAKE_CLI_LOGGED_OUT: "1" } });
   assert.equal(listed.agents.find((agent) => agent.provider === "codex").pause.reason, "AUTH");
@@ -101,4 +103,32 @@ test("el estado de un proveedor sólo lo escribe la CLI", () => {
   assert.equal(area.id, "external-providers");
   assert.equal(area.writer, "cli");
   assert.match(area.reason(".Nilo/runtime/external/providers/codex.json"), /external:run/);
+});
+
+test("la pausa es de una cuenta: otra cuenta del mismo proveedor no la hereda, y next nombra la cuenta (R1, 21.6.0)", async (t) => {
+  const data = await project(t);
+  const now = Date.parse("2026-11-21T10:00:00.000Z");
+  await recordProviderEnding(data.root, { run_id: "ext-a1-abc123", provider: "claude", account: "cuenta-a", status: "EXHAUSTED", resets_at: "2026-11-21T15:00:00.000Z" }, { now });
+  assert.equal((await providerPause(data.root, "claude", { now, account: "cuenta-a" })).reason, "EXHAUSTED");
+  assert.equal(await providerPause(data.root, "claude", { now, account: "cuenta-b" }), null, "otra cuenta de Claude no está en pausa");
+  assert.equal(await providerPause(data.root, "claude", { now }), null, "ni la cuenta default");
+  assert.equal(await exists(join(providersDirectory(data.root), "claude@cuenta-a.json")), true);
+  assert.deepEqual((await activePauses(data.root, { now })).map((pause) => [pause.key, pause.reason]), [["claude:cuenta-a", "EXHAUSTED"]]);
+  assert.throws(() => providerStatePath(data.root, "claude", "../fuera"), /PROVIDER-ACCOUNT-INVALID/);
+});
+
+test("upgrade lleva el estado de un proveedor a su cuenta default sin perder la pausa (R1, 21.6.0)", async (t) => {
+  const data = await project(t);
+  const legacy = join(providersDirectory(data.root), "codex.json");
+  const until = new Date(Date.now() + 3_600_000).toISOString();
+  await writeJsonAtomic(legacy, { provider: "codex", pause: { reason: "EXHAUSTED", run_id: "ext-a1-abc123", since: new Date().toISOString(), until } });
+  const planned = await providerAccountMigration(data.root);
+  assert.deepEqual(planned.targets.map((entry) => entry.relative_path), [".Nilo/runtime/external/providers/codex@default.json"]);
+  assert.deepEqual(planned.retirements.map((entry) => entry.relative_path), [".Nilo/runtime/external/providers/codex.json"]);
+  await applyUpgrade({ project: data.root, apply: true });
+  assert.equal(await exists(legacy), false);
+  const state = await readProviderState(data.root, "codex");
+  assert.equal(state.account, "default");
+  assert.equal((await providerPause(data.root, "codex")).until, until);
+  assert.deepEqual((await providerAccountMigration(data.root)).targets, [], "una segunda pasada no tiene nada que mover");
 });

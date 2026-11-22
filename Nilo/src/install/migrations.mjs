@@ -26,6 +26,7 @@ import { release17Archive } from "#install/release-17-migration";
 import { release20Archive, release20Successor } from "#install/release-20-migration";
 import { sessionRegistryMigration } from "#install/release-21-session-migration";
 import { credentialObjects } from "#install/release-21-1-migration";
+import { providerAccountMigration } from "#install/release-21-6-migration";
 import { retiredWatchFiles } from "#install/release-12-migration";
 import { scmMigration } from "#install/release-12-1-migration";
 import { strayHarnessDirectories } from "#install/release-12-2-migration";
@@ -542,6 +543,9 @@ export async function planUpgrade({ project = "." } = {}) {
   for (const entry of ecosystem?.targets ?? []) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
   // 21.1.0 (S2, #93): sin git, las credenciales que se congelaron salen de `.Nilo/scm/objects/`.
   const scmCredentials = await credentialObjects(root);
+  // 21.6.0 (R1): el estado de un proveedor externo es el de una cuenta, `default` para lo que había.
+  const providerAccounts = await providerAccountMigration(root);
+  for (const entry of providerAccounts.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
   // 12.0.0 (G1): los ficheros del vigilante del relevo, que ya no existe.
   const retirements = [...await retiredRoleFiles(root), ...await retiredWatchFiles(root), ...stray.retirements,
     ...legacy13.flatMap(({ label, root: owner, retirements: retired }) => retired.map((entry) => ({ label, root: owner, ...entry }))),
@@ -551,7 +555,8 @@ export async function planUpgrade({ project = "." } = {}) {
     ...legacy20.retirements.map((entry) => ({ label: "project", root: root, ...entry })),
     ...sessionRegistry.retirements.filter((entry) => !legacy13.some((archive) => archive.retirements.some((old) => old.relative_path === entry.relative_path)))
       .map((entry) => ({ label: "project", root, ...entry })), ...(ecosystem?.retirements ?? []),
-    ...scmCredentials.retirements.map((entry) => ({ label: "project", root, ...entry }))];
+    ...scmCredentials.retirements.map((entry) => ({ label: "project", root, ...entry })),
+    ...providerAccounts.retirements.map((entry) => ({ label: "project", root, ...entry }))];
   // Lo que el upgrade escribe de un almacén con diario queda en su diario, y un
   // proyecto sin él lo adopta tal como queda: el de trabajo desde 10.0.0 (I1) y el
   // de instantáneas desde 21.1.0 (I2), que siembra la cabeza vigente.
