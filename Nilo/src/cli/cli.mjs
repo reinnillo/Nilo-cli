@@ -30,6 +30,7 @@ import { activateAutonomy, deactivateAutonomy } from "#autonomy/window";
 import { wakeRuns } from "#autonomy/wake-records";
 import { runWake } from "#autonomy/wake";
 import { initHub, joinHub, publishHub } from "#hub/commands";
+import { publishHubContract, readHubContract } from "#hub/contracts";
 import { launchUnattended, superviseUnattended } from "#autonomy/unattended";
 import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { trackSubagent } from "#runtime/live-subagents";
@@ -186,6 +187,15 @@ Uso:
     Baja lo de las demas maquinas y sube lo propio: commitea solo sus rutas, rebasa sobre el remoto y, si otra maquina
     subio entre medias, vuelve a bajar y rebasar. Un cambio fuera de sus rutas o con material sensible se rechaza
     antes de commitear (HUB-SYNC-REFUSED). Con --project, anade ese proyecto a los que publica esta maquina.
+  nilo hub:contract:publish --id ID --from FILE [--project PATH]
+    El proyecto que expone publica en el hub el contrato de lo que ofrece a otros proyectos (FILE: un objeto JSON
+    con lo que el consumidor necesita: operacion, peticion y respuesta, identidad, autorizacion, red), con la
+    revision de su codigo y la huella de su contenido. Republicar lo mismo no cambia nada; otra revision lo
+    reemplaza y quien lo anclo lo ve como cambio. Nada con forma de secreto (HUB-SENSITIVE).
+  nilo hub:contract:read --project-id ID --id ID [--pin] [--project PATH]
+    Lee del hub el contrato de otro proyecto (antes baja lo ultimo; sin red, lo ultimo que bajo) y comprueba su
+    huella: uno alterado no valida (HUB-CONTRACT-TAMPERED). --pin lo ancla en .Nilo/knowledge/hub-contracts; uno
+    ya anclado con otra huella no se pisa (HUB-CONTRACT-PINNED): el cambio se revisa antes.
   nilo owner:show [--project PATH]
     Perfil efectivo del propietario: usuario (~/.nilo/OWNER.md, o NILO_HOME) fusionado con el del
     proyecto (.Nilo/OWNER.md), su estado (absent|empty|confirmed|drift), identidad, contacto y redes.
@@ -661,7 +671,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--renew-claim": "renewClaim",
   "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen",
-  "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait",
+  "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--pin": "pin",
 });
 
 /**
@@ -980,6 +990,7 @@ function parseArgs(args) {
     else if (arg === "--priority") options.priority = args[++index];
     else if (arg === "--token-created") options.tokenCreated = args[++index];
     else if (arg === "--remote") options.remote = args[++index];
+    else if (arg === "--project-id") options.projectId = args[++index];
     else if (POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--") && options.positional === undefined) options.positional = arg;
     else if (MULTI_POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--")) (options.positionals ??= []).push(arg);
     else throw new Error(`Argumento desconocido: ${arg}`);
@@ -1363,6 +1374,10 @@ export async function runCli(args) {
     printJson(await (command === "hub:init" ? initHub : joinHub)({ remote: options.remote, project: options.project ?? null })); return;
   }
   if (command === "hub:sync") { printJson(await publishHub({ project: options.project ?? null })); return; }
+  if (command === "hub:contract:publish") {
+    printJson(await publishHubContract({ project: options.project, id: options.id, document: await readProjectJson(options.project, options.from, "--from") })); return;
+  }
+  if (command === "hub:contract:read") { printJson(await readHubContract({ project: options.project, projectId: options.projectId, id: options.id, pin: options.pin === true })); return; }
   if (command === "wake:runs") { printJson(await wakeRuns({ since: options.since, project: options.project })); return; }
   if (command === "agents:autonomy") {
     printJson(await configureAutonomy({ project: options.project, enabled: options.on ? true : options.off ? false : undefined,
