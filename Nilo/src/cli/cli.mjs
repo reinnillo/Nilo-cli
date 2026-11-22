@@ -23,6 +23,7 @@ import { openInBrowser } from "#view/browser";
 import { clearView, openView, registerView } from "#runtime/view-registry";
 import { configureAutonomy } from "#agents/relay-state";
 import { autonomyStatus, installAutonomy, setInspection, uninstallAutonomy } from "#autonomy/autonomy";
+import { runInspection } from "#knowledge/inspection";
 import { activateAutonomy, deactivateAutonomy } from "#autonomy/window";
 import { wakeRuns } from "#autonomy/wake-records";
 import { runWake } from "#autonomy/wake";
@@ -245,6 +246,13 @@ Uso:
     limpiado, lo que espera decision, lo no verificado con lo que falto y las mejoras por gravedad; repetida la
     exploracion, que se resolvio frente a la anterior. No se edita a mano: classify y apply lo regeneran, y next
     propone regenerarlo cuando el registro cambia.
+  nilo inspect [--project PATH]
+    La capa sin modelo de la inspeccion: corre las validaciones que el proyecto declara y, de cada ecosistema
+    detectado, la compilacion, las pruebas y la auditoria de dependencias que no declare (cada orden con su limite de
+    tiempo), el detector de material sensible sobre lo versionado y, otra vez, las sondas http que la exploracion ya
+    registro contra esta maquina. Cada fallo es un hallazgo con huella en .Nilo/exploration/findings: repetido no se
+    duplica, arreglado se resuelve, y uno que el propietario descarto no se reabre si no cambia. No gasta tokens. En
+    una sesion desatendida se niega con la inspeccion del proyecto apagada (autonomy:inspect:on).
   nilo explore:probe [--project PATH]
     El catalogo de sondas de la exploracion: cada tipo, que responde, sus parametros y en que plataforma corre.
   nilo explore:probe --type TYPE [--param NOMBRE=VALOR] [--host ALIAS] [--project PATH]
@@ -1357,6 +1365,7 @@ export async function runCli(args) {
       id: options.id ?? null, agentId: options.agentId ?? null }));
     return;
   }
+  if (command === "inspect") { printJson(await runInspection({ project: options.project })); return; }
   if (command === "explore:findings") { printJson({ findings: await listExplorationFindings(await resolveProject(options.project)) }); return; }
   if (command === "explore:probe") {
     printJson(options.type === undefined ? { types: probeCatalog() }

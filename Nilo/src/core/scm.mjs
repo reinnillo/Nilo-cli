@@ -72,6 +72,8 @@ function gitProvider(root) {
      * con lo que había al empezar (R3, 20.1.0).
      */
     untrackedPaths: () => untrackedPaths(root),
+    /** Lo versionado (I1, 21.7.0): lo que el detector de material sensible revisa. Sin repositorio, nada. */
+    trackedPaths: () => lines(git(root, ["ls-files"], { optional: true })),
     /**
      * Monta `revision` en `directory`, fuera del árbol de trabajo (S1, 20.1.0): un
      * worktree sin rama, que comparte objetos con el repositorio y no lo toca.
@@ -146,7 +148,7 @@ function gitProvider(root) {
  * trackear que protege la base de un run (nada: sin base no hay qué proteger) y
  * las revisiones entre dos (ninguna).
  */
-const LENIENT = new Set(["name", "root", "available", "headId", "unborn", "untrackedPaths", "log", "restoreHint", "verify"]);
+const LENIENT = new Set(["name", "root", "available", "headId", "unborn", "untrackedPaths", "trackedPaths", "log", "restoreHint", "verify"]);
 
 function strictOperations(strict, provider) {
   return Object.fromEntries(Object.entries(provider)
@@ -187,6 +189,7 @@ function noneProvider(root) {
     changedSince,
     // La instantánea guarda todo el árbol: nada queda fuera de su base.
     untrackedPaths: () => [],
+    trackedPaths: () => [],
     /**
      * Escribe en `directory` lo que la instantánea guarda (S1, 20.1.0). La base de
      * un proyecto guarda hashes, no contenido: un fichero cambiado desde entonces
@@ -386,6 +389,7 @@ function workspaceProvider(root, repositories) {
     }),
     changedSince: (revision) => repositories.flatMap((repository) => listed(repository, repository.provider.changedSince(revisionOf(revision, repository)))),
     untrackedPaths: () => repositories.flatMap((repository) => listed(repository, repository.provider.untrackedPaths())),
+    trackedPaths: () => repositories.flatMap((repository) => listed(repository, repository.provider.trackedPaths())),
     /**
      * Cada repo en su prefijo, la raíz primero; se quitan en orden inverso para
      * que el de fuera no borre al anidado. Un repo sin revisión que montar deja su

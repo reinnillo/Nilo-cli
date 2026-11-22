@@ -71,7 +71,11 @@ const evidence = (ids) => ids.map((id) => ({ probe: id }));
 test("cada clase se rechaza sin su evidencia y se admite con ella", async (t) => {
   const root = await fixture(t);
   const cases = await classCases(root);
-  assert.deepEqual(cases.map((entry) => entry.class).sort(), FINDING_CLASSES.filter((kind) => kind !== "no-verificado").sort(), "ninguna clase sin probar");
+  // «fallo» (I1, 21.7.0) no lo registra un agente: su prueba es la comprobación que corre nilo inspect.
+  assert.deepEqual(cases.map((entry) => entry.class).sort(), FINDING_CLASSES.filter((kind) => !["no-verificado", "fallo"].includes(kind)).sort(), "ninguna clase sin probar");
+  const anyEvidence = cases.flatMap((entry) => entry.ok);
+  await assert.rejects(recordExplorationFinding({ project: root, input: { ...base({ class: "fallo" }), evidence: evidence(anyEvidence) } }),
+    /fallo exige la comprobación que falla, que sólo registra nilo inspect/);
   for (const entry of cases) {
     const shape = base({ class: entry.class, ...(entry.dimension ? { dimension: entry.dimension } : {}), ...(entry.category !== undefined ? { category: entry.category } : {}) });
     for (const ids of entry.without) {

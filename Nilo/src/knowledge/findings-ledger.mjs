@@ -71,7 +71,7 @@ export const EXPLORATION_GROUPS = Object.freeze({
 export const EXPLORATION_GROUP_IDS = Object.freeze(Object.keys(EXPLORATION_GROUPS));
 
 export const FINDING_CLASSES = Object.freeze(["vigente", "publicado-sin-registrar", "trabajo-ajeno", "muerto", "duplicado", "caida-o-exposicion",
-  "falsa-alarma", "no-verificado", "mejora"]);
+  "falsa-alarma", "no-verificado", "mejora", "fallo"]);
 export const FINDING_SEVERITIES = Object.freeze(["critica", "alta", "media", "baja"]);
 /** Qué toca lo que propone un hallazgo que muta: decide dónde se limpia (C1). */
 export const FINDING_EFFECTS = Object.freeze(["repositorio", "produccion", "datos", "vivo"]);
@@ -119,6 +119,8 @@ const CLASS_EVIDENCE = Object.freeze({
   vigente: (probes, files) => (probes.length || files.length ? [] : ["una evidencia: una sonda o ruta:línea"]),
   mejora: (probes, files) => (probes.length || files.length ? [] : ["una evidencia: una sonda o ruta:línea"]),
   "no-verificado": () => [],
+  // Una comprobación del proyecto que falla (I1, 21.7.0): su prueba es la comprobación misma, y sólo la corre Nilo.
+  fallo: () => ["la comprobación que falla, que sólo registra nilo inspect"],
 });
 
 function findingError(code, detail) {
@@ -274,6 +276,7 @@ function normalizeDiscovered(value, kind, problems) {
 const directory = (root) => join(harnessPaths(root).exploration, "findings");
 const findingPath = (root, id) => join(directory(root), `${id}.json`);
 const findingNumber = (id) => Number(String(id).slice(2));
+const nextFindingId = (existing) => `H-${String(Math.max(0, ...existing.map((entry) => findingNumber(entry.id))) + 1).padStart(3, "0")}`;
 
 /** Los hallazgos registrados, por número; con `run`, sólo los de esa corrida. */
 export async function listExplorationFindings(root, { run } = {}) {
@@ -307,8 +310,7 @@ export async function recordExplorationFinding({ project = ".", input, id = null
       await writeJsonAtomic(findingPath(root, id), updated);
       return { status: "updated", finding: updated };
     }
-    const existing = await listExplorationFindings(root);
-    const next = `H-${String(Math.max(0, ...existing.map((entry) => findingNumber(entry.id))) + 1).padStart(3, "0")}`;
+    const next = nextFindingId(await listExplorationFindings(root));
     const record = { schema_version: FINDING_SCHEMA_VERSION, id: next, run: run?.id ?? null, ...finding, recorded_at: new Date().toISOString(),
       recorded_by: agentId };
     await writeJsonAtomic(findingPath(root, next), record);
@@ -328,5 +330,63 @@ export async function annotateExplorationFinding(root, id, patch) {
     const updated = { ...finding, ...patch, updated_at: new Date().toISOString() };
     await writeJsonAtomic(findingPath(root, id), updated);
     return updated;
+  });
+}
+
+/**
+ * Los hallazgos de la inspección (I1, 21.7.0) se repiten: la misma comprobación
+ * falla cada día hasta que alguien la arregla. Su identidad es su huella
+ * (`fingerprint`), no su id: lo que dice qué se comprobó, sin la salida de hoy.
+ * Su `detail_sha256` es lo que vio esta vez. El ciclo:
+ *
+ * - `open`: falla. Otra pasada con la misma huella lo actualiza, no lo duplica.
+ * - `resolved`: la comprobación volvió a pasar. Si falla otra vez, es otro.
+ * - `declined`: el propietario dijo que no. No se reabre mientras su detalle
+ *   no cambie; con otro detalle, es otro hallazgo y otra decisión.
+ */
+export const FINDING_STATUSES = Object.freeze(["open", "resolved", "declined"]);
+
+export const findingFingerprint = (parts) => sha256(JSON.stringify(parts)).slice(0, 24);
+
+const KEPT_ON_UPDATE = ["id", "schema_version", "recorded_at", "recorded_by", "run", "gate", "work", "decision", "status"];
+
+/**
+ * Registra un hallazgo por su huella. `finding` ya está en su forma guardada
+ * (lo compone Nilo, o `normalizeFinding` para el de un explorador) y trae
+ * `fingerprint` y `detail_sha256`. Devuelve `created`, `updated` o `declined`
+ * (el propietario ya lo descartó con este mismo detalle: no se registra).
+ */
+export async function upsertInspectionFinding(root, finding, { now = new Date() } = {}) {
+  if (typeof finding?.fingerprint !== "string" || typeof finding?.detail_sha256 !== "string") {
+    throw findingError("FINDING-INVALID", "un hallazgo de la inspección lleva fingerprint y detail_sha256");
+  }
+  return withLock(harnessPaths(root).locks, "exploration", async () => {
+    const existing = await listExplorationFindings(root);
+    const same = existing.filter((entry) => entry.fingerprint === finding.fingerprint);
+    const at = now.toISOString();
+    const open = same.find((entry) => entry.status === "open");
+    if (open) {
+      const updated = { ...finding, ...Object.fromEntries(KEPT_ON_UPDATE.filter((key) => key in open).map((key) => [key, open[key]])),
+        last_seen_at: at, occurrences: (open.occurrences ?? 1) + 1, updated_at: at };
+      await writeJsonAtomic(findingPath(root, open.id), updated);
+      return { status: "updated", finding: updated };
+    }
+    const declined = same.find((entry) => entry.status === "declined" && entry.detail_sha256 === finding.detail_sha256);
+    if (declined) return { status: "declined", finding: declined };
+    const record = { schema_version: FINDING_SCHEMA_VERSION, id: nextFindingId(existing), run: null, ...finding, status: "open",
+      recorded_at: at, last_seen_at: at, occurrences: 1 };
+    await writeJsonAtomic(findingPath(root, record.id), record);
+    return { status: "created", finding: record };
+  });
+}
+
+/** El hallazgo abierto con esa huella pasa a `resolved`: su comprobación volvió a pasar. Devuelve el resuelto o null. */
+export async function resolveInspectionFinding(root, fingerprint, { now = new Date(), by = null } = {}) {
+  return withLock(harnessPaths(root).locks, "exploration", async () => {
+    const open = (await listExplorationFindings(root)).find((entry) => entry.fingerprint === fingerprint && entry.status === "open");
+    if (!open) return null;
+    const resolved = { ...open, status: "resolved", resolved_at: now.toISOString(), ...(by ? { resolved_by: by } : {}), updated_at: now.toISOString() };
+    await writeJsonAtomic(findingPath(root, open.id), resolved);
+    return resolved;
   });
 }
