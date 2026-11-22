@@ -232,7 +232,14 @@ function bindGlobal() {
     if (event.target.closest?.("main")) route().view().change?.(event.target, context());
   });
   document.addEventListener("keydown", (event) => {
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    // La paleta de comandos (P1, 22.3.0): Ctrl+K o ⌘K la abre y la cierra; mientras está abierta, sus teclas son suyas.
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      if (palette.isOpen) palette.close();
+      else palette.open({ routes: ROUTES, view: state.view, files: state.files, loadFiles: async () => (state.files = await source.files()) });
+      return;
+    }
+    if (palette.isOpen || event.altKey || event.ctrlKey || event.metaKey) return;
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? "");
     if (event.key === "Escape") { document.activeElement?.blur?.(); route().view().escape?.(context()); return; }
     if (typing) return;
