@@ -110,3 +110,25 @@ export function outputUsage(output, providerName, stdout) {
   const measured = adapter(stdout);
   return measured ?? { tokens: null, unmeasured: `la salida de ${providerName} (${output.format}) no trajo su uso` };
 }
+
+/**
+ * El transcript de una sesión de Codex (el rollout que su hook `Stop` nombra en
+ * `transcript_path`), contrastado con Codex 0.159.0: cada evento `token_count`
+ * lleva en `info.total_token_usage` lo acumulado de la sesión, con las claves de
+ * `codex exec`; gana el último. El modelo sale del último `turn_context`.
+ * Devuelve null si no hay ningún `token_count`.
+ */
+export function codexRolloutUsage(text) {
+  let total = null;
+  let model = null;
+  let turns = 0;
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    if (!line.startsWith("{")) continue;
+    const entry = parseJson(line);
+    const payload = entry?.payload;
+    if (entry?.type === "turn_context" && typeof payload?.model === "string") model = payload.model;
+    if (entry?.type === "event_msg" && payload?.type === "token_count" && payload.info?.total_token_usage) total = payload.info.total_token_usage;
+    if (entry?.type === "event_msg" && payload?.type === "task_complete") turns += 1;
+  }
+  return total ? { tokens: codexTokens(total), model, turns: turns || null } : null;
+}

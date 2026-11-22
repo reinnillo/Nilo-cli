@@ -66,3 +66,43 @@ test("sin transcript la sesión queda sin medir con su motivo; sin session_id no
   // Un hook roto nunca rompe la sesión.
   assert.equal((await runHook(root, "claude-usage-hook.mjs", { session_id: "s-roto", transcript_path: join(root, "no-existe.jsonl") })).error, null);
 });
+
+// El rollout de Codex 0.159.0, recortado: su contexto de turno con el modelo y dos token_count acumulados.
+const rollout = (outputs) => [
+  JSON.stringify({ timestamp: "2026-11-22T05:07:31.787Z", type: "session_meta", payload: { session_id: "01a201a6-fefa-78a0-9d93-894526c34e86" } }),
+  JSON.stringify({ type: "turn_context", payload: { turn_id: "t-1", model: "gpt-6.1-terra", effort: "medium" } }),
+  ...outputs.map((output) => JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: {
+    total_token_usage: { input_tokens: 19617, cached_input_tokens: 13696, cache_write_input_tokens: 0, output_tokens: output, reasoning_output_tokens: 2, total_tokens: 19617 + output },
+    last_token_usage: { input_tokens: 1, output_tokens: 1 }, model_context_window: 475000 }, rate_limits: { primary: { used_percent: 0 } } } })),
+  JSON.stringify({ type: "event_msg", payload: { type: "task_complete", turn_id: "t-1", last_agent_message: "ok" } }),
+].join("\n");
+
+test("Codex: su Stop nombra el transcript de la sesión y su último token_count da lo acumulado, con el modelo del turno (F3)", async (t) => {
+  const root = await fixture(t);
+  const hooks = JSON.parse(await readFile(join(root, ".codex", "hooks.json"), "utf8"));
+  assert.equal(hooks.hooks.Stop.filter((entry) => /codex-usage-hook\.mjs/.test(entry.hooks[0].command)).length, 1, "el sync lo instala en el Stop de Codex");
+  const transcript = join(root, "rollout.jsonl");
+  await writeFile(transcript, rollout([3, 5]));
+  // La entrada del esquema stop.command.input de Codex 0.159.0.
+  const input = { hook_event_name: "Stop", session_id: "01a201a6-fefa", turn_id: "t-1", cwd: root, model: "gpt-6.1-terra", permission_mode: "default",
+    stop_hook_active: false, last_assistant_message: "ok", transcript_path: transcript };
+  assert.equal((await runHook(root, "codex-usage-hook.mjs", input)).error, null);
+  const [session] = await readUsage(root, { source: "session", provider: "codex" });
+  assert.deepEqual([session.key, session.model, session.turns], ["session:01a201a6-fefa", "gpt-6.1-terra", 1]);
+  assert.deepEqual(session.tokens, { input: 5921, output: 5, cache_read: 13696, cache_write: 0, reasoning: 2 });
+});
+
+test("Codex sin transcript, con uno ilegible o sin token_count queda sin medir, y el motivo dice qué falta (F3)", async (t) => {
+  const root = await fixture(t);
+  const reasons = [];
+  for (const [id, transcript] of [["sin", null], ["roto", join(root, "no-existe.jsonl")], ["vacio", join(root, "vacio.jsonl")]]) {
+    if (id === "vacio") await writeFile(transcript, rollout([]).split("\n").filter((line) => !line.includes("token_count")).join("\n"));
+    const { line } = await recordSessionUsage({ project: root, host: "codex", input: { session_id: `s-${id}`, model: "gpt-6.1-terra", transcript_path: transcript } });
+    assert.equal(line.tokens, null);
+    assert.equal(line.model, "gpt-6.1-terra", "el modelo que da el hook");
+    reasons.push(line.unmeasured);
+  }
+  assert.match(reasons[0], /no dio transcript_path/);
+  assert.match(reasons[1], /no se pudo leer el transcript de Codex/);
+  assert.match(reasons[2], /no trae ningún token_count/);
+});

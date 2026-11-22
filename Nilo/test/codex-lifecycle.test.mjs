@@ -143,9 +143,9 @@ test("agents:doctor declara por proveedor qué garantías de identidad y ciclo t
   const { guarantees } = await agentRuntimeDoctor(root);
   const names = (list) => list.map((entry) => entry.guarantee).sort();
   // Codex no recibe los hooks de reanclaje, subagentes, claims, credenciales, escritura ni Git: no se le atribuyen (C3 y C4, 21.0.0).
-  assert.deepEqual(names(guarantees.codex.hook_installed), ["autonomy", "session"]);
+  assert.deepEqual(names(guarantees.codex.hook_installed), ["autonomy", "session", "usage"]);
   assert.deepEqual(names(guarantees.codex.unsupported), ["claim", "context", "credentials", "git", "subagent", "write"]);
-  assert.deepEqual(names(guarantees.claude.hook_installed), ["autonomy", "claim", "context", "credentials", "git", "session", "subagent", "write"]);
+  assert.deepEqual(names(guarantees.claude.hook_installed), ["autonomy", "claim", "context", "credentials", "git", "session", "subagent", "usage", "write"]);
   assert.deepEqual(guarantees.claude.unsupported, []);
   // Los eventos del host que Nilo no usa se nombran, con la versión contra la que se contrastaron.
   assert.equal(guarantees.codex.host_events.verified, "0.159.0");

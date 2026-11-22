@@ -1,5 +1,7 @@
+import { readFile } from "node:fs/promises";
 import { resolveProject } from "#core/paths";
 import { updateSessionUsage } from "#runtime/transcript-usage";
+import { codexRolloutUsage } from "#runtime/usage-formats";
 import { recordUsage } from "#runtime/usage-ledger";
 
 /**
@@ -23,6 +25,17 @@ const HOST_SESSION_USAGE = Object.freeze({
     const usage = await updateSessionUsage(root, input.session_id, input.transcript_path);
     if (!usage?.tokens) return { unmeasured: `no se pudo leer el transcript ${input.transcript_path}` };
     return { tokens: usage.tokens, model: usage.model ?? null, turns: usage.responses?.length ?? null, started_at: usage.started_at ?? null };
+  },
+  /**
+   * Codex (F3): su `Stop` no trae uso, pero nombra el transcript de la sesión
+   * (`transcript_path`, contrastado en 0.159.0), cuyo último `token_count` lleva
+   * lo acumulado. Es el fichero que el host entrega al hook: sólo se lee esa sesión.
+   */
+  codex: async (_root, input) => {
+    if (!input.transcript_path) return { unmeasured: "el hook Stop de Codex no dio transcript_path: sin él no hay de dónde leer su uso" };
+    const text = await readFile(input.transcript_path, "utf8").catch(() => null);
+    if (text === null) return { unmeasured: `no se pudo leer el transcript de Codex ${input.transcript_path}` };
+    return codexRolloutUsage(text) ?? { unmeasured: "el transcript de Codex no trae ningún token_count: su formato no es el contrastado (0.159.0)" };
   },
 });
 
