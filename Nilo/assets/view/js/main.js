@@ -289,6 +289,15 @@ function bindGlobal() {
     if (action === "dismiss-changes") { state.changes = []; renderChanges(); }
     if (action === "travel") { state.travelling = !state.travelling; if (!state.travelling) state.at = null; render(); if (state.travelling) $("#timebar input")?.focus(); }
     if (action === "now") { state.at = null; render(); }
+    // El conmutador 2D/3D (A1, 22.4.0) se recuerda; en 2D, las escenas se liberan y Three no se descarga.
+    if (action === "dimension") { scene3d.toggle(source); render(); }
+    // Cada escena lleva a su equivalente 2D, en la misma vista.
+    if (action === "see-2d") {
+      const twin = $(`[data-twin="${event.target.closest("[data-twin]").dataset.twin}"]:not(button)`);
+      twin?.scrollIntoView({ block: "start", behavior: "smooth" });
+      twin?.setAttribute("tabindex", "-1");
+      twin?.focus({ preventScroll: true });
+    }
   });
   // La búsqueda y los controles de la vista, delegados: un nodo conservado al repintar no acumula manejadores.
   document.addEventListener("input", (event) => {

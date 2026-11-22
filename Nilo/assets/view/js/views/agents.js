@@ -105,13 +105,14 @@ const AgentsView = {
     const open = agents.delegations.filter((delegation) => delegation.status === "DISPATCHED").length;
     // Las órbitas (S3, 22.4.0): los mismos vivos y runs que «Vivos ahora» y «Agentes de otro proveedor», en 3D.
     const orbitsCard = scene3d.enabled(ctx.source)
-      ? scene3d.card({ kind: "orbits", title: "Órbitas", section: "agents usage", hint: "cada núcleo es un proveedor; gira más rápido quien más consume" })
+      ? scene3d.card({ kind: "orbits", title: "Órbitas", section: "agents usage", hint: "cada núcleo es un proveedor; gira más rápido quien más consume",
+        twin: "agents-live", twinLabel: "Ver en 2D: vivos y otros proveedores" })
       : "";
-    return `<div class="view-title"><h1>Agentes</h1><p>${plural(agents.delegations.length, "delegación", "delegaciones")} · ${open} en curso · ${plural(agents.live.length, "subagente vivo", "subagentes vivos")}</p></div>
+    return `<div class="view-title"><h1>Agentes</h1><p>${plural(agents.delegations.length, "delegación", "delegaciones")} · ${open} en curso · ${plural(agents.live.length, "subagente vivo", "subagentes vivos")}</p>${scene3d.switcher(ctx.source)}</div>
       ${orbitsCard}
       <section class="card" data-section="agents"><div class="card-head"><h2>Quién trabajó en qué</h2><span class="muted small">pasa el cursor por una barra para ver su objetivo</span></div>${timeline(agents.delegations, now)}</section>
       <div class="grid grid-2 section">
-        <section class="card" data-section="agents now"><div class="card-head"><h2>Vivos ahora</h2></div>${liveAgents(agents.live, agents.pending_review)}</section>
+        <section class="card" data-section="agents now" data-twin="agents-live"><div class="card-head"><h2>Vivos ahora</h2></div>${liveAgents(agents.live, agents.pending_review)}</section>
         <section class="card" data-section="usage"><div class="card-head"><h2>Consumo por rol</h2></div>${usage(ctx.view.usage)}</section>
       </div>
       <section class="card section" data-section="agents external"><div class="card-head"><h2>Agentes de otro proveedor</h2><span class="muted small">su estado sale del registro de cada run</span></div>${externalRuns(agents.external_runs)}</section>

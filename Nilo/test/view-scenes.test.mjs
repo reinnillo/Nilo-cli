@@ -199,3 +199,26 @@ test("ciclo de código en Three: el pulso pasa por cada transición en su orden"
   assert.equal(scene.items().length, CODE_RUN_STATES.length, "el teclado recorre los estados");
   scene.dispose();
 });
+
+const { BUDGET } = await import("../assets/view/scene/stage.js");
+
+test("presupuesto: 500 units sintéticas caben en una sola malla instanciada y se construyen sin pasarse", () => {
+  const units = Array.from({ length: 500 }, (_, index) => unit(`S-${index}`, UNIT_STATUSES[index % UNIT_STATUSES.length]));
+  const blocks = Array.from({ length: 10 }, (_, index) => block("S", `K${index}`, units.slice(index * 50, index * 50 + 50)));
+  const view = { section_hash: {}, work: { initiatives: [initiative("S", [phase("P1", blocks.slice(0, 5)), phase("P2", blocks.slice(5))])],
+    edges: units.slice(1, 200).map((entry, index) => ({ from: entry.ref, to: units[index].ref, cross: false })), run_machine: { states: [], transitions: {} } } };
+  const started = performance.now();
+  const scene = SCENES.constellation.build(THREE, { view, look });
+  const elapsed = performance.now() - started;
+  const meshes = scene.pickables();
+  assert.ok(meshes.length <= 4, `una malla por forma, no una por unit: ${meshes.length}`);
+  assert.equal(meshes.find((mesh) => mesh.count === 500)?.count, 500, "las 500 en una sola malla");
+  assert.ok(meshes.every((mesh) => mesh.count <= BUDGET.maxInstances), "ninguna pasa el tope de instancias");
+  assert.ok(scene.group.children.length < 16, `pocas piezas que dibujar: ${scene.group.children.length}`);
+  assert.ok(elapsed < 1000, `se construye en ${Math.round(elapsed)} ms`);
+  const tickStart = performance.now();
+  for (let frame = 0; frame < 60; frame += 1) scene.tick(frame / 60);
+  const perFrame = (performance.now() - tickStart) / 60;
+  assert.ok(perFrame < 1000 / BUDGET.fps, `animar un cuadro cuesta ${perFrame.toFixed(2)} ms, dentro de los ${(1000 / BUDGET.fps).toFixed(1)} de 60 fps`);
+  scene.dispose();
+});

@@ -186,11 +186,14 @@ async function controller({ live = true, webgl = true, reduced = false, chosen =
     getComputedStyle: () => ({ getPropertyValue: () => "#123456" }),
     memory: { get: (key) => stored.get(key) ?? null, set: (key, value) => stored.set(key, value) },
     matchMedia: (query) => ({ matches: reduced && query.includes("reduced-motion") }),
+    icon: () => "",
+    esc: (text) => String(text),
     document: { documentElement: {}, createElement: () => ({ getContext: () => (webgl ? {} : null) }) },
     location: { hash: "" },
   });
   const stages = [];
-  scene3d.useLoader(async () => ({
+  const loads = { count: 0 };
+  scene3d.useLoader(async () => (loads.count += 1, {
     sections: () => ["work"],
     open: (_host, kind, data) => {
       const stage = { kind, data, updates: 0, disposed: false, update() { this.updates += 1; }, dispose() { this.disposed = true; } };
@@ -198,7 +201,7 @@ async function controller({ live = true, webgl = true, reduced = false, chosen =
       return stage;
     },
   }));
-  return { scene3d, stages, stored, source: { live } };
+  return { scene3d, stages, stored, loads, source: { live } };
 }
 
 const container = (stage = "constellation") => ({ isConnected: true, dataset: { stage }, querySelector: () => null });
@@ -272,4 +275,30 @@ test("la vista sirve los módulos de las escenas y Three desde su origen, con el
   assert.ok((await three.text()).includes("from './three.core.js'"), "su import relativo se resuelve en /vendor/");
   assert.equal(SECURITY_HEADERS["Content-Security-Policy"].includes("script-src 'self';"), true, "el CSP no cambia");
   assert.doesNotMatch(renderShell({ title: "x" }), /three|scene\//, "la página no carga Three por sí sola");
+});
+
+test("con el conmutador en 2D no se descarga Three y la vista dice en qué dimensión está o por qué va en 2D", async () => {
+  const { scene3d, loads, source } = await controller({ chosen: "2d" });
+  await scene3d.sync(page(container(), container("orbits")), { source, view: { section_hash: {} }, repaint() {} });
+  assert.equal(loads.count, 0, "en 2D no se pide /scene/index.js ni Three");
+  assert.match(scene3d.switcher(source), /data-action="dimension" aria-pressed="false"/);
+  scene3d.toggle(source);
+  assert.match(scene3d.switcher(source), /aria-pressed="true"/);
+  await scene3d.sync(page(container()), { source, view: { section_hash: {} }, repaint() {} });
+  assert.equal(loads.count, 1, "al pasar a 3D se carga una vez");
+  const copy = await controller();
+  assert.match(copy.scene3d.switcher({ live: false }), /copia va en 2D/, "la copia exportada lo dice");
+  assert.doesNotMatch(copy.scene3d.switcher({ live: false }), /data-action/, "y no ofrece un 3D que no lleva");
+  assert.match((await controller({ webgl: false })).scene3d.switcher({ live: true }), /WebGL/);
+});
+
+test("cada escena enlaza su equivalente 2D en la misma vista", async () => {
+  const { scene3d } = await controller();
+  const html = scene3d.card({ kind: "orbits", title: "Órbitas", hint: "", section: "agents", twin: "agents-live", twinLabel: "Ver en 2D" });
+  assert.match(html, /data-action="see-2d" data-twin="agents-live"/);
+  const views = await Promise.all(["work.js", "agents.js"].map((name) => readFile(new URL(`../assets/view/js/views/${name}`, import.meta.url), "utf8")));
+  for (const twin of ["work-tree", "run-machine", "agents-live"]) {
+    assert.ok(views.some((code) => code.includes(`twin: "${twin}"`)), `${twin}: una escena lo enlaza`);
+    assert.ok(views.some((code) => code.includes(`data-twin="${twin}"`)), `${twin}: existe en 2D`);
+  }
 });

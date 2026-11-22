@@ -40,6 +40,9 @@ test("un solo HTML con el modelo, la actividad y los ficheros dentro, sin pedir 
   const html = await readFile(out, "utf8");
   assert.equal(result.bytes, Buffer.byteLength(html));
   assert.doesNotMatch(html, /<(link|script|img|iframe)\b[^>]*\b(src|href)=/, "nada que cargar de fuera");
+  // La copia va en 2D (A1, 22.4.0): no lleva Three ni las escenas, y lo dice al abrirla.
+  assert.ok(!html.includes("Three.js Authors") && !html.includes("createStage("), "sin Three ni el escenario dentro");
+  assert.ok(html.includes("Esta copia va en 2D"), "el aviso de la copia viaja en el bundle");
   const data = embedded(html);
   assert.equal(data.view.project.name, "Hasta DONE");
   assert.ok(data.activity.length > 0);

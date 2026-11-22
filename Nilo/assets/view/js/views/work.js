@@ -164,7 +164,7 @@ function runMachine(machine, run) {
     return `<g class="m-node tone-${entry.tone} ${cls}"><rect x="${x - W / 2}" y="${y - H / 2}" width="${W}" height="${H}" rx="18"/>
       <text x="${x}" y="${y + 4}" text-anchor="middle">${esc(entry.label)}</text></g>`;
   }).join("");
-  return `<svg class="machine" viewBox="0 0 690 220" role="img" aria-label="Ciclo de código: ahora ${esc(meta(RUN_STATE, run.state).label)}">
+  return `<svg class="machine" data-twin="run-machine" viewBox="0 0 690 220" role="img" aria-label="Ciclo de código: ahora ${esc(meta(RUN_STATE, run.state).label)}">
     <defs><marker id="m-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="m-arrowhead" d="M0,0 L8,4 L0,8 z"/></marker></defs>
     ${edges.join("")}${nodes}</svg>
     <div class="legend"><span><i class="seg-active"></i>ahora</span><span><i class="seg-ready"></i>puede seguir</span></div>`;
@@ -172,7 +172,8 @@ function runMachine(machine, run) {
 
 /** El ciclo de código en 3D (S4, 22.4.0): un pulso recorre las transiciones guardadas del run; el diagrama 2D sigue debajo. */
 const cycleStage = (ctx, unit) => (scene3d.enabled(ctx.source)
-  ? scene3d.card({ kind: "cycle", title: "Recorrido del run", section: "work", unit: unit.ref, hint: "el pulso recorre cada transición guardada, ronda por ronda" })
+  ? scene3d.card({ kind: "cycle", title: "Recorrido del run", section: "work", unit: unit.ref, hint: "el pulso recorre cada transición guardada, ronda por ronda",
+    twin: "run-machine", twinLabel: "Ver el diagrama 2D" })
   : "");
 
 function drawer(ctx, ref) {
@@ -221,13 +222,15 @@ const WorkView = {
     const cards = work.initiatives.map((initiative) => initiativeCard(initiative, keep, base)).join("");
     // La constelación (S1, 22.4.0): el mismo árbol y las mismas dependencias que debajo, en 3D.
     const constellation = scene3d.enabled(ctx.source) && units.length
-      ? scene3d.card({ kind: "constellation", title: "Constelación", section: "work", hint: "arrastra para girar · N recorre las units · Intro abre su detalle" })
+      ? scene3d.card({ kind: "constellation", title: "Constelación", section: "work", hint: "arrastra para girar · N recorre las units · Intro abre su detalle",
+        twin: "work-tree", twinLabel: "Ver en 2D: el árbol y las dependencias" })
         // El río (S2, 22.4.0): las mismas fases y units como tramos por los que avanzan, con el punto activo iluminado.
-        + scene3d.card({ kind: "river", title: "El río del flujo", section: "flow work", hint: "cada tramo es una fase; la luz marca el punto activo" })
+        + scene3d.card({ kind: "river", title: "El río del flujo", section: "flow work", hint: "cada tramo es una fase; la luz marca el punto activo",
+          twin: "work-tree", twinLabel: "Ver en 2D: las fases del árbol" })
       : "";
-    return `<div class="view-title"><h1>Trabajo</h1><p>${plural(work.progress.total, "unit", "units")} · ${percent(work.progress.done, work.progress.total)}% hecho</p></div>
+    return `<div class="view-title"><h1>Trabajo</h1><p>${plural(work.progress.total, "unit", "units")} · ${percent(work.progress.done, work.progress.total)}% hecho</p>${scene3d.switcher(ctx.source)}</div>
       ${constellation}
-      <div class="filters" data-keyed>${filters}<span class="spacer"></span><input class="search" type="search" placeholder="Buscar unit (/)" aria-label="Buscar unit"></div>
+      <div class="filters" data-keyed data-twin="work-tree">${filters}<span class="spacer"></span><input class="search" type="search" placeholder="Buscar unit (/)" aria-label="Buscar unit"></div>
       ${cards || `<div class="empty">${units.length ? "Ninguna unit en este filtro" : "Todavía no hay trabajo planificado"}</div>`}
       ${dependencyGraph(work)}
       ${params.get("unit") ? drawer(ctx, params.get("unit")) : ""}`;

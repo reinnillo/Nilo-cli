@@ -6,6 +6,12 @@
 
 const scene3d = (() => {
   const PREFERENCE = "dimension";
+  /** Lo que dice la vista cuando va en 2D sin haberlo elegido. */
+  const UNAVAILABLE = Object.freeze({
+    copy: "Esta copia va en 2D: las escenas 3D sólo se ven con nilo view.",
+    webgl: "Este navegador no puede pintar WebGL: las escenas van en 2D.",
+    context: "La escena 3D perdió el contexto gráfico y no volvió: la vista sigue en 2D.",
+  });
   /** Contenedor → `{ stage, kind, prints, pending }`. */
   const mounted = new Map();
   let module = null;
@@ -101,12 +107,26 @@ const scene3d = (() => {
   return {
     PREFERENCE,
     look,
-    /** El sitio de una escena en una vista: marcado estable, para que repintar no lo reemplace. */
-    card({ kind, title, hint, section, unit = null }) {
+    /**
+     * El sitio de una escena en una vista: marcado estable, para que repintar no lo reemplace, y el enlace a su
+     * equivalente 2D (A1, 22.4.0), el elemento `[data-twin="twin"]` de la misma vista, que dice lo mismo sin WebGL.
+     */
+    card({ kind, title, hint, section, twin, twinLabel, unit = null }) {
       return `<section class="card section stage-card" data-key="stage:${esc(kind)}${unit ? `:${esc(unit)}` : ""}" data-section="${esc(section)}">
-        <div class="card-head"><h2>${esc(title)}</h2><span class="muted small">${esc(hint)}</span></div>
+        <div class="card-head"><h2>${esc(title)}</h2><span class="muted small">${esc(hint)}</span><span class="spacer"></span>
+          <button class="link-button small" type="button" data-action="see-2d" data-twin="${esc(twin)}">${esc(twinLabel)}</button></div>
         <div class="stage" data-stage="${esc(kind)}"${unit ? ` data-unit="${esc(unit)}"` : ""}><div class="stage-canvas"></div></div>
       </section>`;
+    },
+    /**
+     * El conmutador 2D/3D de una vista (A1, 22.4.0) o, si no puede haber 3D, por qué va en 2D: la copia exportada,
+     * un navegador sin WebGL o un contexto gráfico que se perdió y no volvió.
+     */
+    switcher(source) {
+      const reason = unavailable(source);
+      if (reason) return `<p class="dimension-note small muted" data-dimension="2d">${icon("alert")}${esc(UNAVAILABLE[reason])}</p>`;
+      const on = enabled(source);
+      return `<button class="filter dimension-toggle" type="button" data-action="dimension" aria-pressed="${on}" title="Ver las escenas en ${on ? "2D" : "3D"}">${on ? "3D" : "2D"}</button>`;
     },
     unavailable,
     enabled,
