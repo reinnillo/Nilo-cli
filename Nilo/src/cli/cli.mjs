@@ -38,7 +38,7 @@ import { parseProbeParams, probeCatalog, runProbe } from "#knowledge/probes";
 import { applyExploration, classifyExploration, startExploration, verifyExploration } from "#knowledge/explore";
 import { writeExplorationReport } from "#knowledge/exploration-report";
 import { annotateExplorationFinding, listExplorationFindings, readExplorationFinding, recordExplorationFinding } from "#knowledge/findings-ledger";
-import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
+import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, setInitiativePriority, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { inspectEnvironment } from "#install/environment";
 import { claimBlock, claimHook, claimWorkItem, listClaims, releaseAgentClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
 import { generateCurrent, renderCurrentHandoff, writeHandoff } from "#work/handoff";
@@ -134,6 +134,11 @@ Uso:
   nilo autonomy:off
     Apaga la autonomia en el acto: el final del periodo pasa a ser ahora y la sesion desatendida en curso termina en
     el siguiente latido de su supervisor. Se niega en una sesion desatendida.
+  nilo initiative:priority --initiative ID --priority N|none [--project PATH]
+    La prioridad de una initiative, la fija el propietario: del 1 (lo primero) al 9, o none para quitarla. Una
+    initiative sin prioridad va detras de las que la tienen; a igual prioridad, por id. next trabaja en ese orden y
+    wake elige entre proyectos con la misma regla. Reescribir el arbol no la cambia, y se niega en una sesion
+    desatendida: si el orchestrator cree que debe cambiar, lo pregunta en el Human-Gate.
   nilo wake
     El tick que corre el timer del sistema, sin modelo: con la autonomia activa (periodo de autonomy:on), sin el
     apagado de administrador, en una PC inactiva y enchufada, y por proyecto sin el propietario presente, con la
@@ -918,6 +923,7 @@ function parseArgs(args) {
     else if (arg === "--planning-context") throw retired(arg);
     else if (arg === "--budget") options.budget = Number(args[++index]);
     else if (arg === "--account") options.account = args[++index];
+    else if (arg === "--priority") options.priority = args[++index];
     else if (POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--") && options.positional === undefined) options.positional = arg;
     else if (MULTI_POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--")) (options.positionals ??= []).push(arg);
     else throw new Error(`Argumento desconocido: ${arg}`);
@@ -1291,6 +1297,7 @@ export async function runCli(args) {
   if (command === "autonomy:status") { printJson(await autonomyStatus()); return; }
   if (command === "autonomy:on") { printJson(await activateAutonomy({ positionals: options.positionals ?? [] })); return; }
   if (command === "autonomy:off") { printJson(await deactivateAutonomy()); return; }
+  if (command === "initiative:priority") { printJson(await setInitiativePriority({ project: options.project, initiativeId: options.initiativeId, priority: options.priority })); return; }
   if (command === "wake") { printJson(await runWake({ launch: launchUnattended })); return; }
   if (command === "unattended:supervise") { printJson(await superviseUnattended({ project: options.project, sessionId: options.run })); return; }
   if (command === "wake:runs") { printJson(await wakeRuns({ since: options.since, project: options.project })); return; }

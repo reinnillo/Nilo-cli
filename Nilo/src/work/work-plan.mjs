@@ -14,6 +14,8 @@ import { isClosed, isOpenStatus, treeStatus } from "#work/unit-states";
 import { unitFile } from "#work/unit-ref";
 import { detectCycles } from "#work/dependency-graph";
 import { assertStoreIntegrity, driftRemedy, storeDrift } from "#work/store-journal";
+import { compareInitiatives, isPriority, PRIORITY_RANGE } from "#work/priority";
+import { assertAttended } from "#autonomy/machine";
 
 const derive = (children) => children.some((x) => x.status === "BLOCKED") ? "BLOCKED" : children.some((x) => x.status === "ACTIVE") ? "ACTIVE" : children.some((x) => x.status === "READY") ? "READY" : "DONE";
 
@@ -545,7 +547,8 @@ async function activeTrees(paths) {
     const tree = await readFile(join(paths.queue, id, "initiative.json"), "utf8").then(JSON.parse).catch(() => null);
     if (tree && typeof tree === "object") trees.push(tree);
   }
-  return trees;
+  // La prioridad que fija el propietario manda (P1, 21.6.0); a igual prioridad, el id.
+  return trees.sort(compareInitiatives);
 }
 
 /** El número de un nodo del árbol (`P-001` → 1): el orden en que se trabajan fases, bloques y units. */
@@ -554,8 +557,8 @@ export const nodeNumber = (node) => { const value = Number(String(node?.id ?? ""
 const byNumber = (nodes) => [...(Array.isArray(nodes) ? nodes : [])].sort((left, right) => nodeNumber(left) - nodeNumber(right));
 
 /**
- * El orden en que se trabaja el plan (7.0.0): initiative por su id y, dentro,
- * fase, bloque y unit por su número. Devuelve `work_item_id → rango`.
+ * El orden en que se trabaja el plan (7.0.0): initiative por su prioridad
+ * (P1, 21.6.0) y su id y, dentro, fase, bloque y unit por su número. Devuelve `work_item_id → rango`.
  * Hasta 6.x `next` elegía por id de unit, que con `U-000` en cada initiative
  * intercalaría initiatives y no respetaría las fases.
  */
@@ -730,3 +733,28 @@ export async function migrateWorkPlan({ project = "." } = {}) {
 }
 
 export async function searchWork({ project = ".", query }) { assertString(query, "query", { min: 2 }); const root = await resolveProject(project); const path = harnessPaths(root).workIndex; const index = (await exists(path)) ? JSON.parse(await readFile(path, "utf8")) : await generateWorkIndex(root); const units = Array.isArray(index.units) ? index.units : Object.values(index.units ?? {}); const q = query.toLowerCase(); const matches = units.filter((x) => `${x.id} ${x.title}`.toLowerCase().includes(q)); const selected = new Set(matches.map((x) => x.id)); const edges = index.edges.filter((x) => selected.has(x.from) || selected.has(x.to)); return { matches, connected: units.filter((x) => edges.some((e) => e.from === x.id || e.to === x.id)), edges }; }
+
+/**
+ * `nilo initiative:priority --initiative ID --priority N|none` (P1, 21.6.0): el
+ * propietario fija la prioridad de una initiative, del 1 (lo primero) al 9, o
+ * la quita. No es del agente: se niega en una sesión desatendida y una
+ * reescritura del árbol no la cambia (`INITIATIVE-PRIORITY-OWNER`); si el
+ * orchestrator cree que debe cambiar, se lo pregunta en el Human-Gate.
+ */
+export async function setInitiativePriority({ project = ".", initiativeId, priority, env = process.env } = {}) {
+  assertAttended(env, "fijar la prioridad de una initiative");
+  const root = await resolveProject(project); const paths = harnessPaths(root);
+  assertString(initiativeId, "initiative", { pattern: INITIATIVE_ID });
+  const value = String(priority ?? "").trim() === "none" ? null : Number(priority);
+  if (value !== null && !isPriority(value)) {
+    throw new Error(`INITIATIVE-PRIORITY-INVALID: --priority es un entero de ${PRIORITY_RANGE.min} (lo primero) a ${PRIORITY_RANGE.max}, o none para quitarla; no ${JSON.stringify(priority ?? null)}`);
+  }
+  const path = join(paths.queue, initiativeId, "initiative.json");
+  if (!(await exists(path))) throw new Error(`INITIATIVE-UNKNOWN: no hay initiative activa ${initiativeId} en .Nilo/work/queue`);
+  const { $schema: _schema, schema_version: _version, priority: previous = null, ...tree } = JSON.parse(await readFile(path, "utf8"));
+  await writeTree(root, path, value === null ? tree : { ...tree, priority: value }, { event: "initiative-priority", actor: "owner" });
+  await generateWorkIndex(root);
+  return { initiative_id: initiativeId, priority: value, previous,
+    order: (await activeTrees(paths)).map((entry) => ({ initiative_id: entry.id, priority: entry.priority ?? null })),
+    why: "next trabaja las initiatives en este orden y wake elige entre proyectos con la misma regla" };
+}

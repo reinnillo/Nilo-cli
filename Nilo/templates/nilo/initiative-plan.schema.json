@@ -13,6 +13,7 @@
     "title": true,
     "status": true,
     "purpose": { "type": "string", "minLength": 3, "description": "The one problem or improvement the initiative solves. Required outside a tree marked restructure_required (src/work/unit-placement.mjs initiativeTreeErrors)." },
+    "priority": { "type": "integer", "minimum": 1, "maximum": 9, "description": "The owner's priority, 1 first; an initiative without one goes after every prioritized one. Set only with nilo initiative:priority (src/work/priority.mjs)." },
     "release": { "type": "string", "minLength": 3, "description": "What the owner sees in production when the initiative ends, without any other initiative. Required outside a tree marked restructure_required." },
     "restructure_required": { "type": "object", "additionalProperties": false, "required": ["reason", "marked_at"], "description": "A tree from before the current tree standard (typed phases, 7.0.0; initiative purpose and release, 19.0.0): its units are still worked, but it takes no new units until work:plan:write rewrites it declared.", "properties": { "reason": { "type": "string", "minLength": 3 }, "marked_at": { "type": "string" } } },
     "sequences": { "type": "object", "additionalProperties": false, "required": ["phase", "block", "unit"], "description": "Next number Nilo assigns per level; never decreases.", "properties": { "phase": { "type": "integer", "minimum": 0 }, "block": { "type": "integer", "minimum": 0 }, "unit": { "type": "integer", "minimum": 0 } } },

@@ -6,6 +6,7 @@ import { NODE_DECLARATIONS, assertTreeWritable, declarationErrors, declarationFl
   isMarkedForRestructure, isPhaseKind, normalizeScope, phaseKindError, phaseKindMismatches } from "#work/phase-kinds";
 import { scopeFitsWorkSet } from "#execution/code-unit";
 import { TREE_STATUSES } from "#work/unit-states";
+import { PRIORITY_RANGE, isPriority } from "#work/priority";
 
 /**
  * Ubicación semántica de una unit dentro de su iniciativa.
@@ -299,6 +300,7 @@ export function initiativeTreeErrors(tree, items = new Map()) {
     if (plural && !listOf(node[plural]).length) errors.push(`WORK-TREE-SHAPE: ${label} no tiene ${plural}`);
     if (plural && Array.isArray(node[plural]) && listOf(node[plural]).length !== node[plural].length) errors.push(`WORK-TREE-SHAPE: ${label} tiene ${plural} que no son objetos`);
   };
+  if (tree.priority !== undefined && !isPriority(tree.priority)) errors.push(`WORK-TREE-SHAPE: la prioridad de la initiative ${tree.id} es un entero de ${PRIORITY_RANGE.min} a ${PRIORITY_RANGE.max}`);
   if (typeof tree.id !== "string" || !INITIATIVE_ID.test(tree.id)) errors.push(`WORK-TREE-SHAPE: la initiative ${JSON.stringify(tree.id ?? null)} no tiene un id válido (${describePattern(INITIATIVE_ID)})`);
   shape("initiative", tree, `la initiative ${tree.id}`, "phases");
   const declarations = (level, node) => {
@@ -413,6 +415,13 @@ function pruneEmpty(initiative) {
  * ya no elige ids. Una unit conserva su número; si no lo tiene, lo recibe.
  */
 export function numberInitiativeTree(incoming, current = null, archived = null) {
+  // La prioridad es del propietario (P1, 21.6.0): quien reescribe el árbol la conserva y no la cambia.
+  if (incoming?.priority !== undefined && incoming.priority !== current?.priority) {
+    throw new Error(`INITIATIVE-PRIORITY-OWNER: la prioridad de ${incoming.id} la fija el propietario con nilo initiative:priority; `
+      + "omítela del árbol: se conserva la que tenga. Si crees que debe cambiar, pregúntaselo en el Human-Gate");
+  }
+  const { priority: _ignored, ...withoutPriority } = incoming ?? {};
+  incoming = current?.priority !== undefined ? { ...withoutPriority, priority: current.priority } : withoutPriority;
   const assigned = { phase: new Set(listOf(current?.phases).map((phase) => phase.id)),
     block: new Set(treeBlocks(current).map(({ block }) => block.id)),
     unit: new Map(treeUnits(current).map(({ unit }) => [unit.work_item_id, unit.id])) };
