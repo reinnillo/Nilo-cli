@@ -32,6 +32,7 @@ import { runWake } from "#autonomy/wake";
 import { initHub, joinHub, publishHub } from "#hub/commands";
 import { publishHubContract, readHubContract } from "#hub/contracts";
 import { showHub } from "#hub/hub-index";
+import { shareInitiative } from "#hub/shares";
 import { launchUnattended, superviseUnattended } from "#autonomy/unattended";
 import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { trackSubagent } from "#runtime/live-subagents";
@@ -188,6 +189,13 @@ Uso:
     Baja lo de las demas maquinas y sube lo propio: commitea solo sus rutas, rebasa sobre el remoto y, si otra maquina
     subio entre medias, vuelve a bajar y rebasar. Un cambio fuera de sus rutas o con material sensible se rechaza
     antes de commitear (HUB-SYNC-REFUSED). Con --project, anade ese proyecto a los que publica esta maquina.
+  nilo initiative:share --initiative ID --part PROYECTO --objective TEXT --session-id ID [--contract ID] [--project PATH]
+    Comparte una initiative local con un proyecto de otra maquina del hub: deja en el hub el encargo de su parte
+    (initiatives/PROYECTO.INITIATIVE/request/PARTE.json), con el objetivo y el contrato que se espera que publique.
+    Esta maquina no entra en la otra ni planifica por ella: la otra lo toma en su wake y lo trabaja con su propia
+    cuenta. Repetirlo igual no cambia nada; con otro objetivo o contrato es un encargo nuevo (otra revision), que es
+    como se corrige un contrato que no sirve. Devuelve la dependencia part:COMPARTIDA/PARTE que una unit de la
+    initiative pone en su depends_on para esperar la entrega.
   nilo hub:show [--machine ID] [--project-id ID] [--contract PROYECTO/ID]
     El detalle del hub, de lo ultimo que bajo esta maquina: la ficha entera de una maquina o de un proyecto, o un
     contrato; sin flags, el indice entero (una linea por maquina, proyecto y contrato). Al abrir sesion, SessionStart
@@ -997,6 +1005,7 @@ function parseArgs(args) {
     else if (arg === "--remote") options.remote = args[++index];
     else if (arg === "--project-id") options.projectId = args[++index];
     else if (arg === "--machine") options.machine = args[++index];
+    else if (arg === "--part") options.part = args[++index];
     else if (POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--") && options.positional === undefined) options.positional = arg;
     else if (MULTI_POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--")) (options.positionals ??= []).push(arg);
     else throw new Error(`Argumento desconocido: ${arg}`);
@@ -1382,6 +1391,10 @@ export async function runCli(args) {
   if (command === "hub:sync") { printJson(await publishHub({ project: options.project ?? null })); return; }
   if (command === "hub:contract:publish") {
     printJson(await publishHubContract({ project: options.project, id: options.id, document: await readProjectJson(options.project, options.from, "--from") })); return;
+  }
+  if (command === "initiative:share") {
+    printJson(await shareInitiative({ project: options.project, initiative: options.initiativeId, part: options.part, objective: options.objective,
+      contract: options.contractPath ?? null, sessionId: options.sessionId })); return;
   }
   if (command === "hub:show") { printJson(await showHub({ machine: options.machine, projectId: options.projectId, contract: options.contractPath })); return; }
   if (command === "hub:contract:read") { printJson(await readHubContract({ project: options.project, projectId: options.projectId, id: options.id, pin: options.pin === true })); return; }

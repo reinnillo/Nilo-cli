@@ -32,7 +32,9 @@ import { machineIdentity, projectIdentity } from "#autonomy/identity";
 
 export const HUB_BRANCH = "main";
 const SYNC_ROUNDS = 5;
-const SEGMENT = /^[a-z0-9][a-z0-9._-]{0,120}$/;
+// Un id del hub: el de una máquina o un proyecto, o el de una initiative compartida (`proyecto.slug`, que puede llevar mayúsculas).
+export const HUB_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,160}$/;
+const SEGMENT = HUB_SEGMENT;
 
 export const hubPaths = (env = process.env) => {
   const home = ownerHome(env);
