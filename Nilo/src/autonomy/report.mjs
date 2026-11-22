@@ -14,7 +14,7 @@ import { projectInspectionStatus } from "#autonomy/inspection-schedule";
 /** Una sesión desatendida en palabras del parte. */
 export function unattendedSummary(session) {
   return Object.fromEntries(Object.entries({
-    session_id: session.session_id, status: session.status, account: session.account, started_at: session.started_at, finished_at: session.finished_at ?? null,
+    session_id: session.session_id, status: session.status, motive: session.motive ?? "work", account: session.account, started_at: session.started_at, finished_at: session.finished_at ?? null,
     branch: session.branch?.name ?? null, step: session.step?.do ?? null, initiative: session.step?.initiative ?? null,
     interrupted: session.interrupted ? `${session.interrupted.by}: ${session.interrupted.why ?? session.interrupted.signal ?? ""}`.trim() : null,
     account_paused: session.account_paused ? { reason: session.account_paused.reason, until: session.account_paused.until } : null,
@@ -37,7 +37,7 @@ export async function autonomyReport(root, since, { env = process.env, now = new
     const outcome = entry?.outcome ?? (wake.projects.length ? null : wake.outcome);
     if (!outcome) continue;
     const reason = entry?.reason ?? wake.reason;
-    if (outcome === "launched") launched.push({ at: wake.at, session: entry.session?.session_id ?? null, status: entry.session?.status ?? "RUNNING", why: entry.why });
+    if (outcome === "launched") launched.push({ at: wake.at, motive: entry.motive ?? "work", session: entry.session?.session_id ?? null, status: entry.session?.status ?? "RUNNING", why: entry.why });
     else if (outcome === "failed") failed.push({ at: wake.at, reason, why: entry?.why ?? wake.why });
     else skipped[reason] = (skipped[reason] ?? 0) + 1;
   }

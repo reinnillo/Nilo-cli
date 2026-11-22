@@ -1,6 +1,7 @@
 import { containingProject } from "#core/paths";
 import { withLock } from "#core/lock";
-import { machineEnvironment, machinePaths, parseAccount, readMachine, sameRoot, wakeSwitch } from "#autonomy/machine";
+import { inspectionOf, machineEnvironment, machinePaths, parseAccount, readMachine, sameRoot, wakeSwitch } from "#autonomy/machine";
+import { INSPECT_MOTIVE, inspectionDue } from "#autonomy/inspection-schedule";
 import { autonomyWindow } from "#autonomy/window";
 import { probeMachine } from "#autonomy/probe";
 import { newWakeId, writeWakeRecord } from "#autonomy/wake-records";
@@ -22,7 +23,8 @@ import { liveUnattended } from "#autonomy/unattended-store";
  * Por qué no lanza se pregunta en orden, del más barato al más caro: el apagado
  * de administrador, el periodo de activación (M2), en una PC la inactividad y la
  * corriente, y por proyecto quién tiene el mando, la presencia del propietario,
- * la pausa de su cuenta y lo ejecutable de `next`. Cada tick deja un registro en
+ * la pausa de su cuenta y lo ejecutable de `next`; sin nada ejecutable, la
+ * inspección diaria si el propietario la encendió y venció (I3, 21.7.0). Cada tick deja un registro en
  * `NILO_HOME/wake/` con su resultado (`skipped`, `launched`, `failed`) y el
  * motivo, también cuando no hace nada: así se sabe qué pasó mientras nadie
  * miraba.
@@ -70,6 +72,21 @@ async function decideProject(machine, project, { now }) {
   return { ...base, outcome: "ready", priority: await initiativePriority(root, initiative), step: { do: payload.next.do, command: payload.next.command, initiative } };
 }
 
+/**
+ * Sin trabajo de initiatives (I3, 21.7.0): la inspección diaria, sólo con la
+ * inspección del proyecto encendida (E1) y vencida. Cada caso deja su motivo.
+ */
+async function inspectionDecision(project, decision, { env, now }) {
+  if (!inspectionOf(project).enabled) return { ...decision, reason: "inspect-off", why: `${decision.why}; la inspección de este proyecto está apagada` };
+  const due = await inspectionDue(project.root, { env, now });
+  if (!due.due) {
+    return { ...decision, reason: "inspect-not-due", next_inspection_at: due.next_at,
+      why: `${decision.why}; la inspección ya se lanzó el ${due.last_at} y vence de nuevo el ${due.next_at}` };
+  }
+  return { ...decision, outcome: "ready", reason: null, motive: INSPECT_MOTIVE, priority: null,
+    step: { do: "Inspeccionar el proyecto: la revisión diaria", command: "nilo inspect", initiative: null } };
+}
+
 /** En una PC, ¿está inactiva y enchufada? null si se puede seguir; si no, el motivo. */
 async function pcReason(machine, probe) {
   if (machine.type !== "pc") return null;
@@ -106,10 +123,15 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
       const pc = await pcReason(machine, probe);
       if (pc) return record("skipped", pc.reason, pc.why);
       const projects = [];
-      for (const project of machine.projects) projects.push(await decideProject(machine, project, { now: at }));
+      for (const project of machine.projects) {
+        const decision = await decideProject(machine, project, { now: at });
+        projects.push(decision.reason === "nothing-executable" ? await inspectionDecision(project, decision, { env, now: at }) : decision);
+      }
       // Turno entre proyectos (P2): primero el trabajo de más prioridad, con la misma regla que next; a igual, el orden de registro.
       const ready = projects.map((decision, index) => ({ decision, index })).filter(({ decision }) => decision.outcome === "ready")
-        .sort((left, right) => comparePriority(left.decision.priority, right.decision.priority) || left.index - right.index);
+        // La inspección va detrás de todo el trabajo de initiatives: es lo que se hace cuando no hay otra cosa.
+        .sort((left, right) => (left.decision.motive === INSPECT_MOTIVE) - (right.decision.motive === INSPECT_MOTIVE)
+          || comparePriority(left.decision.priority, right.decision.priority) || left.index - right.index);
       // Una sesión a la vez por cuenta: la que ya corre en cualquier proyecto de la máquina, o la que se abre en este tick.
       const busy = new Map();
       for (const project of machine.projects) {
@@ -122,8 +144,10 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
           continue;
         }
         try {
-          const session = await launch({ root: decision.root, account: decision.account, step: decision.step, wakeId, env, machine, now: at });
-          projects[index] = { ...decision, outcome: "launched", reason: "launched", why: `next tiene trabajo ejecutable: ${decision.step.do}`, session };
+          const motive = decision.motive ?? "work";
+          const session = await launch({ root: decision.root, account: decision.account, step: decision.step, motive, wakeId, env, machine, now: at });
+          projects[index] = { ...decision, outcome: "launched", reason: "launched", motive, session,
+            why: motive === INSPECT_MOTIVE ? `sin trabajo de initiatives y con la inspección vencida: ${decision.step.do}` : `next tiene trabajo ejecutable: ${decision.step.do}` };
           busy.set(decision.account, `este despertar abrió su sesión en ${decision.root}${decision.priority ? `, de prioridad ${decision.priority}` : ""}`);
         } catch (error) {
           projects[index] = { ...decision, outcome: "failed", reason: "launch-failed", why: `no se pudo lanzar la sesión desatendida: ${error.message}` };

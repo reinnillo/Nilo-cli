@@ -51,3 +51,22 @@ export async function wakeRuns({ env = process.env, since, project } = {}) {
   }
   return { wakes };
 }
+
+/**
+ * El último despertar que lanzó una sesión con ese motivo en el proyecto, o
+ * null (I3, 21.7.0): de aquí sale cuándo vence la próxima inspección. Un
+ * lanzamiento fallido no cuenta (el siguiente tick lo reintenta); uno que se
+ * lanzó sí, aunque su sesión acabara mal: si no, una sesión que cae al arrancar
+ * se relanzaría en cada tick.
+ */
+export async function lastLaunch(env, root, motive) {
+  const directory = machinePaths(env).wake;
+  if (!(await exists(directory))) return null;
+  const names = (await readdir(directory)).filter((name) => WAKE_ID.test(name.replace(/\.json$/, ""))).sort().reverse();
+  for (const name of names) {
+    const record = await readJson(join(directory, name)).catch(() => null);
+    const entry = record?.projects?.find((project) => sameRoot(project.root, root) && project.outcome === "launched" && project.motive === motive);
+    if (entry) return { at: record.at, wake_id: record.wake_id, session: entry.session?.session_id ?? null };
+  }
+  return null;
+}

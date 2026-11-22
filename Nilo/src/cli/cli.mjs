@@ -158,8 +158,10 @@ Uso:
     El tick que corre el timer del sistema, sin modelo: con la autonomia activa (periodo de autonomy:on), sin el
     apagado de administrador, en una PC inactiva y enchufada, y por proyecto sin el propietario presente, con la
     cuenta sin pausa y con trabajo ejecutable en next, abre una sesion desatendida (claude -p o codex exec con la
-    cuenta del proyecto) supervisada como un run, con tope de tiempo que no pasa del final del periodo. Deja un
-    registro de cada despertar en NILO_HOME/wake.
+    cuenta del proyecto) supervisada como un run, con tope de tiempo que no pasa del final del periodo. Sin trabajo
+    de initiatives, con la inspeccion del proyecto encendida (autonomy:inspect:on) y vencida (una vez al dia; tras un
+    apagado o un periodo cerrado, una sola), abre la sesion de inspeccion, que su supervisor termina si se apaga la
+    inspeccion; si no, el motivo es inspect-off o inspect-not-due. Deja un registro de cada despertar en NILO_HOME/wake.
   nilo unattended:supervise --run SESION [--project PATH]
     Uso interno: el supervisor desacoplado de una sesion desatendida (late, la termina si se cierra el periodo o
     entra el propietario y deja su final).

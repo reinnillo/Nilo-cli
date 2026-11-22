@@ -3,7 +3,7 @@ import { MACHINE_DEFAULTS, MACHINE_TYPES, assertAttended, assertTokenDate, inspe
 import { autonomyTimer, installTimer, systemRun, timerInstalled, uninstallTimer } from "#autonomy/timer";
 import { autonomyWindow } from "#autonomy/window";
 import { liveUnattended } from "#autonomy/unattended-store";
-import { describeInspection } from "#autonomy/inspection-schedule";
+import { inspectionStatus } from "#autonomy/inspection-schedule";
 
 /**
  * `nilo autonomy:install|uninstall|status` (M1, 21.6.0): registrar un proyecto
@@ -80,7 +80,7 @@ export async function autonomyStatus({ env = process.env, platform = process.pla
     const { root, account } = project;
     const live = await liveUnattended(root, { now: now.getTime() });
     const token = tokenExpiry(machine, account, now);
-    projects.push({ root, account, inspection: describeInspection(project, window), ...(token ? { token } : {}), ...(live ? { unattended: { session_id: live.session_id, started_at: live.started_at, heartbeat_at: live.heartbeat_at } } : {}) });
+    projects.push({ root, account, inspection: await inspectionStatus(project, window, { env, now }), ...(token ? { token } : {}), ...(live ? { unattended: { session_id: live.session_id, started_at: live.started_at, heartbeat_at: live.heartbeat_at } } : {}) });
   }
   return { installed: true, window, type: machine.type, projects,
     timer: { kind: timer.kind, installed: await timerInstalled(timer, { run }), interval_minutes: machine.interval_minutes },
@@ -112,7 +112,7 @@ export async function setInspection({ project = ".", enabled, env = process.env,
   delete machine.updated_at;
   await writeMachine(machine, env);
   const window = await autonomyWindow({ env, now });
-  const described = describeInspection({ ...entry, inspect }, window);
+  const described = await inspectionStatus({ ...entry, inspect }, window, { env, now });
   return { status: enabled ? "on" : "off", project: root, changed, inspection: described,
     why: enabled ? described.why
       : "apagada: wake no la lanza y la sesión de inspección en curso termina en el siguiente latido de su supervisor; "

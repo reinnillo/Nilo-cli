@@ -6,12 +6,12 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { readJson } from "#core/json";
-import { installAutonomy } from "#autonomy/autonomy";
+import { installAutonomy, setInspection } from "#autonomy/autonomy";
 import { machinePaths, readMachine } from "#autonomy/machine";
 import { deactivateAutonomy } from "#autonomy/window";
 import { runWake } from "#autonomy/wake";
 import { wakeRuns } from "#autonomy/wake-records";
-import { WAKE_PROMPT, launchUnattended, listUnattended, readUnattended, superviseUnattended } from "#autonomy/unattended";
+import { INSPECT_PROMPT, WAKE_PROMPT, launchUnattended, listUnattended, readUnattended, superviseUnattended } from "#autonomy/unattended";
 import { autonomyHook, evaluateTurnEnd } from "#agents/relay";
 import { readLease, readPresence } from "#agents/relay-state";
 import { sessionHook } from "#agents/agents";
@@ -295,4 +295,26 @@ test("el parte dice los despertares con su motivo y resultado, lo que hizo cada 
   // Apagada, el parte lo dice.
   await deactivateAutonomy({ env: data.env });
   assert.equal((await absenceReport({ project: data.root })).autonomy.window.state, "closed");
+});
+
+test("apagar la inspección termina la sesión de inspección en el siguiente latido y no toca una de trabajo de initiatives (I3, 21.7.0)", async (t) => {
+  const data = await setup(t);
+  await setInspection({ project: data.root, enabled: true, env: data.env });
+  const inspection = await data.launch({ root: data.root, account: "claude:cuenta-a", motive: "inspect", env: data.env, machine: data.machine });
+  const launched = await readUnattended(data.root, inspection.session_id);
+  assert.equal(launched.motive, "inspect");
+  assert.equal(launched.prompt, INSPECT_PROMPT);
+  assert.equal(launched.branch.name, "nilo/auto/mantenimiento", "lo que arregla la inspección va a la rama de mantenimiento");
+  const running = superviseUnattended({ project: data.root, sessionId: inspection.session_id, env: { ...data.env, FAKE_CLI_SLEEP_MS: "20000" }, beatMs: 100 });
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  await setInspection({ project: data.root, enabled: false, env: data.env });
+  const ended = await running;
+  assert.equal(ended.status, "INTERRUPTED");
+  assert.equal(ended.interrupted.by, "inspect-off");
+
+  data.git("switch", "-q", "main");
+  const work = await data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine });
+  assert.equal((await readUnattended(data.root, work.session_id)).prompt, WAKE_PROMPT);
+  const finished = await superviseUnattended({ project: data.root, sessionId: work.session_id, env: data.env, beatMs: 50 });
+  assert.notEqual(finished.status, "INTERRUPTED", "con la inspección apagada, el trabajo de initiatives sigue");
 });

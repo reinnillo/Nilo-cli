@@ -5,10 +5,11 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { installAutonomy } from "#autonomy/autonomy";
+import { installAutonomy, setInspection } from "#autonomy/autonomy";
 import { machinePaths } from "#autonomy/machine";
 import { activateAutonomy, deactivateAutonomy } from "#autonomy/window";
 import { runWake } from "#autonomy/wake";
+import { projectInspectionStatus } from "#autonomy/inspection-schedule";
 import { wakeRuns } from "#autonomy/wake-records";
 import { recordPresence } from "#agents/relay-state";
 import { recordProviderEnding } from "#agents/external-providers";
@@ -115,7 +116,8 @@ test("con el propietario presente, con la cuenta en pausa o sin nada ejecutable,
   const idle = await machine(t, { accounts: ["claude:cuenta-a"], units: false });
   await idle.activate();
   const nothing = await idle.wake();
-  assert.deepEqual(reasons(nothing), ["nothing-executable"]);
+  // Sin trabajo de initiatives el motivo dice qué pasa con la inspección (I3, 21.7.0): aquí está apagada.
+  assert.deepEqual(reasons(nothing), ["inspect-off"]);
   assert.match(nothing.projects[0].why, /next no tiene nada ejecutable/);
 });
 
@@ -243,4 +245,52 @@ test("lo urgente abre un issue con gh: uno por incidente, su repetición el mism
   // La pregunta crítica: todo lo ejecutable espera al Human-Gate.
   const waiting = await projectIncidents(root, { ownerWaiting: { pending: 2, initiatives: ["fixture"] } });
   assert.match(waiting.find((entry) => entry.key === "human-gate:fixture").body, /espera 2 pregunta\(s\) del Human-Gate/);
+});
+
+test("sin trabajo de initiatives wake lanza la inspección sólo encendida, con el periodo activo y vencida; cada otro caso deja su motivo (I3, 21.7.0)", async (t) => {
+  const data = await machine(t, { accounts: ["claude:cuenta-a"], units: false });
+  const [root] = data.projects;
+  await data.activate("2026-11-22T00:00:00.000Z", "2026-12-31T00:00:00.000Z");
+  assert.deepEqual(reasons(await data.wake()), ["inspect-off"], "activar la autonomía no enciende la inspección");
+  assert.equal(data.launches.length, 0);
+
+  await setInspection({ project: root, enabled: true, env: data.env });
+  const launched = await data.wake();
+  assert.deepEqual(reasons(launched), ["launched"]);
+  assert.equal(launched.projects[0].motive, "inspect");
+  assert.match(launched.projects[0].why, /inspección vencida/);
+  assert.deepEqual([data.launches.length, data.launches[0].motive, data.launches[0].step.command], [1, "inspect", "nilo inspect"]);
+
+  const soon = await data.wake({ now: "2026-11-22T13:00:00.000Z" });
+  assert.deepEqual(reasons(soon), ["inspect-not-due"]);
+  assert.equal(soon.projects[0].next_inspection_at, "2026-11-23T12:00:00.000Z");
+  const status = await projectInspectionStatus(root, { env: data.env, now: at("2026-11-22T13:00:00.000Z") });
+  assert.deepEqual([status.enabled, status.last_at, status.next_at], [true, "2026-11-22T12:00:00.000Z", "2026-11-23T12:00:00.000Z"], "el parte dice la última y la próxima");
+
+  // Dos días con la máquina apagada: al volver, una inspección, no dos.
+  assert.deepEqual(reasons(await data.wake({ now: "2026-11-25T08:00:00.000Z" })), ["launched"]);
+  assert.deepEqual(reasons(await data.wake({ now: "2026-11-25T08:15:00.000Z" })), ["inspect-not-due"]);
+  assert.equal(data.launches.length, 2);
+
+  // Un periodo cerrado varios días no acumula inspecciones: al abrirse otro, una.
+  await data.activate("2026-11-25T00:00:00.000Z", "2026-11-26T00:00:00.000Z");
+  for (const day of ["2026-11-27", "2026-11-28", "2026-11-29"]) assert.equal((await data.wake({ now: `${day}T10:00:00.000Z` })).reason, "inactive");
+  await data.activate("2026-11-30T00:00:00.000Z", "2026-12-31T00:00:00.000Z");
+  assert.deepEqual(reasons(await data.wake({ now: "2026-11-30T09:00:00.000Z" })), ["launched"]);
+  assert.deepEqual(reasons(await data.wake({ now: "2026-11-30T09:15:00.000Z" })), ["inspect-not-due"]);
+  assert.equal(data.launches.length, 3);
+
+  await setInspection({ project: root, enabled: false, env: data.env });
+  assert.deepEqual(reasons(await data.wake({ now: "2026-12-05T09:00:00.000Z" })), ["inspect-off"], "apagada no se lanza nunca");
+  assert.equal(data.launches.length, 3);
+});
+
+test("con trabajo de initiatives no se inspecciona ese tick: se lanza el trabajo, y la inspección espera a que no haya (I3, 21.7.0)", async (t) => {
+  const data = await machine(t, { accounts: ["claude:cuenta-a"] });
+  await data.activate();
+  await setInspection({ project: data.projects[0], enabled: true, env: data.env });
+  const record = await data.wake();
+  assert.deepEqual(reasons(record), ["launched"]);
+  assert.equal(record.projects[0].motive, "work");
+  assert.equal(data.launches[0].motive, "work");
 });

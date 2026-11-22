@@ -10,7 +10,9 @@ import { HEARTBEAT_MS } from "#agents/external-runs";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
 import { recordProviderEnding } from "#agents/external-providers";
 import { ownerPresence, releaseUnattendedLease } from "#agents/relay-state";
-import { UNATTENDED_ENV, accountEnvironmentPath, parseAccount, readEnvironmentFile } from "#autonomy/machine";
+import { UNATTENDED_ENV, accountEnvironmentPath, parseAccount, projectInspection, readEnvironmentFile } from "#autonomy/machine";
+import { INSPECT_MOTIVE } from "#autonomy/inspection-schedule";
+import { MAINTENANCE_INITIATIVE } from "#knowledge/inspection-runs";
 import { autonomyWindow, windowRemainingMs } from "#autonomy/window";
 import { updateWakeProject } from "#autonomy/wake-records";
 import { newUnattendedId, readUnattended, relativeToRoot, sessionPath, unattendedSessionDirectory, writeUnattended } from "#autonomy/unattended-store";
@@ -46,6 +48,19 @@ export const WAKE_PROMPT = [
   "Sigue `nilo next` paso a paso hasta que no haya nada ejecutable sin el propietario. Lo que sea suyo va al Human-Gate de la initiative y se queda esperando: no lo decidas tú.",
   "No publiques nada: ni push, ni despliegues, ni servicios, ni datos de producción. Eso espera a que él entre; Nilo y el proveedor lo niegan igualmente.",
   "Cuando next no tenga nada ejecutable, termina: no esperes ni preguntes, nadie va a contestar.",
+].join("\n");
+
+/**
+ * El encargo de la sesión de inspección (I3, 21.7.0): la lanza `wake` cuando
+ * no hay trabajo de initiatives, la inspección del proyecto está encendida y
+ * venció. Sus límites son los mismos: los ponen Nilo y el proveedor, no esto.
+ */
+export const INSPECT_PROMPT = [
+  "Eres el orchestrator de Nilo en una sesión desatendida: la abrió `nilo wake` para la inspección diaria del proyecto, porque no hay trabajo de initiatives y el propietario no está.",
+  "1. Corre `nilo inspect`: las comprobaciones del proyecto, sin modelo.",
+  "2. Corre `nilo inspect:explore` con tu sesión y sigue `nilo next` hasta terminar sus exploradores y su triage. Si no lanza nada, corre `nilo inspect:triage` con tu sesión.",
+  "3. Sigue `nilo next` con el trabajo de mantenimiento que haya quedado, en tu rama, hasta que no haya nada ejecutable sin el propietario. Lo de riesgo alto ya se lo pregunta Nilo: no lo decidas tú.",
+  "No publiques nada: ni push, ni despliegues, ni servicios, ni datos de producción. Cuando next no tenga nada ejecutable, termina: nadie va a contestar.",
 ].join("\n");
 
 /**
@@ -106,7 +121,7 @@ export async function accountEnvironment(account, env = process.env) {
  * Abre la sesión desatendida de un proyecto: escribe su registro y deja su
  * supervisor corriendo, desacoplado. Es el `launch` de `wake`.
  */
-export async function launchUnattended({ root, account, step = null, wakeId = null, env = process.env, machine, now = new Date(), detach = detachNilo }) {
+export async function launchUnattended({ root, account, step = null, motive = "work", wakeId = null, env = process.env, machine, now = new Date(), detach = detachNilo }) {
   const { provider } = parseAccount(account);
   const agent = EXTERNAL_AGENTS[provider];
   const remaining = await windowRemainingMs({ env, now });
@@ -118,14 +133,15 @@ export async function launchUnattended({ root, account, step = null, wakeId = nu
   const hostSession = provider === "claude" ? randomUUID() : null;
   const settings = join(directory, "settings.json");
   await writeFile(settings, `${JSON.stringify({ permissions: { deny: UNATTENDED_DENY } }, null, 2)}\n`, "utf8");
-  const branch = switchToUnattendedBranch(root, step?.initiative ?? null);
+  // Lo que arregla la inspección es mantenimiento: su rama es la de esa initiative.
+  const branch = switchToUnattendedBranch(root, motive === INSPECT_MOTIVE ? MAINTENANCE_INITIATIVE : step?.initiative ?? null);
   // Con API key hay gasto en dinero que acotar; con suscripción, el tope es el tiempo.
   const budget = provider === "claude" && machine.max_budget_usd && (await accountEnvironment(account, env)).ANTHROPIC_API_KEY ? machine.max_budget_usd : null;
   const at = now.toISOString();
   const record = { schema_version: "1.0.0", session_id: sessionId, wake_id: wakeId, project: root, account, provider, host_session: hostSession,
     command: [agent.command, ...HEADLESS[provider]({ hostSession, budget, settings: relativeToRoot(root, settings) })], timeout_ms: limitMs,
     ...(budget ? { max_budget_usd: budget } : {}), branch,
-    step, prompt: WAKE_PROMPT, status: "RUNNING", started_at: at, heartbeat_at: at, runner: null };
+    step, motive, prompt: motive === INSPECT_MOTIVE ? INSPECT_PROMPT : WAKE_PROMPT, status: "RUNNING", started_at: at, heartbeat_at: at, runner: null };
   await writeUnattended(root, record);
   try {
     await detach(["unattended:supervise", "--run", sessionId, "--project", root], join(directory, "supervisor.log"), env);
@@ -133,17 +149,22 @@ export async function launchUnattended({ root, account, step = null, wakeId = nu
     await writeUnattended(root, { ...record, status: "FAILED", error: `no arrancó su supervisor: ${error.message}`, finished_at: new Date().toISOString() });
     throw new Error(`UNATTENDED-SUPERVISOR-FAILED: la sesión ${sessionId} no arrancó su supervisor (${error.message})`);
   }
-  return { session_id: sessionId, provider, account, timeout_minutes: Math.round(limitMs / 60_000), ...(branch ? { branch: branch.name } : {}),
+  return { session_id: sessionId, provider, account, motive, timeout_minutes: Math.round(limitMs / 60_000), ...(branch ? { branch: branch.name } : {}),
     record: relativeToRoot(root, sessionPath(root, sessionId)) };
 }
 
 /**
- * En cada latido: ¿debe seguir? Si el periodo se cerró (o terminó) o el
- * propietario entró, no: la causa termina la sesión.
+ * En cada latido: ¿debe seguir? Si el periodo se cerró (o terminó), el
+ * propietario entró o, en la de inspección, apagó la inspección del proyecto
+ * (I3, 21.7.0), no: la causa termina la sesión. Una sesión de trabajo de
+ * initiatives no depende de la inspección.
  */
-async function interruption(root, env, now) {
+async function interruption(root, session, env, now) {
   const window = await autonomyWindow({ env, now });
   if (!window.active) return { by: "window", why: window.why };
+  if (session.motive === INSPECT_MOTIVE && !(await projectInspection(root, env)).enabled) {
+    return { by: "inspect-off", why: "el propietario apagó la inspección de este proyecto" };
+  }
   const presence = await ownerPresence(root, { now });
   if (presence.present) return { by: "owner", why: `el propietario escribió el ${presence.last_prompt_at}: la sesión desatendida le cede el mando` };
   return null;
@@ -162,7 +183,7 @@ export async function superviseUnattended({ project = ".", sessionId, env = proc
     throw new Error(`UNATTENDED-SESSION-SUPERVISED: la sesión ${sessionId} ${session.runner ? `ya tiene supervisor (pid ${session.runner.pid})` : `terminó ${session.status}`}`);
   }
   const record = await writeUnattended(root, { ...session, runner: { pid: process.pid, host: hostname() }, heartbeat_at: now().toISOString() });
-  const supervisor = superviseProcess(record, { persist: (snapshot) => writeUnattended(root, snapshot), beatMs, onBeat: () => interruption(root, env, now()) });
+  const supervisor = superviseProcess(record, { persist: (snapshot) => writeUnattended(root, snapshot), beatMs, onBeat: () => interruption(root, record, env, now()) });
   const [command, ...args] = session.command;
   const childEnv = { ...env, ...await accountEnvironment(session.account, env), [UNATTENDED_ENV]: sessionId };
   const result = await runCli(command, args, { cwd: root, env: childEnv, input: session.prompt, timeoutMs: session.timeout_ms, onSpawn: (child) => supervisor.attach(child) });
