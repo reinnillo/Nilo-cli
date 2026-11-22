@@ -7,6 +7,7 @@ import { SENSITIVE_NAMES, containsSensitiveMaterial } from "#core/untrusted-text
 import { describeFragments, technicalFragments } from "#core/plain-language";
 import { probeParams, readProbe } from "#knowledge/probes";
 import { currentRun } from "#knowledge/exploration-runs";
+import { openModelInspection } from "#knowledge/inspection-runs";
 
 /**
  * Los hallazgos de la exploración (E1, 18.0.0). No son los hallazgos de
@@ -158,7 +159,7 @@ async function fileEvidence(root, raw, problems) {
  * todos los problemas juntos. `input.evidence` es una lista de `{ probe }` y de
  * `{ source: "ruta:línea" }` (o `{ file, line }`).
  */
-export async function normalizeFinding(root, input) {
+export async function normalizeFinding(root, input, { ownerReads = false } = {}) {
   const problems = [];
   const value = input && typeof input === "object" && !Array.isArray(input) ? input : {};
   const dimension = text(value.dimension);
@@ -201,8 +202,9 @@ export async function normalizeFinding(root, input) {
   const missing = text(value.missing);
   if (kind === "no-verificado" && missing.length < 3) problems.push("un hallazgo no-verificado dice en missing qué prueba faltó");
 
-  // Lo que el propietario lee, en palabras de todos los días: de esto se compone el Human-Gate.
-  if (mutates || kind === "mejora") {
+  // Lo que el propietario lee, en palabras de todos los días: de esto se compone el Human-Gate. Lo que encuentra una
+  // inspección puede llegarle entero (T1, 21.7.0), así que allí la regla vale para todo hallazgo.
+  if (mutates || kind === "mejora" || ownerReads) {
     const fragments = PLAIN_FIELDS.flatMap((field) => technicalFragments(text(value[field])).map((fragment) => ({ ...fragment, field })));
     if (fragments.length) {
       problems.push(`FINDING-PLAIN-LANGUAGE: title, proof y consequence los lee el propietario y llevan términos técnicos: ${describeFragments(fragments)}; `
@@ -300,6 +302,16 @@ export async function readExplorationFinding(root, id) {
  */
 export async function recordExplorationFinding({ project = ".", input, id = null, agentId = null } = {}) {
   const root = await resolveProject(project);
+  // Durante una pasada con modelo de la inspección (I2, 21.7.0) lo que registra un explorador es de esa pasada, y
+  // se repite de un día a otro: va por su huella, como lo de la capa sin modelo, y no a la corrida de exploración.
+  const inspection = id === null ? await openModelInspection(root) : null;
+  if (inspection) {
+    const finding = await normalizeFinding(root, input, { ownerReads: true });
+    const keyed = { ...finding, source: "inspection", inspection: inspection.id, recorded_by: agentId,
+      fingerprint: findingFingerprint(["explorer", finding.dimension, finding.category, finding.class, finding.subject, finding.paths]),
+      detail_sha256: sha256(JSON.stringify({ title: finding.title, proof: finding.proof, evidence: finding.evidence })) };
+    return upsertInspectionFinding(root, { ...keyed, risk: inspectionRisk(keyed) });
+  }
   const finding = await normalizeFinding(root, input);
   return withLock(harnessPaths(root).locks, "exploration", async () => {
     const run = await currentRun(root);
@@ -347,6 +359,19 @@ export async function annotateExplorationFinding(root, id, patch) {
 export const FINDING_STATUSES = Object.freeze(["open", "resolved", "declined"]);
 
 export const findingFingerprint = (parts) => sha256(JSON.stringify(parts)).slice(0, 24);
+
+/**
+ * El riesgo de arreglar un hallazgo de la inspección (T1): bajo si su arreglo
+ * cambia sólo el repositorio, en la rama de lo desatendido; alto si toca algo
+ * vivo, producción o datos, borra, es de seguridad (rotar una credencial es del
+ * propietario) o es crítico. Una sola regla para lo que encuentra la capa sin
+ * modelo y para lo que registran los exploradores.
+ */
+export function inspectionRisk(finding) {
+  if (finding.severity === "critica" || finding.category === "seguridad" || finding.deletes === true) return "high";
+  if (["produccion", "datos", "vivo"].includes(finding.effect ?? finding.fix_effect)) return "high";
+  return "low";
+}
 
 const KEPT_ON_UPDATE = ["id", "schema_version", "recorded_at", "recorded_by", "run", "gate", "work", "decision", "status"];
 

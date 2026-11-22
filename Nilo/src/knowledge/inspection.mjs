@@ -1,8 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { readJson, sha256, writeJsonAtomic } from "#core/json";
-import { exists, harnessPaths, resolveProject, underRoot } from "#core/paths";
-import { withLock } from "#core/lock";
+import { readJson, sha256 } from "#core/json";
+import { harnessPaths, resolveProject, underRoot } from "#core/paths";
 import { scmFor } from "#core/scm";
 import { CREDENTIAL_NAMES, containsSensitiveMaterial } from "#core/untrusted-text";
 import { projectTree } from "#core/project-boundary";
@@ -11,7 +10,9 @@ import { buildWorkspaceGraph } from "#execution/workspace-graph";
 import { resolveOperationCwd } from "#execution/operation-cwd";
 import { UNATTENDED_ENV, assertInspectionAllowed } from "#autonomy/machine";
 import { defaultProbeExecutor, listProbes, runProbe } from "#knowledge/probes";
-import { findingFingerprint, listExplorationFindings, resolveInspectionFinding, upsertInspectionFinding } from "#knowledge/findings-ledger";
+import { findingFingerprint, inspectionRisk, listExplorationFindings, resolveInspectionFinding, upsertInspectionFinding } from "#knowledge/findings-ledger";
+import { nextInspectionId, writeInspection } from "#knowledge/inspection-runs";
+export { inspectionRisk };
 
 /**
  * La inspección del proyecto (I1, 21.7.0): la revisión recurrente que la
@@ -38,7 +39,6 @@ import { findingFingerprint, listExplorationFindings, resolveInspectionFinding, 
  * proyecto quiere comprobar siempre lo declara como validación.
  */
 
-export const INSPECTIONS_FILE = "inspections.json";
 export const CHECK_TIMEOUT_MS = 10 * 60_000;
 const SECRET_SCAN_MAX_BYTES = 512 * 1024;
 const LOCAL_URL = /^https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(?:\/|$)/i;
@@ -58,43 +58,6 @@ const KINDS = Object.freeze({
 });
 const KIND_OF_CATEGORY = Object.freeze({ build: "build", unit: "pruebas", integration: "pruebas", e2e: "pruebas", coverage: "pruebas",
   lint: "calidad", typecheck: "calidad", a11y: "calidad", visual: "calidad", security: "dependencias" });
-
-/**
- * El riesgo de arreglar un hallazgo de la inspección (T1): bajo si su arreglo
- * cambia sólo el repositorio, en la rama de lo desatendido; alto si toca algo
- * vivo, producción o datos, borra, es de seguridad (rotar una credencial es del
- * propietario) o es crítico. Una sola regla para lo que encuentra la capa sin
- * modelo y para lo que registran los exploradores.
- */
-export function inspectionRisk(finding) {
-  if (finding.severity === "critica" || finding.category === "seguridad" || finding.deletes === true) return "high";
-  if (["produccion", "datos", "vivo"].includes(finding.effect ?? finding.fix_effect)) return "high";
-  return "low";
-}
-
-const inspectionsPath = (root) => join(harnessPaths(root).exploration, INSPECTIONS_FILE);
-
-export async function readInspections(root) {
-  const path = inspectionsPath(root);
-  return (await exists(path)) ? (await readJson(path)).runs ?? [] : [];
-}
-
-/** Añade una pasada (`build(runs)`) o cambia la `id` con `patch`, bajo el lock de las inspecciones. */
-export async function writeInspection(root, { build = null, id = null, patch = null }) {
-  return withLock(harnessPaths(root).locks, "inspections", async () => {
-    const runs = await readInspections(root);
-    let run;
-    if (build) { run = build(runs); runs.push(run); } else {
-      const index = runs.findIndex((entry) => entry.id === id);
-      if (index < 0) throw new Error(`INSPECT-RUN-UNKNOWN: no hay pasada de inspección ${id}`);
-      run = runs[index] = { ...runs[index], ...(typeof patch === "function" ? patch(runs[index]) : patch) };
-    }
-    await writeJsonAtomic(inspectionsPath(root), { schema_version: "1.0.0", runs });
-    return run;
-  });
-}
-
-export const nextInspectionId = (runs) => `I-${String(runs.length + 1).padStart(3, "0")}`;
 
 /** Los directorios más altos con el manifiesto de cada ecosistema: uno de un espacio de trabajo cubre a los de dentro. */
 function ecosystemDirectories(root) {

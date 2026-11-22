@@ -4,6 +4,7 @@ import { readJson, sha256 } from "#core/json";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { readProbe, runProbe } from "#knowledge/probes";
 import { appendRun, currentRun, updateRun } from "#knowledge/exploration-runs";
+import { INSPECTION_INITIATIVE } from "#knowledge/inspection-runs";
 import { explorationOutputs } from "#knowledge/exploration-outputs";
 import { reportStatus, writeExplorationReport } from "#knowledge/exploration-report";
 import { AUTHORIZE, addQuestions, linkAuthorization, pendingQuestions, readHumanGate, requireAuthorization } from "#work/human-gate";
@@ -38,7 +39,7 @@ const EXPLORATION_DECLARATIONS = Object.freeze({
   initiativeRelease: "El informe EXPLORACION.md con los hallazgos y la limpieza autorizada hecha y verificada",
 });
 export const EXPLORATION_SCOPE = ".Nilo/exploration";
-function explorerAcceptance(group) {
+export function explorerAcceptance(group) {
   const dimensions = EXPLORATION_GROUPS[group].dimensions;
   const probes = [...new Set(dimensions.flatMap((dimension) => DIMENSIONS[dimension].probes))];
   return [
@@ -71,6 +72,10 @@ export async function startExploration({ project = ".", sessionId } = {}) {
   const root = await resolveProject(project);
   if (await readInitiativeTree(root, EXPLORATION_INITIATIVE)) {
     throw new Error(`EXPLORE-OPEN: la exploración ${EXPLORATION_INITIATIVE} sigue en el plan; termínala antes de abrir otra (nilo next la trabaja)`);
+  }
+  // Sus hallazgos irían a la pasada de la inspección en curso (I2, 21.7.0): una a la vez.
+  if (await readInitiativeTree(root, INSPECTION_INITIATIVE)) {
+    throw new Error(`INSPECT-OPEN: la inspección ${INSPECTION_INITIATIVE} sigue en el plan; termínala antes de abrir la exploración (nilo next la trabaja)`);
   }
   const authority = await requirePlanningAuthority(root, { sessionId, adds: EXPLORATION_INITIATIVE });
   const createdBy = creatorOf(planningActor(authority));

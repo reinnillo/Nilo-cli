@@ -24,6 +24,7 @@ import { clearView, openView, registerView } from "#runtime/view-registry";
 import { configureAutonomy } from "#agents/relay-state";
 import { autonomyStatus, installAutonomy, setInspection, uninstallAutonomy } from "#autonomy/autonomy";
 import { runInspection } from "#knowledge/inspection";
+import { startInspectionExplore } from "#knowledge/inspection-explore";
 import { activateAutonomy, deactivateAutonomy } from "#autonomy/window";
 import { wakeRuns } from "#autonomy/wake-records";
 import { runWake } from "#autonomy/wake";
@@ -253,6 +254,13 @@ Uso:
     registro contra esta maquina. Cada fallo es un hallazgo con huella en .Nilo/exploration/findings: repetido no se
     duplica, arreglado se resuelve, y uno que el propietario descarto no se reabre si no cambia. No gasta tokens. En
     una sesion desatendida se niega con la inspeccion del proyecto apagada (autonomy:inspect:on).
+  nilo inspect:explore --session-id ID [--project PATH]
+    La capa con modelo de la inspeccion, con la sesion del orchestrator: abre la initiative inspeccion-proyecto con
+    un explorer por grupo que pida el alcance (codigo si algo cambio; el grupo de cada dimension que marco la capa
+    sin modelo), cuyo brief lleva solo lo que cambio desde la linea base (el HEAD de la ultima pasada terminada) y lo
+    que marco nilo inspect, y la unit que lo convierte en trabajo (inspect:triage). Sin cambios y con la capa sin
+    modelo limpia no lanza nada; la primera vez, sin nada marcado, solo fija la linea base. Se niega con la
+    exploracion o otra inspeccion en el plan, y en una sesion desatendida con la inspeccion del proyecto apagada.
   nilo explore:probe [--project PATH]
     El catalogo de sondas de la exploracion: cada tipo, que responde, sus parametros y en que plataforma corre.
   nilo explore:probe --type TYPE [--param NOMBRE=VALOR] [--host ALIAS] [--project PATH]
@@ -1366,6 +1374,7 @@ export async function runCli(args) {
     return;
   }
   if (command === "inspect") { printJson(await runInspection({ project: options.project })); return; }
+  if (command === "inspect:explore") { printJson(await startInspectionExplore({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "explore:findings") { printJson({ findings: await listExplorationFindings(await resolveProject(options.project)) }); return; }
   if (command === "explore:probe") {
     printJson(options.type === undefined ? { types: probeCatalog() }
