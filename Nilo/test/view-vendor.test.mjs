@@ -28,7 +28,7 @@ test("el manifiesto describe cada librería y lo que viaja casa con él", async 
   const libraries = await vendorManifest();
   assert.ok(libraries.length > 0);
   for (const library of libraries) {
-    for (const field of ["name", "version", "license", "license_url", "file", "sha256"]) assert.ok(library[field], `${library.file}: ${field}`);
+    for (const field of ["name", "version", "license", "license_url", "license_header", "file", "sha256"]) assert.ok(library[field], `${library.file}: ${field}`);
   }
   assert.deepEqual(await vendorProblems(VENDOR_DIRECTORY, { packed: await allPacked(VENDOR_DIRECTORY) }), []);
 });
@@ -39,7 +39,7 @@ test("un fichero alterado, sin su licencia, sin declarar o fuera del tarball es 
   const altered = join(directory, first.file);
   await writeFile(altered, `${await readFile(altered, "utf8")}\n// cambiado`);
   const stripped = join(directory, second.file);
-  await writeFile(stripped, (await readFile(stripped, "utf8")).replaceAll(second.license_url, "otra-licencia"));
+  await writeFile(stripped, (await readFile(stripped, "utf8")).replaceAll(second.license_header, "otra-licencia"));
   await writeFile(join(directory, "intruso.js"), "window.x = 1;");
   const packed = await allPacked(directory);
   packed.delete("LICENSES.md");

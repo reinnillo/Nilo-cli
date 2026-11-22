@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { resolveProject } from "#core/paths";
 import { projectActivity } from "#view/activity";
-import { renderShell, uiBundle } from "#view/bundle";
+import { renderShell, sceneModule, uiBundle } from "#view/bundle";
 import { niloFiles, readNiloFile } from "#view/files";
 import { startLive } from "#view/live";
 import { projectView } from "#view/project-view";
@@ -68,6 +68,11 @@ export function viewHandler(root, { routes = {} } = {}) {
       // Las librerías de terceros: sólo las del manifiesto, comprobadas contra su sha256 (R1, 22.3.0).
       if (url.pathname.startsWith("/vendor/")) {
         const content = await vendorFile(url.pathname.slice("/vendor/".length));
+        return content === null ? sendJson(response, 404, { error: { code: "VIEW-NOT-FOUND" } }) : send(response, 200, "js", content);
+      }
+      // Los módulos de las escenas 3D (R1, 22.4.0): sólo los de la lista, desde el mismo origen.
+      if (url.pathname.startsWith("/scene/")) {
+        const content = await sceneModule(url.pathname.slice("/scene/".length));
         return content === null ? sendJson(response, 404, { error: { code: "VIEW-NOT-FOUND" } }) : send(response, 200, "js", content);
       }
       if (url.pathname === "/api/view") return sendJson(response, 200, await projectView(root));

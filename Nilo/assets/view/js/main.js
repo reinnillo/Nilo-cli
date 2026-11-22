@@ -130,6 +130,8 @@ function render({ changed = [] } = {}) {
   else motion.flash(changedNodes(fresh, changed));
   mountedRoute = current.id;
   view.settled?.(main, context(), { fresh, entered });
+  // Las escenas 3D (R1, 22.4.0): se montan, actualizan o liberan según lo que quedó en la página.
+  scene3d.sync(app, context());
   syncTimebar();
 }
 

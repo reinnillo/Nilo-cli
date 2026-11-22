@@ -14,7 +14,7 @@ const ASSETS = fileURLToPath(new URL("../../assets/view/", import.meta.url));
 
 export const UI_STYLES = Object.freeze(["tokens.css", "base.css", "components.css", "views.css"]);
 export const UI_SCRIPTS = Object.freeze(["format.js", "dom.js", "patch.js", "motion.js", "micro.js", "depth.js", "source.js", "views/now.js", "views/work.js", "views/agents.js",
-  "views/observatory.js", "views/activity.js", "views/decisions.js", "views/files.js", "palette.js", "timeline.js", "main.js"]);
+  "views/observatory.js", "views/activity.js", "views/decisions.js", "views/files.js", "palette.js", "timeline.js", "scene3d.js", "main.js"]);
 
 /**
  * Las librerías de `assets/view/vendor/` que carga la página, en orden, antes
@@ -22,6 +22,19 @@ export const UI_SCRIPTS = Object.freeze(["format.js", "dom.js", "patch.js", "mot
  * en `/vendor/` desde su propio origen y `--export` las incrusta.
  */
 export const UI_VENDOR = Object.freeze(["gsap.min.js", "Flip.min.js", "ScrollTrigger.min.js"]);
+
+/**
+ * Los módulos ES de las escenas 3D (R1, 22.4.0), en `assets/view/scene/`. No van
+ * en el bundle: `nilo view` los sirve en `/scene/` y la página los carga con
+ * `import()` sólo al abrir una escena, junto con Three desde `/vendor/`. La
+ * copia de `--export` no los lleva: va en 2D y lo dice.
+ */
+export const UI_SCENE = Object.freeze(["index.js", "stage.js", "layouts.js", "scenes.js"]);
+
+/** El código de un módulo de escena, o `null` si no es uno de `UI_SCENE`. */
+export async function sceneModule(name) {
+  return UI_SCENE.includes(name) ? readFile(`${ASSETS}scene/${name}`, "utf8") : null;
+}
 
 async function concatenated(directory, names) {
   const parts = [];

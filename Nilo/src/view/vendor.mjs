@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
  * Las librerías de navegador de terceros (R1, 22.3.0). Viajan como ficheros en
  * `assets/view/vendor/`, no como dependencias npm: Nilo no tiene dependencias en
  * ejecución y el navegador no lee `node_modules`. `manifest.json` es la única
- * fuente de lo que hay: nombre, versión, licencia, fichero y sha256. El servidor
+ * fuente de lo que hay: nombre, versión, licencia, el texto que su cabecera de
+ * licencia conserva (`license_header`), fichero y sha256. El servidor
  * sólo sirve lo que está en el manifiesto, cada carga comprueba su sha256 y
  * `verify:package` comprueba lo mismo sobre lo que va en el tarball.
  */
@@ -43,7 +44,7 @@ export async function vendorProblems(directory = VENDOR_DIRECTORY, { packed = nu
       continue;
     }
     if (sha256(content) !== library.sha256) problems.push(`VENDOR-SHA-MISMATCH: ${library.file}`);
-    if (!content.subarray(0, 1024).toString("utf8").includes(library.license_url)) problems.push(`VENDOR-LICENSE-HEADER: ${library.file}`);
+    if (!content.subarray(0, 1024).toString("utf8").includes(library.license_header)) problems.push(`VENDOR-LICENSE-HEADER: ${library.file}`);
     if (packed && !packed.has(library.file)) problems.push(`VENDOR-NOT-PACKED: ${library.file}`);
   }
   for (const name of NOT_LIBRARIES) if (packed && !packed.has(name)) problems.push(`VENDOR-NOT-PACKED: ${name}`);
