@@ -50,6 +50,13 @@ class FakeElement {
     this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
     this.parentNode = null;
   }
+  /** Sólo los selectores de atributo por palabra, `[name~="value"]`, que es lo que usa la vista. */
+  closest(selector) {
+    const [, name, word] = /^\[([\w-]+)~="([^"]*)"\]$/.exec(selector) ?? [];
+    if (!name) throw new Error(`selector no soportado por el DOM falso: ${selector}`);
+    for (let at = this; at; at = at.parentNode) if ((at.getAttribute?.(name) ?? "").split(/\s+/).includes(word)) return at;
+    return null;
+  }
   contains(node) { for (let at = node; at; at = at.parentNode) if (at === this) return true; return false; }
   get outerHTML() {
     const attributes = this.attributeList.map(({ name, value }) => (value === "" ? ` ${name}` : ` ${name}="${value}"`)).join("");

@@ -71,3 +71,6 @@ function patchChildren(container, html) {
   for (const node of fresh) applyGeometry(node);
   return fresh;
 }
+
+/** De lo que entró al repintar, lo que vive en alguna de las secciones `changed` (su `data-section`): lo que destella. */
+const changedNodes = (fresh, changed) => fresh.filter((node) => changed.some((section) => node.closest(`[data-section~="${section}"]`)));

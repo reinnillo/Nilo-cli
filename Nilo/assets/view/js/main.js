@@ -65,7 +65,8 @@ function shell() {
       </div>
       <nav class="tabs" aria-label="Secciones">${ROUTES.map((entry, index) => {
         const mark = marks[entry.id];
-        return `<a class="tab" href="#/${entry.id}" ${entry.id === current.id ? 'aria-current="page"' : ""} title="${esc(entry.label)} (${index + 1})">${icon(entry.icon)}${esc(entry.label)}${mark ? `<span class="badge tone-${mark.tone}">${mark.value}</span>` : ""}</a>`;
+        const here = entry.id === current.id;
+        return `<a class="tab" href="#/${entry.id}" ${here ? 'aria-current="page"' : ""} title="${esc(entry.label)} (${index + 1})">${icon(entry.icon)}${esc(entry.label)}${mark ? `<span class="badge tone-${mark.tone}">${mark.value}</span>` : ""}${here ? '<span class="tab-indicator" data-flip-id="tab-indicator" aria-hidden="true"></span>' : ""}</a>`;
       }).join("")}</nav>
     </div></header>
     <main id="main" data-key="main" tabindex="-1"></main>`;
@@ -89,7 +90,10 @@ function render({ changed = [] } = {}) {
   }
   const open = new Set($$("details[data-key][open]").map((node) => node.dataset.key));
   const closed = new Set($$("details[data-key]:not([open])").map((node) => node.dataset.key));
+  // El indicador de la pestaña viaja de la anterior a la nueva (M2, 22.3.0).
+  const indicator = motion.capture($(".tab-indicator"));
   patchChildren(app, shell());
+  if (mountedRoute !== route().id) motion.flip(indicator, { targets: $(".tab-indicator") });
   app.removeAttribute("aria-busy");
   const current = route();
   const view = current.view();
@@ -102,7 +106,9 @@ function render({ changed = [] } = {}) {
     if (closed.has(node.dataset.key)) node.open = false;
   }
   if (!entered && searchTerm()) view.search?.(main, searchTerm());
-  for (const section of changed) for (const node of fresh.flatMap((root) => within(`[data-section~="${section}"]`, root))) node.classList.add("flash");
+  // Al cambiar de vista, su contenido entra escalonado; en vivo, destella sólo lo que entró en una sección que cambió (M2, 22.3.0).
+  if (entered) motion.enter([...main.children], { stagger: true });
+  else motion.flash(changedNodes(fresh, changed));
   mountedRoute = current.id;
   view.settled?.(main, context(), { fresh, entered });
 }

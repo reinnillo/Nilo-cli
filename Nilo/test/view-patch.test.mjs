@@ -87,3 +87,24 @@ test("main.js repinta por sección: ya no reemplaza la vista entera ni recompone
   const views = await Promise.all(["activity", "work", "files", "observatory"].map((name) => readFile(new URL(`../assets/view/js/views/${name}.js`, import.meta.url), "utf8")));
   for (const view of views) assert.doesNotMatch(view, /addEventListener|mount\(/, "los manejadores van delegados en main.js");
 });
+
+test("en vivo destella sólo lo que entró dentro de una sección que cambió (M2, 22.3.0)", async () => {
+  const { reconcile: raw, changedNodes } = await loadScripts(["patch.js"], ["reconcile", "changedNodes"]);
+  const main = h("main", {});
+  raw(main, page());
+  const fresh = raw(main, page({ agents: "5 agentes", events: ["z", "a", "b"], filters: 9 }));
+  const flashed = [...changedNodes(fresh, ["agents", "activity"])];
+  assert.deepEqual(flashed.map((node) => node.outerHTML), ['<section data-section="agents"><p>5 agentes</p></section>'],
+    "ni los filtros ni la lista, que no son de esas secciones");
+  assert.deepEqual([...changedNodes(fresh, [])], [], "sin secciones cambiadas no destella nada");
+});
+
+test("la vista anima por la capa de movimiento: el indicador de pestaña viaja con Flip y ya no hay destello CSS (M2, 22.3.0)", async () => {
+  const main = await readFile(new URL("../assets/view/js/main.js", import.meta.url), "utf8");
+  assert.match(main, /motion\.flip\(indicator/);
+  assert.match(main, /motion\.flash\(changedNodes\(fresh, changed\)\)/);
+  const styles = await Promise.all(["base.css", "components.css"].map((name) => readFile(new URL(`../assets/view/styles/${name}`, import.meta.url), "utf8")));
+  for (const css of styles) assert.doesNotMatch(css, /\.flash\b|@keyframes flash/);
+  const activity = await readFile(new URL("../assets/view/js/views/activity.js", import.meta.url), "utf8");
+  assert.doesNotMatch(activity, /seenEvents|flash/, "lo que llega lo marca el repintado, no la vista");
+});

@@ -53,7 +53,9 @@ h1, h2, h3, h4 { line-height: 1.25; margin: 0; }
   padding: 9px 12px 10px; border-bottom: 2px solid transparent; color: var(--text-2); font-weight: 550; font-size: 14px;
 }
 .tab:hover { color: var(--text); text-decoration: none; }
-.tab[aria-current="page"] { color: var(--text); border-bottom-color: var(--accent); }
+.tab[aria-current="page"] { color: var(--text); }
+.tab { position: relative; }
+.tab-indicator { position: absolute; left: 8px; right: 8px; bottom: -2px; height: 2px; border-radius: 2px; background: var(--accent); }
 .tab .badge { margin-left: 2px; }
 
 main { max-width: 1280px; margin: 0 auto; padding: 20px var(--gutter) 64px; }
@@ -68,7 +70,6 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px var(--gutter) 64px; }
   70% { box-shadow: 0 0 0 7px transparent; }
   100% { box-shadow: 0 0 0 0 transparent; }
 }
-@keyframes flash { from { background: var(--accent-soft); } to { background: transparent; } }
 @keyframes stripes { to { background-position: 28px 0; } }
 
 @media (prefers-reduced-motion: reduce) {
