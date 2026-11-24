@@ -1,5 +1,23 @@
 # Notas de release
 
+## 22.7.0
+
+La autonomía se propone y se instala sola, con un horario diario en la zona del propietario, que sólo mira el estado y
+la apaga. Esta release publica también 22.4.1 y 22.5.0, que no se publicaron por separado.
+
+- **Horario diario en tu zona.** `nilo autonomy:on --daily 01:00 09:00 --zone America/Panama`: trabaja cada día en esas
+  horas de tu zona, aunque la máquina viva en UTC; uno que cruza la medianoche es del día en que empieza y los
+  cambios de hora se respetan. La forma de una sola vez sigue, ahora también con `--zone`. `off` suspende el horario
+  hasta que lo reactives. `autonomy-window.json` pasa a 2.0.0 (`kind: daily|once`, `zone`); el de antes se lee como una
+  sola vez. `machine.json` guarda tu zona (`owner_zone`) y `status` da las horas en tu zona y en la de la máquina.
+- **`nilo autonomy:setup`.** Todo lo de la máquina en un paso: el tipo detectado (o el que digas), la cuenta de la
+  sesión (`:default`, comprobada antes de instalar nada), el registro, el timer con su prueba y el horario. Si la cuenta
+  no tiene CLI o sesión, o la prueba del timer falla, se detiene. Se niega en una sesión desatendida.
+- **Nilo la propone.** `next` trae `autonomy_offer` una vez a la sesión del propietario en una máquina sin autonomía y
+  con trabajo pendiente; la sesión la pregunta y, con tu respuesta, corre `setup` o `nilo autonomy:offer
+  --decline|--later` (un no no se repite; «más tarde», a los 7 días). Leer `next` no la consume.
+- La guía `autonomy`, el README y las instrucciones del orchestrator lo cuentan desde lo que vive el propietario.
+
 ## 22.5.0
 
 Perfiles de modelos, roles en la otra CLI, resultados por perfil y una sola admisión.

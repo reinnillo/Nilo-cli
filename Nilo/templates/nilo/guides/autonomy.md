@@ -2,51 +2,65 @@
 
 Nilo puede despertar solo, sin que nadie abra una sesión: un timer del sistema corre `nilo wake`, que decide sin
 gastar tokens si hay trabajo y, si lo hay, abre una **sesión desatendida** del orchestrator con la cuenta de IA de
-ese proyecto. Sólo trabaja en el periodo que el propietario activa, en una rama propia y sin publicar nada.
+ese proyecto. Sólo trabaja en el horario del propietario, en una rama propia y sin publicar nada. El propietario no
+escribe comandos: Nilo se la propone, él responde, y después sólo mira el estado y la apaga.
 
-## Instalar el timer en cada máquina
+## Lo que vive el propietario
 
-Una vez por proyecto, desde el proyecto:
+1. **Nilo se la propone.** En una máquina sin autonomía y con trabajo pendiente, `next` trae `autonomy_offer` una vez:
+   lo que hace y lo que no, el tipo de máquina que detectó y la cuenta que usaría. La sesión se lo pregunta con su
+   herramienta de preguntas: sí o no, de qué hora a qué hora cada día, en qué zona horaria vive y si el tipo es
+   correcto.
+2. **Responde, y nada más.** Con un sí, la sesión corre `nilo autonomy:setup` y le cuenta el resumen: cuándo trabaja
+   en su hora y en la del servidor. Con un no, no se vuelve a proponer en ese proyecto; con «más tarde», a los 7
+   días. Él no escribe ningún comando.
+3. **Después sólo mira y apaga.** `nilo autonomy:status` dice qué hace (el horario en su zona y en la de la
+   máquina, cada proyecto, la última sesión desatendida con su final, la prueba del timer). `nilo autonomy:off` la
+   apaga: el horario queda suspendido hasta que pida reactivarla, y entonces la sesión corre `nilo autonomy:on`.
 
-- `nilo autonomy:install --type server --account claude:cuenta-a --token-created 2026-11-20`
-  - `--type`: `server` (siempre encendido) o `pc` (sólo trabaja inactiva y enchufada; inactiva es sin uso desde hace
-    15 minutos, `idle_minutes` en el registro).
-  - `--account PROVEEDOR:CUENTA`: la cuenta con que se abre la sesión de ese proyecto (`claude:…` o `codex:…`).
-    `codex:default` o `claude:default` es la que la CLI tenga iniciada en la máquina.
-  - `--token-created`: el día en que generaste el token de la cuenta, para avisarte antes de que caduque.
-- Escribe el timer del sistema: un timer de usuario de systemd con `Persistent=true` en Linux (un tick perdido con la
-  máquina apagada corre al encenderla), una tarea del Programador de tareas en Windows y un agente de launchd en
-  macOS. Corre cada 15 minutos (`interval_minutes`). Reinstalar no duplica nada.
-- El timer corre con el entorno mínimo del sistema, así que lleva el `PATH` con que instalaste: instala desde una
-  terminal donde la CLI de la cuenta (`claude`, `codex`), `nilo` y `git` funcionen. Reinstalar lo actualiza; sólo se
-  copia el `PATH`, nunca otras variables. `NILO_HOME/autonomy.env` sigue mandando por encima si quieres otro.
-- En Linux, Nilo deja activo el linger de tu usuario (sin él, el timer de usuario no corre sin una sesión iniciada).
-  Si el sistema no le deja activarlo, `install` falla con `AUTONOMY-LINGER` y el único comando que lo arregla:
-  `sudo loginctl enable-linger <usuario>`.
-- **Install prueba la instalación a través del propio timer.** Arranca su unidad hermana (`nilo wake --probe`, con
-  el mismo entorno y el mismo ejecutable): comprueba que la CLI de cada cuenta registrada y `nilo` se encuentran y
-  que lo que lanza sobrevive al final de `wake`. Si algo falla, `install` termina en `probe-failed` con cada
-  comprobación y su motivo, y el timer queda instalado para que lo corrijas. `autonomy:status` y `nilo doctor`
-  muestran la última prueba; `nilo doctor --probe` la repite.
-- El registro vive en `NILO_HOME/machine.json` (por defecto `~/.nilo`): el tipo de máquina, los proyectos y la cuenta
-  de cada uno, por nombre. El agente no puede escribir ahí.
-- `nilo autonomy:status` dice qué hay: proyectos, cuentas, timer (con el linger en Linux), la última prueba, el
-  periodo, la caducidad de cada token y, por proyecto, la sesión desatendida en curso o la última con su final y su
-  duración. `nilo autonomy:uninstall` quita el proyecto; sin proyectos, quita el timer y el registro.
+## El horario
 
-**Instalar no activa nada.** Hasta que el propietario activa un periodo, `wake` no lanza.
-
-## Activar por un periodo y apagar
-
-- `nilo autonomy:on 2026-11-22 22:00 2026-11-23 07:00`: día y hora de inicio y de final, en hora local de la
-  máquina. Los cuatro son obligatorios: sin final no se activa, para que olvidar apagarla no gaste el cupo. Responde
-  con el periodo que entendió, su zona y su duración (un servidor suele estar en UTC: míralo). Un inicio pasado activa
-  ya; un `on` nuevo reemplaza al anterior.
-- `nilo autonomy:off`: la apaga en el acto. La sesión desatendida en curso termina en el siguiente latido de su
-  supervisor.
-- Ni `on` ni `off` se pueden ejecutar desde una sesión desatendida: lo desatendido no alarga su propio periodo.
+- Un horario diario en la zona del propietario: `nilo autonomy:on --daily 01:00 09:00 --zone America/Panama`. La
+  máquina puede vivir en UTC: no hay que convertir ni reactivarlo cada noche. Uno que cruza la medianoche (de 22:00 a
+  07:00) es del día en que empieza. Una hora que un cambio de horario se salta se corre lo que dura el salto; una que
+  se repite cuenta una vez.
+- O una sola vez: `nilo autonomy:on 2026-11-22 22:00 2026-11-23 07:00 [--zone ZONA]`. Siempre con final: olvidar el
+  `off` no gasta el cupo.
+- La zona es la que se pasa, la del propietario guardada en la máquina (`owner_zone` en `NILO_HOME/machine.json`) o
+  la de la máquina, y la respuesta dice cuál tomó. Un `on` nuevo reemplaza al anterior y reactiva uno suspendido.
+- `off` cierra la ocurrencia en curso; la sesión desatendida termina en el siguiente latido de su supervisor.
+- Ni `on`, ni `off`, ni `setup` se ejecutan desde una sesión desatendida.
 - `NILO_WAKE_DISABLED=1` en el entorno del timer o en `NILO_HOME/autonomy.env` es el apagado de administrador: manda
   sobre todo lo demás.
+
+## Para el agente: setup e install
+
+- `nilo autonomy:setup --daily HH:MM HH:MM --zone ZONA [--type server|pc] [--account PROVEEDOR:CUENTA]` hace todo lo
+  de la máquina en un paso, idempotente:
+  - el tipo, el dado o el detectado (Windows y macOS son `pc`; un Linux con batería o sesión gráfica es `pc`, si no
+    `server`). Una `pc` sólo trabaja inactiva (15 minutos sin uso, `idle_minutes`) y enchufada;
+  - la cuenta, la dada o `<proveedor de la sesión>:default` (la sesión ya iniciada de su CLI). Antes de instalar
+    nada comprueba que su CLI se encuentra con el PATH de la terminal y, si la CLI lo dice sin gastar modelo, que
+    tiene sesión; si no, se detiene;
+  - el registro y el timer (`autonomy:install`), con su PATH, su linger y su prueba; si la prueba falla, se detiene
+    sin activar el horario;
+  - el horario, con la zona del propietario.
+- `nilo autonomy:install --type server --account claude:cuenta-a --token-created 2026-11-20` es la pieza que `setup`
+  compone, para casos avanzados (otra cuenta con su token, `--token-created` para avisar antes de que caduque). Escribe
+  el timer del sistema: un timer de usuario de systemd con `Persistent=true` en Linux, una tarea del Programador de
+  tareas en Windows y un agente de launchd en macOS, cada 15 minutos (`interval_minutes`). Reinstalar no duplica nada.
+- El timer corre con el entorno mínimo del sistema, así que lleva el `PATH` con que se instaló: instala desde una
+  terminal donde la CLI de la cuenta (`claude`, `codex`), `nilo` y `git` funcionen. Sólo se copia el `PATH`, nunca
+  otras variables. `NILO_HOME/autonomy.env` sigue mandando por encima si quieres otro.
+- En Linux, Nilo deja activo el linger del usuario (sin él, el timer de usuario no corre sin una sesión iniciada). Si
+  el sistema no le deja, falla con `AUTONOMY-LINGER` y el único comando que lo arregla: `sudo loginctl enable-linger
+  <usuario>`.
+- **La instalación se prueba a través del propio timer.** Su unidad hermana (`nilo wake --probe`, mismo entorno y
+  ejecutable) comprueba que la CLI de cada cuenta y `nilo` se encuentran y que lo que lanza sobrevive al final de
+  `wake`. Si algo falla, `install` termina en `probe-failed` con cada comprobación y su motivo. `autonomy:status` y
+  `nilo doctor` muestran la última prueba; `nilo doctor --probe` la repite.
+- El registro vive en `NILO_HOME/machine.json` (por defecto `~/.nilo`). El agente no puede escribir ahí más que por
+  estos comandos. `nilo autonomy:uninstall` quita el proyecto; sin proyectos, quita el timer y el registro.
 
 ## Cuentas y tokens
 

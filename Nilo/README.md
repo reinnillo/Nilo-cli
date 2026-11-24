@@ -30,7 +30,12 @@ declara cómo se despliega (`nilo deploy:config --command TEXT`, autorizado una 
 proyecto), `next` propone `nilo deploy`: nunca se despliega antes del juicio, y un despliegue que falla deja lo
 aprobado pendiente con su salida en el registro del bloque.
 
-## Despierta solo, en el periodo que el propietario activa
+## Despierta solo, en el horario del propietario
+
+Nilo puede trabajar sin nadie delante. En una máquina sin autonomía y con trabajo pendiente, la sesión se la propone al
+propietario una vez (`autonomy_offer` de `next`): él responde sí o no, su horario diario y su zona horaria, y la sesión
+lo deja todo listo con `nilo autonomy:setup` (tipo de máquina detectado, la cuenta ya iniciada de su CLI, el timer con
+su PATH, su linger y su prueba, y el horario). Después sólo le quedan `nilo autonomy:status` y `nilo autonomy:off`.
 
 Nilo ya no depende de que alguien abra una sesión. En cada máquina (un servidor siempre encendido o una PC), un timer
 del sistema corre `nilo wake` cada pocos minutos: sin llamar a ningún modelo decide si hay trabajo y, si lo hay, abre
@@ -39,9 +44,8 @@ como un run externo. `nilo autonomy:install --type server|pc --account claude:cu
 `NILO_HOME/machine.json` y escribe el timer (systemd con `Persistent=true`, el Programador de tareas, launchd); los
 tokens los pone el propietario en el fichero de cada cuenta y Nilo no los guarda.
 
-Instalar no activa nada. El propietario la activa por un único periodo con final, `nilo autonomy:on 2026-11-22 22:00
-2026-11-23 07:00`, y la apaga cuando quiere con `nilo autonomy:off`: así no se queda sin cupo sin saberlo. Fuera del
-periodo, con él presente, con la sesión de otro al mando, con la cuenta agotada o, en una PC, en uso o con batería,
+El horario es diario y en la zona del propietario (`nilo autonomy:on --daily 01:00 09:00 --zone America/Panama`), o
+una sola vez, siempre con final; `nilo autonomy:off` lo suspende hasta que lo reactive. Fuera del horario, con él presente, con la sesión de otro al mando, con la cuenta agotada o, en una PC, en uso o con batería,
 `wake` no lanza, y cada despertar queda registrado con su motivo (`nilo wake:runs`). Entre proyectos va primero el
 trabajo de más prioridad (`nilo initiative:priority`, la misma regla que sigue `next`), una sesión por cuenta.
 
