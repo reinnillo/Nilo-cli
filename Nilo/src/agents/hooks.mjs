@@ -9,6 +9,7 @@ import { CODEX_SETTINGS, codexSettingValues, codexWrites, hasNiloSettings, withC
 import { DELEGATE_ROLE_IDS, EXTERNAL_ENV, RETIRED_ROLE_IDS, providerRoleProfile } from "#agents/roles";
 import { nativeProfilesPlan, removeNativeProfiles, syncNativeProfiles } from "#agents/native-profiles";
 import { MEMORY_DIRECTORY, MEMORY_INDEX } from "#knowledge/memory";
+import { projectModelProfile } from "#agents/model-profile";
 import { REMOTE_SHELL_DENY } from "#autonomy/machine";
 
 
@@ -224,10 +225,11 @@ function integrationEnv() {
  * El modelo de la sesión principal (M2, 14.0.0). El orchestrator *es* la sesión
  * principal, así que su modelo era el que tuviera el propietario configurado: la
  * matriz declaraba uno que nadie aplicaba. Sale del perfil del orchestrator, la
- * misma fuente que el resto de roles. `effortLevel` no admite `max`.
+ * misma fuente que el resto de roles: el perfil del proyecto (P2, 22.5.0).
+ * `effortLevel` no admite `max`, y la validación del perfil no lo deja pedir.
  */
-export function sessionModelSettings() {
-  const profile = providerRoleProfile("claude", "orchestrator");
+export function sessionModelSettings({ profile: modelProfile, overrides } = {}) {
+  const profile = providerRoleProfile("claude", "orchestrator", { ...(modelProfile ? { profile: modelProfile } : {}), overrides });
   return { model: profile.model, effortLevel: profile.thinking };
 }
 
@@ -246,7 +248,7 @@ export function memorySettings(root) {
  * plana: las de primer nivel con su nombre y las de `env` como `env.<clave>`.
  */
 const ENV_PREFIX = "env.";
-const claudeWrites = (root) => ({ ...sessionModelSettings(), ...memorySettings(root),
+const claudeWrites = (root, modelProfile) => ({ ...sessionModelSettings(modelProfile), ...memorySettings(root),
   ...Object.fromEntries(Object.entries(integrationEnv()).map(([key, value]) => [`${ENV_PREFIX}${key}`, value])) });
 
 const claudeValues = (document, keys) => Object.fromEntries(keys.map((key) => [key,
@@ -324,9 +326,9 @@ function savedSettings(document) {
  * primera escritura de la integración —la que hace `upgrade`— lo deja guardado.
  * Después esa regla no se usa: manda lo registrado.
  */
-export function seededIntegrationRecord(record, { local, codexConfig, root }) {
+export function seededIntegrationRecord(record, { local, codexConfig, root, modelProfile }) {
   if (!record || record.written) return record;
-  const claude = claudeWrites(root);
+  const claude = claudeWrites(root, modelProfile);
   const codex = codexWrites();
   const current = { claude: claudeValues(local, Object.keys(claude)), codex: codexSettingValues(codexConfig ?? "", Object.keys(codex)) };
   const kept = (writes, values) => Object.fromEntries(Object.entries(writes).filter(([key, value]) => values[key] === value));
@@ -568,9 +570,10 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   const shared = await readOptional(paths.shared);
   const codexText = (await readText(paths.codexConfig)) ?? "";
   // De quién es cada clave con valor lo dice el registro de lo que Nilo escribió (A1, 22.4.1).
-  const record = seededIntegrationRecord(await readOptional(paths.record), { local, codexConfig: codexText, root });
+  const modelProfile = await projectModelProfile(root);
+  const record = seededIntegrationRecord(await readOptional(paths.record), { local, codexConfig: codexText, root, modelProfile });
   const written = { claude: record?.written?.claude ?? {}, codex: record?.written?.codex ?? {} };
-  const writes = { claude: claudeWrites(root), codex: codexWrites() };
+  const writes = { claude: claudeWrites(root, modelProfile), codex: codexWrites() };
   const saved = savedSettings(await readOptional(paths.previousSession));
   const claudeKeys = managedKeys(writes.claude, written.claude);
   const codexKeys = managedKeys(writes.codex, written.codex);
@@ -618,7 +621,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     permissions: { rule: NILO_RULE, deny: [...REMOTE_SHELL_DENY] },
     preserved_hooks: Object.fromEntries(events.map(({ event }) => [event, (base.hooks?.[event] ?? []).length])),
     statusline: { replaced: Boolean(previous), restore: "nilo agents:integration --remove --apply" },
-    session: { ...sessionModelSettings(), replaced: replaced(Object.keys(sessionModelSettings())) },
+    session: { ...sessionModelSettings(modelProfile), profile: modelProfile.profile, replaced: replaced(Object.keys(sessionModelSettings(modelProfile))) },
     memory: { directory: MEMORY_DIRECTORY, index: `${MEMORY_DIRECTORY}/${MEMORY_INDEX}`, replaced: replaced(Object.keys(memorySettings(root))) },
     codex: { hooks: ".codex/hooks.json", config: ".codex/config.toml",
       events: codexEvents.map(({ event, matcher }) => (matcher ? { event, matcher } : { event })),
@@ -669,7 +672,8 @@ export async function removeAgentIntegration({ project = ".", apply = false } = 
   const mcp = mcpWithoutNilo(await readOptional(paths.mcp));
   const codexHooks = await readOptional(paths.codexHooks);
   const codexConfig = await readText(paths.codexConfig);
-  const record = seededIntegrationRecord(await readOptional(paths.record), { local: local ?? {}, codexConfig, root });
+  const modelProfile = await projectModelProfile(root);
+  const record = seededIntegrationRecord(await readOptional(paths.record), { local: local ?? {}, codexConfig, root, modelProfile });
   const written = { claude: record?.written?.claude ?? {}, codex: record?.written?.codex ?? {} };
   const result = { status: apply ? "removed" : "preview", settings: ".claude/settings.local.json",
     statusline_restored: Boolean(previous?.statusLine), mcp_server_removed: Boolean(mcp),
@@ -688,7 +692,7 @@ export async function removeAgentIntegration({ project = ".", apply = false } = 
     if (cleaned.text) await writeFile(paths.codexConfig, cleaned.text, "utf8"); else await rm(paths.codexConfig, { force: true });
   }
   if (local) {
-    const keys = managedKeys(claudeWrites(root), written.claude);
+    const keys = managedKeys(claudeWrites(root, modelProfile), written.claude);
     const cleaned = withClaudeValues(withoutNiloEntries(local),
       removedSettings({ current: claudeValues(local, keys), written: written.claude, saved: saved.claude }));
     if (previous?.statusLine) cleaned.statusLine = previous.statusLine;

@@ -131,7 +131,7 @@ test("la integración fija la sesión principal en el modelo y el esfuerzo del o
   // Con uno propio, sync lo reemplaza, un segundo sync no pierde el guardado y --remove lo devuelve.
   await writeFile(path, JSON.stringify({ model: "sonnet", effortLevel: "low", theme: "dark" }), "utf8");
   const applied = await syncAgentIntegration({ project: data.root, apply: true });
-  assert.deepEqual(applied.session, { model: "opus", effortLevel: "high", replaced: true });
+  assert.deepEqual(applied.session, { model: "opus", effortLevel: "high", profile: "equilibrado", replaced: true }, "el perfil de donde sale (P2, 22.5.0)");
   await syncAgentIntegration({ project: data.root, apply: true });
   assert.deepEqual([(await read()).model, (await read()).effortLevel, (await read()).theme], ["opus", "high", "dark"]);
   await removeAgentIntegration({ project: data.root, apply: true });

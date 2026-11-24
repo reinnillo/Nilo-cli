@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { gitResult } from "#core/git";
 import { resolveProject } from "#core/paths";
 import { scmProviderName } from "#core/scm";
-import { EXTERNAL_AGENTS, detachNilo, runCli, runnerOf, superviseProcess } from "#agents/external-agents";
+import { EXTERNAL_AGENTS, detachNilo, profileLaunch, runCli, runnerOf, superviseProcess } from "#agents/external-agents";
+import { projectRoleProfile } from "#agents/model-profile";
 import { HEARTBEAT_MS } from "#agents/external-runs";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
 import { recordProviderEnding } from "#agents/external-providers";
@@ -86,9 +87,9 @@ export const UNATTENDED_DENY = Object.freeze([
 
 /** La línea del host sin interfaz por proveedor: la de la CLI de su catálogo, con la cuenta que trae el entorno. */
 const HEADLESS = Object.freeze({
-  claude: ({ hostSession, budget, settings }) => ["-p", "--output-format", "json", "--permission-mode", "acceptEdits", "--session-id", hostSession,
-    "--settings", settings, ...(budget ? ["--max-budget-usd", String(budget)] : [])],
-  codex: () => ["exec", "--skip-git-repo-check", "--color", "never", "--json", "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=false", "-"],
+  claude: ({ hostSession, budget, settings, model }) => ["-p", "--output-format", "json", "--permission-mode", "acceptEdits", "--session-id", hostSession,
+    "--settings", settings, ...model, ...(budget ? ["--max-budget-usd", String(budget)] : [])],
+  codex: ({ model }) => ["exec", "--skip-git-repo-check", "--color", "never", "--json", "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=false", ...model, "-"],
 });
 
 /** La rama de lo desatendido: `nilo/auto/<initiative>`, o `nilo/auto/general` si el paso no es de una initiative. */
@@ -134,14 +135,18 @@ export async function launchUnattended({ root, account, step = null, motive = "w
   await mkdir(directory, { recursive: true });
   const hostSession = provider === "claude" ? randomUUID() : null;
   const settings = join(directory, "settings.json");
-  await writeFile(settings, `${JSON.stringify({ permissions: { deny: UNATTENDED_DENY } }, null, 2)}\n`, "utf8");
+  // Es el orchestrator: corre con el modelo y el esfuerzo del perfil del proyecto (P2, 22.5.0).
+  const role = await projectRoleProfile(root, provider, "orchestrator");
+  const launchModel = profileLaunch(provider, { model: role.model, effort: role.thinking });
+  await writeFile(settings, `${JSON.stringify({ permissions: { deny: UNATTENDED_DENY }, ...launchModel.settings }, null, 2)}\n`, "utf8");
   // Lo que arregla la inspección es mantenimiento: su rama es la de esa initiative.
   const branch = switchToUnattendedBranch(root, motive === INSPECT_MOTIVE ? MAINTENANCE_INITIATIVE : step?.initiative ?? null);
   // Con API key hay gasto en dinero que acotar; con suscripción, el tope es el tiempo.
   const budget = provider === "claude" && machine.max_budget_usd && (await accountEnvironment(account, env)).ANTHROPIC_API_KEY ? machine.max_budget_usd : null;
   const at = now.toISOString();
   const record = { schema_version: "1.0.0", session_id: sessionId, wake_id: wakeId, project: root, account, provider, host_session: hostSession,
-    command: [agent.command, ...HEADLESS[provider]({ hostSession, budget, settings: relativeToRoot(root, settings) })], timeout_ms: limitMs,
+    command: [agent.command, ...HEADLESS[provider]({ hostSession, budget, settings: relativeToRoot(root, settings), model: launchModel.args })], timeout_ms: limitMs,
+    profile: { name: role.profile, model: launchModel.model, effort: launchModel.effort, applied: launchModel.applied },
     ...(budget ? { max_budget_usd: budget } : {}), branch,
     step, motive, prompt: motive === INSPECT_MOTIVE ? INSPECT_PROMPT : WAKE_PROMPT, status: "RUNNING", started_at: at, heartbeat_at: at, runner: null };
   await writeUnattended(root, record);

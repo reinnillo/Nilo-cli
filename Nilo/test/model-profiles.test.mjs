@@ -125,3 +125,48 @@ test("la migración escribe equilibrado sólo si falta, lo dice, conserva lo ele
   assert.equal(JSON.parse(await readFile(configPath, "utf8")).agent_runtime.profile, "equilibrado");
   assert.equal((await applyUpgrade({ project: root })).model_profile, undefined);
 });
+
+test("cambiar de perfil regenera los perfiles nativos y la sesión; el perfil del propietario se conserva y se informa; la delegación registra el perfil (P2)", async (t) => {
+  const { syncAgentIntegration } = await import("#agents/hooks");
+  const { createDelegation, declareSubagentCapability, startAgentSession } = await import("#agents/agents");
+  const { addAuthorizedWorkItem } = await import("./support/planning.mjs");
+  const root = await project(t);
+  await syncAgentIntegration({ project: root, apply: true });
+  const nativeOf = async (role) => readFile(join(root, ".claude", "agents", `nilo-${role}.md`), "utf8");
+  assert.match(await nativeOf("auditor"), /^model: opus\neffort: medium$/m, "equilibrado: el auditor en medium");
+  // El perfil del propietario para el debugger se conserva.
+  await writeFile(join(root, ".claude", "agents", "nilo-debugger.md"), "---\nname: nilo-debugger\nmodel: opus\neffort: max\n---\nMío.\n");
+  await setModelProfile({ project: root, profile: "economico" });
+  const synced = await syncAgentIntegration({ project: root, apply: true });
+  assert.match(await nativeOf("auditor"), /^model: sonnet\neffort: medium$/m);
+  assert.match(await nativeOf("ui-ux"), /^model: sonnet\neffort: high$/m);
+  assert.equal(await nativeOf("debugger"), "---\nname: nilo-debugger\nmodel: opus\neffort: max\n---\nMío.\n");
+  assert.ok(synced.native_profiles.preserved.includes(".claude/agents/nilo-debugger.md"));
+  const local = JSON.parse(await readFile(join(root, ".claude", "settings.local.json"), "utf8"));
+  assert.deepEqual([local.model, local.effortLevel], ["sonnet", "high"], "la sesión principal sigue al orchestrator del perfil");
+  assert.equal(synced.session.profile, "economico");
+
+  await addAuthorizedWorkItem({ project: root, id: "PERFIL-1", goal: "Trabajar con el perfil del proyecto", risk: "medium",
+    readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
+  const session = await startAgentSession({ project: root, provider: "claude" });
+  assert.deepEqual([session.role_profile.model, session.role_profile.profile], ["sonnet", "economico"]);
+  await declareSubagentCapability({ project: root, sessionId: session.session_id, state: "reported_available", runtime: "claude-code", evidence: ["Superficie simulada en la prueba"] });
+  const delegation = await createDelegation({ project: root, sessionId: session.session_id, id: "PERFIL-1", role: "developer", agentId: "dev-perfil",
+    mode: "sequential", objective: "Trabajar la unit con el perfil del proyecto." });
+  assert.deepEqual([delegation.role_profile.profile, delegation.model, delegation.effort], ["economico", "sonnet", "medium"]);
+  assert.equal(delegation.launch.arguments.model, undefined, "el perfil nativo regenerado ya dice lo mismo");
+});
+
+test("en Codex interactivo Nilo recomienda el modelo del perfil y dice el que observó si difiere; no escribe model en .codex/config.toml (P2)", async (t) => {
+  const { recordUsage } = await import("#runtime/usage-ledger");
+  const { syncAgentIntegration } = await import("#agents/hooks");
+  const root = await project(t);
+  assert.deepEqual((await showModelProfile({ project: root })).codex_session, { recommended: { model: "gpt-6.2-sol", effort: "high" }, observed: null });
+  await recordUsage(root, { source: "session", provider: "codex", role: "orchestrator", session_id: "codex-1", model: "gpt-5.6-sol", input_tokens: 10, output_tokens: 1 });
+  const advice = (await showModelProfile({ project: root })).codex_session;
+  assert.equal(advice.diverges, true);
+  assert.match(advice.why, /corrió gpt-5.6-sol y el perfil recomienda gpt-6.2-sol/);
+  await syncAgentIntegration({ project: root, apply: true });
+  const codexConfig = await readFile(join(root, ".codex", "config.toml"), "utf8").catch(() => "");
+  assert.doesNotMatch(codexConfig, /^model\s*=/m);
+});

@@ -11,7 +11,7 @@ import { agentMode, projectForAgent } from "#cli/agent-output";
 import { buildRunTrace } from "#execution/routing-trace";
 import { roleBrief } from "#agents/briefs";
 import { readGuide } from "#agents/guides";
-import { removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
+import { agentIntegrationStatus, removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
 import { uiPathsCommand } from "#work/ui-paths";
 import { configureDeploy, runDeploy } from "#execution/deploy";
 import { credentialsHook } from "#agents/caller-identity";
@@ -1759,7 +1759,13 @@ export async function runCli(args) {
   if (command === "roles:list") { printJson(await listRoles(options.project)); return; }
   if (command === "profile:show") { printJson(await showModelProfile({ project: options.project })); return; }
   if (command === "profile:set") {
-    printJson(await setModelProfile({ project: options.project, profile: options.modelProfile, role: options.role, model: options.model, effort: options.effort, clear: Boolean(options.clear) })); return;
+    const configured = await setModelProfile({ project: options.project, profile: options.modelProfile, role: options.role, model: options.model, effort: options.effort, clear: Boolean(options.clear) });
+    // Cambiar el perfil regenera lo que lo aplica (P2, 22.5.0): los perfiles nativos generados y la sesión, si la integración está.
+    const root = await resolveProject(options.project);
+    const installed = (await agentIntegrationStatus(root)).status !== "missing";
+    const integration = installed ? await syncAgentIntegration({ project: root, apply: true }) : null;
+    printJson({ ...configured, integration: integration ? { native_profiles: integration.native_profiles, session: integration.session }
+      : "la integración de agente no está instalada: el perfil se aplicará cuando la instales (nilo agents:integration --apply)" }); return;
   }
   if (command === "roles:doctor") { const report = await roleMatrixDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "upgrade") { printJson(await applyUpgrade(options)); return; }

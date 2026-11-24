@@ -1,5 +1,6 @@
 import { readJson } from "#core/json";
 import { harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
+import { readUsage } from "#runtime/usage-ledger";
 import { DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, MODEL_PROFILES, PROVIDER_EFFORTS, PROVIDER_IDS, ROLE_IDS, providerModels, providerRoleProfile } from "#agents/roles";
 
 /**
@@ -31,6 +32,8 @@ export function modelProfileProblems(agentRuntime = {}) {
     for (const key of Object.keys(entry)) if (!["model", "effort"].includes(key)) problems.push(`roles.${role}.${key}: sólo model y effort`);
     if (entry.model !== undefined && !models.includes(entry.model)) problems.push(`roles.${role}.model: ${JSON.stringify(entry.model)} no es un modelo admitido (${models.join(", ")})`);
     if (entry.effort !== undefined && !efforts.includes(entry.effort)) problems.push(`roles.${role}.effort: ${JSON.stringify(entry.effort)} no es un esfuerzo admitido (${efforts.join(", ")})`);
+    // El orchestrator es la sesión principal: su esfuerzo va en effortLevel de Claude Code, que no admite max.
+    if (role === "orchestrator" && entry.effort === "max") problems.push("roles.orchestrator.effort: max no lo admite la sesión de Claude Code (effortLevel); usa high");
   }
   return problems;
 }
@@ -54,6 +57,19 @@ const PROVIDER_NOTES = Object.freeze({
   codex: "los subagentes de Codex heredan el modelo de la sesión: en la sesión interactiva es una recomendación; en los runs que lanza Nilo se fija por argumentos",
 });
 
+/**
+ * La sesión interactiva de Codex (P2, 22.5.0): Nilo no escribe `model` en
+ * `.codex/config.toml` (el `~/.codex/config.toml` del propietario fija el suyo y
+ * lo pisaría). Recomienda el del perfil y dice el que observó en la última
+ * sesión de Codex medida, si difiere.
+ */
+async function codexSessionAdvice(root, recommended) {
+  const sessions = await readUsage(root, { source: "session", provider: "codex" }).catch(() => []);
+  const last = sessions.filter((entry) => entry.model).sort((left, right) => String(left.recorded_at).localeCompare(String(right.recorded_at))).at(-1) ?? null;
+  return { recommended: { model: recommended.model, effort: recommended.effort }, observed: last ? { model: last.model, at: last.recorded_at ?? null } : null,
+    ...(last && last.model !== recommended.model ? { diverges: true, why: `la última sesión de Codex corrió ${last.model} y el perfil recomienda ${recommended.model}: cámbialo en tu configuración de Codex (model) si quieres seguirlo` } : {}) };
+}
+
 /** `nilo profile:show`: el perfil efectivo por proveedor y rol, y de dónde sale cada valor. */
 export async function showModelProfile({ project = "." } = {}) {
   const root = await resolveProject(project);
@@ -66,7 +82,8 @@ export async function showModelProfile({ project = "." } = {}) {
     const resolved = providerRoleProfile(provider, role, { profile, overrides, risk: "low" });
     return resolved.lowered_by_risk ? [role, { up_to: "low", model: resolved.model, effort: resolved.thinking }] : null;
   }).filter(Boolean))]));
-  return { profile, ...(declared ? {} : { profile_source: "por defecto: el proyecto no eligió" }), profiles: MODEL_PROFILES, overrides, matrix, lowered_by_risk: lowered, notes: PROVIDER_NOTES };
+  return { profile, ...(declared ? {} : { profile_source: "por defecto: el proyecto no eligió" }), profiles: MODEL_PROFILES, overrides, matrix, lowered_by_risk: lowered,
+    codex_session: await codexSessionAdvice(root, matrix.codex.orchestrator), notes: PROVIDER_NOTES };
 }
 
 /**
@@ -92,6 +109,5 @@ export async function setModelProfile({ project = ".", profile, role, model, eff
   if (problems.length) throw new Error(`PROFILE-INVALID: ${problems.join("; ")}`);
   // Un cambio gobernado de la config no es deriva: la vía común lo reestampa en el manifest.
   await writeManagedJson(path, { ...config, agent_runtime: runtime });
-  return { status: "configured", ...await showModelProfile({ project: root }),
-    next: "nilo agents:integration --apply regenera los perfiles nativos y la sesión con el perfil efectivo" };
+  return { status: "configured", ...await showModelProfile({ project: root }) };
 }

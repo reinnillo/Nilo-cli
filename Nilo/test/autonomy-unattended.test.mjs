@@ -345,3 +345,26 @@ test("la sesión desatendida vive en su unidad nilo-unattended-<id>; si systemd-
   assert.deepEqual(calls.map(([command]) => command), ["systemctl", "systemd-run"]);
   assert.ok(calls[1].includes(`--unit=nilo-unattended-${session.session_id}`));
 });
+
+test("la sesión desatendida corre con el modelo y el esfuerzo del perfil del proyecto; si la CLI rechaza el modelo termina clasificada y sin éxito (P2, 22.5.0)", async (t) => {
+  const { setModelProfile } = await import("#agents/model-profile");
+  const data = await setup(t);
+  await setModelProfile({ project: data.root, profile: "economico" });
+  const session = await data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine });
+  const record = await readUnattended(data.root, session.session_id);
+  assert.deepEqual(record.command.slice(record.command.indexOf("--model"), record.command.indexOf("--model") + 2), ["--model", "sonnet"]);
+  assert.deepEqual(record.profile, { name: "economico", model: "sonnet", effort: "high", applied: { model: "args", effort: "settings" } });
+  const settings = JSON.parse(await readFile(join(data.root, record.command[record.command.indexOf("--settings") + 1]), "utf8"));
+  assert.equal(settings.effortLevel, "high", "el esfuerzo de Claude va en effortLevel de sus settings");
+  assert.ok(settings.permissions.deny.length);
+  const rejected = await superviseUnattended({ project: data.root, sessionId: session.session_id, beatMs: 50,
+    env: { ...data.env, FAKE_CLI_ERROR: "unknown", FAKE_CLI_STDERR: "model sonnet is not available for this account" } });
+  assert.notEqual(rejected.status, "COMPLETED");
+  assert.equal(rejected.status, "FAILED");
+
+  const codex = await setup(t, { account: "codex:default" });
+  await setModelProfile({ project: codex.root, profile: "maxima-calidad" });
+  const launched = await codex.launch({ root: codex.root, account: "codex:default", env: codex.env, machine: codex.machine });
+  const command = (await readUnattended(codex.root, launched.session_id)).command;
+  assert.deepEqual(command.slice(-5), ["-m", "gpt-6.2-astra", "-c", "model_reasoning_effort=xhigh", "-"], "Codex: -m y -c model_reasoning_effort antes de la entrada");
+});

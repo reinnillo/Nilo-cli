@@ -1,6 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { DELEGATE_ROLE_IDS, GENERATED_PROFILE_MARKER, isGeneratedProfile, providerRoleProfile } from "#agents/roles";
+import { DELEGATE_ROLE_IDS, GENERATED_PROFILE_MARKER, isGeneratedProfile } from "#agents/roles";
+import { projectRoleProfile } from "#agents/model-profile";
 
 /**
  * Perfiles nativos de subagente de Claude Code (M3, 14.0.0): `.claude/agents/nilo-<rol>.md`.
@@ -31,7 +32,8 @@ async function expectedProfiles(root) {
   const profiles = [];
   const missing = [];
   for (const role of DELEGATE_ROLE_IDS) {
-    const profile = providerRoleProfile("claude", role);
+    // Del perfil efectivo del proyecto (P2, 22.5.0): cambiar de perfil los regenera.
+    const profile = await projectRoleProfile(root, "claude", role);
     const prompt = await readText(join(root, ".Nilo", "prompts", `${role}.md`));
     if (prompt === null) { missing.push(role); continue; }
     const content = [

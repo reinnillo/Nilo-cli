@@ -84,6 +84,8 @@ export const EXTERNAL_AGENTS = Object.freeze({
     }),
     // Contrastado en 2.1.322: un resultado JSON con session_id, is_error, subtype, api_error_status y result.
     output: Object.freeze({ format: "claude-json", session: "assigned", verified: "2.1.322" }),
+    // El modelo de un run que lanza Nilo (P2, 22.5.0): `--model` por argumento; el esfuerzo, `effortLevel` en los settings del run.
+    model: Object.freeze({ args: ({ model }) => ["--model", model], effort: "settings", verified: "2.1.319" }),
     // Contrastado en 2.1.322: `claude auth status` imprime un JSON con loggedIn.
     auth: Object.freeze({ args: Object.freeze(["auth", "status"]), loggedIn: "json-logged-in", login: "claude auth login", verified: "2.1.322" }),
     endings: Object.freeze({ verified: null, patterns: Object.freeze({
@@ -105,6 +107,8 @@ export const EXTERNAL_AGENTS = Object.freeze({
     unconfined: Object.freeze({ sandbox: "danger-full-access", verified: "0.159.0" }),
     // Contrastado en 0.159.0: eventos JSONL (thread.started con thread_id, item.completed, turn.completed; error y turn.failed con su mensaje).
     output: Object.freeze({ format: "codex-jsonl", session: "reported", verified: "0.159.0" }),
+    // El modelo de un run que lanza Nilo (P2, 22.5.0): `-m` y `-c model_reasoning_effort=…`, contrastados con `codex exec --help` de 0.159.0.
+    model: Object.freeze({ args: ({ model, effort }) => ["-m", model, ...(effort ? ["-c", `model_reasoning_effort=${effort}`] : [])], effort: "args", verified: "0.159.0" }),
     // Contrastado en 0.159.0: `codex login status` sale 0 con «Logged in using ChatGPT».
     auth: Object.freeze({ args: Object.freeze(["login", "status"]), loggedIn: "exit-zero", login: "codex login", verified: "0.159.0" }),
     // Codex no da un código del error en sus eventos: sólo el mensaje. Sin una muestra real de cada final, verified es null.
@@ -130,6 +134,20 @@ export const EXTERNAL_AGENTS = Object.freeze({
 });
 
 export const EXTERNAL_PROVIDERS = Object.freeze(Object.keys(EXTERNAL_AGENTS));
+
+/**
+ * Cómo corre un run que lanza Nilo con el modelo y el esfuerzo del perfil (P2,
+ * 22.5.0): los argumentos que los fijan, los settings que los llevan donde la
+ * CLI no tiene argumento, y qué se aplicó. Una CLI sin la forma contrastada
+ * hereda el de su cuenta, y se registra así.
+ */
+export function profileLaunch(provider, { model, effort }) {
+  const declared = EXTERNAL_AGENTS[provider]?.model;
+  if (!declared || !model) return { args: [], settings: {}, applied: { model: "inherited", effort: "inherited" }, model: null, effort: null };
+  const effortVia = effort ? declared.effort : "inherited";
+  return { args: declared.args({ model, effort: effortVia === "args" ? effort : null }), settings: effortVia === "settings" ? { effortLevel: effort } : {},
+    applied: { model: "args", effort: effortVia }, model, effort: effortVia === "inherited" ? null : effort, verified: declared.verified };
+}
 export const EXTERNAL_ACCESS = Object.freeze(["read", "write"]);
 
 export function externalAgent(provider) {

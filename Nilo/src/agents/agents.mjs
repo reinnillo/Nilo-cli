@@ -24,7 +24,7 @@ import { executionRulesLine } from "#agents/briefs";
 import { admitDelegation } from "#agents/opus-cap";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { takeLease } from "#agents/relay-state";
-import { projectModelProfile } from "#agents/model-profile";
+import { projectModelProfile, projectRoleProfile } from "#agents/model-profile";
 import { hubIndex } from "#hub/hub-index";
 
 export const AGENT_ROLES = ROLE_IDS;
@@ -88,7 +88,7 @@ export async function startAgentSession({ project = ".", provider = "generic", s
     schema_version: "1.1.0",
     session_id: sessionId,
     provider,
-    role_profile: providerRoleProfile(provider, "orchestrator"),
+    role_profile: await projectRoleProfile(root, provider, "orchestrator"),
     unit_selection: workItemId ? "explicit" : candidates.length === 1 ? "sole-open-unit" : "unbound",
     available_units: active ? [] : candidates.map((item) => item.id),
     default_role: "orchestrator",
@@ -239,7 +239,7 @@ function assertDelegationModel(profile, requested) {
  * pasa: la delegación registra el del perfil, que es el que corre, y
  * `effort_applied: false` dice que el pedido no se aplicó.
  */
-export function launchSettings(profile, { installed, host = HOST_LAUNCH[profile.surface] } = {}) {
+export function launchSettings(profile, { installed, expected = providerRoleProfile("claude", profile.role), host = HOST_LAUNCH[profile.surface] } = {}) {
   if (profile.surface === "collaboration") {
     return { model: null, effort: null, model_source: "inherited", effort_source: "inherited", effort_applied: true, overrides: {} };
   }
@@ -247,8 +247,8 @@ export function launchSettings(profile, { installed, host = HOST_LAUNCH[profile.
     return { model: installed.model, effort: installed.effort, model_source: installed.model ? "owner-profile" : "inherited",
       effort_source: installed.effort ? "owner-profile" : "inherited", effort_applied: true, overrides: {} };
   }
-  const matrix = providerRoleProfile("claude", profile.role);
-  const native = installed ?? { model: matrix.model, effort: matrix.thinking };
+  // Sin perfil instalado, lo que el perfil nativo del proyecto diría.
+  const native = installed ?? { model: expected.model, effort: expected.thinking };
   const supports = (argument) => (host?.arguments ?? []).includes(argument);
   const overrides = {};
   const settings = { model: native.model, effort: native.effort, model_source: native.model ? "native-profile" : "inherited",
@@ -295,13 +295,14 @@ export function delegationLaunch(profile, options = {}) {
  * antes de proponerla (N2, 22.4.1).
  */
 export async function effectiveLaunch(root, { provider, surface, role, risk = null, model }) {
-  const roleProfile = providerRoleProfile(provider, role, { risk });
+  const roleProfile = await projectRoleProfile(root, provider, role, { risk });
   const inherited = provider === "codex" && surface === "collaboration";
   if (inherited && model !== undefined) throw new Error("DELEGATION-MODEL-UNSUPPORTED: esta superficie hereda el modelo del padre");
   const resolvedModel = inherited ? null : assertDelegationModel(roleProfile, model);
   const installed = provider === "claude" ? await installedNativeProfile(root, role) : null;
   const launchProfile = { ...roleProfile, model: resolvedModel, surface };
-  return { roleProfile, inherited, installed, launchProfile, settings: launchSettings(launchProfile, { installed }) };
+  const expected = provider === "claude" ? await projectRoleProfile(root, "claude", role) : undefined;
+  return { roleProfile, inherited, installed, launchProfile, settings: launchSettings(launchProfile, { installed, ...(expected ? { expected } : {}) }) };
 }
 
 export async function createDelegation({ project = ".", sessionId, id, block: blockRef, role, agentId, mode = "background", objective = "", model } = {}) {

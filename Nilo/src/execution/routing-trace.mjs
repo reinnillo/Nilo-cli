@@ -48,11 +48,12 @@ function auditSummary(audit) {
   };
 }
 
-function tierDecision(item, route) {
+function tierDecision(item, route, delegations = []) {
   // El tier es agnóstico del proveedor: se resuelve con el perfil de un
   // proveedor cualquiera y sólo se publica lo que no depende del modelo.
-  // Desde 20.0.0 (M1) es el del rol, fijo: la ruta ya no lo cambia.
-  const profile = providerRoleProfile("claude", "developer");
+  // Desde 20.0.0 (M1) es el del rol, fijo: la ruta ya no lo cambia. Desde
+  // 22.5.0 depende del perfil del proyecto: el que registró la delegación.
+  const profile = delegations.find((delegation) => delegation.to_role === "developer")?.role_profile ?? providerRoleProfile("claude", "developer");
   return {
     role: "developer",
     reasoning_tier: profile.reasoning_tier,
@@ -104,7 +105,7 @@ export function buildRunTrace(document, { item = null, delegations = [] } = {}) 
     round: document.round,
     max_rounds: document.max_rounds,
     profile: item ? profileSummary(item, route) : null,
-    tier_decision: item && route ? tierDecision(item, route) : null,
+    tier_decision: item && route ? tierDecision(item, route, delegations) : null,
     delegations: delegations.filter((entry) => entry.work_item_id === document.unit_id).map((entry) => ({
       delegation_id: entry.delegation_id, role: entry.to_role, status: entry.status, model: entry.model ?? null,
       reasoning_tier: entry.role_profile?.reasoning_tier ?? null, routing: entry.routing ?? entry.launch_contract?.routing ?? null,
