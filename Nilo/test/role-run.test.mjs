@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
@@ -135,4 +135,18 @@ test("con la otra CLI en pausa el rol va al subagente con el motivo en la delega
   assert.deepEqual((await readHumanGate(data.root, "fixture")).questions, [], "ninguna pregunta del Human-Gate");
   const summary = await externalRunSummary(data.root, await readExternalRun(data.root, back.external_run));
   assert.deepEqual([summary.provider, summary.role, summary.agent_id, summary.delegation], ["claude", "developer", "dev-otra-cli", back.delegation_id]);
+});
+
+test("C1: dos delegaciones de rol a la vez a la otra CLI no pasan de su límite de runs externos; el rechazo dice por qué", async (t) => {
+  const data = await fixture(t);
+  const path = join(data.root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(path, "utf8"));
+  await writeFile(path, JSON.stringify({ ...config, agent_runtime: { ...config.agent_runtime, limits: { claude: { external_runs: 1 } } } }));
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-ROL-2", goal: "Otra unit para la otra CLI a la vez", risk: "low", assignedRole: "developer",
+    readSet: ["notes/**"], writeSet: ["notes/**"], acceptance: ["ok"], tests: ["node --version"] });
+  const startRun = (root, delegation, options) => startRoleRun(root, delegation, { ...options, supervise: async () => {} });
+  const results = await Promise.allSettled([["UNIT-ROL", "dev-1"], ["UNIT-ROL-2", "dev-2"]].map(([id, agentId]) => createDelegation({ project: data.root,
+    sessionId: data.session.session_id, id, role: "developer", agentId, mode: "background", objective: "Trabajar la unit en la otra CLI a la vez.", startRun })));
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+  assert.match(results.find((result) => result.status === "rejected").reason.message, /DELEGATION-ADMISSION: hay 1 runs de claude vivos y el límite es 1/);
 });

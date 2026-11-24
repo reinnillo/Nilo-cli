@@ -6,7 +6,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJson } from "#core/json";
 import { systemRun } from "#core/system";
-import { cliInputPath, exists, resolveProject } from "#core/paths";
+import { cliInputPath, exists, harnessPaths, resolveProject } from "#core/paths";
 import { agentPaths } from "#agents/delegation-store";
 import { HEARTBEAT_MS, externalRunDirectory, externalRunPath, externalRunsDirectory, externalRunSummary, listExternalRuns, markStaleRuns, newExternalRunId, producedFiles, readExternalRun, undelivered, writeExternalRun } from "#agents/external-runs";
 import { awaitingFix, confinementRemedy, diagnoseConfinement, systemHost } from "#agents/external-confinement";
@@ -18,6 +18,8 @@ import { describePause, liftAuthPause, providerAccount, providerPause, recordPro
 import { ensureExternalConsent, ensureUnconfinedConsent, externalConsentVerdict, readHumanGate, requireExternalConsent } from "#work/human-gate";
 import { getWorkItem } from "#work/work-items";
 import { outputUsage } from "#runtime/usage-formats";
+import { withLock } from "#core/lock";
+import { admitDelegation } from "#agents/admission";
 import { recordUsage } from "#runtime/usage-ledger";
 
 /**
@@ -748,7 +750,12 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
     // El supervisor se nombra a sí mismo al arrancar; hasta entonces, el latido es el del lanzamiento (B1, 21.5.0).
     runner: null, heartbeat_at: new Date().toISOString(), delivered_at: null,
   };
-  await writeExternalRun(root, record);
+  // La admisión única (C1, 22.5.0), bajo el candado: el run se escribe sólo si cabe en los runs de su proveedor y en la máquina.
+  await withLock(harnessPaths(root).locks, "control", async () => {
+    const verdict = await admitDelegation(root, { kind: "external-run", provider, account: record.account });
+    if (!verdict.admitted) throw new Error(`EXTERNAL-ADMISSION: ${verdict.why}; no se creó ningún run`);
+    await writeExternalRun(root, record);
+  });
   try {
     await supervise(root, runId, env);
   } catch (error) {

@@ -15,7 +15,7 @@ import { fieldClass } from "#work/unit-fields";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { CONTRACT_AMEND_EVENT, ESCALATE_PLANNER_EVENT, debugOpening, debugOutcomes, readCodeRun } from "#execution/code-run";
 import { openBlockFollowUps, preexistingCitations } from "#work/block-follow-ups";
-import { admission, describeLive, opusCapacity, preparationLive } from "#agents/opus-cap";
+import { admission, admissionCapacity, preparationLive } from "#agents/admission";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
 import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
@@ -789,8 +789,8 @@ function delegatedClaim(fullStep, { delegations, sessions, initiative = null }, 
  */
 async function intentAdmission(root, intent, sessions, capacity, reserved = 0) {
   if (!intent) return null;
-  // Un rol que ejecuta la otra CLI no es un subagente de la sesión (E1, 22.5.0): no cuenta para el tope de subagentes.
-  if (intent.executor?.surface === "external-cli") return null;
+  // Un rol que ejecuta la otra CLI es un run externo (E1, C1, 22.5.0): cuenta contra los runs de su proveedor, su pausa y la máquina.
+  if (intent.executor?.surface === "external-cli") return admission(await capacity(), { kind: "external-run", provider: intent.executor.provider, reserved });
   const surface = sessions.find((session) => session.session_id === intent.session_id)?.subagent_capability?.runtime ?? null;
   const { settings } = await effectiveLaunch(root, { provider: intent.provider, surface, role: intent.role, risk: intent.risk });
   return admission(await capacity(), { provider: intent.provider, model: settings.model, reserved });
@@ -815,9 +815,10 @@ async function cappedDelegation(root, step, item, sessions, capacity, initiative
   step = await withExecutor(root, step, initiative);
   const verdict = await intentAdmission(root, step?.delegation, sessions, capacity);
   if (!verdict || verdict.admitted) return step;
-  return { do: `Esperar a que un subagente Opus termine antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true,
-    why: `el tope de subagentes Opus vivos (${verdict.limit}) está lleno: ${describeLive(verdict)}. Cuando uno suelte su claim, `
-      + `${step.command}; mientras, sigue lo que no espera a un Opus (agent_runtime.max_parallel_opus lo cambia)` };
+  const what = verdict.kind === "external-run" ? `un run de ${step.delegation.executor.provider}` : "un subagente Opus";
+  return { do: `Esperar a que termine ${what} antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true,
+    ...(verdict.until ? { until: verdict.until } : {}),
+    why: `la admisión está llena: ${verdict.why}. Cuando haya sitio, ${step.command}; mientras, sigue lo que no espera a esto (agent_runtime.limits lo cambia)` };
 }
 
 /**
@@ -838,7 +839,7 @@ async function launchPayload(root, { agents, capacity, ...context }) {
       entry.risk ?? (await getWorkItem(root, entry.unit)).item.risk), batch.initiative);
     const verdict = await intentAdmission(root, step.delegation, agents.sessions, capacity, reserved);
     if (verdict && !verdict.admitted) {
-      waiting.push({ unit: entry.unit, reason: "opus-cap", detail: `el tope de subagentes Opus vivos (${verdict.limit}) está lleno: ${describeLive(verdict)}` });
+      waiting.push({ unit: entry.unit, reason: verdict.kind === "external-run" ? "admission" : "opus-cap", detail: verdict.why });
       continue;
     }
     if (verdict?.heavy) reserved += 1;
@@ -1251,7 +1252,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
 
   // El tope de subagentes Opus (A3, 20.1.0) se mide una vez y sólo si algún paso delega a uno.
   let measuredCapacity = null;
-  const capacity = async () => (measuredCapacity ??= await opusCapacity(root));
+  const capacity = async () => (measuredCapacity ??= await admissionCapacity(root));
   /** El paso de una unit y lo que hace falta para describirla. */
   const plan = async (item) => {
     const run = await readCodeRun(root, item.id).catch(() => null);

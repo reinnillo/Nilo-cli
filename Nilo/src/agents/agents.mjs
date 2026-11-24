@@ -21,7 +21,7 @@ import { gitIdentityBlockers } from "#install/git-identity";
 import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
 import { highestRisk } from "#work/unit-definition";
 import { executionRulesLine } from "#agents/briefs";
-import { admitDelegation } from "#agents/opus-cap";
+import { admitDelegation } from "#agents/admission";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { takeLease } from "#agents/relay-state";
 import { projectModelProfile, projectRoleProfile } from "#agents/model-profile";
@@ -450,9 +450,12 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     if (duplicate) throw new Error(`${duplicate.status === "PREPARED" ? "DELEGATION-PREPARED" : "DELEGATION-OPEN"}: la delegación ${duplicate.delegation_id} sigue abierta; resuélvela antes de crear otra`);
     // Un subagente Opus más sólo si cabe en el tope (A3, 20.1.0), con lo que corre de verdad (L2) y bajo el
     // candado (N2, 22.4.1): dos delegaciones a la vez no pasan las dos. Volver a delegar a uno vivo no suma otro.
-    const verdict = external ? { admitted: true } : await admitDelegation(root, { provider: session.provider, model: effective.model, agentId });
+    // La admisión única (C1, 22.5.0): un subagente pesado contra su límite por proveedor; un run de rol contra el de runs externos, su pausa y la máquina.
+    const verdict = external ? await admitDelegation(root, { kind: "external-run", provider: executor.provider })
+      : await admitDelegation(root, { provider: session.provider, model: effective.model, agentId });
     if (!verdict.admitted) {
-      throw new Error(`DELEGATION-OPUS-CAP: ${verdict.why}. Delega cuando uno termine y suelte su claim, o sube agent_runtime.max_parallel_opus en .Nilo/config.json`);
+      throw new Error(external ? `DELEGATION-ADMISSION: ${verdict.why}. Delega cuando uno termine`
+        : `DELEGATION-OPUS-CAP: ${verdict.why}. Delega cuando uno termine y suelte su claim, o sube agent_runtime.limits.${session.provider}.heavy en .Nilo/config.json`);
     }
     await mkdir(paths.delegations, { recursive: true });
     await writeJsonAtomic(join(paths.delegations, `${delegation.delegation_id}.json`), delegation);

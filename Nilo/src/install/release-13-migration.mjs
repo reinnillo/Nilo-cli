@@ -118,6 +118,17 @@ const VALIDATION_FIELDS = Object.freeze(["id", "category", "scope", "command", "
  * El informe dice lo que cambia de comportamiento: un proyecto en Docker vuelve
  * al host, y una validación pierde su coste, sus dependencias o su cobertura.
  */
+/**
+ * `max_parallel_opus` (A3, 20.1.0) pasa a `limits.claude.heavy` (C1, 22.5.0):
+ * una sola clave de límites, sin que convivan dos. Un límite que el proyecto
+ * ya escribió en `limits` gana.
+ */
+function migratedLimits(runtime) {
+  const { max_parallel_opus: legacy, ...rest } = runtime;
+  if (legacy === undefined) return rest;
+  return { ...rest, limits: { ...(rest.limits ?? {}), claude: { heavy: legacy, ...(rest.limits?.claude ?? {}) } } };
+}
+
 export function config13(config, canonical) {
   const validations = (config.quality?.validations ?? []).map((entry) => Object.fromEntries(
     VALIDATION_FIELDS.filter((field) => entry?.[field] !== undefined).map((field) => [field, entry[field]])));
@@ -134,7 +145,7 @@ export function config13(config, canonical) {
     scm: config.scm,
     // Los canónicos van primero para que lo que el proyecto ya eligió (y su autonomía) los gane; lo retirado sale.
     // Un proyecto sin perfil de modelos pasa a `equilibrado` (P1, 22.5.0): sólo si falta la clave.
-    agent_runtime: Object.fromEntries(Object.entries({ ...canonical.agentRuntime, profile: canonical.defaultModelProfile, ...(config.agent_runtime ?? {}) })
+    agent_runtime: Object.fromEntries(Object.entries({ ...canonical.agentRuntime, profile: canonical.defaultModelProfile, ...migratedLimits(config.agent_runtime ?? {}) })
       .filter(([key]) => key in canonical.agentRuntime || canonical.projectAgentRuntime.includes(key))),
     execution: canonical.execution,
     quality: { validations },
@@ -152,6 +163,9 @@ export function config13(config, canonical) {
     ...(config.execution?.isolation === "docker" ? { isolation: { from: "docker", to: "host",
       detail: "13.0.0 retira el runner Docker: las pruebas corren en el host; la configuración del runner queda archivada en .Nilo/runtime/legacy-13/config.json" } } : {}),
     ...(trimmed.length ? { validations_trimmed: trimmed } : {}),
+    ...(config.agent_runtime?.max_parallel_opus !== undefined ? { limits: { from: { max_parallel_opus: config.agent_runtime.max_parallel_opus },
+      to: { limits: { claude: { heavy: config.agent_runtime.max_parallel_opus } } },
+      detail: "max_parallel_opus pasa a agent_runtime.limits.claude.heavy y deja de leerse; los runs externos tienen su límite por proveedor (external_runs, 2)" } } : {}),
     ...(config.agent_runtime?.profile === undefined ? { model_profile: { profile: canonical.defaultModelProfile,
       detail: `el proyecto no tenía perfil de modelos: pasa a ${canonical.defaultModelProfile}, la matriz de antes con el auditor en esfuerzo medium (en Codex, el modelo del perfil). nilo profile:show lo muestra y nilo profile:set lo cambia` } } : {}),
   };

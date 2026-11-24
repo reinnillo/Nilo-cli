@@ -101,6 +101,10 @@ test("la sesión y la delegación transportan el modelo y el nivel del perfil", 
   const data = await fixture(); t.after(data.cleanup);
   await addAuthorizedWorkItem({ project: data.root, id: "PROFILE-001", goal: "Comprobar perfiles declarados por rol",
     risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Perfiles auditables"], tests: ["node --test"] });
+  // Seis delegaciones de Codex con el modelo heredado, que cuenta como pesado (C1, 22.5.0): esta prueba es del perfil, sin límite.
+  const configPath = join(data.root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  await writeFile(configPath, `${JSON.stringify({ ...config, agent_runtime: { ...config.agent_runtime, limits: { codex: { heavy: 0 } } } }, null, 2)}\n`);
   const session = await startAgentSession({ project: data.root, provider: "codex", sessionId: "codex-profile", workItemId: "PROFILE-001" });
   await declareSubagentCapability({ project: data.root, sessionId: session.session_id, state: "reported_available", runtime: "collaboration", evidence: ["Superficie simulada en la prueba"] });
   assert.equal(session.role_profile.model, "gpt-6.2-sol");
@@ -321,7 +325,7 @@ test("el perfil de cada rol es fijo salvo la bajada por riesgo de la tabla: ui-u
   // Prepara seis delegaciones sin confirmarlas, y las preparadas cuentan para el tope (N2, 22.4.1): esta prueba es del perfil, sin tope.
   const configPath = join(data.root, ".Nilo", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
-  await writeFile(configPath, `${JSON.stringify({ ...config, agent_runtime: { ...config.agent_runtime, max_parallel_opus: 0 } }, null, 2)}\n`);
+  await writeFile(configPath, `${JSON.stringify({ ...config, agent_runtime: { ...config.agent_runtime, limits: { claude: { heavy: 0 } } } }, null, 2)}\n`);
   const session = await startAgentSession({ project: data.root, provider: "claude" });
   await declareSubagentCapability({ project: data.root, sessionId: session.session_id, state: "reported_available", runtime: "claude-code", evidence: ["Superficie simulada en la prueba"] });
   for (const [risk, deliverable] of [["low", null], ["medium", null], ["critical", "report"]]) {
@@ -379,7 +383,7 @@ test("el alcance primario de cada rol en .Nilo/ son áreas que redacta un agente
  */
 test("L1: todo modelo de la matriz y de las delegaciones guardadas tiene clase, y pesado es lo que era", async () => {
   const { MODEL_PROFILE_TABLE, modelClass } = await import("#agents/roles");
-  const { heavyModel } = await import("#agents/opus-cap");
+  const { heavyModel } = await import("#agents/admission");
   const { RISK_LEVELS } = await import("#work/unit-definition");
   const launched = new Set();
   for (const provider of PROVIDER_IDS) {

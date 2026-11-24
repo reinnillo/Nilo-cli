@@ -158,7 +158,7 @@ export const CANONICAL_CONFIG = Object.freeze({
     truthful_delegation_receipts: true,
   }),
   // Lo que el proyecto elige en `agent_runtime` y `upgrade` conserva (P1, 22.5.0): la única lista, la leen la migración y `validate`.
-  projectAgentRuntime: Object.freeze(["autonomy", "profile", "roles", "max_parallel_opus"]),
+  projectAgentRuntime: Object.freeze(["autonomy", "profile", "roles", "limits"]),
   defaultModelProfile: DEFAULT_MODEL_PROFILE,
   // Las pruebas corren en el host (R9, 13.0.0): red y entorno contenidos y no verificados.
   execution: Object.freeze({

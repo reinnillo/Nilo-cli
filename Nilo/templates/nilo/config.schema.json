@@ -162,10 +162,17 @@
             }
           }
         },
-        "max_parallel_opus": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "Subagentes en el modelo pesado (Opus) vivos a la vez; 4 por defecto, 0 lo desactiva (A3, 20.1.0)."
+        "limits": {
+          "type": "object",
+          "description": "Admisión por proveedor (C1, 22.5.0): heavy, subagentes de clase pesada vivos (4 por defecto); external_runs, runs externos vivos (2 por defecto). 0 desactiva el límite.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "heavy": { "type": "integer", "minimum": 0 },
+              "external_runs": { "type": "integer", "minimum": 0 }
+            }
+          }
         },
         "autonomy": {
           "type": "object",

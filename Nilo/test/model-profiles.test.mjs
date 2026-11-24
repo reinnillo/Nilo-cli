@@ -105,7 +105,8 @@ test("la migración escribe equilibrado sólo si falta, lo dice, conserva lo ele
   const first = config13(legacy, CANONICAL_CONFIG);
   assert.equal(first.config.agent_runtime.profile, "equilibrado");
   assert.match(first.report.model_profile.detail, /pasa a equilibrado.*auditor en esfuerzo medium/);
-  assert.equal(first.config.agent_runtime.max_parallel_opus, 2, "lo que el propietario eligió no se pierde en upgrade");
+  assert.deepEqual([first.config.agent_runtime.limits, first.config.agent_runtime.max_parallel_opus], [{ claude: { heavy: 2 } }, undefined],
+    "lo que el propietario eligió no se pierde en upgrade: max_parallel_opus pasa a limits (C1)");
   const second = config13(first.config, CANONICAL_CONFIG);
   assert.deepEqual(second.config.agent_runtime, first.config.agent_runtime);
   assert.equal(second.report.model_profile, undefined, "repetida, no cambia ni lo vuelve a decir");

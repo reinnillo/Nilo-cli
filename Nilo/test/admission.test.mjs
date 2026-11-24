@@ -9,7 +9,10 @@ import { readJson } from "#core/json";
 import { unitFile } from "#work/unit-ref";
 import { createDelegation, startAgentSession } from "./support/simulated-delegation.mjs";
 import { claimWorkItem } from "#work/claims";
-import { opusCapacity } from "#agents/opus-cap";
+import { admissionCapacity } from "#agents/admission";
+
+/** Lo que mide la admisión para los subagentes pesados de Claude (C1, 22.5.0). */
+const opusCapacity = async (root) => { const bucket = (await admissionCapacity(root)).heavy.claude; return { ...bucket, full: bucket.free === 0 }; };
 import { validateProject } from "#validation/validate";
 import { CODE_UNIT } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -30,7 +33,7 @@ async function proyecto(t, limit) {
   if (limit !== undefined) {
     const path = join(root, ".Nilo", "config.json");
     const config = JSON.parse(await readFile(path, "utf8"));
-    await writeFile(path, `${JSON.stringify({ ...config, agent_runtime: { ...config.agent_runtime, max_parallel_opus: limit } }, null, 2)}\n`);
+    await writeFile(path, `${JSON.stringify({ ...config, agent_runtime: { ...config.agent_runtime, limits: { claude: { heavy: limit } } } }, null, 2)}\n`);
   }
   const units = {};
   for (const [letra, risk] of [["a", "medium"], ["b", "medium"], ["c", "medium"], ["d", "low"]]) {
@@ -51,7 +54,7 @@ test("con el tope lleno, delegation:add rechaza otro Opus nombrando a los vivos;
   for (const letra of ["a", "b"]) { await data.delegar(letra); await data.reclamar(letra); }
   const capacity = await opusCapacity(data.root);
   assert.deepEqual([capacity.limit, capacity.full, capacity.live.map((entry) => entry.agent_id)], [2, true, ["ui-a", "ui-b"]]);
-  await assert.rejects(data.delegar("c"), /DELEGATION-OPUS-CAP: hay 2 subagentes Opus vivos y el tope es 2: ui-a \(ui-ux de UI-A\), ui-b \(ui-ux de UI-B\)\. .*agent_runtime\.max_parallel_opus/);
+  await assert.rejects(data.delegar("c"), /DELEGATION-OPUS-CAP: hay 2 subagentes pesados de claude vivos y el límite es 2 \(agent_runtime\.limits\.claude\.heavy\): ui-a \(ui-ux de UI-A\), ui-b \(ui-ux de UI-B\)\. .*agent_runtime\.limits\.claude\.heavy/);
   assert.equal((await data.delegar("d")).model, "sonnet", "una unit de riesgo low baja a Sonnet (A1) y no cuenta");
   assert.equal((await data.delegar("a")).model, "opus", "volver a delegar a un subagente vivo no suma otro");
 
@@ -60,7 +63,7 @@ test("con el tope lleno, delegation:add rechaza otro Opus nombrando a los vivos;
   assert.equal(emittedCommands(payload).some((command) => /delegation:add .*--id UI-C /.test(command)), false);
   const espera = payload.launch?.waiting?.find((entry) => entry.unit === data.units.c) ?? (payload.next.capped ? payload.next : null);
   assert.ok(espera, JSON.stringify(payload.next));
-  assert.match(espera.detail ?? espera.why, /tope de subagentes Opus vivos \(2\) está lleno: ui-a .*ui-b/);
+  assert.match(espera.detail ?? espera.why, /subagentes pesados de claude vivos y el límite es 2.*: ui-a .*ui-b/);
 });
 
 test("un claim vencido libera su sitio, y con el tope a 0 no hay tope", async (t) => {
@@ -74,7 +77,7 @@ test("un claim vencido libera su sitio, y con el tope a 0 no hay tope", async (t
   const sinTope = await proyecto(t, 0);
   for (const letra of ["a", "b", "c"]) { await sinTope.delegar(letra); await sinTope.reclamar(letra); }
   assert.deepEqual([(await opusCapacity(sinTope.root)).full, (await opusCapacity(sinTope.root)).limit], [false, 0]);
-  assert.equal((await validateProject(sinTope.root)).errors.some((error) => /max_parallel_opus/.test(error)), false, "la clave es de la config");
+  assert.equal((await validateProject(sinTope.root)).errors.some((error) => /limits/.test(error)), false, "la clave es de la config");
 });
 
 test("sin declararlo, el tope es 4", async (t) => {
@@ -123,7 +126,7 @@ test("N2: con delegaciones Opus a la vez el tope no se excede nunca, y el rechaz
     const admitted = results.filter((result) => result.status === "fulfilled");
     assert.equal(admitted.length, limit, `tope ${limit}: entran exactamente ${limit}`);
     for (const rejected of results.filter((result) => result.status === "rejected")) {
-      assert.match(rejected.reason.message, new RegExp(`DELEGATION-OPUS-CAP: hay ${limit} subagentes Opus vivos y el tope es ${limit}: .*preparada`));
+      assert.match(rejected.reason.message, new RegExp(`DELEGATION-OPUS-CAP: hay ${limit} subagentes pesados de claude vivos y el límite es ${limit}.*: .*preparada`));
     }
     assert.equal((await opusCapacity(data.root)).live.length, limit);
     // Una preparada seguida de otra tampoco pasa, y next no la propone.
@@ -156,4 +159,40 @@ test("N2: una preparada vencida deja de contar y next propone resolverla; volver
   await data.delegar("b"); await data.reclamar("b");
   await assert.rejects(data.delegar("c"), /DELEGATION-OPUS-CAP/);
   assert.equal((await data.delegar("b")).model, "opus");
+});
+
+test("C1: una sola admisión para subagentes y runs externos: límite por proveedor y clase, runs externos, pausa con su vuelta, la máquina y el modelo sin clase", async () => {
+  const { admission, localProcessLimit, limitsProblems } = await import("#agents/admission");
+  const capacity = { heavy: { claude: { limit: 1, live: [{ agent_id: "a", role: "ui-ux", target: "U-1", status: "DISPATCHED" }], free: 0 }, codex: { limit: 4, live: [], free: 4 } },
+    external: { claude: { limit: 2, live: [{ run_id: "ext-1" }, { run_id: "ext-2" }], free: 0, pauses: [] },
+      codex: { limit: 2, live: [], free: 2, pauses: [{ provider: "codex", account: "default", reason: "EXHAUSTED", until: "2026-11-24T15:00:00.000Z" }] },
+      gemini: { limit: 2, live: [], free: 2, pauses: [] } },
+    local: { limit: 1, live: 0 } };
+  assert.match(admission(capacity, { provider: "claude", model: "opus" }).why, /límite es 1 \(agent_runtime\.limits\.claude\.heavy\)/);
+  assert.equal(admission(capacity, { provider: "claude", model: "sonnet" }).admitted, true, "un modelo ligero no cuenta");
+  const unknown = admission({ ...capacity, heavy: { ...capacity.heavy, codex: { limit: 1, live: [{ agent_id: "x", role: "developer", target: "U", status: "PREPARED" }], free: 0 } } },
+    { provider: "codex", model: null });
+  assert.equal(unknown.admitted, false);
+  assert.match(unknown.why, /no tiene clase y cuenta como pesado/);
+  assert.match(admission(capacity, { kind: "external-run", provider: "claude" }).why, /2 runs de claude vivos y el límite es 2/);
+  const paused = admission(capacity, { kind: "external-run", provider: "codex" });
+  assert.deepEqual([paused.admitted, paused.until], [false, "2026-11-24T15:00:00.000Z"]);
+  const busy = admission({ ...capacity, local: { limit: 1, live: 1 } }, { kind: "external-run", provider: "gemini" });
+  assert.match(busy.why, /la máquina ya corre 1 procesos de CLI de Nilo y deja 1/);
+  assert.equal(admission(capacity, { kind: "external-run", provider: "gemini" }).admitted, true);
+  assert.equal(admission(capacity, { kind: "external-run", provider: "gemini", reserved: 1 }).admitted, false, "lo ya propuesto se descuenta");
+  assert.deepEqual([localProcessLimit(16), localProcessLimit(1), localProcessLimit(Number.NaN)], [8, 1, 1]);
+  assert.deepEqual(limitsProblems({ claude: { heavy: 2, external_runs: 0 } }), []);
+  assert.match(limitsProblems({ claude: { heavy: -1, otro: 1 } }).join(), /heavy es un entero.*sólo heavy y external_runs|sólo heavy y external_runs.*heavy es un entero/);
+});
+
+test("C1: unos límites ilegibles dejan los seguros por defecto y lo dicen; validate los rechaza", async (t) => {
+  const data = await proyecto(t);
+  const path = join(data.root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(path, "utf8"));
+  await writeFile(path, JSON.stringify({ ...config, agent_runtime: { ...config.agent_runtime, limits: { claude: { heavy: "muchos" } } } }));
+  const capacity = await admissionCapacity(data.root);
+  assert.equal(capacity.heavy.claude.limit, 4);
+  assert.match(capacity.fallback, /límites seguros por defecto: limits\.claude\.heavy es un entero/);
+  assert.ok((await validateProject(data.root)).errors.some((error) => /config-agent-limits/.test(error)));
 });
