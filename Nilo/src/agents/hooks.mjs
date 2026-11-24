@@ -5,7 +5,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { mergeGitignore } from "#core/files";
 import { VERSION } from "#core/version";
-import { CODEX_SETTINGS, hasNiloSettings, withNiloSettings, withoutNiloSettings } from "#agents/codex-config";
+import { CODEX_SETTINGS, codexSettingValues, codexWrites, hasNiloSettings, withCodexSettings } from "#agents/codex-config";
 import { DELEGATE_ROLE_IDS, EXTERNAL_ENV, RETIRED_ROLE_IDS, providerRoleProfile } from "#agents/roles";
 import { nativeProfilesPlan, removeNativeProfiles, syncNativeProfiles } from "#agents/native-profiles";
 import { MEMORY_DIRECTORY, MEMORY_INDEX } from "#knowledge/memory";
@@ -238,8 +238,97 @@ export function memorySettings(root) {
   return { autoMemoryDirectory: join(root, ...MEMORY_DIRECTORY.split("/")) };
 }
 
-/** Las claves de primer nivel que Nilo fija en la configuración local; las del propietario se guardan para `--remove`. */
-const niloSettings = (root) => ({ ...sessionModelSettings(), ...memorySettings(root) });
+/**
+ * Lo que Nilo escribe hoy en la configuración local de Claude Code, por clave
+ * plana: las de primer nivel con su nombre y las de `env` como `env.<clave>`.
+ */
+const ENV_PREFIX = "env.";
+const claudeWrites = (root) => ({ ...sessionModelSettings(), ...memorySettings(root),
+  ...Object.fromEntries(Object.entries(integrationEnv()).map(([key, value]) => [`${ENV_PREFIX}${key}`, value])) });
+
+const claudeValues = (document, keys) => Object.fromEntries(keys.map((key) => [key,
+  key.startsWith(ENV_PREFIX) ? document?.env?.[key.slice(ENV_PREFIX.length)] : document?.[key]]));
+
+/** Una copia del documento con cada clave plana puesta a su valor, o quitada si es `undefined`. */
+function withClaudeValues(document, values) {
+  const next = { ...document, ...(document.env ? { env: { ...document.env } } : {}) };
+  for (const [key, value] of Object.entries(values)) {
+    const [target, name] = key.startsWith(ENV_PREFIX) ? [next.env ??= {}, key.slice(ENV_PREFIX.length)] : [next, key];
+    if (value === undefined) delete target[name]; else target[name] = value;
+  }
+  if (next.env && !Object.keys(next.env).length) delete next.env;
+  return next;
+}
+
+/**
+ * De quién es cada clave que Nilo gestiona (A1, 22.4.1): es de Nilo si su valor
+ * actual es el que Nilo registró al escribirla; si no, es del propietario. Es la
+ * única regla, para Claude Code y para Codex, en `apply` y en `remove`.
+ *
+ * Hasta 22.4.0 se decidía por igualdad con lo que Nilo escribiría *hoy*: cuando
+ * ese valor cambiaba (un upgrade que cambia la matriz, mover el proyecto) lo que
+ * Nilo había escrito pasaba por del propietario, se guardaba y `--remove` lo
+ * «reponía».
+ */
+export function settingsOwnership(current, written = {}) {
+  const nilo = [];
+  const owner = {};
+  for (const [key, value] of Object.entries(current)) {
+    if (value === undefined) continue;
+    if (Object.hasOwn(written, key) && written[key] === value) nilo.push(key); else owner[key] = value;
+  }
+  return { nilo, owner };
+}
+
+/**
+ * Lo que `apply` pone en las claves gestionadas y lo que queda guardado para
+ * `--remove`. Lo del propietario que Nilo reemplaza se guarda; lo que Nilo
+ * escribió antes, no. Una clave que Nilo escribió y ya no escribe se quita y
+ * recupera lo que el propietario tenía.
+ */
+function appliedSettings({ current, written, writes, saved }) {
+  const { nilo, owner } = settingsOwnership(current, written);
+  const previous = { ...saved };
+  const values = {};
+  for (const key of nilo) if (!Object.hasOwn(writes, key)) { values[key] = previous[key]; delete previous[key]; }
+  for (const [key, value] of Object.entries(owner)) if (Object.hasOwn(writes, key)) previous[key] = value;
+  return { values: { ...values, ...writes }, previous };
+}
+
+/** Lo que `--remove` deja en las claves gestionadas: lo de Nilo sale y vuelve lo del propietario; lo suyo de después se queda. */
+function removedSettings({ current, written, saved }) {
+  return Object.fromEntries(settingsOwnership(current, written).nilo.map((key) => [key, saved?.[key]]));
+}
+
+const managedKeys = (...maps) => [...new Set(maps.flatMap((map) => Object.keys(map ?? {})))];
+
+/**
+ * Lo del propietario guardado para `--remove`, por proveedor. Hasta 22.4.0 el
+ * fichero llevaba sólo las claves de primer nivel de Claude Code: se leen como
+ * tales.
+ */
+function savedSettings(document) {
+  if (!document) return { claude: {}, codex: {} };
+  if (document.claude || document.codex) return { claude: { ...(document.claude ?? {}) }, codex: { ...(document.codex ?? {}) } };
+  const { saved_at: _saved, ...claude } = document;
+  return { claude, codex: {} };
+}
+
+/**
+ * El registro con lo que Nilo escribió (A1, 22.4.1). Un registro anterior a
+ * 22.4.1 no lo lleva: la migración lo siembra una vez con la regla de entonces
+ * (es de Nilo la clave cuyo valor es el que escribe la versión instalada), y la
+ * primera escritura de la integración —la que hace `upgrade`— lo deja guardado.
+ * Después esa regla no se usa: manda lo registrado.
+ */
+export function seededIntegrationRecord(record, { local, codexConfig, root }) {
+  if (!record || record.written) return record;
+  const claude = claudeWrites(root);
+  const codex = codexWrites();
+  const current = { claude: claudeValues(local, Object.keys(claude)), codex: codexSettingValues(codexConfig ?? "", Object.keys(codex)) };
+  const kept = (writes, values) => Object.fromEntries(Object.entries(writes).filter(([key, value]) => values[key] === value));
+  return { ...record, written: { claude: kept(claude, current.claude), codex: kept(codex, current.codex) } };
+}
 
 const powershellLiteral = (value) => `'${value.replaceAll("'", "''")}'`;
 const posixLiteral = (value) => `'${value.replaceAll("'", "'\\''")}'`;
@@ -258,10 +347,12 @@ function withoutNiloHooks(hooks = {}) {
 }
 
 /**
- * Las entradas de Nilo fuera de un documento de configuración: hooks, reglas,
- * env y statusline suyos. Lo ajeno se conserva tal cual.
+ * Las entradas de Nilo que se reconocen por su forma fuera de un documento de
+ * configuración: hooks, reglas y statusline suyos. Lo ajeno se conserva tal
+ * cual. Las claves con valor (modelo, esfuerzo, memoria, env) no se reconocen
+ * por su forma: las decide el registro (`settingsOwnership`).
  */
-function withoutNiloEntries(document, root) {
+function withoutNiloEntries(document) {
   const next = { ...document };
   const hooks = withoutNiloHooks(document.hooks);
   if (Object.keys(hooks).length) next.hooks = hooks; else delete next.hooks;
@@ -273,13 +364,7 @@ function withoutNiloEntries(document, root) {
     if (!deny.length) delete next.permissions.deny;
     if (!Object.keys(next.permissions).length) delete next.permissions;
   }
-  if (document.env) {
-    const nilo = integrationEnv();
-    next.env = Object.fromEntries(Object.entries(document.env).filter(([key, value]) => nilo[key] !== value));
-    if (!Object.keys(next.env).length) delete next.env;
-  }
   if (isNiloStatusline(document.statusLine)) delete next.statusLine;
-  for (const [key, value] of Object.entries(niloSettings(root))) if (document[key] === value) delete next[key];
   // El servidor MCP se retiró en 17.0.0 (M4): su habilitación, si quedó, sale.
   if (Array.isArray(document.enabledMcpjsonServers)) {
     next.enabledMcpjsonServers = document.enabledMcpjsonServers.filter((name) => name !== "nilo");
@@ -301,6 +386,23 @@ function mcpWithoutNilo(document) {
   const rest = { ...document, mcpServers: servers };
   if (!Object.keys(servers).length) delete rest.mcpServers;
   return { document: Object.keys(rest).length ? rest : null };
+}
+
+/**
+ * La configuración compartida (`.claude/settings.json`) no es de Nilo desde
+ * 6.0.0 y nunca llevó su modelo ni su memoria. Lo que versiones anteriores a
+ * 6.0.0 dejaron ahí (hooks, reglas, env) sale como limpieza de esas versiones:
+ * su env no está en ningún registro, así que se reconoce por su valor, sólo
+ * aquí y sólo para el env que entonces escribían.
+ */
+const LEGACY_SHARED_ENV = Object.freeze({ NILO_JSON_ERRORS: "1", NILO_AGENT: "1", CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: "40" });
+function withoutLegacySharedEntries(document) {
+  const next = withoutNiloEntries(document);
+  if (next.env) {
+    next.env = Object.fromEntries(Object.entries(next.env).filter(([key, value]) => LEGACY_SHARED_ENV[key] !== value));
+    if (!Object.keys(next.env).length) delete next.env;
+  }
+  return next;
 }
 
 async function writeMcpWithoutNilo(path, cleaned) {
@@ -461,7 +563,17 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
 
   const local = (await readOptional(paths.local)) ?? {};
   const shared = await readOptional(paths.shared);
-  const base = withoutNiloEntries(local, root);
+  const codexText = (await readText(paths.codexConfig)) ?? "";
+  // De quién es cada clave con valor lo dice el registro de lo que Nilo escribió (A1, 22.4.1).
+  const record = seededIntegrationRecord(await readOptional(paths.record), { local, codexConfig: codexText, root });
+  const written = { claude: record?.written?.claude ?? {}, codex: record?.written?.codex ?? {} };
+  const writes = { claude: claudeWrites(root), codex: codexWrites() };
+  const saved = savedSettings(await readOptional(paths.previousSession));
+  const claudeKeys = managedKeys(writes.claude, written.claude);
+  const codexKeys = managedKeys(writes.codex, written.codex);
+  const claudeApplied = appliedSettings({ current: claudeValues(local, claudeKeys), written: written.claude, writes: writes.claude, saved: saved.claude });
+  const codexApplied = appliedSettings({ current: codexSettingValues(codexText, codexKeys), written: written.codex, writes: writes.codex, saved: saved.codex });
+  const base = withoutNiloEntries(local);
   // Se conservan los hooks del propietario y se reemplazan sólo los de Nilo,
   // para que un segundo sync no acumule copias. Un evento puede llevar varios
   // de Nilo (PreToolUse: escritura y Git), así que se agrupan por evento.
@@ -471,24 +583,22 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   const codexCurrent = (await readOptional(paths.codexHooks)) ?? {};
   const codexEvents = hooksFor("codex");
   const codexHooks = { ...codexCurrent, hooks: hookDocument(withoutNiloHooks(codexCurrent.hooks), "codex", handlers) };
-  const codexConfig = withNiloSettings((await readText(paths.codexConfig)) ?? "");
+  const codexConfig = withCodexSettings(codexText, codexApplied.values);
   const preservedAllow = base.permissions?.allow ?? [];
-  const saved = await readOptional(paths.previousStatusline);
+  const savedStatusline = await readOptional(paths.previousStatusline);
   const previous = local.statusLine && !isNiloStatusline(local.statusLine)
-    ? { statusLine: local.statusLine, saved_at: new Date().toISOString() } : saved;
-  // El modelo y la memoria propios del propietario en la configuración local se guardan para `--remove`, como la statusline.
-  const savedSession = await readOptional(paths.previousSession);
-  const ownSession = Object.fromEntries(Object.keys(niloSettings(root)).filter((key) => base[key] !== undefined).map((key) => [key, base[key]]));
-  const previousSession = Object.keys(ownSession).length ? { ...ownSession, saved_at: new Date().toISOString() } : savedSession;
-  const replaced = (keys) => keys.some((key) => previousSession?.[key] !== undefined);
-  const next = { ...base, ...niloSettings(root), hooks,
+    ? { statusLine: local.statusLine, saved_at: new Date().toISOString() } : savedStatusline;
+  // Lo del propietario que Nilo reemplaza (modelo, memoria, env, claves de Codex) se guarda para `--remove`, como la statusline.
+  const previousSettings = { claude: claudeApplied.previous, codex: codexApplied.previous };
+  const savedChanged = JSON.stringify(previousSettings) !== JSON.stringify(saved);
+  const replaced = (keys) => keys.some((key) => previousSettings.claude[key] !== undefined);
+  const next = withClaudeValues({ ...base, hooks,
     // Ninguna sesión trabaja sobre otra máquina por ssh (X1, 22.0.0); los subagentes heredan estas reglas.
     permissions: { ...(base.permissions ?? {}), allow: [...preservedAllow, NILO_RULE], deny: [...(base.permissions?.deny ?? []), ...REMOTE_SHELL_DENY] },
-    env: { ...(base.env ?? {}), ...integrationEnv() },
     // refreshInterval (s): la línea sigue a los subagentes en background mientras la
     // sesión principal espera; sin él sólo se repinta con cada evento.
-    statusLine: { type: "command", command: `"${process.execPath}" "${handlers.statusline.path}"`, padding: 0, refreshInterval: STATUSLINE_REFRESH_SECONDS } };
-  const cleanedShared = shared ? withoutNiloEntries(shared, root) : null;
+    statusLine: { type: "command", command: `"${process.execPath}" "${handlers.statusline.path}"`, padding: 0, refreshInterval: STATUSLINE_REFRESH_SECONDS } }, claudeApplied.values);
+  const cleanedShared = shared ? withoutLegacySharedEntries(shared) : null;
   const mcp = mcpWithoutNilo(await readOptional(paths.mcp));
   const profiles = await syncNativeProfiles(root);
 
@@ -531,11 +641,15 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     else await rm(paths.shared, { force: true });
   }
   await mkdir(dirname(paths.record), { recursive: true });
-  if (previous && previous !== saved) await writeJsonAtomic(paths.previousStatusline, previous);
-  if (previousSession && previousSession !== savedSession) await writeJsonAtomic(paths.previousSession, previousSession);
+  if (previous && previous !== savedStatusline) await writeJsonAtomic(paths.previousStatusline, previous);
+  if (savedChanged) {
+    if (Object.keys(previousSettings.claude).length || Object.keys(previousSettings.codex).length) {
+      await writeJsonAtomic(paths.previousSession, { ...previousSettings, saved_at: new Date().toISOString() });
+    } else await rm(paths.previousSession, { force: true });
+  }
   // Lleva rutas de esta máquina: nunca va al repositorio.
   await mergeGitignore(root, [LOCAL_SETTINGS_GITIGNORE, CODEX_HOOKS_GITIGNORE]);
-  await writeJsonAtomic(paths.record, { version: VERSION, cli: cliEntry(), settings: result.settings, written_at: new Date().toISOString() });
+  await writeJsonAtomic(paths.record, { version: VERSION, cli: cliEntry(), settings: result.settings, written: writes, written_at: new Date().toISOString() });
   return result;
 }
 
@@ -548,10 +662,12 @@ export async function removeAgentIntegration({ project = ".", apply = false } = 
   const paths = integrationPaths(root);
   const local = await readOptional(paths.local);
   const previous = await readOptional(paths.previousStatusline);
-  const previousSession = await readOptional(paths.previousSession);
+  const saved = savedSettings(await readOptional(paths.previousSession));
   const mcp = mcpWithoutNilo(await readOptional(paths.mcp));
   const codexHooks = await readOptional(paths.codexHooks);
   const codexConfig = await readText(paths.codexConfig);
+  const record = seededIntegrationRecord(await readOptional(paths.record), { local: local ?? {}, codexConfig, root });
+  const written = { claude: record?.written?.claude ?? {}, codex: record?.written?.codex ?? {} };
   const result = { status: apply ? "removed" : "preview", settings: ".claude/settings.local.json",
     statusline_restored: Boolean(previous?.statusLine), mcp_server_removed: Boolean(mcp),
     codex_removed: Boolean(codexHooks) || hasNiloSettings(codexConfig ?? "") };
@@ -564,13 +680,15 @@ export async function removeAgentIntegration({ project = ".", apply = false } = 
     if (Object.keys(rest).length) await writeJsonAtomic(paths.codexHooks, rest); else await rm(paths.codexHooks, { force: true });
   }
   if (codexConfig !== null) {
-    const cleaned = withoutNiloSettings(codexConfig);
-    if (cleaned) await writeFile(paths.codexConfig, cleaned, "utf8"); else await rm(paths.codexConfig, { force: true });
+    const keys = managedKeys(codexWrites(), written.codex);
+    const cleaned = withCodexSettings(codexConfig, removedSettings({ current: codexSettingValues(codexConfig, keys), written: written.codex, saved: saved.codex }));
+    if (cleaned.text) await writeFile(paths.codexConfig, cleaned.text, "utf8"); else await rm(paths.codexConfig, { force: true });
   }
   if (local) {
-    const cleaned = withoutNiloEntries(local, root);
+    const keys = managedKeys(claudeWrites(root), written.claude);
+    const cleaned = withClaudeValues(withoutNiloEntries(local),
+      removedSettings({ current: claudeValues(local, keys), written: written.claude, saved: saved.claude }));
     if (previous?.statusLine) cleaned.statusLine = previous.statusLine;
-    for (const key of Object.keys(niloSettings(root))) if (previousSession?.[key] !== undefined) cleaned[key] = previousSession[key];
     await writeJsonAtomic(paths.local, cleaned);
   }
   if (mcp) await writeMcpWithoutNilo(paths.mcp, mcp);

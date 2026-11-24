@@ -351,3 +351,134 @@ test("I3: un hook alterado o ausente se señala en next y en doctor con agents:h
   }
   assert.equal(await readFile(join(hooks, "claude-write-gate.mjs"), "utf8"), original);
 });
+
+/**
+ * A1 (22.4.1): lo que Nilo escribe en la configuración de Claude Code y de Codex
+ * se reconoce por su registro, no por coincidir con lo que escribiría hoy.
+ * Hasta 22.4.0 un valor que Nilo había escrito con otra matriz, otra raíz u otro
+ * env pasaba por del propietario: se guardaba, `session.replaced` decía true y
+ * `--remove` lo «reponía».
+ */
+const localPath = (root) => join(root, ".claude", "settings.local.json");
+const codexPath = (root) => join(root, ".codex", "config.toml");
+const savedPath = (root) => join(root, ".Nilo", "runtime", "agents", "session-model-previous.json");
+const readJsonFile = async (path) => JSON.parse(await readFile(path, "utf8"));
+const readSaved = async (root) => (existsSync(savedPath(root)) ? readJsonFile(savedPath(root)) : null);
+
+test("A1: un valor que Nilo escribió con otra matriz u otro env es de Nilo: no se guarda ni se repone", async (t) => {
+  const data = await fixture("registro"); t.after(data.cleanup);
+  const { syncAgentIntegration, removeAgentIntegration } = await import("#agents/hooks");
+  // Lo que escribió una versión con otra matriz y otro env: el registro lo dice, y la configuración lo lleva.
+  const local = await readJsonFile(localPath(data.root));
+  const integration = await readJsonFile(record(data.root));
+  const older = { model: "sonnet", effortLevel: "low", "env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP": "20" };
+  integration.written.claude = { ...integration.written.claude, ...older };
+  integration.written.codex["shell_environment_policy.set.NILO_PROVIDER"] = "\"codex-antiguo\"";
+  await writeFile(record(data.root), JSON.stringify(integration), "utf8");
+  await writeFile(localPath(data.root), JSON.stringify({ ...local, model: "sonnet", effortLevel: "low",
+    env: { ...local.env, CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: "20" } }), "utf8");
+  const toml = await readFile(codexPath(data.root), "utf8");
+  await writeFile(codexPath(data.root), toml.replace("NILO_PROVIDER = \"codex\"", "NILO_PROVIDER = \"codex-antiguo\""), "utf8");
+
+  const applied = await syncAgentIntegration({ project: data.root, apply: true });
+  assert.equal(applied.session.replaced, false, "el modelo que escribió Nilo no es un modelo propio");
+  assert.equal(await readSaved(data.root), null, "nada del propietario que guardar");
+  await removeAgentIntegration({ project: data.root, apply: true });
+  const removed = await readJsonFile(localPath(data.root));
+  assert.deepEqual([removed.model, removed.effortLevel, removed.env], [undefined, undefined, undefined], "--remove no repone lo que escribió Nilo");
+  assert.equal(existsSync(codexPath(data.root)), false, "ni en Codex");
+});
+
+test("A1: mover la raíz del proyecto no convierte la memoria que escribió Nilo en la del propietario", async (t) => {
+  const data = await fixture("origen"); t.after(data.cleanup);
+  const { syncAgentIntegration, removeAgentIntegration } = await import("#agents/hooks");
+  const { rename } = await import("node:fs/promises");
+  const moved = join(data.root, "..", "destino");
+  await rename(data.root, moved);
+  const root = await resolveProject(moved);
+  const applied = await syncAgentIntegration({ project: root, apply: true });
+  assert.equal(applied.memory.replaced, false);
+  assert.equal((await readJsonFile(localPath(root))).autoMemoryDirectory, join(root, ".Nilo", "memory"));
+  await removeAgentIntegration({ project: root, apply: true });
+  assert.equal((await readJsonFile(localPath(root))).autoMemoryDirectory, undefined, "no repone la ruta de antes de mover");
+});
+
+test("A1: cada clave × (valor anterior de Nilo, valor propio, sin valor) × (apply, apply con otro valor, remove) conserva lo propio sin inventar", async (t) => {
+  const data = await fixture("familia"); t.after(data.cleanup);
+  const { syncAgentIntegration, removeAgentIntegration } = await import("#agents/hooks");
+  const installed = { local: await readJsonFile(localPath(data.root)), codex: await readFile(codexPath(data.root), "utf8"),
+    record: await readJsonFile(record(data.root)) };
+  const today = installed.record.written;
+  assert.ok(Object.keys(today.claude).length >= 7 && Object.keys(today.codex).length === 2, "el registro lleva cada clave escrita");
+  const keys = [...Object.keys(today.claude).map((key) => ["claude", key]), ...Object.keys(today.codex).map((key) => ["codex", key])];
+  const setClaude = (document, key, value) => {
+    const next = structuredClone(document);
+    const [target, name] = key.startsWith("env.") ? [next.env ??= {}, key.slice(4)] : [next, key];
+    if (value === undefined) delete target[name]; else target[name] = value;
+    return next;
+  };
+  const getClaude = (document, key) => (key.startsWith("env.") ? document.env?.[key.slice(4)] : document[key]);
+  const codexLine = (text, key) => text.split("\n").find((entry) => entry.startsWith(`${key.slice(key.lastIndexOf(".") + 1)} = `));
+  const setCodex = (text, key, value) => (value === undefined ? text.replace(`${codexLine(text, key)}\n`, "")
+    : text.replace(codexLine(text, key), `${key.slice(key.lastIndexOf(".") + 1)} = ${value}`));
+  const getCodex = (text, key) => codexLine(text, key)?.split(" = ")[1];
+  for (const [provider, key] of keys) {
+    const get = async () => (provider === "claude" ? getClaude(await readJsonFile(localPath(data.root)), key)
+      : (existsSync(codexPath(data.root)) ? getCodex(await readFile(codexPath(data.root), "utf8"), key) : undefined));
+    const other = provider === "claude" ? "valor-anterior" : "\"valor-anterior\"";
+    const own = provider === "claude" ? "valor-propio" : "\"valor-propio\"";
+    for (const state of ["nilo-anterior", "propio", "ausente"]) {
+      const label = `${provider} ${key} ${state}`;
+      // Parte de la instalación, con la clave en el estado del caso; «nilo-anterior» es lo que escribió otro valor de Nilo.
+      const written = structuredClone(today);
+      if (state === "nilo-anterior") written[provider][key] = other;
+      const value = { "nilo-anterior": other, propio: own, ausente: undefined }[state];
+      await writeFile(record(data.root), JSON.stringify({ ...installed.record, written }), "utf8");
+      await writeFile(localPath(data.root), JSON.stringify(provider === "claude" ? setClaude(installed.local, key, value) : installed.local), "utf8");
+      await writeFile(codexPath(data.root), provider === "codex" ? setCodex(installed.codex, key, value) : installed.codex, "utf8");
+      await rm(savedPath(data.root), { force: true });
+      for (let pass = 0; pass < 2; pass += 1) {
+        await syncAgentIntegration({ project: data.root, apply: true });
+        assert.equal(await get(), today[provider][key], `${label}: apply ${pass + 1} escribe el valor de hoy`);
+        assert.equal((await readSaved(data.root))?.[provider]?.[key], state === "propio" ? own : undefined, `${label}: apply ${pass + 1} guarda sólo lo propio`);
+        assert.deepEqual((await readJsonFile(record(data.root))).written, today, `${label}: el registro es lo que se escribió`);
+      }
+      await removeAgentIntegration({ project: data.root, apply: true });
+      assert.equal(await get(), state === "propio" ? own : undefined, `${label}: remove devuelve lo propio y no inventa`);
+      await syncAgentIntegration({ project: data.root, apply: true });
+    }
+  }
+});
+
+test("A1: la migración siembra el registro una vez con la regla de entonces, y repetirla lo deja igual", async (t) => {
+  const data = await fixture("siembra"); t.after(data.cleanup);
+  const { syncAgentIntegration, removeAgentIntegration } = await import("#agents/hooks");
+  // Un registro anterior a 22.4.1 no dice qué escribió Nilo. El propietario cambió el modelo después.
+  const { written: _written, ...legacy } = await readJsonFile(record(data.root));
+  await writeFile(record(data.root), JSON.stringify({ ...legacy, version: "22.4.0" }), "utf8");
+  await writeFile(localPath(data.root), JSON.stringify({ ...(await readJsonFile(localPath(data.root))), model: "sonnet" }), "utf8");
+  const upgraded = await applyUpgrade({ project: data.root, apply: true });
+  assert.equal(upgraded.applied, true);
+  const seeded = (await readJsonFile(record(data.root))).written;
+  assert.equal(seeded.claude.model, "opus", "el registro guarda lo que escribe ahora");
+  assert.equal((await readSaved(data.root)).claude.model, "sonnet", "el modelo propio se guarda");
+  assert.equal((await readSaved(data.root)).claude.effortLevel, undefined, "el esfuerzo que escribió Nilo no");
+  await syncAgentIntegration({ project: data.root, apply: true });
+  assert.deepEqual((await readJsonFile(record(data.root))).written, seeded);
+  await removeAgentIntegration({ project: data.root, apply: true });
+  const removed = await readJsonFile(localPath(data.root));
+  assert.deepEqual([removed.model, removed.effortLevel], ["sonnet", undefined]);
+});
+
+test("A1: una clave propia de Codex se guarda al aplicar y --remove la devuelve", async (t) => {
+  const data = await fixture("codex-propio"); t.after(data.cleanup);
+  const { syncAgentIntegration, removeAgentIntegration } = await import("#agents/hooks");
+  await removeAgentIntegration({ project: data.root, apply: true });
+  const own = "[features]\ndefault_mode_request_user_input = false\n";
+  await mkdir(join(data.root, ".codex"), { recursive: true });
+  await writeFile(codexPath(data.root), own, "utf8");
+  await syncAgentIntegration({ project: data.root, apply: true });
+  assert.match(await readFile(codexPath(data.root), "utf8"), /default_mode_request_user_input = true/);
+  await removeAgentIntegration({ project: data.root, apply: true });
+  assert.equal(await readFile(codexPath(data.root), "utf8"), own);
+});
