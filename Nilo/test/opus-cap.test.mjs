@@ -103,3 +103,56 @@ test("N1: cada paso que delega nombra su rol, su unit, su riesgo y la sesión qu
     }
   }
 });
+
+/**
+ * N2 (22.4.1): una sola decisión de admisión, atómica bajo el candado y
+ * contando las delegaciones preparadas. Hasta 22.4.0 el tope se comprobaba
+ * fuera del candado `control` y las `PREPARED` no contaban: dos delegaciones a
+ * la vez (la sesión desatendida y la del propietario) pasaban del tope.
+ */
+test("N2: con delegaciones Opus a la vez el tope no se excede nunca, y el rechazo nombra a las vivas", async (t) => {
+  const { createDelegation: prepare } = await import("#agents/agents");
+  for (const limit of [1, 2]) {
+    const data = await proyecto(t, limit);
+    const desatendida = await startAgentSession({ project: data.root, provider: "claude" });
+    const sessions = [data.sessionId, desatendida.session_id];
+    // Tres delegaciones Opus a la vez desde dos sesiones, sin confirmar: quedan PREPARED.
+    const results = await Promise.allSettled(["a", "b", "c"].map((letra, index) => prepare({ project: data.root, sessionId: sessions[index % 2],
+      id: data.units[letra], role: "ui-ux", agentId: `ui-${letra}`, mode: "sequential", objective: "Diseñar e implementar la pantalla de la unit." })));
+    const admitted = results.filter((result) => result.status === "fulfilled");
+    assert.equal(admitted.length, limit, `tope ${limit}: entran exactamente ${limit}`);
+    for (const rejected of results.filter((result) => result.status === "rejected")) {
+      assert.match(rejected.reason.message, new RegExp(`DELEGATION-OPUS-CAP: hay ${limit} subagentes Opus vivos y el tope es ${limit}: .*preparada`));
+    }
+    assert.equal((await opusCapacity(data.root)).live.length, limit);
+    // Una preparada seguida de otra tampoco pasa, y next no la propone.
+    const payload = await nextAction({ project: data.root, sessionId: data.sessionId });
+    const proposed = emittedCommands(payload).filter((command) => /^nilo delegation:add .* --role ui-ux /.test(command) && !/--id \S*UI-D /.test(command));
+    assert.deepEqual(proposed, [], `tope ${limit}: next no propone otra Opus`);
+    // Una de Sonnet (riesgo low) entra igual.
+    assert.equal((await prepare({ project: data.root, sessionId: data.sessionId, id: data.units.d, role: "ui-ux", agentId: "ui-d", mode: "sequential",
+      objective: "Diseñar e implementar la pantalla de la unit." })).model, "sonnet");
+  }
+});
+
+test("N2: una preparada vencida deja de contar y next propone resolverla; volver a delegar al mismo agente vivo no suma", async (t) => {
+  const { createDelegation: prepare } = await import("#agents/agents");
+  const { listDelegations } = await import("#agents/delegation-store");
+  const data = await proyecto(t, 1);
+  const preparada = await prepare({ project: data.root, sessionId: data.sessionId, id: data.units.a, role: "ui-ux", agentId: "ui-a", mode: "sequential",
+    objective: "Diseñar e implementar la pantalla de la unit." });
+  await assert.rejects(data.delegar("b"), /DELEGATION-OPUS-CAP: .*ui-a \(ui-ux de UI-A, preparada\)/);
+  // Pasa el plazo de un claim sin confirmarse.
+  const path = join(harnessPaths(data.root).runtime, "agents", "delegations", `${preparada.delegation_id}.json`);
+  await writeFile(path, JSON.stringify({ ...(await readJson(path)), prepared_at: new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString() }));
+  assert.deepEqual((await opusCapacity(data.root)).live, [], "la vencida no retiene el tope");
+  const payload = await nextAction({ project: data.root, sessionId: data.sessionId });
+  const forA = payload.launch?.units?.find((entry) => entry.unit === data.units.a);
+  assert.ok(/venció sin confirmarse/.test(payload.next.why ?? "") || forA?.command === "nilo delegation:list",
+    `next propone resolver la vencida: ${JSON.stringify(payload.next)} ${JSON.stringify(forA)}`);
+  assert.equal((await listDelegations(data.root)).find((entry) => entry.delegation_id === preparada.delegation_id).status, "PREPARED", "next no la toca");
+  // Con el sitio libre entra b, ya confirmada y con su claim; volver a delegar a ui-b no suma otro.
+  await data.delegar("b"); await data.reclamar("b");
+  await assert.rejects(data.delegar("c"), /DELEGATION-OPUS-CAP/);
+  assert.equal((await data.delegar("b")).model, "opus");
+});

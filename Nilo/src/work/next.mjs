@@ -15,7 +15,7 @@ import { fieldClass } from "#work/unit-fields";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { CONTRACT_AMEND_EVENT, ESCALATE_PLANNER_EVENT, debugOpening, debugOutcomes, readCodeRun } from "#execution/code-run";
 import { openBlockFollowUps, preexistingCitations } from "#work/block-follow-ups";
-import { describeLive, heavyLaunch, opusCapacity } from "#agents/opus-cap";
+import { admission, describeLive, opusCapacity, preparationLive } from "#agents/opus-cap";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
 import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
@@ -27,7 +27,7 @@ import { scmFor } from "#core/scm";
 import { deployStep } from "#execution/deploy";
 import { memoryCuration } from "#knowledge/memory";
 import { EXPLORATION_INITIATIVE, explorationGate } from "#knowledge/explore";
-import { listAgentSessions, sessionInitiative } from "#agents/agents";
+import { effectiveLaunch, listAgentSessions, sessionInitiative } from "#agents/agents";
 import { listDelegations } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
 import { blockContaining } from "#work/blocks";
@@ -720,7 +720,9 @@ function preparedDelegationStep(delegations, sessions, matches) {
   const pending = delegations.find((entry) => entry.status === "PREPARED" && matches(entry));
   if (!pending) return null;
   return { do: "Resolver la delegación preparada", command: "nilo delegation:list",
-    why: ids.has(pending.session_id)
+    why: !preparationLive(pending)
+      ? `la preparación de ${pending.delegation_id} venció sin confirmarse y ya no retiene el tope de subagentes Opus; confirma la respuesta del host si el subagente arrancó, o ciérrala como bloqueada`
+      : ids.has(pending.session_id)
       ? `la delegación ${pending.delegation_id} está preparada, no confirmada; revisa launch y confirma la respuesta del host o ciérrala como bloqueada`
       : `la delegación ${pending.delegation_id} de otra sesión sigue preparada; no crees otra hasta resolverla` };
 }
@@ -779,20 +781,28 @@ function delegatedClaim(fullStep, { delegations, sessions, initiative = null }, 
     why: `${step.why}; el claim lo toma el subagente con su launch_prompt, no el orchestrator` };
 }
 
-/** ¿Lanzaría el modelo pesado lo que delega el paso? Lo dice su intención, no su comando. */
-const heavyIntent = (intent) => Boolean(intent) && heavyLaunch(intent.provider, intent.role, intent.risk);
+/**
+ * La admisión de lo que delega el paso (N2, 22.4.1), en lectura: la misma
+ * decisión que `delegation:add` toma bajo el candado, con el modelo que
+ * correría de verdad y descontando lo que `next` ya propone (`reserved`).
+ */
+async function intentAdmission(root, intent, sessions, capacity, reserved = 0) {
+  if (!intent) return null;
+  const surface = sessions.find((session) => session.session_id === intent.session_id)?.subagent_capability?.runtime ?? null;
+  const { settings } = await effectiveLaunch(root, { provider: intent.provider, surface, role: intent.role, risk: intent.risk });
+  return admission(await capacity(), { provider: intent.provider, model: settings.model, reserved });
+}
 
 /**
  * Con el tope de subagentes Opus lleno (A3, 20.1.0), `next` no propone otra
  * delegación Opus: el paso espera, nombra a las vivas y deja pasar lo que no
  * espera a un Opus. `delegation:add` la rechazaría igual.
  */
-async function cappedDelegation(step, item, capacity) {
-  if (!heavyIntent(step?.delegation)) return step;
-  const measured = await capacity();
-  if (!measured.full) return step;
+async function cappedDelegation(root, step, item, sessions, capacity) {
+  const verdict = await intentAdmission(root, step?.delegation, sessions, capacity);
+  if (!verdict || verdict.admitted) return step;
   return { do: `Esperar a que un subagente Opus termine antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true,
-    why: `el tope de subagentes Opus vivos (${measured.limit}) está lleno: ${describeLive(measured)}. Cuando uno suelte su claim, `
+    why: `el tope de subagentes Opus vivos (${verdict.limit}) está lleno: ${describeLive(verdict)}. Cuando uno suelte su claim, `
       + `${step.command}; mientras, sigue lo que no espera a un Opus (agent_runtime.max_parallel_opus lo cambia)` };
 }
 
@@ -806,21 +816,18 @@ async function launchPayload(root, { agents, capacity, ...context }) {
   const batch = await launchBatch(root, context);
   if (!batch || (!batch.units.length && !batch.waiting.length)) return null;
   const waiting = [...batch.waiting];
-  let free = null;
+  let reserved = 0;
   const units = [];
   for (const { write_set: _writeSet, ...entry } of batch.units) {
     const step = delegatedClaim({ do: `Lanzar ${entry.unit}`, ...claimOf(entry.unit, entry.role),
       why: `lista en la fase ${batch.phase}, sin dependencias abiertas y con su write-set libre` }, { ...agents, initiative: batch.initiative }, entry.unit,
       entry.risk ?? (await getWorkItem(root, entry.unit)).item.risk);
-    if (heavyIntent(step.delegation)) {
-      const measured = await capacity();
-      free ??= measured.free;
-      if (free <= 0) {
-        waiting.push({ unit: entry.unit, reason: "opus-cap", detail: `el tope de subagentes Opus vivos (${measured.limit}) está lleno: ${describeLive(measured)}` });
-        continue;
-      }
-      free -= 1;
+    const verdict = await intentAdmission(root, step.delegation, agents.sessions, capacity, reserved);
+    if (verdict && !verdict.admitted) {
+      waiting.push({ unit: entry.unit, reason: "opus-cap", detail: `el tope de subagentes Opus vivos (${verdict.limit}) está lleno: ${describeLive(verdict)}` });
+      continue;
     }
+    if (verdict?.heavy) reserved += 1;
     units.push({ ...entry, command: step.command, ...(step.actor ? { actor: step.actor } : {}), ...(step.delegation ? { delegation: step.delegation } : {}) });
   }
   return { initiative: batch.initiative, phase: batch.phase, units, ...(waiting.length ? { waiting } : {}) };
@@ -1216,7 +1223,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
           amendment: await amendmentContext(root, item, run, agents.sessions), delegations: agents.delegations,
           block: blocks.blockOfUnit.get(item.id) ?? null, sessions: agents.sessions, initiative, history });
     const unknown = step ? null : noPathToDone(item, run, claim);
-    step = await cappedDelegation(withKnownValues(step ?? unknown.step, claim, { ...agents, initiative }, item.id, item), item, capacity);
+    step = await cappedDelegation(root, withKnownValues(step ?? unknown.step, claim, { ...agents, initiative }, item.id, item), item, agents.sessions, capacity);
     // El insumo que otro proveedor ya produjo viaja con el paso que delega el rol (W2, 21.3.0).
     if (item.needs_external && /^nilo (?:claim|delegation:add|code:run:start) /.test(step?.command ?? "")) {
       const input = await externalInput(root, item.id);

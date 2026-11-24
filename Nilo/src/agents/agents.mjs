@@ -21,7 +21,7 @@ import { gitIdentityBlockers } from "#install/git-identity";
 import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
 import { highestRisk } from "#work/unit-definition";
 import { executionRulesLine } from "#agents/briefs";
-import { describeLive, heavyModel, opusCapacity } from "#agents/opus-cap";
+import { admitDelegation } from "#agents/opus-cap";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { takeLease } from "#agents/relay-state";
 import { hubIndex } from "#hub/hub-index";
@@ -286,6 +286,23 @@ export function delegationLaunch(profile, options = {}) {
   return null;
 }
 
+/**
+ * Lo que lanzaría una delegación de `role` con `risk` desde una sesión de
+ * `provider` en `surface`: el perfil del rol, el modelo pedido contra él y lo
+ * que corre de verdad contra el perfil nativo instalado (L2). Es la misma
+ * resolución para `delegation:add` y para la admisión que `next` comprueba
+ * antes de proponerla (N2, 22.4.1).
+ */
+export async function effectiveLaunch(root, { provider, surface, role, risk = null, model }) {
+  const roleProfile = providerRoleProfile(provider, role, { risk });
+  const inherited = provider === "codex" && surface === "collaboration";
+  if (inherited && model !== undefined) throw new Error("DELEGATION-MODEL-UNSUPPORTED: esta superficie hereda el modelo del padre");
+  const resolvedModel = inherited ? null : assertDelegationModel(roleProfile, model);
+  const installed = provider === "claude" ? await installedNativeProfile(root, role) : null;
+  const launchProfile = { ...roleProfile, model: resolvedModel, surface };
+  return { roleProfile, inherited, installed, launchProfile, settings: launchSettings(launchProfile, { installed }) };
+}
+
 export async function createDelegation({ project = ".", sessionId, id, block: blockRef, role, agentId, mode = "background", objective = "", model } = {}) {
   assertString(sessionId, "session-id");
   const targets = [id, blockRef].filter((value) => value !== undefined);
@@ -332,29 +349,15 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   // El perfil del lanzamiento sale del rol y del riesgo más alto de lo que se delega (A1, 20.1.0).
   const delegated = block ? block.items : item ? [item] : [];
   const risk = highestRisk(delegated.map((entry) => entry.risk));
-  const roleProfile = providerRoleProfile(session.provider, role, { risk });
+  const { roleProfile, inherited, installed, launchProfile, settings: effective } = await effectiveLaunch(root,
+    { provider: session.provider, surface: capability.runtime, role, risk, model });
   const routing = executionRoute ? {
     route: executionRoute.route, source: executionRoute.source, reasons: executionRoute.reasons,
     reasoning_tier: roleProfile.reasoning_tier,
   } : null;
-  const inherited = session.provider === "codex" && capability.runtime === "collaboration";
-  if (inherited && model !== undefined) throw new Error("DELEGATION-MODEL-UNSUPPORTED: esta superficie hereda el modelo del padre");
-  const resolvedModel = inherited ? null : assertDelegationModel(roleProfile, model);
   // Claude lanza siempre el tipo nativo del rol: sin él no hay a quién lanzar, y la integración lo repone.
-  const installed = session.provider === "claude" ? await installedNativeProfile(root, role) : null;
   if (session.provider === "claude" && !installed) {
     throw new Error(`DELEGATION-NATIVE-PROFILE-MISSING: falta .claude/agents/${nativeProfileName(role)}.md, el perfil nativo del rol ${role}; reponlo con nilo agents:integration --apply`);
-  }
-  // Lo que corre de verdad, contrastado con el perfil instalado (L2, 22.4.1): es lo que se registra y lo que cuenta para el tope.
-  const launchProfile = { ...roleProfile, model: resolvedModel, surface: capability.runtime };
-  const effective = launchSettings(launchProfile, { installed });
-  // Un subagente Opus más sólo si cabe en el tope (A3, 20.1.0); volver a delegar a uno vivo no suma otro.
-  if (heavyModel(session.provider, effective.model)) {
-    const capacity = await opusCapacity(root);
-    if (capacity.full && !capacity.live.some((entry) => entry.agent_id === agentId)) {
-      throw new Error(`DELEGATION-OPUS-CAP: hay ${capacity.live.length} subagentes Opus vivos y el tope es ${capacity.limit}: `
-        + `${describeLive(capacity)}. Delega cuando uno termine y suelte su claim, o sube agent_runtime.max_parallel_opus en .Nilo/config.json`);
-    }
   }
   // El subagente pide su propio contexto: el orchestrator no le copia el suyo.
   const briefCommand = id !== undefined && BRIEF_ROLES.includes(role) ? `nilo brief --role ${role} --id ${id}` : null;
@@ -402,6 +405,12 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
       && (entry.status === "PREPARED" || (entry.status === "DISPATCHED" && entry.agent_id !== agentId))
       && (block ? entry.block === block.ref : delegationCovers(entry, id)));
     if (duplicate) throw new Error(`${duplicate.status === "PREPARED" ? "DELEGATION-PREPARED" : "DELEGATION-OPEN"}: la delegación ${duplicate.delegation_id} sigue abierta; resuélvela antes de crear otra`);
+    // Un subagente Opus más sólo si cabe en el tope (A3, 20.1.0), con lo que corre de verdad (L2) y bajo el
+    // candado (N2, 22.4.1): dos delegaciones a la vez no pasan las dos. Volver a delegar a uno vivo no suma otro.
+    const verdict = await admitDelegation(root, { provider: session.provider, model: effective.model, agentId });
+    if (!verdict.admitted) {
+      throw new Error(`DELEGATION-OPUS-CAP: ${verdict.why}. Delega cuando uno termine y suelte su claim, o sube agent_runtime.max_parallel_opus en .Nilo/config.json`);
+    }
     await mkdir(paths.delegations, { recursive: true });
     await writeJsonAtomic(join(paths.delegations, `${delegation.delegation_id}.json`), delegation);
   });

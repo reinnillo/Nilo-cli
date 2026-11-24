@@ -445,6 +445,22 @@ export async function claimHook({ project = ".", input = {} } = {}) {
   return bindClaim({ project, claimId, agentId: input.agent_id });
 }
 
+/**
+ * Los claims vigentes, leídos sin candado y sin tocar nada (N2, 22.4.1): para
+ * quien decide bajo su propio candado `control` (la admisión de una delegación)
+ * o sólo lee (`next`). `listClaims` además retira los vencidos.
+ */
+export async function readLiveClaims(root, at = Date.now()) {
+  const { claims: directory } = harnessPaths(root);
+  if (!(await exists(directory))) return [];
+  const live = [];
+  for (const name of (await readdir(directory)).filter((entry) => entry.endsWith(".json"))) {
+    const claim = await readJson(join(directory, name)).catch(() => null);
+    if (claim && Date.parse(claim.expires_at) > at) live.push(claim);
+  }
+  return live;
+}
+
 export async function listClaims(project = ".") {
   const root = await resolveProject(project);
   return withLock(harnessPaths(root).locks, "control", async () => (await activeClaims(harnessPaths(root))).map((claim) => ({ ...claim,

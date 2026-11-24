@@ -317,6 +317,10 @@ test("el perfil de cada rol es fijo salvo la bajada por riesgo de la tabla: ui-u
   assert.deepEqual(roleModelMatrix().lowered_by_risk, { "ui-ux": { up_to: "low", reasoning_tier: "basic",
     claude: { model: "sonnet", thinking: "medium" }, codex: { model: "gpt-5.6-terra", thinking: "medium" } } });
   const data = await fixture(); t.after(data.cleanup);
+  // Prepara seis delegaciones sin confirmarlas, y las preparadas cuentan para el tope (N2, 22.4.1): esta prueba es del perfil, sin tope.
+  const configPath = join(data.root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  await writeFile(configPath, `${JSON.stringify({ ...config, agent_runtime: { ...config.agent_runtime, max_parallel_opus: 0 } }, null, 2)}\n`);
   const session = await startAgentSession({ project: data.root, provider: "claude" });
   await declareSubagentCapability({ project: data.root, sessionId: session.session_id, state: "reported_available", runtime: "claude-code", evidence: ["Superficie simulada en la prueba"] });
   for (const [risk, deliverable] of [["low", null], ["medium", null], ["critical", "report"]]) {
