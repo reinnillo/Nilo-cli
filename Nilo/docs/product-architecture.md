@@ -468,6 +468,22 @@ que publica (`deploy`, el push) consulta `src/autonomy/unattended-store.mjs`. El
 parte (`src/autonomy/report.mjs`) y los issues urgentes (`src/autonomy/incidents.mjs`)
 cierran el ciclo.
 
+Desde 22.4.1 la vida de lo desacoplado la decide un solo dueño, `detachNilo`
+(`detachPlan`, sobre el gestor de usuario observado): sacar al supervisor del árbol
+y del grupo de procesos basta en Windows, macOS y un Linux sin systemd, pero
+systemd mata por cgroup a todo lo que arrancó un servicio o una sesión. Con gestor
+de usuario, el supervisor de la sesión desatendida y el de cada run externo viven
+en su unidad transitoria (`systemd-run --user`), que no depende de `nilo-wake` ni
+de la sesión SSH. El timer lleva el `PATH` con que se instaló y, en Linux, el
+linger lo activa `install`. La instalación se prueba por el propio timer
+(`src/autonomy/install-probe.mjs`): su unidad hermana corre `wake --probe`, que
+resuelve las CLIs con la misma resolución de PATH que la ejecución
+(`src/core/system.mjs`) y desacopla un hijo que debe latir cuando `wake` ya
+terminó. El lease se suelta en SessionEnd por su titular, y el final de cada
+sesión se lee siempre de su registro en el proyecto (`sessionEnding`): el
+despertar no guarda una copia que un supervisor muerto por una señal no llegaría a
+escribir.
+
 Desde 21.7.0, sin trabajo de initiatives, `wake` lanza la inspección diaria si el
 propietario la encendió para ese proyecto (`autonomy:inspect:on`, en el registro de
 la máquina) y venció (`src/autonomy/inspection-schedule.mjs`). La sesión de

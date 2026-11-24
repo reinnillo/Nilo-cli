@@ -35,6 +35,35 @@ sola definición de las métricas. Sin comandos ni claves de configuración nuev
   y la primera auditoría van a las celdas de developer y UI/UX; la del auditor lleva las auditorías que hizo.
 - La guía de delegación, la arquitectura y la guía `view` lo cuentan.
 
+### Autonomía en un servidor Linux (#101)
+
+La autonomía de 21.6.0 no llegaba a trabajar en un servidor Linux con systemd: cada sesión desatendida moría a los
+pocos segundos con SIGTERM, y el timer no encontraba la CLI de la cuenta sin escribir el PATH a mano.
+
+- **Lo desacoplado vive en su propia unidad.** systemd mata el cgroup entero de `nilo-wake.service` al terminar
+  `wake`, y con él al supervisor y a su `claude -p`. Con gestor de usuario de systemd, el supervisor de la sesión
+  desatendida y el de cada run externo arrancan en una unidad transitoria propia (`nilo-unattended-<id>`,
+  `nilo-external-<run>`, con `systemd-run --user`), que no depende de `nilo-wake` ni de una sesión SSH. Sin gestor de
+  usuario, en Windows y en macOS sigue el desacople de proceso. Si `systemd-run` falla, la sesión queda FAILED con su
+  motivo. El registro guarda la unidad (`runner.unit`) y `autonomy:status` la nombra.
+- **El timer lleva su entorno y corre sin sesión.** La unidad de systemd y el agente de launchd llevan el `PATH` de
+  quien instala (sólo el PATH: nunca otras variables); reinstalar lo actualiza. En Linux, `install` lee el linger y lo
+  activa; si el sistema no le deja, falla con `AUTONOMY-LINGER` y `sudo loginctl enable-linger <usuario>` en vez de
+  instalar un timer que no correría. Ya no hace falta escribir el PATH en `autonomy.env` ni el `loginctl` a mano.
+- **La instalación se prueba por el propio timer.** `install` arranca la unidad hermana del timer (`nilo wake
+  --probe`: mismo entorno, mismo ejecutable), que resuelve la CLI de cada cuenta registrada y `nilo` y desacopla un
+  hijo que debe latir después de que `wake` terminó. El resultado queda en el registro de la máquina (`probe`); si
+  falla, `install` responde `probe-failed` con cada comprobación y su motivo. `autonomy:status` y `nilo doctor` lo
+  muestran y `nilo doctor --probe` lo repite.
+- **La sesión que termina suelta el mando.** Las hooks de Claude y Codex ganan SessionEnd: quien tiene el lease lo
+  suelta al cerrar, y `wake` ya no espera hasta 30 minutos. `upgrade` (o `nilo agents:integration --apply`) reescribe
+  las hooks.
+- **`wake:runs` y `autonomy:status` dicen lo que pasó.** Un despertar sin lanzamientos ya no dice `no-work`: su motivo
+  sale de sus proyectos (`reasons`; uno solo se nombra, varios se cuentan). La sesión lanzada lleva su final, leído
+  de su registro en el proyecto (`session_ended: INTERRUPTED (SIGTERM), a los 9 s`), también cuando su supervisor
+  murió por una señal. `autonomy:status` da por proyecto la última sesión desatendida con su final y su duración.
+- La guía `autonomy` y la arquitectura lo cuentan.
+
 ## 22.4.0
 
 Profundidad 3D en `nilo view` con Three.js: la constelación del trabajo, el río del flujo, las órbitas de los agentes

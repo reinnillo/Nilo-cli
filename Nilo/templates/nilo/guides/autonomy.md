@@ -17,11 +17,22 @@ Una vez por proyecto, desde el proyecto:
 - Escribe el timer del sistema: un timer de usuario de systemd con `Persistent=true` en Linux (un tick perdido con la
   máquina apagada corre al encenderla), una tarea del Programador de tareas en Windows y un agente de launchd en
   macOS. Corre cada 15 minutos (`interval_minutes`). Reinstalar no duplica nada.
-- En un servidor Linux sin sesión iniciada, el timer de usuario sólo corre con linger: `sudo loginctl enable-linger $USER`.
+- El timer corre con el entorno mínimo del sistema, así que lleva el `PATH` con que instalaste: instala desde una
+  terminal donde la CLI de la cuenta (`claude`, `codex`), `nilo` y `git` funcionen. Reinstalar lo actualiza; sólo se
+  copia el `PATH`, nunca otras variables. `NILO_HOME/autonomy.env` sigue mandando por encima si quieres otro.
+- En Linux, Nilo deja activo el linger de tu usuario (sin él, el timer de usuario no corre sin una sesión iniciada).
+  Si el sistema no le deja activarlo, `install` falla con `AUTONOMY-LINGER` y el único comando que lo arregla:
+  `sudo loginctl enable-linger <usuario>`.
+- **Install prueba la instalación a través del propio timer.** Arranca su unidad hermana (`nilo wake --probe`, con
+  el mismo entorno y el mismo ejecutable): comprueba que la CLI de cada cuenta registrada y `nilo` se encuentran y
+  que lo que lanza sobrevive al final de `wake`. Si algo falla, `install` termina en `probe-failed` con cada
+  comprobación y su motivo, y el timer queda instalado para que lo corrijas. `autonomy:status` y `nilo doctor`
+  muestran la última prueba; `nilo doctor --probe` la repite.
 - El registro vive en `NILO_HOME/machine.json` (por defecto `~/.nilo`): el tipo de máquina, los proyectos y la cuenta
   de cada uno, por nombre. El agente no puede escribir ahí.
-- `nilo autonomy:status` dice qué hay: proyectos, cuentas, timer, el periodo, la caducidad de cada token y la sesión
-  desatendida en curso. `nilo autonomy:uninstall` quita el proyecto; sin proyectos, quita el timer y el registro.
+- `nilo autonomy:status` dice qué hay: proyectos, cuentas, timer (con el linger en Linux), la última prueba, el
+  periodo, la caducidad de cada token y, por proyecto, la sesión desatendida en curso o la última con su final y su
+  duración. `nilo autonomy:uninstall` quita el proyecto; sin proyectos, quita el timer y el registro.
 
 **Instalar no activa nada.** Hasta que el propietario activa un periodo, `wake` no lanza.
 
@@ -56,6 +67,13 @@ la corriente, y por proyecto quién tiene el mando (el lease de la sesión que l
 la pausa de la cuenta y si `next` tiene algo ejecutable sin el propietario. Entre proyectos, primero el trabajo de
 más prioridad (`nilo initiative:priority`, la misma regla que sigue `next`), y una sesión a la vez por cuenta. Sin
 nada ejecutable, la inspección diaria (abajo). Cada tick queda registrado con su motivo: `nilo wake:runs`.
+
+- Si no lanza nada, el motivo del despertar sale de sus proyectos (`reasons` los cuenta): uno solo se nombra con su
+  porqué (`lease: la sesión … tiene el mando hasta …`); varios se resumen (`owner-present (1), account-paused (1)`).
+- La sesión que lanzó lleva su final, leído de su registro en el proyecto: `session_ended: INTERRUPTED (SIGTERM), a
+  los 9 s`, `COMPLETED, a los 2400 s` o `sin supervisor` si dejó de latir.
+- Quien tiene el mando lo suelta al cerrar su sesión (SessionEnd, en Claude y en Codex): el siguiente tick no espera
+  a que caduque. Los 30 minutos del lease quedan para la sesión que muere sin cerrarse.
 
 ## La inspección diaria
 
@@ -100,6 +118,9 @@ cualquier otro, que el propietario prioriza o cancela.
 
 - Es una sesión de orchestrator normal, sin interfaz (`claude -p`, `codex exec`), con la prompt de seguir `next`
   hasta que no haya nada ejecutable. Termina sola: no se encadenan sesiones.
+- Su supervisor vive aparte de `wake`: en Linux con systemd, en su propia unidad transitoria
+  (`nilo-unattended-<id>`, la que nombra `autonomy:status`), así que terminar `wake` no la mata. Igual los runs
+  externos que lance (`nilo-external-<run>`).
 - Su tope de tiempo es el menor entre el de la máquina (`max_session_minutes`, 120) y el final del periodo.
 - Trabaja en la rama `nilo/auto/<initiative>`: lo que haga es reversible y la rama principal espera al propietario.
 - No publica: `nilo deploy` y un `git push` se niegan mientras haya una sesión desatendida viva en el proyecto, y la
