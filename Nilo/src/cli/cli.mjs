@@ -152,14 +152,16 @@ Uso:
     Apaga la inspeccion diaria del proyecto: wake no la lanza y la sesion de inspeccion en curso termina en el
     siguiente latido de su supervisor. Los hallazgos y la initiative de mantenimiento ya creados se quedan. Se niega
     en una sesion desatendida.
-  nilo autonomy:on AAAA-MM-DD HH:MM AAAA-MM-DD HH:MM
-    Activa la autonomia por un unico periodo, con dia y hora de inicio y de final en hora local de la maquina
-    (los cuatro obligatorios: sin final no se activa). Fuera de el, nilo wake no lanza nada. Un inicio pasado activa
-    ya; un on nuevo reemplaza al anterior. Confirma el periodo interpretado con su zona y su duracion. Se niega en
-    una sesion desatendida.
+  nilo autonomy:on --daily HH:MM HH:MM [--zone ZONA]
+  nilo autonomy:on AAAA-MM-DD HH:MM AAAA-MM-DD HH:MM [--zone ZONA]
+    Activa la autonomia con un horario diario (de 22:00 a 07:00 cruza la medianoche y es del dia en que empieza) o
+    por una sola vez, siempre con final y en la zona del propietario (--zone, la guardada en la maquina o la de la
+    maquina, y lo dice). Fuera de el, nilo wake no lanza nada. Un on nuevo reemplaza al anterior y reactiva uno
+    suspendido. Confirma el horario con las horas en su zona y en la de la maquina. Se niega en una sesion desatendida.
   nilo autonomy:off
-    Apaga la autonomia en el acto: el final del periodo pasa a ser ahora y la sesion desatendida en curso termina en
-    el siguiente latido de su supervisor. Se niega en una sesion desatendida.
+    Apaga la autonomia en el acto: un horario diario queda suspendido hasta un on o un setup nuevos, y una sola vez
+    termina ahora. La sesion desatendida en curso termina en el siguiente latido de su supervisor. Se niega en una
+    sesion desatendida.
   nilo initiative:priority --initiative ID --priority N|none [--project PATH]
     La prioridad de una initiative, la fija el propietario: del 1 (lo primero) al 9, o none para quitarla. Una
     initiative sin prioridad va detras de las que la tienen; a igual prioridad, por id. next trabaja en ese orden y
@@ -969,6 +971,8 @@ function parseArgs(args) {
     else if (arg === "--transcript") options.transcriptPath = args[++index];
     else if (arg === "--presence-minutes") options.presenceMinutes = Number(args[++index]);
     else if (arg === "--since") options.since = args[++index];
+    else if (arg === "--daily") options.daily = [args[++index], args[++index]];
+    else if (arg === "--zone") options.zone = args[++index];
     else if (arg === "--wake-pid") options.wakePid = args[++index];
     else if (arg === "--after-ms") options.afterMs = args[++index];
     else if (arg === "--query") options.query = args[++index];
@@ -1424,7 +1428,7 @@ export async function runCli(args) {
     printJson(await setInspection({ project: options.project, enabled: command === "autonomy:inspect:on" })); return;
   }
   if (command === "autonomy:status") { printJson(await autonomyStatus()); return; }
-  if (command === "autonomy:on") { printJson(await activateAutonomy({ positionals: options.positionals ?? [] })); return; }
+  if (command === "autonomy:on") { printJson(await activateAutonomy({ positionals: options.positionals ?? [], daily: options.daily ?? null, zone: options.zone })); return; }
   if (command === "autonomy:off") { printJson(await deactivateAutonomy()); return; }
   if (command === "initiative:priority") { printJson(await setInitiativePriority({ project: options.project, initiativeId: options.initiativeId, priority: options.priority })); return; }
   if (command === "wake") { printJson(options.probe ? await runWakeProbe() : await runWake({ launch: launchUnattended })); return; }

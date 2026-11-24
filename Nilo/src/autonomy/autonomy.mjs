@@ -115,7 +115,7 @@ export async function autonomyStatus({ env = process.env, platform = process.pla
     projects.push({ root, account, inspection: await inspectionStatus(project, window, { env, now }), ...(token ? { token } : {}), ...(live ? { unattended: { session_id: live.session_id, started_at: live.started_at, heartbeat_at: live.heartbeat_at, ...(live.runner?.unit ? { unit: live.runner.unit } : {}) } } : {}),
       ...(last ? { last_unattended: sessionEnding(last, now.getTime()) } : {}) });
   }
-  return { installed: true, window, type: machine.type, projects, probe: machine.probe ?? null,
+  return { installed: true, window, owner_zone: machine.owner_zone ?? null, type: machine.type, projects, probe: machine.probe ?? null,
     timer: { kind: timer.kind, installed: await timerInstalled(timer, { run }), interval_minutes: machine.interval_minutes,
       ...(platform === "linux" ? { linger: lingerState({ env, run }).linger } : {}) },
     limits: { max_session_minutes: machine.max_session_minutes, ...(machine.type === "pc" ? { idle_minutes: machine.idle_minutes } : {}) },
