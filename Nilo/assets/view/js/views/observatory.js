@@ -169,6 +169,23 @@ function heatStep(value, [low, high]) {
   return Math.min(HEAT_STEPS, 1 + Math.floor(((value - low) / (high - low)) * (HEAT_STEPS - 1) + 0.5));
 }
 
+/**
+ * Perfiles y ejecutores comparados por unit (M1, 22.5.0): con su muestra y su
+ * periodo; las medias son de las units terminadas, y mixto y sin-medir van aparte.
+ */
+function comparisonView(usage) {
+  const rows = (groups) => Object.entries(groups ?? {}).map(([name, group]) => [esc(name), `${group.units} units (${group.done_units} terminadas, ${group.in_progress} en curso)`,
+    group.period ? `${esc(group.period.from.slice(0, 10))} — ${esc(group.period.to.slice(0, 10))}` : "sin datos",
+    group.duration_ms === null ? "sin datos" : `${Math.round(group.duration_ms / 60000)} min`, group.rounds === null ? "sin datos" : group.rounds.toFixed(1),
+    group.first_pass.rate === null ? "sin datos" : `${Math.round(group.first_pass.rate * 100)} % de ${group.first_pass.audits}`,
+    group.tokens_per_done_unit === null ? "sin datos" : compact(Math.round(group.tokens_per_done_unit))]);
+  const head = ["", "Muestra", "Periodo", "Duración activa", "Rondas", "A la primera", "Tokens por unit"];
+  const comparison = usage.comparison ?? {};
+  if (!Object.keys(comparison.by_profile ?? {}).length) return '<div class="empty">Sin units con ejecuciones medidas todavía</div>';
+  return `<h3 class="small">Por perfil</h3>${asTable(["Perfil", ...head.slice(1)], rows(comparison.by_profile), "usage:comparison-profile")}
+    <h3 class="small">Por ejecutor</h3>${asTable(["Ejecutor", ...head.slice(1)], rows(comparison.by_executor), "usage:comparison-executor")}`;
+}
+
 function matrixView(usage, metricKey, cellHref = () => null) {
   const { roles, models, cells } = usage.matrix;
   if (!cells.length) return '<div class="empty">Sin ejecuciones con rol y modelo todavía</div>';
@@ -210,7 +227,7 @@ function matrixHref(metric) {
 
 // Filtros y detalle (V3, 22.2.0): los filtros viven en el hash para compartir el enlace; el detalle lo da
 // /api/usage con el mismo lector que la sección `usage`. La copia exportada no tiene servidor: muestra lo agregado.
-const FILTER_PARAMS = { desde: "since", hasta: "until", proveedor: "provider", modelo: "model", rol: "role", initiative: "initiative" };
+const FILTER_PARAMS = { desde: "since", hasta: "until", proveedor: "provider", modelo: "model", rol: "role", initiative: "initiative", perfil: "profile", ejecutor: "executor" };
 const BUCKET_MS = { hour: 3_600_000, day: 86_400_000 };
 const SHOWN_EXECUTIONS = 50;
 
@@ -260,7 +277,7 @@ function filtersBar(model, params, filters, live) {
   const day = (name, label) => `<label>${esc(label)}<input type="date" data-filter="${name}" value="${esc((params.get(name) ?? "").slice(0, 10))}"></label>`;
   const role = params.get("rol");
   return `<div class="filters" role="search" aria-label="Filtros del consumo">${day("desde", "Desde")}${day("hasta", "Hasta")}
-    ${select("proveedor", "Proveedor", model.providers)}${select("modelo", "Modelo", model.models)}${select("initiative", "Initiative", model.initiatives)}
+    ${select("proveedor", "Proveedor", model.providers)}${select("modelo", "Modelo", model.models)}${select("initiative", "Initiative", model.initiatives)}${select("perfil", "Perfil", model.profiles ?? [])}${select("ejecutor", "Ejecutor", model.executors ?? [])}
     ${role ? `<a class="chip tone-accent" href="${esc(withParams(params, { rol: null }))}" title="Quitar el filtro de rol">rol: ${esc(roleLabel(role))} ${icon("close")}</a>` : ""}
     ${Object.keys(filters).length ? '<a class="button" href="#/observatorio">Quitar filtros</a>' : ""}</div>`;
 }
@@ -313,6 +330,7 @@ const ObservatoryView = {
         <section class="card" data-section="usage"><div class="card-head"><h2>Pausas activas</h2></div>${pausesList(usage)}</section>
       </div>
       <section class="card section" data-section="usage"><div class="card-head"><h2>Rol × modelo</h2><span class="muted small">cada celda dice cuántas ejecuciones la sostienen${live ? "; una celda filtra sus ejecuciones" : ""}</span></div>${matrixView(usage, params.get("metrica"), cellHref)}</section>
+      <section class="card section" data-section="usage"><div class="card-head"><h2>Perfiles y ejecutores</h2><span class="muted small">por unit; una trabajada con dos va en mixto</span></div>${comparisonView(usage)}</section>
       ${live ? `<section class="card section" data-section="usage" id="ejecuciones"><div class="card-head"><h2>Ejecuciones</h2><span class="muted small">cada una lleva a su delegación, su run y el fichero que guarda su medición</span></div>${executionsList(found, params)}</section>` : ""}
       ${unmeasuredList(usage)}
       <p class="muted small section">Fuente: ${sourceLink(model.source, model.source)}. Se mide lo que informa cada proveedor y nunca se estima.</p>`;

@@ -6,6 +6,7 @@ import { readRunDocuments } from "#execution/routing-trace";
 import { readBlockRecord, recordedBlocks } from "#work/block-record";
 import { initiativeTrees } from "#work/work-plan";
 import { unitKey } from "#work/unit-ref";
+import { totalTokens } from "#runtime/usage-formats";
 
 /**
  * Los resultados del flujo (G1, 22.4.1), leídos de sus dueños en un solo sitio:
@@ -93,4 +94,77 @@ export function auditsBy(outcomes, agentIds) {
   const judged = [...outcomes.audits.values()].flat().filter((entry) => agents.has(entry.auditor) && ["PASS", "FAIL"].includes(entry.verdict));
   const passed = judged.filter((entry) => entry.verdict === "PASS").length;
   return { count: judged.length, passed, rate: judged.length ? passed / judged.length : null };
+}
+
+/**
+ * Las medidas de cada unit (M1, 22.5.0), sobre este mismo lector y el registro
+ * de consumo: la duración activa (la suma de lo medido en sus ejecuciones), sus
+ * rondas, sus reintentos (redelegaciones de un mismo rol e intentos externos),
+ * las auditorías de su bloque y la primera, y lo que gastó, con el perfil, el
+ * ejecutor, el proveedor, el modelo y el rol de cada ejecución. Lo que no se
+ * midió es `null`.
+ */
+export function unitMeasures(outcomes, entries, { delegations = [], externalRuns = [] } = {}) {
+  const byUnit = new Map();
+  const touch = (unit) => byUnit.get(unit) ?? byUnit.set(unit, []).get(unit);
+  for (const entry of entries) for (const unit of new Set([entry.unit, ...(entry.units ?? [])].filter(Boolean))) touch(unit).push(entry);
+  for (const unit of outcomes.units.keys()) touch(unit);
+  const measures = new Map();
+  for (const [unit, group] of byUnit) {
+    const durations = group.map((entry) => entry.duration_ms).filter(Number.isFinite);
+    const measured = group.filter((entry) => entry.tokens);
+    const costs = group.map((entry) => entry.cost_usd).filter(Number.isFinite);
+    const rounds = outcomes.rounds.get(unit) ?? [];
+    const block = outcomes.units.get(unit)?.block ?? null;
+    const roleDelegations = new Map();
+    for (const delegation of delegations.filter((entry) => entry.work_item_id === unit || (entry.work_item_ids ?? []).includes(unit))) {
+      roleDelegations.set(delegation.to_role, (roleDelegations.get(delegation.to_role) ?? 0) + 1);
+    }
+    const attempts = externalRuns.filter((run) => run.work_item_id === unit && !run.role_run).length;
+    const distinct = (field) => [...new Set(group.map((entry) => entry[field] ?? null))].sort((left, right) => String(left).localeCompare(String(right)));
+    measures.set(unit, {
+      status: outcomes.units.get(unit)?.status ?? null, done: outcomes.units.get(unit)?.status === "DONE",
+      duration_ms: durations.length ? durations.reduce((sum, value) => sum + value, 0) : null,
+      rounds: rounds.length ? Math.max(...rounds) : null,
+      retries: { redelegations: [...roleDelegations.values()].reduce((sum, count) => sum + Math.max(0, count - 1), 0), external_attempts: Math.max(0, attempts - 1) },
+      audits: block ? (outcomes.audits.get(block) ?? []).length : 0, first_audit: block ? outcomes.firstAudit.get(block) ?? null : null,
+      executions: group.length, measured: measured.length,
+      tokens: measured.length ? measured.reduce((sum, entry) => sum + totalTokens(entry.tokens), 0) : null,
+      cost_usd: costs.length ? costs.reduce((sum, value) => sum + value, 0) : null,
+      profiles: distinct("profile"), executors: distinct("executor"), providers: distinct("provider"), models: distinct("model"), roles: distinct("role"),
+      period: group.length ? { from: group.map((entry) => entry.recorded_at).sort()[0], to: group.map((entry) => entry.recorded_at).sort().at(-1) } : null,
+    });
+  }
+  return measures;
+}
+
+/**
+ * La comparación de perfiles o de ejecutores (M1, 22.5.0): por grupo, cuántas
+ * units y en qué periodo (el tamaño de la muestra), y las medias de las units
+ * terminadas. No mezcla lo incompatible: una unit trabajada con dos valores
+ * cuenta en `mixto`; una sin ninguna ejecución medida va en `sin-medir`; las que
+ * siguen en curso se cuentan, pero no entran en las medias «hasta terminar».
+ */
+export function compareMeasures(measures, field) {
+  const groups = new Map();
+  for (const [unit, measure] of measures) {
+    if (!measure.executions) continue;
+    const values = measure[field].filter((value) => value !== null);
+    const name = !measure.measured ? "sin-medir" : values.length > 1 ? "mixto" : values[0] ?? (field === "profiles" ? "sin-perfil" : "sin-ejecutor");
+    (groups.get(name) ?? groups.set(name, []).get(name)).push([unit, measure]);
+  }
+  const mean = (values) => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null);
+  return Object.fromEntries([...groups.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([name, group]) => {
+    const done = group.filter(([, measure]) => measure.done).map(([, measure]) => measure);
+    const audited = done.filter((measure) => measure.first_audit);
+    const periods = group.map(([, measure]) => measure.period).filter(Boolean);
+    return [name, { units: group.length, done_units: done.length, in_progress: group.length - done.length,
+      period: periods.length ? { from: periods.map((period) => period.from).sort()[0], to: periods.map((period) => period.to).sort().at(-1) } : null,
+      duration_ms: mean(done.map((measure) => measure.duration_ms).filter(Number.isFinite)),
+      rounds: mean(done.map((measure) => measure.rounds).filter(Number.isFinite)),
+      retries: mean(done.map((measure) => measure.retries.redelegations + measure.retries.external_attempts)),
+      first_pass: { audits: audited.length, rate: audited.length ? audited.filter((measure) => measure.first_audit === "PASS").length / audited.length : null },
+      tokens_per_done_unit: mean(done.map((measure) => measure.tokens).filter(Number.isFinite)),
+      cost_usd_per_done_unit: mean(done.map((measure) => measure.cost_usd).filter(Number.isFinite)) }];
+  }));
 }

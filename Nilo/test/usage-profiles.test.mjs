@@ -96,3 +96,46 @@ test("las líneas de antes de 22.5.0 quedan sin-perfil, no se deducen del modelo
   assert.deepEqual(auditors.map((entry) => [entry.profile ?? "sin-perfil", entry.effort ?? null]).sort(),
     [["equilibrado", "medium"], ["maxima-calidad", "high"], ["sin-perfil", null]]);
 });
+
+test("medidas por unit y comparación de perfiles y ejecutores: mixto, sin medir y en curso aparte, la última medición de cada clave, y la misma cifra en nilo metrics y en la vista (M1)", async (t) => {
+  const { unitMeasures, compareMeasures } = await import("#runtime/outcomes");
+  const { collectMetrics } = await import("#runtime/metrics");
+  const { usageView } = await import("#view/usage-view");
+  const outcomes = { units: new Map([["A", { status: "DONE", block: "i/B-1" }], ["B", { status: "DONE", block: "i/B-1" }], ["C", { status: "IN_PROGRESS", block: "i/B-2" }], ["D", { status: "DONE", block: null }]]),
+    rounds: new Map([["A", [1, 2]], ["B", [1]]]), firstAudit: new Map([["i/B-1", "PASS"]]), audits: new Map([["i/B-1", [{ verdict: "PASS" }]]]) };
+  const line = (fields) => ({ source: "subagent", provider: "claude", recorded_at: "2026-11-24T10:00:00.000Z", tokens: { input: 100, output: 10, cache_read: 0, cache_write: 0, reasoning: 0 }, ...fields });
+  const entries = [
+    line({ unit: "A", role: "developer", model: "sonnet", profile: "equilibrado", executor: "claude:subagent", duration_ms: 60_000, cost_usd: 0.1 }),
+    line({ unit: "A", role: "auditor", model: "opus", profile: "equilibrado", executor: "claude:subagent", duration_ms: 30_000, recorded_at: "2026-11-24T12:00:00.000Z" }),
+    line({ unit: "B", role: "developer", model: "sonnet", profile: "equilibrado", executor: "claude:external-cli", duration_ms: 10_000 }),
+    line({ unit: "B", role: "developer", model: "opus", profile: "maxima-calidad", executor: "claude:external-cli" }),
+    line({ unit: "C", role: "developer", model: "sonnet", profile: "economico", executor: "codex:subagent", duration_ms: 5_000 }),
+    line({ unit: "D", role: "developer", model: "sonnet", profile: "economico", executor: "claude:subagent", tokens: null, unmeasured: "sin transcript" }),
+  ];
+  const delegations = [{ work_item_id: "A", to_role: "developer" }, { work_item_id: "A", to_role: "developer" }, { work_item_id: "A", to_role: "auditor" }];
+  const measures = unitMeasures(outcomes, entries, { delegations, externalRuns: [{ work_item_id: "A" }, { work_item_id: "A" }, { work_item_id: "A", role_run: {} }] });
+  assert.deepEqual([measures.get("A").duration_ms, measures.get("A").rounds, measures.get("A").retries], [90_000, 2, { redelegations: 1, external_attempts: 1 }]);
+  assert.deepEqual([measures.get("A").models, measures.get("A").roles], [["opus", "sonnet"], ["auditor", "developer"]], "varias ejecuciones y modelos por unit");
+  assert.equal(measures.get("D").tokens, null, "lo no medido es null, no 0");
+  const byProfile = compareMeasures(measures, "profiles");
+  assert.deepEqual(Object.keys(byProfile), ["economico", "equilibrado", "mixto", "sin-medir"]);
+  assert.deepEqual([byProfile.mixto.units, byProfile["sin-medir"].units], [1, 1], "B con dos perfiles va en mixto; D sin medir, aparte");
+  assert.deepEqual([byProfile.economico.units, byProfile.economico.in_progress, byProfile.economico.duration_ms], [1, 1, null], "en curso no entra en las medias");
+  assert.deepEqual(byProfile.equilibrado.period, { from: "2026-11-24T10:00:00.000Z", to: "2026-11-24T12:00:00.000Z" }, "con su periodo");
+  assert.equal(byProfile.equilibrado.first_pass.rate, 1);
+  assert.deepEqual(Object.keys(compareMeasures(measures, "executors")), ["claude:external-cli", "claude:subagent", "codex:subagent", "sin-medir"]);
+
+  // Por la CLI y por la vista, sobre un proyecto real: el mismo lector, la misma cifra.
+  const { root } = await project(t);
+  await recordUsage(root, { source: "subagent", provider: "claude", agent_id: "x1", unit: "U-1", role: "developer", model: "sonnet", profile: "equilibrado",
+    executor: "claude:subagent", tokens: { input: 5, output: 5 }, duration_ms: 1000 });
+  await recordUsage(root, { source: "subagent", provider: "claude", agent_id: "x1", unit: "U-1", role: "developer", model: "sonnet", profile: "equilibrado",
+    executor: "claude:subagent", tokens: { input: 50, output: 50 }, duration_ms: 2000 });
+  const metrics = await collectMetrics(root);
+  const view = await usageView(root);
+  assert.deepEqual(metrics.comparison, view.comparison);
+  assert.equal(metrics.comparison.by_profile.equilibrado.units, 1, "la última medición de cada clave, una vez");
+  assert.deepEqual(view.profiles, ["equilibrado"]);
+  assert.deepEqual((await usageView(root, { profile: "maxima-calidad" })).totals.executions, 0, "el filtro de perfil");
+  assert.equal((await usageView(root, { executor: "claude:subagent" })).totals.executions, 1);
+});

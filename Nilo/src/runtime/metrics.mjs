@@ -1,6 +1,9 @@
 import { resolveProject } from "#core/paths";
 import { readRunDocuments, routingAggregates } from "#execution/routing-trace";
-import { firstPassOf, readOutcomes } from "#runtime/outcomes";
+import { compareMeasures, firstPassOf, readOutcomes, unitMeasures } from "#runtime/outcomes";
+import { readUsage } from "#runtime/usage-ledger";
+import { listDelegations } from "#agents/delegation-store";
+import { listExternalRuns } from "#agents/external-runs";
 import { summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { listWorkItems } from "#work/work-items";
 
@@ -30,9 +33,13 @@ export async function collectMetrics(project = ".", { id = null } = {}) {
   const roleEvents = histories.flatMap((history) => history.events ?? []);
   const ids = histories.map((history) => history.work_item_id).sort();
   // Las rondas son las de los runs de código de la unit; una unit sin run no tiene rondas medidas.
+  // Las medidas por unit y la comparación de perfiles y ejecutores (M1, 22.5.0), del mismo lector que el Observatorio.
+  const entries = (await readUsage(root)).filter((entry) => !id || entry.unit === id || (entry.units ?? []).includes(id));
+  const measures = unitMeasures(outcomes, entries, { delegations: await listDelegations(root), externalRuns: await listExternalRuns(root) });
   const perWorkItem = Object.fromEntries(ids.map((workItemId) => {
     const rounds = outcomes.rounds.get(workItemId) ?? [];
-    return [workItemId, { duration_ms: outcomes.durations.get(workItemId) ?? null, cycles: rounds.length ? Math.max(...rounds) : null }];
+    return [workItemId, { duration_ms: outcomes.durations.get(workItemId) ?? null, cycles: rounds.length ? Math.max(...rounds) : null,
+      ...(measures.has(workItemId) ? { measures: measures.get(workItemId) } : {}) }];
   }));
   const units = ids.length;
   const cycles = Object.values(perWorkItem).map((entry) => entry.cycles).filter(Number.isFinite);
@@ -48,6 +55,7 @@ export async function collectMetrics(project = ".", { id = null } = {}) {
     cycles_per_work_item: cycles.length ? sum(cycles) / cycles.length : null,
     debugger_escalation_rate: units ? histories.filter((entry) => (entry.counters?.escalations ?? 0) > 0).length / units : null,
     per_work_item: perWorkItem,
+    comparison: { by_profile: compareMeasures(measures, "profiles"), by_executor: compareMeasures(measures, "executors") },
     // Enrutamiento y recuperación de las units de código: sólo agregados y clases.
     routing: routingAggregates({ documents: await readRunDocuments(root, { id }),
       items: (await listWorkItems(root)).filter((item) => !id || item.id === id) }),

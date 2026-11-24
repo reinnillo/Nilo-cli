@@ -6,7 +6,8 @@ import { externalRunPath, listExternalRuns } from "#agents/external-runs";
 import { codeRunPath } from "#execution/code-run";
 import { usageLedgerPath, readUsage, usageTotals } from "#runtime/usage-ledger";
 import { addTokens, emptyTokens, totalTokens } from "#runtime/usage-formats";
-import { auditsBy, firstPassOf, readOutcomes, roundsOf } from "#runtime/outcomes";
+import { auditsBy, compareMeasures, firstPassOf, readOutcomes, roundsOf, unitMeasures } from "#runtime/outcomes";
+import { listDelegations } from "#agents/delegation-store";
 import { isCodeRole } from "#agents/roles";
 
 /**
@@ -26,7 +27,7 @@ import { isCodeRole } from "#agents/roles";
  * tokens: los totales, las series y la matriz sólo suman lo medido.
  */
 
-export const USAGE_FILTERS = Object.freeze(["since", "until", "provider", "model", "role", "initiative"]);
+export const USAGE_FILTERS = Object.freeze(["since", "until", "provider", "model", "role", "initiative", "profile", "executor"]);
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -145,7 +146,7 @@ function unmeasuredReasons(entries) {
  * sostienen cada ejecución.
  */
 export async function usageContext(root) {
-  const [outcomes, externalRuns] = await Promise.all([readOutcomes(root), listExternalRuns(root)]);
+  const [outcomes, externalRuns, delegations] = await Promise.all([readOutcomes(root), listExternalRuns(root), listDelegations(root)]);
   // El run de código que se enlaza es el vigente de la unit, si existe: una unit del registro sin run no lleva a ningún fichero.
   const runFiles = new Map();
   for (const unit of outcomes.rounds.keys()) {
@@ -154,7 +155,7 @@ export async function usageContext(root) {
   }
   // Igual con los runs de otro proveedor: sólo se enlaza el que tiene registro.
   const externalFiles = new Map(externalRuns.map((run) => [run.run_id, externalRunPath(root, run.run_id)]));
-  return { ...outcomes, runFiles, externalFiles };
+  return { ...outcomes, runFiles, externalFiles, externalRuns, delegations };
 }
 
 /**
@@ -198,10 +199,15 @@ function aggregate(entries, { filters, pauses, crossed }) {
   return { source: LEDGER, filters,
     range: times.length ? { from: new Date(Math.min(...times)).toISOString(), to: new Date(Math.max(...times)).toISOString() } : null,
     totals: { executions: totals.executions, measured: totals.measured, unmeasured: totals.unmeasured, tokens: totals.tokens, total: totals.total, cost_usd: totals.cost_usd,
-      by_provider: totals.by_provider, by_model: totals.by_model, by_role: totals.by_role, by_source: totals.by_source },
+      by_provider: totals.by_provider, by_model: totals.by_model, by_role: totals.by_role, by_source: totals.by_source,
+      by_profile: totals.by_profile, by_executor: totals.by_executor },
     unmeasured_reasons: unmeasuredReasons(entries),
     providers: Object.keys(totals.by_provider), models: Object.keys(totals.by_model), initiatives: [...new Set(entries.map((entry) => entry.initiative).filter(Boolean))].sort(),
-    series: series(entries), rows: rows(entries), endings: endings(entries), pauses, matrix: matrix(entries, crossed) };
+    profiles: Object.keys(totals.by_profile), executors: Object.keys(totals.by_executor),
+    series: series(entries), rows: rows(entries), endings: endings(entries), pauses, matrix: matrix(entries, crossed),
+    // Perfiles y ejecutores comparados por unit (M1, 22.5.0): el mismo lector que nilo metrics.
+    comparison: (() => { const measures = unitMeasures(crossed, entries, { delegations: crossed.delegations ?? [], externalRuns: crossed.externalRuns ?? [] });
+      return { by_profile: compareMeasures(measures, "profiles"), by_executor: compareMeasures(measures, "executors") }; })() };
 }
 
 /** Los agregados del consumo con los filtros dados: la sección `usage` del modelo, sin filtros. */
