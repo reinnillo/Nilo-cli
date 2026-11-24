@@ -168,3 +168,63 @@ test("una sola vía para el consumo: el modelo ya no lleva agents.metrics y la v
   assert.match(agents, /usage\(ctx\.view\.usage\)/, "Consumo por rol pinta la misma sección que el Observatorio");
   assert.equal(view.usage.totals.by_role.developer.total, 1110, "con las cifras del registro");
 });
+
+/**
+ * G1 (22.4.1): un solo lector de resultados para `nilo metrics` y el
+ * Observatorio. Hasta 22.4.0 `nilo metrics` tomaba la primera auditoría de la
+ * historia del auditor por unit y la matriz del registro de bloque: con el
+ * mismo filtro daban tasas distintas; `metrics` daba duración 0 sin datos y
+ * cada celda heredaba las rondas y la primera auditoría de sus units.
+ */
+test("G1: nilo metrics y la matriz dan la misma primera auditoría, cada celda lleva sólo lo que su rol causa y lo no medido es null", async (t) => {
+  const { mkdtemp: temp, readdir, readFile, writeFile } = await import("node:fs/promises");
+  const { harnessPaths } = await import("#core/paths");
+  const { collectMetrics } = await import("#runtime/metrics");
+  const { withClosedSibling } = await import("./support/planning.mjs");
+  const { ACTORS, UNIT, auditar, entregar, proyecto } = await import("./support/code-cycle.mjs");
+  const parent = await temp(join(tmpdir(), "nilo-resultados-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "resultados");
+
+  // Sin datos: ninguna cifra en cero.
+  const empty = await collectMetrics(root);
+  assert.deepEqual([empty.first_pass_acceptance_rate, empty.cycles_per_work_item], [null, null]);
+
+  await withClosedSibling(root, UNIT);
+  // La primera auditoría del bloque es FAIL y la segunda PASS: dos rondas.
+  await entregar(root);
+  await auditar(root, { result: "FAIL" });
+  await entregar(root);
+  await auditar(root);
+  // La historia por unit del auditor empieza en PASS (como la de una unit inocente de un bloque que falló).
+  const events = harnessPaths(root).workHistoryEvents;
+  for (const name of (await readdir(events)).filter((entry) => entry.endsWith(".json"))) {
+    const history = JSON.parse(await readFile(join(events, name), "utf8"));
+    for (const event of history.events ?? []) if (event.role === "auditor") event.outcome = "PASS";
+    await writeFile(join(events, name), JSON.stringify(history), "utf8");
+  }
+  // Una unit con historia y sin nada medido.
+  await writeFile(join(events, "SIN-MEDIR.json"), JSON.stringify({ work_item_id: "SIN-MEDIR", events: [{ role: "developer", work_item_id: "SIN-MEDIR" }] }), "utf8");
+  await recordUsage(root, { source: "subagent", provider: "claude", model: "claude-opus-5-5", agent_id: "dev-1", role: "developer", unit: UNIT, tokens: tokens(100, 300) });
+  await recordUsage(root, { source: "subagent", provider: "claude", model: "claude-opus-5-5", agent_id: "dev-2", role: "developer", unit: UNIT, tokens: tokens(100, 100) });
+  await recordUsage(root, { source: "subagent", provider: "claude", model: "claude-sonnet-5-5", agent_id: ACTORS.auditor, role: "auditor", unit: UNIT, tokens: tokens(50, 50) });
+  await recordUsage(root, { source: "subagent", provider: "claude", model: "claude-opus-5-5", agent_id: "dbg-1", role: "debugger", unit: UNIT, tokens: tokens(10, 10) });
+
+  const metrics = await collectMetrics(root);
+  const { matrix } = await usageView(root);
+  const cell = (role, model) => matrix.cells.find((entry) => entry.role === role && entry.model === model);
+  const developer = cell("developer", "claude-opus-5-5");
+  assert.equal(metrics.first_pass_acceptance_rate, 0, "del registro de bloque, no de la historia del auditor");
+  assert.equal(developer.first_pass.rate, metrics.first_pass_acceptance_rate, "las dos superficies, la misma cifra");
+  assert.equal((await collectMetrics(root, { id: UNIT })).first_pass_acceptance_rate, developer.first_pass.rate, "también filtrando por la unit");
+  assert.deepEqual(developer.rounds, { runs: 1, avg: 2 }, "dos ejecuciones de la misma unit cuentan su run una vez");
+  assert.equal(metrics.per_work_item[UNIT].cycles, 2);
+  assert.equal(metrics.per_work_item["SIN-MEDIR"].duration_ms, null, "sin medir es null, no 0");
+  assert.equal(metrics.per_work_item["SIN-MEDIR"].cycles, null);
+  // El auditor lleva las auditorías que hizo; ni él ni el debugger heredan rondas ni primera auditoría.
+  const auditor = cell("auditor", "claude-sonnet-5-5");
+  assert.deepEqual(auditor.audits, { count: 2, passed: 1, rate: 0.5 });
+  for (const other of [auditor, cell("debugger", "claude-opus-5-5")]) {
+    assert.deepEqual([other.rounds.avg, other.first_pass.rate], [null, null], `${other.role} no hereda lo que no causa`);
+  }
+});

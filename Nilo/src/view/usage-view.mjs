@@ -4,11 +4,10 @@ import { agentPaths } from "#agents/delegation-store";
 import { activePauses } from "#agents/external-providers";
 import { externalRunPath, listExternalRuns } from "#agents/external-runs";
 import { codeRunPath } from "#execution/code-run";
-import { readRunDocuments } from "#execution/routing-trace";
 import { usageLedgerPath, readUsage, usageTotals } from "#runtime/usage-ledger";
 import { addTokens, emptyTokens, totalTokens } from "#runtime/usage-formats";
-import { readBlockRecord, recordedBlocks } from "#work/block-record";
-import { initiativeTrees } from "#work/work-plan";
+import { auditsBy, firstPassOf, readOutcomes, roundsOf } from "#runtime/outcomes";
+import { isCodeRole } from "#agents/roles";
 
 /**
  * El consumo que ve el Observatorio (O1 y O2, 22.2.0), de un solo lector.
@@ -141,58 +140,44 @@ function unmeasuredReasons(entries) {
 }
 
 /**
- * Lo que la matriz cruza con el consumo, leído de sus dueños: el estado y el
- * bloque de cada unit (el árbol), las rondas de cada run de código y la primera
- * auditoría de cada bloque.
+ * Lo que la matriz cruza con el consumo: los resultados, del mismo lector que
+ * `nilo metrics` (`#runtime/outcomes`, G1, 22.4.1), y los ficheros que
+ * sostienen cada ejecución.
  */
 export async function usageContext(root) {
-  const [{ trees, items }, documents, blocks, externalRuns] = await Promise.all([initiativeTrees(root), readRunDocuments(root), recordedBlocks(root), listExternalRuns(root)]);
-  const units = new Map();
-  for (const tree of trees) {
-    for (const phase of tree.phases ?? []) {
-      for (const block of phase.blocks ?? []) {
-        for (const node of block.units ?? []) units.set(node.work_item_id, { status: items.get(node.work_item_id)?.status ?? node.status, block: `${tree.id}/${block.id}` });
-      }
-    }
-  }
-  const rounds = new Map();
-  for (const document of documents) if (Number.isFinite(document.round) && document.round > 0) (rounds.get(document.unit_id) ?? rounds.set(document.unit_id, []).get(document.unit_id)).push(document.round);
+  const [outcomes, externalRuns] = await Promise.all([readOutcomes(root), listExternalRuns(root)]);
   // El run de código que se enlaza es el vigente de la unit, si existe: una unit del registro sin run no lleva a ningún fichero.
   const runFiles = new Map();
-  for (const unit of rounds.keys()) {
+  for (const unit of outcomes.rounds.keys()) {
     const path = codeRunPath(root, unit);
     if (await exists(path)) runFiles.set(unit, path);
   }
-  const firstAudit = new Map();
-  for (const ref of blocks) {
-    const first = (await readBlockRecord(root, ref)).entries.find((entry) => entry.kind === "audit" && entry.verdict);
-    if (first) firstAudit.set(ref, first.verdict);
-  }
   // Igual con los runs de otro proveedor: sólo se enlaza el que tiene registro.
   const externalFiles = new Map(externalRuns.map((run) => [run.run_id, externalRunPath(root, run.run_id)]));
-  return { units, rounds, runFiles, externalFiles, firstAudit };
+  return { ...outcomes, runFiles, externalFiles };
 }
 
 /**
- * La matriz rol × modelo: por celda, cuántas ejecuciones la sostienen, las
- * rondas medias de los runs de sus units, cuántos de sus bloques pasaron la
- * primera auditoría y los tokens por unit terminada. Una métrica sin datos es
- * null (la celda se ve vacía), nunca cero.
+ * La matriz rol × modelo: por celda, cuántas ejecuciones la sostienen y los
+ * tokens por unit terminada. Cada celda lleva sólo lo que su rol causa (G1,
+ * 22.4.1): las rondas y la primera auditoría son de las ejecuciones de
+ * implementación (developer, ui-ux) de las units del bloque; la celda del
+ * auditor lleva las auditorías que hizo; las demás, ninguna de las dos. Una
+ * métrica sin datos es null (la celda se ve vacía), nunca cero.
  */
-function matrix(entries, { units, rounds, firstAudit }) {
+function matrix(entries, outcomes) {
+  const { units } = outcomes;
+  const none = { rounds: { runs: 0, avg: null }, first_pass: { audits: 0, passed: 0, rate: null } };
   const cells = [...groupBy(entries, (entry) => JSON.stringify([entry.role ?? "sin-rol", entry.model ?? "sin-modelo"])).entries()].map(([key, group]) => {
     const [role, model] = JSON.parse(key);
     const unitIds = [...new Set(group.flatMap((entry) => [entry.unit, ...(entry.units ?? [])]).filter(Boolean))];
-    const runRounds = unitIds.flatMap((unit) => rounds.get(unit) ?? []);
-    const blockRefs = [...new Set([...group.map((entry) => entry.block), ...unitIds.map((unit) => units.get(unit)?.block)].filter(Boolean))];
-    const audited = blockRefs.filter((ref) => firstAudit.has(ref));
+    const results = isCodeRole(role)
+      ? { rounds: roundsOf(outcomes, unitIds), first_pass: firstPassOf(outcomes, { units: unitIds, blocks: group.map((entry) => entry.block) }) }
+      : { ...none, ...(role === "auditor" ? { audits: auditsBy(outcomes, group.map((entry) => entry.agent_id)) } : {}) };
     const done = group.filter((entry) => entry.tokens && entry.unit && units.get(entry.unit)?.status === "DONE");
     const doneUnits = new Set(done.map((entry) => entry.unit));
     return { role, model, executions: group.length, measured: group.filter((entry) => entry.tokens).length,
-      total: totalTokens(measuredTotals(group).tokens),
-      rounds: { runs: runRounds.length, avg: runRounds.length ? runRounds.reduce((sum, value) => sum + value, 0) / runRounds.length : null },
-      first_pass: { audits: audited.length, passed: audited.filter((ref) => firstAudit.get(ref) === "PASS").length,
-        rate: audited.length ? audited.filter((ref) => firstAudit.get(ref) === "PASS").length / audited.length : null },
+      total: totalTokens(measuredTotals(group).tokens), ...results,
       tokens_per_done_unit: { units: doneUnits.size, value: doneUnits.size ? Math.round(done.reduce((sum, entry) => sum + totalTokens(entry.tokens), 0) / doneUnits.size) : null } };
   });
   const roles = [...new Set(cells.map((cell) => cell.role))].sort();

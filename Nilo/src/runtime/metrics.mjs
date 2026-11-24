@@ -1,17 +1,18 @@
-import { readdir } from "node:fs/promises";
-import { join } from "node:path";
-import { readJson } from "#core/json";
-import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { resolveProject } from "#core/paths";
 import { readRunDocuments, routingAggregates } from "#execution/routing-trace";
+import { firstPassOf, readOutcomes } from "#runtime/outcomes";
 import { summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { listWorkItems } from "#work/work-items";
-import { unitKey } from "#work/unit-ref";
 
 /**
  * `nilo metrics`: lo que sólo Nilo sabe de su propio flujo (13.0.0, R5): las
  * métricas por rol que salen de la historia de cada unit, el enrutamiento y la
  * recuperación de las units de código, y lo que midieron los subagentes, leído
  * del registro de consumo (`#runtime/usage-ledger`, 22.1.0).
+ *
+ * Los resultados (rondas, primera auditoría, duración) salen del mismo lector
+ * que la matriz del Observatorio (`#runtime/outcomes`, G1, 22.4.1): con el
+ * mismo filtro dan la misma cifra, y lo que no se midió es `null`, no 0.
  */
 
 function sum(values) { return values.reduce((total, value) => total + (Number.isFinite(value) ? value : 0), 0); }
@@ -24,32 +25,27 @@ function byRole(events, field) {
 
 export async function collectMetrics(project = ".", { id = null } = {}) {
   const root = await resolveProject(project);
-  const paths = harnessPaths(root);
-  const histories = [];
-  const historyNames = new Set();
-  for (const directory of [paths.workHistoryEvents, paths.history]) if (await exists(directory)) {
-    for (const name of (await readdir(directory)).filter((name) => name.endsWith(".json") && (!id || name === `${unitKey(id)}.json`)).sort()) {
-      if (historyNames.has(name)) continue;
-      histories.push(await readJson(join(directory, name))); historyNames.add(name);
-    }
-  }
+  const outcomes = await readOutcomes(root, { id });
+  const { histories } = outcomes;
   const roleEvents = histories.flatMap((history) => history.events ?? []);
-  const audited = histories.map((history) => (history.events ?? []).filter((event) => event.role === "auditor")).filter((events) => events.length);
-  const perWorkItem = Object.fromEntries(histories.map((history) => history.work_item_id).sort().map((workItemId) => {
-    const events = roleEvents.filter((event) => event.work_item_id === workItemId);
-    const starts = events.map((event) => Date.parse(event.started_at)).filter(Number.isFinite);
-    const finishes = events.map((event) => Date.parse(event.finished_at)).filter(Number.isFinite);
-    return [workItemId, { duration_ms: starts.length && finishes.length ? Math.max(...finishes) - Math.min(...starts) : 0,
-      cycles: Math.max(0, ...events.map((event) => event.cycle ?? 0)) }];
+  const ids = histories.map((history) => history.work_item_id).sort();
+  // Las rondas son las de los runs de código de la unit; una unit sin run no tiene rondas medidas.
+  const perWorkItem = Object.fromEntries(ids.map((workItemId) => {
+    const rounds = outcomes.rounds.get(workItemId) ?? [];
+    return [workItemId, { duration_ms: outcomes.durations.get(workItemId) ?? null, cycles: rounds.length ? Math.max(...rounds) : null }];
   }));
-  const units = Object.keys(perWorkItem).length;
+  const units = ids.length;
+  const cycles = Object.values(perWorkItem).map((entry) => entry.cycles).filter(Number.isFinite);
+  // Sin unit, todos los bloques con registro; con una, el suyo.
+  const firstPass = firstPassOf(outcomes, id ? { units: [id] } : { blocks: [...outcomes.firstAudit.keys()] });
   return {
     schema_version: "2.0.0", generated_at: new Date().toISOString(), work_items: units,
     duration_by_role_ms: byRole(roleEvents, "duration_ms"),
     tokens_by_role: byRole(roleEvents, "tokens"),
     cost_by_role: byRole(roleEvents, "cost"),
-    first_pass_acceptance_rate: audited.length ? audited.filter((events) => events[0].outcome === "PASS").length / audited.length : null,
-    cycles_per_work_item: units ? sum(Object.values(perWorkItem).map((entry) => entry.cycles)) / units : null,
+    first_pass_acceptance_rate: firstPass.rate,
+    first_pass: firstPass,
+    cycles_per_work_item: cycles.length ? sum(cycles) / cycles.length : null,
     debugger_escalation_rate: units ? histories.filter((entry) => (entry.counters?.escalations ?? 0) > 0).length / units : null,
     per_work_item: perWorkItem,
     // Enrutamiento y recuperación de las units de código: sólo agregados y clases.
