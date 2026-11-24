@@ -11,6 +11,7 @@ import { CROSS_INITIATIVE_REMEDY, describeCrossing, initiativeCrossings } from "
 import { isActiveStatus, selectCurrent } from "#work/unit-states";
 import { verifyFindings } from "#governance/findings";
 import { agentRuntimeDoctor } from "#agents/agents";
+import { modelProfileProblems } from "#agents/model-profile";
 import { externalConfigProblems } from "#agents/external-providers";
 
 function check(condition, id, detail, errors) {
@@ -79,7 +80,9 @@ export async function validateProject(project = ".", { scope = "global-health" }
       check(canonicalJson(config[section]) === canonicalJson(expected), `${section}-policy`, "no es la política del paquete; nilo upgrade --apply la repone", errors);
     }
     const agentRuntimeFields = Object.keys(CANONICAL_CONFIG.agentRuntime);
-    allowedKeys(config.agent_runtime, agentRuntimeFields, [...agentRuntimeFields, "autonomy", "max_parallel_opus"], "config-agent-runtime", errors);
+    allowedKeys(config.agent_runtime, agentRuntimeFields, [...agentRuntimeFields, ...CANONICAL_CONFIG.projectAgentRuntime], "config-agent-runtime", errors);
+    // El perfil de modelos y los ajustes por rol (P1, 22.5.0), contra los valores que admite cada proveedor.
+    for (const problem of modelProfileProblems(config.agent_runtime ?? {})) errors.push(`config-agent-profile: ${problem}`);
     check(config.agent_runtime?.default_role === "orchestrator", "agent-default-role", config.agent_runtime?.default_role, errors);
     for (const validation of config.quality?.validations ?? []) {
       allowedKeys(validation, ["id", "category", "scope", "command"], ["id", "category", "scope", "command", "cwd"], `quality-validation ${validation?.id}`, errors);

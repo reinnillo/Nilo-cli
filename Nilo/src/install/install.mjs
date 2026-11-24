@@ -7,7 +7,7 @@ import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
 import { sha256 } from "#core/json";
 import { isDerivedView } from "#core/paths";
 import { PRODUCT_NAME, VERSION } from "#core/version";
-import { ownershipDocument, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
+import { DEFAULT_MODEL_PROFILE, ownershipDocument, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
 import { runProbe } from "#knowledge/probes";
 import { projectProfileTemplate } from "#governance/owner-profile";
 import { syncAgentIntegration } from "#agents/hooks";
@@ -157,6 +157,9 @@ export const CANONICAL_CONFIG = Object.freeze({
     unavailable_subagents: "DELEGATION-BLOCKED",
     truthful_delegation_receipts: true,
   }),
+  // Lo que el proyecto elige en `agent_runtime` y `upgrade` conserva (P1, 22.5.0): la única lista, la leen la migración y `validate`.
+  projectAgentRuntime: Object.freeze(["autonomy", "profile", "roles", "max_parallel_opus"]),
+  defaultModelProfile: DEFAULT_MODEL_PROFILE,
   // Las pruebas corren en el host (R9, 13.0.0): red y entorno contenidos y no verificados.
   execution: Object.freeze({
     mode: "approval-required",
@@ -198,7 +201,7 @@ function initialConfig({ projectName, docsRoot, scm, seedHarnessSelfTest = false
       required_for_governance: true,
       required_for_bootstrap: false,
     },
-    agent_runtime: { ...CANONICAL_CONFIG.agentRuntime },
+    agent_runtime: { ...CANONICAL_CONFIG.agentRuntime, profile: DEFAULT_MODEL_PROFILE },
     execution: CANONICAL_CONFIG.execution,
     quality: { validations: seedHarnessSelfTest ? [HARNESS_SELF_TEST] : [] },
     // Una instalación nueva se explora antes de cualquier otro trabajo (F1, 18.0.0).

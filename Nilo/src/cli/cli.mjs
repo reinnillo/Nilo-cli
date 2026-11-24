@@ -78,6 +78,7 @@ import { cliInputPath, containingProject, exists, resolveInstallTarget, resolveP
 import { ECOSYSTEM_LOCATOR } from "#install/release-16-migration";
 import { scmCommit, scmStatus, useScmProvider } from "#install/scm-provider";
 import { fileURLToPath } from "node:url";
+import { setModelProfile, showModelProfile } from "#agents/model-profile";
 import { join, resolve } from "node:path";
 
 const help = `Nilo ${VERSION}
@@ -570,6 +571,14 @@ Uso:
     lo ejecute.
   nilo roles:list [--project PATH]
   nilo roles:doctor [--project PATH]
+    Catalogo, prompts, guias y la matriz efectiva del perfil del proyecto por rol y proveedor.
+  nilo profile:show [--project PATH]
+    El perfil de modelos del proyecto (economico, equilibrado o maxima-calidad; equilibrado si no eligio) y, por
+    proveedor y rol, el modelo y el esfuerzo efectivos y de donde sale cada valor: el perfil, un ajuste del
+    propietario o la bajada por riesgo. En Codex los subagentes heredan el modelo de la sesion.
+  nilo profile:set [--profile economico|equilibrado|maxima-calidad] [--role ROL [--model M] [--effort E] [--clear]] [--project PATH]
+    Cambia el perfil o el ajuste de un rol (que gana al perfil y sobrevive a un cambio de perfil; --clear lo quita).
+    Valida contra los modelos y esfuerzos que admite cada proveedor antes de escribir.
   nilo upgrade [--project PATH] [--apply]
   nilo upgrade:verify --backup ABSOLUTE
   nilo upgrade:rollback --backup ABSOLUTE [--apply]
@@ -711,7 +720,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--renew-claim": "renewClaim",
   "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen", "--stop": "stop", "--foreground": "foreground",
-  "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--pin": "pin", "--probe": "probe",
+  "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--pin": "pin", "--probe": "probe", "--clear": "clear",
 });
 
 /**
@@ -904,6 +913,8 @@ function parseArgs(args) {
     else if (arg === "--provider") options.provider = args[++index];
     else if (arg === "--scm") options.scm = args[++index];
     else if (arg === "--model") options.model = args[++index];
+    else if (arg === "--effort") options.effort = args[++index];
+    else if (arg === "--profile") options.modelProfile = args[++index];
     else if (arg === "--skill-decision" || arg === "--skill-reason" || arg === "--skill-id") throw retired(arg);
     else if (arg === "--docs-profile" || arg === "--record") throw retired(arg);
     else if (arg === "--ecosystem-id" || arg === "--governance-root") throw retired(arg);
@@ -1746,6 +1757,10 @@ export async function runCli(args) {
   }
   if (command === "agents:doctor") { const report = await agentRuntimeDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "roles:list") { printJson(await listRoles(options.project)); return; }
+  if (command === "profile:show") { printJson(await showModelProfile({ project: options.project })); return; }
+  if (command === "profile:set") {
+    printJson(await setModelProfile({ project: options.project, profile: options.modelProfile, role: options.role, model: options.model, effort: options.effort, clear: Boolean(options.clear) })); return;
+  }
   if (command === "roles:doctor") { const report = await roleMatrixDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "upgrade") { printJson(await applyUpgrade(options)); return; }
   if (command === "upgrade:verify") { printJson(await verifyBackup(options.backup)); return; }

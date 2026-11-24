@@ -157,15 +157,34 @@ const freezeTable = (table) => Object.freeze(Object.fromEntries(Object.entries(t
   Object.freeze(Object.fromEntries(Object.entries(providers).map(([provider, { roles, lowered }]) => [provider,
     Object.freeze({ roles: Object.freeze(roles), lowered: Object.freeze(lowered) })])))])));
 
+/**
+ * Los tres perfiles aprobados por el propietario (22.5.0): el auditor en
+ * esfuerzo medium en los tres. En Codex el perfil es el modelo de toda la sesión
+ * (sus subagentes lo heredan): la columna es una, con el auditor en medium donde
+ * el host lo admite (los runs que lanza Nilo).
+ */
+const codexSession = (model, effort) => ({ roles: { orchestrator: pick(model, effort), developer: pick(model, effort), auditor: pick(model, "medium"),
+  debugger: pick(model, effort), "ui-ux": pick(model, effort), hack: pick(model, effort), explorer: pick(model, effort) }, lowered: {} });
+
 export const MODEL_PROFILE_TABLE = freezeTable({
-  // Matriz de 20.0.0 (M1, decisión del propietario).
+  economico: {
+    claude: { roles: { orchestrator: pick("sonnet", "high"), developer: pick("sonnet", "medium"), auditor: pick("sonnet", "medium"), debugger: pick("sonnet", "high"),
+      "ui-ux": pick("sonnet", "high"), hack: pick("opus", "high"), explorer: pick("sonnet", "medium") },
+    lowered: { "ui-ux": { up_to: "low", ...pick("sonnet", "medium") } } },
+    codex: codexSession("gpt-6-luna", "high"),
+  },
+  // La matriz de 20.0.0 (M1) con el auditor en medium.
   equilibrado: {
-    claude: { roles: { orchestrator: pick("opus", "high"), developer: pick("sonnet", "medium"), auditor: pick("opus", "high"), debugger: pick("opus", "high"),
+    claude: { roles: { orchestrator: pick("opus", "high"), developer: pick("sonnet", "medium"), auditor: pick("opus", "medium"), debugger: pick("opus", "high"),
       "ui-ux": pick("opus", "high"), hack: pick("opus", "max"), explorer: pick("sonnet", "medium") },
     lowered: { "ui-ux": { up_to: "low", ...pick("sonnet", "medium") } } },
-    codex: { roles: { orchestrator: pick("gpt-5.6-sol", "high"), developer: pick("gpt-5.6-terra", "medium"), auditor: pick("gpt-5.6-sol", "high"),
-      debugger: pick("gpt-5.6-sol", "high"), "ui-ux": pick("gpt-5.6-sol", "high"), hack: pick("gpt-5.6-sol", "max"), explorer: pick("gpt-5.6-terra", "medium") },
-    lowered: { "ui-ux": { up_to: "low", ...pick("gpt-5.6-terra", "medium") } } },
+    codex: codexSession("gpt-6.2-sol", "high"),
+  },
+  "maxima-calidad": {
+    claude: { roles: { orchestrator: pick("opus", "high"), developer: pick("opus", "high"), auditor: pick("opus", "medium"), debugger: pick("opus", "high"),
+      "ui-ux": pick("opus", "high"), hack: pick("opus", "max"), explorer: pick("opus", "high") },
+    lowered: {} },
+    codex: codexSession("gpt-6.2-astra", "xhigh"),
   },
 });
 
@@ -189,8 +208,17 @@ export const REASONING_TIERS = Object.freeze(["basic", "standard", "max"]);
  */
 export const PROVIDER_MODEL_CLASSES = Object.freeze({
   claude: Object.freeze({ opus: "heavy", sonnet: "light", haiku: "light" }),
-  codex: Object.freeze({ "gpt-5.6-sol": "heavy", "gpt-5.6-terra": "light", "gpt-5.6-luna": "light" }),
+  codex: Object.freeze({ "gpt-6.2-astra": "heavy", "gpt-6.2-sol": "heavy", "gpt-6-luna": "light", "gpt-5.6-sol": "heavy", "gpt-5.6-terra": "light", "gpt-5.6-luna": "light" }),
 });
+
+/** Los esfuerzos que admite cada proveedor (P1, 22.5.0): contra ellos se valida un ajuste por rol. */
+export const PROVIDER_EFFORTS = Object.freeze({
+  claude: Object.freeze(["low", "medium", "high", "max"]),
+  codex: Object.freeze(["low", "medium", "high", "xhigh"]),
+});
+
+/** Los modelos que admite un proveedor: los que tienen clase. */
+export const providerModels = (provider) => (Object.hasOwn(PROVIDER_MODEL_CLASSES, provider) ? Object.keys(PROVIDER_MODEL_CLASSES[provider]) : []);
 
 /** La clase de `model` en `provider`: `heavy`, `light` o `unknown`. */
 export function modelClass(provider, model) {
@@ -229,10 +257,16 @@ function profileEntry(profile, provider, roleId, risk) {
  * lanzamiento: puede bajar (la bajada del perfil). Sin él, el del perfil nativo,
  * que no conoce la unit.
  */
-export function providerRoleProfile(provider, roleId, { risk = null, profile = DEFAULT_MODEL_PROFILE } = {}) {
+export function providerRoleProfile(provider, roleId, { risk = null, profile = DEFAULT_MODEL_PROFILE, overrides = {} } = {}) {
   assertProviderId(provider);
   if (!ROLE_IDS.includes(roleId)) throw new Error(`Rol desconocido: ${roleId}`);
-  const selected = profileEntry(profile, provider, roleId, risk);
+  const table = profileEntry(profile, provider, roleId, risk);
+  // El ajuste del propietario para el rol (P1, 22.5.0) gana al perfil y a su bajada, en el proveedor cuyos valores admite.
+  const own = Object.hasOwn(overrides ?? {}, roleId) ? overrides[roleId] : null;
+  const ownModel = own?.model && providerModels(provider).includes(own.model) ? own.model : null;
+  const ownEffort = own?.effort && (PROVIDER_EFFORTS[provider] ?? []).includes(own.effort) ? own.effort : null;
+  const selected = table ? { ...table, model: ownModel ?? table.model, effort: ownEffort ?? table.effort } : null;
+  const origin = (owned) => (owned ? "owner" : table?.lowered ? "risk" : "profile");
   const base = profileEntry(profile, provider, roleId, null);
   // Un proveedor sin mapeo no recibe un modelo inventado, pero sí el nivel que el perfil declara para el rol (el de la tabla de referencia).
   const reference = selected ? null : profileEntry(profile, REFERENCE_PROVIDER, roleId, risk);
@@ -246,8 +280,10 @@ export function providerRoleProfile(provider, roleId, { risk = null, profile = D
     model: selected ? selected.model : null,
     thinking: selected ? selected.effort : null,
     model_policy: selected ? "profile-binding" : "no-provider-mapping",
+    profile,
+    ...(selected ? { source: { model: origin(ownModel), effort: origin(ownEffort) } } : {}),
     // Lo que se le delega bajó el rol: el lanzamiento dice por qué.
-    ...(selected?.lowered && (selected.model !== base?.model || selected.effort !== base?.effort) ? { lowered_by_risk: risk } : {}),
+    ...(selected?.lowered && ((!ownModel && selected.model !== base?.model) || (!ownEffort && selected.effort !== base?.effort)) ? { lowered_by_risk: risk } : {}),
   };
 }
 

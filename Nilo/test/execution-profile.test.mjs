@@ -112,7 +112,8 @@ test("un perfil editado a mano deja de coincidir con lo que el arnes deriva", ()
 test("la ruta no cambia el modelo: el developer está en Sonnet medium con cualquier ruta, riesgo o entregable", () => {
   for (const provider of ["claude", "codex"]) {
     const perfil = providerRoleProfile(provider, "developer");
-    assert.deepEqual([perfil.model, perfil.thinking, perfil.reasoning_tier], [provider === "claude" ? "sonnet" : "gpt-5.6-terra", "medium", "basic"]);
+    // En Codex el perfil es el modelo de toda la sesión (22.5.0).
+    assert.deepEqual([perfil.model, perfil.thinking, perfil.reasoning_tier], provider === "claude" ? ["sonnet", "medium", "basic"] : ["gpt-6.2-sol", "high", "standard"]);
     assert.equal(perfil.tier_reason, undefined);
   }
   assert.deepEqual(pickModel(providerRoleProfile("claude", "debugger")), ["opus", "high"]);

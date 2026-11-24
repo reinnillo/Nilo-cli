@@ -24,6 +24,7 @@ import { executionRulesLine } from "#agents/briefs";
 import { admitDelegation } from "#agents/opus-cap";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { takeLease } from "#agents/relay-state";
+import { projectModelProfile } from "#agents/model-profile";
 import { hubIndex } from "#hub/hub-index";
 
 export const AGENT_ROLES = ROLE_IDS;
@@ -530,7 +531,9 @@ export async function roleMatrixDoctor(project = ".", { profileFor = providerRol
   // Un profile que existe y referencia su prompt seguía sin decir con qué
   // modelo se lanza el subagente. La matriz se informa siempre y un rol sin
   // modelo declarado para un proveedor con mapeo es un error, no un aviso.
-  const models = roleModelMatrix(profileFor);
+  // La matriz efectiva: la del perfil del proyecto con los ajustes del propietario (P1, 22.5.0).
+  const { profile, overrides } = await projectModelProfile(root);
+  const models = roleModelMatrix((provider, role, options) => profileFor(provider, role, { ...options, overrides }), { profile });
   errors.push(...models.errors);
   // Un perfil nativo del propietario manda en el lanzamiento (L2, 22.4.1): lo que
   // corre es su frontmatter, no la matriz. No es un error; se informa la divergencia.
@@ -538,13 +541,13 @@ export async function roleMatrixDoctor(project = ".", { profileFor = providerRol
   for (const role of DELEGATE_ROLE_IDS) {
     const installed = await installedNativeProfile(root, role);
     if (installed?.owner !== "owner") continue;
-    const matrix = providerRoleProfile("claude", role);
+    const matrix = providerRoleProfile("claude", role, { profile, overrides });
     ownerProfiles.push({ role, path: `.claude/agents/${nativeProfileName(role)}.md`, model: installed.model, effort: installed.effort,
       matrix: { model: matrix.model, effort: matrix.thinking }, diverges: installed.model !== matrix.model || installed.effort !== matrix.thinking });
   }
   return { ok: errors.length === 0, roles: ROLE_IDS.length, prompts: promptFiles.length,
     profiles: 0, providers: PROVIDER_IDS,
-    reasoning_tiers: models.tiers, model_matrix: models.roles, owner_profiles: ownerProfiles, errors };
+    model_profile: profile, reasoning_tiers: models.tiers, model_matrix: models.roles, lowered_by_risk: models.lowered_by_risk, owner_profiles: ownerProfiles, errors };
 }
 
 export async function agentRuntimeDoctor(project = ".") {

@@ -133,8 +133,9 @@ export function config13(config, canonical) {
     paths: { ...canonical.defaultPaths, docs: config.paths?.docs ?? canonical.defaultPaths.docs },
     scm: config.scm,
     // Los canónicos van primero para que lo que el proyecto ya eligió (y su autonomía) los gane; lo retirado sale.
-    agent_runtime: Object.fromEntries(Object.entries({ ...canonical.agentRuntime, ...(config.agent_runtime ?? {}) })
-      .filter(([key]) => key in canonical.agentRuntime || key === "autonomy")),
+    // Un proyecto sin perfil de modelos pasa a `equilibrado` (P1, 22.5.0): sólo si falta la clave.
+    agent_runtime: Object.fromEntries(Object.entries({ ...canonical.agentRuntime, profile: canonical.defaultModelProfile, ...(config.agent_runtime ?? {}) })
+      .filter(([key]) => key in canonical.agentRuntime || canonical.projectAgentRuntime.includes(key))),
     execution: canonical.execution,
     quality: { validations },
     validation: canonical.validation,
@@ -151,6 +152,8 @@ export function config13(config, canonical) {
     ...(config.execution?.isolation === "docker" ? { isolation: { from: "docker", to: "host",
       detail: "13.0.0 retira el runner Docker: las pruebas corren en el host; la configuración del runner queda archivada en .Nilo/runtime/legacy-13/config.json" } } : {}),
     ...(trimmed.length ? { validations_trimmed: trimmed } : {}),
+    ...(config.agent_runtime?.profile === undefined ? { model_profile: { profile: canonical.defaultModelProfile,
+      detail: `el proyecto no tenía perfil de modelos: pasa a ${canonical.defaultModelProfile}, la matriz de antes con el auditor en esfuerzo medium (en Codex, el modelo del perfil). nilo profile:show lo muestra y nilo profile:set lo cambia` } } : {}),
   };
   return { config: next, report };
 }

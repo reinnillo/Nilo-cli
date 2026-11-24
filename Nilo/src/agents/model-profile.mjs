@@ -1,0 +1,97 @@
+import { readJson } from "#core/json";
+import { harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
+import { DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, MODEL_PROFILES, PROVIDER_EFFORTS, PROVIDER_IDS, ROLE_IDS, providerModels, providerRoleProfile } from "#agents/roles";
+
+/**
+ * El perfil de modelos de un proyecto (P1, 22.5.0): `agent_runtime.profile`
+ * (`economico`, `equilibrado`, `maxima-calidad`) y los ajustes del propietario
+ * por rol (`agent_runtime.roles.<rol>.model` y `.effort`). La tabla de los
+ * perfiles es de `#agents/roles`; aquí está lo que el proyecto eligió, su
+ * validación y los comandos que lo muestran y lo cambian.
+ *
+ * Un ajuste del propietario sobrevive a un cambio de perfil: son dos decisiones.
+ * Un modelo vale en el proveedor que lo tiene en su catálogo; en el otro, el rol
+ * sigue su perfil.
+ */
+
+/** Los problemas de `profile` y `roles` en un `agent_runtime` (vacío si es válido). */
+export function modelProfileProblems(agentRuntime = {}) {
+  const problems = [];
+  if (agentRuntime.profile !== undefined && !MODEL_PROFILES.includes(agentRuntime.profile)) {
+    problems.push(`profile es uno de ${MODEL_PROFILES.join(", ")} (no ${JSON.stringify(agentRuntime.profile)})`);
+  }
+  const roles = agentRuntime.roles;
+  if (roles === undefined) return problems;
+  if (!roles || typeof roles !== "object" || Array.isArray(roles)) return [...problems, "roles es un objeto { <rol>: { model?, effort? } }"];
+  const models = PROVIDER_IDS.flatMap((provider) => providerModels(provider));
+  const efforts = [...new Set(PROVIDER_IDS.flatMap((provider) => PROVIDER_EFFORTS[provider]))];
+  for (const [role, entry] of Object.entries(roles)) {
+    if (!ROLE_IDS.includes(role)) { problems.push(`roles.${role}: no es un rol (${ROLE_IDS.join(", ")})`); continue; }
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) { problems.push(`roles.${role} es { model?, effort? }`); continue; }
+    for (const key of Object.keys(entry)) if (!["model", "effort"].includes(key)) problems.push(`roles.${role}.${key}: sólo model y effort`);
+    if (entry.model !== undefined && !models.includes(entry.model)) problems.push(`roles.${role}.model: ${JSON.stringify(entry.model)} no es un modelo admitido (${models.join(", ")})`);
+    if (entry.effort !== undefined && !efforts.includes(entry.effort)) problems.push(`roles.${role}.effort: ${JSON.stringify(entry.effort)} no es un esfuerzo admitido (${efforts.join(", ")})`);
+  }
+  return problems;
+}
+
+/** Lo que el proyecto eligió: su perfil (`equilibrado` si no eligió) y sus ajustes por rol. */
+export async function projectModelProfile(root) {
+  const runtime = (await readJson(harnessPaths(root).config).catch(() => null))?.agent_runtime ?? {};
+  return { profile: MODEL_PROFILES.includes(runtime.profile) ? runtime.profile : DEFAULT_MODEL_PROFILE,
+    overrides: runtime.roles && typeof runtime.roles === "object" && !Array.isArray(runtime.roles) ? runtime.roles : {},
+    declared: runtime.profile !== undefined };
+}
+
+/** El perfil efectivo de un rol en el proyecto: el único camino con que lo leen el lanzamiento, los perfiles nativos y la sesión. */
+export async function projectRoleProfile(root, provider, role, { risk = null } = {}) {
+  const { profile, overrides } = await projectModelProfile(root);
+  return providerRoleProfile(provider, role, { risk, profile, overrides });
+}
+
+/** Lo que un proveedor no deja fijar al rol: en Codex los subagentes heredan el modelo de la sesión. */
+const PROVIDER_NOTES = Object.freeze({
+  codex: "los subagentes de Codex heredan el modelo de la sesión: en la sesión interactiva es una recomendación; en los runs que lanza Nilo se fija por argumentos",
+});
+
+/** `nilo profile:show`: el perfil efectivo por proveedor y rol, y de dónde sale cada valor. */
+export async function showModelProfile({ project = "." } = {}) {
+  const root = await resolveProject(project);
+  const { profile, overrides, declared } = await projectModelProfile(root);
+  const matrix = Object.fromEntries(PROVIDER_IDS.map((provider) => [provider, Object.fromEntries(ROLE_IDS.map((role) => {
+    const resolved = providerRoleProfile(provider, role, { profile, overrides });
+    return [role, { model: resolved.model, effort: resolved.thinking, source: resolved.source }];
+  }))]));
+  const lowered = Object.fromEntries(PROVIDER_IDS.map((provider) => [provider, Object.fromEntries(DELEGATE_ROLE_IDS.map((role) => {
+    const resolved = providerRoleProfile(provider, role, { profile, overrides, risk: "low" });
+    return resolved.lowered_by_risk ? [role, { up_to: "low", model: resolved.model, effort: resolved.thinking }] : null;
+  }).filter(Boolean))]));
+  return { profile, ...(declared ? {} : { profile_source: "por defecto: el proyecto no eligió" }), profiles: MODEL_PROFILES, overrides, matrix, lowered_by_risk: lowered, notes: PROVIDER_NOTES };
+}
+
+/**
+ * `nilo profile:set --profile P [--role R --model M --effort E] [--clear]`:
+ * cambia el perfil o el ajuste de un rol. Valida antes de escribir; un ajuste
+ * de rol no se toca al cambiar el perfil.
+ */
+export async function setModelProfile({ project = ".", profile, role, model, effort, clear = false } = {}) {
+  const root = await resolveProject(project);
+  if (profile === undefined && role === undefined) throw new Error(`PROFILE-SET-EMPTY: di --profile (${MODEL_PROFILES.join(", ")}) o --role ROL con --model, --effort o --clear`);
+  if (role !== undefined && !clear && model === undefined && effort === undefined) throw new Error(`PROFILE-SET-EMPTY: --role ${role} necesita --model, --effort o --clear`);
+  const path = harnessPaths(root).config;
+  const config = await readJson(path);
+  const runtime = { ...(config.agent_runtime ?? {}) };
+  if (profile !== undefined) runtime.profile = profile;
+  if (role !== undefined) {
+    const roles = { ...(runtime.roles ?? {}) };
+    const entry = clear ? {} : { ...(roles[role] ?? {}), ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) };
+    if (Object.keys(entry).length) roles[role] = entry; else delete roles[role];
+    if (Object.keys(roles).length) runtime.roles = roles; else delete runtime.roles;
+  }
+  const problems = modelProfileProblems(runtime);
+  if (problems.length) throw new Error(`PROFILE-INVALID: ${problems.join("; ")}`);
+  // Un cambio gobernado de la config no es deriva: la vía común lo reestampa en el manifest.
+  await writeManagedJson(path, { ...config, agent_runtime: runtime });
+  return { status: "configured", ...await showModelProfile({ project: root }),
+    next: "nilo agents:integration --apply regenera los perfiles nativos y la sesión con el perfil efectivo" };
+}

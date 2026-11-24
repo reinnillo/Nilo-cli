@@ -49,18 +49,19 @@ test("schemas y runtime comparten los mismos roles asignables y delegables", asy
 // de `src/roles.mjs`: si la tabla del código cambia, esta prueba falla.
 // 20.0.0 (M1): developer y explorer en Sonnet medium; orchestrator, auditor,
 // debugger y UI/UX en Opus high; hack en Opus max. No cambia con la unit.
+// El perfil equilibrado (22.5.0): la matriz de 20.0.0 con el auditor en medium; en Codex, el modelo de toda la sesión.
 const APPROVED_MODEL_MATRIX = {
-  developer: { claude: ["sonnet", "medium"], codex: ["gpt-5.6-terra", "medium"] },
-  orchestrator: { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
-  auditor: { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
-  debugger: { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
-  "ui-ux": { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "high"] },
-  "hack": { claude: ["opus", "max"], codex: ["gpt-5.6-sol", "max"] },
-  explorer: { claude: ["sonnet", "medium"], codex: ["gpt-5.6-terra", "medium"] },
+  developer: { claude: ["sonnet", "medium"], codex: ["gpt-6.2-sol", "high"] },
+  orchestrator: { claude: ["opus", "high"], codex: ["gpt-6.2-sol", "high"] },
+  auditor: { claude: ["opus", "medium"], codex: ["gpt-6.2-sol", "medium"] },
+  debugger: { claude: ["opus", "high"], codex: ["gpt-6.2-sol", "high"] },
+  "ui-ux": { claude: ["opus", "high"], codex: ["gpt-6.2-sol", "high"] },
+  "hack": { claude: ["opus", "max"], codex: ["gpt-6.2-sol", "high"] },
+  explorer: { claude: ["sonnet", "medium"], codex: ["gpt-6.2-sol", "high"] },
 };
 
 /** A1 (20.1.0, decisión del propietario): ui-ux con riesgo low o menos baja a Sonnet medio. */
-const LOWERED_UI_UX = { claude: ["sonnet", "medium"], codex: ["gpt-5.6-terra", "medium"] };
+const LOWERED_UI_UX = { claude: ["sonnet", "medium"], codex: ["gpt-6.2-sol", "high"] };
 
 test("el perfil declara modelo y razonamiento para los 7 roles en claude y codex", async () => {
   assert.deepEqual(Object.keys(APPROVED_MODEL_MATRIX).sort(), [...ROLE_IDS].sort());
@@ -102,7 +103,7 @@ test("la sesión y la delegación transportan el modelo y el nivel del perfil", 
     risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Perfiles auditables"], tests: ["node --test"] });
   const session = await startAgentSession({ project: data.root, provider: "codex", sessionId: "codex-profile", workItemId: "PROFILE-001" });
   await declareSubagentCapability({ project: data.root, sessionId: session.session_id, state: "reported_available", runtime: "collaboration", evidence: ["Superficie simulada en la prueba"] });
-  assert.equal(session.role_profile.model, "gpt-5.6-sol");
+  assert.equal(session.role_profile.model, "gpt-6.2-sol");
   assert.equal(session.role_profile.thinking, "high");
   assert.equal(session.role_profile.model_policy, "profile-binding");
   for (const role of DELEGATE_ROLE_IDS) {
@@ -315,7 +316,7 @@ test("el perfil de cada rol es fijo salvo la bajada por riesgo de la tabla: ui-u
     }
   }
   assert.deepEqual(roleModelMatrix().lowered_by_risk, { "ui-ux": { up_to: "low", reasoning_tier: "basic",
-    claude: { model: "sonnet", thinking: "medium" }, codex: { model: "gpt-5.6-terra", thinking: "medium" } } });
+    claude: { model: "sonnet", thinking: "medium" } } }, "en Codex el perfil es el de toda la sesión: no baja");
   const data = await fixture(); t.after(data.cleanup);
   // Prepara seis delegaciones sin confirmarlas, y las preparadas cuentan para el tope (N2, 22.4.1): esta prueba es del perfil, sin tope.
   const configPath = join(data.root, ".Nilo", "config.json");
@@ -392,7 +393,7 @@ test("L1: todo modelo de la matriz y de las delegaciones guardadas tiene clase, 
   for (const entry of launched) {
     const [provider, model] = entry.split(" ");
     assert.notEqual(modelClass(provider, model), "unknown", `${entry} necesita clase`);
-    assert.equal(heavyModel(provider, model), ["claude opus", "codex gpt-5.6-sol"].includes(entry), `${entry}: pesado es lo que era`);
+    assert.equal(heavyModel(provider, model), ["claude opus", "codex gpt-5.6-sol", "codex gpt-6.2-sol", "codex gpt-6.2-astra"].includes(entry), `${entry}: pesado es lo que era`);
   }
   for (const [provider, model] of [["claude", null], ["claude", "claude-opus-5-5"], ["otro", "opus"], ["claude", "constructor"]]) {
     assert.equal(modelClass(provider, model), "unknown");

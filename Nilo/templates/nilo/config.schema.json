@@ -145,6 +145,23 @@
         "truthful_delegation_receipts": {
           "const": true
         },
+        "profile": {
+          "enum": ["economico", "equilibrado", "maxima-calidad"],
+          "description": "Perfil de modelos del proyecto (P1, 22.5.0): el modelo y el esfuerzo de cada rol en cada proveedor. nilo profile:show y nilo profile:set."
+        },
+        "roles": {
+          "type": "object",
+          "description": "Ajustes del propietario por rol, que ganan al perfil y sobreviven a un cambio de perfil (P1, 22.5.0).",
+          "propertyNames": { "enum": ["orchestrator", "developer", "auditor", "debugger", "ui-ux", "hack", "explorer"] },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "model": { "type": "string" },
+              "effort": { "enum": ["low", "medium", "high", "xhigh", "max"] }
+            }
+          }
+        },
         "max_parallel_opus": {
           "type": "integer",
           "minimum": 0,
