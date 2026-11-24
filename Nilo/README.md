@@ -1,4 +1,4 @@
-# Nilo 22.4.0
+# Nilo 22.7.0
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 
@@ -509,6 +509,15 @@ proceso (`nilo view --stop` la cierra), anima sólo lo que cambia con GSAP, trae
 máquina del tiempo, y abre escenas 3D con Three.js en Trabajo y Agentes, con un botón 3D/2D que se recuerda. GSAP y
 Three viajan dentro del paquete con su licencia y sha256 comprobados, así que el tarball crece de unos 0,9 MB a unos
 1,6 MB. No hay nada que migrar: `upgrade --apply` sólo repone la guía `view`.
+
+22.7.0 publica también 22.4.1 y 22.5.0. 22.4.1 hace que la autonomía trabaje en un servidor Linux (la sesión
+desatendida vive en su propia unidad de systemd, el timer lleva su PATH y su linger, y la instalación se prueba por
+el propio timer) y arregla de raíz la configuración, el lanzamiento, la admisión, las lecturas de `next` y las
+métricas. 22.5.0 trae los perfiles de modelos (`nilo profile:show`, `nilo profile:set`), los roles developer y
+explorer en la otra CLI, los resultados por perfil y ejecutor y una sola admisión (`agent_runtime.limits`). 22.7.0
+propone la autonomía, la instala en un paso (`nilo autonomy:setup`) y la deja en un horario diario en la zona del
+propietario. `upgrade --apply` deja el proyecto en el perfil `equilibrado`, lleva `max_parallel_opus` a
+`agent_runtime.limits` y reescribe las hooks con SessionEnd.
 
 ## Distribución privada y actualizaciones
 
