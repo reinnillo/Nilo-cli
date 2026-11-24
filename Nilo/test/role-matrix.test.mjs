@@ -393,3 +393,101 @@ test("L1: todo modelo de la matriz y de las delegaciones guardadas tiene clase, 
     assert.equal(heavyModel(provider, model), false);
   }
 });
+
+/**
+ * L2 (22.4.1): el lanzamiento aplica el modelo y el esfuerzo que registra la
+ * delegación, contrastados con el perfil nativo instalado. Hasta 22.4.0 el
+ * modelo se comparaba con la matriz y el esfuerzo nunca se pasaba: la UI/UX de
+ * riesgo `low` corría Sonnet con el esfuerzo `high` del frontmatter, y un
+ * `nilo-<rol>.md` del propietario corría su modelo mientras la delegación
+ * registraba otro.
+ */
+test("L2: rol × riesgo × perfil instalado × host: lo registrado es lo que se lanza, o la delegación dice qué no se aplicó", async () => {
+  const { HOST_LAUNCH, delegationLaunch, launchSettings } = await import("#agents/agents");
+  const { RISK_LEVELS } = await import("#work/unit-definition");
+  const withoutEffort = { ...HOST_LAUNCH["claude-code"], arguments: HOST_LAUNCH["claude-code"].arguments.filter((name) => name !== "effort") };
+  for (const role of DELEGATE_ROLE_IDS) {
+    const matrix = providerRoleProfile("claude", role);
+    const installedCases = {
+      "generado al día": { owner: "generated", model: matrix.model, effort: matrix.thinking },
+      "generado desfasado": { owner: "generated", model: matrix.model === "opus" ? "sonnet" : "opus", effort: matrix.thinking === "max" ? "low" : "max" },
+      "del propietario": { owner: "owner", model: "haiku", effort: "low" },
+      "del propietario sin frontmatter": { owner: "owner", model: null, effort: null },
+    };
+    for (const risk of [null, ...RISK_LEVELS]) {
+      const profile = { ...providerRoleProfile("claude", role, { risk }), surface: "claude-code", message: "m", description: "d" };
+      for (const [label, installed] of Object.entries(installedCases)) {
+        for (const host of [HOST_LAUNCH["claude-code"], withoutEffort]) {
+          const name = `${role} riesgo ${risk} ${label}${host === withoutEffort ? " sin effort en el host" : ""}`;
+          const settings = launchSettings(profile, { installed, host });
+          const launch = delegationLaunch(profile, { installed, host });
+          // Lo que corre: lo que pasa el lanzamiento o, si no lo pasa, lo que dice el perfil instalado.
+          assert.equal(settings.model, launch.arguments.model ?? installed.model, `${name}: modelo`);
+          assert.equal(settings.effort, launch.arguments.effort ?? installed.effort, `${name}: esfuerzo`);
+          if (installed.owner === "owner") {
+            assert.equal(launch.arguments.model, undefined, `${name}: el perfil del propietario no se sobrescribe`);
+            assert.equal(launch.arguments.effort, undefined, `${name}: ni su esfuerzo`);
+            assert.equal(settings.model_source, installed.model ? "owner-profile" : "inherited", name);
+            assert.equal(settings.effort_source, installed.effort ? "owner-profile" : "inherited", name);
+            continue;
+          }
+          assert.equal(settings.model, profile.model, `${name}: corre el modelo de la delegación`);
+          assert.equal(settings.model_source, profile.model === installed.model ? "native-profile" : "launch-override", name);
+          if (host === withoutEffort && profile.thinking !== installed.effort) {
+            assert.deepEqual([settings.effort_applied, settings.effort, settings.effort_source], [false, installed.effort, "native-profile"],
+              `${name}: no registra un esfuerzo que no se aplicó`);
+          } else {
+            assert.deepEqual([settings.effort_applied, settings.effort], [true, profile.thinking], `${name}: corre el esfuerzo de la delegación`);
+            assert.equal(settings.effort_source, profile.thinking === installed.effort ? "native-profile" : "launch-override", name);
+          }
+        }
+      }
+    }
+  }
+  // La colaboración de Codex hereda los dos.
+  assert.deepEqual(launchSettings({ provider: "codex", surface: "collaboration", role: "developer", model: null, thinking: "medium" }),
+    { model: null, effort: null, model_source: "inherited", effort_source: "inherited", effort_applied: true, overrides: {} });
+  assert.match(HOST_LAUNCH["claude-code"].verified, /^\d+\.\d+\.\d+$/, "el contrato se contrastó con una versión del host");
+});
+
+test("L2: la UI/UX de riesgo low se lanza en Sonnet medio, un perfil desfasado recibe lo que falta y uno del propietario manda", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const session = await startAgentSession({ project: data.root, provider: "claude" });
+  await declareSubagentCapability({ project: data.root, sessionId: session.session_id, state: "reported_available", runtime: "claude-code", evidence: ["Superficie simulada en la prueba"] });
+  for (const [name, risk] of [["LOW", "low"], ["MEDIUM", "medium"], ["STALE", "medium"], ["OWN", "medium"], ["ABSENT", "medium"]]) {
+    await addAuthorizedWorkItem({ project: data.root, id: `L2-${name}`, goal: `Pantalla ${name.toLowerCase()} de riesgo ${risk} de la UI`, risk,
+      readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["npm test"], assignedRole: "ui-ux" });
+  }
+  let agent = 0;
+  const delegar = (id, role) => createDelegation({ project: data.root, sessionId: session.session_id, id, role,
+    agentId: `${role}-${(agent += 1)}`, mode: "sequential", objective: "Trabajar la unit con el perfil de su rol." });
+  const profilePath = (role) => join(data.root, ".claude", "agents", `nilo-${role}.md`);
+
+  // Perfil generado al día: la bajada pasa modelo y esfuerzo.
+  const low = await delegar("L2-LOW", "ui-ux");
+  assert.deepEqual([low.launch.arguments.model, low.launch.arguments.effort], ["sonnet", "medium"]);
+  assert.deepEqual([low.model, low.effort, low.model_source, low.effort_source, low.effort_applied], ["sonnet", "medium", "launch-override", "launch-override", true]);
+  const medium = await delegar("L2-MEDIUM", "ui-ux");
+  assert.deepEqual([medium.launch.arguments.model, medium.launch.arguments.effort], [undefined, undefined]);
+  assert.deepEqual([medium.model, medium.effort, medium.model_source, medium.effort_source], ["opus", "high", "native-profile", "native-profile"]);
+
+  // Perfil generado desfasado: el lanzamiento pasa lo que el frontmatter no dice.
+  const generated = await readFile(profilePath("ui-ux"), "utf8");
+  await writeFile(profilePath("ui-ux"), generated.replace("effort: high", "effort: max"), "utf8");
+  const stale = await delegar("L2-STALE", "ui-ux");
+  assert.deepEqual([stale.launch.arguments.model, stale.launch.arguments.effort, stale.effort, stale.effort_source], [undefined, "high", "high", "launch-override"]);
+
+  // Perfil del propietario: manda, no se sobrescribe, y roles:doctor informa la divergencia.
+  await writeFile(profilePath("ui-ux"), "---\nname: nilo-ui-ux\ndescription: El mío.\nmodel: sonnet\neffort: low\n---\n\nMi prompt.\n", "utf8");
+  const own = await delegar("L2-OWN", "ui-ux");
+  assert.deepEqual([own.launch.arguments.model, own.launch.arguments.effort], [undefined, undefined]);
+  assert.deepEqual([own.model, own.effort, own.model_source, own.effort_source], ["sonnet", "low", "owner-profile", "owner-profile"]);
+  const doctor = await roleMatrixDoctor(data.root);
+  assert.deepEqual(doctor.owner_profiles, [{ role: "ui-ux", path: ".claude/agents/nilo-ui-ux.md", model: "sonnet", effort: "low",
+    matrix: { model: "opus", effort: "high" }, diverges: true }]);
+  assert.equal(doctor.ok, true, "un perfil del propietario no es un error");
+
+  // Sin perfil no hay a quién lanzar.
+  await rm(profilePath("ui-ux"));
+  await assert.rejects(delegar("L2-ABSENT", "ui-ux"), /DELEGATION-NATIVE-PROFILE-MISSING/);
+});

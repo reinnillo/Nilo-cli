@@ -14,7 +14,7 @@ import { blockAuditState, blockAwaitsDiagnosis } from "#work/block-state";
 import { isOpenStatus } from "#work/unit-states";
 import { agentPaths, listDelegations, readDirectory } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
-import { hasNativeProfile, nativeProfileName } from "#agents/native-profiles";
+import { installedNativeProfile, nativeProfileName } from "#agents/native-profiles";
 import { providerGuarantees } from "#agents/hooks";
 import { readHarnessConfig } from "#install/install";
 import { gitIdentityBlockers } from "#install/git-identity";
@@ -42,6 +42,20 @@ const HISTORICAL_ROLES = new Set([...DELEGATE_ROLE_IDS, ...RETIRED_ROLE_IDS]);
 export const LAUNCH_SURFACES = Object.freeze({
   "claude-code": Object.freeze({ provider: "claude", tool: "Agent" }),
   collaboration: Object.freeze({ provider: "codex", tool: "collaboration.spawn_agent" }),
+});
+
+/**
+ * Los argumentos que admite la herramienta de lanzamiento de cada superficie,
+ * contrastados con una versión del host, como `HOST_EVENTS` (L2, 22.4.1). Lo
+ * que no está aquí no se pasa: un esfuerzo que el host no admite al lanzar no
+ * se registra como aplicado. La colaboración de Codex hereda modelo y esfuerzo
+ * del padre, así que no se le pasa ninguno.
+ */
+export const HOST_LAUNCH = Object.freeze({
+  "claude-code": Object.freeze({ verified: "2.1.330", source: "esquema de la herramienta Agent de Claude Code 2.1.330",
+    arguments: Object.freeze(["subagent_type", "prompt", "description", "model", "effort"]) }),
+  collaboration: Object.freeze({ verified: null, source: "contrato de collaboration.spawn_agent observado (C2, 21.0.0)",
+    arguments: Object.freeze(["task_name", "message"]) }),
 });
 
 /**
@@ -206,21 +220,65 @@ function assertDelegationModel(profile, requested) {
 }
 
 /**
+ * Qué corre de verdad el subagente y qué tiene que pasar el lanzamiento para
+ * que sea lo que registra la delegación (L2, 22.4.1). Se contrasta con el
+ * `nilo-<rol>.md` instalado (`installed`), no con la matriz: hasta 22.4.0 el
+ * modelo se comparaba con la matriz y el esfuerzo nunca se pasaba, así que la
+ * UI/UX de riesgo `low` corría Sonnet con el esfuerzo `high` del frontmatter.
+ *
+ * - Perfil generado (o, sin `installed`, el que generaría la matriz): se pasa
+ *   `model` o `effort` sólo si lo que registra la delegación difiere del
+ *   frontmatter (`launch-override`); si no, manda el perfil (`native-profile`).
+ * - Perfil del propietario: manda y no se sobrescribe; lo que registra la
+ *   delegación es su modelo y su esfuerzo (`owner-profile`), o `inherited`
+ *   si su frontmatter no los fija.
+ * - Colaboración de Codex: modelo y esfuerzo heredados del padre.
+ *
+ * Un esfuerzo que el host contrastado no admite al lanzar (`HOST_LAUNCH`) no se
+ * pasa: la delegación registra el del perfil, que es el que corre, y
+ * `effort_applied: false` dice que el pedido no se aplicó.
+ */
+export function launchSettings(profile, { installed, host = HOST_LAUNCH[profile.surface] } = {}) {
+  if (profile.surface === "collaboration") {
+    return { model: null, effort: null, model_source: "inherited", effort_source: "inherited", effort_applied: true, overrides: {} };
+  }
+  if (installed?.owner === "owner") {
+    return { model: installed.model, effort: installed.effort, model_source: installed.model ? "owner-profile" : "inherited",
+      effort_source: installed.effort ? "owner-profile" : "inherited", effort_applied: true, overrides: {} };
+  }
+  const matrix = providerRoleProfile("claude", profile.role);
+  const native = installed ?? { model: matrix.model, effort: matrix.thinking };
+  const supports = (argument) => (host?.arguments ?? []).includes(argument);
+  const overrides = {};
+  const settings = { model: native.model, effort: native.effort, model_source: native.model ? "native-profile" : "inherited",
+    effort_source: native.effort ? "native-profile" : "inherited", effort_applied: true };
+  if (profile.model && profile.model !== native.model) {
+    overrides.model = profile.model;
+    Object.assign(settings, { model: profile.model, model_source: "launch-override" });
+  }
+  if (profile.thinking && profile.thinking !== native.effort) {
+    if (supports("effort")) {
+      overrides.effort = profile.thinking;
+      Object.assign(settings, { effort: profile.thinking, effort_source: "launch-override" });
+    } else settings.effort_applied = false;
+  }
+  return { ...settings, overrides };
+}
+
+/**
  * La llamada completa con la que el orchestrator crea el subagente en la
  * superficie declarada, o `null` si la superficie no es del proveedor o falta un
  * argumento obligatorio: nunca una llamada parcial. En Claude Code es el tipo
  * nativo del rol (M3), cuyo frontmatter fija modelo y esfuerzo, con su prompt y
- * descripción. En la colaboración de Codex son nombre y mensaje: el modelo se
- * hereda. Hasta 20.x Codex recibía `spawn_agent` con sólo modelo y esfuerzo.
+ * descripción, y lo que `launchSettings` diga que hay que sustituir. En la
+ * colaboración de Codex son nombre y mensaje: el modelo se hereda. Hasta 20.x Codex recibía `spawn_agent` con sólo modelo y esfuerzo.
  */
-export function delegationLaunch(profile) {
+export function delegationLaunch(profile, options = {}) {
   const surface = LAUNCH_SURFACES[profile.surface];
   if (!surface || surface.provider !== profile.provider) return null;
   if (profile.surface === "claude-code" && profile.message && profile.description) {
-    // El perfil nativo lleva el modelo del rol; un lanzamiento que baja por riesgo lo sustituye (A1, 20.1.0).
-    const native = providerRoleProfile("claude", profile.role).model;
     return { tool: surface.tool, arguments: { subagent_type: nativeProfileName(profile.role), prompt: profile.message, description: profile.description,
-      ...(profile.model && profile.model !== native ? { model: profile.model } : {}) } };
+      ...launchSettings(profile, options).overrides } };
   }
   if (profile.surface === "collaboration" && profile.taskName && profile.message) {
     return { tool: surface.tool, arguments: { task_name: profile.taskName, message: profile.message } };
@@ -282,17 +340,21 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   const inherited = session.provider === "codex" && capability.runtime === "collaboration";
   if (inherited && model !== undefined) throw new Error("DELEGATION-MODEL-UNSUPPORTED: esta superficie hereda el modelo del padre");
   const resolvedModel = inherited ? null : assertDelegationModel(roleProfile, model);
+  // Claude lanza siempre el tipo nativo del rol: sin él no hay a quién lanzar, y la integración lo repone.
+  const installed = session.provider === "claude" ? await installedNativeProfile(root, role) : null;
+  if (session.provider === "claude" && !installed) {
+    throw new Error(`DELEGATION-NATIVE-PROFILE-MISSING: falta .claude/agents/${nativeProfileName(role)}.md, el perfil nativo del rol ${role}; reponlo con nilo agents:integration --apply`);
+  }
+  // Lo que corre de verdad, contrastado con el perfil instalado (L2, 22.4.1): es lo que se registra y lo que cuenta para el tope.
+  const launchProfile = { ...roleProfile, model: resolvedModel, surface: capability.runtime };
+  const effective = launchSettings(launchProfile, { installed });
   // Un subagente Opus más sólo si cabe en el tope (A3, 20.1.0); volver a delegar a uno vivo no suma otro.
-  if (heavyModel(session.provider, resolvedModel)) {
+  if (heavyModel(session.provider, effective.model)) {
     const capacity = await opusCapacity(root);
     if (capacity.full && !capacity.live.some((entry) => entry.agent_id === agentId)) {
       throw new Error(`DELEGATION-OPUS-CAP: hay ${capacity.live.length} subagentes Opus vivos y el tope es ${capacity.limit}: `
         + `${describeLive(capacity)}. Delega cuando uno termine y suelte su claim, o sube agent_runtime.max_parallel_opus en .Nilo/config.json`);
     }
-  }
-  // Claude lanza siempre el tipo nativo del rol: sin él no hay a quién lanzar, y la integración lo repone.
-  if (session.provider === "claude" && !(await hasNativeProfile(root, role))) {
-    throw new Error(`DELEGATION-NATIVE-PROFILE-MISSING: falta .claude/agents/${nativeProfileName(role)}.md, el perfil nativo del rol ${role}; reponlo con nilo agents:integration --apply`);
   }
   // El subagente pide su propio contexto: el orchestrator no le copia el suyo.
   const briefCommand = id !== undefined && BRIEF_ROLES.includes(role) ? `nilo brief --role ${role} --id ${id}` : null;
@@ -301,8 +363,8 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   const initialMessage = inherited
     ? `${SUBAGENT_MARKER.replace("<rol>", role)}. No ejecutes comandos ni cambies archivos; espera el mensaje de inicio del coordinador.`
     : launchPrompt;
-  const launch = delegationLaunch({ ...roleProfile, model: resolvedModel, surface: capability.runtime,
-    taskName: `nilo_${delegationId.replaceAll("-", "")}`, message: initialMessage, description: `Trabajar ${role}` });
+  const launch = delegationLaunch({ ...launchProfile,
+    taskName: `nilo_${delegationId.replaceAll("-", "")}`, message: initialMessage, description: `Trabajar ${role}` }, { installed });
   if (!launch) throw new Error("DELEGATION-BLOCKED: no hay contrato de lanzamiento para esta superficie");
   const delegation = {
     schema_version: "1.0.0",
@@ -319,8 +381,11 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     read_set: block ? block.read_set : item?.read_set ?? [],
     write_set: block ? block.write_set : item?.write_set ?? [],
     role_profile: roleProfile,
-    model: resolvedModel,
-    effort: inherited ? null : roleProfile.thinking,
+    model: effective.model,
+    effort: effective.effort,
+    model_source: effective.model_source,
+    effort_source: effective.effort_source,
+    effort_applied: effective.effort_applied,
     launch_prompt: launchPrompt,
     launch,
     ...(routing ? { routing } : {}),
@@ -458,9 +523,19 @@ export async function roleMatrixDoctor(project = ".", { profileFor = providerRol
   // modelo declarado para un proveedor con mapeo es un error, no un aviso.
   const models = roleModelMatrix(profileFor);
   errors.push(...models.errors);
+  // Un perfil nativo del propietario manda en el lanzamiento (L2, 22.4.1): lo que
+  // corre es su frontmatter, no la matriz. No es un error; se informa la divergencia.
+  const ownerProfiles = [];
+  for (const role of DELEGATE_ROLE_IDS) {
+    const installed = await installedNativeProfile(root, role);
+    if (installed?.owner !== "owner") continue;
+    const matrix = providerRoleProfile("claude", role);
+    ownerProfiles.push({ role, path: `.claude/agents/${nativeProfileName(role)}.md`, model: installed.model, effort: installed.effort,
+      matrix: { model: matrix.model, effort: matrix.thinking }, diverges: installed.model !== matrix.model || installed.effort !== matrix.thinking });
+  }
   return { ok: errors.length === 0, roles: ROLE_IDS.length, prompts: promptFiles.length,
     profiles: 0, providers: PROVIDER_IDS,
-    reasoning_tiers: models.tiers, model_matrix: models.roles, errors };
+    reasoning_tiers: models.tiers, model_matrix: models.roles, owner_profiles: ownerProfiles, errors };
 }
 
 export async function agentRuntimeDoctor(project = ".") {

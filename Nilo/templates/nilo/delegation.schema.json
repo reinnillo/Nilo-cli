@@ -15,6 +15,9 @@
     "objective": { "type": "string", "minLength": 12 },
     "model": { "type": ["string", "null"] },
     "effort": { "type": ["string", "null"] },
+    "model_source": { "enum": ["native-profile", "launch-override", "owner-profile", "inherited"], "description": "desde 22.4.1: de dónde sale el modelo que corre" },
+    "effort_source": { "enum": ["native-profile", "launch-override", "owner-profile", "inherited"], "description": "desde 22.4.1: de dónde sale el esfuerzo que corre" },
+    "effort_applied": { "type": "boolean", "description": "desde 22.4.1: false si el host no admite pasar el esfuerzo pedido al lanzar" },
     "launch_prompt": { "type": "string", "minLength": 1 },
     "launch": {
       "type": ["object", "null"],

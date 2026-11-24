@@ -1,6 +1,5 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { exists } from "#core/paths";
 import { DELEGATE_ROLE_IDS, GENERATED_PROFILE_MARKER, isGeneratedProfile, providerRoleProfile } from "#agents/roles";
 
 /**
@@ -86,5 +85,19 @@ export async function removeNativeProfiles(root, roles) {
   return removed;
 }
 
-/** ¿Tiene el rol su tipo nativo? Lo comprueba `delegation:add` antes de nombrarlo. */
-export const hasNativeProfile = (root, role) => exists(nativeProfilePath(root, role));
+const frontmatterValue = (frontmatter, key) => frontmatter.match(new RegExp(`^${key}:\\s*(.+?)\\s*$`, "m"))?.[1].replace(/^["']|["']$/g, "") ?? null;
+
+/**
+ * El `nilo-<rol>.md` instalado tal como lo verá el host (L2, 22.4.1): su modelo,
+ * su esfuerzo y su dueño (`generated` si lleva la marca de Nilo, `owner` si no),
+ * o `null` si no está. El lanzamiento se contrasta con esto y no con la matriz:
+ * un perfil desfasado o del propietario corre lo que dice su frontmatter. Un
+ * frontmatter sin `model` o sin `effort` hereda el de la sesión (`null`).
+ */
+export async function installedNativeProfile(root, role) {
+  const content = await readText(nativeProfilePath(root, role));
+  if (content === null) return null;
+  const frontmatter = content.replace(/\r\n/g, "\n").match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
+  return { role, owner: isGeneratedProfile(content) ? "generated" : "owner",
+    model: frontmatterValue(frontmatter, "model"), effort: frontmatterValue(frontmatter, "effort") };
+}
