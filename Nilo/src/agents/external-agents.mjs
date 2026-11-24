@@ -1001,6 +1001,7 @@ export async function closeExternalRun(root, run, result) {
   await recordUsage(root, { source: "external-run", provider: run.provider, account: run.account ?? null, run_id: run.run_id, session_id: null,
     orchestrator_session: run.session_id ?? null, initiative: run.initiative_id ?? null, unit: run.work_item_id ?? null, capability: run.capability ?? null,
     role: run.role_run?.role ?? null, ...(run.role_run ? { delegation_id: run.role_run.delegation_id, agent_id: run.role_run.agent_id } : {}),
+    profile: run.profile?.name ?? null, effort: run.profile?.effort ?? null, executor: `${run.provider}:${run.role_run ? "external-cli" : "capability"}`,
     ...runUsage(agent, run, closed, result.stdout) });
   return closed;
 }

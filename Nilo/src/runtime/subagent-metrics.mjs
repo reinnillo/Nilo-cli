@@ -94,6 +94,9 @@ export async function recordSubagentMetrics({ project = ".", input = {} } = {}) 
   const line = await recordUsage(root, { source: "subagent", provider: "claude", agent_id: agentId, agent_type: input.agent_type ?? null,
     session_id: input.session_id ?? null, delegation_id: delegation?.delegation_id ?? null, role: delegation?.to_role ?? null, initiative,
     unit: delegation?.work_item_id ?? null, ...(delegation?.block ? { block: delegation.block, units: delegation.work_item_ids ?? [] } : {}),
+    // Perfil, esfuerzo y ejecutor de su delegación (M0, 22.5.0): sin delegación, sin ellos.
+    ...(delegation ? { profile: delegation.role_profile?.profile ?? null, effort: delegation.effort ?? null,
+      executor: `${delegation.executor?.provider ?? "claude"}:${delegation.executor?.surface ?? "subagent"}` } : {}),
     stops: (previous?.stops ?? 0) + 1, ...measured });
   return { recorded: true, line };
 }

@@ -424,6 +424,8 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     read_set: block ? block.read_set : item?.read_set ?? [],
     write_set: block ? block.write_set : item?.write_set ?? [],
     role_profile: roleProfile,
+    // El perfil con que corre (M0, 22.5.0): lo leen sus mediciones, que no lo deducen del modelo.
+    profile: roleProfile.profile ?? null,
     model: effective.model,
     effort: effective.effort,
     model_source: effective.model_source,

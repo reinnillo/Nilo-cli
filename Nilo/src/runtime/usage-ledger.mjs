@@ -22,6 +22,10 @@ import { addTokens, emptyTokens, totalTokens } from "#runtime/usage-formats";
  * - `tokens` va en el vocabulario neutral (`#runtime/usage-formats`), o es
  *   null: entonces `unmeasured` dice por qué. Nunca se estima.
  * - `cost_usd` es el que informa el proveedor, o null: Nilo no tiene precios.
+ * - `profile`, `effort` y `executor` (M0, 22.5.0) los da la delegación o la
+ *   sesión que la ejecutó, nunca se deducen del modelo: una línea sin ellos es
+ *   `sin-perfil`/`sin-ejecutor`. `executor` es `<proveedor>:<superficie>`
+ *   (`claude:subagent`, `claude:external-cli`, `codex:session`…).
  * - `key` agrupa las mediciones de una misma ejecución (`agent:`, `run:`,
  *   `session:`). Un subagente que se detiene y se reanuda, o una sesión que se
  *   mide tras cada turno, deja varias líneas con lo acumulado: al leer gana la
@@ -48,6 +52,7 @@ export function normalizeMeasurement(measurement, now = new Date()) {
   if (typeof measurement.provider !== "string" || !measurement.provider) throw new Error("USAGE-PROVIDER: una medición nombra su proveedor");
   const measured = measurement.tokens && typeof measurement.tokens === "object";
   const line = { ...measurement, key: measurementKey(measurement), model: measurement.model ?? null,
+    profile: measurement.profile ?? null, effort: measurement.effort ?? null, executor: measurement.executor ?? null,
     tokens: measured ? addTokens(emptyTokens(), measurement.tokens) : null,
     unmeasured: measured ? null : measurement.unmeasured ?? "el proveedor no informó su uso",
     cost_usd: Number.isFinite(measurement.cost_usd) ? measurement.cost_usd : null,
@@ -80,7 +85,11 @@ const matches = (value, wanted) => wanted === undefined || wanted === null || va
  * rango (`since`/`until` sobre `recorded_at`), proveedor, modelo, rol,
  * initiative o sesión. Se lee una vez por llamada.
  */
-export async function readUsage(root, { source, since, until, provider, model, role, initiative, session } = {}) {
+/** El perfil de una medición: el suyo, o `sin-perfil` si no lo trae (las de antes de 22.5.0 no se deducen del modelo). */
+export const usageProfile = (entry) => entry.profile ?? "sin-perfil";
+export const usageExecutor = (entry) => entry.executor ?? "sin-ejecutor";
+
+export async function readUsage(root, { source, since, until, provider, model, role, initiative, session, profile, executor } = {}) {
   for (const [name, value] of [["since", since], ["until", until]]) {
     if (value !== undefined && value !== null && Number.isNaN(Date.parse(value))) throw new Error(`--${name} debe ser una fecha ISO`);
   }
@@ -92,6 +101,7 @@ export async function readUsage(root, { source, since, until, provider, model, r
   }
   return [...executions.values()].filter((entry) => matches(entry.source, source) && matches(entry.provider, provider)
     && matches(entry.model, model) && matches(entry.role, role) && matches(entry.initiative, initiative) && matches(entry.session_id, session)
+    && matches(usageProfile(entry), profile) && (executor === undefined || executor === null || usageExecutor(entry) === executor || usageExecutor(entry).split(":")[0] === executor)
     && (since === undefined || since === null || Date.parse(entry.recorded_at) >= Date.parse(since))
     && (until === undefined || until === null || Date.parse(entry.recorded_at) <= Date.parse(until)));
 }
@@ -118,7 +128,8 @@ export function usageTotals(entries) {
     return Object.fromEntries([...groups.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([name, group]) => [name, totalsOf(group)]));
   };
   return { ...totalsOf(entries), by_provider: group("provider", "sin-proveedor"), by_model: group("model", "sin-modelo"),
-    by_role: group("role", "sin-delegacion"), by_source: group("source", "sin-fuente") };
+    by_role: group("role", "sin-delegacion"), by_source: group("source", "sin-fuente"),
+    by_profile: group("profile", "sin-perfil"), by_executor: group("executor", "sin-ejecutor") };
 }
 
 /** Donde los subagentes dejaban sus métricas hasta 22.0.0. Sólo lo lee la importación de `upgrade` (U1). */

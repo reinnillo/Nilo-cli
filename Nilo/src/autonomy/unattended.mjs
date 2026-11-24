@@ -222,6 +222,7 @@ export async function closeUnattended(root, session, result) {
   const { duration_ms: reported, ...measured } = outputUsage(agent.output, agent.name, result.stdout ?? "");
   const elapsed = Date.parse(finished.finished_at) - Date.parse(session.started_at);
   await recordUsage(root, { source: "session", provider: session.provider, account: parseAccount(session.account).name, role: "orchestrator",
+    profile: session.profile?.name ?? null, effort: session.profile?.effort ?? null, executor: `${session.provider}:unattended`,
     session_id: structured?.session_id ?? session.host_session ?? session.session_id, unattended_session: session.session_id, motive: session.motive ?? null,
     initiative: session.step?.initiative ?? null, ...measured, duration_ms: reported ?? (Number.isFinite(elapsed) ? elapsed : null), ending: finished.status,
     started_at: session.started_at ?? null });
