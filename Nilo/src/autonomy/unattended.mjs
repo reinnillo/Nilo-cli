@@ -1,11 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
-import { hostname } from "node:os";
 import { join } from "node:path";
 import { gitResult } from "#core/git";
 import { resolveProject } from "#core/paths";
 import { scmProviderName } from "#core/scm";
-import { EXTERNAL_AGENTS, detachNilo, runCli, superviseProcess } from "#agents/external-agents";
+import { EXTERNAL_AGENTS, detachNilo, runCli, runnerOf, superviseProcess } from "#agents/external-agents";
 import { HEARTBEAT_MS } from "#agents/external-runs";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
 import { recordProviderEnding } from "#agents/external-providers";
@@ -148,7 +147,7 @@ export async function launchUnattended({ root, account, step = null, motive = "w
     step, motive, prompt: motive === INSPECT_MOTIVE ? INSPECT_PROMPT : WAKE_PROMPT, status: "RUNNING", started_at: at, heartbeat_at: at, runner: null };
   await writeUnattended(root, record);
   try {
-    await detach(["unattended:supervise", "--run", sessionId, "--project", root], join(directory, "supervisor.log"), env);
+    await detach(["unattended:supervise", "--run", sessionId, "--project", root], join(directory, "supervisor.log"), env, { unit: `nilo-unattended-${sessionId}` });
   } catch (error) {
     await writeUnattended(root, { ...record, status: "FAILED", error: `no arrancó su supervisor: ${error.message}`, finished_at: new Date().toISOString() });
     throw new Error(`UNATTENDED-SUPERVISOR-FAILED: la sesión ${sessionId} no arrancó su supervisor (${error.message})`);
@@ -186,7 +185,7 @@ export async function superviseUnattended({ project = ".", sessionId, env = proc
   if (session.status !== "RUNNING" || session.runner) {
     throw new Error(`UNATTENDED-SESSION-SUPERVISED: la sesión ${sessionId} ${session.runner ? `ya tiene supervisor (pid ${session.runner.pid})` : `terminó ${session.status}`}`);
   }
-  const record = await writeUnattended(root, { ...session, runner: { pid: process.pid, host: hostname() }, heartbeat_at: now().toISOString() });
+  const record = await writeUnattended(root, { ...session, runner: runnerOf(env), heartbeat_at: now().toISOString() });
   const supervisor = superviseProcess(record, { persist: (snapshot) => writeUnattended(root, snapshot), beatMs, onBeat: () => interruption(root, record, env, now()) });
   const [command, ...args] = session.command;
   const childEnv = { ...env, ...await accountEnvironment(session.account, env), [UNATTENDED_ENV]: sessionId };

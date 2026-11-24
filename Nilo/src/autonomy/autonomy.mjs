@@ -1,6 +1,7 @@
 import { resolveProject } from "#core/paths";
 import { MACHINE_DEFAULTS, MACHINE_TYPES, assertAttended, assertTokenDate, inspectionOf, machinePaths, parseAccount, readMachine, removeMachine, sameRoot, tokenExpiry, wakeSwitch, writeMachine } from "#autonomy/machine";
-import { autonomyTimer, installTimer, systemRun, timerInstalled, uninstallTimer } from "#autonomy/timer";
+import { systemRun } from "#core/system";
+import { autonomyTimer, installTimer, timerInstalled, uninstallTimer } from "#autonomy/timer";
 import { autonomyWindow } from "#autonomy/window";
 import { liveUnattended } from "#autonomy/unattended-store";
 import { inspectionStatus } from "#autonomy/inspection-schedule";
@@ -80,7 +81,7 @@ export async function autonomyStatus({ env = process.env, platform = process.pla
     const { root, account } = project;
     const live = await liveUnattended(root, { now: now.getTime() });
     const token = tokenExpiry(machine, account, now);
-    projects.push({ root, account, inspection: await inspectionStatus(project, window, { env, now }), ...(token ? { token } : {}), ...(live ? { unattended: { session_id: live.session_id, started_at: live.started_at, heartbeat_at: live.heartbeat_at } } : {}) });
+    projects.push({ root, account, inspection: await inspectionStatus(project, window, { env, now }), ...(token ? { token } : {}), ...(live ? { unattended: { session_id: live.session_id, started_at: live.started_at, heartbeat_at: live.heartbeat_at, ...(live.runner?.unit ? { unit: live.runner.unit } : {}) } } : {}) });
   }
   return { installed: true, window, type: machine.type, projects,
     timer: { kind: timer.kind, installed: await timerInstalled(timer, { run }), interval_minutes: machine.interval_minutes },

@@ -1,6 +1,6 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { systemRun } from "#autonomy/timer";
+import { systemRun } from "#core/system";
 
 /**
  * Lo que una PC dice de sí misma antes de trabajar sola (W1, 21.6.0): cuántos

@@ -328,3 +328,19 @@ test("apagar la inspección termina la sesión de inspección en el siguiente la
   const finished = await superviseUnattended({ project: data.root, sessionId: work.session_id, env: data.env, beatMs: 50 });
   assert.notEqual(finished.status, "INTERRUPTED", "con la inspección apagada, el trabajo de initiatives sigue");
 });
+
+test("la sesión desatendida vive en su unidad nilo-unattended-<id>; si systemd-run falla queda FAILED con su motivo, sin otro camino (U1, 22.4.1)", async (t) => {
+  const { detachNilo } = await import("#agents/external-agents");
+  const data = await setup(t);
+  const calls = [];
+  const run = (command, args) => { calls.push([command, ...args]); return command === "systemctl" ? { code: 0, stdout: "", stderr: "" } : { code: 1, stdout: "", stderr: "Failed to start transient service unit" }; };
+  const launch = (request) => launchUnattended({ ...request, detach: (args, log, env, options) => detachNilo(args, log, env, { ...options, platform: "linux", run }) });
+  const wake = await runWake({ env: data.env, launch, probe: () => ({ idle_minutes: 60, on_ac: true }) });
+  assert.equal(wake.projects[0].outcome, "failed");
+  assert.match(wake.projects[0].why, /UNATTENDED-SUPERVISOR-FAILED.*systemd-run --user no arrancó la unidad nilo-unattended-una-/);
+  const [session] = await listUnattended(data.root);
+  assert.equal(session.status, "FAILED");
+  assert.match(session.error, /Failed to start transient service unit/);
+  assert.deepEqual(calls.map(([command]) => command), ["systemctl", "systemd-run"]);
+  assert.ok(calls[1].includes(`--unit=nilo-unattended-${session.session_id}`));
+});

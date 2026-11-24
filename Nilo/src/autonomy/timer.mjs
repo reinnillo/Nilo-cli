@@ -1,9 +1,9 @@
-import { spawnSync } from "node:child_process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { exists } from "#core/paths";
+import { systemRun } from "#core/system";
 
 /**
  * El timer del sistema que corre `nilo wake` (M1, 21.6.0).
@@ -25,12 +25,6 @@ const WINDOWS_TASK = "Nilo\\wake";
 const LAUNCHD_LABEL = "dev.nilo.wake";
 
 export const NILO_CLI = fileURLToPath(new URL("../../bin/nilo.mjs", import.meta.url));
-
-/** Ejecuta un comando del sistema sin shell; lo que se prueba lo sustituye. */
-export function systemRun(command, args) {
-  const result = spawnSync(command, args, { encoding: "utf8", windowsHide: true });
-  return { code: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? (result.error?.message ?? "") };
-}
 
 const systemdQuote = (value) => `"${String(value).replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 const xml = (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");

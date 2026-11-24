@@ -5,6 +5,7 @@ import { hostname } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJson } from "#core/json";
+import { systemRun } from "#core/system";
 import { cliInputPath, exists, resolveProject } from "#core/paths";
 import { agentPaths } from "#agents/delegation-store";
 import { HEARTBEAT_MS, externalRunDirectory, externalRunPath, externalRunsDirectory, externalRunSummary, listExternalRuns, markStaleRuns, newExternalRunId, producedFiles, readExternalRun, undelivered, writeExternalRun } from "#agents/external-runs";
@@ -744,22 +745,67 @@ const DETACH = `const { spawn } = require("node:child_process"); const { openSyn
 const [log, ...args] = JSON.parse(process.argv[1]);
 spawn(process.execPath, args, { detached: true, windowsHide: true, stdio: ["ignore", "ignore", openSync(log, "a")] }).unref();`;
 
+/** La variable con que un supervisor sabe en qué unidad transitoria de systemd vive (U1, 22.4.1). */
+export const DETACHED_UNIT_ENV = "NILO_DETACHED_UNIT";
+
+/**
+ * ¿Hay gestor de usuario de systemd? Es lo que decide dónde vive lo
+ * desacoplado: con él, systemd mata por cgroup a todo lo que arrancó un
+ * servicio o una sesión al pararlos. Se observa preguntándole (`systemctl
+ * --user` sólo responde con su bus accesible), no por el origen de quien lanza.
+ */
+export function userManagerAvailable({ platform = process.platform, env = process.env, run = systemRun } = {}) {
+  return platform === "linux" && run("systemctl", ["--user", "show", "--property=Version"], { env }).code === 0;
+}
+
+/**
+ * Dónde vive \`nilo <args>\` desacoplado (U1, 22.4.1), decidido sobre lo
+ * observado. Sacarlo del árbol y del grupo de procesos (B1, 21.5.0) basta en
+ * Windows, en macOS y en un Linux sin gestor de usuario. Con gestor de usuario
+ * no: systemd mata el cgroup entero de la unidad o de la sesión que lo lanzó
+ * (\`nilo-wake.service\` al terminar \`wake\`, una sesión SSH con
+ * \`KillUserProcesses\`), así que vive en una unidad transitoria propia, con su
+ * log y el entorno de quien lo lanza. Esa unidad no depende de ninguna otra:
+ * parar \`nilo-wake\` no la alcanza.
+ */
+export function detachPlan({ platform, userManager, unit, log, node = process.execPath, args, env = {} }) {
+  if (platform !== "linux" || !userManager) return { kind: "process" };
+  if (!/^[A-Za-z0-9:_.-]+$/.test(String(unit ?? ""))) throw new Error(`DETACH-UNIT-INVALID: «${unit}» no es un nombre de unidad de systemd`);
+  return { kind: "systemd", unit, command: "systemd-run",
+    args: ["--user", "--collect", "--quiet", `--unit=${unit}`, "-p", "StandardOutput=null", "-p", `StandardError=append:${log}`,
+      // El entorno se pasa por nombre (`--setenv=NOMBRE` lo toma de este proceso): los valores no van en la línea de comandos.
+      ...Object.keys(env).sort().map((name) => `--setenv=${name}`), node, ...args] };
+}
+
 /**
  * Arranca \`nilo <niloArgs>\` desacoplado de quien llama (B1, 21.5.0): el
  * supervisor de un run externo y, desde 21.6.0, el de la sesión desatendida.
- * Resuelve cuando el proceso intermedio salió bien.
+ * Dónde vive lo decide \`detachPlan\`; si la unidad no arranca, falla con su
+ * motivo y no se intenta por otro camino. Resuelve cuando quedó arrancado.
  */
-export function detachNilo(niloArgs, log, env = process.env) {
+export function detachNilo(niloArgs, log, env = process.env, { unit = null, platform = process.platform, run = systemRun } = {}) {
+  const { [DETACHED_UNIT_ENV]: inherited, ...base } = env;
+  const plan = detachPlan({ platform, userManager: Boolean(unit) && userManagerAvailable({ platform, env: base, run }), unit, log,
+    args: [NILO_BIN, ...niloArgs], env: { ...base, [DETACHED_UNIT_ENV]: unit } });
+  if (plan.kind === "systemd") {
+    const result = run(plan.command, plan.args, { env: { ...base, [DETACHED_UNIT_ENV]: unit } });
+    if (result.code !== 0) return Promise.reject(new Error(`systemd-run --user no arrancó la unidad ${unit} (salió con ${result.code}: ${String(result.stderr || result.stdout).trim().slice(0, 300)})`));
+    return Promise.resolve({ unit });
+  }
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["-e", DETACH, JSON.stringify([log, NILO_BIN, ...niloArgs])], { env, detached: true, windowsHide: true, stdio: "ignore" });
+    const child = spawn(process.execPath, ["-e", DETACH, JSON.stringify([log, NILO_BIN, ...niloArgs])], { env: base, detached: true, windowsHide: true, stdio: "ignore" });
     child.on("error", reject);
-    child.on("exit", (code, signal) => (code === 0 ? resolve() : reject(new Error(`el proceso que lo desacopla salió con ${code ?? signal}`))));
+    child.on("exit", (code, signal) => (code === 0 ? resolve({ unit: null }) : reject(new Error(`el proceso que lo desacopla salió con ${code ?? signal}`))));
   });
 }
 
-/** Arranca \`nilo external:supervise\` para el run, fuera del árbol de quien llama (B1, 21.5.0). */
-export function detachSupervisor(root, runId, env = process.env) {
-  return detachNilo(["external:supervise", "--run", runId, "--project", root], join(externalRunDirectory(root, runId), "supervisor.log"), env);
+/** El supervisor se nombra con la unidad en que vive, si vive en una: \`status\` y la limpieza la nombran. */
+export const runnerOf = (env = process.env) => ({ pid: process.pid, host: hostname(), ...(env[DETACHED_UNIT_ENV] ? { unit: env[DETACHED_UNIT_ENV] } : {}) });
+
+/** Arranca \`nilo external:supervise\` para el run, fuera del árbol de quien llama (B1, 21.5.0) y, con systemd, en su unidad (U1, 22.4.1). */
+export function detachSupervisor(root, runId, env = process.env, options = {}) {
+  return detachNilo(["external:supervise", "--run", runId, "--project", root], join(externalRunDirectory(root, runId), "supervisor.log"), env,
+    { unit: `nilo-external-${runId}`, ...options });
 }
 
 /**
@@ -773,7 +819,7 @@ export async function superviseExternalRun({ project = ".", runId, env = process
   const root = await resolveProject(project);
   const run = await readExternalRun(root, runId);
   if (run.status !== "RUNNING" || run.runner) throw new Error(`EXTERNAL-RUN-SUPERVISED: el run ${runId} ${run.runner ? `ya tiene supervisor (pid ${run.runner.pid})` : `terminó ${run.status}`}`);
-  const record = { ...run, runner: { pid: process.pid, host: hostname() }, heartbeat_at: new Date().toISOString() };
+  const record = { ...run, runner: runnerOf(env), heartbeat_at: new Date().toISOString() };
   await writeExternalRun(root, record);
   const supervisor = superviseProcess(record, { persist: (snapshot) => writeExternalRun(root, snapshot) });
   const [command, ...args] = run.command;
