@@ -127,6 +127,13 @@ export function retiredRoleError(role) {
 export const ASSIGNABLE_ROLE_IDS = ROLE_IDS;
 export const DELEGATE_ROLE_IDS = Object.freeze(ROLE_IDS.filter((id) => id !== "orchestrator"));
 
+/**
+ * Los roles que, con dos o más CLIs verificadas en la máquina, ejecuta la que no
+ * es la principal (E1, 22.5.0; decisión del propietario, 2026-11-24): cuidan el
+ * consumo de la cuenta principal. El resto corre en la sesión principal.
+ */
+export const ROLE_EXECUTOR_ROLES = Object.freeze(["developer", "explorer"]);
+
 /** Roles con brief propio (`nilo brief`): lo que cada uno necesita en su momento del ciclo. */
 export const BRIEF_ROLES = Object.freeze(["developer", "ui-ux", "auditor", "debugger"]);
 export const PROVIDER_IDS = Object.freeze(["claude", "codex"]);

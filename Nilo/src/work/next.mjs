@@ -28,6 +28,7 @@ import { deployStep } from "#execution/deploy";
 import { memoryCuration } from "#knowledge/memory";
 import { EXPLORATION_INITIATIVE, explorationGate } from "#knowledge/explore";
 import { effectiveLaunch, listAgentSessions, sessionInitiative } from "#agents/agents";
+import { roleExecutor } from "#agents/role-executor";
 import { listDelegations } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
 import { blockContaining } from "#work/blocks";
@@ -788,6 +789,8 @@ function delegatedClaim(fullStep, { delegations, sessions, initiative = null }, 
  */
 async function intentAdmission(root, intent, sessions, capacity, reserved = 0) {
   if (!intent) return null;
+  // Un rol que ejecuta la otra CLI no es un subagente de la sesión (E1, 22.5.0): no cuenta para el tope de subagentes.
+  if (intent.executor?.surface === "external-cli") return null;
   const surface = sessions.find((session) => session.session_id === intent.session_id)?.subagent_capability?.runtime ?? null;
   const { settings } = await effectiveLaunch(root, { provider: intent.provider, surface, role: intent.role, risk: intent.risk });
   return admission(await capacity(), { provider: intent.provider, model: settings.model, reserved });
@@ -798,7 +801,18 @@ async function intentAdmission(root, intent, sessions, capacity, reserved = 0) {
  * delegación Opus: el paso espera, nombra a las vivas y deja pasar lo que no
  * espera a un Opus. `delegation:add` la rechazaría igual.
  */
-async function cappedDelegation(root, step, item, sessions, capacity) {
+/**
+ * Quién ejecuta lo que el paso delega (E1, 22.5.0): la decisión única de
+ * `roleExecutor`, que sólo lee lo observado. Va en la intención del paso.
+ */
+async function withExecutor(root, step, initiative = null) {
+  if (!step?.delegation) return step;
+  const executor = await roleExecutor(root, { role: step.delegation.role, principal: step.delegation.provider, initiative });
+  return { ...step, delegation: { ...step.delegation, executor: { provider: executor.provider, surface: executor.surface, why: executor.why } } };
+}
+
+async function cappedDelegation(root, step, item, sessions, capacity, initiative = null) {
+  step = await withExecutor(root, step, initiative);
   const verdict = await intentAdmission(root, step?.delegation, sessions, capacity);
   if (!verdict || verdict.admitted) return step;
   return { do: `Esperar a que un subagente Opus termine antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true,
@@ -819,9 +833,9 @@ async function launchPayload(root, { agents, capacity, ...context }) {
   let reserved = 0;
   const units = [];
   for (const { write_set: _writeSet, ...entry } of batch.units) {
-    const step = delegatedClaim({ do: `Lanzar ${entry.unit}`, ...claimOf(entry.unit, entry.role),
+    const step = await withExecutor(root, delegatedClaim({ do: `Lanzar ${entry.unit}`, ...claimOf(entry.unit, entry.role),
       why: `lista en la fase ${batch.phase}, sin dependencias abiertas y con su write-set libre` }, { ...agents, initiative: batch.initiative }, entry.unit,
-      entry.risk ?? (await getWorkItem(root, entry.unit)).item.risk);
+      entry.risk ?? (await getWorkItem(root, entry.unit)).item.risk), batch.initiative);
     const verdict = await intentAdmission(root, step.delegation, agents.sessions, capacity, reserved);
     if (verdict && !verdict.admitted) {
       waiting.push({ unit: entry.unit, reason: "opus-cap", detail: `el tope de subagentes Opus vivos (${verdict.limit}) está lleno: ${describeLive(verdict)}` });
@@ -1259,7 +1273,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
           amendment: await amendmentContext(root, item, run, agents.sessions), delegations: agents.delegations,
           block: blocks.blockOfUnit.get(item.id) ?? null, sessions: agents.sessions, initiative, history });
     const unknown = step ? null : noPathToDone(item, run, claim);
-    step = await cappedDelegation(root, withKnownValues(step ?? unknown.step, claim, { ...agents, initiative }, item.id, item), item, agents.sessions, capacity);
+    step = await cappedDelegation(root, withKnownValues(step ?? unknown.step, claim, { ...agents, initiative }, item.id, item), item, agents.sessions, capacity, initiative);
     // El insumo que otro proveedor ya produjo viaja con el paso que delega el rol (W2, 21.3.0).
     if (item.needs_external && /^nilo (?:claim|delegation:add|code:run:start) /.test(step?.command ?? "")) {
       const input = await externalInput(root, item.id);

@@ -86,6 +86,11 @@ export const EXTERNAL_AGENTS = Object.freeze({
     output: Object.freeze({ format: "claude-json", session: "assigned", verified: "2.1.322" }),
     // El modelo de un run que lanza Nilo (P2, 22.5.0): `--model` por argumento; el esfuerzo, `effortLevel` en los settings del run.
     model: Object.freeze({ args: ({ model }) => ["--model", model], effort: "settings", verified: "2.1.319" }),
+    // Ejecuta un rol (E1/E2, 22.5.0) con la protección de Nilo: `claude -p` corre los hooks del proyecto (gate de escritura,
+    // guarda de Git, claim y credenciales; los de orquestación no actúan con NILO_EXTERNAL_RUN). Contrastado con 2.1.330.
+    roleRuns: Object.freeze({ verified: "2.1.330", protection: Object.freeze(["write", "git", "claim", "credentials"]),
+      args: ({ session, settings }) => ["-p", "--output-format", "json", "--permission-mode", "acceptEdits", "--session-id", session, "--settings", settings],
+      resume: ({ session, settings }) => ["-p", "--output-format", "json", "--permission-mode", "acceptEdits", "--resume", session, "--settings", settings] }),
     // Contrastado en 2.1.322: `claude auth status` imprime un JSON con loggedIn.
     auth: Object.freeze({ args: Object.freeze(["auth", "status"]), loggedIn: "json-logged-in", login: "claude auth login", verified: "2.1.322" }),
     endings: Object.freeze({ verified: null, patterns: Object.freeze({
@@ -109,6 +114,11 @@ export const EXTERNAL_AGENTS = Object.freeze({
     output: Object.freeze({ format: "codex-jsonl", session: "reported", verified: "0.159.0" }),
     // El modelo de un run que lanza Nilo (P2, 22.5.0): `-m` y `-c model_reasoning_effort=…`, contrastados con `codex exec --help` de 0.159.0.
     model: Object.freeze({ args: ({ model, effort }) => ["-m", model, ...(effort ? ["-c", `model_reasoning_effort=${effort}`] : [])], effort: "args", verified: "0.159.0" }),
+    // No ejecuta roles (E1, 22.5.0): Nilo no instala en Codex los hooks de gate, guarda de Git, claim y credenciales
+    // (su PreToolUse 0.159.0 sólo deniega: no completa credenciales), y `codex exec` 0.159.0 no corrió los hooks de un
+    // proyecto sin confianza (contrastado el 2026-11-24). Sin esa protección contrastada, la reserva no valdría.
+    roleRuns: Object.freeze({ verified: null, protection: Object.freeze([]),
+      why: "Nilo no tiene contrastados en Codex los hooks de protección (gate de escritura, guarda de Git, claim y credenciales): codex exec 0.159.0 no corre los hooks de un proyecto sin confianza" }),
     // Contrastado en 0.159.0: `codex login status` sale 0 con «Logged in using ChatGPT».
     auth: Object.freeze({ args: Object.freeze(["login", "status"]), loggedIn: "exit-zero", login: "codex login", verified: "0.159.0" }),
     // Codex no da un código del error en sus eventos: sólo el mensaje. Sin una muestra real de cada final, verified es null.
@@ -129,6 +139,7 @@ export const EXTERNAL_AGENTS = Object.freeze({
       write: Object.freeze({ args: (paths) => ["--approval-mode", "auto_edit", "--include-directories", paths.root], confinement: "instructed" }),
     }), lastMessage: "stdout", resume: null,
     output: null, auth: null,
+    roleRuns: Object.freeze({ verified: null, protection: Object.freeze([]), why: "la invocación de Gemini no está contrastada" }),
     endings: Object.freeze({ verified: null, patterns: Object.freeze({
       EXHAUSTED: /RESOURCE_EXHAUSTED|quota|429/i, AUTH: /UNAUTHENTICATED|login required|\b401\b/i, UNAVAILABLE: /\bUNAVAILABLE\b|\b503\b/i }) }) }),
 });
@@ -390,8 +401,10 @@ export async function observeSession(provider, { env = process.env, timeoutMs = 
  */
 export async function observeProvider(root, provider, { env = process.env, host = SYSTEM_HOST } = {}) {
   const observed = await detectExternalAgent(provider, { env, host, root });
-  await recordProviderPresence(root, provider, observed);
-  return observed;
+  // La sesión de la cuenta, sólo de una CLI instalada (E1, 22.5.0): con ella decide el ejecutor de un rol.
+  const loggedIn = observed.installed ? await observeSession(provider, { env }) : null;
+  await recordProviderPresence(root, provider, { ...observed, logged_in: loggedIn });
+  return { ...observed, logged_in: loggedIn };
 }
 
 /**

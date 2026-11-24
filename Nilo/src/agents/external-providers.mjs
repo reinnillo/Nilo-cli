@@ -142,9 +142,10 @@ export async function recordProviderPresence(root, provider, observed, { account
   const check = observed.confinement_check;
   const cause = !observed.installed ? state.confinement_cause ?? null
     : check?.cause ? { cause: check.cause, ...(check.remedy?.profile_file ? { profile_file: check.remedy.profile_file } : {}) } : null;
-  const seen = (entry) => JSON.stringify([entry.missing?.reason ?? null, entry.confinement ?? null, entry.confinement_cause ?? null]);
-  if (seen({ missing, confinement, confinement_cause: cause }) === seen(state)) return;
-  await writeJsonAtomic(providerStatePath(root, provider, name), { ...state, provider, account: name, missing, confinement, confinement_cause: cause, updated_at: new Date().toISOString() });
+  // Cuándo se observó (E1, 22.5.0): una observación caducada no decide quién ejecuta un rol.
+  const now = new Date().toISOString();
+  await writeJsonAtomic(providerStatePath(root, provider, name), { ...state, provider, account: name, missing, confinement, confinement_cause: cause,
+    installed: Boolean(observed.installed), version: observed.version ?? null, logged_in: observed.logged_in ?? null, observed_at: now, updated_at: now });
 }
 
 /** La sesión de la cuenta volvió a estar iniciada: se levanta su pausa `AUTH`. */
