@@ -245,8 +245,7 @@ function codeRunStep(run, unitId, claim, item = null, { amendment = null, sessio
   const live = claim && !claim.expired;
   if (run.state === "DEVELOPING") {
     if (!live) {
-      return { do: `Reclamar la unit como ${codeRoleOf(item)} para la ronda abierta`,
-        command: `nilo claim --id ${unitId} --owner OWNER --role ${codeRoleOf(item)}`,
+      return { do: `Reclamar la unit como ${codeRoleOf(item)} para la ronda abierta`, ...claimOf(unitId, codeRoleOf(item)),
         why: `code:run está en DEVELOPING, ronda ${run.round}/${run.max_rounds}, y no hay claim vivo de ${codeRoleOf(item)}` };
     }
     return { do: `Delegar la ronda de ${codeRoleOf(item)} y registrarla`,
@@ -287,8 +286,7 @@ function codeRunStep(run, unitId, claim, item = null, { amendment = null, sessio
         why: `code:run está en ESCALATED: abrirla pasa la unit al debugger, que la reclama después${motivo}` };
     }
     if (!live) {
-      return { do: "Reclamar la unit como debugger antes de delegar el diagnóstico",
-        command: `nilo claim --id ${unitId} --owner OWNER --role debugger`,
+      return { do: "Reclamar la unit como debugger antes de delegar el diagnóstico", ...claimOf(unitId, "debugger"),
         why: `code:run está en DEBUGGING con la tarea abierta: sólo el debugger continúa el ciclo${motivo}` };
     }
     const outcomes = debugOutcomes(run);
@@ -489,8 +487,7 @@ function blockedStep(item, run, { history = null, sessions = [] } = {}) {
   const because = blocked ? `el ${blocked.role} ${blocked.agent_id} devolvió ${item.id} BLOCKED${blocked.reason ? `: ${blocked.reason}` : ""}`
     : `${item.id} está BLOCKED`;
   if (blockDecided(item, history, run)) {
-    return { do: "Devolver la unit a su rol con la decisión registrada",
-      command: `nilo claim --id ${item.id} --owner OWNER --role ${item.assigned_role ?? "ROLE"}`,
+    return { do: "Devolver la unit a su rol con la decisión registrada", ...claimOf(item.id, item.assigned_role),
       why: `${because}; la decisión ya está registrada (decisions de la unit), y con ella el rol la retoma` };
   }
   return decisionStep(item.id, sessions, { subject: "el bloqueo", because,
@@ -522,8 +519,7 @@ function unitStep(item, roles, run, claim, context = {}) {
         why: "la unit espera auditoría independiente; el PASS la lleva a DONE" };
     }
     if (live) return releaseFor(item.id, claim, "el auditor", "la unit espera auditoría independiente y el claim vivo la bloquea");
-    return { do: "Reclamar la unit como auditor",
-      command: `nilo claim --id ${item.id} --owner OWNER --role auditor`,
+    return { do: "Reclamar la unit como auditor", ...claimOf(item.id, "auditor"),
       why: pending?.reason ?? "la unit espera auditoría independiente de un agente distinto del que entregó" };
   }
   if (item.status === "AWAITING_SECURITY_RETEST") {
@@ -533,8 +529,7 @@ function unitStep(item, roles, run, claim, context = {}) {
         why: "la unit espera el retest de la mitigación" };
     }
     if (live) return releaseFor(item.id, claim, "hack", "la unit espera el retest de seguridad");
-    return { do: "Reclamar la unit como hack para el retest",
-      command: `nilo claim --id ${item.id} --owner OWNER --role hack`, why: "la unit espera el retest de la mitigación" };
+    return { do: "Reclamar la unit como hack para el retest", ...claimOf(item.id, "hack"), why: "la unit espera el retest de la mitigación" };
   }
   if (item.kind === "code" && (item.status === "READY" || item.status === "IN_PROGRESS")) {
     return { do: "Abrir el ciclo developer → auditor de esta unit",
@@ -546,8 +541,7 @@ function unitStep(item, roles, run, claim, context = {}) {
         command: `nilo history:record --id ${item.id} --role ${claim.role} --outcome COMPLETED|BLOCKED --agent-id ${claim.owner}`, ...claimActor(claim),
         why: `${claim.owner} tiene el claim de ${claim.role}; la entrega se registra con su agent_id` };
     }
-    return { do: "Reclamar la unit con el rol que va a trabajarla",
-      command: `nilo claim --id ${item.id} --owner OWNER --role ${item.assigned_role ?? "ROLE"}`, why: `unit en ${item.status} sin claim activo` };
+    return { do: "Reclamar la unit con el rol que va a trabajarla", ...claimOf(item.id, item.assigned_role), why: `unit en ${item.status} sin claim activo` };
   }
   return null;
 }
@@ -755,8 +749,17 @@ function delegationIntent(session, role, { unit = null, block = null, risk = nul
 /** El riesgo de un bloque: el más alto de sus units, el mismo con el que `delegation:add` fija el perfil. */
 const blockRisk = (state) => highestRisk(state.units.map((entry) => entry.risk));
 
-function delegatedClaim(step, { delegations, sessions, initiative = null }, unitId, risk = null) {
-  const [, owner, role] = step.command.match(/^nilo claim --id \S+ --owner (\S+) --role (\S+)/) ?? [];
+/**
+ * El paso de reclamar una unit, con quién y en qué rol la reclama (N1, 22.4.1):
+ * `delegatedClaim` lo lee de aquí y no del texto del comando. `owner` es
+ * `OWNER` mientras no se sabe quién.
+ */
+function claimOf(unitId, role, owner = "OWNER") {
+  return { command: `nilo claim --id ${unitId} --owner ${owner} --role ${role ?? "ROLE"}`, claim: { role: role ?? null, owner } };
+}
+
+function delegatedClaim(fullStep, { delegations, sessions, initiative = null }, unitId, risk = null) {
+  const { claim: { role, owner } = {}, ...step } = fullStep;
   if (!DELEGATE_ROLE_IDS.includes(role)) return step;
   const named = owner === "OWNER" ? null : owner;
   const pending = preparedDelegationStep(delegations, sessions, (entry) => delegationCovers(entry, unitId) && entry.to_role === role && (!named || entry.agent_id === named));
@@ -806,7 +809,7 @@ async function launchPayload(root, { agents, capacity, ...context }) {
   let free = null;
   const units = [];
   for (const { write_set: _writeSet, ...entry } of batch.units) {
-    const step = delegatedClaim({ do: `Lanzar ${entry.unit}`, command: `nilo claim --id ${entry.unit} --owner OWNER --role ${entry.role ?? "ROLE"}`,
+    const step = delegatedClaim({ do: `Lanzar ${entry.unit}`, ...claimOf(entry.unit, entry.role),
       why: `lista en la fase ${batch.phase}, sin dependencias abiertas y con su write-set libre` }, { ...agents, initiative: batch.initiative }, entry.unit,
       entry.risk ?? (await getWorkItem(root, entry.unit)).item.risk);
     if (heavyIntent(step.delegation)) {
@@ -834,7 +837,7 @@ const PLANNING_COMMANDS = new Set(["work:add", "work:update", "work:remove", "wo
 
 function withKnownValues(step, claim, agents, unitId, item = null) {
   if (!step?.command || PLANNING_COMMANDS.has(step.command.split(" ")[1])) return step;
-  if (step.command.startsWith("nilo claim ")) return delegatedClaim(step, agents, unitId, item?.risk ?? null);
+  if (step.claim) return delegatedClaim(step, agents, unitId, item?.risk ?? null);
   let command = step.command;
   if (claim && !claim.expired && command.includes("--claim-id UUID")) {
     command = command.replace("--claim-id UUID", `--claim-id ${claim.claim_id}`).replace(/--owner OWNER(?= |$)/, `--owner ${claim.owner}`);
