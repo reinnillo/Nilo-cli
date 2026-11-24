@@ -12,9 +12,12 @@ En `collaboration` el primer mensaje pide al agente esperar; tras registrar el i
 que devuelve el registro. La espera depende de que el subagente obedezca: no es un bloqueo del host. El modelo se
 hereda; no fuerces un modelo o esfuerzo. En Claude Code
 la superficie declarada es `claude-code` y la llamada usa el tipo nativo del rol, descripción y prompt.
-- Como mucho `agent_runtime.max_parallel_opus` (4) subagentes Opus viven a la vez: con el tope lleno
-  `delegation:add` responde `DELEGATION-OPUS-CAP` con los vivos y `next` te deja esperar; sigue con lo que no
-  necesita un Opus y delega cuando uno suelte su claim.
+- developer y explorer los ejecuta la otra CLI si puede (`executor` en el paso y en la delegación): entonces
+  `delegation:add` lanza su run y la deja `DISPATCHED`; no llames a ninguna herramienta. Sigue su estado con su
+  `status_command`. Si `executor.surface` es `subagent`, lánzalo tú como siempre: `executor.why` dice por qué.
+- La admisión es una (`agent_runtime.limits`): como mucho 4 subagentes pesados por proveedor y 2 runs externos;
+  llena, `delegation:add` responde `DELEGATION-OPUS-CAP` o `DELEGATION-ADMISSION` con el motivo y `next` te deja
+  esperar; sigue con lo que no espera a eso.
 - `launch_prompt` es la instrucción del subagente, sin añadirle tu contexto. Empieza con
   `Eres el <rol> de la unit`, que le dice que no es el orchestrator, y nombra su prompt, el claim que toma él con
   su `agent_id`, la identidad con la que registra, su `brief_command` (`nilo brief --role ROL --id UNIT`) y el

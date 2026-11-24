@@ -10,45 +10,96 @@ una delegación sólo es válida si su perfil coincide con esa matriz. El
 orchestrator no elige el modelo por intuición ni deja que un subagente herede
 el modelo de la conversación padre: lo fija el rol.
 
-## La matriz de modelos (20.0.0)
+## Perfiles de modelos (22.5.0)
 
-Cada rol declara su tier y cada proveedor declara qué modelo suyo sirve cada
-tier. El tier es del rol; la unit sólo lo cambia en la bajada por riesgo que
-declara la tabla (20.1.0): el agente UI/UX con lo delegado de riesgo `low` o
-menos baja a `basic`.
+Una sola tabla `perfil × proveedor × rol → { model, effort }` (`MODEL_PROFILE_TABLE`,
+`src/agents/roles.mjs`) con la bajada por riesgo declarada por perfil. El proyecto
+elige `agent_runtime.profile` (`equilibrado` si no eligió) y puede ajustar un rol
+(`agent_runtime.roles.<rol>.model`/`.effort`), que gana al perfil y a su bajada y
+sobrevive a un cambio de perfil. `nilo profile:show` da la matriz efectiva y de dónde
+sale cada valor (`profile`, `owner`, `risk`); `nilo profile:set` la cambia, valida
+contra los modelos y esfuerzos de cada proveedor y regenera lo que la aplica.
 
-| Rol | Claude | Codex |
-|---|---|---|
-| developer, explorer (`basic`) | Sonnet 5.5 medium | `gpt-5.6-terra` medium |
-| ui-ux con riesgo `low` o `docs` (`basic` por riesgo) | Sonnet 5.5 medium | `gpt-5.6-terra` medium |
-| orchestrator (sesión principal), auditor, debugger, ui-ux (`standard`) | Opus 5.5 high | `gpt-5.6-sol` high |
-| hack (`max`) | Opus 5.5 max | `gpt-5.6-sol` max |
+| Perfil | Claude: developer, explorer | Claude: orchestrator, debugger, UI/UX | Claude: auditor | Claude: hack | Codex: toda la sesión |
+|---|---|---|---|---|---|
+| `economico` | Sonnet medium | Sonnet high | Sonnet medium | Opus high | `gpt-6-luna` high |
+| `equilibrado` | Sonnet medium | Opus high | Opus medium | Opus max | `gpt-6.2-sol` high |
+| `maxima-calidad` | Opus high | Opus high | Opus medium | Opus max | `gpt-6.2-astra` xhigh |
 
-La columna de Codex es la política declarada. La superficie de colaboración de
-Codex no admite fijar modelo ni esfuerzo al lanzar con ese contexto: el
-subagente hereda el modelo de la sesión y Nilo no lo fuerza (21.0.0). Hasta
-20.x `launch` le pasaba `model` y `reasoning_effort` a `spawn_agent`, una
-llamada que el host no aceptaba completa.
+- El auditor va en esfuerzo medium en los tres. La UI/UX con riesgo `low` o `docs`
+  baja a Sonnet medium en `economico` y `equilibrado`; en `maxima-calidad` no baja.
+- `equilibrado` es la matriz de 20.0.0 con el auditor en medium: los proyectos
+  existentes pasan a él con `upgrade`, que lo dice.
+- Cada proveedor la recibe por su vía: los perfiles nativos generados de Claude y
+  su sesión (`model`, `effortLevel`) desde el perfil efectivo; los runs que lanza
+  Nilo por argumentos contrastados (`--model` y `effortLevel` en sus settings en
+  Claude, `-m` y `-c model_reasoning_effort` en Codex). En Codex los subagentes
+  heredan el modelo de la sesión: Nilo no escribe `model` en `.codex/config.toml`;
+  `profile:show` recomienda el del perfil y dice el que observó si difiere.
+- El tier (`basic`, `standard`, `max`) sigue en las salidas, derivado del modelo y
+  su esfuerzo. El orchestrator no admite esfuerzo `max` (`effortLevel`).
+- `delegation:add` rechaza una delegación que contradiga el perfil resultante
+  (`DELEGATION-MODEL-MISMATCH`).
 
-- La delegación toma el riesgo más alto de lo que delega. El perfil nativo del
-  rol sigue en su tier; un lanzamiento que baja por riesgo nombra su modelo en
-  `launch.arguments.model` y deja `role_profile.lowered_by_risk`.
-- Tope de subagentes Opus vivos (20.1.0): `agent_runtime.max_parallel_opus` en
-  `.Nilo/config.json`, 4 por defecto y 0 sin tope. Cuenta el modelo que corre de
-  verdad (el del perfil instalado o el que pasa el lanzamiento) si su clase es
-  pesada (`modelClass`: `opus`, `gpt-5.6-sol`). Una delegación pesada está viva
-  mientras su subagente tiene un claim vigente o, desde 22.4.1, mientras está
-  preparada y no pasó el plazo de un claim (`DEFAULT_CLAIM_TTL_SECONDS`); una
-  preparada vencida deja de contar y `next` propone resolverla. Volver a delegar
-  al mismo agente vivo no suma. Una sola decisión de admisión: `delegation:add`
-  la toma dentro del candado `control`, antes de escribir, así que dos sesiones a
-  la vez (la desatendida y la del propietario) no pasan del tope; con el tope
-  lleno la rechaza (`DELEGATION-OPUS-CAP`) nombrando a las vivas. `next` y el
-  lote la toman en lectura y descuentan lo que ya proponen: `next` no la propone
-  y deja esperar, y el lote la deja en `waiting` con `reason: "opus-cap"`.
+## La otra CLI ejecuta developer y explorer (22.5.0)
+
+Con dos o más CLIs verificadas, el developer y el explorer los ejecuta la que no es
+la principal (la del orchestrator que delega), por decisión del propietario: cuida
+el consumo de su cuenta principal. Una sola decisión (`roleExecutor`) que leen
+`delegation:add`, `next` y el lote, y que sólo lee lo observado: la CLI instalada y
+con sesión según su última observación (24 h; la refrescan `delegation:add` y
+`doctor`, nunca un hook), su invocación de rol y la protección de Nilo contrastadas
+(`roleRuns`) e instaladas, sin pausa y sin un «no» previo del propietario en esa
+initiative. La delegación guarda `executor: { provider, surface, why }`.
+
+- Claude ejecuta roles (`claude -p` corre los hooks del proyecto). Codex todavía no:
+  `codex exec` 0.159.0 no corre los hooks de un proyecto sin confianza y Nilo no
+  instala en Codex el gate, la guarda de Git, el claim ni las credenciales; sin esa
+  protección la reserva no valdría. Con Claude de principal, el rol va al subagente
+  con ese motivo.
+- El run de rol (superficie `external-cli`) lo lanza Nilo al delegar: trabaja en la
+  raíz con el perfil y el `launch_prompt` del rol, sus hooks lo tratan como al
+  subagente de su delegación (`NILO_ROLE_AGENT`) y su consumo queda una vez con rol,
+  unit y delegación. Uno cortado con su sesión del proveedor se reanuda.
+- Sin la otra CLI disponible (pausa, sesión caída, desinstalada, aislamiento caído)
+  el rol va al subagente de la principal con `executor.why`; la siguiente delegación
+  vuelve a ella. No se pregunta por initiative: la decisión permanente cubre el
+  permiso de cualquier proveedor (también de un run de capacidad); un «no» ya dado
+  en una initiative se respeta ahí, y correr sin aislamiento sigue siendo por
+  initiative.
+
+## Admisión (22.5.0)
+
+Una sola admisión (`src/agents/admission.mjs`), atómica bajo `control` en
+`delegation:add` y `external:run`, en lectura en `next` y el lote:
+
+- subagentes de clase pesada vivos por proveedor (`agent_runtime.limits.<p>.heavy`,
+  4; un modelo sin clase cuenta como pesado y se dice). Una delegación pesada está
+  viva con el claim vigente de su subagente o, preparada, mientras no pase el plazo
+  de un claim; volver a delegar al mismo agente vivo no suma;
+- runs externos vivos por proveedor (`limits.<p>.external_runs`, 2), de rol desde
+  que su delegación se escribe y de capacidad; una pausa del proveedor cierra su
+  admisión con su hora de vuelta;
+- los procesos de CLI de Nilo, hasta la mitad de los núcleos de la máquina.
+
+`upgrade` lleva `max_parallel_opus` a `limits.claude.heavy`. Unos límites que no se
+pueden leer dejan los de por defecto y lo dicen. El rechazo es `DELEGATION-OPUS-CAP`
+(subagente) o `DELEGATION-ADMISSION` (run de rol), y `next` deja esperar con el
+motivo; el lote lo deja en `waiting`.
+
+## Resultados por perfil y ejecutor (22.5.0)
+
+Cada medición del registro de consumo lleva `profile`, `effort` y `executor` de su
+delegación o su sesión, nunca deducidos del modelo; las de antes quedan
+`sin-perfil`. Sobre el lector único de resultados (`#runtime/outcomes`), `nilo
+metrics` y el Observatorio dan por unit la duración activa medida, las rondas, los
+reintentos, las auditorías y lo que gastó, y comparan perfiles y ejecutores con su
+muestra y su periodo: una unit con dos perfiles va en `mixto`, lo no medido en
+`sin-medir`, y las units en curso no entran en las medias.
+
 - El paso de `next` que delega lleva su intención (22.4.1):
-  `delegation: { role, unit | block, risk, session_id, provider }`, con el
-  proveedor de la sesión que delega.
+  `delegation: { role, unit | block, risk, session_id, provider, executor }`, con
+  el proveedor de la sesión que delega y, desde 22.5.0, quién lo ejecuta.
 - Reglas de ejecución comunes a todo subagente (20.1.0): comandos largos en
   primer plano con su timeout, sin Monitor ni esperas en segundo plano, y sólo
   se detienen los procesos propios. Las lleva cada brief (`execution_rules`) y

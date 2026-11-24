@@ -2,8 +2,17 @@
 
 Tus subagentes son de tu proveedor (`delegation:add`). Si en la máquina hay instalada la CLI de otro (Claude,
 Codex, Gemini), puede hacer para una unit lo que tu proveedor no hace: imágenes y trabajo visual (Codex), contexto
-muy largo para leer muchos documentos a la vez (Gemini). Usa la cuenta del propietario en ese proveedor, así que
-sólo con su permiso, y ese permiso vale para una initiative.
+muy largo para leer muchos documentos a la vez (Gemini). Usa la cuenta del propietario en ese proveedor: desde 22.5.0
+lo cubre su decisión permanente, así que no se pregunta por initiative; un «no» que ya dio en una initiative se
+respeta en ella.
+
+## Roles en la otra CLI (22.5.0)
+
+Con dos CLIs verificadas, el developer y el explorer los ejecuta la que no es la tuya, cuando puede (hoy Claude, si
+tú eres Codex). No lo decides tú: `next` y `delegation:add` traen `executor`. Con `external-cli`, `delegation:add`
+lanza el run del rol y la delegación queda `DISPATCHED`: no llames a ninguna herramienta; el run reclama, trabaja y
+entrega como un subagente, y lo sigues con su `status_command`. Con `subagent`, lánzalo tú; `executor.why` dice por
+qué la otra CLI no puede ahora (pausa, sesión caída, sin instalar, aislamiento caído o protección sin contrastar).
 
 ## Cuándo: lo dice la unit
 
@@ -13,11 +22,10 @@ sólo con su permiso, y ese permiso vale para una initiative.
   que sin ese insumo la unit no puede entregarse; `false`, que puede seguir sin él. `purpose` es la tarea, en una
   frase que se baste sola: el agente externo no conoce Nilo ni tu conversación.
 - Si tu proveedor tiene la capacidad, la hacen tus subagentes y no se pide nada. Si no, `work:add` (o `work:update`)
-  elige el primer proveedor instalado que la tiene y deja su permiso en el Human-Gate: va en el mismo lote que el
-  resto y no retiene ninguna unit. Pregúntalo como las demás (guía `human-gate`).
+  elige el primer proveedor instalado que la tiene; su permiso ya lo cubre la decisión del propietario.
 - `next` propone el run antes de delegar el rol de la unit: `nilo external:run --session-id ID --id UNIT --provider
   PROVEEDOR`. Con `--id` el run queda ligado a la unit; sin `--task`, la tarea es su `purpose` y el acceso el de la
-  capacidad (una imagen deja ficheros en el `out/` del run). Mientras su permiso espera, sólo esa unit espera.
+  capacidad (una imagen deja ficheros en el `out/` del run). Cuenta en la admisión de runs externos de su proveedor.
 - Hecho el run, `next` delega el rol con `external_input` (lo producido) y el brief del rol trae los runs de la unit.
   Lo producido es un insumo: llevarlo al proyecto es trabajo de la unit, con su claim, su reserva y su auditoría.
 - Un encargo suelto, sin unit: `nilo external:run --session-id ID --initiative ID --provider PROVEEDOR
@@ -63,7 +71,7 @@ Sigue `external_needs` y su paso; no relances a mano ni en bucle:
 1. Con la sesión del proveedor guardada y el proveedor disponible, reanuda: `nilo external:run --session-id ID
    --resume RUN` continúa esa sesión y escribe en el mismo `out/`. Sin sesión, o tras un `FAILED`, lanza otro run,
    que nombra los borradores de los anteriores.
-2. Con ese proveedor en pausa, sin permiso o sin la CLI, propone otro que tenga la capacidad (pide su permiso si falta).
+2. Con ese proveedor en pausa, con un «no» en la initiative o sin la CLI, propone otro que tenga la capacidad.
 3. Sin nadie y `required`: sólo esa unit espera, con la hora a la que vuelve el proveedor; al vencer, propone reanudar.
    Si es lo único que queda, decides tú con `work:update` (quitar la necesidad o dejarla `required: false`).
 4. Sin nadie y no `required`: el rol sigue sin el insumo y Nilo deja la decisión en la unit, para la auditoría.
@@ -84,7 +92,7 @@ Las salidas, en este orden:
    `nilo external:list` lo vuelve a observar y Codex corre aislado, sin preguntas nuevas.
 2. Otro proveedor con la capacidad, o tus subagentes.
 3. Trabajar sin aislamiento. `external:run` no lo lanza sin autorización (`EXTERNAL-CONFINEMENT-UNAVAILABLE`): Nilo
-   pide al propietario, junto con el permiso de usar Codex, si autoriza en esa initiative que trabaje sin él. La
+   pide al propietario si autoriza en esa initiative que trabaje sin él (esto sí es por initiative). La
    pregunta recomienda el arreglo cuando lo hay. Concedido, el run corre sin aislamiento y lo declara
    (`confinement: "none"`). Denegado, Codex no se usa sin aislamiento y espera al arreglo. Nunca se deduce de la
    configuración del usuario.

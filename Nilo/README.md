@@ -162,12 +162,14 @@ no cierra su run: la entrega reprobada por el alcance vuelve a juzgarse.
 
 ## Agentes y modelos
 
-Cada rol tiene un modelo fijo: developer y explorer en Sonnet 5.5 medium; orchestrator, auditor, debugger y agente
-UI/UX en Opus 5.5 high, salvo con riesgo `low`, que baja a Sonnet 5.5 medium; el hack en Opus 5.5 max. Fuera de esa
-bajada, la unit no lo cambia: el perfil nativo del rol lo fija. En Codex la matriz declara `gpt-5.6-terra` medium y
-`gpt-5.6-sol` high o max, pero su superficie de colaboración hereda el modelo de la sesión y Nilo no lo fuerza.
+El modelo y el esfuerzo de cada rol salen del perfil del proyecto (22.5.0): `economico`, `equilibrado` (por defecto:
+developer y explorer en Sonnet 5.5 medium; orchestrator, debugger y UI/UX en Opus 5.5 high; auditor en Opus medium; hack
+en Opus max) o `maxima-calidad`. `nilo profile:show` da la matriz efectiva y `nilo profile:set` la cambia o ajusta un
+rol. La UI/UX con riesgo `low` baja a Sonnet medium. En Codex el perfil es el modelo de toda la sesión: sus subagentes
+lo heredan, así que en la sesión interactiva Nilo lo recomienda y en los runs que lanza lo fija.
 Delegar exige que el orchestrator declare, con evidencia, que el host y sus instrucciones lo permiten
-(`nilo session:capability`); si no, informa `DELEGATION-BLOCKED`. Como mucho 4 subagentes Opus viven a la vez (`agent_runtime.max_parallel_opus`), y todos corren sus
+(`nilo session:capability`); si no, informa `DELEGATION-BLOCKED`. Una sola admisión (`agent_runtime.limits`) deja como mucho 4 subagentes pesados
+por proveedor y 2 runs externos, y respeta las pausas y la máquina. Todos corren sus
 comandos largos en primer plano y sólo detienen sus propios procesos. Cada subagente arranca sin la conversación y relee el código,
 así que lo caro es lanzar: por eso planifica la sesión, una tarea sin riesgo alto se cierra con su aceptación y
 el Opus queda para juzgar, diagnosticar y diseñar.
@@ -178,9 +180,8 @@ el Opus queda para juzgar, diagnosticar y diseñar.
 - **Explorer** (`explorer`): explora el proyecto con sondas de sólo lectura y registra hallazgos; no cambia nada.
 - **Agentes de otro proveedor** (21.2.0): si en la máquina está la CLI de otro proveedor (Claude, Codex, Gemini),
   el orchestrator le encarga una tarea concreta en la que es mejor, como imágenes y trabajo visual a Codex
-  (`nilo external:list`, `nilo external:run`). Usa la cuenta del propietario en ese proveedor: la primera vez en
-  cada initiative Nilo añade la pregunta al Human-Gate (sin retener units) y el run espera la respuesta; otra
-  initiative la vuelve a pedir. La tarea va por stdin, el proceso externo no hace de orchestrator y lo que produce
+  (`nilo external:list`, `nilo external:run`). Usa la cuenta del propietario en ese proveedor: desde 22.5.0 lo
+  cubre su decisión permanente y no se pregunta por initiative (un «no» ya dado se respeta en su initiative). La tarea va por stdin, el proceso externo no hace de orchestrator y lo que produce
   queda en su run para que una unit lo integre. Desde 21.2.1, Nilo comprueba que el sandbox de Codex arranca en la
   máquina antes de usarlo, y un run `--write` que no deja nada sale `EMPTY`, no `COMPLETED`. Desde 21.3.0 la unit
   declara lo que necesita de otro proveedor (`needs_external`), el permiso se pide al planificarla y `next` propone
@@ -188,7 +189,9 @@ el Opus queda para juzgar, diagnosticar y diseñar.
   muerto), el run dice por qué, el proveedor queda en pausa y `next` reanuda su sesión, pasa a otro proveedor,
   hace esperar sólo esa unit o sigue sin el insumo, siempre con tope. Desde 21.5.0 cada run vive con su propio
   supervisor, desacoplado de quien lo lanzó: `--background` no bloquea la sesión, `nilo external:status` dice en
-  qué está, `next` lo ve aunque la unit no lo declare y su final llega a la sesión.
+  qué está, `next` lo ve aunque la unit no lo declare y su final llega a la sesión. Desde 22.5.0, con dos CLIs, el
+  developer y el explorer los ejecuta la que no es la principal cuando puede (hoy Claude, con Codex de principal):
+  un run de rol que trabaja la unit como un subagente, con su claim, su reserva y su auditoría.
 - **Sin rituales**: el hook de SessionStart abre la sesión del orchestrator, `init` y `upgrade` instalan los
   perfiles nativos `nilo-<rol>` de Claude Code, y en Claude Code un hook completa las credenciales (`--agent-id`,
   `--claim-id`, `--delegation-id`) de cada comando de Nilo desde el claim de quien llama, y el `--session-id` de la
@@ -600,7 +603,7 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
 - La integración de agente está activa por defecto: `init` la instala y `upgrade` la activa. Instala los hooks
   de reanclaje y autoriza los comandos de Nilo con una sola regla, `Bash(nilo:*)`, para que el flujo no pida
   permiso paso a paso. Reinyecta el estado sólo cuando cambia, lleva la memoria automática a `.Nilo/memory/`
-  (`autoMemoryDirectory`), mide el contexto real con su statusline, guarda las métricas de cada subagente, fija la sesión principal en Opus 5.5 high e instala los perfiles nativos de cada rol. Va a `.claude/settings.local.json`; `nilo agents:integration --remove` la quita.
+  (`autoMemoryDirectory`), mide el contexto real con su statusline, guarda las métricas de cada subagente, fija la sesión principal en el modelo del orchestrator de su perfil e instala los perfiles nativos de cada rol. Va a `.claude/settings.local.json`; `nilo agents:integration --remove` la quita.
 - Nilo sigue sin el propietario: mientras haya un paso que no es preguntarle el Human-Gate y el trabajo avance, la
   sesión continúa. El contexto no corta nada: la compactación es la del proveedor y `next` vuelve al compactar. A la
   vuelta, `nilo report` le dice qué pasó; `nilo agents:autonomy --off` lo desactiva.

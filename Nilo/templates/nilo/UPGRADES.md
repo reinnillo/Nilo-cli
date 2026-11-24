@@ -31,8 +31,7 @@
   `BLOCK-TREE-UNAVAILABLE`.
 - Un fallo `preexisting` de la suite se cita desde otro bloque (`code:block:diagnose --cite`) mientras su seguimiento
   siga abierto, sin otro debugger.
-- UI/UX con riesgo `low` se lanza en Sonnet 5.5 medium. Como mucho 4 subagentes Opus viven a la vez
-  (`agent_runtime.max_parallel_opus` en `.Nilo/config.json`; 0 lo desactiva).
+- UI/UX con riesgo `low` se lanza en Sonnet 5.5 medium. Desde 22.5.0 el tope es `agent_runtime.limits.claude.heavy`.
 - `metrics:subagents` y la statusline cuentan cada subagente una vez aunque se detenga y se reanude.
 
 ## Nilo 20.0.0
@@ -180,3 +179,14 @@ Los upgrades de producto y los upgrades del Harness mantienen units y ownership 
 
 La migración no reescribe historiales, config ni documentación existente. Los proyectos 1.2 pueden usar
 Quality Plan V2 con sus listas `quality.commands`; adopte `quality.validations` cuando necesite DAG explícito.
+
+## Nilo 22.5.0
+
+- Perfil de modelos del proyecto: `upgrade` escribe `agent_runtime.profile: equilibrado` si falta, que es la matriz de
+  antes con el auditor en esfuerzo medium (en Codex, `gpt-6.2-sol` high para toda la sesión). `nilo profile:show` lo
+  muestra y `nilo profile:set --profile economico|equilibrado|maxima-calidad` lo cambia.
+- `max_parallel_opus` pasa a `agent_runtime.limits.claude.heavy` y deja de leerse; los runs externos tienen su límite
+  (`limits.<proveedor>.external_runs`, 2).
+- Con dos CLIs, developer y explorer los ejecuta la que no es la principal cuando puede (hoy Claude, con Codex de
+  principal). Usar otro proveedor ya no se pregunta por initiative: lo cubre la decisión del propietario; un «no» que
+  ya diste en una initiative se respeta en ella.

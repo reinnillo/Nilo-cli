@@ -1,5 +1,34 @@
 # Notas de release
 
+## 22.5.0
+
+Perfiles de modelos, roles en la otra CLI, resultados por perfil y una sola admisión.
+
+- **Perfiles de modelos.** Una tabla `perfil × proveedor × rol` con tres perfiles: `economico`, `equilibrado` y
+  `maxima-calidad`. El proyecto elige `agent_runtime.profile` y puede ajustar un rol (`agent_runtime.roles.<rol>`), que
+  gana al perfil y sobrevive a un cambio de perfil. `nilo profile:show` da la matriz efectiva y de dónde sale cada
+  valor; `nilo profile:set` la cambia, valida y regenera los perfiles nativos y la sesión. El auditor va en esfuerzo
+  medium en los tres. `upgrade` deja los proyectos en `equilibrado`, que es la matriz de antes con el auditor en
+  medium; en Codex, el perfil es el modelo de toda la sesión (`gpt-6.2-sol` high en `equilibrado`). Los runs que lanza
+  Nilo (la sesión desatendida y los roles en la otra CLI) corren con el modelo y el esfuerzo del perfil por argumentos
+  contrastados; en la sesión interactiva de Codex Nilo lo recomienda y dice el que observó si difiere.
+- **La otra CLI ejecuta developer y explorer.** Con dos CLIs verificadas, esos roles los ejecuta la que no es la
+  principal, sin preguntar: un run de rol que trabaja la unit como un subagente (claim, reserva, gate, auditoría), con
+  su consumo una vez y reanudable si se corta. Hoy lo puede hacer Claude con Codex de principal; Codex no ejecuta roles
+  hasta contrastar su protección (`codex exec` 0.159.0 no corre los hooks de un proyecto sin confianza). Si la otra CLI
+  no puede (pausa, sesión caída, desinstalada), el rol va al subagente con el motivo y la siguiente vuelve a ella.
+- **Sin permiso por initiative.** La decisión permanente del propietario cubre el uso de otro proveedor en cualquier
+  initiative: Nilo ya no añade esa pregunta al Human-Gate. Un «no» que ya diste en una initiative se respeta en ella;
+  correr sin aislamiento sigue siendo por initiative.
+- **Resultados por perfil y ejecutor.** Cada medición del registro de consumo lleva el perfil, el esfuerzo y el
+  ejecutor de su delegación o su sesión (las anteriores quedan `sin-perfil`). `nilo metrics` y el Observatorio dan
+  medidas por unit y comparan perfiles y ejecutores con su muestra y su periodo; el Observatorio gana los filtros de
+  perfil y ejecutor.
+- **Una sola admisión.** Cuenta los subagentes pesados por proveedor, los runs externos (de rol y de capacidad), las
+  pausas y los procesos de la máquina, bajo el candado. `agent_runtime.limits` sustituye a `max_parallel_opus`, que
+  `upgrade` lleva a `limits.claude.heavy`. Un modelo sin clase cuenta como pesado.
+- La guía de delegación, las guías `delegation-launch` y `external-agents`, el README y UPGRADES lo cuentan.
+
 ## 22.4.1
 
 Arreglos de raíz antes de los perfiles de modelos: lo que Nilo escribió se reconoce por su registro, el lanzamiento
