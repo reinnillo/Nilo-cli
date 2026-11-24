@@ -98,7 +98,8 @@ test("N1: cada paso que delega nombra su rol, su unit, su riesgo y la sesión qu
     assert.ok(steps.length >= 2, `${provider}: next propone delegaciones (${JSON.stringify(payload.next)})`);
     for (const step of steps) {
       const unit = step.command.match(/--id (\S+)/)[1];
-      assert.deepEqual(step.delegation, { role: "ui-ux", unit, risk: risks[unit], session_id: sessionId, provider }, `${provider} ${unit}`);
+      assert.deepEqual(step.delegation, { role: "ui-ux", unit, risk: risks[unit], session_id: sessionId, provider,
+        executor: { provider, surface: "subagent", why: "ui-ux corre en la sesión principal" } }, `${provider} ${unit}`);
       assert.match(step.command, new RegExp(`^nilo delegation:add --session-id ${sessionId} --id ${unit} --role ui-ux `), "el comando se compone igual");
     }
   }
