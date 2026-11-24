@@ -73,6 +73,9 @@ const HOOKS = Object.freeze([
   { event: "Stop", handler: "autonomy", providers: CLAUDE },
   { event: "UserPromptSubmit", handler: "codexAutonomy", providers: CODEX },
   { event: "Stop", handler: "codexAutonomy", providers: CODEX },
+  // Quien termina suelta el mando (U4, 22.4.1): wake no espera a que caduque.
+  { event: "SessionEnd", handler: "autonomy", providers: CLAUDE },
+  { event: "SessionEnd", handler: "codexAutonomy", providers: CODEX },
   // Consumo de la sesión principal (F1, 22.1.0): al terminar cada turno, su medición va al registro de consumo.
   { event: "Stop", handler: "usage", providers: CLAUDE },
   { event: "Stop", handler: "codexUsage", providers: CODEX },
@@ -112,7 +115,7 @@ export const HOST_EVENTS = Object.freeze({
 const HOOK_GUARANTEES = Object.freeze({
   session: { handlers: ["session", "codexSession"], description: "sesión del orchestrator abierta con el session_id del host" },
   context: { handlers: ["context"], description: "reanclaje de next al abrir, en cada turno, al compactar y al volver un subagente" },
-  autonomy: { handlers: ["autonomy", "codexAutonomy"], description: "presencia del propietario y decisión de seguir al terminar el turno" },
+  autonomy: { handlers: ["autonomy", "codexAutonomy"], description: "presencia del propietario, decisión de seguir al terminar el turno y el mando que se suelta al cerrar la sesión" },
   subagent: { handlers: ["subagent"], description: "registro de subagentes vivos y sus métricas" },
   usage: { handlers: ["usage", "codexUsage"], description: "consumo de la sesión principal en el registro de consumo, al terminar cada turno" },
   claim: { handlers: ["claim"], description: "claim ligado al agent_id del subagente que lo toma" },

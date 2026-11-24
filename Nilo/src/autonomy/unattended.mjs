@@ -8,7 +8,7 @@ import { EXTERNAL_AGENTS, detachNilo, runCli, runnerOf, superviseProcess } from 
 import { HEARTBEAT_MS } from "#agents/external-runs";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
 import { recordProviderEnding } from "#agents/external-providers";
-import { ownerPresence, releaseUnattendedLease } from "#agents/relay-state";
+import { ownerPresence, releaseLease } from "#agents/relay-state";
 import { REMOTE_SHELL_DENY, UNATTENDED_ENV, accountEnvironmentPath, parseAccount, projectInspection, readEnvironmentFile } from "#autonomy/machine";
 import { INSPECT_MOTIVE } from "#autonomy/inspection-schedule";
 import { MAINTENANCE_INITIATIVE } from "#knowledge/inspection-runs";
@@ -221,7 +221,7 @@ export async function closeUnattended(root, session, result, { env = process.env
     session_id: structured?.session_id ?? session.host_session ?? session.session_id, unattended_session: session.session_id, motive: session.motive ?? null,
     initiative: session.step?.initiative ?? null, ...measured, duration_ms: reported ?? (Number.isFinite(elapsed) ? elapsed : null), ending: finished.status,
     started_at: session.started_at ?? null });
-  await releaseUnattendedLease(root, session.session_id);
+  await releaseLease(root, { unattended: session.session_id });
   if (session.wake_id) {
     await updateWakeProject(env, session.wake_id, root, { session: { session_id: session.session_id, status: finished.status, finished_at: finished.finished_at,
       ...(finished.interrupted ? { interrupted: finished.interrupted.by } : {}), ...(paused ? { account_paused: { reason: paused.reason, until: paused.until } } : {}) } });

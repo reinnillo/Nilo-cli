@@ -4,7 +4,7 @@ import { exists, resolveProject } from "#core/paths";
 import { nextAction } from "#work/next";
 import { listWorkItems } from "#work/work-items";
 import { listHumanGates } from "#work/human-gate";
-import { autonomySettings, lastPresence, ownerPresence, readPresence, recordPresence, relayPaths, takeLease } from "#agents/relay-state";
+import { autonomySettings, lastPresence, ownerPresence, readPresence, recordPresence, relayPaths, releaseLease, takeLease } from "#agents/relay-state";
 import { UNATTENDED_ENV, tokenWarnings } from "#autonomy/machine";
 import { autonomyReport } from "#autonomy/report";
 import { autonomyWindow } from "#autonomy/window";
@@ -135,8 +135,8 @@ export async function absenceReport({ project = ".", since = null } = {}) {
 }
 
 /**
- * `nilo autonomy:hook`: presencia del propietario en UserPromptSubmit y la
- * decisión de seguir en Stop. Nunca bloquea un mensaje del propietario.
+ * `nilo autonomy:hook`: presencia del propietario en UserPromptSubmit, la
+ * decisión de seguir en Stop y el mando que se suelta en SessionEnd. Nunca bloquea un mensaje del propietario.
  */
 export async function autonomyHook({ project = ".", input = {}, env = process.env } = {}) {
   const root = await resolveProject(project);
@@ -151,5 +151,7 @@ export async function autonomyHook({ project = ".", input = {}, env = process.en
     return {};
   }
   if (event === "Stop") return evaluateTurnEnd({ root, input, env });
+  // La sesión que termina suelta el mando si lo tiene (U4, 22.4.1).
+  if (event === "SessionEnd") { await releaseLease(root, { holder: input.session_id ?? null }); return {}; }
   return {};
 }

@@ -191,3 +191,35 @@ test("Stop hace seguir a la sesión con el paso de next mientras haya progreso, 
   const settings = JSON.parse(await readFile(join(data.root, ".claude", "settings.local.json"), "utf8"));
   assert.equal(settings.env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP, "40");
 });
+
+test("la sesión que termina suelta el mando: sólo el titular, por su session_id; la desatendida por su id; un lease vencido no se toca (U4, 22.4.1)", async (t) => {
+  const { liveLease, readLease, releaseLease, takeLease } = await import("#agents/relay-state");
+  const { hooksFor } = await import("#agents/hooks");
+  const data = await fixture("mando", { unit: false });
+  t.after(data.cleanup);
+  const end = (session) => autonomyHook({ project: data.root, input: { hook_event_name: "SessionEnd", cwd: data.root, session_id: session, reason: "prompt_input_exit" } });
+  // Los dos proveedores instalan SessionEnd sobre el mismo hook de autonomía.
+  assert.deepEqual(hooksFor("claude").filter((entry) => entry.event === "SessionEnd").map((entry) => entry.handler), ["autonomy"]);
+  assert.deepEqual(hooksFor("codex").filter((entry) => entry.event === "SessionEnd").map((entry) => entry.handler), ["codexAutonomy"]);
+
+  await takeLease(data.root, OWNER);
+  // Otra sesión que termina sin el mando no se lo quita al titular.
+  await end("22222222-aaaa-bbbb-cccc-000000000002");
+  assert.equal((await liveLease(data.root)).holder, OWNER);
+  await end(OWNER);
+  assert.equal(await liveLease(data.root), null, "el siguiente wake no espera a que caduque");
+  assert.equal((await readLease(data.root)).released, true);
+
+  // La desatendida: su supervisor lo suelta por su id, aunque el host termine sin SessionEnd.
+  await takeLease(data.root, "host-desatendida", { unattended: "una-1" });
+  assert.equal(await releaseLease(data.root, { unattended: "una-otra" }), false);
+  assert.equal(await releaseLease(data.root, { unattended: "una-1" }), true);
+  assert.equal(await liveLease(data.root), null);
+
+  // Un lease vencido no retiene a nadie y no se reescribe.
+  const past = new Date(Date.now() - 2 * 3_600_000);
+  await takeLease(data.root, OWNER, { now: past });
+  const before = await readLease(data.root);
+  assert.equal(await releaseLease(data.root, { holder: OWNER }), false);
+  assert.deepEqual(await readLease(data.root), before);
+});

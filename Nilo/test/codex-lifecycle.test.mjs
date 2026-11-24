@@ -149,7 +149,7 @@ test("agents:doctor declara por proveedor qué garantías de identidad y ciclo t
   assert.deepEqual(guarantees.claude.unsupported, []);
   // Los eventos del host que Nilo no usa se nombran, con la versión contra la que se contrastaron.
   assert.equal(guarantees.codex.host_events.verified, "0.159.0");
-  assert.deepEqual(guarantees.codex.host_events.used.sort(), ["SessionStart", "Stop", "UserPromptSubmit"]);
+  assert.deepEqual(guarantees.codex.host_events.used.sort(), ["SessionEnd", "SessionStart", "Stop", "UserPromptSubmit"], "SessionEnd suelta el mando (U4, 22.4.1)");
   for (const event of ["PreCompact", "PreToolUse", "SubagentStart", "SubagentStop"]) assert.ok(guarantees.codex.host_events.unused.includes(event), event);
   assert.match(guarantees.claude.note, /no prueba que el host lo ejecute/);
 });
