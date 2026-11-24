@@ -12,7 +12,7 @@ import { blockOf, readBlock } from "#work/blocks";
 import { placeCommand } from "#work/unit-placement";
 import { blockAuditState, blockAwaitsDiagnosis } from "#work/block-state";
 import { isOpenStatus } from "#work/unit-states";
-import { agentPaths, listDelegations, readDirectory } from "#agents/delegation-store";
+import { agentPaths, listDelegations, readDirectory, sessionInitiative } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
 import { installedNativeProfile, nativeProfileName } from "#agents/native-profiles";
 import { providerGuarantees } from "#agents/hooks";
@@ -185,18 +185,6 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   const hub = await hubIndex({ env });
   return { hookSpecificOutput: { hookEventName: "SessionStart",
     additionalContext: `Nilo abrió tu sesión de orchestrator: --session-id ${session.session_id} (delegation:add la usa).${hub ? `\n\n${hub}` : ""}` } };
-}
-
-/**
- * La initiative que trabaja una sesión (#79): la que guardó al abrirse, o, en una
- * sesión anterior a 7.1.0, la de su unit o su contexto de planificación. Una
- * sesión sin unit ni contexto no trabaja ninguna en concreto.
- */
-export async function sessionInitiative(root, session) {
-  if (!session) return null;
-  if (session.initiative_id !== undefined) return session.initiative_id;
-  if (session.work_item_id) return (await getWorkItem(root, session.work_item_id).catch(() => null))?.initiative_id ?? null;
-  return session.planning_context ?? null;
 }
 
 export async function listAgentSessions(project = ".") {

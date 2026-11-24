@@ -33,6 +33,18 @@ export async function readDirectory(path) {
   return values;
 }
 
+/**
+ * La initiative que trabaja una sesión (#79): la que guardó al abrirse, o, en una
+ * sesión anterior a 7.1.0, la de su unit o su contexto de planificación. Una
+ * sesión sin unit ni contexto no trabaja ninguna en concreto.
+ */
+export async function sessionInitiative(root, session) {
+  if (!session) return null;
+  if (session.initiative_id !== undefined) return session.initiative_id;
+  if (session.work_item_id) return (await getWorkItem(root, session.work_item_id).catch(() => null))?.initiative_id ?? null;
+  return session.planning_context ?? null;
+}
+
 export async function listDelegations(project = ".") {
   const root = await resolveProject(project);
   return readDirectory(agentPaths(root).delegations);
