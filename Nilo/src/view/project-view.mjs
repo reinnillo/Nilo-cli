@@ -197,7 +197,7 @@ async function exploration(root) {
   return { state, runs, findings: shown, by_severity: bySeverity, report: state.report.exists ? REPORT_FILE : null };
 }
 
-/** El modelo entero. Cada lector es el del comando que muestra ese dato; nada se escribe. */
+/** El modelo entero. Cada lector es el del comando que muestra ese dato; nada se escribe: de next, sólo la decisión (V1, 22.4.1). */
 export async function projectView(project = ".", { now = new Date() } = {}) {
   const root = await resolveProject(project);
   const [name, next, tree, delegations, registry, audits, gateView, explorationView, deploy, memory, owner, usage] = await Promise.all([
@@ -205,7 +205,7 @@ export async function projectView(project = ".", { now = new Date() } = {}) {
     auditRecords(root), gate(root), exploration(root), readDeployState(root), memoryStatus({ project: root }), loadOwnerProfile(root),
     usageView(root, {}, { now }),
   ]);
-  // Después de next: es el primer lector que marca un run sin latido (K2), y la vista lo muestra ya cortado.
+  // Un run sin latido se lee cortado (K2; V1, 22.4.1): la vista lo muestra así sin escribirlo.
   const external = await externalRuns(root);
   const workView = await work(root, tree, audits);
   const sections = {

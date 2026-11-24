@@ -41,9 +41,9 @@ import { contextVerdict, measureSessionContext } from "#agents/session-context";
 import { agentIntegrationStatus } from "#agents/hooks";
 import { openView } from "#runtime/view-registry";
 import { externalInput, externalNeedStep, recordProceedingWithout, unitRunsStep } from "#agents/external-need";
-import { announceFinishedRuns, externalRunSummary, listExternalRuns, markStaleRuns, undelivered } from "#agents/external-runs";
+import { externalRunSummary, listExternalRuns, markRunsAnnounced, markStaleRuns, staleRuns, unannouncedFinishedRuns, undelivered } from "#agents/external-runs";
 import { activePauses, describePause } from "#agents/external-providers";
-import { announceFinishedUnattended, unattendedSummary } from "#autonomy/report";
+import { markUnattendedAnnounced, unannouncedFinishedUnattended, unattendedSummary } from "#autonomy/report";
 import { autonomyWindow } from "#autonomy/window";
 import { EXTERNAL_AGENTS } from "#agents/external-agents";
 
@@ -1090,7 +1090,42 @@ async function unownedChanges(root) {
   return free.length ? { unowned: { total: free.length, paths: free.slice(0, UNOWNED_LISTED) } } : null;
 }
 
-export async function nextAction({ project = ".", contextTokens, contextLimit, sessionId, transcriptPath, writePath, agentId = null } = {}) {
+/**
+ * `next` separa la decisión de sus efectos (V1, 22.4.1). La decisión sólo lee:
+ * deriva el corte de un run sin latido, trata «seguir sin el insumo» como
+ * estado y lista los avisos pendientes sin marcarlos. Los efectos —persistir el
+ * corte, registrar la decisión, marcar los avisos entregados— los aplica
+ * `applyNextEffects` y sólo quien entrega al orchestrator: `nilo next` (el que
+ * corre el hook de contexto). Hasta 22.4.0 cualquier lector de `next` escribía:
+ * la vista, `wake` o el relevo podían quedarse con un aviso que debía llegar a
+ * la sesión del propietario.
+ */
+export async function nextDecision(options = {}) {
+  const effects = { stale: false, proceeding: [], runs: [], unattended: [] };
+  const payload = await decideNext(options, effects);
+  return { payload, effects };
+}
+
+/** Sólo la decisión: lo que leen la vista, `wake`, el relevo y el parte. No escribe nada. */
+export async function nextAction(options = {}) {
+  return (await nextDecision(options)).payload;
+}
+
+/**
+ * Los efectos de una decisión ya entregada: se aplican después de entregarla,
+ * y cada uno es idempotente, así que repetirlos no duplica nada y un fallo
+ * entre leer y marcar sólo vuelve a entregar el aviso. Lo desatendido sólo se
+ * da por nombrado a una sesión que no es desatendida.
+ */
+export async function applyNextEffects(project, effects, { unattended = false } = {}) {
+  const root = await resolveProject(project);
+  if (effects.stale) await markStaleRuns(root, { detectedBy: "next" });
+  for (const { unit, record } of effects.proceeding) await recordProceedingWithout(root, unit, record);
+  if (effects.runs.length) await markRunsAnnounced(root, effects.runs, { detectedBy: "next" });
+  if (effects.unattended.length && !unattended) await markUnattendedAnnounced(root, effects.unattended);
+}
+
+async function decideNext({ project = ".", contextTokens, contextLimit, sessionId, transcriptPath, writePath, agentId = null } = {}, effects) {
   const root = await resolveProject(project);
   // Quien pasa tokens explícitos los mide él; si no, la medida sale de los datos
   // reales de la sesión del proveedor (statusline o transcript).
@@ -1115,8 +1150,9 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   }
   const items = await listWorkItems(root);
   const claims = await listClaims(root);
-  // Un run externo que perdió a quien lo lanzó lo marca el primer lector (K2, 21.3.0): lo que sigue lo lee ya cortado.
-  const interruptedRuns = await markStaleRuns(root, { detectedBy: "next" });
+  // Un run externo que perdió a quien lo lanzó se lee cortado (K2, 21.3.0); persistirlo es un efecto (V1, 22.4.1).
+  const interruptedRuns = await staleRuns(root);
+  effects.stale = interruptedRuns.length > 0;
   // En orden del árbol: fase, bloque y unit por su número (7.0.0). Una
   // unit fuera de todo árbol va detrás, por su id.
   const order = await workTreeOrder(root);
@@ -1178,7 +1214,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     const need = await unitRunsStep(root, { item }) ?? await externalNeedStep(root, { item, initiative: initiativeOf.get(item.id), sessionProvider: orchestrator?.provider ?? null,
       sessionId: orchestrator?.session_id ?? null });
     // Sin nadie que dé un insumo que no es required (K4): el rol sigue sin él y la decisión queda en la unit.
-    if (need?.state === "without") await recordProceedingWithout(root, item.id, need.record);
+    if (need?.state === "without") effects.proceeding.push({ unit: item.id, record: need.record });
     if (need) external.set(item.id, need);
   }
   const consentHolds = new Map([...external].filter(([, need]) => need.state === "consent").map(([id, need]) => [id, need.questions]));
@@ -1325,9 +1361,9 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
       questions: need.questions, why: need.why ?? need.step?.why, command: need.step?.command, guide: "external-agents" })) } : {}),
     ...await externalPausesPayload(root),
     // El final de un run llega a la sesión del orchestrator una vez (T1, 21.5.0): el hook de contexto inyecta este next.
-    ...(orchestrator ? await externalFinishedPayload(root) : {}),
+    ...(orchestrator ? await externalFinishedPayload(root, effects) : {}),
     // Lo que hizo lo desatendido llega una vez a la sesión del propietario (A1, 21.6.0), no a otra desatendida.
-    ...(orchestrator && !orchestrator.unattended ? await unattendedFinishedPayload(root) : {}),
+    ...(orchestrator && !orchestrator.unattended ? await unattendedFinishedPayload(root, effects) : {}),
     ...(interruptedRuns.length ? { external_interrupted: interruptedRuns.map((run) => pruneEmpty({ run: run.run_id, provider: run.provider,
       unit: run.work_item_id, orphan_pid: run.interrupted.orphan_pid })) } : {}),
     ...explorationPayload(exploration),
@@ -1343,9 +1379,10 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
  * se le nombraron (T1, 21.5.0): se nombran una vez, con su estado y el comando
  * que entrega su informe. Mientras no se lea, sigue en `external_runs`.
  */
-async function externalFinishedPayload(root) {
-  const runs = await announceFinishedRuns(root);
+async function externalFinishedPayload(root, effects) {
+  const runs = await unannouncedFinishedRuns(root);
   if (!runs.length) return {};
+  effects.runs = runs.map((run) => run.run_id);
   return { external_finished: runs.map((run) => pruneEmpty({ run: run.run_id, unit: run.work_item_id, initiative: run.initiative_id, provider: run.provider,
     status: run.status, command: `nilo external:status --run ${run.run_id}`,
     why: `el run de ${EXTERNAL_AGENTS[run.provider]?.name ?? run.provider} terminó ${run.status} y su informe no llegó a la sesión: léelo con command antes de seguir con lo que dependa de él` })) };
@@ -1356,9 +1393,10 @@ async function externalFinishedPayload(root) {
  * (A1, 21.6.0): se nombran una vez, con lo que hicieron, la rama donde quedó y
  * el estado del periodo de activación. El parte entero está en `nilo report`.
  */
-async function unattendedFinishedPayload(root) {
-  const sessions = await announceFinishedUnattended(root);
+async function unattendedFinishedPayload(root, effects) {
+  const sessions = await unannouncedFinishedUnattended(root);
   if (!sessions.length) return {};
+  effects.unattended = sessions.map((session) => session.session_id);
   const window = await autonomyWindow();
   return { unattended_finished: { sessions: sessions.map(unattendedSummary), window: { state: window.state, why: window.why }, command: "nilo report", guide: "autonomy",
     why: "mientras no estabas, wake abrió estas sesiones desatendidas: lo que hicieron quedó en su rama; cuéntaselo al propietario y revisa su trabajo antes de integrarlo" } };

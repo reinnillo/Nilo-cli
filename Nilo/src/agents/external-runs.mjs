@@ -51,8 +51,29 @@ export const HEARTBEAT_MS = 15_000;
 export const STALE_AFTER_MS = 120_000;
 
 /**
- * Marca `INTERRUPTED` cada `RUNNING` sin latido reciente y los devuelve. Lo
- * llama el primer lector (`next`, `external:list`, `external:run`), con su
+ * Un `RUNNING` sin latido reciente, tal como se lee: cortado (V1, 22.4.1). Lo
+ * deriva cada lector al leer, sin escribir; hasta 22.4.0 lo marcaba en disco el
+ * primero que leía (también la vista y `wake`). `detected_by` es de quien lo
+ * persiste (`markStaleRuns`); al leer es `null`.
+ */
+function withStaleCut(run, { detectedBy = null, staleAfterMs = STALE_AFTER_MS, now = Date.now() } = {}) {
+  if (run.status !== "RUNNING") return run;
+  const beat = Date.parse(run.heartbeat_at ?? run.started_at);
+  if (Number.isFinite(beat) && now - beat < staleAfterMs) return run;
+  return { ...run, status: "INTERRUPTED", finished_at: new Date(now).toISOString(),
+    interrupted: { by: "heartbeat", detected_by: detectedBy, last_heartbeat: run.heartbeat_at ?? null,
+      ...(run.child_pid ? { orphan_pid: run.child_pid, host: run.runner?.host ?? null } : {}) } };
+}
+
+/** Los runs que se leen cortados por falta de latido, sin escribir nada: la decisión de `next` los nombra. */
+export async function staleRuns(root, { now = Date.now() } = {}) {
+  return (await recordedRuns(root)).map((run) => [run, withStaleCut(run, { now })]).filter(([run, cut]) => cut !== run).map(([, cut]) => cut);
+}
+
+/**
+ * Persiste el corte de cada `RUNNING` sin latido reciente y los devuelve. Lo
+ * llaman los comandos que actúan sobre runs (`external:list`, `external:run`,
+ * `external:status`) y los efectos de `next` (`applyNextEffects`), con su
  * nombre en `detected_by`. No mata nada: un pid se reutiliza y podría ser de
  * otro proceso; el de la CLI que quedó huérfana se informa (`orphan_pid`) para
  * que lo mire quien administra la máquina. Si el run seguía vivo, su próximo
@@ -60,24 +81,26 @@ export const STALE_AFTER_MS = 120_000;
  */
 export async function markStaleRuns(root, { detectedBy, staleAfterMs = STALE_AFTER_MS, now = Date.now() } = {}) {
   const marked = [];
-  for (const run of await listExternalRuns(root)) {
-    if (run.status !== "RUNNING") continue;
-    const beat = Date.parse(run.heartbeat_at ?? run.started_at);
-    if (Number.isFinite(beat) && now - beat < staleAfterMs) continue;
-    const interrupted = { ...run, status: "INTERRUPTED", finished_at: new Date(now).toISOString(),
-      interrupted: { by: "heartbeat", detected_by: detectedBy ?? null, last_heartbeat: run.heartbeat_at ?? null,
-        ...(run.child_pid ? { orphan_pid: run.child_pid, host: run.runner?.host ?? null } : {}) } };
-    await writeExternalRun(root, interrupted);
-    marked.push(interrupted);
+  for (const run of await recordedRuns(root)) {
+    const cut = withStaleCut(run, { detectedBy: detectedBy ?? null, staleAfterMs, now });
+    if (cut === run) continue;
+    await writeExternalRun(root, cut);
+    marked.push(cut);
   }
   return marked;
 }
 
 /**
  * Los runs, del más antiguo al más reciente, filtrados por unit, proveedor o
- * initiative. Un directorio sin `run.json` legible no es un run.
+ * initiative, como se leen: un `RUNNING` sin latido sale cortado. Un directorio
+ * sin `run.json` legible no es un run.
  */
-export async function listExternalRuns(root, { unit, provider, initiative } = {}) {
+export async function listExternalRuns(root, filters = {}, { now = Date.now() } = {}) {
+  return (await recordedRuns(root, filters)).map((run) => withStaleCut(run, { now }));
+}
+
+/** Los registros tal como están en disco: sólo para quien los reescribe. */
+async function recordedRuns(root, { unit, provider, initiative } = {}) {
   const directory = externalRunsDirectory(root);
   if (!(await exists(directory))) return [];
   const runs = [];
@@ -119,14 +142,28 @@ export const undelivered = (run) => run.status !== "RUNNING" && run.delivered_at
 
 /**
  * Los runs terminados sin entregar que todavía no se nombraron a la sesión
- * (T1, 21.5.0), anotados como nombrados (`announced_at`): el contexto de la
- * sesión avisa una vez de cada uno. Sigue sin entregar hasta que alguien lea su
- * informe; el aviso sólo no se repite.
+ * (T1, 21.5.0), sin marcarlos: el contexto de la sesión avisa una vez de cada
+ * uno. Sigue sin entregar hasta que alguien lea su informe; el aviso sólo no se
+ * repite. Marcarlos es un efecto aparte (`markRunsAnnounced`), tras entregarlos.
  */
-export async function announceFinishedRuns(root, { now = Date.now() } = {}) {
-  const fresh = (await listExternalRuns(root)).filter((run) => undelivered(run) && !run.announced_at);
+export async function unannouncedFinishedRuns(root, { now = Date.now() } = {}) {
+  return (await listExternalRuns(root, {}, { now })).filter((run) => undelivered(run) && !run.announced_at);
+}
+
+/**
+ * Anota como nombrados los runs que ya se entregaron en el contexto de una
+ * sesión (V1, 22.4.1). Idempotente: uno ya anotado se deja como está. Lee el
+ * registro en disco, así que un run que sólo se leía cortado queda cortado.
+ */
+export async function markRunsAnnounced(root, runIds, { now = Date.now(), detectedBy = null } = {}) {
   const at = new Date(now).toISOString();
-  return Promise.all(fresh.map((run) => writeExternalRun(root, { ...run, announced_at: at })));
+  const marked = [];
+  for (const runId of runIds) {
+    const run = await readExternalRun(root, runId).catch(() => null);
+    if (!run || run.announced_at) continue;
+    marked.push(await writeExternalRun(root, { ...withStaleCut(run, { detectedBy, now }), announced_at: at }));
+  }
+  return marked;
 }
 
 const seconds = (from, to) => (Number.isFinite(Date.parse(from)) ? Math.max(0, Math.round((to - Date.parse(from)) / 1000)) : null);

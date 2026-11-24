@@ -50,11 +50,19 @@ export async function autonomyReport(root, since, { env = process.env, now = new
 
 /**
  * Las sesiones desatendidas terminadas que aún no se le nombraron al
- * propietario, anotadas como nombradas: el contexto de su sesión avisa una vez
- * de cada una, como del final de un run externo (T1, 21.5.0).
+ * propietario, sin marcarlas: el contexto de su sesión avisa una vez de cada
+ * una, como del final de un run externo (T1, 21.5.0). Marcarlas es un efecto
+ * aparte (`markUnattendedAnnounced`), tras entregarlas a una sesión que no es
+ * desatendida (V1, 22.4.1).
  */
-export async function announceFinishedUnattended(root, { now = Date.now() } = {}) {
-  const fresh = (await listUnattended(root)).filter((session) => session.status !== "RUNNING" && !session.announced_at);
+export async function unannouncedFinishedUnattended(root) {
+  return (await listUnattended(root)).filter((session) => session.status !== "RUNNING" && !session.announced_at);
+}
+
+/** Anota como nombradas las sesiones desatendidas ya entregadas. Idempotente. */
+export async function markUnattendedAnnounced(root, ids, { now = Date.now() } = {}) {
   const at = new Date(now).toISOString();
+  const pending = new Set(ids);
+  const fresh = (await listUnattended(root)).filter((session) => pending.has(session.session_id) && !session.announced_at);
   return Promise.all(fresh.map((session) => writeUnattended(root, { ...session, announced_at: at })));
 }

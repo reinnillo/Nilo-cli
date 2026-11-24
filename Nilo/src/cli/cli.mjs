@@ -3,7 +3,7 @@ import { doctor } from "#validation/doctor";
 import { validateProject } from "#validation/validate";
 import { addWorkItem, addWorkItemFromSpec, getWorkItem, listWorkItems, reportWorkDefinition, reviewWorkItems } from "#work/work-items";
 import { showWorkItem } from "#work/work-show";
-import { nextAction } from "#work/next";
+import { applyNextEffects, nextDecision } from "#work/next";
 import { writeDecision } from "#work/reservations";
 import { updateWorkUnit } from "#work/work-update";
 import { removeWorkUnit } from "#work/work-remove";
@@ -27,6 +27,7 @@ import { startInspectionExplore } from "#knowledge/inspection-explore";
 import { triageInspection } from "#knowledge/inspection-triage";
 import { activateAutonomy, deactivateAutonomy } from "#autonomy/window";
 import { wakeRuns } from "#autonomy/wake-records";
+import { UNATTENDED_ENV } from "#autonomy/machine";
 import { runWake } from "#autonomy/wake";
 import { initHub, joinHub, publishHub } from "#hub/commands";
 import { publishHubContract, readHubContract } from "#hub/contracts";
@@ -1501,8 +1502,12 @@ export async function runCli(args) {
   }
 
 
+  // `nilo next` es quien entrega al orchestrator (también desde el hook de contexto): imprime la decisión y
+  // después aplica sus efectos (V1, 22.4.1). Los demás lectores de next sólo deciden.
   if (command === "next") {
-    printJson(await nextAction(options));
+    const { payload, effects } = await nextDecision(options);
+    printJson(payload);
+    await applyNextEffects(options.project ?? ".", effects, { unattended: Boolean(process.env[UNATTENDED_ENV]) });
     return;
   }
 

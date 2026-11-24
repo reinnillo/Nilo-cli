@@ -268,7 +268,9 @@ test("cada comando de Nilo que publica se niega en una sesión desatendida y no 
 
 test("el parte dice los despertares con su motivo y resultado, lo que hizo cada sesión desatendida y el estado del periodo; next lo nombra una vez al propietario (A1)", async (t) => {
   const { absenceReport } = await import("#agents/relay");
-  const { nextAction } = await import("#work/next");
+  const { applyNextEffects, nextAction, nextDecision } = await import("#work/next");
+  // Lo que hace nilo next (V1, 22.4.1): entrega la decisión y después aplica sus efectos.
+  const deliver = async (options, consumer = {}) => { const { payload, effects } = await nextDecision(options); await applyNextEffects(options.project, effects, consumer); return payload; };
   const { startAgentSession } = await import("#agents/agents");
   const data = await setup(t);
   const previous = process.env.NILO_HOME;
@@ -291,13 +293,15 @@ test("el parte dice los despertares con su motivo y resultado, lo que hizo cada 
   assert.equal(done.last_message, "salida de claude");
   // El contexto de la sesión del propietario lo nombra una vez; una sesión desatendida no lo consume.
   await sessionHook({ project: data.root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "S-auto" }, env: { ...data.env, NILO_UNATTENDED: "una-abc123-0a1b2c" } });
-  assert.equal(Object.hasOwn(await nextAction({ project: data.root, sessionId: "S-auto" }), "unattended_finished"), false);
+  assert.equal(Object.hasOwn(await deliver({ project: data.root, sessionId: "S-auto" }, { unattended: true }), "unattended_finished"), false);
   await startAgentSession({ project: data.root, provider: "claude", sessionId: "S-owner" });
-  const first = await nextAction({ project: data.root, sessionId: "S-owner" });
+  // Leer la decisión (la vista, wake) no lo consume: llega a quien lo entrega.
+  assert.equal((await nextAction({ project: data.root, sessionId: "S-owner" })).unattended_finished.sessions.length, 1);
+  const first = await deliver({ project: data.root, sessionId: "S-owner" });
   assert.deepEqual(first.unattended_finished.sessions.map((entry) => [entry.session_id, entry.status]), [[sessionId, "COMPLETED"]]);
   assert.equal(first.unattended_finished.window.state, "active");
   assert.equal(first.unattended_finished.command, "nilo report");
-  assert.equal(Object.hasOwn(await nextAction({ project: data.root, sessionId: "S-owner" }), "unattended_finished"), false, "una vez");
+  assert.equal(Object.hasOwn(await deliver({ project: data.root, sessionId: "S-owner" }), "unattended_finished"), false, "una vez");
   // Apagada, el parte lo dice.
   await deactivateAutonomy({ env: data.env });
   assert.equal((await absenceReport({ project: data.root })).autonomy.window.state, "closed");

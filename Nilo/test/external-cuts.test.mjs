@@ -155,8 +155,13 @@ test("5: sin alternativa y no required, el rol sigue sin el insumo y Nilo regist
   await data.consent("codex", DENY);
   const without = await data.step();
   assert.equal(without.state, "without");
+  // Leer la decisión no registra nada (V1, 22.4.1): seguir sin el insumo es un estado derivado.
+  assert.match((await nextAction({ project: data.root, sessionId: "S-claude" })).next.command, new RegExp(`--id ${data.unit} .*--role ui-ux`));
+  assert.equal(((await getWorkItem(data.root, data.unit)).item.decisions ?? []).length, 0, "la decisión sola no escribe");
+  const { applyNextEffects, nextDecision } = await import("#work/next");
   for (let turn = 0; turn < 2; turn += 1) {
-    const payload = await nextAction({ project: data.root, sessionId: "S-claude" });
+    const { payload, effects } = await nextDecision({ project: data.root, sessionId: "S-claude" });
+    await applyNextEffects(data.root, effects);
     assert.match(payload.next.command, new RegExp(`--id ${data.unit} .*--role ui-ux`), "se delega el rol sin el insumo");
   }
   const { decisions } = (await getWorkItem(data.root, data.unit)).item;
