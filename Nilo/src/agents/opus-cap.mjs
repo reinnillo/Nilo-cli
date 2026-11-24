@@ -1,7 +1,7 @@
 import { readHarnessConfig } from "#install/install";
 import { listClaims } from "#work/claims";
 import { listDelegations } from "#agents/delegation-store";
-import { PROVIDER_MODEL_TIERS, providerRoleProfile } from "#agents/roles";
+import { modelClass, providerRoleProfile } from "#agents/roles";
 
 /**
  * Tope de subagentes Opus vivos a la vez (A3, 20.1.0), en un solo sitio: lo
@@ -12,14 +12,15 @@ import { PROVIDER_MODEL_TIERS, providerRoleProfile } from "#agents/roles";
  * Una delegación está viva mientras su subagente tiene un claim vigente: el
  * claim vence, así que un subagente colgado no retiene el tope para siempre.
  * Cuenta el modelo pesado de cada proveedor (Opus en Claude), no el rol: una
- * bajada por riesgo (A1) deja de contar.
+ * bajada por riesgo (A1) deja de contar. Qué modelo es pesado lo declara su
+ * clase en el catálogo (L1, 22.4.1); uno fuera del catálogo no cuenta.
  */
 
 export const DEFAULT_MAX_PARALLEL_OPUS = 4;
 
-/** ¿Es `model` el modelo pesado de `provider`? */
+/** ¿Es `model` de clase pesada en `provider`? */
 export function heavyModel(provider, model) {
-  return Boolean(model) && Object.hasOwn(PROVIDER_MODEL_TIERS, provider) && model === PROVIDER_MODEL_TIERS[provider].standard.model;
+  return modelClass(provider, model) === "heavy";
 }
 
 /** ¿Lanzaría `role` con `risk` el modelo pesado? */

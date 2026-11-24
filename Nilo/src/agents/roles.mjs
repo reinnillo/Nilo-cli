@@ -208,6 +208,26 @@ export const BASIC_ROLE_MODELS = Object.freeze({
     "ui-ux": Object.freeze({ model: "gpt-5.6-terra", thinking: "medium" }) }),
 });
 
+/**
+ * La clase de cada modelo de cada proveedor (L1, 22.4.1): `heavy` el que cuenta
+ * para el tope de subagentes pesados vivos, `light` el que no. Es una propiedad
+ * declarada del modelo, no «el modelo del tier standard»: esa regla deja de
+ * valer en cuanto la matriz no cabe en tiers. Lleva también los ids que ya
+ * están en delegaciones guardadas de matrices anteriores (`haiku`,
+ * `gpt-5.6-luna`). Un modelo fuera de aquí, o heredado (`null`), es `unknown`.
+ */
+export const PROVIDER_MODEL_CLASSES = Object.freeze({
+  claude: Object.freeze({ opus: "heavy", sonnet: "light", haiku: "light" }),
+  codex: Object.freeze({ "gpt-5.6-sol": "heavy", "gpt-5.6-terra": "light", "gpt-5.6-luna": "light" }),
+});
+
+/** La clase de `model` en `provider`: `heavy`, `light` o `unknown`. */
+export function modelClass(provider, model) {
+  if (!model || !Object.hasOwn(PROVIDER_MODEL_CLASSES, provider)) return "unknown";
+  const classes = PROVIDER_MODEL_CLASSES[provider];
+  return Object.hasOwn(classes, model) ? classes[model] : "unknown";
+}
+
 // Bundled profiles are presets, not an allow-list of supported providers.
 export function assertProviderId(provider) {
   if (typeof provider !== "string" || !/^[a-z][a-z0-9._-]{0,63}$/.test(provider)) {
