@@ -11,7 +11,7 @@ import { externalInvocation, runExternalAgent } from "#agents/external-agents";
 import { externalNeedStep, unitRunsStep } from "#agents/external-need";
 import { readExternalRun, writeExternalRun } from "#agents/external-runs";
 import { providerStatePath } from "#agents/external-providers";
-import { AUTHORIZE, DENY, answerQuestions, ensureExternalConsent } from "#work/human-gate";
+import { AUTHORIZE, DENY, addQuestions, answerQuestions, externalConsentKey } from "#work/human-gate";
 import { addWorkItemFromSpec, getWorkItem } from "#work/work-items";
 import { nextAction } from "#work/next";
 import { asExistingInstallation } from "./support/planning.mjs";
@@ -36,10 +36,12 @@ async function project(t, needs = IMAGE) {
     placement: { initiative: "portada", initiative_purpose: "Dar a la pantalla de inicio su imagen", initiative_release: "La pantalla de inicio con su portada",
       phase: { title: "Diseño de la portada", kind: "diseno", deliverable: "La portada diseñada", exit_criteria: "Sus units terminan en DONE" },
       block: { title: "Imagen de portada", scope: ["docs/**"] } } } })).id;
+  // La decisión permanente del propietario concede el permiso (E3, 22.5.0); un «no» es el que dio antes en la initiative, y se respeta.
   const consent = async (provider, choice = AUTHORIZE) => {
-    const { added, verdict } = await ensureExternalConsent(root, "portada", { provider, name: provider });
-    const id = added?.id ?? verdict.pending[0]?.id;
-    if (id) await answerQuestions(root, "portada", [{ question_id: id, choice }]);
+    if (choice === AUTHORIZE) return;
+    const gate = await addQuestions(root, "portada", [{ kind: "authorization", key: externalConsentKey(provider), retains: false, header: `Usar ${provider}`,
+      question: `¿Autorizas que en esta iniciativa se use tu cuenta de ${provider}?` }], { source: "nilo", openedBy: { role: "nilo", agent_id: "nilo" } });
+    await answerQuestions(root, "portada", [{ question_id: gate.questions.at(-1).id, choice }]);
   };
   let sequence = 0;
   /** Un run de la unit con su final, sin lanzar nada: los minutos dicen cuánto hace que empezó. */
@@ -109,7 +111,7 @@ test("la reanudación continúa la sesión del proveedor en el mismo out/, y un 
   assert.match(JSON.parse(await readFile(data.log("codex"), "utf8")).stdin, new RegExp(`Intentos anteriores dejaron estos borradores.*${out}/boceto.png`));
 });
 
-test("3: con el que toca en pausa, sin permiso o ausente, se propone otro que tenga la capacidad, pidiendo su permiso si falta", async (t) => {
+test("3: con el que toca en pausa, sin permiso o ausente, se propone otro que tenga la capacidad, sin preguntar (E3, 22.5.0)", async (t) => {
   const data = await project(t, REVIEW);
   // Sin proveedor de sesión conocido, code-review la tienen Claude y Codex.
   await data.consent("claude");
@@ -119,12 +121,10 @@ test("3: con el que toca en pausa, sin permiso o ausente, se propone otro que te
   assert.equal(alternative.state, "alternative");
   assert.equal(alternative.provider, "codex");
   assert.match(alternative.step.command, /--provider codex/);
-  assert.match(alternative.step.why, /primera vez Nilo pide el permiso de Codex/);
+  assert.doesNotMatch(alternative.step.why, /pide el permiso/);
   assert.match(alternative.why, /Claude está en pausa.*Codex también tiene code-review/);
-  // Su permiso pendiente retiene la unit; denegado, ya no es alternativa.
-  await ensureExternalConsent(data.root, "portada", { provider: "codex", name: "Codex" });
-  assert.equal((await data.step(null)).state, "consent");
-  await answerQuestions(data.root, "portada", [{ question_id: "Q-002", choice: DENY }]);
+  // Con un «no» previo del propietario en la initiative, ya no es alternativa.
+  await data.consent("codex", DENY);
   const waiting = await data.step(null);
   assert.equal(waiting.state, "wait");
   assert.match(waiting.why, /Codex no tiene permiso/);

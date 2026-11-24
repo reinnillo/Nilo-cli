@@ -41,8 +41,7 @@ async function project(t, { withNeed = true } = {}) {
   const plain = (await addWorkItemFromSpec({ project: root, sessionId: "S-claude", spec: spec("La guía de estilo de la pantalla de inicio") })).id;
   const need = withNeed ? (await addWorkItemFromSpec({ project: root, sessionId: "S-claude",
     spec: spec("Los recursos visuales de la pantalla de inicio", IMAGE, { initiative: "portada", phase: "P-000", block: "B-000" }) })).id : null;
-  const { added } = await ensureExternalConsent(root, "portada", { provider: "codex", name: "Codex" });
-  await answerQuestions(root, "portada", [{ question_id: added.id, choice: AUTHORIZE }]);
+  // El permiso por initiative lo cubre la decisión permanente del propietario (E3, 22.5.0): no hay pregunta que contestar.
   return { root, plain, need, step: () => nextAction({ project: root, sessionId: "S-claude" }), ...(await fakeClis(directory, ["codex"])) };
 }
 

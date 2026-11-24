@@ -80,10 +80,7 @@ async function consented(t) {
   await addAuthorizedWorkItem({ project: root, id: "UNIT-UI", goal: "Pantalla de inicio con su imagen", risk: "medium",
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
   for (const provider of ["codex", "claude"]) await startAgentSession({ project: root, provider, sessionId: `S-${provider}` });
-  for (const [index, provider] of ["codex", "claude"].entries()) {
-    await requireExternalConsent(root, "fixture", { provider, name: EXTERNAL_AGENTS[provider].name }).catch(() => {});
-    await answerQuestions(root, "fixture", [{ question_id: `Q-00${index + 1}`, choice: AUTHORIZE }]);
-  }
+  // El permiso por initiative lo cubre la decisión permanente del propietario (E3, 22.5.0): no hay pregunta que contestar.
   return { root, ...(await fakeClis(directory, ["codex", "claude"])) };
 }
 

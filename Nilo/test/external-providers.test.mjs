@@ -29,8 +29,7 @@ async function project(t) {
   await addAuthorizedWorkItem({ project: root, id: "UNIT-UI", goal: "Pantalla de inicio con su imagen", risk: "medium",
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
   await startAgentSession({ project: root, provider: "claude", sessionId: "S-claude" });
-  await requireExternalConsent(root, "fixture", { provider: "codex", name: "Codex" }).catch(() => {});
-  await answerQuestions(root, "fixture", [{ question_id: "Q-001", choice: AUTHORIZE }]);
+  // El permiso por initiative lo cubre la decisión permanente del propietario (E3, 22.5.0): no hay pregunta que contestar.
   const clis = await fakeClis(directory, ["codex", "claude"]);
   const run = (env = {}) => runExternalAgent({ project: root, sessionId: "S-claude", initiative: "fixture", provider: "codex", task: TASK, env: { ...clis.env, ...env } });
   const runs = async () => ((await exists(join(root, ".Nilo", "runtime", "external"))) ? (await readdir(join(root, ".Nilo", "runtime", "external"))).filter((name) => name.startsWith("ext-")) : []);

@@ -43,19 +43,18 @@ async function project(t) {
   return { root, units, broken, run, ...clis };
 }
 
-test("sin la autorización no hay run sin aislamiento: Nilo la pide en palabras corrientes, junto con el permiso, y otra initiative la vuelve a pedir", async (t) => {
+test("sin la autorización no hay run sin aislamiento: Nilo la pide en palabras corrientes y otra initiative la vuelve a pedir; el permiso del proveedor lo cubre la decisión permanente (E3, 22.5.0)", async (t) => {
   const data = await project(t);
-  await assert.rejects(data.run("portada"), /EXTERNAL-CONFINEMENT-UNAVAILABLE: .*Human-Gate \(Q-001, Q-002\)/s);
+  await assert.rejects(data.run("portada"), /EXTERNAL-CONFINEMENT-UNAVAILABLE: .*Human-Gate \(Q-001\)/s);
   assert.deepEqual(await listExternalRuns(data.root), []);
-  const [unconfined, consent] = (await readHumanGate(data.root, "portada")).questions;
+  const [unconfined, ...others] = (await readHumanGate(data.root, "portada")).questions;
   assert.equal(unconfined.key, "external-agent-unconfined:codex");
   assert.equal(unconfined.retains, false);
-  assert.equal(consent.key, "external-agent:codex");
+  assert.deepEqual(others, [], "el permiso del proveedor no se pregunta");
   // Lo que lee el propietario dice el riesgo y la otra salida, sin términos técnicos.
   assert.match(unconfined.question, /podría escribir en todo el proyecto y en el resto de la máquina.*quien administra la máquina.*\?$/);
   assert.deepEqual([unconfined.header, unconfined.question].flatMap(technicalFragments), []);
-  // Sólo con el permiso del proveedor no basta.
-  await answerQuestions(data.root, "portada", [{ question_id: "Q-002", choice: AUTHORIZE }]);
+  // Sólo con la decisión permanente del proveedor no basta: falta la de correr sin aislamiento.
   await assert.rejects(data.run("portada"), /EXTERNAL-CONFINEMENT-UNAVAILABLE: .*Human-Gate \(Q-001\)/s);
 
   // Concedida, la invocación y el registro lo declaran, y la instrucción le pone el límite.
@@ -72,18 +71,18 @@ test("sin la autorización no hay run sin aislamiento: Nilo la pide en palabras 
   assert.equal(record.unconfined.question_id, "Q-001");
 
   // Vale sólo en su initiative: otra la vuelve a pedir.
-  await assert.rejects(data.run("logo"), /EXTERNAL-CONFINEMENT-UNAVAILABLE: .*Human-Gate \(Q-001, Q-002\)/s);
+  await assert.rejects(data.run("logo"), /EXTERNAL-CONFINEMENT-UNAVAILABLE: .*Human-Gate \(Q-001\)/s);
   assert.equal((await readHumanGate(data.root, "logo")).questions[0].key, "external-agent-unconfined:codex");
-  // Con el sandbox sano no se pide nada de esto.
+  // Con el sandbox sano no se pide nada de esto: corre aislado.
   assert.equal((await runExternalAgent({ project: data.root, sessionId: "S-claude", id: data.units.logo, provider: "codex",
-    env: { ...data.env, FAKE_CLI_WRITE: "imagen.png" } }).catch((error) => error.message)).match(/EXTERNAL-CONSENT-PENDING/) !== null, true);
-  assert.equal((await readHumanGate(data.root, "logo")).questions.length, 2, "ninguna pregunta nueva");
+    env: { ...data.env, FAKE_CLI_WRITE: "imagen.png" } })).status, "COMPLETED");
+  assert.equal((await readHumanGate(data.root, "logo")).questions.length, 1, "ninguna pregunta nueva");
 });
 
 test("denegada, el proveedor no se usa sin aislamiento en esa initiative, y next no lo propone hasta que se vuelva a observar el aislamiento", async (t) => {
   const data = await project(t);
   await assert.rejects(data.run("portada"), /EXTERNAL-CONFINEMENT-UNAVAILABLE/);
-  await answerQuestions(data.root, "portada", [{ question_id: "Q-001", choice: DENY }, { question_id: "Q-002", choice: AUTHORIZE }]);
+  await answerQuestions(data.root, "portada", [{ question_id: "Q-001", choice: DENY }]);
   // Lo que significa denegar (#98): no sin aislamiento; con el aislamiento arreglado y observado, sí.
   await assert.rejects(data.run("portada"), /no autorizó correr sin aislamiento \(Q-001\): Codex no se usa sin él en portada.*nilo external:list/s);
   const step = await externalNeedStep(data.root, { item: { id: data.units.portada, status: "READY", needs_external: IMAGE }, initiative: "portada",
@@ -110,7 +109,7 @@ test("con un arreglo de la máquina conocido, Nilo lo propone primero: el rechaz
   assert.deepEqual([unconfined.header, unconfined.question].flatMap(technicalFragments), []);
 
   // Denegada: espera al arreglo, en external:run y en next, con el paso de volver a observar.
-  await answerQuestions(data.root, "portada", [{ question_id: "Q-001", choice: DENY }, { question_id: "Q-002", choice: AUTHORIZE }]);
+  await answerQuestions(data.root, "portada", [{ question_id: "Q-001", choice: DENY }]);
   await assert.rejects(data.run("portada", {}, host), /Codex no se usa sin él en portada; espera al arreglo de la máquina que Nilo dejó preparado en .*apparmor-bwrap: cuando quien administra la máquina lo aplique, nilo external:list lo vuelve a observar/s);
   const item = { id: data.units.portada, status: "READY", needs_external: IMAGE };
   const step = await externalNeedStep(data.root, { item, initiative: "portada", sessionProvider: "claude", sessionId: "S-claude" });
@@ -122,21 +121,21 @@ test("con un arreglo de la máquina conocido, Nilo lo propone primero: el rechaz
     env: { ...data.env, FAKE_CLI_WRITE: "imagen.png" }, host: ubuntu(0) });
   assert.equal(result.status, "COMPLETED");
   assert.equal(result.confinement, "enforced");
-  assert.equal((await readHumanGate(data.root, "portada")).questions.length, 2);
+  assert.equal((await readHumanGate(data.root, "portada")).questions.length, 1);
   assert.equal(await externalNeedStep(data.root, { item, initiative: "portada", sessionProvider: "claude", sessionId: "S-claude" }), null, "con el run completado, se delega el rol");
 });
 
-test("al planificar, si el sandbox del proveedor elegido no arranca, la autorización va en el mismo lote que su permiso", async (t) => {
+test("al planificar, si el sandbox del proveedor elegido no arranca, se pide la autorización de correr sin él; el permiso del proveedor ya está (E3, 22.5.0)", async (t) => {
   const data = await project(t);
   const planned = await planExternalNeed({ project: data.root, unit: data.units.portada, sessionId: "S-claude", env: data.broken });
   assert.equal(planned.provider, "codex");
   assert.deepEqual(planned.unconfined, { state: "pending", question_id: "Q-001" });
-  assert.deepEqual(planned.consent, { state: "pending", question_id: "Q-002" });
-  assert.equal(planned.asked, "Q-001, Q-002");
-  // next retiene la unit por las dos preguntas.
+  assert.deepEqual(planned.consent, { state: "granted", decision: "owner-decision" });
+  assert.equal(planned.asked, "Q-001");
+  // next retiene la unit por esa pregunta.
   const step = await externalNeedStep(data.root, { item: { id: data.units.portada, status: "READY", needs_external: IMAGE }, initiative: "portada",
     sessionProvider: "claude", sessionId: "S-claude" });
-  assert.deepEqual([step.state, step.questions], ["consent", ["Q-001", "Q-002"]]);
+  assert.deepEqual([step.state, step.questions], ["consent", ["Q-001"]]);
 });
 
 test("reanudar sin aislamiento usa el mismo modo, y una CLI sin modo sin aislamiento no lo inventa", async (t) => {
@@ -149,7 +148,7 @@ test("reanudar sin aislamiento usa el mismo modo, y una CLI sin modo sin aislami
   assert.deepEqual(externalInvocation("codex", "write", { root: data.root, runDirectory }).args.slice(5, 7), ["--sandbox", "workspace-write"]);
   // Un run sin aislamiento cortado se reanuda: external:run vuelve a exigir la autorización, que sigue concedida.
   await assert.rejects(data.run("portada"), /EXTERNAL-CONFINEMENT-UNAVAILABLE/);
-  await answerQuestions(data.root, "portada", [{ question_id: "Q-001", choice: AUTHORIZE }, { question_id: "Q-002", choice: AUTHORIZE }]);
+  await answerQuestions(data.root, "portada", [{ question_id: "Q-001", choice: AUTHORIZE }]);
   const cut = { schema_version: "1.0.0", run_id: "ext-u2-abc123", provider: "codex", initiative_id: "portada", work_item_id: data.units.portada,
     capability: "image-generation", access: "write", status: "INTERRUPTED", started_at: new Date().toISOString(), produced: [],
     provider_session: "0199cccc-1111-7222-8333-444455556666", out: ".Nilo/runtime/external/ext-u2-abc123/out", confinement: "none" };

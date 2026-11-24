@@ -178,6 +178,8 @@ export async function externalRunSummary(root, run, { now = Date.now() } = {}) {
   const live = run.status === "RUNNING";
   return Object.fromEntries(Object.entries({
     run: run.run_id, unit: run.work_item_id ?? null, initiative: run.initiative_id ?? null, provider: run.provider, status: run.status,
+    // Qué agente es (E3, 22.5.0): el rol que ejecuta la otra CLI y su delegación, o nada si es un run de capacidad.
+    role: run.role_run?.role ?? null, agent_id: run.role_run?.agent_id ?? null, delegation: run.role_run?.delegation_id ?? null,
     started_at: run.started_at ?? null, finished_at: run.finished_at ?? null,
     heartbeat_age_s: live ? seconds(run.heartbeat_at ?? run.started_at, now) : null,
     elapsed_s: seconds(run.started_at, live ? now : Date.parse(run.finished_at ?? "") || now),

@@ -523,7 +523,8 @@ export async function planExternalNeed({ project = ".", unit, sessionId, env = p
 /** Un veredicto de autorización como lo lee el orchestrator: estado y la pregunta que lo dice. */
 function verdictState(verdict) {
   const question = verdict.question ?? verdict.pending[0] ?? null;
-  return { state: verdict.state === "missing" ? "not_asked" : verdict.state, ...(question ? { question_id: question.id } : {}) };
+  return { state: verdict.state === "missing" ? "not_asked" : verdict.state, ...(question ? { question_id: question.id } : {}),
+    ...(verdict.decision && !question ? { decision: verdict.decision.source } : {}) };
 }
 
 /** El permiso de un proveedor en un gate: sin pedir, pendiente, concedido o denegado. */
@@ -596,7 +597,7 @@ function confinementUnavailable(agent, check, { initiative = null, verdict = nul
   }
   const pending = asked.length ? asked : verdict.pending.map((question) => question.id);
   return new Error(`${head}Correr sin aislamiento sólo vale con la autorización del propietario para ${initiative}: Nilo la espera en su Human-Gate (${pending.join(", ")}), `
-    + `junto con el permiso de usar ${agent.name}; no se creó ningún run. Pregúntala ahora: nilo human-gate:list --initiative ${initiative}. ${admin}`);
+    + `no se creó ningún run. Pregúntala ahora: nilo human-gate:list --initiative ${initiative}. ${admin}`);
 }
 
 /** Por qué no entregó un run, en palabras del orchestrator; null si entregó. */
@@ -716,7 +717,7 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
   const observed = await observeProvider(root, provider, { env, host });
   if (!observed.installed) throw new Error(`EXTERNAL-AGENT-UNAVAILABLE: ${agent.name} no está disponible en esta máquina (${observed.reason}); no se creó ningún run`);
   // Un límite que la CLI debía garantizar y no se pudo observar no se cambia por correr sin él (#97), salvo que el
-  // propietario lo autorice para esta initiative (K5, 21.3.0). Se pregunta junto con el permiso del proveedor: un solo lote.
+  // propietario lo autorice para esta initiative (K5, 21.3.0). El permiso del proveedor lo cubre su decisión permanente (E3, 22.5.0).
   let unconfined = null;
   if (agent.access[access].confinement === "enforced" && observed.confinement[access] !== "enforced") {
     if (!agent.unconfined) throw confinementUnavailable(agent, observed.confinement_check);
@@ -740,7 +741,7 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
     schema_version: "1.0.0", run_id: runId, session_id: session.session_id, session_provider: session.provider,
     initiative_id: initiative, ...(unit ? { work_item_id: unit.id, ...(unit.need ? { capability: unit.need.capability } : {}) } : {}), provider,
     account: await providerAccount(root, provider), cli_version: observed.version, verified_with: agent.verified,
-    access, confinement: invocation.confinement, consent: { question_id: consent.question_id, answered_at: consent.answered_at }, ...(unconfined ? { unconfined } : {}),
+    access, confinement: invocation.confinement, consent: { question_id: consent.question_id, answered_at: consent.answered_at, ...(consent.decision ? { decision: consent.decision } : {}) }, ...(unconfined ? { unconfined } : {}),
     ...(previous ? { resumed_from: previous.run_id } : {}), out: relativeToRoot(root, invocation.output), ...(invocation.providerSession ? { provider_session: invocation.providerSession } : {}),
     command: [invocation.command, ...invocation.args], cwd: relativeToRoot(root, invocation.cwd) || ".", timeout_minutes: limit,
     task: text, status: "RUNNING", started_at: new Date().toISOString(),

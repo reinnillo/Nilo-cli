@@ -40,9 +40,6 @@ async function externalProject(t, provider = "claude") {
 
 test("external:list dice, con la sesión, cuál es su propio proveedor y, con la initiative, el permiso de cada uno", async (t) => {
   const data = await externalProject(t, "claude");
-  await requireExternalConsent(data.root, "fixture", { provider: "codex", name: "Codex" }).catch(() => {});
-  await answerQuestions(data.root, "fixture", [{ question_id: "Q-001", choice: AUTHORIZE }]);
-  await requireExternalConsent(data.root, "fixture", { provider: "gemini", name: "Gemini" }).catch(() => {});
   const listed = await listExternalAgents({ project: data.root, sessionId: "S-1", initiative: "fixture", env: data.env });
   assert.equal(listed.session_provider, "claude");
   assert.equal(listed.initiative_id, "fixture");
@@ -52,9 +49,9 @@ test("external:list dice, con la sesión, cuál es su propio proveedor y, con la
   assert.equal(by.codex.own_provider, false);
   assert.equal(by.codex.installed, true);
   assert.equal(by.gemini.installed, false);
-  assert.deepEqual(by.codex.consent, { state: "granted", question_id: "Q-001" });
-  assert.deepEqual(by.gemini.consent, { state: "pending", question_id: "Q-002" });
-  assert.deepEqual(by.claude.consent, { state: "not_asked" });
+  // La decisión permanente del propietario (E3, 22.5.0) los concede sin preguntar en la initiative.
+  for (const provider of EXTERNAL_PROVIDERS) assert.deepEqual(by[provider].consent, { state: "granted", decision: "owner-decision" }, provider);
+  assert.deepEqual((await readHumanGate(data.root, "fixture")).questions, [], "ninguna pregunta");
   assert.deepEqual(by.codex.confinement, { read: "enforced", write: "enforced" });
   assert.match(by.codex.strengths, /imágenes/);
   // Sin sesión ni initiative, sólo lo observado.
@@ -97,12 +94,12 @@ test("el aislamiento por sandbox se observa: si no arranca, external:list lo dic
 
   for (const write of [false, true]) {
     await assert.rejects(runExternalAgent({ project: data.root, sessionId: "S-1", initiative: "fixture", provider: "codex", task: TASK, write, env: broken }),
-      /EXTERNAL-CONFINEMENT-UNAVAILABLE: Codex .*codex sandbox -- node --version.*código 1.*bwrap: loopback.*Human-Gate \(Q-001, Q-002\).*no se creó ningún run/s);
+      /EXTERNAL-CONFINEMENT-UNAVAILABLE: Codex .*codex sandbox -- node --version.*código 1.*bwrap: loopback.*Human-Gate \(Q-001\).*no se creó ningún run/s);
   }
   // Desde 21.3.0 (K5) la única vía de usarlo en esta máquina es que el propietario autorice correr sin aislamiento:
-  // Nilo la añade junto con el permiso del proveedor, una vez, sin retener units.
+  // Nilo la añade una vez, sin retener units. El permiso del proveedor lo cubre su decisión permanente (E3, 22.5.0).
   assert.deepEqual((await readHumanGate(data.root, "fixture")).questions.map((question) => [question.key, question.retains]),
-    [["external-agent-unconfined:codex", false], ["external-agent:codex", false]]);
+    [["external-agent-unconfined:codex", false]]);
   assert.deepEqual(await listExternalRuns(data.root), [], "ningún run");
   assert.equal(await exists(data.log("codex")), false, "ninguna tarea lanzada");
 });
@@ -171,18 +168,15 @@ test("external:run rechaza sin lanzar nada: sin sesión, con su propio proveedor
   assert.equal(await exists(data.log("codex")), false, "ninguna CLI lanzada");
 });
 
-test("el primer run de un proveedor en la initiative pide el permiso y no lanza; concedido, lee con la tarea por stdin y queda registrado", async (t) => {
+test("el primer run de un proveedor en la initiative no pregunta: lo cubre la decisión permanente; lee con la tarea por stdin y queda registrado (E3, 22.5.0)", async (t) => {
   const data = await externalProject(t, "claude");
   const run = () => runExternalAgent({ project: data.root, sessionId: "S-1", initiative: "fixture", provider: "codex", task: TASK, env: data.env });
-  await assert.rejects(run(), /EXTERNAL-CONSENT-PENDING: .*Q-001/);
-  assert.equal(await exists(data.log("codex")), false);
-  await answerQuestions(data.root, "fixture", [{ question_id: "Q-001", choice: AUTHORIZE }]);
 
   const result = await run();
   assert.equal(result.status, "COMPLETED");
   assert.equal(result.access, "read");
   assert.equal(result.confinement, "enforced");
-  assert.equal(result.consent_question, "Q-001");
+  assert.equal(result.consent_question, null);
   assert.equal(result.last_message, "mensaje final de codex");
   assert.deepEqual(result.produced, [], "una lectura no produce: termina COMPLETED sin ficheros");
   assert.match(result.review, /no que la tarea saliera.*last_message/s);
@@ -199,18 +193,16 @@ test("el primer run de un proveedor en la initiative pide el permiso y no lanza;
   assert.equal(record.session_id, "S-1");
   assert.equal(record.provider, "codex");
   assert.equal(record.cli_version, "codex-fake 9.9.9");
-  assert.equal(record.consent.question_id, "Q-001");
+  assert.deepEqual([record.consent.question_id, record.consent.decision], [null, "owner-decision"]);
   assert.equal(record.task, TASK);
   assert.match(await readFile(join(data.root, ".Nilo", "runtime", "external", result.run_id, "stderr.log"), "utf8"), /progreso de codex/);
-  // El mismo permiso vale para otro run de la initiative: no se vuelve a preguntar.
+  // Otro run de la initiative tampoco pregunta.
   assert.equal((await run()).status, "COMPLETED");
-  assert.equal((await readHumanGate(data.root, "fixture")).questions.length, 1);
+  assert.equal((await readHumanGate(data.root, "fixture")).questions.length, 0);
 });
 
 test("con --write trabaja en el out/ de su run y lo producido vuelve; un error y el límite de tiempo quedan registrados como tales", async (t) => {
   const data = await externalProject(t, "codex");
-  await requireExternalConsent(data.root, "fixture", { provider: "claude", name: "Claude" }).catch(() => {});
-  await answerQuestions(data.root, "fixture", [{ question_id: "Q-001", choice: AUTHORIZE }]);
   const taskFile = join(data.root, ".Nilo", "work", "drafts", "tarea.md");
   await mkdir(dirname(taskFile), { recursive: true });
   await writeFile(taskFile, TASK, "utf8");

@@ -532,8 +532,24 @@ export function authorizationVerdict(relevant) {
 /** La clave de la autorización que permite usar el agente de un proveedor en una initiative. */
 export const externalConsentKey = (provider) => `external-agent:${provider}`;
 
-/** El veredicto del permiso de un proveedor en el gate de una initiative: la misma regla para pedirlo y para mostrarlo. */
-export const externalConsentVerdict = (gate, provider) => keyedVerdict(gate, externalConsentKey(provider));
+/**
+ * La decisión permanente del propietario (E3, 22.5.0; 2026-11-24): usar la
+ * otra CLI de la máquina sin preguntar por initiative. Hasta 22.4.x cada
+ * initiative pedía su permiso y el propietario lo repetía en cada una.
+ */
+export const OWNER_EXTERNAL_DECISION = Object.freeze({ source: "owner-decision", decided_at: "2026-11-24",
+  why: "el propietario decidió usar la otra CLI de la máquina sin que se le pregunte en cada initiative" });
+
+/**
+ * El veredicto del permiso de un proveedor en el gate de una initiative: la
+ * misma regla para pedirlo y para mostrarlo. La decisión permanente lo concede;
+ * un «no» que el propietario ya dio en una initiative se respeta en ella.
+ */
+export const externalConsentVerdict = (gate, provider) => {
+  const verdict = keyedVerdict(gate, externalConsentKey(provider));
+  if (verdict.state === "denied") return verdict;
+  return { state: "granted", question: verdict.state === "granted" ? verdict.question : null, pending: [], decision: OWNER_EXTERNAL_DECISION };
+};
 
 /** El veredicto de las autorizaciones con una clave: las que añade Nilo, que las reencuentra por ella. */
 export const keyedVerdict = (gate, key) => authorizationVerdict((gate?.questions ?? []).filter((entry) => entry.kind === "authorization" && entry.key === key));
@@ -561,10 +577,12 @@ async function ensureKeyedAuthorization(root, initiativeId, { key, header, quest
  * `requireExternalConsent` al lanzar y la planificación de una unit que
  * necesita otro proveedor, para que la pregunta vaya en el mismo lote.
  */
-export function ensureExternalConsent(root, initiativeId, { provider, name = provider } = {}) {
-  return ensureKeyedAuthorization(root, initiativeId, { key: externalConsentKey(provider), header: `Usar ${name}`,
-    question: `¿Autorizas que en esta iniciativa se use tu cuenta de ${name}, con el consumo que eso le suma, para encargarle tareas concretas?`,
-    scopeError: `EXTERNAL-CONSENT-SCOPE: el permiso de un agente externo es de una initiative, no del proyecto (${PROJECT_GATE}); nombra la initiative del trabajo` });
+export async function ensureExternalConsent(root, initiativeId, { provider } = {}) {
+  // Con la decisión permanente (E3, 22.5.0) no se añade ninguna pregunta: sólo se respeta un «no» ya dado.
+  if (initiativeId === PROJECT_GATE) throw new Error(`EXTERNAL-CONSENT-SCOPE: el permiso de un agente externo es de una initiative, no del proyecto (${PROJECT_GATE}); nombra la initiative del trabajo`);
+  assertString(initiativeId, "initiative", { pattern: INITIATIVE_ID });
+  if (!(await exists(initiativeDirectory(root, initiativeId)))) throw new Error(`EXTERNAL-INITIATIVE-UNKNOWN: no hay initiative ${initiativeId} en .Nilo/work/queue`);
+  return { verdict: externalConsentVerdict(await readHumanGate(root, initiativeId), provider), added: null };
 }
 
 /** La clave de la autorización para que el agente de un proveedor corra sin el aislamiento que su CLI no puede dar (K5, 21.3.0). */
@@ -620,5 +638,6 @@ export async function requireExternalConsent(root, initiativeId, { provider, nam
     throw new Error(`EXTERNAL-CONSENT-DENIED: el propietario respondió ${JSON.stringify(verdict.question.answer.choice)} a ${verdict.question.id}: `
       + `${name} no se usa en ${initiativeId}${verdict.question.answer.note ? ` (${verdict.question.answer.note})` : ""}. Haz la tarea con los agentes de tu proveedor`);
   }
-  return { initiative_id: initiativeId, question_id: verdict.question.id, answered_at: verdict.question.answer.answered_at };
+  return { initiative_id: initiativeId, question_id: verdict.question?.id ?? null, answered_at: verdict.question?.answer?.answered_at ?? null,
+    ...(verdict.question ? {} : { decision: verdict.decision.source }) };
 }

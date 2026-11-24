@@ -38,8 +38,7 @@ async function project(t) {
     placement: { initiative: "portada", initiative_purpose: "Dar a la pantalla de inicio su imagen", initiative_release: "La pantalla de inicio con su portada",
       phase: { title: "Diseño de la portada", kind: "diseno", deliverable: "La portada diseñada", exit_criteria: "Sus units terminan en DONE" },
       block: { title: "Imagen de portada", scope: ["docs/**"] } } } })).id;
-  await requireExternalConsent(root, "portada", { provider: "codex", name: "Codex" }).catch(() => {});
-  await answerQuestions(root, "portada", [{ question_id: "Q-001", choice: AUTHORIZE }]);
+  // El permiso por initiative lo cubre la decisión permanente del propietario (E3, 22.5.0): no hay pregunta que contestar.
   return { root, unit, ...(await fakeClis(directory, ["codex"])) };
 }
 

@@ -150,7 +150,7 @@ function usableStep(item, need, session, initiative, chosen, last) {
       command: `nilo external:run --session-id ${session} --id ${item.id} --provider ${chosen.provider}`,
       why: `${item.id} declara needs_external (${need.capability}: ${need.purpose}) y tu proveedor no la tiene${again}. Sin --task, la tarea es ese propósito; `
         + "el run queda ligado a la unit y el brief de su rol trae lo que produzca"
-        + (chosen.state === "ask" ? `. La primera vez Nilo pide el permiso de ${name} en ${initiative} y el run espera la respuesta` : "") } };
+        } };
 }
 
 /**

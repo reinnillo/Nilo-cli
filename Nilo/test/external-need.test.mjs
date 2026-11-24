@@ -94,7 +94,7 @@ test("needs_external se declara al crear la unit y se cambia o se quita con work
     reason: "Una capacidad que ningún proveedor tiene", ...identity }), /WORK-UPDATE-INVALID: .*needs_external/);
 });
 
-test("al planificar: la capacidad de la sesión no pide nada; la que no tiene pide una sola vez el permiso del primer proveedor instalado que la tiene", async (t) => {
+test("al planificar: la capacidad de la sesión no pide nada; la que no tiene elige el primer proveedor instalado que la tiene, sin preguntar (E3, 22.5.0)", async (t) => {
   const data = await project(t);
   const unit = (await addWorkItemFromSpec({ project: data.root, spec: designSpec(IMAGE), sessionId: "S-claude" })).id;
 
@@ -103,19 +103,13 @@ test("al planificar: la capacidad de la sesión no pide nada; la que no tiene pi
   assert.equal(covered.covered_by, "codex");
   assert.deepEqual((await readHumanGate(data.root, "portada")).questions, [], "no se pide nada");
 
-  // Claude no: Nilo elige Codex, que está instalado, y deja su permiso en el gate.
+  // Claude no: Nilo elige Codex, que está instalado; su permiso lo cubre la decisión permanente del propietario.
   const planned = await planExternalNeed({ project: data.root, unit, sessionId: "S-claude", env: data.env });
   assert.equal(planned.provider, "codex");
   assert.equal(planned.access, "write");
-  assert.deepEqual(planned.consent, { state: "pending", question_id: "Q-001" });
-  assert.equal(planned.asked, "Q-001");
-  const [question] = (await readHumanGate(data.root, "portada")).questions;
-  assert.equal(question.key, "external-agent:codex");
-  assert.equal(question.retains, false, "no retiene la unit: sólo el run");
-  // Otra vez, o para otra unit de la initiative: la misma pregunta, ninguna nueva.
-  const again = await planExternalNeed({ project: data.root, unit, sessionId: "S-claude", env: data.env });
-  assert.equal(again.asked, undefined);
-  assert.equal((await readHumanGate(data.root, "portada")).questions.length, 1);
+  assert.deepEqual(planned.consent, { state: "granted", decision: "owner-decision" });
+  assert.equal(planned.asked, undefined);
+  assert.deepEqual((await readHumanGate(data.root, "portada")).questions, [], "ninguna pregunta");
 
   // Sin sesión conocida se busca entre todos; sin ninguno instalado con la capacidad, lo dice y no pregunta.
   const reading = await updateWorkUnit({ project: data.root, id: unit, spec: { needs_external: { capability: "long-context", required: false,
@@ -125,7 +119,7 @@ test("al planificar: la capacidad de la sesión no pide nada; la que no tiene pi
   assert.equal(none.provider, null);
   assert.deepEqual(none.unavailable.map((entry) => entry.provider), ["gemini"]);
   assert.match(none.why, /Gemini.*seguirá sin el insumo/);
-  assert.equal((await readHumanGate(data.root, "portada")).questions.length, 1);
+  assert.equal((await readHumanGate(data.root, "portada")).questions.length, 0);
   // Una unit sin necesidad no planifica nada.
   await updateWorkUnit({ project: data.root, id: unit, spec: { needs_external: null }, reason: "Ya no necesita a otro proveedor", sessionId: "S-claude" });
   assert.equal(await planExternalNeed({ project: data.root, unit, sessionId: "S-claude", env: data.env }), null);
@@ -141,7 +135,7 @@ test("work:add por la CLI devuelve lo que la planificación hizo con la necesida
   assert.equal(run.status, 0, run.stderr);
   const printed = JSON.parse(run.stdout);
   assert.equal(printed.external_need.provider, "codex");
-  assert.equal(printed.external_need.consent.state, "pending");
+  assert.equal(printed.external_need.consent.state, "granted");
 });
 
 test("una unit del schema anterior no se lee hasta upgrade, que sólo le cambia la versión", async (t) => {
@@ -166,8 +160,6 @@ test("external:run --id liga el run a la unit: su initiative, su capacidad, su p
   const run = (extra) => runExternalAgent({ project: data.root, sessionId: "S-claude", id: unit, provider: "codex", env: { ...data.env, FAKE_CLI_WRITE: "portada.png" }, ...extra });
   await assert.rejects(run({ initiative: "otra" }), /EXTERNAL-INITIATIVE-MISMATCH: .*portada/);
   await assert.rejects(run({ provider: "gemini" }), /EXTERNAL-CAPABILITY-MISSING: .*image-generation.*Codex/);
-  await assert.rejects(run(), /EXTERNAL-CONSENT-PENDING: .*Q-001/);
-  await answerQuestions(data.root, "portada", [{ question_id: "Q-001", choice: AUTHORIZE }]);
   const result = await run();
   assert.equal(result.status, "COMPLETED");
   assert.equal(result.work_item_id, unit);
@@ -180,32 +172,22 @@ test("external:run --id liga el run a la unit: su initiative, su capacidad, su p
   assert.equal(record.capability, "image-generation");
 });
 
-test("next propone el run antes de delegar el rol, retiene sólo esa unit mientras su permiso espera, y tras el run delega con lo producido", async (t) => {
+test("next propone el run antes de delegar el rol, sin pedir permiso, y tras el run delega con lo producido (E3, 22.5.0)", async (t) => {
   const data = await project(t);
   const unit = (await addWorkItemFromSpec({ project: data.root, spec: designSpec(IMAGE), sessionId: "S-claude" })).id;
   const step = async () => nextAction({ project: data.root, sessionId: "S-claude" });
 
-  // Sin permiso todavía: el paso es el run, que lo pide la primera vez.
+  // El paso es el run: la decisión permanente del propietario cubre su permiso.
   let payload = await step();
   assert.equal(payload.next.command, `nilo external:run --session-id S-claude --id ${unit} --provider codex`);
-  assert.match(payload.next.why, /primera vez Nilo pide el permiso de Codex/);
+  assert.doesNotMatch(payload.next.why, /pide el permiso/);
   assert.equal(payload.next.guide, "external-agents");
   assert.deepEqual(payload.external_needs.map((entry) => [entry.unit, entry.state]), [[unit, "run"]]);
   assert.ok(!(payload.launch?.units ?? []).some((entry) => entry.unit === unit), "no se delega antes del insumo");
 
-  // Pedido el permiso: la unit queda retenida por esa pregunta; sin otro trabajo, el paso es preguntar.
-  await assert.rejects(runExternalAgent({ project: data.root, sessionId: "S-claude", id: unit, provider: "codex", env: data.env }), /EXTERNAL-CONSENT-PENDING/);
-  payload = await step();
-  assert.equal(payload.next.command, "nilo human-gate:list");
-  assert.deepEqual(payload.external_needs.map((entry) => [entry.state, entry.questions]), [["consent", ["Q-001"]]]);
-  // Con otra unit sin necesidad, el resto del flujo sigue: el paso es la otra.
+  // Hecho el run, se delega con lo producido.
   const other = (await addWorkItemFromSpec({ project: data.root, spec: { ...designSpec(), goal: "La guía de estilo de la pantalla de inicio",
     placement: { initiative: "portada", phase: "P-000", block: "B-000" } }, sessionId: "S-claude" })).id;
-  payload = await step();
-  assert.match(payload.next.command, new RegExp(`--id ${other} `));
-
-  // Concedido, el paso de la unit vuelve a ser el run; hecho, se delega con lo producido.
-  await answerQuestions(data.root, "portada", [{ question_id: "Q-001", choice: AUTHORIZE }]);
   await updateWorkUnit({ project: data.root, id: other, spec: { depends_on: [unit] }, reason: "La guía de estilo usa la imagen de portada", sessionId: "S-claude" });
   payload = await step();
   assert.equal(payload.next.command, `nilo external:run --session-id S-claude --id ${unit} --provider codex`);
@@ -220,8 +202,6 @@ test("next propone el run antes de delegar el rol, retiene sólo esa unit mientr
 test("el brief del rol trae los runs ligados, su estado y lo producido, con lo de un run fallido marcado partial", async (t) => {
   const data = await project(t);
   const unit = (await addWorkItemFromSpec({ project: data.root, spec: designSpec(IMAGE), sessionId: "S-claude" })).id;
-  await requireExternalConsent(data.root, "portada", { provider: "codex", name: "Codex" }).catch(() => {});
-  await answerQuestions(data.root, "portada", [{ question_id: "Q-001", choice: AUTHORIZE }]);
   const failed = await runExternalAgent({ project: data.root, sessionId: "S-claude", id: unit, provider: "codex",
     env: { ...data.env, FAKE_CLI_WRITE: "borrador.png", FAKE_CLI_EXIT: "1" } });
   const done = await runExternalAgent({ project: data.root, sessionId: "S-claude", id: unit, provider: "codex", env: { ...data.env, FAKE_CLI_WRITE: "portada.png" } });

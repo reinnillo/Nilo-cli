@@ -112,3 +112,27 @@ test("un run de rol cortado con su sesión del proveedor se reanuda en vez de re
   assert.equal(resumed.resumed_from, first.run_id);
   assert.equal(resumed.command[resumed.command.indexOf("--resume") + 1], first.provider_session);
 });
+
+test("con la otra CLI en pausa el rol va al subagente con el motivo en la delegación; sin pausa, la siguiente vuelve a ella; nunca una pregunta nueva (E3)", async (t) => {
+  const { recordProviderEnding } = await import("#agents/external-providers");
+  const { completeDelegation } = await import("#agents/delegation-store");
+  const { readHumanGate } = await import("#work/human-gate");
+  const { externalRunSummary } = await import("#agents/external-runs");
+  const data = await fixture(t);
+  const startRun = (root, delegation, options) => startRoleRun(root, delegation, { ...options, supervise: async () => {} });
+  await recordProviderEnding(data.root, { run_id: "ext-p-abc123", provider: "claude", status: "EXHAUSTED", resets_at: new Date(Date.now() + 3_600_000).toISOString() });
+  const paused = await createDelegation({ project: data.root, sessionId: data.session.session_id, id: "UNIT-ROL", role: "developer", agentId: "dev-sub",
+    mode: "background", objective: "Trabajar la unit mientras la otra CLI está en pausa.", startRun });
+  assert.deepEqual([paused.executor.provider, paused.executor.surface], ["codex", "subagent"]);
+  assert.match(paused.executor.why, /Claude está en pausa/);
+  assert.equal(paused.launch.tool, "collaboration.spawn_agent", "el subagente de la sesión principal");
+  await completeDelegation({ project: data.root, delegationId: paused.delegation_id, outcome: "FAILED", evidence: ["la prueba la cierra"] });
+
+  await recordProviderEnding(data.root, { run_id: "ext-q-abc123", provider: "claude", status: "COMPLETED" });
+  const back = await createDelegation({ project: data.root, sessionId: data.session.session_id, id: "UNIT-ROL", role: "developer", agentId: "dev-otra-cli",
+    mode: "background", objective: "Trabajar la unit en la otra CLI de nuevo.", startRun });
+  assert.deepEqual([back.executor.provider, back.executor.surface], ["claude", "external-cli"]);
+  assert.deepEqual((await readHumanGate(data.root, "fixture")).questions, [], "ninguna pregunta del Human-Gate");
+  const summary = await externalRunSummary(data.root, await readExternalRun(data.root, back.external_run));
+  assert.deepEqual([summary.provider, summary.role, summary.agent_id, summary.delegation], ["claude", "developer", "dev-otra-cli", back.delegation_id]);
+});

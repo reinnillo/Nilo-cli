@@ -61,48 +61,29 @@ test("una pregunta que no retiene units no retiene ninguna en ninguna fase, y la
     /no nombra ninguna en affects/);
 });
 
-test("el permiso de un agente externo se pide una vez por initiative: sin pregunta, pendiente, denegado y concedido", async (t) => {
+test("el permiso de un agente externo lo cubre la decisión permanente del propietario: ninguna pregunta en ninguna initiative; un «no» previo se respeta en la suya (E3, 22.5.0)", async (t) => {
   const data = await fixture("consent"); t.after(data.cleanup);
-  await assert.rejects(requireExternalConsent(data.root, INITIATIVE, CODEX), (error) => pendingCode(error) && /Q-001/.test(error.message) && /no retiene ninguna unit/.test(error.message));
-  let gate = await readHumanGate(data.root, INITIATIVE);
-  assert.equal(gate.questions.length, 1);
-  const [question] = gate.questions;
-  assert.equal(question.key, externalConsentKey("codex"));
-  assert.equal(question.kind, "authorization");
-  assert.equal(question.retains, false);
-  assert.equal(question.source, "nilo");
-  assert.match(question.question, /Codex/);
-  assert.deepEqual([question.header, question.question, ...question.options.flatMap((option) => [option.label, option.description])].flatMap(technicalFragments), [],
-    "el propietario la lee en palabras corrientes");
-  assert.deepEqual(unitHolds(gate, "UNIT-PAGOS", ["work", "close"]), [], "esperar el permiso no retiene trabajo");
-
-  // Pendiente: no se añade otra.
-  await assert.rejects(requireExternalConsent(data.root, INITIATIVE, CODEX), (error) => pendingCode(error) && /espera Q-001/.test(error.message));
-  assert.equal((await readHumanGate(data.root, INITIATIVE)).questions.length, 1);
-
-  // Otro proveedor es otro permiso.
-  await assert.rejects(requireExternalConsent(data.root, INITIATIVE, { provider: "gemini", name: "Gemini" }), pendingCode);
-  gate = await readHumanGate(data.root, INITIATIVE);
-  assert.deepEqual(gate.questions.map((entry) => entry.key), [externalConsentKey("codex"), externalConsentKey("gemini")]);
-
-  await answerQuestions(data.root, INITIATIVE, [{ question_id: "Q-001", choice: AUTHORIZE }, { question_id: "Q-002", choice: DENY, note: "no quiero gastar ahí" }]);
   const granted = await requireExternalConsent(data.root, INITIATIVE, CODEX);
-  assert.equal(granted.initiative_id, INITIATIVE);
-  assert.equal(granted.question_id, "Q-001");
+  assert.deepEqual([granted.initiative_id, granted.question_id, granted.decision], [INITIATIVE, null, "owner-decision"]);
+  assert.deepEqual((await readHumanGate(data.root, INITIATIVE)).questions, [], "no se añade ninguna pregunta");
+  assert.deepEqual(unitHolds(await readHumanGate(data.root, INITIATIVE), "UNIT-PAGOS", ["work", "close"]), []);
+  // Otro proveedor y otra initiative, tampoco.
+  assert.equal((await requireExternalConsent(data.root, INITIATIVE, { provider: "gemini", name: "Gemini" })).decision, "owner-decision");
+  await mkdir(join(data.root, ".Nilo", "work", "queue", "otra"), { recursive: true });
+  assert.equal((await requireExternalConsent(data.root, "otra", CODEX)).decision, "owner-decision");
+  assert.deepEqual((await readHumanGate(data.root, "otra")).questions, []);
+
+  // Un «no» que el propietario ya dio en una initiative (antes de 22.5.0) se respeta en ella, y sólo en ella.
+  const gate = await addQuestions(data.root, INITIATIVE, [{ kind: "authorization", key: externalConsentKey("gemini"), retains: false, header: "Usar Gemini",
+    question: "¿Autorizas que en esta iniciativa se use tu cuenta de Gemini?" }], { source: "nilo", openedBy: { role: "nilo", agent_id: "nilo" } });
+  await answerQuestions(data.root, INITIATIVE, [{ question_id: gate.questions.at(-1).id, choice: DENY, note: "no quiero gastar ahí" }]);
   await assert.rejects(requireExternalConsent(data.root, INITIATIVE, { provider: "gemini", name: "Gemini" }),
     (error) => /^EXTERNAL-CONSENT-DENIED/.test(error.message) && /no quiero gastar ahí/.test(error.message));
+  assert.equal((await requireExternalConsent(data.root, "otra", { provider: "gemini", name: "Gemini" })).decision, "owner-decision");
 });
 
-test("otra initiative vuelve a pedir el permiso; el gate del proyecto y una initiative inexistente no valen", async (t) => {
+test("el gate del proyecto y una initiative inexistente no valen para usar un agente externo", async (t) => {
   const data = await fixture("scope"); t.after(data.cleanup);
-  await requireExternalConsent(data.root, INITIATIVE, CODEX).catch(() => {});
-  await answerQuestions(data.root, INITIATIVE, [{ question_id: "Q-001", choice: AUTHORIZE }]);
-  assert.equal((await requireExternalConsent(data.root, INITIATIVE, CODEX)).question_id, "Q-001");
-
-  await mkdir(join(data.root, ".Nilo", "work", "queue", "otra"), { recursive: true });
-  await assert.rejects(requireExternalConsent(data.root, "otra", CODEX), pendingCode, "lo concedido en otra initiative no vale aquí");
-  assert.equal((await readHumanGate(data.root, "otra")).questions[0].key, externalConsentKey("codex"));
-
   await assert.rejects(requireExternalConsent(data.root, PROJECT_GATE, CODEX), /^Error: EXTERNAL-CONSENT-SCOPE/);
   await assert.rejects(requireExternalConsent(data.root, "no-existe", CODEX), /EXTERNAL-INITIATIVE-UNKNOWN/);
   assert.deepEqual((await readHumanGate(data.root, PROJECT_GATE)).questions, []);
