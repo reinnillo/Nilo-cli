@@ -13,7 +13,6 @@ import { REMOTE_SHELL_DENY, UNATTENDED_ENV, accountEnvironmentPath, parseAccount
 import { INSPECT_MOTIVE } from "#autonomy/inspection-schedule";
 import { MAINTENANCE_INITIATIVE } from "#knowledge/inspection-runs";
 import { autonomyWindow, windowRemainingMs } from "#autonomy/window";
-import { updateWakeProject } from "#autonomy/wake-records";
 import { newUnattendedId, readUnattended, relativeToRoot, sessionPath, unattendedSessionDirectory, writeUnattended } from "#autonomy/unattended-store";
 import { outputUsage } from "#runtime/usage-formats";
 import { recordUsage } from "#runtime/usage-ledger";
@@ -190,15 +189,15 @@ export async function superviseUnattended({ project = ".", sessionId, env = proc
   const [command, ...args] = session.command;
   const childEnv = { ...env, ...await accountEnvironment(session.account, env), [UNATTENDED_ENV]: sessionId };
   const result = await runCli(command, args, { cwd: root, env: childEnv, input: session.prompt, timeoutMs: session.timeout_ms, onSpawn: (child) => supervisor.attach(child) });
-  return closeUnattended(root, await supervisor.stop(), result, { env });
+  return closeUnattended(root, await supervisor.stop(), result);
 }
 
 /**
- * Cierra la sesión: sus logs, por qué terminó (K1) y su final en el registro
- * del despertar que la lanzó. Una interrumpida por el supervisor conserva su
- * causa (`window`, `owner`, una señal).
+ * Cierra la sesión: sus logs y por qué terminó (K1), en su registro. El
+ * despertar que la lanzó lee de ahí su final (U5, 22.4.1). Una interrumpida por
+ * el supervisor conserva su causa (`window`, `owner`, una señal).
  */
-export async function closeUnattended(root, session, result, { env = process.env } = {}) {
+export async function closeUnattended(root, session, result) {
   const directory = unattendedSessionDirectory(root, session.session_id);
   await writeFile(join(directory, "stdout.log"), result.stdout ?? "", "utf8");
   await writeFile(join(directory, "stderr.log"), result.stderr ?? "", "utf8");
@@ -222,9 +221,5 @@ export async function closeUnattended(root, session, result, { env = process.env
     initiative: session.step?.initiative ?? null, ...measured, duration_ms: reported ?? (Number.isFinite(elapsed) ? elapsed : null), ending: finished.status,
     started_at: session.started_at ?? null });
   await releaseLease(root, { unattended: session.session_id });
-  if (session.wake_id) {
-    await updateWakeProject(env, session.wake_id, root, { session: { session_id: session.session_id, status: finished.status, finished_at: finished.finished_at,
-      ...(finished.interrupted ? { interrupted: finished.interrupted.by } : {}), ...(paused ? { account_paused: { reason: paused.reason, until: paused.until } } : {}) } });
-  }
   return finished;
 }

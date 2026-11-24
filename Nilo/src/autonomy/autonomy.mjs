@@ -4,7 +4,7 @@ import { systemRun } from "#core/system";
 import { autonomyTimer, ensureLinger, installTimer, lingerState, timerInstalled, uninstallTimer } from "#autonomy/timer";
 import { autonomyWindow } from "#autonomy/window";
 import { probeFailures, proveInstallation } from "#autonomy/install-probe";
-import { liveUnattended } from "#autonomy/unattended-store";
+import { listUnattended, liveUnattended, sessionEnding } from "#autonomy/unattended-store";
 import { inspectionStatus } from "#autonomy/inspection-schedule";
 
 /**
@@ -109,8 +109,11 @@ export async function autonomyStatus({ env = process.env, platform = process.pla
   for (const project of machine.projects) {
     const { root, account } = project;
     const live = await liveUnattended(root, { now: now.getTime() });
+    // La última sesión desatendida con su final y su duración (U5, 22.4.1), leídos de su registro.
+    const last = live ? null : (await listUnattended(root)).at(-1) ?? null;
     const token = tokenExpiry(machine, account, now);
-    projects.push({ root, account, inspection: await inspectionStatus(project, window, { env, now }), ...(token ? { token } : {}), ...(live ? { unattended: { session_id: live.session_id, started_at: live.started_at, heartbeat_at: live.heartbeat_at, ...(live.runner?.unit ? { unit: live.runner.unit } : {}) } } : {}) });
+    projects.push({ root, account, inspection: await inspectionStatus(project, window, { env, now }), ...(token ? { token } : {}), ...(live ? { unattended: { session_id: live.session_id, started_at: live.started_at, heartbeat_at: live.heartbeat_at, ...(live.runner?.unit ? { unit: live.runner.unit } : {}) } } : {}),
+      ...(last ? { last_unattended: sessionEnding(last, now.getTime()) } : {}) });
   }
   return { installed: true, window, type: machine.type, projects, probe: machine.probe ?? null,
     timer: { kind: timer.kind, installed: await timerInstalled(timer, { run }), interval_minutes: machine.interval_minutes,

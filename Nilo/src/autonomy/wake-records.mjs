@@ -3,13 +3,17 @@ import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists } from "#core/paths";
+import { basename } from "node:path";
 import { machinePaths, sameRoot } from "#autonomy/machine";
+import { readUnattended, sessionEnding } from "#autonomy/unattended-store";
 
 /**
  * Los registros de los despertares (W1, 21.6.0): uno por tick de `nilo wake`
  * en `NILO_HOME/wake/`, con su resultado y el motivo de cada proyecto. Los
- * escribe `wake`, el supervisor de la sesión desatendida deja en ellos su final
- * (W2) y los leen `wake:runs` y el parte.
+ * escribe `wake` y los leen `wake:runs`, el parte y el hub. El final de cada
+ * sesión que lanzó no se copia aquí: se lee de su registro en el proyecto al
+ * leer el despertar (U5, 22.4.1), porque un supervisor muerto por una señal sólo
+ * llega a escribir ahí.
  */
 
 const KEEP_RECORDS = 500;
@@ -25,13 +29,40 @@ export async function writeWakeRecord(env, record) {
   return record;
 }
 
-/** Reescribe la entrada de un proyecto en el registro de un despertar: lo usa el supervisor para dejar el final de la sesión. */
-export async function updateWakeProject(env, wakeId, root, patch) {
-  const path = join(machinePaths(env).wake, `${wakeId}.json`);
-  if (!(await exists(path))) return null;
-  const record = await readJson(path);
-  const projects = record.projects.map((entry) => (sameRoot(entry.root, root) ? { ...entry, ...patch } : entry));
-  return writeJsonAtomic(path, { ...record, projects }).then(() => ({ ...record, projects }));
+/** Cuántos proyectos dieron cada motivo. */
+export function countReasons(projects) {
+  const reasons = {};
+  for (const entry of projects) if (entry.reason) reasons[entry.reason] = (reasons[entry.reason] ?? 0) + 1;
+  return reasons;
+}
+
+/**
+ * El motivo de un despertar que no lanzó nada sale de sus proyectos (U5,
+ * 22.4.1): uno solo se nombra con su porqué; varios se resumen con sus cuentas.
+ * Si lanzó o falló algo, el motivo está en cada proyecto.
+ */
+export function wakeReason(outcome, projects) {
+  const reasons = countReasons(projects);
+  if (outcome !== "skipped") return { reasons, reason: null, why: null };
+  const codes = Object.keys(reasons);
+  if (codes.length === 1) {
+    const [code] = codes;
+    return { reasons, reason: code, why: `${code}${projects.length > 1 ? ` en los ${projects.length} proyectos` : ""}: ${projects[0].why}` };
+  }
+  return { reasons, reason: "several", why: codes.map((code) => `${code} (${reasons[code]})`).join(", ") };
+}
+
+/** El despertar con el final de cada sesión que lanzó, leído del proyecto, y su resumen arriba. */
+async function withSessionEnds(record) {
+  const projects = [];
+  for (const entry of record.projects) {
+    const id = entry.outcome === "launched" ? entry.session?.session_id : null;
+    const session = id ? await readUnattended(entry.root, id).catch(() => null) : null;
+    projects.push(session ? { ...entry, session: { ...entry.session, ...sessionEnding(session) } } : entry);
+  }
+  const ended = projects.filter((entry) => entry.session?.ended);
+  const sessionEnded = ended.length === 1 ? ended[0].session.ended : ended.map((entry) => `${basename(entry.root)}: ${entry.session.ended}`).join("; ");
+  return { ...record, reasons: record.reasons ?? countReasons(record.projects), projects, ...(sessionEnded ? { session_ended: sessionEnded } : {}) };
 }
 
 /** `nilo wake:runs`: los despertares, del más reciente al más antiguo, con su resultado y su motivo. */
@@ -46,7 +77,7 @@ export async function wakeRuns({ env = process.env, since, project } = {}) {
     if (!record) continue;
     if (since !== undefined && Date.parse(record.at) < Date.parse(since)) continue;
     if (project !== undefined && !record.projects.some((entry) => sameRoot(entry.root, project))) continue;
-    wakes.push(record);
+    wakes.push(await withSessionEnds(record));
     if (wakes.length >= limit) break;
   }
   return { wakes };

@@ -4,7 +4,7 @@ import { inspectionOf, machineEnvironment, machinePaths, parseAccount, readMachi
 import { INSPECT_MOTIVE, inspectionDue } from "#autonomy/inspection-schedule";
 import { autonomyWindow } from "#autonomy/window";
 import { probeMachine } from "#autonomy/probe";
-import { newWakeId, writeWakeRecord } from "#autonomy/wake-records";
+import { newWakeId, wakeReason, writeWakeRecord } from "#autonomy/wake-records";
 import { projectIncidents, raiseIncidents, systemGh } from "#autonomy/incidents";
 import { describePause, providerPause } from "#agents/external-providers";
 import { EXTERNAL_AGENTS } from "#agents/external-agents";
@@ -111,8 +111,8 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
   const env = await machineEnvironment(timerEnv);
   const wakeId = newWakeId();
   const at = now();
-  const record = (outcome, reason, why, projects = [], hub = null) => writeWakeRecord(env, { schema_version: "1.0.0", wake_id: wakeId, at: at.toISOString(),
-    outcome, reason, why, projects, ...(hub ? { hub } : {}) });
+  const record = (outcome, reason, why, projects = [], hub = null, reasons = null) => writeWakeRecord(env, { schema_version: "1.0.0", wake_id: wakeId, at: at.toISOString(),
+    outcome, reason, why, ...(reasons ? { reasons } : {}), projects, ...(hub ? { hub } : {}) });
   const switched = await wakeSwitch(timerEnv);
   if (switched.disabled) return record("skipped", "disabled", `el apagado de administrador está puesto (${switched.source})`);
   const machine = await readMachine(env).catch((error) => ({ invalid: error.message }));
@@ -167,7 +167,9 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
       // Las fichas de la máquina y de sus proyectos van al hub en cada tick con la autonomía activa (H2, 22.0.0).
       const sync = await syncHub({ env, now: at });
       const hub = mailbox || sync ? { ...(mailbox ? { mailbox } : {}), ...(sync ? { sync } : {}) } : null;
-      return record(outcome, outcome === "skipped" ? "no-work" : null, outcome === "skipped" ? "ningún proyecto tenía trabajo que lanzar" : null, projects, hub);
+      // El motivo sale de sus proyectos (U5, 22.4.1): un lease, el propietario presente o una cuenta en pausa no son «sin trabajo».
+      const { reason, why, reasons } = wakeReason(outcome, projects);
+      return record(outcome, reason, why, projects, hub, reasons);
     }, { timeoutMs: 0, staleMs: 10 * 60_000 });
   } catch (error) {
     if (error.code === "LOCK-BUSY") return record("skipped", "locked", "otro wake está decidiendo en esta máquina: dos ticks a la vez no lanzan dos sesiones");

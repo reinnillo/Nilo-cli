@@ -78,3 +78,25 @@ export async function assertNotUnattended(root, action, { env = process.env } = 
       + "trabaja en su rama y lo que publica espera a que entre el propietario");
   }
 }
+
+/**
+ * Cómo terminó una sesión desatendida, leído de su registro (U5, 22.4.1): es la
+ * única fuente de su final. El supervisor que muere por una señal escribe aquí
+ * su INTERRUPTED y no llega a cerrar nada más, así que quien quiera el final (el
+ * registro del despertar, `autonomy:status`) lo lee de aquí. Una que sigue
+ * RUNNING sin latir perdió a su supervisor.
+ */
+export function sessionEnding(session, now = Date.now()) {
+  const finished = session.status !== "RUNNING";
+  const lost = !finished && !isAlive(session, now);
+  const duration = Date.parse(session.finished_at ?? "") - Date.parse(session.started_at ?? "");
+  const cause = session.interrupted ? (session.interrupted.signal ?? session.interrupted.by) : null;
+  const summary = Object.fromEntries(Object.entries({ session_id: session.session_id, status: session.status, started_at: session.started_at ?? null,
+    finished_at: session.finished_at ?? null, duration_s: finished && Number.isFinite(duration) ? Math.round(duration / 1000) : null,
+    interrupted: session.interrupted?.by ?? null, signal: session.interrupted?.signal ?? null,
+    account_paused: session.account_paused ? { reason: session.account_paused.reason, until: session.account_paused.until } : null,
+    ...(lost ? { lost: true } : {}) }).filter(([, value]) => value !== null));
+  const ended = finished ? `${session.status}${cause ? ` (${cause})` : ""}${summary.duration_s !== undefined ? `, a los ${summary.duration_s} s` : ""}`
+    : lost ? `sin supervisor: dejó de latir el ${session.heartbeat_at ?? session.started_at}` : null;
+  return { ...summary, ...(ended ? { ended } : {}) };
+}

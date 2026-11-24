@@ -295,3 +295,64 @@ test("con trabajo de initiatives no se inspecciona ese tick: se lanza el trabajo
   assert.equal(record.projects[0].motive, "work");
   assert.equal(data.launches[0].motive, "work");
 });
+
+test("el motivo de un despertar sale de sus proyectos: uno se nombra, varios se cuentan; nunca el no-work fijo; y un registro antiguo se lee (U5, 22.4.1)", async (t) => {
+  const { takeLease } = await import("#agents/relay-state");
+  const { readJson, writeJsonAtomic } = await import("#core/json");
+  const single = await machine(t, { accounts: ["claude:cuenta-a"] });
+  await single.activate();
+  await takeLease(single.projects[0], "S-owner", { now: at("2026-11-22T11:50:00.000Z") });
+  const leased = await single.wake();
+  assert.deepEqual([leased.outcome, leased.reason, leased.reasons], ["skipped", "lease", { lease: 1 }]);
+  assert.match(leased.why, /^lease: la sesión S-owner tiene el mando hasta 2026-11-22T12:20/);
+
+  const both = await machine(t, { accounts: ["claude:cuenta-a", "codex:default"] });
+  await both.activate();
+  for (const root of both.projects) await recordPresence(root, "S-owner", { now: at("2026-11-22T11:55:00.000Z") });
+  const present = await both.wake();
+  assert.deepEqual([present.reason, present.reasons], ["owner-present", { "owner-present": 2 }]);
+  assert.match(present.why, /^owner-present en los 2 proyectos: el propietario escribió/);
+  await recordProviderEnding(both.projects[1], { run_id: "ext-a1-abc123", provider: "codex", account: "default", status: "EXHAUSTED", resets_at: "2026-11-22T15:00:00.000Z" },
+    { now: at(NOW).getTime() });
+  const mixed = await both.wake({ now: "2026-11-22T12:20:00.000Z" });
+  await recordPresence(both.projects[0], "S-owner", { now: at("2026-11-22T12:25:00.000Z") });
+  const several = await both.wake({ now: "2026-11-22T12:30:00.000Z" });
+  assert.deepEqual([several.reason, several.why], ["several", "owner-present (1), account-paused (1)"]);
+  assert.equal([leased, present, mixed, several].some((record) => record.reason === "no-work"), false);
+
+  // Un registro de 22.4.0 (sin reasons) se lee con sus motivos contados.
+  const path = join(machinePaths(single.env).wake, `${leased.wake_id}.json`);
+  const { reasons: dropped, ...old } = await readJson(path);
+  await writeJsonAtomic(path, { ...old, reason: "no-work", why: "ningún proyecto tenía trabajo que lanzar" });
+  const [read] = (await wakeRuns({ env: single.env })).wakes;
+  assert.deepEqual(read.reasons, dropped);
+});
+
+test("el final de la sesión que lanzó un despertar se lee de su registro: terminada, muerta por una señal o sin supervisor (U5, 22.4.1)", async (t) => {
+  const { writeUnattended, unattendedSessionDirectory } = await import("#autonomy/unattended-store");
+  const { autonomyStatus } = await import("#autonomy/autonomy");
+  const data = await machine(t, { accounts: ["claude:cuenta-a"] });
+  await data.activate();
+  const sessionId = "una-mf0abc-123456";
+  const launch = async () => ({ session_id: sessionId });
+  const record = await runWake({ env: data.env, now: () => at(NOW), launch, probe: () => ({ idle_minutes: 60, on_ac: true }) });
+  assert.equal(record.outcome, "launched");
+  await mkdir(unattendedSessionDirectory(data.projects[0], sessionId), { recursive: true });
+  const base = { schema_version: "1.0.0", session_id: sessionId, wake_id: record.wake_id, project: data.projects[0], account: "claude:cuenta-a", provider: "claude", started_at: NOW };
+  const ended = async () => (await wakeRuns({ env: data.env })).wakes[0];
+
+  // El caso del #101: el supervisor muere por SIGTERM y sólo llega a escribir su registro.
+  await writeUnattended(data.projects[0], { ...base, status: "INTERRUPTED", finished_at: "2026-11-22T12:00:09.000Z", interrupted: { by: "signal", signal: "SIGTERM" } });
+  const killed = await ended();
+  assert.equal(killed.session_ended, "INTERRUPTED (SIGTERM), a los 9 s");
+  assert.deepEqual([killed.projects[0].session.status, killed.projects[0].session.duration_s], ["INTERRUPTED", 9]);
+
+  await writeUnattended(data.projects[0], { ...base, status: "COMPLETED", finished_at: "2026-11-22T12:40:00.000Z" });
+  assert.equal((await ended()).session_ended, "COMPLETED, a los 2400 s");
+  const status = await autonomyStatus({ env: data.env, platform: "linux", home: join(data.directory, "home"), run: () => ({ code: 0, stdout: "Linger=yes\n", stderr: "" }) });
+  assert.deepEqual([status.projects[0].last_unattended.status, status.projects[0].last_unattended.duration_s], ["COMPLETED", 2400]);
+
+  // Sin latido desde hace rato: perdió a su supervisor, y se dice.
+  await writeUnattended(data.projects[0], { ...base, status: "RUNNING", heartbeat_at: "2026-11-22T12:00:05.000Z" });
+  assert.match((await ended()).session_ended, /^sin supervisor: dejó de latir el 2026-11-22T12:00:05/);
+});
