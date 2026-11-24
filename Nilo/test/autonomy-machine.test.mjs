@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { exists, resolveProject } from "#core/paths";
 import { autonomyStatus, installAutonomy, setInspection, uninstallAutonomy } from "#autonomy/autonomy";
 import { UNATTENDED_ENV, assertInspectionAllowed, machinePaths, machineProblems, parseAccount, projectInspection, readMachine, wakeSwitch } from "#autonomy/machine";
-import { autonomyTimer } from "#autonomy/timer";
+import { autonomyTimer, parseLinger } from "#autonomy/timer";
 import { providerAccount } from "#agents/external-providers";
 
 async function machineFixture(t) {
@@ -96,7 +96,7 @@ test("una cuenta es PROVEEDOR:NOMBRE, el registro se valida y una sesión desate
   await assert.rejects(installAutonomy({ project: data.projects[0], type: "pc", account: "claude:x", env: { ...data.env, NILO_UNATTENDED: "wake-1" }, platform: "linux", home: data.home, run: data.run }),
     /AUTONOMY-UNATTENDED-FORBIDDEN/);
   // Un timer que no se puede activar es un error con su salida, no un éxito.
-  const failing = () => ({ code: 1, stdout: "", stderr: "Failed to connect to bus" });
+  const failing = (command) => (command === "systemctl" ? { code: 1, stdout: "", stderr: "Failed to connect to bus" } : { code: 0, stdout: "Linger=yes\n", stderr: "" });
   await assert.rejects(installAutonomy({ project: data.projects[0], type: "server", account: "claude:x", env: data.env, platform: "linux", home: data.home, run: failing }),
     /AUTONOMY-TIMER-FAILED: `systemctl --user daemon-reload` salió con 1: Failed to connect to bus/);
 });
@@ -190,4 +190,59 @@ test("un machine.json de 21.6.0 sin inspect sigue siendo válido y uno con inspe
   for (const inspect of [true, { enabled: "si", changed_at: "2026-11-22T12:00:00.000Z" }, { enabled: true }, { enabled: false, changed_at: "ayer" }, []]) {
     assert.match(machineProblems({ ...base, projects: [{ ...base.projects[0], inspect }] }).join(";"), /projects\[0\]\.inspect/);
   }
+});
+
+test("el timer lleva el PATH con que se instaló, escapado para systemd y para launchd; nunca otras variables (U2, 22.4.1)", async (t) => {
+  const path = '/home/ana/.local/bin:/opt/mis "herramientas"/bin:/srv/100%/bin:/a&b<c>';
+  const options = { home: "/home/ana", niloHome: "/home/ana/.nilo", node: "/usr/bin/node", cli: "/opt/nilo/bin/nilo.mjs", path };
+  const [service] = autonomyTimer({ ...options, platform: "linux" }).files;
+  assert.ok(service.content.split("\n").includes('Environment="PATH=/home/ana/.local/bin:/opt/mis \\"herramientas\\"/bin:/srv/100%%/bin:/a&b<c>"'),
+    "comillas escapadas y % doblado: systemd no lo toma por especificador");
+  const [plist] = autonomyTimer({ ...options, platform: "darwin" }).files;
+  assert.match(plist.content, /<key>PATH<\/key><string>\/home\/ana\/\.local\/bin:\/opt\/mis "herramientas"\/bin:\/srv\/100%\/bin:\/a&amp;b&lt;c&gt;<\/string>/);
+  assert.equal(autonomyTimer({ ...options, path: null, platform: "linux" }).files[0].content.includes("PATH="), false, "sin PATH no se inventa uno");
+
+  // Instalar escribe el PATH de quien instala y ningún secreto; reinstalar con otro PATH lo actualiza.
+  const data = await machineFixture(t);
+  const install = (env) => installAutonomy({ project: data.projects[0], type: "server", account: "claude:cuenta-a", env, platform: "linux", home: data.home, run: data.run });
+  await install({ ...data.env, PATH: "/uno/bin:/usr/bin", ANTHROPIC_API_KEY: "sk-secreto" });
+  const unit = join(data.home, ".config", "systemd", "user", "nilo-wake.service");
+  assert.match(await readFile(unit, "utf8"), /^Environment="PATH=\/uno\/bin:\/usr\/bin"$/m);
+  assert.equal((await readFile(unit, "utf8")).includes("sk-secreto"), false);
+  const again = await install({ ...data.env, PATH: "/dos/bin:/usr/bin" });
+  assert.match(await readFile(unit, "utf8"), /^Environment="PATH=\/dos\/bin:\/usr\/bin"$/m);
+  assert.equal(again.timer.path, "/dos/bin:/usr/bin");
+});
+
+test("instalar en Linux deja el linger activo: lo respeta si está, lo activa si falta y, si el sistema lo niega, falla con el comando que lo arregla (U2, 22.4.1)", async (t) => {
+  assert.equal(parseLinger("Linger=yes\n"), true);
+  assert.equal(parseLinger("Linger=no\n"), false);
+  assert.equal(parseLinger("Failed to get user: No such user"), null);
+  const scenario = async (name, { linger, enable }) => {
+    const data = await machineFixture(t);
+    let state = linger;
+    const run = (command, args) => {
+      data.calls.push([command, ...args].join(" "));
+      if (command === "loginctl" && args[0] === "show-user") return { code: 0, stdout: `Linger=${state}\n`, stderr: "" };
+      if (command === "loginctl" && args[0] === "enable-linger") { if (enable) state = "yes"; return enable ? { code: 0, stdout: "", stderr: "" } : { code: 1, stdout: "", stderr: "Access denied" }; }
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    const env = { ...data.env, USER: "ana" };
+    return { data, attempt: () => installAutonomy({ project: data.projects[0], type: "server", account: "claude:cuenta-a", env, platform: "linux", home: data.home, run }),
+      status: () => autonomyStatus({ env, platform: "linux", home: data.home, run }) };
+  };
+  const active = await scenario("activo", { linger: "yes", enable: true });
+  assert.deepEqual((await active.attempt()).timer.linger, { user: "ana", linger: "active" });
+  assert.equal(active.data.calls.some((call) => call.startsWith("loginctl enable-linger")), false, "no se toca lo que ya está");
+  assert.equal((await active.status()).timer.linger, true);
+
+  const missing = await scenario("activable", { linger: "no", enable: true });
+  assert.deepEqual((await missing.attempt()).timer.linger, { user: "ana", linger: "enabled" });
+  assert.ok(missing.data.calls.includes("loginctl enable-linger ana"));
+
+  const denied = await scenario("denegado", { linger: "no", enable: false });
+  await assert.rejects(denied.attempt(), /AUTONOMY-LINGER: .*Access denied.*sudo loginctl enable-linger ana/);
+  assert.equal(denied.data.calls.some((call) => call.startsWith("systemctl")), false, "no se instala un timer que no correrá");
+  assert.equal(await exists(machinePaths(denied.data.env).machine), false, "ni se registra el proyecto");
+  assert.equal((await denied.status()).installed, false);
 });

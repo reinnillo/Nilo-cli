@@ -1,5 +1,5 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { exists } from "#core/paths";
@@ -26,15 +26,22 @@ const LAUNCHD_LABEL = "dev.nilo.wake";
 
 export const NILO_CLI = fileURLToPath(new URL("../../bin/nilo.mjs", import.meta.url));
 
-const systemdQuote = (value) => `"${String(value).replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+// En systemd, `%` abre un especificador también dentro de comillas: se dobla.
+const systemdQuote = (value) => `"${String(value).replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%")}"`;
 const xml = (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 /**
  * El timer de una plataforma como datos: los ficheros que escribe, los comandos
  * que lo activan, los que lo desactivan y cómo se comprueba que está. Es texto,
  * así que se valida en cualquier sistema sin crear nada.
+ *
+ * El timer corre con el entorno mínimo del sistema, no con el de quien lo
+ * instala (U2, 22.4.1): sin el PATH del propietario no encuentra la CLI de su
+ * cuenta (`~/.local/bin`), ni `nilo` (nvm, npm global), ni `git`. La unidad
+ * lleva el PATH con que se instaló, y reinstalar lo actualiza. Nunca otras
+ * variables: ahí puede haber secretos. `autonomy.env` sigue por encima.
  */
-export function autonomyTimer({ platform = process.platform, home = homedir(), niloHome, node = process.execPath, cli = NILO_CLI, intervalMinutes = 15 } = {}) {
+export function autonomyTimer({ platform = process.platform, home = homedir(), niloHome, path = null, node = process.execPath, cli = NILO_CLI, intervalMinutes = 15 } = {}) {
   if (!(Number.isInteger(intervalMinutes) && intervalMinutes > 0 && intervalMinutes <= 60)) throw new Error("AUTONOMY-INTERVAL: el intervalo es un entero de 1 a 60 minutos");
   if (platform === "linux") {
     const directory = join(home, ".config", "systemd", "user");
@@ -44,15 +51,14 @@ export function autonomyTimer({ platform = process.platform, home = homedir(), n
       { path: service, content: ["# Generado por nilo autonomy:install. No editar: se reescribe al reinstalar.", "[Unit]",
         "Description=Nilo wake: decide sin modelo si hay trabajo desatendido", "", "[Service]", "Type=oneshot",
         // El entorno del propietario (`autonomy.env`, el de cada cuenta) lo lee `wake`, igual en los tres sistemas.
-        `Environment=${systemdQuote(`NILO_HOME=${niloHome}`)}`,
+        `Environment=${systemdQuote(`NILO_HOME=${niloHome}`)}`, ...(path ? [`Environment=${systemdQuote(`PATH=${path}`)}`] : []),
         `ExecStart=${systemdQuote(node)} ${systemdQuote(cli)} wake`, ""].join("\n") },
       { path: timer, content: ["# Generado por nilo autonomy:install. No editar: se reescribe al reinstalar.", "[Unit]",
         "Description=Nilo wake cada pocos minutos", "", "[Timer]", `OnCalendar=*:0/${intervalMinutes}`, "Persistent=true",
         `Unit=${TIMER_NAME}.service`, "", "[Install]", "WantedBy=timers.target", ""].join("\n") }],
       enable: [["systemctl", ["--user", "daemon-reload"]], ["systemctl", ["--user", "enable", "--now", `${TIMER_NAME}.timer`]]],
       disable: [["systemctl", ["--user", "disable", "--now", `${TIMER_NAME}.timer`]]],
-      after_remove: [["systemctl", ["--user", "daemon-reload"]]],
-      note: "un timer de usuario sólo corre sin sesión iniciada si el usuario tiene linger: sudo loginctl enable-linger $USER" };
+      after_remove: [["systemctl", ["--user", "daemon-reload"]]] };
   }
   if (platform === "darwin") {
     const plist = join(home, "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`);
@@ -61,12 +67,12 @@ export function autonomyTimer({ platform = process.platform, home = homedir(), n
       "<!-- Generado por nilo autonomy:install. No editar: se reescribe al reinstalar. -->", '<plist version="1.0">', "<dict>",
       `  <key>Label</key><string>${LAUNCHD_LABEL}</string>`,
       "  <key>ProgramArguments</key>", "  <array>", `    <string>${xml(node)}</string>`, `    <string>${xml(cli)}</string>`, "    <string>wake</string>", "  </array>",
-      "  <key>EnvironmentVariables</key>", "  <dict>", `    <key>NILO_HOME</key><string>${xml(niloHome)}</string>`, "  </dict>",
+      "  <key>EnvironmentVariables</key>", "  <dict>", `    <key>NILO_HOME</key><string>${xml(niloHome)}</string>`, ...(path ? [`    <key>PATH</key><string>${xml(path)}</string>`] : []), "  </dict>",
       `  <key>StartInterval</key><integer>${intervalMinutes * 60}</integer>`, "  <key>RunAtLoad</key><false/>", "</dict>", "</plist>", ""].join("\n") }],
       enable: [["launchctl", ["load", "-w", plist]]], disable: [["launchctl", ["unload", "-w", plist]]], after_remove: [] };
   }
   if (platform === "win32") {
-    // La tarea corre con el usuario y su entorno: NILO_HOME, si no es el de por defecto, va como variable de usuario.
+    // La tarea corre con el usuario y su entorno, PATH incluido: NILO_HOME, si no es el de por defecto, va como variable de usuario.
     const action = `"${node}" "${cli}" wake`;
     return { kind: "schtasks", files: [],
       enable: [["schtasks", ["/Create", "/TN", WINDOWS_TASK, "/SC", "MINUTE", "/MO", String(intervalMinutes), "/TR", action, "/F"]]],
@@ -107,4 +113,35 @@ export async function uninstallTimer(timer, { run = systemRun } = {}) {
 export async function timerInstalled(timer, { run = systemRun } = {}) {
   if (timer.query) return run(timer.query[0], timer.query[1]).code === 0;
   return (await Promise.all(timer.files.map((file) => exists(file.path)))).every(Boolean);
+}
+
+/** El usuario de la sesión que instala: el linger es suyo. */
+const currentUser = (env) => env.USER ?? env.LOGNAME ?? userInfo().username;
+
+/** `loginctl show-user U -p Linger` da `Linger=yes` o `Linger=no`; cualquier otra cosa, null. */
+export function parseLinger(stdout) {
+  const match = /^Linger=(yes|no)$/m.exec(String(stdout));
+  return match ? match[1] === "yes" : null;
+}
+
+/** ¿Tiene linger el usuario? Sin él, su gestor de systemd sólo vive mientras haya una sesión iniciada. null si no se pudo leer. */
+export function lingerState({ env = process.env, run = systemRun } = {}) {
+  const user = currentUser(env);
+  const result = run("loginctl", ["show-user", user, "-p", "Linger"]);
+  return { user, linger: result.code === 0 ? parseLinger(result.stdout) : null };
+}
+
+/**
+ * En Linux, el timer de usuario sólo corre sin sesión iniciada con linger
+ * (U2, 22.4.1): Nilo lo lee y, si falta, lo activa (polkit lo concede a uno
+ * mismo en la mayoría de sistemas). Si el sistema lo niega, falla con el único
+ * comando que lo arregla, en vez de dejar un timer que no correrá.
+ */
+export function ensureLinger({ env = process.env, run = systemRun } = {}) {
+  const { user, linger } = lingerState({ env, run });
+  if (linger) return { user, linger: "active" };
+  const enabled = run("loginctl", ["enable-linger", user]);
+  if (enabled.code === 0 && lingerState({ env, run }).linger !== false) return { user, linger: "enabled" };
+  throw new Error(`AUTONOMY-LINGER: el timer de usuario no corre sin una sesión iniciada y el sistema no dejó activar el linger de ${user}`
+    + `${String(enabled.stderr || enabled.stdout).trim() ? ` (${String(enabled.stderr || enabled.stdout).trim().slice(0, 200)})` : ""}; actívalo con: sudo loginctl enable-linger ${user}`);
 }

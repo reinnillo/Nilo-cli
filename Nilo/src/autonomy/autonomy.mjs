@@ -1,7 +1,7 @@
 import { resolveProject } from "#core/paths";
 import { MACHINE_DEFAULTS, MACHINE_TYPES, assertAttended, assertTokenDate, inspectionOf, machinePaths, parseAccount, readMachine, removeMachine, sameRoot, tokenExpiry, wakeSwitch, writeMachine } from "#autonomy/machine";
 import { systemRun } from "#core/system";
-import { autonomyTimer, installTimer, timerInstalled, uninstallTimer } from "#autonomy/timer";
+import { autonomyTimer, ensureLinger, installTimer, lingerState, timerInstalled, uninstallTimer } from "#autonomy/timer";
 import { autonomyWindow } from "#autonomy/window";
 import { liveUnattended } from "#autonomy/unattended-store";
 import { inspectionStatus } from "#autonomy/inspection-schedule";
@@ -11,7 +11,10 @@ import { inspectionStatus } from "#autonomy/inspection-schedule";
  * de la máquina con su cuenta, el timer que corre `wake` y lo que hay.
  */
 
-const timerFor = (machine, { env, platform, home }) => autonomyTimer({ platform, ...(home ? { home } : {}), niloHome: machinePaths(env).home,
+/** El PATH con que se instala (U2, 22.4.1): el de quien instala, que es el del propietario o el de su sesión de agente. */
+const installPath = (env) => env.PATH ?? env.Path ?? null;
+
+const timerFor = (machine, { env, platform, home }) => autonomyTimer({ platform, ...(home ? { home } : {}), niloHome: machinePaths(env).home, path: installPath(env),
   intervalMinutes: machine?.interval_minutes ?? MACHINE_DEFAULTS.interval_minutes });
 
 /**
@@ -26,6 +29,8 @@ export async function installAutonomy({ project = ".", type, account, tokenCreat
   const machineType = type ?? current?.type;
   if (!MACHINE_TYPES.includes(machineType)) throw new Error(`AUTONOMY-TYPE-REQUIRED: --type ${MACHINE_TYPES.join("|")}: un servidor siempre encendido o una PC, que sólo trabaja inactiva y enchufada`);
   const { key } = parseAccount(account ?? current?.projects.find((entry) => sameRoot(entry.root, root))?.account);
+  // Sin linger el timer de usuario no corre sin sesión iniciada: se activa, o falla antes de escribir nada (U2, 22.4.1).
+  const linger = platform === "linux" ? ensureLinger({ env, run }) : null;
   const projects = (current?.projects ?? []).filter((entry) => !sameRoot(entry.root, root));
   const previous = current?.projects.find((entry) => sameRoot(entry.root, root));
   // La fecha del token de la cuenta, no el token (Q2): con ella se avisa antes de que caduque.
@@ -38,7 +43,8 @@ export async function installAutonomy({ project = ".", type, account, tokenCreat
   const timer = timerFor(machine, { env, platform, home });
   const commands = await installTimer(timer, { run });
   return { status: "installed", machine: { type: machineType, projects: machine.projects.map(({ root: path, account: name }) => ({ root: path, account: name })) },
-    timer: { kind: timer.kind, files: timer.files.map((file) => file.path), commands, ...(timer.note ? { note: timer.note } : {}) },
+    timer: { kind: timer.kind, files: timer.files.map((file) => file.path), commands, ...(installPath(env) ? { path: installPath(env) } : {}), ...(linger ? { linger } : {}),
+      ...(timer.note ? { note: timer.note } : {}) },
     autonomy: "apagada: instalar no la activa. Actívala por un periodo con nilo autonomy:on AAAA-MM-DD HH:MM AAAA-MM-DD HH:MM",
     account_environment: key.endsWith(":default") ? "la cuenta default es la que la CLI tenga iniciada en esta máquina"
       : `el token de ${key} va en ${machinePaths(env).accounts}: Nilo sólo lo lee al lanzar la sesión de esa cuenta` };
@@ -84,7 +90,8 @@ export async function autonomyStatus({ env = process.env, platform = process.pla
     projects.push({ root, account, inspection: await inspectionStatus(project, window, { env, now }), ...(token ? { token } : {}), ...(live ? { unattended: { session_id: live.session_id, started_at: live.started_at, heartbeat_at: live.heartbeat_at, ...(live.runner?.unit ? { unit: live.runner.unit } : {}) } } : {}) });
   }
   return { installed: true, window, type: machine.type, projects,
-    timer: { kind: timer.kind, installed: await timerInstalled(timer, { run }), interval_minutes: machine.interval_minutes },
+    timer: { kind: timer.kind, installed: await timerInstalled(timer, { run }), interval_minutes: machine.interval_minutes,
+      ...(platform === "linux" ? { linger: lingerState({ env, run }).linger } : {}) },
     limits: { max_session_minutes: machine.max_session_minutes, ...(machine.type === "pc" ? { idle_minutes: machine.idle_minutes } : {}) },
     ...(switched.disabled ? { disabled: { ...switched, why: "el apagado de administrador está puesto: wake no lanza nada" } } : {}) };
 }
