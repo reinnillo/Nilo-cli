@@ -17,6 +17,7 @@ import { claimWrites, retainingReservation, settleReservation } from "#work/rese
 import { blockOf, readBlock } from "#work/blocks";
 import { placeCommand } from "#work/unit-placement";
 import { blockAuditState, blockAwaitsDiagnosis } from "#work/block-state";
+import { hookAgentId } from "#agents/roles";
 import { phaseGate, phaseNotOpenError } from "#work/work-plan";
 
 /** Quién toma un bloque entero: su auditor y, cuando la suite falló, su debugger (H2, 9.0.0). */
@@ -435,14 +436,15 @@ const CLAIM_COMMAND = /(?:^|[\s"'/\\])nilo(?:\.mjs)?["']?\s+claim(?:\s|$)/;
  * claim con `nilo claim`, lo liga a su `agent_id`. Lo demás pasa sin tocar nada:
  * el orchestrator no trae `agent_id`, y un claim que falló no dejó `claim_id`.
  */
-export async function claimHook({ project = ".", input = {} } = {}) {
+export async function claimHook({ project = ".", input = {}, env = process.env } = {}) {
   const command = String(input.tool_input?.command ?? "");
-  if (input.hook_event_name !== "PostToolUse" || !input.agent_id || !CLAIM_COMMAND.test(command)) return { bound: [] };
+  const agentId = hookAgentId(input, env);
+  if (input.hook_event_name !== "PostToolUse" || !agentId || !CLAIM_COMMAND.test(command)) return { bound: [] };
   const response = input.tool_response;
   const output = typeof response === "string" ? response : `${response?.stdout ?? ""}`;
   const claimId = output.match(/"claim_id"\s*:\s*"([^"]+)"/)?.[1];
   if (!claimId) return { bound: [] };
-  return bindClaim({ project, claimId, agentId: input.agent_id });
+  return bindClaim({ project, claimId, agentId });
 }
 
 /**

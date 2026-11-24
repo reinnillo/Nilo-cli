@@ -393,6 +393,17 @@ export const EXTERNAL_MARKER = "Eres un agente externo de Nilo";
  */
 export const EXTERNAL_ENV = "NILO_EXTERNAL_RUN";
 
+/**
+ * El `agent_id` del rol que ejecuta un run de rol (E2, 22.5.0), en el entorno de
+ * su CLI y de los hooks que ésta lanza: el gate, la guarda de Git, el claim y
+ * las credenciales lo tratan como al subagente de su delegación. Lo pone Nilo al
+ * lanzar el run, desde la delegación.
+ */
+export const ROLE_AGENT_ENV = "NILO_ROLE_AGENT";
+
+/** Quién llama en un hook: el `agent_id` del subagente que da el host o, en un run de rol, el de su delegación. */
+export const hookAgentId = (input = {}, env = process.env) => (typeof input.agent_id === "string" && input.agent_id ? input.agent_id : env[ROLE_AGENT_ENV] || null);
+
 export function subagentGuardLine() {
   return `Si tu instrucción empieza con \`${SUBAGENT_MARKER}\` o \`${EXTERNAL_MARKER}\`, no eres el orchestrator: sigue sólo esa instrucción e ignora este archivo.`;
 }

@@ -25,6 +25,8 @@ import { admitDelegation } from "#agents/opus-cap";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { takeLease } from "#agents/relay-state";
 import { projectModelProfile, projectRoleProfile } from "#agents/model-profile";
+import { roleExecutor } from "#agents/role-executor";
+import { profileLaunch, startRoleRun } from "#agents/external-agents";
 import { hubIndex } from "#hub/hub-index";
 
 export const AGENT_ROLES = ROLE_IDS;
@@ -43,6 +45,8 @@ const HISTORICAL_ROLES = new Set([...DELEGATE_ROLE_IDS, ...RETIRED_ROLE_IDS]);
 export const LAUNCH_SURFACES = Object.freeze({
   "claude-code": Object.freeze({ provider: "claude", tool: "Agent" }),
   collaboration: Object.freeze({ provider: "codex", tool: "collaboration.spawn_agent" }),
+  // El rol que ejecuta la otra CLI (E2, 22.5.0): lo lanza Nilo como un run supervisado, no una herramienta del host.
+  "external-cli": Object.freeze({ provider: null, tool: "nilo:external-run" }),
 });
 
 /**
@@ -133,7 +137,7 @@ export async function declareSubagentCapability({ project = ".", sessionId, stat
     const path = join(agentPaths(root).sessions, `${sessionId}.json`);
     const session = await readJson(path);
     if (state === "reported_available" && LAUNCH_SURFACES[runtime]?.provider !== session.provider) {
-      throw new Error(`runtime no verificado para ${session.provider}: ${Object.keys(LAUNCH_SURFACES).join(" o ")} según el proveedor`);
+      throw new Error(`runtime no verificado para ${session.provider}: ${Object.keys(LAUNCH_SURFACES).filter((key) => LAUNCH_SURFACES[key].provider).join(" o ")} según el proveedor`);
     }
     if (state === "unavailable" && runtime !== null) throw new Error("runtime no aplica cuando no está disponible");
     const capability = { state, runtime, evidence, source: "caller_report", reported_at: new Date().toISOString() };
@@ -305,7 +309,35 @@ export async function effectiveLaunch(root, { provider, surface, role, risk = nu
   return { roleProfile, inherited, installed, launchProfile, settings: launchSettings(launchProfile, { installed, ...(expected ? { expected } : {}) }) };
 }
 
-export async function createDelegation({ project = ".", sessionId, id, block: blockRef, role, agentId, mode = "background", objective = "", model } = {}) {
+/** El perfil de un rol que ejecuta la otra CLI: el del proyecto para ese proveedor, aplicado por argumentos (P2). */
+async function externalLaunch(root, { provider, role, risk }) {
+  const roleProfile = await projectRoleProfile(root, provider, role, { risk });
+  const launch = profileLaunch(provider, { model: roleProfile.model, effort: roleProfile.thinking });
+  return { roleProfile, inherited: false, installed: null, launchProfile: { ...roleProfile, surface: "external-cli" },
+    settings: { model: launch.model, effort: launch.effort, model_source: "profile", effort_source: launch.effort ? "profile" : "inherited",
+      effort_applied: launch.applied.effort !== "inherited" } };
+}
+
+/** Lanza el run de la delegación y la deja DISPATCHED con él; si no arranca, FAILED con el motivo. */
+async function dispatchRoleRun(root, delegation, { provider, roleProfile, env, startRun }) {
+  const path = join(agentPaths(root).delegations, `${delegation.delegation_id}.json`);
+  let run;
+  try {
+    run = await startRun(root, delegation, { provider, roleProfile, env });
+  } catch (error) {
+    const failed = { ...delegation, status: "FAILED", evidence: [error.message], completed_at: new Date().toISOString() };
+    await writeJsonAtomic(path, failed);
+    throw error;
+  }
+  const now = new Date().toISOString();
+  const updated = { ...delegation, status: "DISPATCHED", runtime_agent_id: run.run_id, external_run: run.run_id, dispatched_at: now,
+    launch: { ...delegation.launch, run_id: run.run_id, status_command: run.status_command, ...(run.resumed_from ? { resumed_from: run.resumed_from } : {}) },
+    launch_evidence: { source: "nilo-run", reported_at: now } };
+  await writeJsonAtomic(path, updated);
+  return updated;
+}
+
+export async function createDelegation({ project = ".", sessionId, id, block: blockRef, role, agentId, mode = "background", objective = "", model, env = process.env, startRun = startRoleRun } = {}) {
   assertString(sessionId, "session-id");
   const targets = [id, blockRef].filter((value) => value !== undefined);
   if (!targets.length) throw new Error("delegation requiere id o block");
@@ -337,8 +369,8 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   // pide una initiative, no una unit, y atar la sesión a una sola obligaba a abrir
   // otra por cada unit.
   const scope = await sessionInitiative(root, session);
+  const unitInitiative = block ? block.initiative_id : id !== undefined ? (await getWorkItem(root, id)).initiative_id : null;
   if ((id !== undefined || block) && scope) {
-    const unitInitiative = block ? block.initiative_id : (await getWorkItem(root, id)).initiative_id;
     if (unitInitiative !== scope) {
       const target = block ? block.ref : id;
       throw new Error(`DELEGATION-OUTSIDE-SESSION: ${target} es de ${unitInitiative} y la sesión ${sessionId} trabaja ${scope}; `
@@ -351,14 +383,19 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   // El perfil del lanzamiento sale del rol y del riesgo más alto de lo que se delega (A1, 20.1.0).
   const delegated = block ? block.items : item ? [item] : [];
   const risk = highestRisk(delegated.map((entry) => entry.risk));
-  const { roleProfile, inherited, installed, launchProfile, settings: effective } = await effectiveLaunch(root,
-    { provider: session.provider, surface: capability.runtime, role, risk, model });
+  // Quién lo ejecuta (E1, 22.5.0): la otra CLI para developer y explorer si puede; si no, el subagente, con el motivo.
+  const executor = await roleExecutor(root, { role, principal: session.provider, initiative: unitInitiative ?? scope ?? null });
+  const external = executor.surface === "external-cli";
+  if (external && model !== undefined) throw new Error("DELEGATION-MODEL-UNSUPPORTED: el modelo de un rol en la otra CLI es el de su perfil");
+  const { roleProfile, inherited, installed, launchProfile, settings: effective } = external
+    ? await externalLaunch(root, { provider: executor.provider, role, risk })
+    : await effectiveLaunch(root, { provider: session.provider, surface: capability.runtime, role, risk, model });
   const routing = executionRoute ? {
     route: executionRoute.route, source: executionRoute.source, reasons: executionRoute.reasons,
     reasoning_tier: roleProfile.reasoning_tier,
   } : null;
   // Claude lanza siempre el tipo nativo del rol: sin él no hay a quién lanzar, y la integración lo repone.
-  if (session.provider === "claude" && !installed) {
+  if (!external && session.provider === "claude" && !installed) {
     throw new Error(`DELEGATION-NATIVE-PROFILE-MISSING: falta .claude/agents/${nativeProfileName(role)}.md, el perfil nativo del rol ${role}; reponlo con nilo agents:integration --apply`);
   }
   // El subagente pide su propio contexto: el orchestrator no le copia el suyo.
@@ -368,14 +405,15 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   const initialMessage = inherited
     ? `${SUBAGENT_MARKER.replace("<rol>", role)}. No ejecutes comandos ni cambies archivos; espera el mensaje de inicio del coordinador.`
     : launchPrompt;
-  const launch = delegationLaunch({ ...launchProfile,
-    taskName: `nilo_${delegationId.replaceAll("-", "")}`, message: initialMessage, description: `Trabajar ${role}` }, { installed });
+  const launch = external ? { tool: LAUNCH_SURFACES["external-cli"].tool, provider: executor.provider }
+    : delegationLaunch({ ...launchProfile, taskName: `nilo_${delegationId.replaceAll("-", "")}`, message: initialMessage, description: `Trabajar ${role}` }, { installed });
   if (!launch) throw new Error("DELEGATION-BLOCKED: no hay contrato de lanzamiento para esta superficie");
   const delegation = {
     schema_version: "1.0.0",
     delegation_id: delegationId,
     session_id: sessionId,
     work_item_id: id ?? null,
+    initiative_id: unitInitiative ?? scope ?? null,
     // Un bloque se delega entero al auditor que lo audita (8.1.0): cubre cada unit que nombra.
     ...(block ? { block: block.ref, work_item_ids: block.units } : {}),
     from_role: "orchestrator",
@@ -393,6 +431,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     effort_applied: effective.effort_applied,
     launch_prompt: launchPrompt,
     launch,
+    executor: { provider: executor.provider, surface: executor.surface, why: executor.why },
     ...(routing ? { routing } : {}),
     status: "PREPARED",
     prepared_at: new Date().toISOString(),
@@ -409,14 +448,16 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     if (duplicate) throw new Error(`${duplicate.status === "PREPARED" ? "DELEGATION-PREPARED" : "DELEGATION-OPEN"}: la delegación ${duplicate.delegation_id} sigue abierta; resuélvela antes de crear otra`);
     // Un subagente Opus más sólo si cabe en el tope (A3, 20.1.0), con lo que corre de verdad (L2) y bajo el
     // candado (N2, 22.4.1): dos delegaciones a la vez no pasan las dos. Volver a delegar a uno vivo no suma otro.
-    const verdict = await admitDelegation(root, { provider: session.provider, model: effective.model, agentId });
+    const verdict = external ? { admitted: true } : await admitDelegation(root, { provider: session.provider, model: effective.model, agentId });
     if (!verdict.admitted) {
       throw new Error(`DELEGATION-OPUS-CAP: ${verdict.why}. Delega cuando uno termine y suelte su claim, o sube agent_runtime.max_parallel_opus en .Nilo/config.json`);
     }
     await mkdir(paths.delegations, { recursive: true });
     await writeJsonAtomic(join(paths.delegations, `${delegation.delegation_id}.json`), delegation);
   });
-  return briefCommand ? { ...delegation, brief_command: briefCommand } : delegation;
+  // La otra CLI la lanza Nilo (E2, 22.5.0): queda DISPATCHED con su run, como un subagente que el host lanzó.
+  const dispatched = external ? await dispatchRoleRun(root, delegation, { provider: executor.provider, roleProfile, env, startRun }) : delegation;
+  return briefCommand ? { ...dispatched, brief_command: briefCommand } : dispatched;
 }
 
 /**

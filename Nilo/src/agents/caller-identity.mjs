@@ -4,6 +4,7 @@ import { readJson } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { listDelegations } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
+import { hookAgentId } from "#agents/roles";
 
 /**
  * Credenciales resueltas (S2, 14.0.0).
@@ -185,11 +186,11 @@ export async function completeCredentials({ project = ".", command, agentId = nu
  * herramienta). La autorización corresponde al host y sigue su flujo normal.
  * Si no completa nada, no dice nada.
  */
-export async function credentialsHook({ project = ".", input = {}, accepts }) {
+export async function credentialsHook({ project = ".", input = {}, accepts, env = process.env }) {
   if ((input.hook_event_name ?? "PreToolUse") !== "PreToolUse" || input.tool_name !== "Bash") return {};
   const command = input.tool_input?.command;
   if (typeof command !== "string") return {};
-  const completed = await completeCredentials({ project, command, agentId: input.agent_id ?? null, sessionId: input.session_id ?? null, accepts });
+  const completed = await completeCredentials({ project, command, agentId: hookAgentId(input, env), sessionId: input.session_id ?? null, accepts });
   if (!completed) return {};
   return { hookSpecificOutput: { hookEventName: "PreToolUse",
     updatedInput: { ...input.tool_input, command: completed.command } } };

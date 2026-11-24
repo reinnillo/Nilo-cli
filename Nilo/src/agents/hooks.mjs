@@ -6,7 +6,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { mergeGitignore } from "#core/files";
 import { VERSION } from "#core/version";
 import { CODEX_SETTINGS, codexSettingValues, codexWrites, hasNiloSettings, withCodexSettings } from "#agents/codex-config";
-import { DELEGATE_ROLE_IDS, EXTERNAL_ENV, RETIRED_ROLE_IDS, providerRoleProfile } from "#agents/roles";
+import { DELEGATE_ROLE_IDS, EXTERNAL_ENV, RETIRED_ROLE_IDS, ROLE_AGENT_ENV, providerRoleProfile } from "#agents/roles";
 import { nativeProfilesPlan, removeNativeProfiles, syncNativeProfiles } from "#agents/native-profiles";
 import { MEMORY_DIRECTORY, MEMORY_INDEX } from "#knowledge/memory";
 import { projectModelProfile } from "#agents/model-profile";
@@ -463,7 +463,7 @@ async function renderHandlers(root) {
     handlers[name] = { path: join(hooks, definition.file),
       content: template.replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "").replaceAll("{{NILO_ARGS}}", JSON.stringify(definition.args ?? [])).replaceAll("{{NILO_MATCH}}", definition.match ?? "")
         .replaceAll("{{NEXT_TIME_BUDGET_MS}}", String(NEXT_TIME_BUDGET_MS))
-        .replaceAll("{{NILO_ORCHESTRATION}}", String(definition.orchestration === true)).replaceAll("{{NILO_EXTERNAL_ENV}}", EXTERNAL_ENV) };
+        .replaceAll("{{NILO_ORCHESTRATION}}", String(definition.orchestration === true)).replaceAll("{{NILO_EXTERNAL_ENV}}", EXTERNAL_ENV).replaceAll("{{NILO_ROLE_AGENT_ENV}}", ROLE_AGENT_ENV) };
   }
   return handlers;
 }

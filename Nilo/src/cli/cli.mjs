@@ -79,6 +79,8 @@ import { ECOSYSTEM_LOCATOR } from "#install/release-16-migration";
 import { scmCommit, scmStatus, useScmProvider } from "#install/scm-provider";
 import { fileURLToPath } from "node:url";
 import { setModelProfile, showModelProfile } from "#agents/model-profile";
+import { refreshObservations } from "#agents/role-executor";
+import { ROLE_EXECUTOR_ROLES } from "#agents/roles";
 import { join, resolve } from "node:path";
 
 const help = `Nilo ${VERSION}
@@ -1315,6 +1317,9 @@ export async function runCli(args) {
 
 
   if (command === "doctor") {
+    // La detección de las CLIs que pueden ejecutar roles, si caducó (E1, 22.5.0): desde el comando, nunca en un hook.
+    const installed = await containingProject(options.project ?? ".").catch(() => null);
+    if (installed) await refreshObservations(installed);
     const report = await doctor(options.project, { probe: Boolean(options.probe) });
     for (const check of report.checks) console.log(`${check.status.padEnd(4)} ${check.id}: ${check.detail}`);
     if (!report.ok) process.exitCode = 1;
@@ -1728,7 +1733,15 @@ export async function runCli(args) {
   }
 
   if (command === "session:list") { printJson(await listAgentSessions(options.project)); return; }
-  if (command === "delegation:add") { printJson(await createDelegation(options)); return; }
+  if (command === "delegation:add") {
+    // Desde un comando, nunca desde un hook (E1, 22.5.0): la otra CLI se vuelve a observar si su observación caducó.
+    if (ROLE_EXECUTOR_ROLES.includes(options.role) && options.sessionId) {
+      const root = await resolveProject(options.project);
+      const session = (await listAgentSessions(root)).find((entry) => entry.session_id === options.sessionId);
+      if (session) await refreshObservations(root, { principal: session.provider });
+    }
+    printJson(await createDelegation(options)); return;
+  }
   if (command === "delegation:complete") { printJson(await completeDelegation(options)); return; }
   if (command === "delegation:started") { printJson(await confirmDelegationLaunch(options)); return; }
   if (command === "delegation:list") { printJson(await listDelegations(options.project)); return; }

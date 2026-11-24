@@ -11,7 +11,7 @@ import { agentPaths } from "#agents/delegation-store";
 import { HEARTBEAT_MS, externalRunDirectory, externalRunPath, externalRunsDirectory, externalRunSummary, listExternalRuns, markStaleRuns, newExternalRunId, producedFiles, readExternalRun, undelivered, writeExternalRun } from "#agents/external-runs";
 import { awaitingFix, confinementRemedy, diagnoseConfinement, systemHost } from "#agents/external-confinement";
 import { sessionInitiative } from "#agents/agents";
-import { EXTERNAL_ENV, EXTERNAL_MARKER } from "#agents/roles";
+import { EXTERNAL_ENV, EXTERNAL_MARKER, ROLE_AGENT_ENV } from "#agents/roles";
 import { EXTERNAL_CAPABILITIES, capabilityAccess } from "#agents/external-capabilities";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
 import { describePause, liftAuthPause, providerAccount, providerPause, recordProviderEnding, recordProviderPresence } from "#agents/external-providers";
@@ -855,10 +855,59 @@ export async function superviseExternalRun({ project = ".", runId, env = process
   const supervisor = superviseProcess(record, { persist: (snapshot) => writeExternalRun(root, snapshot) });
   const [command, ...args] = run.command;
   const output = join(root, run.out);
-  const result = await runCli(command, args, { cwd: join(root, run.cwd), env: { ...env, [EXTERNAL_ENV]: runId },
-    input: externalPrompt({ provider: run.provider, initiative: run.initiative_id, root, access: run.access, output, task: run.task, unconfined: Boolean(run.unconfined) }),
+  // Un run de rol (E2, 22.5.0) trabaja la unit como su subagente: su tarea es el launch_prompt y sus hooks lo reconocen por su agent_id.
+  const roleEnv = run.role_run ? { [ROLE_AGENT_ENV]: run.role_run.agent_id } : {};
+  const result = await runCli(command, args, { cwd: join(root, run.cwd), env: { ...env, [EXTERNAL_ENV]: runId, ...roleEnv },
+    input: run.role_run ? run.task : externalPrompt({ provider: run.provider, initiative: run.initiative_id, root, access: run.access, output, task: run.task, unconfined: Boolean(run.unconfined) }),
     timeoutMs: run.timeout_minutes * 60_000, onSpawn: (child) => supervisor.attach(child) });
   return closeExternalRun(root, await supervisor.stop(), result);
+}
+
+/** El tope de tiempo de un run de rol: lo que una unit puede tardar sin que nadie la vigile. */
+const ROLE_RUN_MINUTES = 120;
+
+/**
+ * Arranca el run de un rol en la otra CLI (E2, 22.5.0): la delegación ya está
+ * escrita y su ejecutor es `external-cli`. El run corre en la raíz del proyecto,
+ * con el modelo y el esfuerzo del perfil para ese proveedor y el launch_prompt
+ * del rol como tarea: reclama, pide su brief, trabaja y entrega como un
+ * subagente, y la protección de Nilo (gate, guarda de Git, claim, credenciales)
+ * lo trata como tal (`ROLE_AGENT_ENV`). Un run anterior de esa delegación que se
+ * cortó con su sesión del proveedor se reanuda en vez de rehacerse (K4).
+ */
+export async function startRoleRun(root, delegation, { provider, roleProfile, env = process.env, supervise = detachSupervisor } = {}) {
+  const agent = externalAgent(provider);
+  if (!agent.roleRuns?.verified) throw new Error(`ROLE-RUN-UNSUPPORTED: ${agent.name} no ejecuta roles: ${agent.roleRuns?.why ?? "su invocación de rol no está contrastada"}`);
+  const previous = (await listExternalRuns(root)).filter((run) => run.role_run?.delegation_id === delegation.delegation_id && run.provider === provider
+    && run.status === "INTERRUPTED" && run.provider_session).at(-1) ?? null;
+  const runId = newExternalRunId();
+  const runDirectory = externalRunDirectory(root, runId);
+  await mkdir(join(runDirectory, "out"), { recursive: true });
+  const launch = profileLaunch(provider, { model: roleProfile.model, effort: roleProfile.thinking });
+  const settings = join(runDirectory, "settings.json");
+  await writeFile(settings, `${JSON.stringify(launch.settings, null, 2)}\n`, "utf8");
+  const session = previous?.provider_session ?? (agent.output?.session === "assigned" ? randomUUID() : null);
+  const build = previous ? agent.roleRuns.resume : agent.roleRuns.args;
+  const args = [...build({ session, settings: relativeToRoot(root, settings) }), ...launch.args];
+  const unsafe = args.find((value) => !SAFE_ARGUMENT.test(value));
+  if (unsafe !== undefined) throw new Error(`EXTERNAL-ARGUMENT-UNSAFE: ${JSON.stringify(unsafe)} no puede ir en la línea de comandos de ${agent.command}`);
+  const now = new Date().toISOString();
+  const record = { schema_version: "1.0.0", run_id: runId, session_id: delegation.session_id, initiative_id: delegation.initiative_id ?? null,
+    ...(delegation.work_item_id ? { work_item_id: delegation.work_item_id } : {}), provider, account: await providerAccount(root, provider),
+    verified_with: agent.roleRuns.verified, access: "role", confinement: "nilo-hooks",
+    role_run: { delegation_id: delegation.delegation_id, role: delegation.to_role, agent_id: delegation.agent_id },
+    profile: { name: roleProfile.profile, model: launch.model, effort: launch.effort, applied: launch.applied },
+    ...(previous ? { resumed_from: previous.run_id } : {}), out: relativeToRoot(root, join(runDirectory, "out")), ...(session ? { provider_session: session } : {}),
+    command: [agent.command, ...args], cwd: ".", timeout_minutes: ROLE_RUN_MINUTES, task: delegation.launch_prompt,
+    status: "RUNNING", started_at: now, runner: null, heartbeat_at: now, delivered_at: null };
+  await writeExternalRun(root, record);
+  try {
+    await supervise(root, runId, env);
+  } catch (error) {
+    await writeExternalRun(root, { ...record, status: "FAILED", error: `no arrancó su supervisor: ${error.message}`, finished_at: new Date().toISOString(), delivered_at: new Date().toISOString() });
+    throw new Error(`EXTERNAL-SUPERVISOR-FAILED: el run ${runId} del ${delegation.to_role} no arrancó su supervisor (${error.message})`);
+  }
+  return { run_id: runId, provider, ...(previous ? { resumed_from: previous.run_id } : {}), status_command: `nilo external:status --run ${runId} --wait` };
 }
 
 /** Cada cuánto relee el registro quien espera un run. */
@@ -950,7 +999,8 @@ export async function closeExternalRun(root, run, result) {
   // Su uso va al registro de consumo (F2, 22.1.0), con el adaptador de su formato: el registro del run ya está escrito.
   await recordUsage(root, { source: "external-run", provider: run.provider, account: run.account ?? null, run_id: run.run_id, session_id: null,
     orchestrator_session: run.session_id ?? null, initiative: run.initiative_id ?? null, unit: run.work_item_id ?? null, capability: run.capability ?? null,
-    role: null, ...runUsage(agent, run, closed, result.stdout) });
+    role: run.role_run?.role ?? null, ...(run.role_run ? { delegation_id: run.role_run.delegation_id, agent_id: run.role_run.agent_id } : {}),
+    ...runUsage(agent, run, closed, result.stdout) });
   return closed;
 }
 
