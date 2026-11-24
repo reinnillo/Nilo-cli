@@ -28,6 +28,11 @@
 
 /** Los riesgos de una unit, de menor a mayor: la única fuente de su orden. */
 export const RISK_LEVELS = Object.freeze(["docs", "low", "medium", "high", "critical", "l5"]);
+
+/** El riesgo más alto de una lista, o `null` si no hay ninguno conocido: el de lo que se delega junto. */
+export function highestRisk(risks) {
+  return risks.filter((risk) => RISK_LEVELS.includes(risk)).sort((left, right) => RISK_LEVELS.indexOf(right) - RISK_LEVELS.indexOf(left))[0] ?? null;
+}
 const ORDER = RISK_LEVELS;
 const LEVEL = Object.freeze(Object.fromEntries(ORDER.map((value, index) => [value, index])));
 

@@ -19,7 +19,7 @@ import { providerGuarantees } from "#agents/hooks";
 import { readHarnessConfig } from "#install/install";
 import { gitIdentityBlockers } from "#install/git-identity";
 import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
-import { RISK_LEVELS } from "#work/unit-definition";
+import { highestRisk } from "#work/unit-definition";
 import { executionRulesLine } from "#agents/briefs";
 import { describeLive, heavyModel, opusCapacity } from "#agents/opus-cap";
 import { UNATTENDED_ENV } from "#autonomy/machine";
@@ -331,7 +331,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   const executionRoute = item ? resolveExecutionRoute(item) : null;
   // El perfil del lanzamiento sale del rol y del riesgo más alto de lo que se delega (A1, 20.1.0).
   const delegated = block ? block.items : item ? [item] : [];
-  const risk = delegated.map((entry) => entry.risk).sort((left, right) => RISK_LEVELS.indexOf(right) - RISK_LEVELS.indexOf(left))[0] ?? null;
+  const risk = highestRisk(delegated.map((entry) => entry.risk));
   const roleProfile = providerRoleProfile(session.provider, role, { risk });
   const routing = executionRoute ? {
     route: executionRoute.route, source: executionRoute.source, reasons: executionRoute.reasons,

@@ -337,6 +337,11 @@ test("en AUDITING, next distingue un claim que nunca existió de uno vencido, y 
   const sinClaim = (await nextAction({ project: data.root, sessionId })).next;
   assert.match(sinClaim.command, new RegExp(`^nilo delegation:add --session-id (?!SESSION)\\S+ --block ${block} --role auditor --agent-id ID `));
   assert.doesNotMatch(sinClaim.why, /venci/);
+  // N1 (22.4.1): el paso lleva lo que delega, con el riesgo del bloque y la sesión que delega.
+  const delegating = sinClaim.command.match(/--session-id (\S+)/)[1];
+  const { listAgentSessions } = await import("#agents/agents");
+  const provider = (await listAgentSessions(data.root)).find((entry) => entry.session_id === delegating).provider;
+  assert.deepEqual(sinClaim.delegation, { role: "auditor", block, risk: "high", session_id: delegating, provider });
 
   const claim = await claimBlock({ project: data.root, block, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
   // Con el claim vivo el paso es auditar directamente (C1, 5.12.0), con el claim escrito.

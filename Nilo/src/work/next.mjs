@@ -34,6 +34,7 @@ import { blockContaining } from "#work/blocks";
 import { blockAuditState } from "#work/block-state";
 import { unitLocations } from "#work/unit-storage";
 import { DEFAULT_CODE_ROLE, DELEGATE_ROLE_IDS, isCodeRole } from "#agents/roles";
+import { highestRisk } from "#work/unit-definition";
 import { isOwnerAlias, isOwnerName, loadOwnerProfile, ownerProfileBlockers } from "#governance/owner-profile";
 import { gitIdentityBlockers } from "#install/git-identity";
 import { contextVerdict, measureSessionContext } from "#agents/session-context";
@@ -418,7 +419,7 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
   // Un claim vencido y uno que nunca existió piden lo mismo, pero no dicen lo
   // mismo: el vencido nombra al auditor que lo tenía, y se le vuelve a delegar.
   const vencido = expired?.role === "auditor" ? expired.owner : null;
-  return { do: `Delegar a un auditor el bloque ${state.block} entero`,
+  return { do: `Delegar a un auditor el bloque ${state.block} entero`, delegation: delegationIntent(session, "auditor", { block: state.block, risk: blockRisk(state) }),
     command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --block ${state.block} --role auditor --agent-id ${vencido ?? "ID"} `
       + "--objective TEXT",
     why: vencido
@@ -469,7 +470,7 @@ function blockDebugStep(item, claim, state, { delegations = [], sessions = [], i
   }
   const capability = capabilityStep(session);
   if (capability) return capability;
-  return { do: `Delegar al debugger la suite del bloque ${state.block}`,
+  return { do: `Delegar al debugger la suite del bloque ${state.block}`, delegation: delegationIntent(session, "debugger", { block: state.block, risk: blockRisk(state) }),
     command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --block ${state.block} --role debugger --agent-id ID `
       + "--objective TEXT",
     why: `la suite del proyecto falló con el bloque entero (${failures}) y no se sabe de qué unit es: el debugger lo diagnostica antes de otra auditoría` };
@@ -740,7 +741,21 @@ function capabilityStep(session) {
     why: "la capacidad es desconocida; comprueba herramienta, superficie e instrucciones superiores antes de declararla; omite runtime si no está disponible" };
 }
 
-function delegatedClaim(step, { delegations, sessions, initiative = null }, unitId) {
+/**
+ * Lo que un paso que delega va a delegar (N1, 22.4.1), puesto donde se crea el
+ * paso: el rol, la unit o el bloque, el riesgo que fija su perfil y la sesión
+ * que delega con su proveedor. El tope, el lote y la vista lo leen de aquí;
+ * hasta 22.4.0 volvían a sacar el rol y si era bloque del texto del comando, y
+ * el proveedor de la primera sesión de la lista.
+ */
+function delegationIntent(session, role, { unit = null, block = null, risk = null }) {
+  return { role, ...(block ? { block } : { unit }), risk, session_id: session.session_id, provider: session.provider ?? null };
+}
+
+/** El riesgo de un bloque: el más alto de sus units, el mismo con el que `delegation:add` fija el perfil. */
+const blockRisk = (state) => highestRisk(state.units.map((entry) => entry.risk));
+
+function delegatedClaim(step, { delegations, sessions, initiative = null }, unitId, risk = null) {
   const [, owner, role] = step.command.match(/^nilo claim --id \S+ --owner (\S+) --role (\S+)/) ?? [];
   if (!DELEGATE_ROLE_IDS.includes(role)) return step;
   const named = owner === "OWNER" ? null : owner;
@@ -755,32 +770,25 @@ function delegatedClaim(step, { delegations, sessions, initiative = null }, unit
   const session = orchestratorSession(sessions, unitId, initiative);
   const capability = capabilityStep(session);
   if (capability) return capability;
-  return { do: `Delegar la unit al ${role}, que la reclama con su agent_id`,
+  return { do: `Delegar la unit al ${role}, que la reclama con su agent_id`, delegation: delegationIntent(session, role, { unit: unitId, risk }),
     command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --id ${unitId} --role ${role} --agent-id ${named ?? "ID"} `
       + "--objective TEXT",
     why: `${step.why}; el claim lo toma el subagente con su launch_prompt, no el orchestrator` };
 }
 
-/** El rol y el proveedor de un `delegation:add`, y si lanzaría el modelo pesado; o null si el comando no delega. */
-function delegationLaunchOf(command, agents, risk) {
-  const [, role] = String(command ?? "").match(/^nilo delegation:add .*--role (\S+)/) ?? [];
-  if (!role) return null;
-  const provider = agents.sessions.find((session) => session.default_role === "orchestrator")?.provider ?? "claude";
-  // Un bloque se delega a su auditor o su debugger, que no bajan por riesgo.
-  return { role, heavy: heavyLaunch(provider, role, /--block /.test(command) ? null : risk) };
-}
+/** ¿Lanzaría el modelo pesado lo que delega el paso? Lo dice su intención, no su comando. */
+const heavyIntent = (intent) => Boolean(intent) && heavyLaunch(intent.provider, intent.role, intent.risk);
 
 /**
  * Con el tope de subagentes Opus lleno (A3, 20.1.0), `next` no propone otra
  * delegación Opus: el paso espera, nombra a las vivas y deja pasar lo que no
  * espera a un Opus. `delegation:add` la rechazaría igual.
  */
-async function cappedDelegation(step, item, agents, capacity) {
-  const launch = delegationLaunchOf(step?.command, agents, item.risk);
-  if (!launch?.heavy) return step;
+async function cappedDelegation(step, item, capacity) {
+  if (!heavyIntent(step?.delegation)) return step;
   const measured = await capacity();
   if (!measured.full) return step;
-  return { do: `Esperar a que un subagente Opus termine antes de delegar ${item.id} al ${launch.role}`, command: "nilo status", capped: true,
+  return { do: `Esperar a que un subagente Opus termine antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true,
     why: `el tope de subagentes Opus vivos (${measured.limit}) está lleno: ${describeLive(measured)}. Cuando uno suelte su claim, `
       + `${step.command}; mientras, sigue lo que no espera a un Opus (agent_runtime.max_parallel_opus lo cambia)` };
 }
@@ -799,8 +807,9 @@ async function launchPayload(root, { agents, capacity, ...context }) {
   const units = [];
   for (const { write_set: _writeSet, ...entry } of batch.units) {
     const step = delegatedClaim({ do: `Lanzar ${entry.unit}`, command: `nilo claim --id ${entry.unit} --owner OWNER --role ${entry.role ?? "ROLE"}`,
-      why: `lista en la fase ${batch.phase}, sin dependencias abiertas y con su write-set libre` }, { ...agents, initiative: batch.initiative }, entry.unit);
-    if (delegationLaunchOf(step.command, agents, entry.risk ?? (await getWorkItem(root, entry.unit)).item.risk)?.heavy) {
+      why: `lista en la fase ${batch.phase}, sin dependencias abiertas y con su write-set libre` }, { ...agents, initiative: batch.initiative }, entry.unit,
+      entry.risk ?? (await getWorkItem(root, entry.unit)).item.risk);
+    if (heavyIntent(step.delegation)) {
       const measured = await capacity();
       free ??= measured.free;
       if (free <= 0) {
@@ -809,7 +818,7 @@ async function launchPayload(root, { agents, capacity, ...context }) {
       }
       free -= 1;
     }
-    units.push({ ...entry, command: step.command, ...(step.actor ? { actor: step.actor } : {}) });
+    units.push({ ...entry, command: step.command, ...(step.actor ? { actor: step.actor } : {}), ...(step.delegation ? { delegation: step.delegation } : {}) });
   }
   return { initiative: batch.initiative, phase: batch.phase, units, ...(waiting.length ? { waiting } : {}) };
 }
@@ -825,7 +834,7 @@ const PLANNING_COMMANDS = new Set(["work:add", "work:update", "work:remove", "wo
 
 function withKnownValues(step, claim, agents, unitId, item = null) {
   if (!step?.command || PLANNING_COMMANDS.has(step.command.split(" ")[1])) return step;
-  if (step.command.startsWith("nilo claim ")) return delegatedClaim(step, agents, unitId);
+  if (step.command.startsWith("nilo claim ")) return delegatedClaim(step, agents, unitId, item?.risk ?? null);
   let command = step.command;
   if (claim && !claim.expired && command.includes("--claim-id UUID")) {
     command = command.replace("--claim-id UUID", `--claim-id ${claim.claim_id}`).replace(/--owner OWNER(?= |$)/, `--owner ${claim.owner}`);
@@ -1204,7 +1213,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
           amendment: await amendmentContext(root, item, run, agents.sessions), delegations: agents.delegations,
           block: blocks.blockOfUnit.get(item.id) ?? null, sessions: agents.sessions, initiative, history });
     const unknown = step ? null : noPathToDone(item, run, claim);
-    step = await cappedDelegation(withKnownValues(step ?? unknown.step, claim, { ...agents, initiative }, item.id, item), item, agents, capacity);
+    step = await cappedDelegation(withKnownValues(step ?? unknown.step, claim, { ...agents, initiative }, item.id, item), item, capacity);
     // El insumo que otro proveedor ya produjo viaja con el paso que delega el rol (W2, 21.3.0).
     if (item.needs_external && /^nilo (?:claim|delegation:add|code:run:start) /.test(step?.command ?? "")) {
       const input = await externalInput(root, item.id);

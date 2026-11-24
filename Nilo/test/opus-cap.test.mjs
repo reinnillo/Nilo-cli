@@ -81,3 +81,25 @@ test("sin declararlo, el tope es 4", async (t) => {
   const data = await proyecto(t);
   assert.deepEqual([(await opusCapacity(data.root)).limit, (await opusCapacity(data.root)).full], [4, false]);
 });
+
+/**
+ * N1 (22.4.1): el paso de `next` que delega lleva su intención estructurada —
+ * rol, unit o bloque, riesgo, la sesión que delega y su proveedor—, puesta
+ * donde se crea. Hasta 22.4.0 el tope y el lote volvían a leer el rol del texto
+ * del comando y tomaban el proveedor de la primera sesión de la lista.
+ */
+test("N1: cada paso que delega nombra su rol, su unit, su riesgo y la sesión que delega con su proveedor", async (t) => {
+  const data = await proyecto(t, 4);
+  const codex = await startAgentSession({ project: data.root, provider: "codex" });
+  const risks = { [data.units.a]: "medium", [data.units.b]: "medium", [data.units.c]: "medium", [data.units.d]: "low" };
+  for (const [sessionId, provider] of [[codex.session_id, "codex"], [data.sessionId, "claude"]]) {
+    const payload = await nextAction({ project: data.root, sessionId });
+    const steps = [payload.next, ...(payload.launch?.units ?? [])].filter((step) => /^nilo delegation:add /.test(step?.command ?? ""));
+    assert.ok(steps.length >= 2, `${provider}: next propone delegaciones (${JSON.stringify(payload.next)})`);
+    for (const step of steps) {
+      const unit = step.command.match(/--id (\S+)/)[1];
+      assert.deepEqual(step.delegation, { role: "ui-ux", unit, risk: risks[unit], session_id: sessionId, provider }, `${provider} ${unit}`);
+      assert.match(step.command, new RegExp(`^nilo delegation:add --session-id ${sessionId} --id ${unit} --role ui-ux `), "el comando se compone igual");
+    }
+  }
+});
