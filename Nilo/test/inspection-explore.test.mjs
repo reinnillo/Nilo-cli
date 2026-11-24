@@ -15,6 +15,7 @@ import { closeModelInspection, inspectionScope, startInspectionExplore } from "#
 import { INSPECTION_INITIATIVE, inspectionBaseline } from "#knowledge/inspection-runs";
 import { planningSession } from "./support/planning.mjs";
 import { initRepository } from "./support/git-repo.mjs";
+import { provenInstall } from "./support/autonomy.mjs";
 
 async function project(t) {
   const directory = await mkdtemp(join(tmpdir(), "nilo inspect explore "));
@@ -98,7 +99,7 @@ test("sin cambios pero con la capa sin modelo marcando algo, la pasada revisa s�
 
 test("con la inspección apagada la capa con modelo no se lanza en una sesión desatendida aunque haya cambios (I2, 21.7.0)", async (t) => {
   const data = await project(t);
-  await installAutonomy({ project: data.root, type: "server", account: "claude:default", env: data.env, platform: "linux", home: join(data.directory, "home"),
+  await installAutonomy({ prove: provenInstall, project: data.root, type: "server", account: "claude:default", env: data.env, platform: "linux", home: join(data.directory, "home"),
     run: () => ({ code: 0, stdout: "", stderr: "" }) });
   await startInspectionExplore({ project: data.root, sessionId: data.sessionId, env: data.env });
   await writeFile(join(data.root, "src", "dos.js"), "export const dos = 3;\n");

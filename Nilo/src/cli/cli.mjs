@@ -29,6 +29,7 @@ import { activateAutonomy, deactivateAutonomy } from "#autonomy/window";
 import { wakeRuns } from "#autonomy/wake-records";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { runWake } from "#autonomy/wake";
+import { probeBeat, runWakeProbe } from "#autonomy/install-probe";
 import { initHub, joinHub, publishHub } from "#hub/commands";
 import { publishHubContract, readHubContract } from "#hub/contracts";
 import { showHub } from "#hub/hub-index";
@@ -99,7 +100,8 @@ Uso:
     git y una instantanea en la raiz sin git. Con repos anidados, commits dice que commit hizo cada repo. Sin git,
     un fichero de credenciales (.env*, claves privadas) es entorno y no se congela (SCM-PATH-EXCLUDED), y HEAD
     y las instantaneas llevan su diario: lo cambiado fuera de la CLI se rechaza con SCM-STORE-OUT-OF-BAND.
-  nilo doctor [--project PATH]
+  nilo doctor [--project PATH] [--probe]
+    Con --probe repite la prueba de instalacion de la autonomia a traves del timer y la guarda.
   nilo validate [--project PATH] [--scope global-health|integrity]
   nilo agents:integration [--project PATH] [--apply] [--remove]
     Integracion de agente con Claude Code, activa por defecto (init la instala y upgrade la activa): hooks que
@@ -168,6 +170,12 @@ Uso:
     de initiatives, con la inspeccion del proyecto encendida (autonomy:inspect:on) y vencida (una vez al dia; tras un
     apagado o un periodo cerrado, una sola), abre la sesion de inspeccion, que su supervisor termina si se apaga la
     inspeccion; si no, el motivo es inspect-off o inspect-not-due. Deja un registro de cada despertar en NILO_HOME/wake.
+  nilo wake --probe
+    La prueba de instalacion: la corre la unidad hermana del timer, con su entorno. No decide ni lanza trabajo:
+    resuelve la CLI de cada cuenta registrada y nilo, y desacopla un hijo que late tras terminar wake.
+    autonomy:install la arranca y guarda su resultado.
+  nilo wake:probe-beat --wake-pid PID --after-ms MS
+    Uso interno: el hijo de la prueba de instalacion. Espera a que termine wake, deja pasar MS y escribe su latido.
   nilo unattended:supervise --run SESION [--project PATH]
     Uso interno: el supervisor desacoplado de una sesion desatendida (late, la termina si se cierra el periodo o
     entra el propietario y deja su final).
@@ -703,7 +711,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--renew-claim": "renewClaim",
   "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen", "--stop": "stop", "--foreground": "foreground",
-  "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--pin": "pin",
+  "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--pin": "pin", "--probe": "probe",
 });
 
 /**
@@ -726,7 +734,7 @@ const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on"]);
  */
 const INSTALLING = new Set(["init", "mount"]);
 const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "owner:show", "owner:set", "git:credential",
-  "git:identity:guard", "upgrade:verify", "autonomy:status", "autonomy:on", "autonomy:off", "wake:runs", "wake",
+  "git:identity:guard", "upgrade:verify", "autonomy:status", "autonomy:on", "autonomy:off", "wake:runs", "wake", "wake:probe-beat",
   "hub:init", "hub:join", "hub:sync", "hub:show", "hub:report"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
 
@@ -947,6 +955,8 @@ function parseArgs(args) {
     else if (arg === "--transcript") options.transcriptPath = args[++index];
     else if (arg === "--presence-minutes") options.presenceMinutes = Number(args[++index]);
     else if (arg === "--since") options.since = args[++index];
+    else if (arg === "--wake-pid") options.wakePid = args[++index];
+    else if (arg === "--after-ms") options.afterMs = args[++index];
     else if (arg === "--query") options.query = args[++index];
     else if (arg === "--max-rounds") options.maxRounds = Number(args[++index]);
     else if (arg === "--response") options.response = args[++index];
@@ -1294,7 +1304,7 @@ export async function runCli(args) {
 
 
   if (command === "doctor") {
-    const report = await doctor(options.project);
+    const report = await doctor(options.project, { probe: Boolean(options.probe) });
     for (const check of report.checks) console.log(`${check.status.padEnd(4)} ${check.id}: ${check.detail}`);
     if (!report.ok) process.exitCode = 1;
     return;
@@ -1400,7 +1410,8 @@ export async function runCli(args) {
   if (command === "autonomy:on") { printJson(await activateAutonomy({ positionals: options.positionals ?? [] })); return; }
   if (command === "autonomy:off") { printJson(await deactivateAutonomy()); return; }
   if (command === "initiative:priority") { printJson(await setInitiativePriority({ project: options.project, initiativeId: options.initiativeId, priority: options.priority })); return; }
-  if (command === "wake") { printJson(await runWake({ launch: launchUnattended })); return; }
+  if (command === "wake") { printJson(options.probe ? await runWakeProbe() : await runWake({ launch: launchUnattended })); return; }
+  if (command === "wake:probe-beat") { await probeBeat({ wakePid: Number(options.wakePid), afterMs: Number(options.afterMs) }); return; }
   if (command === "unattended:supervise") { printJson(await superviseUnattended({ project: options.project, sessionId: options.run })); return; }
   if (command === "hub:init" || command === "hub:join") {
     printJson(await (command === "hub:init" ? initHub : joinHub)({ remote: options.remote, project: options.project ?? null })); return;

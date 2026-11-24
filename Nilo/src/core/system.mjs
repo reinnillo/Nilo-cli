@@ -1,4 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { access } from "node:fs/promises";
+import { constants } from "node:fs";
+import { delimiter, extname, isAbsolute, join, resolve } from "node:path";
 
 /**
  * Ejecuta un comando del sistema sin shell y devuelve su código y su salida. Es
@@ -9,4 +12,28 @@ import { spawnSync } from "node:child_process";
 export function systemRun(command, args, { env } = {}) {
   const result = spawnSync(command, args, { encoding: "utf8", windowsHide: true, ...(env ? { env } : {}) });
   return { code: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? (result.error?.message ?? "") };
+}
+
+/**
+ * La ruta de un ejecutable como la resolvería el sistema con ese entorno: su
+ * PATH y, en Windows, PATHEXT. Falla si no está. La usan la ejecución de
+ * comandos y la prueba de instalación de la autonomía (U3, 22.4.1).
+ */
+export async function resolveExecutable(executable, environment = process.env) {
+  if (isAbsolute(executable)) return executable;
+  if (executable.includes("/") || executable.includes("\\")) return resolve(executable);
+  const pathValue = environment.PATH ?? environment.Path ?? environment.path ?? "";
+  const extensions = process.platform === "win32"
+    ? (environment.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(";") : [""];
+  for (const directory of pathValue.split(delimiter).filter(Boolean)) {
+    for (const extension of extensions) {
+      const candidatePath = join(directory, extname(executable) ? executable : `${executable}${extension.toLowerCase()}`);
+      try { await access(candidatePath, constants.X_OK); return candidatePath; } catch {}
+      if (process.platform === "win32") {
+        const upper = join(directory, extname(executable) ? executable : `${executable}${extension.toUpperCase()}`);
+        try { await access(upper, constants.F_OK); return upper; } catch {}
+      }
+    }
+  }
+  throw new Error(`ejecutable no resuelto: ${executable}`);
 }

@@ -19,6 +19,7 @@ import { MAINTENANCE_INITIATIVE } from "#knowledge/inspection-runs";
 import { triageInspection } from "#knowledge/inspection-triage";
 import { planningSession } from "./support/planning.mjs";
 import { initRepository } from "./support/git-repo.mjs";
+import { provenInstall } from "./support/autonomy.mjs";
 
 const URL = "http://localhost:3999/salud";
 const curl = (status) => async (argv) => (argv[0] === "curl" ? { code: status ? 0 : 7, stdout: status ? `${status}\ttext/html\t10\t` : "", stderr: "" }
@@ -113,7 +114,7 @@ test("una autorización concedida se vuelve trabajo; una negada descarta el hall
 
 test("apagar la inspección no borra la initiative de mantenimiento ya creada, y el triage se niega en una sesión desatendida con ella apagada (T1, 21.7.0)", async (t) => {
   const data = await project(t);
-  await installAutonomy({ project: data.root, type: "server", account: "claude:default", env: data.env, platform: "linux", home: join(data.directory, "home"),
+  await installAutonomy({ prove: provenInstall, project: data.root, type: "server", account: "claude:default", env: data.env, platform: "linux", home: join(data.directory, "home"),
     run: () => ({ code: 0, stdout: "", stderr: "" }) });
   await setInspection({ project: data.root, enabled: true, env: data.env });
   const unattended = { ...data.env, [UNATTENDED_ENV]: "unattended-1" };

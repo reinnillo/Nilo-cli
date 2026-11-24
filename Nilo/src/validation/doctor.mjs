@@ -6,6 +6,8 @@ import { headId as snapshotHead } from "#core/snapshot";
 import { instructionBlockRange, managedContentMatches } from "#install/install";
 import { agentIntegrationStatus } from "#agents/hooks";
 import { machineProject, readMachine, tokenExpiry } from "#autonomy/machine";
+import { reproveAutonomy } from "#autonomy/autonomy";
+import { probeFailures } from "#autonomy/install-probe";
 
 async function exists(path) {
   try {
@@ -68,7 +70,7 @@ async function instructionCheck(root) {
     : `${path}: difiere del adaptador gestionado; procedencia y carga no verificadas` };
 }
 
-export async function doctor(project = ".") {
+export async function doctor(project = ".", { probe = false, reprove = reproveAutonomy } = {}) {
   const root = resolve(project);
   const checks = [];
   const configPath = join(root, ".Nilo", "config.json");
@@ -114,10 +116,18 @@ export async function doctor(project = ".") {
 
   // El token de la cuenta con que despierta el proyecto (Q2, 21.6.0): avisa desde 30 días antes de su año.
   const registered = await machineProject(root);
-  const token = registered ? tokenExpiry(await readMachine(), registered.account) : null;
+  const machine = registered ? await readMachine() : null;
+  const token = registered ? tokenExpiry(machine, registered.account) : null;
   if (token) {
     checks.push({ id: "autonomy-token", status: token.warn ? "WARN" : "PASS", detail: token.why,
       ...(token.warn ? { command: `nilo autonomy:install --account ${registered.account} --token-created AAAA-MM-DD` } : {}) });
+  }
+  // La prueba de instalación (U3, 22.4.1): la última, o una nueva con --probe.
+  if (registered) {
+    const proof = probe ? await reprove() : machine.probe ?? null;
+    checks.push(!proof ? { id: "autonomy-probe", status: "WARN", detail: "la autonomía de esta máquina no tiene prueba de instalación: no se sabe si lo que lanza el timer trabajaría", command: "nilo doctor --probe" }
+      : proof.ok ? { id: "autonomy-probe", status: "PASS", detail: `el ${proof.at}, a través del timer: lo lanzado sobrevive y la CLI de cada cuenta y nilo se encuentran` }
+        : { id: "autonomy-probe", status: "WARN", detail: `la prueba del ${proof.at} falló: ${probeFailures(proof)}`, command: "nilo doctor --probe" });
   }
   return { root, checks, ok: checks.every((check) => check.status !== "FAIL") };
 }

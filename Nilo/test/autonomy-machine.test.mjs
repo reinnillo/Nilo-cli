@@ -8,6 +8,7 @@ import { autonomyStatus, installAutonomy, setInspection, uninstallAutonomy } fro
 import { UNATTENDED_ENV, assertInspectionAllowed, machinePaths, machineProblems, parseAccount, projectInspection, readMachine, wakeSwitch } from "#autonomy/machine";
 import { autonomyTimer, parseLinger } from "#autonomy/timer";
 import { providerAccount } from "#agents/external-providers";
+import { provenInstall } from "./support/autonomy.mjs";
 
 async function machineFixture(t) {
   const directory = await mkdtemp(join(tmpdir(), "nilo machine "));
@@ -54,7 +55,7 @@ test("los tres timers tienen su forma: systemd con Persistent=true, la tarea del
 test("instalar registra el proyecto con su cuenta y deja la autonomía apagada; reinstalar no duplica; desinstalar deja la máquina como estaba (M1)", async (t) => {
   const data = await machineFixture(t);
   const before = { home: await listTree(data.home), nilo: await listTree(data.env.NILO_HOME) };
-  const install = (project, account, type = "server") => installAutonomy({ project, type, account, env: data.env, platform: "linux", home: data.home, run: data.run });
+  const install = (project, account, type = "server") => installAutonomy({ prove: provenInstall, project, type, account, env: data.env, platform: "linux", home: data.home, run: data.run });
   const installed = await install(data.projects[0], "claude:cuenta-a");
   assert.equal(installed.status, "installed");
   assert.match(installed.autonomy, /apagada: instalar no la activa/);
@@ -76,9 +77,9 @@ test("instalar registra el proyecto con su cuenta y deja la autonomía apagada; 
   assert.equal(status.timer.installed, true);
   assert.equal(status.projects.length, 2);
 
-  assert.equal((await uninstallAutonomy({ project: data.projects[0], env: data.env, platform: "linux", home: data.home, run: data.run })).status, "project-removed");
+  assert.equal((await uninstallAutonomy({ prove: provenInstall, project: data.projects[0], env: data.env, platform: "linux", home: data.home, run: data.run })).status, "project-removed");
   assert.equal(await exists(join(data.home, ".config", "systemd", "user", "nilo-wake.timer")), true, "el otro proyecto lo sigue usando");
-  const removed = await uninstallAutonomy({ project: data.projects[1], env: data.env, platform: "linux", home: data.home, run: data.run });
+  const removed = await uninstallAutonomy({ prove: provenInstall, project: data.projects[1], env: data.env, platform: "linux", home: data.home, run: data.run });
   assert.equal(removed.status, "uninstalled");
   assert.ok(data.calls.includes("systemctl --user disable --now nilo-wake.timer"));
   assert.deepEqual((await listTree(data.home)).filter((entry) => /nilo-wake/.test(entry)), []);
@@ -92,12 +93,12 @@ test("una cuenta es PROVEEDOR:NOMBRE, el registro se valida y una sesión desate
   for (const bad of ["cuenta-a", "gemini:x", "claude:", "claude:a b", "claude:../x"]) assert.throws(() => parseAccount(bad), /AUTONOMY-ACCOUNT-INVALID/);
   assert.deepEqual(machineProblems({ type: "laptop", projects: [] }), ["type es server o pc"]);
   assert.match(machineProblems({ type: "pc", projects: [{ root: "/a", account: "claude:x" }, { root: "/a", account: "codex:y" }] }).join(";"), /repite un proyecto/);
-  await assert.rejects(installAutonomy({ project: data.projects[0], account: "claude:x", env: data.env, platform: "linux", home: data.home, run: data.run }), /AUTONOMY-TYPE-REQUIRED/);
-  await assert.rejects(installAutonomy({ project: data.projects[0], type: "pc", account: "claude:x", env: { ...data.env, NILO_UNATTENDED: "wake-1" }, platform: "linux", home: data.home, run: data.run }),
+  await assert.rejects(installAutonomy({ prove: provenInstall, project: data.projects[0], account: "claude:x", env: data.env, platform: "linux", home: data.home, run: data.run }), /AUTONOMY-TYPE-REQUIRED/);
+  await assert.rejects(installAutonomy({ prove: provenInstall, project: data.projects[0], type: "pc", account: "claude:x", env: { ...data.env, NILO_UNATTENDED: "wake-1" }, platform: "linux", home: data.home, run: data.run }),
     /AUTONOMY-UNATTENDED-FORBIDDEN/);
   // Un timer que no se puede activar es un error con su salida, no un éxito.
   const failing = (command) => (command === "systemctl" ? { code: 1, stdout: "", stderr: "Failed to connect to bus" } : { code: 0, stdout: "Linger=yes\n", stderr: "" });
-  await assert.rejects(installAutonomy({ project: data.projects[0], type: "server", account: "claude:x", env: data.env, platform: "linux", home: data.home, run: failing }),
+  await assert.rejects(installAutonomy({ prove: provenInstall, project: data.projects[0], type: "server", account: "claude:x", env: data.env, platform: "linux", home: data.home, run: failing }),
     /AUTONOMY-TIMER-FAILED: `systemctl --user daemon-reload` salió con 1: Failed to connect to bus/);
 });
 
@@ -130,10 +131,10 @@ test("el token de una cuenta avisa desde 30 días antes de su año y no antes, e
 
   const data = await machineFixture(t);
   await applyInstallPlan(await buildInstallPlan({ project: data.projects[0], name: "Token" }));
-  await assert.rejects(installAutonomy({ project: data.projects[0], type: "server", account: "claude:cuenta-a", tokenCreated: "2026-02-30", env: data.env, platform: "linux", home: data.home, run: data.run }),
+  await assert.rejects(installAutonomy({ prove: provenInstall, project: data.projects[0], type: "server", account: "claude:cuenta-a", tokenCreated: "2026-02-30", env: data.env, platform: "linux", home: data.home, run: data.run }),
     /AUTONOMY-TOKEN-DATE/);
   const created = new Date(Date.now() - 340 * 86_400_000).toISOString().slice(0, 10);
-  await installAutonomy({ project: data.projects[0], type: "server", account: "claude:cuenta-a", tokenCreated: created, env: data.env, platform: "linux", home: data.home, run: data.run });
+  await installAutonomy({ prove: provenInstall, project: data.projects[0], type: "server", account: "claude:cuenta-a", tokenCreated: created, env: data.env, platform: "linux", home: data.home, run: data.run });
   assert.equal((await readMachine(data.env)).accounts["claude:cuenta-a"].token_created_at, created);
   assert.equal((await autonomyStatus({ env: data.env, platform: "linux", home: data.home, run: data.run })).projects[0].token.warn, true);
   const previous = process.env.NILO_HOME;
@@ -148,7 +149,7 @@ test("el token de una cuenta avisa desde 30 días antes de su año y no antes, e
 
 test("la inspección la enciende y la apaga el propietario por proyecto: apagada sin campo y al instalar, reinstalar la conserva, se niega sin registro y en una sesión desatendida (E1, 21.7.0)", async (t) => {
   const { env, projects: [uno, dos], home, run } = await machineFixture(t);
-  const install = (project) => installAutonomy({ project, type: "server", account: "claude:default", env, platform: "linux", home, run });
+  const install = (project) => installAutonomy({ prove: provenInstall, project, type: "server", account: "claude:default", env, platform: "linux", home, run });
   const now = new Date("2026-11-22T12:00:00.000Z");
   await assert.rejects(setInspection({ project: uno, enabled: true, env, now }), /AUTONOMY-NOT-REGISTERED: .*nilo autonomy:install/);
   await install(uno);
@@ -204,7 +205,7 @@ test("el timer lleva el PATH con que se instaló, escapado para systemd y para l
 
   // Instalar escribe el PATH de quien instala y ningún secreto; reinstalar con otro PATH lo actualiza.
   const data = await machineFixture(t);
-  const install = (env) => installAutonomy({ project: data.projects[0], type: "server", account: "claude:cuenta-a", env, platform: "linux", home: data.home, run: data.run });
+  const install = (env) => installAutonomy({ prove: provenInstall, project: data.projects[0], type: "server", account: "claude:cuenta-a", env, platform: "linux", home: data.home, run: data.run });
   await install({ ...data.env, PATH: "/uno/bin:/usr/bin", ANTHROPIC_API_KEY: "sk-secreto" });
   const unit = join(data.home, ".config", "systemd", "user", "nilo-wake.service");
   assert.match(await readFile(unit, "utf8"), /^Environment="PATH=\/uno\/bin:\/usr\/bin"$/m);
@@ -228,7 +229,7 @@ test("instalar en Linux deja el linger activo: lo respeta si está, lo activa si
       return { code: 0, stdout: "", stderr: "" };
     };
     const env = { ...data.env, USER: "ana" };
-    return { data, attempt: () => installAutonomy({ project: data.projects[0], type: "server", account: "claude:cuenta-a", env, platform: "linux", home: data.home, run }),
+    return { data, attempt: () => installAutonomy({ prove: provenInstall, project: data.projects[0], type: "server", account: "claude:cuenta-a", env, platform: "linux", home: data.home, run }),
       status: () => autonomyStatus({ env, platform: "linux", home: data.home, run }) };
   };
   const active = await scenario("activo", { linger: "yes", enable: true });

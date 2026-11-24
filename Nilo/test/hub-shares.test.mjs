@@ -21,6 +21,7 @@ import { join } from "node:path";
 import { initRepository } from "./support/git-repo.mjs";
 import { addAuthorizedWorkItem, asExistingInstallation, planningSession } from "./support/planning.mjs";
 import { twoMachines } from "./support/hub.mjs";
+import { provenInstall } from "./support/autonomy.mjs";
 
 const coordinatorUnit = (initiativeId, goal) => ({ initiativeId, goal: `Objetivo verificable: ${goal}`, kind: "general", assignedRole: "orchestrator", risk: "low",
   readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Queda verificado"], tests: ['node -e "process.exit(0)"'], phaseTitle: "Análisis", phaseKind: "planeacion", blockTitle: "Bloque" });
@@ -68,7 +69,7 @@ test("el coordinador deja en el hub el encargo de cada parte, con su autor; otra
 async function awake(data, env, root, account) {
   await asExistingInstallation(root);
   initRepository(root);
-  await installAutonomy({ project: root, type: "server", account, env, platform: "linux", home: join(data.directory, "home"), run: () => ({ code: 0, stdout: "", stderr: "" }) });
+  await installAutonomy({ prove: provenInstall, project: root, type: "server", account, env, platform: "linux", home: join(data.directory, "home"), run: () => ({ code: 0, stdout: "", stderr: "" }) });
   await writeFile(machinePaths(env).window, JSON.stringify({ schema_version: "1.0.0", starts_at: "2026-11-22T00:00:00.000Z", ends_at: "2026-11-23T00:00:00.000Z",
     zone: "UTC", set_by: "owner", set_at: "2026-11-22T00:00:00.000Z" }));
   const launches = [];

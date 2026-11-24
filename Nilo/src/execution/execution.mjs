@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { access, readFile, stat } from "node:fs/promises";
 import { constants } from "node:fs";
-import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { harnessPaths, resolveProject, safeRelativePath, underRoot, confinedPath } from "#core/paths";
@@ -11,6 +11,7 @@ export { bindingDrift, bindingFor, bindingMatches, gitBinding, workingTreeEntrie
 import { authorizeOperation } from "#execution/execution-policy";
 import { getWorkItem } from "#work/work-items";
 import { parseCommand } from "#execution/command-line";
+import { resolveExecutable } from "#core/system";
 
 export { parseCommand };
 
@@ -22,25 +23,6 @@ export function executionPaths(root) {
   return { base, runs: join(base, "runs") };
 }
 
-
-async function resolveExecutable(executable, environment = process.env) {
-  if (isAbsolute(executable)) return executable;
-  if (executable.includes("/") || executable.includes("\\")) return resolve(executable);
-  const pathValue = environment.PATH ?? environment.Path ?? environment.path ?? "";
-  const extensions = process.platform === "win32"
-    ? (environment.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(";") : [""];
-  for (const directory of pathValue.split(delimiter).filter(Boolean)) {
-    for (const extension of extensions) {
-      const candidatePath = join(directory, extname(executable) ? executable : `${executable}${extension.toLowerCase()}`);
-      try { await access(candidatePath, constants.X_OK); return candidatePath; } catch {}
-      if (process.platform === "win32") {
-        const upper = join(directory, extname(executable) ? executable : `${executable}${extension.toUpperCase()}`);
-        try { await access(upper, constants.F_OK); return upper; } catch {}
-      }
-    }
-  }
-  throw new Error(`ejecutable no resuelto: ${executable}`);
-}
 
 function isWindowsNpmShim(requested, executable) {
   return process.platform === "win32"

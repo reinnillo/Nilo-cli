@@ -3,6 +3,7 @@ import { MACHINE_DEFAULTS, MACHINE_TYPES, assertAttended, assertTokenDate, inspe
 import { systemRun } from "#core/system";
 import { autonomyTimer, ensureLinger, installTimer, lingerState, timerInstalled, uninstallTimer } from "#autonomy/timer";
 import { autonomyWindow } from "#autonomy/window";
+import { probeFailures, proveInstallation } from "#autonomy/install-probe";
 import { liveUnattended } from "#autonomy/unattended-store";
 import { inspectionStatus } from "#autonomy/inspection-schedule";
 
@@ -22,7 +23,7 @@ const timerFor = (machine, { env, platform, home }) => autonomyTimer({ platform,
  * el registro del proyecto y reescribe el timer: no duplica nada. No crea el
  * periodo de activación: la autonomía sigue apagada hasta `autonomy:on`.
  */
-export async function installAutonomy({ project = ".", type, account, tokenCreated, env = process.env, platform = process.platform, home, run = systemRun, now = new Date() } = {}) {
+export async function installAutonomy({ project = ".", type, account, tokenCreated, env = process.env, platform = process.platform, home, run = systemRun, prove = proveInstallation, now = new Date() } = {}) {
   assertAttended(env, "instalar la autonomía");
   const root = await resolveProject(project);
   const current = await readMachine(env);
@@ -42,12 +43,34 @@ export async function installAutonomy({ project = ".", type, account, tokenCreat
   await writeMachine(machine, env);
   const timer = timerFor(machine, { env, platform, home });
   const commands = await installTimer(timer, { run });
-  return { status: "installed", machine: { type: machineType, projects: machine.projects.map(({ root: path, account: name }) => ({ root: path, account: name })) },
+  const probe = await recordProof(machine, timer, { env, run, prove });
+  return { status: probe.ok ? "installed" : "probe-failed", probe,
+    ...(probe.ok ? {} : { why: `el timer quedó instalado pero lo que lanza no trabajaría: ${probeFailures(probe)}. Corrígelo y repite la prueba con nilo autonomy:install o nilo doctor --probe` }), machine: { type: machineType, projects: machine.projects.map(({ root: path, account: name }) => ({ root: path, account: name })) },
     timer: { kind: timer.kind, files: timer.files.map((file) => file.path), commands, ...(installPath(env) ? { path: installPath(env) } : {}), ...(linger ? { linger } : {}),
       ...(timer.note ? { note: timer.note } : {}) },
     autonomy: "apagada: instalar no la activa. Actívala por un periodo con nilo autonomy:on AAAA-MM-DD HH:MM AAAA-MM-DD HH:MM",
     account_environment: key.endsWith(":default") ? "la cuenta default es la que la CLI tenga iniciada en esta máquina"
       : `el token de ${key} va en ${machinePaths(env).accounts}: Nilo sólo lo lee al lanzar la sesión de esa cuenta` };
+}
+
+/**
+ * La prueba de instalación (U3, 22.4.1) a través del propio timer, guardada en
+ * el registro de la máquina: la leen `autonomy:status` y `doctor`.
+ */
+async function recordProof(machine, timer, { env, run, prove }) {
+  const probe = await prove(timer, { env, run });
+  const current = await readMachine(env);
+  const updated = { ...(current ?? machine), probe };
+  delete updated.updated_at;
+  await writeMachine(updated, env);
+  return probe;
+}
+
+/** `nilo doctor --probe`: repite la prueba con el timer instalado. */
+export async function reproveAutonomy({ env = process.env, platform = process.platform, home, run = systemRun, prove = proveInstallation } = {}) {
+  const machine = await readMachine(env);
+  if (!machine) return null;
+  return recordProof(machine, timerFor(machine, { env, platform, home }), { env, run, prove });
 }
 
 /**
@@ -89,7 +112,7 @@ export async function autonomyStatus({ env = process.env, platform = process.pla
     const token = tokenExpiry(machine, account, now);
     projects.push({ root, account, inspection: await inspectionStatus(project, window, { env, now }), ...(token ? { token } : {}), ...(live ? { unattended: { session_id: live.session_id, started_at: live.started_at, heartbeat_at: live.heartbeat_at, ...(live.runner?.unit ? { unit: live.runner.unit } : {}) } } : {}) });
   }
-  return { installed: true, window, type: machine.type, projects,
+  return { installed: true, window, type: machine.type, projects, probe: machine.probe ?? null,
     timer: { kind: timer.kind, installed: await timerInstalled(timer, { run }), interval_minutes: machine.interval_minutes,
       ...(platform === "linux" ? { linger: lingerState({ env, run }).linger } : {}) },
     limits: { max_session_minutes: machine.max_session_minutes, ...(machine.type === "pc" ? { idle_minutes: machine.idle_minutes } : {}) },

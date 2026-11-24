@@ -20,6 +20,7 @@ import { addAuthorizedWorkItem, asExistingInstallation } from "./support/plannin
 import { fakeClis } from "./support/fake-cli.mjs";
 import { readUsage } from "#runtime/usage-ledger";
 import { initRepository } from "./support/git-repo.mjs";
+import { provenInstall } from "./support/autonomy.mjs";
 
 /** Un proyecto registrado con una cuenta de Claude, el token de esa cuenta y la CLI falsa del host. */
 async function setup(t, { account = "claude:cuenta-a" } = {}) {
@@ -35,7 +36,7 @@ async function setup(t, { account = "claude:cuenta-a" } = {}) {
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
   const clis = await fakeClis(directory, ["claude", "codex"]);
   const env = { ...clis.env, NILO_HOME: join(directory, "nilo-home") };
-  await installAutonomy({ project: root, type: "server", account, env, platform: "linux", home: join(directory, "home"), run: () => ({ code: 0, stdout: "", stderr: "" }) });
+  await installAutonomy({ prove: provenInstall, project: root, type: "server", account, env, platform: "linux", home: join(directory, "home"), run: () => ({ code: 0, stdout: "", stderr: "" }) });
   await mkdir(machinePaths(env).accounts, { recursive: true });
   await writeFile(join(machinePaths(env).accounts, "claude@cuenta-a.env"), "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-falso\n");
   const window = (start, end) => writeFile(machinePaths(env).window, JSON.stringify({ schema_version: "1.0.0", starts_at: new Date(start).toISOString(),
@@ -195,7 +196,7 @@ test("una sesión desatendida que agota el cupo pausa su cuenta hasta el reinici
   await asExistingInstallation(otherRoot);
   await addAuthorizedWorkItem({ project: otherRoot, id: "UNIT-B", goal: "Documentar el despliegue del servicio", risk: "low",
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
-  await installAutonomy({ project: otherRoot, type: "server", account: "claude:cuenta-b", env: data.env, platform: "linux", home: join(data.directory, "home"), run: () => ({ code: 0, stdout: "", stderr: "" }) });
+  await installAutonomy({ prove: provenInstall, project: otherRoot, type: "server", account: "claude:cuenta-b", env: data.env, platform: "linux", home: join(data.directory, "home"), run: () => ({ code: 0, stdout: "", stderr: "" }) });
   const machine = await readMachine(data.env);
   await data.window(Date.now() - 60_000, Date.now() + 5 * 3_600_000);
   const session = await data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine });

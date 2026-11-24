@@ -13,6 +13,7 @@ import { listExplorationFindings, readExplorationFinding } from "#knowledge/find
 import { inspectionRisk, projectChecks, runInspection } from "#knowledge/inspection";
 import { asExistingInstallation } from "./support/planning.mjs";
 import { initRepository } from "./support/git-repo.mjs";
+import { provenInstall } from "./support/autonomy.mjs";
 
 /** Un proyecto de Nilo con git y los ficheros que se le pasen, commiteados. */
 async function project(t, files = {}) {
@@ -141,7 +142,7 @@ test("un hallazgo que el propietario descartó no se reabre si no cambia; con ot
 test("en una sesión desatendida nilo inspect se niega con la inspección apagada y no deja nada; encendida corre (I1, 21.7.0)", async (t) => {
   const data = await project(t, { "go.mod": "module ejemplo\n" });
   const home = join(data.directory, "home");
-  await installAutonomy({ project: data.root, type: "server", account: "claude:default", env: data.env, platform: "linux", home, run: () => ({ code: 0, stdout: "", stderr: "" }) });
+  await installAutonomy({ prove: provenInstall, project: data.root, type: "server", account: "claude:default", env: data.env, platform: "linux", home, run: () => ({ code: 0, stdout: "", stderr: "" }) });
   const unattended = { ...data.env, [UNATTENDED_ENV]: "unattended-1" };
   const failing = runner({ "go build ./...": 1 });
   await assert.rejects(runInspection({ project: data.root, env: unattended, run: failing.run }), /INSPECT-OFF/);

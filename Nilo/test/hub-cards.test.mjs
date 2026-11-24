@@ -11,13 +11,14 @@ import { hubPaths, readHubFile, sensitiveContent } from "#hub/hub";
 import { initHub, joinHub, publishHub, wakeHub } from "#hub/commands";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { twoMachines } from "./support/hub.mjs";
+import { provenInstall } from "./support/autonomy.mjs";
 
 const run = () => ({ code: 0, stdout: "", stderr: "" });
 
 test("las fichas reflejan el estado de la máquina y del proyecto: una initiative nueva, un despertar, el inventario local, y sin secretos (H2)", async (t) => {
   const data = await twoMachines(t, { projects: true });
   await writeFile(join(data.projectA, "go.mod"), "module itresolve\n");
-  await installAutonomy({ project: data.projectA, type: "server", account: "claude:cuenta-a", env: data.a, platform: "linux", home: data.directory, run });
+  await installAutonomy({ prove: provenInstall, project: data.projectA, type: "server", account: "claude:cuenta-a", env: data.a, platform: "linux", home: data.directory, run });
   // El token de la cuenta vive en su fichero de la máquina: el hub nunca lo ve.
   await mkdir(machinePaths(data.a).accounts, { recursive: true });
   await writeFile(join(machinePaths(data.a).accounts, "claude@cuenta-a.env"), "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-secreto-de-la-cuenta-a\n");
