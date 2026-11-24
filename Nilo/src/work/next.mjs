@@ -46,6 +46,7 @@ import { externalRunSummary, listExternalRuns, markRunsAnnounced, markStaleRuns,
 import { activePauses, describePause } from "#agents/external-providers";
 import { markUnattendedAnnounced, unannouncedFinishedUnattended, unattendedSummary } from "#autonomy/report";
 import { autonomyWindow } from "#autonomy/window";
+import { autonomyOffer } from "#autonomy/offer";
 import { EXTERNAL_AGENTS } from "#agents/external-agents";
 
 /**
@@ -1379,6 +1380,8 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     ...(orchestrator ? await externalFinishedPayload(root, effects) : {}),
     // Lo que hizo lo desatendido llega una vez a la sesión del propietario (A1, 21.6.0), no a otra desatendida.
     ...(orchestrator && !orchestrator.unattended ? await unattendedFinishedPayload(root, effects) : {}),
+    // La autonomía se propone una vez a la sesión del propietario (P1, 22.7.0): ni a una desatendida ni a un subagente; leerla no la consume.
+    ...(orchestrator && !orchestrator.unattended && !agentId ? await autonomyOfferPayload(root, open.length, orchestrator.provider ?? null) : {}),
     ...(interruptedRuns.length ? { external_interrupted: interruptedRuns.map((run) => pruneEmpty({ run: run.run_id, provider: run.provider,
       unit: run.work_item_id, orphan_pid: run.interrupted.orphan_pid })) } : {}),
     ...explorationPayload(exploration),
@@ -1415,6 +1418,12 @@ async function unattendedFinishedPayload(root, effects) {
   const window = await autonomyWindow();
   return { unattended_finished: { sessions: sessions.map(unattendedSummary), window: { state: window.state, why: window.why }, command: "nilo report", guide: "autonomy",
     why: "mientras no estabas, wake abrió estas sesiones desatendidas: lo que hicieron quedó en su rama; cuéntaselo al propietario y revisa su trabajo antes de integrarlo" } };
+}
+
+/** La propuesta de autonomía, si toca: `autonomyOffer` decide sin efectos. */
+async function autonomyOfferPayload(root, openUnits, provider) {
+  const offer = await autonomyOffer(root, { openUnits, provider }).catch(() => null);
+  return offer ? { autonomy_offer: offer } : {};
 }
 
 /**

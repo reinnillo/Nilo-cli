@@ -81,6 +81,7 @@ import { fileURLToPath } from "node:url";
 import { setModelProfile, showModelProfile } from "#agents/model-profile";
 import { refreshObservations } from "#agents/role-executor";
 import { ROLE_EXECUTOR_ROLES } from "#agents/roles";
+import { answerAutonomyOffer } from "#autonomy/offer";
 import { join, resolve } from "node:path";
 
 const help = `Nilo ${VERSION}
@@ -140,6 +141,9 @@ Uso:
     la cuenta (la dada o la de la CLI de la sesion, :default), comprobada antes de instalar; el registro y el timer
     con su PATH, su linger y su prueba (si falla, se detiene) y el horario en la zona del propietario. Idempotente; se
     niega en una sesion desatendida. Responde con lo que contarle: cuando trabaja y los dos comandos que le quedan.
+  nilo autonomy:offer --decline|--later [--project PATH]
+    La respuesta del propietario a la propuesta de autonomia de next (autonomy_offer): --decline no la vuelve a
+    proponer en el proyecto; --later la propone de nuevo a los 7 dias. La corre la sesion, no el propietario.
   nilo autonomy:install --type server|pc --account PROVEEDOR:CUENTA [--token-created FECHA] [--project PATH]
     Registra el proyecto en esta maquina (NILO_HOME/machine.json) con la cuenta de IA con que trabaja (claude:cuenta-a,
     codex:default; sin tokens: el de cada cuenta lo pone el propietario en NILO_HOME/accounts/PROVEEDOR@CUENTA.env) y
@@ -731,7 +735,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--renew-claim": "renewClaim",
   "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen", "--stop": "stop", "--foreground": "foreground",
-  "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--pin": "pin", "--probe": "probe", "--clear": "clear",
+  "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--pin": "pin", "--probe": "probe", "--clear": "clear", "--decline": "decline", "--later": "later",
 });
 
 /**
@@ -1427,6 +1431,9 @@ export async function runCli(args) {
     if (options.foreground) { await foregroundView(root, { port, open, report: printJson }); return; }
     printJson(await launchView(root, { port, open }));
     return;
+  }
+  if (command === "autonomy:offer") {
+    printJson(await answerAutonomyOffer({ project: options.project, answer: options.decline ? "declined" : options.later ? "later" : null })); return;
   }
   if (command === "autonomy:setup") {
     const result = await setupAutonomy({ project: options.project, daily: options.daily ?? null, positionals: options.positionals ?? [], zone: options.zone, type: options.type, account: options.account });

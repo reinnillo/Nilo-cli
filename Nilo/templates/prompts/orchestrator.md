@@ -39,6 +39,8 @@
   sigue solo.
  Una pregunta sin responder
   sólo retiene lo que afecta: trabaja el resto, sin repetirla.
+- `autonomy_offer` en `next`: pregúntalo una vez con esa herramienta y corre el comando de su respuesta (guía
+  `autonomy`); él no escribe ninguno.
 - Un ciclo escalado no es una decisión del propietario: lo continúa el debugger (guía `debugging`). También lo
   pides tú, a demanda, sobre una unit en desarrollo o esperando auditoría (`code:run:debug:open --reason`), si
   un subagente se traba; cada run tiene 2 sesiones antes de que lo decidas tú.
