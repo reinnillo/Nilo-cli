@@ -1,5 +1,40 @@
 # Notas de release
 
+## 22.4.1
+
+Arreglos de raíz antes de los perfiles de modelos: lo que Nilo escribió se reconoce por su registro, el lanzamiento
+aplica lo que registra, una sola admisión atómica al tope de subagentes pesados, leer el estado no lo cambia y una
+sola definición de las métricas. Sin comandos ni claves de configuración nuevas.
+
+- **La configuración que escribe Nilo se reconoce por su registro.** `integration.json` guarda el valor que Nilo
+  escribió en cada clave de `.claude/settings.local.json` (`model`, `effortLevel`, `autoMemoryDirectory`, el `env`) y
+  de `.codex/config.toml`. Una clave es de Nilo si su valor es el registrado; si no, es del propietario: se guarda y
+  `--remove` la devuelve. Hasta 22.4.0 se decidía por igualdad con lo que Nilo escribiría hoy: tras un cambio de la
+  matriz o al mover el proyecto, un valor de Nilo pasaba por del propietario y `--remove` lo «reponía». Una clave
+  propia de Codex, que antes se perdía al quitar la integración, ahora vuelve. El primer `upgrade` siembra el registro
+  una vez con la regla anterior.
+- **El lanzamiento aplica lo que registra la delegación.** Se contrasta con el `nilo-<rol>.md` instalado: sobre un
+  perfil generado, `launch` pasa `model` y `effort` cuando difieren de su frontmatter (la UI/UX de riesgo `low` corría
+  Sonnet con el esfuerzo `high`; ahora corre Sonnet `medium`). Un perfil del propietario manda: la delegación registra
+  su modelo y su esfuerzo y `roles:doctor` informa la divergencia (`owner_profiles`). La delegación gana
+  `model_source`, `effort_source` y `effort_applied`; el argumento `effort` de la herramienta Agent se contrastó con
+  Claude Code 2.1.330.
+- **Una sola admisión al tope de subagentes pesados.** Las delegaciones preparadas y no vencidas cuentan, y
+  `delegation:add` decide dentro del candado: dos sesiones a la vez ya no pasan del tope. `next` y el lote usan la
+  misma decisión con el modelo que correría de verdad. Qué modelo es pesado es una clase declarada de cada modelo.
+  Una prueba que preparaba muchas delegaciones Opus sin confirmarlas puede encontrar ahora el tope lleno: confirma o
+  cierra las preparadas.
+- **Leer `next` no cambia nada.** La vista, `wake`, el relevo y `nilo report` sólo leen la decisión; persistir el
+  corte de un run sin latido, registrar la decisión de seguir sin un insumo y marcar los avisos «mientras no estabas»
+  y de runs terminados lo hace `nilo next` (el del hook de contexto) después de entregarlos. Un aviso ya no se lo
+  queda la vista ni un fin de turno. Los pasos que delegan llevan su intención estructurada (`delegation`).
+- **`nilo metrics` y el Observatorio dan la misma cifra.** Un solo lector de resultados: la primera auditoría sale del
+  registro de bloque, no de la historia del auditor por unit, así que `first_pass_acceptance_rate` puede cambiar
+  (`nilo metrics` gana `first_pass` con su recuento). Lo no medido es `null`: `per_work_item.duration_ms` es la suma
+  de lo medido y `cycles` las rondas del run de código; antes daban 0 sin datos. En la matriz rol × modelo, las rondas
+  y la primera auditoría van a las celdas de developer y UI/UX; la del auditor lleva las auditorías que hizo.
+- La guía de delegación, la arquitectura y la guía `view` lo cuentan.
+
 ## 22.4.0
 
 Profundidad 3D en `nilo view` con Three.js: la constelación del trabajo, el río del flujo, las órbitas de los agentes

@@ -44,7 +44,7 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 | ¿A qué agente de otro proveedor se encarga una tarea, cómo se invoca y con qué permiso? | `src/agents/external-agents.mjs` (`EXTERNAL_AGENTS`, `externalInvocation`, `runExternalAgent`, `observeProvider`) y `src/work/human-gate.mjs` (`requireExternalConsent`, `ensureExternalConsent`, `ensureUnconfinedConsent`: autorizaciones de la initiative que no retienen units) | `test/external-agents.test.mjs`, `test/external-consent.test.mjs`, `test/external-unconfined.test.mjs` y `test/external-hooks.test.mjs` (los hooks de orquestación no actúan en el proceso externo) | #97 |
 | ¿Qué sabe hacer cada proveedor, qué necesita una unit y cuándo se usa otro? | `src/agents/external-capabilities.mjs` (el vocabulario cerrado), `needs_external` de la unit (`src/work/unit-fields.mjs`), `planExternalNeed` al planificar y `externalNeedStep` (`src/agents/external-need.mjs`) en `next` | `test/external-need.test.mjs` y `test/external-cuts.test.mjs` (una prueba por rama) | — |
 | ¿Por qué terminó un run externo, sigue vivo y se puede lanzar su proveedor? | `src/agents/external-failures.mjs` (`classifyEnding`), `src/agents/external-runs.mjs` (el almacén, el latido y `markStaleRuns`) y `src/agents/external-providers.mjs` (la pausa, la presencia y el aislamiento observado) | `test/external-endings.test.mjs`, `test/external-runner.test.mjs` y `test/external-providers.test.mjs` | — |
-| ¿Quién vive un run externo, en qué está y llegó su informe a la sesión? | `src/agents/external-agents.mjs` (`detachSupervisor` y `superviseExternalRun`: el supervisor desacoplado; `closeExternalRun` y `externalRunReport`: el cierre y el informe desde el registro; `externalRunStatus`), `src/agents/external-runs.mjs` (`externalRunSummary`, `delivered_at`, `announceFinishedRuns`) y `unitRunsStep` (`src/agents/external-need.mjs`) en `next` | `test/external-runner.test.mjs` (sobrevive a la muerte de quien lo lanzó), `test/external-status.test.mjs`, `test/external-registry.test.mjs` (toda forma de lanzar y todo final) y `test/atomic-write.test.mjs` | #99 |
+| ¿Quién vive un run externo, en qué está y llegó su informe a la sesión? | `src/agents/external-agents.mjs` (`detachSupervisor` y `superviseExternalRun`: el supervisor desacoplado; `closeExternalRun` y `externalRunReport`: el cierre y el informe desde el registro; `externalRunStatus`), `src/agents/external-runs.mjs` (`externalRunSummary`, `delivered_at`, `unannouncedFinishedRuns` y `markRunsAnnounced`) y `unitRunsStep` (`src/agents/external-need.mjs`) en `next` | `test/external-runner.test.mjs` (sobrevive a la muerte de quien lo lanzó), `test/external-status.test.mjs`, `test/external-registry.test.mjs` (toda forma de lanzar y todo final) y `test/atomic-write.test.mjs` | #99 |
 | ¿Cuándo puede trabajar lo desatendido y con qué cuenta? | `src/autonomy/window.mjs` (`autonomyWindow`: el periodo que activa el propietario, siempre con final) y `src/autonomy/machine.mjs` (el registro, las cuentas sin tokens, el apagado de administrador y `assertAttended`) | `test/autonomy-window.test.mjs` y `test/autonomy-machine.test.mjs` | — |
 | ¿Despierta Nilo, qué proyecto y por qué no? | `src/autonomy/wake.mjs` (`runWake`: cada motivo en orden, el turno por prioridad y la cuenta ocupada) con `src/work/priority.mjs` (el comparador único que también ordena `next`) | `test/autonomy-wake.test.mjs` (una prueba por motivo) y `test/initiative-priority.test.mjs` | — |
 | ¿Qué hace, hasta cuándo y con qué límites una sesión desatendida? | `src/autonomy/unattended.mjs` (`launchUnattended`, `superviseUnattended`, `closeUnattended`, `UNATTENDED_DENY`), `src/autonomy/unattended-store.mjs` (`assertNotUnattended`) y el lease de `src/agents/relay-state.mjs` | `test/autonomy-unattended.test.mjs` | — |
@@ -85,6 +85,11 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 | ¿Cuándo nace una unit de limpieza y quién la autorizó? | `src/knowledge/explore.mjs` (`classifyExploration` pregunta en un lote, `applyExploration` crea sólo lo concedido) y `src/work/human-gate.mjs` (`linkAuthorization`, `requireAuthorization`) | `test/explore-gate.test.mjs` | — |
 | ¿Qué dice el informe de la exploración? | `src/knowledge/exploration-report.mjs` (`renderReport`, `reportStatus`), generado de los hallazgos | `test/explore-report.test.mjs` | — |
 | ¿Qué ve el propietario y de dónde sale? | `src/view/project-view.mjs` (`projectView`: compone los lectores dueños, no lee ficheros de estado ni escribe) y `src/view/activity.mjs` (`projectActivity`) | `test/project-view.test.mjs`, `test/view-activity.test.mjs` | — |
+| ¿Qué decide `next` y qué escribe al decidirlo? | `src/work/next.mjs` (`nextDecision`: sólo lee; `applyNextEffects`: persiste el corte de un run, la decisión de seguir sin un insumo y los avisos entregados, y sólo lo llama `nilo next`) | `test/next-effects.test.mjs` (el árbol de `.Nilo` no cambia tras la vista, `wake` y el relevo; cada aviso llega una vez) | — |
+| ¿De quién es cada clave que Nilo escribe en la configuración de Claude Code y de Codex? | `src/agents/hooks.mjs` (`settingsOwnership`: es de Nilo si su valor es el que registró en `integration.json`; `seededIntegrationRecord`, la migración única) | `test/agent-integration.test.mjs` (cada clave × estado previo × apply, apply con otro valor y remove) | — |
+| ¿Qué modelo y esfuerzo corre un subagente? | `src/agents/agents.mjs` (`launchSettings` contra el perfil nativo instalado, `effectiveLaunch`, `HOST_LAUNCH`) y la clase de cada modelo en `src/agents/roles.mjs` (`modelClass`) | `test/role-matrix.test.mjs` (rol × riesgo × perfil instalado × host) | — |
+| ¿Cabe otro subagente pesado? | `src/agents/opus-cap.mjs` (`admission`, la única decisión; `delegation:add` la toma bajo el candado `control`, `next` y el lote en lectura) | `test/opus-cap.test.mjs` (delegaciones a la vez desde dos sesiones) | — |
+| ¿Qué resultados tuvo el flujo? | `src/runtime/outcomes.mjs` (`readOutcomes`: rondas por run, primera auditoría por bloque del registro de bloque, auditorías con su auditor, duración activa medida), que consumen `nilo metrics` y la matriz del Observatorio | `test/view-usage.test.mjs` | — |
 | ¿Hay una vista abierta de este proyecto? | `src/runtime/view-registry.mjs` (`openView`: de esta raíz y con su proceso vivo), la usan `nilo view` y `next` | `test/view-server.test.mjs` | — |
 | ¿Qué control de versiones tiene cada ruta y en qué repo se mide? | `scm.provider` de `.Nilo/config.json` para la raíz y el `.git` de cada repo bajo ella, leídos sólo por `src/core/scm.mjs` (`scmFor`, el proveedor de la instalación); `src/core/git.mjs` (`assertRepositoryRoot`) con git; `init` y `mount` lo deciden con `resolveInstallTarget` | `test/scm.test.mjs`, `test/scm-contract.test.mjs`, `test/scm-per-path.test.mjs`, `test/scm-install.test.mjs`, `test/repository-root.test.mjs` | #74, #87 |
 
@@ -255,9 +260,17 @@ aplicaba, y cada lanzamiento se pagaba al precio más alto.
 
 El perfil de un rol no es evidencia de que el proveedor haya lanzado el modelo
 correcto. Cada `delegation:add` devuelve `launch`, la llamada exacta: en Claude,
-`Agent` con el tipo nativo `nilo-<rol>` y nada más, porque su frontmatter (que
-`init` y `upgrade` instalan) fija modelo y esfuerzo; en Codex, la superficie de
-colaboración recibe `task_name` y `message` y hereda el modelo de la sesión. La
+`Agent` con el tipo nativo `nilo-<rol>`, cuyo frontmatter (que `init` y
+`upgrade` instalan) fija modelo y esfuerzo; en Codex, la superficie de
+colaboración recibe `task_name` y `message` y hereda el modelo de la sesión.
+Desde 22.4.1 lo que registra la delegación se contrasta con el `nilo-<rol>.md`
+instalado, no con la matriz (`launchSettings`): sobre un perfil generado, el
+lanzamiento pasa `model` y `effort` cuando difieren de su frontmatter; un perfil
+del propietario manda y se registra como lo que corre (`owner-profile`); y si el
+host contrastado (`HOST_LAUNCH`) no admitiera el esfuerzo, la delegación lo dice
+(`effort_applied: false`). Esa misma resolución decide si el subagente cuenta
+para el tope de pesados, una sola decisión (`admission`) que `delegation:add`
+toma bajo el candado y `next` en lectura. La
 sesión del orchestrator la abre el hook de SessionStart, y un PreToolUse sobre
 Bash completa las credenciales de los comandos de Nilo desde el claim del
 `agent_id`. La operación, los límites y la recuperación se documentan en
@@ -319,6 +332,18 @@ curso, no una unit:
   unit del lote lo convierte en lanzar el lote entero, y sólo cuando todo está
   con subagentes el paso nombra al que se espera.
 
+`next` decide sin escribir (22.4.1): la decisión deriva el corte de un run sin
+latido, trata «seguir sin el insumo» como estado y lista los avisos de una sola
+vez sin marcarlos. Sus efectos los aplica `applyNextEffects` sólo en `nilo next`
+—el que corre el hook de contexto—, después de entregar la respuesta y de forma
+idempotente; lo desatendido sólo se da por nombrado a una sesión que no es
+desatendida. La vista, `wake`, el relevo y el parte leen sólo la decisión. Hasta
+22.4.0 cualquier lector escribía, y la vista o un fin de turno podían quedarse
+con el aviso que debía llegar al propietario. Un paso que delega lleva su
+intención (`delegation: { role, unit | block, risk, session_id, provider }`) y
+uno que reclama, su `claim`: quien los lee no vuelve a sacar nada del texto del
+comando.
+
 Su tamaño y su tiempo son parte del contrato, porque se reinyecta en cada turno:
 `NEXT_TIME_BUDGET_MS` es su presupuesto, y la prueba lo mide con 200 units en
 curso. El estado del proyecto no vive en el contexto del agente —que se degrada
@@ -331,7 +356,12 @@ la tienen de otra versión, y `next` publica `AGENT-INTEGRATION-STALE` mientras
 falte. `nilo agents:integration --apply` la reescribe (`agents:hooks:sync` es su
 alias) y `--remove` la quita. Todo lo que escribe lleva rutas de esta máquina,
 así que va a `.claude/settings.local.json`, que se añade al `.gitignore`. Una
-statusline previa se guarda y `--remove` la restaura. Hace esto:
+statusline previa se guarda y `--remove` la restaura. Qué clave con valor es de
+Nilo (modelo, esfuerzo, memoria, env y las de `.codex/config.toml`) lo dice el
+registro de lo que escribió (`integration.json`, 22.4.1): lo de Nilo se
+sustituye o se quita, y lo del propietario se guarda y `--remove` lo devuelve.
+Hasta 22.4.0 se decidía por igualdad con lo que Nilo escribiría hoy, y un valor
+suyo de otra matriz o de otra raíz pasaba por del propietario. Hace esto:
 
 - Reinyecta la salida de `next` al abrir sesión —lo que incluye después de un
   `/clear`—, antes de compactar y cuando vuelve un subagente (PostToolUse de la

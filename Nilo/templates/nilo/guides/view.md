@@ -31,9 +31,10 @@ flujo está, qué pasó y qué espera de él, sin leer ficheros. Tú sigues trab
   - *Tokens por proveedor en el tiempo* (por hora en menos de 48 h, por día si no), *por modelo* (tal como lo
     informa su proveedor), *duración y turnos* (de las ejecuciones que los informaron), *cómo terminaron* y las
     *pausas activas* de cada cuenta.
-  - *Rol × modelo*: rondas medias de los runs de código de sus units, cuántos de sus bloques pasaron la primera
-    auditoría y tokens por unit terminada. Cada celda dice cuántas ejecuciones la sostienen; una celda gris no tiene
-    datos para esa métrica.
+  - *Rol × modelo*: tokens por unit terminada y, sólo donde el rol lo causa, sus resultados: las celdas de
+    developer y UI/UX llevan las rondas medias de los runs de sus units y cuántos de sus bloques pasaron la primera
+    auditoría; la del auditor, las auditorías que hizo. Son las mismas cifras que `nilo metrics`. Cada celda dice
+    cuántas ejecuciones la sostienen; una celda gris no tiene datos para esa métrica.
   - Los filtros (rango, proveedor, modelo, rol, initiative) van en el enlace (`#/observatorio?proveedor=codex`).
     Una barra o una celda filtra sus ejecuciones, y cada ejecución lleva a su delegación, su run y la línea del
     registro que guarda su medición. La copia exportada muestra lo agregado, sin filtros.

@@ -34,11 +34,21 @@ llamada que el host no aceptaba completa.
   rol sigue en su tier; un lanzamiento que baja por riesgo nombra su modelo en
   `launch.arguments.model` y deja `role_profile.lowered_by_risk`.
 - Tope de subagentes Opus vivos (20.1.0): `agent_runtime.max_parallel_opus` en
-  `.Nilo/config.json`, 4 por defecto y 0 sin tope. Una delegación en el modelo
-  pesado está viva mientras su subagente tiene un claim vigente. Con el tope
-  lleno, `delegation:add` la rechaza (`DELEGATION-OPUS-CAP`) nombrando a las
-  vivas y `next` no la propone: deja esperar y sigue con lo que no necesita un
-  Opus; el lote lanzable la deja en `waiting` con `reason: "opus-cap"`.
+  `.Nilo/config.json`, 4 por defecto y 0 sin tope. Cuenta el modelo que corre de
+  verdad (el del perfil instalado o el que pasa el lanzamiento) si su clase es
+  pesada (`modelClass`: `opus`, `gpt-5.6-sol`). Una delegación pesada está viva
+  mientras su subagente tiene un claim vigente o, desde 22.4.1, mientras está
+  preparada y no pasó el plazo de un claim (`DEFAULT_CLAIM_TTL_SECONDS`); una
+  preparada vencida deja de contar y `next` propone resolverla. Volver a delegar
+  al mismo agente vivo no suma. Una sola decisión de admisión: `delegation:add`
+  la toma dentro del candado `control`, antes de escribir, así que dos sesiones a
+  la vez (la desatendida y la del propietario) no pasan del tope; con el tope
+  lleno la rechaza (`DELEGATION-OPUS-CAP`) nombrando a las vivas. `next` y el
+  lote la toman en lectura y descuentan lo que ya proponen: `next` no la propone
+  y deja esperar, y el lote la deja en `waiting` con `reason: "opus-cap"`.
+- El paso de `next` que delega lleva su intención (22.4.1):
+  `delegation: { role, unit | block, risk, session_id, provider }`, con el
+  proveedor de la sesión que delega.
 - Reglas de ejecución comunes a todo subagente (20.1.0): comandos largos en
   primer plano con su timeout, sin Monitor ni esperas en segundo plano, y sólo
   se detienen los procesos propios. Las lleva cada brief (`execution_rules`) y
@@ -57,7 +67,10 @@ llamada que el host no aceptaba completa.
 - La sesión principal es el orchestrator: la integración fija su modelo y
   esfuerzo (`model: opus`, `effortLevel: high`) en `.claude/settings.local.json`,
   guarda los que tuviera el propietario y `--remove` los devuelve.
-  `effortLevel` no admite `max`.
+  `effortLevel` no admite `max`. Qué valor es de Nilo lo dice el registro de lo
+  que escribió (`integration.json`, 22.4.1), no lo que escribiría hoy: un valor
+  de Nilo de otra matriz o de otra raíz no se guarda como del propietario ni se
+  repone al quitar la integración.
 - Claude usa los alias (`opus`, `sonnet`), que hoy resuelven a Opus 5.5 y Sonnet
   5.5: son lo que aceptan el lanzador y el frontmatter.
 
@@ -209,9 +222,24 @@ Claude Code admite tipos de subagente con frontmatter propio. La integración
 (`init`, `upgrade`, `nilo agents:integration --apply`) instala
 `.claude/agents/nilo-<rol>.md` para cada rol delegable, con el `model` y el
 `effort` del rol y su prompt. El lanzamiento usa siempre ese tipo nativo
-(`subagent_type: nilo-developer`) y no pasa `model` ni `effort`: los fija el
-perfil, y desde 20.0.0 la unit no cambia el tier. Si falta un perfil, la
-integración queda desfasada y
+(`subagent_type: nilo-developer`). Desde 22.4.1 lo que registra la delegación se
+contrasta con el perfil instalado (`launchSettings`):
+
+- Perfil generado: el lanzamiento pasa `model` y `effort` sólo cuando lo que
+  registra la delegación difiere de su frontmatter (la UI/UX de riesgo `low`
+  lleva `model: sonnet` y `effort: medium`; un perfil desfasado recibe lo que
+  le falta). Hasta 22.4.0 nunca se pasaba el esfuerzo y esa UI/UX corría Sonnet
+  con el `high` del perfil.
+- Perfil del propietario (sin la marca de generado): manda y no se sobrescribe;
+  la delegación registra su modelo y su esfuerzo como lo que corre, y
+  `roles:doctor` informa la divergencia con la matriz (`owner_profiles`).
+- La delegación dice de dónde sale cada valor (`model_source`, `effort_source`:
+  `native-profile`, `launch-override`, `owner-profile` o `inherited`). El
+  argumento `effort` de la herramienta Agent se contrastó con Claude Code
+  2.1.330 (`HOST_LAUNCH`); con un host que no lo admitiera, la delegación
+  registra el esfuerzo del perfil y `effort_applied: false`.
+
+Si falta un perfil, la integración queda desfasada y
 `delegation:add` falla con `DELEGATION-NATIVE-PROFILE-MISSING` y el comando que
 lo repone, en vez de caer a `general-purpose`.
 
