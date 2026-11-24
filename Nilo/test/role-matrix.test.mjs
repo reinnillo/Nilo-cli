@@ -377,20 +377,22 @@ test("el alcance primario de cada rol en .Nilo/ son áreas que redacta un agente
  * delegación guardada tiene clase; lo de fuera es `unknown` y no cuenta.
  */
 test("L1: todo modelo de la matriz y de las delegaciones guardadas tiene clase, y pesado es lo que era", async () => {
-  const { BASIC_ROLE_MODELS, PROVIDER_MODEL_TIERS, modelClass } = await import("#agents/roles");
+  const { MODEL_PROFILE_TABLE, modelClass } = await import("#agents/roles");
   const { heavyModel } = await import("#agents/opus-cap");
   const { RISK_LEVELS } = await import("#work/unit-definition");
   const launched = new Set();
   for (const provider of PROVIDER_IDS) {
     for (const role of ROLE_IDS) for (const risk of [null, ...RISK_LEVELS]) launched.add(`${provider} ${providerRoleProfile(provider, role, { risk }).model}`);
-    for (const { model } of [...Object.values(PROVIDER_MODEL_TIERS[provider]), ...Object.values(BASIC_ROLE_MODELS[provider])]) launched.add(`${provider} ${model}`);
+    for (const providers of Object.values(MODEL_PROFILE_TABLE)) {
+      for (const { model } of [...Object.values(providers[provider].roles), ...Object.values(providers[provider].lowered)]) launched.add(`${provider} ${model}`);
+    }
   }
   // Los ids que ya están en delegaciones guardadas, de esta matriz y de las anteriores.
   for (const stored of ["claude opus", "claude sonnet", "claude haiku", "codex gpt-5.6-sol", "codex gpt-5.6-terra", "codex gpt-5.6-luna"]) launched.add(stored);
   for (const entry of launched) {
     const [provider, model] = entry.split(" ");
     assert.notEqual(modelClass(provider, model), "unknown", `${entry} necesita clase`);
-    assert.equal(heavyModel(provider, model), model === PROVIDER_MODEL_TIERS[provider].standard.model, `${entry}: pesado es lo que era`);
+    assert.equal(heavyModel(provider, model), ["claude opus", "codex gpt-5.6-sol"].includes(entry), `${entry}: pesado es lo que era`);
   }
   for (const [provider, model] of [["claude", null], ["claude", "claude-opus-5-5"], ["otro", "opus"], ["claude", "constructor"]]) {
     assert.equal(modelClass(provider, model), "unknown");
