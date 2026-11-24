@@ -1,8 +1,13 @@
 import { resolveProject } from "#core/paths";
-import { MACHINE_DEFAULTS, MACHINE_TYPES, assertAttended, assertTokenDate, inspectionOf, machinePaths, parseAccount, readMachine, removeMachine, sameRoot, tokenExpiry, wakeSwitch, writeMachine } from "#autonomy/machine";
+import { MACHINE_DEFAULTS, MACHINE_TYPES, accountEnvironmentPath, assertAttended, assertTokenDate, inspectionOf, machinePaths, parseAccount, readMachine, removeMachine, sameRoot, tokenExpiry, wakeSwitch, writeMachine } from "#autonomy/machine";
 import { systemRun } from "#core/system";
 import { autonomyTimer, ensureLinger, installTimer, lingerState, timerInstalled, uninstallTimer } from "#autonomy/timer";
-import { autonomyWindow } from "#autonomy/window";
+import { activateAutonomy, autonomyWindow, ownerZone } from "#autonomy/window";
+import { observeMachineType } from "#autonomy/probe";
+import { exists } from "#core/paths";
+import { resolveExecutable } from "#core/system";
+import { EXTERNAL_AGENTS, observeSession } from "#agents/external-agents";
+import { PROVIDER_IDS } from "#agents/roles";
 import { probeFailures, proveInstallation } from "#autonomy/install-probe";
 import { listUnattended, liveUnattended, sessionEnding } from "#autonomy/unattended-store";
 import { inspectionStatus } from "#autonomy/inspection-schedule";
@@ -151,4 +156,58 @@ export async function setInspection({ project = ".", enabled, env = process.env,
     why: enabled ? described.why
       : "apagada: wake no la lanza y la sesión de inspección en curso termina en el siguiente latido de su supervisor; "
         + "los hallazgos y la initiative de mantenimiento ya creados se quedan" };
+}
+
+/**
+ * ¿Puede trabajar la cuenta? (I1, 22.7.0): su CLI se encuentra con el PATH que
+ * llevará el timer y, si la CLI lo dice sin gastar modelo, tiene la sesión
+ * iniciada. Una cuenta con nombre necesita su fichero de entorno. Devuelve
+ * `{ ok, why, checked }`; `checked: false` es que no se pudo saber.
+ */
+export async function checkAccount(account, { env = process.env } = {}) {
+  const { provider, name, key } = parseAccount(account);
+  const agent = EXTERNAL_AGENTS[provider];
+  try { await resolveExecutable(agent.command, env); } catch {
+    return { ok: false, why: `${agent.command} no está en el PATH de esta terminal: instálalo o corre setup desde una terminal donde funcione` };
+  }
+  if (name !== "default") {
+    const path = accountEnvironmentPath(key, env);
+    if (!(await exists(path))) return { ok: false, why: `la cuenta ${key} necesita su token en ${path} (Nilo no guarda tokens); o usa ${provider}:default, la sesión ya iniciada de la CLI` };
+    return { ok: true, checked: false, why: `el token de ${key} está en su fichero; el primer despertar comprobará que vale` };
+  }
+  const loggedIn = await observeSession(provider, { env });
+  if (loggedIn === false) return { ok: false, why: `la sesión de ${agent.name} no está iniciada en esta máquina: inicia sesión (${agent.auth?.login ?? agent.command}) y repite` };
+  return loggedIn === true ? { ok: true, checked: true, why: `la sesión de ${agent.name} está iniciada` }
+    : { ok: true, checked: false, why: `${agent.name} no dice sin interacción si su sesión está iniciada: el primer despertar lo verificará` };
+}
+
+/**
+ * `nilo autonomy:setup --daily HH:MM HH:MM --zone ZONA [--type server|pc]
+ * [--account P:N]` (o una sola vez con las cuatro fechas): todo lo de la
+ * máquina en un paso (I1, 22.7.0), idempotente y negado a una sesión
+ * desatendida. Compone sin duplicar: el tipo (el dado o el detectado), la
+ * cuenta (la dada o `<proveedor de la sesión>:default`, comprobada antes de
+ * instalar nada), `installAutonomy` con su PATH, su linger y su prueba (una
+ * prueba que falla detiene el setup) y el horario en la zona del propietario.
+ * Responde con lo que la sesión le cuenta al propietario.
+ */
+export async function setupAutonomy({ project = ".", daily = null, positionals = [], zone, type, account, env = process.env, platform = process.platform, home,
+  run = systemRun, prove = proveInstallation, observeType = observeMachineType, verifyAccount = checkAccount, now = new Date() } = {}) {
+  assertAttended(env, "instalar la autonomía");
+  if (!daily && positionals.length !== 4) throw new Error("AUTONOMY-SETUP-SCHEDULE: di cuándo trabaja: --daily HH:MM HH:MM --zone ZONA (o una sola vez con AAAA-MM-DD HH:MM AAAA-MM-DD HH:MM)");
+  const chosenZone = await ownerZone(env, zone);
+  const detected = type ? { type, why: "lo dijo el propietario" } : await observeType({ platform, env });
+  const provider = account ? parseAccount(account).provider : env.NILO_PROVIDER;
+  if (!account && !PROVIDER_IDS.includes(provider)) throw new Error("AUTONOMY-SETUP-ACCOUNT: no sé con qué CLI corre esta sesión: di la cuenta con --account claude:default o codex:default");
+  const key = account ?? `${provider}:default`;
+  const verified = await verifyAccount(key, { env });
+  if (!verified.ok) throw new Error(`AUTONOMY-SETUP-ACCOUNT: ${verified.why}; no se instaló nada`);
+  const installed = await installAutonomy({ project, type: detected.type, account: key, env, platform, home, run, prove, now });
+  if (installed.status !== "installed") throw new Error(`AUTONOMY-SETUP-PROBE: ${installed.why}; el horario no se activó`);
+  const activated = await activateAutonomy({ daily, positionals, zone: chosenZone.zone, env, now });
+  return { status: "ready", type: { value: detected.type, why: detected.why }, account: { key, why: verified.why }, project: installed.machine.projects.at(-1)?.root ?? null,
+    timer: installed.timer, probe: installed.probe, window: activated.window,
+    commands: { status: "nilo autonomy:status", off: "nilo autonomy:off" },
+    why: `Autonomía lista en esta máquina (${detected.type}: ${detected.why}), con la cuenta ${key}. ${activated.why} `
+      + "Desde aquí sólo te quedan dos comandos: nilo autonomy:status para ver qué hace y nilo autonomy:off para apagarla; para reactivarla, pídeselo a la sesión." };
 }

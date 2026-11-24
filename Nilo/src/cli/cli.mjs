@@ -21,7 +21,7 @@ import { foregroundView, launchView, stopView } from "#view/launch";
 import { exportView } from "#view/export";
 import { openInBrowser } from "#view/browser";
 import { configureAutonomy } from "#agents/relay-state";
-import { autonomyStatus, installAutonomy, setInspection, uninstallAutonomy } from "#autonomy/autonomy";
+import { autonomyStatus, installAutonomy, setupAutonomy, setInspection, uninstallAutonomy } from "#autonomy/autonomy";
 import { runInspection } from "#knowledge/inspection";
 import { startInspectionExplore } from "#knowledge/inspection-explore";
 import { triageInspection } from "#knowledge/inspection-triage";
@@ -134,6 +134,12 @@ Uso:
   nilo autonomy:hook [--project PATH]
     Uso interno del hook de autonomia (Claude Code y Codex): lee la entrada del hook por stdin y escribe su respuesta.
     En UserPromptSubmit registra la presencia del propietario; en Stop hace seguir a la sesion con el paso de next.
+  nilo autonomy:setup --daily HH:MM HH:MM --zone ZONA [--type server|pc] [--account PROVEEDOR:CUENTA] [--project PATH]
+  nilo autonomy:setup AAAA-MM-DD HH:MM AAAA-MM-DD HH:MM --zone ZONA [--type server|pc] [--account PROVEEDOR:CUENTA] [--project PATH]
+    Todo lo de la maquina en un paso, para la sesion cuando el propietario dice que si: el tipo (el dado o el detectado),
+    la cuenta (la dada o la de la CLI de la sesion, :default), comprobada antes de instalar; el registro y el timer
+    con su PATH, su linger y su prueba (si falla, se detiene) y el horario en la zona del propietario. Idempotente; se
+    niega en una sesion desatendida. Responde con lo que contarle: cuando trabaja y los dos comandos que le quedan.
   nilo autonomy:install --type server|pc --account PROVEEDOR:CUENTA [--token-created FECHA] [--project PATH]
     Registra el proyecto en esta maquina (NILO_HOME/machine.json) con la cuenta de IA con que trabaja (claude:cuenta-a,
     codex:default; sin tokens: el de cada cuenta lo pone el propietario en NILO_HOME/accounts/PROVEEDOR@CUENTA.env) y
@@ -735,7 +741,7 @@ const BOOLEAN_FLAGS = Object.freeze({
 const POSITIONAL_COMMANDS = new Set(["guide"]);
 
 /** Comandos que reciben varios argumentos sin flag, en orden: el periodo de autonomy:on (M2, 21.6.0). */
-const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on"]);
+const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on", "autonomy:setup"]);
 
 /**
  * Sobre qué proyecto trabaja un comando (P1, 12.2.0): la instalación de Nilo que
@@ -1421,6 +1427,10 @@ export async function runCli(args) {
     if (options.foreground) { await foregroundView(root, { port, open, report: printJson }); return; }
     printJson(await launchView(root, { port, open }));
     return;
+  }
+  if (command === "autonomy:setup") {
+    const result = await setupAutonomy({ project: options.project, daily: options.daily ?? null, positionals: options.positionals ?? [], zone: options.zone, type: options.type, account: options.account });
+    printJson(result); return;
   }
   if (command === "autonomy:install") { printJson(await installAutonomy({ project: options.project, type: options.type, account: options.account, tokenCreated: options.tokenCreated })); return; }
   if (command === "autonomy:uninstall") { printJson(await uninstallAutonomy({ project: options.project })); return; }

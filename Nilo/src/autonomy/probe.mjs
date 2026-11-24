@@ -73,3 +73,21 @@ export async function probeMachine({ platform = process.platform, run = systemRu
   const idle = run("xprintidle", []);
   return parseLinuxProbe(idle.code === 0 ? idle.stdout : null, await linuxSupplies());
 }
+
+/**
+ * Qué es la máquina (I1, 22.7.0), sobre lo observado: Windows y macOS son
+ * `pc`; un Linux con batería o con sesión gráfica es `pc`, y si no, `server`.
+ * Devuelve el tipo y por qué, para que la propuesta lo diga y el propietario lo
+ * corrija si se equivoca.
+ */
+export function detectMachineType({ platform, supplies = [], env = {} }) {
+  if (platform === "win32" || platform === "darwin") return { type: "pc", why: `${platform === "win32" ? "Windows" : "macOS"}: una PC de escritorio o portátil` };
+  if (supplies.some((supply) => supply.type === "Battery")) return { type: "pc", why: "Linux con batería: un portátil" };
+  if (env.DISPLAY || env.WAYLAND_DISPLAY || ["x11", "wayland"].includes(env.XDG_SESSION_TYPE)) return { type: "pc", why: "Linux con sesión gráfica" };
+  return { type: "server", why: "Linux sin batería ni sesión gráfica: un servidor" };
+}
+
+/** El tipo de esta máquina, observado. */
+export async function observeMachineType({ platform = process.platform, env = process.env } = {}) {
+  return detectMachineType({ platform, supplies: platform === "linux" ? await linuxSupplies() : [], env });
+}

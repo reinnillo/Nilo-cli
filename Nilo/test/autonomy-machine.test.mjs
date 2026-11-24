@@ -247,3 +247,62 @@ test("instalar en Linux deja el linger activo: lo respeta si está, lo activa si
   assert.equal(await exists(machinePaths(denied.data.env).machine), false, "ni se registra el proyecto");
   assert.equal((await denied.status()).installed, false);
 });
+
+test("I1: autonomy:setup hace todo en un paso: tipo detectado, cuenta de la sesión, registro, timer probado y horario; repetido no duplica", async (t) => {
+  const { setupAutonomy } = await import("#autonomy/autonomy");
+  const { autonomyWindow } = await import("#autonomy/window");
+  const data = await machineFixture(t);
+  const env = { ...data.env, NILO_PROVIDER: "claude", USER: "ana" };
+  const run = (command, args) => { data.calls.push([command, ...args].join(" ")); return { code: 0, stdout: command === "loginctl" ? "Linger=yes\n" : "", stderr: "" }; };
+  const setup = (extra = {}) => setupAutonomy({ project: data.projects[0], daily: ["01:00", "09:00"], zone: "America/Panama", env, platform: "linux", home: data.home, run,
+    prove: provenInstall, observeType: async () => ({ type: "server", why: "Linux sin batería ni sesión gráfica: un servidor" }),
+    verifyAccount: async () => ({ ok: true, checked: true, why: "la sesión de Claude está iniciada" }), now: new Date("2026-11-24T12:00:00Z"), ...extra });
+  const ready = await setup();
+  assert.equal(ready.status, "ready");
+  assert.deepEqual([ready.type.value, ready.account.key], ["server", "claude:default"]);
+  assert.match(ready.why, /nilo autonomy:status.*nilo autonomy:off/);
+  const machine = await readMachine(data.env);
+  assert.deepEqual([machine.type, machine.owner_zone, machine.projects.map((entry) => entry.account)], ["server", "America/Panama", ["claude:default"]]);
+  const window = await autonomyWindow({ env: data.env, now: new Date("2026-11-24T12:00:00Z") });
+  assert.deepEqual([window.kind, window.zone, window.active], ["daily", "America/Panama", true]);
+  await setup();
+  assert.equal((await readMachine(data.env)).projects.length, 1, "repetido no duplica");
+  // El tipo dado gana al detectado.
+  assert.equal((await setup({ type: "pc" })).type.value, "pc");
+});
+
+test("I1: cuenta sin CLI o sin sesión, prueba en rojo, linger denegado y sesión desatendida detienen el setup sin dejar el horario", async (t) => {
+  const { setupAutonomy, checkAccount } = await import("#autonomy/autonomy");
+  const { readWindow } = await import("#autonomy/window");
+  const data = await machineFixture(t);
+  const base = { project: data.projects[0], daily: ["01:00", "09:00"], zone: "UTC", platform: "linux", home: data.home, observeType: async () => ({ type: "server", why: "x" }),
+    run: (command) => ({ code: 0, stdout: command === "loginctl" ? "Linger=yes\n" : "", stderr: "" }), prove: provenInstall };
+  const env = { ...data.env, NILO_PROVIDER: "codex", USER: "ana" };
+  await assert.rejects(setupAutonomy({ ...base, env, verifyAccount: async () => ({ ok: false, why: "codex no está en el PATH de esta terminal" }) }), /AUTONOMY-SETUP-ACCOUNT: codex no está en el PATH.*no se instaló nada/);
+  assert.equal(await readMachine(data.env), null, "sin cuenta usable no se instala nada");
+  const ok = async () => ({ ok: true, checked: false, why: "el primer despertar lo verificará" });
+  await assert.rejects(setupAutonomy({ ...base, env, verifyAccount: ok, prove: async () => ({ at: "x", ok: false, checks: [{ id: "survives", ok: false, why: "murió con wake" }] }) }), /AUTONOMY-SETUP-PROBE: .*murió con wake.*el horario no se activó/);
+  assert.equal(await readWindow(data.env), null);
+  await assert.rejects(setupAutonomy({ ...base, env, verifyAccount: ok, run: (command, args) => ({ code: command === "loginctl" && args[0] === "enable-linger" ? 1 : 0, stdout: command === "loginctl" ? "Linger=no\n" : "", stderr: "Access denied" }) }), /AUTONOMY-LINGER/);
+  await assert.rejects(setupAutonomy({ ...base, env: { ...env, NILO_UNATTENDED: "una-x" }, verifyAccount: ok }), /AUTONOMY-UNATTENDED-FORBIDDEN/);
+  await assert.rejects(setupAutonomy({ ...base, env: data.env, verifyAccount: ok }), /AUTONOMY-SETUP-ACCOUNT: no sé con qué CLI/);
+  await assert.rejects(setupAutonomy({ ...base, daily: null, env, verifyAccount: ok }), /AUTONOMY-SETUP-SCHEDULE/);
+
+  // La comprobación real: la CLI fuera del PATH, y una con la sesión cerrada.
+  const { fakeClis } = await import("./support/fake-cli.mjs");
+  const clis = await fakeClis(data.directory, ["claude"]);
+  assert.equal((await checkAccount("codex:default", { env: clis.env })).ok, false);
+  assert.match((await checkAccount("claude:default", { env: { ...clis.env, FAKE_CLI_LOGGED_OUT: "1" } })).why, /no está iniciada/);
+  assert.equal((await checkAccount("claude:default", { env: clis.env })).checked, true);
+  assert.match((await checkAccount("claude:cuenta-b", { env: { ...clis.env, NILO_HOME: data.env.NILO_HOME } })).why, /necesita su token/);
+});
+
+test("I1: el tipo de máquina se detecta en las tres plataformas, con y sin batería ni sesión gráfica", async () => {
+  const { detectMachineType } = await import("#autonomy/probe");
+  assert.equal(detectMachineType({ platform: "win32" }).type, "pc");
+  assert.equal(detectMachineType({ platform: "darwin" }).type, "pc");
+  assert.equal(detectMachineType({ platform: "linux", supplies: [{ type: "Battery" }] }).type, "pc");
+  assert.equal(detectMachineType({ platform: "linux", supplies: [{ type: "Mains" }], env: { WAYLAND_DISPLAY: "wayland-0" } }).type, "pc");
+  assert.equal(detectMachineType({ platform: "linux", supplies: [{ type: "Mains" }], env: {} }).type, "server");
+  assert.equal(detectMachineType({ platform: "linux" }).type, "server");
+});
