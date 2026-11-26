@@ -13,6 +13,7 @@ import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
 import { deliveryWeight } from "#execution/file-weight";
 import { grewHeavy, readStructureSettings } from "#quality/structure";
+import { listArchitectureContracts, protectedPathsFor } from "#quality/architecture";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { releaseBlockClaim, releaseClaim } from "#work/claims";
 import { phaseGate, phaseNotOpenError } from "#work/work-plan";
@@ -136,6 +137,20 @@ export const CONTRACT_WIDEN_EVENT = "contract-widen";
 function deliveryScope(unit, entry) {
   const authorization = entry?.scope_authorization;
   return authorization ? { ...unit.scope, write_paths: [...unit.scope.write_paths, ...authorization.paths] } : unit.scope;
+}
+
+/**
+ * El alcance con lo que protegen los contratos de arquitectura sumado a sus
+ * `forbidden_paths` (A4, 22.8.0): la configuración de la herramienta y su
+ * registro no los edita ninguna unit, salvo las de su adopción o migración. Así
+ * una unit con un write-set amplio (`web/**`) tampoco los toca.
+ */
+async function guardedScope(root, unitId, scope) {
+  const contracts = await listArchitectureContracts(root);
+  if (!contracts.length) return scope;
+  const { initiative_id: initiativeId } = await getWorkItem(root, unitId);
+  const guarded = protectedPathsFor(contracts, { initiativeId });
+  return guarded.length ? { ...scope, forbidden_paths: [...new Set([...scope.forbidden_paths, ...guarded])] } : scope;
 }
 
 const MAX_OUTPUT = 65_536;
@@ -923,7 +938,8 @@ async function measureDelivery(root, document, scope, inputPaths = []) {
   // El peso de la entrega (T1, 22.8.0): lo que pesaba y pesa cada ruta, y si un archivo pesado creció.
   const settings = await readStructureSettings(root);
   const weight = measured.files.map((file) => ({ ...file, ...(grewHeavy(file, settings) ? { grew_heavy: true } : {}) }));
-  return { diff, weight, verification: verifyDiffScope(changes.paths, { ...scope, write_paths: reservation.patterns }, { created: createdPathsOf({ weight }) }) };
+  const guarded = await guardedScope(root, document.unit_id, scope);
+  return { diff, weight, verification: verifyDiffScope(changes.paths, { ...guarded, write_paths: reservation.patterns }, { created: createdPathsOf({ weight }) }) };
 }
 
 /** Lo que una entrega creó (T1, 22.8.0): no cuenta en `max_files_changed`. Una entrega anterior sin peso no creó nada que descontar. */
@@ -1435,6 +1451,15 @@ export function withSuiteFailures(document, judgement, results, recommendation) 
 }
 
 /**
+ * Una violación del contrato de arquitectura (A4, 22.8.0): es un fallo directo
+ * del candidato, sea cual sea su riesgo. `results` es la comprobación que falló
+ * (vacía si lo que reprueba es que el registro de lo existente creció).
+ */
+export function withArchitectureFailures(document, judgement, results, failures) {
+  return withFailedCommands(document, judgement, results, failures);
+}
+
+/**
  * Un PASS cuyo commit rechaza un hook de git (U2, 9.0.0): es un FAIL de la unit,
  * con la salida del hook como lo observado.
  */
@@ -1452,7 +1477,7 @@ export function withCommitRejection(document, judgement, result) {
  * `judgeDelivery`.
  */
 function withFailedCommands(document, judgement, failed, added) {
-  if (!failed.length) return judgement;
+  if (!failed.length && !added.length) return judgement;
   const failures = [...judgement.failures, ...added];
   const commands = [...judgement.commands, ...failed];
   const drift = failedCommandDrift(commands);
@@ -1595,7 +1620,7 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   // veredicto, y dentro del lock se comprueba que sigue siendo la activa.
   const audited = roundIdentity(document, target);
   const { unit } = document;
-  const scope = deliveryScope(unit, target.entry);
+  const scope = await guardedScope(root, id, deliveryScope(unit, target.entry));
   const delivery = target.kind === "debug" ? target.entry : target.entry.developer;
   // Lo que es de la entrega es lo que registró, medido sobre la reserva de la unit (L2, 9.0.0).
   const changes = { base: delivery.scope_base ?? delivery.diff?.base ?? null, paths: deliveredPathsOf(delivery) };
@@ -1724,7 +1749,7 @@ export async function passBlockers(root, item, resolving = []) {
  */
 export async function recordJudgement({ project, id, agentId, claimId, delegationId, model, judgement, block = null, role = "auditor", sessionId = null }) {
   const { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
-    dependencyDrift = [], verifiedFindings = [], weight = null } = judgement;
+    dependencyDrift = [], verifiedFindings = [], weight = null, architecture = null } = judgement;
   // En un bloque que no pasó entero, un PASS espera a sus hermanas sin moverse de
   // AUDITING: la siguiente auditoría del bloque lo vuelve a juzgar (#84).
   const held = Boolean(block?.hold) && result === "PASS";
@@ -1773,6 +1798,8 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
       recovery,
       ...(dependencyDrift.length ? { dependency_drift: dependencyDrift } : {}),
       ...(weight ? { weight } : {}),
+      // Lo que encogió el registro de lo existente de su arquitectura (A4, 22.8.0).
+      ...(architecture ? { architecture } : {}),
       // Lo que este PASS juzgó: la huella de lo que la unit entregó y el auditor aprobó.
       // Sólo lo propio: que otro siga escribiendo lo suyo no cambia este candidato (#84).
       ...(result === "PASS" ? { candidate: { files: await contentFingerprint(root,
@@ -1967,7 +1994,7 @@ async function rejudgedDelivery(root, document) {
   if (left?.from !== "AUDITING" || !["DEVELOPING", "ESCALATED"].includes(document.state)) return null;
   const target = auditTarget(document);
   if (target.entry?.audit?.result !== "FAIL" || target.entry.audit.scope_verification?.ok !== false) return null;
-  const scope = deliveryScope(document.unit, target.entry);
+  const scope = await guardedScope(root, document.unit_id, deliveryScope(document.unit, target.entry));
   const reservation = await unitReservation(root, document.unit_id, scope.write_paths);
   const delivery = target.kind === "debug" ? target.entry : target.entry.developer;
   return verifyDiffScope(deliveredPathsOf(delivery), { ...scope, write_paths: reservation.patterns }, { created: createdPathsOf(delivery) }).ok ? target : null;

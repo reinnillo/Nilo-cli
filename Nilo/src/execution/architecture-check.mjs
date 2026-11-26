@@ -1,0 +1,91 @@
+import { runAuditSuite, withArchitectureFailures } from "#execution/code-run";
+import { deliveredPaths } from "#quality/candidate-plan";
+import { checkEnforced, contractFor, listArchitectureContracts, protectedWriter } from "#quality/architecture";
+import { getWorkItem } from "#work/work-items";
+
+/**
+ * La arquitectura elegida, absoluta al entregar (A4, 22.8.0): el `check` del
+ * contrato de cada app que el bloque toca corre una vez en el árbol aislado del
+ * bloque, y una violación nueva reprueba a las units que la tocan sea cual sea su
+ * riesgo, también en un bloque que cierra su aceptación sin auditor. No depende
+ * del juicio de nadie: es la herramienta de la arquitectura ejecutada.
+ *
+ * Lo existente no reprueba: está en el registro de la herramienta, que la propia
+ * herramienta lee. Que ese registro crezca sí reprueba (el trinquete); que
+ * encoja queda en el veredicto.
+ */
+
+const tail = (output) => String(output ?? "").trim().split(/\r?\n/).slice(-8).join(" | ").slice(0, 800);
+
+/** La unit con su initiative y sus rutas entregadas, una vez por bloque. */
+async function blockUnits(root, units, runs) {
+  return Promise.all(units.map(async (unit) => {
+    const { item, initiative_id: initiative } = await getWorkItem(root, unit);
+    const run = runs.get(unit).run;
+    return { unit, item, initiative, run, paths: deliveredPaths(run), weight: deliveryWeightOf(run) };
+  }));
+}
+
+/** El peso de la última entrega del run: lo que pesaba y pesa cada ruta (T1). */
+function deliveryWeightOf(run) {
+  const last = [...(run.debug_rounds ?? []), ...(run.rounds ?? []).map((round) => round.developer)].filter(Boolean)
+    .sort((left, right) => String(left.recorded_at).localeCompare(String(right.recorded_at))).at(-1);
+  return last?.weight ?? [];
+}
+
+function checkFailure(contract, result) {
+  return { check: `arquitectura de la app ${contract.app} (ARCHITECTURE-CHECK-FAILED)`,
+    expected: `${contract.check.command} (en ${contract.check.cwd}) termina en verde: ninguna violación nueva de ${contract.architecture}`,
+    observed: `exit ${result.exit_code}: ${tail(result.stderr || result.stdout) || "sin salida"}`,
+    evidence: `comprobación del contrato de arquitectura ejecutada por Nilo en el árbol del bloque (${contract.check.tool})`,
+    constraint: `el contrato de arquitectura de ${contract.app}, que eligió el propietario: ${contract.rules.join("; ")}`,
+    recommendation: "corrige la violación dentro de tu reserva siguiendo el contrato (dónde va cada cosa y qué puede importar qué; nilo architecture:show "
+      + `--app ${contract.app}); no edites la configuración de la herramienta ni su registro, que están protegidos. Si la tarea no cabe en el contrato, escálala` };
+}
+
+function baselineGrowth(contract, file) {
+  return { check: `registro de lo existente de ${contract.app} (ARCHITECTURE-CHECK-FAILED)`,
+    expected: `${contract.baseline} sólo encoge: lo nuevo cumple el contrato desde el primer cambio`,
+    observed: `pasó de ${file.lines_before} a ${file.lines_after} líneas`,
+    constraint: "el registro de violaciones conocidas es un trinquete: no se amplía",
+    recommendation: `deja ${contract.baseline} como estaba y corrige lo nuevo para que cumpla el contrato` };
+}
+
+/**
+ * Los veredictos del bloque con su arquitectura: `judged` (`[{ unit, judgement }]`)
+ * con los fallos de cada app sumados a las units que la tocan, y lo que encogió
+ * el registro. Rige el `check` de un contrato cuya adopción llegó a DONE y, antes,
+ * en el bloque de su propia adopción.
+ */
+export async function withArchitectureVerdicts({ root, units, runs, judged, tree, runCommand, claimId, owner }) {
+  const contracts = (await listArchitectureContracts(root)).filter((contract) => contract.check);
+  if (!contracts.length) return judged;
+  const members = await blockUnits(root, units, runs);
+  const statusOf = async (id) => (await getWorkItem(root, id).catch(() => null))?.item?.status ?? null;
+  const added = new Map();
+  const shrank = new Map();
+  for (const contract of contracts) {
+    const touching = members.filter((member) => member.paths.some((path) => contractFor([contract], path)));
+    if (!touching.length) continue;
+    const adopting = touching.some((member) => protectedWriter(contract, { initiativeId: member.initiative }));
+    if (!adopting && !(await checkEnforced(contract, statusOf))) continue;
+    const [result] = await runAuditSuite({ root, unitId: touching[0].unit, runCommand, claimId, owner, tree,
+      validations: [{ id: `architecture:${contract.app}`, category: "architecture", command: contract.check.command, cwd: contract.check.cwd }] });
+    for (const member of touching) {
+      const failures = result.exit_code === 0 ? [] : [checkFailure(contract, result)];
+      const file = contract.baseline ? member.weight.find((entry) => entry.path === contract.baseline && entry.status === "changed") : null;
+      if (file && Number.isInteger(file.lines_before) && Number.isInteger(file.lines_after)) {
+        if (file.lines_after > file.lines_before) failures.push(baselineGrowth(contract, file));
+        else if (file.lines_after < file.lines_before) shrank.set(member.unit, { app: contract.app, baseline: contract.baseline, before: file.lines_before, after: file.lines_after });
+      }
+      if (failures.length) added.set(member.unit, [...(added.get(member.unit) ?? []), { result, failures }]);
+    }
+  }
+  return judged.map((entry) => {
+    let judgement = entry.judgement;
+    for (const { result, failures } of added.get(entry.unit) ?? []) {
+      judgement = withArchitectureFailures(runs.get(entry.unit).run, judgement, result.exit_code === 0 ? [] : [result], failures);
+    }
+    return { ...entry, judgement: shrank.has(entry.unit) ? { ...judgement, architecture: { baseline_shrank: shrank.get(entry.unit) } } : judgement };
+  });
+}

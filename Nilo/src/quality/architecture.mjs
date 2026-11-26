@@ -262,14 +262,25 @@ export async function checkEnforced(contract, statusOf) {
   return (await statusOf(contract.adoption.unit)) === "DONE";
 }
 
-/** ¿Es `unitId` la unit que puede tocar lo protegido del contrato (su adopción o su migración)? */
-export const protectedWriter = (contract, unitId) => Boolean(contract?.adoption?.unit) && contract.adoption.unit === unitId;
+/**
+ * ¿Puede una unit de `initiativeId` tocar lo protegido del contrato? Sólo las de
+ * su initiative de adopción o de migración (A3, A6): la que instala la herramienta
+ * y las de refactor que reducen su registro. Nadie más, de ningún rol.
+ */
+export const protectedWriter = (contract, { initiativeId = null } = {}) => Boolean(initiativeId) && contract?.adoption?.initiative === initiativeId;
 
-/** Lo protegido de todos los contratos que cae en `path`: `[{ contract, pattern }]`. */
-export function protectedHits(contracts, path, { unitId = null } = {}) {
+/** Lo protegido de los contratos fuera de `.Nilo/` (lo de `.Nilo/` ya es de la CLI): lo que no escribe una unit ajena a su adopción. */
+export function protectedPathsFor(contracts, { initiativeId = null } = {}) {
+  return [...new Set(contracts.filter((contract) => !protectedWriter(contract, { initiativeId }))
+    .flatMap((contract) => (contract.protected_paths ?? []).filter((path) => !path.startsWith(".Nilo/"))))].sort();
+}
+
+/** Lo protegido de todos los contratos que cae en `path`: `[{ contract, pattern }]`. Un patrón de escritura cae si lo protegido lo contiene entero. */
+export function protectedHits(contracts, path, { initiativeId = null } = {}) {
   const value = String(path).replaceAll("\\", "/");
-  return contracts.flatMap((contract) => (contract.protected_paths ?? [])
-    .filter((pattern) => pathMatchesPattern(value, pattern) && !protectedWriter(contract, unitId)).map((pattern) => ({ contract, pattern })));
+  const falls = (pattern) => (/[*?]/.test(value) ? patternContains(pattern, value) : pathMatchesPattern(value, pattern));
+  return contracts.filter((contract) => !protectedWriter(contract, { initiativeId }))
+    .flatMap((contract) => (contract.protected_paths ?? []).filter(falls).map((pattern) => ({ contract, pattern })));
 }
 
 /**

@@ -23,6 +23,7 @@ import { uiPathsProblem } from "#work/ui-paths";
 import { externalNeedProblems } from "#agents/external-capabilities";
 import { plannedWeight } from "#quality/structure";
 import { listExplorationFindings } from "#knowledge/findings-ledger";
+import { listArchitectureContracts, protectedHits } from "#quality/architecture";
 
 /**
  * Detecta y agrega señales de sobredimensión a la revisión de una unit.
@@ -116,6 +117,25 @@ export async function assertHotspotsAddressed(root, item, initiativeId) {
   throw new Error(`WORK-HOTSPOT-UNADDRESSED: la unit suma trabajo a lo que ya acumula: ${named}. Antes, una de dos: `
     + `que dependa (depends_on) de una unit intent refactor de ${initiativeId ?? "su initiative"} cuyo write_paths cubra ese archivo, `
     + "o structure_decision con el motivo por el que no se reorganiza ahora (work:add --from con \"structure_decision\": \"...\")");
+}
+
+/**
+ * Lo que la arquitectura elegida admite de una unit de código al planificarla
+ * (A4, 22.8.0): ningún `write_paths` cae en lo que protege un contrato (la
+ * configuración de su herramienta, su registro), salvo en su initiative de
+ * adopción o migración. Un write-set más amplio que lo protegido se admite: lo
+ * protegido se suma a su `forbidden_paths` al entregar.
+ */
+export async function assertArchitectureAdmits(root, item, initiativeId) {
+  if (item.kind !== "code") return;
+  const contracts = await listArchitectureContracts(root);
+  if (!contracts.length) return;
+  const writes = item.code_unit?.scope?.write_paths ?? item.write_set ?? [];
+  const guarded = writes.flatMap((write) => protectedHits(contracts, write, { initiativeId }).map((hit) => ({ write, ...hit })));
+  if (guarded.length) {
+    throw new Error(`WORK-ARCHITECTURE-PROTECTED: ${guarded.map((hit) => `${hit.write} cae en ${hit.pattern}, que protege el contrato de arquitectura de la app ${hit.contract.app}`).join("; ")}. `
+      + "Sólo lo cambia la unit de su adopción o de su migración; si la tarea lo necesita, el cambio de arquitectura lo decide el propietario (nilo architecture:propose --change)");
+  }
 }
 
 /** La decisión de no reorganizar ahora (F2, 22.8.0), con su fecha; null o ausente la quita. Sólo la lleva una unit de código. */
@@ -439,6 +459,8 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
   await assertNoCrossInitiativeWait(root, [{ id: item.id, initiative: initiativeId, item }]);
   // Trabajo nuevo sobre un punto caliente: antes su reorganización o la decisión de no hacerla (F2, 22.8.0).
   await assertHotspotsAddressed(root, item, initiativeId);
+  // Lo que la arquitectura elegida protege no lo escribe una unit ajena a su adopción (A4, 22.8.0).
+  await assertArchitectureAdmits(root, item, initiativeId);
   const baseline = testsWithoutChange(item, initiativeId, [...(await unitLocations(root)).values()]);
   if (baseline) definition.advisory.push(baseline);
   // --dry-run: todo lo anterior ya se validó, ubicación y numeración incluidas

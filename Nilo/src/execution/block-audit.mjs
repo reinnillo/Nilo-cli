@@ -15,6 +15,7 @@ import { uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { mountBlockTree } from "#execution/block-tree";
 import { preexistingCitations } from "#work/block-follow-ups";
 import { declaredFailureClass } from "#execution/failure-taxonomy";
+import { withArchitectureVerdicts } from "#execution/architecture-check";
 import { annotatePass, assertCheckCoverage, assertFindingChecks, passBlockers, splitFindingChecks, withCommitRejection, assertDiagnosis, auditTarget, failedCommandDrift, judgeDelivery,
   normalizeCheckResults, recordJudgement, requireRoundActor, runAuditSuite, withSuiteFailures } from "#execution/code-run";
 
@@ -243,6 +244,9 @@ async function judgeBlock({ root, state, runs, judge, checksOf, runCommand, tree
   // reproducible y ninguna unit es culpable hasta instalar (H3, 9.0.0).
   const acceptanceDrift = failedCommandDrift(judged.flatMap((entry) => entry.judgement.commands));
   if (acceptanceDrift.length) return { result: await blockedByDependencies({ root, state, agentId, claimId, model, drift: acceptanceDrift, suite: [] }) };
+  // La arquitectura que eligió el propietario, en cada bloque que toca su app (A4, 22.8.0): una violación nueva reprueba sea cual sea el riesgo.
+  const architectural = await withArchitectureVerdicts({ root, units, runs, judged, tree, runCommand, claimId, owner: agentId });
+  judged.splice(0, judged.length, ...architectural);
   // La suite del proyecto, una vez por bloque y sólo con todas en PASS: una entrega
   // que ya falla no la gasta, y su culpable no es ambiguo.
   const record = await readBlockRecord(root, state.block);

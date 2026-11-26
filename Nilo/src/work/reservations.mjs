@@ -15,6 +15,7 @@ import { DELIVERED_STATUSES, isClosed, isOpenStatus } from "#work/unit-states";
 import { unitLocation } from "#work/unit-storage";
 import { locateUnitInTree, readInitiativeTree } from "#work/unit-placement";
 import { blockSiblings } from "#work/blocks";
+import { listArchitectureContracts, protectedHits, protectedWriter } from "#quality/architecture";
 
 /**
  * La reserva de una unit (9.0.0): las rutas que son suyas mientras trabaja.
@@ -286,6 +287,17 @@ export async function writeDecision(root, relativePath, { agentId = null, record
   if (path.startsWith(".claude/")) return { decision: "allow", reason: "configuración del host" };
 
   const units = await agentUnits(root, agentId);
+  // Lo que protege un contrato de arquitectura (A4, 22.8.0): la configuración de su herramienta y su registro. Sólo lo
+  // escribe una unit de su adopción o migración, de cualquier rol; tampoco el orchestrator por su cuenta.
+  const guarded = protectedHits(await listArchitectureContracts(root), path);
+  if (guarded.length) {
+    const initiatives = await Promise.all(units.map(async (unit) => (await unitLocation(root, unit.id))?.initiative_id ?? null));
+    const blocked = guarded.find(({ contract }) => !initiatives.some((initiativeId) => protectedWriter(contract, { initiativeId })));
+    if (blocked) {
+      return { decision: "deny", reason: `${path} lo protege el contrato de arquitectura de la app ${blocked.contract.app}, que eligió el propietario `
+        + `(${blocked.contract.architecture}): sólo lo cambia la unit de su adopción o de su migración. Si la tarea lo necesita, escálala; no se resuelve editándolo` };
+    }
+  }
   // La interfaz es del agente UI/UX (R2, 14.0.0): sólo la escribe quien trabaja una unit suya.
   const uiPaths = await readUiPaths(root);
   if (isUiPath(uiPaths, path) && !units.some((unit) => unit.assigned_role === UI_ROLE)) {

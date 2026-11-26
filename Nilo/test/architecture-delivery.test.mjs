@@ -1,0 +1,133 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { acceptBlock } from "#execution/block-audit";
+import { readCodeRun, startCodeRun } from "#execution/code-run";
+import { blockOf } from "#work/blocks";
+import { getWorkItem } from "#work/work-items";
+import { writeDecision } from "#work/reservations";
+import { PROJECT_GATE } from "#work/human-gate";
+import { composeContract, writeArchitectureContract } from "#quality/architecture";
+import { CODE_UNIT, UNIT, entregar, gitIn, proyecto } from "./support/code-cycle.mjs";
+import { addAuthorizedWorkItem, planningSession } from "./support/planning.mjs";
+
+// A4 (22.8.0): absoluto al entregar. El check de la app corre en cada bloque que
+// la toca, una violación nueva reprueba sea cual sea el riesgo, y nadie edita lo
+// protegido.
+
+const decided = () => ({ gate: PROJECT_GATE, question_id: "Q-001", choice: "Bulletproof React", answered_at: new Date().toISOString() });
+
+/** Un proyecto con su unit de riesgo bajo y el contrato de `apps` (directorios bajo src/) ya adoptado. */
+async function conContrato(t, { apps = ["src/web"], adoption = null, files = {} } = {}) {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-arq-entrega-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "entrega", { risk: "low" });
+  for (const app of apps) await mkdir(join(root, app), { recursive: true });
+  for (const [path, content] of Object.entries(files)) await writeFile(join(root, path), content);
+  gitIn(root, ["add", "-A"]); gitIn(root, ["commit", "-q", "--allow-empty", "-m", "apps"]);
+  const initiative = (await getWorkItem(root, UNIT)).initiative_id;
+  for (const app of apps) {
+    await writeArchitectureContract(root, { ...composeContract(root, { directory: app, ecosystem: "npm", architecture: "bulletproof-react" }),
+      adoption: adoption === "own" ? { initiative, unit: "otra/U-000", kind: "adopcion" } : null, decided_by: decided() });
+  }
+  // Lo que el árbol ya tenía sin commitear al abrir el run no es de la entrega (R3, 20.1.0): se abre antes de escribir.
+  await startCodeRun({ project: root, workItemId: UNIT });
+  return { root, initiative };
+}
+
+/** El runner del bloque: la comprobación de la arquitectura falla si `rompe(cwd)`; lo demás pasa. */
+function runner(rompe = () => false) {
+  const checks = [];
+  const run = async ({ command, cwd }) => {
+    const architecture = command === "npx eslint src";
+    if (architecture) checks.push(cwd);
+    const failed = architecture && rompe(cwd);
+    return { exit_code: failed ? 1 : 0, stdout: "", stderr: failed ? `${cwd}/src/x.js  error  import/no-restricted-paths: features/fotos importa de features/album` : "",
+      started_at: new Date().toISOString(), finished_at: new Date().toISOString(), enforcement: null };
+  };
+  return { run, checks };
+}
+
+async function aceptar(root, run) {
+  return acceptBlock({ project: root, block: (await blockOf(root, UNIT)).ref, sessionId: await planningSession(root), runCommand: run });
+}
+
+test("una violación nueva reprueba un bloque de riesgo bajo, sin auditor, con ARCHITECTURE-CHECK-FAILED", async (t) => {
+  const { root } = await conContrato(t);
+  await writeFile(join(root, "src", "web", "nuevo.js"), "import x from '../album/x.js';\n");
+  await entregar(root);
+  const { run, checks } = runner(() => true);
+  const result = await aceptar(root, run);
+  assert.equal(result.verdict, "FAIL");
+  assert.deepEqual(checks, ["src/web"], "corre una vez, en la app que el bloque toca");
+  const failure = (await readCodeRun(root, UNIT)).rounds[0].audit.failures.find((entry) => /ARCHITECTURE-CHECK-FAILED/.test(entry.check));
+  assert.match(failure.observed, /import\/no-restricted-paths/);
+  assert.match(failure.constraint, /que eligió el propietario/);
+});
+
+test("lo existente ya registrado no reprueba: con la comprobación en verde el bloque pasa", async (t) => {
+  const { root } = await conContrato(t);
+  await writeFile(join(root, "src", "web", "nuevo.js"), "export const x = 1;\n");
+  await entregar(root);
+  const { run, checks } = runner(() => false);
+  assert.equal((await aceptar(root, run)).verdict, "PASS");
+  assert.deepEqual(checks, ["src/web"]);
+});
+
+test("un bloque que no toca la app no corre su comprobación", async (t) => {
+  const { root } = await conContrato(t);
+  await entregar(root);
+  const { run, checks } = runner(() => true);
+  assert.equal((await aceptar(root, run)).verdict, "PASS");
+  assert.deepEqual(checks, []);
+});
+
+test("un bloque que toca dos apps corre las dos comprobaciones", async (t) => {
+  const { root } = await conContrato(t, { apps: ["src/web", "src/admin"] });
+  await writeFile(join(root, "src", "web", "a.js"), "export const a = 1;\n");
+  await writeFile(join(root, "src", "admin", "b.js"), "export const b = 1;\n");
+  await entregar(root);
+  const { run, checks } = runner((cwd) => cwd === "src/admin");
+  assert.equal((await aceptar(root, run)).verdict, "FAIL");
+  assert.deepEqual([...checks].sort(), ["src/admin", "src/web"]);
+});
+
+test("el registro de lo existente es un trinquete: crecer reprueba y encoger pasa y queda en el veredicto", async (t) => {
+  const baseline = "src/web/eslint-suppressions.json";
+  const grows = await conContrato(t, { adoption: "own", files: { [baseline]: "{\n  \"a\": 1\n}\n" } });
+  await writeFile(join(grows.root, baseline), "{\n  \"a\": 1,\n  \"b\": 2,\n  \"c\": 3\n}\n");
+  await entregar(grows.root);
+  assert.equal((await aceptar(grows.root, runner().run)).verdict, "FAIL");
+  assert.match(JSON.stringify((await readCodeRun(grows.root, UNIT)).rounds[0].audit.failures), /sólo encoge/);
+
+  const shrinks = await conContrato(t, { adoption: "own", files: { [baseline]: "{\n  \"a\": 1,\n  \"b\": 2\n}\n" } });
+  await writeFile(join(shrinks.root, baseline), "{}\n");
+  await entregar(shrinks.root);
+  assert.equal((await aceptar(shrinks.root, runner().run)).verdict, "PASS");
+  assert.deepEqual((await readCodeRun(shrinks.root, UNIT)).rounds[0].audit.architecture.baseline_shrank, { app: "src/web", baseline, before: 4, after: 1 });
+});
+
+test("lo protegido no lo escribe una unit ajena a la adopción: se suma a sus forbidden_paths al entregar", async (t) => {
+  const { root } = await conContrato(t);
+  await writeFile(join(root, "src", "web", "eslint.config.js"), "export default [];\n");
+  await entregar(root);
+  const verification = (await readCodeRun(root, UNIT)).rounds[0].developer.scope_verification;
+  assert.equal(verification.ok, false);
+  assert.deepEqual(verification.violations.map((entry) => [entry.kind, entry.path]), [["forbidden-path", "src/web/eslint.config.js"]]);
+});
+
+test("al planificar, un write_paths en lo protegido se rechaza, y el gate de escritura lo deniega a cualquier rol", async (t) => {
+  const { root } = await conContrato(t);
+  const unit = { ...CODE_UNIT, scope: { ...CODE_UNIT.scope, write_paths: ["src/web/eslint-suppressions.json"] } };
+  await assert.rejects(addAuthorizedWorkItem({ project: root, goal: "Silenciar las violaciones nuevas de la app web", kind: "code", risk: "low",
+    codeUnit: unit, readSet: ["src/**"], writeSet: unit.scope.write_paths, acceptance: CODE_UNIT.acceptance.checks, tests: ["node --version"], assignedRole: "developer" }),
+  /WORK-ARCHITECTURE-PROTECTED: src\/web\/eslint-suppressions\.json cae en src\/web\/eslint-suppressions\.json, que protege el contrato de arquitectura de la app src\/web/);
+  for (const agentId of ["dev-a", null]) {
+    const verdict = await writeDecision(root, "src/web/eslint.config.js", { agentId });
+    assert.equal(verdict.decision, "deny", String(agentId));
+    assert.match(verdict.reason, /lo protege el contrato de arquitectura de la app src\/web/);
+  }
+  assert.equal((await writeDecision(root, "src/web/pantalla.jsx", { agentId: null })).decision, "allow");
+});
