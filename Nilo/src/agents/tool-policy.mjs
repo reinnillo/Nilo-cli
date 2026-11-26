@@ -1,0 +1,83 @@
+import { guardGitIdentity } from "#install/git-identity";
+import { writeDecision } from "#work/reservations";
+import { hookAgentId } from "#agents/roles";
+
+/**
+ * La protección del run de un rol, una sola política para todos los proveedores
+ * (K2, 22.8.0). Hasta 22.7.0 se había definido como los hooks de Claude: el gate
+ * leía `file_path` de Edit/Write y la guarda de Git el `command` de Bash, y la
+ * falta de un hook de Claude en Codex era falta de protección. Aquí se decide,
+ * con la entrada de la herramienta de cualquier host, qué rutas escribe y si un
+ * comando de shell es Git, y lo deciden las mismas reglas (`writeDecision`,
+ * `guardGitIdentity`). Los hooks de cada host son adaptadores de entrada y
+ * salida: no hay otra lógica.
+ */
+
+const PATCH_HEADER = /^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$|^\*\*\* Move to: (.+?)\s*$/gm;
+
+/** Las rutas que escribe un parche de `apply_patch` (Codex): cada archivo que añade, cambia, borra o al que mueve. */
+export function patchPaths(text) {
+  return [...new Set([...String(text ?? "").matchAll(PATCH_HEADER)].map((match) => (match[1] ?? match[2]).trim()).filter(Boolean))];
+}
+
+/** El texto de un parche en la entrada de una herramienta, en el campo que lo traiga. */
+function patchText(input) {
+  return [input?.command, input?.input, input?.patch].find((value) => typeof value === "string" && value.includes("*** Begin Patch")) ?? null;
+}
+
+/**
+ * Las rutas que escribe una herramienta: Edit, Write y NotebookEdit (Claude) por
+ * su `file_path`/`notebook_path`; `apply_patch` (Codex) por las cabeceras de su
+ * parche. Lo demás no escribe por esta vía.
+ */
+export function toolWrites(toolName, input) {
+  const patch = patchText(input);
+  if (patch) return patchPaths(patch);
+  if (["Edit", "Write", "NotebookEdit", "MultiEdit"].includes(toolName)) return [input?.file_path ?? input?.notebook_path].filter((value) => typeof value === "string" && value);
+  return [];
+}
+
+/** El comando de shell de una herramienta: el de Bash, como texto o como lista de argumentos. */
+export function shellCommand(toolName, input) {
+  if (toolName !== "Bash" && toolName !== "shell" && toolName !== "exec_command") return null;
+  const command = input?.command ?? input?.cmd;
+  if (Array.isArray(command)) return command.map(String).join(" ");
+  return typeof command === "string" && !command.includes("*** Begin Patch") ? command : null;
+}
+
+/**
+ * La decisión del host para una herramienta (`nilo tool:gate`): `{ decision: "deny", reason }`
+ * con lo primero que se deniega, o `{ decision: "allow", notices }`. Escrituras: cada
+ * ruta por el gate de reservas con el agente que escribe (el del host o, en un run
+ * de rol, el de su entorno). Shell: la guarda de Git (identidad, y en el run de un
+ * rol, Git que muta).
+ */
+export async function toolDecision(root, input, { env = process.env } = {}) {
+  const agentId = hookAgentId(input, env);
+  const notices = [];
+  for (const path of toolWrites(input?.tool_name, input?.tool_input)) {
+    const verdict = await writeDecision(root, path, { agentId, record: true });
+    if (verdict.decision === "deny") return { decision: "deny", reason: `Nilo: ${verdict.reason}` };
+    if (verdict.extension) notices.push(`Nilo: ${verdict.reason}`);
+  }
+  const command = shellCommand(input?.tool_name, input?.tool_input);
+  if (command) {
+    const verdict = await guardGitIdentity({ project: root, hook: "claude", command, env });
+    if (verdict.ok === false) return { decision: "deny", reason: verdict.message ?? `Nilo: ${verdict.reasons.join("; ")}. Arréglalo con \`${verdict.fix}\`.` };
+  }
+  return { decision: "allow", notices };
+}
+
+/**
+ * La salida del PreToolUse de cada host para una decisión. Codex 0.159.0 sólo
+ * admite `permissionDecision: deny` con su motivo (contrastado en el binario:
+ * rechaza allow, ask, updatedInput y un deny sin motivo); permitir es callar.
+ * Claude además recibe los avisos como contexto.
+ */
+export function hostOutput(host, verdict) {
+  if (verdict.decision === "deny") {
+    return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: verdict.reason } };
+  }
+  if (host === "claude" && verdict.notices?.length) return { hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: verdict.notices.join(" ") } };
+  return null;
+}

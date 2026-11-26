@@ -230,15 +230,17 @@ test("agents:integration instala los hooks y la configuración de Codex sin toca
 
   const applied = await syncAgentIntegration({ project: data.root, apply: true });
   assert.match(applied.codex.trust, /proyecto de confianza.*\/hooks/);
-  // Nilo ya no escribe en PreToolUse de Codex (C1, 15.0.0): no lo cuenta, y el hook ajeno sigue abajo.
-  assert.equal(applied.codex.preserved_hooks.PreToolUse, undefined);
+  // Desde 22.8.0 (K2) Nilo escribe en PreToolUse de Codex su protección (gate y guarda): el hook ajeno se conserva y se cuenta.
+  assert.equal(applied.codex.preserved_hooks.PreToolUse, 1);
   for (let pass = 0; pass < 2; pass += 1) {
     if (pass) await syncAgentIntegration({ project: data.root, apply: true });
     const hooks = JSON.parse(await readFile(hooksPath, "utf8"));
     assert.equal(hooks.otro, true, "lo ajeno del documento se conserva");
     assert.deepEqual(hooks.hooks.PreToolUse[0], foreignHook, "el hook del propietario se conserva");
-    // Sin límite de contexto (C1, 15.0.0): ningún hook de Nilo en PreToolUse de Codex.
-    assert.equal(hooks.hooks.PreToolUse.length, 1, `sólo el hook del propietario (pase ${pass + 1})`);
+    // Sin límite de contexto (C1, 15.0.0); con la protección del run de un rol (K2, 22.8.0), una sola vez.
+    assert.equal(hooks.hooks.PreToolUse.length, 2, `el hook del propietario y el de protección de Nilo (pase ${pass + 1})`);
+    assert.match(hooks.hooks.PreToolUse[1].hooks[0].command, /codex-tool-gate\.mjs/);
+    assert.equal(hooks.hooks.PreToolUse[1].matcher, "apply_patch|Bash");
     // La autonomía (C2, 15.0.0: sin relevo) en presencia y fin de turno, una sola vez.
     for (const event of ["UserPromptSubmit", "Stop"]) {
       const autonomy = hooks.hooks[event].filter((entry) => /codex-autonomy-hook\.mjs/.test(entry.hooks[0].command));

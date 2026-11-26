@@ -14,7 +14,7 @@ import { readGuide } from "#agents/guides";
 import { agentIntegrationStatus, removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
 import { uiPathsCommand } from "#work/ui-paths";
 import { configureDeploy, runDeploy } from "#execution/deploy";
-import { credentialsHook } from "#agents/caller-identity";
+import { credentialsHook, runCredentials } from "#agents/caller-identity";
 import { absenceReport, autonomyHook } from "#agents/relay";
 import { projectView } from "#view/project-view";
 import { foregroundView, launchView, stopView } from "#view/launch";
@@ -50,7 +50,7 @@ import { writeExplorationReport } from "#knowledge/exploration-report";
 import { annotateExplorationFinding, listExplorationFindings, readExplorationFinding, recordExplorationFinding } from "#knowledge/findings-ledger";
 import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, setInitiativePriority, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { inspectEnvironment } from "#install/environment";
-import { claimBlock, claimHook, claimWorkItem, listClaims, releaseAgentClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
+import { bindClaim, claimBlock, claimHook, claimWorkItem, listClaims, releaseAgentClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
 import { generateCurrent, renderCurrentHandoff, writeHandoff } from "#work/handoff";
 import { recordRoleOutcome } from "#work/history";
 import { readHistory } from "#work/history-store";
@@ -80,7 +80,8 @@ import { scmCommit, scmStatus, useScmProvider } from "#install/scm-provider";
 import { fileURLToPath } from "node:url";
 import { setModelProfile, showModelProfile } from "#agents/model-profile";
 import { refreshObservations } from "#agents/role-executor";
-import { ROLE_EXECUTOR_ROLES } from "#agents/roles";
+import { EXTERNAL_ENV, ROLE_AGENT_ENV, ROLE_EXECUTOR_ROLES } from "#agents/roles";
+import { hostOutput, toolDecision } from "#agents/tool-policy";
 import { answerAutonomyOffer } from "#autonomy/offer";
 import { applyArchitecture, proposeArchitecture, showArchitecture } from "#work/architecture-gate";
 import { structureCheck } from "#quality/structure";
@@ -560,6 +561,11 @@ Uso:
     La sesion convierte en contrato (.Nilo/architecture/) cada respuesta del propietario a una pregunta de
     arquitectura del Human-Gate. Sin respuesta, o en una sesion desatendida, se niega (ARCHITECTURE-OWNER-REQUIRED):
     ningun agente escribe el contrato, y el gate de escritura deniega .Nilo/architecture/.
+  nilo tool:gate --host claude|codex [--project PATH]
+    Uso interno del PreToolUse de Codex (y de cualquier host): lee la entrada de la herramienta por stdin y decide con una
+    sola politica, la de todos los proveedores: las rutas que escribe (Edit, Write, apply_patch) por el gate de reservas
+    y el shell por la guarda de Git (identidad y, en el run de un rol, Git que muta). Responde en la forma del host: en
+    Codex, solo permissionDecision deny con su motivo; permitir es callar.
   nilo credentials:hook [--project PATH]
     Uso interno del hook PreToolUse de Bash: completa --agent-id, --claim-id y --delegation-id de un comando de
     Nilo desde el claim vivo del agent_id que llama (y el --session-id de los comandos que firma la sesión
@@ -1356,6 +1362,14 @@ export async function runCli(args) {
   if (command === "git:identity:guard" && options.repository === undefined && options.project !== undefined) options.repository = options.project;
   if (!INSTALLING.has(command) && usageEntries().some((entry) => entry.name === command)) {
     options.project = await commandProject(command, options.project);
+    // En el run de un rol (K2, 22.8.0), las credenciales que faltan salen de su entorno, sea cual sea el proveedor.
+    if (process.env[EXTERNAL_ENV] && options.project) {
+      const accepted = acceptedFlags(command);
+      const known = await runCredentials(options.project, { command, id: options.id ?? null, block: options.block ?? null });
+      for (const [flag, key] of [["--agent-id", "agentId"], ["--claim-id", "claimId"], ["--delegation-id", "delegationId"]]) {
+        if (accepted.includes(flag) && options[key] === undefined && known[key]) options[key] = known[key];
+      }
+    }
   }
 
   if (command === "init" || command === "mount") {
@@ -1711,8 +1725,20 @@ export async function runCli(args) {
     return;
   }
 
+  if (command === "tool:gate") {
+    let raw = "";
+    for await (const chunk of process.stdin) raw += chunk;
+    const verdict = await toolDecision(await resolveProject(options.project), JSON.parse(raw || "{}"));
+    process.stdout.write(JSON.stringify(hostOutput(options.host ?? "claude", verdict) ?? {}));
+    return;
+  }
+
   if (command === "claim") {
     const claim = options.block ? await claimBlock(options) : await claimWorkItem(options);
+    // En el run de un rol (K2, 22.8.0) el claim se liga a su agente desde el entorno, sin depender del hook del proveedor.
+    if (process.env[EXTERNAL_ENV] && process.env[ROLE_AGENT_ENV] && claim?.claim_id) {
+      await bindClaim({ project: options.project, claimId: claim.claim_id, agentId: process.env[ROLE_AGENT_ENV] });
+    }
     await generateCurrent(options.project);
     printJson(claim);
     return;

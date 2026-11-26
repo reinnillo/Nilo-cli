@@ -4,7 +4,7 @@ import { readJson } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { listDelegations } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
-import { hookAgentId } from "#agents/roles";
+import { EXTERNAL_ENV, ROLE_AGENT_ENV, hookAgentId } from "#agents/roles";
 
 /**
  * Credenciales resueltas (S2, 14.0.0).
@@ -113,11 +113,9 @@ async function boundClaims(root, agentId) {
  * varios claims distintos decide el `--id` o el `--block` del comando; si
  * ninguno lo deja en uno, no se completa nada.
  */
-function claimFor(claims, words) {
+function claimFor(claims, { id = null, block = null } = {}) {
   const distinct = [...new Map(claims.map((claim) => [claim.claim_id, claim])).values()];
   if (distinct.length <= 1) return distinct[0] ?? null;
-  const id = flagValue(words, "--id");
-  const block = flagValue(words, "--block");
   const matches = new Map();
   for (const claim of claims) {
     if ((block && claim.block === block) || (id && claim.work_item_id === id)) matches.set(claim.claim_id, claim);
@@ -140,11 +138,36 @@ async function knownValues(root, { agentId, sessionId }, name, words) {
     const session = join(harnessPaths(root).runtime, "agents", "sessions", `${sessionId}.json`);
     return (await exists(session)) ? { "--session-id": sessionId } : {};
   }
-  const claim = claimFor(await boundClaims(root, agentId), words);
-  if (!claim) return {};
+  const known = await agentCredentials(root, agentId, { id: flagValue(words, "--id"), block: flagValue(words, "--block") });
+  return known ? { "--agent-id": known.agentId, "--claim-id": known.claimId, ...(known.delegationId ? { "--delegation-id": known.delegationId } : {}) } : {};
+}
+
+/**
+ * Las credenciales de `agentId` que el arnés ya conoce: su claim vivo (el de la
+ * unit o el bloque de `id`/`block` si tiene varios) y la delegación DISPATCHED de
+ * su dueño. La única resolución: la usan el hook de Claude (que reescribe el
+ * comando) y la CLI en el run de un rol de cualquier proveedor (K2, 22.8.0).
+ */
+async function agentCredentials(root, agentId, { id = null, block = null } = {}) {
+  const claim = claimFor(await boundClaims(root, agentId), { id, block });
+  if (!claim) return null;
   const delegation = delegationFor(await listDelegations(root), claim);
-  return { "--agent-id": claim.owner, "--claim-id": claim.claim_id,
-    ...(delegation ? { "--delegation-id": delegation.delegation_id } : {}) };
+  return { agentId: claim.owner, claimId: claim.claim_id, delegationId: delegation?.delegation_id ?? null };
+}
+
+/**
+ * Las credenciales de un comando de Nilo que corre dentro del run de un rol (K2,
+ * 22.8.0): el run lleva `NILO_EXTERNAL_RUN` y el `agent_id` de su delegación
+ * (`NILO_ROLE_AGENT`), y de ahí salen agente, claim y delegación, sea cual sea
+ * el proveedor. El PreToolUse de Codex no puede reescribir un comando (sólo
+ * deniega), así que la identidad no puede depender de un hook. Fuera de un run,
+ * o para un comando cuyos flags no nombran a quien llama, nada.
+ */
+export async function runCredentials(project, { command, id = null, block = null, env = process.env } = {}) {
+  const agentId = env?.[EXTERNAL_ENV] ? env?.[ROLE_AGENT_ENV] : null;
+  if (!agentId || NOT_THE_CALLER.has(command)) return {};
+  const known = await agentCredentials(await resolveProject(project), agentId, { id, block });
+  return known ? Object.fromEntries(Object.entries(known).filter(([, value]) => value)) : {};
 }
 
 /**

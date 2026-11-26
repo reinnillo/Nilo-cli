@@ -143,13 +143,14 @@ test("agents:doctor declara por proveedor qué garantías de identidad y ciclo t
   const { guarantees } = await agentRuntimeDoctor(root);
   const names = (list) => list.map((entry) => entry.guarantee).sort();
   // Codex no recibe los hooks de reanclaje, subagentes, claims, credenciales, escritura ni Git: no se le atribuyen (C3 y C4, 21.0.0).
-  assert.deepEqual(names(guarantees.codex.hook_installed), ["autonomy", "session", "usage"]);
-  assert.deepEqual(names(guarantees.codex.unsupported), ["claim", "context", "credentials", "git", "subagent", "write"]);
+  // Desde 22.8.0 (K2) Codex recibe el gate de escritura y la guarda de Git en su PreToolUse; reanclaje, subagentes, claims y credenciales no (la identidad del run sale de su entorno).
+  assert.deepEqual(names(guarantees.codex.hook_installed), ["autonomy", "git", "session", "usage", "write"]);
+  assert.deepEqual(names(guarantees.codex.unsupported), ["claim", "context", "credentials", "subagent"]);
   assert.deepEqual(names(guarantees.claude.hook_installed), ["autonomy", "claim", "context", "credentials", "git", "session", "subagent", "usage", "write"]);
   assert.deepEqual(guarantees.claude.unsupported, []);
   // Los eventos del host que Nilo no usa se nombran, con la versión contra la que se contrastaron.
   assert.equal(guarantees.codex.host_events.verified, "0.159.0");
-  assert.deepEqual(guarantees.codex.host_events.used.sort(), ["SessionEnd", "SessionStart", "Stop", "UserPromptSubmit"], "SessionEnd suelta el mando (U4, 22.4.1)");
-  for (const event of ["PreCompact", "PreToolUse", "SubagentStart", "SubagentStop"]) assert.ok(guarantees.codex.host_events.unused.includes(event), event);
+  assert.deepEqual(guarantees.codex.host_events.used.sort(), ["PreToolUse", "SessionEnd", "SessionStart", "Stop", "UserPromptSubmit"], "SessionEnd suelta el mando (U4, 22.4.1); PreToolUse protege el run de un rol (K2, 22.8.0)");
+  for (const event of ["PreCompact", "SubagentStart", "SubagentStop"]) assert.ok(guarantees.codex.host_events.unused.includes(event), event);
   assert.match(guarantees.claude.note, /no prueba que el host lo ejecute/);
 });

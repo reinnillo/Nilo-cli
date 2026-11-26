@@ -8,6 +8,7 @@ import { resolveProject } from "#core/paths";
 import { scmFor, scmProviderName } from "#core/scm";
 import { loadOwnerProfile } from "#governance/owner-profile";
 import { unattendedPublishing } from "#autonomy/unattended-store";
+import { EXTERNAL_ENV, ROLE_AGENT_ENV } from "#agents/roles";
 
 /**
  * Qué cuenta de GitHub es dueña de cada repo (G1, 5.12.0).
@@ -383,10 +384,21 @@ export function feedbackChannelBypass(command = "") {
   return { code: "FEEDBACK-CHANNEL-REQUIRED", reasons: [reason], fix, message: `Nilo: ${reason}. Usa \`${fix}\`.` };
 }
 
+/**
+ * Git que cambia el índice, la historia o lo publicado. En el run de un rol es del
+ * bloque (U1, 9.0.0; K2, 22.8.0): quien trabaja una unit escribe en su reserva y el
+ * PASS del bloque commitea. Leer (status, diff, log, show) sigue libre.
+ */
+export const MUTATING_GIT = /\bgit\b[^;&|]*?\s(?:commit|add|push|reset|rebase|merge|cherry-pick|revert|stash|tag|am|rm|mv|clean|commit-tree|update-ref|update-index)\b/;
+
 export async function guardGitIdentity({ project = ".", repository = null, hook, stdin = "", command = "", env = process.env } = {}) {
   // Antes que la identidad: vale aunque el proyecto no tenga cuentas en el perfil.
   const bypass = hook === "claude" ? feedbackChannelBypass(command) : null;
   if (bypass) return { ok: false, hook, status: "feedback-channel", ...bypass };
+  if (hook === "claude" && env?.[EXTERNAL_ENV] && env?.[ROLE_AGENT_ENV] && MUTATING_GIT.test(command)) {
+    const reason = "en el run de un rol el commit es del bloque: escribe en tu reserva y no toques el índice, la historia ni lo publicado (git commit, add, push, reset…)";
+    return { ok: false, hook, status: "role-run", code: "ROLE-RUN-GIT-FORBIDDEN", reasons: [reason], fix: "entrega con nilo code:run:develop", message: `Nilo: ${reason}.` };
+  }
   // Lo desatendido no publica (L1, 21.6.0): un push espera a que entre el propietario, desde la sesión o desde el hook de git.
   const pushing = hook === "pre-push" || (hook === "claude" && /\bgit\b[^;&|]*\bpush\b/.test(command));
   const unattended = pushing ? await unattendedPublishing(await resolveProject(project), { env }) : null;

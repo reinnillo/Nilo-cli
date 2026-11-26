@@ -47,14 +47,21 @@ test("con Codex de principal, developer y explorer van a Claude, la otra CLI; el
   }
 });
 
-test("con Claude de principal, Codex no ejecuta roles sin su protección contrastada, ni Gemini sin su invocación: se dice por qué (E1)", async (t) => {
+test("con Claude de principal, Codex ejecuta el rol sólo si el propietario confió el proyecto y aprobó los hooks de Nilo; Gemini no, sin su invocación (E1; K1, 22.8.0)", async (t) => {
   const root = await project(t);
-  await observe(root, "codex");
   await observe(root, "gemini");
+  const remedy = "confía el proyecto en Codex y aprueba los hooks de Nilo en su /hooks, una vez y por el propietario: Nilo no escribe esa confianza";
+  // Sin confianza observada (una observación anterior a 22.8.0), sin confianza, sin aprobar o sin configuración: subagente con el remedio.
+  for (const hooks of [undefined, "untrusted", "unknown"]) {
+    await observe(root, "codex", hooks ? { hooks, hooks_trust: { hooks, why: `estado ${hooks}`, remedy } } : {});
+    const executor = await roleExecutor(root, { role: "developer", principal: "claude" });
+    assert.deepEqual([executor.provider, executor.surface], ["claude", "subagent"], String(hooks));
+    assert.deepEqual(executor.candidates.map((entry) => [entry.provider, entry.code]), [["codex", "hooks-untrusted"], ["gemini", "not-verified"]]);
+    assert.match(executor.why, /Codex no correrá los hooks de Nilo en este proyecto: .*una vez y por el propietario/);
+  }
+  await observe(root, "codex", { hooks: "trusted", hooks_trust: { hooks: "trusted", why: "de confianza" } });
   const executor = await roleExecutor(root, { role: "developer", principal: "claude" });
-  assert.deepEqual([executor.provider, executor.surface], ["claude", "subagent"]);
-  assert.deepEqual(executor.candidates.map((entry) => [entry.provider, entry.code]), [["codex", "not-verified"], ["gemini", "not-verified"]]);
-  assert.match(executor.why, /Codex no ejecuta roles: .*hooks de protección/);
+  assert.deepEqual([executor.provider, executor.surface], ["codex", "external-cli"]);
 });
 
 test("la otra CLI no instalada, sin sesión, con el aislamiento caído, en pausa, sin la protección al día, con un «no» en la initiative o con la observación caducada: subagente con el motivo (E1)", async (t) => {
@@ -97,8 +104,9 @@ test("refrescar observa sólo las CLIs que pueden ejecutar roles y cuya observac
   const fake = async (where, provider) => { observed.push(provider); await observe(where, provider); };
   assert.deepEqual(await refreshObservations(root, { principal: "codex", observe: fake }), ["claude"]);
   assert.deepEqual(await refreshObservations(root, { principal: "codex", observe: fake }), [], "vigente: no se vuelve a observar");
-  assert.deepEqual(await refreshObservations(root, { principal: "claude", observe: fake }), [], "Codex y Gemini no ejecutan roles: no se observan para eso");
-  assert.deepEqual(observed, ["claude"]);
+  // Codex ejecuta roles desde 22.8.0 (K2): se observa para eso, con su confianza (K1). Gemini no.
+  assert.deepEqual(await refreshObservations(root, { principal: "claude", observe: fake }), ["codex"]);
+  assert.deepEqual(observed, ["claude", "codex"]);
 });
 
 test("next propone el ejecutor de lo que delega: Claude para el developer desde una sesión de Codex, con su motivo (E1)", async (t) => {

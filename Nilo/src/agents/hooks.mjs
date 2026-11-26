@@ -34,7 +34,7 @@ import { REMOTE_SHELL_DENY } from "#autonomy/machine";
 // El marcador tiene que reconocer la ruta tal como quedó escrita, y en Windows
 // eso lleva `\`. Compararla con `/` hacía que un segundo sync no reconociera su
 // propio hook y acumulara una copia por ejecución.
-const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|autonomy-hook|subagent-hook|claim-hook|request-hook|session-hook|credential-hook|usage-hook)|codex-(?:relay|autonomy|session|usage)-hook|context-gate)\.mjs/i;
+const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|autonomy-hook|subagent-hook|claim-hook|request-hook|session-hook|credential-hook|usage-hook)|codex-(?:relay|autonomy|session|usage)-hook|codex-tool-gate|context-gate)\.mjs/i;
 
 /**
  * Qué se reancla y qué se vigila.
@@ -58,6 +58,9 @@ const HOOKS = Object.freeze([
   { event: "UserPromptSubmit", handler: "context", providers: CLAUDE },
   { event: "PreCompact", handler: "context", providers: CLAUDE },
   { event: "PreToolUse", handler: "write", matcher: "Edit|Write|NotebookEdit", providers: CLAUDE },
+  // La misma protección en Codex (K2, 22.8.0): sus ediciones (apply_patch) por el gate de reservas y su shell por la guarda
+  // de Git, con la política de `#agents/tool-policy`. Su PreToolUse sólo deniega, con motivo.
+  { event: "PreToolUse", handler: "codexTool", matcher: "apply_patch|Bash", providers: CODEX },
   // Credenciales resueltas (S2, 14.0.0): completa las de un comando de Nilo desde el claim del agent_id.
   { event: "PreToolUse", handler: "credentials", matcher: "Bash", providers: CLAUDE },
   // Identidad Git (G3): antes de git commit, git push y gh.
@@ -121,8 +124,8 @@ const HOOK_GUARANTEES = Object.freeze({
   usage: { handlers: ["usage", "codexUsage"], description: "consumo de la sesión principal en el registro de consumo, al terminar cada turno" },
   claim: { handlers: ["claim"], description: "claim ligado al agent_id del subagente que lo toma" },
   credentials: { handlers: ["credentials"], description: "credenciales completadas desde el claim de quien llama" },
-  write: { handlers: ["write"], description: "write gate de reservas (sólo deniega; permitir lo decide el host)" },
-  git: { handlers: ["git"], description: "identidad Git antes de commit, push y gh" },
+  write: { handlers: ["write", "codexTool"], description: "write gate de reservas (sólo deniega; permitir lo decide el host)" },
+  git: { handlers: ["git", "codexTool"], description: "identidad Git antes de commit, push y gh, y en el run de un rol, Git que muta" },
 });
 
 export function providerGuarantees(provider) {
@@ -169,6 +172,8 @@ export const HANDLERS = Object.freeze({
   subagent: { file: "claude-subagent-hook.mjs", template: "claude-cli-hook.mjs", command: "metrics:subagent:hook", timeout: 30, orchestration: true },
   usage: { file: "claude-usage-hook.mjs", template: "claude-cli-hook.mjs", command: "metrics:session:hook", args: ["--host", "claude"], timeout: 30, orchestration: true },
   codexUsage: { file: "codex-usage-hook.mjs", template: "claude-cli-hook.mjs", command: "metrics:session:hook", args: ["--host", "codex"], timeout: 30, orchestration: true },
+  // Protección (K2, 22.8.0): actúa también, y sobre todo, en el run de un rol.
+  codexTool: { file: "codex-tool-gate.mjs", template: "claude-cli-hook.mjs", command: "tool:gate", args: ["--host", "codex"], timeout: 30 },
   // No es un hook: la statusline recibe la ventana y el uso reales del modelo,
   // que ningún hook recibe, y los deja para `next`.
   statusline: { file: "claude-statusline.mjs", template: "claude-statusline.mjs" },

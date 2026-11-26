@@ -116,12 +116,16 @@ export const EXTERNAL_AGENTS = Object.freeze({
     output: Object.freeze({ format: "codex-jsonl", session: "reported", verified: "0.159.0" }),
     // El modelo de un run que lanza Nilo (P2, 22.5.0): `-m` y `-c model_reasoning_effort=…`, contrastados con `codex exec --help` de 0.159.0.
     model: Object.freeze({ args: ({ model, effort }) => ["-m", model, ...(effort ? ["-c", `model_reasoning_effort=${effort}`] : [])], effort: "args", verified: "0.159.0" }),
-    // No ejecuta roles (E1, 22.5.0): Nilo no instala en Codex los hooks de gate, guarda de Git, claim y credenciales
-    // (su PreToolUse 0.159.0 sólo deniega: no completa credenciales), y `codex exec` 0.159.0 no corrió los hooks de un
-    // proyecto sin confianza (contrastado el 2026-11-24). Sin esa protección contrastada, la reserva no valdría.
-    // Codex sólo corre los hooks de un proyecto de confianza con ellos aprobados: `hookTrust` pide observarlo (K1, 22.8.0).
-    roleRuns: Object.freeze({ verified: null, hookTrust: true, protection: Object.freeze([]),
-      why: "Nilo no tiene contrastados en Codex los hooks de protección (gate de escritura, guarda de Git, claim y credenciales): codex exec 0.159.0 no corre los hooks de un proyecto sin confianza" }),
+    // El run de un rol (K2, 22.8.0): la protección es la de todos los proveedores. El gate de escritura y la guarda de
+    // Git van en su PreToolUse (apply_patch y Bash, sólo deniega), y la identidad, el claim y las credenciales salen del
+    // entorno del run en la CLI. Corre en la raíz sin --sandbox fijo y su límite son esos hooks. Codex sólo corre hooks en
+    // un proyecto de confianza con ellos aprobados, y eso lo observa `hookTrust` (K1): sin `trusted`, no ejecuta el rol.
+    // Contrastado con `codex exec` 0.159.0 el 2026-11-26 en un proyecto de confianza: apply_patch dentro de la reserva
+    // pasa, fuera la extiende, sobre lo que sólo cambia la CLI se deniega; git add y commit se deniegan, git status no;
+    // `nilo` resuelve agente, claim y delegación del entorno; un servidor en loopback responde. `-m` va tras el `-`.
+    roleRuns: Object.freeze({ verified: "0.159.0", hookTrust: true, protection: Object.freeze(["write", "git", "claim", "credentials"]),
+      args: () => ["exec", "--skip-git-repo-check", "--color", "never", "--json", "-"],
+      resume: ({ session }) => ["exec", "resume", "--skip-git-repo-check", "--json", session, "-"] }),
     // Contrastado en 0.159.0: `codex login status` sale 0 con «Logged in using ChatGPT».
     auth: Object.freeze({ args: Object.freeze(["login", "status"]), loggedIn: "exit-zero", login: "codex login", verified: "0.159.0" }),
     // Codex no da un código del error en sus eventos: sólo el mensaje. Sin una muestra real de cada final, verified es null.

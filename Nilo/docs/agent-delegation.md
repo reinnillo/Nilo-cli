@@ -539,15 +539,19 @@ versión. «no soportado» dice que la garantía no existe en ese proveedor.
 | `usage` | hook | hook |
 | `claim` | hook | no soportado |
 | `credentials` | hook | no soportado |
-| `write` | hook | no soportado |
-| `git` | hook | no soportado |
+| `write` | hook | hook |
+| `git` | hook | hook |
 
 Los eventos de Codex se contrastaron con el binario de Codex CLI 0.159.0
 (Windows): `SessionStart`, `UserPromptSubmit`, `PreToolUse`,
 `PermissionRequest`, `PostToolUse`, `PreCompact`, `PostCompact`,
 `SubagentStart`, `SubagentStop`, `Stop`, `SessionEnd` e `Interrupt`. Nilo usa
-`SessionStart`, `UserPromptSubmit` y `Stop`; los demás existen en el host y
-Nilo no los instala, así que no se le atribuyen.
+`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `Stop` y `SessionEnd`; los
+demás existen en el host y Nilo no los instala, así que no se le atribuyen. El
+`PreToolUse` de Codex (`apply_patch|Bash`) es la protección del run de un rol
+(22.8.0): gate de escritura y guarda de Git con la misma política que Claude;
+sólo deniega, con motivo. El claim y las credenciales del run no son un hook en
+Codex: salen de su entorno (`NILO_EXTERNAL_RUN`, `NILO_ROLE_AGENT`).
 
 ### Evidencia
 
@@ -556,6 +560,7 @@ Nilo no los instala, así que no se le atribuyen.
 | Codex CLI 0.159.0, Windows | carga de `AGENTS.md` en la raíz y desde un subdirectorio, coexistencia con instrucciones previas y `AGENTS.override.md`, tras `init` y `upgrade --apply` | ejecución real en proyectos temporales | verificado |
 | Codex CLI 0.159.0, Windows | `SessionStart` con `commandWindows`, aprobado en `/hooks`: entrega el `--session-id` y registra la sesión `provider=codex` | ejecución real en un proyecto temporal | verificado |
 | Codex CLI 0.159.0, Windows | `UserPromptSubmit` y `Stop` cargados por el host | — | pendiente: exige aprobar los hooks |
+| Codex CLI 0.159.0, Windows | run de un rol en un proyecto de confianza: `apply_patch` dentro de la reserva pasa, fuera la extiende, sobre `.Nilo/config.json` se deniega; `git add` y `git commit` se deniegan y `git status` no; `nilo` resuelve agente, claim y delegación del entorno; un servidor en loopback responde sin `--sandbox` fijo | ejecución real con `codex exec` en un proyecto temporal de confianza (hooks sin aprobación persistida, `--dangerously-bypass-hook-trust` sólo en la prueba) | verificado |
 | Codex, Windows y POSIX | cada hook de `.codex/hooks.json` por PowerShell (`commandWindows`) o `sh` (`command`) con arranque, reanudación, limpieza, compactación, turno y cierre; salida contra lo que Codex acepta; CLI desaparecido | `test/codex-hooks-host.test.mjs` (simulación del host; se omite con el motivo si falta el shell) | simulado |
 | Codex | subagentes por la superficie de colaboración | — | pendiente: sin evidencia de host real; la garantía no se afirma |
 | App de escritorio de Codex, macOS y Linux reales | — | — | pendiente |
