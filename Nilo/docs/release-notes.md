@@ -1,5 +1,38 @@
 # Notas de release
 
+## 1.0.22
+
+Nilo se instala y se actualiza desde npm, y la numeración empieza una línea nueva en la que el número que más avanza
+es el último. 1.0.22 va después de 22.8.0.
+
+- **Instalar desde npm.** `npm install -g nilo-cli`. Cada release publica en el registro el mismo tarball que se
+  verifica, y se comprueba que el registro sirve los mismos bytes. La licencia sigue siendo `UNLICENSED`: el código
+  es visible, pero no concede derechos.
+- **`nilo update`.** Dice si hay una versión nueva, y `nilo update --apply` la instala en el mismo prefijo que el CLI.
+  Después comprueba el `--version` nuevo, enseña estas notas y dice qué proyectos necesitan `nilo upgrade` (el
+  actual y los del hub), con su preview; nunca corre `upgrade` por su cuenta. Desde npx dice `npx nilo-cli@latest`.
+  Una sesión desatendida no instala. Sin red, o si npm falla, lo dice y no cambia nada.
+- **`next` avisa de las versiones nuevas.** Al abrir sesión, el hook lanza separado `nilo update --check --save`,
+  que consulta el registro como mucho una vez al día y sólo en una instalación global. `next` lee lo guardado, sin
+  salir a la red, y avisa a la sesión del propietario con `update_available`; a un subagente o a una sesión
+  desatendida, no.
+- **El feedback se guarda en tu máquina.** El canal remoto está cerrado. `nilo harness:feedback` compone el mismo
+  informe (secretos y datos del perfil redactados, versiones, cabecera de contenido no confiable) y lo guarda en
+  `NILO_HOME/feedback/`, fuera del proyecto: envía ese archivo a quien te entregó Nilo. `harness:feedback:list`
+  enseña los guardados; `:show` y `:comment` dicen que el canal está cerrado. Ya no se lanza `gh` para feedback, y
+  la guarda que redirigía los issues a mano contra el tracker sale con él.
+- **La numeración nueva.** El último número sube en cada release. El del medio sube cuando cambia un contrato
+  público de forma que se nota (un comando quitado o renombrado, una migración incompatible, un flujo distinto). El
+  primero sube sólo por decisión del propietario. El manifest de cada proyecto guarda la línea de su versión
+  (`product.release_line`) y Nilo ordena por ella, nunca por el número solo: un proyecto en 22.x cuenta como
+  anterior y `upgrade` lo sube. Los tags de release son `nilo@X.Y.Z`; los `vX.Y.Z` de antes se quedan como están.
+- **Pasar de un tarball a npm.** Quien tiene 22.x instalado desde un tarball instala una vez a mano en el mismo
+  prefijo, `npm install -g nilo-cli --prefix PREFIJO`, y sube cada proyecto con `nilo upgrade --apply`. Desde ahí se
+  encarga `nilo update`. Si cambias de prefijo, `next` avisa con `AGENT-INTEGRATION-STALE` y `upgrade --apply`
+  reescribe la integración. Un CLI 22.x que no se actualizó rechaza un proyecto ya subido a 1.0.22 con
+  `UPGRADE-FROM-TOO-OLD`, sin tocarlo: actualiza ese CLI. Un proyecto anterior a 11.0.0 sube primero con el tarball
+  12.x que te dio quien te entregó Nilo, porque npm no lo tiene.
+
 ## 22.8.0
 
 El código del flujo respeta la arquitectura que elige el propietario y se reorganiza en vez de acumularse, y Codex
