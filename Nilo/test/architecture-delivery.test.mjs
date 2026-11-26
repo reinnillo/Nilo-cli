@@ -131,3 +131,48 @@ test("al planificar, un write_paths en lo protegido se rechaza, y el gate de esc
   }
   assert.equal((await writeDecision(root, "src/web/pantalla.jsx", { agentId: null })).decision, "allow");
 });
+
+// A5 (22.8.0): absoluto al planificar. Cada archivo nuevo cae en un lugar del
+// contrato, y el brief lleva el contrato al agente.
+const planned = (root, writes, extra = {}) => {
+  const unit = { ...CODE_UNIT, scope: { ...CODE_UNIT.scope, read_paths: ["src/**"], write_paths: writes } };
+  return addAuthorizedWorkItem({ project: root, goal: "Añadir la regla de fotos a la app web", kind: "code", risk: "low", codeUnit: unit,
+    readSet: ["src/**"], writeSet: writes, acceptance: CODE_UNIT.acceptance.checks, tests: ["node --version"], assignedRole: "developer", ...extra });
+};
+
+test("una ruta nueva fuera de todo lugar del contrato se rechaza al planificar con sus lugares válidos y los dos remedios", async (t) => {
+  const { root } = await conContrato(t);
+  await assert.rejects(planned(root, ["src/web/src/reglas/fotos.js"]), (error) => {
+    assert.match(error.message, /^WORK-ARCHITECTURE-PLACEMENT: src\/web\/src\/reglas\/fotos\.js no cae en ningún lugar del contrato de la app src\/web \(bulletproof-react\)/);
+    assert.match(error.message, /funcionalidad: src\/web\/src\/features\/\*\*/);
+    assert.match(error.message, /recoloca el archivo .* o pide al propietario un cambio de arquitectura/);
+    return true;
+  });
+  // Un patrón nuevo cae si un lugar lo contiene entero.
+  await assert.rejects(planned(root, ["src/web/src/reglas/**"]), /WORK-ARCHITECTURE-PLACEMENT/);
+});
+
+test("dentro de su lugar se planifica; lo que ya existe no se juzga por colocación; una unit sólo de pruebas cae en las pruebas", async (t) => {
+  const { root } = await conContrato(t, { files: { "src/web/legado.js": "export const x = 1;\n" } });
+  assert.ok((await planned(root, ["src/web/src/features/fotos/regla.js"])).id);
+  assert.ok((await planned(root, ["src/web/src/features/album/**"])).id);
+  assert.ok((await planned(root, ["src/web/legado.js"])).id, "lo existente lo juzga su check, no la colocación");
+  assert.ok((await planned(root, ["src/web/src/features/fotos/regla.test.js"])).id);
+});
+
+test("sin contrato, la app se planifica como hoy", async (t) => {
+  const { root } = await conContrato(t, { apps: [] });
+  assert.ok((await planned(root, ["src/cualquier/sitio.js"])).id);
+});
+
+test("el brief del developer lleva el contrato de la app que toca; sin contrato no lleva nada", async (t) => {
+  const { roleBrief } = await import("#agents/briefs");
+  const { root } = await conContrato(t, { apps: ["src"] });
+  const brief = await roleBrief({ project: root, role: "developer", id: UNIT });
+  assert.equal(brief.architecture.length, 1);
+  assert.deepEqual([brief.architecture[0].app, brief.architecture[0].architecture], ["src", "bulletproof-react"]);
+  assert.ok(brief.architecture[0].placement.funcionalidad.includes("src/src/features/**"));
+  assert.match(brief.architecture[0].how, /el contrato manda sobre la tarea/);
+  const sin = await conContrato(t, { apps: [] });
+  assert.equal((await roleBrief({ project: sin.root, role: "developer", id: UNIT })).architecture, undefined);
+});

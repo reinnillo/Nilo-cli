@@ -10,6 +10,7 @@ import { memoryFor } from "#knowledge/memory";
 import { BRIEF_ROLES, retiredRoleError } from "#agents/roles";
 import { isOpenStatus } from "#work/unit-states";
 import { listExternalRuns } from "#agents/external-runs";
+import { contractBrief, listArchitectureContracts } from "#quality/architecture";
 
 /**
  * Briefs por rol (X4, 5.13.0): lo que cada agente necesita en este momento, y
@@ -74,8 +75,22 @@ const MEMORY_HOW = "nilo memory:list";
 
 async function developerSections(root, item, run, scope) {
   const brief = await developerBrief({ project: root, id: item.id });
-  const sections = { prompt: brief.prompt, context: brief.context, memory: await memorySection(root, scope) };
+  const architecture = await architectureSection(root, scope);
+  const sections = { prompt: brief.prompt, context: brief.context, ...(architecture.length ? { architecture } : {}), memory: await memorySection(root, scope) };
   return { sections, drop: ["memory"], how: { memory: MEMORY_HOW } };
+}
+
+/**
+ * El contrato de arquitectura de cada app que la unit escribe (A5, 22.8.0): su
+ * arquitectura, sus partes, qué puede importar qué, dónde va cada tipo de código
+ * y lo protegido. El agente escribe sabiendo la regla que lo juzgará (A4); no se
+ * recorta por presupuesto.
+ */
+async function architectureSection(root, scope) {
+  const contracts = await listArchitectureContracts(root);
+  const touched = contracts.filter((contract) => scope.write.some((pattern) => contract.app === "." || pattern.startsWith(`${contract.app}/`) || pattern === contract.app));
+  return touched.map((contract) => ({ ...contractBrief(contract),
+    how: "el contrato manda sobre la tarea: escribe dentro de su colocación y sus reglas; lo protegido no se toca; lo que no quepa se escala" }));
 }
 
 function lastDelivered(run) {

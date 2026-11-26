@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { INITIATIVE_ID, UNIT_REF, UPPER_ID, assertObject, describePattern, assertString, assertStringArray } from "#core/json";
@@ -23,7 +24,7 @@ import { uiPathsProblem } from "#work/ui-paths";
 import { externalNeedProblems } from "#agents/external-capabilities";
 import { plannedWeight } from "#quality/structure";
 import { listExplorationFindings } from "#knowledge/findings-ledger";
-import { listArchitectureContracts, protectedHits } from "#quality/architecture";
+import { contractFor, describePlacement, listArchitectureContracts, placementOf, protectedHits, protectedWriter } from "#quality/architecture";
 
 /**
  * Detecta y agrega señales de sobredimensión a la revisión de una unit.
@@ -136,6 +137,26 @@ export async function assertArchitectureAdmits(root, item, initiativeId) {
     throw new Error(`WORK-ARCHITECTURE-PROTECTED: ${guarded.map((hit) => `${hit.write} cae en ${hit.pattern}, que protege el contrato de arquitectura de la app ${hit.contract.app}`).join("; ")}. `
       + "Sólo lo cambia la unit de su adopción o de su migración; si la tarea lo necesita, el cambio de arquitectura lo decide el propietario (nilo architecture:propose --change)");
   }
+  // Cada archivo nuevo cae en un lugar del contrato (A5): por rutas, sin depender del lenguaje. Lo que ya existe sólo lo juzga su check.
+  const misplaced = writes.filter((write) => isNewPath(root, write)).map((write) => ({ write, contract: contractFor(contracts, write) }))
+    .filter(({ write, contract }) => contract && !protectedWriter(contract, { initiativeId }) && !placementOf(contract, write));
+  if (misplaced.length) {
+    throw new Error(`WORK-ARCHITECTURE-PLACEMENT: ${misplaced.map(({ write, contract }) => `${write} no cae en ningún lugar del contrato de la app ${contract.app} `
+      + `(${contract.architecture}); sus lugares: ${describePlacement(contract)}`).join(". ")}. Dos remedios: recoloca el archivo en el lugar de su tipo de código, `
+      + "o pide al propietario un cambio de arquitectura (nilo architecture:propose --change --app APP); el contrato no lo cambia nadie más");
+  }
+}
+
+/**
+ * ¿Es nueva una ruta de escritura? Un literal, si no existe; un patrón, si no
+ * existe el directorio fijo que lo precede (`web/src/features/fotos/**` en una app
+ * sin esa funcionalidad). Lo nuevo es lo que la colocación juzga (A5).
+ */
+function isNewPath(root, write) {
+  if (!/[*?]/.test(write)) return !existsSync(join(root, write));
+  const fixed = [];
+  for (const segment of write.split("/")) { if (/[*?]/.test(segment)) break; fixed.push(segment); }
+  return fixed.length > 0 && !existsSync(join(root, ...fixed));
 }
 
 /** La decisión de no reorganizar ahora (F2, 22.8.0), con su fecha; null o ausente la quita. Sólo la lleva una unit de código. */
