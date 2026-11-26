@@ -30,7 +30,8 @@ export const ARCHITECTURE_DIRECTORY = ".Nilo/architecture";
 export const ARCHITECTURE_CONTRACT_SCHEMA_VERSION = "1.0.0";
 export const ECOSYSTEM_CONTRACT = "ecosystem";
 
-const at = (directory, path) => (directory === "." ? path : `${directory}/${path}`);
+export const appPath = (directory, path) => (directory === "." ? path : `${directory}/${path}`);
+const at = appPath;
 const TESTS = (directory) => [at(directory, "**/*.test.*"), at(directory, "**/*.spec.*"), at(directory, "**/__tests__/**"), at(directory, "test/**"), at(directory, "tests/**")];
 
 /** Las herramientas que comprueban las fronteras, con lo que hay que instalar y su registro de lo existente (`ARQ-CUM-*`). */
@@ -115,7 +116,7 @@ export const ARCHITECTURES = Object.freeze({
 export const ARCHITECTURE_IDS = Object.freeze(Object.keys(ARCHITECTURES));
 
 /** Lo que nunca es una parte de la organización de una app: dependencias, builds y estado de herramientas. */
-const NOT_UNITS = new Set(["node_modules", "dist", "build", "out", "coverage", ".git", ".next", ".nuxt", ".turbo", ".cache", "target", "vendor", "__pycache__", ".venv", "venv"]);
+export const NOT_UNITS = new Set(["node_modules", "dist", "build", "out", "coverage", ".git", ".next", ".nuxt", ".turbo", ".cache", "target", "vendor", "__pycache__", ".venv", "venv"]);
 
 /** Las carpetas de primer nivel de la app (o de su `src/`): las partes de «fijar la actual». */
 function currentUnits(root, directory) {

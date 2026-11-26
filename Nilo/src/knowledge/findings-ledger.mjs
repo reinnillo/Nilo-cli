@@ -32,10 +32,10 @@ export const FINDINGS_DIRECTORY = ".Nilo/exploration/findings";
 export const FINDING_SCHEMA_VERSION = "1.0.0";
 export const FINDING_ID = /^H-\d{3,}$/;
 
-/** Las once categorías de detección, en el orden del método. */
+/** Las categorías de detección, en el orden del método: las once de 18.0.0 y la organización del código (A2, 22.8.0). */
 export const FINDING_CATEGORIES = Object.freeze([
   "publicado-sin-registrar", "migracion-a-mano", "ruta-del-proxy", "servicio-duplicado", "pieza-sin-uso", "definicion-que-miente",
-  "programa-cumplido", "programa-peligroso", "documentacion-que-engana", "resto", "seguridad",
+  "programa-cumplido", "programa-peligroso", "documentacion-que-engana", "resto", "seguridad", "arquitectura-del-codigo",
 ]);
 
 /** Las dimensiones de la exploración, cada una con las categorías que detecta (E2). */
@@ -45,7 +45,9 @@ export const DIMENSIONS = Object.freeze({
   despliegue: Object.freeze({ title: "Despliegue y entornos: lo publicado sin registrar y las definiciones que mienten",
     categories: ["publicado-sin-registrar", "definicion-que-miente"], probes: ["inventory", "containers", "compare", "definitions", "processes"] }),
   datos: Object.freeze({ title: "Datos: migraciones aplicadas a mano", categories: ["migracion-a-mano"], probes: ["schema", "containers"] }),
-  arquitectura: Object.freeze({ title: "Arquitectura: servicios, repos y cómo se comunican", categories: [], probes: ["inventory", "containers", "ports", "proxy"] }),
+  // La organización del código de cada app (A2, 22.8.0): su forma, las carpetas que mezclan de todo y las importaciones que cruzan fronteras.
+  arquitectura: Object.freeze({ title: "Arquitectura: servicios, repos, cómo se comunican y cómo se organiza el código de cada app",
+    categories: ["arquitectura-del-codigo"], probes: ["inventory", "containers", "ports", "proxy"] }),
   pruebas: Object.freeze({ title: "Pruebas: qué valida el proyecto y qué le falta", categories: [], probes: ["inventory"] }),
   practicas: Object.freeze({ title: "Prácticas: la documentación y las instrucciones que engañan", categories: ["documentacion-que-engana"],
     probes: ["inventory", "ports"] }),

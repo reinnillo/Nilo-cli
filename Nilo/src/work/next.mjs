@@ -47,6 +47,7 @@ import { activePauses, describePause } from "#agents/external-providers";
 import { markUnattendedAnnounced, unannouncedFinishedUnattended, unattendedSummary } from "#autonomy/report";
 import { autonomyWindow } from "#autonomy/window";
 import { autonomyOffer } from "#autonomy/offer";
+import { architectureQuestionDue } from "#work/architecture-gate";
 import { EXTERNAL_AGENTS } from "#agents/external-agents";
 
 /**
@@ -947,6 +948,7 @@ const COMMAND_GUIDES = Object.freeze([
   [/^nilo (?:claim|release) /, "claim-handoff"],
   [/^nilo history:record\b/, "closing"],
   [/^nilo harness:feedback\b/, "harness-feedback"],
+  [/^nilo architecture:/, "architecture"],
 ]);
 
 /** Toda guía que `next` puede nombrar: `roles:doctor` comprueba que exista. */
@@ -1382,6 +1384,8 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     ...(orchestrator && !orchestrator.unattended ? await unattendedFinishedPayload(root, effects) : {}),
     // La autonomía se propone una vez a la sesión del propietario (P1, 22.7.0): ni a una desatendida ni a un subagente; leerla no la consume.
     ...(orchestrator && !orchestrator.unattended && !agentId ? await autonomyOfferPayload(root, open.length, orchestrator.provider ?? null) : {}),
+    // La arquitectura de cada app se le pregunta al propietario (A2, 22.8.0): sin contrato la app trabaja como hoy, y nada se retiene.
+    ...(orchestrator && !orchestrator.unattended && !agentId ? await architectureQuestionPayload(root, orchestrator) : {}),
     ...(interruptedRuns.length ? { external_interrupted: interruptedRuns.map((run) => pruneEmpty({ run: run.run_id, provider: run.provider,
       unit: run.work_item_id, orphan_pid: run.interrupted.orphan_pid })) } : {}),
     ...explorationPayload(exploration),
@@ -1418,6 +1422,13 @@ async function unattendedFinishedPayload(root, effects) {
   const window = await autonomyWindow();
   return { unattended_finished: { sessions: sessions.map(unattendedSummary), window: { state: window.state, why: window.why }, command: "nilo report", guide: "autonomy",
     why: "mientras no estabas, wake abrió estas sesiones desatendidas: lo que hicieron quedó en su rama; cuéntaselo al propietario y revisa su trabajo antes de integrarlo" } };
+}
+
+/** Las apps sin arquitectura elegida ni pregunta pendiente, con el comando que compone su pregunta. */
+async function architectureQuestionPayload(root, orchestrator) {
+  const due = await architectureQuestionDue(root);
+  return due ? { architecture_question: { apps: due.apps, command: `nilo architecture:propose --session-id ${orchestrator.session_id}`, guide: "architecture",
+    why: "estas apps no tienen una arquitectura elegida por el propietario: compón su pregunta y házsela en el lote del Human-Gate; mientras no responda, trabajan como hoy" } } : {};
 }
 
 /** La propuesta de autonomía, si toca: `autonomyOffer` decide sin efectos. */

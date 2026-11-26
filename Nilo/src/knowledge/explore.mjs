@@ -59,6 +59,7 @@ export function explorerAcceptance(group) {
 const PLANNING_ACCEPTANCE = Object.freeze([
   "Revisa los hallazgos de la corrida (nilo explore:findings) y corrige con nilo explore:finding --id los que no se sostengan.",
   "Corre nilo explore:classify con tu sesión: Nilo compone el lote del Human-Gate, el informe EXPLORACION.md y las salidas.",
+  "Corre nilo architecture:propose con tu sesión: la arquitectura de cada app sin contrato, y la del ecosistema, va al mismo lote del Human-Gate con sus alternativas.",
   "Suelta el claim: la unit queda retenida hasta que el propietario responda el lote.",
   "Con las respuestas, reclámala otra vez y corre nilo explore:apply con tu sesión: crea la limpieza autorizada y su verificación.",
   "Registra la entrega con nilo history:record.",

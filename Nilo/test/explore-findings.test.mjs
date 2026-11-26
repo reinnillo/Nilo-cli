@@ -137,7 +137,7 @@ test("el texto con secretos se rechaza, y lo que lee el propietario va sin térm
   assert.deepEqual({ mutates: finding.mutates, effect: finding.effect, deletes: finding.deletes, paths: finding.paths }, { mutates: true, effect: "repositorio", deletes: true, paths: ["dist.prev-1"] });
   // Una categoría que no es de su dimensión no se admite: cada explorador detecta las suyas.
   await assert.rejects(recordExplorationFinding({ project: root, input: { ...base({ dimension: "datos" }), evidence: evidence([ports]) } }), /no es una categoría de datos/);
-  assert.equal(FINDING_CATEGORIES.length, 11);
+  assert.equal(FINDING_CATEGORIES.length, 12, "las once de 18.0.0 y arquitectura-del-codigo (A2, 22.8.0)");
   assert.deepEqual(Object.values(DIMENSIONS).flatMap((dimension) => dimension.categories).sort(), [...FINDING_CATEGORIES].sort(), "cada categoría la detecta una dimensión");
 });
 

@@ -82,7 +82,7 @@ import { setModelProfile, showModelProfile } from "#agents/model-profile";
 import { refreshObservations } from "#agents/role-executor";
 import { ROLE_EXECUTOR_ROLES } from "#agents/roles";
 import { answerAutonomyOffer } from "#autonomy/offer";
-import { applyArchitecture, showArchitecture } from "#work/architecture-gate";
+import { applyArchitecture, proposeArchitecture, showArchitecture } from "#work/architecture-gate";
 import { join, resolve } from "node:path";
 
 const help = `Nilo ${VERSION}
@@ -538,6 +538,12 @@ Uso:
   nilo architecture:show [--app DIR] [--project PATH]
     La arquitectura que eligio el propietario: de cada app (su directorio, la de un manifiesto) y del ecosistema, y
     que apps no tienen contrato. Con --app, el contrato entero de esa app y sus versiones anteriores.
+  nilo architecture:propose --session-id ID [--app DIR] [--project PATH]
+    Detecta sin modelo como esta organizada hoy cada app sin contrato (por tipo, por funcionalidad, capas, ninguna; las
+    carpetas que mezclan de todo y lo que cruza de una funcionalidad o de una app a otra, con ruta:linea) y escribe en
+    el Human-Gate del proyecto su pregunta, con la recomendada primero y «Fijar la actual» siempre, y la del
+    ecosistema si tiene varias apps. Cada alternativa dice que cambia, la herramienta que la exigira y que queda
+    registrado. No retiene nada: sin contrato la app trabaja como hoy. next la propone (architecture_question).
   nilo architecture:apply --session-id ID [--project PATH]
     La sesion convierte en contrato (.Nilo/architecture/) cada respuesta del propietario a una pregunta de
     arquitectura del Human-Gate. Sin respuesta, o en una sesion desatendida, se niega (ARCHITECTURE-OWNER-REQUIRED):
@@ -1753,6 +1759,7 @@ export async function runCli(args) {
 
   if (command === "quality:validation:list") { printJson(await listQualityValidations(options.project)); return; }
   if (command === "architecture:show") { printJson(await showArchitecture({ project: options.project, app: options.app ?? null })); return; }
+  if (command === "architecture:propose") { printJson(await proposeArchitecture({ project: options.project, sessionId: options.sessionId, app: options.app ?? null })); return; }
   if (command === "architecture:apply") { printJson(await applyArchitecture({ project: options.project, sessionId: options.sessionId })); return; }
 
   if (command === "quality:validation:add") {
