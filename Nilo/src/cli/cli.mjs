@@ -402,6 +402,10 @@ Uso:
     numeros de los nodos nuevos, y la salida los devuelve (ref, path). Con kind=code, read_set,
     write_set, acceptance, tests y assigned_role se derivan del code_unit; si vienen, deben coincidir. Valida todo y
     devuelve todos los errores juntos (WORK-ADD-INVALID), cada uno con su campo y un ejemplo. --dry-run no escribe.
+    code_unit.intent "refactor" es una reorganización: conserva el comportamiento y su aceptación pasa en la base y
+    en el candidato. Una unit change que escribe un archivo con hallazgo de estructura abierto (nilo inspect) depende
+    antes de una unit refactor de su initiative que lo cubra, o lleva structure_decision: por qué no se reorganiza
+    ahora (WORK-HOTSPOT-UNADDRESSED). Lo decide la sesión, sin firma del propietario.
     FILE, como todo fichero de entrada, es absoluto o relativo al directorio actual y cae dentro de la instalacion;
     la ruta del code_unit que nombra es relativa a la raiz. Sin risk, la unit toma el minimo que exige su alcance.
     definition_review.scope_notes dice que parte de cada write recorta un forbidden.
@@ -454,7 +458,8 @@ Uso:
     y execution_profile {deterministic, ambiguity, architecture_dependency, justification}; en kind=general, read_set,
     write_set, acceptance, tests y assigned_role; risk (bajarlo exige que el alcance lo sostenga), deliverable, security,
     depends_on (la lista completa: cada dependencia nueva existe, no cierra un ciclo, no vive en una fase posterior y no
-    retiene una unit en curso) y placement {initiative, phase, block} (por nivel, un nodo existente o uno nuevo con lo que
+    retiene una unit en curso), structure_decision (por qué no se reorganiza ahora el archivo que acumula; null la quita)
+    y placement {initiative, phase, block} (por nivel, un nodo existente o uno nuevo con lo que
     declara; se validan el árbol de destino y el de origen, y la unit conserva su número).
     Identidad (id, kind, created_*) y lo que escribe Nilo (status, relations, decisions, changes) se rechazan con
     WORK-UPDATE-FIELD. Cada cambio deja una entrada en changes[]: campos, valores anteriores, razón, agente y run. Si

@@ -56,6 +56,11 @@
     },
     "human_gate": { "type": ["string", "null"], "description": "Heredado de 7.x y de sólo lectura: nadie lo lee ni lo escribe desde 8.0.0; upgrade lo convierte en las units abiertas y lo conserva en las cerradas" },
     "deliverable": { "enum": ["code", "report", null] },
+    "structure_decision": {
+      "description": "Por qué no se reorganiza antes el archivo que acumula (hallazgo de estructura abierto) que la unit toca (22.8.0): lo decide y registra la sesión del orchestrator al planificar, sin firma del propietario.",
+      "type": "object", "additionalProperties": false, "required": ["decision", "decided_at"],
+      "properties": { "decision": { "type": "string", "minLength": 12 }, "decided_at": { "type": "string", "minLength": 1 } }
+    },
     "needs_external": {
       "description": "Lo que la unit necesita de otro proveedor (21.3.0): next propone el run antes de delegar su rol.",
       "oneOf": [

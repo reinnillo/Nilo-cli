@@ -60,6 +60,8 @@ export const UNIT_FIELDS = Object.freeze({
   security: field("planning"),
   // Lo que la unit necesita de otro proveedor (W1, 21.3.0): se decide al planificarla.
   needs_external: field("planning"),
+  // Por qué no se reorganiza ahora el punto caliente que la unit toca (F2, 22.8.0): lo decide la sesión al planificar.
+  structure_decision: field("planning", { kinds: ["code"] }),
   status: field("runtime"),
   updated_at: field("runtime"),
   relations: field("runtime"),

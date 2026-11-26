@@ -14,7 +14,7 @@ import { assertNoCrossInitiativeWait } from "#work/initiative-dependencies";
 import { initiativeScope } from "#work/initiative-scope";
 import { isClosed, isOpenStatus, UNIT_STATUSES } from "#work/unit-states";
 import { admitsField, needsPlanningAuthority, TREE_FIELDS, UNIT_SCHEMA_VERSION } from "#work/unit-fields";
-import { patternsIntersect, reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from "#execution/code-unit";
+import { pathMatchesPattern, patternsIntersect, reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from "#execution/code-unit";
 import { creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { assertExecutionProfile, deriveExecutionProfile, isTestPath, normalizeSemanticProfile } from "#work/execution-profile";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
@@ -22,6 +22,7 @@ import { writeOutsideProblem } from "#core/project-boundary";
 import { uiPathsProblem } from "#work/ui-paths";
 import { externalNeedProblems } from "#agents/external-capabilities";
 import { plannedWeight } from "#quality/structure";
+import { listExplorationFindings } from "#knowledge/findings-ledger";
 
 /**
  * Detecta y agrega señales de sobredimensión a la revisión de una unit.
@@ -86,6 +87,46 @@ function addOversizeSignals(baseReview, item, { created = [] } = {}) {
  */
 export const reviewDefinition = (item, { created = [] } = {}) => ({ ...addOversizeSignals(reviewUnitDefinition(item), item, { created }),
   scope_notes: item?.code_unit ? reviewCodeUnit(item.code_unit).scope_notes ?? [] : [] });
+
+/**
+ * Planificar trabajo nuevo sobre un punto caliente (F2, 22.8.0). Una unit
+ * `change` cuyo write-set toca un archivo con hallazgo de estructura abierto
+ * (lo dejó `nilo inspect`, C1) exige antes una de dos cosas: depender de una unit
+ * `refactor` de su initiative que cubra ese archivo, o `structure_decision`, el
+ * motivo por el que la sesión decide no reorganizarlo ahora. No es una firma del
+ * propietario: lo decide quien planifica, con su motivo. Una reorganización
+ * sobre el punto caliente es justo el remedio y pasa siempre.
+ */
+export async function assertHotspotsAddressed(root, item, initiativeId) {
+  if (item.kind !== "code" || item.code_unit?.intent === "refactor" || item.structure_decision) return;
+  const writes = item.code_unit?.scope?.write_paths ?? item.write_set ?? [];
+  const hot = (await listExplorationFindings(root)).filter((finding) => finding.status === "open" && finding.dimension === "estructura"
+    && typeof finding.subject === "string" && writes.some((pattern) => pathMatchesPattern(finding.subject, pattern)));
+  if (!hot.length) return;
+  const reorganizations = [];
+  for (const ref of item.depends_on ?? []) {
+    if (isPartRef(ref)) continue;
+    const found = await getWorkItem(root, ref).catch(() => null);
+    if (found && found.initiative_id === initiativeId && found.item.code_unit?.intent === "refactor") reorganizations.push(found.item);
+  }
+  const covered = (path) => reorganizations.some((unit) => unit.code_unit.scope.write_paths.some((pattern) => pathMatchesPattern(path, pattern)));
+  const unaddressed = hot.filter((finding) => !covered(finding.subject));
+  if (!unaddressed.length) return;
+  const named = unaddressed.map((finding) => `${finding.subject} (${finding.id}: ${finding.proof})`).join("; ");
+  throw new Error(`WORK-HOTSPOT-UNADDRESSED: la unit suma trabajo a lo que ya acumula: ${named}. Antes, una de dos: `
+    + `que dependa (depends_on) de una unit intent refactor de ${initiativeId ?? "su initiative"} cuyo write_paths cubra ese archivo, `
+    + "o structure_decision con el motivo por el que no se reorganiza ahora (work:add --from con \"structure_decision\": \"...\")");
+}
+
+/** La decisión de no reorganizar ahora (F2, 22.8.0), con su fecha; null o ausente la quita. Sólo la lleva una unit de código. */
+export function normalizeStructureDecision(text, kind = "code") {
+  if (text === undefined || text === null) return undefined;
+  if (kind !== "code") throw new Error("WORK-STRUCTURE-DECISION-INVALID: structure_decision sólo se declara en una unit kind=code");
+  if (typeof text !== "string" || text.trim().length < 12) {
+    throw new Error("WORK-STRUCTURE-DECISION-INVALID: structure_decision dice en al menos 12 caracteres por qué no se reorganiza ahora el archivo que acumula");
+  }
+  return { decision: text.trim(), decided_at: now() };
+}
 
 /**
  * El perfil de `patch` con el peso que observa ahora el árbol (T1, 22.8.0): los
@@ -285,6 +326,15 @@ export function validateWorkItem(value) {
     const problems = externalNeedProblems(item.needs_external);
     if (problems.length) throw new Error(`work-item.needs_external: ${problems.join("; ")}`);
   }
+  if (item.structure_decision !== undefined) {
+    const decision = assertObject(item.structure_decision, "work-item.structure_decision");
+    if (typeof decision.decision !== "string" || decision.decision.trim().length < 12) {
+      throw new Error("work-item.structure_decision.decision dice en al menos 12 caracteres por qué no se reorganiza ahora");
+    }
+    assertString(decision.decided_at, "work-item.structure_decision.decided_at");
+    const extra = Object.keys(decision).filter((key) => !["decision", "decided_at"].includes(key));
+    if (extra.length) throw new Error(`work-item.structure_decision no admite ${extra.join(", ")}`);
+  }
   // `human_gate`, `awaiting_owner` y `owner_decisions` son de 7.x: upgrade los
   // convierte en las units abiertas (M1) y nadie los lee, así que no se validan.
   // Decisiones de rol (F1, 8.0.0): las registra el planner delegado (antes de 9.0.0, también el architect).
@@ -333,7 +383,7 @@ export function validateWorkItem(value) {
 }
 
 export async function addWorkItem({ project = ".", id, goal, risk, readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
-  initiativePurpose, initiativeRelease, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile, needsExternal = null,
+  initiativePurpose, initiativeRelease, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile, needsExternal = null, structureDecision = null,
   phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false,
   agentId, claimId, delegationId, planningContext, sessionId }) {
   const root = await resolveProject(project);
@@ -344,7 +394,7 @@ export async function addWorkItem({ project = ".", id, goal, risk, readSet = [],
   const authority = await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, sessionId, touches: [initiativeId],
     adds: initiativeId });
   return createWorkItem(root, { id, goal, risk, readSet, writeSet, acceptance, tests, initiativeId, initiativePurpose, initiativeRelease, securityMode, securityPhase,
-    securitySurfaces, rollback, safeTest, assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile, needsExternal, phase, phaseTitle,
+    securitySurfaces, rollback, safeTest, assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile, needsExternal, structureDecision, phase, phaseTitle,
     phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun,
     createdBy: creatorOf(planningActor(authority)) });
 }
@@ -355,7 +405,7 @@ export async function addWorkItem({ project = ".", id, goal, risk, readSet = [],
  * orchestrator.
  */
 async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
-  initiativePurpose, initiativeRelease, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile, needsExternal = null,
+  initiativePurpose, initiativeRelease, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile, needsExternal = null, structureDecision = null,
   phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false, createdBy }) {
   const paths = harnessPaths(root);
   // 7.0.0: la referencia de la unit la asigna Nilo (`<initiative>/U-000`). Un id
@@ -379,7 +429,7 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
   // comprueba antes de validar nada más, también en --dry-run.
   await assertInitiativeAvailable(root, initiativeId);
   const input = { goal, risk, readSet, writeSet, acceptance, tests, securityMode, securityPhase, securitySurfaces, rollback, safeTest,
-    assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile, needsExternal, createdBy };
+    assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile, needsExternal, structureDecision, createdBy };
   // La fase decide qué trabajo admite: se le pasa lo que la unit declara.
   const shape = { goal, kind: kind ?? "general", assigned_role: assignedRole ?? (kind === "code" ? DEFAULT_CODE_ROLE : null), deliverable,
     write_set: normalizePaths(writeSet, "write_set") };
@@ -387,6 +437,8 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
   const { item, definition, build } = await reviewNewWorkItem(root, input, preview.node.work_item_id);
   // Una initiative no espera a otra (N2, 19.0.0): la unit no depende de una sin terminar de otra initiative.
   await assertNoCrossInitiativeWait(root, [{ id: item.id, initiative: initiativeId, item }]);
+  // Trabajo nuevo sobre un punto caliente: antes su reorganización o la decisión de no hacerla (F2, 22.8.0).
+  await assertHotspotsAddressed(root, item, initiativeId);
   const baseline = testsWithoutChange(item, initiativeId, [...(await unitLocations(root)).values()]);
   if (baseline) definition.advisory.push(baseline);
   // --dry-run: todo lo anterior ya se validó, ubicación y numeración incluidas
@@ -469,7 +521,7 @@ export function testsWithoutChange(item, initiativeId, locations) {
 
 export async function reviewNewWorkItem(root, { goal, risk: declaredRisk, readSet = [], writeSet = [], acceptance = [], tests = [],
   securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [],
-  kind, codeUnit, deliverable = null, executionProfile, needsExternal = null, createdBy = null }, ref) {
+  kind, codeUnit, deliverable = null, executionProfile, needsExternal = null, structureDecision = null, createdBy = null }, ref) {
   // Sin riesgo declarado, el que exige su alcance (E2, 20.1.0).
   const risk = declaredRisk ?? undeclaredRisk(normalizePaths(writeSet, "write_set"));
   // Una unit de código nace con su perfil: lo observable se deriva del
@@ -481,6 +533,8 @@ export async function reviewNewWorkItem(root, { goal, risk: declaredRisk, readSe
   // El peso que el árbol tiene ahora (T1, 22.8.0): lo nuevo del write-set no agranda la unit y lo pesado es una señal del perfil.
   const planned = await plannedWeight(root, kind === "code" && Array.isArray(codeUnit?.scope?.write_paths) ? codeUnit.scope.write_paths
     : Array.isArray(writeSet) ? writeSet : []);
+  // Por qué no se reorganiza ahora el punto caliente que toca (F2, 22.8.0): sólo en una unit de código.
+  const decided = normalizeStructureDecision(structureDecision, kind);
   // La unit se valida con la referencia que recibiría ahora; bajo el lock se
   // vuelve a asignar y, si otro work:add se adelantó, se revalida con la suya.
   const build = (ref) => {
@@ -511,6 +565,7 @@ export async function reviewNewWorkItem(root, { goal, risk: declaredRisk, readSe
       assigned_role: assignedRole ?? (kind === "code" ? DEFAULT_CODE_ROLE : null),
       depends_on: [...new Set(dependsOn)].sort(),
       ...(needsExternal === null || needsExternal === undefined ? {} : { needs_external: needsExternal }),
+      ...(decided ? { structure_decision: decided } : {}),
       security: risk === "l5" ? {
         level: "L5",
         mode: securityMode,
@@ -561,7 +616,7 @@ const FLAT_DECLARATIONS = Object.entries(NODE_DECLARATIONS).flatMap(([level, fie
 const RETIRED_PLACEMENT_KEYS = Object.freeze(["session", "session_title", "session_goal"]);
 const PLACEMENT_KEYS = ["initiative", "phase", "phase_title", "block", "block_title", ...FLAT_DECLARATIONS.map(([key]) => key), ...RETIRED_PLACEMENT_KEYS];
 const SPEC_KEYS = new Set(["id", "goal", "kind", "risk", "deliverable", "placement", ...PLACEMENT_KEYS, "execution_profile", "code_unit", "depends_on",
-  "read_set", "write_set", "acceptance", "tests", "assigned_role", "security", "needs_external"]);
+  "read_set", "write_set", "acceptance", "tests", "assigned_role", "security", "needs_external", "structure_decision"]);
 const DECLARATION_EXAMPLES = Object.freeze({ kind: '"desarrollo"', deliverable: '"El helper de rutas normalizado y probado"',
   exit_criteria: '"La suite del helper pasa en verde"', goal: '"Normalizar las rutas del helper"', scope: '["src/paths.mjs"]' });
 const EXAMPLES = Object.freeze({
@@ -743,7 +798,7 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
     readSet: spec.read_set ?? derived.read_set ?? [], writeSet: spec.write_set ?? derived.write_set ?? [],
     acceptance: spec.acceptance ?? derived.acceptance ?? [], tests: spec.tests ?? derived.tests ?? [],
     assignedRole: spec.assigned_role ?? derived.assigned_role ?? null,
-    needsExternal: spec.needs_external ?? null,
+    needsExternal: spec.needs_external ?? null, structureDecision: spec.structure_decision ?? null,
     ...(spec.kind === "code" ? { codeUnit: codeUnit ?? spec.code_unit, executionProfile: spec.execution_profile } : {}),
     ...(spec.security ? { securityMode: spec.security.mode, securityPhase: spec.security.phase, securitySurfaces: spec.security.surfaces ?? [],
       rollback: spec.security.rollback ?? null, safeTest: spec.security.safe_test ?? null } : {}) };

@@ -4,7 +4,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { join } from "node:path";
 import { assertTreeAdmits, getWorkItem, normalizePaths, placementOptions, placementWhere, reviewDefinition, reviewPlacementNodes, specErrors,
-  validatePathScope, validateWorkItem, withDerivedProfile, withObservedWeight, workAddSpecError } from "#work/work-items";
+  validatePathScope, validateWorkItem, withDerivedProfile, withObservedWeight, workAddSpecError, assertHotspotsAddressed, normalizeStructureDecision } from "#work/work-items";
 import { plannedWeight } from "#quality/structure";
 import { DERIVED_IN_CODE, TREE_FIELDS, UNIT_FIELDS, admitsField, fieldClass, writableContract } from "#work/unit-fields";
 import { unitFile } from "#work/unit-ref";
@@ -113,6 +113,8 @@ const RULES = Object.freeze({
   },
   // Lo que la unit necesita de otro proveedor (W1, 21.3.0); null lo quita. Su forma la valida la unit entera.
   needs_external: (value) => ({ needs_external: value }),
+  // Por qué no se reorganiza ahora el punto caliente (F2, 22.8.0); null lo quita.
+  structure_decision: (value, item) => ({ structure_decision: normalizeStructureDecision(value, item.kind) }),
   // La forma de work:add --from; null lo quita (un riesgo que deja de ser l5).
   security: (value) => ({ security: value === null ? null : { level: "L5", mode: value?.mode, phase: value?.phase,
     surfaces: [...new Set(value?.surfaces ?? [])].sort(), rollback: value?.rollback ?? null, safe_test: value?.safe_test ?? null,
@@ -158,6 +160,8 @@ async function assertClassRules(root, { item, next, fields, run, initiativeId, p
   // Con `placement`, el árbol de destino ya se validó con la unit cambiada dentro (`movedUnit`).
   if (!placed && fields.some((name) => TREE_FIELDS.includes(name))) await assertTreeAdmits(root, initiativeId, next);
   if (fields.includes("depends_on")) await assertDependencies(root, { item, next, initiativeId });
+  // Lo que la unit escribe, de quién depende o su decisión cambian: el punto caliente sigue atendido (F2, 22.8.0).
+  if (["code_unit", "write_set", "depends_on", "structure_decision"].some((name) => fields.includes(name))) await assertHotspotsAddressed(root, next, destination);
   // Lo que la unit necesita y lo que necesitan de ella, en la initiative donde queda (N2, 19.0.0).
   if (fields.includes("depends_on") || fields.includes(PLACEMENT)) await assertNoCrossInitiativeWait(root, [{ id: next.id, initiative: destination, item: next }]);
 }
