@@ -14,6 +14,7 @@ import { agentRuntimeDoctor } from "#agents/agents";
 import { modelProfileProblems } from "#agents/model-profile";
 import { limitsProblems } from "#agents/admission";
 import { externalConfigProblems } from "#agents/external-providers";
+import { structureConfigProblems } from "#quality/structure";
 
 function check(condition, id, detail, errors) {
   if (!condition) errors.push(`${id}: ${detail}`);
@@ -89,6 +90,8 @@ export async function validateProject(project = ".", { scope = "global-health" }
     for (const validation of config.quality?.validations ?? []) {
       allowedKeys(validation, ["id", "category", "scope", "command"], ["id", "category", "scope", "command", "cwd"], `quality-validation ${validation?.id}`, errors);
     }
+    // Los umbrales de estructura (22.8.0), si el proyecto los declara.
+    for (const problem of structureConfigProblems(config.quality?.structure)) errors.push(`config-structure: ${problem}`);
   }
   check(["observe", "advisory", "enforce", "governed"].includes(config.adoption?.mode), "adoption-mode", config.adoption?.mode, errors);
   let docsRoot;

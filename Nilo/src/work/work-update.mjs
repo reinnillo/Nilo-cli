@@ -4,7 +4,8 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { join } from "node:path";
 import { assertTreeAdmits, getWorkItem, normalizePaths, placementOptions, placementWhere, reviewDefinition, reviewPlacementNodes, specErrors,
-  validatePathScope, validateWorkItem, withDerivedProfile, workAddSpecError } from "#work/work-items";
+  validatePathScope, validateWorkItem, withDerivedProfile, withObservedWeight, workAddSpecError } from "#work/work-items";
+import { plannedWeight } from "#quality/structure";
 import { DERIVED_IN_CODE, TREE_FIELDS, UNIT_FIELDS, admitsField, fieldClass, writableContract } from "#work/unit-fields";
 import { unitFile } from "#work/unit-ref";
 import { CONTRACT_AMEND_EVENT, endRunByPlanning, readCodeRun, widenRunContract } from "#execution/code-run";
@@ -123,7 +124,7 @@ async function updatedUnit(root, item, spec) {
   let patch = {};
   // En el orden del catálogo: el perfil se deriva del code_unit que trae el mismo fichero.
   for (const name of Object.keys(UNIT_FIELDS).filter((field) => Object.hasOwn(spec, field))) Object.assign(patch, RULES[name](spec[name], item, patch));
-  patch = withDerivedProfile(item, patch);
+  patch = await withObservedWeight(root, item, withDerivedProfile(item, patch));
   let next;
   try {
     for (const field of ["read_set", "write_set"]) if (patch[field] !== undefined) patch[field] = normalizePaths(patch[field], field);
@@ -148,7 +149,7 @@ async function assertClassRules(root, { item, next, fields, run, initiativeId, p
     throw new Error(`WORK-UPDATE-CERTIFIED: ${item.id} está en ${item.status}${run ? ` con el run en ${run.state}` : ""}; `
       + "el contrato vigente ya pasó su auditoría y cambiarlo no cambia lo que se aprobó. Lo que falte va en otra unit");
   }
-  const { blocking } = reviewDefinition(next);
+  const { blocking } = reviewDefinition(next, { created: (await plannedWeight(root, next.write_set ?? [])).created });
   if (fields.includes("risk")) {
     const below = blocking.find((entry) => entry.includes("por debajo"));
     if (below) throw new Error(`WORK-UPDATE-RISK-BELOW-SCOPE: ${below}`);

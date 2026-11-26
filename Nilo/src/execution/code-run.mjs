@@ -12,6 +12,7 @@ import { explainExtensions, reservationCovers, reservedChanges, unitReservation,
 import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
 import { deliveryWeight } from "#execution/file-weight";
+import { grewHeavy, readStructureSettings } from "#quality/structure";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { releaseBlockClaim, releaseClaim } from "#work/claims";
 import { phaseGate, phaseNotOpenError } from "#work/work-plan";
@@ -910,16 +911,30 @@ async function measureDelivery(root, document, scope, inputPaths = []) {
   const changes = reservedChanges(root, reservation, candidateBase(document), { excluded, untrackedBase: candidateUntrackedBase(document) });
   // Todo commiteado: la entrega es un rango y su identidad, la del commit.
   const committed = changes.paths.length > 0 && !changes.uncommitted.length && changes.head !== changes.base;
-  const weight = deliveryWeight(root, changes.base, changes.paths);
+  const measured = deliveryWeight(root, changes.base, changes.paths);
   const diff = {
     mode: committed ? "commit-range" : "working-tree",
     base: changes.base,
     head: committed ? changes.head : null,
     changed_paths: changes.paths,
     excluded_cli_input_paths: excluded.filter((path) => reservationCovers(reservation, path)),
-    stat: weight.stat,
+    stat: measured.stat,
   };
-  return { diff, verification: verifyDiffScope(changes.paths, { ...scope, write_paths: reservation.patterns }) };
+  // El peso de la entrega (T1, 22.8.0): lo que pesaba y pesa cada ruta, y si un archivo pesado creció.
+  const settings = await readStructureSettings(root);
+  const weight = measured.files.map((file) => ({ ...file, ...(grewHeavy(file, settings) ? { grew_heavy: true } : {}) }));
+  return { diff, weight, verification: verifyDiffScope(changes.paths, { ...scope, write_paths: reservation.patterns }, { created: createdPathsOf({ weight }) }) };
+}
+
+/** Lo que una entrega creó (T1, 22.8.0): no cuenta en `max_files_changed`. Una entrega anterior sin peso no creó nada que descontar. */
+function createdPathsOf(delivery) {
+  return (delivery?.weight ?? []).filter((file) => file.status === "created").map((file) => file.path);
+}
+
+/** Lo que el historial dice de una entrega que hizo crecer archivos pesados: la medida que leen C1 y E1. */
+function heavyGrowthEvidence(weight) {
+  return weight.filter((file) => file.grew_heavy)
+    .map((file) => `peso: ${file.path} creció de ${file.lines_before ?? 0} a ${file.lines_after} líneas, por encima del umbral del proyecto`);
 }
 
 function scopeConstraint(scope) {
@@ -1047,7 +1062,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
     // documento: persistirlo en `developerBrief` obligaría a escribir el run
     // sólo para leerlo, y dejaría un prompt guardado que nadie llegó a usar.
     const { prompt } = await buildBrief(root, document);
-    const { diff, verification } = await measureDelivery(root, document, document.unit.scope, inputPaths);
+    const { diff, weight, verification } = await measureDelivery(root, document, document.unit.scope, inputPaths);
     const extensions = await explainedExtensions(root, document.unit_id, diff, normalized.extensions, agentId);
     const deliveryCandidate = await developerCandidate(root, diff);
     const openedAt = [...document.transitions].reverse().find((entry) => entry.to === "DEVELOPING")?.at ?? document.updated_at;
@@ -1066,6 +1081,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
         // El alcance se aplica al candidato, no a la ronda (#65): lo que se midió y desde dónde.
         scope_base: diff.base,
         scope_paths: diff.changed_paths,
+        weight,
         ...(extensions.length ? { extensions } : {}),
         scope_verification: verification,
         recorded_at: new Date().toISOString(),
@@ -1080,7 +1096,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
     applyTransition(document, "develop", { actor: agentId, reason: verification.ok ? "entrega dentro del alcance" : "entrega fuera del alcance" });
     log({ event: "developer-round", agent: item.assigned_role, agentId, model, result: verification.ok ? "IN-SCOPE" : "SCOPE-VIOLATION" });
     await recordDeveloperHistory(root, document, actor, item.assigned_role,
-      [`code-run ${document.run_id}: entrega de ronda ${document.round} lista para auditoría`]);
+      [`code-run ${document.run_id}: entrega de ronda ${document.round} lista para auditoría`, ...heavyGrowthEvidence(weight)]);
     return document;
   });
   const root = await resolveProject(project);
@@ -1536,7 +1552,7 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   // Defensa en profundidad: el alcance se vuelve a medir contra esa entrega y
   // contra la reserva de ahora, no contra lo que declare el auditor.
   const reservation = await unitReservation(root, id, scope.write_paths);
-  const verification = verifyDiffScope(changes.paths, { ...scope, write_paths: reservation.patterns });
+  const verification = verifyDiffScope(changes.paths, { ...scope, write_paths: reservation.patterns }, { created: createdPathsOf(delivery) });
 
   let checks = [];
   let failures = [];
@@ -1889,7 +1905,7 @@ async function rejudgedDelivery(root, document) {
   const scope = deliveryScope(document.unit, target.entry);
   const reservation = await unitReservation(root, document.unit_id, scope.write_paths);
   const delivery = target.kind === "debug" ? target.entry : target.entry.developer;
-  return verifyDiffScope(deliveredPathsOf(delivery), { ...scope, write_paths: reservation.patterns }).ok ? target : null;
+  return verifyDiffScope(deliveredPathsOf(delivery), { ...scope, write_paths: reservation.patterns }, { created: createdPathsOf(delivery) }).ok ? target : null;
 }
 
 /**
@@ -1975,7 +1991,7 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
       // esta comprobación; queda en el run porque es la única prueba de que
       // alguien la concedió.
       const scope = deliveryScope(document.unit, entry);
-      const { diff, verification } = await measureDelivery(root, document, scope, inputPaths);
+      const { diff, weight, verification } = await measureDelivery(root, document, scope, inputPaths);
       if (!verification.ok) {
         const violation = verification.violations.find((entry_) => entry_.path) ?? verification.violations[0];
         throw new Error(`CODE-DEBUG-SCOPE-AUTHORIZATION-REQUIRED: ${violation.path ?? violation.observed}`);
@@ -1985,6 +2001,7 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
       entry.diff = diff;
       entry.scope_base = diff.base;
       entry.scope_paths = diff.changed_paths;
+      entry.weight = weight;
       entry.scope_verification = verification;
       entry.scope_used = scope;
     }

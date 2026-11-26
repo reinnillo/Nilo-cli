@@ -52,7 +52,7 @@ test("una unit rutinaria deriva execution y nombra las senales que lo justifican
   assert.match(profile.reasons.join("\n"), /bounded-scope/);
   assert.match(profile.reasons.join("\n"), /deterministic-acceptance/);
   // Lo observable sale del code_unit, no de quien planifica.
-  assert.deepEqual(profile.scope, { max_files_changed: 2, modules: ["src/helpers"], test_modules: [] });
+  assert.deepEqual(profile.scope, { max_files_changed: 2, modules: ["src/helpers"], test_modules: [], heavy_files: [] });
   assert.deepEqual(profile.acceptance, { deterministic: true, commands: ["node --test test/helper.test.mjs"] });
 });
 
@@ -129,7 +129,7 @@ test("work:add exige el perfil de una unit de codigo, lo deriva y lo persiste", 
 
   const created = await addAuthorizedWorkItem(unitInput(data.root, "PROFILE-OK"));
   assert.equal(created.execution_profile.route, "execution");
-  assert.deepEqual(created.execution_profile.scope, { max_files_changed: 2, modules: ["src/helpers"], test_modules: [] });
+  assert.deepEqual(created.execution_profile.scope, { max_files_changed: 2, modules: ["src/helpers"], test_modules: [], heavy_files: [] });
   assert.equal((await getWorkItem(data.root, "PROFILE-OK")).item.execution_profile.route, "execution");
 
   // Una unit que no es de codigo no tiene perfil que declarar.
@@ -253,8 +253,8 @@ test("los schemas instalados describen el perfil y el routing", async () => {
 // 5.5.1 — las pruebas que acompañan al cambio no cuentan como otro módulo.
 test("una unit de producto con su prueba sigue siendo un solo modulo y deriva execution", () => {
   const profile = derive({ write_paths: ["src/helpers/paths.mjs", "test/helpers/paths.test.mjs"] });
-  assert.equal(profile.schema_version, "1.1.0");
-  assert.deepEqual(profile.scope, { max_files_changed: 2, modules: ["src/helpers"], test_modules: ["test/helpers"] });
+  assert.equal(profile.schema_version, "1.2.0");
+  assert.deepEqual(profile.scope, { max_files_changed: 2, modules: ["src/helpers"], test_modules: ["test/helpers"], heavy_files: [] });
   assert.equal(profile.route, "execution");
   assert.equal(profile.reasons.some((reason) => /multi-module/.test(reason)), false);
   // Tambien cuando la prueba vive junto al codigo.
@@ -274,7 +274,7 @@ test("dos modulos de producto siguen siendo control aunque traigan su prueba", (
 
 test("una unit solo de pruebas cuenta su modulo en vez de quedarse sin ninguno", () => {
   const profile = derive({ write_paths: ["test/helpers/paths.test.mjs"], max_files_changed: 1 });
-  assert.deepEqual(profile.scope, { max_files_changed: 1, modules: ["test/helpers"], test_modules: [] });
+  assert.deepEqual(profile.scope, { max_files_changed: 1, modules: ["test/helpers"], test_modules: [], heavy_files: [] });
   assert.equal(profile.route, "execution");
   const dos = derive({ write_paths: ["test/helpers/a.test.mjs", "test/agents/b.test.mjs"] });
   assert.equal(dos.route, "control", "dos areas de prueba distintas siguen siendo dos modulos");
@@ -306,12 +306,12 @@ test("un perfil 1.0.0 ya persistido se sigue leyendo con la regla original y con
   assert.throws(() => assertExecutionProfile({ ...legacy, route: "execution" }, unit), /EXECUTION-PROFILE-STALE/);
 });
 
-test("una unit con perfil 1.0.0 en disco sigue en control hasta que un planner la re-declara como 1.1.0", async (t) => {
+test("una unit con perfil 1.0.0 en disco sigue en control hasta que un planner la re-declara con la versión vigente", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const scope = { write_paths: ["src/helpers/paths.mjs", "test/helpers/paths.test.mjs"] };
   await addAuthorizedWorkItem(unitInput(data.root, "V10-UNIT", { scope }));
   const { path, item } = await getWorkItem(data.root, "V10-UNIT");
-  assert.equal(item.execution_profile.schema_version, "1.1.0");
+  assert.equal(item.execution_profile.schema_version, "1.2.0");
   assert.equal(item.execution_profile.route, "execution");
 
   // Como la dejo 5.5.0: la misma unit con su perfil 1.0.0.
@@ -329,7 +329,7 @@ test("una unit con perfil 1.0.0 en disco sigue en control hasta que un planner l
 
   await updateAuthorizedUnit({ project: data.root, id: "V10-UNIT", spec: { execution_profile: FIXTURE_EXECUTION_PROFILE }, reason: "El planner declara el perfil de una unit anterior" });
   const declared = (await getWorkItem(data.root, "V10-UNIT")).item;
-  assert.equal(declared.execution_profile.schema_version, "1.1.0");
+  assert.equal(declared.execution_profile.schema_version, "1.2.0");
   assert.equal(declared.execution_profile.route, "execution");
   assert.equal((await delegateDeveloper(data.root, "V10-UNIT", "codex")).model, null);
 });
@@ -410,4 +410,62 @@ test("una unit de código del agente UI/UX se delega, se reclama y abre su ciclo
   await assert.rejects(() => claimWorkItem({ project: data.root, id: "UI-UNIT", owner: "dev-1", role: "developer", ttlSeconds: 60 }), /requiere rol ui-ux/);
   // El developer no puede tomar una unit de código que no es suya, ni un rol ajeno al código asignarse una.
   await assert.rejects(() => addAuthorizedWorkItem({ ...unitInput(data.root, "UI-BAD"), assignedRole: "auditor" }), /no admite el rol auditor|kind=code se asigna/);
+});
+
+// T1 (22.8.0): la talla de una unit cuenta lo que pesa lo que toca. Partir un
+// archivo en otros nuevos dentro de su reserva no la agranda; hacer crecer uno
+// grande es una señal del perfil, medida al planificar.
+const heavy = (count) => Array.from({ length: count }, (_, index) => `export const v${index} = ${index};`).join("\n") + "\n";
+
+test("un archivo pesado del write-set es la señal heavy-file y lleva la unit a control; uno bajo el umbral no", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const { mkdir } = await import("node:fs/promises");
+  await mkdir(join(data.root, "src", "pages"), { recursive: true });
+  await writeFile(join(data.root, "src", "pages", "UsoFotos.jsx"), heavy(1300));
+  await writeFile(join(data.root, "src", "pages", "Corto.jsx"), heavy(345));
+  await addAuthorizedWorkItem(unitInput(data.root, "HEAVY-GROW", { scope: { write_paths: ["src/pages/UsoFotos.jsx"], max_files_changed: 1 } }));
+  const grows = (await getWorkItem(data.root, "HEAVY-GROW")).item;
+  assert.deepEqual(grows.execution_profile.scope.heavy_files, [{ path: "src/pages/UsoFotos.jsx", lines: 1300 }]);
+  assert.equal(grows.execution_profile.route, "control");
+  assert.match(grows.execution_profile.reasons.join("\n"), /heavy-file: src\/pages\/UsoFotos\.jsx 1300 líneas/);
+  await addAuthorizedWorkItem(unitInput(data.root, "LIGHT-GROW", { scope: { write_paths: ["src/pages/Corto.jsx"], max_files_changed: 1 } }));
+  assert.equal((await getWorkItem(data.root, "LIGHT-GROW")).item.execution_profile.route, "execution");
+  // Lo medido al planificar se queda: que el archivo crezca después no deja el perfil obsoleto.
+  await writeFile(join(data.root, "src", "pages", "UsoFotos.jsx"), heavy(1700));
+  assert.doesNotThrow(() => assertExecutionProfile(grows.execution_profile, grows.code_unit));
+  // Y lo excluido por el proyecto no pesa.
+  const configPath = join(data.root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  await writeFile(configPath, JSON.stringify({ ...config, quality: { ...config.quality, structure: { exclude: ["src/pages/**"] } } }));
+  await addAuthorizedWorkItem(unitInput(data.root, "EXCLUDED-GROW", { scope: { write_paths: ["src/pages/UsoFotos.jsx"], max_files_changed: 1 } }));
+  assert.deepEqual((await getWorkItem(data.root, "EXCLUDED-GROW")).item.execution_profile.scope.heavy_files, []);
+});
+
+test("partir un archivo en varios nuevos dentro del write-set no saca la unit de rutina ni enciende la sobredimensión", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const { mkdir } = await import("node:fs/promises");
+  await mkdir(join(data.root, "src", "pages"), { recursive: true });
+  await writeFile(join(data.root, "src", "pages", "Lista.jsx"), heavy(120));
+  const nuevos = ["Cabecera", "Filtros", "Tabla", "Pie", "Estado"].map((name) => `src/pages/${name}.jsx`);
+  const added = await addAuthorizedWorkItem(unitInput(data.root, "SPLIT-UNIT", { risk: "low",
+    scope: { write_paths: ["src/pages/Lista.jsx", ...nuevos], max_files_changed: 1 } }));
+  const { item } = await getWorkItem(data.root, "SPLIT-UNIT");
+  assert.equal(item.execution_profile.route, "execution", item.execution_profile.reasons.join("; "));
+  assert.equal((added.definition_review?.advisory ?? []).some((entry) => /write-set de/.test(entry)), false,
+    "los archivos nuevos no cuentan como write-set desproporcionado");
+  // Seis archivos existentes sí siguen siendo sobredimensión para riesgo bajo.
+  for (const name of ["A", "B", "C"]) await writeFile(join(data.root, "src", "pages", `${name}.jsx`), heavy(10));
+  const existentes = await addAuthorizedWorkItem(unitInput(data.root, "WIDE-UNIT", { risk: "low",
+    scope: { write_paths: ["src/pages/Lista.jsx", "src/pages/A.jsx", "src/pages/B.jsx", "src/pages/C.jsx"], max_files_changed: 4 } }));
+  assert.equal((existentes.definition_review?.advisory ?? []).some((entry) => /write-set de 4 archivos/.test(entry)), true);
+});
+
+test("un perfil 1.1.0 ya persistido se sigue leyendo sin heavy_files", () => {
+  const unit = codeUnit("PROFILE-UNIT");
+  const anterior = deriveExecutionProfile(unit, FIXTURE_EXECUTION_PROFILE, { version: "1.1.0" });
+  assert.equal("heavy_files" in anterior.scope, false);
+  assert.doesNotThrow(() => assertExecutionProfile(anterior, unit));
+  const vigente = deriveExecutionProfile(unit, FIXTURE_EXECUTION_PROFILE, { heavyFiles: [{ path: "src/helpers/paths.mjs", lines: 900 }] });
+  assert.throws(() => assertExecutionProfile({ ...vigente, scope: { ...vigente.scope, heavy_files: [] } }, unit), /EXECUTION-PROFILE-STALE/,
+    "quitar a mano la señal de peso deja de coincidir con la ruta derivada");
 });

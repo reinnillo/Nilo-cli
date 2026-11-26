@@ -44,8 +44,10 @@ function workingLines(root, path) {
  */
 export function fileWeight(root, paths, { scm = scmFor(root) } = {}) {
   const weights = [];
+  // Sin repositorio todavía (un proyecto git antes de `git init`) no hay nada ignorado que apartar.
+  const versioned = scm.available();
   for (const path of [...new Set(paths)].sort()) {
-    if (scm.isIgnored(path)) continue;
+    if (versioned && scm.isIgnored(path)) continue;
     const lines = workingLines(root, path);
     if (lines !== null) weights.push({ path, lines });
   }

@@ -147,12 +147,45 @@ test("verifyDiffScope nombra la ruta concreta que se salio del alcance", () => {
   const exceso = verifyDiffScope(["src/a.mjs", "src/b.mjs", "src/c.mjs", "src/d.mjs"], scope);
   assert.equal(exceso.ok, false);
   const limite = exceso.violations.find((entry) => entry.kind === "max-files-changed");
-  assert.equal(limite.expected, "como máximo 3 archivos modificados");
-  assert.equal(limite.observed, "4 archivos modificados");
+  assert.equal(limite.expected, "como máximo 3 archivos existentes modificados");
+  assert.equal(limite.observed, "4 archivos existentes modificados");
   assert.equal(limite.path, undefined);
 
   assert.equal(verifyDiffScope(["src/a.mjs", "src/a.mjs"], scope).changed_count, 1, "la misma ruta dos veces es un archivo");
   assert.equal(verifyDiffScope(["src/a.mjs", "test/a.test.mjs"], scope).ok, true);
+});
+
+// T1 (22.8.0): `max_files_changed` cuenta lo que existía en la base. Lo creado
+// dentro de la reserva va en `files_created` y no agranda la unit.
+test("verifyDiffScope no cuenta lo creado dentro de write_paths y sí lo de fuera, lo borrado y lo renombrado", () => {
+  const scope = { write_paths: ["src/pages/**", "test/**"], forbidden_paths: ["src/pages/legado/**"], max_files_changed: 1 };
+  const partes = ["src/pages/Cabecera.jsx", "src/pages/Filtros.jsx", "src/pages/Tabla.jsx", "src/pages/Pie.jsx", "src/pages/Estado.jsx"];
+  // Partir UsoFotos.jsx en cinco nuevos: un archivo existente cambia y cinco nacen.
+  const partir = verifyDiffScope(["src/pages/UsoFotos.jsx", ...partes], scope, { created: partes });
+  assert.equal(partir.ok, true, JSON.stringify(partir.violations));
+  assert.deepEqual(partir.files_created, partes);
+  assert.equal(partir.changed_count, 6);
+  // Sin saber qué es nuevo (una entrega anterior a T1), todo cuenta como antes.
+  assert.equal(verifyDiffScope(["src/pages/UsoFotos.jsx", ...partes], scope).ok, false);
+  // Lo nuevo fuera de la reserva es una violación y además cuenta.
+  const fuera = verifyDiffScope(["src/pages/UsoFotos.jsx", "src/lib/nuevo.js"], scope, { created: ["src/lib/nuevo.js"] });
+  assert.deepEqual(fuera.violations.map((entry) => entry.kind), ["outside-write-paths", "max-files-changed"]);
+  assert.deepEqual(fuera.files_created, []);
+  // Lo nuevo en una ruta prohibida tampoco se descuenta.
+  const prohibido = verifyDiffScope(["src/pages/legado/x.jsx"], scope, { created: ["src/pages/legado/x.jsx"] });
+  assert.deepEqual(prohibido.violations.map((entry) => entry.kind), ["forbidden-path"]);
+  assert.deepEqual(prohibido.files_created, []);
+  // Borrar es cambiar un archivo existente; renombrar, borrar uno y crear otro.
+  assert.equal(verifyDiffScope(["src/pages/UsoFotos.jsx", "src/pages/Viejo.jsx"], scope).ok, false);
+  const renombrar = verifyDiffScope(["src/pages/Viejo.jsx", "src/pages/Nuevo.jsx"], scope, { created: ["src/pages/Nuevo.jsx"] });
+  assert.equal(renombrar.ok, true);
+  // Una unit sólo de pruebas nuevas cabe en cualquier tope.
+  assert.equal(verifyDiffScope(["test/a.test.mjs", "test/b.test.mjs"], scope, { created: ["test/a.test.mjs", "test/b.test.mjs"] }).ok, true);
+  // El tope de toda entrega sigue en 200 entre modificados y nuevos.
+  const muchos = Array.from({ length: 201 }, (_, index) => `src/pages/p${index}.jsx`);
+  const tope = verifyDiffScope(muchos, scope, { created: muchos });
+  assert.equal(tope.ok, false);
+  assert.match(tope.violations[0].expected, /200 archivos entre modificados y nuevos/);
 });
 
 test("pathMatchesPattern distingue prefijo de directorio y glob", () => {

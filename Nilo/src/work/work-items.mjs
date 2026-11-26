@@ -21,6 +21,7 @@ import { validateExternalContractsForUnit } from "#knowledge/external-service-co
 import { writeOutsideProblem } from "#core/project-boundary";
 import { uiPathsProblem } from "#work/ui-paths";
 import { externalNeedProblems } from "#agents/external-capabilities";
+import { plannedWeight } from "#quality/structure";
 
 /**
  * Detecta y agrega señales de sobredimensión a la revisión de una unit.
@@ -37,10 +38,12 @@ import { externalNeedProblems } from "#agents/external-capabilities";
  * - acceptance >= 5: múltiples aceptaciones pueden indicar múltiples entregables
  *   en la misma unit; 4 es normal (4 criterios sobre el MISMO cambio)
  */
-function addOversizeSignals(baseReview, item) {
+function addOversizeSignals(baseReview, item, { created = [] } = {}) {
   const signals = [];
   const declared = item?.risk ?? "medium";
-  const writeSet = (item?.write_set ?? []).filter((v) => typeof v === "string" && v.trim());
+  // Lo que la unit crea dentro de su write-set no la agranda (T1, 22.8.0): partir
+  // un archivo en cinco nuevos es menos que sumarle 300 líneas a uno.
+  const writeSet = (item?.write_set ?? []).filter((v) => typeof v === "string" && v.trim() && !created.includes(v));
   const acceptance = (item?.acceptance ?? []).filter((v) => typeof v === "string" && v.trim());
 
   // Detectar write-set desproporcionado para el riesgo
@@ -81,8 +84,22 @@ function addOversizeSignals(baseReview, item) {
  * sobredimensión y, en una unit de código, qué parte de cada write recorta un
  * forbidden (R2, 20.1.0): la dice la revisión del code_unit, no se recalcula.
  */
-export const reviewDefinition = (item) => ({ ...addOversizeSignals(reviewUnitDefinition(item), item),
+export const reviewDefinition = (item, { created = [] } = {}) => ({ ...addOversizeSignals(reviewUnitDefinition(item), item, { created }),
   scope_notes: item?.code_unit ? reviewCodeUnit(item.code_unit).scope_notes ?? [] : [] });
+
+/**
+ * El perfil de `patch` con el peso que observa ahora el árbol (T1, 22.8.0): los
+ * archivos pesados que su code_unit planifica cambiar. Lo semántico es lo que
+ * el perfil ya declara; sin perfil en el cambio, el cambio tal cual.
+ */
+export async function withObservedWeight(root, item, patch) {
+  if (!patch.execution_profile) return patch;
+  const unit = validateCodeUnit(patch.code_unit ?? item.code_unit);
+  const { heavy_files: heavyFiles } = await plannedWeight(root, unit.scope.write_paths);
+  const profile = patch.execution_profile;
+  return { ...patch, execution_profile: deriveExecutionProfile(unit, { deterministic: profile.acceptance.deterministic, ambiguity: profile.ambiguity,
+    architecture_dependency: profile.architecture_dependency, justification: profile.justification }, { heavyFiles }) };
+}
 
 const ID = UPPER_ID;
 const RISKS = new Set(RISK_LEVELS);
@@ -461,6 +478,9 @@ export async function reviewNewWorkItem(root, { goal, risk: declaredRisk, readSe
   if (kind !== "code" && executionProfile !== undefined) {
     throw new Error("EXECUTION-PROFILE-KIND-MISMATCH: el perfil de ejecución sólo se declara con kind=code");
   }
+  // El peso que el árbol tiene ahora (T1, 22.8.0): lo nuevo del write-set no agranda la unit y lo pesado es una señal del perfil.
+  const planned = await plannedWeight(root, kind === "code" && Array.isArray(codeUnit?.scope?.write_paths) ? codeUnit.scope.write_paths
+    : Array.isArray(writeSet) ? writeSet : []);
   // La unit se valida con la referencia que recibiría ahora; bajo el lock se
   // vuelve a asignar y, si otro work:add se adelantó, se revalida con la suya.
   const build = (ref) => {
@@ -468,7 +488,7 @@ export async function reviewNewWorkItem(root, { goal, risk: declaredRisk, readSe
     // Sin code_unit no hay nada que derivar: validateWorkItem rechaza esa unit
     // con CODE-UNIT-REQUIRED, que es el error que quien la escribe debe ver.
     const profiled = kind === "code" && unit !== undefined && unit !== null
-      ? { execution_profile: deriveExecutionProfile(validateCodeUnit(unit), executionProfile) }
+      ? { execution_profile: deriveExecutionProfile(validateCodeUnit(unit), executionProfile, { heavyFiles: planned.heavy_files }) }
       : {};
     return validateWorkItem({
       $schema: "../schema/work-item.schema.json",
@@ -513,7 +533,7 @@ export async function reviewNewWorkItem(root, { goal, risk: declaredRisk, readSe
   await validatePathScope(root, item, { writing: true });
   // Una unit mal definida arrastra su defecto a todo lo que viene despues: el
   // auditor ejecuta su aceptacion y el gate de auditoria lee su riesgo.
-  const definition = reviewDefinition(item);
+  const definition = reviewDefinition(item, { created: planned.created });
   if (!definition.ok) throw new Error(`UNIT-DEFINITION-INCOMPLETE: ${definition.blocking.join("; ")}`);
   for (const dependency of item.depends_on) {
     if (dependency === item.id) throw new Error("Una unit no puede depender de sí misma");
@@ -797,7 +817,7 @@ export function withDerivedProfile(item, patch) {
  */
 export async function updateWorkItem(root, id, patch, authority = null, { event = "work-update", actor = authority?.agentId ?? null } = {}) {
   const { path, item, initiative_id: initiativeId } = await getWorkItem(root, id);
-  const update = withDerivedProfile(item, patch);
+  const update = await withObservedWeight(root, item, withDerivedProfile(item, patch));
   if (Object.keys(update).some(needsPlanningAuthority)) {
     await requirePlanningAuthority(root, { ...authority, unitId: item.id });
   }

@@ -35,9 +35,18 @@ import { canonicalJson } from "#core/json";
  * conserva la regla de su versión: cambiarla en silencio habría dejado de
  * coincidir con lo derivado y cada unit ya creada dejaría de leerse.
  */
-export const EXECUTION_PROFILE_SCHEMA_VERSION = "1.1.0";
+/**
+ * 1.2.0 (T1, 22.8.0): lo observable incluye el peso. Un archivo del write-set por
+ * encima de `quality.structure.max_file_lines` que la unit planifica cambiar
+ * queda en `scope.heavy_files` con sus líneas al planificar, y es una señal de
+ * control (`heavy-file`): hacer crecer un archivo grande no es rutina. Se guarda
+ * lo medido al planificar para que el perfil siga coincidiendo con lo derivado
+ * aunque el archivo cambie después.
+ */
+export const EXECUTION_PROFILE_SCHEMA_VERSION = "1.2.0";
 export const LEGACY_PROFILE_SCHEMA_VERSION = "1.0.0";
-export const SUPPORTED_PROFILE_VERSIONS = Object.freeze([LEGACY_PROFILE_SCHEMA_VERSION, EXECUTION_PROFILE_SCHEMA_VERSION]);
+const MODULE_PROFILE_SCHEMA_VERSION = "1.1.0";
+export const SUPPORTED_PROFILE_VERSIONS = Object.freeze([LEGACY_PROFILE_SCHEMA_VERSION, MODULE_PROFILE_SCHEMA_VERSION, EXECUTION_PROFILE_SCHEMA_VERSION]);
 export const AMBIGUITY_LEVELS = Object.freeze(["low", "medium", "high"]);
 export const EXECUTION_ROUTES = Object.freeze(["execution", "control"]);
 
@@ -126,7 +135,16 @@ function controlSignals({ scope, acceptance, ambiguity, architecture_dependency:
   if (!acceptance.deterministic) signals.push("acceptance-not-deterministic: el planner no la declara verificable por comando");
   if (ambiguity !== "low") signals.push(`ambiguity-${ambiguity}: la especificación no es inequívoca`);
   if (architecture) signals.push("architecture-dependency: depende de una decisión de arquitectura");
+  for (const file of scope.heavy_files ?? []) signals.push(`heavy-file: ${file.path} ${file.lines} líneas`);
   return signals;
+}
+
+/** Los archivos pesados medidos al planificar, en orden y sólo con ruta y líneas. */
+function normalizeHeavyFiles(files) {
+  if (!Array.isArray(files) || files.some((file) => typeof file?.path !== "string" || !Number.isInteger(file?.lines))) {
+    throw new Error("EXECUTION-PROFILE-INVALID: scope.heavy_files debe ser una lista de { path, lines }");
+  }
+  return files.map(({ path, lines }) => ({ path, lines })).sort((left, right) => left.path.localeCompare(right.path));
 }
 
 const ROUTINE_REASONS = Object.freeze([
@@ -140,7 +158,7 @@ const ROUTINE_REASONS = Object.freeze([
  * Perfil completo de una unit de código: lo observable sale del `code_unit`,
  * lo semántico de lo que declara el planner, y la ruta y sus motivos de ambos.
  */
-export function deriveExecutionProfile(codeUnit, semantic, { version = EXECUTION_PROFILE_SCHEMA_VERSION } = {}) {
+export function deriveExecutionProfile(codeUnit, semantic, { version = EXECUTION_PROFILE_SCHEMA_VERSION, heavyFiles = [] } = {}) {
   if (!SUPPORTED_PROFILE_VERSIONS.includes(version)) {
     throw new Error(`EXECUTION-PROFILE-INVALID: schema_version desconocida ${JSON.stringify(version)}`);
   }
@@ -159,6 +177,7 @@ export function deriveExecutionProfile(codeUnit, semantic, { version = EXECUTION
     // Una unit sólo de pruebas sigue siendo una unit de un módulo, no de ninguno.
     scope = { max_files_changed: codeUnit.scope.max_files_changed,
       modules: unique(product.length ? product : tests), test_modules: product.length ? unique(tests) : [] };
+    if (version === EXECUTION_PROFILE_SCHEMA_VERSION) scope.heavy_files = normalizeHeavyFiles(heavyFiles);
   }
   const profile = {
     schema_version: version,
@@ -190,7 +209,7 @@ export function assertExecutionProfile(profile, codeUnit) {
   const expected = deriveExecutionProfile(codeUnit, {
     deterministic: profile.acceptance?.deterministic, ambiguity: profile.ambiguity,
     architecture_dependency: profile.architecture_dependency, justification: profile.justification,
-  }, { version: profile.schema_version });
+  }, { version: profile.schema_version, heavyFiles: profile.scope?.heavy_files ?? [] });
   if (canonicalJson(expected) !== canonicalJson(profile)) {
     throw new Error("EXECUTION-PROFILE-STALE: execution_profile no coincide con lo que derivan el code_unit y la declaración del planner; "
       + "los valores observables y la ruta no se escriben a mano");

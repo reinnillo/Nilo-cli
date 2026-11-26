@@ -2220,3 +2220,42 @@ test("una entrega commiteada antes de code:run:develop se mide desde la base del
   assert.equal(ronda2.diff.mode, "commit-range", "todo commiteado: la entrega es el rango");
   assert.equal(ronda2.scope_verification.ok, false, "una ruta prohibida commiteada no pasa en vacío");
 });
+
+// T1 (22.8.0): la entrega guarda su peso. Partir un archivo en otros nuevos
+// dentro de la reserva cabe en max_files_changed; hacer crecer uno pesado queda
+// medido como grew_heavy en la entrega y en el historial, sin reprobar.
+test("la entrega guarda su peso: partir no agranda la unit y crecer un archivo pesado queda medido", async (t) => {
+  const data = await fixture("peso"); t.after(data.cleanup);
+  const lineas = (count) => Array.from({ length: count }, (_, index) => `export const v${index} = ${index};`).join("\n") + "\n";
+  await mkdir(join(data.root, "src", "pages"), { recursive: true });
+  await writeFile(join(data.root, "src", "pages", "UsoFotos.mjs"), lineas(450), "utf8");
+  execFileSync("git", ["add", "."], { cwd: data.root }); execFileSync("git", ["commit", "-qm", "pantalla"], { cwd: data.root });
+
+  const crecer = unidad({ id: "PESO-CRECE", scope: { read_paths: ["src/**"], write_paths: ["src/pages/**"], forbidden_paths: [], max_files_changed: 1 } });
+  const inicial = await startPersistedCodeRun({ project: data.root, unit: crecer });
+  await writeFile(join(data.root, "src", "pages", "UsoFotos.mjs"), lineas(760), "utf8");
+  const crecida = await recordDeveloperRound({ project: data.root, id: inicial.unit_id, agentId: "dev-1", response: respuesta(["src/pages/UsoFotos.mjs"]) });
+  const entrega = crecida.rounds[0].developer;
+  assert.deepEqual(entrega.weight, [{ path: "src/pages/UsoFotos.mjs", status: "changed", lines_before: 450, lines_after: 760, grew_heavy: true }]);
+  assert.equal(entrega.scope_verification.ok, true, "crecer no reprueba: es la medida que leen la inspección y structure:check");
+  const historia = await readHistory(data.root, inicial.unit_id);
+  assert.match(JSON.stringify(historia), /peso: src\/pages\/UsoFotos\.mjs creció de 450 a 760 líneas/);
+});
+
+test("una entrega que parte un archivo en cinco nuevos de su reserva cabe en max_files_changed 1", async (t) => {
+  const data = await fixture("partir"); t.after(data.cleanup);
+  await mkdir(join(data.root, "src", "pages"), { recursive: true });
+  await writeFile(join(data.root, "src", "pages", "Lista.mjs"), "export const lista = [];\n".repeat(30), "utf8");
+  execFileSync("git", ["add", "."], { cwd: data.root }); execFileSync("git", ["commit", "-qm", "lista"], { cwd: data.root });
+  const partir = unidad({ id: "PESO-PARTE", scope: { read_paths: ["src/**"], write_paths: ["src/pages/**"], forbidden_paths: [], max_files_changed: 1 } });
+  const inicial = await startPersistedCodeRun({ project: data.root, unit: partir });
+  const partes = ["Cabecera", "Filtros", "Tabla", "Pie", "Estado"].map((name) => `src/pages/${name}.mjs`);
+  const tras = await entregar(data.root, inicial.unit_id, ["src/pages/Lista.mjs", ...partes]);
+  const entrega = tras.rounds[0].developer;
+  assert.equal(entrega.scope_verification.ok, true, JSON.stringify(entrega.scope_verification.violations));
+  assert.deepEqual(entrega.scope_verification.files_created, [...partes].sort());
+  assert.equal(entrega.weight.filter((file) => file.status === "created").length, 5);
+  // El auditor lo vuelve a medir con el mismo peso y no reprueba por alcance.
+  const cerrado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1", checkResults: [aprobado()], runCommand: ejecutorFalso() });
+  assert.equal(cerrado.rounds[0].audit.result, "PASS");
+});

@@ -344,8 +344,8 @@ function reviewScope(scope, errors) {
   const writePaths = pathListAt(value.write_paths, "scope.write_paths", 1, errors);
   const forbiddenPaths = pathListAt(value.forbidden_paths, "scope.forbidden_paths", 0, errors);
   const maximum = value.max_files_changed;
-  if (!Number.isInteger(maximum) || maximum < 1 || maximum > 200) {
-    errors.push("scope.max_files_changed debe ser un entero entre 1 y 200");
+  if (!Number.isInteger(maximum) || maximum < 1 || maximum > MAX_DELIVERY_FILES) {
+    errors.push(`scope.max_files_changed debe ser un entero entre 1 y ${MAX_DELIVERY_FILES}`);
   }
   for (const write of writePaths) {
     if (WHOLE_REPOSITORY.has(normalizeGlob(write))) {
@@ -531,12 +531,20 @@ function changedPathOf(entry) {
  * porque el auditor las emite tal cual y "fuera de alcance" sin ruta no es un
  * diagnóstico.
  */
-export function verifyDiffScope(changedPaths, scope) {
+export function verifyDiffScope(changedPaths, scope, { created = [] } = {}) {
   const paths = [...new Set((changedPaths ?? []).map(changedPathOf).filter(Boolean))];
   const writePaths = scope?.write_paths ?? [];
   const forbiddenPaths = scope?.forbidden_paths ?? [];
   const maximum = scope?.max_files_changed;
   const violations = [];
+  // `max_files_changed` cuenta lo que existía en la base (T1, 22.8.0): partir un
+  // archivo en otros nuevos dentro de la reserva no agranda la unit. Lo nuevo
+  // fuera de ella ya es una violación y sigue contando.
+  const inReservation = (path) => !forbiddenPaths.some((pattern) => pathMatchesPattern(path, pattern))
+    && writePaths.some((pattern) => pathMatchesPattern(path, pattern));
+  const createdSet = new Set((created ?? []).map(changedPathOf).filter(Boolean));
+  const filesCreated = paths.filter((path) => createdSet.has(path) && inReservation(path));
+  const counted = paths.filter((path) => !filesCreated.includes(path));
   for (const path of paths) {
     const forbidden = forbiddenPaths.find((pattern) => pathMatchesPattern(path, pattern));
     // Gana la restricción más grave: una ruta prohibida no se reporta además
@@ -561,13 +569,24 @@ export function verifyDiffScope(changedPaths, scope) {
       });
     }
   }
-  if (Number.isInteger(maximum) && paths.length > maximum) {
+  if (Number.isInteger(maximum) && counted.length > maximum) {
     violations.push({
       kind: "max-files-changed",
-      expected: `como máximo ${maximum} archivos modificados`,
-      observed: `${paths.length} archivos modificados`,
+      expected: `como máximo ${maximum} archivos existentes modificados`,
+      observed: `${counted.length} archivos existentes modificados${filesCreated.length ? ` (y ${filesCreated.length} nuevos dentro de write_paths, que no cuentan)` : ""}`,
+      detail: `rutas observadas: ${counted.join(", ")}`,
+    });
+  } else if (paths.length > MAX_DELIVERY_FILES) {
+    // El tope de toda entrega sigue siendo el de cualquier alcance: los nuevos no lo abren.
+    violations.push({
+      kind: "max-files-changed",
+      expected: `como máximo ${MAX_DELIVERY_FILES} archivos entre modificados y nuevos`,
+      observed: `${counted.length} modificados y ${filesCreated.length} nuevos`,
       detail: `rutas observadas: ${paths.join(", ")}`,
     });
   }
-  return { ok: violations.length === 0, changed_count: paths.length, violations };
+  return { ok: violations.length === 0, changed_count: paths.length, files_created: filesCreated, violations };
 }
+
+/** El tope de archivos de cualquier alcance (`scope.max_files_changed` entre 1 y este), y de una entrega entera. */
+export const MAX_DELIVERY_FILES = 200;

@@ -184,7 +184,10 @@ test("unit con riesgo por debajo del que el alcance exige se reporta no conforme
 
 test("unit con write-set desproporcionado emite advisory pero se crea y es conforme", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  // Crear una unit "low risk" que toca 4 archivos (desproporcionado: límite es 2)
+  // Crear una unit "low risk" que toca 4 archivos existentes (desproporcionado: límite es 2).
+  // Los que la unit crearía no cuentan (T1, 22.8.0): partir no agranda la unit.
+  await mkdir(join(data.root, "src"), { recursive: true });
+  for (const name of ["a", "b", "c", "d"]) await writeFile(join(data.root, "src", `${name}.mjs`), `export const ${name} = 1;\n`);
   const created = await addAuthorizedWorkItem({
     project: data.root,
     id: "OVERSIZE-WRITESET",
