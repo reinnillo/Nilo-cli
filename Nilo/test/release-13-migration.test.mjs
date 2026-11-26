@@ -66,7 +66,7 @@ async function proyecto12(t) {
   }
   const manifestPath = join(root, ".Nilo", "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-  manifest.product.version = "12.2.1";
+  manifest.product = { name: manifest.product.name, version: "12.2.1" }; // como lo escribía 12.x: sin línea
   manifest.managed.push({ path: ".Nilo/schema/quality-plan.schema.json", sha256: "x", kind: "harness" });
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
   return { root, configPath, legacyBytes };
@@ -128,14 +128,14 @@ test("upgrade rechaza un proyecto anterior a 11.0.0, sin escribir nada, y nombra
   const manifestPath = join(root, ".Nilo", "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   for (const version of ["8.1.0", "9.0.0", "10.1.0", undefined]) {
-    await writeFile(manifestPath, `${JSON.stringify({ ...manifest, product: { ...manifest.product, version } }, null, 2)}\n`, "utf8");
+    await writeFile(manifestPath, `${JSON.stringify({ ...manifest, product: { name: manifest.product.name, version } }, null, 2)}\n`, "utf8");
     await assert.rejects(applyUpgrade({ project: root, apply: true }), (error) => {
       assert.match(error.message, new RegExp(`^UPGRADE-FROM-TOO-OLD: el proyecto está en Nilo ${version ?? "anterior a 11\.0\.0"} .*sólo sube desde 11\.0\.0`));
-      assert.match(error.message, /npx -y nilo-cli@12 upgrade --apply/);
+      assert.match(error.message, /tarball 12\.x .*upgrade --apply/);
       return true;
     }, String(version));
     assert.equal(await readFile(configPath, "utf8"), legacyBytes, `${version}: nada se escribe`);
   }
-  await writeFile(manifestPath, `${JSON.stringify({ ...manifest, product: { ...manifest.product, version: "11.0.0" } }, null, 2)}\n`, "utf8");
+  await writeFile(manifestPath, `${JSON.stringify({ ...manifest, product: { name: manifest.product.name, version: "11.0.0" } }, null, 2)}\n`, "utf8");
   assert.equal((await applyUpgrade({ project: root })).applied, false, "desde 11.0.0 sí");
 });

@@ -2,16 +2,18 @@ import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compareReleases } from "#core/release-order";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const RELEASE_NOTES = "docs/release-notes.md";
 const DISTRIBUTABLE_ROOTS = ["assets/", "bin/", "src/", "templates/"];
 const DISTRIBUTABLE_FILES = new Set(["package.json", "package-lock.json"]);
 
-function git(args) {
-  return execFileSync("git", args, { cwd: root, encoding: "utf8", windowsHide: true }).trim();
+function git(args, cwd = root) {
+  return execFileSync("git", args, { cwd, encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
+
+/** Un tag de release: `vX.Y.Z` en la línea antigua y `nilo@X.Y.Z` desde 1.0.22 (L1). */
+const RELEASE_TAG = /^(?:v|nilo@)\d+\.\d+\.\d+$/;
 
 export function needsReleaseDocumentation(paths) {
   return paths.some((path) => DISTRIBUTABLE_FILES.has(path) || DISTRIBUTABLE_ROOTS.some((rootPath) => path.startsWith(rootPath)));
@@ -25,12 +27,21 @@ export function verifyReleaseDocumentation({ changedPaths, releaseNotes, version
   return { ok: true, required: true };
 }
 
-function previousReleaseTag() {
-  const tags = git(["tag", "--merged", "HEAD"])
-    .split(/\r?\n/).filter((tag) => /^v\d+\.\d+\.\d+$/.test(tag));
-  if (!tags.length) throw new Error("RELEASE_DOCUMENTATION_BASE_MISSING: no hay tag semver previo");
-  const release = (tag) => ({ version: tag.slice(1) });
-  return tags.sort((a, b) => compareReleases(release(b), release(a)))[0];
+/**
+ * La release anterior es el tag de release más cercano en la historia de HEAD (L1,
+ * 1.0.22), no el de número más alto: con la línea nueva, `v22.8.0` tiene un número
+ * mayor que `nilo@1.0.22` y es anterior. Así vale dentro de una línea y en el salto.
+ */
+export function previousReleaseTag(cwd = root) {
+  const missing = (detail) => new Error(`RELEASE_DOCUMENTATION_BASE_MISSING: no hay tag de release previo (vX.Y.Z o nilo@X.Y.Z): ${detail}`);
+  let tag;
+  try {
+    tag = git(["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "--match", "nilo@[0-9]*", "HEAD"], cwd);
+  } catch (error) {
+    throw missing(String(error.stderr ?? error.message).trim());
+  }
+  if (!RELEASE_TAG.test(tag)) throw missing(`el más cercano, ${tag}, no es X.Y.Z`);
+  return tag;
 }
 
 export async function verifyReleaseDocumentationForHead() {

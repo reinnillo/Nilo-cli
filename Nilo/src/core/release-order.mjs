@@ -4,39 +4,51 @@
  * que otra, en vez de comparar números cada uno a su manera.
  *
  * Una release es `{ version, line }`: `version` es `X.Y.Z` y `line` nombra la línea
- * de numeración a la que pertenece; falta en las de la línea actual.
+ * de numeración a la que pertenece. Las releases de antes de 1.0.22 (1.x a 22.x) no
+ * tienen línea y van antes que cualquiera de la línea "1" (L1, 1.0.22); dentro de
+ * cada línea el orden es semver. La línea sale del campo, nunca del número: 1.0.22
+ * sin línea es de la línea antigua.
  */
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/;
+const LINE = /^[1-9]\d*$/;
 
 function versionParts(version) {
   const match = SEMVER.exec(String(version ?? ""));
   return match ? match.slice(1, 4).map((part) => Number.parseInt(part, 10)) : null;
 }
 
-/** Las partes de una release, o null si su versión es ilegible. */
+/** La línea primero (0 si no tiene) y luego las partes; null si la versión o la línea son ilegibles. */
 function releaseKey(release) {
-  return versionParts(release?.version);
+  const parts = versionParts(release?.version);
+  const line = release?.line ?? null;
+  if (!parts || (line !== null && !LINE.test(String(line)))) return null;
+  return [line === null ? 0 : Number.parseInt(line, 10), ...parts];
 }
 
-function compareParts(left, right) {
-  for (let index = 0; index < 3; index += 1) if (left[index] !== right[index]) return left[index] > right[index] ? 1 : -1;
+function compareKeys(left, right) {
+  for (let index = 0; index < left.length; index += 1) if (left[index] !== right[index]) return left[index] > right[index] ? 1 : -1;
   return 0;
 }
 
 /**
  * Negativo si `a` va antes que `b`, positivo si va después y 0 si son la misma.
- * Una versión ilegible va antes que cualquier legible.
+ * Una release ilegible va antes que cualquier legible.
  */
 export function compareReleases(a, b) {
   const left = releaseKey(a); const right = releaseKey(b);
   if (!left || !right) return (left ? 1 : 0) - (right ? 1 : 0);
-  return compareParts(left, right);
+  return compareKeys(left, right);
 }
 
-/** Si `release` es `minimum` o posterior; una versión ilegible no alcanza ningún mínimo. */
+/** Si `release` es `minimum` o posterior; una release ilegible no alcanza ningún mínimo. */
 export function releaseAtLeast(release, minimum) {
   if (!releaseKey(minimum)) throw new Error(`RELEASE-ORDER-MINIMUM: ${minimum?.version} no es una versión X.Y.Z`);
   if (!releaseKey(release)) return false;
   return compareReleases(release, minimum) >= 0;
+}
+
+/** La release que dice el `product` de un manifest (`version` y `release_line`). */
+export function releaseOfProduct(product) {
+  return { version: product?.version ?? null, line: product?.release_line ?? null };
 }

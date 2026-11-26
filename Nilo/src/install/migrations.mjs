@@ -5,8 +5,8 @@ import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, isDerivedView, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { renderRolePrompt, harnessSchemas, renderTemplate } from "#install/templates";
 import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
-import { PRODUCT_NAME, VERSION } from "#core/version";
-import { releaseAtLeast } from "#core/release-order";
+import { VERSION, installedProduct } from "#core/version";
+import { releaseAtLeast, releaseOfProduct } from "#core/release-order";
 import { isGeneratedProfile, ownershipDocument, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
 import { archiveDoneWork, buildInitiativesWorkspace, inspectInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "#work/work-plan";
 import { migrateHistoryEvents } from "#work/history";
@@ -406,7 +406,7 @@ async function buildManifest(root, targets, retirements = []) {
   const path = join(root, ".Nilo", "manifest.json");
   const manifest = (await exists(path)) ? await readJson(path) : { schema_version: "2.0.0", product: {}, installed_at: new Date().toISOString(), docs_root: ".Nilo/docs", managed: [] };
   manifest.schema_version = "2.0.0";
-  manifest.product = { name: PRODUCT_NAME, version: VERSION };
+  manifest.product = installedProduct();
   const retired = new Set(retirements.filter((entry) => entry.root === root).map((entry) => entry.relative_path));
   // Una vista derivada (`DERIVED_VIEW_PATHS`, la misma lista que usa `init`)
   // no esta gestionada: se regenera del arbol, asi que fijar su sha256 en el
@@ -433,15 +433,16 @@ export const UPGRADE_FROM = "11.0.0";
 
 /**
  * Un proyecto anterior a 11.0.0 no se sube de un salto (13.0.0, M2): sus formatos
- * los convertían migraciones que ya no están. Se dice la versión intermedia, que
- * sí los convierte. Sin versión en el manifest, el proyecto es anterior.
+ * los convertían migraciones que ya no están, y la 12.x que sí los convierte no está
+ * en npm (1.0.22): la tiene en tarball quien le dio Nilo. Sin versión en el manifest,
+ * el proyecto es anterior. La release instalada se lee con su línea (L1, 1.0.22).
  */
 async function assertUpgradableVersion(project) {
   const manifest = await readJson(join(project, ".Nilo", "manifest.json")).catch(() => null);
-  const version = manifest?.product?.version ?? null;
-  if (releaseAtLeast({ version }, { version: UPGRADE_FROM })) return version;
-  throw new Error(`UPGRADE-FROM-TOO-OLD: el proyecto está en Nilo ${version ?? "anterior a 11.0.0"} y ${VERSION} sólo sube desde ${UPGRADE_FROM}. `
-    + "Súbelo primero a 12.x (npx -y nilo-cli@12 upgrade --apply --project RUTA) y después con esta versión");
+  const installed = releaseOfProduct(manifest?.product);
+  if (releaseAtLeast(installed, { version: UPGRADE_FROM })) return installed;
+  throw new Error(`UPGRADE-FROM-TOO-OLD: el proyecto está en Nilo ${installed.version ?? "anterior a 11.0.0"} y ${VERSION} sólo sube desde ${UPGRADE_FROM}. `
+    + "Súbelo primero con el tarball 12.x que te dio quien te entregó Nilo (npx -y ./nilo-cli-12.x.y.tgz upgrade --apply --project RUTA) y después con esta versión");
 }
 
 /**
@@ -466,7 +467,7 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
   const root = await resolveProject(project);
   const configPath = join(root, ".Nilo", "config.json");
   await assertEcosystemRoot(root, await readJson(configPath).catch(() => null));
-  const installedVersion = await assertUpgradableVersion(root);
+  const installedRelease = await assertUpgradableVersion(root);
   const config = await readJson(configPath);
   const scm = await scmMigration(root, config);
   const { targets, configReport } = await buildTargets(root, config, scm);
@@ -504,7 +505,7 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
   const configBytes = config.schema_version === CANONICAL_CONFIG.version ? null : await readFile(configPath);
   const legacy13 = [];
   {
-    const archive = await release13Archive(root, { configBytes, preserveRuntimeContext: releaseAtLeast({ version: installedVersion }, { version: "13.0.0" }) });
+    const archive = await release13Archive(root, { configBytes, preserveRuntimeContext: releaseAtLeast(installedRelease, { version: "13.0.0" }) });
     for (const entry of archive.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
     legacy13.push({ label: "project", root, configBytes, ...archive });
   }

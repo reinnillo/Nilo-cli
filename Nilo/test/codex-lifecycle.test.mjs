@@ -79,7 +79,7 @@ test("upgrade desde 12 archiva el contexto retirado y conserva la identidad de l
   await applyInstallPlan(await buildInstallPlan({ project: root, scm: "none" }));
   const manifestPath = join(root, ".Nilo", "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-  manifest.product.version = "12.2.1";
+  manifest.product = { name: manifest.product.name, version: "12.2.1" }; // como lo escribía 12.x: sin línea
   await writeFile(manifestPath, JSON.stringify(manifest));
   const directory = join(root, ".Nilo", "runtime", "context");
   await mkdir(directory, { recursive: true });

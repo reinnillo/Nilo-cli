@@ -6,7 +6,7 @@ import { renderRolePrompt, harnessSchemas, renderTemplate } from "#install/templ
 import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
 import { sha256 } from "#core/json";
 import { isDerivedView } from "#core/paths";
-import { PRODUCT_NAME, VERSION } from "#core/version";
+import { PRODUCT_NAME, installedProduct } from "#core/version";
 import { DEFAULT_MODEL_PROFILE, ownershipDocument, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
 import { runProbe } from "#knowledge/probes";
 import { projectProfileTemplate } from "#governance/owner-profile";
@@ -340,7 +340,7 @@ export async function buildInstallPlan({
       relativePath: repoPath(root, manifestPath),
       content: json({
         schema_version: "1.0.0",
-        product: { name: PRODUCT_NAME, version: VERSION },
+        product: installedProduct(),
         installed_at: `${date}T00:00:00.000Z`,
         docs_root: docsRoot,
         managed,

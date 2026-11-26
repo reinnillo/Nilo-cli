@@ -74,17 +74,14 @@ test("el verificador usa el mismo árbol preparado para rutas, versión y notas"
   try {
     await mkdir(join(project, "src/validation"), { recursive: true });
     await mkdir(join(project, "docs"), { recursive: true });
-    await mkdir(join(project, "src/core"), { recursive: true });
     await copyFile(join(root, "src/validation/release-documentation.mjs"), join(project, "src/validation/release-documentation.mjs"));
-    await copyFile(join(root, "src/core/release-order.mjs"), join(project, "src/core/release-order.mjs"));
-    const manifest = (version) => JSON.stringify({ version, type: "module", imports: { "#*": "./src/*.mjs" } });
-    await writeFile(join(project, "package.json"), manifest("1.0.0"));
+    await writeFile(join(project, "package.json"), JSON.stringify({ version: "1.0.0" }));
     await writeFile(join(project, "docs/release-notes.md"), "## 1.0.0\n");
     git("init", "-q"); git("config", "user.email", "test@example.invalid"); git("config", "user.name", "Test");
     git("add", "."); git("commit", "-qm", "base"); git("tag", "v1.0.0");
     await writeFile(join(project, "src/change.mjs"), "export {};\n");
     git("add", "."); git("commit", "-qm", "code");
-    await writeFile(join(project, "package.json"), manifest("1.1.0"));
+    await writeFile(join(project, "package.json"), JSON.stringify({ version: "1.1.0" }));
     assert.notEqual(verify().status, 0, "sin notas actualizadas debe fallar");
     await writeFile(join(project, "docs/release-notes.md"), "## 1.1.0\n");
     assert.equal(verify().status, 0, "notas sin preparar deben contar");
