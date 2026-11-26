@@ -1,5 +1,43 @@
 # Notas de release
 
+## 22.8.0
+
+El código del flujo respeta la arquitectura que elige el propietario y se reorganiza en vez de acumularse, y Codex
+trabaja la unit con las mismas garantías que un subagente.
+
+- **La arquitectura que eliges, absoluta.** Cada app (cada directorio con su manifiesto) y el ecosistema pueden tener
+  un contrato en `.Nilo/architecture/` que sólo escribe tu respuesta. La exploración detecta cómo está organizada cada
+  app y `nilo architecture:propose` te la pregunta con alternativas reales, la recomendada primero y «Fijar la actual»
+  siempre. `nilo architecture:apply` deja el contrato y, si la arquitectura tiene herramienta, su unit de adopción
+  (una reorganización que instala la comprobación y registra lo existente como deuda que sólo encoge). Desde ahí,
+  `work:add` y `work:update` rechazan un archivo nuevo fuera de su lugar (`WORK-ARCHITECTURE-PLACEMENT`) o sobre lo que
+  protege (`WORK-ARCHITECTURE-PROTECTED`), la aceptación de cada bloque corre el `check` de la app y una violación nueva
+  reprueba sea cual sea el riesgo (`ARCHITECTURE-CHECK-FAILED`), y el gate de escritura deniega lo protegido.
+  Cambiarlo es otra respuesta tuya (`architecture:propose --change`), que abre una initiative de migración aparte.
+  `nilo architecture:show` dice qué tiene cada app. Guía `architecture`.
+- **Reorganizar, no acumular.** La talla de una unit cuenta lo que pesa lo que toca: `max_files_changed` cuenta los
+  archivos existentes que cambia, los nuevos de su reserva van aparte (`files_created`) y hacer crecer un archivo
+  grande es la señal `heavy-file`; la entrega lleva `weight` por archivo. `nilo inspect` abre, sin modelo, los archivos
+  que acumulan como hallazgo de estructura, y una unit `change` sobre uno de ellos depende antes de su reorganización
+  o lleva `structure_decision` con el motivo (`WORK-HOTSPOT-UNADDRESSED`). `code_unit.intent: "refactor"` es una
+  reorganización: su aceptación pasa en la base y en el candidato (`REFACTOR-BASE-RED`). `nilo structure:check` es un
+  límite de tamaño con trinquete (`quality.structure`), que la pregunta «Tamaño» registra como validación `lint`.
+- **Codex ejecuta developer y explorer.** Nilo observa, sin escribirla, si confiaste el proyecto en Codex y aprobaste
+  sus hooks en `/hooks` (`external:list`, `nilo doctor` en `codex-hooks`); sin eso, el rol va al subagente con el
+  remedio. La protección del run de un rol es una sola política para todos los proveedores: en Codex, el gate de
+  escritura y la guarda de Git van en su `PreToolUse` (`apply_patch` y `Bash`; en un run de rol, `git add`, `commit` y
+  `push` se deniegan), y agente, claim y delegación salen del entorno del run. Contrastado con `codex exec` 0.159.0.
+- **Tu aislamiento.** El run del rol corre en la raíz con el aislamiento que configuraste en tu CLI, y su límite son los
+  hooks de Nilo: puede correr la suite y levantar un servidor local. `external.confinement: "restricted"` vuelve al
+  sandbox de la CLI con la red local. La delegación y `doctor` (`role-run-confinement`) dicen cuál tiene.
+- **Una unit de código no va a `out/`.** `external:run --write --id` de una unit de código se niega
+  (`EXTERNAL-RUN-NOT-FOR-CODE`) y lleva a `delegation:add`; el insumo de una capacidad (una imagen) sigue por su run.
+- **Correcciones.** Un run de rol cuenta una sola vez en la admisión, también en el instante entre escribirse su run y
+  confirmarse su delegación. `init` y `upgrade` instalan los schemas de una sola lista: un proyecto actualizado recibe
+  el del contrato de arquitectura (y `current.schema.json`, que `upgrade` no reponía).
+- **Al actualizar.** `upgrade --apply` instala el `PreToolUse` de protección en `.codex/hooks.json`; Codex te pedirá
+  aprobarlo en `/hooks`. Sin contrato, cada app trabaja como hasta ahora y `next` propone la pregunta de arquitectura.
+
 ## 22.7.0
 
 La autonomía se propone y se instala sola, con un horario diario en la zona del propietario, que sólo mira el estado y
