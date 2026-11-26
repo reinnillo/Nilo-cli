@@ -83,6 +83,7 @@ import { refreshObservations } from "#agents/role-executor";
 import { ROLE_EXECUTOR_ROLES } from "#agents/roles";
 import { answerAutonomyOffer } from "#autonomy/offer";
 import { applyArchitecture, proposeArchitecture, showArchitecture } from "#work/architecture-gate";
+import { structureCheck } from "#quality/structure";
 import { join, resolve } from "node:path";
 
 const help = `Nilo ${VERSION}
@@ -535,6 +536,12 @@ Uso:
     (unit desde low, integration desde high).
   nilo quality:validation:remove --id ID --apply
   nilo quality:doctor [--project PATH]
+  nilo structure:check [--base REF] [--project PATH]
+    Limite de tamano con trinquete, sin modelo: falla (exit 1) si un archivo por encima de quality.structure.max_file_lines
+    (400 por defecto) crecio respecto a --base (HEAD por defecto) o nace por encima. Con adoption.enforce_existing_debt
+    true, tambien por los que ya estaban por encima. Excluye lo ignorado, los bloqueos de dependencias y
+    quality.structure.exclude. Va como validacion lint del proyecto (la propone architecture:propose) y corre sin
+    instalacion en el arbol del bloque.
   nilo architecture:show [--app DIR] [--project PATH]
     La arquitectura que eligio el propietario: de cada app (su directorio, la de un manifiesto) y del ecosistema, y
     que apps no tienen contrato. Con --app, el contrato entero de esa app y sus versiones anteriores.
@@ -784,7 +791,9 @@ const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on", "autonomy:setup"]);
 const INSTALLING = new Set(["init", "mount"]);
 const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "owner:show", "owner:set", "git:credential",
   "git:identity:guard", "upgrade:verify", "autonomy:status", "autonomy:on", "autonomy:off", "wake:runs", "wake", "wake:probe-beat",
-  "hub:init", "hub:join", "hub:sync", "hub:show", "hub:report"]);
+  "hub:init", "hub:join", "hub:sync", "hub:show", "hub:report",
+  // Corre como validación en el árbol aislado de un bloque, que no es una instalación (E1, 22.8.0).
+  "structure:check"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
 
 async function commandProject(command, project) {
@@ -1024,6 +1033,7 @@ function parseArgs(args) {
     else if (arg === "--deliverable") options.deliverable = args[++index];
     else if (arg === "--code-unit") options.codeUnitPath = args[++index];
     else if (arg === "--app") options.app = args[++index];
+    else if (arg === "--base") options.base = args[++index];
     else if (arg === "--contract") options.contractPath = args[++index];
     else if (arg === "--title") options.title = args[++index];
     else if (arg === "--id") options.id = args[++index];
@@ -1764,6 +1774,13 @@ export async function runCli(args) {
 
 
   if (command === "quality:validation:list") { printJson(await listQualityValidations(options.project)); return; }
+  if (command === "structure:check") {
+    // Sin exigir instalación: en el árbol aislado de un bloque no hay .Nilo/ (E1, 22.8.0).
+    const report = await structureCheck(resolve(options.project ?? "."), { base: options.base ?? "HEAD" });
+    printJson(report);
+    if (!report.ok) process.exitCode = 1;
+    return;
+  }
   if (command === "architecture:show") { printJson(await showArchitecture({ project: options.project, app: options.app ?? null, change: Boolean(options.change) })); return; }
   if (command === "architecture:propose") { printJson(await proposeArchitecture({ project: options.project, sessionId: options.sessionId, app: options.app ?? null, change: Boolean(options.change) })); return; }
   if (command === "architecture:apply") { printJson(await applyArchitecture({ project: options.project, sessionId: options.sessionId })); return; }

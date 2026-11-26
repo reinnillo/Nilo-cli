@@ -75,7 +75,7 @@ test("architecture:propose pregunta por cada app y por el ecosistema en palabras
   const sessionId = await planningSession(root);
   assert.deepEqual((await architectureQuestionDue(root)).apps, ["api", "web"]);
   const result = await proposeArchitecture({ project: root, sessionId });
-  assert.deepEqual(result.asked.map((entry) => entry.key), ["architecture:api", "architecture:web", "architecture:ecosystem"]);
+  assert.deepEqual(result.asked.map((entry) => entry.key), ["architecture:api", "architecture:web", "architecture:ecosystem", "structure:check"]);
   const gate = await readHumanGate(root, PROJECT_GATE);
   const web = gate.questions.find((question) => question.key === "architecture:web");
   assert.deepEqual(web.options.map((option) => option.label), ["Bulletproof React", "Feature-Sliced Design", "Fijar la actual"]);

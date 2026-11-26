@@ -42,16 +42,27 @@ function workingLines(root, path) {
  * `[{ path, lines }]` de `paths` en el árbol de trabajo: sin lo que el proyecto
  * ignora, sin lo que no existe y sin binarios, que no tienen líneas que pesen.
  */
-export function fileWeight(root, paths, { scm = scmFor(root) } = {}) {
+export function fileWeight(root, paths, { scm = scmFor(root), filtered = false } = {}) {
   const weights = [];
-  // Sin repositorio todavía (un proyecto git antes de `git init`) no hay nada ignorado que apartar.
-  const versioned = scm.available();
+  // Sin repositorio todavía (un proyecto git antes de `git init`) no hay nada ignorado que apartar; `filtered` dice que
+  // quien llama ya los apartó (`versionedFiles`), sin preguntar a git por cada uno.
+  const versioned = !filtered && scm.available();
   for (const path of [...new Set(paths)].sort()) {
     if (versioned && scm.isIgnored(path)) continue;
     const lines = workingLines(root, path);
     if (lines !== null) weights.push({ path, lines });
   }
   return weights;
+}
+
+/**
+ * Los archivos del proyecto que no ignora: con git, lo versionado y lo nuevo sin
+ * ignorar (dos llamadas, no una por archivo); sin git, el árbol del proyecto
+ * menos lo que la instantánea no guarda.
+ */
+export function versionedFiles(root, { scm = scmFor(root), tree = () => [] } = {}) {
+  if (scm.name === "git") return scm.available() ? [...new Set([...scm.trackedPaths(), ...scm.untrackedPaths()])].sort() : tree();
+  return tree().filter((path) => !scm.isIgnored(path));
 }
 
 /**

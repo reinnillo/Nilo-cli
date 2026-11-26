@@ -1,4 +1,7 @@
-import { resolveProject } from "#core/paths";
+import { harnessPaths, resolveProject } from "#core/paths";
+import { readJson } from "#core/json";
+import { readStructureSettings } from "#quality/structure";
+import { addQualityValidation } from "#quality/quality-validations";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { PROJECT_GATE, addQuestions, readHumanGate } from "#work/human-gate";
 import { ORCHESTRATOR_ACTOR, creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
@@ -18,6 +21,27 @@ import { ARCHITECTURES, ECOSYSTEM_CONTRACT, appKey, composeContract, composeEcos
 
 /** La clave de la pregunta de arquitectura de una app o del ecosistema; `change` es la de cambiarla (A6). */
 export const architectureQuestionKey = (directory, { change = false } = {}) => `${change ? "architecture-change" : "architecture"}:${directory === ECOSYSTEM_CONTRACT ? ECOSYSTEM_CONTRACT : appKey(directory)}`;
+
+/** El límite de tamaño con trinquete como validación del proyecto (E1, 22.8.0): su pregunta, su respuesta y la validación. */
+export const STRUCTURE_QUESTION_KEY = "structure:check";
+export const STRUCTURE_YES = "Que no crezcan";
+export const STRUCTURE_VALIDATION = Object.freeze({ id: "structure", category: "lint", scope: ".", command: "nilo structure:check" });
+
+/** La validación de tamaño, si el proyecto ya la tiene (por su comando: el id lo pudo elegir otro). */
+async function structureValidation(root) {
+  const config = await readJson(harnessPaths(root).config).catch(() => null);
+  return (config?.quality?.validations ?? []).find((entry) => entry.command === STRUCTURE_VALIDATION.command) ?? null;
+}
+
+/** La pregunta del límite de tamaño, en palabras del propietario. */
+export function structureQuestion(maxLines) {
+  return { key: STRUCTURE_QUESTION_KEY, kind: "decision", header: "Tamaño", retains: false, needed_before: "work",
+    question: `¿Quieres que Nilo impida que los archivos de más de ${maxLines} líneas sigan creciendo, en todas las apps?`,
+    options: [
+      { label: STRUCTURE_YES, description: `Una tarea que hace crecer un archivo de más de ${maxLines} líneas, o crea uno así, no se acepta. Lo que ya es grande queda como está y sólo puede bajar.` },
+      { label: "No por ahora", description: "Nilo sigue midiendo el tamaño y avisando de lo que crece, sin rechazar ninguna tarea por eso." },
+    ], recommended: STRUCTURE_YES };
+}
 
 /** La opción de una pregunta de cambio (A6) que conserva la arquitectura elegida. */
 export const KEEP_CURRENT = "Mantener la elegida";
@@ -59,6 +83,12 @@ export async function applyArchitecture({ project = ".", sessionId, env = proces
   const answered = gate.questions.filter((question) => /^architecture(?:-change)?:/.test(question.key ?? "") && question.answer);
   const applied = [];
   const skipped = [];
+  // El límite de tamaño que aceptó el propietario (E1): una validación lint del proyecto, una vez.
+  const structure = gate.questions.find((question) => question.key === STRUCTURE_QUESTION_KEY && question.answer?.choice === STRUCTURE_YES);
+  if (structure && !(await structureValidation(root))) {
+    await addQualityValidation({ project: root, ...STRUCTURE_VALIDATION, apply: true });
+    applied.push({ question: structure.id, scope: "structure", validation: STRUCTURE_VALIDATION.id });
+  }
   for (const question of answered) {
     const target = targetOf(root, question.key);
     const current = target?.scope === "ecosystem" ? await readArchitectureContract(root, ECOSYSTEM_CONTRACT)
@@ -278,6 +308,10 @@ export async function proposeArchitecture({ project = ".", sessionId, app = null
   const crossings = apps.length > 1 && !change ? ecosystemCrossings(root) : [];
   if (app === null && apps.length > 1 && !(await readArchitectureContract(root, ECOSYSTEM_CONTRACT)) && !pending.has(architectureQuestionKey(ECOSYSTEM_CONTRACT))) {
     questions.push(ecosystemQuestion(apps, crossings));
+  }
+  // El límite de tamaño, en el mismo lote (E1): vale para toda app, con o sin contrato. Se pregunta una vez.
+  if (!change && app === null && apps.length && !(await structureValidation(root)) && !gate.questions.some((question) => question.key === STRUCTURE_QUESTION_KEY)) {
+    questions.push(structureQuestion((await readStructureSettings(root)).max_file_lines));
   }
   const written = questions.length ? await addQuestions(root, PROJECT_GATE, questions,
     { source: "nilo", openedBy: { role: "orchestrator", agent_id: ORCHESTRATOR_ACTOR, session_id: session.session_id } }) : null;
