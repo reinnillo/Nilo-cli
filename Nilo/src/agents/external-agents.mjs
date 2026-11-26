@@ -645,7 +645,7 @@ async function runUnit(root, { id, named, provider }) {
     throw new Error(`EXTERNAL-CAPABILITY-MISSING: ${id} necesita ${need.capability} y ${EXTERNAL_AGENTS[provider].name} no la tiene; `
       + `la tienen ${providersWith(need.capability).map((entry) => EXTERNAL_AGENTS[entry].name).join(", ")}`);
   }
-  return { id: item.id, goal: item.goal, initiative, need };
+  return { id: item.id, goal: item.goal, initiative, need, kind: item.kind ?? null };
 }
 
 /** Los finales de un run que se cortó a medio trabajo: los que se reanudan desde la sesión del proveedor (K4, 21.3.0). */
@@ -705,6 +705,13 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
     throw new Error(`EXTERNAL-OWN-PROVIDER: la sesión ${sessionId} es de ${agent.name}; sus agentes son tus subagentes: delégalos con nilo delegation:add`);
   }
   const unit = id === undefined ? null : await runUnit(root, { id, named, provider });
+  // Una unit de código no se trabaja con un run de capacidad (K4, 22.8.0): su código lo escribe su rol en su reserva, no
+  // una propuesta en out/ que otro aplica después sobre código que ya cambió. El insumo de una capacidad declarada sí.
+  if (unit?.kind === "code" && write && !(unit.need && capabilityAccess(unit.need.capability) === "write")) {
+    throw new Error(`EXTERNAL-RUN-NOT-FOR-CODE: ${unit.id} es una unit de código: su código no se escribe en el out/ de un run de capacidad. `
+      + `Delega su rol (nilo delegation:add --session-id ${sessionId} --id ${unit.id} --role developer --agent-id ID --objective TEXT): `
+      + "el ejecutor del rol elige la otra CLI si puede trabajarla con la protección de Nilo, o el subagente de la sesión");
+  }
   const initiative = unit?.initiative ?? named;
   if (typeof initiative !== "string") throw new Error("EXTERNAL-INITIATIVE-REQUIRED: --initiative es la initiative cuyo trabajo pide la tarea (o --id, la unit que lo necesita); el permiso vale sólo en ella");
   const scope = await sessionInitiative(root, session);

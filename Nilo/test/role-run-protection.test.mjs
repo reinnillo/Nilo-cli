@@ -10,7 +10,7 @@ import { externalConfigProblems, externalSettings, roleConfinement } from "#agen
 import { hooksFor, providerGuarantees } from "#agents/hooks";
 import { guardGitIdentity } from "#install/git-identity";
 import { EXTERNAL_ENV, ROLE_AGENT_ENV } from "#agents/roles";
-import { UNIT, proyecto } from "./support/code-cycle.mjs";
+import { CODE_UNIT, UNIT, proyecto } from "./support/code-cycle.mjs";
 
 // K1–K4 (22.8.0): la otra CLI trabaja la unit con las mismas garantías que un subagente.
 
@@ -171,4 +171,31 @@ test("K3: el run de rol de Codex corre sin --sandbox fijo (el aislamiento del pr
   assert.match(check.detail, /corre con cli-sandbox: el proyecto pide external.confinement restricted/);
   // El run de capacidad (--write en out/) conserva su sandbox.
   assert.equal(EXTERNAL_AGENTS.codex.access.write.sandbox, "workspace-write");
+});
+
+// K4: una unit de código no se trabaja con un run de capacidad.
+test("K4: external:run --write ligado a una unit de código se niega y lleva al run del rol", async (t) => {
+  const { runExternalAgent } = await import("#agents/external-agents");
+  const { startAgentSession } = await import("#agents/agents");
+  const parent = await mkdtemp(join(tmpdir(), "nilo-not-for-code-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "codigo");
+  const session = await startAgentSession({ project: root, provider: "claude", sessionId: "s-k4", workItemId: UNIT });
+  await assert.rejects(runExternalAgent({ project: root, sessionId: session.session_id, id: UNIT, provider: "codex", write: true, task: "Implementa la unit" }),
+    /EXTERNAL-RUN-NOT-FOR-CODE: UNIT-DONE es una unit de código: .*nilo delegation:add --session-id s-k4 --id UNIT-DONE --role developer/);
+  assert.ok(CODE_UNIT);
+
+  // Lo que no se niega: leer para una unit de código, el insumo de su capacidad declarada, una unit general y un encargo suelto.
+  // Sin la CLI en el PATH, cada uno sigue hasta el error siguiente: ninguno es EXTERNAL-RUN-NOT-FOR-CODE.
+  const { addAuthorizedWorkItem } = await import("./support/planning.mjs");
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-IMAGEN", goal: "Unit de código que necesita su imagen de portada", risk: "medium",
+    readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["La portada tiene su imagen"], tests: ["node --version"],
+    kind: "code", codeUnit: CODE_UNIT, assignedRole: "developer", needsExternal: { capability: "image-generation", required: true, purpose: "La imagen de portada de la pantalla" } });
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-GENERAL", goal: "Unit general que redacta un informe", risk: "low",
+    readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"], kind: "general" });
+  const noCli = { ...process.env, PATH: "", Path: "" };
+  for (const extra of [{ id: UNIT, write: false }, { id: "UNIT-IMAGEN", write: true }, { id: "UNIT-GENERAL", write: true }, { initiative: "fixture", write: true }]) {
+    await assert.rejects(runExternalAgent({ project: root, sessionId: session.session_id, provider: "codex", task: "Genera el insumo que pide la unit", env: noCli, ...extra }),
+      (error) => !/EXTERNAL-RUN-NOT-FOR-CODE/.test(error.message), JSON.stringify(extra));
+  }
 });
