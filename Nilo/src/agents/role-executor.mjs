@@ -41,6 +41,12 @@ async function unavailability(root, provider, { initiative, now }) {
   if (!fresh(state, now)) return { code: "observation-stale", why: `${agent.name} no tiene una observación vigente (de menos de 24 h): se observa al delegar o con nilo doctor` };
   if (!state.installed) return { code: "not-installed", why: `${agent.name} no está instalada: ${state.missing?.reason ?? "no respondió"}` };
   if (state.logged_in === false) return { code: "logged-out", why: `la sesión de la cuenta de ${agent.name} no está iniciada (${agent.auth?.login ?? "inicia sesión"})` };
+  // Una CLI que sólo corre los hooks de Nilo con la confianza del propietario (K1, 22.8.0): sin `trusted` observado, su
+  // protección no correría, y el rol no va a ella. Nilo no escribe esa confianza: el remedio es del propietario.
+  if (agent.roleRuns.hookTrust && state.hooks !== "trusted") {
+    return { code: "hooks-untrusted", why: `${agent.name} no correrá los hooks de Nilo en este proyecto: ${state.hooks_trust?.why ?? "su confianza no está observada"}; `
+      + (state.hooks_trust?.remedy ?? "confía el proyecto y aprueba los hooks de Nilo en la CLI, una vez y por el propietario") };
+  }
   if (state.confinement?.write === "unavailable") return { code: "confinement-down", why: `el aislamiento de ${agent.name} no arrancó en esta máquina` };
   const pause = await providerPause(root, provider, { now });
   if (pause) return { code: "paused", until: pause.until ?? null, why: `${agent.name} está en pausa: ${describePause(agent, pause)}` };

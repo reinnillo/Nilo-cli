@@ -11,6 +11,7 @@ import { agentPaths, sessionInitiative } from "#agents/delegation-store";
 import { HEARTBEAT_MS, externalRunDirectory, externalRunPath, externalRunsDirectory, externalRunSummary, listExternalRuns, markStaleRuns, newExternalRunId, producedFiles, readExternalRun, undelivered, writeExternalRun } from "#agents/external-runs";
 import { awaitingFix, confinementRemedy, diagnoseConfinement, systemHost } from "#agents/external-confinement";
 import { EXTERNAL_ENV, EXTERNAL_MARKER, ROLE_AGENT_ENV } from "#agents/roles";
+import { observeHookTrust } from "#agents/hook-trust";
 import { EXTERNAL_CAPABILITIES, capabilityAccess } from "#agents/external-capabilities";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
 import { describePause, liftAuthPause, providerAccount, providerPause, recordProviderEnding, recordProviderPresence } from "#agents/external-providers";
@@ -118,7 +119,8 @@ export const EXTERNAL_AGENTS = Object.freeze({
     // No ejecuta roles (E1, 22.5.0): Nilo no instala en Codex los hooks de gate, guarda de Git, claim y credenciales
     // (su PreToolUse 0.159.0 sólo deniega: no completa credenciales), y `codex exec` 0.159.0 no corrió los hooks de un
     // proyecto sin confianza (contrastado el 2026-11-24). Sin esa protección contrastada, la reserva no valdría.
-    roleRuns: Object.freeze({ verified: null, protection: Object.freeze([]),
+    // Codex sólo corre los hooks de un proyecto de confianza con ellos aprobados: `hookTrust` pide observarlo (K1, 22.8.0).
+    roleRuns: Object.freeze({ verified: null, hookTrust: true, protection: Object.freeze([]),
       why: "Nilo no tiene contrastados en Codex los hooks de protección (gate de escritura, guarda de Git, claim y credenciales): codex exec 0.159.0 no corre los hooks de un proyecto sin confianza" }),
     // Contrastado en 0.159.0: `codex login status` sale 0 con «Logged in using ChatGPT».
     auth: Object.freeze({ args: Object.freeze(["login", "status"]), loggedIn: "exit-zero", login: "codex login", verified: "0.159.0" }),
@@ -404,8 +406,10 @@ export async function observeProvider(root, provider, { env = process.env, host 
   const observed = await detectExternalAgent(provider, { env, host, root });
   // La sesión de la cuenta, sólo de una CLI instalada (E1, 22.5.0): con ella decide el ejecutor de un rol.
   const loggedIn = observed.installed ? await observeSession(provider, { env }) : null;
-  await recordProviderPresence(root, provider, { ...observed, logged_in: loggedIn });
-  return { ...observed, logged_in: loggedIn };
+  // Si correrá los hooks de Nilo en este proyecto (K1, 22.8.0): se lee de su configuración, nunca se escribe.
+  const hooks = observed.installed && root ? await observeHookTrust(root, provider, { env }) : null;
+  await recordProviderPresence(root, provider, { ...observed, logged_in: loggedIn, ...(hooks ? { hooks } : {}) });
+  return { ...observed, logged_in: loggedIn, ...(hooks ? { hooks } : {}) };
 }
 
 /**
@@ -461,6 +465,9 @@ export async function listExternalAgents({ project = ".", sessionId, initiative,
     const own = session?.provider === observed.provider;
     const pause = pauses.get(observed.provider);
     return { ...observed, name: agent.name, strengths: agent.strengths, capabilities: agent.capabilities, verified_with: agent.verified,
+      // Si ejecuta un rol y con qué límite (K1/K3, 22.8.0): lo contrastado, la confianza observada y el aislamiento del run.
+      role_runs: { verified: agent.roleRuns?.verified ?? null, ...(agent.roleRuns?.verified ? {} : { why: agent.roleRuns?.why ?? null }),
+        ...(observed.hooks ? { hooks: observed.hooks.hooks, hooks_why: observed.hooks.why, ...(observed.hooks.hooks === "trusted" ? {} : { remedy: observed.hooks.remedy }) } : {}) },
       ...(pause ? { pause: { ...pause, why: describePause(agent, pause) } } : {}),
       ...(session ? { own_provider: own } : {}),
       ...(gate ? { consent: consentState(gate, observed.provider) } : {}) };

@@ -145,7 +145,9 @@ export async function recordProviderPresence(root, provider, observed, { account
   // Cuándo se observó (E1, 22.5.0): una observación caducada no decide quién ejecuta un rol.
   const now = new Date().toISOString();
   await writeJsonAtomic(providerStatePath(root, provider, name), { ...state, provider, account: name, missing, confinement, confinement_cause: cause,
-    installed: Boolean(observed.installed), version: observed.version ?? null, logged_in: observed.logged_in ?? null, observed_at: now, updated_at: now });
+    installed: Boolean(observed.installed), version: observed.version ?? null, logged_in: observed.logged_in ?? null,
+    // Si la CLI correrá los hooks de Nilo en este proyecto (K1, 22.8.0): lo que decidió el propietario en ella, observado.
+    ...(observed.hooks ? { hooks: observed.hooks.hooks, hooks_trust: observed.hooks } : {}), observed_at: now, updated_at: now });
 }
 
 /** La sesión de la cuenta volvió a estar iniciada: se levanta su pausa `AUTH`. */

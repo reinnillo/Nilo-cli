@@ -5,6 +5,7 @@ import { scmFor } from "#core/scm";
 import { headId as snapshotHead } from "#core/snapshot";
 import { instructionBlockRange, managedContentMatches } from "#install/install";
 import { agentIntegrationStatus } from "#agents/hooks";
+import { observeHookTrust } from "#agents/hook-trust";
 import { machineProject, readMachine, tokenExpiry } from "#autonomy/machine";
 import { reproveAutonomy } from "#autonomy/autonomy";
 import { probeFailures } from "#autonomy/install-probe";
@@ -104,6 +105,11 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
     checks.push(integration.status === "current"
       ? { id: "agent-integration", status: "PASS", detail: "hooks, statusline y perfiles como los genera esta versión" }
       : { id: "agent-integration", status: "WARN", ...(integration.code ? { code: integration.code } : {}), detail: integration.detail, command: integration.command });
+    // Si Codex correrá los hooks de Nilo aquí (K1, 22.8.0): la confianza del propietario, leída de su configuración, nunca escrita.
+    const trust = await observeHookTrust(root, "codex");
+    checks.push(trust.hooks === "trusted"
+      ? { id: "codex-hooks", status: "PASS", detail: trust.why }
+      : { id: "codex-hooks", status: "INFO", detail: `${trust.why}. Sin eso Codex no ejecuta roles con la protección de Nilo; ${trust.remedy}` });
   }
 
   if (await exists(configPath)) {
