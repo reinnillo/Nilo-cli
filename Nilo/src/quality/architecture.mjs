@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
@@ -34,37 +34,56 @@ export const appPath = (directory, path) => (directory === "." ? path : `${direc
 const at = appPath;
 const TESTS = (directory) => [at(directory, "**/*.test.*"), at(directory, "**/*.spec.*"), at(directory, "**/__tests__/**"), at(directory, "test/**"), at(directory, "tests/**")];
 
-/** Las herramientas que comprueban las fronteras, con lo que hay que instalar y su registro de lo existente (`ARQ-CUM-*`). */
+/**
+ * Las herramientas que comprueban las fronteras, con lo que hay que instalar y su registro de lo existente (`ARQ-CUM-*`).
+ * `enforces` es lo que tiene que decir su configuración para hacer cumplir fronteras (null: toda configuración suya
+ * lo hace), y `generic` si sus reglas pueden expresar cualquier arquitectura del catálogo, no sólo la suya (1.0.23).
+ */
 const TOOLS = Object.freeze({
   steiger: Object.freeze({ name: "Steiger", ecosystems: ["npm"], install: "npm i -D steiger @feature-sliced/steiger-plugin", packages: ["steiger", "@feature-sliced/steiger-plugin"],
     check: "npx steiger ./src", adopt: null, config: ["steiger.config.ts", "steiger.config.js", "steiger.config.mjs"], baseline: null,
+    enforces: null, generic: false,
     note: "está en beta; no registra lo existente: lo que hoy no cumple se desactiva por carpeta en su configuración, que queda protegida" }),
   eslint: Object.freeze({ name: "ESLint (import/no-restricted-paths)", ecosystems: ["npm"], install: "npm i -D eslint eslint-plugin-import", packages: ["eslint", "eslint-plugin-import"],
     check: "npx eslint src", adopt: "npx eslint src --suppress-all",
     config: ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", ".eslintrc.json", ".eslintrc.js", ".eslintrc.cjs"], baseline: "eslint-suppressions.json",
+    enforces: /import\/no-restricted-paths|["']boundaries\/[\w-]+["']/, generic: true,
     note: "lo existente queda en su registro de supresiones, que sólo puede encoger" }),
   "dependency-cruiser": Object.freeze({ name: "dependency-cruiser", ecosystems: ["npm"], install: "npm i -D dependency-cruiser", packages: ["dependency-cruiser"],
     check: "npx depcruise src --config .dependency-cruiser.cjs --ignore-known",
     adopt: "npx depcruise src --config .dependency-cruiser.cjs --output-type baseline --output-to .dependency-cruiser-known-violations.json",
     config: [".dependency-cruiser.cjs", ".dependency-cruiser.js", ".dependency-cruiser.json"], baseline: ".dependency-cruiser-known-violations.json",
+    enforces: null, generic: true,
     note: "lo existente queda en su registro de violaciones conocidas" }),
 });
+
+/**
+ * Lo que hace cumplir fronteras sin ser una herramienta del catálogo (1.0.23): Nilo no lo instala ni lo corre, pero
+ * es una decisión que el proyecto ya tomó y el propietario la ve al elegir.
+ */
+const FOREIGN_CHECKS = Object.freeze([
+  Object.freeze({ name: "Nx (enforce-module-boundaries)", files: TOOLS.eslint.config, rule: /enforce-module-boundaries/ }),
+  Object.freeze({ name: "Nx (etiquetas de proyecto)", files: ["project.json"], rule: /"tags"\s*:\s*\[\s*"/ }),
+  Object.freeze({ name: "Turborepo (boundaries)", files: ["turbo.json"], rule: /"boundaries"\s*:/ }),
+  Object.freeze({ name: "Turborepo (boundaries)", files: ["package.json"], rule: /\bturbo\s+boundaries\b/ }),
+]);
 
 /**
  * El catálogo cerrado (`ARQ-ADO-2`, `ARQ-ADO-3`). Cada entrada dice, en una
  * frase, qué cambia para el propietario, sus partes, dónde va cada tipo de
  * código nuevo, qué puede importar qué y la herramienta que lo exige. `current`
- * es «fijar la que ya tiene»: sus partes son las carpetas de hoy.
+ * es «fijar la que ya tiene»: sus partes son las carpetas de hoy. `known_as` son
+ * los nombres con que la documentación de un proyecto la nombra (1.0.23).
  */
 export const ARCHITECTURES = Object.freeze({
-  "fsd@2.1": Object.freeze({ title: "Feature-Sliced Design", level: "web", tool: "steiger",
+  "fsd@2.1": Object.freeze({ title: "Feature-Sliced Design", level: "web", tool: "steiger", known_as: [/feature[- ]sliced/i, /\bFSD\b/],
     change: "El código se ordena en capas fijas, de la app a lo compartido, y cada parte sólo usa lo de las capas de debajo.",
     units: (d) => ["app", "pages", "widgets", "features", "entities", "shared"].map((name) => ({ name, path: at(d, `src/${name}`) })),
     placement: (d) => ({ arranque: [at(d, "src/app/**")], pantalla: [at(d, "src/pages/**")], bloque: [at(d, "src/widgets/**")],
       accion: [at(d, "src/features/**")], dominio: [at(d, "src/entities/**")], compartido: [at(d, "src/shared/**")], prueba: TESTS(d) }),
     rules: ["una capa sólo importa de las de debajo: app, pages, widgets, features, entities, shared", "un slice no importa de otro slice de su capa"],
     public_api: "cada slice se usa desde fuera por su API pública (su index), no por sus archivos internos" }),
-  "bulletproof-react": Object.freeze({ title: "Bulletproof React", level: "web", tool: "eslint",
+  "bulletproof-react": Object.freeze({ title: "Bulletproof React", level: "web", tool: "eslint", known_as: [/\bbulletproof\b/i],
     change: "Cada funcionalidad vive en su carpeta, no usa el código de otra y la app las compone; lo compartido va aparte.",
     units: (d) => ["app", "features", "components", "hooks", "lib", "stores", "types", "utils", "config", "testing", "assets"].map((name) => ({ name, path: at(d, `src/${name}`) })),
     placement: (d) => ({ "app y rutas": [at(d, "src/app/**")], funcionalidad: [at(d, "src/features/**")], "componente compartido": [at(d, "src/components/**")],
@@ -74,14 +93,14 @@ export const ARCHITECTURES = Object.freeze({
     rules: ["el código fluye de lo compartido a las funcionalidades y a la app", "una funcionalidad no importa de otra: se componen en app",
       "lo compartido no importa de features ni de app"],
     public_api: "cada archivo se importa directamente; sin un archivo índice por funcionalidad" }),
-  hexagonal: Object.freeze({ title: "Hexagonal", level: "servicio", tool: "dependency-cruiser",
+  hexagonal: Object.freeze({ title: "Hexagonal", level: "servicio", tool: "dependency-cruiser", known_as: [/hexagonal/i, /puertos y adaptadores/i, /ports\s*(?:and|&)\s*adapters/i],
     change: "Las reglas del negocio quedan aparte, sin depender de la base de datos ni de la web; lo de fuera entra por adaptadores.",
     units: (d) => [["dominio", "src/domain"], ["aplicacion", "src/application"], ["adaptadores", "src/adapters"]].map(([name, path]) => ({ name, path: at(d, path) })),
     placement: (d) => ({ "regla de negocio": [at(d, "src/domain/**")], "caso de uso y puertos": [at(d, "src/application/**")],
       "adaptador (web, base de datos, colas)": [at(d, "src/adapters/**")], arranque: [at(d, "src/main.*"), at(d, "src/index.*"), at(d, "src/server.*")], prueba: TESTS(d) }),
     rules: ["el dominio no importa de la aplicación ni de los adaptadores", "la aplicación sólo importa del dominio", "los adaptadores implementan los puertos de la aplicación"],
     public_api: "lo de fuera entra por los puertos que declara la aplicación" }),
-  onion: Object.freeze({ title: "Onion", level: "servicio", tool: "dependency-cruiser",
+  onion: Object.freeze({ title: "Onion", level: "servicio", tool: "dependency-cruiser", known_as: [/\bonion\b/i, /\bcebolla\b/i],
     change: "El código se ordena en anillos: el modelo del negocio en el centro y la infraestructura fuera; las dependencias van hacia dentro.",
     units: (d) => [["modelo", "src/domain/model"], ["servicios de dominio", "src/domain/services"], ["aplicacion", "src/application"], ["infraestructura", "src/infrastructure"]]
       .map(([name, path]) => ({ name, path: at(d, path) })),
@@ -89,7 +108,7 @@ export const ARCHITECTURES = Object.freeze({
       arranque: [at(d, "src/main.*"), at(d, "src/index.*")], prueba: TESTS(d) }),
     rules: ["cada anillo sólo importa de los de dentro", "el dominio no importa de la aplicación ni de la infraestructura"],
     public_api: "la infraestructura implementa las interfaces que declara el dominio" }),
-  clean: Object.freeze({ title: "Clean Architecture", level: "servicio", tool: "dependency-cruiser",
+  clean: Object.freeze({ title: "Clean Architecture", level: "servicio", tool: "dependency-cruiser", known_as: [/clean architecture/i, /arquitectura limpia/i],
     change: "Las reglas del negocio y los casos de uso quedan en el centro; la web, la base de datos y los frameworks, fuera.",
     units: (d) => [["entidades", "src/entities"], ["casos de uso", "src/use-cases"], ["adaptadores de interfaz", "src/interface-adapters"], ["frameworks", "src/frameworks"]]
       .map(([name, path]) => ({ name, path: at(d, path) })),
@@ -97,19 +116,19 @@ export const ARCHITECTURES = Object.freeze({
       "framework y arranque": [at(d, "src/frameworks/**"), at(d, "src/main.*"), at(d, "src/index.*")], prueba: TESTS(d) }),
     rules: ["las dependencias del código apuntan hacia dentro: frameworks, adaptadores, casos de uso, entidades", "las entidades no importan de nada de fuera"],
     public_api: "cada círculo expone lo que usa el de fuera; el de dentro no conoce al de fuera" }),
-  "vertical-slice": Object.freeze({ title: "Vertical Slice", level: "servicio", tool: "dependency-cruiser",
+  "vertical-slice": Object.freeze({ title: "Vertical Slice", level: "servicio", tool: "dependency-cruiser", known_as: [/vertical[- ]slices?/i, /cortes? verticales?/i],
     change: "Cada funcionalidad lleva todo lo suyo en su carpeta, de la petición a la base de datos; lo común se extrae al repetirse.",
     units: (d) => [{ name: "funcionalidades", path: at(d, "src/features") }, { name: "compartido", path: at(d, "src/shared") }],
     placement: (d) => ({ funcionalidad: [at(d, "src/features/**")], compartido: [at(d, "src/shared/**")], arranque: [at(d, "src/main.*"), at(d, "src/index.*")], prueba: TESTS(d) }),
     rules: ["una funcionalidad no importa de otra", "lo compartido no importa de ninguna funcionalidad"],
     public_api: "cada funcionalidad se expone por su punto de entrada (su ruta o su comando)" }),
-  "modular-monolith": Object.freeze({ title: "Monolito modular", level: "servicio", tool: "dependency-cruiser",
+  "modular-monolith": Object.freeze({ title: "Monolito modular", level: "servicio", tool: "dependency-cruiser", known_as: [/modular monolith/i, /monolito modular/i],
     change: "El servicio se parte en módulos por área del negocio; un módulo sólo usa de otro lo que ese otro publica.",
     units: (d) => [{ name: "módulos", path: at(d, "src/modules") }, { name: "compartido", path: at(d, "src/shared") }],
     placement: (d) => ({ módulo: [at(d, "src/modules/**")], compartido: [at(d, "src/shared/**")], arranque: [at(d, "src/main.*"), at(d, "src/index.*")], prueba: TESTS(d) }),
     rules: ["un módulo sólo importa de otro su API pública", "lo compartido no importa de ningún módulo"],
     public_api: "cada módulo publica su API en su index; su interior es privado" }),
-  current: Object.freeze({ title: "Fijar la actual", level: "cualquiera", tool: null,
+  current: Object.freeze({ title: "Fijar la actual", level: "cualquiera", tool: null, known_as: [],
     change: "Se conserva la organización de hoy y desde ahora cada archivo nuevo va en una de las carpetas que ya tiene.",
     units: null, placement: null, rules: [], public_api: "la de hoy" }),
 });
@@ -117,6 +136,49 @@ export const ARCHITECTURE_IDS = Object.freeze(Object.keys(ARCHITECTURES));
 
 /** Lo que nunca es una parte de la organización de una app: dependencias, builds y estado de herramientas. */
 export const NOT_UNITS = new Set(["node_modules", "dist", "build", "out", "coverage", ".git", ".next", ".nuxt", ".turbo", ".cache", "target", "vendor", "__pycache__", ".venv", "venv"]);
+
+/** Dónde mira Nilo lo que el proyecto ya declaró para una app (1.0.23): su directorio y, si es otro, la raíz del proyecto. */
+export const declarationBases = (directory) => (directory === "." ? ["."] : [directory, "."]);
+
+/** La primera línea (desde 1) de `text` que casa `pattern`, o null. */
+const lineMatching = (text, pattern) => {
+  const index = text.split(/\r?\n/).findIndex((line) => pattern.test(line));
+  return index >= 0 ? index + 1 : null;
+};
+
+const readText = (root, path) => {
+  try { return readFileSync(join(root, path), "utf8"); } catch { return null; }
+};
+
+/**
+ * Las configuraciones de comprobación de fronteras que ya tiene la app (1.0.23), de la app primero y de la raíz
+ * después: `{ tool, name, path, evidence, enforces }`. `tool` es la herramienta del catálogo (null si no es suya) y
+ * `enforces` si ya hace cumplir fronteras: una configuración de ESLint sólo con reglas de estilo es de la herramienta,
+ * pero no comprueba ninguna frontera.
+ */
+export function toolConfigs(root, directory) {
+  const found = [];
+  for (const base of declarationBases(directory)) {
+    for (const [id, tool] of Object.entries(TOOLS)) {
+      for (const file of tool.config) {
+        const path = at(base, file);
+        const text = readText(root, path);
+        if (text === null) continue;
+        const line = tool.enforces ? lineMatching(text, tool.enforces) : 1;
+        found.push({ tool: id, name: tool.name.split(" (")[0], path, evidence: `${path}:${line ?? 1}`, enforces: line !== null });
+      }
+    }
+    for (const check of FOREIGN_CHECKS) {
+      for (const file of check.files) {
+        const path = at(base, file);
+        const text = readText(root, path);
+        const line = text === null ? null : lineMatching(text, check.rule);
+        if (line !== null) found.push({ tool: null, name: check.name, path, evidence: `${path}:${line}`, enforces: true });
+      }
+    }
+  }
+  return found;
+}
 
 /** Las carpetas de primer nivel de la app (o de su `src/`): las partes de «fijar la actual». */
 function currentUnits(root, directory) {

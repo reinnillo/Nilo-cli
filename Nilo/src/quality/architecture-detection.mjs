@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
-import { ARCHITECTURES, ARCHITECTURE_TOOLS as TOOLS, NOT_UNITS, appPath as at, ecosystemApps } from "#quality/architecture";
+import { projectTree } from "#core/project-boundary";
+import { ARCHITECTURES, ARCHITECTURE_TOOLS as TOOLS, NOT_UNITS, appPath as at, declarationBases, ecosystemApps, toolConfigs } from "#quality/architecture";
 
 /**
  * Qué arquitectura tiene hoy cada app (A2, 22.8.0), sin modelo y con evidencia
@@ -68,10 +69,105 @@ function importsOf(root, path) {
 /** La ruta del proyecto a la que apunta un especificador relativo, o null si no es relativo. */
 const resolveRelative = (from, specifier) => (specifier.startsWith(".") ? posix.normalize(posix.join(posix.dirname(from), specifier)) : null);
 
+const DOCUMENT = /\.(?:md|mdx|markdown|txt|rst|adoc)$/i;
+const STRUCTURE_HEADING = /arquitectura|architecture|estructura|structure|carpetas|folders|directorios|directories|organizaci[oó]n del c[oó]digo|project layout/i;
+const HEADING = /^(#{1,6})\s+(.*)$/;
+// Una ubicación de código: una ruta con un tramo `src/` y algo detrás.
+const LOCATION = /(?<![\w@.\/-])((?:\.\/)?(?:[\w@.-]+\/)*src(?:\/[\w@.[\]-]+)+)\/?/g;
+const KIND_ORDER = ["arquitectura", "adr", "readme", "contribucion"];
+
+/**
+ * Qué clase de documento declarado es `relative` (relativa a su base), o null:
+ * `arquitectura` y `adr` se leen enteros; `readme` y `contribucion`, sólo por sus
+ * secciones de estructura.
+ */
+function documentKind(relative) {
+  if (!DOCUMENT.test(relative)) return null;
+  if (/^architecture\.md$/i.test(relative) || /^docs\/architecture/i.test(relative)) return "arquitectura";
+  if (/^(?:docs\/adr|doc\/adr|adr)\//i.test(relative)) return "adr";
+  if (/^readme\.md$/i.test(relative)) return "readme";
+  if (/^contributing\.md$/i.test(relative)) return "contribucion";
+  return null;
+}
+
+/** Las líneas que se leen de un documento: todas, o las de sus secciones de estructura. Cada una con su número. */
+function declaredLines(text, kind) {
+  const lines = text.split(/\r?\n/).map((line, index) => ({ line, number: index + 1 }));
+  if (kind === "arquitectura" || kind === "adr") return lines;
+  const read = [];
+  let within = null;
+  for (const entry of lines) {
+    const heading = HEADING.exec(entry.line);
+    if (heading && (within === null || heading[1].length <= within)) within = STRUCTURE_HEADING.test(heading[2]) ? heading[1].length : null;
+    if (within !== null) read.push(entry);
+  }
+  return read;
+}
+
+/** La ruta del proyecto de una ubicación que describe un documento, o null si no se sabe de qué app es. */
+function locationPath(token, app, inApp) {
+  const value = posix.normalize(token.replace(/^\.\//, ""));
+  if (app.directory !== "." && value.startsWith(`${app.directory}/`)) return value;
+  if (value.startsWith("src/") && (inApp || app.directory === ".")) return at(app.directory, value);
+  return null;
+}
+
+/**
+ * Lo que los documentos del proyecto declaran sobre la arquitectura de una app
+ * (P1, 1.0.23): de la app y de la raíz, cada arquitectura del catálogo que
+ * nombran (por su título o sus nombres conocidos, la primera mención de cada
+ * una) y las ubicaciones de código que describen, todo con `ruta:línea`. Un
+ * documento de estructura que no nombra ninguna es «organización propia»
+ * (`own`, su `ruta:línea`). Casar nombres en prosa es adivinar por strings: se
+ * acepta porque no hay modelo estructurado que lo sepa, y el resultado es
+ * evidencia que ve el propietario, nunca una decisión.
+ */
+export function declaredDocuments(root, app, files = projectTree(root).files) {
+  const documents = [];
+  for (const base of declarationBases(app.directory)) {
+    const prefix = base === "." ? "" : `${base}/`;
+    const candidates = files.filter((path) => path.startsWith(prefix)).map((path) => ({ path, kind: documentKind(path.slice(prefix.length)) }))
+      .filter((entry) => entry.kind).sort((left, right) => KIND_ORDER.indexOf(left.kind) - KIND_ORDER.indexOf(right.kind) || left.path.localeCompare(right.path));
+    for (const { path, kind } of candidates) {
+      const stat = statSync(join(root, path), { throwIfNoEntry: false });
+      if (!stat?.isFile() || stat.size > MAX_BYTES) continue;
+      const lines = declaredLines(readFileSync(join(root, path), "utf8"), kind);
+      if (!lines.length) continue;
+      const architectures = [];
+      const locations = [];
+      for (const { line, number } of lines) {
+        for (const [id, entry] of Object.entries(ARCHITECTURES)) {
+          // «Fijar la actual» no es una arquitectura que un documento pueda nombrar.
+          if (id === "current") continue;
+          if (!architectures.some((known) => known.architecture === id) && [entry.title, ...entry.known_as].some((name) => (typeof name === "string" ? line.includes(name) : name.test(line)))) {
+            architectures.push({ architecture: id, evidence: `${path}:${number}` });
+          }
+        }
+        for (const match of line.matchAll(LOCATION)) {
+          const located = locationPath(match[1], app, base !== ".");
+          if (located && !locations.some((known) => known.path === located)) locations.push({ path: located, evidence: `${path}:${number}` });
+        }
+      }
+      // Un ADR que no nombra ninguna es otra decisión del equipo, no una descripción de la estructura.
+      if (!architectures.length && kind === "adr") continue;
+      documents.push({ path, kind, architectures, own: architectures.length ? null : `${path}:${lines[0].number}`, locations });
+    }
+  }
+  return documents;
+}
+
+/** Lo que el proyecto ya declaró de una app (P1, 1.0.23): sus documentos y las configuraciones que ya hacen cumplir fronteras. */
+export function declaredArchitecture(root, app, configs = toolConfigs(root, app.directory)) {
+  return { documents: declaredDocuments(root, app),
+    enforcement: configs.filter((entry) => entry.enforces).map(({ tool, name, path, evidence }) => ({ tool, name, path, evidence })) };
+}
+
 /**
  * La forma de una app y lo que ya la rompe (A2): las carpetas que mezclan de
  * todo, las importaciones entre funcionalidades y las que salen hacia otra app.
- * Todo con evidencia `ruta:línea`.
+ * Todo con evidencia `ruta:línea`. Con lo que el proyecto ya declaró (P1,
+ * 1.0.23) y las configuraciones de herramientas que ya tiene (`configs`, que usa
+ * la propuesta para decir qué comprobará cada alternativa).
  */
 export function detectAppArchitecture(root, app, apps = ecosystemApps(root)) {
   const folders = topFolders(app);
@@ -96,8 +192,9 @@ export function detectAppArchitecture(root, app, apps = ecosystemApps(root)) {
       if (into) crossApp.push({ from: app.directory, to: into.directory, evidence: `${path}:${line}` });
     }
   }
+  const configs = toolConfigs(root, app.directory);
   return { app: app.directory, ecosystem: app.ecosystem, kind: appKind(root, app), shape, partial, folders: folders.map(({ name, path, total }) => ({ name, path, files: total })),
-    catch_all: catchAll, cross_feature: crossFeature, cross_app: crossApp };
+    catch_all: catchAll, cross_feature: crossFeature, cross_app: crossApp, declared: declaredArchitecture(root, app, configs), configs };
 }
 
 /** ¿Es una app web o un servicio? Lo dicen sus dependencias, o sus carpetas si no las declara. */

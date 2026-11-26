@@ -112,6 +112,60 @@ test("next propone architecture_question a la sesión del propietario, no a una 
   assert.equal((await nextAction({ project: root, sessionId })).architecture_question, undefined);
 });
 
+// P1 (1.0.23): lo que el proyecto ya declaró sobre su arquitectura es evidencia, con ruta:línea.
+
+const mentions = (detection) => detection.declared.documents.flatMap((document) => document.architectures.map((entry) => [entry.architecture, entry.evidence]));
+
+test("un documento de arquitectura que nombra una del catálogo, un ADR y la configuración que ya hace cumplir fronteras entran con su ruta:línea", async (t) => {
+  const root = await project(t, { "web/package.json": react, "web/src/components/a.jsx": "", "web/src/hooks/b.js": "",
+    "web/ARCHITECTURE.md": "# Arquitectura\n\nEl código sigue Feature-Sliced Design.\nLas capas viven en `src/features` y `src/shared`.\n",
+    "web/docs/adr/0001-puertos.md": "# 1. Organización del servidor\n\nUsamos puertos y adaptadores.\n",
+    "web/.dependency-cruiser.cjs": "module.exports = { forbidden: [] };\n" });
+  const detection = detect(root, "web");
+  assert.deepEqual(mentions(detection), [["fsd@2.1", "web/ARCHITECTURE.md:3"], ["hexagonal", "web/docs/adr/0001-puertos.md:3"]]);
+  assert.deepEqual(detection.declared.documents.map((document) => [document.path, document.kind, document.own]),
+    [["web/ARCHITECTURE.md", "arquitectura", null], ["web/docs/adr/0001-puertos.md", "adr", null]]);
+  assert.deepEqual(detection.declared.documents[0].locations, [{ path: "web/src/features", evidence: "web/ARCHITECTURE.md:4" }, { path: "web/src/shared", evidence: "web/ARCHITECTURE.md:4" }]);
+  assert.deepEqual(detection.declared.enforcement, [{ tool: "dependency-cruiser", name: "dependency-cruiser", path: "web/.dependency-cruiser.cjs", evidence: "web/.dependency-cruiser.cjs:1" }]);
+});
+
+test("un documento de estructura sin arquitectura del catálogo es organización propia; un README sólo cuenta por su sección de estructura", async (t) => {
+  const root = await project(t, { "web/package.json": react, "web/src/components/a.jsx": "",
+    "web/docs/architecture/overview.md": "# Cómo está hecho\n\nCada pantalla tiene su carpeta en `src/screens`.\n",
+    "web/README.md": "# Web\n\nUna app hexagonal de fotos.\n\n## Estructura de carpetas\n\nUsamos clean architecture.\n\n## Licencia\n\nMIT, nada de onion.\n",
+    "api/package.json": service, "api/index.js": "", "api/README.md": "# API\n\nSigue Bulletproof React, dicen.\n\n## Instalación\n\nnpm i\n" });
+  const web = detect(root, "web");
+  assert.deepEqual(web.declared.documents.map((document) => [document.path, document.kind, document.own]),
+    [["web/docs/architecture/overview.md", "arquitectura", "web/docs/architecture/overview.md:1"], ["web/README.md", "readme", null]]);
+  // Del README sólo cuenta su sección de estructura: lo de la portada y lo de la licencia no.
+  assert.deepEqual(mentions(web), [["clean", "web/README.md:7"]]);
+  assert.deepEqual(detect(root, "api").declared, { documents: [], enforcement: [] });
+});
+
+test("cada configuración que hace cumplir fronteras entra con su herramienta; una de ESLint sin reglas de fronteras no; la de la raíz cuenta para la app", async (t) => {
+  const root = await project(t, { "web/package.json": react, "web/src/a.js": "",
+    "web/steiger.config.ts": "export default [];\n",
+    "web/eslint.config.js": "export default [{\n  rules: {\n    'import/no-restricted-paths': ['error', { zones: [] }],\n  },\n}];\n",
+    "web/project.json": "{\n  \"name\": \"web\",\n  \"tags\": [\"scope:web\"]\n}\n",
+    "api/package.json": service, "api/index.js": "", "api/eslint.config.mjs": "export default [{ rules: { semi: 'error' } }];\n",
+    "movil/package.json": service, "movil/index.js": "", "movil/.eslintrc.json": "{\n  \"rules\": {\n    \"@nx/enforce-module-boundaries\": \"error\"\n  }\n}\n",
+    "turbo.json": "{\n  \"boundaries\": { \"tags\": {} }\n}\n", ".dependency-cruiser.json": "{ \"forbidden\": [] }\n" });
+  const enforcement = (directory) => detect(root, directory).declared.enforcement.map((entry) => [entry.tool, entry.evidence]);
+  assert.deepEqual(enforcement("web"), [["steiger", "web/steiger.config.ts:1"], ["eslint", "web/eslint.config.js:3"], [null, "web/project.json:3"],
+    ["dependency-cruiser", ".dependency-cruiser.json:1"], [null, "turbo.json:2"]]);
+  // ESLint sólo con reglas de estilo no hace cumplir fronteras.
+  assert.deepEqual(enforcement("api"), [["dependency-cruiser", ".dependency-cruiser.json:1"], [null, "turbo.json:2"]]);
+  assert.deepEqual(enforcement("movil"), [[null, "movil/.eslintrc.json:3"], ["dependency-cruiser", ".dependency-cruiser.json:1"], [null, "turbo.json:2"]]);
+});
+
+test("un ARCHITECTURE.md en la raíz del proyecto cuenta para cada app", async (t) => {
+  const root = await project(t, { "web/package.json": react, "web/src/a.js": "", "api/package.json": service, "api/index.js": "",
+    "ARCHITECTURE.md": "# Arquitectura\n\nEl servidor es un monolito modular; la web, `web/src/features`.\n" });
+  assert.deepEqual(mentions(detect(root, "api")), [["modular-monolith", "ARCHITECTURE.md:3"]]);
+  assert.deepEqual(detect(root, "web").declared.documents[0].locations, [{ path: "web/src/features", evidence: "ARCHITECTURE.md:3" }]);
+  assert.deepEqual(detect(root, "api").declared.documents[0].locations, []);
+});
+
 test("un proyecto sin apps con manifiesto no tiene nada que preguntar", async (t) => {
   const root = await project(t, { "README.md": "# Proyecto\n" });
   assert.equal(await architectureQuestionDue(root), null);
