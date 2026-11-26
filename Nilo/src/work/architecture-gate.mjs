@@ -6,8 +6,8 @@ import { UNATTENDED_ENV } from "#autonomy/machine";
 import { PROJECT_GATE, addQuestions, readHumanGate } from "#work/human-gate";
 import { ORCHESTRATOR_ACTOR, creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { createComposedUnit } from "#work/work-items";
-import { architectureAlternatives, baselineSummary, detectAppArchitecture, ecosystemCrossings, toolFor } from "#quality/architecture-detection";
-import { ARCHITECTURES, ECOSYSTEM_CONTRACT, appKey, composeContract, composeEcosystemContract, contractHistory, contractProblems, ecosystemApps, recordAdoptionUnit, revertArchitectureContract,
+import { architectureAlternatives, baselineSummary, declaredBy, detectAppArchitecture, ecosystemCrossings } from "#quality/architecture-detection";
+import { ARCHITECTURES, ECOSYSTEM_CONTRACT, appKey, composeContract, resolveContractTool, composeEcosystemContract, contractHistory, contractProblems, ecosystemApps, recordAdoptionUnit, revertArchitectureContract,
   listArchitectureContracts, readArchitectureContract, writeArchitectureContract } from "#quality/architecture";
 
 /**
@@ -165,8 +165,13 @@ export async function openAdoption(root, contract, { sessionId } = {}) {
   const { app, check, adoption: { initiative, kind } } = contract;
   const title = ARCHITECTURES[contract.architecture].title;
   const createdBy = creatorOf(planningActor(await requirePlanningAuthority(root, { sessionId, adds: initiative })));
-  const config = contract.protected_paths.filter((path) => !path.startsWith(".Nilo/"));
-  const writes = [...new Set([...config, ...(app === "." ? ["package.json", "package-lock.json"] : [`${app}/package.json`, `${app}/package-lock.json`])])];
+  // Con la configuración que el proyecto ya tenía (P2, 1.0.23), la unit escribe ésa y su registro, no otra al lado.
+  const config = check.config ? [check.config, ...(contract.baseline ? [contract.baseline] : [])] : contract.protected_paths.filter((path) => !path.startsWith(".Nilo/"));
+  const writes = [...new Set([...config, ...(app === "." ? ["package.json", "package-lock.json"] : [`${app}/package.json`, `${app}/package-lock.json`])])].sort();
+  const reads = [...new Set([app === "." ? "**" : `${app}/**`, ...(check.config && app !== "." && !check.config.startsWith(`${app}/`) ? [check.config] : [])])];
+  const configure = check.config
+    ? `La configuración de ${check.tool} ya existe en ${check.config}: extiéndela en su sitio con las reglas del contrato (${contract.rules.join("; ")}); no escribas otra configuración ni instales otra herramienta`
+    : `Configúrala con las reglas del contrato: ${contract.rules.join("; ")}`;
   const change = kind === "migracion";
   const verb = change ? "Migrar" : "Adoptar";
   const unit = await createComposedUnit(root, {
@@ -179,7 +184,7 @@ export async function openAdoption(root, contract, { sessionId } = {}) {
     goal: `${verb} ${title} en la app ${app}: instalar su comprobación y registrar lo existente`,
     // Sin riesgo declarado: el que exige su alcance (una configuración o un registro de la herramienta puede ser contrato).
     kind: "code", assignedRole: "developer",
-    readSet: [app === "." ? "**" : `${app}/**`], writeSet: writes,
+    readSet: reads, writeSet: writes,
     acceptance: [`${check.tool} está instalado en la app ${app}`],
     tests: [installedCommand(app, check.packages)],
     codeUnit: {
@@ -187,12 +192,12 @@ export async function openAdoption(root, contract, { sessionId } = {}) {
       intent: "refactor",
       objective: { outcome: `La comprobación de ${title} corre en verde sobre la app ${app}, con lo existente registrado en su herramienta`,
         non_goals: ["Cambiar el comportamiento de la app", "Limpiar lo existente de golpe: queda registrado y se reduce en otras units de refactor"] },
-      scope: { read_paths: [app === "." ? "**" : `${app}/**`], write_paths: writes, forbidden_paths: [], max_files_changed: Math.min(writes.length, 6) },
+      scope: { read_paths: reads, write_paths: writes, forbidden_paths: [], max_files_changed: Math.min(writes.length, 6) },
       contract: { inputs: [`El contrato de arquitectura de ${app} en .Nilo/architecture (reglas, partes y colocación)`],
         outputs: [`La configuración de ${check.tool} con las reglas del contrato`, ...(contract.baseline ? [`El registro de lo existente en ${contract.baseline}`] : [])],
         invariants: ["Lo que la app hace no cambia", `${check.command} termina en verde en ${app}`], edge_cases: ["Lo existente que ya rompe las reglas"] },
       implementation_guidance: {
-        required: [`Instala la herramienta en ${app}: ${check.install}`, `Configúrala con las reglas del contrato: ${contract.rules.join("; ")}`,
+        required: [`Instala la herramienta en ${app}: ${check.install}`, configure,
           check.adopt ? `Registra lo existente con ${check.adopt} (en ${app}); el registro sólo puede encoger` : `Lo existente: ${check.note}`],
         forbidden: ["Mover o reescribir código de la app para que pase: lo existente se registra, no se limpia aquí"],
         references: [`.Nilo/architecture/app-${appKey(app)}.json`],
@@ -225,14 +230,27 @@ function describeDetection(detection) {
   return `La app «${appName(detection.app)}» ${SHAPES[detection.shape](detection)}${issues.length ? `, y tiene ${issues.join(" y ")}` : ""}`;
 }
 
+/** Cada clase de documento declarado, en palabras del propietario. */
+const DOCUMENT_NAMES = Object.freeze({ arquitectura: "el documento de arquitectura del proyecto", adr: "una decisión que el equipo dejó escrita",
+  readme: "la presentación del proyecto", contribucion: "la guía para colaborar en el proyecto" });
+
+/** Lo que dice de una alternativa la documentación del proyecto (P2, 1.0.23): qué documento la describe y en qué línea. */
+function declaredSentence(detection, architecture) {
+  const source = declaredBy(detection, architecture);
+  if (!source) return "";
+  const line = source.evidence.slice(source.evidence.lastIndexOf(":") + 1);
+  return ` Es ${architecture === "current" ? "la organización" : "la"} que describe ${DOCUMENT_NAMES[source.kind]}, en su línea ${line}.`;
+}
+
 /** Cada alternativa en palabras del propietario: qué cambia, qué la exigirá y qué entra al registro de lo existente. */
 function alternativeOption(detection, architecture) {
   const entry = ARCHITECTURES[architecture];
-  const tool = toolFor(architecture, detection.ecosystem);
+  const resolved = resolveContractTool(architecture, detection.ecosystem, detection.configs);
   const enforced = architecture === "current" ? "Nilo comprueba dónde va cada archivo nuevo."
-    : tool ? `Lo comprobará ${tool.name.split(" (")[0]}${entry.tool === "steiger" ? " (en beta)" : ""}, que hay que instalar.`
-      : "Su lenguaje no tiene herramienta para esto: sólo se comprueba dónde va cada archivo nuevo.";
-  return { label: entry.title, description: `${entry.change} ${enforced} Lo existente: ${baselineSummary(detection, architecture)}.` };
+    : !resolved ? "Su lenguaje no tiene herramienta para esto: sólo se comprueba dónde va cada archivo nuevo."
+      : resolved.config ? `Lo comprobará ${resolved.tool.name.split(" (")[0]}, que el proyecto ya tiene configurado.`
+        : `Lo comprobará ${resolved.tool.name.split(" (")[0]}${resolved.id === "steiger" ? " (en beta)" : ""}, que hay que instalar.`;
+  return { label: entry.title, description: `${entry.change}${declaredSentence(detection, architecture)} ${enforced} Lo existente: ${baselineSummary(detection, architecture)}.` };
 }
 
 /** La pregunta de arquitectura de una app (A2): la recomendada primero y «fijar la actual» siempre. */

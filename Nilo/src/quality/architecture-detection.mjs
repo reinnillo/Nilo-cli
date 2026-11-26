@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
 import { projectTree } from "#core/project-boundary";
-import { ARCHITECTURES, ARCHITECTURE_TOOLS as TOOLS, NOT_UNITS, appPath as at, declarationBases, ecosystemApps, toolConfigs } from "#quality/architecture";
+import { ARCHITECTURES, NOT_UNITS, appPath as at, declarationBases, ecosystemApps, toolConfigs } from "#quality/architecture";
 
 /**
  * Qué arquitectura tiene hoy cada app (A2, 22.8.0), sin modelo y con evidencia
@@ -219,7 +219,25 @@ export function architectureAlternatives(detection) {
   else if (detection.shape === "capas") ordered = ["clean", "onion"];
   else if (detection.shape === "por-funcionalidad") ordered = ["vertical-slice", "modular-monolith"];
   else ordered = ["hexagonal", "modular-monolith"];
+  // Lo que el proyecto ya documentó va primero (P2, 1.0.23): una arquitectura del catálogo, o su organización propia.
+  const named = [...new Set(detection.declared.documents.flatMap((document) => document.architectures.map((entry) => entry.architecture)))];
+  if (named.length) return [...[...new Set([...named, ...ordered])].slice(0, 3), "current"];
+  if (detection.declared.documents.some((document) => document.own)) return ["current", ...ordered];
   return [...ordered, "current"];
+}
+
+/**
+ * El documento que declara `architecture` para la app, con la `ruta:línea` de su
+ * primera mención; para `current`, el primero que describe una organización
+ * propia. null si ninguno.
+ */
+export function declaredBy(detection, architecture) {
+  for (const document of detection.declared.documents) {
+    if (architecture === "current" && document.own) return { kind: document.kind, evidence: document.own };
+    const mention = document.architectures.find((entry) => entry.architecture === architecture);
+    if (mention) return { kind: document.kind, evidence: mention.evidence };
+  }
+  return null;
 }
 
 /** Lo que entra al registro de lo existente si se elige `architecture`: lo que hoy ya la rompe, en palabras del propietario. */
@@ -227,13 +245,6 @@ export function baselineSummary(detection, architecture) {
   if (architecture === "current") return "nada: lo que hay queda como está";
   const count = detection.cross_feature.length + detection.catch_all.length;
   return count ? `lo que hoy no cumple (${count} cruces o carpetas mezcladas) queda registrado y sólo puede bajar` : "lo que hoy no cumple queda registrado y sólo puede bajar";
-}
-
-/** Lo que tiene que instalar y ejecutar la arquitectura en el ecosistema de la app, o null si no hay herramienta para él. */
-export function toolFor(architecture, ecosystem) {
-  const entry = ARCHITECTURES[architecture];
-  const tool = entry?.tool ? TOOLS[entry.tool] : null;
-  return tool && tool.ecosystems.includes(ecosystem) ? tool : null;
 }
 
 

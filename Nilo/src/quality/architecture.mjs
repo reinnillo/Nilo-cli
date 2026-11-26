@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { mkdir, readdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { ecosystemDirectories } from "#core/project-stack";
@@ -38,20 +38,25 @@ const TESTS = (directory) => [at(directory, "**/*.test.*"), at(directory, "**/*.
  * Las herramientas que comprueban las fronteras, con lo que hay que instalar y su registro de lo existente (`ARQ-CUM-*`).
  * `enforces` es lo que tiene que decir su configuración para hacer cumplir fronteras (null: toda configuración suya
  * lo hace), y `generic` si sus reglas pueden expresar cualquier arquitectura del catálogo, no sólo la suya (1.0.23).
+ * `check` y `adopt` componen su orden con las rutas de su configuración y de su registro, relativas a la app: las de
+ * siempre, o las que el proyecto ya tenía.
  */
 const TOOLS = Object.freeze({
   steiger: Object.freeze({ name: "Steiger", ecosystems: ["npm"], install: "npm i -D steiger @feature-sliced/steiger-plugin", packages: ["steiger", "@feature-sliced/steiger-plugin"],
-    check: "npx steiger ./src", adopt: null, config: ["steiger.config.ts", "steiger.config.js", "steiger.config.mjs"], baseline: null,
+    binary: "steiger", check: () => "npx steiger ./src", adopt: null, config: ["steiger.config.ts", "steiger.config.js", "steiger.config.mjs"], baseline: null,
     enforces: null, generic: false,
     note: "está en beta; no registra lo existente: lo que hoy no cumple se desactiva por carpeta en su configuración, que queda protegida" }),
   eslint: Object.freeze({ name: "ESLint (import/no-restricted-paths)", ecosystems: ["npm"], install: "npm i -D eslint eslint-plugin-import", packages: ["eslint", "eslint-plugin-import"],
-    check: "npx eslint src", adopt: "npx eslint src --suppress-all",
+    binary: "eslint",
+    check: ({ baseline }) => `npx eslint src${baseline === "eslint-suppressions.json" ? "" : ` --suppressions-location ${baseline}`}`,
+    adopt: ({ baseline }) => `npx eslint src --suppress-all${baseline === "eslint-suppressions.json" ? "" : ` --suppressions-location ${baseline}`}`,
     config: ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", ".eslintrc.json", ".eslintrc.js", ".eslintrc.cjs"], baseline: "eslint-suppressions.json",
     enforces: /import\/no-restricted-paths|["']boundaries\/[\w-]+["']/, generic: true,
     note: "lo existente queda en su registro de supresiones, que sólo puede encoger" }),
   "dependency-cruiser": Object.freeze({ name: "dependency-cruiser", ecosystems: ["npm"], install: "npm i -D dependency-cruiser", packages: ["dependency-cruiser"],
-    check: "npx depcruise src --config .dependency-cruiser.cjs --ignore-known",
-    adopt: "npx depcruise src --config .dependency-cruiser.cjs --output-type baseline --output-to .dependency-cruiser-known-violations.json",
+    binary: "depcruise",
+    check: ({ config, baseline }) => `npx depcruise src --config ${config} --ignore-known${baseline === ".dependency-cruiser-known-violations.json" ? "" : ` ${baseline}`}`,
+    adopt: ({ config, baseline }) => `npx depcruise src --config ${config} --output-type baseline --output-to ${baseline}`,
     config: [".dependency-cruiser.cjs", ".dependency-cruiser.js", ".dependency-cruiser.json"], baseline: ".dependency-cruiser-known-violations.json",
     enforces: null, generic: true,
     note: "lo existente queda en su registro de violaciones conocidas" }),
@@ -180,6 +185,43 @@ export function toolConfigs(root, directory) {
   return found;
 }
 
+/**
+ * La herramienta que comprobará `architecture` en una app con estas configuraciones (`toolConfigs`), o null si su
+ * ecosistema no tiene (P2, 1.0.23). La adopción no instala una segunda comprobación junto a la que ya hay:
+ *
+ * 1. la de la arquitectura, si la app ya tiene su configuración (cualquiera: se extiende en su sitio);
+ * 2. si no, una que ya hace cumplir fronteras y sirve para cualquier arquitectura;
+ * 3. si no, la del catálogo, con su configuración nueva.
+ *
+ * Una sola regla para la pregunta del propietario y para el contrato: `{ id, tool, config }`, con `config` null si
+ * se escribe nueva.
+ */
+export function resolveContractTool(architecture, ecosystem, configs) {
+  const entry = ARCHITECTURES[architecture];
+  const own = entry?.tool ? TOOLS[entry.tool] : null;
+  if (!own?.ecosystems.includes(ecosystem)) return null;
+  const mine = configs.find((config) => config.tool === entry.tool);
+  if (mine) return { id: entry.tool, tool: own, config: mine.path };
+  const other = configs.find((config) => config.tool && config.enforces && TOOLS[config.tool].generic && TOOLS[config.tool].ecosystems.includes(ecosystem));
+  if (other) return { id: other.tool, tool: TOOLS[other.tool], config: other.path };
+  return { id: entry.tool, tool: own, config: null };
+}
+
+/** El script del proyecto que ya corre la herramienta, o null: si el proyecto tiene su orden, la comprobación es ésa. */
+function projectScript(root, directory, tool) {
+  const manifest = (() => { try { return JSON.parse(readText(root, at(directory, "package.json")) ?? "{}"); } catch { return {}; } })();
+  const runs = new RegExp(`(?:^|[\\s&;|])(?:npx\\s+)?${tool.binary}(?=\\s|$)`);
+  return Object.entries(manifest.scripts ?? {}).find(([, command]) => typeof command === "string" && runs.test(command))?.[0] ?? null;
+}
+
+/** Las órdenes de comprobación y de registro de lo existente de la herramienta, desde la app. */
+function toolCommands(root, directory, { tool, config }, baseline) {
+  const fromApp = (path) => posix.relative(directory, path);
+  const paths = { config: fromApp(config ?? at(directory, tool.config[0])), baseline: baseline ? fromApp(baseline) : null };
+  const script = config ? projectScript(root, directory, tool) : null;
+  return { command: script ? `npm run ${script}` : tool.check(paths), ...(tool.adopt ? { adopt: tool.adopt(paths) } : {}) };
+}
+
 /** Las carpetas de primer nivel de la app (o de su `src/`): las partes de «fijar la actual». */
 function currentUnits(root, directory) {
   const base = existsSync(join(root, at(directory, "src"))) ? at(directory, "src") : directory;
@@ -230,18 +272,23 @@ export function contractFor(contracts, path) {
 export function composeContract(root, { directory, ecosystem, architecture }) {
   const entry = ARCHITECTURES[architecture];
   if (!entry) throw new Error(`ARCHITECTURE-UNKNOWN: ${architecture} no está en el catálogo (${ARCHITECTURE_IDS.join(", ")})`);
-  const tool = entry.tool && TOOLS[entry.tool].ecosystems.includes(ecosystem) ? TOOLS[entry.tool] : null;
+  // La comprobación que el proyecto ya tiene, si la hay (P2, 1.0.23); si no, la del catálogo.
+  const resolved = resolveContractTool(architecture, ecosystem, toolConfigs(root, directory));
+  const tool = resolved?.tool ?? null;
   const units = entry.units ? entry.units(directory) : currentUnits(root, directory);
   const placement = entry.placement ? entry.placement(directory)
     : { ...Object.fromEntries(units.map((unit) => [unit.name, [`${unit.path}/**`]])), prueba: TESTS(directory) };
-  const config = tool ? tool.config.map((file) => at(directory, file)) : [];
-  const baseline = tool?.baseline ? at(directory, tool.baseline) : null;
+  const config = tool ? [...new Set([...(resolved.config ? [resolved.config] : []), ...tool.config.map((file) => at(directory, file))])] : [];
+  const baseline = tool?.baseline
+    ? declarationBases(directory).map((base) => at(base, tool.baseline)).find((path) => existsSync(join(root, path))) ?? at(directory, tool.baseline) : null;
   return {
     schema_version: ARCHITECTURE_CONTRACT_SCHEMA_VERSION, scope: "app", app: directory, ecosystem, architecture, units, rules: [...entry.rules], placement,
     public_api: entry.public_api,
-    check: tool ? { tool: tool.name, command: tool.check, cwd: directory, install: tool.install, packages: [...tool.packages], ...(tool.adopt ? { adopt: tool.adopt } : {}), note: tool.note } : null,
+    check: tool ? { tool: tool.name, ...toolCommands(root, directory, resolved, baseline), cwd: directory, install: tool.install, packages: [...tool.packages], note: tool.note,
+      ...(resolved.config ? { config: resolved.config } : {}) } : null,
     baseline,
-    // Lo que nadie edita salvo la unit de adopción o de migración (A4): la configuración de la herramienta, su registro y el contrato.
+    // Lo que nadie edita salvo la unit de adopción o de migración (A4): la configuración de la herramienta (la que ya
+    // tenía el proyecto, y las que se podrían escribir junto a ella), su registro y el contrato.
     protected_paths: [...config, ...(baseline ? [baseline] : []), `${ARCHITECTURE_DIRECTORY}/**`],
   };
 }

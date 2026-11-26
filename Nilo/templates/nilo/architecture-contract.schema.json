@@ -19,7 +19,7 @@
     "placement": { "type": "object", "description": "Dónde va cada tipo de código nuevo, por globs relativos al proyecto", "additionalProperties": { "type": "array", "minItems": 1, "items": { "type": "string" } } },
     "public_api": { "type": "string" },
     "check": { "oneOf": [ { "type": "null" }, { "type": "object", "additionalProperties": false, "required": ["tool", "command", "cwd"],
-      "properties": { "tool": { "type": "string" }, "command": { "type": "string", "minLength": 1 }, "cwd": { "type": "string" }, "install": { "type": "string" }, "packages": { "type": "array", "items": { "type": "string" } }, "adopt": { "type": "string" }, "note": { "type": "string" } } } ] },
+      "properties": { "tool": { "type": "string" }, "command": { "type": "string", "minLength": 1 }, "cwd": { "type": "string" }, "install": { "type": "string" }, "packages": { "type": "array", "items": { "type": "string" } }, "adopt": { "type": "string" }, "note": { "type": "string" }, "config": { "type": "string", "description": "La configuración que el proyecto ya tenía y que la comprobación usa y extiende en su sitio" } } } ] },
     "baseline": { "type": ["string", "null"], "description": "El registro de violaciones conocidas de la herramienta: sólo puede encoger" },
     "protected_paths": { "type": "array", "items": { "type": "string" }, "description": "Lo que sólo edita la unit de adopción o de migración" },
     "apps": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["directory", "depends_on"],

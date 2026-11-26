@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { technicalFragments } from "#core/plain-language";
-import { ecosystemApps } from "#quality/architecture";
+import { composeContract, contractProblems, ecosystemApps, readArchitectureContract } from "#quality/architecture";
+import { getWorkItem } from "#work/work-items";
 import { detectAppArchitecture, ecosystemCrossings } from "#quality/architecture-detection";
 import { PROJECT_GATE, answerHumanGate, readHumanGate } from "#work/human-gate";
 import { applyArchitecture, architectureQuestionDue, proposeArchitecture } from "#work/architecture-gate";
@@ -164,6 +165,67 @@ test("un ARCHITECTURE.md en la raíz del proyecto cuenta para cada app", async (
   assert.deepEqual(mentions(detect(root, "api")), [["modular-monolith", "ARCHITECTURE.md:3"]]);
   assert.deepEqual(detect(root, "web").declared.documents[0].locations, [{ path: "web/src/features", evidence: "ARCHITECTURE.md:3" }]);
   assert.deepEqual(detect(root, "api").declared.documents[0].locations, []);
+});
+
+// P2 (1.0.23): la propuesta pone primero lo declarado y la adopción usa la comprobación que el proyecto ya tiene.
+
+const webQuestion = async (root) => (await readHumanGate(root, PROJECT_GATE)).questions.find((question) => question.key === "architecture:web");
+
+test("con un documento que nombra Feature-Sliced Design y dependency-cruiser ya configurado, va primera y la adopción usa esa configuración", async (t) => {
+  const root = await project(t, { "web/package.json": react, "web/src/pages/a.jsx": "", "web/src/components/b.jsx": "", ...many("web/src/lib", 11),
+    "web/ARCHITECTURE.md": "# Arquitectura\n\nEl código sigue Feature-Sliced Design.\n", "web/.dependency-cruiser.cjs": "module.exports = { forbidden: [] };\n" });
+  const sessionId = await planningSession(root);
+  const result = await proposeArchitecture({ project: root, sessionId });
+  assert.deepEqual(result.detections[0].declared.documents[0].architectures, [{ architecture: "fsd@2.1", evidence: "web/ARCHITECTURE.md:3" }]);
+  const web = await webQuestion(root);
+  assert.deepEqual(web.options.map((option) => option.label), ["Feature-Sliced Design", "Bulletproof React", "Fijar la actual"]);
+  assert.equal(web.recommended, "Feature-Sliced Design");
+  assert.match(web.options[0].description, /Es la que describe el documento de arquitectura del proyecto, en su línea 3\./);
+  // La que el proyecto ya tiene, y no una segunda herramienta.
+  assert.match(web.options[0].description, /Lo comprobará dependency-cruiser, que el proyecto ya tiene configurado\./);
+  assert.match(web.options[1].description, /Lo comprobará dependency-cruiser, que el proyecto ya tiene configurado\./);
+  await answerHumanGate({ project: root, initiative: PROJECT_GATE, questionId: web.id, choice: "Feature-Sliced Design" });
+  await applyArchitecture({ project: root, sessionId });
+  const contract = await readArchitectureContract(root, "web");
+  assert.deepEqual([contract.check.tool, contract.check.config, contract.check.command, contract.baseline],
+    ["dependency-cruiser", "web/.dependency-cruiser.cjs", "npx depcruise src --config .dependency-cruiser.cjs --ignore-known", "web/.dependency-cruiser-known-violations.json"]);
+  assert.ok(contract.protected_paths.includes("web/.dependency-cruiser.cjs"));
+  assert.deepEqual(contractProblems(root, contract), []);
+  const { item } = await getWorkItem(root, contract.adoption.unit);
+  assert.deepEqual(item.code_unit.scope.write_paths, ["web/.dependency-cruiser-known-violations.json", "web/.dependency-cruiser.cjs", "web/package-lock.json", "web/package.json"].sort());
+  assert.match(item.code_unit.implementation_guidance.required.join("\n"), /ya existe en web\/\.dependency-cruiser\.cjs: extiéndela en su sitio/);
+});
+
+test("un documento de estructura propio pone primero fijar la actual, citándolo", async (t) => {
+  const root = await project(t, { "web/package.json": react, "web/src/components/a.jsx": "", "web/src/hooks/b.js": "",
+    "web/docs/architecture.md": "# Cómo está hecho\n\nCada pantalla tiene su carpeta.\n" });
+  await proposeArchitecture({ project: root, sessionId: await planningSession(root) });
+  const web = await webQuestion(root);
+  assert.deepEqual(web.options.map((option) => option.label), ["Fijar la actual", "Bulletproof React", "Feature-Sliced Design"]);
+  assert.equal(web.recommended, "Fijar la actual");
+  assert.match(web.options[0].description, /Es la organización que describe el documento de arquitectura del proyecto, en su línea 1\./);
+});
+
+test("con la configuración de la herramienta ya en la app o en la raíz, el contrato la usa con su comando, y sin nada es el de siempre", async (t) => {
+  const root = await project(t, {
+    "web/package.json": JSON.stringify({ name: "web", dependencies: { react: "18.0.0" }, scripts: { "lint:imports": "eslint src --max-warnings 0" } }),
+    "web/src/a.js": "", "web/eslint.config.mjs": "export default [{ rules: { semi: 'error' } }];\n",
+    "api/package.json": service, "api/src/b.js": "", ".dependency-cruiser.json": "{ \"forbidden\": [] }\n",
+    "cli/package.json": service, "cli/src/c.js": "" });
+  // ESLint sin reglas de fronteras sigue siendo la configuración de su herramienta: se extiende, con el comando del proyecto.
+  const web = composeContract(root, { directory: "web", ecosystem: "npm", architecture: "bulletproof-react" });
+  assert.deepEqual([web.check.config, web.check.command, web.baseline], ["web/eslint.config.mjs", "npm run lint:imports", "web/eslint-suppressions.json"]);
+  assert.ok(web.protected_paths.includes("web/eslint.config.mjs"));
+  // La de la raíz cuenta para la app, con su ruta desde la app.
+  const api = composeContract(root, { directory: "api", ecosystem: "npm", architecture: "hexagonal" });
+  assert.deepEqual([api.check.config, api.check.command], [".dependency-cruiser.json", "npx depcruise src --config ../.dependency-cruiser.json --ignore-known"]);
+  assert.ok(api.protected_paths.includes(".dependency-cruiser.json"));
+  // Una herramienta que sirve para cualquier arquitectura y ya comprueba fronteras sustituye a la del catálogo.
+  assert.equal(composeContract(root, { directory: "cli", ecosystem: "npm", architecture: "fsd@2.1" }).check.tool, "dependency-cruiser");
+  // Sin nada declarado: la herramienta del catálogo, como en 22.8.0.
+  const bare = await project(t, { "cli/package.json": service, "cli/src/c.js": "" });
+  const fsd = composeContract(bare, { directory: "cli", ecosystem: "npm", architecture: "fsd@2.1" });
+  assert.deepEqual([fsd.check.tool, fsd.check.command, fsd.check.config], ["Steiger", "npx steiger ./src", undefined]);
 });
 
 test("un proyecto sin apps con manifiesto no tiene nada que preguntar", async (t) => {
