@@ -14,7 +14,7 @@ import { EXTERNAL_ENV, EXTERNAL_MARKER, ROLE_AGENT_ENV } from "#agents/roles";
 import { observeHookTrust } from "#agents/hook-trust";
 import { EXTERNAL_CAPABILITIES, capabilityAccess } from "#agents/external-capabilities";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
-import { describePause, liftAuthPause, providerAccount, providerPause, recordProviderEnding, recordProviderPresence } from "#agents/external-providers";
+import { describePause, liftAuthPause, roleConfinement, providerAccount, providerPause, recordProviderEnding, recordProviderPresence } from "#agents/external-providers";
 import { ensureExternalConsent, ensureUnconfinedConsent, externalConsentVerdict, readHumanGate, requireExternalConsent } from "#work/human-gate";
 import { getWorkItem } from "#work/work-items";
 import { outputUsage } from "#runtime/usage-formats";
@@ -116,16 +116,20 @@ export const EXTERNAL_AGENTS = Object.freeze({
     output: Object.freeze({ format: "codex-jsonl", session: "reported", verified: "0.159.0" }),
     // El modelo de un run que lanza Nilo (P2, 22.5.0): `-m` y `-c model_reasoning_effort=…`, contrastados con `codex exec --help` de 0.159.0.
     model: Object.freeze({ args: ({ model, effort }) => ["-m", model, ...(effort ? ["-c", `model_reasoning_effort=${effort}`] : [])], effort: "args", verified: "0.159.0" }),
-    // El run de un rol (K2, 22.8.0): la protección es la de todos los proveedores. El gate de escritura y la guarda de
+    // El run de un rol (K2/K3, 22.8.0): la protección es la de todos los proveedores. El gate de escritura y la guarda de
     // Git van en su PreToolUse (apply_patch y Bash, sólo deniega), y la identidad, el claim y las credenciales salen del
-    // entorno del run en la CLI. Corre en la raíz sin --sandbox fijo y su límite son esos hooks. Codex sólo corre hooks en
+    // entorno del run en la CLI. Corre en la raíz sin --sandbox fijo: hereda el aislamiento del propietario y su límite son
+    // esos hooks; `external.confinement: restricted` vuelve al sandbox de la CLI con red local (en Windows 0.159.0 acepta
+    // la clave y el loopback responde; en Linux, donde el sandbox corta el loopback, sin contrastar aquí). Codex sólo corre hooks en
     // un proyecto de confianza con ellos aprobados, y eso lo observa `hookTrust` (K1): sin `trusted`, no ejecuta el rol.
     // Contrastado con `codex exec` 0.159.0 el 2026-11-26 en un proyecto de confianza: apply_patch dentro de la reserva
     // pasa, fuera la extiende, sobre lo que sólo cambia la CLI se deniega; git add y commit se deniegan, git status no;
     // `nilo` resuelve agente, claim y delegación del entorno; un servidor en loopback responde. `-m` va tras el `-`.
     roleRuns: Object.freeze({ verified: "0.159.0", hookTrust: true, protection: Object.freeze(["write", "git", "claim", "credentials"]),
-      args: () => ["exec", "--skip-git-repo-check", "--color", "never", "--json", "-"],
-      resume: ({ session }) => ["exec", "resume", "--skip-git-repo-check", "--json", session, "-"] }),
+      args: ({ restricted }) => ["exec", "--skip-git-repo-check", "--color", "never", "--json",
+        ...(restricted ? ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"] : []), "-"],
+      resume: ({ session, restricted }) => ["exec", "resume", "--skip-git-repo-check", "--json",
+        ...(restricted ? ["-c", "sandbox_mode=workspace-write", "-c", "sandbox_workspace_write.network_access=true"] : []), session, "-"] }),
     // Contrastado en 0.159.0: `codex login status` sale 0 con «Logged in using ChatGPT».
     auth: Object.freeze({ args: Object.freeze(["login", "status"]), loggedIn: "exit-zero", login: "codex login", verified: "0.159.0" }),
     // Codex no da un código del error en sus eventos: sólo el mensaje. Sin una muestra real de cada final, verified es null.
@@ -906,13 +910,15 @@ export async function startRoleRun(root, delegation, { provider, roleProfile, en
   await writeFile(settings, `${JSON.stringify(launch.settings, null, 2)}\n`, "utf8");
   const session = previous?.provider_session ?? (agent.output?.session === "assigned" ? randomUUID() : null);
   const build = previous ? agent.roleRuns.resume : agent.roleRuns.args;
-  const args = [...build({ session, settings: relativeToRoot(root, settings) }), ...launch.args];
+  // El aislamiento del run (K3, 22.8.0): el que el propietario configuró en su CLI, o el sandbox si el proyecto lo pide.
+  const { restricted, ...confinement } = await roleConfinement(root, agent.name);
+  const args = [...build({ session, settings: relativeToRoot(root, settings), restricted }), ...launch.args];
   const unsafe = args.find((value) => !SAFE_ARGUMENT.test(value));
   if (unsafe !== undefined) throw new Error(`EXTERNAL-ARGUMENT-UNSAFE: ${JSON.stringify(unsafe)} no puede ir en la línea de comandos de ${agent.command}`);
   const now = new Date().toISOString();
   const record = { schema_version: "1.0.0", run_id: runId, session_id: delegation.session_id, initiative_id: delegation.initiative_id ?? null,
     ...(delegation.work_item_id ? { work_item_id: delegation.work_item_id } : {}), provider, account: await providerAccount(root, provider),
-    verified_with: agent.roleRuns.verified, access: "role", confinement: "nilo-hooks",
+    verified_with: agent.roleRuns.verified, access: "role", ...confinement,
     role_run: { delegation_id: delegation.delegation_id, role: delegation.to_role, agent_id: delegation.agent_id },
     profile: { name: roleProfile.profile, model: launch.model, effort: launch.effort, applied: launch.applied },
     ...(previous ? { resumed_from: previous.run_id } : {}), out: relativeToRoot(root, join(runDirectory, "out")), ...(session ? { provider_session: session } : {}),
@@ -925,7 +931,7 @@ export async function startRoleRun(root, delegation, { provider, roleProfile, en
     await writeExternalRun(root, { ...record, status: "FAILED", error: `no arrancó su supervisor: ${error.message}`, finished_at: new Date().toISOString(), delivered_at: new Date().toISOString() });
     throw new Error(`EXTERNAL-SUPERVISOR-FAILED: el run ${runId} del ${delegation.to_role} no arrancó su supervisor (${error.message})`);
   }
-  return { run_id: runId, provider, ...(previous ? { resumed_from: previous.run_id } : {}), status_command: `nilo external:status --run ${runId} --wait` };
+  return { run_id: runId, provider, ...confinement, ...(previous ? { resumed_from: previous.run_id } : {}), status_command: `nilo external:status --run ${runId} --wait` };
 }
 
 /** Cada cuánto relee el registro quien espera un run. */

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { codexHookTrust, tomlTables } from "#agents/hook-trust";
 import { hostOutput, patchPaths, shellCommand, toolDecision, toolWrites } from "#agents/tool-policy";
 import { EXTERNAL_AGENTS } from "#agents/external-agents";
+import { externalConfigProblems, externalSettings, roleConfinement } from "#agents/external-providers";
 import { hooksFor, providerGuarantees } from "#agents/hooks";
 import { guardGitIdentity } from "#install/git-identity";
 import { EXTERNAL_ENV, ROLE_AGENT_ENV } from "#agents/roles";
@@ -143,4 +144,31 @@ test("K2: en el run de un rol, un comando de Nilo sin credenciales las resuelve 
   assert.deepEqual(await runCredentials(root, { command: "code:run:develop", env }), { agentId: "dev-codex", claimId: claim.claim_id, delegationId });
   assert.deepEqual(await runCredentials(root, { command: "code:run:develop", env: { [ROLE_AGENT_ENV]: "dev-codex" } }), {}, "el orchestrator no tiene run: sin cambio");
   assert.deepEqual(await runCredentials(root, { command: "delegation:add", env }), {}, "los flags de delegation:add no nombran a quien llama");
+});
+
+
+// K3: el run de un rol respeta el aislamiento del propietario.
+test("K3: el run de rol de Codex corre sin --sandbox fijo (el aislamiento del propietario), y restricted vuelve al sandbox con red local", async (t) => {
+  const owner = EXTERNAL_AGENTS.codex.roleRuns.args({ restricted: false });
+  assert.equal(owner.includes("--sandbox"), false);
+  assert.equal(owner.some((arg) => /sandbox_mode/.test(arg)), false);
+  const restricted = EXTERNAL_AGENTS.codex.roleRuns.args({ restricted: true });
+  assert.deepEqual(restricted.slice(restricted.indexOf("--sandbox"), restricted.indexOf("--sandbox") + 4), ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"]);
+  assert.deepEqual(externalConfigProblems({ confinement: "restricted" }), []);
+  assert.match(externalConfigProblems({ confinement: "abierto" }).join(), /external.confinement es owner o restricted/);
+  const parent = await mkdtemp(join(tmpdir(), "nilo-confinement-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "aislamiento");
+  assert.equal((await externalSettings(root)).confinement, "owner");
+  assert.deepEqual(await roleConfinement(root, "Codex"), { restricted: false, confinement: "nilo-hooks",
+    confinement_source: "el aislamiento que el propietario configuró en Codex; el límite son los hooks de Nilo" });
+  const configPath = join(root, ".Nilo", "config.json");
+  await writeFile(configPath, JSON.stringify({ ...JSON.parse(await readFile(configPath, "utf8")), external: { confinement: "restricted" } }, null, 2));
+  assert.deepEqual([(await roleConfinement(root)).confinement, (await roleConfinement(root)).restricted], ["cli-sandbox", true]);
+  // doctor dice qué aislamiento tendrá el run y de dónde sale.
+  const { doctor } = await import("#validation/doctor");
+  const check = (await doctor(root)).checks.find((entry) => entry.id === "role-run-confinement");
+  assert.match(check.detail, /corre con cli-sandbox: el proyecto pide external.confinement restricted/);
+  // El run de capacidad (--write en out/) conserva su sandbox.
+  assert.equal(EXTERNAL_AGENTS.codex.access.write.sandbox, "workspace-write");
 });

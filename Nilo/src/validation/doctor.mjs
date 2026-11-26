@@ -6,6 +6,7 @@ import { headId as snapshotHead } from "#core/snapshot";
 import { instructionBlockRange, managedContentMatches } from "#install/install";
 import { agentIntegrationStatus } from "#agents/hooks";
 import { observeHookTrust } from "#agents/hook-trust";
+import { roleConfinement } from "#agents/external-providers";
 import { machineProject, readMachine, tokenExpiry } from "#autonomy/machine";
 import { reproveAutonomy } from "#autonomy/autonomy";
 import { probeFailures } from "#autonomy/install-probe";
@@ -110,6 +111,9 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
     checks.push(trust.hooks === "trusted"
       ? { id: "codex-hooks", status: "PASS", detail: trust.why }
       : { id: "codex-hooks", status: "INFO", detail: `${trust.why}. Sin eso Codex no ejecuta roles con la protección de Nilo; ${trust.remedy}` });
+    // Qué aislamiento tendrá el run de un rol de otra CLI y de dónde sale (K3, 22.8.0).
+    const { confinement, confinement_source: source } = await roleConfinement(root);
+    checks.push({ id: "role-run-confinement", status: "INFO", detail: `el run de un rol de otra CLI corre con ${confinement}: ${source}` });
   }
 
   if (await exists(configPath)) {

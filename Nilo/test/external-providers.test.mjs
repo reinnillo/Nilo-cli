@@ -59,10 +59,10 @@ test("tras un agotado, el proveedor queda en pausa hasta que vuelve su cupo: dos
 
 test("sin hora de vuelta, la pausa de un agotado es la configurada (external.pause_minutes), y un fallo de la tarea no pausa", async (t) => {
   const data = await project(t);
-  assert.deepEqual(await externalSettings(data.root), EXTERNAL_DEFAULTS);
+  assert.deepEqual(await externalSettings(data.root), { ...EXTERNAL_DEFAULTS, confinement: "owner" });
   const config = harnessPaths(data.root).config;
   await writeFile(config, JSON.stringify({ ...(await readJson(config)), external: { pause_minutes: 5, max_attempts: 2 } }, null, 2));
-  assert.deepEqual(await externalSettings(data.root), { pause_minutes: 5, max_attempts: 2 });
+  assert.deepEqual(await externalSettings(data.root), { pause_minutes: 5, max_attempts: 2, confinement: "owner" });
   const now = Date.parse("2026-11-11T10:00:00.000Z");
   const pause = await recordProviderEnding(data.root, { run_id: "ext-a1-abc123", provider: "codex", status: "EXHAUSTED", resets_at: null }, { now });
   assert.equal(pause.until, "2026-11-11T10:05:00.000Z");

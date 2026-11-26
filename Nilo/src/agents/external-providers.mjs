@@ -23,22 +23,40 @@ import { machineProject, parseAccount } from "#autonomy/machine";
  */
 export const EXTERNAL_DEFAULTS = Object.freeze({ pause_minutes: 60, max_attempts: 3 });
 
+/**
+ * El aislamiento del run de un rol (K3, 22.8.0): `owner` hereda el que el
+ * propietario configuró en su CLI y el límite son los hooks de Nilo, como en
+ * Claude; `restricted` vuelve al sandbox de la CLI (con la red local donde la CLI
+ * lo admite). Por defecto `owner`: un developer que no puede levantar un servidor
+ * local no puede correr la suite que lo prueba.
+ */
+export const ROLE_CONFINEMENTS = Object.freeze(["owner", "restricted"]);
+
+/** Qué aislamiento tiene el run de un rol y de dónde sale: lo registra el run y lo dicen la delegación y `doctor`. */
+export async function roleConfinement(root, cliName = "la CLI") {
+  return (await externalSettings(root)).confinement === "restricted"
+    ? { restricted: true, confinement: "cli-sandbox", confinement_source: "el proyecto pide external.confinement restricted: el sandbox de la CLI, con red local" }
+    : { restricted: false, confinement: "nilo-hooks", confinement_source: `el aislamiento que el propietario configuró en ${cliName}; el límite son los hooks de Nilo` };
+}
+
 /** Lo que el proyecto configura de los agentes externos (`external` en `.Nilo/config.json`), con los valores por defecto. */
 export async function externalSettings(root) {
   const configured = (await readHarnessConfig(root).catch(() => null))?.external ?? {};
   const positive = (value, fallback) => (Number.isInteger(value) && value > 0 ? value : fallback);
   return { pause_minutes: positive(configured.pause_minutes, EXTERNAL_DEFAULTS.pause_minutes),
-    max_attempts: positive(configured.max_attempts, EXTERNAL_DEFAULTS.max_attempts) };
+    max_attempts: positive(configured.max_attempts, EXTERNAL_DEFAULTS.max_attempts),
+    confinement: ROLE_CONFINEMENTS.includes(configured.confinement) ? configured.confinement : "owner" };
 }
 
 /** Los problemas de la sección `external` de la configuración (vacío si es válida o no está). */
 export function externalConfigProblems(value) {
   if (value === undefined) return [];
-  if (!value || typeof value !== "object" || Array.isArray(value)) return ["external es un objeto { pause_minutes, max_attempts }"];
-  const problems = Object.keys(value).filter((key) => !Object.hasOwn(EXTERNAL_DEFAULTS, key)).map((key) => `external.${key} no es un campo suyo`);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return ["external es un objeto { pause_minutes, max_attempts, confinement }"];
+  const problems = Object.keys(value).filter((key) => !Object.hasOwn(EXTERNAL_DEFAULTS, key) && key !== "confinement").map((key) => `external.${key} no es un campo suyo`);
   for (const key of Object.keys(EXTERNAL_DEFAULTS)) {
     if (value[key] !== undefined && !(Number.isInteger(value[key]) && value[key] > 0)) problems.push(`external.${key} es un entero mayor que 0`);
   }
+  if (value.confinement !== undefined && !ROLE_CONFINEMENTS.includes(value.confinement)) problems.push(`external.confinement es ${ROLE_CONFINEMENTS.join(" o ")}`);
   return problems;
 }
 
