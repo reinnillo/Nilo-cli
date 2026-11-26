@@ -375,6 +375,8 @@ export function inspectionRisk(finding) {
   if (finding.severity === "critica" || finding.category === "seguridad" || finding.deletes === true) return "high";
   // Reorganizar es una mejora que decide el propietario (C1, 22.8.0): no se arregla sola en la rama de lo desatendido.
   if (finding.dimension === "estructura") return "high";
+  // La documentación humana es del propietario (P3, 1.0.23): Nilo no la reescribe sin que él lo acepte.
+  if (finding.category === "documentacion-que-engana") return "high";
   if (["produccion", "datos", "vivo"].includes(finding.effect ?? finding.fix_effect)) return "high";
   return "low";
 }

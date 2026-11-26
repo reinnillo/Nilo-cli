@@ -14,6 +14,8 @@ import { findingFingerprint, inspectionRisk, listExplorationFindings, resolveIns
 import { nextInspectionId, writeInspection } from "#knowledge/inspection-runs";
 import { fileWeight, unitHistoryWeight } from "#execution/file-weight";
 import { excludedFromStructure, readStructureSettings } from "#quality/structure";
+import { ARCHITECTURES, ecosystemApps, listArchitectureContracts } from "#quality/architecture";
+import { declaredDocuments, documentContradictions } from "#quality/architecture-detection";
 export { inspectionRisk };
 
 /**
@@ -245,6 +247,50 @@ function structureFinding(hotspot, inspectionId) {
 }
 
 /**
+ * Los documentos que contradicen el contrato de arquitectura de su app (P3,
+ * 1.0.23): de cada app con contrato, lo que declaran sus documentos (P1) contra
+ * lo elegido. Nilo no edita ninguno: el contrato manda, y el documento lo
+ * corrige una unit si el propietario lo acepta.
+ */
+async function outdatedDocuments(root) {
+  const apps = ecosystemApps(root);
+  const outdated = [];
+  for (const contract of await listArchitectureContracts(root)) {
+    const app = apps.find((entry) => entry.directory === contract.app);
+    if (!app) continue;
+    for (const document of declaredDocuments(root, app)) {
+      const contradictions = documentContradictions(contract, document);
+      if (contradictions.length) outdated.push({ contract, document, contradictions });
+    }
+  }
+  return outdated;
+}
+
+const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+
+/** El hallazgo de un documento desfasado, en palabras del propietario; el detalle técnico, en impact. */
+async function documentFinding({ contract, document, contradictions }, root, inspectionId) {
+  const title = ARCHITECTURES[contract.architecture]?.title ?? contract.architecture;
+  const named = contradictions.find((entry) => entry.kind === "arquitectura");
+  const places = contradictions.filter((entry) => entry.kind === "ubicacion");
+  const says = named ? `dice que el código sigue ${named.architectures.map((id) => ARCHITECTURES[id].title).join(" y ")}, y la organización elegida para su app es ${title}` : "";
+  const where = places.length ? `describe ${plural(places.length, "sitio", "sitios")} para el código que ${named ? "esa organización" : `la organización elegida para su app (${title})`} no tiene` : "";
+  const bytes = await readFile(join(root, document.path));
+  const lineOf = (evidence) => Number(evidence.slice(evidence.lastIndexOf(":") + 1));
+  return { source: "inspection", inspection: inspectionId, fingerprint: findingFingerprint(["architecture-document", contract.app, document.path]),
+    detail_sha256: sha256(JSON.stringify({ architecture: contract.architecture, version: contract.version, contradictions })),
+    dimension: "practicas", category: "documentacion-que-engana", class: "mejora", severity: "media", subject: document.path,
+    title: "Un documento del proyecto contradice la organización del código elegida",
+    proof: `Un documento del proyecto ${[says, where].filter(Boolean).join("; además ")}`,
+    impact: [...(named ? [`${named.evidence} dice ${named.architectures.map((id) => ARCHITECTURES[id].title).join(", ")}; el contrato de ${contract.app} (versión ${contract.version ?? 1}) dice ${title}`] : []),
+      ...places.map((entry) => `${entry.evidence} describe ${entry.path}, que no está en el placement del contrato`)].join("; "),
+    action: `Corregir ${document.path} para que describa ${title} como dice el contrato de ${contract.app}: lo corrige una unit de documentación; Nilo no lo reescribe por su cuenta`,
+    mutates: false, paths: [document.path],
+    evidence: [...new Set(contradictions.map((entry) => lineOf(entry.evidence)))].map((line) => ({ file: document.path, line, sha256: sha256(bytes) })),
+    fix_effect: "repositorio", recorded_by: "nilo" };
+}
+
+/**
  * `nilo inspect`: la capa sin modelo. A mano la corre el propietario cuando
  * quiera; en una sesión desatendida se niega con la inspección del proyecto
  * apagada (E1), antes de correr nada ni dejar hallazgos.
@@ -291,6 +337,17 @@ export async function runInspection({ project = ".", env = process.env, now = ()
   }
   for (const open of (await listExplorationFindings(root)).filter((finding) => finding.status === "open" && finding.source === "inspection" && finding.dimension === "estructura")) {
     if (!flagged.has(open.fingerprint)) await record({ check: `estructura:${open.subject}`, kind: "estructura" }, open, true);
+  }
+  // Los documentos que contradicen el contrato de arquitectura (P3, 1.0.23): uno abierto que ya no lo contradice queda resuelto.
+  const outdated = new Set();
+  for (const entry of await outdatedDocuments(root)) {
+    const finding = await documentFinding(entry, root, inspection.id);
+    outdated.add(finding.fingerprint);
+    await record({ check: `documentacion:${entry.contract.app}:${entry.document.path}`, kind: "documentacion" }, finding, false);
+  }
+  for (const open of (await listExplorationFindings(root)).filter((finding) => finding.status === "open" && finding.source === "inspection"
+    && finding.recorded_by === "nilo" && finding.category === "documentacion-que-engana")) {
+    if (!outdated.has(open.fingerprint)) await record({ check: `documentacion:${open.subject}`, kind: "documentacion" }, open, true);
   }
   for (const url of await localHealthUrls(root)) {
     const probe = await runProbe({ project: root, type: "http", params: { url }, executor: probeExecutor });

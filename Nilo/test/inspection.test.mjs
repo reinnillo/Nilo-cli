@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
@@ -11,6 +11,8 @@ import { UNATTENDED_ENV } from "#autonomy/machine";
 import { runProbe } from "#knowledge/probes";
 import { listExplorationFindings, readExplorationFinding } from "#knowledge/findings-ledger";
 import { inspectionRisk, projectChecks, runInspection } from "#knowledge/inspection";
+import { technicalFragments } from "#core/plain-language";
+import { composeContract, writeArchitectureContract } from "#quality/architecture";
 import { asExistingInstallation } from "./support/planning.mjs";
 import { initRepository } from "./support/git-repo.mjs";
 import { provenInstall } from "./support/autonomy.mjs";
@@ -264,4 +266,59 @@ test("sin historial de units la inspección no abre ningún hallazgo de estructu
 
 test("el riesgo de un hallazgo de estructura es alto: lo decide el propietario (C1, 22.8.0)", () => {
   assert.equal(inspectionRisk({ severity: "media", dimension: "estructura", fix_effect: "repositorio" }), "high");
+});
+
+// P3 (1.0.23): un documento que contradice el contrato de arquitectura elegido abre un hallazgo de documentación que
+// engaña; Nilo no reescribe la documentación humana.
+
+const webManifest = JSON.stringify({ name: "web", dependencies: { react: "18.0.0" } });
+const documentsOf = async (root) => (await listExplorationFindings(root)).filter((finding) => finding.category === "documentacion-que-engana");
+
+async function chosen(root, directory, architecture) {
+  await writeArchitectureContract(root, { ...composeContract(root, { directory, ecosystem: "npm", architecture }), adoption: null,
+    decided_by: { gate: "proyecto", question_id: "Q-001", choice: architecture, answered_at: new Date().toISOString() } });
+}
+
+test("un documento que nombra otra arquitectura o describe un sitio que el contrato no tiene abre su hallazgo; repetido no se duplica y corregido se resuelve (P3, 1.0.23)", async (t) => {
+  const data = await project(t, { "web/package.json": webManifest, "web/src/features/a.js": "",
+    "web/ARCHITECTURE.md": "# Arquitectura\n\nEl código sigue Feature-Sliced Design.\nLos ayudantes van en `src/helpers`; las funcionalidades, en `src/features/fotos`.\n" });
+  await chosen(data.root, "web", "bulletproof-react");
+  const first = await inspect(data, runner().run);
+  const [finding] = await documentsOf(data.root);
+  assert.deepEqual([finding.status, finding.dimension, finding.class, finding.subject, finding.risk], ["open", "practicas", "mejora", "web/ARCHITECTURE.md", "high"]);
+  assert.equal(finding.title, "Un documento del proyecto contradice la organización del código elegida");
+  assert.match(finding.proof, /dice que el código sigue Feature-Sliced Design, y la organización elegida para su app es Bulletproof React; además describe 1 sitio para el código que esa organización no tiene/);
+  assert.deepEqual([finding.title, finding.proof].flatMap(technicalFragments), [], "lo lee el propietario en su pregunta");
+  assert.match(finding.impact, /web\/ARCHITECTURE\.md:3 dice Feature-Sliced Design; el contrato de web \(versión 1\) dice Bulletproof React/);
+  assert.match(finding.impact, /web\/ARCHITECTURE\.md:4 describe web\/src\/helpers/);
+  assert.doesNotMatch(finding.impact, /src\/features\/fotos/, "una ubicación dentro de un sitio del contrato es coherente");
+  assert.deepEqual(finding.evidence.map((entry) => [entry.file, entry.line]), [["web/ARCHITECTURE.md", 3], ["web/ARCHITECTURE.md", 4]]);
+  assert.deepEqual(finding.paths, ["web/ARCHITECTURE.md"]);
+  assert.match(finding.action, /lo corrige una unit de documentación; Nilo no lo reescribe por su cuenta/);
+  assert.ok(first.results.some((entry) => entry.check === "documentacion:web:web/ARCHITECTURE.md" && entry.status === "fail"));
+  // Otra pasada no lo duplica, y Nilo no tocó el documento.
+  await inspect(data, runner().run);
+  const again = await documentsOf(data.root);
+  assert.deepEqual([again.length, again[0].occurrences], [1, 2]);
+  assert.match(await readFile(join(data.root, "web/ARCHITECTURE.md"), "utf8"), /Feature-Sliced Design/);
+  // Corregido por una unit, el hallazgo se resuelve.
+  await writeFile(join(data.root, "web/ARCHITECTURE.md"), "# Arquitectura\n\nEl código sigue Bulletproof React.\nLas funcionalidades van en `src/features`.\n");
+  await inspect(data, runner().run);
+  assert.equal((await documentsOf(data.root))[0].status, "resolved");
+});
+
+test("un documento coherente con el contrato, un ADR, una app sin contrato y fijar la actual con otra arquitectura nombrada no abren hallazgo (P3, 1.0.23)", async (t) => {
+  const data = await project(t, { "web/package.json": webManifest, "web/src/features/a.js": "",
+    "web/ARCHITECTURE.md": "# Arquitectura\n\nSeguimos Bulletproof React; antes probamos Feature-Sliced Design.\nTodo en `src/features` y `src/lib`.\n",
+    "web/docs/adr/0001.md": "# 1. Capas\n\nAdoptamos Feature-Sliced Design.\n",
+    "api/package.json": JSON.stringify({ name: "api" }), "api/src/a.js": "", "api/ARCHITECTURE.md": "# Arquitectura\n\nHexagonal, en `src/domain`.\n",
+    "cli/package.json": JSON.stringify({ name: "cli" }), "cli/src/core/main.js": "", "cli/ARCHITECTURE.md": "# Arquitectura\n\nUn monolito modular, en `src/core`.\n" });
+  await chosen(data.root, "web", "bulletproof-react");
+  await chosen(data.root, "cli", "current");
+  await inspect(data, runner().run);
+  assert.deepEqual(await documentsOf(data.root), []);
+});
+
+test("el riesgo de un hallazgo de documentación que engaña es alto: la documentación humana es del propietario (P3, 1.0.23)", () => {
+  assert.equal(inspectionRisk({ severity: "media", dimension: "practicas", category: "documentacion-que-engana", fix_effect: "repositorio" }), "high");
 });

@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
 import { projectTree } from "#core/project-boundary";
-import { ARCHITECTURES, NOT_UNITS, appPath as at, declarationBases, ecosystemApps, toolConfigs } from "#quality/architecture";
+import { ARCHITECTURES, NOT_UNITS, appPath as at, declarationBases, ecosystemApps, placementOf, toolConfigs } from "#quality/architecture";
 
 /**
  * Qué arquitectura tiene hoy cada app (A2, 22.8.0), sin modelo y con evidencia
@@ -154,6 +154,30 @@ export function declaredDocuments(root, app, files = projectTree(root).files) {
     }
   }
   return documents;
+}
+
+/** ¿Cabe una ubicación descrita en el contrato? Un fichero, si tiene sitio; una carpeta, si un sitio la contiene o está dentro de ella. */
+function locationFits(contract, path) {
+  if (/\.[\w]+$/.test(path.split("/").at(-1))) return placementOf(contract, path) !== null;
+  return placementOf(contract, `${path}/**`) !== null || Object.values(contract.placement ?? {}).flat().some((glob) => glob.startsWith(`${path}/`));
+}
+
+/**
+ * Lo que un documento declarado contradice del contrato de su app (P3, 1.0.23):
+ * que nombre otra arquitectura (y no la elegida), o que describa un sitio para el
+ * código que el contrato no tiene. Un ADR no se compara: registra una decisión
+ * pasada y no se reescribe. «Fijar la actual» no nombra arquitectura: con ella
+ * sólo cuentan las ubicaciones.
+ */
+export function documentContradictions(contract, document) {
+  if (document.kind === "adr") return [];
+  const contradictions = [];
+  const named = document.architectures.map((entry) => entry.architecture);
+  if (contract.architecture !== "current" && named.length && !named.includes(contract.architecture)) {
+    contradictions.push({ kind: "arquitectura", architectures: named, evidence: document.architectures[0].evidence });
+  }
+  for (const location of document.locations) if (!locationFits(contract, location.path)) contradictions.push({ kind: "ubicacion", path: location.path, evidence: location.evidence });
+  return contradictions;
 }
 
 /** Lo que el proyecto ya declaró de una app (P1, 1.0.23): sus documentos y las configuraciones que ya hacen cumplir fronteras. */
