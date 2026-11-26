@@ -11,6 +11,7 @@ import { candidateBase, candidateUntrackedBase } from "#work/candidate-base";
 import { explainExtensions, reservationCovers, reservedChanges, unitReservation, untrackedBaseline } from "#work/reservations";
 import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
+import { deliveryWeight } from "#execution/file-weight";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { releaseBlockClaim, releaseClaim } from "#work/claims";
 import { phaseGate, phaseNotOpenError } from "#work/work-plan";
@@ -909,13 +910,14 @@ async function measureDelivery(root, document, scope, inputPaths = []) {
   const changes = reservedChanges(root, reservation, candidateBase(document), { excluded, untrackedBase: candidateUntrackedBase(document) });
   // Todo commiteado: la entrega es un rango y su identidad, la del commit.
   const committed = changes.paths.length > 0 && !changes.uncommitted.length && changes.head !== changes.base;
+  const weight = deliveryWeight(root, changes.base, changes.paths);
   const diff = {
     mode: committed ? "commit-range" : "working-tree",
     base: changes.base,
     head: committed ? changes.head : null,
     changed_paths: changes.paths,
     excluded_cli_input_paths: excluded.filter((path) => reservationCovers(reservation, path)),
-    stat: scmFor(root).diffStat(changes.base, changes.paths),
+    stat: weight.stat,
   };
   return { diff, verification: verifyDiffScope(changes.paths, { ...scope, write_paths: reservation.patterns }) };
 }
