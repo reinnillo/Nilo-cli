@@ -2,9 +2,27 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { verifyPackage } from "#validation/package-verify";
+import { forbiddenReference, verifyPackage } from "#validation/package-verify";
+import packageJson from "../package.json" with { type: "json" };
 
 const root = resolve(import.meta.dirname, "..");
+
+// U1 (1.0.22): el canal es npm público; el paquete no remite al canal privado de descarga.
+test("un fichero del paquete que remite al canal privado o al repo del productor se rechaza, por contenido o por ruta", () => {
+  const download = "gh release " + "download nilo@1.0.22 --pattern nilo-cli-1.0.22.tgz";
+  for (const [path, content] of [["docs/guia.md", download], ["docs/guia.md", download.toUpperCase()],
+    ["src/x.mjs", `const repo = "${"reinnillo-labs/" + "HARNESS"}";`], ["src/x.mjs", "gh issue " + "create --title x"],
+    ["docs/x.md", "gh release " + "upload nilo@1.0.22 a.tgz"]]) {
+    assert.ok(forbiddenReference(path, content), `${path}: ${content}`);
+  }
+  assert.equal(forbiddenReference("docs/guia.md", "npm install -g nilo-cli\nnilo update --apply\n"), null);
+});
+
+test("el paquete se publica público en npm sin conceder licencia", () => {
+  assert.deepEqual(packageJson.publishConfig, { access: "public" });
+  assert.equal(packageJson.license, "UNLICENSED");
+  assert.equal(packageJson.name, "nilo-cli");
+});
 test("el paquete consumidor no transporta una ruta al producto productor", async () => {
   const result = await verifyPackage();
   assert.ok(result.files > 0, "npm pack --dry-run debe listar el payload");

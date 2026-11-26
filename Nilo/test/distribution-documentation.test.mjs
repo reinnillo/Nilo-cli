@@ -14,7 +14,10 @@ test("la documentación distribuida cubre actualización privada y no entrega cr
   assert.match(readme, /docs\/private-organization-updates\.md/);
   assert.match(organization, /SHA-256/);
   assert.match(organization, /upgrade:rollback/);
-  assert.match(release, /sólo lectura/);
+  // U1 (1.0.22): la release publica en npm el tarball verificado y comprueba los bytes del registro.
+  assert.match(release, /npm publish \.\.\/artifacts\/nilo-cli-X\.Y\.Z\.tgz/);
+  assert.match(release, /npm view nilo-cli@X\.Y\.Z dist\.integrity/);
+  assert.match(release, /npm whoami/);
   assert.match(release, /no se pone en `package\.json`/);
   assert.ok(packageJson.files.includes("docs"));
 });

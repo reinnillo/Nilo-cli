@@ -1,65 +1,78 @@
-# Recorrido de releases privados
+# Recorrido de releases
 
-Este documento es para quien mantiene la distribución de `nilo-cli`. No define proveedor de paquetes ni automatiza publicación: esa decisión permanece en la organización y requiere aprobación del responsable del release.
+Este documento es para quien publica `nilo-cli`. Desde 1.0.22 el canal es npm público: cada release publica en el
+registro el mismo tarball que construye y verifica, y quien usa Nilo lo instala y lo actualiza desde ahí
+(`npm i -g nilo-cli`, `nilo update`). El tarball es la unidad distribuible; una copia del repositorio o una etiqueta
+no la reemplazan.
 
 ## Preflight obligatorio
 
-Antes de crear un tag, comprueba que la cuenta que publicará puede leer y
-escribir en el remoto y administrar releases:
+Antes de crear un tag, comprueba que la cuenta que publicará puede escribir en el remoto y publicar en npm:
 
 ```text
 gh auth status
 git ls-remote --exit-code origin refs/heads/main
+npm whoami
 ```
 
-Si cualquiera falla, detén el cierre antes de crear o anunciar la release.
-Reautenticar, arreglar permisos o esperar un cambio de acceso no convierte una
-release local en una entrega disponible para consumidores.
+Si cualquiera falla, detén el cierre antes de crear o anunciar la release. Publicar en npm exige la cuenta del
+propietario con 2FA: el código OTP lo da él en el momento, y no hay forma de publicar a medias sin él.
 
 ## Preparar el artefacto
 
-Desde la raíz del paquete, con el árbol de trabajo revisado:
+Desde la raíz del paquete, con el árbol de trabajo revisado y en el commit del tag:
 
 ```text
-npm test
+npm run check
 npm run verify:package
 npm run pack:artifact
 ```
 
-El último comando deja el tarball en `../artifacts/`. Calcula su SHA-256 y entrega nombre, versión y checksum juntos. El artefacto es la unidad distribuible; una copia del repositorio o una etiqueta no la reemplazan.
+El último comando deja `../artifacts/nilo-cli-X.Y.Z.tgz`. Calcula su SHA-256 y entrega nombre, versión y checksum
+juntos. Comprueba que su `package.json` y su `src/core/version.mjs` dicen `X.Y.Z` y que no contiene pruebas,
+metadatos de remotos, credenciales ni rutas hacia el producto productor. `verify:package` bloquea esos casos
+conocidos y cualquier referencia al canal privado de descarga, que ya nadie puede usar.
 
-Antes de autorizar la entrega, comprueba que el paquete no contiene pruebas, metadatos de remotos, credenciales ni rutas hacia el producto productor. `verify:package` bloquea esos casos conocidos, pero no certifica el canal con el que luego se comparte el archivo.
+## Publicar en npm el mismo tarball
 
-## Publicar sin dejar una release incompleta
-
-Una etiqueta, notas publicadas o una release sin activo no son una entrega. Crea
-la release como borrador, adjunta el tarball y verifica la descarga remota antes
-de hacerla visible:
+Publica el archivo verificado, no el árbol de trabajo:
 
 ```text
-gh release create vX.Y.Z --draft --title "Nilo X.Y.Z" --notes-file <notas>
-gh release download vX.Y.Z --pattern nilo-cli-X.Y.Z.tgz --dir <directorio-temporal>
+npm publish ../artifacts/nilo-cli-X.Y.Z.tgz
 ```
 
-Adjunta el tarball al borrador antes de ejecutar la descarga. Compara el
-SHA-256 del archivo descargado con el que calculaste al construir el artefacto.
-Sólo si coinciden publica el borrador como latest. Conserva como evidencia el
-nombre de release, el hash local, el hash descargado y la URL del activo. Si
-falla la carga, descarga o comparación, no anuncies la versión ni la marques
-como cerrada: deja el borrador para corregirlo o elimínalo de forma explícita.
+`package.json` declara `publishConfig.access: public`. La licencia sigue siendo `UNLICENSED`: el código es visible
+en el registro, pero no concede derechos.
 
-## Acceso de sólo lectura
+Después comprueba que el registro sirve los mismos bytes y que se instalan:
 
-Si el canal privado necesita autenticación para descargar el tarball o leer sus metadatos, crea una credencial con alcance limitado al repositorio, registro o almacén de releases; permiso de lectura de artefactos y metadatos, sin escritura, administración o borrado; vencimiento corto, propietario identificable y revocación documentada.
+```text
+npm view nilo-cli@X.Y.Z dist.integrity
+node -e "const {createHash}=require('node:crypto');console.log('sha512-'+createHash('sha512').update(require('node:fs').readFileSync(process.argv[1])).digest('base64'))" ../artifacts/nilo-cli-X.Y.Z.tgz
+npm install -g nilo-cli@X.Y.Z --prefix <directorio-temporal>
+```
 
-La credencial no se pone en `package.json`, `.npmrc` distribuido, argumentos de línea de comandos, capturas de terminal ni archivos del proyecto consumidor. Inyéctala sólo desde el almacén de secretos de la organización para la descarga autorizada. La descarga termina antes de verificar el checksum; instalar no debe requerir conservar el token.
+Las dos integridades tienen que ser iguales, y el `nilo --version` del prefijo temporal tiene que dar `X.Y.Z`.
+Conserva como evidencia la versión, el SHA-256 local, la integridad del registro y el resultado de la instalación.
+Si falla la publicación, la integridad o la instalación, no anuncies la versión ni la marques como cerrada.
+
+Una versión publicada en npm no se reescribe: si salió mal, se arregla con la siguiente. `npm unpublish` sólo es
+para un paquete roto en sus primeras horas, y deja ese número inutilizable para siempre.
+
+## Credenciales
+
+La credencial de npm no se pone en `package.json`, en un `.npmrc` distribuido, en argumentos de línea de comandos,
+en capturas de terminal ni en archivos de un proyecto. Quien instala no necesita ninguna: el paquete es público.
 
 ## Actualizar consumidores
 
-Comparte con cada consumidor el artefacto y el checksum, y remítelo a [Actualización privada de Nilo](private-organization-updates.md). No pidas que se edite el paquete instalado ni que se conecte el consumidor al repositorio productor.
+Nadie tiene que recibir un archivo: `next` avisa a la sesión del propietario cuando el registro tiene una versión
+nueva, y `nilo update --apply` la instala en el mismo prefijo. Remite a [Actualización de Nilo](private-organization-updates.md)
+para la instalación inicial y para subir cada proyecto con `upgrade`. No pidas que se edite el paquete instalado.
 
-Si hay un problema, el consumidor lo reporta con `nilo harness:feedback`, que abre el issue en el tracker de Nilo en un solo paso y no guarda nada en el proyecto; el origen debe ser un remoto GitHub sin credenciales y GitHub CLI debe estar autenticado. Sigue el [triage de feedback](feedback-triage.md).
+Si hay un problema, el consumidor lo reporta con `nilo harness:feedback`. Sigue el [triage de feedback](feedback-triage.md).
 
 ## Evidencia de release
 
-Conserva, según la política de la organización, el recibo de aprobación, nombre y SHA-256 del tarball, versión, fecha, canal de entrega y resultado de verificaciones. No conviertas esa evidencia en una lista de secretos ni en un mecanismo para controlar instalaciones de consumidores.
+Conserva el nombre y SHA-256 del tarball, la versión, la fecha, la integridad del registro y el resultado de las
+verificaciones. No conviertas esa evidencia en una lista de secretos.

@@ -5,7 +5,18 @@ import { fileURLToPath } from "node:url";
 import { vendorProblems } from "#view/vendor";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
-const prohibitedContent = ["reinnillo-labs/" + "HARNESS", "gh release " + "upload", "gh issue " + "create"];
+/**
+ * Lo que el paquete no puede llevar: el repo del productor, los comandos que publican
+ * en él y, desde 1.0.22 (U1), el canal privado de descarga, que ya nadie puede usar:
+ * Nilo se instala y se actualiza desde npm.
+ */
+const prohibitedContent = ["reinnillo-labs/" + "HARNESS", "gh release " + "upload", "gh issue " + "create", "gh release " + "download"];
+
+/** La primera referencia prohibida que lleva un fichero del paquete, por su ruta o su contenido, o null. */
+export function forbiddenReference(path, content) {
+  const haystacks = [path.toLowerCase(), content.toLowerCase()];
+  return prohibitedContent.find((forbidden) => haystacks.some((text) => text.includes(forbidden.toLowerCase()))) ?? null;
+}
 const prohibitedPaths = [
   /(^|\/)\.git(\/|$)/i, /(^|\/)\.github(\/|$)/i, /(^|\/)test(\/|$)/i, /workflows?(\/|$)/i,
   /(^|\/)(\.npmrc|\.netrc|id_rsa|credentials?)(\.|\/|$)/i, /(^|\/)(remotes?|upstream)(\.|\/|$)/i,
@@ -25,12 +36,8 @@ export async function verifyPackage() {
   if (!files.length) throw new Error("PACKAGE_EMPTY");
   for (const path of files) {
     if (prohibitedPaths.some((pattern) => pattern.test(path))) throw new Error(`PACKAGE_PATH_FORBIDDEN: ${path}`);
-    const content = await readFile(resolve(root, path), "utf8");
-    for (const forbidden of prohibitedContent) {
-      if (path.toLowerCase().includes(forbidden.toLowerCase()) || content.toLowerCase().includes(forbidden.toLowerCase())) {
-        throw new Error(`PACKAGE_CONTENT_FORBIDDEN: ${path}`);
-      }
-    }
+    const forbidden = forbiddenReference(path, await readFile(resolve(root, path), "utf8"));
+    if (forbidden) throw new Error(`PACKAGE_CONTENT_FORBIDDEN: ${path} (${forbidden})`);
   }
   // Las librerías de terceros de la vista (R1, 22.3.0): cada una casa con su sha256 y va en el tarball.
   const vendorPrefix = "assets/view/vendor/";
