@@ -43,6 +43,7 @@ import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { applyGitIdentity, checkGitIdentity, gitCredential, guardGitIdentity, installGitHooks, showGitIdentity } from "#install/git-identity";
 import { unitRoleStatus } from "#agents/role-requirements";
 import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
+import { runUpdate } from "#runtime/self-update";
 import { memoryStatus, removeMemory, writeMemory } from "#knowledge/memory";
 import { PROBE_HOST_RETIRED, parseProbeParams, probeCatalog, runProbe } from "#knowledge/probes";
 import { applyExploration, classifyExploration, startExploration, verifyExploration } from "#knowledge/explore";
@@ -631,6 +632,10 @@ Uso:
   nilo profile:set [--profile economico|equilibrado|maxima-calidad] [--role ROL [--model M] [--effort E] [--clear]] [--project PATH]
     Cambia el perfil o el ajuste de un rol (que gana al perfil y sobrevive a un cambio de perfil; --clear lo quita).
     Valida contra los modelos y esfuerzos que admite cada proveedor antes de escribir.
+  nilo update [--check] [--apply] [--project PATH]
+    Consulta en npm la última versión de nilo-cli (--check, lo que hace sin flags) y, con --apply, la instala en el
+    mismo prefijo que este CLI y dice qué proyectos necesitan nilo upgrade (el actual y los del hub). No corre upgrade.
+    Desde npx dice npx nilo-cli@latest; en una sesión desatendida --apply se niega: instalar es del propietario.
   nilo upgrade [--project PATH] [--apply]
   nilo upgrade:verify --backup ABSOLUTE
   nilo upgrade:rollback --backup ABSOLUTE [--apply]
@@ -773,7 +778,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen", "--stop": "stop", "--foreground": "foreground",
   "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--pin": "pin", "--probe": "probe", "--clear": "clear", "--decline": "decline", "--later": "later",
-  "--change": "change",
+  "--change": "change", "--check": "check",
 });
 
 /**
@@ -796,7 +801,7 @@ const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on", "autonomy:setup"]);
  */
 const INSTALLING = new Set(["init", "mount"]);
 const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "owner:show", "owner:set", "git:credential",
-  "git:identity:guard", "upgrade:verify", "autonomy:status", "autonomy:on", "autonomy:off", "wake:runs", "wake", "wake:probe-beat",
+  "git:identity:guard", "upgrade:verify", "update", "autonomy:status", "autonomy:on", "autonomy:off", "wake:runs", "wake", "wake:probe-beat",
   "hub:init", "hub:join", "hub:sync", "hub:show", "hub:report",
   // Corre como validación en el árbol aislado de un bloque, que no es una instalación (E1, 22.8.0).
   "structure:check"]);
@@ -1878,6 +1883,7 @@ export async function runCli(args) {
   if (command === "upgrade") { printJson(await applyUpgrade(options)); return; }
   if (command === "upgrade:verify") { printJson(await verifyBackup(options.backup)); return; }
   if (command === "upgrade:rollback") { printJson(await rollbackUpgrade(options)); return; }
+  if (command === "update") { printJson(await runUpdate({ apply: options.apply, project: options.project })); return; }
   if (command === "harness:feedback") { printJson(await sendFeedback(options)); return; }
   if (command === "harness:feedback:publish") removedPublish();
   if (command === "harness:feedback:list") { printJson(await listFeedback({ project: options.project, state: options.state })); return; }

@@ -1,0 +1,141 @@
+import { readFile } from "node:fs/promises";
+import { dirname, join, posix, win32 } from "node:path";
+import { fileURLToPath } from "node:url";
+import { UNATTENDED_ENV } from "#autonomy/machine";
+import { readJson } from "#core/json";
+import { containingProject, harnessPaths } from "#core/paths";
+import { compareReleases, releaseOfProduct } from "#core/release-order";
+import { resolveExecutable, systemRun } from "#core/system";
+import { PRODUCT_NAME, RELEASE_LINE, VERSION } from "#core/version";
+import { hubProjects } from "#hub/hub";
+
+/**
+ * `nilo update` (U2, 1.0.22): Nilo se actualiza desde npm. Pregunta al registro la
+ * última versión de `nilo-cli`, la instala en el mismo prefijo que este CLI y dice
+ * qué proyectos necesitan `upgrade`; nunca corre `upgrade` por su cuenta.
+ *
+ * El registro sólo tiene releases de la línea en que empezó el canal (la "1"), así
+ * que lo que publica se compara con esta versión dentro de esa línea.
+ */
+
+const CLI_ENTRY = fileURLToPath(new URL("../../bin/nilo.mjs", import.meta.url));
+const SEMVER = /^\d+\.\d+\.\d+$/;
+
+/** npm como lo lanza el sistema: en Windows, el `npm-cli.js` del shim con node, sin abrir cmd.exe. */
+async function systemNpm(args, { env = process.env, platform = process.platform } = {}) {
+  let executable;
+  try { executable = await resolveExecutable("npm", env); } catch {
+    throw Object.assign(new Error("UPDATE-NPM-MISSING: npm no está en el PATH; Nilo se instala y se actualiza con npm (viene con Node.js)"), { code: "UPDATE-NPM-MISSING" });
+  }
+  if (platform !== "win32" || !/\.cmd$/i.test(executable)) return systemRun(executable, args, { env });
+  return systemRun(process.execPath, [join(dirname(executable), "node_modules", "npm", "bin", "npm-cli.js"), ...args], { env });
+}
+
+const defaults = { npm: systemNpm, node: async (args, { env } = {}) => systemRun(process.execPath, args, { env }) };
+
+/**
+ * Dónde está instalado este CLI: `global` con su prefijo (`PREFIJO/lib/node_modules/nilo-cli`
+ * en POSIX, `PREFIJO/node_modules/nilo-cli` en Windows), `npx` si corre desde la caché de npx,
+ * u `other` (un checkout de las fuentes, un `npm link`).
+ */
+export function installLocation(entry = CLI_ENTRY, platform = process.platform) {
+  const path = platform === "win32" ? win32 : posix;
+  const packageRoot = path.dirname(path.dirname(entry));
+  if (packageRoot.split(/[\\/]/).includes("_npx")) return { kind: "npx", package_root: packageRoot };
+  const modules = path.dirname(packageRoot);
+  const other = { kind: "other", package_root: packageRoot };
+  if (path.basename(packageRoot) !== PRODUCT_NAME || path.basename(modules) !== "node_modules") return other;
+  if (platform === "win32") return { kind: "global", package_root: packageRoot, prefix: path.dirname(modules) };
+  const lib = path.dirname(modules);
+  return path.basename(lib) === "lib" ? { kind: "global", package_root: packageRoot, prefix: path.dirname(lib) } : other;
+}
+
+const sameLine = (version) => ({ version, line: RELEASE_LINE });
+
+/** La última versión que publica el registro, o un error que dice por qué no se supo. */
+async function registryLatest({ npm, env }) {
+  const result = await npm(["view", PRODUCT_NAME, "version", "--json"], { env });
+  if (result.code !== 0) {
+    throw Object.assign(new Error(`UPDATE-REGISTRY-UNREACHABLE: npm no pudo consultar ${PRODUCT_NAME} en el registro (¿sin red?): `
+      + `${String(result.stderr || result.stdout).trim().split(/\r?\n/).at(-1) ?? ""}. No se cambió nada`), { code: "UPDATE-REGISTRY-UNREACHABLE" });
+  }
+  let latest;
+  try { latest = JSON.parse(result.stdout); } catch { latest = String(result.stdout).trim(); }
+  if (!SEMVER.test(String(latest))) throw new Error(`UPDATE-REGISTRY-INVALID: el registro respondió ${JSON.stringify(result.stdout.trim())}, que no es una versión X.Y.Z`);
+  return latest;
+}
+
+/** `nilo update --check`: la versión instalada, la del registro y si hay una nueva. */
+export async function checkUpdate({ env = process.env, npm = defaults.npm } = {}) {
+  const latest = await registryLatest({ npm, env });
+  const newer = compareReleases(sameLine(latest), sameLine(VERSION)) > 0;
+  return { current: VERSION, latest, update_available: newer,
+    ...(newer ? { command: "nilo update --apply", notes: `las notas de ${latest} van en docs/release-notes.md del paquete; nilo update --apply las muestra` } : {}) };
+}
+
+/** Las secciones de las notas posteriores a la versión de antes, tal como las trae el paquete instalado. */
+async function notesSince(packageRoot, previous) {
+  const text = await readFile(join(packageRoot, "docs", "release-notes.md"), "utf8").catch(() => null);
+  if (!text) return null;
+  const end = text.search(new RegExp(`^##\\s+${previous.replaceAll(".", "\\.")}(?:\\s|$)`, "m"));
+  const start = text.search(/^##\s+\d/m);
+  return start < 0 ? null : text.slice(start, end > start ? end : undefined).trim();
+}
+
+/** Los proyectos de esta máquina (el actual y los del hub) que siguen en una versión anterior a `version`. */
+async function projectsBehind(version, { project, env }) {
+  const current = project ? await containingProject(project).catch(() => null) : null;
+  const roots = [...(current ? [current] : []), ...await hubProjects(env).catch(() => [])];
+  const behind = [];
+  for (const root of roots.filter((root, index) => roots.indexOf(root) === index)) {
+    const manifest = await readJson(harnessPaths(root).manifest).catch(() => null);
+    if (!manifest) continue;
+    const installed = releaseOfProduct(manifest.product);
+    if (compareReleases(installed, sameLine(version)) >= 0) continue;
+    behind.push({ root, version: installed.version, preview: `nilo upgrade --project ${root}`, apply: `nilo upgrade --project ${root} --apply` });
+  }
+  return behind;
+}
+
+/**
+ * `nilo update --apply`: instala la última versión en el prefijo de este CLI. Desde
+ * npx no instala (dice `npx nilo-cli@latest`); en una sesión desatendida se niega,
+ * porque instalar es del propietario. Si npm falla, Nilo no escribe nada.
+ */
+export async function applyUpdate({ env = process.env, project = null, entry = CLI_ENTRY, platform = process.platform,
+  npm = defaults.npm, node = defaults.node } = {}) {
+  if (env[UNATTENDED_ENV]) {
+    throw Object.assign(new Error("UPDATE-UNATTENDED: una sesión desatendida no instala versiones de Nilo; instalar es del propietario. "
+      + "nilo update --check dice si hay una nueva"), { code: "UPDATE-UNATTENDED" });
+  }
+  const check = await checkUpdate({ env, npm });
+  if (!check.update_available) return { ...check, applied: false, detail: `Nilo ${VERSION} es la última versión publicada` };
+  const location = installLocation(entry, platform);
+  if (location.kind === "npx") {
+    return { ...check, applied: false, location, detail: `este CLI corre desde la caché de npx: usa npx ${PRODUCT_NAME}@latest, que ya trae ${check.latest}` };
+  }
+  if (location.kind !== "global") {
+    throw Object.assign(new Error(`UPDATE-NOT-GLOBAL: este CLI (${location.package_root}) no es una instalación global de npm, así que no hay prefijo que actualizar; `
+      + `instala la versión publicada con npm install -g ${PRODUCT_NAME}`), { code: "UPDATE-NOT-GLOBAL" });
+  }
+  const install = await npm(["install", "-g", `${PRODUCT_NAME}@${check.latest}`, "--prefix", location.prefix], { env });
+  if (install.code !== 0) {
+    throw Object.assign(new Error(`UPDATE-INSTALL-FAILED: npm install -g ${PRODUCT_NAME}@${check.latest} --prefix ${location.prefix} falló: `
+      + `${String(install.stderr || install.stdout).trim().split(/\r?\n/).at(-1) ?? ""}. Nilo no escribió nada; ${VERSION} sigue instalada si npm no llegó a reemplazarla`),
+    { code: "UPDATE-INSTALL-FAILED" });
+  }
+  const installedEntry = join(location.package_root, "bin", "nilo.mjs");
+  const version = await node([installedEntry, "--version"], { env });
+  if (version.code !== 0 || version.stdout.trim() !== `Nilo ${check.latest}`) {
+    throw Object.assign(new Error(`UPDATE-VERSION-MISMATCH: tras instalar, ${installedEntry} --version dice ${JSON.stringify(version.stdout.trim() || version.stderr.trim())}, no Nilo ${check.latest}`),
+      { code: "UPDATE-VERSION-MISMATCH" });
+  }
+  return { ...check, applied: true, prefix: location.prefix, installed: check.latest,
+    notes: await notesSince(location.package_root, VERSION),
+    projects: await projectsBehind(check.latest, { project, env }) };
+}
+
+/** `nilo update [--check] [--apply]`: sin `--apply` sólo consulta. */
+export async function runUpdate({ apply = false, project = null, env = process.env, ...deps } = {}) {
+  return apply ? applyUpdate({ env, project, ...deps }) : checkUpdate({ env, ...deps });
+}
