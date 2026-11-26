@@ -67,14 +67,17 @@ inventario), nunca en claro.
   mienten (compose contra los contenedores reales, `definitions` para su validador).
 - **datos:** migraciones aplicadas a mano, comprobadas por su efecto en el esquema. Se registra el fichero y se anota
   «no correr con el migrador»; nunca se edita SQL ya aplicado.
-- **practicas:** documentación e instrucciones viejas que engañan a personas e IA.
+- **practicas:** documentación e instrucciones viejas que engañan a personas e IA. Lo que un documento contradice
+  del contrato de arquitectura elegido ya lo abre `nilo inspect`, sin modelo; no lo dupliques.
 - **seguridad:** secretos en comentarios o en el historial; rutas con CSP relajada que ya no se usan.
 - **operacion:** piezas sin uso, programas de una sola vez ya cumplidos, programas que nombran lo que no existe o
   harían daño si se corren hoy, y restos (contenedores `-prev`/`-old`, `dist.prev-*`, `.env.bak`, un `.Nilo`
   anidado, salidas sueltas de agentes, configuración local sin ignorar).
 - **arquitectura:** además de servicios, repos y cómo se comunican, `arquitectura-del-codigo`: cómo se organiza
   cada app (por tipo, por funcionalidad, capas o ninguna), las carpetas que mezclan de todo y lo que cruza de una
-  funcionalidad o de una app a otra, con `ruta:línea`. Su pregunta al propietario no la redactas tú: en la
+  funcionalidad o de una app a otra, con `ruta:línea`. Lo que el proyecto ya declaró (sus documentos de
+  arquitectura y las configuraciones que ya hacen cumplir fronteras) es evidencia de esa misma detección; no lo
+  vuelvas a registrar como hallazgo. Su pregunta al propietario no la redactas tú: en la
   clasificación, `nilo architecture:propose` la deja en el mismo lote, con sus alternativas y la de tamaño
   (`structure:check`); guía `architecture`.
 - **arquitectura, pruebas, metodologia, interfaz:** lo vigente y las mejoras, por gravedad. Lo que descubras que

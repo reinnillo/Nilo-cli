@@ -28,6 +28,34 @@ la herramienta que exige cada una.
 
 `nilo architecture:show [--app DIR]` dice qué contrato tiene cada app.
 
+## Lo que el proyecto ya declaró
+
+La detección no sólo mira carpetas e importaciones. También lee lo que el proyecto ya dejó escrito sobre su
+arquitectura, de la app y de la raíz. El resultado queda en `detections[].declared` de `architecture:propose`, y cada
+cosa lleva su `ruta:línea`:
+
+- `documents`: `ARCHITECTURE.md`, `docs/architecture*`, los ADRs (`docs/adr/`, `doc/adr/`, `adr/`) y las secciones de
+  estructura del README y de `CONTRIBUTING.md`.
+  - Registra cada arquitectura del catálogo que nombran, por su título o sus nombres conocidos (FSD, puertos y
+    adaptadores…), y las ubicaciones de código que describen.
+  - Un documento de estructura que no nombra ninguna es organización propia (`own`).
+- `enforcement`: las configuraciones que ya hacen cumplir fronteras: Steiger, dependency-cruiser, ESLint con
+  `import/no-restricted-paths` o reglas `boundaries/`, Nx y Turborepo.
+
+Es evidencia que ve el propietario, no una decisión:
+
+- **La propuesta:** lo que documenta el proyecto va primero, y la opción dice qué documento lo describe y en qué
+  línea. Si el documento describe una organización propia, va primero «Fijar la actual». «Fijar la actual» sigue
+  siempre entre las opciones.
+- **La adopción no instala una segunda comprobación.** Si la app ya tiene la configuración de la herramienta de la
+  arquitectura, o una que ya comprueba fronteras y sirve para cualquiera (ESLint con sus reglas,
+  dependency-cruiser), el `check` del contrato la usa:
+  - `check.config` apunta a ella;
+  - la orden es el script del proyecto que ya la corre, o la de la herramienta con esa configuración;
+  - el registro de lo existente es el suyo, si lo tiene.
+
+  La unit de adopción la extiende en su sitio, y queda protegida como si la hubiera instalado Nilo.
+
 ## Cómo se adopta
 
 `architecture:apply` escribe el contrato y, si la arquitectura tiene herramienta, abre su unit de adopción en la
@@ -54,6 +82,17 @@ El brief del agente lleva el contrato de cada app que la unit escribe: partes, r
   violación nueva reprueba (`ARCHITECTURE-CHECK-FAILED`) sea cual sea el riesgo del bloque.
 - El gate de escritura deniega lo protegido a cualquier unit que no sea la de su cambio aprobado, y
   `.Nilo/architecture/` a todos.
+
+## La documentación que contradice el contrato
+
+Con un contrato vigente, `nilo inspect` compara con él los documentos de cada app (los ADRs no: registran una
+decisión pasada). Un documento que nombra otra arquitectura, o que describe un sitio para el código que el
+`placement` no tiene, abre un hallazgo `documentacion-que-engana` con las dos evidencias. Se abre uno por documento y
+no se duplica.
+
+- Es de riesgo alto: la documentación humana es del propietario, y su arreglo espera su autorización.
+- Nilo nunca edita ese documento por su cuenta. El contrato manda, y el documento lo corrige una unit.
+- Cuando el documento vuelve a cuadrar con el contrato, el hallazgo se resuelve.
 
 ## Lo que no hace nadie más que el propietario
 
