@@ -101,7 +101,10 @@ export async function admissionCapacity(root, at = Date.now(), { parallelism = a
   const running = (await listExternalRuns(root, {}, { now: at })).filter((run) => run.status === "RUNNING"
     && at - Date.parse(run.heartbeat_at ?? run.started_at) < STALE_AFTER_MS);
   // Un run de rol admitido cuenta desde que su delegación se escribe bajo el candado, antes de tener run: dos a la vez no pasan.
-  const preparedRoleRuns = (await listDelegations(root)).filter((delegation) => delegation.executor?.surface === "external-cli" && preparationLive(delegation, at))
+  // Una sola vez: entre que su run se escribe y la delegación pasa a DISPATCHED, el run ya la cuenta.
+  const withRun = new Set(running.map((run) => run.role_run?.delegation_id).filter(Boolean));
+  const preparedRoleRuns = (await listDelegations(root)).filter((delegation) => delegation.executor?.surface === "external-cli" && preparationLive(delegation, at)
+    && !withRun.has(delegation.delegation_id))
     .map((delegation) => ({ run_id: `(preparada ${delegation.delegation_id})`, provider: delegation.executor.provider, role_run: { role: delegation.to_role }, work_item_id: delegation.work_item_id }));
   const runs = [...running, ...preparedRoleRuns];
   const pauses = await activePauses(root, { now: at });

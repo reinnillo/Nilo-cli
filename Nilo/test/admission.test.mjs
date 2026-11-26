@@ -186,6 +186,25 @@ test("C1: una sola admisión para subagentes y runs externos: límite por provee
   assert.match(limitsProblems({ claude: { heavy: -1, otro: 1 } }).join(), /heavy es un entero.*sólo heavy y external_runs|sólo heavy y external_runs.*heavy es un entero/);
 });
 
+test("C1: un run de rol cuenta una sola vez: desde que su delegación se prepara hasta que se confirma, aunque su run ya exista", async (t) => {
+  const { writeExternalRun } = await import("#agents/external-runs");
+  const data = await proyecto(t);
+  const now = new Date().toISOString();
+  const directory = join(harnessPaths(data.root).runtime, "agents", "delegations");
+  await mkdir(directory, { recursive: true });
+  // La ventana del candado: la delegación sigue PREPARED y su run ya está escrito (startRoleRun antes de DISPATCHED).
+  for (const [id, withRun] of [["D-CON-RUN", true], ["D-SIN-RUN", false]]) {
+    await writeFile(join(directory, `${id}.json`), JSON.stringify({ delegation_id: id, work_item_id: data.units.a, agent_id: `dev-${id}`, from_role: "orchestrator",
+      to_role: "developer", status: "PREPARED", prepared_at: now, executor: { provider: "claude", surface: "external-cli" } }));
+    if (withRun) {
+      await writeExternalRun(data.root, { schema_version: "1.0.0", run_id: "ext-abcd1234-0a1b2c", session_id: data.sessionId, provider: "claude", access: "role",
+        role_run: { delegation_id: id, role: "developer", agent_id: `dev-${id}` }, work_item_id: data.units.a, status: "RUNNING", started_at: now, heartbeat_at: now });
+    }
+  }
+  const live = (await admissionCapacity(data.root)).external.claude.live.map((entry) => entry.run_id).sort();
+  assert.deepEqual(live, ["(preparada D-SIN-RUN)", "ext-abcd1234-0a1b2c"], "el run y la preparada que todavía no lo tiene; la suya no se cuenta otra vez");
+});
+
 test("C1: unos límites ilegibles dejan los seguros por defecto y lo dicen; validate los rechaza", async (t) => {
   const data = await proyecto(t);
   const path = join(data.root, ".Nilo", "config.json");
