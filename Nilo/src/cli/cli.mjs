@@ -82,6 +82,7 @@ import { setModelProfile, showModelProfile } from "#agents/model-profile";
 import { refreshObservations } from "#agents/role-executor";
 import { ROLE_EXECUTOR_ROLES } from "#agents/roles";
 import { answerAutonomyOffer } from "#autonomy/offer";
+import { applyArchitecture, showArchitecture } from "#work/architecture-gate";
 import { join, resolve } from "node:path";
 
 const help = `Nilo ${VERSION}
@@ -534,6 +535,13 @@ Uso:
     (unit desde low, integration desde high).
   nilo quality:validation:remove --id ID --apply
   nilo quality:doctor [--project PATH]
+  nilo architecture:show [--app DIR] [--project PATH]
+    La arquitectura que eligio el propietario: de cada app (su directorio, la de un manifiesto) y del ecosistema, y
+    que apps no tienen contrato. Con --app, el contrato entero de esa app y sus versiones anteriores.
+  nilo architecture:apply --session-id ID [--project PATH]
+    La sesion convierte en contrato (.Nilo/architecture/) cada respuesta del propietario a una pregunta de
+    arquitectura del Human-Gate. Sin respuesta, o en una sesion desatendida, se niega (ARCHITECTURE-OWNER-REQUIRED):
+    ningun agente escribe el contrato, y el gate de escritura deniega .Nilo/architecture/.
   nilo credentials:hook [--project PATH]
     Uso interno del hook PreToolUse de Bash: completa --agent-id, --claim-id y --delegation-id de un comando de
     Nilo desde el claim vivo del agent_id que llama (y el --session-id de los comandos que firma la sesión
@@ -1003,6 +1011,7 @@ function parseArgs(args) {
     else if (arg === "--profile-justification") (options.profile ??= {}).justification = args[++index];
     else if (arg === "--deliverable") options.deliverable = args[++index];
     else if (arg === "--code-unit") options.codeUnitPath = args[++index];
+    else if (arg === "--app") options.app = args[++index];
     else if (arg === "--contract") options.contractPath = args[++index];
     else if (arg === "--title") options.title = args[++index];
     else if (arg === "--id") options.id = args[++index];
@@ -1743,6 +1752,8 @@ export async function runCli(args) {
 
 
   if (command === "quality:validation:list") { printJson(await listQualityValidations(options.project)); return; }
+  if (command === "architecture:show") { printJson(await showArchitecture({ project: options.project, app: options.app ?? null })); return; }
+  if (command === "architecture:apply") { printJson(await applyArchitecture({ project: options.project, sessionId: options.sessionId })); return; }
 
   if (command === "quality:validation:add") {
     printJson(await addQualityValidation({ project: options.project, id: options.id, category: options.category, scope: options.scope,

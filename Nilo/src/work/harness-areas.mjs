@@ -56,6 +56,10 @@ export const HARNESS_AREAS = Object.freeze([
   { id: "findings", writer: "cli", match: under(".Nilo/runtime/findings/", ".Nilo/runtime/finding-evidence/"),
     reason: cli("un finding o la evidencia que fija", "nilo finding:add, finding:resolve, finding:verify o finding:accept-limitation") },
   { id: "exploration", writer: "cli", match: under(".Nilo/exploration/"), reason: cli("la exploración", "los comandos explore:*") },
+  // El contrato de arquitectura (A1, 22.8.0): lo elige el propietario y ningún agente lo escribe.
+  { id: "architecture", writer: "cli", match: under(".Nilo/architecture/"),
+    reason: (path) => `${path} es el contrato de arquitectura que eligió el propietario: sólo cambia con su respuesta del Human-Gate y nilo architecture:apply. `
+      + "Si la tarea lo contradice, escálala: no se resuelve rompiéndolo." },
   { id: "config", writer: "cli", match: under(".Nilo/config.json"),
     reason: cli("la configuración", "nilo scm:use, ui:paths, deploy:config, agents:autonomy, quality:validation:* o upgrade") },
   { id: "installation", writer: "cli", match: under(".Nilo/manifest.json", ".Nilo/prompts/", ".Nilo/guides/", ".Nilo/roles/", ".Nilo/schema/", ".Nilo/upgrades/", ".Nilo/.gitignore"),

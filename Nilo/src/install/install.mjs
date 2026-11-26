@@ -294,6 +294,8 @@ export async function buildInstallPlan({
         kind: "harness",
       },
       { path: join(root, ".Nilo", "schema", "external-service-contract.schema.json"), content: await renderTemplate("nilo/external-service-contract.schema.json", context), kind: "harness" },
+      // El contrato de arquitectura que elige el propietario (A1, 22.8.0).
+      { path: join(root, ".Nilo", "schema", "architecture-contract.schema.json"), content: await renderTemplate("nilo/architecture-contract.schema.json", context), kind: "harness" },
       {
         path: join(root, ".Nilo", "schema", "work-plan.schema.json"),
         content: await renderTemplate("nilo/work-plan.schema.json", context),
