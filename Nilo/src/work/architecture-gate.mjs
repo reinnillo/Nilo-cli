@@ -1,7 +1,8 @@
 import { resolveProject } from "#core/paths";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { PROJECT_GATE, addQuestions, readHumanGate } from "#work/human-gate";
-import { ORCHESTRATOR_ACTOR, requirePlanningAuthority } from "#work/planning-authority";
+import { ORCHESTRATOR_ACTOR, creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
+import { createComposedUnit } from "#work/work-items";
 import { architectureAlternatives, baselineSummary, detectAppArchitecture, ecosystemCrossings, toolFor } from "#quality/architecture-detection";
 import { ARCHITECTURES, ECOSYSTEM_CONTRACT, appKey, composeContract, composeEcosystemContract, contractHistory, contractProblems, ecosystemApps,
   listArchitectureContracts, readArchitectureContract, writeArchitectureContract } from "#quality/architecture";
@@ -43,10 +44,11 @@ function ownerRequired(detail) {
  * `nilo architecture:apply --session-id ID`: cada respuesta del propietario a una
  * pregunta de arquitectura que aún no es contrato pasa a serlo. Sin ninguna, se
  * niega (`ARCHITECTURE-OWNER-REQUIRED`); en una sesión desatendida, también: el
- * propietario no está para responder. `adopt(contract)` abre su unit de
- * adopción o migración (A3, A6) y devuelve `{ initiative, unit, kind }`.
+ * propietario no está para responder. El contrato de una app con herramienta
+ * abre su unit de adopción (A3) y queda ligado a ella: su comprobación rige
+ * desde que esa unit llega a DONE.
  */
-export async function applyArchitecture({ project = ".", sessionId, env = process.env, adopt = null, crossings = async (root) => ecosystemCrossings(root) } = {}) {
+export async function applyArchitecture({ project = ".", sessionId, env = process.env, crossings = async (root) => ecosystemCrossings(root) } = {}) {
   const root = await resolveProject(project);
   if (env?.[UNATTENDED_ENV]) throw ownerRequired("una sesión desatendida no cambia la arquitectura");
   await requirePlanningAuthority(root, { sessionId });
@@ -82,7 +84,7 @@ export async function applyArchitecture({ project = ".", sessionId, env = proces
     }
     const problems = contractProblems(root, contract);
     if (problems.length) throw new Error(`ARCHITECTURE-CONTRACT-INVALID: el contrato de ${contract.app ?? "el ecosistema"} no se sostiene contra el árbol: ${problems.join("; ")}`);
-    if (adopt && contract.scope === "app") contract.adoption = await adopt(contract, { change: target.change, previous: current, sessionId });
+    if (contract.scope === "app") contract.adoption = await openAdoption(root, contract, { sessionId, change: target.change });
     const { contract: written, previous } = await writeArchitectureContract(root, contract);
     applied.push({ question: question.id, scope: written.scope, app: written.app, architecture: written.architecture, version: written.version,
       ...(previous ? { replaced: { architecture: previous.architecture, version: previous.version } } : {}),
@@ -90,6 +92,68 @@ export async function applyArchitecture({ project = ".", sessionId, env = proces
   }
   if (!applied.length && !skipped.length) throw ownerRequired("no hay ninguna respuesta del propietario a una pregunta de arquitectura sin aplicar");
   return { applied, skipped };
+}
+
+/** La initiative de adopción o de migración de una app: un slug por app. */
+export const adoptionInitiative = (directory) => `arquitectura-${directory === "." ? "raiz" : directory.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")}`;
+
+/** La comprobación de que la herramienta quedó instalada en la app: corre desde la raíz, sin shell, en el árbol del bloque. */
+const installedCommand = (directory, packages) => `npm ${directory === "." ? "" : `--prefix ${directory} `}ls ${packages.join(" ")}`;
+
+/**
+ * La unit de adopción (A3) o de migración (A6) de un contrato: una reorganización
+ * (`intent: refactor`, F1) que instala la herramienta de la arquitectura elegida,
+ * escribe su configuración con las reglas del contrato y registra lo existente con
+ * el mecanismo de la propia herramienta, en modo que sólo encoge. La dependencia
+ * ya la autorizó la respuesta del propietario: elegir la arquitectura es elegir
+ * su herramienta. Su aceptación prueba que la herramienta está; la comprobación
+ * del contrato la corre Nilo en su bloque (A4). Sin herramienta (fijar la actual,
+ * o un ecosistema sin ella) no hay nada que adoptar: rige sólo la colocación.
+ */
+export async function openAdoption(root, contract, { sessionId, change = false } = {}) {
+  if (!contract.check) return null;
+  const { app, check } = contract;
+  const title = ARCHITECTURES[contract.architecture].title;
+  const initiative = adoptionInitiative(app);
+  const createdBy = creatorOf(planningActor(await requirePlanningAuthority(root, { sessionId, adds: initiative })));
+  const config = contract.protected_paths.filter((path) => !path.startsWith(".Nilo/"));
+  const writes = [...new Set([...config, ...(app === "." ? ["package.json", "package-lock.json"] : [`${app}/package.json`, `${app}/package-lock.json`])])];
+  const kind = change ? "migracion" : "adopcion";
+  const verb = change ? "Migrar" : "Adoptar";
+  const unit = await createComposedUnit(root, {
+    initiativeId: initiative,
+    initiativePurpose: `${verb} en la app ${app} la arquitectura que eligió el propietario (${title}) sin cambiar lo que hace`,
+    initiativeRelease: `La app ${app} con su comprobación de ${title} en verde y lo existente registrado como deuda que sólo baja`,
+    phaseTitle: change ? "Migración de la arquitectura" : "Adopción de la arquitectura", phaseKind: "desarrollo",
+    phaseDeliverable: `La comprobación de ${title} instalada y en verde`, phaseExitCriteria: "La unit de la herramienta termina en DONE",
+    blockTitle: `Herramienta de ${title}`, blockScope: writes,
+    goal: `${verb} ${title} en la app ${app}: instalar su comprobación y registrar lo existente`,
+    // Sin riesgo declarado: el que exige su alcance (una configuración o un registro de la herramienta puede ser contrato).
+    kind: "code", assignedRole: "developer",
+    readSet: [app === "." ? "**" : `${app}/**`], writeSet: writes,
+    acceptance: [`${check.tool} está instalado en la app ${app}`],
+    tests: [installedCommand(app, check.packages)],
+    codeUnit: {
+      title: `${verb} ${title} en ${app}`,
+      intent: "refactor",
+      objective: { outcome: `La comprobación de ${title} corre en verde sobre la app ${app}, con lo existente registrado en su herramienta`,
+        non_goals: ["Cambiar el comportamiento de la app", "Limpiar lo existente de golpe: queda registrado y se reduce en otras units de refactor"] },
+      scope: { read_paths: [app === "." ? "**" : `${app}/**`], write_paths: writes, forbidden_paths: [], max_files_changed: Math.min(writes.length, 6) },
+      contract: { inputs: [`El contrato de arquitectura de ${app} en .Nilo/architecture (reglas, partes y colocación)`],
+        outputs: [`La configuración de ${check.tool} con las reglas del contrato`, ...(contract.baseline ? [`El registro de lo existente en ${contract.baseline}`] : [])],
+        invariants: ["Lo que la app hace no cambia", `${check.command} termina en verde en ${app}`], edge_cases: ["Lo existente que ya rompe las reglas"] },
+      implementation_guidance: {
+        required: [`Instala la herramienta en ${app}: ${check.install}`, `Configúrala con las reglas del contrato: ${contract.rules.join("; ")}`,
+          check.adopt ? `Registra lo existente con ${check.adopt} (en ${app}); el registro sólo puede encoger` : `Lo existente: ${check.note}`],
+        forbidden: ["Mover o reescribir código de la app para que pase: lo existente se registra, no se limpia aquí"],
+        references: [`.Nilo/architecture/app-${appKey(app)}.json`],
+      },
+      acceptance: { checks: [`${check.tool} está instalado en la app ${app}`], test_command: installedCommand(app, check.packages) },
+    },
+    executionProfile: { deterministic: true, ambiguity: "low", architecture_dependency: true,
+      justification: `${verb} la arquitectura que eligió el propietario: la herramienta se instala y su comprobación la corre Nilo en el bloque` },
+  }, { createdBy });
+  return { initiative, unit: unit.id, kind };
 }
 
 /** Cómo se nombra una app al propietario: su directorio, o sus dos últimos tramos si es más hondo (una ruta larga es jerga). */

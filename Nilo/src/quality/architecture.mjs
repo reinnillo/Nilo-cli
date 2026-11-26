@@ -36,14 +36,14 @@ const TESTS = (directory) => [at(directory, "**/*.test.*"), at(directory, "**/*.
 
 /** Las herramientas que comprueban las fronteras, con lo que hay que instalar y su registro de lo existente (`ARQ-CUM-*`). */
 const TOOLS = Object.freeze({
-  steiger: Object.freeze({ name: "Steiger", ecosystems: ["npm"], install: "npm i -D steiger @feature-sliced/steiger-plugin",
+  steiger: Object.freeze({ name: "Steiger", ecosystems: ["npm"], install: "npm i -D steiger @feature-sliced/steiger-plugin", packages: ["steiger", "@feature-sliced/steiger-plugin"],
     check: "npx steiger ./src", adopt: null, config: ["steiger.config.ts", "steiger.config.js", "steiger.config.mjs"], baseline: null,
     note: "está en beta; no registra lo existente: lo que hoy no cumple se desactiva por carpeta en su configuración, que queda protegida" }),
-  eslint: Object.freeze({ name: "ESLint (import/no-restricted-paths)", ecosystems: ["npm"], install: "npm i -D eslint eslint-plugin-import",
+  eslint: Object.freeze({ name: "ESLint (import/no-restricted-paths)", ecosystems: ["npm"], install: "npm i -D eslint eslint-plugin-import", packages: ["eslint", "eslint-plugin-import"],
     check: "npx eslint src", adopt: "npx eslint src --suppress-all",
     config: ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", ".eslintrc.json", ".eslintrc.js", ".eslintrc.cjs"], baseline: "eslint-suppressions.json",
     note: "lo existente queda en su registro de supresiones, que sólo puede encoger" }),
-  "dependency-cruiser": Object.freeze({ name: "dependency-cruiser", ecosystems: ["npm"], install: "npm i -D dependency-cruiser",
+  "dependency-cruiser": Object.freeze({ name: "dependency-cruiser", ecosystems: ["npm"], install: "npm i -D dependency-cruiser", packages: ["dependency-cruiser"],
     check: "npx depcruise src --config .dependency-cruiser.cjs --ignore-known",
     adopt: "npx depcruise src --config .dependency-cruiser.cjs --output-type baseline --output-to .dependency-cruiser-known-violations.json",
     config: [".dependency-cruiser.cjs", ".dependency-cruiser.js", ".dependency-cruiser.json"], baseline: ".dependency-cruiser-known-violations.json",
@@ -177,7 +177,7 @@ export function composeContract(root, { directory, ecosystem, architecture }) {
   return {
     schema_version: ARCHITECTURE_CONTRACT_SCHEMA_VERSION, scope: "app", app: directory, ecosystem, architecture, units, rules: [...entry.rules], placement,
     public_api: entry.public_api,
-    check: tool ? { tool: tool.name, command: tool.check, cwd: directory, install: tool.install, ...(tool.adopt ? { adopt: tool.adopt } : {}), note: tool.note } : null,
+    check: tool ? { tool: tool.name, command: tool.check, cwd: directory, install: tool.install, packages: [...tool.packages], ...(tool.adopt ? { adopt: tool.adopt } : {}), note: tool.note } : null,
     baseline,
     // Lo que nadie edita salvo la unit de adopción o de migración (A4): la configuración de la herramienta, su registro y el contrato.
     protected_paths: [...config, ...(baseline ? [baseline] : []), `${ARCHITECTURE_DIRECTORY}/**`],

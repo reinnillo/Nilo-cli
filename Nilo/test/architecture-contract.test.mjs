@@ -125,3 +125,45 @@ test("el contrato del ecosistema declara sus apps y qué puede usar cada una de 
   const schema = JSON.parse(await readFile(join(root, ".Nilo", "schema", "architecture-contract.schema.json"), "utf8"));
   assert.ok(schema.properties.architecture.enum.includes("independent-apps"), "la instalación trae el schema del contrato");
 });
+
+// A3 (22.8.0): adoptar es una unit de refactor que instala la comprobación de
+// la arquitectura elegida y registra lo existente con la propia herramienta.
+test("aplicar una arquitectura con herramienta abre su unit de adopción, una reorganización que la instala y registra lo existente", async (t) => {
+  const { checkEnforced } = await import("#quality/architecture");
+  const { getWorkItem } = await import("#work/work-items");
+  const { root, sessionId } = await ecosystem(t, { web: { dependencies: { react: "18.0.0" } }, api: { dependencies: { express: "4.0.0" } },
+    worker: { dependencies: {} } });
+  await answered(root, "web", "Bulletproof React");
+  await answered(root, "api", "Hexagonal", ["Hexagonal", "Monolito modular", "Fijar la actual"]);
+  await answered(root, "worker", "Fijar la actual");
+  const result = await applyArchitecture({ project: root, sessionId });
+  const web = await readArchitectureContract(root, "web");
+  assert.deepEqual([web.adoption.initiative, web.adoption.kind], ["arquitectura-web", "adopcion"]);
+  const { item } = await getWorkItem(root, web.adoption.unit);
+  assert.equal(item.kind, "code");
+  assert.equal(item.code_unit.intent, "refactor", "adoptar conserva el comportamiento");
+  assert.equal(item.code_unit.acceptance.test_command, "npm --prefix web ls eslint eslint-plugin-import");
+  assert.ok(["web/eslint.config.js", "web/eslint-suppressions.json", "web/package.json"].every((path) => item.code_unit.scope.write_paths.includes(path)));
+  assert.match(item.code_unit.implementation_guidance.required.join("\n"), /npx eslint src --suppress-all .*sólo puede encoger/);
+  // La comprobación rige cuando la adopción llega a DONE: antes, la herramienta todavía no está.
+  assert.equal(await checkEnforced(web, async () => "READY"), false);
+  assert.equal(await checkEnforced(web, async () => "DONE"), true);
+  // Hexagonal con dependency-cruiser y su registro de violaciones conocidas.
+  const api = await readArchitectureContract(root, "api");
+  assert.equal(api.baseline, "api/.dependency-cruiser-known-violations.json");
+  assert.match((await getWorkItem(root, api.adoption.unit)).item.code_unit.implementation_guidance.required.join("\n"), /--output-type baseline/);
+  // Fijar la actual no tiene herramienta: no hay unit de adopción y rige sólo la colocación.
+  const worker = await readArchitectureContract(root, "worker");
+  assert.deepEqual([worker.check, worker.adoption], [null, null]);
+  assert.deepEqual(result.applied.map((entry) => entry.adoption?.kind ?? null).sort(), [null, "adopcion", "adopcion"].sort());
+});
+
+test("una app de un ecosistema sin herramienta para su arquitectura no abre adopción: el contrato dice que sólo rige la colocación", async (t) => {
+  const { root, sessionId } = await ecosystem(t, {});
+  await mkdir(join(root, "svc", "internal"), { recursive: true });
+  await writeFile(join(root, "svc", "go.mod"), "module svc\n");
+  await answered(root, "svc", "Hexagonal", ["Hexagonal", "Monolito modular", "Fijar la actual"]);
+  await applyArchitecture({ project: root, sessionId });
+  const contract = await readArchitectureContract(root, "svc");
+  assert.deepEqual([contract.architecture, contract.check, contract.adoption], ["hexagonal", null, null]);
+});
