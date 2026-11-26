@@ -47,5 +47,5 @@
   pides tú, a demanda, sobre una unit en desarrollo o esperando auditoría (`code:run:debug:open --reason`), si
   un subagente se traba; cada run tiene 2 sesiones antes de que lo decidas tú.
 - Una validación que falta la registras al planificar (`quality:validation:add`); dónde guardar lo aprendido,
-  guía `knowledge-placement`; un fallo del propio arnés se reporta con `harness:feedback`, que abre el issue en
-  el tracker de Nilo (guía `harness-feedback`).
+  guía `knowledge-placement`; un fallo del propio arnés se reporta con `harness:feedback`, que guarda el informe
+  para el propietario (guía `harness-feedback`).

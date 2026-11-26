@@ -298,11 +298,10 @@ test("un estado que ninguna regla reconoce publica NO-PATH-TO-DONE con el feedba
   assert.equal(payload.next.command, blocker.command);
   const { name, flags } = parsear(payload.next.command);
   assert.equal(name, "harness:feedback");
-  // El paso abre el issue tal cual lo emite next; gh y git simulados responden como el tracker.
-  const tracker = async (executable, args) => executable === "git" ? { ok: true, stdout: "https://github.com/acme/consumer.git" }
-    : args[1] === "create" ? { ok: true, stdout: "https://github.com/reinnillo-labs/HARNESS/issues/9" } : { ok: true, stdout: "" };
-  const sent = await sendFeedback({ project: root, title: flags.title, detail: flags.detail, kind: flags.kind, unit: flags.unit, runner: tracker });
+  // El paso guarda el informe tal cual lo emite next (U4, 1.0.22), en un NILO_HOME propio.
+  const sent = await sendFeedback({ project: root, title: flags.title, detail: flags.detail, kind: flags.kind, unit: flags.unit,
+    env: { NILO_HOME: join(parent, "nilo-home") } });
   assert.match(sent.id, /^FB-/);
-  assert.equal(sent.status, "PUBLISHED");
+  assert.equal(sent.status, "SAVED");
   assert.match(flags.detail, /run_state=PENDING/);
 });

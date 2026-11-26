@@ -6,9 +6,6 @@
 // propietario. Un commit o un push con la cuenta equivocada no se deshace
 // quitando el hook después; se evita aquí.
 //
-// También redirige a `harness:feedback` un issue o un comentario abierto a mano
-// con `gh` contra el tracker de Nilo: el feedback sólo va por esos comandos.
-//
 // Sólo se pronuncia cuando hay una cuenta resuelta y no coincide: entonces
 // deniega con el comando que lo arregla. Sin perfil, sin cuentas o si Nilo no
 // responde, calla. Contrato: JSON por stdin, JSON por stdout, SIEMPRE exit 0.

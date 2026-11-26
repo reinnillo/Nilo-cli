@@ -11,7 +11,6 @@ import { applyGitIdentity, checkGitIdentity, gitIdentityBlockers, guardGitIdenti
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { syncAgentIntegration } from "#agents/hooks";
 import { startAgentSession } from "#agents/agents";
-import { sendFeedback } from "#runtime/harness-feedback";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 
 const FAKE_GH = fileURLToPath(new URL("./support/fake-gh.mjs", import.meta.url));
@@ -246,20 +245,6 @@ test("sin perfil las guardas no bloquean nada; con él, next y la sesión al abr
   assert.deepEqual(await gitIdentityBlockers(root), []);
 });
 
-test("harness:feedback ejecuta gh con el GH_TOKEN de la cuenta del repo", async (t) => {
-  const { parent, root } = await repoConGlobalAjeno(t);
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Feedback" }));
-  process.env.FAKE_GH_LOG = join(parent, "gh.log");
-  t.after(() => { delete process.env.FAKE_GH_LOG; });
-  const published = await sendFeedback({ project: root, title: "Algo falla al auditar", detail: "El detalle del fallo observado al auditar la unit" });
-  assert.equal(published.status, "PUBLISHED");
-  const calls = (await readFile(process.env.FAKE_GH_LOG, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
-  assert.deepEqual(calls[0].args, ["auth", "token", "--user", "alex-work"]);
-  const create = calls.find((call) => call.args[0] === "issue" && call.args[1] === "create");
-  assert.equal(create.gh_token, "gho_TRABAJO", "el issue sale con la cuenta del repo, no con la activa");
-  assert.equal(published.published_as, "alex-work");
-  assert.doesNotMatch(JSON.stringify(published), /gho_TRABAJO/);
-});
 
 // G4: los commits sin publicar con otra identidad se detectan y se corrigen; los publicados no se tocan.
 async function repoConHistoria(t, { withUpstream = true } = {}) {
@@ -308,33 +293,3 @@ test("sin upstream se usa lo que ningún remoto alcanza", async (t) => {
   assert.equal(preview.commits.length, 2);
 });
 
-test("un issue o comentario a mano contra el tracker de Nilo se redirige a harness:feedback", async (t) => {
-  const { root } = await repoConGlobalAjeno(t);
-  const guard = (command) => guardGitIdentity({ project: root, hook: "claude", command });
-  const create = await guard("gh issue create --repo reinnillo-labs/HARNESS --title Falla --body detalle");
-  assert.equal(create.ok, false);
-  assert.equal(create.code, "FEEDBACK-CHANNEL-REQUIRED");
-  assert.equal(create.fix, "nilo harness:feedback --title TEXT --detail TEXT");
-  for (const command of ["gh issue create -R reinnillo-labs/HARNESS -t x -b y", "cd x && gh issue create --repo=https://github.com/reinnillo-labs/HARNESS.git -t x"]) {
-    assert.equal((await guard(command)).code, "FEEDBACK-CHANNEL-REQUIRED", command);
-  }
-  const comment = await guard("gh issue comment https://github.com/reinnillo-labs/HARNESS/issues/45 --body 'otra solución'");
-  assert.equal(comment.fix, "nilo harness:feedback:comment --issue N --body TEXT");
-  assert.equal((await guard("gh issue comment 45 --repo reinnillo-labs/HARNESS --body x")).code, "FEEDBACK-CHANNEL-REQUIRED");
-  // Otros repos y las lecturas no se tocan; tampoco un repo cuyo nombre sólo empieza igual.
-  for (const command of ["gh issue create --repo acme/app -t x -b y", "gh issue list --repo reinnillo-labs/HARNESS",
-    "gh issue view 45 --repo reinnillo-labs/HARNESS", "gh issue create --repo reinnillo-labs/HARNESS-docs -t x"]) {
-    assert.notEqual((await guard(command)).code, "FEEDBACK-CHANNEL-REQUIRED", command);
-  }
-  // Por el hook de Claude instalado, con su propio mensaje.
-  await syncAgentIntegration({ project: root, apply: true });
-  const handler = join(root, ".Nilo", "hooks", "claude-git-guard.mjs");
-  const output = await new Promise((resolveRun) => {
-    const child = execFile(process.execPath, [handler], { cwd: root, env: process.env }, (error, stdout) => resolveRun(stdout));
-    child.stdin.end(JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", cwd: root,
-      tool_input: { command: "gh issue create --repo reinnillo-labs/HARNESS --title Falla --body detalle" } }));
-  });
-  const decision = JSON.parse(output).hookSpecificOutput;
-  assert.equal(decision.permissionDecision, "deny");
-  assert.match(decision.permissionDecisionReason, /^Nilo: los informes al tracker de Nilo se abren con harness:feedback.*Usa `nilo harness:feedback --title TEXT --detail TEXT`\.$/);
-});

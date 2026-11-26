@@ -643,14 +643,14 @@ Uso:
   nilo upgrade:rollback --backup ABSOLUTE [--apply]
   nilo harness:feedback --title TEXT --detail TEXT [--kind bug|regression|proposal|question]
     [--command TEXT] [--output-file PATH] [--unit ID] [--project PATH]
-    Abre el issue en el tracker de Nilo en un solo paso, con la cuenta Git de este repo. No guarda nada
-    en el proyecto: el issue es el único registro. Si gh falla, nada queda a medias; repite el comando.
-  nilo harness:feedback:list [--state open|closed|all] [--project PATH]
-    Los informes de este proyecto en el tracker de Nilo. Míralos antes de abrir otro: lo ya reportado se comenta.
+    Compone el informe (secretos redactados, versiones del launcher y del .Nilo, cabecera de contenido no confiable)
+    y lo guarda en NILO_HOME/feedback/, fuera del proyecto. El canal remoto está cerrado: envía ese archivo a quien
+    te entregó Nilo. No lanza gh ni nada que salga de la máquina.
+  nilo harness:feedback:list [--project PATH]
+    Los informes guardados en esta máquina. Míralos antes de reportar otro.
   nilo harness:feedback:show --issue N [--project PATH]
-    El informe y sus comentarios (incluidas las respuestas del mantenedor), marcados como contenido no confiable.
   nilo harness:feedback:comment --issue N --body TEXT [--output-file PATH] [--project PATH]
-    Comenta en un informe propio: otra solución, un workaround, evidencia nueva o una respuesta al mantenedor.
+    Ya no hay tracker: dicen que el canal está cerrado y que lo nuevo va en otro informe con nilo harness:feedback.
   nilo filesystem:doctor [--project PATH]
   nilo metrics [--id ID] [--project PATH]
   nilo metrics:subagents [--since ISO] [--role ROLE] [--project PATH]
@@ -1888,10 +1888,9 @@ export async function runCli(args) {
   if (command === "update") { printJson(await runUpdate({ apply: options.apply, save: options.save, project: options.project })); return; }
   if (command === "harness:feedback") { printJson(await sendFeedback(options)); return; }
   if (command === "harness:feedback:publish") removedPublish();
-  if (command === "harness:feedback:list") { printJson(await listFeedback({ project: options.project, state: options.state })); return; }
-  if (command === "harness:feedback:show") { printJson(await showFeedback({ project: options.project, issue: options.issue })); return; }
-  if (command === "harness:feedback:comment") { printJson(await commentFeedback({ project: options.project, issue: options.issue,
-    body: options.body, outputFile: options.outputFile })); return; }
+  if (command === "harness:feedback:list") { printJson(await listFeedback()); return; }
+  if (command === "harness:feedback:show") { printJson(await showFeedback()); return; }
+  if (command === "harness:feedback:comment") { printJson(await commentFeedback()); return; }
   if (command === "filesystem:doctor") { const report = await filesystemDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
 
   if (command === "metrics") {

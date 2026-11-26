@@ -310,7 +310,7 @@ function releaseFor(unitId, claim, next, why) {
 
 /**
  * Lo que ninguna regla reconoce se publica como bloqueo, con el comando que
- * abre el issue de feedback listo. Un paso genérico escondía el callejón hasta que
+ * guarda el informe de feedback listo. Un paso genérico escondía el callejón hasta que
  * fallaba más adelante; así se ve y se reporta en el acto.
  */
 function noPathToDone(item, run, claim) {

@@ -35,9 +35,6 @@ test("sin git, la identidad de git no bloquea next ni el hook, y sus comandos di
   const guard = await guardGitIdentity({ project: root, hook: "claude", command: "git commit -m x && git push" });
   assert.equal(guard.ok, true);
   assert.equal(guard.status, "no-git");
-  // La redirección al canal de feedback no depende de git.
-  const bypass = await guardGitIdentity({ project: root, hook: "claude", command: `gh issue create --repo reinnillo-labs/${"HARNESS"} --title x` });
-  assert.equal(bypass.code, "FEEDBACK-CHANNEL-REQUIRED");
 });
 
 test("doctor dice el control de versiones: none con su cabeza, y git sin repositorio con la salida", async (t) => {
