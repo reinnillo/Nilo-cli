@@ -58,6 +58,7 @@ test("los IDs de schemas usan URN Nilo y conservan cada nombre y version", async
   const schemaDir = join(root, "templates", "nilo");
   const expected = {
     "agent-session.schema.json": "agent-session-1.1.0",
+    "architecture-contract.schema.json": "architecture-contract-1.0.0",
     "backup-manifest.schema.json": "backup-manifest-2.0.1",
     "code-unit.schema.json": "code-unit-1.0.0",
     "config.schema.json": "config-3.0.0",
@@ -86,4 +87,26 @@ test("los IDs de schemas usan URN Nilo y conservan cada nombre y version", async
     ids.push(id);
   }
   assert.equal(new Set(ids).size, ids.length);
+});
+
+test("init y upgrade instalan cada schema de las plantillas: un proyecto actualizado recibe el que le falta", async (t) => {
+  const { mkdtemp, mkdir, rm, unlink } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { applyInstallPlan, buildInstallPlan } = await import("#install/install");
+  const { applyUpgrade } = await import("#install/migrations");
+  const { resolveProject } = await import("#core/paths");
+  const templates = (await readdir(join(root, "templates", "nilo"))).filter((name) => name.endsWith(".schema.json")).sort();
+  const parent = await mkdtemp(join(tmpdir(), "nilo-schemas-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const created = join(parent, "proyecto");
+  await mkdir(created);
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Schemas" }));
+  const project = await resolveProject(created);
+  const installed = async () => (await readdir(join(project, ".Nilo", "schema"))).filter((name) => name.endsWith(".schema.json")).sort();
+  assert.deepEqual(await installed(), templates, "init");
+  // Un proyecto de antes de un schema nuevo: upgrade se lo da, de la misma lista que init.
+  await unlink(join(project, ".Nilo", "schema", "architecture-contract.schema.json"));
+  await unlink(join(project, ".Nilo", "schema", "current.schema.json"));
+  await applyUpgrade({ project, apply: true });
+  assert.deepEqual(await installed(), templates, "upgrade");
 });

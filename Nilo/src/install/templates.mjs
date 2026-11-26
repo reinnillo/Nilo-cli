@@ -1,7 +1,18 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { ownerDecisionBlock, roleContractBlock, subagentGuardLine } from "#agents/roles";
 
 const templatesRoot = new URL("../../templates/", import.meta.url);
+
+/**
+ * Los schemas que el arnés instala en `.Nilo/schema/`: cada `templates/nilo/*.schema.json`,
+ * renderizado. Una sola lista para `init` y `upgrade`: hasta 22.8.0 cada uno tenía la suya, y
+ * un schema nuevo (el contrato de arquitectura) llegaba a un proyecto nuevo pero no a uno
+ * actualizado.
+ */
+export async function harnessSchemas(context) {
+  const names = (await readdir(new URL("nilo/", templatesRoot))).filter((name) => name.endsWith(".schema.json")).sort();
+  return Promise.all(names.map(async (name) => ({ name, content: await renderTemplate(`nilo/${name}`, context) })));
+}
 
 export async function renderTemplate(relativePath, context) {
   let source;

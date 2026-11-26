@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, isDerivedView, resolveProject, safeRelativePath, underRoot } from "#core/paths";
-import { renderRolePrompt, renderTemplate } from "#install/templates";
+import { renderRolePrompt, harnessSchemas, renderTemplate } from "#install/templates";
 import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
 import { PRODUCT_NAME, VERSION } from "#core/version";
 import { isGeneratedProfile, ownershipDocument, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
@@ -331,20 +331,8 @@ async function buildTargets(root, config, scm = null) {
   const targets = [
     target(root, ".Nilo/config.json", `${JSON.stringify(nextConfig, null, 2)}\n`),
     ...(scm?.records ?? []).map((record) => target(root, record.path, record.content, "runtime-state")),
-    target(root, ".Nilo/schema/config.schema.json", await renderTemplate("nilo/config.schema.json", context)),
-    target(root, ".Nilo/schema/execution-proposal.schema.json", await renderTemplate("nilo/execution-proposal.schema.json", context)),
-    target(root, ".Nilo/schema/execution-approval.schema.json", await renderTemplate("nilo/execution-approval.schema.json", context)),
-    target(root, ".Nilo/schema/backup-manifest.schema.json", await renderTemplate("nilo/backup-manifest.schema.json", context)),
-    target(root, ".Nilo/schema/role-catalog.schema.json", await renderTemplate("nilo/role-catalog.schema.json", context)),
-    target(root, ".Nilo/schema/agent-session.schema.json", await renderTemplate("nilo/agent-session.schema.json", context)),
-    target(root, ".Nilo/schema/delegation.schema.json", await renderTemplate("nilo/delegation.schema.json", context)),
-    target(root, ".Nilo/schema/code-unit.schema.json", await renderTemplate("nilo/code-unit.schema.json", context)),
-    target(root, ".Nilo/schema/external-service-contract.schema.json", await renderTemplate("nilo/external-service-contract.schema.json", context)),
-    target(root, ".Nilo/schema/work-item.schema.json", await renderTemplate("nilo/work-item.schema.json", context)),
-    target(root, ".Nilo/schema/work-plan.schema.json", await renderTemplate("nilo/work-plan.schema.json", context)),
-    target(root, ".Nilo/schema/initiative-plan.schema.json", await renderTemplate("nilo/initiative-plan.schema.json", context)),
-    target(root, ".Nilo/schema/finding.schema.json", await renderTemplate("nilo/finding.schema.json", context)),
-    target(root, ".Nilo/schema/finding-verification.schema.json", await renderTemplate("nilo/finding-verification.schema.json", context)),
+    // Los schemas del arnés, de la misma lista que init (templates/nilo/*.schema.json).
+    ...(await harnessSchemas(context)).map(({ name, content }) => target(root, `.Nilo/schema/${name}`, content)),
     ...(await instructionAdapters(context, root)).filter((adapter) => !adapter.unmanaged)
       .map((adapter) => target(root, adapter.relativePath, adapter.content, "integration")),
     target(root, ".Nilo/roles/catalog.json", `${JSON.stringify(roleCatalogDocument(), null, 2)}\n`),

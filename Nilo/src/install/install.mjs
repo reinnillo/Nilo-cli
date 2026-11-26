@@ -2,7 +2,7 @@ import { access, readFile, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { createFileSafely, mergeGitignore } from "#core/files";
-import { renderRolePrompt, renderTemplate } from "#install/templates";
+import { renderRolePrompt, harnessSchemas, renderTemplate } from "#install/templates";
 import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
 import { sha256 } from "#core/json";
 import { isDerivedView } from "#core/paths";
@@ -273,59 +273,16 @@ export async function buildInstallPlan({
         content: projectProfileTemplate(),
         kind: "runtime-state",
       },
-      {
-        path: join(root, ".Nilo", "schema", "config.schema.json"),
-        content: await renderTemplate("nilo/config.schema.json", context),
-        kind: "harness",
-      },
-      {
-        path: join(root, ".Nilo", "schema", "current.schema.json"),
-        content: await renderTemplate("nilo/current.schema.json", context),
-        kind: "harness",
-      },
-      {
-        path: join(root, ".Nilo", "schema", "work-item.schema.json"),
-        content: await renderTemplate("nilo/work-item.schema.json", context),
-        kind: "harness",
-      },
-      {
-        path: join(root, ".Nilo", "schema", "code-unit.schema.json"),
-        content: await renderTemplate("nilo/code-unit.schema.json", context),
-        kind: "harness",
-      },
-      { path: join(root, ".Nilo", "schema", "external-service-contract.schema.json"), content: await renderTemplate("nilo/external-service-contract.schema.json", context), kind: "harness" },
-      // El contrato de arquitectura que elige el propietario (A1, 22.8.0).
-      { path: join(root, ".Nilo", "schema", "architecture-contract.schema.json"), content: await renderTemplate("nilo/architecture-contract.schema.json", context), kind: "harness" },
-      {
-        path: join(root, ".Nilo", "schema", "work-plan.schema.json"),
-        content: await renderTemplate("nilo/work-plan.schema.json", context),
-        kind: "harness",
-      },
-      {
-        path: join(root, ".Nilo", "schema", "initiative-plan.schema.json"),
-        content: await renderTemplate("nilo/initiative-plan.schema.json", context),
-        kind: "harness",
-      },
+      // Los schemas del arnés, de una sola lista (templates/nilo/*.schema.json), la misma que usa upgrade.
+      ...(await harnessSchemas(context)).map(({ name, content }) => ({ path: join(root, ".Nilo", "schema", name), content, kind: "harness" })),
       { path: join(root, ".Nilo", "work", "work-plan.json"), content: json({ $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: [] }), kind: "harness" },
       { path: join(root, ".Nilo", "work", "index.json"), content: json({ schema_version: "1.0.0", initiatives: [], units: [], edges: [] }), kind: "harness" },
-      {
-        path: join(root, ".Nilo", "schema", "finding.schema.json"),
-        content: await renderTemplate("nilo/finding.schema.json", context),
-        kind: "harness",
-      },
-      { path: join(root, ".Nilo", "schema", "finding-verification.schema.json"), content: await renderTemplate("nilo/finding-verification.schema.json", context), kind: "harness" },
-      { path: join(root, ".Nilo", "schema", "agent-session.schema.json"), content: await renderTemplate("nilo/agent-session.schema.json", context), kind: "harness" },
-      { path: join(root, ".Nilo", "schema", "delegation.schema.json"), content: await renderTemplate("nilo/delegation.schema.json", context), kind: "harness" },
-      { path: join(root, ".Nilo", "schema", "execution-proposal.schema.json"), content: await renderTemplate("nilo/execution-proposal.schema.json", context), kind: "harness" },
-      { path: join(root, ".Nilo", "schema", "execution-approval.schema.json"), content: await renderTemplate("nilo/execution-approval.schema.json", context), kind: "harness" },
-      { path: join(root, ".Nilo", "schema", "backup-manifest.schema.json"), content: await renderTemplate("nilo/backup-manifest.schema.json", context), kind: "harness" },
       {
         path: join(root, ".Nilo", "ownership.json"),
         content: json(ownershipDocument()),
         kind: "harness",
       },
       { path: join(root, ".Nilo", "roles", "catalog.json"), content: json(roleCatalogDocument()), kind: "harness" },
-      { path: join(root, ".Nilo", "schema", "role-catalog.schema.json"), content: await renderTemplate("nilo/role-catalog.schema.json", context), kind: "harness" },
       {
         path: join(root, ".Nilo", "UPGRADES.md"),
         content: await renderTemplate("nilo/UPGRADES.md", context),
