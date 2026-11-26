@@ -12,7 +12,7 @@ import { blockOf } from "#work/blocks";
 import { acceptFindingLimitation, createFinding, verifyFindings } from "#governance/findings";
 import {
   ACTORS, CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, UNIT, auditar, auditarBloque, claimVivo, delegar, ejecuta, entregar, agotarRondas,
-  proyecto, reclamar, soltar, vencer,
+  gitIn, proyecto, reclamar, soltar, vencer,
 } from "./support/code-cycle.mjs";
 import { decideAsOrchestrator, planningSession, updateAuthorizedUnit } from "./support/planning.mjs";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
@@ -386,6 +386,9 @@ test("C1: ampliar el alcance y cambiar otra cosa del contrato cierra el run", as
 test("C1: una entrega reprobada por max_files_changed vuelve a juzgarse al subir el máximo, sin ronda nueva ni debugger", async (t) => {
   const root = await fixture(t, "max-files");
   await updateAuthorizedUnit({ project: root, id: UNIT, spec: { code_unit: conAlcance({ max_files_changed: 1 }) }, reason: "El helper cabe en un fichero" });
+  // Dos archivos que ya existían: los nuevos de la reserva no cuentan en max_files_changed (T1, 22.8.0).
+  await writeFile(join(root, "src", "normalizar.mjs"), "export const normalizar = null;\n", "utf8");
+  gitIn(root, ["add", "src"]); gitIn(root, ["commit", "-qm", "normalizar existente"]);
   await startCodeRun({ project: root, workItemId: UNIT });
   const developer = await reclamar(root, "developer");
   await writeFile(join(root, "src", "base.mjs"), "export const base = 2;\n", "utf8");
