@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFile, mkdir, readFile, readdir, rename } from "node:fs/promises";
+import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { UNIT_REF, canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
@@ -1353,6 +1353,56 @@ function runAcceptanceCommand({ unit, ...options }) {
   return runUnitCommand({ ...options, command: unit.acceptance.test_command });
 }
 
+/** Escribe `bytes` en `target`, o lo quita si son null (el archivo no existía). */
+async function placeContent(target, bytes) {
+  if (bytes === null) { await rm(target, { force: true }); return; }
+  await mkdir(dirname(target), { recursive: true });
+  await writeFile(target, bytes);
+}
+
+/**
+ * La aceptación de una reorganización sobre la base (F1, 22.8.0): en el mismo
+ * árbol aislado del bloque, lo que la entrega cambió vuelve a su contenido en la
+ * base del candidato, corre `run` y lo de la entrega vuelve a su sitio. Si la
+ * base no guarda el contenido de algo que cambió (una instantánea sin git que
+ * sólo guarda su hash), no se puede probar sobre ella y se dice.
+ */
+async function onBaseContent({ root, tree, base, paths, run }) {
+  const scm = scmFor(root);
+  const restored = [];
+  for (const path of paths) {
+    const existed = Boolean(base) && scm.contentId(base, path) !== null;
+    const bytes = existed ? scm.blobAt(base, path) : null;
+    if (existed && bytes === null) {
+      throw new Error(`REFACTOR-BASE-UNAVAILABLE: la base ${String(base).slice(0, 12)} no guarda el contenido de ${path}; la reorganización no se puede probar sobre ella`);
+    }
+    restored.push({ path, base: bytes });
+  }
+  const saved = [];
+  try {
+    for (const { path, base: bytes } of restored) {
+      const target = join(tree, path);
+      saved.push({ target, bytes: await readFile(target).catch(() => null) });
+      await placeContent(target, bytes);
+    }
+    return await run();
+  } finally {
+    for (const { target, bytes } of saved.reverse()) await placeContent(target, bytes);
+  }
+}
+
+/** El fallo de una reorganización cuya aceptación no pasa en la base: no puede probar que conserva nada. */
+function refactorBaseFailure(command, unit) {
+  const output = (command.stderr || command.stdout || "").trim().split("\n").slice(-3).join(" | ").slice(0, 400);
+  return { check: "la reorganización conserva el comportamiento (REFACTOR-BASE-RED)",
+    expected: `${unit.acceptance.test_command} termina con exit 0 en la base del candidato, antes de la reorganización`,
+    observed: `en la base terminó con exit ${command.exit_code}${output ? `: ${output}` : ""}`,
+    evidence: "aceptación ejecutada por Nilo sobre la base del candidato, en el árbol aislado del bloque",
+    constraint: "una unit intent refactor prueba que conserva el comportamiento pasando su aceptación en la base y en el candidato",
+    recommendation: "la aceptación tiene que pasar antes de reorganizar: si la base está rota, arréglala en una unit change previa; "
+      + "si la prueba es nueva, va en una unit change, no en la reorganización" };
+}
+
 /**
  * Las validaciones del proyecto de una auditoría (H2, 9.0.0), cada una una vez,
  * por el carril de `unitId`: la unit auditada o, en un bloque, una de las suyas.
@@ -1558,22 +1608,34 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   let failures = [];
   let commands = [];
   let declaredClass = null;
+  // Una reorganización corre su aceptación primero en la base y después en el
+  // candidato, en el mismo árbol aislado del bloque (F1, 22.8.0). Sin árbol (la
+  // prueba previa del developer) no hay dónde volver a la base sin tocar el proyecto.
+  const refactor = unit.intent === "refactor" && Boolean(tree);
+  const accept = async () => {
+    const onBase = refactor ? await onBaseContent({ root, tree, base: changes.base, paths: changes.paths,
+      run: () => runAcceptanceCommand({ root, workItemId: id, unit, runCommand, claimId, owner: agentId, tree, label: "acceptance:base" }) }) : null;
+    const candidate = await runAcceptanceCommand({ root, workItemId: id, unit, runCommand, claimId, owner: agentId, tree });
+    // El del candidato va primero: es el que decide la aceptación de siempre.
+    return onBase ? [candidate, { ...onBase, against: "base" }] : [candidate];
+  };
+  const baseFailures = () => (commands[1]?.against === "base" && commands[1].exit_code !== 0 ? [refactorBaseFailure(commands[1], unit)] : []);
   if (!verification.ok) {
     // El diff ya incumple el contrato: el veredicto no depende de la suite.
     failures = scopeFailures(verification, changes, scope, scmFor(root));
   } else if (byAcceptance) {
-    commands = [await runAcceptanceCommand({ root, workItemId: id, unit, runCommand, claimId, owner: agentId, tree })];
+    commands = await accept();
     checks = normalizeCheckResults(acceptanceChecks(unit, commands[0]));
-    failures = checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => rest);
+    failures = [...baseFailures(), ...checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => rest)];
   } else {
     assertCheckCoverage(unit.acceptance.checks, declaredChecks);
     checks = normalizeCheckResults(declaredChecks);
     // Antes de gastar la suite: una clasificación que no se sostiene no debe
     // costar una ejecución.
     declaredClass = declaredFailureClass(declaredChecks);
-    commands = [await runAcceptanceCommand({ root, workItemId: id, unit, runCommand, claimId, owner: agentId, tree })];
-    failures = checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => rest);
-    if (commands[0].exit_code !== 0 && !failures.length) failures.push(commandFailure(commands[0], unit));
+    commands = await accept();
+    failures = [...baseFailures(), ...checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => rest)];
+    if (commands[0].exit_code !== 0 && !failures.some((entry) => !entry.check.includes("REFACTOR-BASE-RED"))) failures.push(commandFailure(commands[0], unit));
   }
   // Un hallazgo directo abierto reprueba la entrega hasta que el auditor lo
   // verifica corregido en esta auditoría (U3, 9.0.0): el PASS lo resuelve.
@@ -1615,7 +1677,9 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   }
   // La suite del proyecto no es de la unit: corre una vez por bloque (`auditBlock`).
   return { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
-    dependencyDrift, verifiedFindings };
+    dependencyDrift, verifiedFindings,
+    // Una reorganización muestra lo que pesaba y pesa (F1, 22.8.0): la evidencia de que redujo.
+    ...(unit.intent === "refactor" ? { weight: delivery.weight ?? [] } : {}) };
 }
 
 /**
@@ -1660,7 +1724,7 @@ export async function passBlockers(root, item, resolving = []) {
  */
 export async function recordJudgement({ project, id, agentId, claimId, delegationId, model, judgement, block = null, role = "auditor", sessionId = null }) {
   const { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
-    dependencyDrift = [], verifiedFindings = [] } = judgement;
+    dependencyDrift = [], verifiedFindings = [], weight = null } = judgement;
   // En un bloque que no pasó entero, un PASS espera a sus hermanas sin moverse de
   // AUDITING: la siguiente auditoría del bloque lo vuelve a juzgar (#84).
   const held = Boolean(block?.hold) && result === "PASS";
@@ -1708,6 +1772,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
       classification,
       recovery,
       ...(dependencyDrift.length ? { dependency_drift: dependencyDrift } : {}),
+      ...(weight ? { weight } : {}),
       // Lo que este PASS juzgó: la huella de lo que la unit entregó y el auditor aprobó.
       // Sólo lo propio: que otro siga escribiendo lo suyo no cambia este candidato (#84).
       ...(result === "PASS" ? { candidate: { files: await contentFingerprint(root,

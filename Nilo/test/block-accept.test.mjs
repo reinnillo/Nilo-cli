@@ -105,3 +105,65 @@ test("S1 (20.1.0): la aceptación y la suite del bloque corren sin el trabajo a 
   assert.ok(trees.every((tree) => !existsSync(tree)), "el árbol se quita al terminar");
   assert.equal(await readFile(join(root, "web", "roto.mjs"), "utf8"), "export const = ;\n", "lo ajeno sigue donde estaba");
 });
+
+// F1 (22.8.0): una unit de código puede ser una reorganización. Conserva el
+// comportamiento, y su aceptación pasa en la base y en el candidato, en el
+// mismo árbol aislado del bloque.
+async function reorganizacion(t, { baseRota = false, candidatoRoto = false } = {}) {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-refactor-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "reorganiza", { risk: "medium" });
+  const { CODE_UNIT } = await import("./support/code-cycle.mjs");
+  await updateAuthorizedUnit({ project: root, id: UNIT, reason: "La unit es una reorganización del helper",
+    spec: { code_unit: { ...CODE_UNIT, intent: "refactor", objective: { ...CODE_UNIT.objective, non_goals: ["Cambiar el comportamiento del helper"] } } } });
+  if (baseRota) {
+    await writeFile(join(root, "src", "base.mjs"), "export const base = 1; // ROTO\n", "utf8");
+    gitIn(root, ["add", "src"]); gitIn(root, ["commit", "-qm", "base rota"]);
+  }
+  await writeFile(join(root, "src", "base.mjs"), candidatoRoto ? "export const base = 2; // ROTO\n" : "export const base = 2;\n", "utf8");
+  await entregar(root);
+  const vistos = [];
+  const runCommand = async ({ tree }) => {
+    const content = await readFile(join(tree ?? root, "src", "base.mjs"), "utf8");
+    vistos.push(content);
+    const failed = content.includes("ROTO");
+    return { exit_code: failed ? 1 : 0, stdout: "", stderr: failed ? "base.mjs: la prueba falla" : "", started_at: new Date().toISOString(),
+      finished_at: new Date().toISOString(), enforcement: null };
+  };
+  const block = (await blockOf(root, UNIT)).ref;
+  const result = await acceptBlock({ project: root, block, sessionId: await planningSession(root), runCommand });
+  return { root, result, vistos, audit: (await readCodeRun(root, UNIT)).rounds[0].audit };
+}
+
+test("una reorganización verde en la base y en el candidato pasa, y su veredicto muestra su peso (F1)", async (t) => {
+  const { result, vistos, audit } = await reorganizacion(t);
+  assert.equal(result.verdict, "PASS", JSON.stringify(result.findings));
+  assert.equal(vistos[0], "export const base = 1;\n", "primero la base");
+  assert.equal(vistos[1], "export const base = 2;\n", "después el candidato, con lo de la entrega de vuelta");
+  assert.deepEqual(audit.commands.map((command) => command.against ?? "candidate"), ["candidate", "base"]);
+  assert.ok(audit.weight.some((file) => file.path === "src/base.mjs" && file.lines_before === 1 && file.lines_after === 1));
+});
+
+test("una reorganización verde en la base y roja en el candidato reprueba por el candidato (F1)", async (t) => {
+  const { result, audit } = await reorganizacion(t, { candidatoRoto: true });
+  assert.equal(result.verdict, "FAIL");
+  assert.equal(audit.failures.some((failure) => /REFACTOR-BASE-RED/.test(failure.check)), false);
+  assert.match(audit.failures[0].observed, /exit 1/);
+});
+
+test("una reorganización roja en la base no puede probar que conserva nada: REFACTOR-BASE-RED (F1)", async (t) => {
+  const { result, audit } = await reorganizacion(t, { baseRota: true });
+  assert.equal(result.verdict, "FAIL");
+  const failure = audit.failures.find((entry) => /REFACTOR-BASE-RED/.test(entry.check));
+  assert.match(failure.observed, /en la base terminó con exit 1: base\.mjs: la prueba falla/);
+  assert.match(failure.recommendation, /unit change previa/);
+});
+
+test("una unit change sigue corriendo su aceptación sólo sobre el candidato (F1)", async (t) => {
+  const { root, block, sessionId } = await bloque(t, "medium");
+  const result = await acceptBlock({ project: root, block, sessionId, runCommand: ejecuta() });
+  assert.equal(result.verdict, "PASS");
+  const audit = (await readCodeRun(root, UNIT)).rounds[0].audit;
+  assert.equal(audit.commands.length, 1);
+  assert.equal("weight" in audit, false);
+});

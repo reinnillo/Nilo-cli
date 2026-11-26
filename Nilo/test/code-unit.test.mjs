@@ -278,3 +278,21 @@ test("la unit conforme no arrastra advertencias", () => {
   assert.equal(review.ok, true, review.errors.join("; "));
   assert.deepEqual(review.warnings, []);
 });
+
+// F1 (22.8.0): `intent: "refactor"` declara que la unit conserva el comportamiento.
+test("una unit intent refactor exige «cambiar el comportamiento» en non_goals y no admite salidas nuevas; change es la de siempre", () => {
+  const base = valida();
+  const refactor = (overrides = {}) => reviewCodeUnit({ ...base, intent: "refactor",
+    objective: { ...base.objective, non_goals: ["Cambiar el comportamiento de la pantalla"] }, ...overrides });
+  const ok = refactor({ contract: { ...base.contract, outputs: ["UsoFotos.jsx partido en cinco archivos nuevos con la misma salida"] } });
+  assert.equal(ok.ok, true, ok.errors.join("; "));
+  assert.equal(ok.unit.intent, "refactor");
+  const sinDeclarar = reviewCodeUnit({ ...base, intent: "refactor" });
+  assert.match(sinDeclarar.errors.join("; "), /non_goals «cambiar el comportamiento»/);
+  const conNuevas = refactor({ contract: { ...base.contract, outputs: ["Una pantalla nueva de exportación"] } });
+  assert.match(conNuevas.errors.join("; "), /no tiene salidas nuevas en contract\.outputs \(Una pantalla nueva de exportación\)/);
+  assert.match(reviewCodeUnit({ ...base, intent: "rewrite" }).errors.join("; "), /intent debe ser change o refactor/);
+  // Sin el campo, o con change, la unit no cambia de forma ni de huella.
+  assert.equal("intent" in reviewCodeUnit(base).unit, false);
+  assert.deepEqual(reviewCodeUnit({ ...base, intent: "change" }).unit, reviewCodeUnit(base).unit);
+});

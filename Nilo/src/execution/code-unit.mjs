@@ -54,8 +54,28 @@ function braceAlternatives(pattern) {
   return parts[2].split(",").map((option) => `${parts[1]}${option.trim()}${parts[3]}`).filter((entry) => entry.trim());
 }
 
+/**
+ * Qué hace la unit (F1, 22.8.0): `change` cambia el comportamiento (lo de
+ * siempre, y lo que se lee sin el campo); `refactor` cambia la estructura y
+ * conserva el comportamiento. La reorganización no se decía en ningún sitio:
+ * toda unit se juzgaba como funcionalidad y su aceptación sólo corría sobre el
+ * candidato, así que no podía probar que conservaba nada.
+ */
+export const CODE_UNIT_INTENTS = Object.freeze(["change", "refactor"]);
+
+/** Lo que una reorganización declara que no hace: el comportamiento no cambia. */
+const PRESERVES_BEHAVIOR = /cambiar el comportamiento/i;
+
+/**
+ * Una salida que declara comportamiento nuevo (una funcionalidad, una ruta, una
+ * pantalla...) no es de una reorganización. Partir un archivo en otros nuevos sí
+ * lo es: los archivos no son comportamiento. La prueba de que conserva lo que
+ * hacía la da la aceptación en la base y en el candidato, no este texto.
+ */
+const NEW_BEHAVIOR = /\b(?:funcionalidad|comportamiento|capacidad|endpoint|ruta|pantalla|opci[oó]n|campo|comando|flag)\s+nuev[oa]s?\b|\bnuev[oa]s?\s+(?:funcionalidad|comportamiento|capacidad|endpoint|ruta|pantalla|opci[oó]n|campo|comando|flag)\b/i;
+
 const SHAPE = Object.freeze({
-  "": ["id", "title", "objective", "scope", "contract", "implementation_guidance", "acceptance", "external_contract_refs"],
+  "": ["id", "title", "intent", "objective", "scope", "contract", "implementation_guidance", "acceptance", "external_contract_refs"],
   objective: ["outcome", "non_goals"],
   scope: ["read_paths", "write_paths", "forbidden_paths", "max_files_changed"],
   contract: ["inputs", "outputs", "invariants", "edge_cases"],
@@ -391,6 +411,22 @@ function reviewAcceptance(acceptance, errors) {
   return { checks, test_command: command, runner: "host" };
 }
 
+/** `intent` (F1, 22.8.0): una reorganización declara que no cambia el comportamiento y no promete salidas nuevas. */
+function reviewIntent(value, { nonGoals, outputs }, errors) {
+  if (value === undefined) return "change";
+  if (!CODE_UNIT_INTENTS.includes(value)) { errors.push(`intent debe ser ${CODE_UNIT_INTENTS.join(" o ")}`); return "change"; }
+  if (value !== "refactor") return value;
+  if (!nonGoals.some((goal) => PRESERVES_BEHAVIOR.test(goal))) {
+    errors.push("una unit intent refactor declara en objective.non_goals «cambiar el comportamiento»: una reorganización conserva lo que hace");
+  }
+  const novel = outputs.filter((output) => NEW_BEHAVIOR.test(output));
+  if (novel.length) {
+    errors.push(`una unit intent refactor no tiene salidas nuevas en contract.outputs (${novel.join("; ")}): `
+      + "lo nuevo va en una unit change que dependa de la reorganización");
+  }
+  return value;
+}
+
 function reviewExternalContracts(value, errors) {
   if (value === undefined) return undefined;
   if (!Array.isArray(value)) { errors.push("external_contract_refs debe ser una lista"); return []; }
@@ -498,11 +534,14 @@ export function reviewCodeUnit(value) {
   const guidance = reviewGuidance(root.implementation_guidance, errors);
   const acceptance = reviewAcceptance(root.acceptance, errors);
   const externalContracts = reviewExternalContracts(root.external_contract_refs, errors);
+  const intent = reviewIntent(root.intent, { nonGoals, outputs: contract.outputs }, errors);
 
   if (errors.length) return { ok: false, errors, scope_notes: scopeNotes, unit: null };
   const unit = {
     id,
     title,
+    // Sin el campo es `change`: el contrato de una unit de siempre no cambia de huella.
+    ...(intent === "refactor" ? { intent } : {}),
     objective: { outcome, non_goals: nonGoals },
     scope,
     contract,
