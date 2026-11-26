@@ -55,6 +55,9 @@ test("delegation:add lanza el developer en la otra CLI: run ligado a la delegaci
   assert.deepEqual(supervised, [delegation.external_run]);
   const run = await readExternalRun(data.root, delegation.external_run);
   assert.deepEqual([run.cwd, run.access, run.role_run], [".", "role", { delegation_id: delegation.delegation_id, role: "developer", agent_id: "dev-otra-cli" }]);
+  // La delegación dice el aislamiento del run y de dónde sale, igual que su registro (K3, 22.8.0).
+  assert.deepEqual([delegation.launch.confinement, run.confinement], ["nilo-hooks", "nilo-hooks"]);
+  assert.match(delegation.launch.confinement_source, /el aislamiento que el propietario configuró en Claude; el límite son los hooks de Nilo/);
   assert.equal(run.task, delegation.launch_prompt, "trabaja como el subagente: su launch_prompt");
   assert.deepEqual(run.command.slice(0, 2), ["claude", "-p"]);
   assert.deepEqual(run.command.slice(-2), ["--model", "sonnet"]);

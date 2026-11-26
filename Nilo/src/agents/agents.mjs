@@ -319,7 +319,9 @@ async function dispatchRoleRun(root, delegation, { provider, roleProfile, env, s
   }
   const now = new Date().toISOString();
   const updated = { ...delegation, status: "DISPATCHED", runtime_agent_id: run.run_id, external_run: run.run_id, dispatched_at: now,
-    launch: { ...delegation.launch, run_id: run.run_id, status_command: run.status_command, ...(run.resumed_from ? { resumed_from: run.resumed_from } : {}) },
+    launch: { ...delegation.launch, run_id: run.run_id, status_command: run.status_command, ...(run.resumed_from ? { resumed_from: run.resumed_from } : {}),
+      // Qué aislamiento tiene el run y de dónde sale (K3, 22.8.0): lo dice la delegación, no sólo su registro.
+      ...(run.confinement ? { confinement: run.confinement, confinement_source: run.confinement_source } : {}) },
     launch_evidence: { source: "nilo-run", reported_at: now } };
   await writeJsonAtomic(path, updated);
   return updated;
