@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { compareReleases } from "#core/release-order";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const RELEASE_NOTES = "docs/release-notes.md";
@@ -25,10 +26,11 @@ export function verifyReleaseDocumentation({ changedPaths, releaseNotes, version
 }
 
 function previousReleaseTag() {
-  const tags = git(["tag", "--merged", "HEAD", "--sort=-version:refname"])
+  const tags = git(["tag", "--merged", "HEAD"])
     .split(/\r?\n/).filter((tag) => /^v\d+\.\d+\.\d+$/.test(tag));
   if (!tags.length) throw new Error("RELEASE_DOCUMENTATION_BASE_MISSING: no hay tag semver previo");
-  return tags[0];
+  const release = (tag) => ({ version: tag.slice(1) });
+  return tags.sort((a, b) => compareReleases(release(b), release(a)))[0];
 }
 
 export async function verifyReleaseDocumentationForHead() {

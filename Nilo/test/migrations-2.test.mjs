@@ -6,7 +6,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, unlink, writeFile } from "node:f
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { applyUpgrade, rollbackUpgrade, verifyBackup, versionAtLeast } from "#install/migrations";
+import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { sha256 } from "#core/json";
 import { addWorkItem, getWorkItem, listWorkItems } from "#work/work-items";
 import { inspectInitiativesWorkspace, reconcileWorkTree, validateInitiativesWorkspace, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
@@ -349,13 +349,3 @@ test("una vista derivada no puede fijarse como evidencia ni bloquear por deriva"
   assert.ok(report.warnings.some((entry) => String(entry).includes("no verificable por ser una vista derivada")), report.warnings.join("; "));
 });
 
-
-test("la versión mínima de upgrade se compara por partes, y una ilegible no la cumple", () => {
-  assert.equal(versionAtLeast("10.1.0", "10.1.0"), true);
-  assert.equal(versionAtLeast("10.10.0", "10.1.0"), true);
-  assert.equal(versionAtLeast("11.0.0", "10.1.0"), true);
-  assert.equal(versionAtLeast("10.0.9", "10.1.0"), false);
-  assert.equal(versionAtLeast("9.9.9", "10.1.0"), false);
-  assert.equal(versionAtLeast(null, "10.1.0"), false);
-  assert.equal(versionAtLeast("x", "10.1.0"), false);
-});

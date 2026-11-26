@@ -6,6 +6,7 @@ import { exists, isDerivedView, resolveProject, safeRelativePath, underRoot } fr
 import { renderRolePrompt, harnessSchemas, renderTemplate } from "#install/templates";
 import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
 import { PRODUCT_NAME, VERSION } from "#core/version";
+import { releaseAtLeast } from "#core/release-order";
 import { isGeneratedProfile, ownershipDocument, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
 import { archiveDoneWork, buildInitiativesWorkspace, inspectInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "#work/work-plan";
 import { migrateHistoryEvents } from "#work/history";
@@ -427,15 +428,6 @@ async function buildManifest(root, targets, retirements = []) {
   return { path, content: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`) };
 }
 
-const versionParts = (version) => String(version).split(/[.-]/).slice(0, 3).map((part) => Number.parseInt(part, 10));
-/** Si `version` (x.y.z) es al menos `minimum`; una versión ilegible no lo es. */
-export function versionAtLeast(version, minimum) {
-  const have = versionParts(version); const need = versionParts(minimum);
-  if (have.length < 3 || have.some((part) => !Number.isInteger(part))) return false;
-  for (let index = 0; index < 3; index += 1) if (have[index] !== need[index]) return have[index] > need[index];
-  return true;
-}
-
 /** La primera versión desde la que se sube a esta: las conversiones de antes salieron en 13.0.0 (M2). */
 export const UPGRADE_FROM = "11.0.0";
 
@@ -447,7 +439,7 @@ export const UPGRADE_FROM = "11.0.0";
 async function assertUpgradableVersion(project) {
   const manifest = await readJson(join(project, ".Nilo", "manifest.json")).catch(() => null);
   const version = manifest?.product?.version ?? null;
-  if (versionAtLeast(version, UPGRADE_FROM)) return version;
+  if (releaseAtLeast({ version }, { version: UPGRADE_FROM })) return version;
   throw new Error(`UPGRADE-FROM-TOO-OLD: el proyecto está en Nilo ${version ?? "anterior a 11.0.0"} y ${VERSION} sólo sube desde ${UPGRADE_FROM}. `
     + "Súbelo primero a 12.x (npx -y nilo-cli@12 upgrade --apply --project RUTA) y después con esta versión");
 }
@@ -512,7 +504,7 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
   const configBytes = config.schema_version === CANONICAL_CONFIG.version ? null : await readFile(configPath);
   const legacy13 = [];
   {
-    const archive = await release13Archive(root, { configBytes, preserveRuntimeContext: versionAtLeast(installedVersion, "13.0.0") });
+    const archive = await release13Archive(root, { configBytes, preserveRuntimeContext: releaseAtLeast({ version: installedVersion }, { version: "13.0.0" }) });
     for (const entry of archive.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
     legacy13.push({ label: "project", root, configBytes, ...archive });
   }
