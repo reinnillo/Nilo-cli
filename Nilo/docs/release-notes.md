@@ -1,5 +1,28 @@
 # Notas de release
 
+## 1.0.23
+
+Lo que tu proyecto ya dejó escrito sobre su arquitectura cuenta: cuando Nilo te propone una, cuando la adopta y
+cuando vigila que se cumpla.
+
+- **Lo que ya declaraste es evidencia.** Al detectar la arquitectura de cada app, `nilo architecture:propose` lee
+  también tus documentos, de la app y de la raíz: `ARCHITECTURE.md`, `docs/architecture*`, los ADRs y las secciones
+  de estructura del README y de `CONTRIBUTING.md`. Lee además las configuraciones que ya hacen cumplir fronteras:
+  Steiger, dependency-cruiser, ESLint con reglas de fronteras, Nx y Turborepo. Cada cosa lleva su `ruta:línea`.
+- **Lo documentado va primero.** Si un documento nombra una arquitectura del catálogo, es la primera opción de la
+  pregunta, y la opción dice qué documento la describe y en qué línea. Si describe una organización propia, va primero
+  «Fijar la actual». Sin nada declarado, la pregunta es la de siempre.
+- **La adopción usa la comprobación que ya tienes.** Si la app ya tiene la configuración de la herramienta, o una
+  que ya comprueba fronteras y sirve para cualquier arquitectura, el contrato la usa: con tu script si ya la corre, y
+  con tu registro de lo existente si lo tiene. La unit de adopción la extiende en su sitio en vez de instalar otra al
+  lado, y esa configuración queda protegida. El esquema del contrato admite `check.config`, y `nilo upgrade` lo
+  instala.
+- **La documentación que contradice el contrato se avisa, no se reescribe.** Con un contrato vigente, `nilo inspect`
+  compara tus documentos con él. Si uno nombra otra arquitectura, o describe un sitio para el código que el contrato
+  no tiene, abre un hallazgo de documentación que engaña con las dos evidencias. Es de riesgo alto: te pide
+  autorización antes de que una unit corrija el documento. Nilo nunca lo edita por su cuenta, y el hallazgo se
+  resuelve solo cuando el documento vuelve a cuadrar.
+
 ## 1.0.22
 
 Nilo se instala y se actualiza desde npm, y la numeración empieza una línea nueva en la que el número que más avanza
