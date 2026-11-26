@@ -72,6 +72,11 @@ inventario), nunca en claro.
 - **operacion:** piezas sin uso, programas de una sola vez ya cumplidos, programas que nombran lo que no existe o
   harían daño si se corren hoy, y restos (contenedores `-prev`/`-old`, `dist.prev-*`, `.env.bak`, un `.Nilo`
   anidado, salidas sueltas de agentes, configuración local sin ignorar).
+- **arquitectura:** además de servicios, repos y cómo se comunican, `arquitectura-del-codigo`: cómo se organiza
+  cada app (por tipo, por funcionalidad, capas o ninguna), las carpetas que mezclan de todo y lo que cruza de una
+  funcionalidad o de una app a otra, con `ruta:línea`. Su pregunta al propietario no la redactas tú: en la
+  clasificación, `nilo architecture:propose` la deja en el mismo lote, con sus alternativas y la de tamaño
+  (`structure:check`); guía `architecture`.
 - **arquitectura, pruebas, metodologia, interfaz:** lo vigente y las mejoras, por gravedad. Lo que descubras que
   el flujo debe saber va en `discovered` de un hallazgo vigente: la validación que el proyecto corre, su comando de
   despliegue o las rutas de su interfaz.
@@ -80,7 +85,7 @@ inventario), nunca en claro.
 
 1. Revisa los hallazgos (`nilo explore:findings`) y reescribe con `nilo explore:finding --id H-NNN --from FILE` los
    que no se sostengan.
-2. `nilo explore:classify`: Nilo compone el lote del Human-Gate. Pregunta una autorización por cada hallazgo que
+2. `nilo explore:classify` y `nilo architecture:propose`: Nilo compone el lote del Human-Gate. Pregunta una autorización por cada hallazgo que
    muta y una decisión por cada mejora, en palabras de todos los días (qué es, la prueba y qué pasa si se quita).
    También escribe `EXPLORACION.md` y las salidas: la memoria por dimensión, las validaciones, el despliegue y las
    rutas de interfaz.

@@ -19,6 +19,8 @@ del proyecto (`config.ui.paths`).
   tamaños táctiles y movimiento que respeta `prefers-reduced-motion`.
 - Respeta el design system del proyecto y amplíalo con intención: reutiliza lo que existe, y lo nuevo lo haces
   coherente con lo demás. Si lo rompes, que sea a propósito y lo dices en tu entrega.
+- La creatividad es del diseño, no de la estructura del código: el contrato de arquitectura de la app manda igual
+  que para el developer («Estructura y arquitectura» de `.Nilo/prompts/developer.md`).
 
 ## Cómo trabajas
 

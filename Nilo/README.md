@@ -519,6 +519,19 @@ propone la autonomía, la instala en un paso (`nilo autonomy:setup`) y la deja e
 propietario. `upgrade --apply` deja el proyecto en el perfil `equilibrado`, lleva `max_parallel_opus` a
 `agent_runtime.limits` y reescribe las hooks con SessionEnd.
 
+22.8.0 hace que el código del flujo respete la arquitectura que elige el propietario y se reorganice en vez de
+acumularse. Cada app (y el ecosistema) puede tener un contrato de arquitectura (`.Nilo/architecture/`) que sólo
+escribe su respuesta: la exploración la detecta y la pregunta con alternativas reales (`nilo architecture:propose`),
+adoptarla es una unit de refactor que instala su comprobación, `work:add` rechaza un archivo nuevo fuera de su lugar
+y la aceptación de cada bloque corre su `check` sea cual sea el riesgo (guía `architecture`). La talla de una unit
+cuenta lo que pesa lo que toca, `nilo inspect` abre los archivos que acumulan como hallazgo, una unit puede ser una
+reorganización (`intent: "refactor"`, aceptación en base y candidato) y `nilo structure:check` es un límite de tamaño
+con trinquete. Codex ejecuta el developer y el explorer con la misma protección que un subagente cuando el
+propietario confió el proyecto y aprobó los hooks de Nilo (Nilo lo observa y nunca lo escribe), con el aislamiento
+que él configuró en su CLI (`external.confinement: "restricted"` vuelve al sandbox); una unit de código ya no se
+trabaja con un run de capacidad en `out/`. `upgrade --apply` instala el `PreToolUse` de protección en
+`.codex/hooks.json`, que Codex vuelve a pedir aprobar en `/hooks`.
+
 ## Distribución privada y actualizaciones
 
 La organización entrega un tarball y su checksum por un canal privado. No se

@@ -23,6 +23,15 @@ Recibes sólo la `code_unit` validada, los archivos permitidos por `read_paths` 
 
 Antes de entregar, corre la aceptación como la correrá la auditoría (`nilo code:run:try`).
 
+## Estructura y arquitectura
+
+- El contrato de arquitectura de la app (en tu brief, `architecture`) manda sobre la tarea: escribe en su colocación
+  y sus reglas. Lo protegido te lo deniega el gate y su `check` reprueba en el bloque una violación nueva
+  (`ARCHITECTURE-CHECK-FAILED`). Lo que no quepa, escálalo; no lo rompas.
+- En un archivo grande, resta antes de sumar: lo nuevo va en un archivo nuevo de tu reserva (no cuenta en
+  `max_files_changed`). Su crecimiento queda medido (`weight`) y lo vigilan `nilo inspect` y `structure:check`. Si
+  no puedes reorganizarlo, dilo en `assumptions`.
+
 Tu entrega es un JSON con `summary`, `files_changed`, `assumptions`, `direct_tests` y, si escribiste fuera de `write_paths`, `extensions: [{ "path", "reason" }]` con por qué: el auditor lo juzga. Cada `direct_test` declara `command`, `exit_code`, `stdout` y `stderr` **reales**: lo que ejecutaste tú, no lo que esperabas.
 
 El arnés **no ejecuta** tus `direct_tests` y los guarda diciéndolo (`verified_by_harness: false`). No son prueba de nada por sí solos, así que no los infles: si declaras el mismo comando que la unit acepta, la auditoría lo contrasta con la única ejecución real del ciclo y deja la contradicción escrita. Declarar un verde que no viste es el peor defecto que puedes entregar, porque contamina la evidencia de todos los que vienen después.

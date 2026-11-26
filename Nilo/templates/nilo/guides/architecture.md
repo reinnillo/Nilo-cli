@@ -4,6 +4,17 @@ Cada app del proyecto (cada directorio con su manifiesto) puede tener una arquit
 ecosistema entero también. Lo que él elige queda en un contrato (`.Nilo/architecture/`) que manda sobre cualquier
 unit, prompt o decisión de un agente.
 
+## Qué es el contrato
+
+Uno por app y uno del ecosistema (`architecture-contract.schema.json`): la `architecture` elegida, sus `units` (las
+partes: funcionalidades, capas, paquetes), las `rules` (qué puede importar qué), el `placement` (dónde va cada tipo
+de código), la `public_api` de cada parte, el `check` (el comando de la herramienta que hace cumplir las reglas en esa
+app) y el `baseline` (lo que ya existía y no cumplía al adoptarla).
+
+Las alternativas que se le ofrecen al propietario salen del catálogo de Nilo, que se apoya en la investigación de
+arquitecturas del proyecto (`investigacion-arquitecturas-apps/`): Nilo no la copia, sólo toma de ahí las opciones y
+la herramienta que exige cada una.
+
 ## Cómo se pregunta
 
 1. `next` trae `architecture_question` mientras haya apps sin contrato y el propietario esté en la sesión.
@@ -17,7 +28,46 @@ unit, prompt o decisión de un agente.
 
 `nilo architecture:show [--app DIR]` dice qué contrato tiene cada app.
 
+## Cómo se adopta
+
+`architecture:apply` escribe el contrato y, si la arquitectura tiene herramienta, abre su unit de adopción en la
+initiative `arquitectura-<app>`: una reorganización (`code_unit.intent: "refactor"`) que instala la herramienta del
+`check` con las reglas del contrato y registra lo existente que no cumple como `baseline`. El contrato rige desde
+antes de que nazca esa unit. Lo existente no bloquea: es deuda que sólo encoge, en otras units de refactor. Lo nuevo
+cumple desde el primer día. Sin herramienta (o el ecosistema sin ella) no hay nada que adoptar: rige sólo la
+colocación.
+
+## Qué rechaza al planificar
+
+`work:add` y `work:update` lo comprueban con rutas, sin depender del lenguaje:
+
+- `WORK-ARCHITECTURE-PLACEMENT`: un archivo nuevo de la unit no cae en ningún lugar del `placement` de su app. Se
+  recoloca en el lugar de su tipo de código; si la tarea de verdad no cabe, se pide al propietario un cambio.
+- `WORK-ARCHITECTURE-PROTECTED`: la unit escribe lo que el contrato protege (la configuración de su herramienta, su
+  registro). Sólo lo cambia la unit de su adopción o de su migración.
+
+El brief del agente lleva el contrato de cada app que la unit escribe: partes, reglas, lugares y lo protegido.
+
+## Qué rechaza al entregar
+
+- El `check` de cada app que toca un bloque corre en la aceptación de ese bloque, una vez y en su árbol aislado. Una
+  violación nueva reprueba (`ARCHITECTURE-CHECK-FAILED`) sea cual sea el riesgo del bloque.
+- El gate de escritura deniega lo protegido a cualquier unit que no sea la de su cambio aprobado, y
+  `.Nilo/architecture/` a todos.
+
 ## Lo que no hace nadie más que el propietario
 
 Ningún agente escribe ni cambia el contrato. `decision:record` y `work:update` no lo tocan, y el gate de escritura
 deniega `.Nilo/architecture/`. Una tarea que contradice el contrato se escala; no se resuelve rompiéndolo.
+
+Cambiarlo es otra respuesta suya: `nilo architecture:propose --change --app DIR --session-id ID` le pregunta con las
+alternativas y «Mantener la elegida». Si elige otra, `architecture:apply` abre una initiative de migración propia,
+separada de las features; el contrato anterior queda en su historial y lo nuevo sigue el contrato nuevo desde ya.
+
+## Tamaño de archivo
+
+Aparte del contrato, `nilo structure:check` es un límite de tamaño con trinquete, sin modelo: falla si un archivo por
+encima de `quality.structure.max_file_lines` (400 por defecto) crece o nace por encima. `architecture:propose` añade
+al mismo lote la pregunta «Tamaño»; con «Que no crezcan», `architecture:apply` lo registra como validación `lint` del
+proyecto. Con `adoption.enforce_existing_debt: true`, también bloquean los que ya
+estaban por encima.

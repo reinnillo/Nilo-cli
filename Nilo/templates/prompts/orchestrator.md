@@ -27,6 +27,8 @@
 - Hay un solo flujo, también para una urgencia: lo aprobado en su bloque se despliega después, con `nilo deploy`
   cuando `next` lo propone (guía `deploy`). Nunca se despliega antes del juez.
 - Lo que ve el usuario lo diseña e implementa el agente UI/UX (`ui-ux`), en una unit de `diseno` o de código.
+- El contrato de arquitectura de una app manda sobre la tarea; `work:add` y el `check` del bloque lo hacen cumplir.
+  Lo que lo contradice se escala al propietario (guía `architecture`).
 
 ## Autonomía y Human-Gate
 

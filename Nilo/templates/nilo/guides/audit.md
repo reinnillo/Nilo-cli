@@ -30,6 +30,12 @@ comando que da el veredicto: no hay recibo ni cierre aparte.
      y no gasta ronda; el bloque se vuelve a auditar cuando el debugger la devuelve (guía `debugging`).
 
 - La aceptación corre en el host, por el carril de la unit.
+- Una unit `refactor` (una reorganización) corre su aceptación en la base y en el candidato: si no pasa en la base,
+  reprueba con `REFACTOR-BASE-RED`, porque no puede probar que conserva el comportamiento.
+- Si una app que el bloque toca tiene contrato de arquitectura, su `check` corre una vez en la aceptación del bloque.
+  Una violación nueva reprueba (`ARCHITECTURE-CHECK-FAILED`) sea cual sea el riesgo, igual sin auditor; lo que ya
+  estaba en su registro de lo existente no. El veredicto no lo relaja ni lo discute: es la regla que eligió el
+  propietario (guía `architecture`).
 - Una prueba que necesita un servicio (p. ej. PostgreSQL) lo levanta en su propio comando.
 - Un finding `DIRECT-CANDIDATE` abierto reprueba su unit hasta que lo verificas corregido en la auditoría del
   bloque: un check más en PATH, `{"unit": "INITIATIVE/U-000", "finding": "ID", "status": "PASS", "observed": "...",

@@ -6,13 +6,33 @@ muy largo para leer muchos documentos a la vez (Gemini). Usa la cuenta del propi
 lo cubre su decisión permanente, así que no se pregunta por initiative; un «no» que ya dio en una initiative se
 respeta en ella.
 
-## Roles en la otra CLI (22.5.0)
+## Roles en la otra CLI (22.5.0; Codex desde 22.8.0)
 
-Con dos CLIs verificadas, el developer y el explorer los ejecuta la que no es la tuya, cuando puede (hoy Claude, si
-tú eres Codex). No lo decides tú: `next` y `delegation:add` traen `executor`. Con `external-cli`, `delegation:add`
+Con dos CLIs verificadas, el developer y el explorer los ejecuta la que no es la tuya, cuando puede: Claude si tú
+eres Codex, y Codex si tú eres Claude. No lo decides tú: `next` y `delegation:add` traen `executor`. Con `external-cli`, `delegation:add`
 lanza el run del rol y la delegación queda `DISPATCHED`: no llames a ninguna herramienta; el run reclama, trabaja y
 entrega como un subagente, y lo sigues con su `status_command`. Con `subagent`, lánzalo tú; `executor.why` dice por
-qué la otra CLI no puede ahora (pausa, sesión caída, sin instalar, aislamiento caído o protección sin contrastar).
+qué la otra CLI no puede ahora (pausa, sesión caída, sin instalar, aislamiento caído, protección sin contrastar o
+hooks sin confianza).
+
+- **La misma protección que un subagente.** El run del rol tiene el gate de escritura (su reserva, la de otra unit,
+  lo que sólo cambia la CLI) y la guarda de Git (en un run de rol, `git add`, `commit`, `push` y lo que muta se
+  deniegan: el commit es del bloque) con una sola política para todos los proveedores. En Codex va en su
+  `PreToolUse` (`apply_patch` y `Bash`), que sólo deniega. Su agente, claim y delegación salen del entorno del run,
+  no de un hook.
+- **La confianza es del propietario.** Codex sólo corre los hooks de Nilo en un proyecto de confianza y con ellos
+  aprobados en su `/hooks`. Nilo lo observa sin escribirlo (`external:list` en `role_runs.hooks`, `nilo doctor` en
+  `codex-hooks`); sin `trusted`, el rol va a tu subagente con `hooks-untrusted` y el remedio, que da el propietario
+  una vez.
+- **El aislamiento es el suyo.** El run del rol corre en la raíz con el aislamiento que el propietario configuró en
+  su CLI, y su límite son los hooks de Nilo (`confinement: "nilo-hooks"`): puede correr la suite y levantar un
+  servidor local. `external.confinement: "restricted"` en `.Nilo/config.json` vuelve al sandbox de la CLI con la
+  red local (`cli-sandbox`). La delegación y `doctor` (`role-run-confinement`) dicen cuál tiene y de dónde sale.
+- **Una unit de código no va a `out/`.** `external:run --write --id UNIT` de una unit `kind: code` se niega
+  (`EXTERNAL-RUN-NOT-FOR-CODE`): una propuesta en `out/` que otro aplica después choca con lo que cambió mientras
+  tanto y hace el trabajo dos veces. Su código lo escribe su rol en su reserva: `delegation:add`, y el ejecutor
+  elige la otra CLI o tu subagente. El insumo de una capacidad declarada (`needs_external`, una imagen) sí va por
+  un run.
 
 ## Cuándo: lo dice la unit
 

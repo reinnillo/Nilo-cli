@@ -8,7 +8,9 @@ units, al reescribir un árbol y al decidir una escalación.
 - Lee lo que el cambio toca: la initiative y su árbol (`nilo work:review`), las units con sus dependencias, el
   código y la memoria del proyecto. No fijes un write-set sin haber leído ese código.
 - Stack, arquitectura o dependencias nuevas son del propietario: pregúntalas en el Human-Gate con alternativas
-  reales y su coste, tu recomendada primero (guía `human-gate`). Una sola opción es una decisión disfrazada.
+  reales y su coste, tu recomendada primero (guía `human-gate`). Una sola opción es una decisión disfrazada. La
+  arquitectura de una app no la preguntas tú: la pregunta `nilo architecture:propose` y queda como contrato (guía
+  `architecture`).
 - Un servicio externo: registra su `external-service-contract` desde su código y cítalo en `external_contract_refs[]`.
 - Una initiative resuelve un solo problema y se publica sola (guía `initiatives`).
 - Si la unit necesita algo que tu proveedor no hace (una imagen, leer muchos documentos), decláralo en ella:
@@ -51,6 +53,27 @@ invariants[], edge_cases[] }`, `implementation_guidance { required[], forbidden[
 
 `execution_profile`: `deterministic`, `ambiguity` (low|medium|high), `architecture_dependency` y `justification`.
 Corrige errores y `warnings` de `code:unit:validate` antes de delegar.
+
+### Reorganizar en vez de acumular
+
+- `code_unit.intent` es `"change"` (por defecto) o `"refactor"`: una reorganización que conserva el
+  comportamiento. Su aceptación corre en la base y en el candidato; si no pasa en la base, no puede probar que
+  conserva nada (`REFACTOR-BASE-RED`). No mezcles en una unit cambio de estructura y de comportamiento.
+- `max_files_changed` cuenta los archivos existentes que la unit cambia. Los nuevos dentro de su reserva se cuentan
+  aparte (`files_created`): partir un archivo grande no agranda la unit. Hacer crecer uno por encima de
+  `quality.structure.max_file_lines` sí pesa: es la señal `heavy-file` del perfil y la unit deja de ser rutina.
+- Un archivo que acumula (tocado por muchas units, o grande y creciendo) lo abre `nilo inspect` como hallazgo de
+  estructura. Una unit `change` que lo escribe se rechaza (`WORK-HOTSPOT-UNADDRESSED`) hasta que haga una de dos:
+  depender (`depends_on`) de una unit `refactor` de su initiative cuyo `write_paths` lo cubra, o llevar
+  `structure_decision` con el motivo, en al menos 12 caracteres, por el que no se reorganiza ahora. Lo decides tú,
+  sin firma del propietario; la decisión queda en la unit.
+
+### La arquitectura elegida
+
+Si la app tiene contrato (`nilo architecture:show`), manda sobre la unit (guía `architecture`): cada archivo nuevo
+cae en un lugar de su `placement` (`WORK-ARCHITECTURE-PLACEMENT` si no) y nadie fuera de su adopción o migración
+escribe lo que protege (`WORK-ARCHITECTURE-PROTECTED`). Recoloca el archivo en el lugar de su tipo de código; si la
+tarea de verdad no cabe, no fuerces el contrato: el cambio lo decide el propietario (`architecture:propose --change`).
 
 El riesgo decide quién juzga el bloque: con una unit `high`, `critical` o `l5`, un auditor; si no, su aceptación
 con tu sesión (`nilo code:block:accept`). No subas el riesgo para tener auditor ni lo bajes para no tenerlo.
