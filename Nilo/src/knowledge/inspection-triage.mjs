@@ -30,9 +30,31 @@ const sentence = (value) => String(value ?? "").trim().replace(/[.\s]+$/, "");
 
 /** La autorización de un hallazgo de riesgo alto, compuesta de sus campos en palabras del propietario. */
 export function inspectionQuestion(finding) {
-  return { key: questionKey(finding), kind: "authorization", header: "Arreglo", retains: false, needed_before: "work",
-    question: `${sentence(finding.title)}. Prueba: ${sentence(finding.proof)}. ¿Autorizas que se arregle?` };
+  const structure = finding.dimension === "estructura";
+  return { key: questionKey(finding), kind: "authorization", header: structure ? "Mejora" : "Arreglo", retains: false, needed_before: "work",
+    question: `${sentence(finding.title)}. Prueba: ${sentence(finding.proof)}. ${structure ? "¿Autorizas que se reorganice antes de sumarle trabajo nuevo?" : "¿Autorizas que se arregle?"}` };
 }
+
+/**
+ * La unit de un archivo que acumula (C1, 22.8.0), autorizada como mejora: el
+ * orchestrator abre una initiative de reorganización con units de refactor
+ * (F1), que conservan el comportamiento y prueban su aceptación en la base y en
+ * el candidato. No es mantenimiento de un defecto: es estructura.
+ */
+function reorganizationSpec(finding, authorization) {
+  return { goal: `Reorganizar ${finding.subject} (${finding.id})`, kind: "general", risk: "medium", deliverable: "report", assignedRole: "orchestrator",
+    writeSet: [EXPLORATION_SCOPE], acceptance: [
+      `${finding.id} (${finding.subject}): ${finding.proof}. ${finding.impact}. Autorizado por el propietario en ${authorization} como mejora.`,
+      `Abre una initiative de reorganización de ${finding.subject} (guía initiatives) con tu sesión, y planifícala como units de código con intent refactor: conservan el comportamiento y su aceptación pasa en la base y en el candidato.`,
+      "No mezcles funcionalidad nueva en esas units: lo que el archivo necesite además va en otra initiative, que depende de esta.",
+      `Qué hacer: ${finding.action}.`,
+      "Registra la entrega con nilo history:record.",
+    ] };
+}
+
+/** La unit que abre un hallazgo cuando se trabaja: reorganizar lo que acumula, o mantener lo que falla. */
+const workSpec = (finding, authorization = null) => (finding.dimension === "estructura"
+  ? reorganizationSpec(finding, authorization) : maintenanceSpec(finding, authorization));
 
 /** La unit de mantenimiento de un hallazgo: el orchestrator lo diagnostica y planifica su arreglo como units de código. */
 function maintenanceSpec(finding, authorization = null) {
@@ -82,7 +104,7 @@ export async function triageInspection({ project = ".", sessionId, env = process
     const answer = gate.questions.find((question) => question.id === finding.gate.question_id)?.answer;
     if (!answer) continue;
     if (answer.choice === AUTHORIZE) {
-      const unit = await place(maintenanceSpec(finding, finding.gate.question_id));
+      const unit = await place(workSpec(finding, finding.gate.question_id));
       await annotateExplorationFinding(root, finding.id, { decision: "authorized", work: { initiative: MAINTENANCE_INITIATIVE, unit: unit.id } });
       work.push({ finding: finding.id, unit: unit.id, authorized: finding.gate.question_id });
     } else {
@@ -96,7 +118,7 @@ export async function triageInspection({ project = ".", sessionId, env = process
   const risky = [];
   for (const finding of pending) {
     if ((finding.risk ?? inspectionRisk(finding)) === "high") { risky.push(finding); continue; }
-    const unit = await place(maintenanceSpec(finding));
+    const unit = await place(workSpec(finding));
     await annotateExplorationFinding(root, finding.id, { work: { initiative: MAINTENANCE_INITIATIVE, unit: unit.id } });
     work.push({ finding: finding.id, unit: unit.id });
   }

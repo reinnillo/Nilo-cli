@@ -12,6 +12,8 @@ import { UNATTENDED_ENV, assertInspectionAllowed } from "#autonomy/machine";
 import { defaultProbeExecutor, listProbes, runProbe } from "#knowledge/probes";
 import { findingFingerprint, inspectionRisk, listExplorationFindings, resolveInspectionFinding, upsertInspectionFinding } from "#knowledge/findings-ledger";
 import { nextInspectionId, writeInspection } from "#knowledge/inspection-runs";
+import { fileWeight, unitHistoryWeight } from "#execution/file-weight";
+import { excludedFromStructure, readStructureSettings } from "#quality/structure";
 export { inspectionRisk };
 
 /**
@@ -30,7 +32,8 @@ export { inspectionRisk };
  *   dependencias (npm, Go, Cargo, Python);
  * - el detector de material sensible sobre lo versionado;
  * - la salud local de sus servicios: las sondas http que la exploración ya
- *   registró contra esta máquina, otra vez.
+ *   registró contra esta máquina, otra vez;
+ * - los archivos que acumulan (C1, 22.8.0), del historial de commits por unit.
  *
  * Cada orden tiene su límite de tiempo. Cada resultado va al registro de
  * hallazgos por su huella: lo que falla abre o actualiza su hallazgo, lo que
@@ -196,6 +199,66 @@ function healthFinding(url, probe, inspectionId) {
 
 const healthy = (probe) => probe.status === "ok" && Number(probe.summary?.status) > 0 && Number(probe.summary?.status) < 500;
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Lo que un archivo acumula desde su última reorganización: la serie desde el
+ * último punto en que bajó de líneas, sin la unit que lo bajó. Un archivo que se
+ * partió deja de acumular, aunque las tareas de antes sigan dentro de la ventana.
+ */
+function accumulation(entry) {
+  const { series } = entry;
+  let reduced = -1;
+  for (let index = 1; index < series.length; index += 1) {
+    if (Number.isInteger(series[index].lines) && Number.isInteger(series[index - 1].lines) && series[index].lines < series[index - 1].lines) reduced = index;
+  }
+  const since = reduced >= 0 ? series[reduced].at : null;
+  const points = series.slice(reduced + 1);
+  return { units: [...new Set(points.map((point) => point.unit))].sort(), points,
+    grewHeavy: entry.grew_heavy.filter((growth) => !since || String(growth.at) > String(since)) };
+}
+
+/**
+ * Los archivos que acumulan (C1, 22.8.0), sin modelo, del historial de commits
+ * por unit (`unitHistoryWeight`): los que tocaron `hotspot_units` units en la
+ * ventana, y los que pasan de `max_file_lines` y alguna entrega de la ventana
+ * hizo crecer (T1). Lo que el proyecto ignora, excluye o ya no existe no cuenta.
+ */
+export async function structureHotspots(root, { now = new Date() } = {}) {
+  const settings = await readStructureSettings(root);
+  const since = new Date(now.getTime() - settings.hotspot_window_days * DAY_MS).toISOString();
+  const history = (await unitHistoryWeight(root, { since })).filter((entry) => !excludedFromStructure(entry.path, settings));
+  const lines = new Map(fileWeight(root, history.map((entry) => entry.path)).map((file) => [file.path, file.lines]));
+  const hotspots = [];
+  for (const entry of history) {
+    if (!lines.has(entry.path)) continue;
+    const current = lines.get(entry.path);
+    const { units, points, grewHeavy } = accumulation(entry);
+    const hot = units.length >= settings.hotspot_units;
+    const heavy = current > settings.max_file_lines && grewHeavy.length > 0;
+    if (hot || heavy) hotspots.push({ path: entry.path, lines: current, units, series: points.map((point) => point.lines), hot, heavy, settings });
+  }
+  return hotspots;
+}
+
+const count = (value) => value.toLocaleString("es-ES");
+
+/** El hallazgo de un archivo que acumula, en palabras del propietario: qué le pasa y qué cuesta. */
+function structureFinding(hotspot, inspectionId) {
+  const { path, lines, units, series, hot, settings } = hotspot;
+  const touched = units.length === 1 ? "lo ha tocado 1 tarea" : `lo han tocado ${units.length} tareas`;
+  const consequence = hot ? "cada cambio en él tarda más y no se puede trabajar en paralelo" : "cada cambio en él tarda más y cuesta más revisarlo";
+  const trail = series.filter(Number.isInteger).map(count).join(" → ");
+  return { source: "inspection", inspection: inspectionId, fingerprint: findingFingerprint(["structure", path]),
+    detail_sha256: sha256(JSON.stringify({ path, lines, units })), dimension: "estructura", category: null, class: "mejora", severity: "media",
+    subject: path, title: hot ? "Un archivo acumula los cambios de muchas tareas" : "Un archivo grande sigue creciendo",
+    proof: `${path} ${touched} y tiene ${count(lines)} líneas: ${consequence}`,
+    impact: `${trail ? `${trail} líneas` : `${count(lines)} líneas`} en ${units.length} unit(s) (${units.join(", ")}); umbral del proyecto ${count(settings.max_file_lines)} líneas`
+      + ` y ${settings.hotspot_units} units en ${settings.hotspot_window_days} días`,
+    action: `Reorganizar ${path} en una initiative de reorganización, con units de refactor que conservan el comportamiento, antes de sumarle trabajo nuevo`,
+    mutates: false, paths: [path], evidence: [{ file: path, lines, units }], fix_effect: "repositorio", recorded_by: "nilo" };
+}
+
 /**
  * `nilo inspect`: la capa sin modelo. A mano la corre el propietario cuando
  * quiera; en una sesión desatendida se niega con la inspección del proyecto
@@ -233,6 +296,16 @@ export async function runInspection({ project = ".", env = process.env, now = ()
   }
   for (const open of (await listExplorationFindings(root)).filter((finding) => finding.status === "open" && finding.source === "inspection" && finding.subject && finding.evidence?.some((evidence) => evidence.file) && finding.category === "seguridad")) {
     if (!seen.has(open.fingerprint)) await record({ check: `secretos:${open.subject}`, kind: "secreto" }, open, true);
+  }
+  // Los archivos que acumulan (C1, 22.8.0): uno abierto que ya no acumula queda resuelto.
+  const flagged = new Set();
+  for (const hotspot of await structureHotspots(root, { now: now() })) {
+    const finding = structureFinding(hotspot, inspection.id);
+    flagged.add(finding.fingerprint);
+    await record({ check: `estructura:${hotspot.path}`, kind: "estructura" }, finding, false);
+  }
+  for (const open of (await listExplorationFindings(root)).filter((finding) => finding.status === "open" && finding.source === "inspection" && finding.dimension === "estructura")) {
+    if (!flagged.has(open.fingerprint)) await record({ check: `estructura:${open.subject}`, kind: "estructura" }, open, true);
   }
   for (const url of await localHealthUrls(root)) {
     const probe = await runProbe({ project: root, type: "http", params: { url }, executor: probeExecutor });

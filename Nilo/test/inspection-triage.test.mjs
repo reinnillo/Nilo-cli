@@ -125,3 +125,40 @@ test("apagar la inspección no borra la initiative de mantenimiento ya creada, y
   assert.equal((await data.finding("go:build")).status, "open");
   await assert.rejects(data.triage({ env: unattended }), /INSPECT-OFF/);
 });
+
+// C1 (22.8.0): un archivo que acumula va al propietario como mejora; autorizado,
+// abre el trabajo de una initiative de reorganización con units de refactor.
+test("un hallazgo de estructura es una pregunta de mejora; autorizado se vuelve la unit que planifica la reorganización (C1, 22.8.0)", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "nilo triage estructura "));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const created = join(directory, "proyecto");
+  await mkdir(created);
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Estructura" }));
+  const root = await resolveProject(created);
+  const git = initRepository(root);
+  const sessionId = await planningSession(root);
+  const runs = join(root, ".Nilo", "runtime", "code-runs");
+  await mkdir(join(root, "web"), { recursive: true });
+  await mkdir(runs, { recursive: true });
+  for (let index = 1; index <= 5; index += 1) {
+    await writeFile(join(root, "web", "UsoFotos.jsx"), "const x = 1;\n".repeat(index * 100));
+    git("add", "web/UsoFotos.jsx"); git("commit", "-q", "-m", `U${index}`);
+    await writeFile(join(runs, `U-00${index}.json`), JSON.stringify({ unit_id: `U-00${index}`, run_id: `r${index}`, rounds: [{ developer: { weight: [] },
+      audit: { result: "PASS", recorded_at: new Date(Date.now() - (6 - index) * 3600_000).toISOString(), unit_commit: { sha: git("rev-parse", "HEAD"), paths: ["web/UsoFotos.jsx"] } } }] }));
+  }
+  const env = { NILO_HOME: join(directory, "nilo-home") };
+  await runInspection({ project: root, env, run: async () => ({ exit_code: 0, output: "" }) });
+  const [finding] = (await listExplorationFindings(root)).filter((entry) => entry.dimension === "estructura");
+  const first = await triageInspection({ project: root, sessionId, env });
+  assert.deepEqual(first.work, [], "una reorganización no se trabaja sola en mantenimiento");
+  const question = (await readHumanGate(root, PROJECT_GATE)).questions.find((entry) => entry.id === first.asked[0].question);
+  assert.equal(question.header, "Mejora");
+  assert.match(question.question, /¿Autorizas que se reorganice antes de sumarle trabajo nuevo\?$/);
+  assert.deepEqual(technicalFragments(question.question.replace(/web\/UsoFotos\.jsx/g, "")), []);
+  await answerHumanGate({ project: root, initiative: PROJECT_GATE, questionId: question.id, choice: AUTHORIZE });
+  const second = await triageInspection({ project: root, sessionId, env });
+  assert.equal(second.work.length, 1);
+  const unit = (await listWorkItems(root)).find((item) => item.id === second.work[0].unit);
+  assert.equal(unit.goal, `Reorganizar web/UsoFotos.jsx (${finding.id})`);
+  assert.ok(unit.acceptance.some((entry) => /intent refactor/.test(entry)));
+});

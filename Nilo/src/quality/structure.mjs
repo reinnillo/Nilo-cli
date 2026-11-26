@@ -76,7 +76,14 @@ export async function plannedWeight(root, writePaths) {
   return { created, heavy_files: heavy };
 }
 
-/** ¿Lo deja fuera de la medida el proyecto (`quality.structure.exclude`)? Lo que git ignora ya no se pesa. */
+/**
+ * Los bloqueos de dependencias los escribe el gestor de paquetes en cada cambio
+ * de dependencias: crecen y se tocan siempre, y nadie los reorganiza. No son
+ * estructura del código.
+ */
+const LOCKFILES = /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Cargo\.lock|go\.sum|poetry\.lock|Pipfile\.lock|uv\.lock|composer\.lock|Gemfile\.lock)$/;
+
+/** ¿Lo deja fuera de la medida el proyecto (`quality.structure.exclude`) o es un bloqueo de dependencias? Lo que git ignora ya no se pesa. */
 export function excludedFromStructure(path, { exclude = [] }) {
-  return exclude.some((pattern) => pathMatchesPattern(path, pattern));
+  return LOCKFILES.test(path) || exclude.some((pattern) => pathMatchesPattern(path, pattern));
 }

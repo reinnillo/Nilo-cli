@@ -52,6 +52,8 @@ export const DIMENSIONS = Object.freeze({
   metodologia: Object.freeze({ title: "Metodología: cómo se trabaja y se entrega", categories: [], probes: ["inventory"] }),
   seguridad: Object.freeze({ title: "Seguridad y dependencias: secretos y CSP", categories: ["seguridad"], probes: ["inventory", "traffic", "http", "proxy"] }),
   interfaz: Object.freeze({ title: "Interfaz: lo que ve el usuario (UI/UX)", categories: [], probes: ["inventory", "http"] }),
+  // Los archivos que acumulan (C1, 22.8.0): los mide sin modelo nilo inspect con el historial de las units.
+  estructura: Object.freeze({ title: "Estructura: los archivos que acumulan cambios de muchas tareas", categories: [], probes: ["inventory"] }),
   operacion: Object.freeze({ title: "Operación: piezas sin uso, programas de una sola vez, programas peligrosos y restos",
     categories: ["pieza-sin-uso", "programa-cumplido", "programa-peligroso", "resto"],
     probes: ["inventory", "containers", "processes", "ports", "schedules", "storage", "traffic", "usage", "definitions"] }),
@@ -66,8 +68,8 @@ export const DIMENSION_IDS = Object.freeze(Object.keys(DIMENSIONS));
 export const EXPLORATION_GROUPS = Object.freeze({
   infraestructura: Object.freeze({ title: "Infraestructura: topología, despliegue y operación", dimensions: Object.freeze(["topologia", "despliegue", "operacion"]) }),
   "datos-seguridad": Object.freeze({ title: "Datos y seguridad", dimensions: Object.freeze(["datos", "seguridad"]) }),
-  codigo: Object.freeze({ title: "Código: arquitectura, pruebas, metodología, prácticas e interfaz",
-    dimensions: Object.freeze(["arquitectura", "pruebas", "metodologia", "practicas", "interfaz"]) }),
+  codigo: Object.freeze({ title: "Código: arquitectura, pruebas, metodología, prácticas, interfaz y estructura",
+    dimensions: Object.freeze(["arquitectura", "pruebas", "metodologia", "practicas", "interfaz", "estructura"]) }),
 });
 export const EXPLORATION_GROUP_IDS = Object.freeze(Object.keys(EXPLORATION_GROUPS));
 
@@ -369,6 +371,8 @@ export const findingFingerprint = (parts) => sha256(JSON.stringify(parts)).slice
  */
 export function inspectionRisk(finding) {
   if (finding.severity === "critica" || finding.category === "seguridad" || finding.deletes === true) return "high";
+  // Reorganizar es una mejora que decide el propietario (C1, 22.8.0): no se arregla sola en la rama de lo desatendido.
+  if (finding.dimension === "estructura") return "high";
   if (["produccion", "datos", "vivo"].includes(finding.effect ?? finding.fix_effect)) return "high";
   return "low";
 }

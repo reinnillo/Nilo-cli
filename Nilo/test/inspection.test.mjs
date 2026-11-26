@@ -163,3 +163,105 @@ test("el riesgo de un hallazgo de la inspección: bajo si su arreglo cambia sól
   assert.equal(inspectionRisk({ severity: "baja", fix_effect: "vivo" }), "high");
   assert.equal(inspectionRisk({ severity: "baja", deletes: true }), "high");
 });
+
+// C1 (22.8.0): nilo inspect detecta sin modelo los archivos que acumulan, del
+// historial de commits por unit, y los abre como hallazgo de estructura.
+const lines = (count) => Array.from({ length: count }, (_, index) => `const v${index} = ${index};`).join("\n") + "\n";
+
+/**
+ * Cada unit commitea `path` con sus líneas y deja su run con el commit, como lo
+ * deja el PASS de su bloque (U2, 9.0.0). `heavy` marca la entrega como grew_heavy (T1).
+ */
+async function unitSeries(data, path, steps, { prefix = "U" } = {}) {
+  const runs = join(data.root, ".Nilo", "runtime", "code-runs");
+  await mkdir(runs, { recursive: true });
+  let index = 0;
+  for (const { size, heavy = false } of steps) {
+    index += 1;
+    await mkdir(join(data.root, path, ".."), { recursive: true });
+    await writeFile(join(data.root, path), lines(size));
+    data.git("add", "--", path); data.git("commit", "-q", "--allow-empty", "-m", `${prefix}${index}`);
+    const sha = data.git("rev-parse", "HEAD");
+    const unit = `${prefix}-${String(index).padStart(3, "0")}`;
+    // Cada entrega después de la anterior, dentro de la ventana de 30 días.
+    data.clock = (data.clock ?? 0) + 1;
+    const at = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000 + data.clock * 60 * 1000).toISOString();
+    await writeJsonAtomic(join(runs, `${unit}.json`), { unit_id: unit, run_id: `run-${unit}`, rounds: [{
+      developer: { weight: heavy ? [{ path, lines_before: size - 10, lines_after: size, grew_heavy: true }] : [] },
+      audit: { result: "PASS", recorded_at: at, unit_commit: { sha, paths: [path] } } }] });
+  }
+}
+
+async function withStructure(root, structure) {
+  const config = await readJson(harnessPaths(root).config);
+  await writeJsonAtomic(harnessPaths(root).config, { ...config, quality: { ...config.quality, structure } });
+}
+
+const structureOf = async (root) => (await listExplorationFindings(root)).filter((finding) => finding.dimension === "estructura");
+
+test("un archivo tocado por muchas units es un hallazgo de estructura en palabras del propietario; repetido no se duplica (C1, 22.8.0)", async (t) => {
+  const data = await project(t);
+  await withStructure(data.root, { max_file_lines: 50 });
+  // Bajo el umbral, pero lo han tocado cinco tareas: serializa las units.
+  await unitSeries(data, "web/src/pages/UsoFotos.jsx", [10, 14, 18, 22, 30].map((size) => ({ size })));
+  const first = await inspect(data, runner().run);
+  const [finding] = await structureOf(data.root);
+  assert.equal(finding.status, "open");
+  assert.equal(finding.class, "mejora");
+  assert.equal(finding.subject, "web/src/pages/UsoFotos.jsx");
+  assert.equal(finding.title, "Un archivo acumula los cambios de muchas tareas");
+  assert.match(finding.proof, /lo han tocado 5 tareas y tiene 30 líneas: cada cambio en él tarda más y no se puede trabajar en paralelo/);
+  assert.match(finding.impact, /^10 → 14 → 18 → 22 → 30 líneas en 5 unit\(s\)/);
+  assert.equal(finding.risk, "high", "reorganizar es una mejora que decide el propietario");
+  assert.ok(first.results.some((entry) => entry.check === "estructura:web/src/pages/UsoFotos.jsx" && entry.status === "fail"));
+  await inspect(data, runner().run);
+  const again = await structureOf(data.root);
+  assert.equal(again.length, 1);
+  assert.equal(again[0].occurrences, 2);
+});
+
+test("pesado sin crecer no es punto caliente; pesado y creciendo sí (C1, 22.8.0)", async (t) => {
+  const data = await project(t);
+  await withStructure(data.root, { max_file_lines: 50 });
+  await unitSeries(data, "src/quieto.js", [{ size: 300 }, { size: 300 }], { prefix: "Q" });
+  await unitSeries(data, "src/crece.js", [{ size: 120 }, { size: 260, heavy: true }], { prefix: "C" });
+  await inspect(data, runner().run);
+  const findings = await structureOf(data.root);
+  assert.deepEqual(findings.map((finding) => finding.subject), ["src/crece.js"]);
+  assert.equal(findings[0].title, "Un archivo grande sigue creciendo");
+  assert.match(findings[0].proof, /src\/crece\.js lo han tocado 2 tareas y tiene 260 líneas/);
+});
+
+test("lo excluido por el proyecto, un bloqueo de dependencias y lo ignorado no son estructura (C1, 22.8.0)", async (t) => {
+  const data = await project(t, { ".gitignore": "dist/\n" });
+  await withStructure(data.root, { max_file_lines: 50, exclude: ["test/fixtures/**"] });
+  const five = [10, 20, 30, 40, 50].map((size) => ({ size }));
+  await unitSeries(data, "test/fixtures/datos.json", five, { prefix: "F" });
+  await unitSeries(data, "package-lock.json", five, { prefix: "L" });
+  await inspect(data, runner().run);
+  assert.deepEqual(await structureOf(data.root), []);
+});
+
+test("un archivo que se reorganiza y vuelve a bajar deja de acumular y su hallazgo se resuelve (C1, 22.8.0)", async (t) => {
+  const data = await project(t);
+  await withStructure(data.root, { max_file_lines: 50 });
+  await unitSeries(data, "src/Pantalla.jsx", [100, 200, 300, 400, 500].map((size) => ({ size, heavy: size > 100 })), { prefix: "P" });
+  await inspect(data, runner().run);
+  assert.equal((await structureOf(data.root))[0].status, "open");
+  // La unit de refactor la parte: el archivo baja y lo de antes ya no cuenta como acumulado.
+  await unitSeries(data, "src/Pantalla.jsx", [{ size: 40 }], { prefix: "R" });
+  const after = await inspect(data, runner().run);
+  const [finding] = await structureOf(data.root);
+  assert.equal(finding.status, "resolved");
+  assert.ok(after.results.some((entry) => entry.check === "estructura:src/Pantalla.jsx" && entry.status === "pass" && entry.resolved === finding.id));
+});
+
+test("sin historial de units la inspección no abre ningún hallazgo de estructura (C1, 22.8.0)", async (t) => {
+  const data = await project(t, { "src/grande.js": lines(2000) });
+  await inspect(data, runner().run);
+  assert.deepEqual(await structureOf(data.root), []);
+});
+
+test("el riesgo de un hallazgo de estructura es alto: lo decide el propietario (C1, 22.8.0)", () => {
+  assert.equal(inspectionRisk({ severity: "media", dimension: "estructura", fix_effect: "repositorio" }), "high");
+});
