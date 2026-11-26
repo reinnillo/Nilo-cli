@@ -4,7 +4,7 @@ import { readJson, sha256 } from "#core/json";
 import { harnessPaths, resolveProject, underRoot } from "#core/paths";
 import { scmFor } from "#core/scm";
 import { CREDENTIAL_NAMES, containsSensitiveMaterial } from "#core/untrusted-text";
-import { projectTree } from "#core/project-boundary";
+import { ecosystemDirectories, projectStack } from "#core/project-stack";
 import { runShell } from "#execution/deploy";
 import { buildWorkspaceGraph } from "#execution/workspace-graph";
 import { resolveOperationCwd } from "#execution/operation-cwd";
@@ -62,23 +62,8 @@ const KINDS = Object.freeze({
 const KIND_OF_CATEGORY = Object.freeze({ build: "build", unit: "pruebas", integration: "pruebas", e2e: "pruebas", coverage: "pruebas",
   lint: "calidad", typecheck: "calidad", a11y: "calidad", visual: "calidad", security: "dependencias" });
 
-/** Los directorios más altos con el manifiesto de cada ecosistema: uno de un espacio de trabajo cubre a los de dentro. */
-function ecosystemDirectories(root) {
-  const manifests = { npm: "package.json", go: "go.mod", cargo: "Cargo.toml", python: "pyproject.toml" };
-  const files = projectTree(root).files;
-  const found = [];
-  for (const [ecosystem, manifest] of Object.entries(manifests)) {
-    const directories = files.filter((path) => basename(path) === manifest).map((path) => path.slice(0, -manifest.length).replace(/\/$/, "") || ".")
-      .sort((left, right) => left.length - right.length);
-    const top = [];
-    for (const directory of directories) if (!top.some((parent) => parent === "." || directory.startsWith(`${parent}/`))) top.push(directory);
-    for (const directory of top) found.push({ ecosystem, directory, files: files.filter((path) => directory === "." || path.startsWith(`${directory}/`)) });
-  }
-  return found;
-}
-
-/** El stack del proyecto: cada ecosistema detectado y su directorio. Lo publica la ficha del proyecto en el hub (H2, 22.0.0). */
-export const projectStack = (root) => ecosystemDirectories(root).map(({ ecosystem, directory }) => ({ ecosystem, directory }));
+// El stack del proyecto lo publica la ficha del proyecto en el hub (H2, 22.0.0); su dueño es `#core/project-stack`.
+export { projectStack };
 
 const inside = (directory, path) => (directory === "." ? path : `${directory}/${path}`);
 
