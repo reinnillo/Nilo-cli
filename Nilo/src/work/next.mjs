@@ -47,6 +47,7 @@ import { activePauses, describePause } from "#agents/external-providers";
 import { markUnattendedAnnounced, unannouncedFinishedUnattended, unattendedSummary } from "#autonomy/report";
 import { autonomyWindow } from "#autonomy/window";
 import { autonomyOffer } from "#autonomy/offer";
+import { updateNotice } from "#runtime/update-record";
 import { architectureQuestionDue } from "#work/architecture-gate";
 import { EXTERNAL_AGENTS } from "#agents/external-agents";
 
@@ -1386,6 +1387,8 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     ...(orchestrator && !orchestrator.unattended && !agentId ? await autonomyOfferPayload(root, open.length, orchestrator.provider ?? null) : {}),
     // La arquitectura de cada app se le pregunta al propietario (A2, 22.8.0): sin contrato la app trabaja como hoy, y nada se retiene.
     ...(orchestrator && !orchestrator.unattended && !agentId ? await architectureQuestionPayload(root, orchestrator) : {}),
+    // Una versión nueva de Nilo se avisa a la sesión del propietario (U3, 1.0.22): next sólo lee lo que guardó update --save, nunca la red.
+    ...(orchestrator && !orchestrator.unattended && !agentId ? await updateAvailablePayload() : {}),
     ...(interruptedRuns.length ? { external_interrupted: interruptedRuns.map((run) => pruneEmpty({ run: run.run_id, provider: run.provider,
       unit: run.work_item_id, orphan_pid: run.interrupted.orphan_pid })) } : {}),
     ...explorationPayload(exploration),
@@ -1429,6 +1432,12 @@ async function architectureQuestionPayload(root, orchestrator) {
   const due = await architectureQuestionDue(root);
   return due ? { architecture_question: { apps: due.apps, command: `nilo architecture:propose --session-id ${orchestrator.session_id}`, guide: "architecture",
     why: "estas apps no tienen una arquitectura elegida por el propietario: compón su pregunta y házsela en el lote del Human-Gate; mientras no responda, trabajan como hoy" } } : {};
+}
+
+/** La versión nueva que guardó `nilo update --check --save`, si la hay; instalarla es del propietario. */
+async function updateAvailablePayload() {
+  const notice = await updateNotice();
+  return notice ? { update_available: notice } : {};
 }
 
 /** La propuesta de autonomía, si toca: `autonomyOffer` decide sin efectos. */

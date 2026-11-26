@@ -632,10 +632,12 @@ Uso:
   nilo profile:set [--profile economico|equilibrado|maxima-calidad] [--role ROL [--model M] [--effort E] [--clear]] [--project PATH]
     Cambia el perfil o el ajuste de un rol (que gana al perfil y sobrevive a un cambio de perfil; --clear lo quita).
     Valida contra los modelos y esfuerzos que admite cada proveedor antes de escribir.
-  nilo update [--check] [--apply] [--project PATH]
+  nilo update [--check] [--save] [--apply] [--project PATH]
     Consulta en npm la última versión de nilo-cli (--check, lo que hace sin flags) y, con --apply, la instala en el
     mismo prefijo que este CLI y dice qué proyectos necesitan nilo upgrade (el actual y los del hub). No corre upgrade.
     Desde npx dice npx nilo-cli@latest; en una sesión desatendida --apply se niega: instalar es del propietario.
+    --save (lo lanza el hook al abrir sesión) guarda la consulta en NILO_HOME/update.json, como mucho una vez al día,
+    y next avisa a la sesión del propietario con update_available si hay una versión nueva.
   nilo upgrade [--project PATH] [--apply]
   nilo upgrade:verify --backup ABSOLUTE
   nilo upgrade:rollback --backup ABSOLUTE [--apply]
@@ -778,7 +780,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen", "--stop": "stop", "--foreground": "foreground",
   "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--pin": "pin", "--probe": "probe", "--clear": "clear", "--decline": "decline", "--later": "later",
-  "--change": "change", "--check": "check",
+  "--change": "change", "--check": "check", "--save": "save",
 });
 
 /**
@@ -1883,7 +1885,7 @@ export async function runCli(args) {
   if (command === "upgrade") { printJson(await applyUpgrade(options)); return; }
   if (command === "upgrade:verify") { printJson(await verifyBackup(options.backup)); return; }
   if (command === "upgrade:rollback") { printJson(await rollbackUpgrade(options)); return; }
-  if (command === "update") { printJson(await runUpdate({ apply: options.apply, project: options.project })); return; }
+  if (command === "update") { printJson(await runUpdate({ apply: options.apply, save: options.save, project: options.project })); return; }
   if (command === "harness:feedback") { printJson(await sendFeedback(options)); return; }
   if (command === "harness:feedback:publish") removedPublish();
   if (command === "harness:feedback:list") { printJson(await listFeedback({ project: options.project, state: options.state })); return; }

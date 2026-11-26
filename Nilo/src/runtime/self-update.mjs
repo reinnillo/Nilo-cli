@@ -8,6 +8,7 @@ import { compareReleases, releaseOfProduct } from "#core/release-order";
 import { resolveExecutable, systemRun } from "#core/system";
 import { PRODUCT_NAME, RELEASE_LINE, VERSION } from "#core/version";
 import { hubProjects } from "#hub/hub";
+import { newerThanInstalled, readUpdateRecord, updateCheckDue, writeUpdateRecord } from "#runtime/update-record";
 
 /**
  * `nilo update` (U2, 1.0.22): Nilo se actualiza desde npm. Pregunta al registro la
@@ -22,13 +23,13 @@ const CLI_ENTRY = fileURLToPath(new URL("../../bin/nilo.mjs", import.meta.url));
 const SEMVER = /^\d+\.\d+\.\d+$/;
 
 /** npm como lo lanza el sistema: en Windows, el `npm-cli.js` del shim con node, sin abrir cmd.exe. */
-async function systemNpm(args, { env = process.env, platform = process.platform } = {}) {
+async function systemNpm(args, { env = process.env, platform = process.platform, timeout } = {}) {
   let executable;
   try { executable = await resolveExecutable("npm", env); } catch {
     throw Object.assign(new Error("UPDATE-NPM-MISSING: npm no está en el PATH; Nilo se instala y se actualiza con npm (viene con Node.js)"), { code: "UPDATE-NPM-MISSING" });
   }
-  if (platform !== "win32" || !/\.cmd$/i.test(executable)) return systemRun(executable, args, { env });
-  return systemRun(process.execPath, [join(dirname(executable), "node_modules", "npm", "bin", "npm-cli.js"), ...args], { env });
+  if (platform !== "win32" || !/\.cmd$/i.test(executable)) return systemRun(executable, args, { env, timeout });
+  return systemRun(process.execPath, [join(dirname(executable), "node_modules", "npm", "bin", "npm-cli.js"), ...args], { env, timeout });
 }
 
 const defaults = { npm: systemNpm, node: async (args, { env } = {}) => systemRun(process.execPath, args, { env }) };
@@ -50,11 +51,9 @@ export function installLocation(entry = CLI_ENTRY, platform = process.platform) 
   return path.basename(lib) === "lib" ? { kind: "global", package_root: packageRoot, prefix: path.dirname(lib) } : other;
 }
 
-const sameLine = (version) => ({ version, line: RELEASE_LINE });
-
 /** La última versión que publica el registro, o un error que dice por qué no se supo. */
-async function registryLatest({ npm, env }) {
-  const result = await npm(["view", PRODUCT_NAME, "version", "--json"], { env });
+async function registryLatest({ npm, env, timeout }) {
+  const result = await npm(["view", PRODUCT_NAME, "version", "--json"], { env, ...(timeout ? { timeout } : {}) });
   if (result.code !== 0) {
     throw Object.assign(new Error(`UPDATE-REGISTRY-UNREACHABLE: npm no pudo consultar ${PRODUCT_NAME} en el registro (¿sin red?): `
       + `${String(result.stderr || result.stdout).trim().split(/\r?\n/).at(-1) ?? ""}. No se cambió nada`), { code: "UPDATE-REGISTRY-UNREACHABLE" });
@@ -68,7 +67,7 @@ async function registryLatest({ npm, env }) {
 /** `nilo update --check`: la versión instalada, la del registro y si hay una nueva. */
 export async function checkUpdate({ env = process.env, npm = defaults.npm } = {}) {
   const latest = await registryLatest({ npm, env });
-  const newer = compareReleases(sameLine(latest), sameLine(VERSION)) > 0;
+  const newer = newerThanInstalled(latest);
   return { current: VERSION, latest, update_available: newer,
     ...(newer ? { command: "nilo update --apply", notes: `las notas de ${latest} van en docs/release-notes.md del paquete; nilo update --apply las muestra` } : {}) };
 }
@@ -91,7 +90,7 @@ async function projectsBehind(version, { project, env }) {
     const manifest = await readJson(harnessPaths(root).manifest).catch(() => null);
     if (!manifest) continue;
     const installed = releaseOfProduct(manifest.product);
-    if (compareReleases(installed, sameLine(version)) >= 0) continue;
+    if (compareReleases(installed, { version, line: RELEASE_LINE }) >= 0) continue;
     behind.push({ root, version: installed.version, preview: `nilo upgrade --project ${root}`, apply: `nilo upgrade --project ${root} --apply` });
   }
   return behind;
@@ -135,7 +134,34 @@ export async function applyUpdate({ env = process.env, project = null, entry = C
     projects: await projectsBehind(check.latest, { project, env }) };
 }
 
-/** `nilo update [--check] [--apply]`: sin `--apply` sólo consulta. */
-export async function runUpdate({ apply = false, project = null, env = process.env, ...deps } = {}) {
-  return apply ? applyUpdate({ env, project, ...deps }) : checkUpdate({ env, ...deps });
+/** Lo que espera `--save` al registro: corre separado del hook y no puede quedarse colgado. */
+const SAVE_TIMEOUT_MS = 20_000;
+
+/**
+ * `nilo update --check --save` (U3, 1.0.22): lo lanza separado el hook de contexto al
+ * abrir sesión, y deja en `NILO_HOME/update.json` la última versión del registro para
+ * que `next` la lea sin salir a la red. Consulta como mucho una vez cada 24 h, y sólo
+ * si este CLI es una instalación global, la única que `update --apply` puede
+ * actualizar: un checkout o npx no tienen aviso que dar. Un fallo también se guarda,
+ * con su fecha, para no reintentar en cada sesión de una máquina sin red.
+ */
+export async function saveUpdateCheck({ env = process.env, entry = CLI_ENTRY, platform = process.platform, now = new Date(), npm = defaults.npm } = {}) {
+  const location = installLocation(entry, platform);
+  if (location.kind !== "global") return { saved: false, why: `este CLI no es una instalación global (${location.kind}): no hay aviso que dar` };
+  const previous = await readUpdateRecord(env);
+  if (!updateCheckDue(previous, now)) return { saved: false, why: `ya se consultó en las últimas 24 h (${previous.checked_at})`, latest: previous.latest ?? null };
+  let record;
+  try {
+    record = { latest: await registryLatest({ npm, env, timeout: SAVE_TIMEOUT_MS }), checked_at: now.toISOString() };
+  } catch (error) {
+    record = { latest: previous?.latest ?? null, checked_at: now.toISOString(), error: error.message };
+  }
+  await writeUpdateRecord(record, env);
+  return { saved: true, ...record };
+}
+
+/** `nilo update [--check] [--save] [--apply]`: sin `--apply` sólo consulta. */
+export async function runUpdate({ apply = false, save = false, project = null, env = process.env, ...deps } = {}) {
+  if (apply) return applyUpdate({ env, project, ...deps });
+  return save ? saveUpdateCheck({ env, ...deps }) : checkUpdate({ env, ...deps });
 }

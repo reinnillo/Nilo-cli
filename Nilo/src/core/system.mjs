@@ -9,8 +9,8 @@ import { delimiter, extname, isAbsolute, join, resolve } from "node:path";
  * sonda de la PC, el gestor de usuario de systemd); lo que se prueba lo
  * sustituye.
  */
-export function systemRun(command, args, { env } = {}) {
-  const result = spawnSync(command, args, { encoding: "utf8", windowsHide: true, ...(env ? { env } : {}) });
+export function systemRun(command, args, { env, timeout } = {}) {
+  const result = spawnSync(command, args, { encoding: "utf8", windowsHide: true, ...(env ? { env } : {}), ...(timeout ? { timeout } : {}) });
   return { code: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? (result.error?.message ?? "") };
 }
 

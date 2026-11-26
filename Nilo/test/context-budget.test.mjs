@@ -40,6 +40,7 @@ const BUDGETS = Object.freeze({
   // Lo que el hook inyecta.
   "next:compact": { max: 1_650, reason: "next compacto con una unit de código en AUDITING (X1) y su guía (X2): 1154; el completo medía 2524. 1349 desde que sin delegación del auditor el paso es delegation:add con sus flags obligatorios y no el claim (#61, 5.20.0). 1572 desde que active lleva placement, initiative_size y actor_role, que la statusline lee de la caché del hook sin recalcular next (SL2, 7.0.0). 1324 en 9.0.0 con in_flight y blocks (S1): crecen con lo que está en curso, no con el árbol, y salen awaiting y active.block_audit" },
   "hook:unchanged": { max: 200, reason: "la línea de un turno sin cambios de estado (X1)" },
+  "next:update_available": { max: 120, reason: "el aviso de versión nueva para la sesión del propietario (U3, 1.0.22): versión y comando, ~70 bytes; sólo aparece cuando NILO_HOME/update.json trae una versión posterior" },
   // Salidas compactas de los comandos que más usa un agente (X3).
   "delegation:add:compact": { max: 1_050, reason: "X3 exige bajar al menos un 60% de los 2075 bytes medidos en 5.11.0; mide ~790 con launch_prompt (R2, 5.14.5), que absorbe brief_command, y ~1000 desde que el launch_prompt trae el claim del subagente y su identidad de registro (#61, 5.20.0)" },
   // El brief de cada rol en su momento del ciclo, con la memoria del proyecto (X4; desde 17.0.0 sin índice).
@@ -113,6 +114,14 @@ async function medir(root) {
   measured["brief:auditor"] = await brief("auditor");
   measured["code:run:show:compact"] = bytes(nilo(root, ["code:run:show", "--id", UNIT], { NILO_AGENT: "1" }).trim());
   measured["next:compact"] = bytes(nilo(root, ["next", "--context-tokens", "1000", "--context-limit", "200000"], { NILO_AGENT: "1" }).trim());
+  // El aviso de versión nueva (U3, 1.0.22) con un update.json posterior en un NILO_HOME propio.
+  const niloHome = join(root, "..", "nilo-home");
+  await mkdir(niloHome, { recursive: true });
+  await writeFile(join(niloHome, "update.json"), JSON.stringify({ latest: "999.0.0", checked_at: new Date().toISOString() }));
+  const notice = JSON.parse(nilo(root, ["next", "--session-id", "S-BUDGET", "--context-tokens", "1000", "--context-limit", "200000"],
+    { NILO_AGENT: "1", NILO_HOME: niloHome })).update_available;
+  assert.ok(notice, "la sesión del propietario recibe el aviso");
+  measured["next:update_available"] = bytes(JSON.stringify({ update_available: notice }));
 
   await syncAgentIntegration({ project: root, apply: true });
   const hook = (event) => new Promise((resolve, reject) => {
