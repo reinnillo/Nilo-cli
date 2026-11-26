@@ -1,44 +1,24 @@
-# Actualización privada de Nilo
+# Actualización de Nilo
 
-Esta guía sirve para organizaciones que reciben `nilo-cli` como artefacto privado. Nilo no descubre, descarga ni publica releases: el equipo operador entrega el archivo `nilo-cli-X.Y.Z.tgz` y su SHA-256 por un canal aprobado.
-
-## Antes de instalar
-
-1. Guarda el tarball y el checksum fuera del repositorio del proyecto.
-2. Verifica nombre, versión y checksum contra el canal de la organización. Un enlace reenviado no es evidencia suficiente.
-3. Comprueba la integridad local antes de que `npm` toque el prefijo de instalación.
-
-En PowerShell:
-
-```powershell
-$artifact = 'C:\ruta\recibida\nilo-cli-X.Y.Z.tgz'
-Get-FileHash -Algorithm SHA256 $artifact
-```
-
-El valor debe coincidir exactamente con el checksum entregado. Si no coincide, detén la instalación y conserva el archivo sólo como evidencia para el equipo que distribuye releases.
+Esta guía es para quien instala y actualiza `nilo-cli`. Desde 1.0.22 Nilo se publica en npm: se instala desde el
+registro, `nilo update` lo actualiza y `next` avisa cuando hay una versión nueva. Antes se entregaba como tarball
+privado; ese canal ya no se usa.
 
 ## Instalación inicial
 
-Usa un prefijo controlado por la persona u organización; no hace falta elevar privilegios ni instalar desde el árbol fuente.
+Usa un prefijo que controles tú; no hace falta elevar privilegios ni instalar desde el árbol fuente.
 
 ```powershell
 $prefix = "$env:USERPROFILE\.local"
-npm install -g 'C:\ruta\recibida\nilo-cli-X.Y.Z.tgz' --prefix $prefix
+npm install -g nilo-cli --prefix $prefix
 & "$prefix\nilo.cmd" --version
 ```
 
-En sistemas donde npm crea enlaces POSIX, el último comando normalmente es `$prefix/bin/nilo --version`. El resultado debe ser la versión del artefacto verificado, no la que alguien esperaba recibir.
+En sistemas donde npm crea enlaces POSIX, el último comando es `$prefix/bin/nilo --version`. Sin `--prefix`, npm
+usa su prefijo global. npm comprueba la integridad del paquete contra el registro al instalarlo.
 
-`npm install` termina aquí: no muestra un asistente de Nilo. Si necesitas guía
-paso a paso para preparar el entorno después de instalar el CLI, ejecuta:
-
-```powershell
-& "$prefix\nilo.cmd" setup --project C:\ruta\del\proyecto
-```
-
-El comando pregunta alcance, muestra cada acción y permite `aplicar`, `saltar`
-o `salir`. Para montar Nilo en un proyecto no hay wizard: usa primero el preview
-y luego la aplicación explícita, sin descartar cambios locales:
+`npm install` termina aquí: no hay asistente ni `setup`. Para montar Nilo en un proyecto, usa primero el preview y
+luego la aplicación explícita, sin descartar cambios locales. `init` dice lo que falta del entorno y cómo tenerlo:
 
 ```powershell
 & "$prefix\nilo.cmd" init --project C:\ruta\del\proyecto --name Ejemplo --dry-run
@@ -47,34 +27,71 @@ y luego la aplicación explícita, sin descartar cambios locales:
 git -C C:\ruta\del\proyecto diff --check
 ```
 
-Para cambiar un `.Nilo/` ya montado, usa `upgrade`; no esperes que `init` haga
-esa migración.
+Para cambiar un `.Nilo/` ya montado, usa `upgrade`; no esperes que `init` haga esa migración.
 
-## Reemplazo por una versión posterior
+## Actualizar
 
-No edites la instalación anterior para “actualizarla”. Verifica primero el nuevo tarball y conserva una copia identificable del anterior hasta completar la comprobación. Luego instala el nuevo artefacto en el mismo prefijo y valida la versión:
+Al abrir sesión, el hook de Nilo consulta el registro como mucho una vez al día, y `next` avisa a la sesión del
+propietario con `update_available` cuando hay una versión nueva. También se puede preguntar a mano:
 
 ```powershell
-npm install -g 'C:\ruta\recibida\nilo-cli-X.Y.Z.tgz' --prefix $prefix
+nilo update            # dice la versión instalada y la del registro
+nilo update --apply    # instala la nueva en el mismo prefijo que este CLI
+```
+
+`update --apply` comprueba el `--version` nuevo, enseña las notas desde tu versión y dice qué proyectos necesitan
+`upgrade`: el actual y los del hub. Nunca corre `upgrade` por su cuenta. Sin red, o si npm falla, lo dice y no
+cambia nada de Nilo. Una sesión desatendida no instala: instalar es del propietario. Si usas `npx`, no hay nada
+que instalar: `npx nilo-cli@latest` ya trae la última.
+
+La actualización del CLI y la del estado `.Nilo/` son operaciones distintas. Para un proyecto ya montado, primero
+inspecciona el preview y sólo después autoriza la migración:
+
+```powershell
+nilo upgrade --project C:\ruta\del\proyecto
+nilo upgrade --project C:\ruta\del\proyecto --apply
+nilo validate --project C:\ruta\del\proyecto --scope integrity
+```
+
+`upgrade --apply` crea y verifica un backup. Si la migración no resulta aceptable, usa únicamente la ruta que el
+preview y el recibo identifican:
+
+```powershell
+nilo upgrade:rollback --project C:\ruta\del\proyecto --backup RUTA_ABSOLUTA --apply
+```
+
+No borres `.Nilo/`, no ejecutes una restauración genérica de Git y no sustituyas un backup por otro proyecto: esas
+acciones destruyen la relación verificable entre proyecto, plan y recibo.
+
+## Pasar de un tarball privado a npm
+
+Quien tiene una versión instalada desde un tarball (22.x o anterior) la reemplaza una vez a mano, en el mismo
+prefijo:
+
+```powershell
+npm install -g nilo-cli --prefix $prefix
 & "$prefix\nilo.cmd" --version
+nilo upgrade --project C:\ruta\del\proyecto
+nilo upgrade --project C:\ruta\del\proyecto --apply
 ```
 
-La actualización del launcher y la actualización del estado `.Nilo/` son operaciones distintas. Para un proyecto ya montado, primero inspecciona el preview y sólo después autoriza la migración:
+Desde ahí, `nilo update` se encarga. 1.0.22 va después de 22.8.0: la numeración empezó una línea nueva, y el
+manifest de cada proyecto guarda su línea para que `upgrade` sepa el orden. Si cambias de prefijo, los hooks del
+proyecto siguen citando el CLI viejo: `next` lo dice con `AGENT-INTEGRATION-STALE`, y `upgrade --apply` reescribe
+la integración. Un CLI 22.x que no se actualizó rechaza un proyecto ya subido a 1.0.22 con `UPGRADE-FROM-TOO-OLD`;
+no lo corrompe. Actualiza ese CLI.
+
+Un proyecto anterior a 11.0.0 sube primero con el tarball 12.x que te dio quien te entregó Nilo: npm no lo tiene.
+Si te llega un tarball para instalar sin red, comprueba su SHA-256 antes de que `npm` toque el prefijo:
 
 ```powershell
-& "$prefix\nilo.cmd" upgrade --project C:\ruta\del\proyecto
-& "$prefix\nilo.cmd" upgrade --project C:\ruta\del\proyecto --apply
-& "$prefix\nilo.cmd" validate --project C:\ruta\del\proyecto --scope integrity
+Get-FileHash -Algorithm SHA256 'C:\ruta\recibida\nilo-cli-X.Y.Z.tgz'
+npm install -g 'C:\ruta\recibida\nilo-cli-X.Y.Z.tgz' --prefix $prefix
 ```
 
-`upgrade --apply` crea y verifica un backup. Si la migración no resulta aceptable, usa únicamente la ruta que el preview y el recibo identifican:
+## Incidentes
 
-```powershell
-& "$prefix\nilo.cmd" upgrade:rollback --project C:\ruta\del\proyecto --backup RUTA_ABSOLUTA --apply
-```
-
-No borres `.Nilo/`, no ejecutes una restauración genérica de Git y no sustituyas un backup por otro proyecto: esas acciones destruyen la relación verificable entre proyecto, plan y recibo.
-
-## Incidentes de distribución
-
-Detén el avance y registra el hecho ante checksum distinto, binario con versión inesperada, fallo de `validate --scope integrity` después de migrar, o desajuste de versiones entre launcher y `.Nilo`. Conserva nombre del artefacto, SHA-256 calculado, ambas versiones y salida redactada. No adjuntes tokens, archivos `.env` ni credenciales.
+Detén el avance y repórtalo con `nilo harness:feedback` si ves una integridad que npm rechaza, un binario con una
+versión inesperada, un fallo de `validate --scope integrity` después de migrar o un desajuste de versiones entre el
+launcher y `.Nilo`. El informe se guarda en tu máquina y se lo envías a quien te entregó Nilo. No adjuntes tokens,
+archivos `.env` ni credenciales.

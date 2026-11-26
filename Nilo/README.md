@@ -240,16 +240,10 @@ push con la cuenta equivocada, y `git:identity:check` corrige los commits sin pu
 
 ## Feedback de instalaciones consumidoras
 
-El issue es el único canal de feedback. `nilo harness:feedback` redacta el
-informe, marcado como evidencia no confiable, y abre el issue en el tracker fijo
-del producto en el mismo paso, después de validar el remoto `origin` GitHub del
-consumidor y la autenticación de GitHub CLI. No guarda nada en el proyecto: si la
-publicación falla, no queda nada a medias y se repite el comando. El issue se crea
-aun si el label opcional `nilo-feedback` no existe; el etiquetado se intenta
-después y no invalida una publicación ya confirmada.
-
-El feedback va sólo por issue: `nilo harness:feedback` lo abre en un paso y no guarda nada en el proyecto, y lo
-que sigue se comenta en el mismo issue con `harness:feedback:comment`, `:show` y `:list`.
+El canal remoto de feedback está cerrado desde 1.0.22. `nilo harness:feedback` compone el mismo informe: secretos y
+datos del perfil redactados, las versiones del launcher y del `.Nilo`, y la cabecera de contenido no confiable. Lo
+guarda en `NILO_HOME/feedback/`, fuera del proyecto, y dice que se envíe a quien te entregó Nilo.
+`harness:feedback:list` enseña los informes guardados en la máquina. No lanza `gh` ni nada que salga de ella.
 
 ## Servicios de prueba
 
@@ -284,8 +278,7 @@ alterar el origen del producto.
 
 Una copia local siempre puede ser editada por quien controla su disco. Eso no la
 convierte en el producto ni le concede una vía para cambiar su origen. Para
-actualizar, el consumidor reemplaza su instalación por un artefacto posterior
-entregado por el productor.
+actualizar, el consumidor instala la versión posterior que el productor publica en npm (`nilo update --apply`).
 
 ## Cambio incompatible
 
@@ -532,33 +525,36 @@ que él configuró en su CLI (`external.confinement: "restricted"` vuelve al san
 trabaja con un run de capacidad en `out/`. `upgrade --apply` instala el `PreToolUse` de protección en
 `.codex/hooks.json`, que Codex vuelve a pedir aprobar en `/hooks`.
 
-## Distribución privada y actualizaciones
+## Instalar y actualizar desde npm
 
-La organización entrega un tarball y su checksum por un canal privado. No se
-asume un registro, remoto o proveedor de identidad concreto. La guía de
-[actualización privada](docs/private-organization-updates.md) cubre la
-instalación inicial, verificación, reemplazo y recuperación; el
-[recorrido de release](docs/private-release-updates.md) define qué prepara quien
-mantiene el producto y cómo usa un token de sólo lectura sin exponerlo.
-
-Cada release construye su tarball en `../artifacts/` desde la raíz del paquete:
+Desde 1.0.22 Nilo se publica en npm como `nilo-cli`:
 
 ```text
-npm run pack:artifact
+npm install -g nilo-cli
+nilo --version
 ```
 
-Antes de publicar, `prepublishOnly` verifica el payload y guarda el artefacto
-local. La distribución sigue requiriendo una decisión y un canal privado de la
-organización.
+Para actualizar, `nilo update` dice si hay una versión nueva y `nilo update --apply` la instala en el mismo prefijo
+que el CLI. Después dice qué proyectos necesitan `nilo upgrade` (el actual y los del hub), con su preview; nunca
+corre `upgrade` por su cuenta. No hace falta mirarlo a mano: al abrir sesión, el hook consulta el registro como
+mucho una vez al día, y `next` avisa a la sesión del propietario con `update_available`. Instalar es del
+propietario: una sesión desatendida no lo hace. Desde npx, `npx nilo-cli@latest` ya trae la última.
 
-## Instalación del artefacto recibido
+La [guía de actualización](docs/private-organization-updates.md) cubre la instalación inicial, el reemplazo, el
+paso desde un tarball privado y la recuperación. El [recorrido de release](docs/private-release-updates.md) dice
+cómo se publica: el mismo tarball verificado, con la integridad del registro comprobada.
 
-```text
-npm install -g /ruta/al/nilo-cli-X.Y.Z.tgz --prefix ~/.local
-~/.local/bin/nilo --version
-```
+## Numeración
 
-Comprueba el checksum suministrado junto al artefacto antes de instalarlo.
+1.0.22 sigue a 22.8.0: la numeración empezó una línea nueva en la que el número que más avanza es el último.
+
+- **El último número** sube en cada release: arreglos y funcionalidades que añaden sin romper.
+- **El del medio** sube cuando cambia un contrato público de forma que se nota: un comando quitado o renombrado,
+  una migración incompatible o un flujo distinto.
+- **El primero** sube sólo por decisión del propietario, como hito del producto.
+
+El manifest de cada proyecto guarda la línea de su versión (`product.release_line`), y Nilo ordena por ella: un
+proyecto en 22.x cuenta como anterior a 1.0.22 y `upgrade` lo sube. Los tags de release son `nilo@X.Y.Z`.
 
 
 ## Tres flujos distintos
@@ -567,7 +563,7 @@ No confundas instalar el CLI, preparar el entorno y montar Nilo en un proyecto:
 
 | Objetivo | Comando | Interacción |
 |---|---|---|
-| Instalar el CLI recibido | `npm install -g ...` | npm instala el tarball; Nilo no muestra un asistente. |
+| Instalar el CLI | `npm install -g nilo-cli` | npm instala el paquete; Nilo no muestra un asistente. |
 | Montar Nilo en el proyecto | `nilo init --project PATH ...` | No interactivo: primero usa `--dry-run`; luego informa qué creó, preservó o reemplazó, y lo que falta del entorno (Node 20, git, GitHub CLI) con cómo tenerlo. |
 
 `init` no instala herramientas: dice lo que falta y para qué lo usa Nilo. Las instrucciones que reemplaza

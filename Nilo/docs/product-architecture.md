@@ -4,7 +4,7 @@ Nilo es un CLI portable de gobernanza de trabajo. Se instala como `nilo-cli`, mo
 
 ## Límites fundamentales
 
-El repositorio productor crea un tarball. El consumidor instala ese artefacto y lo usa localmente. No existe una ruta integrada desde una instalación hacia el origen del producto, ni se distribuyen remotos, identidad, credenciales o automatizaciones del productor. Quien controla su disco puede modificar una copia local; esa modificación no se vuelve un release ni altera el origen.
+El repositorio productor crea un tarball y lo publica en npm como `nilo-cli` (desde 1.0.22). El consumidor lo instala desde el registro, lo actualiza con `nilo update` y lo usa localmente. No existe una ruta integrada desde una instalación hacia el origen del producto, ni se distribuyen remotos, identidad, credenciales o automatizaciones del productor. Quien controla su disco puede modificar una copia local; esa modificación no se vuelve un release ni altera el origen.
 
 El único estado de Nilo instalado en un proyecto es `.Nilo/`. Los documentos humanos no se sobrescriben: el montaje sólo crea lo que falta y conserva documentos existentes. Las instrucciones generadas para agentes apuntan a ese estado, no crean documentación paralela.
 
@@ -683,7 +683,7 @@ La seguridad no promete controlar lo que el entorno no puede imponer. Los logs s
 
 ## Instalación, migración y recuperación
 
-Hay dos límites operativos que no se mezclan. `npm install -g` instala el CLI desde un tarball; no ejecuta un
+Hay dos límites operativos que no se mezclan. `npm install -g nilo-cli` instala el CLI desde npm; no ejecuta un
 asistente de Nilo. `init` monta Nilo en un proyecto y, al terminar, dice lo que falta del entorno (Node 20, git
 salvo con `--scm none`, GitHub CLI), para qué lo usa Nilo y cómo tenerlo; no instala herramientas (`setup` se
 fundió en `init` en 13.0.0).
@@ -727,7 +727,7 @@ Un error sale como `ERROR: ...` en stderr, como siempre. Con `--json-errors` o `
 
 ## Observabilidad y feedback
 
-`nilo metrics` da lo que sólo Nilo sabe de su flujo: métricas por rol de la historia de cada unit, el enrutamiento y la recuperación, y lo que midieron los subagentes; el uso y el coste los da el proveedor. `harness:feedback` redacta un informe con versiones del launcher y proyecto, salida redactada y una posible unit, y abre el issue en el tracker del producto en el mismo paso, con el `owner/repo` extraído del `origin` GitHub del consumidor; rechaza orígenes con credenciales, destinos arbitrarios y `gh` sin autenticación. No guarda nada en el proyecto: el issue es el único canal y el único registro. El contenido sigue siendo no confiable. Consulta el [triage de feedback](feedback-triage.md) antes de convertirlo en trabajo.
+`nilo metrics` da lo que sólo Nilo sabe de su flujo: métricas por rol de la historia de cada unit, el enrutamiento y la recuperación, y lo que midieron los subagentes; el uso y el coste los da el proveedor. `harness:feedback` redacta un informe con versiones del launcher y proyecto, salida redactada y una posible unit, y lo guarda en `NILO_HOME/feedback/`, fuera del proyecto: el canal remoto está cerrado desde 1.0.22, y el archivo se envía a quien entregó Nilo. No lanza `gh` ni nada que salga de la máquina. El contenido sigue siendo no confiable. Consulta el [triage de feedback](feedback-triage.md) antes de convertirlo en trabajo.
 
 ### La vista del propietario
 
