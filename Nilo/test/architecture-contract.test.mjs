@@ -167,3 +167,57 @@ test("una app de un ecosistema sin herramienta para su arquitectura no abre adop
   const contract = await readArchitectureContract(root, "svc");
   assert.deepEqual([contract.architecture, contract.check, contract.adoption], ["hexagonal", null, null]);
 });
+
+// A6 (22.8.0): sólo el propietario cambia la arquitectura. El cambio es otra
+// respuesta suya, que abre una initiative de migración separada de las features.
+test("cambiar la arquitectura es otra respuesta del propietario: versiona el contrato y abre una migración propia", async (t) => {
+  const { proposeArchitecture, KEEP_CURRENT } = await import("#work/architecture-gate");
+  const { contractHistory } = await import("#quality/architecture");
+  const { readHumanGate } = await import("#work/human-gate");
+  const { getWorkItem } = await import("#work/work-items");
+  const { root, sessionId } = await ecosystem(t);
+  await answered(root, "web", "Bulletproof React");
+  await applyArchitecture({ project: root, sessionId });
+  await assert.rejects(proposeArchitecture({ project: root, sessionId, change: true }), /ARCHITECTURE-CHANGE-APP-REQUIRED/);
+  await assert.rejects(proposeArchitecture({ project: root, sessionId, change: true, app: "api" }), /ARCHITECTURE-NOT-CHOSEN: api/);
+  await proposeArchitecture({ project: root, sessionId, change: true, app: "web" });
+  const question = (await readHumanGate(root, PROJECT_GATE)).questions.find((entry) => entry.key === "architecture-change:web");
+  assert.deepEqual(question.options.map((option) => option.label), ["Feature-Sliced Design", "Fijar la actual", KEEP_CURRENT]);
+  assert.equal(question.recommended, KEEP_CURRENT, "no cambiar es lo que se recomienda: cambiar es una decisión del propietario");
+  await answerHumanGate({ project: root, initiative: PROJECT_GATE, questionId: question.id, choice: "Feature-Sliced Design" });
+  const result = await applyArchitecture({ project: root, sessionId });
+  assert.deepEqual(result.applied[0].replaced, { architecture: "bulletproof-react", version: 1 });
+  const contract = await readArchitectureContract(root, "web");
+  assert.deepEqual([contract.architecture, contract.version, contract.adoption.initiative, contract.adoption.kind], ["fsd@2.1", 2, "arquitectura-web-v2", "migracion"]);
+  assert.deepEqual((await contractHistory(root, "web")).map((entry) => [entry.version, entry.architecture]), [[1, "bulletproof-react"]]);
+  assert.equal((await getWorkItem(root, contract.adoption.unit)).item.code_unit.intent, "refactor");
+  // Mientras dura la migración, lo nuevo ya sigue el contrato nuevo: un hook compartido de Bulletproof no cabe en FSD.
+  const { placementOf } = await import("#quality/architecture");
+  assert.equal(placementOf(contract, "web/src/hooks/useFotos.js"), null);
+  assert.equal(placementOf(contract, "web/src/features/fotos/ui/Lista.jsx"), "accion");
+});
+
+test("conservar la elegida no cambia nada, y ninguna vía lateral cambia el contrato", async (t) => {
+  const { proposeArchitecture, KEEP_CURRENT } = await import("#work/architecture-gate");
+  const { readHumanGate } = await import("#work/human-gate");
+  const { root, sessionId } = await ecosystem(t);
+  await answered(root, "web", "Bulletproof React");
+  await applyArchitecture({ project: root, sessionId });
+  await proposeArchitecture({ project: root, sessionId, change: true, app: "web" });
+  const question = (await readHumanGate(root, PROJECT_GATE)).questions.find((entry) => entry.key === "architecture-change:web");
+  await answerHumanGate({ project: root, initiative: PROJECT_GATE, questionId: question.id, choice: KEEP_CURRENT });
+  const kept = await applyArchitecture({ project: root, sessionId });
+  assert.match(kept.skipped[0].why, /el propietario conserva bulletproof-react en web/);
+  assert.equal((await readArchitectureContract(root, "web")).version, 1);
+  // work:update no tiene un campo de arquitectura, decision:record escribe en una unit y no en el contrato,
+  // una sesión desatendida no aplica nada y un agente no lo escribe a mano.
+  const { updateAuthorizedUnit } = await import("./support/planning.mjs");
+  const { recordDecision } = await import("#work/role-decision");
+  const adoption = (await readArchitectureContract(root, "web")).adoption.unit;
+  await assert.rejects(updateAuthorizedUnit({ project: root, id: adoption, reason: "Pasar la app a Feature-Sliced Design", spec: { architecture: "fsd@2.1" } }),
+    /architecture: no es un campo de la unit/);
+  await recordDecision({ project: root, id: adoption, sessionId, decision: "La app web pasa a Feature-Sliced Design desde hoy" });
+  assert.equal((await readArchitectureContract(root, "web")).architecture, "bulletproof-react");
+  await assert.rejects(applyArchitecture({ project: root, sessionId, env: { [UNATTENDED_ENV]: "1" } }), /ARCHITECTURE-OWNER-REQUIRED/);
+  assert.equal((await writeDecision(root, ".Nilo/architecture/app-web.json", { agentId: null })).decision, "deny");
+});

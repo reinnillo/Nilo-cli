@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
@@ -240,6 +240,27 @@ export async function writeArchitectureContract(root, contract) {
   return { contract: written, previous };
 }
 
+/**
+ * Liga el contrato vigente a su unit de adopción o migración, sin nueva versión:
+ * el contrato se escribe antes que la unit para que la rija desde que nace (su
+ * initiative es la que puede tocar lo protegido), y la unit se anota después.
+ */
+export async function recordAdoptionUnit(root, contract, unitId) {
+  const key = contract.scope === "ecosystem" ? ECOSYSTEM_CONTRACT : appKey(contract.app);
+  const updated = { ...contract, adoption: { ...contract.adoption, unit: unitId } };
+  await writeJsonAtomic(contractFile(root, key), updated);
+  return updated;
+}
+
+/** Deshace `writeArchitectureContract` si lo que sigue al contrato falla: vuelve el anterior, o ninguno. */
+export async function revertArchitectureContract(root, { contract, previous }) {
+  const key = contract.scope === "ecosystem" ? ECOSYSTEM_CONTRACT : appKey(contract.app);
+  if (previous) {
+    await writeJsonAtomic(contractFile(root, key), previous);
+    await rm(join(historyDirectory(root), `${key}.${previous.version ?? 1}.json`), { force: true });
+  } else await rm(contractFile(root, key), { force: true });
+}
+
 /** Las versiones anteriores del contrato de una app, de la más antigua a la más reciente. */
 export async function contractHistory(root, directory) {
   const key = directory === ECOSYSTEM_CONTRACT ? ECOSYSTEM_CONTRACT : appKey(directory);
@@ -258,7 +279,9 @@ export async function contractHistory(root, directory) {
  */
 export async function checkEnforced(contract, statusOf) {
   if (!contract?.check) return false;
-  if (!contract.adoption?.unit) return true;
+  if (!contract.adoption) return true;
+  // Una adopción todavía sin unit (se está creando) no ha instalado nada: no rige.
+  if (!contract.adoption.unit) return false;
   return (await statusOf(contract.adoption.unit)) === "DONE";
 }
 

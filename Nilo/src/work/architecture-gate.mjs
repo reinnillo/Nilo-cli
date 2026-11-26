@@ -4,7 +4,7 @@ import { PROJECT_GATE, addQuestions, readHumanGate } from "#work/human-gate";
 import { ORCHESTRATOR_ACTOR, creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { createComposedUnit } from "#work/work-items";
 import { architectureAlternatives, baselineSummary, detectAppArchitecture, ecosystemCrossings, toolFor } from "#quality/architecture-detection";
-import { ARCHITECTURES, ECOSYSTEM_CONTRACT, appKey, composeContract, composeEcosystemContract, contractHistory, contractProblems, ecosystemApps,
+import { ARCHITECTURES, ECOSYSTEM_CONTRACT, appKey, composeContract, composeEcosystemContract, contractHistory, contractProblems, ecosystemApps, recordAdoptionUnit, revertArchitectureContract,
   listArchitectureContracts, readArchitectureContract, writeArchitectureContract } from "#quality/architecture";
 
 /**
@@ -18,6 +18,9 @@ import { ARCHITECTURES, ECOSYSTEM_CONTRACT, appKey, composeContract, composeEcos
 
 /** La clave de la pregunta de arquitectura de una app o del ecosistema; `change` es la de cambiarla (A6). */
 export const architectureQuestionKey = (directory, { change = false } = {}) => `${change ? "architecture-change" : "architecture"}:${directory === ECOSYSTEM_CONTRACT ? ECOSYSTEM_CONTRACT : appKey(directory)}`;
+
+/** La opción de una pregunta de cambio (A6) que conserva la arquitectura elegida. */
+export const KEEP_CURRENT = "Mantener la elegida";
 
 /** Las etiquetas de la pregunta del ecosistema: lo que el propietario elige entre apps. */
 export const ECOSYSTEM_CHOICES = Object.freeze({ "Apps independientes": "independent-apps", "Fijar la actual": "current" });
@@ -78,14 +81,32 @@ export async function applyArchitecture({ project = ".", sessionId, env = proces
       if (!ECOSYSTEM_CHOICES[choice]) { skipped.push({ question: question.id, why: `${choice} no es una opción del ecosistema` }); continue; }
       contract = { ...composeEcosystemContract(root, { choice: ECOSYSTEM_CHOICES[choice], crossings: await crossings(root) }), decided_by: decided };
     } else {
+      // Cambiar la arquitectura (A6) es otra respuesta suya sobre una que ya eligió; conservarla no cambia nada.
+      if (target.change && !current) { skipped.push({ question: question.id, why: `${target.app.directory} no tiene contrato que cambiar: su pregunta es la de elegir` }); continue; }
+      if (target.change && choice === KEEP_CURRENT) { skipped.push({ question: question.id, why: `el propietario conserva ${current.architecture} en ${target.app.directory}` }); continue; }
       const architecture = architectureOfChoice(choice);
       if (!architecture) { skipped.push({ question: question.id, why: `${choice} no es una arquitectura del catálogo` }); continue; }
       contract = { ...composeContract(root, { directory: target.app.directory, ecosystem: target.app.ecosystem, architecture }), adoption: null, decided_by: decided };
     }
     const problems = contractProblems(root, contract);
     if (problems.length) throw new Error(`ARCHITECTURE-CONTRACT-INVALID: el contrato de ${contract.app ?? "el ecosistema"} no se sostiene contra el árbol: ${problems.join("; ")}`);
-    if (contract.scope === "app") contract.adoption = await openAdoption(root, contract, { sessionId, change: target.change });
-    const { contract: written, previous } = await writeArchitectureContract(root, contract);
+    // Con herramienta, su unit de adopción; un cambio abre una initiative de migración propia, separada de las
+    // funcionalidades y de la adopción anterior. El contrato se escribe antes que la unit: la rige desde que nace.
+    if (contract.scope === "app" && contract.check) {
+      const version = (current?.version ?? 0) + 1;
+      contract.adoption = { initiative: target.change ? `${adoptionInitiative(contract.app)}-v${version}` : adoptionInitiative(contract.app),
+        unit: null, kind: target.change ? "migracion" : "adopcion" };
+    }
+    let { contract: written, previous } = await writeArchitectureContract(root, contract);
+    if (written.adoption) {
+      try {
+        written = await recordAdoptionUnit(root, written, (await openAdoption(root, written, { sessionId })).unit);
+      } catch (error) {
+        // Sin su unit, el contrato instalaría una comprobación que nadie instala: vuelve el anterior.
+        await revertArchitectureContract(root, { contract: written, previous });
+        throw error;
+      }
+    }
     applied.push({ question: question.id, scope: written.scope, app: written.app, architecture: written.architecture, version: written.version,
       ...(previous ? { replaced: { architecture: previous.architecture, version: previous.version } } : {}),
       ...(written.adoption ? { adoption: written.adoption } : {}) });
@@ -110,15 +131,13 @@ const installedCommand = (directory, packages) => `npm ${directory === "." ? "" 
  * del contrato la corre Nilo en su bloque (A4). Sin herramienta (fijar la actual,
  * o un ecosistema sin ella) no hay nada que adoptar: rige sólo la colocación.
  */
-export async function openAdoption(root, contract, { sessionId, change = false } = {}) {
-  if (!contract.check) return null;
-  const { app, check } = contract;
+export async function openAdoption(root, contract, { sessionId } = {}) {
+  const { app, check, adoption: { initiative, kind } } = contract;
   const title = ARCHITECTURES[contract.architecture].title;
-  const initiative = adoptionInitiative(app);
   const createdBy = creatorOf(planningActor(await requirePlanningAuthority(root, { sessionId, adds: initiative })));
   const config = contract.protected_paths.filter((path) => !path.startsWith(".Nilo/"));
   const writes = [...new Set([...config, ...(app === "." ? ["package.json", "package-lock.json"] : [`${app}/package.json`, `${app}/package-lock.json`])])];
-  const kind = change ? "migracion" : "adopcion";
+  const change = kind === "migracion";
   const verb = change ? "Migrar" : "Adoptar";
   const unit = await createComposedUnit(root, {
     initiativeId: initiative,
@@ -193,6 +212,20 @@ export function appArchitectureQuestion(detection) {
     question: `${describeDetection(detection)}. ¿Qué organización quieres que Nilo haga cumplir desde ahora?`, options, recommended: options[0].label };
 }
 
+/**
+ * La pregunta de cambiar la arquitectura de una app (A6): las alternativas del
+ * catálogo sin la vigente, y conservarla. Elegir otra abre una initiative de
+ * migración propia; mientras dura, lo nuevo ya sigue el contrato nuevo.
+ */
+export function changeArchitectureQuestion(detection, current) {
+  const alternatives = architectureAlternatives(detection).filter((architecture) => architecture !== current.architecture).slice(0, 3);
+  const options = [...alternatives.map((architecture) => alternativeOption(detection, architecture)),
+    { label: KEEP_CURRENT, description: `Se conserva ${ARCHITECTURES[current.architecture].title}; no cambia nada.` }];
+  return { key: architectureQuestionKey(detection.app, { change: true }), kind: "decision", header: "Cambiar arq.", retains: false, needed_before: "work",
+    question: `La app «${appName(detection.app)}» sigue hoy ${ARCHITECTURES[current.architecture].title}. Si la cambias, Nilo la migra aparte de las funcionalidades y lo nuevo sigue la nueva desde el primer día. ¿La cambias por otra organización?`,
+    options, recommended: KEEP_CURRENT };
+}
+
 /** La pregunta del ecosistema: cómo se relacionan sus apps. */
 export function ecosystemQuestion(apps, crossings) {
   const using = new Set(crossings.map((entry) => entry.from)).size;
@@ -209,12 +242,15 @@ export function ecosystemQuestion(apps, crossings) {
  * arquitectura de cada app sin contrato (o la de `--app`), y la del ecosistema si
  * tiene varias apps y no lo tiene, al Human-Gate del proyecto. Lo que ya está
  * preguntado y sin responder no se repite. La pregunta no retiene nada: sin
- * contrato la app trabaja como hoy.
+ * contrato la app trabaja como hoy. Con `change` (A6), la de cambiar la de una
+ * app que ya tiene contrato: la pide el propietario, o la propone la sesión
+ * cuando las colocaciones rechazadas (A5) muestran que el contrato no le sirve.
  */
-export async function proposeArchitecture({ project = ".", sessionId, app = null } = {}) {
+export async function proposeArchitecture({ project = ".", sessionId, app = null, change = false } = {}) {
   const root = await resolveProject(project);
   const { session } = await requirePlanningAuthority(root, { sessionId });
   const apps = ecosystemApps(root);
+  if (change && app === null) throw new Error("ARCHITECTURE-CHANGE-APP-REQUIRED: architecture:propose --change pregunta por una app: --app DIR");
   if (app !== null && !apps.some((entry) => entry.directory === app)) {
     throw new Error(`ARCHITECTURE-APP-UNKNOWN: ${app} no es una app del proyecto (${apps.map((entry) => entry.directory).join(", ") || "no hay ninguna con manifiesto"})`);
   }
@@ -223,7 +259,14 @@ export async function proposeArchitecture({ project = ".", sessionId, app = null
   const contracts = await listArchitectureContracts(root);
   const questions = [];
   const detections = [];
-  for (const entry of apps.filter((candidate) => (app === null ? !contracts.some((contract) => contract.app === candidate.directory) : candidate.directory === app))) {
+  if (change) {
+    const current = contracts.find((contract) => contract.app === app);
+    if (!current) throw new Error(`ARCHITECTURE-NOT-CHOSEN: ${app} no tiene arquitectura elegida que cambiar; su pregunta es la de elegir: nilo architecture:propose --app ${app}`);
+    const detection = detectAppArchitecture(root, apps.find((entry) => entry.directory === app), apps);
+    detections.push(detection);
+    if (!pending.has(architectureQuestionKey(app, { change: true }))) questions.push(changeArchitectureQuestion(detection, current));
+  }
+  for (const entry of change ? [] : apps.filter((candidate) => (app === null ? !contracts.some((contract) => contract.app === candidate.directory) : candidate.directory === app))) {
     if (contracts.some((contract) => contract.app === entry.directory)) {
       throw new Error(`ARCHITECTURE-ALREADY-CHOSEN: ${entry.directory} ya tiene contrato (${contracts.find((contract) => contract.app === entry.directory).architecture}); `
         + `cambiarlo es otra decisión del propietario: nilo architecture:propose --change --app ${entry.directory}`);
@@ -232,7 +275,7 @@ export async function proposeArchitecture({ project = ".", sessionId, app = null
     detections.push(detection);
     if (!pending.has(architectureQuestionKey(entry.directory))) questions.push(appArchitectureQuestion(detection));
   }
-  const crossings = apps.length > 1 ? ecosystemCrossings(root) : [];
+  const crossings = apps.length > 1 && !change ? ecosystemCrossings(root) : [];
   if (app === null && apps.length > 1 && !(await readArchitectureContract(root, ECOSYSTEM_CONTRACT)) && !pending.has(architectureQuestionKey(ECOSYSTEM_CONTRACT))) {
     questions.push(ecosystemQuestion(apps, crossings));
   }

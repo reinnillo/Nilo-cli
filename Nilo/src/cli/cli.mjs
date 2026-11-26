@@ -544,6 +544,11 @@ Uso:
     el Human-Gate del proyecto su pregunta, con la recomendada primero y «Fijar la actual» siempre, y la del
     ecosistema si tiene varias apps. Cada alternativa dice que cambia, la herramienta que la exigira y que queda
     registrado. No retiene nada: sin contrato la app trabaja como hoy. next la propone (architecture_question).
+  nilo architecture:propose --change --app DIR --session-id ID [--project PATH]
+    La pregunta de cambiar la arquitectura que ya eligio el propietario para una app: alternativas del catalogo y
+    «Mantener la elegida». Elegir otra abre con architecture:apply una initiative de migracion propia, el contrato
+    anterior queda en su historial y lo nuevo sigue el contrato nuevo desde ya. Nada mas lo cambia: ni
+    decision:record, ni work:update, ni una sesion desatendida.
   nilo architecture:apply --session-id ID [--project PATH]
     La sesion convierte en contrato (.Nilo/architecture/) cada respuesta del propietario a una pregunta de
     arquitectura del Human-Gate. Sin respuesta, o en una sesion desatendida, se niega (ARCHITECTURE-OWNER-REQUIRED):
@@ -755,6 +760,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen", "--stop": "stop", "--foreground": "foreground",
   "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--pin": "pin", "--probe": "probe", "--clear": "clear", "--decline": "decline", "--later": "later",
+  "--change": "change",
 });
 
 /**
@@ -1758,8 +1764,8 @@ export async function runCli(args) {
 
 
   if (command === "quality:validation:list") { printJson(await listQualityValidations(options.project)); return; }
-  if (command === "architecture:show") { printJson(await showArchitecture({ project: options.project, app: options.app ?? null })); return; }
-  if (command === "architecture:propose") { printJson(await proposeArchitecture({ project: options.project, sessionId: options.sessionId, app: options.app ?? null })); return; }
+  if (command === "architecture:show") { printJson(await showArchitecture({ project: options.project, app: options.app ?? null, change: Boolean(options.change) })); return; }
+  if (command === "architecture:propose") { printJson(await proposeArchitecture({ project: options.project, sessionId: options.sessionId, app: options.app ?? null, change: Boolean(options.change) })); return; }
   if (command === "architecture:apply") { printJson(await applyArchitecture({ project: options.project, sessionId: options.sessionId })); return; }
 
   if (command === "quality:validation:add") {

@@ -26,7 +26,7 @@
       "properties": { "directory": { "type": "string" }, "ecosystem": { "type": "string" }, "depends_on": { "type": "array", "items": { "type": "string" } } } } },
     "shared": { "type": "array", "items": { "type": "string" } },
     "adoption": { "oneOf": [ { "type": "null" }, { "type": "object", "additionalProperties": false, "required": ["initiative", "unit"],
-      "properties": { "initiative": { "type": "string" }, "unit": { "type": "string" }, "kind": { "enum": ["adopcion", "migracion"] } } } ] },
+      "properties": { "initiative": { "type": "string" }, "unit": { "type": ["string", "null"], "description": "null sólo mientras se crea: el contrato se escribe antes que su unit para regirla desde que nace" }, "kind": { "enum": ["adopcion", "migracion"] } } } ] },
     "decided_by": { "type": "object", "additionalProperties": false, "required": ["gate", "question_id", "choice", "answered_at"],
       "properties": { "gate": { "type": "string" }, "question_id": { "type": "string" }, "choice": { "type": "string" }, "answered_at": { "type": "string" } } },
     "recorded_at": { "type": "string" }
