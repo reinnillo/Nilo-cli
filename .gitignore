@@ -7,9 +7,8 @@ AGENTS.md
 CLAUDE.md
 TODO.md
 .claude/
-investigacion/
-investigacion-arquitecturas-apps/
-IDEAS.md
 IMPLEMENTADO.md
 PLANES.md
-avanzar-version.mjs
+/PLANES-DETALLE.md
+/ideas/
+/scripts/
