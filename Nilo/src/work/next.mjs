@@ -23,7 +23,7 @@ import { placementFile, unitPosition } from "#work/unit-placement";
 import { phaseGate, restructurePending, workTreeOrder } from "#work/work-plan";
 import { driftRemedy, storeDrift } from "#work/store-journal";
 import { RESTRUCTURE_MARK, RESTRUCTURE_REMEDY } from "#work/phase-kinds";
-import { scmFor } from "#core/scm";
+import { installationRepositories, scmFor } from "#core/scm";
 import { deployStep } from "#execution/deploy";
 import { memoryCuration } from "#knowledge/memory";
 import { EXPLORATION_INITIATIVE, explorationGate } from "#knowledge/explore";
@@ -875,8 +875,8 @@ function withKnownValues(step, claim, agents, unitId, item = null) {
   return command === step.command ? step : { ...step, command };
 }
 
-/** Bloqueos que ya existen y van a aparecer más adelante si nadie los mira. */
-async function blockersFor(root) {
+/** Bloqueos que ya existen y van a aparecer más adelante si nadie los mira. `repositories`: la topología de la decisión. */
+async function blockersFor(root, { repositories }) {
   const blockers = [];
   if (!(await exists(harnessPaths(root).config))) {
     blockers.push({ code: "NILO-NOT-INSTALLED", detail: "no hay .Nilo/config.json en esta raíz", command: "nilo init" });
@@ -889,7 +889,7 @@ async function blockersFor(root) {
         + `(nilo finding:add --finding-id ${followUp.id} --classification RELATED-FOLLOW-UP --target-id UNIT)` });
   }
   blockers.push(...await ownerProfileBlockers(root));
-  blockers.push(...await gitIdentityBlockers(root));
+  blockers.push(...await gitIdentityBlockers(root, { repositories }));
   // Sin la integración, el agente no se reancla ni se mide el contexto: se dice con el comando que la instala.
   if (await exists(harnessPaths(root).config)) {
     const integration = await agentIntegrationStatus(root);
@@ -1099,8 +1099,8 @@ const UNOWNED_LISTED = 10;
  * commit de un bloque lo va a llevar. Las reservas sólo se miden si hay algo
  * fuera de `.Nilo/`.
  */
-async function unownedChanges(root) {
-  const scm = scmFor(root);
+async function unownedChanges(root, { repositories }) {
+  const scm = scmFor(root, { repositories });
   if (!scm.available()) return null;
   const paths = scm.workingTreePaths().filter((path) => !path.startsWith(".Nilo/"));
   if (!paths.length) return null;
@@ -1248,7 +1248,9 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   // Fuera del foco sólo se busca si el foco no tiene nada elegible (#79).
   const candidates = ordered(workable.some(inFocus) ? workable.filter(inFocus) : workable);
 
-  const { blockers } = await blockersFor(root);
+  // Los repos de la instalación, una vez por decisión (R1, 1.0.24): los leen los bloqueos de identidad y lo sin dueño.
+  const repositories = installationRepositories(root);
+  const { blockers } = await blockersFor(root, { repositories });
   for (const [unit, problem] of outsideWrites) {
     blockers.push({ code: "UNIT-WRITES-OUTSIDE-PROJECT", unit, detail: outsideWriteRetention(unit, problem),
       command: `nilo work:show --id ${unit}` });
@@ -1372,7 +1374,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     open_units: open.length, blocked_dependencies: Object.fromEntries(blockedDependencies),
     ...(waitingParts.size ? { shared_parts: sharedParts(waitingParts) } : {}),
     ...await inFlight(root, open, { claims, agents, initiativeOf, blockStates: blocks.blockOfUnit }),
-    ...(await unownedChanges(root) ?? {}),
+    ...(await unownedChanges(root, { repositories }) ?? {}),
     ...(gates.pending ? { human_gate: { pending: gates.pending, initiatives: gates.initiatives.map((entry) => entry.initiative_id),
       command: "nilo human-gate:list", guide: "human-gate" } } : {}),
     ...(restructure.length ? { restructure } : {}),

@@ -5,7 +5,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { git } from "#core/git";
 import { resolveProject } from "#core/paths";
-import { scmFor, scmProviderName } from "#core/scm";
+import { installationRepositories, scmFor, scmProviderName } from "#core/scm";
 import { loadOwnerProfile } from "#governance/owner-profile";
 import { unattendedPublishing } from "#autonomy/unattended-store";
 import { EXTERNAL_ENV, ROLE_AGENT_ENV } from "#agents/roles";
@@ -100,12 +100,12 @@ function identityError({ root, status, reason }) {
  * Los repos git de la instalación de `root` (U3, 16.0.0): cada uno firma con la
  * cuenta que le toca. La raíz entra sólo si su control de versiones es git.
  */
-function gitRepositories(root) {
-  return scmFor(root).repositories().filter((entry) => entry.provider === "git")
+function gitRepositories(root, repositories = installationRepositories(root)) {
+  return scmFor(root, { repositories }).repositories().filter((entry) => entry.provider === "git")
     .map((entry) => ({ repository: entry.path, path: entry.path === "." ? root : join(root, entry.path) }));
 }
 
-/** El repo git de la instalación que contiene `path` (el más profundo), o la raíz. */
+/** El repo git de la instalación que contiene `path`, una ruta cualquiera (el más profundo), o la raíz. */
 function repositoryFor(root, path) {
   const target = resolve(root, path);
   const inside = gitRepositories(root).filter((entry) => {
@@ -116,29 +116,32 @@ function repositoryFor(root, path) {
 }
 
 /**
- * `one` por cada repo git de la instalación (U3, 16.0.0), con su ruta; con la
- * raíz como único repo (o sin ninguno), `one(null)`, la respuesta de siempre. Lo
- * que falla en un repo es su respuesta: no impide a los demás.
+ * `one` por cada repo git de la instalación (U3, 16.0.0), con su entrada de
+ * `gitRepositories` (una raíz de repo conocida); con la raíz como único repo
+ * (o sin ninguno), `one(null)`, la respuesta de siempre. Lo que falla en un repo
+ * es su respuesta: no impide a los demás.
  */
 async function forEachRepository(project, one) {
   const root = await resolveProject(project);
   const repositories = gitRepositories(root);
   if (!repositories.length || (repositories.length === 1 && repositories[0].path === root)) return one(null);
   const results = [];
-  for (const { repository, path } of repositories) {
-    try { results.push({ repository, ...await one(path) }); } catch (error) { results.push({ repository, status: "error", error: error.message }); }
+  for (const entry of repositories) {
+    try { results.push({ repository: entry.repository, ...await one(entry) }); } catch (error) { results.push({ repository: entry.repository, status: "error", error: error.message }); }
   }
   return { schema_version: "1.0.0", project: root, repositories: results };
 }
 
 /**
- * La cuenta de un repo de la instalación de `project`: `repository` (una ruta
- * dentro de él) o, sin él, la raíz. El perfil es el de la instalación; los
- * remotos y la ruta, los del repo.
+ * La cuenta de un repo de la instalación de `project`. `repository` es una
+ * entrada de `gitRepositories` (su raíz ya es conocida: no se vuelve a buscar),
+ * una ruta cualquiera dentro de un repo (la del comando o la del hook de git) o,
+ * sin él, la raíz. El perfil es el de la instalación; los remotos y la ruta, los
+ * del repo.
  */
 export async function resolveGitAccount(project = ".", { repository = null } = {}) {
   const installation = await resolveProject(project);
-  const root = repository ? repositoryFor(installation, repository) : installation;
+  const root = !repository ? installation : typeof repository === "string" ? repositoryFor(installation, repository) : repository.path;
   if (root === installation && scmProviderName(installation) === "none") return withoutGit(installation);
   const profile = await loadOwnerProfile(installation);
   const accounts = profile.effective.accounts ?? {};
@@ -449,7 +452,7 @@ function hookScript(name) {
  */
 export async function installGitHooks({ project = ".", apply = false } = {}) {
   return forEachRepository(project, async (repository) => {
-    const root = repository ?? await resolveProject(project);
+    const root = repository?.path ?? await resolveProject(project);
     if (!repository && scmProviderName(root) === "none") throw identityError(withoutGit(root));
     return installHooksIn(root, apply);
   });
@@ -472,15 +475,19 @@ async function installHooksIn(root, apply) {
   return { status: apply ? "installed" : "preview", project: root, hooks_directory: directory, hooks: plan };
 }
 
-/** Bloqueos de identidad que publican `next` y la sesión del orchestrator al abrirse. Sin cuentas, ninguno. */
-export async function gitIdentityBlockers(project = ".") {
+/**
+ * Bloqueos de identidad que publican `next` y la sesión del orchestrator al
+ * abrirse. Sin cuentas, ninguno. `repositories` es la topología de la
+ * instalación si quien llama ya la tiene (`installationRepositories`).
+ */
+export async function gitIdentityBlockers(project = ".", { repositories: topology = null } = {}) {
   const root = await resolveProject(project).catch(() => null);
   if (!root) return [];
-  const repositories = gitRepositories(root);
+  const repositories = gitRepositories(root, topology ?? installationRepositories(root));
   if (!repositories.length || (repositories.length === 1 && repositories[0].path === root)) return repositoryBlockers(root, null);
   const blockers = [];
-  for (const { repository, path } of repositories) {
-    for (const blocker of await repositoryBlockers(root, path)) blockers.push({ ...blocker, repository, detail: `${repository}: ${blocker.detail}` });
+  for (const entry of repositories) {
+    for (const blocker of await repositoryBlockers(root, entry)) blockers.push({ ...blocker, repository: entry.repository, detail: `${entry.repository}: ${blocker.detail}` });
   }
   return blockers;
 }

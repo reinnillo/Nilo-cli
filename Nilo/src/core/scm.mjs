@@ -291,10 +291,22 @@ function nestedRepositories(root) {
   return projectTree(root).directories.filter((path) => existsSync(join(root, path, ".git")));
 }
 
-/** Los repos de la instalación, la raíz primero: `prefix` es su ruta relativa a ella ("" la raíz). */
-function repositoriesOf(root) {
-  return [{ prefix: "", provider: rootProvider(root) },
-    ...nestedRepositories(root).map((prefix) => ({ prefix, provider: gitProvider(join(root, prefix)) }))];
+/**
+ * Los repos de la instalación de `root` (R1, 1.0.24), la raíz primero: `prefix`
+ * es su ruta relativa a ella ("" la raíz) y `path` la absoluta. Es el único
+ * sitio que recorre el árbol para buscarlos, y cuesta un recorrido entero: quien
+ * hace una operación la calcula una vez y la pasa (`scmFor(root, { repositories })`).
+ * No se memoriza para el proceso: la vista y `wake` viven mucho, y los repos
+ * cambian entre operaciones.
+ */
+export function installationRepositories(root) {
+  const key = String(root);
+  return [{ prefix: "", path: key }, ...nestedRepositories(key).map((prefix) => ({ prefix, path: join(key, prefix) }))];
+}
+
+/** Los proveedores de la topología: el de la raíz, el que declara su configuración; los anidados, git. */
+function repositoriesOf(root, topology) {
+  return topology.map(({ prefix, path }) => ({ prefix, provider: prefix ? gitProvider(path) : rootProvider(root) }));
 }
 
 /**
@@ -479,8 +491,11 @@ function workspaceProvider(root, repositories) {
   };
 }
 
-/** El control de versiones de la instalación de `root`. */
-export function scmFor(root) {
+/**
+ * El control de versiones de la instalación de `root`. `repositories` es su
+ * topología ya calculada (`installationRepositories`); sin ella, se calcula.
+ */
+export function scmFor(root, { repositories = null } = {}) {
   const key = String(root);
-  return workspaceProvider(key, repositoriesOf(key));
+  return workspaceProvider(key, repositoriesOf(key, repositories ?? installationRepositories(key)));
 }
