@@ -3,6 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveProject } from "#core/paths";
 import { sha256 } from "#core/json";
+import { porcelainEntries } from "#core/git";
 
 /**
  * El inventario de la instalación (X2, 18.0.0): lo que se prueba leyendo el
@@ -64,14 +65,14 @@ const inRepo = (repo, path) => (repo ? path.slice(repo.length + 1) : path);
 
 function repositoryState(root, repo) {
   const directory = repo ? join(root, repo) : root;
-  const status = gitIn(directory, ["status", "--porcelain=v1", "-b", "--untracked-files=normal"]);
+  const status = gitIn(directory, ["status", "--porcelain=v1", "-z", "-b", "--untracked-files=normal"]);
   const last = gitIn(directory, ["log", "-1", "--format=%H%x09%cI%x09%s"]);
-  const lines = (status ?? "").split("\n").filter(Boolean);
-  const branch = lines[0]?.startsWith("## ") ? lines.shift().slice(3) : null;
+  // Las rutas, enteras (G1, 1.0.24): con tildes o comillas y la nueva de un renombrado.
+  const { branch, entries } = porcelainEntries(status);
   const [hash, date, ...subject] = (last ?? "").split("\t");
   return { path: repo || ".", readable: status !== null, branch,
-    modified: lines.filter((line) => !line.startsWith("??")).map((line) => line.slice(3)),
-    untracked: lines.filter((line) => line.startsWith("??")).map((line) => line.slice(3)),
+    modified: entries.filter((entry) => entry.status !== "??").map((entry) => entry.path),
+    untracked: entries.filter((entry) => entry.status === "??").map((entry) => entry.path),
     last_commit: hash ? { hash, date, subject: subject.join("\t") } : null };
 }
 

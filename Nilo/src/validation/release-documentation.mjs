@@ -48,8 +48,9 @@ export async function verifyReleaseDocumentationForHead() {
   const base = previousReleaseTag();
   const repositoryRoot = git(["rev-parse", "--show-toplevel"]);
   const prefix = `${relative(repositoryRoot, root).replaceAll("\\", "/")}/`;
-  const changedPaths = git(["diff", "--name-only", base, "--", "."])
-    .split(/\r?\n/).filter(Boolean)
+  // Enteras (G1, 1.0.24): sin -z, git cita una ruta con tildes o comillas.
+  const changedPaths = git(["diff", "-z", "--name-only", base, "--", "."])
+    .split("\0").filter(Boolean)
     .map((path) => path.startsWith(prefix) ? path.slice(prefix.length) : path);
   const [releaseNotes, packageJson] = await Promise.all([
     readFile(resolve(root, RELEASE_NOTES), "utf8"),

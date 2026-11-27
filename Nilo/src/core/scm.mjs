@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { availableParallelism } from "node:os";
 import { projectTree } from "#core/project-boundary";
 import { scopedRead } from "#core/read-scope";
-import { blobAt, candidate, changedPaths, git, gitAsync, gitResult, hashWorkingFile, isAncestor, knownRepositoryRoot, workingTreePaths } from "#core/git";
+import { blobAt, candidate, changedPaths, git, gitAsync, gitPaths, gitResult, hashWorkingFile, isAncestor, knownRepositoryRoot, workingTreePaths } from "#core/git";
 import { assertSnapshotStore, commitSnapshot, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotDigest, snapshotFiles,
   snapshotEnvironment, snapshotLineage, storedContent, workingHash, workingManifest } from "#core/snapshot";
 
@@ -13,8 +13,6 @@ import { assertSnapshotStore, commitSnapshot, excludedFromSnapshot, headId, mani
  * operaciones al proveedor del proyecto. Los identificadores que devuelven
  * (`commit_sha`, `tree_sha`) son opacos: sólo se comparan y se pasan de vuelta.
  */
-
-const lines = (output) => (output ?? "").split(/\r?\n/).filter(Boolean).map((path) => path.replaceAll("\\", "/"));
 
 const repositories = new Set();
 
@@ -34,7 +32,7 @@ function requireRepository(root) {
 }
 
 function untrackedPaths(root) {
-  return lines(git(root, ["ls-files", "--others", "--exclude-standard"], { optional: true }));
+  return gitPaths(root, ["ls-files", "--others", "--exclude-standard"], { optional: true });
 }
 
 /**
@@ -70,7 +68,7 @@ function gitProvider(root, { known = false } = {}) {
      * revisión (un repositorio sin historia) todo lo que hay es nuevo.
      */
     changedSince: (revision) => {
-      const tracked = revision ? lines(git(root, ["diff", "--name-only", "--no-renames", revision], { optional: true })) : [];
+      const tracked = revision ? gitPaths(root, ["diff", "--name-only", "--no-renames", revision], { optional: true }) : [];
       return [...new Set([...tracked, ...untrackedPaths(root)])];
     },
     /**
@@ -80,7 +78,7 @@ function gitProvider(root, { known = false } = {}) {
      */
     untrackedPaths: () => untrackedPaths(root),
     /** Lo versionado (I1, 21.7.0): lo que el detector de material sensible revisa. Sin repositorio, nada. */
-    trackedPaths: () => lines(git(root, ["ls-files"], { optional: true })),
+    trackedPaths: () => gitPaths(root, ["ls-files"], { optional: true }),
     /**
      * Monta `revision` en `directory`, fuera del árbol de trabajo (S1, 20.1.0): un
      * worktree sin rama, que comparte objetos con el repositorio y no lo toca.
@@ -93,13 +91,13 @@ function gitProvider(root, { known = false } = {}) {
       git(root, ["worktree", "prune"], { optional: true });
     },
     /** Lo instalado que la revisión no guarda: lo que git ignora (dependencias, builds, `.env`), un directorio entero en una línea. */
-    environmentPaths: () => lines(git(root, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"], { optional: true }))
+    environmentPaths: () => gitPaths(root, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"], { optional: true })
       .map((path) => path.replace(/\/+$/, "")),
     /** El `--stat` de `paths` frente a `base`: lo trackeado y lo nuevo sin trackear. */
     diffStat: (base, paths) => {
       if (!paths.length) return "";
       const tracked = git(root, ["diff", "--stat", ...(base ? [base] : []), "--", ...paths], { optional: true }) ?? "";
-      const created = lines(git(root, ["ls-files", "--others", "--exclude-standard", "--", ...paths], { optional: true }))
+      const created = gitPaths(root, ["ls-files", "--others", "--exclude-standard", "--", ...paths], { optional: true })
         .map((path) => ` ${path} | nuevo`);
       return [tracked, ...created].filter(Boolean).join("\n");
     },
@@ -143,7 +141,7 @@ function gitProvider(root, { known = false } = {}) {
     /** Publica la rama en su upstream, o en el primer remoto. `{ pushed, applicable, error }`. */
     publish: (branch) => {
       const upstream = git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], { optional: true });
-      const remote = upstream ? null : lines(git(root, ["remote"], { optional: true }))[0];
+      const remote = upstream ? null : (git(root, ["remote"], { optional: true }) ?? "").split(/\r?\n/).filter(Boolean)[0];
       if (!upstream && !remote) return { pushed: false, applicable: true, error: "el repositorio no tiene remoto" };
       try { git(root, upstream ? ["push"] : ["push", "-u", remote, branch]); return { pushed: true, applicable: true, error: null }; }
       catch (error) { return { pushed: false, applicable: true, error: error.message }; }

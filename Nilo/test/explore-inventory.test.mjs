@@ -43,6 +43,7 @@ async function fixture(t) {
   git(api, "commit", "-q", "-m", "primera versión");
   await put(api, "server.js", "console.log('v2')\n");
   await put(api, "nuevo.js");
+  await put(api, "canción nueva.js");
   await put(api, ".env", SECRET);
   await put(api, ".env.bak", SECRET);
   await put(api, ".env.prev", "DATABASE_PASSWORD=otra-clave-distinta\n");
@@ -67,6 +68,8 @@ test("el inventario da cada repo bajo la raíz con su rama, lo modificado y lo n
   assert.match(api.branch, /^main/);
   assert.deepEqual(api.modified, ["server.js"]);
   assert.ok(api.untracked.includes("nuevo.js"));
+  // Las rutas llegan enteras (G1, 1.0.24): sin -z, git la daba citada y con escapes octales.
+  assert.ok(api.untracked.includes("canción nueva.js"), JSON.stringify(api.untracked));
   assert.equal(api.last_commit.subject, "primera versión");
   assert.match(api.last_commit.hash, /^[0-9a-f]{40}$/);
   assert.equal(web.last_commit.subject, "ignora codex");

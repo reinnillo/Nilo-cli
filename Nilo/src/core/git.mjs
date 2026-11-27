@@ -77,21 +77,56 @@ export function gitResult(root, args) {
   return { exit_code: result.status ?? 1, stdout: result.stdout ?? "", stderr: result.stderr || result.error?.message || "" };
 }
 
+/**
+ * Los campos de una salida `-z` de git (G1, 1.0.24). Sin `-z`, git cita una
+ * ruta con tildes, comillas, tabuladores o barras (`core.quotePath`, activo por
+ * defecto) y Nilo la tomaba literal: `src/a/canción.js` llegaba como
+ * `"src/a/canci\303\263n.js"` y ninguna reserva la cubría. Con `-z` cada ruta
+ * llega tal cual, con `/`, terminada en NUL.
+ */
+function nulFields(output) {
+  return (output ?? "").split("\0").filter(Boolean);
+}
+
+/** Una lista de rutas de git, enteras: `args` es el comando (`ls-files …`, `diff --name-only …`) sin `-z`. */
+export function gitPaths(root, args, { optional = false } = {}) {
+  return nulFields(git(root, [args[0], "-z", ...args.slice(1)], { optional }));
+}
+
+/**
+ * Las entradas de `git status --porcelain=v1 -z`: `{ status, path }`, con la
+ * ruta nueva de un renombrado o una copia (su origen viene detrás y no es del
+ * árbol), y la rama si se pidió con `-b`. El único lector de esa salida.
+ */
+export function porcelainEntries(output) {
+  const fields = nulFields(output);
+  const branch = fields[0]?.startsWith("## ") ? fields.shift().slice(3) : null;
+  const entries = [];
+  for (let index = 0; index < fields.length; index += 1) {
+    const status = fields[index].slice(0, 2);
+    entries.push({ status, path: fields[index].slice(3) });
+    if (/[RC]/.test(status)) index += 1;
+  }
+  return { branch, entries };
+}
+
 export function candidate(root, head = "HEAD") {
   const commit = git(root, ["rev-parse", "--verify", head]);
   const tree = git(root, ["rev-parse", `${commit}^{tree}`]);
   return { commit_sha: commit, tree_sha: tree };
 }
 
+/** `[{ status, path }]` entre dos revisiones; de un renombrado o una copia, la ruta nueva. */
 export function changedPaths(root, base, head = "HEAD") {
-  const output = git(root, ["diff", "--name-status", "--find-renames", base, head]);
-  if (!output) return [];
-  return output.split(/\r?\n/).map((line) => {
-    const parts = line.split("\t");
-    const status = parts[0];
-    const path = parts.at(-1).replaceAll("\\", "/");
-    return { status, path };
-  });
+  const fields = gitPaths(root, ["diff", "--name-status", "--find-renames", base, head]);
+  const changes = [];
+  for (let index = 0; index < fields.length; index += 1) {
+    const status = fields[index];
+    if (/^[RC]/.test(status)) index += 1;
+    index += 1;
+    changes.push({ status, path: fields[index] });
+  }
+  return changes;
 }
 
 export function isClean(root) {
@@ -107,17 +142,8 @@ export function isClean(root) {
  * asíncrono: los repos de una instalación se leen a la vez.
  */
 export async function workingTreePaths(root) {
-  const output = await gitAsync(root, ["status", "--porcelain=v1", "-z", "-uall"]);
-  // Cada entrada es `XY ruta`; la de un renombrado o una copia lleva detrás su origen, que no es del árbol.
-  const fields = output.split("\0");
-  const paths = [];
-  for (let index = 0; index < fields.length; index += 1) {
-    const entry = fields[index];
-    if (!entry) continue;
-    paths.push(entry.slice(3));
-    if (/[RC]/.test(entry.slice(0, 2))) index += 1;
-  }
-  return [...new Set(paths)];
+  const { entries } = porcelainEntries(await gitAsync(root, ["status", "--porcelain=v1", "-z", "-uall"]));
+  return [...new Set(entries.map((entry) => entry.path))];
 }
 
 /**
