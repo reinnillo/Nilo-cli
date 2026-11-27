@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { availableParallelism } from "node:os";
 import { projectTree } from "#core/project-boundary";
-import { blobAt, candidate, changedPaths, git, gitResult, hashWorkingFile, isAncestor, workingTreePaths } from "#core/git";
+import { blobAt, candidate, changedPaths, git, gitResult, hashWorkingFile, isAncestor, knownRepositoryRoot, workingTreePaths } from "#core/git";
 import { assertSnapshotStore, commitSnapshot, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotDigest, snapshotFiles,
   snapshotEnvironment, snapshotLineage, storedContent, workingHash, workingManifest } from "#core/snapshot";
 
@@ -35,7 +36,12 @@ function untrackedPaths(root) {
   return lines(git(root, ["ls-files", "--others", "--exclude-standard"], { optional: true }));
 }
 
-function gitProvider(root) {
+/**
+ * El proveedor git de `root`. `known`: es la raíz de un repo anidado que
+ * encontró la topología (N1, 1.0.24), y no se vuelve a verificar con git.
+ */
+function gitProvider(root, { known = false } = {}) {
+  if (known) { repositories.add(root); knownRepositoryRoot(root); }
   const strict = (operation) => (...args) => { requireRepository(root); return operation(...args); };
   return strictOperations(strict, {
     name: "git",
@@ -307,7 +313,16 @@ export function installationRepositories(root) {
 
 /** Los proveedores de la topología: el de la raíz, el que declara su configuración; los anidados, git. */
 function repositoriesOf(root, topology) {
-  return topology.map(({ prefix, path }) => ({ prefix, provider: prefix ? gitProvider(path) : rootProvider(root) }));
+  return topology.map(({ prefix, path }) => ({ prefix, provider: prefix ? gitProvider(path, { known: true }) : rootProvider(root) }));
+}
+
+/** `operation` sobre cada elemento, a la vez pero sin pasar de los procesadores que hay (N1, 1.0.24), y en su orden. */
+async function mapLimited(items, operation, limit = availableParallelism()) {
+  const results = new Array(items.length);
+  let next = 0;
+  const worker = async () => { while (next < items.length) { const index = next++; results[index] = await operation(items[index]); } };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }
 
 /**
@@ -424,11 +439,9 @@ function workspaceProvider(root, repositories) {
       const stat = repository.provider.diffStat(revisionOf(base, repository), local);
       return stat && repository.prefix ? `${repository.prefix}/:\n${stat}` : stat;
     }).filter(Boolean).join("\n"),
-    workingTreePaths: async () => {
-      const paths = [];
-      for (const repository of repositories) paths.push(...listed(repository, await repository.provider.workingTreePaths()));
-      return paths;
-    },
+    /** Cada repo en su proceso, varios a la vez con tope (N1, 1.0.24); en el orden de los repos. */
+    workingTreePaths: async () => (await mapLimited(repositories, (repository) => repository.provider.workingTreePaths()))
+      .flatMap((paths, index) => listed(repositories[index], paths)),
     hashWorkingFile: (path) => routed(path, (repository, local) => repository.provider.hashWorkingFile(local)),
     isAncestor: (ancestor, descendant) => {
       if (single) return own.provider.isAncestor(ancestor, descendant);

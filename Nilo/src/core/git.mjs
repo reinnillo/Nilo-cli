@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 
 const repositoryRoots = new Set();
 
@@ -29,6 +29,15 @@ function assertRepositoryRoot(root) {
       + `${toplevel}, haz de ${root} su propio repositorio (git init), o mídelo sin git con nilo scm:use none.`);
   }
   repositoryRoots.add(key);
+}
+
+/**
+ * Una raíz de repositorio que ya se sabe (N1, 1.0.24): un directorio con `.git`
+ * que encontró el recorrido de la topología es la raíz de su repo, así que no
+ * se lanza `rev-parse` para comprobarlo.
+ */
+export function knownRepositoryRoot(root) {
+  repositoryRoots.add(String(root));
 }
 
 export function git(root, args, { optional = false } = {}) {
@@ -74,18 +83,32 @@ export function isClean(root) {
 }
 
 /**
- * Rutas sucias del arbol, fichero a fichero.
- *
- * `git status --porcelain` colapsa un directorio nuevo entero en su prefijo
- * (`docs/`), y un prefijo no se puede contrastar contra un write-set ni
- * revertir. Las altas se toman de `ls-files --others`, que las enumera una a
- * una.
+ * Rutas sucias del arbol, fichero a fichero, en un solo proceso (N1, 1.0.24):
+ * lo trackeado que cambió (de un renombrado, la ruta nueva) y lo nuevo sin
+ * trackear. `-uall` enumera un directorio nuevo fichero a fichero en vez de
+ * colapsarlo en su prefijo (`docs/`), que no se puede contrastar contra un
+ * write-set ni revertir; un repo anidado sí sale como su directorio. Es
+ * asíncrono: los repos de una instalación se leen a la vez.
  */
-export function workingTreePaths(root) {
-  const untracked = (git(root, ["ls-files", "--others", "--exclude-standard"], { optional: true }) ?? "")
-    .split(/\r?\n/).filter(Boolean).map((path) => path.replaceAll("\\", "/"));
-  const tracked = dirtyPaths(root).filter((path) => !path.endsWith("/"));
-  return [...new Set([...tracked, ...untracked])];
+export async function workingTreePaths(root) {
+  assertRepositoryRoot(root);
+  const args = ["status", "--porcelain=v1", "-z", "-uall"];
+  const output = await new Promise((resolve, reject) => {
+    execFile("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+      if (error) reject(new Error(`git ${args.join(" ")} fallo: ${String(stderr ?? "").trim() || error.message}`));
+      else resolve(stdout);
+    });
+  });
+  // Cada entrada es `XY ruta`; la de un renombrado o una copia lleva detrás su origen, que no es del árbol.
+  const fields = output.split("\0");
+  const paths = [];
+  for (let index = 0; index < fields.length; index += 1) {
+    const entry = fields[index];
+    if (!entry) continue;
+    paths.push(entry.slice(3));
+    if (/[RC]/.test(entry.slice(0, 2))) index += 1;
+  }
+  return [...new Set(paths)];
 }
 
 /**
@@ -95,12 +118,6 @@ export function workingTreePaths(root) {
  */
 export function hashWorkingFile(root, path) {
   return git(root, ["hash-object", "--", path], { optional: true });
-}
-
-export function dirtyPaths(root) {
-  const output = git(root, ["status", "--porcelain"]);
-  if (!output) return [];
-  return output.split(/\r?\n/).map((line) => line.slice(3).replace(/^.* -> /, "").replaceAll("\\", "/"));
 }
 
 /**

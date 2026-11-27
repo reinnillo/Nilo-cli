@@ -59,7 +59,6 @@ test("un proyecto en un subdirectorio del repositorio falla cerrado en toda oper
   const operations = {
     git: () => git(project, ["status", "--porcelain"]),
     optional: () => git(project, ["status", "--porcelain"], { optional: true }),
-    workingTreePaths: () => workingTreePaths(project),
     changedPaths: () => changedPaths(project, base),
     hashWorkingFile: () => hashWorkingFile(project, "apps/x/index.css"),
     blobAt: () => blobAt(project, base, "apps/x/index.css"),
@@ -67,13 +66,15 @@ test("un proyecto en un subdirectorio del repositorio falla cerrado en toda oper
     reservedChanges: () => reservedChanges(project, reservation, base),
   };
   for (const [name, operation] of Object.entries(operations)) assert.throws(operation, NESTED, name);
+  // Lo sucio del árbol es una promesa (N1, 1.0.24): falla igual, al esperarla.
+  await assert.rejects(workingTreePaths(project), NESTED, "workingTreePaths");
 });
 
 test("el mismo proyecto como raíz de su repositorio mide sólo lo suyo", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "nilo-repository-root-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const { project, base } = await layout(parent, { ownRepository: true });
-  assert.deepEqual(workingTreePaths(project), ["apps/x/index.css"]);
+  assert.deepEqual(await workingTreePaths(project), ["apps/x/index.css"]);
   assert.deepEqual(changedPaths(project, base, "HEAD"), []);
   assert.equal(blobAt(project, base, "apps/x/index.css").toString(), "body {}\n");
   assert.equal(isAncestor(project, base, "HEAD"), true);
@@ -87,7 +88,7 @@ test("un worktree vinculado es la raíz de su propio árbol y sigue operando", a
   const { project, base } = await layout(parent, { ownRepository: true });
   const linked = join(parent, "linked");
   git(project, ["worktree", "add", "--detach", linked, base]);
-  assert.deepEqual(workingTreePaths(await realpath(linked)), []);
+  assert.deepEqual(await workingTreePaths(await realpath(linked)), []);
   assert.equal(isAncestor(await realpath(linked), base, "HEAD"), true);
 });
 

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { execFileSync } from "node:child_process";
+import childProcess, { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { join, sep } from "node:path";
@@ -65,6 +65,50 @@ test("installationRepositories da la raíz primero y cada repo anidado, también
   const { result, walks } = await walksOf(() => scmFor(root, { repositories }).repositories());
   assert.equal(walks, 0);
   assert.deepEqual(result.map((entry) => entry.path), [".", "app00", "app00/interno", "app01"]);
+});
+
+/** Los procesos de git que lanza `run`, por sus dos primeros argumentos. */
+async function gitProcessesOf(run) {
+  const methods = ["execFileSync", "spawnSync", "execFile", "spawn"];
+  const originals = Object.fromEntries(methods.map((name) => [name, childProcess[name]]));
+  const launched = [];
+  for (const name of methods) {
+    childProcess[name] = function counted(command, args, ...rest) {
+      if (command === "git") launched.push(args.slice(0, 2).join(" "));
+      return originals[name].call(this, command, args, ...rest);
+    };
+  }
+  syncBuiltinESMExports();
+  try { return { result: await run(), launched }; } finally { Object.assign(childProcess, originals); syncBuiltinESMExports(); }
+}
+
+test("N1: con 20 repos anidados, una decisión de next lanza un git por repo y ninguno verifica lo que la topología sabe", async (t) => {
+  const root = await raiz(t, 20);
+  await writeFile(join(root, "app07", "src", "nuevo.mjs"), "export const nuevo = 1;\n", "utf8");
+  const { result, launched } = await gitProcessesOf(() => nextAction({ project: root }));
+  assert.deepEqual(result.unowned?.paths, ["app07/src/nuevo.mjs"]);
+  assert.deepEqual(launched.filter((args) => args.startsWith("rev-parse")), [], "los repos de la topología son raíces conocidas");
+  assert.equal(launched.length, 21, `una lectura del estado por repo (20 y el de dentro de app00): ${launched.join(", ")}`);
+});
+
+test("N1: el conjunto sucio de un repo sale de un solo proceso y es el mismo en cada familia", async (t) => {
+  const root = await raiz(t, 1);
+  const app = join(root, "app00");
+  await writeFile(join(app, ".gitignore"), "*.log\n", "utf8");
+  for (const name of ["borrado", "renombrado", "modificado"]) await writeFile(join(app, "src", `${name}.mjs`), `${name}\n`, "utf8");
+  git(app, ["-c", "user.name=Base", "-c", "user.email=base@e.invalid", "add", "."]);
+  git(app, ["-c", "user.name=Base", "-c", "user.email=base@e.invalid", "commit", "-q", "-m", "familias"]);
+  await writeFile(join(app, "src", "modificado.mjs"), "otro\n", "utf8");
+  await rm(join(app, "src", "borrado.mjs"));
+  git(app, ["mv", "src/renombrado.mjs", "src/nuevo-nombre.mjs"]);
+  await mkdir(join(app, "nueva", "honda"), { recursive: true });
+  await writeFile(join(app, "nueva", "honda", "x.mjs"), "x\n", "utf8");
+  await writeFile(join(app, "ruido.log"), "ignorado\n", "utf8");
+  await writeFile(join(app, "interno", "src", "dentro.mjs"), "dentro\n", "utf8");
+  const { result, launched } = await gitProcessesOf(() => scmFor(root).workingTreePaths());
+  assert.deepEqual(result.sort(), ["app00/interno/src/dentro.mjs", "app00/nueva/honda/x.mjs", "app00/src/borrado.mjs",
+    "app00/src/modificado.mjs", "app00/src/nuevo-nombre.mjs"]);
+  assert.deepEqual(launched.filter((args) => !args.startsWith("rev-parse")), ["status --porcelain=v1", "status --porcelain=v1"], "un proceso por repo");
 });
 
 for (const count of [1, 5, 20]) {
