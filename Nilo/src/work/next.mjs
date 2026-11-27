@@ -1100,13 +1100,13 @@ const UNOWNED_LISTED = 10;
  * commit de un bloque lo va a llevar. Las reservas sólo se miden si hay algo
  * fuera de `.Nilo/`.
  */
-async function unownedChanges(root, { repositories }) {
+async function unownedChanges(root, { repositories, reservations }) {
   const scm = scmFor(root, { repositories });
   if (!scm.available()) return null;
   const paths = (await scm.workingTreePaths()).filter((path) => !path.startsWith(".Nilo/"));
   if (!paths.length) return null;
-  const reservations = await liveReservations(root);
-  const free = paths.filter((path) => !reservations.some((reservation) => reservationCovers(reservation, path))).sort();
+  const live = await reservations();
+  const free = paths.filter((path) => !live.some((reservation) => reservationCovers(reservation, path))).sort();
   return free.length ? { unowned: { total: free.length, paths: free.slice(0, UNOWNED_LISTED) } } : null;
 }
 
@@ -1252,6 +1252,9 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
 
   // Los repos de la instalación, una vez por decisión (R1, 1.0.24): los leen los bloqueos de identidad y lo sin dueño.
   const repositories = installationRepositories(root);
+  // Las reservas vivas, una vez por decisión y con las units ya leídas: las leen el lote y lo sin dueño (1.0.24).
+  let live = null;
+  const reservations = () => (live ??= liveReservations(root, items));
   const { blockers } = await blockersFor(root, { repositories });
   for (const [unit, problem] of outsideWrites) {
     blockers.push({ code: "UNIT-WRITES-OUTSIDE-PROJECT", unit, detail: outsideWriteRetention(unit, problem),
@@ -1294,7 +1297,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   // El lote es de la initiative de la primera candidata (L4): la del foco si lo hay.
   const head = candidates[0] ?? startable.find(inFocus) ?? startable[0] ?? null;
   const launch = head ? await launchPayload(root, { initiative: initiativeOf.get(head.id) ?? (await getWorkItem(root, head.id)).initiative_id,
-    items, order, initiativeOf, claims, holds, phases, outside: outsideWrites, external, agents, capacity }) : null;
+    items, order, initiativeOf, claims, holds, phases, outside: outsideWrites, external, agents, capacity, reservations: await reservations() }) : null;
   // El paso del orchestrator (S1, 9.0.0): el primero sin `actor` de las candidatas.
   // Lo que el lote deja esperando no da paso (su claim fallaría), y lo que está
   // con un subagente sólo es el paso si no queda nada del orchestrator: entonces
@@ -1376,7 +1379,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     open_units: open.length, blocked_dependencies: Object.fromEntries(blockedDependencies),
     ...(waitingParts.size ? { shared_parts: sharedParts(waitingParts) } : {}),
     ...await inFlight(root, open, { claims, agents, initiativeOf, blockStates: blocks.blockOfUnit }),
-    ...(await unownedChanges(root, { repositories }) ?? {}),
+    ...(await unownedChanges(root, { repositories, reservations }) ?? {}),
     ...(gates.pending ? { human_gate: { pending: gates.pending, initiatives: gates.initiatives.map((entry) => entry.initiative_id),
       command: "nilo human-gate:list", guide: "human-gate" } } : {}),
     ...(restructure.length ? { restructure } : {}),

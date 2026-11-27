@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { readFile } from "node:fs/promises";
+import { access, readdir, readFile } from "node:fs/promises";
 
 /**
  * El ámbito de lectura de una operación (N2, 1.0.24). Una decisión de `next`
@@ -39,6 +39,22 @@ export function scopedRead(key, read) {
 export function scopedText(path) {
   return scopedRead(`text:${path}`, () => readFile(path, "utf8")
     .catch((error) => (error?.code === "ENOENT" ? null : Promise.reject(error))));
+}
+
+/** Lo ya leído para `key` en el ámbito, sin leerlo si no está: undefined fuera de un ámbito o si nadie lo leyó. */
+export function scopedPeek(key) {
+  return scope.getStore()?.get(key);
+}
+
+/** Si `path` existe; dentro de un ámbito se pregunta una vez. */
+export function scopedExists(path) {
+  return scopedRead(`exists:${path}`, () => access(path).then(() => true, () => false));
+}
+
+/** Las entradas de `directory` (`Dirent`), o ninguna si no existe; dentro de un ámbito se lista una vez. */
+export function scopedList(directory) {
+  return scopedRead(`list:${directory}`, () => readdir(directory, { withFileTypes: true })
+    .catch((error) => (error?.code === "ENOENT" ? [] : Promise.reject(error))));
 }
 
 /** Lo que se escribe en `path` deja de valer lo leído antes en el ámbito. */

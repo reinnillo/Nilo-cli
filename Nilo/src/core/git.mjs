@@ -1,4 +1,5 @@
 import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { scopedPeek, scopedRead } from "#core/read-scope";
 
 const repositoryRoots = new Set();
 
@@ -142,8 +143,47 @@ export function isClean(root) {
  * asíncrono: los repos de una instalación se leen a la vez.
  */
 export async function workingTreePaths(root) {
-  const { entries } = porcelainEntries(await gitAsync(root, ["status", "--porcelain=v1", "-z", "-uall"]));
-  return [...new Set(entries.map((entry) => entry.path))];
+  return [...(await repositoryStatus(root)).paths];
+}
+
+/** Antes de la ruta de una entrada de `status --porcelain=v2`, tantos campos separados por espacio. */
+const V2_FIELDS = { 1: 8, 2: 9, u: 10, "?": 1 };
+
+/**
+ * El estado de un repo en un proceso (N5, 1.0.24): `{ head, paths }`, lo sucio
+ * fichero a fichero y la revisión de HEAD (`# branch.oid`; null sin historia).
+ * En un ámbito de lectura se lee una vez por repo, y `headOf` toma de ahí la
+ * cabeza: el hook Stop decidía con un `git status` por repo y medía su progreso
+ * con otro proceso por repo, y en Windows crear un proceso bloquea.
+ */
+function repositoryStatus(root) {
+  return scopedRead(`status:${root}`, async () => {
+    const fields = nulFields(await gitAsync(root, ["status", "--porcelain=v2", "--branch", "-z", "-uall"]));
+    let head = null;
+    const paths = [];
+    for (let index = 0; index < fields.length; index += 1) {
+      const field = fields[index];
+      if (field.startsWith("# branch.oid ")) head = field.slice("# branch.oid ".length) === "(initial)" ? null : field.slice("# branch.oid ".length);
+      const count = V2_FIELDS[field[0]];
+      if (!count || field.startsWith("# ")) continue;
+      let at = 0;
+      for (let seen = 0; seen < count; seen += 1) at = field.indexOf(" ", at) + 1;
+      paths.push(field.slice(at));
+      // Un renombrado o una copia lleva detrás su origen, que no es del árbol.
+      if (field[0] === "2") index += 1;
+    }
+    return { head, paths: [...new Set(paths)] };
+  });
+}
+
+/**
+ * La revisión de HEAD, o null sin historia ni repositorio. Si el estado del repo
+ * ya se leyó en el ámbito de la operación, de ahí; si no, `rev-parse`.
+ */
+export async function headOf(root) {
+  const known = await scopedPeek(`status:${root}`)?.catch(() => null);
+  if (known) return known.head;
+  return (await gitAsync(root, ["rev-parse", "--verify", "--quiet", "HEAD"], { optional: true })) || null;
 }
 
 /**

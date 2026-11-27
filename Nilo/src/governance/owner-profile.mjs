@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { scopedText } from "#core/read-scope";
 
 /**
  * Perfil del propietario: quién es y qué cuentas Git usa (M5, 17.0.0: sólo eso;
@@ -172,8 +173,9 @@ function isEmptyFrontmatter(frontmatter) {
 }
 
 async function readLock(scope, root) {
-  const path = lockPath(scope, root);
-  return (await exists(path)) ? readJson(path).catch(() => null) : null;
+  const text = await scopedText(lockPath(scope, root));
+  if (text === null) return null;
+  try { return JSON.parse(text); } catch { return null; }
 }
 
 /**
@@ -185,8 +187,10 @@ async function readLock(scope, root) {
  */
 export async function readProfileLevel(scope, root) {
   const path = scope === "user" ? userProfilePath() : projectProfilePath(root);
-  if (!(await exists(path))) return { scope, path, exists: false, state: "absent", frontmatter: {}, prose: "", sha256: null };
-  const parsed = parseOwnerProfile(await readFile(path, "utf8"));
+  // En un ámbito de lectura (1.0.24) se lee una vez: una decisión carga el perfil una vez por repo.
+  const text = await scopedText(path);
+  if (text === null) return { scope, path, exists: false, state: "absent", frontmatter: {}, prose: "", sha256: null };
+  const parsed = parseOwnerProfile(text);
   const hash = frontmatterHash(parsed.frontmatter);
   const lock = await readLock(scope, root);
   const recorded = lock?.frontmatter_sha256 ?? null;

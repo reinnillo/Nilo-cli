@@ -1,5 +1,5 @@
 import { existsSync, readdirSync } from "node:fs";
-import { access } from "node:fs/promises";
+import { scopedExists } from "#core/read-scope";
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 
 /**
@@ -112,7 +112,8 @@ async function nestedInstallationOf(root, path) {
   const wildcard = segments.findIndex((segment) => /[*?[!{]/.test(segment));
   let directory = resolve(base, ...(wildcard < 0 ? segments : segments.slice(0, wildcard)));
   while (directory !== base && !leavesParent(relative(base, directory))) {
-    if (await access(join(directory, INSTALLATION_MARKER)).then(() => true, () => false)) return directory;
+    // En un ámbito de lectura (1.0.24) cada marcador se pregunta una vez: una decisión mira las rutas de cada unit.
+    if (await scopedExists(join(directory, INSTALLATION_MARKER))) return directory;
     directory = dirname(directory);
   }
   return null;

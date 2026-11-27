@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { availableParallelism } from "node:os";
 import { projectTree } from "#core/project-boundary";
 import { scopedRead } from "#core/read-scope";
-import { blobAt, candidate, changedPaths, git, gitAsync, gitPaths, gitResult, hashWorkingFile, isAncestor, knownRepositoryRoot, workingTreePaths } from "#core/git";
+import { blobAt, candidate, changedPaths, git, gitPaths, gitResult, headOf, hashWorkingFile, isAncestor, knownRepositoryRoot, workingTreePaths } from "#core/git";
 import { assertSnapshotStore, commitSnapshot, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotDigest, snapshotFiles,
   snapshotEnvironment, snapshotLineage, storedContent, workingHash, workingManifest } from "#core/snapshot";
 
@@ -50,7 +50,7 @@ function gitProvider(root, { known = false } = {}) {
     /** ¿Hay un repositorio en el que medir? Lo único que se puede preguntar sin él, con `headId` y `log`. */
     available: () => git(root, ["rev-parse", "--is-inside-work-tree"], { optional: true }) === "true",
     /** La revisión de HEAD, o null si no hay ninguna (sin historia o sin repositorio). */
-    headId: async () => (await gitAsync(root, ["rev-parse", "--verify", "--quiet", "HEAD"], { optional: true })) || null,
+    headId: () => headOf(root),
     /**
      * ¿Un repositorio iniciado y sin ninguna revisión (#96)? Su HEAD no apunta a
      * nada que montar. Sin repositorio no lo es: `headId` también da null, pero

@@ -127,7 +127,7 @@ test("N1: el conjunto sucio de un repo sale de un solo proceso y es el mismo en 
   const { result, launched } = await gitProcessesOf(() => scmFor(root).workingTreePaths());
   assert.deepEqual(result.sort(), ["app00/interno/src/dentro.mjs", "app00/nueva/honda/x.mjs", "app00/src/borrado.mjs",
     "app00/src/modificado.mjs", "app00/src/nuevo-nombre.mjs"]);
-  assert.deepEqual(launched.filter((args) => !args.startsWith("rev-parse")), ["status --porcelain=v1", "status --porcelain=v1"], "un proceso por repo");
+  assert.deepEqual(launched.filter((args) => !args.startsWith("rev-parse")), ["status --porcelain=v2", "status --porcelain=v2"], "un proceso por repo");
 });
 
 test("N3: el hook Stop decide y mide su progreso recorriendo la topología una vez", async (t) => {
@@ -136,6 +136,13 @@ test("N3: el hook Stop decide y mide su progreso recorriendo la topología una v
   const { result, walks } = await walksOf(() => autonomyHook({ project: root, input: { hook_event_name: "Stop", session_id: "sesion-topologia" } }), "app-000");
   assert.equal(result.decision, "block", "el hook siguió hasta medir el progreso (progressKey)");
   assert.equal(walks, 1, `la topología se recorrió ${walks} veces`);
+});
+
+test("N5: el hook Stop decide y mide su progreso con un proceso de git por repo", async (t) => {
+  const root = await proyectoGrande(t, { units: 2, repos: 5 });
+  const { result, launched } = await gitProcessesOf(() => autonomyHook({ project: root, input: { hook_event_name: "Stop", session_id: "sesion-procesos" } }));
+  assert.equal(result.decision, "block", "el hook siguió hasta medir el progreso (progressKey)");
+  assert.deepEqual(launched, Array(5).fill("status --porcelain=v2"), "el estado de cada repo trae su cabeza: ningún rev-parse");
 });
 
 for (const count of [1, 5, 20]) {

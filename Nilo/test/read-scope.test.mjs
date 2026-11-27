@@ -70,7 +70,7 @@ test("N2: una decisión de next con 20 units en curso lee cada árbol, cada unit
   const reads = new Map();
   fsPromises.readFile = function counted(path, ...rest) {
     const key = String(path);
-    if (/initiative\.json$|[\\/]units[\\/]|[\\/]code-runs[\\/]/.test(key)) reads.set(key, (reads.get(key) ?? 0) + 1);
+    if (/initiative\.json$|[\\/]units[\\/]|[\\/]code-runs[\\/]|[\\/]reservations[\\/]|OWNER\.md$/.test(key)) reads.set(key, (reads.get(key) ?? 0) + 1);
     return original.call(this, path, ...rest);
   };
   syncBuiltinESMExports();

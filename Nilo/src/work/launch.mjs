@@ -28,7 +28,7 @@ import { blockSiblings } from "#work/blocks";
  * fuera de su repo (`id → problema`, G1 11.0.0), que esperan al planner, y `external`
  * las que esperan lo que necesitan de otro proveedor (`externalNeedStep`, W2 21.3.0).
  */
-export async function launchBatch(root, { initiative, items, order, initiativeOf, claims = [], holds = new Map(), phases, outside = new Map(), external = new Map() }) {
+export async function launchBatch(root, { initiative, items, order, initiativeOf, claims = [], holds = new Map(), phases, outside = new Map(), external = new Map(), reservations: known = null }) {
   if (!initiative) return null;
   const rank = (item) => order.get(item.id) ?? Infinity;
   const own = items.filter((item) => initiativeOf.get(item.id) === initiative && isOpenStatus(item.status) && order.has(item.id))
@@ -41,7 +41,8 @@ export async function launchBatch(root, { initiative, items, order, initiativeOf
 
   const dependency = dependencyResolver(root, { units: items });
   const claimed = new Set(claims.filter((claim) => !claim.expired).map((claim) => claim.work_item_id));
-  const reservations = await liveReservations(root);
+  // Las reservas vivas, si quien llama ya las leyó (la decisión de `next`).
+  const reservations = known ?? await liveReservations(root);
   const siblings = blockSiblings(root);
   const units = [];
   const waiting = [];
