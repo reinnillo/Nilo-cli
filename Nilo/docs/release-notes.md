@@ -1,5 +1,27 @@
 # Notas de release
 
+## 1.0.24
+
+`nilo next` vuelve a caber en su presupuesto en proyectos grandes: con muchos repos anidados, con muchas units en
+curso y con las dos cosas a la vez. Las rutas con tildes o comillas llegan enteras.
+
+- **Muchos repos anidados ya no agotan el hook.** Con una raíz sin git y 20 repos dentro, `next` tardaba unos 10 s:
+  cada repo recorría el árbol entero y lanzaba cuatro procesos de git, uno detrás de otro. Ahora el árbol se recorre
+  una vez por decisión, cada repo cuesta un solo `git status`, y los repos se leen a la vez, sin pasar del número de
+  procesadores de la máquina. Ese proyecto baja de 8,6 s a 1,5 s.
+- **Muchas units, menos lecturas.** Con 200 units en curso, una decisión leía varias veces el árbol, el documento y
+  el run de cada unit: más de 9.000 operaciones de fichero. Ahora cada uno se lee una vez por decisión, y `next`
+  baja de 7 s a 3,5 s.
+- **Los hooks de cada mensaje y de cada fin de turno esperan menos.** Al medir el progreso, el hook Stop pedía la
+  cabeza de cada repo con un proceso por repo, en serie. Ahora la saca del mismo `git status` que ya leyó la
+  decisión: con 200 units y 50 repos, Stop baja de 8,4 s a 4,4 s.
+- **Rutas enteras.** Un fichero como `src/a/canción.js` salía en `next` como `"src/a/canci\303\263n.js"` y ninguna
+  reserva lo cubría. Toda lista de rutas que Nilo lee de git llega ahora tal cual, con tildes, eñes, espacios,
+  comillas o renombrados: en lo sin dueño, en la medida de una entrega, al congelar y en la exploración.
+- **El presupuesto se mide por cada eje que cuesta.** La prueba del presupuesto mide `next` y el hook Stop con 200
+  units, con 50 repos anidados y con los dos juntos, y exige la mitad del presupuesto, para dejar margen a una
+  máquina cargada.
+
 ## 1.0.23
 
 Lo que tu proyecto ya dejó escrito sobre su arquitectura cuenta: cuando Nilo te propone una, cuando la adopta y
