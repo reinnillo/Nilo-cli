@@ -37,7 +37,7 @@ export async function publishHubContract({ project = ".", id, document, env = pr
   const root = await resolveProject(project);
   assertString(id, "--id", { pattern: UPPER_ID });
   assertObject(document, "el documento del contrato (--from)");
-  const revision = scmFor(root).headId();
+  const revision = await scmFor(root).headId();
   if (!revision) throw contractError("HUB-CONTRACT-REVISION", `${root} no tiene ninguna revisión que anclar: commitea antes de publicar su contrato`);
   const { project_id: projectId } = await projectIdentity(root);
   const { machine_id: machine } = await machineIdentity(env);

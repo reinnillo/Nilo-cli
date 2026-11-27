@@ -38,7 +38,7 @@ for (const provider of ["git", "none"]) {
     const scm = scmFor(root);
     assert.equal(scm.name, provider);
     assert.equal(scm.available(), true);
-    const base = scm.headId();
+    const base = await scm.headId();
     assert.ok(base);
     assert.deepEqual(await scm.workingTreePaths(), []);
 
@@ -57,7 +57,7 @@ for (const provider of ["git", "none"]) {
 
     const first = await scm.commitPaths(["a.txt", "c.txt"], ["feat: primero", "cuerpo"]);
     assert.equal(first.exit_code, 0);
-    assert.equal(scm.headId(), first.sha);
+    assert.equal(await scm.headId(), first.sha);
     // Lo que no se congeló sigue sin congelar.
     assert.deepEqual(await scm.workingTreePaths(), ["dir/b.txt"]);
     assert.deepEqual(scm.changedPaths(base, "HEAD").map(({ status, path }) => [status[0], path]), [["M", "a.txt"], ["A", "c.txt"]]);
@@ -137,7 +137,7 @@ test("none: una revisión es HEAD, un id o un prefijo único; lo demás se dice"
   await write(root, "a.txt", "a\n");
   const scm = scmFor(root);
   // Sin base todavía: como un repositorio sin historia.
-  assert.equal(scm.headId(), null);
+  assert.equal(await scm.headId(), null);
   assert.deepEqual(await scm.workingTreePaths(), ["a.txt"]);
   assert.throws(() => scm.candidate(), /SCM-REVISION-UNKNOWN: HEAD no es una instantánea .*nilo scm:use none la crea/);
   const base = await createBaseSnapshot(root);

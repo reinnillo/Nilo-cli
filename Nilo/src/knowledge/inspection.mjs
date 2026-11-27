@@ -300,7 +300,7 @@ export async function runInspection({ project = ".", env = process.env, now = ()
   const root = await resolveProject(project);
   await assertInspectionAllowed(root, env, "nilo inspect");
   const startedAt = now();
-  const head = (() => { try { return scmFor(root).headId(); } catch { return null; } })();
+  const head = await (async () => { try { return await scmFor(root).headId(); } catch { return null; } })();
   const inspection = await writeInspection(root, { build: (runs) => ({ id: nextInspectionId(runs), layer: "checks", started_at: startedAt.toISOString(), head,
     unattended: env?.[UNATTENDED_ENV] ?? null, finished_at: null }) });
   const results = [];

@@ -63,11 +63,11 @@ test("un proyecto en un subdirectorio del repositorio falla cerrado en toda oper
     hashWorkingFile: () => hashWorkingFile(project, "apps/x/index.css"),
     blobAt: () => blobAt(project, base, "apps/x/index.css"),
     isAncestor: () => isAncestor(project, base, "HEAD"),
-    reservedChanges: () => reservedChanges(project, reservation, base),
   };
   for (const [name, operation] of Object.entries(operations)) assert.throws(operation, NESTED, name);
   // Lo sucio del árbol es una promesa (N1, 1.0.24): falla igual, al esperarla.
   await assert.rejects(workingTreePaths(project), NESTED, "workingTreePaths");
+  await assert.rejects(reservedChanges(project, reservation, base), NESTED, "reservedChanges");
 });
 
 test("el mismo proyecto como raíz de su repositorio mide sólo lo suyo", async (t) => {
@@ -79,7 +79,7 @@ test("el mismo proyecto como raíz de su repositorio mide sólo lo suyo", async 
   assert.equal(blobAt(project, base, "apps/x/index.css").toString(), "body {}\n");
   assert.equal(isAncestor(project, base, "HEAD"), true);
   const reservation = { patterns: ["apps/**"] };
-  assert.deepEqual(reservedChanges(project, reservation, base).paths, ["apps/x/index.css"]);
+  assert.deepEqual((await reservedChanges(project, reservation, base)).paths, ["apps/x/index.css"]);
 });
 
 test("un worktree vinculado es la raíz de su propio árbol y sigue operando", async (t) => {

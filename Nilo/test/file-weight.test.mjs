@@ -70,7 +70,7 @@ test("deliveryWeight mide en el repo anidado que contiene la ruta", async (t) =>
   await writeFile(join(root, ".gitignore"), "web/\n");
   git("add", "-A"); git("commit", "-q", "-m", "raíz");
   const { scmFor } = await import("#core/scm");
-  const base = scmFor(root).headId();
+  const base = await scmFor(root).headId();
   await writeFile(join(nested, "src", "App.jsx"), lines(26));
   assert.deepEqual(deliveryWeight(root, base, ["web/src/App.jsx"]).files,
     [{ path: "web/src/App.jsx", status: "changed", lines_before: 20, lines_after: 26 }]);

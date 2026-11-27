@@ -532,7 +532,7 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
     await freezeBriefReads(root, document);
     // Desde dónde se mide el candidato: la entrega se mide contra base..HEAD y
     // una entrega sobre el árbol no recuerda de qué commit partió.
-    document.base_commit = scmFor(root).headId();
+    document.base_commit = await scmFor(root).headId();
     // Y lo que git no guarda: lo que la reserva ya tenía sin trackear (R3, 20.1.0).
     document.untracked_base = untrackedBaseline(root, await unitReservation(root, validated.id, validated.scope.write_paths));
     events.push(logEvent(document, { event: "start" }));
@@ -925,7 +925,7 @@ async function freezeBriefReads(root, document) {
 async function measureDelivery(root, document, scope, inputPaths = []) {
   const excluded = cliInputPaths(inputPaths);
   const reservation = await unitReservation(root, document.unit_id, scope.write_paths);
-  const changes = reservedChanges(root, reservation, candidateBase(document), { excluded, untrackedBase: candidateUntrackedBase(document) });
+  const changes = await reservedChanges(root, reservation, candidateBase(document), { excluded, untrackedBase: candidateUntrackedBase(document) });
   // Todo commiteado: la entrega es un rango y su identidad, la del commit.
   const committed = changes.paths.length > 0 && !changes.uncommitted.length && changes.head !== changes.base;
   const measured = deliveryWeight(root, changes.base, changes.paths);

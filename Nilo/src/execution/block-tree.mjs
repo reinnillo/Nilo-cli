@@ -27,7 +27,7 @@ async function blockChanges(root, units) {
   const paths = new Set();
   for (const { unit, run } of units) {
     const reservation = await unitReservation(root, unit, candidateWritePaths(run));
-    for (const path of reservedChanges(root, reservation).paths) paths.add(path);
+    for (const path of (await reservedChanges(root, reservation)).paths) paths.add(path);
   }
   return [...paths].sort();
 }

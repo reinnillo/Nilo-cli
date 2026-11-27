@@ -846,7 +846,7 @@ test("sin git, con el bloque en PASS Nilo congela una instantánea por unit con 
   const { root, units } = await bloque(t, "sin-git-bloque", { scm: "none" });
   const scm = scmFor(root);
   assert.equal(scm.name, "none");
-  const base = scm.headId();
+  const base = await scm.headId();
   for (const unit of units) {
     const entregado = await entregar(root, unit, units);
     assert.deepEqual(entregado.developer?.diff?.changed_paths ?? (await readCodeRun(root, unit)).rounds.at(-1).developer.diff.changed_paths,
@@ -869,7 +869,7 @@ test("sin git, con el bloque en PASS Nilo congela una instantánea por unit con 
     assert.equal(item.status, "DONE", `${unit} se cierra con el PASS del bloque`);
   }
   assert.deepEqual(await scm.workingTreePaths(), ["NOTAS.md"], "lo ajeno sigue sin congelar");
-  assert.deepEqual(scm.changedPaths(base, scm.headId()).map((change) => change.path).sort(), RUTAS, "las instantáneas se miden entre sí, como los commits");
+  assert.deepEqual(scm.changedPaths(base, await scm.headId()).map((change) => change.path).sort(), RUTAS, "las instantáneas se miden entre sí, como los commits");
 });
 
 test("sin git, un DIRECT-CANDIDATE se ancla a la instantánea, el PASS del bloque lo resuelve y su evidencia se verifica", async (t) => {
@@ -884,7 +884,7 @@ test("sin git, un DIRECT-CANDIDATE se ancla a la instantánea, el PASS del bloqu
   assert.equal(aprobado.verdict, "PASS", JSON.stringify(aprobado.findings));
   const resuelto = await estadoDe(root, b);
   assert.equal(resuelto.status, "RESOLVED");
-  assert.equal(resuelto.resolution.candidate.commit_sha, scmFor(root).headId());
+  assert.equal(resuelto.resolution.candidate.commit_sha, await scmFor(root).headId());
   assert.equal(scmFor(root).isAncestor(aprobado.commits[b].sha, "HEAD"), true);
   assert.equal((await getWorkItem(root, b)).item.status, "DONE");
   const verificado = await verifyFindings(root, b);

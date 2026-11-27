@@ -340,11 +340,11 @@ export async function writeDecision(root, relativePath, { agentId = null, record
  * `uncommitted` es la parte que sigue sin commitear. Lo de `.Nilo/` es estado
  * del arnés, no candidato, y `excluded` son los documentos que la CLI leyó.
  */
-export function reservedChanges(root, reservation, base = null, { excluded = [], untrackedBase = {} } = {}) {
+export async function reservedChanges(root, reservation, base = null, { excluded = [], untrackedBase = {} } = {}) {
   const skip = new Set(excluded);
   const own = (path) => !path.startsWith(".Nilo/") && !skip.has(path) && reservationCovers(reservation, path);
   const scm = scmFor(root);
-  const head = scm.headId();
+  const head = await scm.headId();
   // Lo que ya estaba sin trackear al abrir el run y sigue igual no es de la entrega (R3, 20.1.0).
   const current = new Map(Object.keys(untrackedBase).map((path) => [path, scm.hashWorkingFile(path)]));
   const changed = (path) => !current.has(path) || current.get(path) !== untrackedBase[path];

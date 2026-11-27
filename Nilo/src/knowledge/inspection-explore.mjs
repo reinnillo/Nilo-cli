@@ -25,7 +25,7 @@ const PATHS_LISTED = 80;
 /** Lo que no es contenido del proyecto: el estado de Nilo y de los agentes cambia en cada sesión. */
 const NOT_CONTENT = /^(?:\.Nilo|\.claude|\.codex|\.agents)(?:\/|$)/;
 
-const headOf = (root) => { try { return scmFor(root).headId(); } catch { return null; } };
+const headOf = async (root) => { try { return await scmFor(root).headId(); } catch { return null; } };
 
 /**
  * El alcance de la próxima pasada con modelo: lo commiteado desde la línea
@@ -34,7 +34,7 @@ const headOf = (root) => { try { return scmFor(root).headId(); } catch { return 
  */
 export async function inspectionScope(root) {
   const baseline = await inspectionBaseline(root);
-  const head = headOf(root);
+  const head = await headOf(root);
   let paths = [];
   // Lo commiteado entre la línea base y HEAD: lo que el árbol tiene sin commitear (ficheros locales, trabajo a medias
   // del propietario) no es lo que se revisó ni lo que se entrega, y repetiría la pasada cada día.

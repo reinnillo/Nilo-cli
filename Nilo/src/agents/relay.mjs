@@ -27,7 +27,7 @@ import { autonomyWindow } from "#autonomy/window";
 /** Foto del estado para saber qué cambió: HEAD y el estado de cada unit. */
 export async function stateSnapshot(root) {
   const items = await listWorkItems(root);
-  return { at: new Date().toISOString(), head: scmFor(root).headId(),
+  return { at: new Date().toISOString(), head: await scmFor(root).headId(),
     units: Object.fromEntries(items.map((item) => [item.id, item.status])) };
 }
 
@@ -65,11 +65,11 @@ export const MAX_BLOCKS_WITHOUT_PROGRESS = 2;
  * del code run, el paso de `next` y HEAD—, no el reloj ni el porcentaje de
  * contexto, que cambian solos en cada turno.
  */
-function progressKey(root, payload) {
+async function progressKey(root, payload) {
   const active = payload.active ?? {};
   return sha256({ unit: active.unit_id ?? null, status: active.status ?? null, run: active.code_run?.state ?? null,
     round: active.code_run?.round ?? null, command: payload.next?.command ?? null,
-    head: scmFor(root).headId() });
+    head: await scmFor(root).headId() });
 }
 
 /**
@@ -80,7 +80,7 @@ function progressKey(root, payload) {
 async function continueSession(root, input, payload) {
   const path = relayPaths(root).progress(input.session_id);
   const previous = (await exists(path)) ? await readJson(path).catch(() => null) : null;
-  const key = progressKey(root, payload);
+  const key = await progressKey(root, payload);
   const unchanged = previous?.key === key ? (previous.unchanged ?? 0) + 1 : 0;
   await writeJsonAtomic(path, { key, unchanged, at: new Date().toISOString() });
   if (unchanged >= MAX_BLOCKS_WITHOUT_PROGRESS) return {};

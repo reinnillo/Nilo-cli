@@ -51,7 +51,7 @@ function gitProvider(root, { known = false } = {}) {
     /** ¿Hay un repositorio en el que medir? Lo único que se puede preguntar sin él, con `headId` y `log`. */
     available: () => git(root, ["rev-parse", "--is-inside-work-tree"], { optional: true }) === "true",
     /** La revisión de HEAD, o null si no hay ninguna (sin historia o sin repositorio). */
-    headId: () => git(root, ["rev-parse", "--verify", "--quiet", "HEAD"], { optional: true }) || null,
+    headId: async () => git(root, ["rev-parse", "--verify", "--quiet", "HEAD"], { optional: true }) || null,
     /**
      * ¿Un repositorio iniciado y sin ninguna revisión (#96)? Su HEAD no apunta a
      * nada que montar. Sin repositorio no lo es: `headId` también da null, pero
@@ -185,7 +185,7 @@ function noneProvider(root) {
     /** Antes de montar, medir un candidato o congelar: `HEAD` y las instantáneas son lo que escribió la CLI (I2, 21.1.0). */
     verify: () => assertSnapshotStore(root),
     available: () => true,
-    headId: () => headId(root),
+    headId: async () => headId(root),
     /** Sin instantánea base no hay «repo sin historia»: montar o medir falla diciendo cómo crearla. */
     unborn: () => false,
     candidate: (revision = "HEAD") => {
@@ -399,7 +399,11 @@ function workspaceProvider(root, repositories) {
     repositoryOf: (path) => label(repositoryOf(path)),
     available: () => own.provider.available(),
     verify: async () => { for (const { provider } of repositories) await provider.verify(); },
-    headId: () => compose(repositories.map(({ provider }) => provider.headId())),
+    headId: async () => {
+      const ids = [];
+      for (const { provider } of repositories) ids.push(await provider.headId());
+      return compose(ids);
+    },
     candidate: (revision = "HEAD") => {
       if (single) return own.provider.candidate(revision);
       const parts = repositories.map((repository) => {

@@ -72,7 +72,7 @@ test("con git y la raíz sin repositorio, todo lo que mide, compara o congela fa
   await assert.rejects(scm.workingTreePaths(), missing, "workingTreePaths");
   // Lo único que se pregunta sin repositorio: si lo hay, y qué hay en HEAD.
   assert.equal(scm.available(), false);
-  assert.equal(scm.headId(), null);
+  assert.equal(await scm.headId(), null);
   assert.deepEqual(scm.untrackedPaths(), [], "sin base no hay nada sin trackear que proteger (R3, 20.1.0)");
   assert.deepEqual(scm.log("a", "b"), []);
 });
@@ -84,7 +84,7 @@ test("con git y repositorio, el proveedor mide lo de siempre", async (t) => {
   run(root, ["add", "a.txt"]); run(root, ["commit", "-q", "-m", "base"]);
   const scm = scmFor(root);
   assert.equal(scm.available(), true);
-  assert.equal(scm.headId(), run(root, ["rev-parse", "HEAD"]));
+  assert.equal(await scm.headId(), run(root, ["rev-parse", "HEAD"]));
   await writeFile(join(root, "b.txt"), "b\n");
-  assert.deepEqual(scm.changedSince(scm.headId()).sort(), [".Nilo/config.json", "b.txt"]);
+  assert.deepEqual(scm.changedSince(await scm.headId()).sort(), [".Nilo/config.json", "b.txt"]);
 });

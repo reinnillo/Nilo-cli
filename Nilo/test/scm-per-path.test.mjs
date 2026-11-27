@@ -51,7 +51,7 @@ for (const provider of ["git", "none"]) {
     const root = await installation(t, provider);
     const scm = scmFor(root);
     assert.deepEqual(scm.repositories(), [{ path: ".", provider }, { path: "auth", provider: "git" }, { path: "servicios/billing", provider: "git" }]);
-    const base = scm.headId();
+    const base = await scm.headId();
     assert.match(base, /^repos:/);
     assert.deepEqual(await scm.workingTreePaths(), [], "un repo anidado no es un cambio de la raíz");
 
@@ -75,7 +75,7 @@ for (const provider of ["git", "none"]) {
     assert.deepEqual(await scm.workingTreePaths(), ["README.md"]);
 
     const head = scm.candidate();
-    assert.equal(head.commit_sha, scm.headId());
+    assert.equal(head.commit_sha, await scm.headId());
     assert.deepEqual(scm.candidate(head.commit_sha), head);
     assert.equal(scm.isAncestor(base, "HEAD"), true);
     assert.equal(scm.isAncestor(head.commit_sha, base), false);
@@ -185,7 +185,7 @@ test("none con repos anidados: scm:status agrupa lo sin congelar por repo y scm:
   assert.equal(frozen.commits[0].sha, resolveSnapshot(root, "HEAD").id);
   assert.equal(frozen.commits[1].sha, run(join(root, "auth"), ["rev-parse", "HEAD"]));
   assert.equal(frozen.commits[2].sha, run(join(root, "servicios", "billing"), ["rev-parse", "HEAD"]));
-  assert.equal(frozen.head, scmFor(root).headId());
+  assert.equal(frozen.head, await scmFor(root).headId());
 
   await write(root, "auth/otro.go", "otro\n");
   assert.deepEqual((await scmStatus({ project: root })).repositories, [{ path: "auth", provider: "git", changed: ["auth/otro.go"] }],
@@ -222,6 +222,6 @@ test("sin repos anidados, la revisión es la del repo de la raíz, como siempre"
   await write(root, ".Nilo/config.json", `${JSON.stringify({ scm: { provider: "git" } })}\n`);
   await write(root, "a.txt", "a\n");
   gitInit(root);
-  assert.equal(scmFor(root).headId(), run(root, ["rev-parse", "HEAD"]));
+  assert.equal(await scmFor(root).headId(), run(root, ["rev-parse", "HEAD"]));
   assert.deepEqual(scmFor(root).repositories(), [{ path: ".", provider: "git" }]);
 });

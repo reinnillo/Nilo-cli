@@ -130,7 +130,7 @@ export async function removeWorkUnit({ project = ".", id, reason, agentId, claim
     const run = item.kind === "code" ? await findCodeRun(root, id) : null;
     // Lo que la unit escribió y sigue sin commitear: Nilo no lo revierte, decide quien lo ve.
     const reservation = await unitReservation(root, id, run ? candidateWritePaths(run) : item.write_set ?? []);
-    const changes = reservation.patterns.length ? reservedChanges(root, reservation).uncommitted : [];
+    const changes = reservation.patterns.length ? (await reservedChanges(root, reservation)).uncommitted : [];
     const actor = planningActor(authority);
     const { planning_context: _context, ...signed } = creatorOf(actor);
     const removal = { reason: reason.trim(), ...signed, removed_at: new Date().toISOString(),

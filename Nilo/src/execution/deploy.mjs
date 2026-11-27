@@ -175,7 +175,7 @@ export async function runDeploy({ project = ".", runCommand = runShell, env = pr
       + `(${question.id} del gate del proyecto); no se ejecutó nada. Pregúntala: nilo human-gate:list --initiative ${PROJECT_GATE}`);
   }
   const scm = scmFor(root);
-  const head = scm.headId();
+  const head = await scm.headId();
   const result = await runCommand(command, { cwd: root });
   const passed = result.exit_code === 0;
   const blocks = pending.map((entry) => entry.block);

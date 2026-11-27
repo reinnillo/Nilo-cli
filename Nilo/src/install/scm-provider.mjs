@@ -57,7 +57,7 @@ export async function scmStatus({ project = "." } = {}) {
   const scm = scmFor(root);
   const changed = (await scm.workingTreePaths()).filter((path) => !path.startsWith(".Nilo/")).sort();
   const repositories = scm.repositories();
-  const status = { provider: scm.name, head: scm.headId(), changed };
+  const status = { provider: scm.name, head: await scm.headId(), changed };
   if (repositories.length === 1) return status;
   return { ...status, repositories: repositories
     .map((repository) => ({ ...repository, changed: changed.filter((path) => scm.repositoryOf(path) === repository.path) }))
