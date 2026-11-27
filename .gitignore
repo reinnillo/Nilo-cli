@@ -1,14 +1,14 @@
+# Generado en cualquier carpeta
 node_modules/
 *.tgz
 .coverage/
-artifacts/
 .harness/
-AGENTS.md
-CLAUDE.md
-TODO.md
 .claude/
-IMPLEMENTADO.md
-PLANES.md
-/PLANES-DETALLE.md
-/ideas/
+
+# El entorno de trabajo sobre Nilo (no es parte de Nilo). Anclado a la raíz: un fichero con el mismo nombre dentro
+# de Nilo/ (p. ej. una plantilla CLAUDE.md o AGENTS.md) se versiona.
+/AGENTS.md
+/CLAUDE.md
+/planificacion/
 /scripts/
+/artifacts/
