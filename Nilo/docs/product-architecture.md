@@ -91,7 +91,8 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 | ¿Cabe otro subagente pesado? | `src/agents/opus-cap.mjs` (`admission`, la única decisión; `delegation:add` la toma bajo el candado `control`, `next` y el lote en lectura) | `test/opus-cap.test.mjs` (delegaciones a la vez desde dos sesiones) | — |
 | ¿Qué resultados tuvo el flujo? | `src/runtime/outcomes.mjs` (`readOutcomes`: rondas por run, primera auditoría por bloque del registro de bloque, auditorías con su auditor, duración activa medida), que consumen `nilo metrics` y la matriz del Observatorio | `test/view-usage.test.mjs` | — |
 | ¿Hay una vista abierta de este proyecto? | `src/runtime/view-registry.mjs` (`openView`: de esta raíz y con su proceso vivo), la usan `nilo view` y `next` | `test/view-server.test.mjs` | — |
-| ¿Qué control de versiones tiene cada ruta y en qué repo se mide? | `scm.provider` de `.Nilo/config.json` para la raíz y el `.git` de cada repo bajo ella, leídos sólo por `src/core/scm.mjs` (`scmFor`, el proveedor de la instalación); `src/core/git.mjs` (`assertRepositoryRoot`) con git; `init` y `mount` lo deciden con `resolveInstallTarget` | `test/scm.test.mjs`, `test/scm-contract.test.mjs`, `test/scm-per-path.test.mjs`, `test/scm-install.test.mjs`, `test/repository-root.test.mjs` | #74, #87 |
+| ¿Qué control de versiones tiene cada ruta y en qué repo se mide? | `scm.provider` de `.Nilo/config.json` para la raíz y el `.git` de cada repo bajo ella, leídos sólo por `src/core/scm.mjs` (`scmFor`, el proveedor de la instalación; `installationRepositories`, los repos); `src/core/git.mjs` (`assertRepositoryRoot`, y `gitPaths` y `porcelainEntries` para las rutas) con git; `init` y `mount` lo deciden con `resolveInstallTarget` | `test/scm.test.mjs`, `test/scm-contract.test.mjs`, `test/scm-per-path.test.mjs`, `test/scm-install.test.mjs`, `test/repository-root.test.mjs`, `test/installation-topology.test.mjs`, `test/git-paths.test.mjs` | #74, #87 |
+| ¿Qué lee una operación una sola vez? | `src/core/read-scope.mjs` (`withReadScope`, `scopedRead`, `scopedText`): lo abren la decisión de `next` y el hook de autonomía; lo consultan los lectores del árbol, las units, los runs, los runs externos, la topología y `resolveProject` | `test/read-scope.test.mjs`, `test/next-budget.test.mjs` | 1.0.24 |
 
 - **Estado de la unit:** los estados son `READY`, `IN_PROGRESS`, `AWAITING_AUDIT`, `AWAITING_SECURITY_RETEST`, `BLOCKED`, `DONE` y, desde 10.0.0, `REMOVED`: una unit retirada está cerrada pero no satisface a quien depende de ella, y cada lector pregunta por lo que significa (`isClosed`, `satisfiesDependency`, `isDelivered`), no por el literal. Pasa por un juicio antes de `DONE` toda unit de código y toda unit de riesgo `high` o mayor (`requiresAudit`); las demás llegan a `DONE` con su entrega. Quién juzga lo decide una sola regla, `auditedByAgent` (20.0.0): un auditor independiente si el riesgo es `high`, `critical` o `l5`; si no, la aceptación del bloque, que corre Nilo con la sesión del orchestrator. Desde cada estado abierto hay un rol que puede continuar, y siguiendo sólo a `next` toda combinación llega a `DONE` o a una pregunta del propietario.
 - **Reserva:** el write-set de una unit es una reserva, no una jaula. La reserva es el write-set más sus extensiones, y está viva mientras la unit no está en `DONE` y tiene un claim de escritura vivo o ya entregó. Lo que cambió una unit es lo que su reserva cubre y difiere de la base de su candidato, commiteado o no: con reservas disjuntas el dueño de cada ruta se sabe sin medirlo. La base es el commit con que se abrió el run y, para lo que git no guarda, el hash de lo que la reserva tenía sin trackear al abrirlo (`untracked_base`, 20.1.0): lo que sigue igual no cuenta, lo editado o borrado sí. Si dos reservas se cruzan, si un alcance cabe en otro y si un `forbidden` anula un `write` se decide con la semántica del glob, segmento a segmento (`patternsIntersect`, `patternContains` en `#execution/code-unit`, 20.1.0): `src/x/*/y.css` cabe en sí mismo y sólo reserva lo que nombra. Dentro de un bloque, la reserva sin titular de una unit de código entregada no retiene a otra unit de código del mismo bloque (`retainingReservation`, 21.1.0, #90): la que construye encima lo hace a propósito y el bloque juzga las dos juntas, así que una dependencia entre hermanas que escriben el mismo fichero, o la culpable que vuelve tras un FAIL, ya no se bloquean. Con titular sigue reteniendo, porque dos escritores no comparten fichero, y la de otro bloque también.
@@ -103,7 +104,8 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 - **Control de versiones:** lo declara `scm.provider` (12.1.0, #87) y el flujo no llama a git: pide al proveedor del proyecto (`scmFor`) el candidato, lo cambiado desde una base, la historia, el contenido en una revisión y el acto de congelar.
   - **`git`:** un proyecto es la raíz de su repositorio. Las rutas de `status` y `diff` son relativas a la raíz del repositorio y cubren el repositorio entero, así que un `.Nilo` dentro de otro repositorio falla con `NILO_REPOSITORY_ROOT_REQUIRED`, que nombra la raíz real y las salidas. Un worktree vinculado es la raíz de su propio árbol. Sin repositorio, lo que mide, compara o congela falla con `SCM-REPOSITORY-MISSING` en vez de medir nada en silencio.
   - **`none`:** instantáneas de Nilo en `.Nilo/scm/`. Una instantánea es un manifiesto con el sha256 de cada fichero, su padre y su mensaje; su id es el sha256 de ese cuerpo y hace de commit, y `HEAD` nombra la cabeza. Congelar (`scm:commit`, el PASS de un bloque) crea una nueva con sólo esas rutas como están, y guarda su contenido; la base guarda hashes, no ficheros. Se mide lo que hay bajo la raíz salvo los directorios generados (`SKIP_DIRECTORIES`), los repos anidados, que mide cada uno su git, y los ficheros de credenciales (`CREDENTIAL_NAMES`: `.env*`, claves privadas), que son entorno como lo es lo que git ignora: no se miden, congelarlos se rechaza (`SCM-PATH-EXCLUDED`) y el árbol del bloque los copia (21.1.0). Lo guardado se lee con el límite de ahora (`snapshotFiles`, 21.1.0, #93): una carpeta que pasó a ser repo después de la base ya no es de la raíz al montar, comparar ni heredar al congelar, y la cabeza siguiente no la lleva. `HEAD` y las instantáneas sólo cambian con la CLI y llevan su diario (`.Nilo/scm/journal/scm.jsonl`): antes de congelar, montar o medir un candidato el proveedor lo verifica, una instantánea se comprueba contra su id y un objeto contra su nombre al leerlos, y lo que difiere es `SCM-STORE-OUT-OF-BAND` (21.1.0, #95). La caché de medidas (`index.json`) no es estado y no se verifica. Dentro de un repositorio padre no se le pregunta nada a git.
-  - **Varios repos (16.0.0).** `scmFor` es el proveedor de la instalación: la raíz con el suyo y cada directorio con `.git` bajo ella (sin bajar a los generados ni a otra instalación). Cada ruta se mide en el repo más profundo que la contiene, con rutas relativas a la instalación, y una revisión es la de cada repo (`repos:<ruta>@<id>;…`; con un solo repo, la suya). Congelar hace un commit en cada repo que toca, con su identidad, y dice cuál hizo cada uno: `scm:commit` devuelve `commits` (repo, sha, rutas) y `scm:status` agrupa lo sin congelar por repo con su proveedor (21.1.0).
+  - **Rutas de git (1.0.24).** Toda lista de rutas que Nilo lee de git usa `-z` (`gitPaths`, y `porcelainEntries` para `status --porcelain`): una ruta con tildes, comillas o tabuladores llega entera, con `/`. Sin `-z`, git la cita (`core.quotePath`) y ninguna reserva la cubría.
+  - **Varios repos (16.0.0).** `scmFor` es el proveedor de la instalación: la raíz con el suyo y cada directorio con `.git` bajo ella (sin bajar a los generados ni a otra instalación). Los repos los calcula `installationRepositories`, una vez por operación (1.0.24). Cada ruta se mide en el repo más profundo que la contiene, con rutas relativas a la instalación, y una revisión es la de cada repo (`repos:<ruta>@<id>;…`; con un solo repo, la suya). Congelar hace un commit en cada repo que toca, con su identidad, y dice cuál hizo cada uno: `scm:commit` devuelve `commits` (repo, sha, rutas) y `scm:status` agrupa lo sin congelar por repo con su proveedor (21.1.0).
   - `init` lo decide: el que se pide con `--scm`, o git si la raíz es la de un repositorio y `none` si no hay ninguno. `scm:use` lo cambia después; pasar a `none` toma la base dejando fuera lo que reservan las units en marcha, que cuenta como cambio suyo.
 
 ## El árbol de trabajo
@@ -345,8 +347,32 @@ uno que reclama, su `claim`: quien los lee no vuelve a sacar nada del texto del
 comando.
 
 Su tamaño y su tiempo son parte del contrato, porque se reinyecta en cada turno:
-`NEXT_TIME_BUDGET_MS` es su presupuesto, y la prueba lo mide con 200 units en
-curso. El estado del proyecto no vive en el contexto del agente —que se degrada
+`NEXT_TIME_BUDGET_MS` es su presupuesto. El coste de una decisión crece con el
+proyecto por varios ejes, y la prueba los mide todos (1.0.24): 200 units en
+curso, una raíz sin git con 50 repos anidados y los dos juntos, con `next` y con
+el hook Stop, por debajo de la mitad del presupuesto, el margen de una máquina
+cargada. Que quepa depende de dos reglas:
+
+- **Lo que una operación consulta muchas veces tiene un dueño que lo calcula una
+  vez.** Los repos de la instalación los calcula `installationRepositories`
+  (`#core/scm`), el único recorrido del árbol que los busca, y quien ya tiene la
+  topología la pasa (`scmFor(root, { repositories })`). Lo que se lee del
+  almacén lo guarda el ámbito de lectura de la operación (`#core/read-scope`):
+  una decisión de `next` y el hook de autonomía corren en uno, y dentro cada
+  árbol, cada unit, cada run, cada registro de run externo, la topología y la
+  raíz del proyecto se leen una vez. Sólo entra lo que la operación no escribe
+  (los claims y las reservas no, porque la decisión mueve claims caducados y
+  apaga extensiones), se guarda texto y no objetos, y una escritura atómica
+  olvida su ruta. El ámbito es de la operación, nunca del proceso: la vista y
+  `wake` viven mucho.
+- **Lo que se pregunta a cada repo va a la vez, con tope.** El estado sucio de un
+  repo es un solo `git status --porcelain=v1 -z -uall`, su cabeza un
+  `rev-parse`, y el proveedor de varios repos los lanza en paralelo con
+  `os.availableParallelism()` como límite (`mapLimited`), con el ejecutor
+  asíncrono de `#core/git` (`gitAsync`). Un repo que encontró la topología es
+  la raíz de su repo y no se vuelve a verificar con git.
+
+El estado del proyecto no vive en el contexto del agente —que se degrada
 al crecer la sesión y se pierde al compactar—, así que reanclarlo cuesta un
 comando y no depende de lo que el agente recuerde.
 
