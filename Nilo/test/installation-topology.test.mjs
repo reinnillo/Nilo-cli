@@ -10,6 +10,8 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { installationRepositories, scmFor } from "#core/scm";
 import { nextAction } from "#work/next";
+import { autonomyHook } from "#agents/relay";
+import { proyectoGrande } from "./support/large-project.mjs";
 
 /**
  * Los repos de la instalación tienen un dueño por operación (R1, 1.0.24): una
@@ -44,11 +46,11 @@ async function raiz(t, count) {
 }
 
 /** Cuántas veces se lista el directorio del primer repo anidado: sólo el recorrido de la topología entra en él. */
-async function walksOf(run) {
+async function walksOf(run, repository = "app00") {
   const original = fs.readdirSync;
   let walks = 0;
   fs.readdirSync = function counted(path, ...rest) {
-    if (String(path).endsWith(`${sep}app00`)) walks += 1;
+    if (String(path).endsWith(`${sep}${repository}`)) walks += 1;
     return original.call(this, path, ...rest);
   };
   syncBuiltinESMExports();
@@ -67,20 +69,37 @@ test("installationRepositories da la raíz primero y cada repo anidado, también
   assert.deepEqual(result.map((entry) => entry.path), [".", "app00", "app00/interno", "app01"]);
 });
 
-/** Los procesos de git que lanza `run`, por sus dos primeros argumentos. */
+/** Los procesos de git que lanza `run`, por sus dos primeros argumentos, y cuáles de ellos bloquean. */
 async function gitProcessesOf(run) {
   const methods = ["execFileSync", "spawnSync", "execFile", "spawn"];
   const originals = Object.fromEntries(methods.map((name) => [name, childProcess[name]]));
   const launched = [];
+  const synchronous = [];
   for (const name of methods) {
     childProcess[name] = function counted(command, args, ...rest) {
-      if (command === "git") launched.push(args.slice(0, 2).join(" "));
+      if (command === "git") {
+        launched.push(args.slice(0, 2).join(" "));
+        if (name.endsWith("Sync")) synchronous.push(args.slice(0, 2).join(" "));
+      }
       return originals[name].call(this, command, args, ...rest);
     };
   }
   syncBuiltinESMExports();
-  try { return { result: await run(), launched }; } finally { Object.assign(childProcess, originals); syncBuiltinESMExports(); }
+  try { return { result: await run(), launched, synchronous }; } finally { Object.assign(childProcess, originals); syncBuiltinESMExports(); }
 }
+
+test("N3: con 20 repos anidados, headId lee las cabezas sin bloquear y da la misma revisión", async (t) => {
+  const root = await raiz(t, 20);
+  const nested = installationRepositories(root).filter(({ prefix }) => prefix);
+  const heads = nested.map(({ prefix, path }) => `${encodeURIComponent(prefix)}@${execFileSync("git", ["rev-parse", "HEAD"], { cwd: path, encoding: "utf8" }).trim()}`);
+  const { result, launched, synchronous } = await gitProcessesOf(() => scmFor(root).headId());
+  assert.deepEqual(synchronous, [], "ningún proceso de git bloquea al leer las cabezas");
+  assert.equal(launched.length, nested.length, "un rev-parse por repo anidado (la raíz sin git es su instantánea)");
+  // La revisión compuesta: la raíz (su instantánea) primero y cada repo con su HEAD, en el orden de los repos.
+  const [own, ...rest] = result.split(";");
+  assert.match(own, /^repos:.@/);
+  assert.deepEqual(rest, heads);
+});
 
 test("N1: con 20 repos anidados, una decisión de next lanza un git por repo y ninguno verifica lo que la topología sabe", async (t) => {
   const root = await raiz(t, 20);
@@ -109,6 +128,14 @@ test("N1: el conjunto sucio de un repo sale de un solo proceso y es el mismo en 
   assert.deepEqual(result.sort(), ["app00/interno/src/dentro.mjs", "app00/nueva/honda/x.mjs", "app00/src/borrado.mjs",
     "app00/src/modificado.mjs", "app00/src/nuevo-nombre.mjs"]);
   assert.deepEqual(launched.filter((args) => !args.startsWith("rev-parse")), ["status --porcelain=v1", "status --porcelain=v1"], "un proceso por repo");
+});
+
+test("N3: el hook Stop decide y mide su progreso recorriendo la topología una vez", async (t) => {
+  // Con units abiertas, para que el hook siga y mida su progreso.
+  const root = await proyectoGrande(t, { units: 2, repos: 5 });
+  const { result, walks } = await walksOf(() => autonomyHook({ project: root, input: { hook_event_name: "Stop", session_id: "sesion-topologia" } }), "app-000");
+  assert.equal(result.decision, "block", "el hook siguió hasta medir el progreso (progressKey)");
+  assert.equal(walks, 1, `la topología se recorrió ${walks} veces`);
 });
 
 for (const count of [1, 5, 20]) {

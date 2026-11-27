@@ -18,9 +18,13 @@ import { readFile } from "node:fs/promises";
 
 const scope = new AsyncLocalStorage();
 
-/** Corre `operation` en un ámbito de lectura nuevo, que termina con ella. */
+/**
+ * Corre `operation` en un ámbito de lectura, que termina con ella. Dentro de
+ * otro ámbito es el mismo: la operación de fuera (un hook que decide y después
+ * mide el progreso) lo abarca.
+ */
 export function withReadScope(operation) {
-  return scope.run(new Map(), operation);
+  return scope.getStore() ? operation() : scope.run(new Map(), operation);
 }
 
 /** La respuesta de `read` para `key`: dentro de un ámbito, la primera; fuera, siempre una nueva. */

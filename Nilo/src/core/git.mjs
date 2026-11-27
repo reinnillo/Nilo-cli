@@ -52,6 +52,22 @@ export function git(root, args, { optional = false } = {}) {
 }
 
 /**
+ * `git` sin bloquear (N1 y N3, 1.0.24): lo que se pregunta a varios repos a la
+ * vez. Mismo contrato que `git`: la salida sin el final en blanco, null si es
+ * opcional y falla, o el error con lo que dijo git.
+ */
+export async function gitAsync(root, args, { optional = false } = {}) {
+  assertRepositoryRoot(root);
+  return new Promise((resolve, reject) => {
+    execFile("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+      if (!error) resolve(stdout.trimEnd());
+      else if (optional) resolve(null);
+      else reject(new Error(`git ${args.join(" ")} fallo: ${String(stderr ?? "").trim() || error.message}`));
+    });
+  });
+}
+
+/**
  * Un comando de git cuyo fallo es un resultado, no una excepción: su código y su
  * salida entera, que es lo que dice un hook que lo rechaza.
  */
@@ -91,14 +107,7 @@ export function isClean(root) {
  * asíncrono: los repos de una instalación se leen a la vez.
  */
 export async function workingTreePaths(root) {
-  assertRepositoryRoot(root);
-  const args = ["status", "--porcelain=v1", "-z", "-uall"];
-  const output = await new Promise((resolve, reject) => {
-    execFile("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
-      if (error) reject(new Error(`git ${args.join(" ")} fallo: ${String(stderr ?? "").trim() || error.message}`));
-      else resolve(stdout);
-    });
-  });
+  const output = await gitAsync(root, ["status", "--porcelain=v1", "-z", "-uall"]);
   // Cada entrada es `XY ruta`; la de un renombrado o una copia lleva detrás su origen, que no es del árbol.
   const fields = output.split("\0");
   const paths = [];

@@ -1,6 +1,7 @@
 import { scmFor } from "#core/scm";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, resolveProject } from "#core/paths";
+import { withReadScope } from "#core/read-scope";
 import { nextAction } from "#work/next";
 import { listWorkItems } from "#work/work-items";
 import { listHumanGates } from "#work/human-gate";
@@ -138,7 +139,12 @@ export async function absenceReport({ project = ".", since = null } = {}) {
  * `nilo autonomy:hook`: presencia del propietario en UserPromptSubmit, la
  * decisión de seguir en Stop y el mando que se suelta en SessionEnd. Nunca bloquea un mensaje del propietario.
  */
-export async function autonomyHook({ project = ".", input = {}, env = process.env } = {}) {
+export function autonomyHook(options = {}) {
+  // El hook es una operación (N3, 1.0.24): la decisión y lo que mide después leen la instalación una vez.
+  return withReadScope(() => runAutonomyHook(options));
+}
+
+async function runAutonomyHook({ project = ".", input = {}, env = process.env } = {}) {
   const root = await resolveProject(project);
   const event = input.hook_event_name;
   if (event === "UserPromptSubmit") {

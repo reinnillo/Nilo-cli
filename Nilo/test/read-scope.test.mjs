@@ -54,6 +54,16 @@ test("dentro de un ámbito, lo escrito con writeTextAtomic se vuelve a leer; dos
   assert.deepEqual(seen, ["dos", "tres"]);
 });
 
+test("un ámbito abierto dentro de otro es el mismo: lo leído fuera vale dentro", async (t) => {
+  const path = join(await folder(t), "doc.json");
+  await writeFile(path, "uno", "utf8");
+  await withReadScope(async () => {
+    assert.equal(await scopedText(path), "uno");
+    await writeFile(path, "dos", "utf8");
+    assert.equal(await withReadScope(() => scopedText(path)), "uno");
+  });
+});
+
 test("N2: una decisión de next con 20 units en curso lee cada árbol, cada unit y cada run una vez", async (t) => {
   const root = await proyectoGrande(t, { units: 20 });
   const original = fsPromises.readFile;

@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { dirname, join } from "node:path";
 import { availableParallelism } from "node:os";
 import { projectTree } from "#core/project-boundary";
-import { blobAt, candidate, changedPaths, git, gitResult, hashWorkingFile, isAncestor, knownRepositoryRoot, workingTreePaths } from "#core/git";
+import { scopedRead } from "#core/read-scope";
+import { blobAt, candidate, changedPaths, git, gitAsync, gitResult, hashWorkingFile, isAncestor, knownRepositoryRoot, workingTreePaths } from "#core/git";
 import { assertSnapshotStore, commitSnapshot, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotDigest, snapshotFiles,
   snapshotEnvironment, snapshotLineage, storedContent, workingHash, workingManifest } from "#core/snapshot";
 
@@ -51,7 +52,7 @@ function gitProvider(root, { known = false } = {}) {
     /** ¿Hay un repositorio en el que medir? Lo único que se puede preguntar sin él, con `headId` y `log`. */
     available: () => git(root, ["rev-parse", "--is-inside-work-tree"], { optional: true }) === "true",
     /** La revisión de HEAD, o null si no hay ninguna (sin historia o sin repositorio). */
-    headId: async () => git(root, ["rev-parse", "--verify", "--quiet", "HEAD"], { optional: true }) || null,
+    headId: async () => (await gitAsync(root, ["rev-parse", "--verify", "--quiet", "HEAD"], { optional: true })) || null,
     /**
      * ¿Un repositorio iniciado y sin ninguna revisión (#96)? Su HEAD no apunta a
      * nada que montar. Sin repositorio no lo es: `headId` también da null, pero
@@ -308,7 +309,9 @@ function nestedRepositories(root) {
  */
 export function installationRepositories(root) {
   const key = String(root);
-  return [{ prefix: "", path: key }, ...nestedRepositories(key).map((prefix) => ({ prefix, path: join(key, prefix) }))];
+  // En un ámbito de lectura (N3, 1.0.24) se recorre una vez; cada llamador recibe su copia.
+  return scopedRead(`repositories:${key}`, () => [{ prefix: "", path: key }, ...nestedRepositories(key).map((prefix) => ({ prefix, path: join(key, prefix) }))])
+    .map((entry) => ({ ...entry }));
 }
 
 /** Los proveedores de la topología: el de la raíz, el que declara su configuración; los anidados, git. */
@@ -399,11 +402,8 @@ function workspaceProvider(root, repositories) {
     repositoryOf: (path) => label(repositoryOf(path)),
     available: () => own.provider.available(),
     verify: async () => { for (const { provider } of repositories) await provider.verify(); },
-    headId: async () => {
-      const ids = [];
-      for (const { provider } of repositories) ids.push(await provider.headId());
-      return compose(ids);
-    },
+    /** Las cabezas de cada repo, leídas a la vez con tope (N3, 1.0.24), en el orden de los repos. */
+    headId: async () => compose(await mapLimited(repositories, ({ provider }) => provider.headId())),
     candidate: (revision = "HEAD") => {
       if (single) return own.provider.candidate(revision);
       const parts = repositories.map((repository) => {
