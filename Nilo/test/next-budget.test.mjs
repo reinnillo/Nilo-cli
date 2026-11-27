@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -8,41 +9,68 @@ import { NEXT_TIME_BUDGET_MS } from "#agents/hooks";
 import { PER_BLOCK, UNITS, proyectoGrande } from "./support/large-project.mjs";
 
 /**
- * Presupuesto de tiempo de `next` (S2, 9.0.0). El hook de contexto lo ejecuta
- * en cada turno y cada vez que un subagente devuelve, y lo corta al pasar
- * `NEXT_TIME_BUDGET_MS`. Con 200 units en paralelo tardaba unos 30 s, porque
- * buscar una unit leía todas: en un proyecto grande el hook nunca inyectaba
- * nada. Se mide sobre la CLI, como la ejecuta el hook.
+ * Presupuesto de tiempo de `next` (S2, 9.0.0; N4, 1.0.24). El hook de contexto
+ * lo ejecuta en cada turno y cada vez que un subagente devuelve, y lo corta al
+ * pasar `NEXT_TIME_BUDGET_MS`; el hook Stop decide con él si la sesión sigue.
+ * Con 200 units en paralelo tardaba unos 30 s, porque buscar una unit leía
+ * todas. Con una raíz sin git y 20 repos anidados tardaba 10 s, porque cada
+ * repo recorría el árbol y lanzaba cuatro procesos de git en serie. El
+ * presupuesto se mide por los ejes que cuestan —units, repos anidados y raíz
+ * sin git—, con `next` y con el hook Stop, sobre la CLI, como los ejecuta el
+ * hook. El techo es la mitad del presupuesto: el margen de una máquina cargada.
  */
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-next-budget-${process.pid}`);
 
+const REPOS = 50;
+const CEILING_MS = NEXT_TIME_BUDGET_MS / 2;
 const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
 const CPU_USAGE = new URL("./support/cpu-usage.mjs", import.meta.url).href;
 
 /**
- * Se compara el tiempo de CPU del proceso de `next`, no su reloj de pared:
- * `node --test` corre los ficheros en paralelo, y dentro de `npm run check` el
- * reloj de pared incluye la CPU de las demás pruebas. El defecto que esto guarda
- * (buscar una unit leía todas) es trabajo de `next`, y su CPU lo mide.
+ * Se compara el tiempo de CPU del proceso, no su reloj de pared: `node --test`
+ * corre los ficheros en paralelo, y dentro de `npm run check` el reloj de pared
+ * incluye la CPU de las demás pruebas. Los defectos que esto guarda (buscar una
+ * unit leía todas; cada repo recorría el árbol y lanzaba sus procesos de git en
+ * serie) son trabajo del proceso, y su CPU lo mide: con 50 repos, el código de
+ * 1.0.23 gastaba 11,8 s de CPU. Cuántos procesos de git lanza una decisión lo
+ * vigila `installation-topology.test.mjs`.
  */
-test(`S2: next sobre ${UNITS} units en paralelo responde dentro del presupuesto del hook`, async (t) => {
-  const root = await proyectoGrande(t);
+async function medir(root, args, input = "") {
   const started = Date.now();
   const { stdout, stderr } = await new Promise((resolve, reject) => {
-    execFile(process.execPath, ["--import", CPU_USAGE, CLI, "next", "--project", root, "--compact"],
+    const child = execFile(process.execPath, ["--import", CPU_USAGE, CLI, ...args, "--project", root],
       { env: { ...process.env, NILO_AGENT: "1" }, maxBuffer: 16 * 1024 * 1024 },
       (error, out, err) => (error ? reject(error) : resolve({ stdout: out, stderr: err })));
+    child.stdin.end(input);
   });
-  const elapsed = Date.now() - started;
   const cpu = Number(/NILO_CPU_MS=(\d+)/.exec(stderr)?.[1]);
-  const payload = JSON.parse(stdout);
-  // La fixture es la que se mide: todas en curso, cada una con su agente y su bloque.
-  assert.equal(payload.in_flight.length, UNITS - 1, "las sembradas y la creada por la API están en curso; la otra creada espera en el lote");
-  assert.ok(payload.in_flight.every((entry) => entry.agent && entry.block), "cada unit en curso con su agente y su bloque");
-  assert.equal(payload.blocks.length, UNITS / PER_BLOCK);
-  assert.ok(Number.isFinite(cpu), `la precarga no informó el tiempo de CPU de next: ${stderr}`);
-  t.diagnostic(`next: ${cpu} ms de CPU, ${elapsed} ms de reloj`);
-  assert.ok(cpu < NEXT_TIME_BUDGET_MS,
-    `next usó ${cpu} ms de CPU (${elapsed} ms de reloj) con ${UNITS} units en paralelo; el hook lo corta a los ${NEXT_TIME_BUDGET_MS} ms`);
-});
+  assert.ok(Number.isFinite(cpu), `la precarga no informó el tiempo de CPU: ${stderr}`);
+  return { payload: JSON.parse(stdout), cpu, elapsed: Date.now() - started };
+}
+
+const PROYECTOS = [
+  { name: `${UNITS} units en paralelo`, units: UNITS, repos: 0 },
+  { name: `una raíz sin git con ${REPOS} repos anidados`, units: 0, repos: REPOS },
+  { name: `${UNITS} units y ${REPOS} repos anidados bajo una raíz sin git`, units: UNITS, repos: REPOS },
+];
+
+for (const proyecto of PROYECTOS) {
+  test(`S2/N4: next y el hook Stop sobre ${proyecto.name} responden dentro de la mitad del presupuesto`, async (t) => {
+    const root = await proyectoGrande(t, proyecto);
+    const next = await medir(root, ["next", "--compact"]);
+    // La fixture es la que se mide: las units en curso, cada una con su agente y su bloque, y lo sin commitear de cada repo.
+    if (proyecto.units) {
+      assert.equal(next.payload.in_flight.length, proyecto.units - 1, "las sembradas y la creada por la API están en curso; la otra creada espera en el lote");
+      assert.ok(next.payload.in_flight.every((entry) => entry.agent && entry.block), "cada unit en curso con su agente y su bloque");
+      assert.equal(next.payload.blocks.length, proyecto.units / PER_BLOCK);
+    }
+    if (proyecto.repos) assert.equal(next.payload.unowned?.total, proyecto.repos, "se leyó cada repo anidado");
+    const stop = await medir(root, ["autonomy:hook"], JSON.stringify({ hook_event_name: "Stop", session_id: randomUUID() }));
+    t.diagnostic(`next: ${next.cpu} ms de CPU, ${next.elapsed} ms de reloj; Stop: ${stop.cpu} ms de CPU, ${stop.elapsed} ms de reloj`);
+    for (const [label, run] of [["next", next], ["el hook Stop", stop]]) {
+      assert.ok(run.cpu < CEILING_MS, `${label} usó ${run.cpu} ms de CPU (${run.elapsed} ms de reloj) con ${proyecto.name}; `
+        + `el techo es ${CEILING_MS} ms, la mitad de lo que el hook espera (${NEXT_TIME_BUDGET_MS} ms)`);
+    }
+  });
+}
