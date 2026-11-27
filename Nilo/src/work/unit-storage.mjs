@@ -2,6 +2,7 @@ import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { INITIATIVE_ID, INITIATIVE_SLUG, assertString, describePattern, sha256, writeTextAtomic } from "#core/json";
 import { exists, harnessPaths, writeManagedJson } from "#core/paths";
+import { scopedText } from "#core/read-scope";
 import { assertInitiativeTree, initiativeTreeFor, placeUnitInTree, readArchivedTree, requiredPlacementError } from "#work/unit-placement";
 import { isClosed } from "#work/unit-states";
 import { STORE_FILE, assertUnchanged, journalRecord, recordStoreWrite } from "#work/store-journal";
@@ -275,12 +276,16 @@ export async function unitFiles(root) {
   return found.sort((left, right) => left.path.localeCompare(right.path));
 }
 
-/** Mapa id -> ubicacion, leyendo la identidad de dentro de cada fichero. */
+/**
+ * Mapa id -> ubicacion, leyendo la identidad de dentro de cada fichero. En un
+ * ámbito de lectura (N2, 1.0.24) cada fichero se lee una vez: una decisión de
+ * `next` lista las units varias veces.
+ */
 export async function unitLocations(root) {
   const locations = new Map();
   for (const entry of await unitFiles(root)) {
     let item;
-    try { item = JSON.parse(await readFile(entry.path, "utf8")); } catch { continue; }
+    try { item = JSON.parse(await scopedText(entry.path)); } catch { continue; }
     if (typeof item?.id !== "string") continue;
     if (locations.has(item.id)) throw new Error(`Dos ficheros declaran la misma unit: ${item.id}`);
     locations.set(item.id, { ...entry, item, relative_path: relative(harnessPaths(root).work, entry.path).replaceAll("\\", "/") });
@@ -291,9 +296,8 @@ export async function unitLocations(root) {
 /** La ubicación de un fichero de unit si declara `id`, con la forma de `unitLocations`. */
 async function locationAt(root, initiativeId, directory, file, id, { archived = false } = {}) {
   const path = join(directory, file);
-  if (!(await exists(path))) return null;
   let item;
-  try { item = JSON.parse(await readFile(path, "utf8")); } catch { return null; }
+  try { item = JSON.parse(await scopedText(path)); } catch { return null; }
   if (item?.id !== id || (archived && !isClosed(item.status))) return null;
   return { initiative_id: initiativeId, file, path, item, relative_path: relative(harnessPaths(root).work, path).replaceAll("\\", "/"),
     ...(archived ? { archived: true } : {}) };

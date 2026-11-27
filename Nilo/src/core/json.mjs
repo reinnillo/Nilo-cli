@@ -1,6 +1,7 @@
 import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
+import { forgetScopedText } from "#core/read-scope";
 
 export function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
@@ -57,6 +58,7 @@ export async function writeTextAtomic(path, text) {
     await handle.close();
     handle = undefined;
     await replaceFile(temporary, path);
+    forgetScopedText(path);
   } finally {
     if (handle) await handle.close();
     await rm(temporary, { force: true });

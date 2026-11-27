@@ -1,5 +1,6 @@
 import { access, readFile, realpath } from "node:fs/promises";
 import { readJson, sha256, writeJsonAtomic, writeTextAtomic } from "#core/json";
+import { scopedRead } from "#core/read-scope";
 import { constants } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -12,10 +13,13 @@ export async function exists(path) {
   }
 }
 
+/** La raíz real de `project`; dentro de un ámbito de lectura (N2, 1.0.24), se resuelve una vez. */
 export async function resolveProject(project = ".") {
   const root = resolve(project);
-  if (!(await exists(root))) throw new Error(`El proyecto no existe: ${root}`);
-  return realpath(root);
+  return scopedRead(`project:${root}`, async () => {
+    if (!(await exists(root))) throw new Error(`El proyecto no existe: ${root}`);
+    return realpath(root);
+  });
 }
 
 /**

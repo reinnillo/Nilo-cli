@@ -1,7 +1,5 @@
-import { readJson } from "#core/json";
-import { harnessPaths } from "#core/paths";
-import { unitFile } from "#work/unit-ref";
 import { unitPosition } from "#work/unit-placement";
+import { readUnitCodeRun } from "#work/candidate";
 import { liveReservations, reservationOverlaps, retainingReservation } from "#work/reservations";
 import { isOpenStatus } from "#work/unit-states";
 import { dependencyResolver } from "#work/dependency-graph";
@@ -48,7 +46,7 @@ export async function launchBatch(root, { initiative, items, order, initiativeOf
   const units = [];
   const waiting = [];
   for (const item of own.filter((entry) => !phases.has(entry.id) && entry.status === "READY" && !claimed.has(entry.id))) {
-    const run = item.kind === "code" ? await readJson(unitFile(harnessPaths(root).codeRuns, item.id)).catch(() => null) : null;
+    const run = item.kind === "code" ? await readUnitCodeRun(root, item.id).catch(() => null) : null;
     // Una unit de código con su run en otro estado va por su propio camino (debugger, decisión, enmienda).
     if (run && run.state !== "DEVELOPING") continue;
     const open = [];

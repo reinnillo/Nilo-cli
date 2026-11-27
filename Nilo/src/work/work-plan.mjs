@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { INITIATIVE_ID, UNIT_REF, assertObject, assertString, canonicalJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
+import { scopedText } from "#core/read-scope";
 import { listWorkItems } from "#work/work-items";
 import { archivedUnitLocations, assertInitiativeAvailable, moveUnit, removeQueueInitiative, removeUnitFile, unitFiles, unitLocations, writeTree,
   writeUnit } from "#work/unit-storage";
@@ -539,12 +540,15 @@ async function loadManifestPlan(paths, items, trees = null) {
   return validateWorkPlan({ $schema: manifest.$schema, schema_version: "2.0.0", initiatives }, items);
 }
 
-/** Los árboles activos tal como están en disco, en el orden del manifiesto; uno ilegible no cuenta. */
+/**
+ * Los árboles activos tal como están en disco, en el orden del manifiesto; uno
+ * ilegible no cuenta. En un ámbito de lectura (N2, 1.0.24), cada fichero se lee una vez.
+ */
 async function activeTrees(paths) {
-  const manifest = await readFile(paths.workPlan, "utf8").then(JSON.parse).catch(() => null);
+  const manifest = await scopedText(paths.workPlan).then(JSON.parse).catch(() => null);
   const trees = [];
   for (const id of [...(manifest?.initiatives ?? [])].filter((entry) => typeof entry === "string").sort()) {
-    const tree = await readFile(join(paths.queue, id, "initiative.json"), "utf8").then(JSON.parse).catch(() => null);
+    const tree = await scopedText(join(paths.queue, id, "initiative.json")).then(JSON.parse).catch(() => null);
     if (tree && typeof tree === "object") trees.push(tree);
   }
   // La prioridad que fija el propietario manda (P1, 21.6.0); a igual prioridad, el id.

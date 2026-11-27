@@ -3,6 +3,7 @@ import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from "nod
 import { basename, dirname, join } from "node:path";
 import { UNIT_REF, canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
+import { scopedText } from "#core/read-scope";
 import { withLock } from "#core/lock";
 import { scmFor } from "#core/scm";
 import { parseCommand, runUnitLocalOperation } from "#execution/execution";
@@ -328,10 +329,11 @@ function assertState(document, expected, operation) {
   }
 }
 
+/** El run de la unit; en un ámbito de lectura (N2, 1.0.24), su fichero se lee una vez. */
 async function loadRun(root, id) {
-  const path = runPath(harnessPaths(root), id);
-  if (!(await exists(path))) throw new Error(`CODE-RUN-NOT-FOUND: ${id}`);
-  return readJson(path);
+  const text = await scopedText(runPath(harnessPaths(root), id));
+  if (text === null) throw new Error(`CODE-RUN-NOT-FOUND: ${id}`);
+  return JSON.parse(text);
 }
 
 /**

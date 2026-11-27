@@ -12,6 +12,7 @@ import { areaDecision, harnessArea } from "#work/harness-areas";
 import { isUiPath, readUiPaths } from "#work/ui-paths";
 import { UI_ROLE } from "#agents/roles";
 import { DELIVERED_STATUSES, isClosed, isOpenStatus } from "#work/unit-states";
+import { readUnitCodeRun } from "#work/candidate";
 import { unitLocation } from "#work/unit-storage";
 import { locateUnitInTree, readInitiativeTree } from "#work/unit-placement";
 import { blockSiblings } from "#work/blocks";
@@ -98,7 +99,8 @@ function delivered(item, run) {
     || (run?.debug_rounds ?? []).some((round) => round.diff);
 }
 
-const readRun = (root, id) => readJson(unitFile(harnessPaths(root).codeRuns, id)).catch(() => null);
+/** El run de la unit, o null si falta o no se lee. */
+const readRun = (root, id) => readUnitCodeRun(root, id).catch(() => null);
 
 /**
  * Cuando una reserva puede apagarse (se soltó o venció el claim de quien la

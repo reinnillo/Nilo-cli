@@ -1,7 +1,7 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { INITIATIVE_ID, NODE_SEQ_ID, UNIT_REF, describePattern } from "#core/json";
-import { exists, harnessPaths } from "#core/paths";
+import { harnessPaths } from "#core/paths";
+import { scopedText } from "#core/read-scope";
 import { NODE_DECLARATIONS, assertTreeWritable, declarationErrors, declarationFlag, declarationFlagName,
   isMarkedForRestructure, isPhaseKind, normalizeScope, phaseKindError, phaseKindMismatches } from "#work/phase-kinds";
 import { scopeFitsWorkSet } from "#execution/code-unit";
@@ -476,17 +476,17 @@ export function locateUnitInTree(initiative, workItemId) {
   return { phase: { id: phase.id, title: phase.title, kind: phase.kind ?? null }, block: { id: block.id, title: block.title } };
 }
 
+/** El árbol de la initiative, o `null`; en un ámbito de lectura (N2, 1.0.24), su fichero se lee una vez. */
 export async function readInitiativeTree(root, initiativeId) {
   const path = join(harnessPaths(root).queue, initiativeId, "initiative.json");
-  if (!(await exists(path))) return null;
-  return { path, tree: JSON.parse(await readFile(path, "utf8")) };
+  const text = await scopedText(path);
+  return text === null ? null : { path, tree: JSON.parse(text) };
 }
 
 /** El árbol archivado de la initiative (`history/<id>/initiative.json`), o `null`. */
 export async function readArchivedTree(root, initiativeId) {
-  const path = join(harnessPaths(root).work, "history", initiativeId, "initiative.json");
-  if (!(await exists(path))) return null;
-  return JSON.parse(await readFile(path, "utf8"));
+  const text = await scopedText(join(harnessPaths(root).work, "history", initiativeId, "initiative.json"));
+  return text === null ? null : JSON.parse(text);
 }
 
 /**

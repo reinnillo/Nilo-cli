@@ -3,6 +3,7 @@ import { readdir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
+import { scopedText } from "#core/read-scope";
 
 /**
  * El almacén de los runs de agentes externos (R1, 21.3.0): el único que sabe
@@ -106,7 +107,8 @@ async function recordedRuns(root, { unit, provider, initiative } = {}) {
   const runs = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     if (!entry.isDirectory() || !RUN_ID.test(entry.name)) continue;
-    const record = await readJson(join(directory, entry.name, "run.json")).catch(() => null);
+    // En un ámbito de lectura (N2, 1.0.24) cada registro se lee una vez: una decisión de `next` los lista por unit.
+    const record = await scopedText(join(directory, entry.name, "run.json")).then((text) => JSON.parse(text)).catch(() => null);
     if (!record) continue;
     if (unit !== undefined && record.work_item_id !== unit) continue;
     if (provider !== undefined && record.provider !== provider) continue;

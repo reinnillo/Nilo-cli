@@ -1,5 +1,5 @@
-import { readJson } from "#core/json";
-import { exists, harnessPaths } from "#core/paths";
+import { harnessPaths } from "#core/paths";
+import { scopedText } from "#core/read-scope";
 import { unitFile } from "#work/unit-ref";
 import { readHistory } from "#work/history-store";
 import { CANDIDATE_ROLES } from "#work/unit-states";
@@ -19,8 +19,8 @@ import { CANDIDATE_ROLES } from "#work/unit-states";
  * ilegible es un error, no la ausencia de run.
  */
 export async function readUnitCodeRun(root, id) {
-  const path = unitFile(harnessPaths(root).codeRuns, id);
-  return (await exists(path)) ? readJson(path) : null;
+  const text = await scopedText(unitFile(harnessPaths(root).codeRuns, id));
+  return text === null ? null : JSON.parse(text);
 }
 
 /**

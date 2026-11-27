@@ -24,6 +24,7 @@ import { phaseGate, restructurePending, workTreeOrder } from "#work/work-plan";
 import { driftRemedy, storeDrift } from "#work/store-journal";
 import { RESTRUCTURE_MARK, RESTRUCTURE_REMEDY } from "#work/phase-kinds";
 import { installationRepositories, scmFor } from "#core/scm";
+import { withReadScope } from "#core/read-scope";
 import { deployStep } from "#execution/deploy";
 import { memoryCuration } from "#knowledge/memory";
 import { EXPLORATION_INITIATIVE, explorationGate } from "#knowledge/explore";
@@ -1121,7 +1122,8 @@ async function unownedChanges(root, { repositories }) {
  */
 export async function nextDecision(options = {}) {
   const effects = { stale: false, proceeding: [], runs: [], unattended: [] };
-  const payload = await decideNext(options, effects);
+  // La decisión lee cada árbol, cada run y la raíz una vez (N2, 1.0.24); sus efectos se aplican fuera.
+  const payload = await withReadScope(() => decideNext(options, effects));
   return { payload, effects };
 }
 
