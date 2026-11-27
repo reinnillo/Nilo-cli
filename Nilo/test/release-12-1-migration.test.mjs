@@ -62,7 +62,7 @@ test("upgrade de un proyecto sin repositorio lo pasa a none, con una base sin lo
   assert.equal(scm.name, "none");
   assert.equal(scm.headId(), applied.scm.head);
   // Lo escrito sin medir es de la unit: su entrega lo lleva y se audita.
-  assert.deepEqual(scm.workingTreePaths(), ["src/a/helper.mjs"]);
+  assert.deepEqual(await scm.workingTreePaths(), ["src/a/helper.mjs"]);
   assert.deepEqual(reservedChanges(root, await unitReservation(root, unit, ["src/a/**"])).paths, ["src/a/helper.mjs"]);
   // Repetir el upgrade no vuelve a cambiar nada.
   assert.equal((await applyUpgrade({ project: root })).scm, undefined);

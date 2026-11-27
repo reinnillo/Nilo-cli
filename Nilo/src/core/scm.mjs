@@ -96,7 +96,8 @@ function gitProvider(root) {
         .map((path) => ` ${path} | nuevo`);
       return [tracked, ...created].filter(Boolean).join("\n");
     },
-    workingTreePaths: () => workingTreePaths(root),
+    /** Lo sucio del árbol, fichero a fichero (una promesa: varios repos se leen a la vez). */
+    workingTreePaths: async () => workingTreePaths(root),
     hashWorkingFile: (path) => hashWorkingFile(root, path),
     isAncestor: (ancestor, descendant) => isAncestor(root, ancestor, descendant),
     blobAt: (revision, path) => blobAt(root, revision, path),
@@ -221,7 +222,7 @@ function noneProvider(root) {
         return ` ${path} | ${!(path in before) ? "nuevo" : now === null ? "borrado" : "cambiado"}`;
       }).join("\n");
     },
-    workingTreePaths: () => changedSince(headId(root)),
+    workingTreePaths: async () => changedSince(headId(root)),
     hashWorkingFile: (path) => workingHash(root, path),
     isAncestor: (ancestor, descendant) => {
       const older = resolveSnapshot(root, ancestor);
@@ -423,7 +424,11 @@ function workspaceProvider(root, repositories) {
       const stat = repository.provider.diffStat(revisionOf(base, repository), local);
       return stat && repository.prefix ? `${repository.prefix}/:\n${stat}` : stat;
     }).filter(Boolean).join("\n"),
-    workingTreePaths: () => repositories.flatMap((repository) => listed(repository, repository.provider.workingTreePaths())),
+    workingTreePaths: async () => {
+      const paths = [];
+      for (const repository of repositories) paths.push(...listed(repository, await repository.provider.workingTreePaths()));
+      return paths;
+    },
     hashWorkingFile: (path) => routed(path, (repository, local) => repository.provider.hashWorkingFile(local)),
     isAncestor: (ancestor, descendant) => {
       if (single) return own.provider.isAncestor(ancestor, descendant);

@@ -27,9 +27,9 @@ function isGeneratedBindingArtifact(path) {
  * dos cosas: acotar la vinculación a lo que la unit declara y nombrar
  * exactamente qué se movió.
  */
-export function workingTreeEntries(root, scopePaths = null) {
+export async function workingTreeEntries(root, scopePaths = null) {
   const scm = scmFor(root);
-  const paths = scm.workingTreePaths()
+  const paths = (await scm.workingTreePaths())
     .filter((path) => !isGeneratedBindingArtifact(path))
     .filter((path) => !scopePaths || scopePaths.some((pattern) => pathMatchesPattern(path, pattern)))
     .sort();
@@ -44,33 +44,33 @@ export function workingTreeEntries(root, scopePaths = null) {
  * siguen siendo del repositorio entero: si el candidato se mueve, la aprobación
  * deja de valer, y eso no se negocia.
  */
-export function gitBinding(root, { scopePaths = null } = {}) {
+export async function gitBinding(root, { scopePaths = null } = {}) {
   const current = scmFor(root).candidate();
-  return { ...current, working_tree_sha256: sha256(workingTreeEntries(root, scopePaths)),
+  return { ...current, working_tree_sha256: sha256(await workingTreeEntries(root, scopePaths)),
     working_tree_scope: scopePaths ? [...scopePaths].sort() : null };
 }
 
 /** Vinculación con el detalle que permite explicar un rechazo. */
-export function bindingFor(root, scopePaths) {
-  return { ...gitBinding(root, { scopePaths }), working_tree_entries: workingTreeEntries(root, scopePaths) };
+export async function bindingFor(root, scopePaths) {
+  return { ...await gitBinding(root, { scopePaths }), working_tree_entries: await workingTreeEntries(root, scopePaths) };
 }
 
-export function bindingMatches(root, recorded) {
-  const observed = gitBinding(root, { scopePaths: recorded?.working_tree_scope ?? null });
+export async function bindingMatches(root, recorded) {
+  const observed = await gitBinding(root, { scopePaths: recorded?.working_tree_scope ?? null });
   return observed.commit_sha === recorded?.commit_sha
     && observed.tree_sha === recorded?.tree_sha
     && observed.working_tree_sha256 === recorded?.working_tree_sha256;
 }
 
 /** Qué se movió entre lo aprobado y lo que hay ahora, para que el rechazo sirva. */
-export function bindingDrift(root, recorded) {
+export async function bindingDrift(root, recorded) {
   const current = scmFor(root).candidate();
   if (current.commit_sha !== recorded?.commit_sha || current.tree_sha !== recorded?.tree_sha) {
     return `el candidato pasó de ${recorded?.commit_sha} a ${current.commit_sha}`;
   }
   const scope = recorded?.working_tree_scope ?? null;
   const before = new Map((recorded?.working_tree_entries ?? []).map((entry) => [entry.path, entry.sha256]));
-  const after = new Map(workingTreeEntries(root, scope).map((entry) => [entry.path, entry.sha256]));
+  const after = new Map((await workingTreeEntries(root, scope)).map((entry) => [entry.path, entry.sha256]));
   const moved = [...new Set([...before.keys(), ...after.keys()])].filter((path) => before.get(path) !== after.get(path));
   if (moved.length) return `cambió sin commitear ${moved.join(", ")}`;
   return scope ? `cambió algo dentro de ${scope.join(", ")}` : "cambió el árbol de trabajo";

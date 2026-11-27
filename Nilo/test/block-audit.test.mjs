@@ -868,7 +868,7 @@ test("sin git, con el bloque en PASS Nilo congela una instantánea por unit con 
     assert.deepEqual((await readCodeRun(root, unit)).rounds[0].audit.unit_commit, { sha, paths: [RUTAS[index]] });
     assert.equal(item.status, "DONE", `${unit} se cierra con el PASS del bloque`);
   }
-  assert.deepEqual(scm.workingTreePaths(), ["NOTAS.md"], "lo ajeno sigue sin congelar");
+  assert.deepEqual(await scm.workingTreePaths(), ["NOTAS.md"], "lo ajeno sigue sin congelar");
   assert.deepEqual(scm.changedPaths(base, scm.headId()).map((change) => change.path).sort(), RUTAS, "las instantáneas se miden entre sí, como los commits");
 });
 

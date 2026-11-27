@@ -75,7 +75,7 @@ test("none: la base no mide credenciales, congelarlas se rechaza con el remedio 
   const base = await createBaseSnapshot(root);
   assert.deepEqual(Object.keys(base.files).sort(), ["app.js", "src/auth/tokens.ts"]);
   await write(root, ".env", "API_KEY=cambiada\n");
-  assert.deepEqual(scmFor(root).workingTreePaths(), [], "un .env cambiado no es un cambio, como con git");
+  assert.deepEqual(await scmFor(root).workingTreePaths(), [], "un .env cambiado no es un cambio, como con git");
   await assert.rejects(commitSnapshot(root, [".env", "app.js"], "x"),
     /SCM-PATH-EXCLUDED: \.env es un fichero de credenciales.*entorno/s);
   await write(root, "src/auth/tokens.ts", "export const tokens = [1];\n");

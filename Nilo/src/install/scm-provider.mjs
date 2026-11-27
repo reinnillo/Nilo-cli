@@ -44,7 +44,7 @@ export async function useScmProvider({ project = ".", provider } = {}) {
   if (provider === "git") return { provider, previous };
   const pending = await pendingWork(root);
   const base = await createBaseSnapshot(root, { message: "base: el proyecto pasa a medirse sin git", pending });
-  return { provider, previous, base: { ...scmBaseSummary(root, base), pending: scmFor(root).workingTreePaths().filter(pending) } };
+  return { provider, previous, base: { ...scmBaseSummary(root, base), pending: (await scmFor(root).workingTreePaths()).filter(pending) } };
 }
 
 /**
@@ -55,7 +55,7 @@ export async function useScmProvider({ project = ".", provider } = {}) {
 export async function scmStatus({ project = "." } = {}) {
   const root = await resolveProject(project);
   const scm = scmFor(root);
-  const changed = scm.workingTreePaths().filter((path) => !path.startsWith(".Nilo/")).sort();
+  const changed = (await scm.workingTreePaths()).filter((path) => !path.startsWith(".Nilo/")).sort();
   const repositories = scm.repositories();
   const status = { provider: scm.name, head: scm.headId(), changed };
   if (repositories.length === 1) return status;

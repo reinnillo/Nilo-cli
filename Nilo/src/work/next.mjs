@@ -1102,7 +1102,7 @@ const UNOWNED_LISTED = 10;
 async function unownedChanges(root, { repositories }) {
   const scm = scmFor(root, { repositories });
   if (!scm.available()) return null;
-  const paths = scm.workingTreePaths().filter((path) => !path.startsWith(".Nilo/"));
+  const paths = (await scm.workingTreePaths()).filter((path) => !path.startsWith(".Nilo/"));
   if (!paths.length) return null;
   const reservations = await liveReservations(root);
   const free = paths.filter((path) => !reservations.some((reservation) => reservationCovers(reservation, path))).sort();

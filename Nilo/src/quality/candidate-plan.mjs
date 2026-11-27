@@ -73,6 +73,6 @@ export async function candidateChanges(root, id) {
   return { unit: id, status: item.status, run_state: run?.state ?? null, base, write_set: writeSet,
     extensions: reservation.extensions.map((entry) => ({ path: entry.path, reason: entry.reason ?? null })),
     candidate: paths.map((path) => ({ path, in_scope: inScope(path) })),
-    undelivered: scmFor(root).workingTreePaths().filter((path) => !candidate.has(path) && !path.startsWith(".Nilo/"))
+    undelivered: (await scmFor(root).workingTreePaths()).filter((path) => !candidate.has(path) && !path.startsWith(".Nilo/"))
       .map((path) => ({ path, in_scope: inScope(path) })) };
 }

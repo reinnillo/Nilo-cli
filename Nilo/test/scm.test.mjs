@@ -52,7 +52,6 @@ test("con git y la raíz sin repositorio, todo lo que mide, compara o congela fa
     changedPaths: () => scm.changedPaths("HEAD~1"),
     changedSince: () => scm.changedSince(null),
     diffStat: () => scm.diffStat(null, ["a.txt"]),
-    workingTreePaths: () => scm.workingTreePaths(),
     hashWorkingFile: () => scm.hashWorkingFile("a.txt"),
     isAncestor: () => scm.isAncestor("abc1234", "HEAD"),
     blobAt: () => scm.blobAt("abc1234", "a.txt"),
@@ -66,10 +65,11 @@ test("con git y la raíz sin repositorio, todo lo que mide, compara o congela fa
     branch: () => scm.branch(),
     publish: () => scm.publish("main"),
   };
-  for (const [name, operation] of Object.entries(operations)) {
-    assert.throws(operation, (error) => /^SCM-REPOSITORY-MISSING: .* no es un repositorio git .*nilo scm:use none/.test(error.message)
-      && !/not a git repository/.test(error.message), name);
-  }
+  const missing = (error) => /^SCM-REPOSITORY-MISSING: .* no es un repositorio git .*nilo scm:use none/.test(error.message)
+    && !/not a git repository/.test(error.message);
+  for (const [name, operation] of Object.entries(operations)) assert.throws(operation, missing, name);
+  // Lo sucio del árbol es una promesa (R2, 1.0.24): falla igual, al esperarla.
+  await assert.rejects(scm.workingTreePaths(), missing, "workingTreePaths");
   // Lo único que se pregunta sin repositorio: si lo hay, y qué hay en HEAD.
   assert.equal(scm.available(), false);
   assert.equal(scm.headId(), null);

@@ -40,13 +40,13 @@ for (const provider of ["git", "none"]) {
     assert.equal(scm.available(), true);
     const base = scm.headId();
     assert.ok(base);
-    assert.deepEqual(scm.workingTreePaths(), []);
+    assert.deepEqual(await scm.workingTreePaths(), []);
 
     await write(root, "a.txt", "a cambiado\n");
     await write(root, "c.txt", "c\n");
     await rm(join(root, "dir", "b.txt"));
     assert.deepEqual(scm.changedSince(base).sort(), ["a.txt", "c.txt", "dir/b.txt"]);
-    assert.deepEqual(scm.workingTreePaths().sort(), ["a.txt", "c.txt", "dir/b.txt"]);
+    assert.deepEqual((await scm.workingTreePaths()).sort(), ["a.txt", "c.txt", "dir/b.txt"]);
     assert.ok(scm.hashWorkingFile("c.txt"));
     assert.equal(scm.hashWorkingFile("dir/b.txt"), null);
     assert.match(scm.diffStat(base, ["c.txt"]), /c\.txt/);
@@ -59,7 +59,7 @@ for (const provider of ["git", "none"]) {
     assert.equal(first.exit_code, 0);
     assert.equal(scm.headId(), first.sha);
     // Lo que no se congeló sigue sin congelar.
-    assert.deepEqual(scm.workingTreePaths(), ["dir/b.txt"]);
+    assert.deepEqual(await scm.workingTreePaths(), ["dir/b.txt"]);
     assert.deepEqual(scm.changedPaths(base, "HEAD").map(({ status, path }) => [status[0], path]), [["M", "a.txt"], ["A", "c.txt"]]);
     assert.deepEqual(scm.changedPaths(base, first.sha), scm.changedPaths(base, "HEAD"));
 
@@ -82,7 +82,7 @@ for (const provider of ["git", "none"]) {
     // Congelar un borrado lo saca de la cabeza.
     const second = await scm.commitPaths(["dir/b.txt"], ["chore: borrado"]);
     assert.equal(second.exit_code, 0);
-    assert.deepEqual(scm.workingTreePaths(), []);
+    assert.deepEqual(await scm.workingTreePaths(), []);
     assert.equal(scm.isTracked("dir/b.txt"), false);
     assert.equal(scm.isAncestor(first.sha, "HEAD"), true);
     assert.equal(scm.log(base, "HEAD").length, 2);
@@ -111,7 +111,7 @@ test("none: se mide sin repositorio, y un repo padre no cuenta ni falla", async 
   const scm = scmFor(root);
   await write(root, "a.txt", "otro\n");
   await write(parent, "fuera.txt", "cambiado\n");
-  assert.deepEqual(scm.workingTreePaths(), ["a.txt"]);
+  assert.deepEqual(await scm.workingTreePaths(), ["a.txt"]);
 });
 
 test("none: no mide directorios generados ni repos anidados, y no los congela", async (t) => {
@@ -122,7 +122,7 @@ test("none: no mide directorios generados ni repos anidados, y no los congela", 
   await write(root, "servicio/main.py", "print()\n");
   await write(root, "otro/.Nilo/config.json", "{}\n");
   await write(root, "otro/x.txt", "x\n");
-  assert.deepEqual(scm.workingTreePaths(), []);
+  assert.deepEqual(await scm.workingTreePaths(), []);
   assert.equal(scm.isIgnored("node_modules/m/index.js"), true);
   assert.equal(scm.isIgnored("servicio/main.py"), true);
   assert.equal(scm.isIgnored("a.txt"), false);
@@ -138,7 +138,7 @@ test("none: una revisión es HEAD, un id o un prefijo único; lo demás se dice"
   const scm = scmFor(root);
   // Sin base todavía: como un repositorio sin historia.
   assert.equal(scm.headId(), null);
-  assert.deepEqual(scm.workingTreePaths(), ["a.txt"]);
+  assert.deepEqual(await scm.workingTreePaths(), ["a.txt"]);
   assert.throws(() => scm.candidate(), /SCM-REVISION-UNKNOWN: HEAD no es una instantánea .*nilo scm:use none la crea/);
   const base = await createBaseSnapshot(root);
   assert.equal(scm.candidate(base.id.slice(0, 8)).commit_sha, base.id);
@@ -156,7 +156,7 @@ test("none: la base deja fuera lo pendiente, que cuenta como cambio; el contenid
   await write(root, "README.md", "r\n");
   const base = await createBaseSnapshot(root, { pending: (path) => path.startsWith("src/") });
   const scm = scmFor(root);
-  assert.deepEqual(scm.workingTreePaths(), ["src/escrito.js"]);
+  assert.deepEqual(await scm.workingTreePaths(), ["src/escrito.js"]);
   // README.md sigue igual: su contenido en la base es el del disco.
   assert.equal(String(scm.blobAt(base.id, "README.md")), "r\n");
   await write(root, "README.md", "cambiado\n");

@@ -198,7 +198,7 @@ function spawnCaptured(operation, root) {
 export async function runUnitLocalOperation({ project = ".", workItemId, command, cwd = ".", label = "acceptance", claimId, owner, tree = null } = {}) {
   const root = await resolveProject(project);
   const operation = await operationFromCommand(root, label, command, { cwd, network_policy: "deny" });
-  const candidateBinding = bindingFor(root, await unitScopePaths(root, workItemId));
+  const candidateBinding = await bindingFor(root, await unitScopePaths(root, workItemId));
   const authorization = await authorizeOperation({ root, workItemId, claimId, owner, operation });
   await verifyExecutable(operation, root);
   // La operación se autoriza contra el proyecto y corre en `tree` si se le da: el

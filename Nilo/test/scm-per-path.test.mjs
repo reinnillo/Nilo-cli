@@ -53,12 +53,12 @@ for (const provider of ["git", "none"]) {
     assert.deepEqual(scm.repositories(), [{ path: ".", provider }, { path: "auth", provider: "git" }, { path: "servicios/billing", provider: "git" }]);
     const base = scm.headId();
     assert.match(base, /^repos:/);
-    assert.deepEqual(scm.workingTreePaths(), [], "un repo anidado no es un cambio de la raíz");
+    assert.deepEqual(await scm.workingTreePaths(), [], "un repo anidado no es un cambio de la raíz");
 
     await write(root, "README.md", "raíz cambiada\n");
     await write(root, "servicios/billing/app.py", "billing cambiado\n");
     await write(root, "auth/nuevo.go", "nuevo\n");
-    assert.deepEqual(scm.workingTreePaths().sort(), ["README.md", "auth/nuevo.go", "servicios/billing/app.py"]);
+    assert.deepEqual((await scm.workingTreePaths()).sort(), ["README.md", "auth/nuevo.go", "servicios/billing/app.py"]);
     assert.deepEqual(scm.changedSince(base).sort(), ["README.md", "auth/nuevo.go", "servicios/billing/app.py"]);
     assert.equal(scm.isTracked("servicios/billing/app.py"), true);
     assert.equal(scm.isTracked("auth/nuevo.go"), false);
@@ -72,7 +72,7 @@ for (const provider of ["git", "none"]) {
       [["auth", ["auth/nuevo.go"]], ["servicios/billing", ["servicios/billing/app.py"]]]);
     assert.equal(run(join(root, "auth"), ["log", "-1", "--format=%s"]), "feat: dos repos");
     assert.equal(run(join(root, "servicios", "billing"), ["log", "-1", "--format=%s"]), "feat: dos repos");
-    assert.deepEqual(scm.workingTreePaths(), ["README.md"]);
+    assert.deepEqual(await scm.workingTreePaths(), ["README.md"]);
 
     const head = scm.candidate();
     assert.equal(head.commit_sha, scm.headId());
@@ -98,7 +98,7 @@ test("una instalación anidada no es un repo de esta, ni lo que hay dentro de no
   await write(root, "node_modules/paquete/index.js", "x\n");
   gitInit(join(root, "node_modules", "paquete"));
   assert.deepEqual(scmFor(root).repositories().map((entry) => entry.path), [".", "auth", "servicios/billing"]);
-  assert.deepEqual(scmFor(root).workingTreePaths(), []);
+  assert.deepEqual(await scmFor(root).workingTreePaths(), []);
 });
 
 /**
@@ -134,7 +134,7 @@ test("none: una carpeta que pasa a repo después de la base no es de la raíz al
   assert.equal(snapshotBlob(root, head, "svc/a.js"), null);
   assert.equal(String(snapshotBlob(root, head, "README.md")), "raíz\n");
   assert.equal(scm.isTracked("svc/lib/b.js"), true, "lo responde su repo");
-  assert.deepEqual(scm.workingTreePaths(), []);
+  assert.deepEqual(await scm.workingTreePaths(), []);
   assert.equal(scm.candidate().commit_sha.includes(base.id), true, "leer no reescribe la cabeza");
 });
 
