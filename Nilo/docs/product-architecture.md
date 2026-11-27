@@ -365,9 +365,10 @@ cargada. Que quepa depende de dos reglas:
   apaga extensiones), se guarda texto y no objetos, y una escritura atómica
   olvida su ruta. El ámbito es de la operación, nunca del proceso: la vista y
   `wake` viven mucho.
-- **Lo que se pregunta a cada repo va a la vez, con tope.** El estado sucio de un
-  repo es un solo `git status --porcelain=v1 -z -uall`, su cabeza un
-  `rev-parse`, y el proveedor de varios repos los lanza en paralelo con
+- **Lo que se pregunta a cada repo va a la vez, con tope.** El estado de un repo
+  es un solo `git status --porcelain=v2 --branch -z -uall`, que trae lo sucio y
+  la cabeza; en un ámbito se guarda por repo y `headOf` toma de ahí la cabeza
+  (sin él, un `rev-parse`). El proveedor de varios repos los lanza en paralelo con
   `os.availableParallelism()` como límite (`mapLimited`), con el ejecutor
   asíncrono de `#core/git` (`gitAsync`). Un repo que encontró la topología es
   la raíz de su repo y no se vuelve a verificar con git.
