@@ -1,7 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { readJson } from "#core/json";
-import { agentPaths } from "#agents/delegation-store";
+import { readAgentSession } from "#agents/delegation-store";
 import { resolveProject } from "#core/paths";
 import { updateSessionUsage } from "#runtime/transcript-usage";
 import { codexRolloutUsage } from "#runtime/usage-formats";
@@ -53,7 +51,7 @@ export async function recordSessionUsage({ project = ".", host, input = {} } = {
   const measured = await measure(root, input);
   // El perfil y el esfuerzo de la sesión del orchestrator registrada (M0, 22.5.0). En Codex el modelo es el que informa
   // su transcript, y el esfuerzo de su sesión interactiva no lo fija Nilo: no se declara.
-  const registered = /^[A-Za-z0-9._-]+$/.test(input.session_id) ? await readJson(join(agentPaths(root).sessions, `${input.session_id}.json`)).catch(() => null) : null;
+  const registered = await readAgentSession(root, input.session_id).catch(() => null);
   const line = await recordUsage(root, { source: "session", provider: host, session_id: input.session_id, role: "orchestrator",
     profile: registered?.role_profile?.profile ?? null, effort: host === "claude" ? registered?.role_profile?.thinking ?? null : null, executor: `${host}:session`,
     model: measured.model ?? input.model ?? null, tokens: measured.tokens ?? null, unmeasured: measured.unmeasured ?? null,

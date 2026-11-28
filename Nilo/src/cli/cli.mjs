@@ -64,7 +64,7 @@ import { uninstallGenerated } from "#install/uninstall";
 import { VERSION } from "#core/version";
 import { qualityDoctor } from "#quality/quality-doctor";
 import { agentRuntimeDoctor, createDelegation, declareSubagentCapability, listAgentSessions, listRoles, roleMatrixDoctor, sessionHook } from "#agents/agents";
-import { completeDelegation, confirmDelegationLaunch, listDelegations } from "#agents/delegation-store";
+import { completeDelegation, confirmDelegationLaunch, listDelegations, readAgentSession } from "#agents/delegation-store";
 import { externalRunStatus, listExternalAgents, planExternalNeed, runExternalAgent, superviseExternalRun } from "#agents/external-agents";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
@@ -1838,7 +1838,7 @@ export async function runCli(args) {
     // Desde un comando, nunca desde un hook (E1, 22.5.0): la otra CLI se vuelve a observar si su observación caducó.
     if (ROLE_EXECUTOR_ROLES.includes(options.role) && options.sessionId) {
       const root = await resolveProject(options.project);
-      const session = (await listAgentSessions(root)).find((entry) => entry.session_id === options.sessionId);
+      const session = await readAgentSession(root, options.sessionId);
       if (session) await refreshObservations(root, { principal: session.provider });
     }
     printJson(await createDelegation(options)); return;

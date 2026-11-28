@@ -1,0 +1,135 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { NEXT_TIME_BUDGET_MS, syncAgentIntegration } from "#agents/hooks";
+import { harnessPaths } from "#core/paths";
+import { ARCHIVED_SUFFIX } from "#core/archive-marks";
+import { listDelegations } from "#agents/delegation-store";
+import { listExternalRuns } from "#agents/external-runs";
+import { listUnattended } from "#autonomy/unattended-store";
+import { archiveDoneWork } from "#work/work-plan";
+import { updateRecordPath } from "#runtime/update-record";
+import { SESION_HISTORICA, proyectoGrande } from "./support/large-project.mjs";
+
+/**
+ * Una decisión de `next` paga lo vivo, no la historia del proyecto (N1, 1.0.25).
+ * En el proyecto del propietario el hook de contexto cortaba `next` a los 10 s
+ * (#102, #107 y otra vez con 1.0.24): con 251 initiatives, 1.174 delegaciones,
+ * 546 sesiones y 374 runs, cada decisión leía todo eso para quedarse con lo
+ * vivo. La invariante es que las lecturas de `next` no crecen con lo asentado:
+ * contar lecturas es determinista, y falla con el código de 1.0.24 (6.521
+ * lecturas con 1.000 registros por almacén, frente a 520 sin historia).
+ */
+
+process.env.NILO_HOME = join(tmpdir(), `nilo-home-next-history-${process.pid}`);
+
+const HISTORY = 400;
+// El hook se mide con la historia con la que 1.0.24 ya pasaba de la mitad del presupuesto (8 s en local).
+const HOOK_HISTORY = 1_000;
+const UNITS = 8;
+const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+const FS_READS = new URL("./support/fs-reads.mjs", import.meta.url).href;
+
+async function lecturas(root, args) {
+  const { stdout, stderr } = await new Promise((resolve, reject) => {
+    execFile(process.execPath, ["--import", FS_READS, CLI, ...args, "--project", root],
+      { env: { ...process.env, NILO_AGENT: "1" }, maxBuffer: 16 * 1024 * 1024 },
+      (error, out, err) => (error ? reject(error) : resolve({ stdout: out, stderr: err })));
+  });
+  const reads = Number(/NILO_FS_READS=(\d+)/.exec(stderr)?.[1]);
+  assert.ok(Number.isFinite(reads), `la precarga no informó las lecturas: ${stderr}`);
+  return { payload: JSON.parse(stdout), reads };
+}
+
+/** Lo que decide `next`, sin lo que depende del reloj ni de la ruta del proyecto. */
+const decision = (payload) => ({ next: payload.next?.do, in_flight: payload.in_flight?.length, blocks: payload.blocks?.length,
+  out_of_band: payload.work_store?.out_of_band?.length ?? 0 });
+
+test("N1: las lecturas de next no crecen con la historia asentada del proyecto", async (t) => {
+  const vivo = await proyectoGrande(t, { units: UNITS });
+  const historico = await proyectoGrande(t, { units: UNITS, history: HISTORY });
+  // El archivado marca lo asentado: corre al cerrar cada unit y en `upgrade`.
+  await archiveDoneWork({ project: historico });
+  const args = ["next", "--compact", "--session-id", SESION_HISTORICA];
+  const base = await lecturas(vivo, args);
+  const conHistoria = await lecturas(historico, args);
+  t.diagnostic(`next: ${base.reads} lecturas sin historia, ${conHistoria.reads} con ${HISTORY} registros por almacén`);
+  assert.deepEqual(decision(conHistoria.payload), decision(base.payload), "la historia no cambia la decisión");
+  assert.ok(conHistoria.reads - base.reads <= 10,
+    `next hizo ${conHistoria.reads} lecturas con historia y ${base.reads} sin ella: lo asentado no debe leerse en cada decisión`);
+});
+
+test("N1: el archivado marca sólo lo asentado y los listados completos lo siguen dando", async (t) => {
+  const root = await proyectoGrande(t, { units: UNITS });
+  const paths = harnessPaths(root);
+  const at = new Date(Date.now() - 60_000).toISOString();
+  const run = async (id, record) => {
+    await mkdir(join(paths.runtime, "external", id), { recursive: true });
+    await writeFile(join(paths.runtime, "external", id, "run.json"), JSON.stringify({ run_id: id, provider: "codex", started_at: at, ...record }));
+  };
+  // Una unit viva conserva sus runs terminados: su decisión los lee.
+  await run("ext-viva-aaaaaa", { status: "COMPLETED", initiative_id: "fixture", work_item_id: "fixture/U-001", delivered_at: at });
+  await run("ext-corre-bbbbbb", { status: "RUNNING", initiative_id: "otra", work_item_id: "otra/U-001", heartbeat_at: new Date().toISOString() });
+  await run("ext-sinentregar-cccccc", { status: "COMPLETED", initiative_id: "otra", work_item_id: "otra/U-001", delivered_at: null });
+  await run("ext-asentado-dddddd", { status: "FAILED", initiative_id: "otra", work_item_id: "otra/U-001", delivered_at: at });
+  const unattended = async (id, record) => {
+    await mkdir(join(paths.runtime, "unattended", id), { recursive: true });
+    await writeFile(join(paths.runtime, "unattended", id, "session.json"), JSON.stringify({ session_id: id, started_at: at, ...record }));
+  };
+  await unattended("una-nombrada-aaaaaa", { status: "COMPLETED", announced_at: at });
+  await unattended("una-sinnombrar-bbbbbb", { status: "COMPLETED" });
+  const delegations = join(paths.runtime, "agents", "delegations");
+  const abiertas = (await listDelegations(root)).filter((entry) => ["PREPARED", "DISPATCHED"].includes(entry.status)).length;
+  const cerrada = { ...(await listDelegations(root))[0], delegation_id: "cerrada-1", status: "BLOCKED", completed_at: at };
+  await writeFile(join(delegations, "cerrada-1.json"), JSON.stringify(cerrada));
+
+  const { records } = await archiveDoneWork({ project: root });
+  assert.deepEqual(records, { delegations: 1, external_runs: 1, unattended: 1 });
+  const marcas = async (directory) => (await readdir(directory)).filter((name) => name.endsWith(ARCHIVED_SUFFIX)).sort();
+  assert.deepEqual(await marcas(delegations), [`cerrada-1${ARCHIVED_SUFFIX}`]);
+  assert.deepEqual(await marcas(join(paths.runtime, "external")), [`ext-asentado-dddddd${ARCHIVED_SUFFIX}`]);
+  assert.deepEqual(await marcas(join(paths.runtime, "unattended")), [`una-nombrada-aaaaaa${ARCHIVED_SUFFIX}`]);
+  // Idempotente: lo marcado no se vuelve a abrir ni a marcar.
+  assert.deepEqual((await archiveDoneWork({ project: root })).records, { delegations: 0, external_runs: 0, unattended: 0 });
+
+  // Lo que lee una decisión salta lo marcado; el listado completo es el de siempre.
+  assert.equal((await listDelegations(root, { includeArchived: false })).length, abiertas);
+  assert.ok((await listDelegations(root)).some((entry) => entry.delegation_id === "cerrada-1"));
+  assert.deepEqual((await listExternalRuns(root, {}, { includeArchived: false })).map((entry) => entry.run_id).sort(),
+    ["ext-corre-bbbbbb", "ext-sinentregar-cccccc", "ext-viva-aaaaaa"]);
+  assert.equal((await listExternalRuns(root)).length, 4);
+  assert.deepEqual((await listUnattended(root, { includeArchived: false })).map((entry) => entry.session_id), ["una-sinnombrar-bbbbbb"]);
+  assert.equal((await listUnattended(root)).length, 2);
+});
+
+test("N1: una initiative viva borrada por fuera de los comandos sigue saliendo como fuera de banda", async (t) => {
+  const root = await proyectoGrande(t, { units: UNITS });
+  await rm(join(harnessPaths(root).queue, "fixture"), { recursive: true, force: true });
+  const { payload } = await lecturas(root, ["next", "--compact"]);
+  assert.ok(payload.work_store?.out_of_band?.length > 0, "el diario de la initiative dice que falta lo que se borró");
+});
+
+test("N1: el hook de SessionStart entrega el estado de un proyecto con historia dentro de la mitad del presupuesto de reloj", async (t) => {
+  const root = await proyectoGrande(t, { units: UNITS, history: HOOK_HISTORY });
+  await archiveDoneWork({ project: root });
+  await syncAgentIntegration({ project: root, apply: true });
+  // La consulta de versiones de hoy ya está hecha: el arranque no lanza otra ni sale a la red.
+  await mkdir(process.env.NILO_HOME, { recursive: true });
+  await writeFile(updateRecordPath(), JSON.stringify({ latest: null, checked_at: new Date().toISOString() }));
+  const started = Date.now();
+  const stdout = await new Promise((resolve, reject) => {
+    const child = execFile(process.execPath, [join(root, ".Nilo", "hooks", "claude-context-hook.mjs")], { cwd: root },
+      (error, out) => (error ? reject(error) : resolve(out)));
+    child.stdin.end(JSON.stringify({ hook_event_name: "SessionStart", source: "startup", session_id: SESION_HISTORICA }));
+  });
+  const elapsed = Date.now() - started;
+  const response = JSON.parse(stdout);
+  t.diagnostic(`hook SessionStart: ${elapsed} ms de reloj con ${HOOK_HISTORY} registros por almacén`);
+  assert.equal(response.systemMessage, undefined, `el hook no recalculó el estado: ${response.systemMessage}`);
+  assert.match(response.hookSpecificOutput.additionalContext, /nilo-estado-autoritativo/);
+  assert.ok(elapsed < NEXT_TIME_BUDGET_MS / 2, `el hook tardó ${elapsed} ms; el techo es ${NEXT_TIME_BUDGET_MS / 2} ms, la mitad del presupuesto`);
+});

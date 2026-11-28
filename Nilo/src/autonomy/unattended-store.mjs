@@ -5,6 +5,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { STALE_AFTER_MS } from "#agents/external-runs";
 import { UNATTENDED_ENV } from "#autonomy/machine";
+import { archivedIds, markArchived } from "#core/archive-marks";
 
 /**
  * El almacén de las sesiones desatendidas de un proyecto (W2, 21.6.0):
@@ -35,13 +36,19 @@ export async function readUnattended(root, sessionId) {
 
 export const writeUnattended = (root, record) => writeJsonAtomic(sessionPath(root, record.session_id), record).then(() => record);
 
-/** Las sesiones desatendidas del proyecto, de la más antigua a la más reciente. */
-export async function listUnattended(root) {
+/**
+ * Las sesiones desatendidas del proyecto, de la más antigua a la más reciente.
+ * Con `includeArchived: false` no abre las que el archivado marcó (N1, 1.0.25):
+ * terminadas y ya nombradas al propietario, ninguna decisión pregunta por ellas.
+ */
+export async function listUnattended(root, { includeArchived = true } = {}) {
   const directory = unattendedDirectory(root);
   if (!(await exists(directory))) return [];
   const sessions = [];
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (!entry.isDirectory() || !SESSION_ID.test(entry.name)) continue;
+  const entries = await readdir(directory, { withFileTypes: true });
+  const archived = includeArchived ? new Set() : archivedIds(entries);
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !SESSION_ID.test(entry.name) || archived.has(entry.name)) continue;
     const record = await readJson(join(directory, entry.name, "session.json")).catch(() => null);
     if (record) sessions.push(record);
   }
@@ -52,9 +59,21 @@ export async function listUnattended(root) {
 export const isAlive = (session, now = Date.now()) => session.status === "RUNNING"
   && now - Date.parse(session.heartbeat_at ?? session.started_at) < STALE_AFTER_MS;
 
+/** Marca como archivada cada sesión desatendida terminada y ya nombrada (N1, 1.0.25). Devuelve las marcadas. */
+export async function archiveSettledUnattended(root) {
+  const marked = [];
+  for (const session of await listUnattended(root, { includeArchived: false })) {
+    if (session.status === "RUNNING" || !session.announced_at || !SESSION_ID.test(String(session.session_id))) continue;
+    await markArchived(unattendedDirectory(root), session.session_id);
+    marked.push(session.session_id);
+  }
+  return marked;
+}
+
 /** La sesión desatendida viva del proyecto, o null. */
 export async function liveUnattended(root, { now = Date.now() } = {}) {
-  return (await listUnattended(root)).find((session) => isAlive(session, now)) ?? null;
+  // Una viva está RUNNING: nunca está archivada.
+  return (await listUnattended(root, { includeArchived: false })).find((session) => isAlive(session, now)) ?? null;
 }
 
 /**

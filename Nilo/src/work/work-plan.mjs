@@ -17,6 +17,9 @@ import { detectCycles } from "#work/dependency-graph";
 import { assertStoreIntegrity, driftRemedy, storeDrift } from "#work/store-journal";
 import { compareInitiatives, isPriority, PRIORITY_RANGE } from "#work/priority";
 import { assertAttended } from "#autonomy/machine";
+import { archiveSettledDelegations } from "#agents/delegation-store";
+import { archiveSettledRuns } from "#agents/external-runs";
+import { archiveSettledUnattended } from "#autonomy/unattended-store";
 
 const derive = (children) => children.some((x) => x.status === "BLOCKED") ? "BLOCKED" : children.some((x) => x.status === "ACTIVE") ? "ACTIVE" : children.some((x) => x.status === "READY") ? "READY" : "DONE";
 
@@ -250,6 +253,38 @@ async function queueDirectories(paths) {
 }
 
 /**
+ * Las initiatives vivas (N1, 1.0.25): las de `queue/` y las que lista el
+ * manifiesto, que el archivado reescribe con lo que queda en `queue/`. La unión
+ * hace que una initiative borrada de `queue/` por fuera de los comandos siga
+ * contando como viva: su diario dice que falta, en vez de desaparecer de la
+ * comprobación. Lo archivado entero no está en ninguna de las dos.
+ */
+export async function liveInitiativeIds(root) {
+  const paths = harnessPaths(root);
+  const manifest = await scopedText(paths.workPlan).then((text) => (text ? JSON.parse(text) : null)).catch(() => null);
+  const listed = (Array.isArray(manifest?.initiatives) ? manifest.initiatives : [])
+    .map((entry) => (typeof entry === "string" ? entry : entry?.id)).filter((id) => typeof id === "string");
+  return [...new Set([...(await queueDirectories(paths)), ...listed])].sort();
+}
+
+/**
+ * Marca como archivado lo asentado de los almacenes de registros que sólo crecen
+ * (N1, 1.0.25): delegaciones cerradas, runs externos terminados y entregados de
+ * lo que ya no está vivo, y sesiones desatendidas terminadas y nombradas. Así
+ * una decisión de `next` paga lo vivo y no la historia del proyecto. Corre al
+ * final de cada archivado del trabajo, que es cuando algo deja de estar vivo, y
+ * con él en `upgrade`, que pone al día un proyecto que ya tenía historia. Es
+ * idempotente y sólo abre lo que aún no está marcado.
+ */
+export async function archiveSettledRecords(root) {
+  const liveUnits = new Set([...(await unitLocations(root)).keys()]);
+  const liveInitiatives = new Set(await liveInitiativeIds(root));
+  return { delegations: (await archiveSettledDelegations(root)).length,
+    external_runs: (await archiveSettledRuns(root, { liveUnits, liveInitiatives })).length,
+    unattended: (await archiveSettledUnattended(root)).length };
+}
+
+/**
  * Cada initiative entera, para mostrarla (18.1.0): lo vivo y lo archivado
  * juntos, en el orden del árbol (lo archivado de un bloque antes que lo vivo),
  * con el estado de cada nodo derivado del de sus units. `items` son las units,
@@ -458,7 +493,8 @@ export async function archiveDoneWork({ project = "." } = {}) {
     } catch (error) { pending.push({ initiative_id: initiativeId, error: error.message }); }
   }
   if (actions.length) await synchronizeQueue(root);
-  return { archived: actions, pending, ok: pending.length === 0 };
+  const records = await archiveSettledRecords(root);
+  return { archived: actions, pending, ok: pending.length === 0, records };
 }
 
 /**
@@ -507,6 +543,7 @@ export async function archiveRemovedUnit(root, { location, item, tree, left, act
     await writeTree(root, join(paths.queue, initiativeId, "initiative.json"), normalizeTreeStatus(left, remaining), { event, actor });
   }
   await synchronizeQueue(root);
+  await archiveSettledRecords(root);
   return { archived: relative(paths.work, destination).replaceAll("\\", "/"), queue_removed: queueRemoved };
 }
 

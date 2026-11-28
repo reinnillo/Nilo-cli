@@ -157,7 +157,7 @@ async function debuggerSections(root, item, run, scope) {
  * insumo que la unit declaró necesitar.
  */
 export async function externalBriefSection(root, item) {
-  const runs = await listExternalRuns(root, { unit: item.id });
+  const runs = await listExternalRuns(root, { unit: item.id }, { includeArchived: false });
   if (!item.needs_external && !runs.length) return null;
   return { need: item.needs_external ?? null,
     runs: runs.map((run) => ({ run: run.run_id, provider: run.provider, status: run.status,

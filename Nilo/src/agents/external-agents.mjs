@@ -672,7 +672,7 @@ const continuationTask = (previous, extra) => [`Continúa la tarea que quedó a 
  * nombra en la tarea de un run nuevo para que pueda partir de ahí (K4, 21.3.0).
  */
 async function draftsNote(root, unitId) {
-  const drafts = (await listExternalRuns(root, { unit: unitId })).filter((run) => run.status !== "COMPLETED").flatMap((run) => run.produced ?? []);
+  const drafts = (await listExternalRuns(root, { unit: unitId }, { includeArchived: false })).filter((run) => run.status !== "COMPLETED").flatMap((run) => run.produced ?? []);
   return drafts.length ? `\n\nIntentos anteriores dejaron estos borradores, que puedes leer y aprovechar: ${drafts.join(", ")}` : "";
 }
 
@@ -727,7 +727,7 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
   // Un run que perdió a quien lo lanzó no cuenta como vivo (K2); uno vivo para la misma unit y proveedor no se duplica.
   await markStaleRuns(root, { detectedBy: "external:run" });
   if (unit) {
-    const live = (await listExternalRuns(root, { unit: unit.id, provider })).find((run) => run.status === "RUNNING");
+    const live = (await listExternalRuns(root, { unit: unit.id, provider }, { includeArchived: false })).find((run) => run.status === "RUNNING");
     if (live) {
       throw new Error(`EXTERNAL-RUN-IN-PROGRESS: ${unit.id} ya tiene vivo el run ${live.run_id} de ${agent.name} (latido ${live.heartbeat_at ?? live.started_at}); `
         + "espera a que termine: dos runs del mismo proveedor para la misma unit escribirían lo mismo dos veces");

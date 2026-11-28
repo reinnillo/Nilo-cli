@@ -71,7 +71,8 @@ test("next no convierte un almacén de sesiones o delegaciones corrupto en ausen
     const path = join(data.root, ".Nilo", "runtime", "agents", directory, "corrupt.json");
     await mkdir(join(path, ".."), { recursive: true });
     await writeFile(path, "{");
-    await assert.rejects(nextAction({ project: data.root }), /JSON|position|property/i);
+    // La decisión lee su sesión por su id y todas las delegaciones abiertas (N1, 1.0.25): lo que lee y está roto sube.
+    await assert.rejects(nextAction({ project: data.root, ...(directory === "sessions" ? { sessionId: "corrupt" } : {}) }), /JSON|position|property/i);
     await rm(path);
   }
 });

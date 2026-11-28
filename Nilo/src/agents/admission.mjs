@@ -87,7 +87,7 @@ export async function admissionCapacity(root, at = Date.now(), { parallelism = a
   const limits = await projectLimits(root);
   const holders = new Set((await readLiveClaims(root, at)).map((claim) => claim.owner));
   const heavyLive = new Map(PROVIDER_IDS.map((provider) => [provider, new Map()]));
-  for (const delegation of await listDelegations(root)) {
+  for (const delegation of await listDelegations(root, { includeArchived: false })) {
     if (delegation.executor?.surface === "external-cli") continue;
     const dispatched = delegation.status === "DISPATCHED" && holders.has(delegation.agent_id);
     if (!dispatched && !preparationLive(delegation, at)) continue;
@@ -98,12 +98,12 @@ export async function admissionCapacity(root, at = Date.now(), { parallelism = a
     live.set(delegation.agent_id, { agent_id: delegation.agent_id, role: delegation.to_role, target: delegation.block ?? delegation.work_item_id,
       status: delegation.status, ...(modelClass(provider, delegation.model) === "unknown" ? { unknown_model: true } : {}) });
   }
-  const running = (await listExternalRuns(root, {}, { now: at })).filter((run) => run.status === "RUNNING"
+  const running = (await listExternalRuns(root, {}, { now: at, includeArchived: false })).filter((run) => run.status === "RUNNING"
     && at - Date.parse(run.heartbeat_at ?? run.started_at) < STALE_AFTER_MS);
   // Un run de rol admitido cuenta desde que su delegación se escribe bajo el candado, antes de tener run: dos a la vez no pasan.
   // Una sola vez: entre que su run se escribe y la delegación pasa a DISPATCHED, el run ya la cuenta.
   const withRun = new Set(running.map((run) => run.role_run?.delegation_id).filter(Boolean));
-  const preparedRoleRuns = (await listDelegations(root)).filter((delegation) => delegation.executor?.surface === "external-cli" && preparationLive(delegation, at)
+  const preparedRoleRuns = (await listDelegations(root, { includeArchived: false })).filter((delegation) => delegation.executor?.surface === "external-cli" && preparationLive(delegation, at)
     && !withRun.has(delegation.delegation_id))
     .map((delegation) => ({ run_id: `(preparada ${delegation.delegation_id})`, provider: delegation.executor.provider, role_run: { role: delegation.to_role }, work_item_id: delegation.work_item_id }));
   const runs = [...running, ...preparedRoleRuns];

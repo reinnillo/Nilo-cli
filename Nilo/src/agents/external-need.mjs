@@ -20,7 +20,7 @@ import { describePause, externalSettings, providerPause, readProviderState } fro
  * null si el registro no pide nada. No arranca nada ni mira procesos.
  */
 export async function unitRunsStep(root, { item }) {
-  const runs = await listExternalRuns(root, { unit: item.id });
+  const runs = await listExternalRuns(root, { unit: item.id }, { includeArchived: false });
   const live = runs.find((run) => run.status === "RUNNING");
   if (live) {
     const name = EXTERNAL_AGENTS[live.provider]?.name ?? live.provider;
@@ -72,7 +72,7 @@ export async function unitRunsStep(root, { item }) {
 export async function externalNeedStep(root, { item, initiative, sessionProvider = null, sessionId = null, now = Date.now() }) {
   const need = item.needs_external;
   if (!need || item.status !== "READY" || providerHas(sessionProvider, need.capability)) return null;
-  const runs = await listExternalRuns(root, { unit: item.id });
+  const runs = await listExternalRuns(root, { unit: item.id }, { includeArchived: false });
   if (runs.some((run) => run.status === "COMPLETED")) return null;
   const session = sessionId ?? "SESSION";
   const { max_attempts: cap } = await externalSettings(root);
@@ -176,7 +176,7 @@ export async function recordProceedingWithout(root, unitId, reason) {
   const { item } = await getWorkItem(root, unitId);
   const capability = item.needs_external?.capability;
   if (!capability || (item.decisions ?? []).some((entry) => entry.external?.capability === capability)) return null;
-  const runs = (await listExternalRuns(root, { unit: unitId })).map((run) => ({ run: run.run_id, provider: run.provider, status: run.status }));
+  const runs = (await listExternalRuns(root, { unit: unitId }, { includeArchived: false })).map((run) => ({ run: run.run_id, provider: run.provider, status: run.status }));
   const decision = { role: "nilo", agent_id: "nilo", decided_at: new Date().toISOString(),
     decision: `Sigue sin el insumo externo (${capability}): ${reason}`, external: { capability, runs } };
   await updateWorkItem(root, unitId, { decisions: [...(item.decisions ?? []), decision] }, null, { event: "external-without", actor: "nilo" });
@@ -188,7 +188,7 @@ export async function recordProceedingWithout(root, unitId, reason) {
  * proveedor y lo producido. Lo lleva el paso que lo delega y el brief.
  */
 export async function externalInput(root, unitId) {
-  const runs = (await listExternalRuns(root, { unit: unitId })).filter((run) => run.status === "COMPLETED");
+  const runs = (await listExternalRuns(root, { unit: unitId }, { includeArchived: false })).filter((run) => run.status === "COMPLETED");
   return runs.map((run) => ({ run: run.run_id, provider: run.provider, capability: run.capability ?? null, produced: run.produced ?? [],
     last_message: run.last_message_file ?? `.Nilo/runtime/external/${run.run_id}/stdout.log` }));
 }

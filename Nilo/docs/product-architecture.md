@@ -351,7 +351,30 @@ Su tamaño y su tiempo son parte del contrato, porque se reinyecta en cada turno
 proyecto por varios ejes, y la prueba los mide todos (1.0.24): 200 units en
 curso, una raíz sin git con 50 repos anidados y los dos juntos, con `next` y con
 el hook Stop, por debajo de la mitad del presupuesto, el margen de una máquina
-cargada. Que quepa depende de dos reglas:
+cargada. Desde 1.0.25 mide también la historia: con 400 registros asentados en
+cada almacén que sólo crece, `next` hace las mismas lecturas de fichero que sin
+ellos, y el hook de SessionStart entrega el estado de un proyecto con 1.000 por
+debajo de la mitad del presupuesto de reloj. Que quepa depende de tres reglas:
+
+- **Una decisión paga lo vivo, no la historia.** Las delegaciones, los runs
+  externos y las sesiones desatendidas sólo crecen; una decisión sólo necesita
+  las abiertas, los runs vivos o sin entregar (y los de una unit viva) y las
+  sesiones por nombrar. Cuando un registro queda asentado —cerrado, terminado y
+  entregado de algo que ya no está vivo, terminado y nombrado—, el archivado
+  (`archiveSettledRecords`, al final de cada `archiveDoneWork`, que corre al
+  cerrar una unit y en `upgrade`) deja a su lado una marca vacía
+  `<id>.archived` (`#core/archive-marks`). El registro no se mueve, y quien lo
+  lee por su id o por la ruta que guarda no nota nada. Los listados de una
+  decisión (`includeArchived: false`) saltan lo marcado con el `readdir` del
+  directorio; los completos (`delegation:list`, la vista, las métricas) lo dan
+  todo. La sesión que pregunta se lee por su id (`readAgentSession`), no entre
+  todas. El diario del almacén de trabajo se comprueba para las initiatives
+  vivas (`liveInitiativeIds`: las de `queue/` y las del manifiesto, para que
+  una borrada a mano siga contando): lo archivado entero no entra en ninguna
+  decisión, la puerta de escritura lo niega a Edit y Write, y lo comprueban
+  enteros la validación del plan y cada escritor de su initiative. Al abrir
+  sesión, el hook pregunta a `update-record` si toca consultar versiones antes
+  de lanzar un CLI que no haría nada.
 
 - **Lo que una operación consulta muchas veces tiene un dueño que lo calcula una
   vez.** Los repos de la instalación los calcula `installationRepositories`

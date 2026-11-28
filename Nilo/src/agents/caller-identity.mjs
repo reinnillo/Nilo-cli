@@ -151,7 +151,7 @@ async function knownValues(root, { agentId, sessionId }, name, words) {
 async function agentCredentials(root, agentId, { id = null, block = null } = {}) {
   const claim = claimFor(await boundClaims(root, agentId), { id, block });
   if (!claim) return null;
-  const delegation = delegationFor(await listDelegations(root), claim);
+  const delegation = delegationFor(await listDelegations(root, { includeArchived: false }), claim);
   return { agentId: claim.owner, claimId: claim.claim_id, delegationId: delegation?.delegation_id ?? null };
 }
 

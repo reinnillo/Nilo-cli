@@ -130,7 +130,13 @@ if (input.transcript_path) args.push("--transcript", String(input.transcript_pat
 // Al abrir sesión, la consulta de versiones nuevas (U3, 1.0.22) corre separada y sin
 // esperarla: `update --save` decide si toca (como mucho una vez al día) y deja lo que
 // sepa para el `next` de una sesión siguiente. Nunca retrasa ni bloquea este turno.
-if (event === "SessionStart") {
+// Si toca lo pregunta aquí, a su dueño, antes de lanzar nada (N1, 1.0.25): un CLI
+// entero que arranca para no hacer nada compite con `next` por la máquina.
+async function updateCheckDue() {
+  const record = await import(pathToFileURL(join(dirname(dirname(CLI)), "src", "runtime", "update-record.mjs")).href).catch(() => null);
+  return !record || record.updateCheckDue(await record.readUpdateRecord());
+}
+if (event === "SessionStart" && await updateCheckDue()) {
   try {
     spawn(process.execPath, [CLI, "update", "--check", "--save"], { cwd: ROOT, shell: false, windowsHide: true, detached: true,
       stdio: "ignore", env: { ...process.env, NILO_AGENT: "1" } }).on("error", () => {}).unref();

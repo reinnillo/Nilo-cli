@@ -6,6 +6,7 @@ import { getWorkItem } from "#work/work-items";
 import { delegationCovers } from "#agents/delegation-scope";
 import { isOpenStatus } from "#work/unit-states";
 import { withLock } from "#core/lock";
+import { archivedIds, markArchived } from "#core/archive-marks";
 
 /**
  * Los ficheros de sesiones y delegaciones de agente, sin la regla que las crea.
@@ -24,10 +25,16 @@ export function agentPaths(root) {
   };
 }
 
-export async function readDirectory(path) {
+/**
+ * Los registros `<id>.json` de `path`. Con `includeArchived: false` salta los
+ * marcados como archivados (N1, 1.0.25) sin abrirlos: lo que lee una decisión.
+ */
+export async function readDirectory(path, { includeArchived = true } = {}) {
   if (!(await exists(path))) return [];
+  const names = await readdir(path);
+  const archived = includeArchived ? new Set() : archivedIds(names);
   const values = [];
-  for (const name of (await readdir(path)).filter((entry) => entry.endsWith(".json")).sort()) {
+  for (const name of names.filter((entry) => entry.endsWith(".json") && !archived.has(entry.slice(0, -5))).sort()) {
     values.push(await readJson(join(path, name)));
   }
   return values;
@@ -45,9 +52,44 @@ export async function sessionInitiative(root, session) {
   return session.planning_context ?? null;
 }
 
-export async function listDelegations(project = ".") {
+/**
+ * La sesión registrada con `sessionId`, o null si no hay o el id no es un nombre
+ * de fichero válido. Una decisión pregunta por su sesión: leerla por su id no
+ * paga las cientos que acumula un proyecto con historia (N1, 1.0.25).
+ */
+export async function readAgentSession(root, sessionId) {
+  if (typeof sessionId !== "string" || !/^[A-Za-z0-9._-]+$/.test(sessionId) || /^\.+$/.test(sessionId)) return null;
+  // Sólo la ausencia es «no hay»: un registro corrupto sube, no se convierte en ausencia.
+  return readJson(join(agentPaths(root).sessions, `${sessionId}.json`))
+    .catch((error) => (error?.code === "ENOENT" ? null : Promise.reject(error)));
+}
+
+/**
+ * Las delegaciones del proyecto. Una decisión pasa `includeArchived: false`: sólo
+ * necesita las abiertas (PREPARED, DISPATCHED), y las cerradas que el archivado
+ * marcó no se abren (N1, 1.0.25). El listado completo es el de siempre.
+ */
+export async function listDelegations(project = ".", { includeArchived = true } = {}) {
   const root = await resolveProject(project);
-  return readDirectory(agentPaths(root).delegations);
+  return readDirectory(agentPaths(root).delegations, { includeArchived });
+}
+
+const SETTLED_DELEGATION = new Set(["COMPLETED", "BLOCKED", "FAILED"]);
+
+/**
+ * Marca como archivada cada delegación cerrada aún sin marca (N1, 1.0.25): un
+ * cierre es definitivo y ninguna decisión lee una cerrada. Lo llama el
+ * archivado del trabajo (`archiveSettledRecords`). Devuelve las marcadas.
+ */
+export async function archiveSettledDelegations(root) {
+  const directory = agentPaths(root).delegations;
+  const marked = [];
+  for (const delegation of await readDirectory(directory, { includeArchived: false })) {
+    if (!SETTLED_DELEGATION.has(delegation.status) || !/^[A-Za-z0-9._-]+$/.test(String(delegation.delegation_id))) continue;
+    await markArchived(directory, delegation.delegation_id);
+    marked.push(delegation.delegation_id);
+  }
+  return marked;
 }
 
 /** Registra la respuesta comunicada por quien llamó al host; no pretende verificarla por sí misma. */
@@ -67,7 +109,7 @@ export async function confirmDelegationLaunch({ project = ".", delegationId, ses
     if (current.session_id !== sessionId) throw new Error("session no corresponde a la delegación");
     if (current.status === "DISPATCHED" && current.runtime_agent_id === runtimeAgentId) return withFollowup(current);
     if (current.status !== "PREPARED") throw new Error("la delegación no está preparada");
-    const collision = (await readDirectory(directory)).some((entry) => entry.delegation_id !== delegationId
+    const collision = (await readDirectory(directory, { includeArchived: false })).some((entry) => entry.delegation_id !== delegationId
       && entry.session_id === sessionId && entry.status === "DISPATCHED" && entry.runtime_agent_id === runtimeAgentId);
     if (collision) throw new Error("runtime-agent-id ya pertenece a otra delegación activa");
     const now = new Date().toISOString();
@@ -80,7 +122,7 @@ export async function confirmDelegationLaunch({ project = ".", delegationId, ses
 
 export async function completeDelegation({ project = ".", delegationId, outcome, evidence = [] } = {}) {
   assertString(delegationId, "delegation-id");
-  if (!new Set(["COMPLETED", "BLOCKED", "FAILED"]).has(outcome)) throw new Error("outcome debe ser COMPLETED, BLOCKED o FAILED");
+  if (!SETTLED_DELEGATION.has(outcome)) throw new Error("outcome debe ser COMPLETED, BLOCKED o FAILED");
   if (!Array.isArray(evidence) || evidence.some((entry) => typeof entry !== "string")) throw new Error("evidence debe ser una lista");
   const root = await resolveProject(project);
   if (!/^[A-Za-z0-9._-]+$/.test(delegationId)) throw new Error("delegation-id inválido");
@@ -108,7 +150,7 @@ export async function completeUnitDelegations({ project = ".", id, evidence = []
   assertString(id, "id");
   const root = await resolveProject(project);
   const completed = [];
-  for (const delegation of await listDelegations(root)) {
+  for (const delegation of await listDelegations(root, { includeArchived: false })) {
     if (!delegationCovers(delegation, id) || delegation.status !== "DISPATCHED") continue;
     // La de un bloque sigue abierta mientras quede una unit suya sin cerrar: la
     // siguiente auditoría del bloque la necesita.

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -52,6 +52,50 @@ async function reposAnidados(root, count) {
   for (let index = 0; index < count; index += 1) await writeFile(join(root, name(index), "src", "sin-commit.js"), "nuevo\n", "utf8");
 }
 
+export const SESION_HISTORICA = "sesion-historica-0";
+const AYER = new Date(Date.now() - 86_400_000).toISOString();
+
+/**
+ * La historia que acumula un proyecto vivo (N1, 1.0.25; el de #102 y #107 tenía
+ * 251 initiatives, 1.174 delegaciones, 546 sesiones y 374 runs externos):
+ * `count` registros asentados en cada almacén que sólo crece —delegaciones
+ * cerradas, sesiones, runs externos terminados y entregados de units que ya no
+ * están, sesiones desatendidas terminadas y nombradas— y `count / 5`
+ * initiatives archivadas con cuatro units, con su diario. Lo vivo no cambia: una
+ * decisión tiene que responder lo mismo y costar lo mismo.
+ */
+async function historiaAsentada(root, count) {
+  const paths = harnessPaths(root);
+  const delegations = join(paths.runtime, "agents", "delegations");
+  const sessions = join(paths.runtime, "agents", "sessions");
+  const [source] = (await readdir(delegations)).filter((name) => name.endsWith(".json"));
+  const delegation = JSON.parse(await readFile(join(delegations, source), "utf8"));
+  await mkdir(sessions, { recursive: true });
+  for (let index = 0; index < count; index += 1) {
+    const id = randomUUID();
+    await writeFile(join(delegations, `${id}.json`), JSON.stringify({ ...delegation, delegation_id: id, status: "COMPLETED", completed_at: AYER }));
+    const session = index === 0 ? SESION_HISTORICA : randomUUID();
+    await writeFile(join(sessions, `${session}.json`), JSON.stringify({ session_id: session, default_role: "orchestrator", provider: "claude", started_at: AYER }));
+    const run = `ext-h${index.toString(36)}-${randomBytes(3).toString("hex")}`;
+    await mkdir(join(paths.runtime, "external", run), { recursive: true });
+    await writeFile(join(paths.runtime, "external", run, "run.json"), JSON.stringify({ run_id: run, status: "COMPLETED", provider: "codex",
+      initiative_id: "archivada-0", work_item_id: "archivada-0/U-001", started_at: AYER, finished_at: AYER, delivered_at: AYER, announced_at: AYER }));
+    const unattended = `una-h${index.toString(36)}-${randomBytes(3).toString("hex")}`;
+    await mkdir(join(paths.runtime, "unattended", unattended), { recursive: true });
+    await writeFile(join(paths.runtime, "unattended", unattended, "session.json"), JSON.stringify({ session_id: unattended, status: "COMPLETED",
+      started_at: AYER, finished_at: AYER, announced_at: AYER }));
+  }
+  const live = join(paths.queue, "fixture");
+  const units = (await readdir(join(live, "units"))).slice(0, 4);
+  for (let index = 0; index < count / 5; index += 1) {
+    const id = `archivada-${index}`;
+    const target = join(paths.work, "history", id);
+    await mkdir(join(target, "units"), { recursive: true });
+    await writeFile(join(target, "initiative.json"), (await readFile(join(live, "initiative.json"), "utf8")).replaceAll("fixture", id));
+    for (const unit of units) await writeFile(join(target, "units", unit), (await readFile(join(live, "units", unit), "utf8")).replaceAll("fixture", id));
+  }
+}
+
 /**
  * Un proyecto con `count` units de código en bloques de `PER_BLOCK`, cada una
  * con su run abierto, su delegación y el claim vivo de su developer, y con
@@ -61,7 +105,7 @@ async function reposAnidados(root, count) {
  * suite. Con repos anidados la raíz no tiene git, como en el reporte (1.0.24);
  * sin ellos es la raíz de su repo.
  */
-export async function proyectoGrande(t, { units: count = UNITS, repos = 0 } = {}) {
+export async function proyectoGrande(t, { units: count = UNITS, repos = 0, history = 0 } = {}) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-next-budget-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, "grande");
@@ -112,6 +156,7 @@ export async function proyectoGrande(t, { units: count = UNITS, repos = 0 } = {}
   tree.sequences = { ...tree.sequences, block: phase.blocks.length, unit: count };
   await writeFile(treePath, `${JSON.stringify(tree, null, 2)}\n`, "utf8");
   // El proyecto grande se clona en disco: el diario lo adopta, como `upgrade` con el almacén que encuentra (I1, 10.0.0).
+  if (history) await historiaAsentada(root, history);
   await adoptWorkStore(root);
   if (repos) return root;
   const git = (...args) => execFileSync("git", args, { cwd: root, stdio: ["ignore", "pipe", "pipe"] });

@@ -434,7 +434,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
       throw delegationBlocked(latestSession);
     }
     // Una preparación sin resolver bloquea otra; volver a delegar al mismo subagente vivo no crea un segundo agente (A3, 20.1.0).
-    const duplicate = (await listDelegations(root)).find((entry) => entry.to_role === role
+    const duplicate = (await listDelegations(root, { includeArchived: false })).find((entry) => entry.to_role === role
       && (entry.status === "PREPARED" || (entry.status === "DISPATCHED" && entry.agent_id !== agentId))
       && (block ? entry.block === block.ref : delegationCovers(entry, id)));
     if (duplicate) throw new Error(`${duplicate.status === "PREPARED" ? "DELEGATION-PREPARED" : "DELEGATION-OPEN"}: la delegación ${duplicate.delegation_id} sigue abierta; resuélvela antes de crear otra`);

@@ -4,6 +4,7 @@ import { join, relative, sep } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { scopedList, scopedText } from "#core/read-scope";
+import { archivedIds, markArchived } from "#core/archive-marks";
 
 /**
  * El almacén de los runs de agentes externos (R1, 21.3.0): el único que sabe
@@ -68,7 +69,8 @@ function withStaleCut(run, { detectedBy = null, staleAfterMs = STALE_AFTER_MS, n
 
 /** Los runs que se leen cortados por falta de latido, sin escribir nada: la decisión de `next` los nombra. */
 export async function staleRuns(root, { now = Date.now() } = {}) {
-  return (await recordedRuns(root)).map((run) => [run, withStaleCut(run, { now })]).filter(([run, cut]) => cut !== run).map(([, cut]) => cut);
+  // Un run archivado nunca está RUNNING: sólo los vivos pueden quedarse sin latido.
+  return (await recordedRuns(root, {}, { includeArchived: false })).map((run) => [run, withStaleCut(run, { now })]).filter(([run, cut]) => cut !== run).map(([, cut]) => cut);
 }
 
 /**
@@ -82,7 +84,7 @@ export async function staleRuns(root, { now = Date.now() } = {}) {
  */
 export async function markStaleRuns(root, { detectedBy, staleAfterMs = STALE_AFTER_MS, now = Date.now() } = {}) {
   const marked = [];
-  for (const run of await recordedRuns(root)) {
+  for (const run of await recordedRuns(root, {}, { includeArchived: false })) {
     const cut = withStaleCut(run, { detectedBy: detectedBy ?? null, staleAfterMs, now });
     if (cut === run) continue;
     await writeExternalRun(root, cut);
@@ -94,19 +96,23 @@ export async function markStaleRuns(root, { detectedBy, staleAfterMs = STALE_AFT
 /**
  * Los runs, del más antiguo al más reciente, filtrados por unit, proveedor o
  * initiative, como se leen: un `RUNNING` sin latido sale cortado. Un directorio
- * sin `run.json` legible no es un run.
+ * sin `run.json` legible no es un run. Una decisión pasa `includeArchived: false`
+ * y no abre los que el archivado marcó (N1, 1.0.25): asentados y de una unit o
+ * initiative que ya no está viva, así que ninguna decisión pregunta por ellos.
  */
-export async function listExternalRuns(root, filters = {}, { now = Date.now() } = {}) {
-  return (await recordedRuns(root, filters)).map((run) => withStaleCut(run, { now }));
+export async function listExternalRuns(root, filters = {}, { now = Date.now(), includeArchived = true } = {}) {
+  return (await recordedRuns(root, filters, { includeArchived })).map((run) => withStaleCut(run, { now }));
 }
 
 /** Los registros tal como están en disco: sólo para quien los reescribe. */
-async function recordedRuns(root, { unit, provider, initiative } = {}) {
+async function recordedRuns(root, { unit, provider, initiative } = {}, { includeArchived = true } = {}) {
   const directory = externalRunsDirectory(root);
   const runs = [];
   // En un ámbito de lectura (1.0.24) el directorio se lista una vez: una decisión pregunta por los runs de cada unit.
-  for (const entry of await scopedList(directory)) {
-    if (!entry.isDirectory() || !RUN_ID.test(entry.name)) continue;
+  const entries = await scopedList(directory);
+  const archived = includeArchived ? new Set() : archivedIds(entries);
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !RUN_ID.test(entry.name) || archived.has(entry.name)) continue;
     // En un ámbito de lectura (N2, 1.0.24) cada registro se lee una vez: una decisión de `next` los lista por unit.
     const record = await scopedText(join(directory, entry.name, "run.json")).then((text) => JSON.parse(text)).catch(() => null);
     if (!record) continue;
@@ -149,7 +155,27 @@ export const undelivered = (run) => run.status !== "RUNNING" && run.delivered_at
  * repite. Marcarlos es un efecto aparte (`markRunsAnnounced`), tras entregarlos.
  */
 export async function unannouncedFinishedRuns(root, { now = Date.now() } = {}) {
-  return (await listExternalRuns(root, {}, { now })).filter((run) => undelivered(run) && !run.announced_at);
+  // Uno sin entregar no está asentado: nunca está archivado.
+  return (await listExternalRuns(root, {}, { now, includeArchived: false })).filter((run) => undelivered(run) && !run.announced_at);
+}
+
+/**
+ * Marca como archivado cada run asentado —terminado y entregado— cuya unit, o su
+ * initiative si no tiene unit, ya no está viva (N1, 1.0.25). Lo de una unit viva
+ * se queda: su decisión lee sus runs terminados (lo que produjeron, si cubren su
+ * necesidad). Lo llama el archivado del trabajo con lo que sigue en `queue/`.
+ */
+export async function archiveSettledRuns(root, { liveUnits, liveInitiatives }) {
+  const directory = externalRunsDirectory(root);
+  const marked = [];
+  for (const run of await recordedRuns(root, {}, { includeArchived: false })) {
+    if (run.status === "RUNNING" || undelivered(run)) continue;
+    const live = run.work_item_id ? liveUnits.has(run.work_item_id) : Boolean(run.initiative_id) && liveInitiatives.has(run.initiative_id);
+    if (live || !RUN_ID.test(String(run.run_id))) continue;
+    await markArchived(directory, run.run_id);
+    marked.push(run.run_id);
+  }
+  return marked;
 }
 
 /**

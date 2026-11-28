@@ -20,7 +20,7 @@ import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/fa
 import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
 import { placementFile, unitPosition } from "#work/unit-placement";
-import { phaseGate, restructurePending, workTreeOrder } from "#work/work-plan";
+import { liveInitiativeIds, phaseGate, restructurePending, workTreeOrder } from "#work/work-plan";
 import { driftRemedy, storeDrift } from "#work/store-journal";
 import { RESTRUCTURE_MARK, RESTRUCTURE_REMEDY } from "#work/phase-kinds";
 import { installationRepositories, scmFor } from "#core/scm";
@@ -28,9 +28,9 @@ import { withReadScope } from "#core/read-scope";
 import { deployStep } from "#execution/deploy";
 import { memoryCuration } from "#knowledge/memory";
 import { EXPLORATION_INITIATIVE, explorationGate } from "#knowledge/explore";
-import { effectiveLaunch, listAgentSessions } from "#agents/agents";
+import { effectiveLaunch } from "#agents/agents";
 import { roleExecutor } from "#agents/role-executor";
-import { listDelegations, sessionInitiative } from "#agents/delegation-store";
+import { listDelegations, readAgentSession, sessionInitiative } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
 import { blockContaining } from "#work/blocks";
 import { blockAuditState } from "#work/block-state";
@@ -700,9 +700,14 @@ async function sessionFocus(root, sessions) {
   return initiative ? { initiative_id: initiative, session_id: latest.session_id } : null;
 }
 
+/**
+ * Lo que una decisión sabe de los agentes: las delegaciones abiertas y la sesión
+ * que pregunta. Sólo las abiertas y sólo esa sesión: un proyecto con historia
+ * acumula miles de delegaciones cerradas y cientos de sesiones (N1, 1.0.25).
+ */
 async function knownAgents(root, sessionId) {
-  const sessions = await listAgentSessions(root);
-  return { delegations: await listDelegations(root), sessions: sessions.filter((session) => sessionId && session.session_id === sessionId) };
+  const session = sessionId ? await readAgentSession(root, sessionId) : null;
+  return { delegations: await listDelegations(root, { includeArchived: false }), sessions: session ? [session] : [] };
 }
 
 /**
@@ -1083,7 +1088,7 @@ async function inFlight(root, open, { claims, agents, initiativeOf, blockStates 
  * y los terminados cuyo informe no llegó a la sesión con cómo leerlo.
  */
 async function externalRunsInFlight(root) {
-  const runs = (await listExternalRuns(root)).filter((run) => run.status === "RUNNING" || undelivered(run));
+  const runs = (await listExternalRuns(root, {}, { includeArchived: false })).filter((run) => run.status === "RUNNING" || undelivered(run));
   return Promise.all(runs.map(async (run) => {
     const { run: id, unit, initiative, provider, status, heartbeat_age_s, elapsed_s, timeout_minutes, produced } = await externalRunSummary(root, run);
     return pruneEmpty({ run: id, unit, initiative, provider, status, heartbeat_age_s, elapsed_s, timeout_minutes, produced,
@@ -1163,8 +1168,11 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   // El veredicto del gate sin registrar nada (L1, 9.0.0): sin agent_id es el del orchestrator.
   const write = async () => (writePath === undefined ? {} : { write: { path: writePath, ...await writeDecision(root, writePath, { agentId }) } });
   // El almacén cambiado por fuera de sus comandos va antes que todo (I1, 10.0.0):
-  // lo demás se deduciría de una edición a mano, o ni se leería.
-  const drift = await storeDrift(root);
+  // lo demás se deduciría de una edición a mano, o ni se leería. Se comprueba lo
+  // vivo, que es lo que esta decisión lee (N1, 1.0.25): lo archivado entero no
+  // entra en ninguna decisión, la puerta de escritura lo niega a Edit y Write, y
+  // lo comprueban enteros la validación del plan y cada escritor de su initiative.
+  const drift = await storeDrift(root, { initiatives: await liveInitiativeIds(root) });
   if (drift.length) {
     return { ...header, active: null, next: outOfBandStep(drift), blockers: [], work_store: { out_of_band: drift },
       session: contextVerdict(context), ...await write() };
