@@ -9,7 +9,7 @@ node_modules/
 # de Nilo/ (p. ej. una plantilla CLAUDE.md o AGENTS.md) se versiona.
 /AGENTS.md
 /CLAUDE.md
-/planificacion/
+/pipeline/
 /scripts/
 /artifacts/
 /manual/
