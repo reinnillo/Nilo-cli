@@ -1,6 +1,6 @@
 # Nilo 1.0.27
 
-![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
+![Nilo, un ajolote rosado con pañuelo morado](assets/nilo-ajolote.png)
 
 Gobernanza portable para cualquier proyecto: una instalación por raíz de trabajo,
 con los repos que hay bajo ella. Este repositorio construye el producto; el

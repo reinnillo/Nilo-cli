@@ -27,13 +27,10 @@ test("el paquete mayor sólo distribuye nilo-cli y el bin nilo", async () => {
   await assert.rejects(access(join(root, "bin", `${legacy}.mjs`), constants.F_OK));
 });
 
-test("el símbolo canónico es una garza geométrica sin letras ni efectos", async () => {
-  const svg = await readFile(join(root, "assets", "nilo-heron.svg"), "utf8");
-  assert.match(svg, /<svg\b[^>]*viewBox="0 0 64 64"/);
-  assert.match(svg, /<path\b[^>]*fill="#075985"/);
-  assert.doesNotMatch(svg, /<(?:text|linearGradient|radialGradient|filter|circle)\b/i);
-  assert.doesNotMatch(svg, /(?:shadow|feather|eye|monogram|letter)/i);
-  assert.match(await readFile(join(root, "README.md"), "utf8"), /assets\/nilo-heron\.svg/);
+test("la imagen de Nilo es el ajolote elegido y está distribuida", async () => {
+  const png = await readFile(join(root, "assets", "nilo-ajolote.png"));
+  assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  assert.match(await readFile(join(root, "README.md"), "utf8"), /assets\/nilo-ajolote\.png/);
 });
 
 test("las superficies activas no conservan la identidad heredada", async () => {
