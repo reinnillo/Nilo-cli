@@ -26,10 +26,11 @@ test("la documentación separa instalación, setup interactivo y montaje del pro
   const [readme, architecture, organization] = await Promise.all([
     read("README.md"), read("docs/product-architecture.md"), read("docs/private-organization-updates.md"),
   ]);
-  for (const source of [readme, architecture, organization]) {
+  for (const source of [architecture, organization]) {
     assert.match(source, /setup/);
     assert.match(source, /npm install/);
   }
+  assert.match(readme, /npm install/);
   assert.match(readme, /`init` no sustituye esa migración/);
   assert.match(architecture, /No es un wizard ni una migración/);
 });
@@ -52,4 +53,13 @@ test("el paquete no conserva el catálogo obsoleto .Nilo/upgrades", async () => 
     read("templates/nilo/UPGRADES.md"),
   ]);
   for (const source of [workItems, cli, upgrades]) assert.doesNotMatch(source, /\.Nilo\/upgrades/);
+});
+
+test("la portada permite instalar y comenzar antes de los detalles históricos", async () => {
+  const readme = await read("README.md");
+  assert.ok(readme.indexOf("npm install -g nilo-cli") > 0);
+  assert.ok(readme.indexOf("npm install -g nilo-cli") < 2000);
+  assert.match(readme, /nilo init[^\n]*--dry-run/);
+  assert.doesNotMatch(readme, /La calidad la garantizan/);
+  assert.ok(readme.length < 12000);
 });

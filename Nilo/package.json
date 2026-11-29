@@ -1,7 +1,7 @@
 {
   "name": "nilo-cli",
   "version": "1.0.27",
-  "description": "Nilo gobierna proyectos nuevos, existentes y en producción.",
+  "description": "Coordina agentes de IA, comprueba sus entregas y sigue el trabajo desde una vista local.",
   "type": "module",
   "imports": {
     "#*": "./src/*.mjs"

@@ -29,7 +29,7 @@ test("el paquete consumidor no transporta una ruta al producto productor", async
 });
 
 test("la documentación describe distribución unidireccional sin prometer bloquear una copia local", async () => {
-  const readme = await readFile(resolve(root, "README.md"), "utf8");
+  const readme = await readFile(resolve(root, "docs/referencia-historica.md"), "utf8");
   assert.match(readme, /productor.{0,20}consumidor/is);
   assert.match(readme, /copia (local|propia)/i);
 });
