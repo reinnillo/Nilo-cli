@@ -1,5 +1,27 @@
 # Notas de release
 
+## 1.0.25
+
+`nilo next` deja de pagar la historia de tu proyecto. Un proyecto con meses de trabajo acumulaba miles de
+delegaciones cerradas, cientos de sesiones y runs terminados, y cada decisión los leía todos para quedarse con lo
+vivo; el hook de abrir sesión llegaba a pasar de sus 10 s y la sesión empezaba sin estado.
+
+- **Una decisión lee lo vivo.** Las delegaciones cerradas, los runs externos terminados y entregados de lo que ya
+  no está vivo y las sesiones desatendidas terminadas y nombradas quedan marcadas al archivar, y `next` no las
+  abre. La sesión que pregunta se lee por su id, no entre todas. Nada se mueve ni se borra: `delegation:list`, la
+  vista y las métricas siguen dándolo todo.
+- **El diario del trabajo se comprueba donde importa.** `next` comprueba lo vivo; lo archivado lo siguen guardando
+  la puerta de escritura y la validación completa del plan. Una initiative viva borrada a mano sigue saliendo como
+  cambio fuera de los comandos.
+- **Al abrir sesión, nada compite con `next`.** El hook comprueba si toca buscar una versión nueva antes de lanzar
+  nada; si ya se buscó hoy, no arranca un segundo Nilo.
+- **Tu proyecto se pone al día solo.** El primer cierre de una unit, o `nilo upgrade`, marca la historia que ya
+  tenías. Con 1.000 registros terminados por almacén, `next` pasa de 8,2 s a 1,4 s y hace las mismas lecturas de
+  fichero que sin historia.
+- **El presupuesto se mide también por la historia.** Una prueba exige que las lecturas de `next` no crezcan con lo
+  terminado, y otra, que el hook de abrir sesión entregue el estado de un proyecto con historia en menos de la
+  mitad de su presupuesto de reloj.
+
 ## 1.0.24
 
 `nilo next` vuelve a caber en su presupuesto en proyectos grandes: con muchos repos anidados, con muchas units en
