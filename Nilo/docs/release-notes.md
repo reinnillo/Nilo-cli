@@ -1,5 +1,22 @@
 # Notas de release
 
+## 1.0.27
+
+Nilo registra las etapas de tiempo desde el módulo que observa cada frontera: preparación y despacho de una
+delegación, claims, estados del ciclo de código, comandos, preguntas pendientes del Human-Gate, intentos de
+admisión, pausas del proveedor y exploración hasta su clasificación.
+
+- Cada etapa conserva sus extremos, fuente, unit y delegación cuando se conocen. Los datos ausentes y los
+  intervalos cuyo final precede al inicio quedan con duración desconocida; medirlos no bloquea el trabajo.
+- Los transcripts de Claude y Codex emparejan herramientas por su identificador, incluso en paralelo. Sus cursores
+  evitan registrar de nuevo lo ya leído y conservan las llamadas abiertas entre paradas. El intervalo `model`
+  incluye la latencia del proveedor: no es una medida de inferencia pura.
+- Los runs externos conservan el total como `provider+tool`, sin repartirlo entre modelo y herramientas. Los
+  latidos y los finales distinguen lo vivo, lo terminado y los cortes detectados por falta de latido.
+- El registro nuevo es `.Nilo/runtime/metrics/stages.jsonl`. Una revisión sustituye a la anterior por su identidad,
+  y los registros de flujo anteriores sin instrumentación no se reconstruyen. Los intervalos pueden solaparse;
+  no deben sumarse como si fueran tramos consecutivos. Esta versión incorpora el registro, sin un comando nuevo.
+
 ## 1.0.26
 
 La guía de arquitectura explica el catálogo de Nilo y la herramienta que exige cada alternativa sin remitir a una
