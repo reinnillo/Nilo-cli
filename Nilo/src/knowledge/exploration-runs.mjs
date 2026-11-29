@@ -2,6 +2,11 @@ import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { withLock } from "#core/lock";
+import { recordStage } from "#runtime/timing-ledger";
+
+const recordExplorationTiming = (root, run) => recordStage(root, { id: `exploration:${run.id}`, kind: "exploration",
+  source: "exploration-run", initiative: run.initiative, started_at: run.timing_started_at,
+  ended_at: run.classified_at ?? null, outcome: run.classified_at ? "CLASSIFIED" : "RUNNING" });
 
 /**
  * Las corridas de exploración (18.0.0): `.Nilo/exploration/runs.json`, la única
@@ -29,8 +34,10 @@ export async function currentRun(root) {
 export async function appendRun(root, build) {
   return withLock(harnessPaths(root).locks, LOCK, async () => {
     const runs = await readRuns(root);
-    const run = build(runs);
+    const built = build(runs);
+    const run = { ...built, timing_started_at: built.started_at ?? null };
     await writeJsonAtomic(runsPath(root), { schema_version: RUNS_SCHEMA_VERSION, runs: [...runs, run] });
+    await recordExplorationTiming(root, run);
     return run;
   });
 }
@@ -41,8 +48,10 @@ export async function updateRun(root, id, patch) {
     const runs = await readRuns(root);
     const index = runs.findIndex((run) => run.id === id);
     if (index < 0) throw new Error(`EXPLORE-RUN-UNKNOWN: no hay corrida ${id}`);
-    runs[index] = { ...runs[index], ...(typeof patch === "function" ? patch(runs[index]) : patch) };
+    const previous = runs[index];
+    runs[index] = { ...previous, ...(typeof patch === "function" ? patch(previous) : patch) };
     await writeJsonAtomic(runsPath(root), { schema_version: RUNS_SCHEMA_VERSION, runs });
+    if (previous.timing_started_at && !previous.classified_at && runs[index].classified_at) await recordExplorationTiming(root, runs[index]);
     return runs[index];
   });
 }

@@ -7,6 +7,18 @@ import { delegationCovers } from "#agents/delegation-scope";
 import { isOpenStatus } from "#work/unit-states";
 import { withLock } from "#core/lock";
 import { archivedIds, markArchived } from "#core/archive-marks";
+import { recordStage } from "#runtime/timing-ledger";
+
+/** El dueño registra preparación, despacho y fallo; un registro antiguo no se retrocompleta. */
+export async function recordDelegationTiming(root, delegation) {
+  if (!delegation.timing_started_at) return;
+  return recordStage(root, { id: `delegation:${delegation.delegation_id}`, kind: "coordination", source: "delegation",
+    unit: delegation.work_item_id, delegation: delegation.delegation_id, initiative: delegation.initiative_id ?? null,
+    units: delegation.work_item_ids ?? [], block: delegation.block ?? null, role: delegation.to_role ?? null,
+    session_id: delegation.session_id ?? null,
+    started_at: delegation.timing_started_at, ended_at: delegation.dispatched_at ?? delegation.completed_at ?? null,
+    outcome: delegation.status });
+}
 
 /**
  * Los ficheros de sesiones y delegaciones de agente, sin la regla que las crea.
@@ -116,6 +128,7 @@ export async function confirmDelegationLaunch({ project = ".", delegationId, ses
     const updated = { ...current, status: "DISPATCHED", runtime_agent_id: runtimeAgentId, dispatched_at: now,
       launch_evidence: { source: "caller_report", reported_at: now } };
     await writeJsonAtomic(path, updated);
+    await recordDelegationTiming(root, updated);
     return withFollowup(updated);
   });
 }
@@ -133,6 +146,7 @@ export async function completeDelegation({ project = ".", delegationId, outcome,
     if (current.status !== "DISPATCHED" && !(current.status === "PREPARED" && outcome !== "COMPLETED")) throw new Error("La delegación ya fue completada o no fue lanzada");
     const next = { ...current, status: outcome, evidence, completed_at: new Date().toISOString() };
     await writeJsonAtomic(path, next);
+    if (current.status === "PREPARED") await recordDelegationTiming(root, next);
     return next;
   });
 }

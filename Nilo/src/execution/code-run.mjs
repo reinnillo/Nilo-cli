@@ -11,6 +11,7 @@ import { deliveredPathsOf, inheritedCandidate } from "#quality/candidate-plan";
 import { candidateBase, candidateUntrackedBase } from "#work/candidate-base";
 import { explainExtensions, reservationCovers, reservedChanges, unitReservation, untrackedBaseline } from "#work/reservations";
 import { runtimeTiming } from "#runtime/telemetry";
+import { recordStage, recordStages } from "#runtime/timing-ledger";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
 import { deliveryWeight } from "#execution/file-weight";
 import { grewHeavy, readStructureSettings } from "#quality/structure";
@@ -329,6 +330,28 @@ function assertState(document, expected, operation) {
   }
 }
 
+/** Sólo las transiciones que acaba de producir el dueño; no recompone runs anteriores. */
+async function persistTimedRun(root, path, document, previousCount = 0) {
+  const transitions = document.transitions;
+  const stages = [];
+  const first = Number.isInteger(document.timing_transition) && document.timing_transition === previousCount - 1
+    ? previousCount - 1 : previousCount;
+  if (transitions.length > previousCount) {
+    document.timing_id ??= randomUUID();
+    for (let index = Math.max(0, first); index < transitions.length; index += 1) {
+      const transition = transitions[index];
+      if (TERMINAL_STATES.includes(transition.to)) continue;
+      stages.push({ id: `cycle:${document.timing_id}:${index}`, kind: "cycle", source: "code-run", unit: document.unit_id,
+        run_id: document.run_id, state: transition.to, agent_id: transition.actor ?? null,
+        started_at: transition.at, ended_at: transitions[index + 1]?.at ?? null,
+        outcome: transitions[index + 1]?.to ?? "ACTIVE" });
+    }
+    document.timing_transition = transitions.length - 1;
+  }
+  await writeJsonAtomic(path, document);
+  await recordStages(root, stages);
+}
+
 /** El run de la unit; en un ámbito de lectura (N2, 1.0.24), su fichero se lee una vez. */
 async function loadRun(root, id) {
   const text = await scopedText(runPath(harnessPaths(root), id));
@@ -406,9 +429,10 @@ async function mutateRun(project, id, mutator) {
     const path = runPath(paths, id);
     if (!(await exists(path))) throw new Error(`CODE-RUN-NOT-FOUND: ${id}`);
     const document = await readJson(path);
+    const previousCount = document.transitions.length;
     const events = [];
     const outcome = await mutator({ root, paths, document, log: (entry) => events.push(logEvent(document, entry)) });
-    await writeJsonAtomic(path, document);
+    await persistTimedRun(root, path, document, previousCount);
     await appendLogEvents(paths, document.unit_id, events);
     return outcome ?? document;
   });
@@ -536,7 +560,7 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
     // Y lo que git no guarda: lo que la reserva ya tenía sin trackear (R3, 20.1.0).
     document.untracked_base = untrackedBaseline(root, await unitReservation(root, validated.id, validated.scope.write_paths));
     events.push(logEvent(document, { event: "start" }));
-    await writeJsonAtomic(path, document);
+    await persistTimedRun(root, path, document);
     await appendLogEvents(paths, document.unit_id, events);
     return document;
   });
@@ -1336,16 +1360,26 @@ async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "a
   let result;
   let authorizationMode = null;
   let executionRunId = null;
-  if (typeof runCommand === "function") {
-    result = await runCommand({ root, command, argv, cwd, tree });
-  } else {
-    // Sin el claim de la unit, el rechazo de la política se propaga tal cual.
-    const run = await runUnitLocalOperation({ project: root, workItemId, command, cwd, label, claimId, owner, tree });
-    result = run.result;
-    authorizationMode = run.authorization.mode;
-    executionRunId = run.run_id;
+  const invokedAt = new Date().toISOString();
+  try {
+    if (typeof runCommand === "function") {
+      result = await runCommand({ root, command, argv, cwd, tree });
+    } else {
+      // Sin el claim de la unit, el rechazo de la política se propaga tal cual.
+      const run = await runUnitLocalOperation({ project: root, workItemId, command, cwd, label, claimId, owner, tree });
+      result = run.result;
+      authorizationMode = run.authorization.mode;
+      executionRunId = run.run_id;
+    }
+  } catch (error) {
+    await recordStage(root, { id: `command:${randomUUID()}`, kind: "test", source: "code-command", unit: workItemId,
+      started_at: invokedAt, ended_at: new Date().toISOString(), outcome: "FAILED", label });
+    throw error;
   }
-  const startedAt = result?.started_at ?? new Date().toISOString();
+  const startedAt = result?.started_at ?? invokedAt;
+  const finishedAt = result?.finished_at ?? new Date().toISOString();
+  await recordStage(root, { id: `command:${executionRunId ?? randomUUID()}`, kind: "test", source: "code-command", unit: workItemId,
+    started_at: startedAt, ended_at: finishedAt, outcome: result?.exit_code === 0 ? "COMPLETED" : "FAILED", label });
   return {
     command,
     ...(cwd !== "." ? { cwd } : {}),
@@ -1353,7 +1387,7 @@ async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "a
     exit_code: Number.isInteger(result?.exit_code) ? result.exit_code : -1,
     stdout: clip(redactSecrets(result?.stdout ?? "")),
     stderr: clip(redactSecrets(result?.stderr ?? "")),
-    ...runtimeTiming(startedAt, result?.finished_at ?? new Date().toISOString()),
+    ...runtimeTiming(startedAt, finishedAt),
     enforcement: result?.enforcement ?? null,
     ...(authorizationMode ? { authorization_mode: authorizationMode } : {}),
     ...(executionRunId ? { execution_run_id: executionRunId } : {}),

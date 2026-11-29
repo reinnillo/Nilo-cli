@@ -5,6 +5,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { scopedList, scopedText } from "#core/read-scope";
 import { archivedIds, markArchived } from "#core/archive-marks";
+import { recordStage } from "#runtime/timing-ledger";
 
 /**
  * El almacén de los runs de agentes externos (R1, 21.3.0): el único que sabe
@@ -31,7 +32,19 @@ export function externalRunDirectory(root, runId) {
 export const externalRunPath = (root, runId) => join(externalRunDirectory(root, runId), "run.json");
 
 export async function writeExternalRun(root, record) {
+  // Sólo la creación abre la medición; los latidos confirman el estado observado, también tras un corte por latido.
+  const opening = record.status === "RUNNING" && !record.timing_started_at && !(await exists(externalRunPath(root, record.run_id)));
+  if (opening) record = { ...record, timing_started_at: record.started_at ?? null };
   await writeJsonAtomic(externalRunPath(root, record.run_id), record);
+  if (record.timing_started_at) {
+    await recordStage(root, { id: `external:${record.run_id}`, kind: "provider+tool", source: "external-run",
+      run_id: record.run_id, provider: record.provider, unit: record.work_item_id, initiative: record.initiative_id ?? null,
+      delegation: record.role_run?.delegation_id, started_at: record.timing_started_at,
+      ended_at: record.status === "RUNNING" ? null : record.finished_at ?? null, outcome: record.status,
+      observed_at: record.status === "RUNNING" ? record.heartbeat_at ?? record.started_at : record.finished_at ?? null,
+      end_source: record.status === "RUNNING" ? null : record.interrupted?.by === "heartbeat" ? "heartbeat-detection" : "run-finish",
+      detail: "total del run externo; modelo y herramientas sin separar" });
+  }
   return record;
 }
 

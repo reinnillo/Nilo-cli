@@ -1,4 +1,11 @@
 import { availableParallelism } from "node:os";
+import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import { readJson, writeJsonAtomic, sha256 } from "#core/json";
+import { harnessPaths } from "#core/paths";
+import { withLock } from "#core/lock";
+import { recordStage } from "#runtime/timing-ledger";
 import { readHarnessConfig } from "#install/install";
 import { DEFAULT_CLAIM_TTL_SECONDS, readLiveClaims } from "#work/claims";
 import { listDelegations } from "#agents/delegation-store";
@@ -142,7 +149,7 @@ export function admission(capacity, { kind = "subagent", provider, model = null,
     const bucket = capacity.external[provider] ?? { limit: DEFAULT_LIMITS.external_runs, live: [], free: DEFAULT_LIMITS.external_runs, pauses: [] };
     const base = { kind, heavy: false, limit: bucket.limit, live: bucket.live, ...fallback };
     const pause = bucket.pauses.find((entry) => !account || entry.account === account) ?? null;
-    if (pause) return { ...base, admitted: false, free: 0, until: pause.until ?? null, why: `${provider} (${pause.account}) está en pausa por ${pause.reason}${pause.until ? ` hasta ${pause.until}` : ""}` };
+    if (pause) return { ...base, admitted: false, free: 0, pause, until: pause.until ?? null, why: `${provider} (${pause.account}) está en pausa por ${pause.reason}${pause.until ? ` hasta ${pause.until}` : ""}` };
     const free = Math.max(0, bucket.free - reserved);
     if (free <= 0) return { ...base, admitted: false, free, why: `hay ${bucket.live.length} runs de ${provider} vivos y el límite es ${bucket.limit} (agent_runtime.limits.${provider}.external_runs): ${describeLive(base)}` };
     if (capacity.local.live + reserved >= capacity.local.limit) {
@@ -161,7 +168,27 @@ export function admission(capacity, { kind = "subagent", provider, model = null,
     why: free > 0 ? null : `hay ${bucket.live.length} subagentes pesados de ${provider} vivos y el límite es ${bucket.limit} (agent_runtime.limits.${provider}.heavy): ${describeLive(base)}${unknown}` };
 }
 
-/** `admission` sobre la medición de ahora. */
+/** Intento real de admisión. Las decisiones de next siguen usando admission (sólo lectura). */
 export async function admitDelegation(root, options) {
-  return admission(await admissionCapacity(root), options);
+  const verdict = admission(await admissionCapacity(root), options);
+  const { provider, account = null, kind = "subagent", agentId = null, unit = null } = options;
+  const key = sha256({ provider, account, kind, agentId, unit });
+  const path = join(harnessPaths(root).runtime, "metrics", "admission", `${key}.json`);
+  await withLock(harnessPaths(root).locks, "admission-timing", async () => {
+    const previous = await readJson(path).catch((error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    const now = new Date().toISOString();
+    if (!verdict.admitted && !verdict.pause && !previous) {
+      const stage = { id: `admission:${randomUUID()}`, kind: "wait-capacity", source: "admission", provider, account,
+        unit, agent_id: agentId, started_at: now, ended_at: null, outcome: "WAITING", evidence: verdict.live };
+      await recordStage(root, stage);
+      await writeJsonAtomic(path, stage);
+    } else if (previous && (verdict.admitted || verdict.pause)) {
+      await recordStage(root, { ...previous, ended_at: now, outcome: verdict.admitted ? "ADMITTED" : "PROVIDER_PAUSED" });
+      await rm(path);
+    }
+  });
+  return verdict;
 }

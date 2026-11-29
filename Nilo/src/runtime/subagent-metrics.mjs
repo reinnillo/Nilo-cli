@@ -5,6 +5,7 @@ import { lastModel, responseUsage } from "#runtime/transcript-usage";
 import { addTokens, contextTokens, emptyTokens, totalTokens } from "#runtime/usage-formats";
 import { readUsage, recordUsage } from "#runtime/usage-ledger";
 import { getWorkItem } from "#work/work-items";
+import { recordTranscriptTiming } from "#runtime/transcript-timing";
 
 /**
  * Métricas de cada subagente (S1, 6.0.0).
@@ -83,10 +84,13 @@ async function delegationFor(root, prompt) {
 export async function recordSubagentMetrics({ project = ".", input = {} } = {}) {
   const root = await resolveProject(project);
   if (!input.agent_transcript_path) return { recorded: false, reason: "sin agent_transcript_path" };
-  const metrics = transcriptMetrics(await readFile(input.agent_transcript_path, "utf8"));
+  const transcript = await readFile(input.agent_transcript_path, "utf8");
+  const metrics = transcriptMetrics(transcript);
   const delegation = await delegationFor(root, metrics.prompt);
   const { prompt: _prompt, ...measured } = metrics;
   const agentId = input.agent_id ?? null;
+  await recordTranscriptTiming(root, transcript, { provider: "claude", identity: agentId, path: input.agent_transcript_path,
+    session_id: input.session_id ?? null, unit: delegation?.work_item_id ?? null, delegation: delegation?.delegation_id ?? null });
   const previous = agentId === null ? null : (await readSubagentMetrics(root)).find((entry) => entry.agent_id === agentId) ?? null;
   // Una delegación de bloque no tiene `work_item_id`: lleva su bloque y las units que cubre.
   const units = delegation?.work_item_id ? [delegation.work_item_id] : delegation?.work_item_ids ?? [];

@@ -1,6 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
+import { recordStage } from "#runtime/timing-ledger";
 import { exists } from "#core/paths";
 import { readHarnessConfig } from "#install/install";
 import { externalRunsDirectory } from "#agents/external-runs";
@@ -105,9 +106,23 @@ export async function providerPause(root, provider, { now = Date.now(), account 
   return pause;
 }
 
-async function writePause(root, provider, account, pause) {
+async function writePause(root, provider, account, pause, now = Date.now()) {
   const state = await readProviderState(root, provider, { account });
+  const previous = state.pause;
+  // El vencimiento es la frontera declarada por el proveedor/configuración; no el momento de leerlo.
+  if (previous?.timing_id) {
+    const ended = previous.until && Date.parse(previous.until) <= now ? previous.until : new Date(now).toISOString();
+    await recordStage(root, { id: previous.timing_id, kind: "wait-provider", source: "provider-pause",
+      provider, account, started_at: previous.since, ended_at: ended, outcome: previous.until && ended === previous.until ? "EXPIRED" : "LIFTED" });
+  }
+  if (pause) {
+    pause = { ...pause, timing_id: `pause:${provider}:${account}:${pause.run_id}:${pause.since}` };
+    await recordStage(root, { id: pause.timing_id, kind: "wait-provider", source: "provider-pause", provider, account,
+      started_at: pause.since, ended_at: null, outcome: "PAUSED", expected_end_at: pause.until ?? null,
+      ...(pause.until_source ? { expected_end_source: pause.until_source } : pause.until ? { expected_end_source: "provider-resets-at" } : {}) });
+  }
   await writeJsonAtomic(providerStatePath(root, provider, account), { ...state, provider, account, pause, updated_at: new Date().toISOString() });
+  return pause;
 }
 
 /**
@@ -118,7 +133,7 @@ async function writePause(root, provider, account, pause) {
 export async function recordProviderEnding(root, run, { now = Date.now() } = {}) {
   const account = await accountOf(root, run.provider, run.account);
   if (run.status === "COMPLETED") {
-    if ((await readProviderState(root, run.provider, { account })).pause) await writePause(root, run.provider, account, null);
+    if ((await readProviderState(root, run.provider, { account })).pause) await writePause(root, run.provider, account, null, now);
     return null;
   }
   if (run.status !== "EXHAUSTED" && run.status !== "AUTH") return providerPause(root, run.provider, { now, account });
@@ -126,8 +141,7 @@ export async function recordProviderEnding(root, run, { now = Date.now() } = {})
   const until = run.status === "AUTH" ? null : run.resets_at ?? new Date(now + minutes * 60_000).toISOString();
   const pause = { reason: run.status, run_id: run.run_id, since: new Date(now).toISOString(), until,
     ...(run.status === "EXHAUSTED" && !run.resets_at ? { until_source: `external.pause_minutes (${minutes})` } : {}) };
-  await writePause(root, run.provider, account, pause);
-  return pause;
+  return writePause(root, run.provider, account, pause, now);
 }
 
 /** Las pausas vigentes de todas las cuentas, sin arrancar ninguna CLI: lo que `next` puede decir en cada turno. */

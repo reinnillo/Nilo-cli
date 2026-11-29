@@ -10,6 +10,7 @@ import { unitFile } from "#work/unit-ref";
 import { createDelegation, startAgentSession } from "./support/simulated-delegation.mjs";
 import { claimWorkItem } from "#work/claims";
 import { admissionCapacity } from "#agents/admission";
+import { readStages } from "#runtime/timing-ledger";
 
 /** Lo que mide la admisión para los subagentes pesados de Claude (C1, 22.5.0). */
 const opusCapacity = async (root) => { const bucket = (await admissionCapacity(root)).heavy.claude; return { ...bucket, full: bucket.free === 0 }; };
@@ -52,6 +53,9 @@ async function proyecto(t, limit) {
 test("con el tope lleno, delegation:add rechaza otro Opus nombrando a los vivos; uno en Sonnet o volver a uno vivo sí entra", async (t) => {
   const data = await proyecto(t, 2);
   for (const letra of ["a", "b"]) { await data.delegar(letra); await data.reclamar(letra); }
+  const coordination = await readStages(data.root, { kind: "coordination" });
+  assert.equal(coordination.length, 2);
+  assert.ok(coordination.every((stage) => stage.delegation && stage.started_at && stage.ended_at));
   const capacity = await opusCapacity(data.root);
   assert.deepEqual([capacity.limit, capacity.full, capacity.live.map((entry) => entry.agent_id)], [2, true, ["ui-a", "ui-b"]]);
   await assert.rejects(data.delegar("c"), /DELEGATION-OPUS-CAP: hay 2 subagentes pesados de claude vivos y el límite es 2 \(agent_runtime\.limits\.claude\.heavy\): ui-a \(ui-ux de UI-A\), ui-b \(ui-ux de UI-B\)\. .*agent_runtime\.limits\.claude\.heavy/);

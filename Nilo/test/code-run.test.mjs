@@ -14,7 +14,7 @@ import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { recordHistory } from "#work/history";
 import { readHistory } from "#work/history-store";
 import {
-  DEFAULT_MAX_ROUNDS, developerBrief, nextState, prioritizeReadFiles, openDebuggingTask, readCodeRun, readCodeRunLog,
+  DEFAULT_MAX_ROUNDS, developerBrief, nextState, prioritizeReadFiles, openDebuggingTask, readCodeRun, readCodeRunLog, endRunByPlanning, codeRunPath,
   recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, recoverCodeRun, redactSecrets, startCodeRun, tryAcceptance,
 } from "#execution/code-run";
 import { createFinding } from "#governance/findings";
@@ -23,6 +23,7 @@ import { blockOf } from "#work/blocks";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { buildRunTrace } from "#execution/routing-trace";
 import { collectMetrics } from "#runtime/metrics";
+import { readStages } from "#runtime/timing-ledger";
 import { VERSION } from "#core/version";
 import { FAILURE_CLASSES } from "#execution/failure-taxonomy";
 import { decisionPolicy, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
@@ -161,6 +162,56 @@ const unidad = (overrides = {}) => ({
 });
 
 const CHECK = "La suite del helper termina en verde";
+
+test("los dueños de claim y ciclo registran apertura y relevo sin retrocompletar historia", async (t) => {
+  const data = await fixture("timing-cycle-claim"); t.after(data.cleanup);
+  const run = await startPersistedCodeRun({ project: data.root });
+  const cycle = (await readStages(data.root, { kind: "cycle" })).at(-1);
+  assert.equal(cycle?.state, "DEVELOPING");
+  assert.equal(cycle.ended_at, null);
+  const claim = await claimWorkItem({ project: data.root, id: unidad().id, owner: "dev-timing", role: "developer" });
+  const claimStage = (await readStages(data.root, { kind: "claim" }))[0];
+  assert.equal(claimStage?.started_at, claim.acquired_at);
+  const delegationId = await dispatchDelegation(data.root, unidad().id, "dev-timing", "developer");
+  const direct = spawnSync(process.execPath, ["--version"], { encoding: "utf8" });
+  await rawRecordDeveloperRound({ project: data.root, id: unidad().id, agentId: "dev-timing", claimId: claim.claim_id,
+    delegationId, response: { summary: "Entrega para probar las fronteras de tiempo", files_changed: [], assumptions: [],
+      direct_tests: [{ command: "node --version", exit_code: direct.status, stdout: direct.stdout, stderr: direct.stderr }],
+      started_at: new Date().toISOString(), finished_at: new Date().toISOString() } });
+  const stages = await readStages(data.root);
+  assert.ok(stages.find((stage) => stage.id === cycle.id).ended_at);
+  assert.equal(stages.filter((stage) => stage.kind === "cycle").at(-1).state, "AUDITING");
+  assert.ok(stages.find((stage) => stage.id === claimStage.id).ended_at);
+  assert.ok(stages.filter((stage) => stage.kind === "cycle").every((stage) => stage.run_id === run.run_id));
+});
+
+test("un final fallido cierra el tramo del ciclo; un run antiguo sin instrumentación conserva su historia sin etapas", async (t) => {
+  const data = await fixture("timing-cycle-failed"); t.after(data.cleanup);
+  const run = await startPersistedCodeRun({ project: data.root });
+  await endRunByPlanning({ project: data.root, id: run.unit_id, runId: run.run_id, actor: "orchestrator",
+    event: "contract-amend", reason: "Se enmienda el contrato de la unit" });
+  const events = await readStages(data.root, { kind: "cycle" });
+  assert.equal(events.at(-1).outcome, "FAILED");
+  assert.ok(events.every((stage) => stage.ended_at));
+  const legacy = await fixture("timing-cycle-legacy"); t.after(legacy.cleanup);
+  const oldRun = await startPersistedCodeRun({ project: legacy.root });
+  delete oldRun.timing_transition;
+  await writeFile(codeRunPath(legacy.root, oldRun.unit_id), JSON.stringify(oldRun));
+  await rm(join(harnessPaths(legacy.root).runtime, "metrics", "stages.jsonl"));
+  await endRunByPlanning({ project: legacy.root, id: oldRun.unit_id, runId: oldRun.run_id, actor: "orchestrator",
+    event: "contract-amend", reason: "Se enmienda un contrato anterior a la instrumentación" });
+  assert.deepEqual(await readStages(legacy.root), []);
+});
+
+test("dos ciclos con el mismo run_id declarado conservan sus etapas por separado", async (t) => {
+  const data = await fixture("timing-cycle-identity"); t.after(data.cleanup);
+  await startPersistedCodeRun({ project: data.root, runId: "shared" });
+  await startPersistedCodeRun({ project: data.root, runId: "shared", unit: unidad({ id: "CODE-OTHER",
+    scope: { ...unidad().scope, read_paths: ["lib/**"], write_paths: ["lib/**"] } }) });
+  const stages = await readStages(data.root, { kind: "cycle" });
+  assert.equal(new Set(stages.map((stage) => stage.unit)).size, 2);
+  assert.equal(stages.filter((stage) => !stage.ended_at).length, 2);
+});
 
 test("history:record conserva la ventana de auditoría para code low/medium", async (t) => {
   const data = await fixture("history-code-audit"); t.after(data.cleanup);

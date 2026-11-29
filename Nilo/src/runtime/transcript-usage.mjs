@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { exists, harnessPaths } from "#core/paths";
 import { safeSessionName } from "#agents/session-context";
 import { TOKEN_KEYS, addTokens, anthropicTokens, emptyTokens, totalTokens } from "#runtime/usage-formats";
+import { transcriptScope, transcriptStages } from "#runtime/transcript-timing";
+import { recordStages } from "#runtime/timing-ledger";
 
 /**
  * Tokens consumidos según un transcript de Claude Code (SL3, 7.0.0).
@@ -87,9 +89,11 @@ export async function updateSessionUsage(root, sessionId, transcriptPath) {
   const seen = new Set(state.responses);
   const lines = chunk.subarray(0, complete).toString("utf8").split("\n");
   const responses = responseUsage(lines, seen);
+  const timing = transcriptStages(lines, { provider: "claude", scope: transcriptScope("claude", sessionId, transcriptPath), state: state.timing });
+  await recordStages(root, timing.stages.map((stage) => ({ ...stage, session_id: sessionId })));
   for (const [id, tokens] of responses) { addTokens(state.tokens, tokens); seen.add(id); }
   const now = new Date().toISOString();
-  const next = { ...state, offset: state.offset + complete, responses: [...seen], total: totalTokens(state.tokens),
+  const next = { ...state, timing: timing.state, offset: state.offset + complete, responses: [...seen], total: totalTokens(state.tokens),
     model: lastModel(lines, state.model ?? null), started_at: state.started_at ?? now, updated_at: now };
   await mkdir(join(path, ".."), { recursive: true });
   // Atómica: la herramienta context la lee mientras la statusline escribe.

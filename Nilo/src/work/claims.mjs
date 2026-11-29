@@ -19,6 +19,14 @@ import { placeCommand } from "#work/unit-placement";
 import { blockAuditState, blockAwaitsDiagnosis } from "#work/block-state";
 import { hookAgentId } from "#agents/roles";
 import { phaseGate, phaseNotOpenError } from "#work/work-plan";
+import { recordStage } from "#runtime/timing-ledger";
+
+async function recordClaimTiming(root, claim, endedAt = null, outcome = "ACTIVE") {
+  if (!claim.timing_started_at) return;
+  await recordStage(root, { id: `claim:${claim.claim_id}:${claim.work_item_id}`, kind: "claim", source: "claim",
+    unit: claim.work_item_id, agent_id: claim.owner, role: claim.role,
+    started_at: claim.timing_started_at, ended_at: endedAt, outcome });
+}
 
 /** Quién toma un bloque entero: su auditor y, cuando la suite falló, su debugger (H2, 9.0.0). */
 const BLOCK_ROLES = new Set(["auditor", "debugger", "orchestrator"]);
@@ -42,6 +50,7 @@ async function activeClaims(paths, at = Date.now()) {
     const claim = await readJson(path);
     if (Date.parse(claim.expires_at) <= at) {
       await rename(path, join(paths.recovery, `${Date.now()}-${name}`));
+      await recordClaimTiming(paths.root, claim, claim.expires_at, "EXPIRED");
       if (claim.work_item_id) {
         const { item } = await getWorkItem(paths.root, claim.work_item_id);
         if (item.status === "IN_PROGRESS") {
@@ -121,6 +130,7 @@ function claimDocument({ claimId, id, owner, role, security, item, writeSet, ttl
     write_set: writeSet,
     ...(block ? { block } : {}),
     acquired_at: acquired.toISOString(),
+    timing_started_at: acquired.toISOString(),
     expires_at: new Date(acquired.getTime() + ttlSeconds * 1000).toISOString(),
   };
 }
@@ -132,6 +142,7 @@ async function writeClaim(root, paths, claim, item) {
   // auditoría y el cierre: en IN_PROGRESS y con el run COMPLETED, la
   // reconciliación y `next` lo leían como un ciclo de código sin retest.
   if (CLAIM_STARTS.includes(item.status)) await updateWorkItem(root, claim.work_item_id, { status: "IN_PROGRESS" }, null, { event: "claim", actor: claim.owner });
+  await recordClaimTiming(root, claim);
 }
 
 export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds = DEFAULT_CLAIM_TTL_SECONDS }) {
@@ -363,6 +374,7 @@ export async function releaseClaim({ project = ".", id, claimId, owner, via = nu
       const released = { ...claim, released_at: new Date().toISOString(), ...(via ? { released_via: via } : {}) };
       await rename(claimPath, releasedPath);
       if (via) await writeJsonAtomic(releasedPath, released);
+      await recordClaimTiming(paths.root, claim, released.released_at, "RELEASED");
       if (item?.status === "IN_PROGRESS") await updateWorkItem(paths.root, id, { status: claim.previous_status ?? "READY" }, null, { event: "release", actor: claim.owner });
       if (item) await settleReservation(paths.root, item);
       return { ...released, released: true, released_path: releasedPath };

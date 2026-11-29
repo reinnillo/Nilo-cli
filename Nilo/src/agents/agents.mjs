@@ -12,7 +12,7 @@ import { blockOf, readBlock } from "#work/blocks";
 import { placeCommand } from "#work/unit-placement";
 import { blockAuditState, blockAwaitsDiagnosis } from "#work/block-state";
 import { isOpenStatus } from "#work/unit-states";
-import { agentPaths, listDelegations, readDirectory, sessionInitiative } from "#agents/delegation-store";
+import { agentPaths, listDelegations, readDirectory, sessionInitiative, recordDelegationTiming } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
 import { installedNativeProfile, nativeProfileName } from "#agents/native-profiles";
 import { providerGuarantees } from "#agents/hooks";
@@ -315,6 +315,7 @@ async function dispatchRoleRun(root, delegation, { provider, roleProfile, env, s
   } catch (error) {
     const failed = { ...delegation, status: "FAILED", evidence: [error.message], completed_at: new Date().toISOString() };
     await writeJsonAtomic(path, failed);
+    await recordDelegationTiming(root, failed);
     throw error;
   }
   const now = new Date().toISOString();
@@ -324,6 +325,7 @@ async function dispatchRoleRun(root, delegation, { provider, roleProfile, env, s
       ...(run.confinement ? { confinement: run.confinement, confinement_source: run.confinement_source } : {}) },
     launch_evidence: { source: "nilo-run", reported_at: now } };
   await writeJsonAtomic(path, updated);
+  await recordDelegationTiming(root, updated);
   return updated;
 }
 
@@ -428,6 +430,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     status: "PREPARED",
     prepared_at: new Date().toISOString(),
   };
+  delegation.timing_started_at = delegation.prepared_at;
   await withLock(harnessPaths(root).locks, "control", async () => {
     const latestSession = await readJson(sessionPath);
     if (latestSession.subagent_capability?.state !== "reported_available" || latestSession.subagent_capability.runtime !== capability.runtime) {
@@ -441,14 +444,15 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     // Un subagente Opus más sólo si cabe en el tope (A3, 20.1.0), con lo que corre de verdad (L2) y bajo el
     // candado (N2, 22.4.1): dos delegaciones a la vez no pasan las dos. Volver a delegar a uno vivo no suma otro.
     // La admisión única (C1, 22.5.0): un subagente pesado contra su límite por proveedor; un run de rol contra el de runs externos, su pausa y la máquina.
-    const verdict = external ? await admitDelegation(root, { kind: "external-run", provider: executor.provider })
-      : await admitDelegation(root, { provider: session.provider, model: effective.model, agentId });
+    const verdict = external ? await admitDelegation(root, { kind: "external-run", provider: executor.provider, unit: id ?? block.ref, agentId })
+      : await admitDelegation(root, { provider: session.provider, model: effective.model, agentId, unit: id ?? block.ref });
     if (!verdict.admitted) {
       throw new Error(external ? `DELEGATION-ADMISSION: ${verdict.why}. Delega cuando uno termine`
         : `DELEGATION-OPUS-CAP: ${verdict.why}. Delega cuando uno termine y suelte su claim, o sube agent_runtime.limits.${session.provider}.heavy en .Nilo/config.json`);
     }
     await mkdir(paths.delegations, { recursive: true });
     await writeJsonAtomic(join(paths.delegations, `${delegation.delegation_id}.json`), delegation);
+    await recordDelegationTiming(root, delegation);
   });
   // La otra CLI la lanza Nilo (E2, 22.5.0): queda DISPATCHED con su run, como un subagente que el host lanzó.
   const dispatched = external ? await dispatchRoleRun(root, delegation, { provider: executor.provider, roleProfile, env, startRun }) : delegation;

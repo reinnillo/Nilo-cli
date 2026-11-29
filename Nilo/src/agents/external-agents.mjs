@@ -773,9 +773,9 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
   };
   // La admisión única (C1, 22.5.0), bajo el candado: el run se escribe sólo si cabe en los runs de su proveedor y en la máquina.
   await withLock(harnessPaths(root).locks, "control", async () => {
-    const verdict = await admitDelegation(root, { kind: "external-run", provider, account: record.account });
+    const verdict = await admitDelegation(root, { kind: "external-run", provider, account: record.account, unit: record.work_item_id ?? record.initiative_id });
     if (!verdict.admitted) throw new Error(`EXTERNAL-ADMISSION: ${verdict.why}; no se creó ningún run`);
-    await writeExternalRun(root, record);
+    Object.assign(record, await writeExternalRun(root, record));
   });
   try {
     await supervise(root, runId, env);
@@ -931,7 +931,7 @@ export async function startRoleRun(root, delegation, { provider, roleProfile, en
     ...(previous ? { resumed_from: previous.run_id } : {}), out: relativeToRoot(root, join(runDirectory, "out")), ...(session ? { provider_session: session } : {}),
     command: [agent.command, ...args], cwd: ".", timeout_minutes: ROLE_RUN_MINUTES, task: delegation.launch_prompt,
     status: "RUNNING", started_at: now, runner: null, heartbeat_at: now, delivered_at: null };
-  await writeExternalRun(root, record);
+  Object.assign(record, await writeExternalRun(root, record));
   try {
     await supervise(root, runId, env);
   } catch (error) {

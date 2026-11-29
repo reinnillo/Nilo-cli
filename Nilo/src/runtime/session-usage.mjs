@@ -4,6 +4,7 @@ import { resolveProject } from "#core/paths";
 import { updateSessionUsage } from "#runtime/transcript-usage";
 import { codexRolloutUsage } from "#runtime/usage-formats";
 import { recordUsage } from "#runtime/usage-ledger";
+import { recordTranscriptTiming } from "#runtime/transcript-timing";
 
 /**
  * El consumo de la sesión principal en el registro (F1, 22.1.0).
@@ -32,10 +33,11 @@ const HOST_SESSION_USAGE = Object.freeze({
    * (`transcript_path`, contrastado en 0.159.0), cuyo último `token_count` lleva
    * lo acumulado. Es el fichero que el host entrega al hook: sólo se lee esa sesión.
    */
-  codex: async (_root, input) => {
+  codex: async (root, input) => {
     if (!input.transcript_path) return { unmeasured: "el hook Stop de Codex no dio transcript_path: sin él no hay de dónde leer su uso" };
     const text = await readFile(input.transcript_path, "utf8").catch(() => null);
     if (text === null) return { unmeasured: `no se pudo leer el transcript de Codex ${input.transcript_path}` };
+    await recordTranscriptTiming(root, text, { provider: "codex", identity: input.session_id, path: input.transcript_path, session_id: input.session_id });
     return codexRolloutUsage(text) ?? { unmeasured: "el transcript de Codex no trae ningún token_count: su formato no es el contrastado (0.159.0)" };
   },
 });

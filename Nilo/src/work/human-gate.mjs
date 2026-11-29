@@ -9,6 +9,7 @@ import { unitFile } from "#work/unit-ref";
 import { requiresAudit } from "#work/unit-states";
 import { ROLE_ESCALATION } from "#agents/roles";
 import { describeFragments, technicalFragments } from "#core/plain-language";
+import { recordStages } from "#runtime/timing-ledger";
 
 /**
  * El Human-Gate de una initiative (8.0.0): lo único que Nilo pregunta al
@@ -134,7 +135,7 @@ export function normalizeQuestion(input, { units, id, source, openedBy, now }) {
     multi_select: kind === "authorization" ? false : input?.multi_select === true,
     affects: [...new Set(affects)].sort(), needed_before: neededBefore, source, ...(key ? { key } : {}),
     ...(retains ? {} : { retains: false }),
-    opened_by: openedBy ?? null, opened_at: now, answer: null };
+    opened_by: openedBy ?? null, opened_at: now, answer: null, timing_started_at: now };
 }
 
 const questionNumber = (question) => Number(String(question.id).slice(2));
@@ -149,6 +150,13 @@ async function writeGate(root, gate) {
   await writeJsonAtomic(humanGatePath(root, gate.initiative_id), gate);
   return gate;
 }
+
+const recordGateTiming = (root, gate, questions) => recordStages(root, questions
+  .filter((question) => question.timing_started_at && question.retains !== false)
+  .map((question) => ({ id: `gate:${gate.initiative_id}:${question.id}`, kind: "wait-owner", source: "human-gate",
+    initiative: gate.initiative_id, units: question.affects, phase: question.needed_before,
+    started_at: question.timing_started_at, ended_at: question.answer?.answered_at ?? null,
+    outcome: question.answer ? "ANSWERED" : "PENDING" })));
 
 /**
  * El gate con las preguntas añadidas, todas o ninguna, sin escribirlo. Nilo las
@@ -188,9 +196,11 @@ export async function addQuestions(root, initiativeId, questions, { source, open
   if (!Array.isArray(questions) || !questions.length) throw invalid("no hay preguntas que añadir");
   questions.forEach((input, index) => assertPlainLanguage(input, `la pregunta ${index + 1}`));
   return withLock(harnessPaths(root).locks, "control", async () => {
-    const { gate } = appendQuestions(await readHumanGate(root, initiativeId), questions,
+    const { gate, added } = appendQuestions(await readHumanGate(root, initiativeId), questions,
       { units: await initiativeUnits(root, initiativeId), source, openedBy });
-    return writeGate(root, gate);
+    await writeGate(root, gate);
+    await recordGateTiming(root, gate, added);
+    return gate;
   });
 }
 
@@ -269,8 +279,10 @@ export async function answerQuestions(root, initiativeId, answers, { via } = {})
       if (question.answer || answered.has(question.id)) throw new Error(`HUMAN-GATE-ALREADY-ANSWERED: ${question.id} ya tiene respuesta`);
       answered.set(question.id, answerFor(question, entry, via ?? null, now));
     }
-    return writeGate(root, { ...gate, questions: gate.questions.map((question) => (answered.has(question.id)
+    const updated = await writeGate(root, { ...gate, questions: gate.questions.map((question) => (answered.has(question.id)
       ? { ...question, answer: answered.get(question.id) } : question)) });
+    await recordGateTiming(root, updated, updated.questions.filter((question) => answered.has(question.id)));
+    return updated;
   });
 }
 
