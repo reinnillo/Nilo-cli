@@ -5,7 +5,7 @@ import { vendorFile } from "#view/vendor";
 
 /**
  * El frontend de la vista (18.1.0): CSS y JS de navegador en `assets/view/`,
- * sin dependencias ni paso de compilación. Los JS no usan `import`: se
+ * sin paso de compilación. Los JS no usan `import`: se
  * concatenan en este orden dentro de una sola función, y ese mismo resultado es
  * el que sirve `nilo view` y el que incrusta `--export`. Una sola vía.
  */
@@ -17,8 +17,8 @@ export const UI_SCRIPTS = Object.freeze(["format.js", "dom.js", "patch.js", "mot
   "views/observatory.js", "views/activity.js", "views/decisions.js", "views/files.js", "palette.js", "timeline.js", "scene3d.js", "main.js"]);
 
 /**
- * Las librerías de `assets/view/vendor/` que carga la página, en orden, antes
- * del frontend (R1, 22.3.0). Van como ficheros propios: `nilo view` las sirve
+ * Las librerías instaladas por npm que carga la página, en orden, antes
+ * del frontend. Sus huellas y licencias están en `assets/view/vendor/`: `nilo view` las sirve
  * en `/vendor/` desde su propio origen y `--export` las incrusta.
  */
 export const UI_VENDOR = Object.freeze(["gsap.min.js", "Flip.min.js", "ScrollTrigger.min.js"]);

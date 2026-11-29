@@ -9,7 +9,7 @@ import { loadScripts } from "./support/browser.mjs";
  * construye con el Three que viaja en el paquete.
  */
 
-const THREE = await import("../assets/view/vendor/three.module.js");
+const THREE = await import("three");
 const layouts = await import("../assets/view/scene/layouts.js");
 const { SCENES } = await import("../assets/view/scene/scenes.js");
 

@@ -50,7 +50,7 @@ La autonomía y los permisos dependen de tu configuración y del proveedor. Las 
 
 ## Componentes y comprobaciones
 
-El paquete no declara dependencias npm, pero incluye **GSAP** y **Three.js** para la vista. Sus versiones, licencias y huellas están en los [avisos de terceros](https://unpkg.com/nilo-cli@latest/assets/view/vendor/LICENSES.md) y el manifiesto de esa carpeta. `npm run verify:package` comprueba que esos archivos incluidos coincidan con sus huellas; eso no equivale a una auditoría de seguridad completa. Los análisis de dependencias de npm cubren lo declarado y no sustituyen la revisión de código incluido.
+Nilo declara **GSAP** y **Three.js** como dependencias npm para la vista. Sus versiones, licencias y huellas están en los [avisos de terceros](https://unpkg.com/nilo-cli@latest/assets/view/vendor/LICENSES.md) y el manifiesto de esa carpeta. `npm run verify:package` comprueba que esos archivos incluidos coincidan con sus huellas; eso no equivale a una auditoría de seguridad completa. Los análisis de dependencias de npm cubren lo declarado y no sustituyen una auditoría de seguridad completa.
 
 ## Documentación
 

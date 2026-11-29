@@ -811,13 +811,13 @@ sólo mostraba el árbol de units, y ningún paso del flujo la ofrecía.
 - **El consumo.** `#view/usage-view` es el único lector del consumo en la vista: la sección `usage` (series,
   totales, finales, pausas y la matriz rol × modelo) y `/api/usage` (lo mismo filtrado, con cada ejecución y sus
   ficheros) salen del registro de consumo, `activePauses`, los code-runs, los registros de bloque y el árbol.
-- **El frontend.** `assets/view/`: CSS y JS de navegador sin dependencias npm ni compilación, concatenados por
+- **El frontend.** `assets/view/`: CSS y JS de navegador sin compilación, concatenados por
   `uiBundle()` en una sola función. Ese mismo resultado lo sirve `nilo view` y lo incrusta `nilo view --export
   FILE`, un HTML autónomo con el modelo, la actividad y los ficheros, para compartir sin el repo.
-- **Librerías de terceros.** Viajan como ficheros en `assets/view/vendor/` con `manifest.json` (nombre, versión,
-  licencia, el texto que conserva su cabecera de licencia, fichero y sha256) y `LICENSES.md`. `#view/vendor` es su único lector: el servidor sirve en `/vendor/`
-  sólo lo del manifiesto y comprobado contra su sha256, `--export` lo incrusta, y `verify:package` falla si un
-  fichero no casa, perdió su cabecera de licencia, no está declarado o no va en el tarball.
+- **Librerías de terceros.** GSAP y Three.js son dependencias npm fijadas. `assets/view/vendor/` conserva
+  `manifest.json` (versión, licencia, cabecera y sha256 de cada archivo) y `LICENSES.md`. `#view/vendor` lee
+  los archivos instalados: el servidor sirve en `/vendor/` sólo lo del manifiesto y comprobado contra su sha256;
+  `--export` incrusta GSAP y `verify:package` comprueba las huellas, las cabeceras y los avisos distribuidos.
 - **El movimiento.** `motion.js` es la única capa que llama a GSAP, con las duraciones y curvas de los tokens
   (`--motion-*`): sin GSAP, con «reducir movimiento» o con la pestaña oculta no crea animaciones y deja el estado
   final. Las vistas sólo declaran qué es cada cosa (`data-count-key`, `data-bar-key`, `data-state-key`,

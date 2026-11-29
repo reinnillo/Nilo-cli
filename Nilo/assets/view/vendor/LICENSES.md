@@ -1,8 +1,8 @@
 # Licencias de terceros de la vista
 
-Los ficheros de esta carpeta son de terceros y viajan tal cual, sin modificar. `manifest.json` guarda el nombre, la
+Las bibliotecas son dependencias npm de terceros y se usan tal cual, sin modificar. `manifest.json` guarda el nombre, la
 versión, la licencia, el fichero y el sha256 de cada uno, y `npm run verify:package` comprueba que cada fichero casa
-con su sha256, que conserva su cabecera de licencia y que va en el paquete.
+con su sha256, que conserva su cabecera de licencia y que los avisos van en el paquete.
 
 ## GSAP 3.15.1 (`gsap.min.js`, `Flip.min.js`, `ScrollTrigger.min.js`)
 

@@ -7,7 +7,8 @@
       "license_url": "https://gsap.com/standard-license",
       "license_header": "https://gsap.com/standard-license",
       "file": "gsap.min.js",
-      "sha256": "3d1bea374ab1b703cc5c4105358eec63c4465efdc573931dc116e34a0a190c1b"
+      "sha256": "3d1bea374ab1b703cc5c4105358eec63c4465efdc573931dc116e34a0a190c1b",
+      "package": "gsap"
     },
     {
       "name": "gsap/Flip",
@@ -16,7 +17,8 @@
       "license_url": "https://gsap.com/standard-license",
       "license_header": "https://gsap.com/standard-license",
       "file": "Flip.min.js",
-      "sha256": "6e9434933eb2b67373947cdb30e70fdba59b68bb8fa480df4251917c71574199"
+      "sha256": "6e9434933eb2b67373947cdb30e70fdba59b68bb8fa480df4251917c71574199",
+      "package": "gsap"
     },
     {
       "name": "gsap/ScrollTrigger",
@@ -25,7 +27,8 @@
       "license_url": "https://gsap.com/standard-license",
       "license_header": "https://gsap.com/standard-license",
       "file": "ScrollTrigger.min.js",
-      "sha256": "b5bb360661f478f0ff6ffa11500d8ce5e2b6aaf6f7288237cdca3aac9548035a"
+      "sha256": "b5bb360661f478f0ff6ffa11500d8ce5e2b6aaf6f7288237cdca3aac9548035a",
+      "package": "gsap"
     },
     {
       "name": "three",
@@ -34,7 +37,8 @@
       "license_url": "https://github.com/mrdoob/three.js/blob/r187/LICENSE",
       "license_header": "SPDX-License-Identifier: MIT",
       "file": "three.core.js",
-      "sha256": "613e370f76638fdef83926642bf256dc9615684922de1ce1f63a8583e5d78578"
+      "sha256": "613e370f76638fdef83926642bf256dc9615684922de1ce1f63a8583e5d78578",
+      "package": "three"
     },
     {
       "name": "three/module",
@@ -43,7 +47,8 @@
       "license_url": "https://github.com/mrdoob/three.js/blob/r187/LICENSE",
       "license_header": "SPDX-License-Identifier: MIT",
       "file": "three.module.js",
-      "sha256": "104f56145899722094556490d787aae0617cc2fc3382f31df02d724ea1aee341"
+      "sha256": "104f56145899722094556490d787aae0617cc2fc3382f31df02d724ea1aee341",
+      "package": "three"
     }
   ]
 }
