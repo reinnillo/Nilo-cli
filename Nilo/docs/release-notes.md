@@ -1,5 +1,17 @@
 # Notas de release
 
+## 1.0.28
+
+La página de npm presenta a Nilo con el ajolote elegido, una portada nueva y un recorrido más claro desde la instalación hasta la vista local.
+
+- **Licencia.** El código propio de Nilo se distribuye bajo MIT; los componentes de terceros conservan sus términos, identificados en el paquete.
+- **Dependencias visibles.** GSAP y Three.js pasan a ser dependencias npm fijadas, en lugar de copias dentro del paquete. La vista las usa desde la instalación y sigue verificando sus huellas; la exportación continúa funcionando sin cargar bibliotecas externas.
+- **Información para decidir.** El README explica requisitos, instalación, funcionamiento, límites y componentes de terceros. Las notas y la referencia histórica conservan los detalles anteriores.
+- **Interrupción verificable.** El supervisor comprueba si el sistema terminó el proceso antes de registrar `INTERRUPTED`; si falla, conserva el error y mantiene la vigilancia hasta su final real.
+- **Pruebas en Windows.** La prueba de vista espera su cierre ordenado antes de eliminar el proyecto temporal, de modo que no interrumpe operaciones de Git en curso.
+
+No hace falta migrar el estado de los proyectos. Actualiza el CLI con `nilo update --apply` o con npm.
+
 ## 1.0.27
 
 Nilo registra las etapas de tiempo desde el módulo que observa cada frontera: preparación y despacho de una
