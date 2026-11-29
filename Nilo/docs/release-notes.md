@@ -1,5 +1,11 @@
 # Notas de release
 
+## 1.0.26
+
+La guía de arquitectura explica el catálogo de Nilo y la herramienta que exige cada alternativa sin remitir a una
+carpeta de investigación del entorno de desarrollo, que no se distribuye con el paquete. La referencia interna
+del código queda actualizada a la ubicación vigente de esa investigación.
+
 ## 1.0.25
 
 `nilo next` deja de pagar la historia de tu proyecto. Un proyecto con meses de trabajo acumulaba miles de
