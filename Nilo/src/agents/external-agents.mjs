@@ -214,8 +214,9 @@ export function externalInvocation(provider, access, { root, runDirectory, provi
  * Arranca una CLI: con shell sólo en Windows, donde las de npm son shims `.cmd`
  * que CreateProcess no ejecuta. Los argumentos son fijos y seguros
  * (`SAFE_ARGUMENT`); lo que escribe el usuario va por `input`. Al cumplirse el
- * plazo mata el árbol entero: con shell, el proceso hijo es `cmd.exe` y la CLI
- * su descendiente.
+ * plazo intenta detener el árbol entero: con shell, el proceso hijo es `cmd.exe`
+ * y la CLI su descendiente. Si el sistema lo rechaza, conserva el error y espera
+ * el final real del proceso antes de devolverlo.
  */
 export function runCli(command, args, { cwd, env = process.env, input = "", timeoutMs, onSpawn } = {}) {
   const windows = process.platform === "win32";
@@ -234,13 +235,21 @@ export function runCli(command, args, { cwd, env = process.env, input = "", time
     let stdout = "";
     let stderr = "";
     let timedOut = false;
+    let terminationError = null;
+    let termination = null;
     let settled = false;
     const finish = (result) => { if (!settled) { settled = true; clearTimeout(timer); resolve(result); } };
-    const timer = timeoutMs ? setTimeout(() => { timedOut = true; killTree(child); }, timeoutMs) : null;
+    const timer = timeoutMs ? setTimeout(() => {
+      timedOut = true;
+      termination = killTree(child).catch((error) => { terminationError = error.message; });
+    }, timeoutMs) : null;
     child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
     child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
     child.on("error", (error) => finish({ code: null, stdout, stderr, error: error.message, timedOut }));
-    child.on("close", (code) => finish({ code, stdout, stderr, error: null, timedOut }));
+    child.on("close", async (code) => {
+      if (termination) await termination;
+      finish({ code, stdout, stderr, error: terminationError, timedOut });
+    });
     child.stdin.on("error", () => {});
     child.stdin.end(input);
     onSpawn?.(child);
@@ -250,17 +259,26 @@ export function runCli(command, args, { cwd, env = process.env, input = "", time
 /** La máquina en que corre Nilo, de la que salen los hechos que diagnostican un sandbox que no arranca (#98). */
 const SYSTEM_HOST = systemHost({ run: runCli });
 
-/** Mata la CLI y sus descendientes; resuelve cuando ya no viven (en Windows, cuando taskkill termina). */
-export function killTree(child) {
-  if (!child.pid) return Promise.resolve();
+/** Termina el árbol y espera el cierre del proceso; si el sistema lo rechaza, informa el error. */
+export async function killTree(child) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const closed = new Promise((resolve) => child.once("close", resolve));
   if (process.platform === "win32") {
-    return new Promise((done) => {
-      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" })
-        .on("error", () => { child.kill(); done(); }).on("exit", () => done());
+    await new Promise((resolve, reject) => {
+      let stderr = "";
+      const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+      killer.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+      killer.once("error", (error) => reject(new Error(`EXTERNAL-STOP-FAILED: taskkill: ${error.message}`)));
+      killer.once("close", (code) => code === 0 ? resolve() : reject(new Error(`EXTERNAL-STOP-FAILED: taskkill salió ${code}: ${stderr.trim()}`)));
     });
+  } else {
+    try { process.kill(-child.pid, "SIGKILL"); } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+      try { process.kill(child.pid, 0); } catch (probe) { if (probe.code === "ESRCH") return; throw probe; }
+      throw new Error(`EXTERNAL-STOP-FAILED: el grupo de ${child.pid} no existe y el proceso sigue vivo`);
+    }
   }
-  try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
-  return Promise.resolve();
+  await closed;
 }
 
 /** Las señales con que muere quien lanza un run: Ctrl+C, la terminación, la consola o la sesión que se cierra (y Ctrl+Break en Windows). */
@@ -280,14 +298,17 @@ const RUNNER_SIGNALS = Object.freeze(["SIGINT", "SIGTERM", "SIGHUP", ...(process
  * externo y, desde 21.6.0 (W2), la sesión desatendida. `persist` escribe su
  * registro; `onBeat`, si lo hay, decide en cada latido si el proceso debe
  * terminar (el periodo de activación se cerró, el propietario entró): devuelve
- * la causa y el supervisor mata el árbol y registra `INTERRUPTED` con ella.
+ * la causa y el supervisor termina el árbol antes de registrar `INTERRUPTED`.
+ * Si el sistema lo rechaza, registra `heartbeat_error`, mantiene el latido y no
+ * declara interrumpido el proceso que sigue vivo.
  */
-export function superviseProcess(record, { persist, onBeat = null, beatMs = HEARTBEAT_MS }) {
+export function superviseProcess(record, { persist, onBeat = null, beatMs = HEARTBEAT_MS, terminate = killTree }) {
   let current = record;
   let child = null;
   let queue = Promise.resolve();
   let stopped = false;
   let interrupting = null;
+  let terminationFailed = false;
   let beating = false;
   const write = (patch) => {
     current = { ...current, ...patch };
@@ -296,12 +317,19 @@ export function superviseProcess(record, { persist, onBeat = null, beatMs = HEAR
     return queue;
   };
   const interrupt = (interruption) => {
-    if (stopped) return interrupting;
-    stopped = true;
-    clearInterval(timer);
+    if (stopped || interrupting || terminationFailed) return interrupting;
     interrupting = (async () => {
-      if (child) await killTree(child);
+      try {
+        if (child) await terminate(child);
+      } catch (error) {
+        terminationFailed = true;
+        await write({ heartbeat_error: error.message });
+        return false;
+      }
+      stopped = true;
+      clearInterval(timer);
       await write({ status: "INTERRUPTED", finished_at: new Date().toISOString(), interrupted: { ...interruption, at: new Date().toISOString() } });
+      return true;
     })();
     return interrupting;
   };
@@ -309,7 +337,7 @@ export function superviseProcess(record, { persist, onBeat = null, beatMs = HEAR
     if (stopped || beating) return;
     beating = true;
     try {
-      const cause = onBeat ? await onBeat(current) : null;
+      const cause = onBeat && !terminationFailed ? await onBeat(current) : null;
       if (cause) await interrupt(cause);
       else if (!stopped) await write({ heartbeat_at: new Date().toISOString() });
     } catch (error) { current = { ...current, heartbeat_error: error.message }; } finally { beating = false; }
@@ -318,7 +346,7 @@ export function superviseProcess(record, { persist, onBeat = null, beatMs = HEAR
   timer.unref?.();
   const onSignal = (signal) => {
     if (stopped) return;
-    interrupt({ by: "signal", signal }).then(() => process.exit(signal === "SIGINT" ? 130 : 143));
+    interrupt({ by: "signal", signal })?.then((terminated) => { if (terminated) process.exit(signal === "SIGINT" ? 130 : 143); });
   };
   for (const signal of RUNNER_SIGNALS) process.on(signal, onSignal);
   return {

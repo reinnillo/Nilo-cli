@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { exists, resolveProject } from "#core/paths";
 import { startAgentSession } from "#agents/agents";
-import { listExternalAgents, runExternalAgent, waitExternalRun } from "#agents/external-agents";
+import { killTree, listExternalAgents, runCli as runExternalCli, runExternalAgent, superviseProcess, waitExternalRun } from "#agents/external-agents";
 import { STALE_AFTER_MS, externalRunPath, markStaleRuns, readExternalRun, undelivered, writeExternalRun } from "#agents/external-runs";
 import { AUTHORIZE, answerQuestions, requireExternalConsent } from "#work/human-gate";
 import { addWorkItemFromSpec } from "#work/work-items";
@@ -190,4 +190,67 @@ test("un run de 21.2.x que quedó RUNNING sin latido lo marca el lector por su a
     /EXTERNAL-RUN-IN-PROGRESS: .*ext-live1-abc123/);
   assert.equal(await exists(data.log("codex")), false, "no se lanzó nada");
   assert.equal(await exists(externalRunPath(data.root, live.run_id)), true);
+});
+
+test("un error de taskkill no se informa como árbol detenido", { skip: process.platform !== "win32" }, async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "nilo-taskkill-error-"));
+  const originalPath = process.env.PATH;
+  const fake = join(directory, "taskkill.exe");
+  await copyFile(join(process.env.SystemRoot, "System32", "whoami.exe"), fake);
+  process.env.PATH = `${directory};${originalPath}`;
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  const closed = new Promise((resolve) => child.once("close", resolve));
+  try {
+    await assert.rejects(killTree(child), /taskkill/i);
+    assert.equal(alive(child.pid), true, "el proceso aún existe y no se puede dar por detenido");
+  } finally {
+    process.env.PATH = originalPath;
+    if (alive(child.pid)) child.kill();
+    await closed;
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("si falla la interrupción, el supervisor informa el error y no declara detenido el proceso vivo", async () => {
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  const closed = new Promise((resolve) => child.once("close", resolve));
+  let notify;
+  const errorRecorded = new Promise((resolve) => { notify = resolve; });
+  let attempts = 0;
+  const supervisor = superviseProcess({ status: "RUNNING" }, {
+    beatMs: 10,
+    onBeat: () => ({ by: "window" }),
+    terminate: async () => { attempts++; throw new Error("EXTERNAL-STOP-FAILED: prueba"); },
+    persist: async (snapshot) => { if (snapshot.heartbeat_error) notify(snapshot); },
+  });
+  supervisor.attach(child);
+  try {
+    const snapshot = await errorRecorded;
+    assert.equal(snapshot.status, "RUNNING");
+    assert.match(snapshot.heartbeat_error, /EXTERNAL-STOP-FAILED/);
+    assert.equal(alive(child.pid), true);
+    const final = await supervisor.stop();
+    assert.equal(final.status, "RUNNING");
+    assert.equal(attempts, 1);
+  } finally {
+    if (alive(child.pid)) child.kill();
+    await closed;
+  }
+});
+
+test("si falla el cierre por timeout, se informa y se espera el final real de la CLI", { skip: process.platform !== "win32" }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), "nilo-timeout-error-"));
+  const originalPath = process.env.PATH;
+  const fake = await fakeClis(directory, ["claude"]);
+  await copyFile(join(process.env.SystemRoot, "System32", "whoami.exe"), join(directory, "taskkill.exe"));
+  process.env.PATH = `${directory};${originalPath}`;
+  try {
+    const result = await runExternalCli("claude", [], { cwd: directory, env: { ...fake.env, FAKE_CLI_SLEEP_MS: "2000" }, timeoutMs: 500 });
+    assert.equal(result.timedOut, true);
+    assert.match(result.error, /EXTERNAL-STOP-FAILED.*taskkill/);
+    assert.match(result.stdout, /salida de claude/, "la CLI terminó realmente, no se fingió su cierre");
+  } finally {
+    process.env.PATH = originalPath;
+    await rm(directory, { recursive: true, force: true });
+  }
 });
