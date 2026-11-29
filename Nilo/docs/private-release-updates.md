@@ -41,8 +41,7 @@ Publica el archivo verificado, no el árbol de trabajo:
 npm publish ../artifacts/nilo-cli-X.Y.Z.tgz
 ```
 
-`package.json` declara `publishConfig.access: public`. La licencia sigue siendo `UNLICENSED`: el código es visible
-en el registro, pero no concede derechos.
+`package.json` declara `publishConfig.access: public`. El código propio de Nilo se distribuye bajo MIT; `LICENSE` señala que los componentes de terceros conservan sus propias licencias. El campo de npm remite a ese archivo.
 
 Después comprueba que el registro sirve los mismos bytes y que se instalan:
 

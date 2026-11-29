@@ -55,4 +55,4 @@ La autonomía y los permisos dependen de tu configuración y del proveedor. Las 
 - [Notas de versiones](https://unpkg.com/nilo-cli@latest/docs/release-notes.md)
 - [Referencia histórica del README](https://unpkg.com/nilo-cli@latest/docs/referencia-historica.md)
 
-El paquete se publica con licencia `UNLICENSED`: no concede una licencia de uso mediante su declaración actual. Las licencias de componentes de terceros se incluyen con ellos.
+El código propio de Nilo se distribuye bajo la licencia MIT. Los componentes de terceros tienen licencias separadas: consulta [LICENSE](https://unpkg.com/nilo-cli@latest/LICENSE) y los [avisos de terceros](https://unpkg.com/nilo-cli@latest/assets/view/vendor/LICENSES.md).

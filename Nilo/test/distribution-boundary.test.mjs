@@ -18,9 +18,12 @@ test("un fichero del paquete que remite al canal privado o al repo del productor
   assert.equal(forbiddenReference("docs/guia.md", "npm install -g nilo-cli\nnilo update --apply\n"), null);
 });
 
-test("el paquete se publica público en npm sin conceder licencia", () => {
+test("el paquete publica la licencia de Nilo y distingue los términos de terceros", async () => {
   assert.deepEqual(packageJson.publishConfig, { access: "public" });
-  assert.equal(packageJson.license, "UNLICENSED");
+  assert.equal(packageJson.license, "SEE LICENSE IN LICENSE");
+  const license = await readFile(resolve(root, "LICENSE"), "utf8");
+  assert.match(license, /Permission is hereby granted, free of charge/);
+  assert.match(license, /assets\/view\/vendor\/LICENSES\.md/);
   assert.equal(packageJson.name, "nilo-cli");
 });
 test("el paquete consumidor no transporta una ruta al producto productor", async () => {
