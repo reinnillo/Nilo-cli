@@ -48,6 +48,10 @@ Abre una página local para consultar el avance, los agentes, las preguntas pend
 
 La autonomía y los permisos dependen de tu configuración y del proveedor. Las pruebas y revisiones ayudan a detectar problemas, pero no garantizan que el resultado esté libre de errores. `nilo agents:doctor` muestra las capacidades de la integración instalada.
 
+## Componentes y comprobaciones
+
+El paquete no declara dependencias npm, pero incluye **GSAP** y **Three.js** para la vista. Sus versiones, licencias y huellas están en los [avisos de terceros](https://unpkg.com/nilo-cli@latest/assets/view/vendor/LICENSES.md) y el manifiesto de esa carpeta. `npm run verify:package` comprueba que esos archivos incluidos coincidan con sus huellas; eso no equivale a una auditoría de seguridad completa. Los análisis de dependencias de npm cubren lo declarado y no sustituyen la revisión de código incluido.
+
 ## Documentación
 
 - [Arquitectura y límites](https://unpkg.com/nilo-cli@latest/docs/product-architecture.md)

@@ -63,3 +63,10 @@ test("la portada permite instalar y comenzar antes de los detalles históricos",
   assert.doesNotMatch(readme, /La calidad la garantizan/);
   assert.ok(readme.length < 12000);
 });
+
+test("la portada identifica las bibliotecas de terceros que viajan dentro del paquete", async () => {
+  const [readme, manifest] = await Promise.all([read("README.md"), read("assets/view/vendor/manifest.json")]);
+  const libraries = new Set(JSON.parse(manifest).libraries.map((entry) => entry.name.split("/")[0]));
+  for (const library of libraries) assert.match(readme.toLowerCase(), new RegExp(library.toLowerCase()));
+  assert.match(readme, /assets\/view\/vendor\/LICENSES\.md/);
+});
