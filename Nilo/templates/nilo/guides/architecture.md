@@ -11,9 +11,8 @@ partes: funcionalidades, capas, paquetes), las `rules` (qué puede importar qué
 de código), la `public_api` de cada parte, el `check` (el comando de la herramienta que hace cumplir las reglas en esa
 app) y el `baseline` (lo que ya existía y no cumplía al adoptarla).
 
-Las alternativas que se le ofrecen al propietario salen del catálogo de Nilo, que se apoya en la investigación de
-arquitecturas del proyecto (`investigacion-arquitecturas-apps/`): Nilo no la copia, sólo toma de ahí las opciones y
-la herramienta que exige cada una.
+Las alternativas que se le ofrecen al propietario salen del catálogo de Nilo: las arquitecturas disponibles y la
+herramienta que exige cada una para comprobar sus reglas.
 
 ## Cómo se pregunta
 

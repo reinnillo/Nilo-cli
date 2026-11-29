@@ -19,7 +19,7 @@ import { pathMatchesPattern, patternContains } from "#execution/code-unit";
  * escribe nadie más que `architecture:apply` con la respuesta del propietario
  * (`#work/architecture-gate`), y el write gate deniega `.Nilo/architecture/`.
  *
- * Las arquitecturas y sus herramientas son las de `investigacion-arquitecturas-apps/`
+ * Las arquitecturas y sus herramientas son las de `pipeline/research/arquitecturas-apps/`
  * marcadas `[P]`; cómo se elige y el contrato son adaptación `[A]` de ese folder.
  * Nilo comprueba por sí mismo sólo lo que no depende del lenguaje (la colocación
  * por rutas); las fronteras de importación las comprueba la herramienta de cada
