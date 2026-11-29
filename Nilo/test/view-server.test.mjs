@@ -21,6 +21,7 @@ import { writeExternalRun } from "#agents/external-runs";
  */
 
 const bin = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+const signalAdapter = fileURLToPath(new URL("./support/graceful-signal.cjs", import.meta.url));
 
 /**
  * La limpieza de una prueba, de lo último abierto a lo primero: el servidor
@@ -160,9 +161,9 @@ const answers = async (url) => { try { return (await fetch(new URL("/api/view", 
 test("nilo view --foreground sirve en la terminal y la registra, y un nilo view abre la misma", async (t) => {
   const defer = teardown(t);
   const root = await installed(t, defer);
-  const child = spawn(process.execPath, [bin, "view", "--foreground", "--no-open", "--port", "0", "--project", root], { stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, ["--require", signalAdapter, bin, "view", "--foreground", "--no-open", "--port", "0", "--project", root], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
   const stopped = new Promise((resolve) => { child.once("exit", resolve); });
-  const stop = async () => { if (child.exitCode === null) child.kill(); await stopped; };
+  const stop = async () => { if (child.exitCode === null && child.connected) child.send("shutdown"); await stopped; };
   defer(stop);
   const first = await firstJson(child);
   assert.equal(first.reused, false);
