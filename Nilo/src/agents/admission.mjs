@@ -171,8 +171,8 @@ export function admission(capacity, { kind = "subagent", provider, model = null,
 /** Intento real de admisión. Las decisiones de next siguen usando admission (sólo lectura). */
 export async function admitDelegation(root, options) {
   const verdict = admission(await admissionCapacity(root), options);
-  const { provider, account = null, kind = "subagent", agentId = null, unit = null } = options;
-  const key = sha256({ provider, account, kind, agentId, unit });
+  const { provider, account = null, kind = "subagent", agentId = null, unit = null, block = null, initiative = null } = options;
+  const key = sha256({ provider, account, kind, agentId, unit, block, initiative });
   const path = join(harnessPaths(root).runtime, "metrics", "admission", `${key}.json`);
   await withLock(harnessPaths(root).locks, "admission-timing", async () => {
     const previous = await readJson(path).catch((error) => {
@@ -182,7 +182,7 @@ export async function admitDelegation(root, options) {
     const now = new Date().toISOString();
     if (!verdict.admitted && !verdict.pause && !previous) {
       const stage = { id: `admission:${randomUUID()}`, kind: "wait-capacity", source: "admission", provider, account,
-        unit, agent_id: agentId, started_at: now, ended_at: null, outcome: "WAITING", evidence: verdict.live };
+        unit, block, initiative, agent_id: agentId, started_at: now, ended_at: null, outcome: "WAITING", evidence: verdict.live };
       await recordStage(root, stage);
       await writeJsonAtomic(path, stage);
     } else if (previous && (verdict.admitted || verdict.pause)) {

@@ -444,8 +444,9 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     // Un subagente Opus más sólo si cabe en el tope (A3, 20.1.0), con lo que corre de verdad (L2) y bajo el
     // candado (N2, 22.4.1): dos delegaciones a la vez no pasan las dos. Volver a delegar a uno vivo no suma otro.
     // La admisión única (C1, 22.5.0): un subagente pesado contra su límite por proveedor; un run de rol contra el de runs externos, su pausa y la máquina.
-    const verdict = external ? await admitDelegation(root, { kind: "external-run", provider: executor.provider, unit: id ?? block.ref, agentId })
-      : await admitDelegation(root, { provider: session.provider, model: effective.model, agentId, unit: id ?? block.ref });
+    const timingScope = { unit: delegation.work_item_id, block: delegation.block ?? null, initiative: delegation.initiative_id };
+    const verdict = external ? await admitDelegation(root, { kind: "external-run", provider: executor.provider, agentId, ...timingScope })
+      : await admitDelegation(root, { provider: session.provider, model: effective.model, agentId, ...timingScope });
     if (!verdict.admitted) {
       throw new Error(external ? `DELEGATION-ADMISSION: ${verdict.why}. Delega cuando uno termine`
         : `DELEGATION-OPUS-CAP: ${verdict.why}. Delega cuando uno termine y suelte su claim, o sube agent_runtime.limits.${session.provider}.heavy en .Nilo/config.json`);

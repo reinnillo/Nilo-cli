@@ -155,6 +155,29 @@ test("la admisión registra una espera por intento, conserva el inicio y la cier
   assert.equal((await stages(root)).length, 1);
 });
 
+test("las esperas de bloques e initiatives conservan su ámbito y no se atribuyen a una unit", async (t) => {
+  const root = await fixture(t);
+  for (let index = 0; index < 4; index += 1) {
+    await writeJsonAtomic(join(agentPaths(root).delegations, `busy-${index}.json`), {
+      delegation_id: `busy-${index}`, agent_id: `agent-${index}`, status: "PREPARED", prepared_at: new Date().toISOString(),
+      role_profile: { provider: "claude" }, model: "opus",
+    });
+  }
+  const options = { provider: "claude", model: "opus", agentId: "waiting", initiative: "ini" };
+  await admitDelegation(root, { ...options, block: "ini/B-001" });
+  await admitDelegation(root, { ...options, block: "ini/B-002" });
+  await admitDelegation(root, options);
+  const opened = await stages(root);
+  assert.deepEqual(opened.map((stage) => [stage.unit, stage.block, stage.initiative]),
+    [[null, "ini/B-001", "ini"], [null, "ini/B-002", "ini"], [null, null, "ini"]]);
+  await rm(join(agentPaths(root).delegations, "busy-0.json"));
+  await admitDelegation(root, { ...options, block: "ini/B-001" });
+  const closed = await stages(root);
+  assert.ok(closed[0].ended_at);
+  assert.equal(closed[1].ended_at, null);
+  assert.equal(closed[2].ended_at, null);
+});
+
 test("cada comando del ciclo registra su intervalo real, incluso si el ejecutor lanza una excepción", async (t) => {
   const root = await fixture(t);
   const options = { root, unitId: "ini/U-001", validations: [{ id: "lint", command: "node --version" }] };
