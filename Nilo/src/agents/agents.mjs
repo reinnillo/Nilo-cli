@@ -464,6 +464,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     memory_delivery: { source: "launch-prompt", index_hash: memory ? sha256(memory) : null },
     launch,
     executor: { provider: executor.provider, surface: executor.surface, why: executor.why },
+    ...(executor.warnings?.length ? { warnings: executor.warnings } : {}),
     ...(routing ? { routing } : {}),
     status: "PREPARED",
     prepared_at: new Date().toISOString(),

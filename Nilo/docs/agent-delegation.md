@@ -52,11 +52,13 @@ con sesión según su última observación (24 h; la refrescan `delegation:add` 
 (`roleRuns`) e instaladas, sin pausa y sin un «no» previo del propietario en esa
 initiative. La delegación guarda `executor: { provider, surface, why }`.
 
-- Claude ejecuta roles (`claude -p` corre los hooks del proyecto). Codex todavía no:
-  `codex exec` 0.159.0 no corre los hooks de un proyecto sin confianza y Nilo no
-  instala en Codex el gate, la guarda de Git, el claim ni las credenciales; sin esa
-  protección la reserva no valdría. Con Claude de principal, el rol va al subagente
-  con ese motivo.
+- Claude y Codex pueden ejecutar roles externos. Codex requiere un proyecto de
+  confianza y los hooks de protección aprobados. Si la revocación está confirmada,
+  Nilo no le asigna el rol; si ya hubo una aprobación y ahora no puede comprobarla,
+  mantiene la delegación y advierte que la protección no está verificada. Una
+  aprobación registrada tampoco demuestra que Codex ejecute el hook. El gate de
+  escritura y la guarda de Git usan `PreToolUse`; la identidad y las credenciales
+  del run salen de su entorno.
 - El run de rol (superficie `external-cli`) lo lanza Nilo al delegar: trabaja en la
   raíz con el perfil y el `launch_prompt` del rol, sus hooks lo tratan como al
   subagente de su delegación (`NILO_ROLE_AGENT`) y su consumo queda una vez con rol,
@@ -302,14 +304,15 @@ podía fijar el esfuerzo.
 
 ## Codex: colaboración y modelo heredado
 
-Codex no tiene perfiles nativos. Su superficie es `collaboration`: `launch` le
+Codex usa la superficie `collaboration`: `launch` le
 da `collaboration.spawn_agent` con `task_name` y `message`, y el modelo se
 hereda; `--model` no aplica. La integración de Codex (`.codex/hooks.json` y
 `.codex/config.toml`) abre su sesión al arrancar y lleva la autonomía. No hay
-en Codex reanclaje por turno o compactación, registro de subagentes, claim
-ligado, credenciales completadas, write gate ni identidad Git: tras reanudar o
-compactar, el orchestrator vuelve a ejecutar `nilo next`, y lo que haría un
-hook lo comprueba cada comando al ejecutarse.
+en Codex reanclaje por turno o compactación ni registro equivalente de subagentes.
+El `PreToolUse` instalado aplica el gate de escritura y la guarda de Git a las
+herramientas que reconoce; la identidad y las credenciales de un run de rol se
+resuelven desde su entorno. Tras reanudar o compactar, el orchestrator vuelve a
+ejecutar `nilo next`.
 
 Codex sólo carga los hooks de un proyecto de confianza y después de aprobarlos
 en `/hooks`; la aprobación va ligada al hash del hook, así que un `upgrade` que

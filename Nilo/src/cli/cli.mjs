@@ -124,8 +124,8 @@ Uso:
     Para Codex escribe .codex/hooks.json (autonomia y apertura de sesion; va al .gitignore) y, en
     .codex/config.toml, [features] default_mode_request_user_input = true y [shell_environment_policy.set]
     NILO_PROVIDER = "codex", sin tocar lo ajeno. Codex los carga en un proyecto de confianza y tras aprobarlos
-    en /hooks (otra vez si cambian). En Codex no hay reanclaje por turno, registro de subagentes, credenciales,
-    write gate ni identidad Git: agents:doctor lo declara.
+    en /hooks (otra vez si cambian). En Codex el PreToolUse protege escritura y Git; la identidad y credenciales
+    de un run de rol salen de su entorno. No hay reanclaje por turno ni registro equivalente de subagentes.
   nilo agents:hooks:sync [--project PATH] [--apply]
     Alias de agents:integration.
   nilo report [--project PATH]
@@ -279,7 +279,7 @@ Uso:
     Lista los commits sin publicar (@{upstream}..HEAD o, sin upstream, los que ningun remoto alcanza) cuyo
     autor o committer no es la cuenta del repo, y propone corregirlos con un rebase que los reescribe con esa
     identidad. Solo lo aplica con --apply y el arbol limpio. Los ya publicados se informan y no se tocan.
-  nilo git:identity:guard --hook pre-commit|pre-push|claude [--command TEXT] [--repository PATH] [--project PATH]
+  nilo git:identity:guard --hook pre-commit|pre-push|claude [--command TEXT] [--agent-id ID --session-id ID] [--repository PATH] [--project PATH]
     La comprobacion que ejecutan esos hooks y el de Claude; no la invoca el agente.
   nilo next [--project PATH] [--session-id ID] [--transcript PATH] [--context-tokens N --context-limit N] [--write-path PATH [--agent-id ID]] [--compact] [--full]
     Responde "que toca ahora": unit activa, claim, bloqueos y el comando exacto
@@ -1597,7 +1597,7 @@ export async function runCli(args) {
     let stdin = "";
     if (options.hook === "pre-push") for await (const chunk of process.stdin) stdin += chunk;
     const verdict = await guardGitIdentity({ project: options.project, repository: options.repository ?? null, hook: options.hook, stdin,
-      command: options.command ?? "" });
+      command: options.command ?? "", agentId: options.agentId ?? null, sessionId: options.sessionId ?? null });
     // El hook de Claude lee el veredicto; los de Git sólo miran el código de salida.
     if (options.hook === "claude") printJson(verdict);
     if (!verdict.ok) {

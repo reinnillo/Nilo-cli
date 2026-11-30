@@ -28,6 +28,14 @@
         "index_hash": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" }
       }
     },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["code", "why"],
+        "properties": { "code": { "type": "string" }, "why": { "type": "string" } }
+      }
+    },
     "launch": {
       "type": ["object", "null"],
       "additionalProperties": false,

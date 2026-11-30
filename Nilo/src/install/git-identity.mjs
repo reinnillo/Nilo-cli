@@ -8,7 +8,9 @@ import { resolveProject } from "#core/paths";
 import { installationRepositories, scmFor, scmProviderName } from "#core/scm";
 import { loadOwnerProfile } from "#governance/owner-profile";
 import { unattendedPublishing } from "#autonomy/unattended-store";
-import { EXTERNAL_ENV, ROLE_AGENT_ENV } from "#agents/roles";
+import { DELEGATE_ROLE_IDS, EXTERNAL_ENV, ROLE_AGENT_ENV } from "#agents/roles";
+import { nativeProfileName } from "#agents/native-profiles";
+import { liveSubagents } from "#runtime/live-subagents";
 
 /**
  * Qué cuenta de GitHub es dueña de cada repo (G1, 5.12.0).
@@ -369,8 +371,14 @@ export const MUTATING_GIT = /\bgit\b[^;&|]*?\s(?:commit|add|push|reset|rebase|me
  * comprueban antes de que salga algo con la cuenta equivocada. Sin cuentas en
  * el perfil, o sin una cuenta resuelta para el repo, no bloquea nada.
  */
-export async function guardGitIdentity({ project = ".", repository = null, hook, stdin = "", command = "", env = process.env } = {}) {
-  if (hook === "claude" && env?.[EXTERNAL_ENV] && env?.[ROLE_AGENT_ENV] && MUTATING_GIT.test(command)) {
+export async function guardGitIdentity({ project = ".", repository = null, hook, stdin = "", command = "", agentId = null, sessionId = null, env = process.env } = {}) {
+  let roleAgent = Boolean(env?.[EXTERNAL_ENV] && env?.[ROLE_AGENT_ENV]);
+  if (!roleAgent && hook === "claude" && MUTATING_GIT.test(command) && agentId && sessionId) {
+    const { agents } = await liveSubagents(await resolveProject(project), sessionId);
+    roleAgent = agents.some((agent) => agent.agent_id === agentId && DELEGATE_ROLE_IDS.includes(agent.role)
+      && agent.agent_type === nativeProfileName(agent.role));
+  }
+  if (hook === "claude" && roleAgent && MUTATING_GIT.test(command)) {
     const reason = "en el run de un rol el commit es del bloque: escribe en tu reserva y no toques el índice, la historia ni lo publicado (git commit, add, push, reset…)";
     return { ok: false, hook, status: "role-run", code: "ROLE-RUN-GIT-FORBIDDEN", reasons: [reason], fix: "entrega con nilo code:run:develop", message: `Nilo: ${reason}.` };
   }

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 import { codexHookTrust, tomlTables } from "#agents/hook-trust";
 import { hostOutput, patchPaths, shellCommand, toolDecision, toolWrites } from "#agents/tool-policy";
 import { EXTERNAL_AGENTS } from "#agents/external-agents";
@@ -23,9 +24,33 @@ async function codexHome(t, config) {
 
 const quote = (path) => `'${path}'`;
 
+test("una aprobación ajena o una firma antigua no demuestra que Codex ejecutará la protección de Nilo", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nilo-trust-evidence-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const hooks = join(root, ".codex", "hooks.json");
+  const config = `[projects.${quote(root)}]\ntrust_level = "trusted"\n\n[hooks.state.${quote(`${hooks}:pre_tool_use:0:0`)}]\ntrusted_hash = "firma-antigua"\nenabled = true\n`;
+  const result = await codexHookTrust(root, { env: await codexHome(t, config) });
+  assert.notEqual(result.hooks, "trusted", "una entrada histórica sin hook instalado no acredita protección");
+});
+
+test("aprobar otro PreToolUse no aprueba la guarda de Nilo", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-hook-ajeno-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "proyecto");
+  const hooks = join(root, ".codex", "hooks.json");
+  const document = JSON.parse(await readFile(hooks, "utf8"));
+  document.hooks.PreToolUse.unshift({ matcher: "Bash", hooks: [{ type: "command", command: "echo ajeno" }] });
+  await writeFile(hooks, JSON.stringify(document));
+  const config = `[projects.${quote(root)}]\ntrust_level = "trusted"\n\n[hooks.state.${quote(`${hooks}:pre_tool_use:0:0`)}]\ntrusted_hash = "aprobacion-ajena"\nenabled = true\n`;
+  const result = await codexHookTrust(root, { env: await codexHome(t, config) });
+  assert.notEqual(result.hooks, "trusted");
+});
+
 // K1: Nilo observa, sin escribir, si Codex correrá sus hooks en el proyecto.
-test("K1: proyecto de confianza con los PreToolUse de Nilo aprobados es trusted; sin aprobar o sin confianza, untrusted con su remedio", async (t) => {
-  const root = join(tmpdir(), "Mi Proyecto", "Ventas");
+test("K1: distingue aprobación registrada, evidencia insuficiente y confianza revocada", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "Mi Proyecto "));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "Ventas");
   const hooks = join(root, ".codex", "hooks.json");
   const project = (platform) => (platform === "win32" ? root.toLowerCase() : root);
   const config = (approved) => `model = "gpt-5"\n\n[projects.${quote(project(process.platform))}]\ntrust_level = "trusted"\n\n[hooks.state]\n\n`
@@ -33,11 +58,12 @@ test("K1: proyecto de confianza con los PreToolUse de Nilo aprobados es trusted;
     + (approved ? `\n[hooks.state.${quote(`${hooks}:pre_tool_use:0:0`)}]\ntrusted_hash = "def"\nenabled = true\n` : "");
   const trusted = await codexHookTrust(root, { env: await codexHome(t, config(true)) });
   assert.deepEqual([trusted.hooks, trusted.project_trusted, trusted.hooks_approved], ["trusted", true, true]);
+  assert.equal(trusted.signature, "unknown", "una firma registrada no acredita que siga vigente");
   const unapproved = await codexHookTrust(root, { env: await codexHome(t, config(false)) });
-  assert.deepEqual([unapproved.hooks, unapproved.hooks_approved], ["untrusted", false]);
+  assert.deepEqual([unapproved.hooks, unapproved.hooks_approved], ["unknown", null]);
   assert.match(unapproved.remedy, /aprueba los hooks de Nilo en su \/hooks, una vez y por el propietario: Nilo no escribe esa confianza/);
   const stranger = await codexHookTrust(join(tmpdir(), "otro"), { env: await codexHome(t, config(true)) });
-  assert.deepEqual([stranger.hooks, stranger.project_trusted], ["untrusted", false]);
+  assert.deepEqual([stranger.hooks, stranger.project_trusted], ["unknown", null]);
   const missing = await codexHookTrust(root, { env: await codexHome(t, null) });
   assert.equal(missing.hooks, "unknown");
 });
@@ -45,9 +71,36 @@ test("K1: proyecto de confianza con los PreToolUse de Nilo aprobados es trusted;
 test("K1: en Windows la ruta se compara sin mayúsculas, con espacios, y un directorio padre de confianza cubre al proyecto", async (t) => {
   const root = "C:\\Users\\Ana\\Mi Proyecto\\Ventas";
   const config = `[projects.'c:\\users\\ana\\mi proyecto']\ntrust_level = "trusted"\n\n[hooks.state.'C:\\Users\\Ana\\Mi Proyecto\\Ventas\\.codex\\hooks.json:pre_tool_use:0:0']\ntrusted_hash = "x"\nenabled = true\n`;
-  const trust = await codexHookTrust(root, { env: await codexHome(t, config), platform: "win32" });
+  const trust = await codexHookTrust(root, { env: await codexHome(t, config), platform: "win32",
+    inspectProtection: async () => ({ status: "present", slots: [{ entry: 0, hook: 0 }] }) });
   assert.equal(trust.hooks, "trusted");
   assert.deepEqual(tomlTables("[a.'b.c']\nk = 'v'\n")[1], { keys: ["a", "b.c"], values: { k: "v" } });
+});
+
+test("K1: la revocación explícita y la regla del proyecto más específico prevalecen", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-hook-revocado-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "proyecto");
+  const hooks = join(root, ".codex", "hooks.json");
+  const base = `[projects.${quote(parent)}]\ntrust_level = "trusted"\n\n[projects.${quote(root)}]\ntrust_level = "untrusted"\n`;
+  assert.equal((await codexHookTrust(root, { env: await codexHome(t, base) })).hooks, "untrusted");
+  const disabled = `[projects.${quote(root)}]\ntrust_level = "trusted"\n\n[hooks.state.${quote(`${hooks}:pre_tool_use:0:0`)}]\ntrusted_hash = "abc"\nenabled = false\n`;
+  assert.equal((await codexHookTrust(root, { env: await codexHome(t, disabled) })).hooks, "untrusted");
+});
+
+test("doctor no presenta una firma no comprobada como protección verificada", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-hook-doctor-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "proyecto");
+  const hooks = join(root, ".codex", "hooks.json");
+  const config = `[projects.${quote(root)}]\ntrust_level = "trusted"\n\n[hooks.state.${quote(`${hooks}:pre_tool_use:0:0`)}]\ntrusted_hash = "registrada"\nenabled = true\n`;
+  const home = await codexHome(t, config);
+  const previous = process.env.CODEX_HOME; process.env.CODEX_HOME = home.CODEX_HOME;
+  t.after(() => { if (previous === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previous; });
+  const { doctor } = await import("#validation/doctor");
+  const check = (await doctor(root)).checks.find((item) => item.id === "codex-hooks");
+  assert.equal(check.status, "INFO");
+  assert.match(check.detail, /no se puede comprobar.*firma/i);
 });
 
 // K2: una sola política de protección para todos los proveedores.
@@ -72,6 +125,27 @@ test("K2: en el run de un rol, Git que muta se deniega y el de sólo lectura no;
     assert.notEqual((await guardGitIdentity({ project: tmpdir(), hook: "claude", command, env: run })).code, "ROLE-RUN-GIT-FORBIDDEN", command);
   }
   assert.notEqual((await guardGitIdentity({ project: tmpdir(), hook: "claude", command: "git add src/a.js", env: {} })).code, "ROLE-RUN-GIT-FORBIDDEN");
+});
+
+test("un subagente nativo identificado por Claude no puede modificar el índice Git", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-native-git-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "proyecto");
+  const { trackSubagent } = await import("#runtime/live-subagents");
+  await trackSubagent({ project: root, input: { hook_event_name: "SubagentStart", session_id: "principal", agent_id: "native-developer", agent_type: "nilo-developer" } });
+  await trackSubagent({ project: root, input: { hook_event_name: "SubagentStart", session_id: "principal", agent_id: "other-agent", agent_type: "custom-agent" } });
+  const hook = join(root, ".Nilo", "hooks", "claude-git-guard.mjs");
+  const input = { hook_event_name: "PreToolUse", session_id: "principal", agent_id: "native-developer", tool_name: "Bash", tool_input: { command: "git add src/a.js" } };
+  const run = spawnSync(process.execPath, [hook], { cwd: root, encoding: "utf8", input: JSON.stringify(input),
+    env: { ...process.env, NILO_EXTERNAL_RUN: "", NILO_ROLE_AGENT: "" } });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(JSON.parse(run.stdout).hookSpecificOutput.permissionDecision, "deny");
+  const shared = await toolDecision(root, input, { env: {} });
+  assert.equal(shared.decision, "deny", "la política común aplica la misma identidad");
+  const other = spawnSync(process.execPath, [hook], { cwd: root, encoding: "utf8", input: JSON.stringify({ ...input, agent_id: "other-agent" }),
+    env: { ...process.env, NILO_EXTERNAL_RUN: "", NILO_ROLE_AGENT: "" } });
+  assert.equal(other.status, 0, other.stderr);
+  assert.equal(other.stdout, "", "un subagente ajeno a Nilo conserva sus permisos");
 });
 
 test("K2: la misma decisión para Claude y para Codex, en la forma de cada host: Codex sólo deniega con motivo", async (t) => {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -35,6 +35,36 @@ test("la integración no configura una segunda carga automática del índice de 
   const data = await fixture("sin-memoria-duplicada"); t.after(data.cleanup);
   const settings = JSON.parse(await readFile(join(data.root, ".claude", "settings.local.json"), "utf8"));
   assert.notEqual(settings.autoMemoryDirectory, join(data.root, ".Nilo", "memory"));
+});
+
+test("comprobar con otro ejecutable de Node no invalida los hooks instalados", async (t) => {
+  const data = await fixture("otro-node"); t.after(data.cleanup);
+  const alternate = join(data.root, process.platform === "win32" ? "node-alterno.exe" : "node-alterno");
+  await copyFile(process.execPath, alternate);
+  const moduleUrl = new URL("../src/agents/hooks.mjs", import.meta.url).href;
+  const script = `import { agentIntegrationStatus } from ${JSON.stringify(moduleUrl)}; console.log(JSON.stringify(await agentIntegrationStatus(process.argv[1])));`;
+  const result = spawnSync(alternate, ["--input-type=module", "-e", script, data.root], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).status, "current");
+  const metadata = JSON.parse(await readFile(record(data.root), "utf8"));
+  for (const runtime of [null, join(data.root, "node-que-no-existe")]) {
+    await writeFile(record(data.root), JSON.stringify({ ...metadata, runtime }));
+    const status = await agentIntegrationStatus(data.root);
+    assert.equal(status.status, "stale");
+    assert.match(status.detail, /Node con el que se instalaron/);
+  }
+});
+
+test("un hook de protección con tipo o plazo alterados no se considera vigente", async (t) => {
+  const data = await fixture("hook-alterado"); t.after(data.cleanup);
+  const path = join(data.root, ".codex", "hooks.json");
+  const original = JSON.parse(await readFile(path, "utf8"));
+  for (const [key, value] of [["type", "otro"], ["timeout", 1]]) {
+    const changed = structuredClone(original);
+    changed.hooks.PreToolUse[0].hooks[0][key] = value;
+    await writeFile(path, JSON.stringify(changed));
+    assert.equal((await agentIntegrationStatus(data.root)).status, "stale", key);
+  }
 });
 
 test("una ruta de memoria duplicada puesta por el propietario se conserva y se explica", async (t) => {

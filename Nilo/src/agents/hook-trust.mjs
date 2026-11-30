@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
+import { codexProtectionSlots } from "#agents/hooks";
 
 /**
  * ¿Correrá una CLI los hooks de Nilo en este proyecto? (K1, 22.8.0). Lo decide el
@@ -66,25 +67,38 @@ const comparable = (path, platform) => (platform === "win32" ? resolve(path).rep
  * (proyecto de confianza y los PreToolUse de Nilo aprobados), `untrusted` (falta
  * una de las dos, con el remedio) o `unknown` (sin configuración que leer).
  */
-export async function codexHookTrust(root, { env = process.env, platform = process.platform } = {}) {
+export async function codexHookTrust(root, { env = process.env, platform = process.platform, inspectProtection = codexProtectionSlots } = {}) {
   const config = join(env?.CODEX_HOME || join(homedir(), ".codex"), "config.toml");
   const text = await readFile(config, "utf8").catch(() => null);
   if (text === null) return { hooks: "unknown", config, why: `no hay configuración de Codex que leer en ${config}`, remedy: REMEDY };
   const tables = tomlTables(text);
   const project = comparable(root, platform);
-  const trusted = tables.some(({ keys, values }) => keys[0] === "projects" && keys.length === 2 && values.trust_level === "trusted"
-    && (project === comparable(keys[1], platform) || project.startsWith(`${comparable(keys[1], platform)}${platform === "win32" ? "\\" : sep}`)));
-  if (!trusted) return { hooks: "untrusted", config, project_trusted: false, hooks_approved: null, why: "el proyecto no es de confianza en Codex: no corre sus hooks", remedy: REMEDY };
+  const projects = tables.filter(({ keys, values }) => keys[0] === "projects" && keys.length === 2 && typeof values.trust_level === "string"
+    && (project === comparable(keys[1], platform) || project.startsWith(`${comparable(keys[1], platform)}${platform === "win32" ? "\\" : sep}`)))
+    .sort((a, b) => comparable(b.keys[1], platform).length - comparable(a.keys[1], platform).length);
+  const trust = projects[0]?.values.trust_level;
+  if (trust === "untrusted") return { hooks: "untrusted", config, project_trusted: false, hooks_approved: null, why: "el proyecto está marcado como no confiable en Codex", remedy: REMEDY };
+  if (trust !== "trusted") return { hooks: "unknown", config, project_trusted: null, hooks_approved: null, why: "no se pudo confirmar la confianza del proyecto en la configuración de Codex", remedy: REMEDY };
+  const protection = await inspectProtection(root);
+  if (protection.status === "unknown") return { hooks: "unknown", config, project_trusted: true, hooks_approved: null,
+    why: `no se pudo identificar el hook de protección de Nilo: ${protection.why ?? "configuración no observable"}`, remedy: REMEDY };
+  if (protection.status !== "present") return { hooks: "untrusted", config, project_trusted: true, hooks_approved: false,
+    why: "el hook de protección de Nilo falta o su configuración no es válida", remedy: REMEDY };
   const hooksFile = comparable(join(root, ".codex", "hooks.json"), platform);
-  const approved = tables.filter(({ keys, values }) => keys[0] === "hooks" && keys[1] === "state" && keys.length === 3
-    && values.enabled !== false && values.trusted_hash && comparable(keys[2].replace(/:[a-z_]+:\d+:\d+$/, ""), platform) === hooksFile)
-    .map(({ keys }) => /:([a-z_]+):\d+:\d+$/.exec(keys[2])?.[1]).filter(Boolean);
-  if (!approved.includes("pre_tool_use")) {
-    return { hooks: "untrusted", config, project_trusted: true, hooks_approved: false, approved: [...new Set(approved)].sort(),
-      why: "el proyecto es de confianza pero los hooks de protección de Nilo (PreToolUse) no están aprobados en Codex", remedy: REMEDY };
+  const states = tables.flatMap(({ keys, values }) => {
+    if (keys[0] !== "hooks" || keys[1] !== "state" || keys.length !== 3) return [];
+    const suffix = /:([a-z_]+):(\d+):(\d+)$/.exec(keys[2]);
+    if (!suffix || suffix[1] !== "pre_tool_use" || comparable(keys[2].slice(0, suffix.index), platform) !== hooksFile) return [];
+    return protection.slots.some((slot) => slot.entry === Number(suffix[2]) && slot.hook === Number(suffix[3])) ? [values] : [];
+  });
+  if (states.some((state) => state.enabled !== false && typeof state.trusted_hash === "string" && state.trusted_hash.length)) {
+    return { hooks: "trusted", config, project_trusted: true, hooks_approved: true, signature: "unknown",
+      why: "hay una aprobación registrada para el hook de Nilo; no se puede comprobar la firma vigente ni su ejecución" };
   }
-  return { hooks: "trusted", config, project_trusted: true, hooks_approved: true, approved: [...new Set(approved)].sort(),
-    why: "el proyecto es de confianza y los hooks de Nilo están aprobados en Codex (su firma la comprueba Codex al cargarlos)" };
+  if (states.length && states.every((state) => state.enabled === false)) return { hooks: "untrusted", config, project_trusted: true,
+    hooks_approved: false, why: "la aprobación del hook de protección de Nilo está deshabilitada", remedy: REMEDY };
+  return { hooks: "unknown", config, project_trusted: true, hooks_approved: null,
+    why: "no se pudo confirmar una aprobación del hook de protección de Nilo", remedy: REMEDY };
 }
 
 /** La confianza en los hooks de un proveedor que la necesita para ejecutar un rol, o null si no la necesita. */

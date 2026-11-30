@@ -1,17 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { writeJsonAtomic } from "#core/json";
 import { removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
-import { providerStatePath, recordProviderEnding } from "#agents/external-providers";
+import { providerStatePath, recordProviderEnding, recordProviderPresence } from "#agents/external-providers";
 import { OBSERVATION_TTL_MS, refreshObservations, roleExecutor } from "#agents/role-executor";
 import { DELEGATE_ROLE_IDS, ROLE_EXECUTOR_ROLES } from "#agents/roles";
 import { DENY, addQuestions, answerQuestions, externalConsentKey } from "#work/human-gate";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { createDelegation, declareSubagentCapability, startAgentSession } from "#agents/agents";
+import { projectForAgent } from "#cli/agent-output";
+import { codexHookTrust } from "#agents/hook-trust";
 
 /**
  * E1, 22.5.0: con dos o más CLIs verificadas, developer y explorer los ejecuta
@@ -62,6 +65,109 @@ test("con Claude de principal, Codex ejecuta el rol sólo si el propietario conf
   await observe(root, "codex", { hooks: "trusted", hooks_trust: { hooks: "trusted", why: "de confianza" } });
   const executor = await roleExecutor(root, { role: "developer", principal: "claude" });
   assert.deepEqual([executor.provider, executor.surface], ["codex", "external-cli"]);
+});
+
+test("si ya había confianza y su estado actual es desconocido, se mantiene la delegación y se avisa", async (t) => {
+  const root = await project(t);
+  const previous = process.env.CODEX_HOME;
+  const codexHome = await mkdtemp(join(tmpdir(), "nilo-confianza-revocada-"));
+  process.env.CODEX_HOME = codexHome;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = previous;
+    await rm(codexHome, { recursive: true, force: true });
+  });
+  await observe(root, "codex", { hooks: "trusted", hooks_trust: { hooks: "trusted", why: "aprobación anterior", config: join(codexHome, "config.toml") } });
+  const executor = await roleExecutor(root, { role: "developer", principal: "claude" });
+  assert.equal(executor.surface, "external-cli");
+  assert.match(executor.why, /no se puede comprobar/i);
+});
+
+test("una revocación de confianza confirmada invalida la observación anterior", async (t) => {
+  const root = await project(t);
+  const previous = process.env.CODEX_HOME;
+  const codexHome = await mkdtemp(join(tmpdir(), "nilo-confianza-revocada-"));
+  process.env.CODEX_HOME = codexHome;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = previous;
+    await rm(codexHome, { recursive: true, force: true });
+  });
+  await writeFile(join(codexHome, "config.toml"), `[projects.'${root}']\ntrust_level = "untrusted"\n`);
+  await observe(root, "codex", { hooks: "trusted", hooks_trust: { hooks: "trusted", why: "aprobación anterior", config: join(codexHome, "config.toml") } });
+  const executor = await roleExecutor(root, { role: "developer", principal: "claude" });
+  assert.equal(executor.surface, "subagent");
+  assert.equal(executor.candidates.find((candidate) => candidate.provider === "codex").code, "hooks-untrusted");
+});
+
+test("una observación desconocida conserva la confianza anterior sólo hasta una revocación confirmada", async (t) => {
+  const root = await project(t);
+  const previous = process.env.CODEX_HOME;
+  const codexHome = await mkdtemp(join(tmpdir(), "nilo-confianza-historia-"));
+  process.env.CODEX_HOME = codexHome;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previous;
+    await rm(codexHome, { recursive: true, force: true });
+  });
+  await observe(root, "codex", { hooks: "trusted", hooks_trust: { hooks: "trusted", config: join(codexHome, "config.toml") } });
+  const presence = (hooks) => recordProviderPresence(root, "codex", { installed: true, logged_in: true, version: "test", hooks });
+  await presence({ hooks: "unknown", why: "sin configuración", config: join(codexHome, "config.toml") });
+  let executor = await roleExecutor(root, { role: "developer", principal: "claude" });
+  assert.equal(executor.surface, "external-cli");
+  assert.match(executor.why, /no se puede comprobar/i);
+  await presence({ hooks: "untrusted", why: "revocación confirmada", config: join(codexHome, "config.toml") });
+  await presence({ hooks: "unknown", why: "sin configuración", config: join(codexHome, "config.toml") });
+  executor = await roleExecutor(root, { role: "developer", principal: "claude" });
+  assert.equal(executor.surface, "subagent");
+});
+
+test("una aprobación restaurada no espera a que caduque la observación anterior", async (t) => {
+  const root = await project(t);
+  const previous = process.env.CODEX_HOME;
+  const codexHome = await mkdtemp(join(tmpdir(), "nilo-confianza-restaurada-"));
+  process.env.CODEX_HOME = codexHome;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previous;
+    await rm(codexHome, { recursive: true, force: true });
+  });
+  const configPath = join(codexHome, "config.toml");
+  const hooks = join(root, ".codex", "hooks.json");
+  await writeFile(configPath, `[projects.'${root}']\ntrust_level = "trusted"\n\n[hooks.state.'${hooks}:pre_tool_use:0:0']\ntrusted_hash = "registrada"\nenabled = true\n`);
+  await observe(root, "codex", { hooks: "untrusted", hooks_last_confirmed: "untrusted", hooks_trust: { hooks: "untrusted", config: configPath } });
+  let executor = await roleExecutor(root, { role: "developer", principal: "claude" });
+  assert.equal(executor.surface, "external-cli");
+  assert.match(executor.why, /no se puede comprobar.*firma/i);
+  let observations = 0;
+  await refreshObservations(root, { principal: "claude", observe: async (projectRoot, provider, { env }) => {
+    observations += 1;
+    await recordProviderPresence(projectRoot, provider, { installed: true, logged_in: true, version: "test",
+      confinement: { write: "instructed" }, hooks: await codexHookTrust(projectRoot, { env }) });
+  } });
+  assert.equal(observations, 1, "un cambio confirmado se registra mediante la observación normal");
+  await rm(configPath);
+  executor = await roleExecutor(root, { role: "developer", principal: "claude" });
+  assert.equal(executor.surface, "external-cli", "la aprobación observada se conserva si luego deja de ser comprobable");
+  assert.match(executor.why, /no se puede comprobar/i);
+});
+
+test("la advertencia de confianza desconocida llega a la delegación y a su salida compacta", async (t) => {
+  const root = await project(t);
+  const previous = process.env.CODEX_HOME;
+  const codexHome = await mkdtemp(join(tmpdir(), "nilo-confianza-desconocida-"));
+  process.env.CODEX_HOME = codexHome;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previous;
+    await rm(codexHome, { recursive: true, force: true });
+  });
+  await observe(root, "codex", { hooks: "trusted", hooks_trust: { hooks: "trusted", config: join(codexHome, "config.toml") } });
+  await addAuthorizedWorkItem({ project: root, id: "TRUST-001", goal: "Verificar aviso de confianza desconocida", risk: "low",
+    readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Aviso visible"], tests: ["node --version"] });
+  const session = await startAgentSession({ project: root, provider: "claude", sessionId: "trust-warning" });
+  await declareSubagentCapability({ project: root, sessionId: session.session_id, state: "reported_available", runtime: "claude-code", evidence: ["Host simulado"] });
+  const delegation = await createDelegation({ project: root, sessionId: session.session_id, id: "TRUST-001", role: "developer",
+    agentId: "trust-agent", objective: "Verificar que el aviso llega a la sesión.", startRun: async () => ({ run_id: "simulado", status_command: "estado" }) });
+  assert.equal(delegation.warnings[0].code, "hooks-unverified");
+  assert.equal(projectForAgent("delegation:add", delegation).warnings[0].code, "hooks-unverified");
 });
 
 test("la otra CLI no instalada, sin sesión, con el aislamiento caído, en pausa, sin la protección al día, con un «no» en la initiative o con la observación caducada: subagente con el motivo (E1)", async (t) => {

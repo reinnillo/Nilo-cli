@@ -356,11 +356,19 @@ export function seededIntegrationRecord(record, { local, codexConfig, root, mode
 const powershellLiteral = (value) => `'${value.replaceAll("'", "''")}'`;
 const posixLiteral = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 
-function hookEntry(handlerPath, matcher, timeout = 15, provider = "claude") {
-  const command = provider === "codex" ? `${posixLiteral(process.execPath)} ${posixLiteral(handlerPath)}` : `"${process.execPath}" "${handlerPath}"`;
+function hookEntry(handlerPath, matcher, timeout = 15, provider = "claude", runtime = process.execPath) {
+  const command = provider === "codex" ? `${posixLiteral(runtime)} ${posixLiteral(handlerPath)}` : `"${runtime}" "${handlerPath}"`;
   const entry = { hooks: [{ type: "command", command,
-    ...(provider === "codex" ? { commandWindows: `& ${powershellLiteral(process.execPath)} ${powershellLiteral(handlerPath)}` } : {}), timeout }] };
+    ...(provider === "codex" ? { commandWindows: `& ${powershellLiteral(runtime)} ${powershellLiteral(handlerPath)}` } : {}), timeout }] };
   return matcher ? { matcher, ...entry } : entry;
+}
+
+function matchingHookSlots(document, event, expected) {
+  const entries = document?.hooks?.[event];
+  if (!Array.isArray(entries)) return [];
+  return entries.flatMap((entry, i) => entry?.matcher !== expected.matcher || !Array.isArray(entry.hooks) ? []
+    : entry.hooks.flatMap((hook, j) => hook?.type === expected.hooks[0].type && hook.timeout === expected.hooks[0].timeout
+      && hook.command === expected.hooks[0].command && hook.commandWindows === expected.hooks[0].commandWindows ? [{ entry: i, hook: j }] : []));
 }
 
 /** Los hooks del documento sin los de Nilo; los eventos que se quedan vacíos desaparecen. */
@@ -492,6 +500,26 @@ export async function readAgentIntegration(project = ".") {
   return readOptional(integrationPaths(root).record);
 }
 
+/** Posiciones reales del hook de protección en el documento que Codex aprueba. */
+export async function codexProtectionSlots(root) {
+  const paths = integrationPaths(root);
+  let document;
+  try { document = JSON.parse(await readFile(paths.codexHooks, "utf8")); }
+  catch (error) {
+    if (error.code === "ENOENT") return { status: "missing", slots: [] };
+    if (error instanceof SyntaxError) return { status: "invalid", slots: [] };
+    return { status: "unknown", slots: [], why: error.message };
+  }
+  let record;
+  try { record = await readJson(paths.record); }
+  catch (error) { return { status: "unknown", slots: [], why: error.message }; }
+  if (typeof record.runtime !== "string" || !record.runtime) return { status: "unknown", slots: [], why: "falta el Node registrado para los hooks" };
+  const definition = hooksFor("codex").find((entry) => entry.handler === "codexTool");
+  const expected = hookEntry(join(paths.hooks, HANDLERS[definition.handler].file), definition.matcher, HANDLERS[definition.handler].timeout, "codex", record.runtime);
+  const slots = matchingHookSlots(document, definition.event, expected);
+  return { status: slots.length ? "present" : "missing", slots };
+}
+
 /**
  * ¿Está la integración escrita y al día? Falta si no hay registro o si la
  * configuración local ya no lleva los hooks de Nilo; está desfasada si la
@@ -534,10 +562,12 @@ export async function agentIntegrationStatus(project = ".") {
   if (!Object.values(codexHooks?.hooks ?? {}).some((entries) => (entries ?? []).some(isNiloHook)) || !hasNiloSettings(codexConfig ?? "")) {
     return { status: "missing", detail: "la integración de Codex (.codex/hooks.json y .codex/config.toml) no está instalada", command: fix };
   }
+  if (typeof record.runtime !== "string" || !record.runtime || !(await exists(record.runtime))) {
+    return { status: "stale", detail: "no está registrado o ya no existe el Node con el que se instalaron los hooks", command: fix };
+  }
   for (const { event, handler, matcher } of hooksFor("codex")) {
-    const expected = hookEntry(join(paths.hooks, HANDLERS[handler].file), matcher, HANDLERS[handler].timeout, "codex");
-    const present = (codexHooks.hooks?.[event] ?? []).some((entry) => entry.matcher === expected.matcher
-      && entry.hooks?.some((hook) => hook.command === expected.hooks[0].command && hook.commandWindows === expected.hooks[0].commandWindows));
+    const expected = hookEntry(join(paths.hooks, HANDLERS[handler].file), matcher, HANDLERS[handler].timeout, "codex", record.runtime);
+    const present = matchingHookSlots(codexHooks, event, expected).length > 0;
     if (!present) return { status: "stale", detail: `el hook ${event} de Codex falta o tiene un comando desactualizado`, command: fix };
   }
   if (record.version !== VERSION) {
@@ -677,7 +707,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   }
   // Lleva rutas de esta máquina: nunca va al repositorio.
   await mergeGitignore(root, [LOCAL_SETTINGS_GITIGNORE, CODEX_HOOKS_GITIGNORE]);
-  await writeJsonAtomic(paths.record, { version: VERSION, cli: cliEntry(), settings: result.settings, written: writes, written_at: new Date().toISOString() });
+  await writeJsonAtomic(paths.record, { version: VERSION, cli: cliEntry(), runtime: process.execPath, settings: result.settings, written: writes, written_at: new Date().toISOString() });
   return result;
 }
 

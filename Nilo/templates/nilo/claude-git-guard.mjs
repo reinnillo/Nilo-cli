@@ -44,11 +44,13 @@ const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const command = String(input.tool_input?.command ?? "");
 
 // En el run de un rol también el Git que muta (K2, 22.8.0): la regla es de la guarda, este filtro sólo evita arrancar la CLI.
-const roleRun = Boolean(process.env["{{NILO_EXTERNAL_ENV}}"] && process.env["{{NILO_ROLE_AGENT_ENV}}"]);
+const nativeAgent = typeof input.agent_id === "string" && input.agent_id && typeof input.session_id === "string" && input.session_id;
+const roleRun = Boolean(nativeAgent || (process.env["{{NILO_EXTERNAL_ENV}}"] && process.env["{{NILO_ROLE_AGENT_ENV}}"]));
 const concerns = roleRun ? /\bgit\b|(?:^|[\s;&|(])gh\s/ : /\bgit\b[^;&|]*\b(?:commit|push)\b|(?:^|[\s;&|(])gh\s/;
 if (!concerns.test(command)) { process.stdout.write(""); process.exit(0); }
 
-const output = await runNilo([String.raw`{{NILO_CLI}}`, "git:identity:guard", "--hook", "claude", "--command", command, "--project", ROOT], ROOT);
+const identity = nativeAgent ? ["--agent-id", input.agent_id, "--session-id", input.session_id] : [];
+const output = await runNilo([String.raw`{{NILO_CLI}}`, "git:identity:guard", "--hook", "claude", "--command", command, "--project", ROOT, ...identity], ROOT);
 let verdict;
 try { verdict = JSON.parse(output); } catch { verdict = null; }
 if (!verdict || verdict.ok !== false) { process.stdout.write(""); process.exit(0); }

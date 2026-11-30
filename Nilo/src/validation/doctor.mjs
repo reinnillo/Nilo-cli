@@ -130,8 +130,10 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
     // Si Codex correrá los hooks de Nilo aquí (K1, 22.8.0): la confianza del propietario, leída de su configuración, nunca escrita.
     const trust = await observeHookTrust(root, "codex");
     checks.push(trust.hooks === "trusted"
-      ? { id: "codex-hooks", status: "PASS", detail: trust.why }
-      : { id: "codex-hooks", status: "INFO", detail: `${trust.why}. Sin eso Codex no ejecuta roles con la protección de Nilo; ${trust.remedy}` });
+      ? { id: "codex-hooks", status: "INFO", detail: trust.why }
+      : trust.hooks === "untrusted"
+        ? { id: "codex-hooks", status: "WARN", detail: `${trust.why}. Codex no recibe roles hasta resolverlo; ${trust.remedy}` }
+        : { id: "codex-hooks", status: "INFO", detail: `${trust.why}. La protección efectiva es desconocida; ${trust.remedy}` });
     // Qué aislamiento tendrá el run de un rol de otra CLI y de dónde sale (K3, 22.8.0).
     const { confinement, confinement_source: source } = await roleConfinement(root);
     checks.push({ id: "role-run-confinement", status: "INFO", detail: `el run de un rol de otra CLI corre con ${confinement}: ${source}` });

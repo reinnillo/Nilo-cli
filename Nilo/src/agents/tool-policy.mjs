@@ -62,7 +62,7 @@ export async function toolDecision(root, input, { env = process.env } = {}) {
   }
   const command = shellCommand(input?.tool_name, input?.tool_input);
   if (command) {
-    const verdict = await guardGitIdentity({ project: root, hook: "claude", command, env });
+    const verdict = await guardGitIdentity({ project: root, hook: "claude", command, agentId: input?.agent_id ?? null, sessionId: input?.session_id ?? null, env });
     if (verdict.ok === false) return { decision: "deny", reason: verdict.message ?? `Nilo: ${verdict.reasons.join("; ")}. Arréglalo con \`${verdict.fix}\`.` };
   }
   return { decision: "allow", notices };

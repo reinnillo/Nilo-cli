@@ -46,7 +46,7 @@ Abre una página local para consultar el avance, los agentes, las preguntas pend
 - **Explorar el proyecto:** reúne evidencia y presenta hallazgos antes de proponer cambios.
 - **Conectar máquinas:** un hub Git privado permite compartir información y coordinar trabajo entre instalaciones.
 
-La autonomía y los permisos dependen de tu configuración y del proveedor. Las pruebas y revisiones ayudan a detectar problemas, pero no garantizan que el resultado esté libre de errores. `nilo agents:doctor` muestra las capacidades de la integración instalada.
+La autonomía y los permisos dependen de tu configuración y del proveedor. En Codex, la protección mediante hooks requiere confiar en el proyecto y aprobarlos; Claude y Codex no ofrecen las mismas señales de seguimiento. Las pruebas y revisiones ayudan a detectar problemas, pero no garantizan que el resultado esté libre de errores. `nilo agents:doctor` muestra las capacidades de la integración instalada.
 
 ## Componentes y comprobaciones
 

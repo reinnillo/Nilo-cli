@@ -3,6 +3,7 @@ import { describePause, providerPause, readProviderState } from "#agents/externa
 import { ROLE_EXECUTOR_ROLES } from "#agents/roles";
 import { externalConsentVerdict, readHumanGate } from "#work/human-gate";
 import { agentIntegrationStatus } from "#agents/hooks";
+import { observeHookTrust } from "#agents/hook-trust";
 
 /**
  * Quién ejecuta un rol (E1, 22.5.0): una sola decisión, que leen
@@ -36,16 +37,25 @@ const fresh = (state, now) => Number.isFinite(Date.parse(state?.observed_at)) &&
 /** Por qué una CLI no puede ejecutar el rol ahora, o null si puede. */
 async function unavailability(root, provider, { initiative, now }) {
   const agent = EXTERNAL_AGENTS[provider];
+  let warning = null;
   if (!agent.roleRuns?.verified) return { code: "not-verified", why: `${agent.name} no ejecuta roles: ${agent.roleRuns?.why ?? "su invocación de rol no está contrastada"}` };
   const state = await readProviderState(root, provider);
   if (!fresh(state, now)) return { code: "observation-stale", why: `${agent.name} no tiene una observación vigente (de menos de 24 h): se observa al delegar o con nilo doctor` };
   if (!state.installed) return { code: "not-installed", why: `${agent.name} no está instalada: ${state.missing?.reason ?? "no respondió"}` };
   if (state.logged_in === false) return { code: "logged-out", why: `la sesión de la cuenta de ${agent.name} no está iniciada (${agent.auth?.login ?? "inicia sesión"})` };
-  // Una CLI que sólo corre los hooks de Nilo con la confianza del propietario (K1, 22.8.0): sin `trusted` observado, su
-  // protección no correría, y el rol no va a ella. Nilo no escribe esa confianza: el remedio es del propietario.
-  if (agent.roleRuns.hookTrust && state.hooks !== "trusted") {
-    return { code: "hooks-untrusted", why: `${agent.name} no correrá los hooks de Nilo en este proyecto: ${state.hooks_trust?.why ?? "su confianza no está observada"}; `
-      + (state.hooks_trust?.remedy ?? "confía el proyecto y aprueba los hooks de Nilo en la CLI, una vez y por el propietario") };
+  // La confianza se vuelve a leer sin arrancar la CLI. Un desconocido conserva
+  // sólo una confianza previa; una revocación explícita la invalida.
+  if (agent.roleRuns.hookTrust) {
+    const current = state.hooks_trust?.config ? await observeHookTrust(root, provider) : { hooks: "unknown", why: "la observación anterior no identifica su configuración" };
+    const previouslyTrusted = state.hooks === "trusted" || state.hooks_last_confirmed === "trusted";
+    if (current.hooks === "untrusted" || (current.hooks === "unknown" && (state.hooks === "untrusted" || !previouslyTrusted))) {
+      const reason = current.hooks === "untrusted" ? current.why : state.hooks_trust?.why ?? "su confianza no está observada";
+      const remedy = current.remedy ?? state.hooks_trust?.remedy ?? "confía el proyecto y aprueba los hooks de Nilo en la CLI, una vez y por el propietario";
+      return { code: "hooks-untrusted", why: `${agent.name} no correrá los hooks de Nilo en este proyecto: ${reason}; ${remedy}` };
+    }
+    warning = { code: "hooks-unverified", why: current.hooks === "unknown"
+      ? `${agent.name}: no se puede comprobar ahora la confianza de los hooks (${current.why}); se conserva la observación anterior sin afirmar protección efectiva`
+      : `${agent.name}: la aprobación está registrada, pero no se puede comprobar que la firma siga vigente ni que el host ejecute el hook` };
   }
   if (state.confinement?.write === "unavailable") return { code: "confinement-down", why: `el aislamiento de ${agent.name} no arrancó en esta máquina` };
   const pause = await providerPause(root, provider, { now });
@@ -57,7 +67,7 @@ async function unavailability(root, provider, { initiative, now }) {
     const verdict = externalConsentVerdict(await readHumanGate(root, initiative).catch(() => null), provider);
     if (verdict.state === "denied") return { code: "denied", why: `el propietario dijo que no a ${agent.name} en ${initiative}: se respeta en esta initiative` };
   }
-  return null;
+  return warning ? { warning } : null;
 }
 
 /**
@@ -69,8 +79,10 @@ export async function roleExecutor(root, { role, principal, initiative = null, n
   const candidates = [];
   for (const provider of EXTERNAL_PROVIDERS.filter((entry) => entry !== principal)) {
     const blocked = await unavailability(root, provider, { initiative, now });
-    if (!blocked) {
-      return { provider, surface: "external-cli", why: `${role} va a ${EXTERNAL_AGENTS[provider].name}, la CLI que no es la principal: decisión del propietario para cuidar el consumo de la cuenta principal` };
+    if (!blocked || blocked.warning) {
+      const why = `${role} va a ${EXTERNAL_AGENTS[provider].name}, la CLI que no es la principal: decisión del propietario para cuidar el consumo de la cuenta principal`;
+      return { provider, surface: "external-cli", why: blocked?.warning ? `${why}; ${blocked.warning.why}` : why,
+        ...(blocked?.warning ? { warnings: [blocked.warning] } : {}) };
     }
     candidates.push({ provider, ...blocked });
   }
@@ -86,7 +98,17 @@ export async function roleExecutor(root, { role, principal, initiative = null, n
 export async function refreshObservations(root, { principal = null, now = Date.now(), env = process.env, observe = observeProvider } = {}) {
   const refreshed = [];
   for (const provider of EXTERNAL_PROVIDERS.filter((entry) => entry !== principal && EXTERNAL_AGENTS[entry].roleRuns?.verified)) {
-    if (fresh(await readProviderState(root, provider), now)) continue;
+    const state = await readProviderState(root, provider);
+    if (fresh(state, now)) {
+      if (EXTERNAL_AGENTS[provider].roleRuns.hookTrust && state.hooks_trust?.config) {
+        const trust = await observeHookTrust(root, provider, { env });
+        if (trust.hooks !== "unknown" && trust.hooks !== state.hooks) {
+          await observe(root, provider, { env });
+          refreshed.push(provider);
+        }
+      }
+      continue;
+    }
     await observe(root, provider, { env });
     refreshed.push(provider);
   }
