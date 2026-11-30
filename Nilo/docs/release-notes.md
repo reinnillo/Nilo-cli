@@ -1,5 +1,17 @@
 # Notas de release
 
+## 1.1.0
+
+La memoria del proyecto llega al inicio de las sesiones y al lanzamiento de los roles de Claude y Codex, incluidas las entradas generales sin rutas asociadas. Los briefs dejan de repetir el índice.
+
+- **Memoria completa.** Si el índice falta, está desactualizado o supera su presupuesto, Nilo detiene su entrega en vez de usar una copia incompleta. `nilo memory:sync` lo reconstruye cuando las entradas caben en el límite.
+- **Reanudación.** Nilo conserva huellas por sesión y prepara sólo los cambios desde la última entrega. Tras limpiar o compactar el contexto vuelve a preparar el índice; el contenido que retiene el anfitrión no es observable. `nilo memory:reset-context --session-id ID` permite recuperar una huella dañada y hace que el índice se envíe de nuevo.
+- **Diagnóstico honesto.** `nilo doctor` distingue el contexto preparado y los despachos registrados de la recepción real, que el anfitrión no siempre permite comprobar. En Codex, la aprobación registrada no demuestra por sí sola que el hook se ejecute.
+- **Protección de roles.** Una revocación confirmada de los hooks impide delegar a Codex; si una aprobación previa ya no puede comprobarse, Nilo continúa y advierte. La guarda de Git también reconoce los subagentes nativos de Claude identificados por su sesión.
+- **Integración.** La actualización recupera la configuración de memoria automática de Claude que pertenecía al propietario y deja de configurar una segunda carga del índice de Nilo. La comprobación de hooks usa el ejecutable Node con que se instalaron, aunque se consulte desde otro.
+
+Ejecuta `nilo upgrade --apply` en cada proyecto después de actualizar el CLI. Revisa `nilo doctor` y aprueba los hooks de Codex cuando el anfitrión lo solicite.
+
 ## 1.0.28
 
 La página de npm presenta a Nilo con el ajolote elegido, una portada nueva y un recorrido más claro desde la instalación hasta la vista local.
