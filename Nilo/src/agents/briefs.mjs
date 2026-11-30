@@ -6,7 +6,6 @@ import { listFindings } from "#governance/findings";
 import { pathMatchesPattern } from "#execution/code-unit";
 import { latestProbe } from "#knowledge/probes";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
-import { memoryFor } from "#knowledge/memory";
 import { BRIEF_ROLES, retiredRoleError } from "#agents/roles";
 import { isOpenStatus } from "#work/unit-states";
 import { listExternalRuns } from "#agents/external-runs";
@@ -19,13 +18,11 @@ import { contractBrief, listArchitectureContracts } from "#quality/architecture"
  * El orchestrator copiaba su propio contexto al subagente: la unit, el estado,
  * lo que había leído. El subagente recibía más de lo que usaba y el
  * orchestrator gastaba su ventana en redactarlo. Aquí el brief sale del estado
- * persistido y de la memoria del proyecto (17.0.0, M4: sustituye al índice),
- * acotado por un presupuesto en bytes, y declara lo que dejó fuera y cómo
- * pedirlo.
+ * persistido, acotado por un presupuesto en bytes, y declara lo que dejó fuera
+ * y cómo pedirlo. El índice de memoria llega al iniciar el agente, no se repite.
  *
- * Un brief nombra rutas, entradas de la memoria y rangos de línea; nunca lleva
- * contenido de ficheros. Toda ruta y toda entrada que cita está dentro de lo que
- * la unit deja leer o escribir.
+ * Un brief nombra rutas y rangos de línea; nunca lleva contenido de ficheros.
+ * Toda ruta que cita está dentro de lo que la unit deja leer o escribir.
  */
 
 export { BRIEF_ROLES };
@@ -47,8 +44,6 @@ export const executionRulesLine = () => EXECUTION_RULES.join(" ");
 
 export const DEFAULT_BRIEF_BUDGETS = Object.freeze({ developer: 12_000, "ui-ux": 12_000, auditor: 4_000, debugger: 4_000 });
 
-const MAX_LISTED = 20;
-
 function scopeOf(item, run) {
   const unit = run?.unit ?? item.code_unit ?? null;
   return {
@@ -62,22 +57,11 @@ function allowed(scope, path) {
   return [...scope.read, ...scope.write].some((pattern) => pathMatchesPattern(path, pattern));
 }
 
-/**
- * Lo que la memoria del proyecto sabe de lo que la unit toca: las entradas que
- * citan una ruta que la unit deja leer o escribir, con su fichero para leerlas
- * enteras y si están obsoletas.
- */
-async function memorySection(root, scope) {
-  return (await memoryFor(root, (path) => allowed(scope, path))).slice(0, MAX_LISTED);
-}
-
-const MEMORY_HOW = "nilo memory:list";
-
 async function developerSections(root, item, run, scope) {
   const brief = await developerBrief({ project: root, id: item.id });
   const architecture = await architectureSection(root, scope);
-  const sections = { prompt: brief.prompt, context: brief.context, ...(architecture.length ? { architecture } : {}), memory: await memorySection(root, scope) };
-  return { sections, drop: ["memory"], how: { memory: MEMORY_HOW } };
+  const sections = { prompt: brief.prompt, context: brief.context, ...(architecture.length ? { architecture } : {}) };
+  return { sections, drop: [], how: {} };
 }
 
 /**
@@ -120,9 +104,8 @@ async function auditorSections(root, item, run, scope) {
     sections.open_findings = open.map(({ body }) => ({ finding: body.finding_id, summary: body.summary, paths: body.paths,
       check: { unit: item.id, finding: body.finding_id, status: "PASS|FAIL", observed: "...", evidence: "..." } }));
   }
-  sections.memory = await memorySection(root, scope);
-  const how = { memory: MEMORY_HOW, direct_tests: `nilo code:run:show --id ${item.id} --full` };
-  return { sections, drop: ["memory", "direct_tests", "candidate"], how };
+  const how = { direct_tests: `nilo code:run:show --id ${item.id} --full` };
+  return { sections, drop: ["direct_tests", "candidate"], how };
 }
 
 /** Rutas con línea que cita la evidencia de un fallo: `src/x.mjs:12` o `src/x.mjs line 12`. */

@@ -1,6 +1,7 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { homedir } from "node:os";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { mergeGitignore } from "#core/files";
@@ -239,13 +240,25 @@ export function sessionModelSettings({ profile: modelProfile, overrides } = {}) 
 }
 
 /**
- * Una sola memoria (M1, 17.0.0): la memoria automática de Claude Code vive en
- * el proyecto y no en `~/.claude/projects/…`, donde Codex no la ve. La clave
- * sólo admite una ruta absoluta (o con `~/`), así que es de esta máquina, como
- * el resto de la configuración local.
+ * La ruta que Nilo escribió antes para la memoria automática de Claude. Se
+ * conserva para reconocer esa configuración al migrar y quitar la duplicación.
  */
 export function memorySettings(root) {
   return { autoMemoryDirectory: join(root, ...MEMORY_DIRECTORY.split("/")) };
+}
+
+/** Las rutas que el anfitrión resuelve al mismo directorio también duplican la carga. */
+async function duplicateMemoryDirectory(root, configured) {
+  if (typeof configured !== "string" || !configured) return false;
+  const expanded = configured === "~" ? homedir() : /^~[\\/]/.test(configured) ? join(homedir(), configured.slice(2)) : configured;
+  if (!isAbsolute(expanded)) return false;
+  try {
+    const [actual, project] = await Promise.all([realpath(expanded), realpath(memorySettings(root).autoMemoryDirectory)]);
+    return process.platform === "win32" ? actual.toLowerCase() === project.toLowerCase() : actual === project;
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
 }
 
 /**
@@ -253,7 +266,7 @@ export function memorySettings(root) {
  * plana: las de primer nivel con su nombre y las de `env` como `env.<clave>`.
  */
 const ENV_PREFIX = "env.";
-const claudeWrites = (root, modelProfile) => ({ ...sessionModelSettings(modelProfile), ...memorySettings(root),
+const claudeWrites = (root, modelProfile) => ({ ...sessionModelSettings(modelProfile),
   ...Object.fromEntries(Object.entries(integrationEnv()).map(([key, value]) => [`${ENV_PREFIX}${key}`, value])) });
 
 const claudeValues = (document, keys) => Object.fromEntries(keys.map((key) => [key,
@@ -333,7 +346,7 @@ function savedSettings(document) {
  */
 export function seededIntegrationRecord(record, { local, codexConfig, root, modelProfile }) {
   if (!record || record.written) return record;
-  const claude = claudeWrites(root, modelProfile);
+  const claude = { ...claudeWrites(root, modelProfile), ...memorySettings(root) };
   const codex = codexWrites();
   const current = { claude: claudeValues(local, Object.keys(claude)), codex: codexSettingValues(codexConfig ?? "", Object.keys(codex)) };
   const kept = (writes, values) => Object.fromEntries(Object.entries(writes).filter(([key, value]) => values[key] === value));
@@ -502,8 +515,12 @@ export async function agentIntegrationStatus(project = ".") {
     return { status: "missing", detail: "la integración de agente (hooks, statusline, memoria) no está instalada en .claude/settings.local.json", command: fix };
   }
   // La memoria del proyecto (M1, 17.0.0): una ruta de esta máquina que deja de valer si la instalación se mueve.
-  if (local.autoMemoryDirectory !== memorySettings(root).autoMemoryDirectory) {
-    return { status: "stale", detail: `la memoria automática no apunta a ${MEMORY_DIRECTORY} de esta instalación`, command: fix };
+  if (await duplicateMemoryDirectory(root, local.autoMemoryDirectory)) {
+    const written = record.written?.claude;
+    const ownedByNilo = !record.written || written?.autoMemoryDirectory === local.autoMemoryDirectory;
+    return ownedByNilo
+      ? { status: "stale", detail: `la memoria automática duplica el índice ${MEMORY_DIRECTORY} que Nilo entrega`, command: fix }
+      : { status: "stale", detail: `la configuración propia autoMemoryDirectory apunta a ${MEMORY_DIRECTORY} y duplica el índice; cambia esa ruta en .claude/settings.local.json` };
   }
   // Codex (X2, 12.0.0): sus hooks y su configuración son parte de la misma integración.
   let codexHooks;
@@ -555,8 +572,8 @@ export async function agentIntegrationStatus(project = ".") {
  *
  * Hooks de reanclaje, gate de escritura y autonomía; los perfiles nativos
  * de subagente (`.claude/agents/nilo-<rol>.md`); el modelo y el
- * esfuerzo de la sesión principal (los del orchestrator); la memoria
- * automática en `.Nilo/memory/`; la statusline que mide el contexto real; todos
+ * esfuerzo de la sesión principal (los del orchestrator); la entrega de la memoria
+ * común de `.Nilo/memory/`; la statusline que mide el contexto real; todos
  * los comandos de Nilo autorizados; y el env de los agentes. Todo lleva rutas de
  * esta máquina, así que va a `.claude/settings.local.json`, que no se comparte,
  * y no a `.claude/settings.json`: de ahí se sacan las entradas de Nilo que

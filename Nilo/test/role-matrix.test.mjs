@@ -3,14 +3,20 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan, isHarnessProductRepo } from "#install/install";
-import { agentRuntimeDoctor, createDelegation, roleMatrixDoctor, startAgentSession, declareSubagentCapability } from "#agents/agents";
+import { agentRuntimeDoctor, createDelegation, roleMatrixDoctor, startAgentSession, declareSubagentCapability, sessionHook } from "#agents/agents";
 import { ASSIGNABLE_ROLE_IDS, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, REASONING_TIERS, ownerDecisionBlock, providerRoleProfile, roleContractBlock, roleModelMatrix } from "#agents/roles";
 import { addWorkItem } from "#work/work-items";
 import { claimWorkItem } from "#work/claims";
 import { applyUpgrade } from "#install/migrations";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { exists } from "#core/paths";
+import { memoryContext, memoryPaths, removeMemory, syncMemoryIndex, writeMemory } from "#knowledge/memory";
+import { writeJsonAtomic } from "#core/json";
+import { providerStatePath } from "#agents/external-providers";
+import { confirmDelegationLaunch, resetMemoryContext } from "#agents/delegation-store";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "harness-role-matrix-"));
@@ -21,6 +27,177 @@ async function fixture() {
 async function idsIn(directory) {
   return (await readdir(directory)).filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3)).sort();
 }
+
+test("el lanzamiento de un rol contiene el índice de memoria, incluidas entradas generales", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await addAuthorizedWorkItem({ project: data.root, id: "MEMORY-001", goal: "Comprobar memoria común de los agentes",
+    risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Memoria entregada"], tests: ["node --version"] });
+  await writeMemory({ project: data.root, name: "regla-general", description: "Una regla general sin fuentes", body: "Conocimiento general." });
+  const session = await startAgentSession({ project: data.root, provider: "codex", sessionId: "memory-session", workItemId: "MEMORY-001" });
+  await declareSubagentCapability({ project: data.root, sessionId: session.session_id, state: "reported_available", runtime: "collaboration", evidence: ["Superficie simulada"] });
+  const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id: "MEMORY-001",
+    role: "developer", agentId: "memory-developer", objective: "Comprobar la memoria general del proyecto." });
+  assert.match(delegation.launch_prompt, /Una regla general sin fuentes/);
+});
+
+test("la memoria llega a los cuatro mensajes de rol, con y sin brief", async (t) => {
+  for (const [host, external] of [["claude", false], ["claude", true], ["codex", false], ["codex", true]]) {
+    const data = await fixture(); t.after(data.cleanup);
+    await addAuthorizedWorkItem({ project: data.root, id: "MEMORY-002", goal: "Comprobar memoria entre anfitriones",
+      risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Memoria entregada"], tests: ["node --version"] });
+    await writeMemory({ project: data.root, name: "regla-general", description: "Marca común de memoria", body: "Detalle." });
+    const other = host === "claude" ? "codex" : "claude";
+    if (external) await writeJsonAtomic(providerStatePath(data.root, other), { provider: other, account: "default", installed: true,
+      logged_in: true, hooks: "trusted", confinement: { write: "instructed" }, observed_at: new Date().toISOString() });
+    const session = await startAgentSession({ project: data.root, provider: host, sessionId: `matrix-${host}-${external}` });
+    await declareSubagentCapability({ project: data.root, sessionId: session.session_id, state: "reported_available",
+      runtime: host === "claude" ? "claude-code" : "collaboration", evidence: ["Superficie simulada"] });
+    let dispatched;
+    const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id: "MEMORY-002",
+      role: external ? "explorer" : "developer", agentId: `agent-${host}-${external}`, objective: "Comprobar la memoria común del proyecto.",
+      startRun: async (_root, item) => { dispatched = item.launch_prompt; return { run_id: "simulado", status_command: "estado" }; } });
+    assert.equal(delegation.executor.provider, external ? other : host);
+    assert.match(delegation.memory_delivery.index_hash, /^[a-f0-9]{64}$/);
+    const { doctor } = await import("#validation/doctor");
+    const check = (await doctor(data.root)).checks.find((item) => item.id === "memory-delivery");
+    const combination = check.combinations.find((item) => item.host === host && item.executor === (external ? other : host));
+    assert.equal(combination.prepared, 1);
+    assert.equal(combination.dispatch_reported, external ? 1 : 0);
+    assert.equal(combination.received, "unknown");
+    let message;
+    if (external) message = dispatched;
+    else if (host === "claude") message = delegation.launch.arguments.prompt;
+    else message = (await confirmDelegationLaunch({ project: data.root, sessionId: session.session_id,
+      delegationId: delegation.delegation_id, runtimeAgentId: "simulado" })).followup.arguments.message;
+    assert.equal((message.match(/Marca común de memoria/g) ?? []).length, 1, `${host} externo=${external}`);
+  }
+});
+
+test("SessionStart entrega la memoria general a ambos anfitriones", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await writeMemory({ project: data.root, name: "regla-general", description: "Una regla común sin fuentes", body: "Conocimiento general." });
+  for (const host of ["claude", "codex"]) {
+    const output = await sessionHook({ project: data.root, host, input: { hook_event_name: "SessionStart", session_id: `memory-${host}` }, env: {} });
+    assert.match(output.hookSpecificOutput.additionalContext, /Una regla común sin fuentes/, host);
+  }
+});
+
+test("una reanudación no repite el índice idéntico y una limpieza sí vuelve a entregarlo", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await writeMemory({ project: data.root, name: "regla-general", description: "Marca común sin duplicar", body: "Detalle." });
+  for (const host of ["claude", "codex"]) {
+    const run = (source) => sessionHook({ project: data.root, host, input: { hook_event_name: "SessionStart", session_id: `resume-${host}`, source }, env: {} });
+    assert.match((await run("startup")).hookSpecificOutput.additionalContext, /Marca común sin duplicar/);
+    const session = JSON.parse(await readFile(join(data.root, ".Nilo", "runtime", "agents", "sessions", `resume-${host}.json`), "utf8"));
+    assert.equal(session.memory_context_entries, undefined, "las huellas no inflan el registro público de la sesión");
+    assert.doesNotMatch((await run("resume")).hookSpecificOutput.additionalContext, /Marca común sin duplicar/);
+    assert.match((await run("clear")).hookSpecificOutput.additionalContext, /Marca común sin duplicar/);
+    await writeMemory({ project: data.root, name: `nueva-${host}`, description: `Nueva entrada ${host}`, body: "Detalle." });
+    const changed = (await run("resume")).hookSpecificOutput.additionalContext;
+    assert.match(changed, new RegExp(`Nueva entrada ${host}`));
+    assert.doesNotMatch(changed, /Marca común sin duplicar/, "una entrada sin cambios no se repite");
+    await writeMemory({ project: data.root, name: "regla-general", description: "Regla actualizada", body: "Detalle." });
+    const updated = (await run("resume")).hookSpecificOutput.additionalContext;
+    assert.match(updated, /Regla actualizada/);
+    assert.doesNotMatch(updated, new RegExp(`Nueva entrada ${host}`));
+    await removeMemory({ project: data.root, name: `nueva-${host}` });
+    const removed = (await run("resume")).hookSpecificOutput.additionalContext;
+    assert.match(removed, new RegExp(`Entradas retiradas: nueva-${host}\\.md`));
+    assert.doesNotMatch(removed, /Regla actualizada/);
+    await writeMemory({ project: data.root, name: "regla-general", description: "Marca común sin duplicar", body: "Detalle." });
+  }
+});
+
+test("una huella de sesión ilegible detiene el arranque en vez de ocultar el fallo", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await writeMemory({ project: data.root, name: "regla-general", description: "Marca de prueba", body: "Detalle." });
+  const input = { hook_event_name: "SessionStart", session_id: "corrupt-context", source: "startup" };
+  await sessionHook({ project: data.root, host: "codex", input, env: {} });
+  const path = join(data.root, ".Nilo", "runtime", "agents", "memory-context", "corrupt-context.json");
+  await writeFile(path, JSON.stringify({ index_hash: null, entries: [] }));
+  const invalidShape = await sessionHook({ project: data.root, host: "codex", input: { ...input, source: "resume" }, env: {} });
+  assert.equal(invalidShape.continue, false);
+  assert.match(invalidShape.stopReason, /MEMORY-CONTEXT-INVALID/);
+  await writeFile(path, "no es JSON");
+  const output = await sessionHook({ project: data.root, host: "codex", input: { ...input, source: "resume" }, env: {} });
+  assert.equal(output.continue, false);
+  assert.match(output.stopReason, /MEMORY-CONTEXT-INVALID/);
+  const { doctor } = await import("#validation/doctor");
+  const check = (await doctor(data.root)).checks.find((item) => item.id === "memory-delivery");
+  assert.equal(check.status, "WARN");
+  assert.match(check.command, /memory:reset-context --session-id corrupt-context/);
+  assert.match(check.detail, /memory:reset-context --session-id corrupt-context/, "el CLI muestra detail al propietario");
+  await assert.rejects(resetMemoryContext({ project: data.root, sessionId: "../fuera" }), /session-id inválido/);
+  const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+  const reset = JSON.parse(execFileSync(process.execPath, [cli, "memory:reset-context", "--session-id", "corrupt-context", "--project", data.root], { encoding: "utf8" }));
+  assert.equal(reset.status, "reset");
+  const recovered = await sessionHook({ project: data.root, host: "codex", input: { ...input, source: "resume" }, env: {} });
+  assert.match(recovered.hookSpecificOutput.additionalContext, /Marca de prueba/);
+});
+
+test("un arranque que falla antes de responder no hace creer que ya preparó la memoria", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await writeMemory({ project: data.root, name: "regla-general", description: "Memoria tras fallo de arranque", body: "Detalle." });
+  const input = { hook_event_name: "SessionStart", session_id: "failed-start", source: "startup" };
+  await assert.rejects(sessionHook({ project: data.root, host: "claude", input,
+    env: { CLAUDE_ENV_FILE: join(data.root, "directorio-ausente", "env") } }), /ENOENT/);
+  const resumed = await sessionHook({ project: data.root, host: "claude", input: { ...input, source: "resume" }, env: {} });
+  assert.match(resumed.hookSpecificOutput.additionalContext, /Memoria tras fallo de arranque/);
+});
+
+test("el contexto de memoria rechaza un índice ausente o desactualizado", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await writeMemory({ project: data.root, name: "regla-general", description: "Una regla general", body: "Conocimiento general." });
+  const path = memoryPaths(data.root).index;
+  await writeFile(path, "# Índice incompleto\n");
+  await assert.rejects(memoryContext(data.root), /MEMORY-INDEX-STALE/);
+  for (const host of ["claude", "codex"]) {
+    const output = await sessionHook({ project: data.root, host, input: { hook_event_name: "SessionStart", session_id: `stale-${host}` }, env: {} });
+    assert.equal(output.continue, false, host);
+    assert.match(output.stopReason, /MEMORY-INDEX-STALE/, host);
+  }
+  await rm(path);
+  await assert.rejects(memoryContext(data.root), /MEMORY-INDEX-MISSING/);
+  const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+  const result = JSON.parse(execFileSync(process.execPath, [cli, "memory:sync", "--project", data.root], { encoding: "utf8" }));
+  assert.equal(result.status, "synced");
+  assert.match(await memoryContext(data.root), /Una regla general/);
+});
+
+test("el contexto de memoria rechaza un índice que excede el presupuesto sin truncarlo", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const directory = join(data.root, ".Nilo", "memory");
+  await Promise.all(Array.from({ length: 130 }, (_, i) => writeFile(join(directory, `entrada-${i}.md`),
+    `---\nname: entrada-${i}\ndescription: ${"x".repeat(195)}\n---\nDetalle.\n`)));
+  await assert.rejects(memoryContext(data.root), /MEMORY-INDEX-FULL/);
+  await assert.rejects(syncMemoryIndex({ project: data.root }), /MEMORY-INDEX-FULL/);
+  assert.equal(await exists(memoryPaths(data.root).index), false);
+});
+
+test("doctor distingue memoria desactualizada de la entrega no observable", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const { doctor } = await import("#validation/doctor");
+  await writeMemory({ project: data.root, name: "regla-general", description: "Una regla general", body: "Conocimiento general." });
+  let check = (await doctor(data.root)).checks.find((item) => item.id === "memory-delivery");
+  assert.equal(check.status, "INFO");
+  assert.match(check.detail, /no se puede verificar/);
+  await sessionHook({ project: data.root, host: "codex", input: { hook_event_name: "SessionStart", session_id: "doctor-memory", source: "startup" }, env: {} });
+  check = (await doctor(data.root)).checks.find((item) => item.id === "memory-delivery");
+  assert.equal(check.primary.find((item) => item.provider === "codex").prepared_sessions, 1);
+  const delegations = join(data.root, ".Nilo", "runtime", "agents", "delegations");
+  await mkdir(delegations, { recursive: true });
+  const brokenEvidence = join(delegations, "rota.json");
+  await writeFile(brokenEvidence, "no es JSON");
+  check = (await doctor(data.root)).checks.find((item) => item.id === "memory-delivery");
+  assert.equal(check.status, "WARN");
+  assert.match(check.detail, /evidencia/);
+  await rm(brokenEvidence);
+  await writeFile(memoryPaths(data.root).index, "# Desactualizado\n");
+  check = (await doctor(data.root)).checks.find((item) => item.id === "memory-delivery");
+  assert.equal(check.status, "FAIL");
+  assert.match(check.detail, /MEMORY-INDEX-STALE/);
+  assert.equal(check.combinations.length, 4, "el fallo del índice no borra la evidencia por combinación");
+});
 
 test("catálogo, prompts y ownership cubren exactamente los 7 roles", async (t) => {
   const data = await fixture(); t.after(data.cleanup);

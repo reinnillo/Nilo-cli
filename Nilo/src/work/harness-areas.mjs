@@ -30,7 +30,7 @@ export const HARNESS_AREAS = Object.freeze([
   { id: "human-gate-answers", writer: "agent", match: under(".Nilo/runtime/human-gate-answers.json"), label: "respuestas del propietario para human-gate:answer" },
   { id: "evidence", writer: "agent", match: under(".Nilo/runtime/evidence/"), label: "evidencia que citan los findings (--evidence)" },
   { id: "exploration-drafts", writer: "agent", match: under(".Nilo/exploration/drafts/"), label: "hallazgos que registra explore:finding --from" },
-  { id: "memory", writer: "agent", match: under(".Nilo/memory/"), label: "la memoria nativa del proveedor (autoMemoryDirectory) y la de memory:add" },
+  { id: "memory", writer: "agent", match: under(".Nilo/memory/"), label: "la memoria del proyecto y la de memory:add" },
   { id: "docs", writer: "agent", match: under(".Nilo/docs/"), label: "la documentación del proyecto" },
   // Lo que produce un agente de otro proveedor en su run (E2, 21.2.0): su directorio de trabajo. El resto del run es de la CLI.
   { id: "external-output", writer: "agent", match: (path) => /^\.Nilo\/runtime\/external\/[^/]+\/out\//.test(path), label: "lo que produjo un agente externo en su run" },

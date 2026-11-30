@@ -1,4 +1,4 @@
-import { readdir } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
@@ -33,8 +33,45 @@ export function agentPaths(root) {
   const runtime = harnessPaths(root).runtime;
   return {
     sessions: join(runtime, "agents", "sessions"),
+    memoryContexts: join(runtime, "agents", "memory-context"),
     delegations: join(runtime, "agents", "delegations"),
   };
+}
+
+/** Huella derivada de lo preparado para una sesión: no contiene la memoria. */
+export function memoryContextPath(root, sessionId) {
+  if (typeof sessionId !== "string" || !/^[A-Za-z0-9._-]+$/.test(sessionId)) throw new Error("session-id inválido");
+  return join(agentPaths(root).memoryContexts, `${sessionId}.json`);
+}
+
+export async function readMemoryContextRecord(root, sessionId) {
+  const path = memoryContextPath(root, sessionId);
+  try {
+    const record = await readJson(path);
+    const validHash = (value) => value === null || (typeof value === "string" && /^[a-f0-9]{64}$/.test(value));
+    if (!record || typeof record !== "object" || Array.isArray(record) || !validHash(record.index_hash)
+      || !record.entries || typeof record.entries !== "object" || Array.isArray(record.entries)
+      || Object.values(record.entries).some((value) => !validHash(value) || value === null)) throw new Error("formato inválido");
+    return record;
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    const detail = error instanceof SyntaxError ? "JSON inválido" : error.message;
+    const failure = new Error(`MEMORY-CONTEXT-INVALID: no se puede leer la huella de la sesión ${sessionId}: ${detail}`);
+    failure.code = "MEMORY-CONTEXT-INVALID";
+    failure.sessionId = sessionId;
+    throw failure;
+  }
+}
+
+/** Descarta sólo una huella derivada; la siguiente reanudación vuelve a preparar el índice completo. */
+export async function resetMemoryContext({ project = ".", sessionId } = {}) {
+  const root = await resolveProject(project);
+  const path = memoryContextPath(root, sessionId);
+  return withLock(harnessPaths(root).locks, "control", async () => {
+    if (!(await exists(join(agentPaths(root).sessions, `${sessionId}.json`)))) throw new Error(`Sesión inexistente: ${sessionId}`);
+    await rm(path, { force: true });
+    return { status: "reset", session_id: sessionId, effect: "la siguiente reanudación prepara de nuevo el índice completo" };
+  });
 }
 
 /**

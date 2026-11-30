@@ -127,7 +127,7 @@ Toda unit vive en una posición del árbol y quien planifica la declara al crear
 
 **El almacén sólo cambia por sus comandos.** `unit-storage` es el único escritor de units y árboles, y cada escritura deja en el diario `.Nilo/work/journal/<initiative>.jsonl` su sha256, el comando y el actor. `work:verify`, `validate` y `next` comparan cada fichero con su última entrada: una diferencia, un fichero sin entrada o uno que falta es `WORK-STORE-OUT-OF-BAND`, y `next` lo da primero con el remedio (restaurarlo con git o repetir el cambio con su comando). `work:index:rebuild` no reestampa mientras haya diferencias, y el gate de escritura niega Edit y Write sobre `.Nilo/work/queue`, `.Nilo/work/history` y `.Nilo/work/journal`; los `--from` se redactan en `.Nilo/runtime/planning/`. El diario no se firma: su objetivo es que el atajo no pase inadvertido. El almacén de instantáneas (`.Nilo/scm`) es el segundo almacén con diario desde 21.1.0, con la misma comparación.
 
-**Quién escribe cada área de `.Nilo/` (21.1.0, #95).** Una sola tabla, `HARNESS_AREAS`. Un agente redacta `runtime/planning/` (los ficheros que lee un comando), `runtime/human-gate-answers.json`, `runtime/evidence/`, `exploration/drafts/`, `memory/` (la memoria nativa del proveedor), `docs/` y, desde 21.2.0, el `out/` de cada run de agente externo (`runtime/external/<run>/out/`). Lo demás lo escribe la CLI: el gate deniega Edit y Write con el comando que lo cambia (`scm:commit`, `agents:hooks:sync`, `claim`, `owner:set`, `upgrade`…), y lo que no está declarado bajo `.Nilo/` también se deniega. El alcance primario de cada rol en el catálogo, que el prompt lee como autoridad, sólo nombra áreas que redacta un agente. Hasta 21.0.0 todo `.Nilo/` era «estado del harness» y se permitía.
+**Quién escribe cada área de `.Nilo/` (21.1.0, #95).** Una sola tabla, `HARNESS_AREAS`. Un agente redacta `runtime/planning/` (los ficheros que lee un comando), `runtime/human-gate-answers.json`, `runtime/evidence/`, `exploration/drafts/`, `memory/` (la memoria del proyecto), `docs/` y, desde 21.2.0, el `out/` de cada run de agente externo (`runtime/external/<run>/out/`). Lo demás lo escribe la CLI: el gate deniega Edit y Write con el comando que lo cambia (`scm:commit`, `agents:hooks:sync`, `claim`, `owner:set`, `upgrade`…), y lo que no está declarado bajo `.Nilo/` también se deniega. El alcance primario de cada rol en el catálogo, que el prompt lee como autoridad, sólo nombra áreas que redacta un agente. Hasta 21.0.0 todo `.Nilo/` era «estado del harness» y se permitía.
 
 El árbol tiene un estándar que el código hace cumplir, con un solo validador (`initiativeTreeErrors`, `src/work/unit-placement.mjs`) que usan todos los escritores —`work:add`, `work:update`, `work:remove`, `work:plan:write`, `work:reconcile`— y toda lectura del plan, y que devuelve todos los incumplimientos a la vez:
 
@@ -436,9 +436,9 @@ suyo de otra matriz o de otra raíz pasaba por del propietario. Hace esto:
 - Instala la statusline de Nilo (repintada cada 5 s, `refreshInterval`), registra
   la autonomía (Stop y UserPromptSubmit, `autonomy:hook`) y el registro de
   subagentes vivos con sus métricas y la suelta de sus claims (SubagentStart,
-  SubagentStop y SessionStart), lleva la memoria automática a `.Nilo/memory/`
-  (`autoMemoryDirectory`, ruta absoluta de esta máquina; una propia se guarda y
-  `--remove` la devuelve) y fija el env de los agentes. Quita el servidor `nilo`
+  SubagentStop y SessionStart), entrega el índice de `.Nilo/memory/` al inicio
+  y fija el env de los agentes. Al actualizar, retira la ruta automática de
+  memoria que escribió Nilo y recupera la que el propietario tenía. Quita el servidor `nilo`
   que versiones anteriores registraron en `.mcp.json` y conserva los demás.
 
 Las reglas y los hooks que el propietario ya tenía se conservan, y un segundo
@@ -630,23 +630,36 @@ no retiene nada. 18.0.0 retiró `project:explore`, `docs:ensure` y las plantilla
 
 ## Memoria del proyecto
 
-Hay una sola memoria: la automática del proveedor, que la integración lleva a
-`.Nilo/memory/` para que Codex también la vea. Su índice, `MEMORY.md`, entra
-solo en cada sesión de Claude Code (las primeras 200 líneas o 25 KB), y
-`AGENTS.md` lleva a Codex a leerlo. Hasta 16.0.0 Nilo mantenía un índice propio
+Hay una sola memoria del proyecto en `.Nilo/memory/`. Nilo entrega su índice
+íntegro, `MEMORY.md`, en el contexto de apertura de sesión y en el lanzamiento
+de cada rol. El índice no puede exceder 200 líneas ni 25.000 bytes, y debe
+coincidir con las entradas: si no, Nilo informa el error en vez de entregar una
+vista incompleta. Al reanudar una sesión, Nilo registra huellas de las líneas
+emitidas y envía sólo las entradas nuevas, modificadas o retiradas; tras limpiar
+o compactar vuelve a entregar el índice. Las huellas indican lo que Nilo preparó,
+no prueban lo que recibió el modelo. Si una huella no se puede leer,
+`nilo memory:reset-context --session-id ID` la descarta y la próxima reanudación
+prepara el índice completo otra vez. El host debe ejecutar sus hooks; la configuración por sí sola
+no demuestra lo que el modelo recibió. En la prueba de Codex CLI
+0.171.0-alpha.13.2, un `SessionStart` detenido no mostró el motivo de Nilo en
+la salida no interactiva; `nilo doctor` informa el estado del índice, cómo
+repararlo y la cantidad de contextos preparados y despachos comunicados por
+combinación de proveedores. Esos registros no prueban recepción por el modelo.
+Hasta 16.0.0 Nilo mantenía un índice propio
 del código (`index`, `find`, `outline`, `related`, `where` y `nilo mcp`), que
 sólo respondía si el modelo lo llamaba; 17.0.0 lo retira y `upgrade` quita su
 hook y el índice derivado.
 
-Nilo le da a la memoria nativa lo que no tiene:
+Nilo gestiona la memoria común:
 
 - **Formato.** `nilo memory:add` escribe un hecho por fichero con el
   frontmatter nativo (`name`, `description`, `metadata.type`) y las fuentes que
   cita con su sha256, y deriva `MEMORY.md` de los ficheros: una línea por
   entrada. Rechaza secretos, fuentes sensibles o fuera de la instalación, una
   descripción que ya tiene otra entrada y lo que dejaría el índice fuera de lo
-  que el proveedor carga. Una entrada escrita por el proveedor, sin fuentes, se
-  lee igual.
+  que permite el presupuesto. Una entrada escrita por el proveedor, sin fuentes, se
+  lee igual. `nilo memory:sync` reconstruye un índice ausente o desactualizado
+  desde las entradas si cabe en el presupuesto; no modifica ni trunca las entradas.
 - **Obsolescencia.** El PASS de un bloque, al commitear, marca obsoleta cada
   entrada que cita una ruta del commit cuyo contenido ya no es el que citó: en su
   fichero y en su línea del índice, que el modelo ve al abrir sesión. Sólo se
@@ -656,9 +669,8 @@ Nilo le da a la memoria nativa lo que no tiene:
   duplicadas (`memory:remove` y `memory:add`) y devolver el índice a su
   presupuesto; sin otro trabajo, es el paso. Nunca bloquea lo que está en curso.
   `nilo memory:list` dice además las fuentes que cambiaron fuera del flujo.
-- **Briefs.** Cada brief lista las entradas que citan rutas que la unit deja leer
-  o escribir, y la ronda del developer prioriza la lectura con las otras fuentes
-  de esas entradas.
+- **Briefs.** No repiten el índice entregado al agente. La ronda del developer
+  sigue priorizando la lectura de fuentes relacionadas con las rutas de la unit.
 
 ## Registro de consumo
 

@@ -44,7 +44,7 @@ import { applyGitIdentity, checkGitIdentity, gitCredential, guardGitIdentity, in
 import { unitRoleStatus } from "#agents/role-requirements";
 import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
 import { runUpdate } from "#runtime/self-update";
-import { memoryStatus, removeMemory, writeMemory } from "#knowledge/memory";
+import { memoryStatus, removeMemory, syncMemoryIndex, writeMemory } from "#knowledge/memory";
 import { PROBE_HOST_RETIRED, parseProbeParams, probeCatalog, runProbe } from "#knowledge/probes";
 import { applyExploration, classifyExploration, startExploration, verifyExploration } from "#knowledge/explore";
 import { writeExplorationReport } from "#knowledge/exploration-report";
@@ -64,7 +64,7 @@ import { uninstallGenerated } from "#install/uninstall";
 import { VERSION } from "#core/version";
 import { qualityDoctor } from "#quality/quality-doctor";
 import { agentRuntimeDoctor, createDelegation, declareSubagentCapability, listAgentSessions, listRoles, roleMatrixDoctor, sessionHook } from "#agents/agents";
-import { completeDelegation, confirmDelegationLaunch, listDelegations, readAgentSession } from "#agents/delegation-store";
+import { completeDelegation, confirmDelegationLaunch, listDelegations, readAgentSession, resetMemoryContext } from "#agents/delegation-store";
 import { externalRunStatus, listExternalAgents, planExternalNeed, runExternalAgent, superviseExternalRun } from "#agents/external-agents";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
@@ -115,12 +115,12 @@ Uso:
     Integracion de agente con Claude Code, activa por defecto (init la instala y upgrade la activa): hooks que
     reinyectan el estado de next al abrir sesion (incluido tras /clear), en cada turno y antes de compactar; un
     gate que consulta el write_set al editar (deniega fuera con el comando que lo resuelve y deja al host decidir
-    lo demas; nunca pregunta ni autoaprueba); la autonomia de la sesion (sigue sin el propietario mientras el trabajo avance); la memoria
-    automatica en .Nilo/memory (autoMemoryDirectory); la statusline que mide el contexto real; los comandos de
+    lo demas; nunca pregunta ni autoaprueba); la autonomia de la sesion (sigue sin el propietario mientras el trabajo avance); el indice
+    comun de .Nilo/memory al iniciar agentes; la statusline que mide el contexto real; los comandos de
     Nilo autorizados con una sola regla, Bash(nilo:*); y el env de los agentes. Todo va a
     .claude/settings.local.json, que lleva rutas de esta maquina y no se comparte; de .claude/settings.json se
     quitan las entradas de Nilo y se conserva lo ajeno, y de .mcp.json el servidor nilo de antes de 17.0.0. Una
-    statusline o una memoria automatica previas se guardan y --remove las restaura.
+    statusline previa se guarda y --remove la restaura; la ruta de memoria que escribio Nilo se retira al actualizar.
     Para Codex escribe .codex/hooks.json (autonomia y apertura de sesion; va al .gitignore) y, en
     .codex/config.toml, [features] default_mode_request_user_input = true y [shell_environment_policy.set]
     NILO_PROVIDER = "codex", sin tocar lo ajeno. Codex los carga en un proyecto de confianza y tras aprobarlos
@@ -293,13 +293,17 @@ Uso:
   nilo memory:add --name SLUG --description TEXT --body TEXT [--type user|feedback|project|reference] [--path PATH]
       [--project PATH]
     Escribe o reescribe una entrada de la memoria del proyecto (.Nilo/memory/SLUG.md) y su linea de MEMORY.md, el
-    indice que el proveedor carga al abrir sesion. Cada --path (repetible) es una fuente que el hecho cita: se
+    indice que Nilo entrega al iniciar agentes. Cada --path (repetible) es una fuente que el hecho cita: se
     guarda con su sha256, y reescribir la entrada lo renueva. Rechaza secretos, una descripcion que ya tiene otra
     entrada (MEMORY-DUPLICATE) y lo que dejaria el indice por encima de 200 lineas o 25 KB (MEMORY-INDEX-FULL).
   nilo memory:list [--project PATH]
     Cada entrada con su tipo, sus fuentes y si esta obsoleta o sus fuentes cambiaron; las duplicadas y cuanto
-    ocupa el indice frente a lo que el proveedor carga. El PASS de un bloque marca obsoletas las entradas que
+    ocupa el indice frente a su presupuesto. El PASS de un bloque marca obsoletas las entradas que
     citan lo que commitea si su contenido cambio, y next propone ponerlas al dia.
+  nilo memory:sync [--project PATH]
+    Reconstruye MEMORY.md desde las entradas sin cambiar sus contenidos; exige que el indice quepa en su presupuesto.
+  nilo memory:reset-context --session-id ID [--project PATH]
+    Descarta la huella de memoria de una sesion; la siguiente reanudacion recibe el indice completo otra vez.
   nilo memory:remove --name SLUG [--project PATH]
     Borra una entrada (la que se fundio en otra) y su linea de MEMORY.md.
   nilo explore --session-id ID [--project PATH]
@@ -938,7 +942,7 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
 }, "17.0.0": {
   ...Object.fromEntries(["index", "find", "outline", "related", "where", "mcp", "--rebuild", "--max-files", "--max-file-bytes", "--limit"].map((name) => [name,
     "el índice del proyecto sólo respondía si el modelo lo llamaba: lo que toda sesión debe saber va en la memoria del proyecto "
-      + "(.Nilo/memory, que el proveedor carga al abrir sesión; nilo memory:add y nilo memory:list), y el código se busca con las "
+      + "(.Nilo/memory, que Nilo entrega al iniciar agentes; nilo memory:add y nilo memory:list), y el código se busca con las "
       + "herramientas del proveedor"])),
 }, "18.0.0": {
   ...Object.fromEntries(["project:explore", "docs:ensure", "--docs-profile", "--record"].map((name) => [name,
@@ -1539,6 +1543,8 @@ export async function runCli(args) {
     return;
   }
   if (command === "memory:list") { printJson(await memoryStatus({ project: options.project })); return; }
+  if (command === "memory:sync") { printJson(await syncMemoryIndex({ project: options.project })); return; }
+  if (command === "memory:reset-context") { printJson(await resetMemoryContext({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "memory:remove") { printJson(await removeMemory({ project: options.project, name: options.name })); return; }
   if (command === "explore") { printJson(await startExploration({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "explore:classify") { printJson(await classifyExploration({ project: options.project, sessionId: options.sessionId })); return; }

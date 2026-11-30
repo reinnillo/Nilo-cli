@@ -6,6 +6,8 @@ import { headId as snapshotHead } from "#core/snapshot";
 import { instructionBlockRange, managedContentMatches } from "#install/install";
 import { agentIntegrationStatus } from "#agents/hooks";
 import { observeHookTrust } from "#agents/hook-trust";
+import { memoryContext } from "#knowledge/memory";
+import { memoryDeliveryEvidence } from "#agents/memory-delivery";
 import { roleConfinement } from "#agents/external-providers";
 import { machineProject, readMachine, tokenExpiry } from "#autonomy/machine";
 import { reproveAutonomy } from "#autonomy/autonomy";
@@ -106,6 +108,25 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
     checks.push(integration.status === "current"
       ? { id: "agent-integration", status: "PASS", detail: "hooks, statusline y perfiles como los genera esta versión" }
       : { id: "agent-integration", status: "WARN", ...(integration.code ? { code: integration.code } : {}), detail: integration.detail, command: integration.command });
+    let memoryIssue;
+    try { await memoryContext(root); } catch (error) { memoryIssue = error; }
+    let evidence;
+    let evidenceIssue;
+    try { evidence = await memoryDeliveryEvidence(root); } catch (error) { evidenceIssue = error; }
+    const evidenceRemedy = evidenceIssue?.code === "MEMORY-CONTEXT-INVALID" ? `nilo memory:reset-context --session-id ${evidenceIssue.sessionId}` : null;
+    const primary = evidence?.primary.map((item) => `${item.provider}: ${item.prepared_sessions} sesiones preparadas`).join("; ");
+    const pairs = evidence?.combinations.map((item) => `${item.host}→${item.executor}: ${item.prepared} preparados, ${item.dispatch_reported} despachos comunicados`).join("; ");
+    const evidenceDetail = evidenceIssue ? `no se puede leer la evidencia de entrega: ${evidenceIssue.message}${evidenceRemedy ? `; repara con ${evidenceRemedy}` : ""}`
+      : `registros con huella de esta versión: ${primary}; ${pairs}; la recepción real por cada anfitrión y agente no se puede verificar desde la configuración`;
+    if (memoryIssue) {
+      checks.push({ id: "memory-delivery", status: "FAIL", detail: `${memoryIssue.message}; ${evidenceDetail}`,
+        command: memoryIssue.code === "MEMORY-INDEX-STALE" || memoryIssue.code === "MEMORY-INDEX-MISSING" ? "nilo memory:sync" : "nilo memory:list", ...evidence });
+    } else if (evidenceIssue) {
+      checks.push({ id: "memory-delivery", status: "WARN", detail: `el índice es válido, pero ${evidenceDetail}`,
+        ...(evidenceRemedy ? { command: evidenceRemedy } : {}) });
+    } else {
+      checks.push({ id: "memory-delivery", status: "INFO", detail: `el índice es válido; ${evidenceDetail}`, ...evidence });
+    }
     // Si Codex correrá los hooks de Nilo aquí (K1, 22.8.0): la confianza del propietario, leída de su configuración, nunca escrita.
     const trust = await observeHookTrust(root, "codex");
     checks.push(trust.hooks === "trusted"

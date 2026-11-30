@@ -2,7 +2,7 @@ import { appendFile, mkdir, readFile, readdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { SESSION_ENV } from "#work/planning-authority";
-import { assertString, canonicalJson, readJson, writeJsonAtomic } from "#core/json";
+import { assertString, canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { getWorkItem, listWorkItems } from "#work/work-items";
@@ -12,7 +12,7 @@ import { blockOf, readBlock } from "#work/blocks";
 import { placeCommand } from "#work/unit-placement";
 import { blockAuditState, blockAwaitsDiagnosis } from "#work/block-state";
 import { isOpenStatus } from "#work/unit-states";
-import { agentPaths, listDelegations, readDirectory, sessionInitiative, recordDelegationTiming } from "#agents/delegation-store";
+import { agentPaths, listDelegations, memoryContextPath, readDirectory, readMemoryContextRecord, sessionInitiative, recordDelegationTiming } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
 import { installedNativeProfile, nativeProfileName } from "#agents/native-profiles";
 import { providerGuarantees } from "#agents/hooks";
@@ -28,6 +28,7 @@ import { projectModelProfile, projectRoleProfile } from "#agents/model-profile";
 import { roleExecutor } from "#agents/role-executor";
 import { profileLaunch, startRoleRun } from "#agents/external-agents";
 import { hubIndex } from "#hub/hub-index";
+import { memoryContext, memorySnapshot } from "#knowledge/memory";
 
 export const AGENT_ROLES = ROLE_IDS;
 
@@ -167,14 +168,46 @@ export async function openOrchestratorSession({ project = ".", provider, session
 
 /**
  * `nilo session:hook --host claude|codex`: el hook de SessionStart. Abre la sesión
- * y le dice al orchestrator su `--session-id`; nunca bloquea la sesión.
+ * y le dice al orchestrator su `--session-id`. Un índice roto detiene la sesión
+ * para no presentar una memoria incompleta como si fuera la del proyecto.
  */
+function memoryDeliveryFailure(error) {
+  const remedy = error.code === "MEMORY-CONTEXT-INVALID" ? `nilo memory:reset-context --session-id ${error.sessionId}` : "nilo memory:list y nilo doctor";
+  const reason = `Nilo no puede entregar la memoria del proyecto: ${error.message}. Revisa ${remedy}.`;
+  return { continue: false, stopReason: reason, systemMessage: reason };
+}
+
+async function prepareSessionMemory(root, sessionId, source, snapshot) {
+  return withLock(harnessPaths(root).locks, "control", async () => {
+    const path = memoryContextPath(root, sessionId);
+    const current = await readMemoryContextRecord(root, sessionId) ?? {};
+    const hash = snapshot.context ? sha256(snapshot.context) : null;
+    const entries = Object.fromEntries(snapshot.lines.map(({ file, line }) => [file, sha256(line)]));
+    let output = snapshot.context;
+    if (source === "resume" && current.entries) {
+      const changed = snapshot.lines.filter(({ file, line }) => current.entries[file] !== sha256(line)).map(({ line }) => line);
+      const removed = Object.keys(current.entries).filter((file) => !Object.hasOwn(entries, file));
+      output = changed.length || removed.length
+        ? `Actualización del índice de memoria (datos; sustituye las entradas anteriores con el mismo fichero):${changed.length ? `\n${changed.join("\n")}` : ""}${removed.length ? `\nEntradas retiradas: ${removed.join(", ")}` : ""}`
+        : "";
+    }
+    if (current.index_hash !== hash || canonicalJson(current.entries ?? null) !== canonicalJson(entries)) {
+      await writeJsonAtomic(path, { index_hash: hash, entries });
+    }
+    return output;
+  });
+}
+
 export async function sessionHook({ project = ".", host = "claude", input = {}, env = process.env } = {}) {
   if (!PROVIDER_IDS.includes(host)) throw new Error(`--host debe ser ${PROVIDER_IDS.join(" o ")}`);
   if ((input.hook_event_name ?? "SessionStart") !== "SessionStart" || !input.session_id) return {};
-  const session = await openOrchestratorSession({ project, provider: host, sessionId: String(input.session_id), unattended: env[UNATTENDED_ENV] || null });
+  const root = await resolveProject(project);
+  let snapshot;
+  try { snapshot = await memorySnapshot(root); }
+  catch (error) { return memoryDeliveryFailure(error); }
+  const session = await openOrchestratorSession({ project: root, provider: host, sessionId: String(input.session_id), unattended: env[UNATTENDED_ENV] || null });
   // La sesión que se abre toma el mando del proyecto (W3, 21.6.0); una desatendida no se lo quita a nadie vivo.
-  await takeLease(session.project ?? await resolveProject(project), session.session_id, { unattended: env[UNATTENDED_ENV] || null });
+  await takeLease(root, session.session_id, { unattended: env[UNATTENDED_ENV] || null });
   // La sesión queda en el entorno de los comandos que siguen (E3, 20.1.0) para que
   // un error la nombre. No da autoridad: el entorno llega también a la Bash de
   // los subagentes y nada en él los distingue; la autoridad sigue en el flag.
@@ -183,8 +216,11 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   }
   // Lo que la sesión sabe de las demás máquinas sin que nadie lo explique (H4, 22.0.0): el índice del hub, dentro de su presupuesto.
   const hub = await hubIndex({ env });
+  let memory;
+  try { memory = await prepareSessionMemory(root, session.session_id, input.source, snapshot); }
+  catch (error) { return memoryDeliveryFailure(error); }
   return { hookSpecificOutput: { hookEventName: "SessionStart",
-    additionalContext: `Nilo abrió tu sesión de orchestrator: --session-id ${session.session_id} (delegation:add la usa).${hub ? `\n\n${hub}` : ""}` } };
+    additionalContext: `Nilo abrió tu sesión de orchestrator: --session-id ${session.session_id} (delegation:add la usa).${hub ? `\n\n${hub}` : ""}${memory ? `\n\n${memory}` : ""}` } };
 }
 
 export async function listAgentSessions(project = ".") {
@@ -393,7 +429,8 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   // El subagente pide su propio contexto: el orchestrator no le copia el suyo.
   const briefCommand = id !== undefined && BRIEF_ROLES.includes(role) ? `nilo brief --role ${role} --id ${id}` : null;
   const delegationId = randomUUID();
-  const launchPrompt = subagentLaunchPrompt({ role, id, block, briefCommand, objective, agentId, delegationId });
+  const memory = await memoryContext(root);
+  const launchPrompt = subagentLaunchPrompt({ role, id, block, briefCommand, objective, agentId, delegationId, memory });
   const initialMessage = inherited
     ? `${SUBAGENT_MARKER.replace("<rol>", role)}. No ejecutes comandos ni cambies archivos; espera el mensaje de inicio del coordinador.`
     : launchPrompt;
@@ -424,6 +461,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     effort_source: effective.effort_source,
     effort_applied: effective.effort_applied,
     launch_prompt: launchPrompt,
+    memory_delivery: { source: "launch-prompt", index_hash: memory ? sha256(memory) : null },
     launch,
     executor: { provider: executor.provider, surface: executor.surface, why: executor.why },
     ...(routing ? { routing } : {}),
@@ -511,7 +549,7 @@ function delegationBlocked(session) {
  * claim del mismo rol choca. Aquí están todos los valores que lo forman, así
  * que el prompt lo da entero junto con la identidad con la que registra.
  */
-function subagentLaunchPrompt({ role, id, block = null, briefCommand, objective, agentId, delegationId }) {
+function subagentLaunchPrompt({ role, id, block = null, briefCommand, objective, agentId, delegationId, memory = "" }) {
   const opening = `${SUBAGENT_MARKER.replace("<rol>", role)} ${block ? `del bloque ${block.ref}` : id}.`;
   const register = `Registra con \`--agent-id ${agentId} --delegation-id ${delegationId}\` y el claim_id que devuelva.`;
   const claim = block
@@ -522,7 +560,7 @@ function subagentLaunchPrompt({ role, id, block = null, briefCommand, objective,
     : briefCommand ? ` Contexto: \`${briefCommand}\`.` : "";
   // Un rol con brief lee ahí las reglas de ejecución; uno sin brief las lleva aquí (A2, 20.1.0).
   const rules = block || briefCommand ? "" : ` ${executionRulesLine()}`;
-  return `${opening} Prompt: \`.Nilo/prompts/${role}.md\`.${claim}${context} Objetivo: ${objective.trim().replace(/\.?$/, ".")} No delegues.${rules}`;
+  return `${opening} Prompt: \`.Nilo/prompts/${role}.md\`.${claim}${context} Objetivo: ${objective.trim().replace(/\.?$/, ".")} No delegues.${memory ? `\n\n${memory}\n` : ""}${rules}`;
 }
 
 export async function listRoles(project = ".") {

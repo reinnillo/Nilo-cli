@@ -19,6 +19,15 @@
     "effort_source": { "enum": ["native-profile", "launch-override", "owner-profile", "inherited"], "description": "desde 22.4.1: de dónde sale el esfuerzo que corre" },
     "effort_applied": { "type": "boolean", "description": "desde 22.4.1: false si el host no admite pasar el esfuerzo pedido al lanzar" },
     "launch_prompt": { "type": "string", "minLength": 1 },
+    "memory_delivery": {
+      "type": "object",
+      "required": ["source", "index_hash"],
+      "additionalProperties": false,
+      "properties": {
+        "source": { "const": "launch-prompt" },
+        "index_hash": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" }
+      }
+    },
     "launch": {
       "type": ["object", "null"],
       "additionalProperties": false,

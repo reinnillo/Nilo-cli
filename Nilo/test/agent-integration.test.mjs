@@ -31,6 +31,27 @@ async function fixture(name) {
 const record = (root) => join(root, ".Nilo", "runtime", "agents", "integration.json");
 const blocker = async (root) => (await nextAction({ project: root })).blockers.find((entry) => entry.code === "AGENT-INTEGRATION-STALE") ?? null;
 
+test("la integración no configura una segunda carga automática del índice de Nilo", async (t) => {
+  const data = await fixture("sin-memoria-duplicada"); t.after(data.cleanup);
+  const settings = JSON.parse(await readFile(join(data.root, ".claude", "settings.local.json"), "utf8"));
+  assert.notEqual(settings.autoMemoryDirectory, join(data.root, ".Nilo", "memory"));
+});
+
+test("una ruta de memoria duplicada puesta por el propietario se conserva y se explica", async (t) => {
+  const data = await fixture("memoria-propia-duplicada"); t.after(data.cleanup);
+  const { syncAgentIntegration } = await import("#agents/hooks");
+  const path = join(data.root, ".claude", "settings.local.json");
+  const own = `${join(data.root, ".Nilo", "memory")}/../memory`;
+  const settings = JSON.parse(await readFile(path, "utf8"));
+  await writeFile(path, JSON.stringify({ ...settings, autoMemoryDirectory: own }));
+  await syncAgentIntegration({ project: data.root, apply: true });
+  assert.equal(JSON.parse(await readFile(path, "utf8")).autoMemoryDirectory, own);
+  const status = await agentIntegrationStatus(data.root);
+  assert.equal(status.status, "stale");
+  assert.match(status.detail, /configuración propia/);
+  assert.equal(status.command, undefined, "sync no puede corregir una ruta que es del propietario");
+});
+
 test("los hooks Codex preservan rutas especiales en PowerShell y shell POSIX y detectan integración antigua", async (t) => {
   const data = await fixture("proyecto $nilo 'comillas' y espacios"); t.after(data.cleanup);
   const path = join(data.root, ".codex", "hooks.json");
@@ -144,35 +165,32 @@ test("la integración fija la sesión principal en el modelo y el esfuerzo del o
  * propietario se guarda y `--remove` la devuelve; una ruta que ya no es la de
  * esta instalación deja la integración desfasada.
  */
-test("la integración lleva la memoria automática a .Nilo/memory, AGENTS.md la nombra y --remove devuelve la del propietario", async (t) => {
+test("la integración retira la carga anterior de Nilo y recupera la memoria del propietario", async (t) => {
   const data = await fixture("memoria"); t.after(data.cleanup);
   const { syncAgentIntegration, removeAgentIntegration, memorySettings } = await import("#agents/hooks");
   const directory = join(data.root, ".Nilo", "memory");
   assert.deepEqual(memorySettings(data.root), { autoMemoryDirectory: directory });
   const path = join(data.root, ".claude", "settings.local.json");
   const read = async () => JSON.parse(await readFile(path, "utf8"));
-  assert.equal((await read()).autoMemoryDirectory, directory, "init la deja en el proyecto");
+  assert.equal((await read()).autoMemoryDirectory, undefined, "init no duplica el índice");
   assert.equal(data.installed.agentIntegration.status, "configured");
   assert.ok((await stat(directory)).isDirectory(), "el directorio existe");
   assert.match(await readFile(join(data.root, "AGENTS.md"), "utf8"), /\.Nilo\/memory\/[\s\S]*MEMORY\.md/, "Codex llega al índice por AGENTS.md");
   assert.equal((await agentIntegrationStatus(data.root)).status, "current");
 
-  // Una ruta que ya no es la de esta instalación (se movió de sitio) está desfasada.
-  await writeFile(path, JSON.stringify({ ...(await read()), autoMemoryDirectory: join(data.root, "..", "otra", ".Nilo", "memory") }), "utf8");
+  // Una instalación anterior apuntaba al índice de Nilo y guardaba la ruta propia.
+  const integration = JSON.parse(await readFile(record(data.root), "utf8"));
+  integration.written.claude.autoMemoryDirectory = directory;
+  await writeFile(record(data.root), JSON.stringify(integration), "utf8");
+  const saved = join(data.root, ".Nilo", "runtime", "agents", "session-model-previous.json");
+  await writeFile(saved, JSON.stringify({ claude: { autoMemoryDirectory: "~/notas" }, codex: {} }), "utf8");
+  await writeFile(path, JSON.stringify({ ...(await read()), autoMemoryDirectory: directory }), "utf8");
   assert.equal((await agentIntegrationStatus(data.root)).status, "stale");
-
-  // Sin memoria propia, --remove la quita; con una propia, sync la reemplaza y --remove la devuelve.
+  await syncAgentIntegration({ project: data.root, apply: true });
+  assert.equal((await read()).autoMemoryDirectory, "~/notas");
   await syncAgentIntegration({ project: data.root, apply: true });
   await removeAgentIntegration({ project: data.root, apply: true });
-  assert.equal((await read()).autoMemoryDirectory, join(data.root, "..", "otra", ".Nilo", "memory"));
-  await writeFile(path, JSON.stringify({ autoMemoryDirectory: "~/notas", theme: "dark" }), "utf8");
-  const applied = await syncAgentIntegration({ project: data.root, apply: true });
-  assert.deepEqual(applied.memory, { directory: ".Nilo/memory", index: ".Nilo/memory/MEMORY.md", replaced: true });
-  assert.equal(applied.session.replaced, false, "la memoria propia no es un modelo propio");
-  await syncAgentIntegration({ project: data.root, apply: true });
-  assert.equal((await read()).autoMemoryDirectory, directory);
-  await removeAgentIntegration({ project: data.root, apply: true });
-  assert.deepEqual(await read(), { autoMemoryDirectory: "~/notas", theme: "dark" });
+  assert.equal((await read()).autoMemoryDirectory, "~/notas");
 });
 
 /**
@@ -395,12 +413,18 @@ test("A1: mover la raíz del proyecto no convierte la memoria que escribió Nilo
   const data = await fixture("origen"); t.after(data.cleanup);
   const { syncAgentIntegration, removeAgentIntegration } = await import("#agents/hooks");
   const { rename } = await import("node:fs/promises");
+  const oldDirectory = join(data.root, ".Nilo", "memory");
+  const legacyRecord = await readJsonFile(record(data.root));
+  legacyRecord.written.claude.autoMemoryDirectory = oldDirectory;
+  await writeFile(record(data.root), JSON.stringify(legacyRecord), "utf8");
+  const legacySettings = await readJsonFile(localPath(data.root));
+  await writeFile(localPath(data.root), JSON.stringify({ ...legacySettings, autoMemoryDirectory: oldDirectory }), "utf8");
   const moved = join(data.root, "..", "destino");
   await rename(data.root, moved);
   const root = await resolveProject(moved);
   const applied = await syncAgentIntegration({ project: root, apply: true });
   assert.equal(applied.memory.replaced, false);
-  assert.equal((await readJsonFile(localPath(root))).autoMemoryDirectory, join(root, ".Nilo", "memory"));
+  assert.equal((await readJsonFile(localPath(root))).autoMemoryDirectory, undefined);
   await removeAgentIntegration({ project: root, apply: true });
   assert.equal((await readJsonFile(localPath(root))).autoMemoryDirectory, undefined, "no repone la ruta de antes de mover");
 });
@@ -411,7 +435,8 @@ test("A1: cada clave × (valor anterior de Nilo, valor propio, sin valor) × (ap
   const installed = { local: await readJsonFile(localPath(data.root)), codex: await readFile(codexPath(data.root), "utf8"),
     record: await readJsonFile(record(data.root)) };
   const today = installed.record.written;
-  assert.ok(Object.keys(today.claude).length >= 7 && Object.keys(today.codex).length === 2, "el registro lleva cada clave escrita");
+  assert.deepEqual(Object.keys(today.claude).sort(), ["model", "effortLevel", "env.NILO_JSON_ERRORS", "env.NILO_AGENT", "env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP", "env.NILO_PROVIDER"].sort());
+  assert.equal(Object.keys(today.codex).length, 2, "el registro lleva las claves escritas de Codex");
   const keys = [...Object.keys(today.claude).map((key) => ["claude", key]), ...Object.keys(today.codex).map((key) => ["codex", key])];
   const setClaude = (document, key, value) => {
     const next = structuredClone(document);

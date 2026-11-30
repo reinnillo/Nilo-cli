@@ -116,7 +116,7 @@ test("cada rol recibe lo suyo, dentro de su techo y sin salirse del alcance", as
   const developer = await roleBrief({ project: data.root, role: "developer", id: UNIT });
   assert.match(developer.prompt, /## Salida requerida/);
   assert.equal(developer.role_prompt, ".Nilo/prompts/developer.md");
-  assert.deepEqual(developer.memory.map((entry) => entry.name), ["base"]);
+  assert.equal(developer.memory, undefined, "el índice ya llegó al iniciar el agente");
   // La lectura priorizada sale de la memoria: lo que cita junto a lo que se escribe va antes que el resto.
   const reads = developer.context.allowed_read_files;
   assert.ok(reads.indexOf("test/base.test.mjs") < reads.indexOf("test/aaa.test.mjs"), reads.join(", "));
@@ -128,7 +128,7 @@ test("cada rol recibe lo suyo, dentro de su techo y sin salirse del alcance", as
   assert.deepEqual(auditor.candidate.changed_paths, ["src/base.mjs"]);
   assert.deepEqual(auditor.checks, [CHECK]);
   assert.equal(auditor.acceptance_command, "node --version");
-  assert.deepEqual(auditor.memory.map((entry) => entry.name), ["base"]);
+  assert.equal(auditor.memory, undefined, "el índice ya llegó al iniciar el agente");
   assert.deepEqual(auditor.direct_tests, [{ command: "node --version", exit_code: 0, verified: false }], "declaración del implementador, no prueba");
   assertAcotado(auditor);
 
@@ -150,10 +150,18 @@ test("un presupuesto corto quita secciones y declara cómo pedirlas", async (t) 
   const data = await proyecto(); t.after(data.cleanup);
   await assert.rejects(() => roleBrief({ project: data.root, role: "auditor", id: UNIT }), /BRIEF-NOT-APPLICABLE/);
   await startCodeRun({ project: data.root, workItemId: UNIT });
-  const corto = await roleBrief({ project: data.root, role: "developer", id: UNIT, budget: 200 });
-  assert.equal(corto.memory, undefined);
-  assert.deepEqual(corto.omitted.find((entry) => entry.section === "memory"), { section: "memory", reason: "presupuesto", how: "nilo memory:list" });
+  await entregar(data, 1);
+  const corto = await roleBrief({ project: data.root, role: "auditor", id: UNIT, budget: 200 });
+  assert.equal(corto.candidate, undefined);
+  assert.ok(corto.omitted.some((entry) => entry.section === "candidate" && entry.reason === "presupuesto"));
   await assert.rejects(() => roleBrief({ project: data.root, role: "orchestrator", id: UNIT }), /--role debe ser/);
+});
+
+test("el brief no repite la memoria entregada al inicio aunque no se pida modo compacto", async (t) => {
+  const data = await proyecto(); t.after(data.cleanup);
+  await startCodeRun({ project: data.root, workItemId: UNIT });
+  const developer = await roleBrief({ project: data.root, role: "developer", id: UNIT });
+  assert.equal(developer.memory, undefined);
 });
 
 test("code:run:brief sigue siendo el brief de developer, y el modo agente quita el contexto repetido", async (t) => {
@@ -175,7 +183,7 @@ test("sin memoria el brief sale igual, sin índice ni secciones que lo pidan", a
   await rm(join(data.root, ".Nilo", "memory"), { recursive: true, force: true });
   await startCodeRun({ project: data.root, workItemId: UNIT });
   const developer = await roleBrief({ project: data.root, role: "developer", id: UNIT });
-  assert.deepEqual(developer.memory, []);
+  assert.equal(developer.memory, undefined);
   assert.equal(developer.index, undefined);
   assert.equal(developer.candidate_paths, undefined);
   assert.equal(developer.affected_modules, undefined);
