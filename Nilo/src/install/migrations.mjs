@@ -724,8 +724,7 @@ export async function verifyBackup(backupRoot, options = {}) {
   return { ok: true, entries: manifest.entries.length, manifest_sha256 };
 }
 
-export async function applyUpgrade({ project = ".", apply = false, env = process.env } = {}) {
-  const plan = await planUpgrade({ project, env });
+async function describeUpgradePlan(plan) {
   const publicPlan = Object.fromEntries(Object.entries(plan).filter(([key]) => !key.startsWith("_")));
   // La integración de agente se activa también cuando no hay nada más que
   // migrar (I2, 6.0.0): un proyecto sin ella, o con la de otra versión, la
@@ -733,7 +732,23 @@ export async function applyUpgrade({ project = ".", apply = false, env = process
   const integration = await agentIntegrationStatus(plan.project);
   publicPlan.agent_integration = integration.status === "current" ? { status: "current", action: "noop" }
     : { status: integration.status, detail: integration.detail, action: "sync" };
-  if (!apply) return publicPlan;
+  return { publicPlan, integration };
+}
+
+export async function applyUpgrade({ project = ".", apply = false, env = process.env } = {}) {
+  const plan = await planUpgrade({ project, env });
+  const description = await describeUpgradePlan(plan);
+  if (!apply) return description.publicPlan;
+  return applyPreparedUpgrade(plan, { ...description, env });
+}
+
+/** Aplicación interna de un plan ya calculado; quien lo conserva debe comprobar su vigencia. */
+export async function applyUpgradePlan(plan, { env = process.env } = {}) {
+  const description = await describeUpgradePlan(plan);
+  return applyPreparedUpgrade(plan, { ...description, env });
+}
+
+async function applyPreparedUpgrade(plan, { publicPlan, integration, env }) {
   // Con diario, el upgrade no reescribe ni adopta lo que cambió por fuera de los comandos.
   for (const store of plan._journaled) await assertStoreIntegrity(plan.project, { store });
   if (plan.idempotent) {
