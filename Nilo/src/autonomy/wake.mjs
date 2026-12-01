@@ -16,6 +16,7 @@ import { comparePriority } from "#work/priority";
 import { liveUnattended } from "#autonomy/unattended-store";
 import { wakeHub } from "#hub/commands";
 import { takeMailbox } from "#hub/shares";
+import { checkMemorySources, markMemoryReviewDispatch, prepareMemoryReview, recoverMemory } from "#knowledge/memory-maintenance";
 
 /**
  * `nilo wake` (W1, 21.6.0): el tick que corre el timer del sistema. No llama a
@@ -63,15 +64,35 @@ async function decideProject(machine, project, { now }) {
   const pause = await accountPause(machine, project.account, now);
   if (pause) return { ...base, ...skip("account-paused", `la cuenta ${project.account} está en pausa: ${pause.why}`, { pause: { reason: pause.reason, until: pause.until } }) };
   let payload;
-  try { payload = await nextAction({ project: root }); } catch (error) {
+  try {
+    payload = await nextAction({ project: root, maintenanceNow: now.getTime() });
+    if (payload.next?.maintenance === "memory" && payload.next.command === "nilo memory:recover") {
+      await recoverMemory({ project: root });
+      payload = await nextAction({ project: root, maintenanceNow: now.getTime() });
+    }
+    if (payload.next?.maintenance === "memory" && payload.next.command === "nilo memory:review:check") {
+      await checkMemorySources({ project: root, now: () => now });
+      payload = await nextAction({ project: root, maintenanceNow: now.getTime() });
+    }
+    if (payload.next?.maintenance === "memory" && payload.next.command === "nilo memory:review") {
+      await prepareMemoryReview({ project: root, now: () => now });
+      payload = await nextAction({ project: root, maintenanceNow: now.getTime() });
+    }
+  } catch (error) {
     return { ...base, outcome: "failed", reason: "next-failed", why: `next no respondió: ${error.message}` };
   }
   const executable = executableStep(payload);
   // Todo lo ejecutable espera al Human-Gate: es lo que A2 avisa con un issue.
   const waiting = payload.next?.owner_decision && payload.human_gate?.pending ? { owner_waiting: { pending: payload.human_gate.pending, initiatives: payload.human_gate.initiatives } } : {};
   if (!executable.ok) return { ...base, ...skip("nothing-executable", `next no tiene nada ejecutable sin el propietario: ${executable.reason}`, waiting) };
+  const memoryReview = payload.next?.maintenance === "memory" ? payload.memory_maintenance : null;
+  const lastDispatch = Date.parse(memoryReview?.last_dispatched_at ?? "");
+  if (memoryReview?.review && Number.isFinite(lastDispatch) && now.getTime() - lastDispatch < 3_600_000) {
+    return { ...base, ...skip("nothing-executable", "la revisión ya abrió una sesión durante la última hora") };
+  }
   const initiative = payload.active?.initiative_id ?? null;
-  return { ...base, outcome: "ready", priority: await initiativePriority(root, initiative), step: { do: payload.next.do, command: payload.next.command, initiative } };
+  return { ...base, outcome: "ready", priority: await initiativePriority(root, initiative), step: { do: payload.next.do, command: payload.next.command, initiative,
+    ...(memoryReview?.review ? { memory_review_id: memoryReview.review } : {}) } };
 }
 
 /**
@@ -149,6 +170,7 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
         }
         try {
           const motive = decision.motive ?? "work";
+          if (decision.step.memory_review_id) await markMemoryReviewDispatch({ project: decision.root, id: decision.step.memory_review_id, now: () => at });
           const session = await launch({ root: decision.root, account: decision.account, step: decision.step, motive, wakeId, env, machine, now: at });
           projects[index] = { ...decision, outcome: "launched", reason: "launched", motive, session,
             why: motive === INSPECT_MOTIVE ? `sin trabajo de initiatives y con la inspección vencida: ${decision.step.do}` : `next tiene trabajo ejecutable: ${decision.step.do}` };

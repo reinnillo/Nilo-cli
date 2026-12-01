@@ -48,8 +48,8 @@ export async function workSince(root, base) {
  * mismo un gate del propietario (P1, 8.0.0).
  */
 export function executableStep(payload) {
-  if (!payload?.open_units) return { ok: false, reason: "no hay units abiertas" };
   const step = payload.next;
+  if (!payload?.open_units && step?.maintenance !== "memory") return { ok: false, reason: "no hay units abiertas" };
   if (!step?.command) return { ok: false, reason: "next no da un comando" };
   if (step.owner_decision) return { ok: false, reason: "el paso es una decisión del propietario" };
   return { ok: true };

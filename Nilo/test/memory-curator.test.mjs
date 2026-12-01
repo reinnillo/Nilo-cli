@@ -8,7 +8,8 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { MEMORY_INDEX_BUDGET, markStaleMemory, memoryCuration, memoryStatus, parseMemoryEntry, readMemory, removeMemory, renderMemoryEntry, writeMemory } from "#knowledge/memory";
+import { MEMORY_INDEX_BUDGET, markStaleMemory, memoryCuration, memoryStatus, parseMemoryEntry, readMemory, removeMemory, renderMemoryEntry, scanChangedMemorySources, writeMemory } from "#knowledge/memory";
+import { memoryMaintenanceStatus } from "#knowledge/memory-maintenance";
 import { getWorkItem } from "#work/work-items";
 import { blockOf } from "#work/blocks";
 import { readBlockRecord } from "#work/block-record";
@@ -31,6 +32,32 @@ async function fixture(t) {
 }
 
 const memoryDir = (root) => join(root, ".Nilo", "memory");
+
+test("el curador detecta cambios externos en las fuentes sin esperar al PASS de un bloque", async (t) => {
+  const root = await fixture(t);
+  await writeMemory({ project: root, name: "despliegue", description: "Destino del despliegue", body: "Se despliega en Fly.", paths: ["src/deploy.mjs"] });
+  await writeFile(join(root, "src", "deploy.mjs"), "export const target = 'otro';\n", "utf8");
+  const curation = await memoryCuration(root);
+  assert.ok(curation, "el cambio externo debe proponer revisión");
+  assert.ok(JSON.stringify(curation).includes("despliegue"));
+});
+
+test("la revisión de fuentes respeta el presupuesto y declara lo que no alcanzó a revisar", async (t) => {
+  const root = await fixture(t);
+  await writeMemory({ project: root, name: "despliegue", description: "Destino del despliegue", body: "Fly", paths: ["src/deploy.mjs", "package.json"] });
+  const result = await scanChangedMemorySources(root, await readMemory(root), { maxSources: 1, maxBytes: 1024 });
+  assert.equal(result.checked, 1);
+  assert.equal(result.unchecked, 1);
+  const next = await scanChangedMemorySources(root, await readMemory(root), { maxSources: 1, maxBytes: 1024, cursor: result.next_cursor });
+  assert.equal(next.checked, 1);
+  assert.equal(next.next_cursor, 0);
+  const noBytes = await scanChangedMemorySources(root, await readMemory(root), { maxSources: 10, maxBytes: 0 });
+  assert.equal(noBytes.checked, 0);
+  assert.equal(noBytes.unchecked, 2);
+  const unknown = await scanChangedMemorySources(root, [{ name: "ajena", sources: [{ path: "src/deploy.mjs", sha256: null }] }]);
+  assert.equal(unknown.checked, 0);
+  assert.equal(unknown.unchecked, 1, "una fuente sin huella no se presenta como revisada");
+});
 
 /**
  * El formato de la memoria (M2, 17.0.0): un hecho por fichero con el
@@ -101,7 +128,7 @@ test("memory:add rechaza secretos, fuentes sensibles o ajenas, descripciones rep
   await assert.rejects(writeMemory({ ...base, description: "dos\nlíneas" }), /MEMORY-DESCRIPTION-INVALID/);
   await assert.rejects(writeMemory({ ...base, type: "otro" }), /MEMORY-TYPE-INVALID/);
   await writeMemory(base);
-  await assert.rejects(writeMemory({ ...base, name: "otra", description: "  primera ENTRADA " }), /MEMORY-DUPLICATE: uno ya dice lo mismo/);
+  await assert.rejects(writeMemory({ ...base, name: "otra", description: "  primera ENTRADA " }), /MEMORY-DUPLICATE: la descripción coincide con uno/);
 
   // El índice no pasa de lo que el proveedor carga: la entrada que lo desbordaría se rechaza.
   const lines = MEMORY_INDEX_BUDGET.lines;
@@ -166,17 +193,17 @@ test("markStaleMemory marca sólo las entradas cuyas fuentes del commit cambiaro
   // Reescribirla con memory:add renueva los hashes y le quita la marca.
   await writeMemory({ project: root, name: "despliegue", description: "Cómo se despliega", body: "Render", paths: ["src/deploy.mjs", "package.json"] });
   assert.equal((await readMemory(root)).find((entry) => entry.name === "despliegue").stale, null);
-  assert.equal(await memoryCuration(root), null);
+  assert.deepEqual((await memoryCuration(root)).changed, [{ name: "otro", sources: ["src/otro.mjs"] }]);
 });
 
-test("memoryCuration propone fundir duplicadas y consolidar un índice que no cabe; memory:remove quita la sobrante", async (t) => {
+test("descripciones iguales se revisan sin asumir equivalencia; memory:remove sigue disponible", async (t) => {
   const root = await fixture(t);
   await writeMemory({ project: root, name: "uno", description: "Cómo se prueba", body: "npm test" });
   await mkdir(memoryDir(root), { recursive: true });
   await writeFile(join(memoryDir(root), "dos.md"), "---\nname: dos\ndescription: como se prueba\n---\nnode --test\n", "utf8");
-  const curation = await memoryCuration(root);
-  assert.deepEqual(curation.duplicates, [["dos", "uno"]]);
-  assert.match(curation.step.why, /memory:remove/);
+  assert.deepEqual((await memoryStatus({ project: root })).duplicates, [["dos", "uno"]]);
+  assert.equal(await memoryCuration(root), null);
+  assert.equal((await memoryMaintenanceStatus(root)).step.command, "nilo memory:review");
   const removed = await removeMemory({ project: root, name: "dos" });
   assert.equal(removed.status, "removed");
   assert.doesNotMatch(await readFile(join(memoryDir(root), "MEMORY.md"), "utf8"), /\[dos\]/);
@@ -212,7 +239,7 @@ test("el PASS de un bloque marca obsoleta la memoria que cita lo commiteado y ne
 
   const payload = await nextAction({ project: root });
   assert.deepEqual(payload.memory?.stale, ["base"]);
-  assert.equal(payload.next.command, "nilo memory:list", "sin otro trabajo, poner la memoria al día es el paso");
+  assert.equal(payload.next.command, "nilo memory:review", "sin otro trabajo, la revisión de memoria es el paso");
   assert.equal(payload.next.guide, "knowledge-placement");
   await writeMemory({ project: root, name: "base", description: "Lo que exporta base", body: "base = 2", paths: ["src/base.mjs"] });
   const after = await nextAction({ project: root });

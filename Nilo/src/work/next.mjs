@@ -27,6 +27,8 @@ import { installationRepositories, scmFor } from "#core/scm";
 import { withReadScope } from "#core/read-scope";
 import { deployStep } from "#execution/deploy";
 import { memoryCuration } from "#knowledge/memory";
+import { memoryMaintenanceStatus } from "#knowledge/memory-maintenance";
+import { memoryTransactionPending } from "#knowledge/memory-transaction";
 import { EXPLORATION_INITIATIVE, explorationGate } from "#knowledge/explore";
 import { effectiveLaunch } from "#agents/agents";
 import { roleExecutor } from "#agents/role-executor";
@@ -1151,7 +1153,7 @@ export async function applyNextEffects(project, effects, { unattended = false } 
   if (effects.unattended.length && !unattended) await markUnattendedAnnounced(root, effects.unattended);
 }
 
-async function decideNext({ project = ".", contextTokens, contextLimit, sessionId, transcriptPath, writePath, agentId = null } = {}, effects) {
+async function decideNext({ project = ".", contextTokens, contextLimit, sessionId, transcriptPath, writePath, agentId = null, maintenanceNow = Date.now() } = {}, effects) {
   const root = await resolveProject(project);
   // Quien pasa tokens explícitos los mide él; si no, la medida sale de los datos
   // reales de la sesión del proveedor (statusline o transcript).
@@ -1370,10 +1372,25 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   if (deploy?.step) step = deploy.step;
   // La memoria obsoleta, duplicada o que no cabe (M3, 17.0.0): se propone siempre y,
   // sin otro trabajo, es el paso. Nunca bloquea lo que está en curso.
-  const memory = await memoryCuration(root);
+  let memory = null;
+  let memoryMaintenance = null;
+  try {
+    if (await memoryTransactionPending(root)) {
+      if (idle && !deploy?.step) memoryMaintenance = { due: true, reason: "interrupted", step: { do: "Recuperar la memoria", maintenance: "memory",
+        command: "nilo memory:recover", why: "hay una transacción de memoria sin terminar" } };
+    } else {
+      memory = await memoryCuration(root, { scanChanged: false, readOnly: true });
+      if (idle && !deploy?.step) memoryMaintenance = await memoryMaintenanceStatus(root, { readOnly: true, now: maintenanceNow });
+    }
+  } catch (error) {
+    if (error.code !== "MEMORY-TRANSACTION-PENDING") throw error;
+    if (idle && !deploy?.step) memoryMaintenance = { due: true, reason: "interrupted", step: { do: "Recuperar la memoria", maintenance: "memory",
+      command: "nilo memory:recover", why: "la memoria cambió durante la consulta" } };
+  }
   if (memory && idle && !deploy?.step) step = memory.step;
+  if (memoryMaintenance && idle && !deploy?.step) step = memoryMaintenance.step;
   // Un informe que ya no dice lo que prueba el registro se regenera cuando no hay otra cosa.
-  if (exploration.report.stale && idle && !deploy?.step && !memory) {
+  if (exploration.report.stale && idle && !deploy?.step && !memory && !memoryMaintenance) {
     step = { do: "Regenerar el informe de la exploración", command: "nilo explore:report",
       why: "EXPLORACION.md ya no dice lo que prueba el registro de hallazgos (cambió un hallazgo, una respuesta o se editó a mano)" };
   }
@@ -1408,6 +1425,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
       unit: run.work_item_id, orphan_pid: run.interrupted.orphan_pid })) } : {}),
     ...explorationPayload(exploration),
     ...(memory ? { memory: (({ step: _step, ...proposal }) => proposal)(memory) } : {}),
+    ...(memoryMaintenance ? { memory_maintenance: (({ step: _step, ...proposal }) => proposal)(memoryMaintenance) } : {}),
     ...(launch ? { launch } : {}),
     ...await openViewUrl(root),
     session: contextVerdict(context),

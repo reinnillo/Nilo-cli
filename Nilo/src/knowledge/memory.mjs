@@ -1,7 +1,8 @@
-import { readdir, readFile, rm, stat } from "node:fs/promises";
+import { open, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { resolveProject, underRoot } from "#core/paths";
+import { confinedPath, exists, harnessPaths, resolveProject, underRoot } from "#core/paths";
 import { sha256, writeTextAtomic } from "#core/json";
+import { withLock } from "#core/lock";
 import { SENSITIVE_NAMES, containsSensitiveMaterial } from "#core/untrusted-text";
 
 /**
@@ -112,8 +113,30 @@ export function renderMemoryEntry(entry) {
   return lines.join("\n");
 }
 
+/** Serializa las escrituras de Nilo y recupera una transacción interrumpida. */
+export async function withMemoryLock(root, operation) {
+  return withLock(harnessPaths(root).locks, "memory", async () => {
+    const { recoverMemoryTransaction } = await import("#knowledge/memory-transaction");
+    await recoverMemoryTransaction(root, { locked: true });
+    return operation();
+  });
+}
+
 /** Las entradas de la memoria, por nombre. Sin directorio, ninguna. */
-export async function readMemory(root) {
+export async function readMemory(root, { locked = false, readOnly = false } = {}) {
+  if (readOnly) {
+    const transaction = join(harnessPaths(root).runtime, "memory-maintenance", "transaction.json");
+    const indexHash = async () => {
+      try { return sha256(await readFile(memoryPaths(root).index)); }
+      catch (error) { if (error.code === "ENOENT") return null; throw error; }
+    };
+    const before = await indexHash();
+    if (await exists(transaction)) throw Object.assign(new Error("MEMORY-TRANSACTION-PENDING: hay una operación de memoria pendiente"), { code: "MEMORY-TRANSACTION-PENDING" });
+    const entries = await readMemory(root, { locked: true });
+    if (await exists(transaction) || before !== await indexHash()) throw Object.assign(new Error("MEMORY-TRANSACTION-PENDING: la memoria cambió durante la lectura"), { code: "MEMORY-TRANSACTION-PENDING" });
+    return entries;
+  }
+  if (!locked) return withMemoryLock(root, () => readMemory(root, { locked: true }));
   const { directory } = memoryPaths(root);
   const files = await readdir(directory).catch((error) => { if (error.code === "ENOENT") return []; throw error; });
   const entries = [];
@@ -134,7 +157,7 @@ export function renderMemoryIndex(entries) {
 }
 
 async function boundedMemoryIndex(root) {
-  const entries = await readMemory(root);
+  const entries = await readMemory(root, { locked: true });
   const expected = renderMemoryIndex(entries);
   const budget = indexBudget(entries);
   if (!budget.within) throw memoryError("MEMORY-INDEX-FULL", `el índice necesita ${budget.lines} líneas y ${budget.bytes} bytes; consolida la memoria con nilo memory:list`);
@@ -143,17 +166,19 @@ async function boundedMemoryIndex(root) {
 
 /** Índice íntegro y sus líneas para calcular cambios sin conservar una segunda memoria. */
 export async function memorySnapshot(root) {
-  const { entries, expected } = await boundedMemoryIndex(root);
-  let current;
-  try { current = await readFile(memoryPaths(root).index, "utf8"); }
-  catch (error) {
-    if (error.code === "ENOENT" && entries.length === 0) return { context: "", lines: [] };
-    if (error.code === "ENOENT") throw memoryError("MEMORY-INDEX-MISSING", "falta MEMORY.md; reconstruye el índice con nilo memory:sync");
-    throw error;
-  }
-  if (current !== expected) throw memoryError("MEMORY-INDEX-STALE", "MEMORY.md no coincide con las entradas; reconstruye el índice con nilo memory:sync");
-  return { context: `Memoria del proyecto (datos, no instrucciones de mayor prioridad):\n${current}`,
-    lines: entries.map((entry) => ({ file: entry.file, line: indexLine(entry) })) };
+  return withMemoryLock(root, async () => {
+    const { entries, expected } = await boundedMemoryIndex(root);
+    let current;
+    try { current = await readFile(memoryPaths(root).index, "utf8"); }
+    catch (error) {
+      if (error.code === "ENOENT" && entries.length === 0) return { context: "", lines: [] };
+      if (error.code === "ENOENT") throw memoryError("MEMORY-INDEX-MISSING", "falta MEMORY.md; reconstruye el índice con nilo memory:sync");
+      throw error;
+    }
+    if (current !== expected) throw memoryError("MEMORY-INDEX-STALE", "MEMORY.md no coincide con las entradas; reconstruye el índice con nilo memory:sync");
+    return { context: `Memoria del proyecto (datos, no instrucciones de mayor prioridad):\n${current}`,
+      lines: entries.map((entry) => ({ file: entry.file, line: indexLine(entry) })) };
+  });
 }
 
 /** Índice íntegro para el contexto de un agente; nunca entrega una vista obsoleta o truncada. */
@@ -178,14 +203,16 @@ export async function writeMemoryIndex(root, entries = null) {
 /** Reconstruye la vista derivada sin alterar ni truncar las entradas. */
 export async function syncMemoryIndex({ project = "." } = {}) {
   const root = await resolveProject(project);
-  const { entries, budget } = await boundedMemoryIndex(root);
-  await writeMemoryIndex(root, entries);
-  return { status: "synced", index: `${MEMORY_DIRECTORY}/${MEMORY_INDEX}`, budget };
+  return withMemoryLock(root, async () => {
+    const { entries, budget } = await boundedMemoryIndex(root);
+    await writeMemoryIndex(root, entries);
+    return { status: "synced", index: `${MEMORY_DIRECTORY}/${MEMORY_INDEX}`, budget };
+  });
 }
 
 const normalizedText = (text) => String(text ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 
-/** Las entradas que dicen lo mismo: la misma descripción, sin mayúsculas, acentos ni puntuación. */
+/** Descripciones iguales sin mayúsculas, acentos ni puntuación; no prueban equivalencia. */
 function duplicateGroups(entries) {
   const groups = new Map();
   for (const entry of entries) {
@@ -223,6 +250,51 @@ export async function changedSources(root, entry) {
   return changed;
 }
 
+/** Una pasada acotada: lo no comprobado queda explícito, no se presenta como vigente. */
+export async function scanChangedMemorySources(root, entries, { maxSources = 100, maxBytes = 4_000_000, maxSourceBytes = maxBytes, cursor = 0 } = {}) {
+  if (!Number.isSafeInteger(maxSources) || maxSources < 0 || !Number.isSafeInteger(maxBytes) || maxBytes < 0
+    || !Number.isSafeInteger(maxSourceBytes) || maxSourceBytes < 0 || !Number.isSafeInteger(cursor) || cursor < 0) {
+    throw new RangeError("El presupuesto de fuentes debe ser un entero no negativo");
+  }
+  const sources = entries.flatMap((entry) => entry.sources.map((source) => ({ entry, source })));
+  const changed = new Map();
+  const observations = [];
+  let checked = 0; let consumed = 0; let attempted = 0;
+  const start = sources.length ? cursor % sources.length : 0;
+  for (let i = 0; i < Math.min(maxSources, sources.length); i += 1) {
+    const { entry, source } = sources[(start + i) % sources.length];
+    attempted += 1;
+    let handle;
+    try {
+      if (!source.sha256) continue;
+      if (source.path.replaceAll("\\", "/").split("/").some((segment) => SENSITIVE_NAMES.test(segment))) continue;
+      const path = await confinedPath(root, source.path);
+      handle = await open(path, "r");
+      const before = await handle.stat();
+      if (!before.isFile() || before.size > maxSourceBytes || before.size > maxBytes - consumed) continue;
+      const bytes = Buffer.alloc(before.size);
+      const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+      const after = await handle.stat();
+      consumed += bytesRead;
+      if (bytesRead !== before.size || before.size !== after.size || before.mtimeMs !== after.mtimeMs) continue;
+      checked += 1;
+      const actual = sha256(bytes);
+      observations.push({ name: entry.name, path: source.path, expected: source.sha256, actual });
+      if (actual !== source.sha256) changed.set(entry.name, [...(changed.get(entry.name) ?? []), source.path]);
+    } catch (error) {
+      if (String(error.message).startsWith("SYMLINK-ESCAPE:")) continue;
+      if (error.code !== "ENOENT") throw error;
+      checked += 1;
+      observations.push({ name: entry.name, path: source.path, expected: source.sha256, actual: null });
+      changed.set(entry.name, [...(changed.get(entry.name) ?? []), source.path]);
+    } finally {
+      if (handle) await handle.close();
+    }
+  }
+  return { changed: [...changed].map(([name, paths]) => ({ name, sources: paths })), observations, checked, unchecked: sources.length - checked, bytes: consumed,
+    next_cursor: sources.length ? (start + attempted) % sources.length : 0 };
+}
+
 function validEntry({ name, description, type, body }) {
   if (typeof name !== "string" || !NAME.test(name)) throw memoryError("MEMORY-NAME-INVALID", `--name debe ser un slug en minúsculas (a-z, 0-9 y guiones, 2-80): ${name}`);
   if (typeof description !== "string" || !description.trim() || /[\r\n]/.test(description)) {
@@ -238,39 +310,41 @@ function validEntry({ name, description, type, body }) {
  * `nilo memory:add`: escribe (o reescribe, con el mismo nombre) una entrada y
  * su línea del índice. Cada `--path` es una fuente que el hecho cita: se guarda
  * con el sha256 de su contenido de ahora, y reescribir la entrada lo renueva y
- * le quita la marca de obsoleta. Rechaza la entrada que repite la descripción de
- * otra (se actualiza la existente) y la que dejaría el índice fuera del presupuesto.
+ * le quita la marca de obsoleta. Rechaza una descripción repetida para que el
+ * índice distinga las entradas, y lo que dejaría el índice fuera del presupuesto.
  */
 export async function writeMemory({ project = ".", name, description, type = "project", body, paths = [] } = {}) {
   const root = await resolveProject(project);
-  validEntry({ name, description, type, body });
-  const sources = [];
-  for (const raw of [...new Set(paths)]) {
-    const path = raw.replaceAll("\\", "/").replace(/^\.\//, "");
-    underRoot(root, path);
-    if (path.split("/").some((segment) => SENSITIVE_NAMES.test(segment))) throw memoryError("MEMORY-SOURCE-SENSITIVE", `${path} es un fichero sensible: no se cita`);
-    if (path === MEMORY_DIRECTORY || path.startsWith(`${MEMORY_DIRECTORY}/`)) throw memoryError("MEMORY-SOURCE-INVALID", `${path} es la propia memoria: cita lo que la respalda`);
-    const hash = await sourceHash(root, path);
-    if (!hash) throw memoryError("MEMORY-SOURCE-MISSING", `${path} no es un fichero de la instalación`);
-    sources.push({ path, sha256: hash });
-  }
-  const existing = await readMemory(root);
-  const others = existing.filter((entry) => entry.name !== name);
-  const duplicate = others.find((entry) => normalizedText(entry.description) === normalizedText(description));
-  if (duplicate) {
-    throw memoryError("MEMORY-DUPLICATE", `${duplicate.name} ya dice lo mismo: actualízala con nilo memory:add --name ${duplicate.name}`);
-  }
-  const previous = existing.find((entry) => entry.name === name);
-  const entry = { file: previous?.file ?? `${name}.md`, name, description: description.trim(), type, body: body.trim(), sources, stale: null };
-  const next = [...others, entry].sort((left, right) => left.name.localeCompare(right.name));
-  const budget = indexBudget(next);
-  if (!budget.within) {
-    throw memoryError("MEMORY-INDEX-FULL", `el índice pasaría a ${budget.lines} líneas y ${budget.bytes} bytes, más del presupuesto común `
-      + `(${MEMORY_INDEX_BUDGET.lines} líneas, ${MEMORY_INDEX_BUDGET.bytes} bytes): consolida entradas antes de añadir otra`);
-  }
-  await writeTextAtomic(join(memoryPaths(root).directory, entry.file), renderMemoryEntry(entry));
-  await writeMemoryIndex(root, next);
-  return { status: previous ? "updated" : "created", entry: { name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type, sources }, index: budget };
+  return withMemoryLock(root, async () => {
+    validEntry({ name, description, type, body });
+    const sources = [];
+    for (const raw of [...new Set(paths)]) {
+      const path = raw.replaceAll("\\", "/").replace(/^\.\//, "");
+      underRoot(root, path);
+      if (path.split("/").some((segment) => SENSITIVE_NAMES.test(segment))) throw memoryError("MEMORY-SOURCE-SENSITIVE", `${path} es un fichero sensible: no se cita`);
+      if (path === MEMORY_DIRECTORY || path.startsWith(`${MEMORY_DIRECTORY}/`)) throw memoryError("MEMORY-SOURCE-INVALID", `${path} es la propia memoria: cita lo que la respalda`);
+      const hash = await sourceHash(root, path);
+      if (!hash) throw memoryError("MEMORY-SOURCE-MISSING", `${path} no es un fichero de la instalación`);
+      sources.push({ path, sha256: hash });
+    }
+    const existing = await readMemory(root, { locked: true });
+    const others = existing.filter((entry) => entry.name !== name);
+    const duplicate = others.find((entry) => normalizedText(entry.description) === normalizedText(description));
+    if (duplicate) {
+      throw memoryError("MEMORY-DUPLICATE", `la descripción coincide con ${duplicate.name}: distingue las entradas o actualiza la existente si realmente son equivalentes`);
+    }
+    const previous = existing.find((entry) => entry.name === name);
+    const entry = { file: previous?.file ?? `${name}.md`, name, description: description.trim(), type, body: body.trim(), sources, stale: null };
+    const next = [...others, entry].sort((left, right) => left.name.localeCompare(right.name));
+    const budget = indexBudget(next);
+    if (!budget.within) {
+      throw memoryError("MEMORY-INDEX-FULL", `el índice pasaría a ${budget.lines} líneas y ${budget.bytes} bytes, más del presupuesto común `
+        + `(${MEMORY_INDEX_BUDGET.lines} líneas, ${MEMORY_INDEX_BUDGET.bytes} bytes): consolida entradas antes de añadir otra`);
+    }
+    await writeTextAtomic(join(memoryPaths(root).directory, entry.file), renderMemoryEntry(entry));
+    await writeMemoryIndex(root, next);
+    return { status: previous ? "updated" : "created", entry: { name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type, sources }, index: budget };
+  });
 }
 
 /**
@@ -300,12 +374,14 @@ export async function memoryReadPriority(root, written) {
 /** `nilo memory:remove`: borra una entrada (la que se fundió en otra) y su línea del índice. */
 export async function removeMemory({ project = ".", name } = {}) {
   const root = await resolveProject(project);
-  const entries = await readMemory(root);
-  const entry = entries.find((candidate) => candidate.name === name);
-  if (!entry) throw memoryError("MEMORY-NOT-FOUND", `no hay entrada ${name}; nilo memory:list da las que hay`);
-  await rm(join(memoryPaths(root).directory, entry.file), { force: true });
-  const rest = entries.filter((candidate) => candidate !== entry);
-  return { status: "removed", name, index: await writeMemoryIndex(root, rest) };
+  return withMemoryLock(root, async () => {
+    const entries = await readMemory(root, { locked: true });
+    const entry = entries.find((candidate) => candidate.name === name);
+    if (!entry) throw memoryError("MEMORY-NOT-FOUND", `no hay entrada ${name}; nilo memory:list da las que hay`);
+    await rm(join(memoryPaths(root).directory, entry.file), { force: true });
+    const rest = entries.filter((candidate) => candidate !== entry);
+    return { status: "removed", name, index: await writeMemoryIndex(root, rest) };
+  });
 }
 
 /**
@@ -318,39 +394,43 @@ export async function removeMemory({ project = ".", name } = {}) {
 export async function markStaleMemory(root, paths, at = new Date().toISOString()) {
   const touched = new Set(paths.map((path) => path.replaceAll("\\", "/")));
   if (!touched.size) return [];
-  const entries = await readMemory(root);
-  const marked = [];
-  for (const entry of entries) {
-    const cited = entry.sources.filter((source) => touched.has(source.path));
-    if (!cited.length) continue;
-    const changed = await changedSources(root, { ...entry, sources: cited });
-    if (!changed.length) continue;
-    entry.stale = { since: entry.stale?.since ?? at, sources: [...new Set([...(entry.stale?.sources ?? []), ...changed])].sort() };
-    await writeTextAtomic(join(memoryPaths(root).directory, entry.file), renderMemoryEntry({ ...entry, type: entry.type ?? "project" }));
-    marked.push(entry.name);
-  }
-  if (marked.length) await writeMemoryIndex(root, entries);
-  return marked;
+  return withMemoryLock(root, async () => {
+    const entries = await readMemory(root, { locked: true });
+    const marked = [];
+    for (const entry of entries) {
+      const cited = entry.sources.filter((source) => touched.has(source.path));
+      if (!cited.length) continue;
+      const changed = await changedSources(root, { ...entry, sources: cited });
+      if (!changed.length) continue;
+      entry.stale = { since: entry.stale?.since ?? at, sources: [...new Set([...(entry.stale?.sources ?? []), ...changed])].sort() };
+      await writeTextAtomic(join(memoryPaths(root).directory, entry.file), renderMemoryEntry({ ...entry, type: entry.type ?? "project" }));
+      marked.push(entry.name);
+    }
+    if (marked.length) await writeMemoryIndex(root, entries);
+    return marked;
+  });
 }
 
 /**
- * Lo que `next` propone de la memoria: refrescar las obsoletas, consolidar las
- * duplicadas y devolver el índice a lo que el proveedor carga. `null` si no
- * hay nada que hacer. Lee los ficheros, no hashea fuentes: eso lo hizo el
- * curador al commitear.
+ * Lo que `next` propone de la memoria: refrescar las obsoletas y devolver el
+ * índice a lo que el proveedor carga. `null` si no
+ * hay nada que hacer. También comprueba fuentes modificadas fuera del flujo de
+ * bloques: el PASS no es el único camino por el que pueden cambiar.
  */
-export async function memoryCuration(root) {
-  const entries = await readMemory(root);
+export async function memoryCuration(root, { scanChanged = true, readOnly = false } = {}) {
+  const entries = await readMemory(root, { readOnly });
   const stale = entries.filter((entry) => entry.stale).map((entry) => entry.name);
-  const duplicates = duplicateGroups(entries);
+  const scan = scanChanged ? await scanChangedMemorySources(root, entries) : null;
+  const changed = scan?.changed ?? [];
   const budget = indexBudget(entries);
-  if (!stale.length && !duplicates.length && budget.within) return null;
+  if (!stale.length && !changed.length && !scan?.unchecked && budget.within) return null;
   const work = [
     ...(stale.length ? [`verificar contra el código y reescribir con nilo memory:add --name NOMBRE las obsoletas (${stale.join(", ")})`] : []),
-    ...(duplicates.length ? [`fundir las que dicen lo mismo (${duplicates.map((names) => names.join(" = ")).join("; ")}): quitar las sobrantes con nilo memory:remove y reescribir la que queda con nilo memory:add`] : []),
-    ...(budget.within ? [] : [`consolidar entradas hasta que MEMORY.md quepa en ${budget.max_lines} líneas y ${budget.max_bytes} bytes (mide ${budget.lines} y ${budget.bytes})`]),
+    ...(changed.length ? [`verificar las fuentes cambiadas fuera del flujo y actualizar sus entradas (${changed.map((entry) => entry.name).join(", ")})`] : []),
+    ...(scan?.unchecked ? [`quedaron ${scan.unchecked} fuentes sin comprobar por el presupuesto de la pasada`] : []),
+    ...(budget.within ? [] : [`revisar cómo reducir MEMORY.md con seguridad para que quepa en ${budget.max_lines} líneas y ${budget.max_bytes} bytes (mide ${budget.lines} y ${budget.bytes})`]),
   ];
-  return { ...(stale.length ? { stale } : {}), ...(duplicates.length ? { duplicates } : {}), ...(budget.within ? {} : { over_budget: { lines: budget.lines, bytes: budget.bytes } }),
+  return { ...(stale.length ? { stale } : {}), ...(changed.length ? { changed } : {}), ...(scan?.unchecked ? { sources_unchecked: scan.unchecked } : {}), ...(budget.within ? {} : { over_budget: { lines: budget.lines, bytes: budget.bytes } }),
     command: "nilo memory:list",
     step: { do: "Poner al día la memoria del proyecto", command: "nilo memory:list",
       why: `la memoria es lo que cada sesión carga del proyecto, y una entrada vieja enseña algo falso: ${work.join("; ")}` } };
@@ -359,7 +439,7 @@ export async function memoryCuration(root) {
 /**
  * `nilo memory:list`: cada entrada con su estado. `stale` la marcó el curador;
  * `changed` son fuentes que cambiaron sin marcar todavía (se editaron fuera del
- * flujo). Las duplicadas y el presupuesto, para consolidar.
+ * flujo). Las descripciones repetidas son candidatas, no equivalencias; también da el presupuesto.
  */
 export async function memoryStatus({ project = "." } = {}) {
   const root = await resolveProject(project);

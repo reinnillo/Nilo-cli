@@ -665,10 +665,25 @@ Nilo gestiona la memoria común:
   fichero y en su línea del índice, que el modelo ve al abrir sesión. Sólo se
   hashean las fuentes que el commit tocó. Reescribirla con `memory:add` la
   renueva.
-- **Curación.** `next` propone poner al día las obsoletas, fundir las
-  duplicadas (`memory:remove` y `memory:add`) y devolver el índice a su
-  presupuesto; sin otro trabajo, es el paso. Nunca bloquea lo que está en curso.
-  `nilo memory:list` dice además las fuentes que cambiaron fuera del flujo.
+- **Curación.** `next` propone revisar la memoria al inicio y después a diario,
+  o tras un cambio y el intervalo mínimo de una hora; no desplaza trabajo activo.
+  La comprobación acotada de fuentes corre como máximo cada hora y `wake` puede
+  hacerla y preparar candidatos sin lanzar un agente; sólo lo abre si hay pares
+  que juzgar. `memory:review` prepara candidatos por similitud
+  y el agente contrasta cada par y sus fuentes antes de responder con
+  `memory:review:finish`. Una coincidencia superficial no es una equivalencia;
+  las dudas y contradicciones no se fusionan. Se eliminan sólo párrafos idénticos,
+  se conservan las fuentes y los fragmentos únicos, y se dejan sin fusionar los
+  formatos con metadatos que Nilo no puede preservar. `memory:list` sigue mostrando
+  fuentes modificadas fuera del flujo y `memory:sync` repara el índice derivado.
+- **Recuperación y medidas.** Las fusiones guardan originales en
+  `.Nilo/runtime/memory-maintenance/`, fuera del índice. Un diario permite revertir
+  o terminar una operación interrumpida; la consulta pura de `next` propone `memory:recover` sin
+  reparar por sí misma. `memory:review:restore` devuelve los originales si no hay
+  cambios posteriores, y `memory:review:history` y `memory:review:show` muestran
+  los informes. Los tiempos y los bytes del índice se miden; los tokens y el coste
+  del agente quedan desconocidos si no hay datos atribuibles. El tamaño por sí
+  solo no demuestra ahorro de tokens en lecturas futuras.
 - **Briefs.** No repiten el índice entregado al agente. La ronda del developer
   sigue priorizando la lectura de fuentes relacionadas con las rutas de la unit.
 

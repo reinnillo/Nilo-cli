@@ -45,6 +45,7 @@ import { unitRoleStatus } from "#agents/role-requirements";
 import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
 import { runUpdate } from "#runtime/self-update";
 import { memoryStatus, removeMemory, syncMemoryIndex, writeMemory } from "#knowledge/memory";
+import { cancelMemoryReview, checkMemorySources, finishMemoryReview, memoryReviewBrief, memoryReviewHistory, prepareMemoryReview, recoverMemory, restoreMemoryReview, showMemoryReview } from "#knowledge/memory-maintenance";
 import { PROBE_HOST_RETIRED, parseProbeParams, probeCatalog, runProbe } from "#knowledge/probes";
 import { applyExploration, classifyExploration, startExploration, verifyExploration } from "#knowledge/explore";
 import { writeExplorationReport } from "#knowledge/exploration-report";
@@ -297,11 +298,28 @@ Uso:
     guarda con su sha256, y reescribir la entrada lo renueva. Rechaza secretos, una descripcion que ya tiene otra
     entrada (MEMORY-DUPLICATE) y lo que dejaria el indice por encima de 200 lineas o 25 KB (MEMORY-INDEX-FULL).
   nilo memory:list [--project PATH]
-    Cada entrada con su tipo, sus fuentes y si esta obsoleta o sus fuentes cambiaron; las duplicadas y cuanto
+    Cada entrada con su tipo, sus fuentes y si esta obsoleta o sus fuentes cambiaron; las descripciones repetidas
+    son candidatas, no prueba de equivalencia; tambien muestra cuanto
     ocupa el indice frente a su presupuesto. El PASS de un bloque marca obsoletas las entradas que
     citan lo que commitea si su contenido cambio, y next propone ponerlas al dia.
   nilo memory:sync [--project PATH]
     Reconstruye MEMORY.md desde las entradas sin cambiar sus contenidos; exige que el indice quepa en su presupuesto.
+  nilo memory:recover [--project PATH]
+    Recupera una transaccion interrumpida sin sobrescribir cambios ajenos.
+  nilo memory:review [--project PATH]
+    Prepara o muestra la revision pendiente de memorias y sus fuentes. Sin candidatos, termina sin llamar a un agente.
+  nilo memory:review:check [--project PATH]
+    Comprueba un lote acotado de fuentes como maximo una vez por hora, sin llamar a un agente.
+  nilo memory:review:finish --response PATH [--project PATH]
+    Aplica el juicio JSON del agente para cada par, conserva originales y deja dudas y contradicciones sin fusionar.
+  nilo memory:review:restore --id ID [--project PATH]
+    Restaura los originales de una revision si sus memorias fusionadas no cambiaron desde entonces.
+  nilo memory:review:cancel --id ID [--project PATH]
+    Cancela un juicio pendiente que ya no corresponde a los originales y permite preparar otro.
+  nilo memory:review:history [--project PATH]
+    Lista las ultimas 100 revisiones y sus identificadores.
+  nilo memory:review:show --id ID [--project PATH]
+    Muestra el informe de una revision, sus dudas, fusiones y medidas.
   nilo memory:reset-context --session-id ID [--project PATH]
     Descarta la huella de memoria de una sesion; la siguiente reanudacion recibe el indice completo otra vez.
   nilo memory:remove --name SLUG [--project PATH]
@@ -1544,6 +1562,17 @@ export async function runCli(args) {
   }
   if (command === "memory:list") { printJson(await memoryStatus({ project: options.project })); return; }
   if (command === "memory:sync") { printJson(await syncMemoryIndex({ project: options.project })); return; }
+  if (command === "memory:recover") { printJson(await recoverMemory({ project: options.project })); return; }
+  if (command === "memory:review") { printJson(memoryReviewBrief(await prepareMemoryReview({ project: options.project }))); return; }
+  if (command === "memory:review:check") { printJson(await checkMemorySources({ project: options.project })); return; }
+  if (command === "memory:review:finish") {
+    const response = await readProjectJsonInput(options.project, options.response, "response");
+    printJson(await finishMemoryReview({ project: options.project, response: response.value })); return;
+  }
+  if (command === "memory:review:restore") { printJson(await restoreMemoryReview({ project: options.project, id: options.id })); return; }
+  if (command === "memory:review:cancel") { printJson(await cancelMemoryReview({ project: options.project, id: options.id })); return; }
+  if (command === "memory:review:history") { printJson(await memoryReviewHistory({ project: options.project })); return; }
+  if (command === "memory:review:show") { printJson(await showMemoryReview({ project: options.project, id: options.id })); return; }
   if (command === "memory:reset-context") { printJson(await resetMemoryContext({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "memory:remove") { printJson(await removeMemory({ project: options.project, name: options.name })); return; }
   if (command === "explore") { printJson(await startExploration({ project: options.project, sessionId: options.sessionId })); return; }

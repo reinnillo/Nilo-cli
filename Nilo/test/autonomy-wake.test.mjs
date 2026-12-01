@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
@@ -16,6 +16,10 @@ import { recordProviderEnding } from "#agents/external-providers";
 import { addAuthorizedWorkItem, asExistingInstallation } from "./support/planning.mjs";
 import { initRepository } from "./support/git-repo.mjs";
 import { provenInstall } from "./support/autonomy.mjs";
+import { writeMemory } from "#knowledge/memory";
+import { finishMemoryReview, prepareMemoryReview } from "#knowledge/memory-maintenance";
+import { applyMemoryTransaction } from "#knowledge/memory-transaction";
+import { sha256 } from "#core/json";
 
 const at = (iso) => new Date(iso);
 const NOW = "2026-11-22T12:00:00.000Z";
@@ -54,6 +58,60 @@ async function machine(t, { type = "server", accounts = ["claude:cuenta-a", "cla
 }
 
 const reasons = (record) => record.projects.map((entry) => entry.reason);
+
+test("wake comprueba fuentes sin abrir un agente y sólo lo lanza si detecta un cambio", async (t) => {
+  const data = await machine(t, { accounts: ["claude:cuenta-a"], units: false });
+  await data.activate();
+  const root = data.projects[0];
+  await writeFile(join(root, "fuente.txt"), "antes");
+  await writeMemory({ project: root, name: "despliegue", description: "Destino del servicio", body: "El servicio se despliega en Fly.", paths: ["fuente.txt"] });
+  await writeMemory({ project: root, name: "pruebas", description: "Servicio desplegado", body: "El servicio se despliega en Fly tras las pruebas.", paths: ["fuente.txt"] });
+  const review = await prepareMemoryReview({ project: root, now: () => at("2026-11-22T10:00:00.000Z") });
+  await finishMemoryReview({ project: root, now: () => at("2026-11-22T10:00:00.000Z"), response: { review_id: review.id,
+    reviews: [{ names: review.candidates[0].names, decision: "distinct", reason: "Se conservan como hechos distintos" }] } });
+  assert.equal((await data.wake()).outcome, "skipped");
+  assert.equal(data.launches.length, 0);
+  await writeFile(join(root, "fuente.txt"), "después");
+  const changed = await data.wake({ now: "2026-11-22T13:00:00.000Z" });
+  assert.equal(changed.outcome, "launched");
+  assert.match(data.launches[0].step.command, /^nilo memory:review:finish/);
+});
+
+test("wake prepara una revisión sin pares sin gastar una sesión de agente", async (t) => {
+  const data = await machine(t, { accounts: ["claude:cuenta-a"], units: false });
+  await data.activate();
+  await writeMemory({ project: data.projects[0], name: "unica", description: "Destino", body: "Fly" });
+  assert.equal((await data.wake()).outcome, "skipped");
+  assert.equal(data.launches.length, 0);
+});
+
+test("una revisión pendiente no vuelve a abrir una sesión en cada tick", async (t) => {
+  const data = await machine(t, { accounts: ["claude:cuenta-a"], units: false });
+  await data.activate();
+  const root = data.projects[0];
+  await writeMemory({ project: root, name: "primero", description: "Destino del servicio", body: "El servicio se despliega en Fly." });
+  await writeMemory({ project: root, name: "segundo", description: "Servicio desplegado", body: "El servicio se despliega en Fly tras las pruebas." });
+  assert.equal((await data.wake()).outcome, "launched");
+  assert.equal((await data.wake({ now: "2026-11-22T12:01:00.000Z" })).outcome, "skipped");
+  assert.equal(data.launches.length, 1);
+  assert.equal((await data.wake({ now: "2026-11-22T13:00:00.000Z" })).outcome, "launched");
+  assert.equal(data.launches.length, 2);
+});
+
+test("wake recupera una transacción interrumpida sin abrir un agente", async (t) => {
+  const data = await machine(t, { accounts: ["claude:cuenta-a"], units: false });
+  await data.activate();
+  const root = data.projects[0];
+  await writeMemory({ project: root, name: "unica", description: "Destino", body: "Fly" });
+  await prepareMemoryReview({ project: root, now: () => at("2026-11-22T10:00:00.000Z") });
+  const path = join(root, ".Nilo", "memory", "unica.md");
+  const original = await readFile(path, "utf8");
+  const plan = { id: "wake-recovery", inputs: [{ file: "unica.md", sha256: sha256(original) }], output: { file: "unica.md", text: original } };
+  await assert.rejects(applyMemoryTransaction(root, plan, { afterMove: () => { throw new Error("interrupción"); }, rollbackOnError: false }), /interrupción/);
+  assert.equal((await data.wake()).outcome, "skipped");
+  assert.equal(data.launches.length, 0);
+  assert.equal(await readFile(path, "utf8"), original);
+});
 
 test("fuera del periodo no se lanza nada: sin periodo, antes de su inicio, después de su final o cerrado con off (W1)", async (t) => {
   const data = await machine(t);
