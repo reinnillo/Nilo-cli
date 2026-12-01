@@ -1,5 +1,16 @@
 # Notas de release
 
+## 1.2.0
+
+Nilo revisa la memoria del proyecto periódicamente y puede consolidar entradas equivalentes conservando sus originales para recuperarlos.
+
+- **Revisión acotada.** Detecta candidatos y comprueba fuentes sin desplazar trabajo activo. Un agente contrasta cada pareja; las contradicciones, dudas y fuentes que no pueden verificarse quedan sin fusionar. La revisión también se puede iniciar con `nilo memory:review`.
+- **Recuperación.** Las fusiones conservan originales fuera del índice y comprueban cambios concurrentes. `nilo memory:review:restore --id ID` restaura una revisión cuando no hay cambios posteriores; `nilo memory:recover` recupera una operación interrumpida.
+- **Informe.** `nilo memory:review:history` y `nilo memory:review:show --id ID` muestran revisiones, dudas, fusiones y medidas. El tiempo y el tamaño del índice se miden; los tokens y el coste se declaran desconocidos cuando no hay datos atribuibles.
+- **Dónde guardar conocimiento.** La guía `nilo guide knowledge-placement` distingue código y pruebas, documentación, memoria y comentarios próximos al código, respetando la documentación existente del proyecto.
+
+La revisión automática depende de una sesión de Nilo o de la autonomía instalada. Ejecuta `nilo upgrade --apply` en cada proyecto después de actualizar el CLI.
+
 ## 1.1.0
 
 La memoria del proyecto llega al inicio de las sesiones y al lanzamiento de los roles de Claude y Codex, incluidas las entradas generales sin rutas asociadas. Los briefs dejan de repetir el índice.
