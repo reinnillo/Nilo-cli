@@ -14,6 +14,7 @@ import { claimWorkItem } from "#work/claims";
 import { addQuestions } from "#work/human-gate";
 import { configureAutonomy, readPresence, recordPresence, relayPaths } from "#agents/relay-state";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { handlerOf } from "./support/hook-entry.mjs";
 
 /**
  * La sesión sigue sin el propietario (A2, 6.0.0) y el parte de ausencia (A3).
@@ -103,7 +104,7 @@ test("el hook, ejecutado como lo ejecuta Claude Code, hace seguir la sesión y u
   const applied = await syncAgentIntegration({ project: data.root, apply: true });
   assert.ok(applied.events.some((entry) => entry.event === "Stop"));
   const settings = JSON.parse(await readFile(join(data.root, ".claude", "settings.local.json"), "utf8"));
-  assert.match(settings.hooks.Stop[0].hooks[0].command, /claude-autonomy-hook\.mjs/);
+  assert.match(handlerOf(settings.hooks.Stop[0].hooks[0]), /claude-autonomy-hook\.mjs/);
   await measure(data.root, OWNER, 50);
   const hook = join(data.root, ".Nilo", "hooks", "claude-autonomy-hook.mjs");
   const run = (input) => new Promise((resolve) => {

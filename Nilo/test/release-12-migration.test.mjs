@@ -9,6 +9,7 @@ import { resolveProject } from "#core/paths";
 import { agentIntegrationStatus } from "#agents/hooks";
 import { roleMatrixDoctor } from "#agents/agents";
 import { relayPaths } from "#agents/relay-state";
+import { handlerOf } from "./support/hook-entry.mjs";
 
 /**
  * G1 (12.0.0): un proyecto 11.0.0 tiene la integración sin el límite de contexto
@@ -27,7 +28,7 @@ async function proyecto11(t) {
   // La integración que escribió 11.0.0: sin el gate de contexto ni nada de Codex.
   const localPath = join(root, ".claude", "settings.local.json");
   const local = JSON.parse(await readFile(localPath, "utf8"));
-  local.hooks.PreToolUse = local.hooks.PreToolUse.filter((entry) => !/context-gate\.mjs/.test(entry.hooks[0].command));
+  local.hooks.PreToolUse = local.hooks.PreToolUse.filter((entry) => !/context-gate\.mjs/.test(handlerOf(entry.hooks[0])));
   delete local.env.NILO_PROVIDER;
   await writeFile(localPath, JSON.stringify(local, null, 2));
   await rm(join(root, ".codex"), { recursive: true, force: true });
@@ -60,10 +61,10 @@ test("upgrade de 11.0.0: reescribe la integración con el gate y Codex, reinstal
   assert.equal((await agentIntegrationStatus(root)).status, "current");
   const local = JSON.parse(await readFile(join(root, ".claude", "settings.local.json"), "utf8"));
   // Desde 15.0.0 (C1) no hay gate de contexto que instalar.
-  assert.equal(local.hooks.PreToolUse.some((entry) => /context-gate\.mjs/.test(entry.hooks[0].command)), false);
+  assert.equal(local.hooks.PreToolUse.some((entry) => /context-gate\.mjs/.test(handlerOf(entry.hooks[0]))), false);
   assert.equal(local.env.NILO_PROVIDER, "claude");
   const codex = JSON.parse(await readFile(join(root, ".codex", "hooks.json"), "utf8"));
-  assert.ok(codex.hooks.Stop.some((entry) => /codex-autonomy-hook\.mjs/.test(entry.hooks[0].command)));
+  assert.ok(codex.hooks.Stop.some((entry) => /codex-autonomy-hook\.mjs/.test(handlerOf(entry.hooks[0]))));
   assert.match(await readFile(join(root, ".codex", "config.toml"), "utf8"), /default_mode_request_user_input = true/);
   assert.equal((await roleMatrixDoctor(root)).ok, true);
   assert.deepEqual((await readdir(relayPaths(root).directory)).filter((name) => name.startsWith("watch-")), []);

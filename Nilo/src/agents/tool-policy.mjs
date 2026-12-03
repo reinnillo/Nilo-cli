@@ -1,6 +1,7 @@
 import { guardGitIdentity } from "#install/git-identity";
 import { writeDecision } from "#work/reservations";
 import { hookAgentId } from "#agents/roles";
+import { isShellTool } from "#agents/shell-tools";
 
 /**
  * La protección del run de un rol, una sola política para todos los proveedores
@@ -37,9 +38,9 @@ export function toolWrites(toolName, input) {
   return [];
 }
 
-/** El comando de shell de una herramienta: el de Bash, como texto o como lista de argumentos. */
+/** El comando de shell de una herramienta (Bash o PowerShell, o la shell de Codex), como texto o como lista de argumentos. */
 export function shellCommand(toolName, input) {
-  if (toolName !== "Bash" && toolName !== "shell" && toolName !== "exec_command") return null;
+  if (!isShellTool(toolName)) return null;
   const command = input?.command ?? input?.cmd;
   if (Array.isArray(command)) return command.map(String).join(" ");
   return typeof command === "string" && !command.includes("*** Begin Patch") ? command : null;

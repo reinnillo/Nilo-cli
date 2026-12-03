@@ -4,6 +4,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { exists } from "#core/paths";
 import { ownerHome } from "#governance/owner-profile";
 import { PROVIDER_IDS } from "#agents/roles";
+import { shellRules } from "#agents/shell-tools";
 
 /**
  * La máquina en que vive Nilo (M1, 21.6.0): qué es (un servidor siempre
@@ -47,7 +48,7 @@ export const UNATTENDED_ENV = "NILO_UNATTENDED";
  * patrones de comando: van en la sesión desatendida y en la configuración local
  * de cada proyecto, de la que heredan los subagentes.
  */
-export const REMOTE_SHELL_DENY = Object.freeze(["Bash(ssh:*)", "Bash(scp:*)", "Bash(rsync:*)"]);
+export const REMOTE_SHELL_DENY = Object.freeze(shellRules("ssh", "scp", "rsync"));
 
 export const machinePaths = (env = process.env) => {
   const home = ownerHome(env);

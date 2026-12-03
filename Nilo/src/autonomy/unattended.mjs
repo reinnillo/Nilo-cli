@@ -7,6 +7,7 @@ import { scmProviderName } from "#core/scm";
 import { EXTERNAL_AGENTS, detachNilo, profileLaunch, runCli, runnerOf, superviseProcess } from "#agents/external-agents";
 import { projectRoleProfile } from "#agents/model-profile";
 import { HEARTBEAT_MS } from "#agents/external-runs";
+import { shellRules } from "#agents/shell-tools";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
 import { recordProviderEnding } from "#agents/external-providers";
 import { releaseLease, transferLeases, takeLease } from "#agents/relay-state";
@@ -76,14 +77,14 @@ export const INSPECT_PROMPT = [
  */
 export const UNATTENDED_DENY = Object.freeze([
   // Publicar
-  "Bash(git push:*)", "Bash(nilo deploy:*)",
+  ...shellRules("git push", "nilo deploy"),
   // Lo que es del propietario: su autonomía, su timer y sus prioridades
-  "Bash(nilo autonomy:*)", "Bash(nilo initiative:priority:*)",
+  ...shellRules("nilo autonomy", "nilo initiative:priority"),
   // Servicios
-  "Bash(systemctl:*)", "Bash(service:*)", "Bash(docker:*)", "Bash(docker-compose:*)", "Bash(kubectl:*)", "Bash(pm2:*)",
+  ...shellRules("systemctl", "service", "docker", "docker-compose", "kubectl", "pm2"),
   // Migraciones y datos
-  "Bash(prisma migrate:*)", "Bash(npx prisma migrate:*)", "Bash(supabase db push:*)", "Bash(npx supabase db push:*)",
-  "Bash(knex migrate:*)", "Bash(npx knex migrate:*)", "Bash(alembic upgrade:*)", "Bash(rails db:migrate:*)", "Bash(python manage.py migrate:*)",
+  ...shellRules("prisma migrate", "npx prisma migrate", "supabase db push", "npx supabase db push",
+    "knex migrate", "npx knex migrate", "alembic upgrade", "rails db:migrate", "python manage.py migrate"),
   // Otra máquina (X1, 22.0.0): ningún Nilo trabaja sobre otra por ssh
   ...REMOTE_SHELL_DENY,
 ]);
@@ -96,7 +97,7 @@ export const UNATTENDED_DENY = Object.freeze([
  * la rama, que no cambia.
  */
 export const INSPECT_DENY = Object.freeze(["Edit", "Write", "MultiEdit", "NotebookEdit",
-  "Bash(git commit:*)", "Bash(git add:*)", "Bash(git switch:*)", "Bash(git checkout:*)", "Bash(git reset:*)", "Bash(git stash:*)", "Bash(git merge:*)", "Bash(git rebase:*)"]);
+  ...shellRules("git commit", "git add", "git switch", "git checkout", "git reset", "git stash", "git merge", "git rebase")]);
 
 /** La línea del host sin interfaz por proveedor: la de la CLI de su catálogo, con la cuenta que trae el entorno. */
 const HEADLESS = Object.freeze({

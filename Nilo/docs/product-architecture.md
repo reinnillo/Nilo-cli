@@ -431,8 +431,16 @@ suyo de otra matriz o de otra raíz pasaba por del propietario. Hace esto:
   perfil del propietario (`OWNER.md` y su confirmación en `.Nilo/runtime`) y las
   vistas derivadas del plan. `next --write-path` da el mismo veredicto sin
   registrar nada.
-- Autoriza los comandos de Nilo con una sola regla, `Bash(nilo:*)`, y quita en
-  cada sync las reglas por comando de versiones anteriores. Un permiso no dice si
+- Autoriza los comandos de Nilo con una sola regla por herramienta de shell,
+  `Bash(nilo:*)` y `PowerShell(nilo *)`, y quita en cada sync las reglas por
+  comando de versiones anteriores. En Windows sin Git Bash, Claude Code ejecuta
+  los comandos con su herramienta `PowerShell` y corre los hooks en PowerShell
+  (1.3.0): por eso cada guarda de shell (credenciales, Git, claim) escucha
+  `Bash|PowerShell`, las reglas de denegación existen en las dos formas
+  (`#agents/shell-tools`), y cada hook de Claude Code se escribe en exec form
+  (`command` es el Node y `args` el handler), que no pasa por ninguna shell. La
+  statusline no admite exec form: en Windows su línea vale en Git Bash y en
+  PowerShell. Un permiso no dice si
   el código está bien: lo dicen las pruebas y la auditoría. Cada comando vuelve a
   comprobar claim, delegación y alcance, y falla cerrado si algo falta.
 - Instala la statusline de Nilo (repintada cada 5 s, `refreshInterval`), registra

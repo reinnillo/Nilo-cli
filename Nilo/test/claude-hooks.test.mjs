@@ -1,18 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { NEXT_TIME_BUDGET_MS, NILO_RULE, syncAgentIntegration } from "#agents/hooks";
+import { NEXT_TIME_BUDGET_MS, NILO_RULE, NILO_RULES, statuslineCommand, syncAgentIntegration } from "#agents/hooks";
 import { REMOTE_SHELL_DENY } from "#autonomy/machine";
 import { claimWorkItem } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { safeSessionName } from "#core/session-key";
+import { handlerOf } from "./support/hook-entry.mjs";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-hooks-"));
@@ -43,19 +45,19 @@ test("el sync registra los cuatro eventos con la forma que el esquema exige", as
   const settings = await settingsOf(data.root);
   // Los eventos viven bajo la clave `hooks` de la configuración, no en la raíz.
   for (const event of ["SessionStart", "UserPromptSubmit", "PreCompact"]) {
-    const context = settings.hooks[event].filter((entry) => /claude-context-hook\.mjs/.test(entry.hooks[0].command));
+    const context = settings.hooks[event].filter((entry) => /claude-context-hook\.mjs/.test(handlerOf(entry.hooks[0])));
     assert.equal(context.length, 1);
     assert.equal(context[0].hooks[0].type, "command");
   }
   // La autonomía (A2; sin relevo desde 15.0.0) escucha la presencia y el fin de cada turno.
   for (const event of ["UserPromptSubmit", "Stop"]) {
-    assert.equal(settings.hooks[event].filter((entry) => /claude-autonomy-hook\.mjs/.test(entry.hooks[0].command)).length, 1);
+    assert.equal(settings.hooks[event].filter((entry) => /claude-autonomy-hook\.mjs/.test(handlerOf(entry.hooks[0]))).length, 1);
   }
-  assert.equal(settings.hooks.SessionStart.some((entry) => /claude-(?:relay|autonomy)-hook\.mjs/.test(entry.hooks[0].command)), false);
+  assert.equal(settings.hooks.SessionStart.some((entry) => /claude-(?:relay|autonomy)-hook\.mjs/.test(handlerOf(entry.hooks[0]))), false);
   // El gate de escritura sólo se aplica a las herramientas que escriben.
   const [gate] = settings.hooks.PreToolUse;
   assert.equal(gate.matcher, "Edit|Write|NotebookEdit");
-  assert.match(gate.hooks[0].command, /claude-write-gate\.mjs/);
+  assert.match(handlerOf(gate.hooks[0]), /claude-write-gate\.mjs/);
 
   // La ruta al CLI se fija en el sync: `nilo` en PATH es un shim .cmd en Windows
   // y spawn sin shell no lo ejecuta.
@@ -81,8 +83,8 @@ test("el sync conserva los hooks ajenos y es idempotente", async (t) => {
   const settings = await settingsOf(data.root);
   assert.equal(settings.theme, "dark");
   assert.equal(settings.hooks.SessionStart.length, 4, "el ajeno, el de sesión, el de contexto y el de subagentes");
-  assert.equal(settings.hooks.SessionStart[0].hooks[0].command, "echo mio");
-  assert.equal(settings.hooks.SessionStart.filter((entry) => entry.hooks[0].command.includes("claude-context")).length, 1);
+  assert.equal(handlerOf(settings.hooks.SessionStart[0].hooks[0]), "echo mio");
+  assert.equal(settings.hooks.SessionStart.filter((entry) => handlerOf(entry.hooks[0]).includes("claude-context")).length, 1);
 });
 
 // La prueba que importa: el handler ejecutado como lo ejecuta Claude —JSON por
@@ -272,8 +274,9 @@ test("el sync autoriza todos los comandos de Nilo con una sola regla", async (t)
   const data = await fixture("permisos"); t.after(data.cleanup);
   const applied = await syncAgentIntegration({ project: data.root, apply: true });
   const allow = (await settingsOf(data.root)).permissions.allow;
-  assert.deepEqual(allow.filter((rule) => rule.startsWith("Bash(nilo")), [NILO_RULE]);
-  assert.deepEqual(applied.permissions, { rule: NILO_RULE, deny: [...REMOTE_SHELL_DENY] });
+  // Una regla por herramienta de shell (1.3.0): en Windows sin Git Bash los comandos van por PowerShell.
+  assert.deepEqual(allow.filter((rule) => /^(Bash|PowerShell)\(nilo/.test(rule)), ["Bash(nilo:*)", "PowerShell(nilo *)"]);
+  assert.deepEqual(applied.permissions, { rule: NILO_RULE, rules: [...NILO_RULES], deny: [...REMOTE_SHELL_DENY] });
   // Ninguna sesión trabaja sobre otra máquina por ssh (X1, 22.0.0).
   assert.deepEqual((await settingsOf(data.root)).permissions.deny, [...REMOTE_SHELL_DENY]);
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
@@ -297,7 +300,7 @@ test("el sync conserva los permisos ajenos, quita las reglas por comando anterio
   await syncAgentIntegration({ project: data.root, apply: true });
   const repetido = await syncAgentIntegration({ project: data.root, apply: true });
   const allow = (await settingsOf(data.root)).permissions.allow;
-  assert.deepEqual(allow, ["Bash(git status)", NILO_RULE]);
+  assert.deepEqual(allow, ["Bash(git status)", ...NILO_RULES]);
   assert.deepEqual((await settingsOf(data.root)).permissions.deny, ["Bash(rm:*)", ...REMOTE_SHELL_DENY], "lo ajeno se conserva y las de Nilo no se duplican");
   assert.equal(repetido.status, "configured");
 });
@@ -382,10 +385,10 @@ test("cuando un subagente devuelve, el hook reinyecta lo que cambió en la sesi�
   const data = await fixture("subagente"); t.after(data.cleanup);
   await syncAgentIntegration({ project: data.root, apply: true });
   const settings = await settingsOf(data.root);
-  const [agente] = settings.hooks.PostToolUse.filter((entry) => /claude-context-hook\.mjs/.test(entry.hooks[0].command));
+  const [agente] = settings.hooks.PostToolUse.filter((entry) => /claude-context-hook\.mjs/.test(handlerOf(entry.hooks[0])));
   assert.equal(agente.matcher, "Agent|Task");
   assert.ok(agente.hooks[0].timeout * 1000 > NEXT_TIME_BUDGET_MS, "Claude Code no corta el hook antes de que venza el presupuesto de next");
-  assert.equal(settings.hooks.SubagentStop.filter((entry) => /claude-context-hook\.mjs/.test(entry.hooks[0].command)).length, 0,
+  assert.equal(settings.hooks.SubagentStop.filter((entry) => /claude-context-hook\.mjs/.test(handlerOf(entry.hooks[0]))).length, 0,
     "el contexto de SubagentStop continuaría al subagente, no llega al orchestrator");
 
   const hook = await hookRunner(data.root);
@@ -495,7 +498,7 @@ test("el sync quita el hook del índice y el servidor MCP que dejaron versiones 
   const local = await settingsOf(data.root);
   assert.deepEqual(local.enabledMcpjsonServers, ["otro"]);
   assert.ok(!JSON.stringify(local.hooks).includes("claude-index-hook"));
-  assert.ok(local.hooks.PostToolUse.some((entry) => entry.hooks[0].command === "echo mio"), "el hook del propietario se queda");
+  assert.ok(local.hooks.PostToolUse.some((entry) => handlerOf(entry.hooks[0]) === "echo mio"), "el hook del propietario se queda");
   assert.deepEqual(JSON.parse(await readFile(join(data.root, ".mcp.json"), "utf8")), { mcpServers: { otro: { command: "otro" } } });
 
   // Un .mcp.json que sólo tenía el servidor de Nilo desaparece.
@@ -527,7 +530,7 @@ test("el sync escribe la integración en settings.local.json y saca las entradas
   assert.match(local.statusLine.command, /claude-statusline\.mjs/);
   assert.equal(local.enabledMcpjsonServers, undefined, "Nilo no registra servidor MCP desde 17.0.0");
   assert.equal(local.env.NILO_AGENT, "1");
-  assert.deepEqual(local.permissions.allow, [NILO_RULE], "la regla por comando que dejó la versión anterior no se arrastra");
+  assert.deepEqual(local.permissions.allow, [...NILO_RULES], "la regla por comando que dejó la versión anterior no se arrastra");
   await assert.rejects(() => readFile(join(data.root, ".mcp.json"), "utf8"), "sin servidor MCP no hay .mcp.json");
   assert.match(await readFile(join(data.root, ".gitignore"), "utf8"), /^\/\.claude\/settings\.local\.json$/m);
   const record = JSON.parse(await readFile(join(data.root, ".Nilo", "runtime", "agents", "integration.json"), "utf8"));
@@ -561,4 +564,40 @@ test("una statusline previa se guarda al reemplazarla y --remove la restaura con
   assert.deepEqual(await settingsOf(data.root), { statusLine: mine, enabledMcpjsonServers: ["otro"], permissions: { allow: ["Bash(ls)"] } });
   assert.deepEqual(JSON.parse(await readFile(join(data.root, ".mcp.json"), "utf8")), { mcpServers: { otro: { command: "otro" } } });
   await assert.rejects(() => readFile(join(data.root, ".Nilo", "runtime", "agents", "integration.json"), "utf8"));
+});
+
+// En Windows sin Git Bash, Claude Code corre los hooks y la statusline en PowerShell, y la shell de
+// los agentes es su herramienta PowerShell (1.3.0). La línea `"node.exe" "hook.mjs"` no es válida en
+// PowerShell: ningún hook de Nilo llegaba a correr y ninguna guarda veía los comandos.
+test("cada hook de Claude Code corre sin shell, cada guarda de shell ve Bash y PowerShell y la statusline vale en las dos shells", async (t) => {
+  const data = await fixture("shells"); t.after(data.cleanup);
+  await syncAgentIntegration({ project: data.root, apply: true });
+  const settings = await settingsOf(data.root);
+  const entries = Object.values(settings.hooks).flat();
+  assert.ok(entries.length > 5);
+  for (const entry of entries) {
+    for (const hook of entry.hooks) {
+      assert.equal(hook.command, process.execPath, `${handlerOf(hook)}: el ejecutable solo, sin comillas`);
+      assert.equal(hook.args.length, 1);
+      assert.ok(existsSync(hook.args[0]), hook.args[0]);
+    }
+    if (/\bBash\b/.test(entry.matcher ?? "")) assert.match(entry.matcher, /\bPowerShell\b/, `${entry.matcher} deja fuera la shell de Windows`);
+  }
+  const [context] = settings.hooks.SessionStart.filter((entry) => /claude-context-hook\.mjs/.test(handlerOf(entry.hooks[0])));
+  const direct = spawnSync(context.hooks[0].command, context.hooks[0].args, { cwd: data.root, input: "{}", encoding: "utf8", shell: false });
+  assert.equal(direct.error, undefined, "exec form: Claude Code lo lanza sin shell");
+  assert.equal(direct.status, 0, direct.stderr);
+
+  const statusline = join(data.root, ".Nilo", "hooks", "claude-statusline.mjs");
+  assert.equal(statuslineCommand(statusline, { platform: "win32", runtime: String.raw`C:\Program Files\nodejs\node.exe` }), `node '${statusline}'`);
+  assert.equal(statuslineCommand(statusline, { platform: "win32", runtime: String.raw`C:\nodejs\node.exe` }), `C:/nodejs/node.exe '${statusline}'`);
+  assert.equal(statuslineCommand(statusline, { platform: "linux", runtime: "/usr/bin/node" }), `"/usr/bin/node" "${statusline}"`);
+  if (process.platform === "win32" && spawnSync("powershell", ["-NoProfile", "-Command", "exit 0"]).status === 0) {
+    const powershell = (command) => spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", command], { cwd: data.root, input: "{}", encoding: "utf8" });
+    assert.notEqual(powershell(`"${process.execPath}" "${statusline}"`).status, 0, "la línea anterior no es válida en PowerShell");
+    const local = powershell(settings.statusLine.command);
+    assert.equal(local.status, 0, local.stderr);
+    const bash = [String.raw`C:\Program Files\Git\bin\bash.exe`].find((path) => existsSync(path));
+    if (bash) assert.equal(spawnSync(bash, ["-c", settings.statusLine.command], { cwd: data.root, input: "{}", encoding: "utf8" }).status, 0, "y en Git Bash");
+  }
 });

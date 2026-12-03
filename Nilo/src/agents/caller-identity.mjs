@@ -5,6 +5,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { listDelegations } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
 import { EXTERNAL_ENV, ROLE_AGENT_ENV, hookAgentId } from "#agents/roles";
+import { CLAUDE_SHELL_TOOLS } from "#agents/shell-tools";
 
 /**
  * Credenciales resueltas (S2, 14.0.0).
@@ -185,9 +186,10 @@ export async function completeCredentials({ project = ".", command, agentId = nu
   const known = await knownValues(root, { agentId, sessionId }, name, words);
   const filled = flags.filter((flag) => known[flag]);
   if (!filled.length) return null;
-  // Los valores se insertan sin comillas en Bash. No convertir datos persistidos
-  // en operadores ni expandirlos; si alguno no es una palabra segura, no reescribir.
-  if (filled.some((flag) => typeof known[flag] !== "string" || !/^[A-Za-z0-9._:@/-]+$/.test(known[flag]))) return null;
+  // Los valores se insertan sin comillas, en Bash o en PowerShell. No convertir datos persistidos
+  // en operadores ni expandirlos; si alguno no es una palabra segura en las dos (una `@` inicial
+  // es splatting en PowerShell), no reescribir.
+  if (filled.some((flag) => typeof known[flag] !== "string" || !/^[A-Za-z0-9._:/-][A-Za-z0-9._:@/-]*$/.test(known[flag]))) return null;
   let next = String(command);
   // De atrás hacia delante, para que las posiciones de lo que queda sigan valiendo.
   const replacements = [];
@@ -204,13 +206,13 @@ export async function completeCredentials({ project = ".", command, agentId = nu
 }
 
 /**
- * `nilo credentials:hook`: el PreToolUse de Bash. Si completa algo, devuelve el
+ * `nilo credentials:hook`: el PreToolUse de la shell (Bash o PowerShell). Si completa algo, devuelve el
  * comando entero en `updatedInput` (el proveedor reemplaza toda la entrada de la
  * herramienta). La autorización corresponde al host y sigue su flujo normal.
  * Si no completa nada, no dice nada.
  */
 export async function credentialsHook({ project = ".", input = {}, accepts, env = process.env }) {
-  if ((input.hook_event_name ?? "PreToolUse") !== "PreToolUse" || input.tool_name !== "Bash") return {};
+  if ((input.hook_event_name ?? "PreToolUse") !== "PreToolUse" || !CLAUDE_SHELL_TOOLS.includes(input.tool_name)) return {};
   const command = input.tool_input?.command;
   if (typeof command !== "string") return {};
   const completed = await completeCredentials({ project, command, agentId: hookAgentId(input, env), sessionId: input.session_id ?? null, accepts });

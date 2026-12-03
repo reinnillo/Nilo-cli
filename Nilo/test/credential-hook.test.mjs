@@ -11,6 +11,7 @@ import { completeCredentials, credentialsHook } from "#agents/caller-identity";
 import { bindClaim, claimWorkItem } from "#work/claims";
 import { acceptedFlags, usageEntries } from "#cli/cli";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { handlerOf } from "./support/hook-entry.mjs";
 
 /**
  * Credenciales resueltas (S2, 14.0.0): un PreToolUse sobre Bash completa
@@ -95,6 +96,9 @@ test("en la sesión principal completa el --session-id de delegation:add con la 
   const command = `nilo delegation:add --id ${UNIT} --role debugger --agent-id pl-2 --objective "Seguir con la unit"`;
   const output = await hook(data.root, command, { session_id: "S-CRED" });
   assert.equal(output.hookSpecificOutput.updatedInput.command, `${command} --session-id S-CRED`);
+  // En Windows sin Git Bash, Claude Code ejecuta los comandos con su herramienta PowerShell (1.3.0).
+  const powershell = await hook(data.root, command, { session_id: "S-CRED", tool_name: "PowerShell" });
+  assert.equal(powershell.hookSpecificOutput.updatedInput.command, `${command} --session-id S-CRED`, "la shell de Windows recibe lo mismo");
   assert.deepEqual(await hook(data.root, command, { session_id: "S-DESCONOCIDA" }), {}, "una sesión que Nilo no abrió no se inventa");
   assert.deepEqual(await hook(data.root, `nilo code:run:develop --id ${UNIT}`, { session_id: "S-CRED" }), {}, "sin agent_id no hay claim que leer");
 });
@@ -116,7 +120,7 @@ test("en la sesión principal completa el --session-id de cada comando de planif
 test("la integración instala el hook, que sólo arranca la CLI ante un comando de Nilo", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const local = JSON.parse(await readFile(join(data.root, ".claude", "settings.local.json"), "utf8"));
-  assert.ok(local.hooks.PreToolUse.some((entry) => entry.matcher === "Bash" && entry.hooks[0].command.includes("claude-credential-hook.mjs")));
+  assert.ok(local.hooks.PreToolUse.some((entry) => entry.matcher === "Bash|PowerShell" && handlerOf(entry.hooks[0]).includes("claude-credential-hook.mjs")));
   const run = (command) => execFileSync(process.execPath, [join(data.root, ".Nilo", "hooks", "claude-credential-hook.mjs")], { encoding: "utf8",
     input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", agent_id: "ag-claude-1", tool_input: { command } }) });
   assert.equal(run("git status"), "");

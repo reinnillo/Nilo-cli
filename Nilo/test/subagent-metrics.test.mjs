@@ -12,6 +12,7 @@ import { readSubagentMetrics, recordSubagentMetrics, subagentSessionTokens, summ
 import { usageLedgerPath } from "#runtime/usage-ledger";
 import { agentPaths } from "#agents/delegation-store";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { handlerOf } from "./support/hook-entry.mjs";
 
 /**
  * Métricas de subagentes (S1, 6.0.0): cada subagente deja al terminar una línea
@@ -64,7 +65,7 @@ test("un transcript de subagente da turnos, herramientas, tokens y contexto pico
 test("el hook SubagentStop registra la línea enlazada a la delegación de Nilo y nunca bloquea", async (t) => {
   const data = await fixture("hook"); t.after(data.cleanup);
   const settings = JSON.parse(await readFile(join(data.root, ".claude", "settings.local.json"), "utf8"));
-  assert.match(settings.hooks.SubagentStop[0].hooks[0].command, /claude-subagent-hook\.mjs/);
+  assert.match(handlerOf(settings.hooks.SubagentStop[0].hooks[0]), /claude-subagent-hook\.mjs/);
 
   await addAuthorizedWorkItem({ project: data.root, id: "UNIT-METRICAS", goal: "Unit para medir a sus subagentes", risk: "low",
     readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });

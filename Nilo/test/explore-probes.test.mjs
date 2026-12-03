@@ -138,7 +138,8 @@ test("--host se retiró: explore:probe lo rechaza nombrando la vía nueva y ning
 
 test("la sesión desatendida y la configuración local de cada proyecto llevan las reglas de denegación de ssh, scp y rsync (X1, 22.0.0)", async () => {
   for (const rule of REMOTE_SHELL_DENY) assert.ok(UNATTENDED_DENY.includes(rule), rule);
-  assert.deepEqual([...REMOTE_SHELL_DENY], ["Bash(ssh:*)", "Bash(scp:*)", "Bash(rsync:*)"]);
+  // En cada herramienta de shell (1.3.0): en Windows sin Git Bash, Claude Code usa PowerShell.
+  assert.deepEqual([...REMOTE_SHELL_DENY], ["Bash(ssh:*)", "PowerShell(ssh *)", "Bash(scp:*)", "PowerShell(scp *)", "Bash(rsync:*)", "PowerShell(rsync *)"]);
 });
 
 test("ninguna salida guarda un secreto en claro: el resumen y el extracto van redactados y el resto sólo deja su huella", async (t) => {

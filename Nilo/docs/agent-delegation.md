@@ -570,6 +570,7 @@ lo exige. Las credenciales del run no son un hook en Codex: salen de su entorno
 | Codex | subagentes por la superficie de colaboración | — | pendiente: sin evidencia de host real; la garantía no se afirma |
 | App de escritorio de Codex, macOS y Linux reales | — | — | pendiente |
 | Claude Code | hooks, write gate, credenciales y subagentes | `test/claude-hooks.test.mjs`, `test/credential-hook.test.mjs` y `test/codex-lifecycle.test.mjs` con los handlers generados | simulado |
+| Claude Code, Windows sin Git Bash | hooks en exec form lanzados sin shell; guardas de shell sobre la herramienta `PowerShell`; statusline bajo PowerShell y Git Bash | `test/claude-hooks.test.mjs` (los hooks y la statusline se ejecutan como los lanza el host) | simulado; el recorrido limpio de 1.3.0 mostró que la forma anterior no corría |
 
 Un proyecto consumidor que no puede usar Nilo lo investiga sin cambiar el
 código de Nilo. Si el ejecutor falla antes de iniciar el comando (por ejemplo,

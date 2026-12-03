@@ -111,6 +111,8 @@ test("K2: las rutas que escribe una herramienta salen de Edit/Write y de las cab
   assert.deepEqual(toolWrites("Edit", { file_path: "src/a.js" }), ["src/a.js"]);
   assert.deepEqual(toolWrites("Read", { file_path: "src/a.js" }), []);
   assert.equal(shellCommand("Bash", { command: "git status" }), "git status");
+  // La shell de Claude Code en Windows sin Git Bash (1.3.0): la guarda de Git la ve igual.
+  assert.equal(shellCommand("PowerShell", { command: "git push" }), "git push");
   assert.equal(shellCommand("Bash", { command: ["bash", "-lc", "git commit -m x"] }), "bash -lc git commit -m x");
   assert.equal(shellCommand("apply_patch", { command: patch }), null);
 });
@@ -282,7 +284,7 @@ test("RS1: en Codex el claim del subagente se liga a su agent_id por el PostTool
   const root = await proyecto(parent, "codex-claim");
   for (const provider of ["claude", "codex"]) {
     const entry = hooksFor(provider).find((hook) => hook.handler === "claim");
-    assert.deepEqual([entry?.event, entry?.matcher], ["PostToolUse", "Bash"], `${provider} instala el hook del claim`);
+    assert.deepEqual([entry?.event, entry?.matcher], ["PostToolUse", "Bash|PowerShell"], `${provider} instala el hook del claim`);
     assert.ok(providerGuarantees(provider).hook_installed.some((item) => item.guarantee === "claim"));
   }
   // El subagente de Codex: agent_id de su hilo y session_id del padre.

@@ -11,6 +11,7 @@ import { resolveProject } from "#core/paths";
 import { VERSION } from "#core/version";
 import { agentIntegrationStatus } from "#agents/hooks";
 import { nextAction } from "#work/next";
+import { handlerOf } from "./support/hook-entry.mjs";
 
 /**
  * Integración por defecto (I2, 6.0.0).
@@ -287,15 +288,15 @@ test("agents:integration instala los hooks y la configuración de Codex sin toca
     assert.deepEqual(hooks.hooks.PreToolUse[0], foreignHook, "el hook del propietario se conserva");
     // Sin límite de contexto (C1, 15.0.0); con la protección del run de un rol (K2, 22.8.0), una sola vez.
     assert.equal(hooks.hooks.PreToolUse.length, 2, `el hook del propietario y el de protección de Nilo (pase ${pass + 1})`);
-    assert.match(hooks.hooks.PreToolUse[1].hooks[0].command, /codex-tool-gate\.mjs/);
+    assert.match(handlerOf(hooks.hooks.PreToolUse[1].hooks[0]), /codex-tool-gate\.mjs/);
     assert.equal(hooks.hooks.PreToolUse[1].matcher, "apply_patch|Bash");
     // La autonomía (C2, 15.0.0: sin relevo) en presencia y fin de turno, una sola vez.
     for (const event of ["UserPromptSubmit", "Stop"]) {
-      const autonomy = hooks.hooks[event].filter((entry) => /codex-autonomy-hook\.mjs/.test(entry.hooks[0].command));
+      const autonomy = hooks.hooks[event].filter((entry) => /codex-autonomy-hook\.mjs/.test(handlerOf(entry.hooks[0])));
       assert.equal(autonomy.length, 1, `la autonomía en ${event} una sola vez`);
     }
     // Y la apertura de la sesión (S1, 14.0.0), también una sola vez, sola en SessionStart.
-    assert.equal(hooks.hooks.SessionStart.filter((entry) => /codex-session-hook\.mjs/.test(entry.hooks[0].command)).length, 1);
+    assert.equal(hooks.hooks.SessionStart.filter((entry) => /codex-session-hook\.mjs/.test(handlerOf(entry.hooks[0]))).length, 1);
     assert.equal(hooks.hooks.SessionStart.length, 1);
     const config = await readFile(configPath, "utf8");
     assert.equal((config.match(/^\[features\]$/gm) ?? []).length, 1, "un [features] propio recibe la clave dentro");
@@ -331,7 +332,7 @@ test("el hook de SessionStart de cada proveedor abre la sesión del orchestrator
   const { execFileSync } = await import("node:child_process");
   const local = JSON.parse(await readFile(join(data.root, ".claude", "settings.local.json"), "utf8"));
   const codex = JSON.parse(await readFile(join(data.root, ".codex", "hooks.json"), "utf8"));
-  const command = (entries, file) => entries.flatMap((entry) => entry.hooks).map((hook) => hook.command).find((value) => value.includes(file));
+  const command = (entries, file) => entries.flatMap((entry) => entry.hooks).map(handlerOf).find((value) => value.includes(file));
   const claudeHook = command(local.hooks.SessionStart, "claude-session-hook.mjs");
   const codexHook = command(codex.hooks.SessionStart, "codex-session-hook.mjs");
   assert.ok(claudeHook && codexHook, "los dos proveedores la abren al arrancar");

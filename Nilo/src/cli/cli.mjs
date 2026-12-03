@@ -119,7 +119,7 @@ Uso:
     gate que consulta el write_set al editar (deniega fuera con el comando que lo resuelve y deja al host decidir
     lo demas; nunca pregunta ni autoaprueba); la autonomia de la sesion (sigue sin el propietario mientras el trabajo avance); el indice
     comun de .Nilo/memory al iniciar agentes; la statusline que mide el contexto real; los comandos de
-    Nilo autorizados con una sola regla, Bash(nilo:*); y el env de los agentes. Todo va a
+    Nilo autorizados con una regla por shell, Bash(nilo:*) y PowerShell(nilo *); y el env de los agentes. Todo va a
     .claude/settings.local.json, que lleva rutas de esta maquina y no se comparte; de .claude/settings.json se
     quitan las entradas de Nilo y se conserva lo ajeno, y de .mcp.json el servidor nilo de antes de 17.0.0. Una
     statusline previa se guarda y --remove la restaura; la ruta de memoria que escribio Nilo se retira al actualizar.

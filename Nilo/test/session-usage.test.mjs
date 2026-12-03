@@ -8,6 +8,7 @@ import { syncAgentIntegration } from "#agents/hooks";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { recordSessionUsage } from "#runtime/session-usage";
 import { readUsage } from "#runtime/usage-ledger";
+import { handlerOf } from "./support/hook-entry.mjs";
 
 /**
  * El consumo de la sesión principal (F1, 22.1.0): el hook Stop de cada
@@ -36,7 +37,7 @@ const response = (id, model, usage) => JSON.stringify({ type: "assistant", messa
 test("Claude: cada turno deja su medición con lo acumulado y la sesión cuenta una vez, con su último uso y su modelo", async (t) => {
   const root = await fixture(t);
   const settings = JSON.parse(await readFile(join(root, ".claude", "settings.local.json"), "utf8"));
-  assert.equal(settings.hooks.Stop.filter((entry) => /claude-usage-hook\.mjs/.test(entry.hooks[0].command)).length, 1, "el sync instala el hook en Stop");
+  assert.equal(settings.hooks.Stop.filter((entry) => /claude-usage-hook\.mjs/.test(handlerOf(entry.hooks[0]))).length, 1, "el sync instala el hook en Stop");
 
   const transcript = join(root, "sesion.jsonl");
   await writeFile(transcript, `${response("m1", "claude-opus-5-5", { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 100 })}\n`);
@@ -80,7 +81,7 @@ const rollout = (outputs) => [
 test("Codex: su Stop nombra el transcript de la sesión y su último token_count da lo acumulado, con el modelo del turno (F3)", async (t) => {
   const root = await fixture(t);
   const hooks = JSON.parse(await readFile(join(root, ".codex", "hooks.json"), "utf8"));
-  assert.equal(hooks.hooks.Stop.filter((entry) => /codex-usage-hook\.mjs/.test(entry.hooks[0].command)).length, 1, "el sync lo instala en el Stop de Codex");
+  assert.equal(hooks.hooks.Stop.filter((entry) => /codex-usage-hook\.mjs/.test(handlerOf(entry.hooks[0]))).length, 1, "el sync lo instala en el Stop de Codex");
   const transcript = join(root, "rollout.jsonl");
   await writeFile(transcript, rollout([3, 5]));
   // La entrada del esquema stop.command.input de Codex 0.159.0.

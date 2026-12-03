@@ -15,7 +15,9 @@ test("la preparación de escritorio ejecuta init con Node y registra ese ejecuta
   assert.equal(preview.root, root);
   await worker.request("confirm");
   const settings = JSON.parse(await readFile(join(root, ".claude", "settings.local.json"), "utf8"));
-  assert.ok(settings.statusLine.command.includes(process.execPath), settings.statusLine.command);
+  // Los hooks corren con el Node que ejecutó init, en exec form (1.3.0), nunca con el ejecutable de la app.
+  const hooks = Object.values(settings.hooks).flat().flatMap((entry) => entry.hooks);
+  assert.ok(hooks.length && hooks.every((hook) => hook.command === process.execPath), JSON.stringify(hooks[0]));
   assert.ok(!settings.statusLine.command.toLowerCase().includes("electron.exe"));
   const integration = JSON.parse(await readFile(join(root, ".Nilo", "runtime", "agents", "integration.json"), "utf8"));
   assert.equal(integration.cli, join(packageRoot, "bin", "nilo.mjs"));

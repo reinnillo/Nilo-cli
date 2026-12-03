@@ -12,6 +12,7 @@ import { nativeProfilePath, nativeProfilesPlan, removeNativeProfiles, syncNative
 import { MEMORY_DIRECTORY, MEMORY_INDEX } from "#knowledge/memory";
 import { projectModelProfile } from "#agents/model-profile";
 import { REMOTE_SHELL_DENY } from "#autonomy/machine";
+import { SHELL_MATCHER, shellRules } from "#agents/shell-tools";
 
 
 /**
@@ -64,13 +65,14 @@ const HOOKS = Object.freeze([
   // de Git, con la política de `#agents/tool-policy`. Su PreToolUse sólo deniega, con motivo.
   { event: "PreToolUse", handler: "codexTool", matcher: "apply_patch|Bash", providers: CODEX },
   // Credenciales resueltas (S2, 14.0.0): completa las de un comando de Nilo desde el claim del agent_id.
-  { event: "PreToolUse", handler: "credentials", matcher: "Bash", providers: CLAUDE },
+  // La shell es Bash o, en Windows sin Git Bash, PowerShell (1.3.0): cada guarda ve las dos.
+  { event: "PreToolUse", handler: "credentials", matcher: SHELL_MATCHER, providers: CLAUDE },
   // Identidad Git (G3): antes de git commit, git push y gh.
-  { event: "PreToolUse", handler: "git", matcher: "Bash", providers: CLAUDE },
+  { event: "PreToolUse", handler: "git", matcher: SHELL_MATCHER, providers: CLAUDE },
   // Reservas (9.0.0): el claim que un subagente toma con `nilo claim` se liga a su agent_id. En los dos hosts
   // (RS1, 1.3.0): el gate de Codex (K2) exige el vínculo, y sin este hook un subagente nativo de Codex no
   // podía escribir en su propia reserva.
-  { event: "PostToolUse", handler: "claim", matcher: "Bash", providers: BOTH },
+  { event: "PostToolUse", handler: "claim", matcher: SHELL_MATCHER, providers: BOTH },
   // Cuando un subagente devuelve (S2, 9.0.0): el estado que cambió mientras trabajaba
   // llega al orchestrator a mitad del turno. Es el único evento que inyecta en la
   // sesión padre al volver un subagente: el contexto de SubagentStop va al subagente.
@@ -196,11 +198,13 @@ export const HANDLERS = Object.freeze({
  * que no hay lista que se desincronice.
  */
 export const NILO_RULE = "Bash(nilo:*)";
+/** La misma regla en cada herramienta de shell (1.3.0): en Windows sin Git Bash los comandos van por PowerShell. */
+export const NILO_RULES = Object.freeze(shellRules("nilo"));
 
 /** Las reglas por comando que escribieron versiones anteriores: eran de Nilo y la regla única las sustituye. */
 const LEGACY_COMMAND_RULE = /^Bash\(nilo [a-z0-9:_-]+?(?::\*)?\)$/;
 
-const isNiloRule = (rule) => rule === NILO_RULE || LEGACY_COMMAND_RULE.test(rule);
+const isNiloRule = (rule) => NILO_RULES.includes(rule) || LEGACY_COMMAND_RULE.test(rule);
 
 /** Bloqueos seguidos del hook Stop que Claude Code admite en un proyecto de Nilo. */
 export const STOP_HOOK_BLOCK_CAP = 40;
@@ -211,7 +215,8 @@ export function cliEntry() {
 
 /** Sólo las entradas que Nilo se atribuye; el resto de la configuración es ajeno. */
 function isNiloHook(entry) {
-  return (entry?.hooks ?? []).some((hook) => typeof hook?.command === "string" && MARKER.test(hook.command));
+  return (entry?.hooks ?? []).some((hook) => [hook?.command, ...(Array.isArray(hook?.args) ? hook.args : [])]
+    .some((part) => typeof part === "string" && MARKER.test(part)));
 }
 
 const STATUSLINE_MARKER = /[\\/]hooks[\\/]claude-statusline\.mjs/i;
@@ -359,11 +364,30 @@ export function seededIntegrationRecord(record, { local, codexConfig, root, mode
 const powershellLiteral = (value) => `'${value.replaceAll("'", "''")}'`;
 const posixLiteral = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 
+/**
+ * Un hook en la forma de su proveedor. Claude Code (1.3.0): exec form, el Node y el
+ * handler como argumentos sin shell de por medio. En Windows sin Git Bash, Claude Code
+ * corre los hooks en PowerShell, que no acepta `"node.exe" "hook.mjs"`; sin shell no
+ * hay sintaxis que dependa de cuál haya. Codex no tiene exec form: una línea POSIX y su
+ * variante de PowerShell.
+ */
 function hookEntry(handlerPath, matcher, timeout = 15, provider = "claude", runtime = process.execPath) {
-  const command = provider === "codex" ? `${posixLiteral(runtime)} ${posixLiteral(handlerPath)}` : `"${runtime}" "${handlerPath}"`;
-  const entry = { hooks: [{ type: "command", command,
-    ...(provider === "codex" ? { commandWindows: `& ${powershellLiteral(runtime)} ${powershellLiteral(handlerPath)}` } : {}), timeout }] };
-  return matcher ? { matcher, ...entry } : entry;
+  const hook = provider === "codex"
+    ? { type: "command", command: `${posixLiteral(runtime)} ${posixLiteral(handlerPath)}`, commandWindows: `& ${powershellLiteral(runtime)} ${powershellLiteral(handlerPath)}`, timeout }
+    : { type: "command", command: runtime, args: [handlerPath], timeout };
+  return matcher ? { matcher, hooks: [hook] } : { hooks: [hook] };
+}
+
+/**
+ * La statusline no admite exec form y Claude Code la corre en Git Bash o, sin él, en
+ * PowerShell: en Windows la línea tiene que valer en las dos. Un ejecutable sin comillas
+ * con barras normales y la ruta entre comillas simples lo hacen; si la ruta del Node
+ * lleva espacios (la de su instalador), el `node` del PATH, que ese instalador añade.
+ */
+export function statuslineCommand(file, { platform = process.platform, runtime = process.execPath } = {}) {
+  if (platform !== "win32") return `"${runtime}" "${file}"`;
+  const bare = /^[A-Za-z]:[\\/][\w\\/.-]*$/.test(runtime) ? runtime.replaceAll("\\", "/") : "node";
+  return `${bare} ${file.includes("'") ? `"${file}"` : `'${file}'`}`;
 }
 
 function matchingHookSlots(document, event, expected) {
@@ -371,7 +395,8 @@ function matchingHookSlots(document, event, expected) {
   if (!Array.isArray(entries)) return [];
   return entries.flatMap((entry, i) => entry?.matcher !== expected.matcher || !Array.isArray(entry.hooks) ? []
     : entry.hooks.flatMap((hook, j) => hook?.type === expected.hooks[0].type && hook.timeout === expected.hooks[0].timeout
-      && hook.command === expected.hooks[0].command && hook.commandWindows === expected.hooks[0].commandWindows ? [{ entry: i, hook: j }] : []));
+      && hook.command === expected.hooks[0].command && hook.commandWindows === expected.hooks[0].commandWindows
+      && JSON.stringify(hook.args) === JSON.stringify(expected.hooks[0].args) ? [{ entry: i, hook: j }] : []));
 }
 
 /** Los hooks del documento sin los de Nilo; los eventos que se quedan vacíos desaparecen. */
@@ -586,6 +611,11 @@ export async function agentIntegrationStatus(project = ".") {
     const present = matchingHookSlots(codexHooks, event, expected).length > 0;
     if (!present) return { status: "stale", detail: `el hook ${event} de Codex falta o tiene un comando desactualizado`, command: fix };
   }
+  // Los de Claude Code igual (1.3.0): uno escrito como línea de shell no corre en PowerShell.
+  for (const { event, handler, matcher } of hooksFor("claude")) {
+    const expected = hookEntry(join(paths.hooks, HANDLERS[handler].file), matcher, HANDLERS[handler].timeout, "claude", record.runtime);
+    if (!matchingHookSlots(local, event, expected).length) return { status: "stale", detail: `el hook ${event} de Claude Code falta o tiene un comando desactualizado`, command: fix };
+  }
   if (record.version !== VERSION) {
     return { status: "stale", detail: `la integración la escribió Nilo ${record.version}; el CLI es ${VERSION}`, command: fix };
   }
@@ -668,10 +698,10 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   const replaced = (keys) => keys.some((key) => previousSettings.claude[key] !== undefined);
   const next = withClaudeValues({ ...base, hooks,
     // Ninguna sesión trabaja sobre otra máquina por ssh (X1, 22.0.0); los subagentes heredan estas reglas.
-    permissions: { ...(base.permissions ?? {}), allow: [...preservedAllow, NILO_RULE], deny: [...(base.permissions?.deny ?? []), ...REMOTE_SHELL_DENY] },
+    permissions: { ...(base.permissions ?? {}), allow: [...preservedAllow, ...NILO_RULES], deny: [...(base.permissions?.deny ?? []), ...REMOTE_SHELL_DENY] },
     // refreshInterval (s): la línea sigue a los subagentes en background mientras la
     // sesión principal espera; sin él sólo se repinta con cada evento.
-    statusLine: { type: "command", command: `"${process.execPath}" "${handlers.statusline.path}"`, padding: 0, refreshInterval: STATUSLINE_REFRESH_SECONDS } }, claudeApplied.values);
+    statusLine: { type: "command", command: statuslineCommand(handlers.statusline.path), padding: 0, refreshInterval: STATUSLINE_REFRESH_SECONDS } }, claudeApplied.values);
   const cleanedShared = shared ? withoutLegacySharedEntries(shared) : null;
   const mcp = mcpWithoutNilo(await readOptional(paths.mcp));
   const profiles = await syncNativeProfiles(root);
@@ -686,7 +716,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     // Nunca autoaprueba (C4, 21.0.0): lo que no deniega lo decide el host.
     write_gate: "deny-with-remedy|host-decides; deny-owner-profile",
     // Ningún comando de Nilo pide permiso; lo que es del propietario va al Human-Gate.
-    permissions: { rule: NILO_RULE, deny: [...REMOTE_SHELL_DENY] },
+    permissions: { rule: NILO_RULE, rules: [...NILO_RULES], deny: [...REMOTE_SHELL_DENY] },
     preserved_hooks: Object.fromEntries(events.map(({ event }) => [event, (base.hooks?.[event] ?? []).length])),
     statusline: { replaced: Boolean(previous), restore: "nilo agents:integration --remove --apply" },
     session: { ...sessionModelSettings(modelProfile), profile: modelProfile.profile, replaced: replaced(Object.keys(sessionModelSettings(modelProfile))) },
