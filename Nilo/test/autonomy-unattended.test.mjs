@@ -160,7 +160,7 @@ test("escribir no interrumpe a la desatendida ni la deja de empujar; el chat no 
   await sessionHook({ project: data.root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "S-auto" }, env: unattendedEnv });
   assert.deepEqual([(await liveLeases(data.root)).fixture.holder, (await liveLeases(data.root)).fixture.unattended], ["S-auto", session.session_id],
     "la desatendida toma su initiative al abrirse");
-  const running = superviseUnattended({ project: data.root, sessionId: session.session_id, env: { ...data.env, FAKE_CLI_SLEEP_MS: "20000" }, beatMs: 100 });
+  const running = superviseUnattended({ project: data.root, sessionId: session.session_id, env: { ...data.env, FAKE_CLI_SLEEP_MS: "300000" }, beatMs: 100 });
   await sessionHook({ project: data.root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "S-owner" }, env: data.env });
   await autonomyHook({ project: data.root, input: { hook_event_name: "UserPromptSubmit", session_id: "S-owner" }, env: data.env });
   assert.equal((await liveLeases(data.root)).fixture.holder, "S-auto", "escribir no le quita su initiative");
