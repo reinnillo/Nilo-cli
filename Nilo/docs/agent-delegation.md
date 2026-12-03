@@ -540,7 +540,7 @@ versión. «no soportado» dice que la garantía no existe en ese proveedor.
 | `autonomy` | hook | hook |
 | `subagent` | hook | no soportado |
 | `usage` | hook | hook |
-| `claim` | hook | no soportado |
+| `claim` | hook | hook |
 | `credentials` | hook | no soportado |
 | `write` | hook | hook |
 | `git` | hook | hook |
@@ -549,12 +549,14 @@ Los eventos de Codex se contrastaron con el binario de Codex CLI 0.159.0
 (Windows): `SessionStart`, `UserPromptSubmit`, `PreToolUse`,
 `PermissionRequest`, `PostToolUse`, `PreCompact`, `PostCompact`,
 `SubagentStart`, `SubagentStop`, `Stop`, `SessionEnd` e `Interrupt`. Nilo usa
-`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `Stop` y `SessionEnd`; los
+`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop` y `SessionEnd`; los
 demás existen en el host y Nilo no los instala, así que no se le atribuyen. El
 `PreToolUse` de Codex (`apply_patch|Bash`) es la protección del run de un rol
 (22.8.0): gate de escritura y guarda de Git con la misma política que Claude;
-sólo deniega, con motivo. El claim y las credenciales del run no son un hook en
-Codex: salen de su entorno (`NILO_EXTERNAL_RUN`, `NILO_ROLE_AGENT`).
+sólo deniega, con motivo. Desde 1.3.0 el `PostToolUse` de Bash liga el claim
+que toma un subagente nativo de Codex a su `agent_id`, como en Claude: el gate
+lo exige. Las credenciales del run no son un hook en Codex: salen de su entorno
+(`NILO_EXTERNAL_RUN`, `NILO_ROLE_AGENT`).
 
 ### Evidencia
 
