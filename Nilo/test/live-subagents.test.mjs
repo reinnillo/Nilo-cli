@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { allLiveSubagents, liveSubagents, subagentRole, trackSubagent } from "#runtime/live-subagents";
+import { handlerOf } from "./support/hook-entry.mjs";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-vivos-"));
@@ -81,7 +82,7 @@ test("la integración registra SubagentStart, SubagentStop y SessionStart en el 
   const data = await fixture("hook"); t.after(data.cleanup);
   const settings = JSON.parse(await readFile(join(data.root, ".claude", "settings.local.json"), "utf8"));
   for (const name of ["SubagentStart", "SubagentStop", "SessionStart"]) {
-    assert.ok(settings.hooks[name].some((entry) => entry.hooks.some((hook) => /claude-subagent-hook\.mjs/.test(hook.command))), name);
+    assert.ok(settings.hooks[name].some((entry) => entry.hooks.some((hook) => /claude-subagent-hook\.mjs/.test(handlerOf(hook)))), name);
   }
   const started = await runHook(data.root, { hook_event_name: "SubagentStart", cwd: data.root, session_id: SESSION, agent_id: "a-hook", agent_type: "nilo-planner" });
   assert.equal(started.error, null);
