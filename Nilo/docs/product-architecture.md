@@ -192,7 +192,9 @@ orchestrator sí toma claims para lo que trabaja él: una unit que tiene asignad
 `code:block:accept`. Es asignable, pero no se delega.
 
 Un claim vive lo que vive el subagente que lo tomó. Al tomarlo, el hook
-PostToolUse de `nilo claim` lo liga al `agent_id` del subagente (`claim:hook`), y
+PostToolUse de `nilo claim` lo liga al `agent_id` del subagente (`claim:hook`; en
+Claude y, desde 1.3.0, en Codex, cuyo gate de escritura exige el vínculo: la
+salida de su shell se lee como texto o como objeto con `output`), y
 SubagentStop suelta los claims ligados a quien termina: su unit vuelve a su estado
 anterior y la reserva sigue viva si la unit entregó, o se apaga si no, con sus
 extensiones. El TTL de 4 h es sólo una red para quien muere sin que el hook lo

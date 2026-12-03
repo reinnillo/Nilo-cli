@@ -273,3 +273,38 @@ test("K4: external:run --write ligado a una unit de código se niega y lleva al 
       (error) => !/EXTERNAL-RUN-NOT-FOR-CODE/.test(error.message), JSON.stringify(extra));
   }
 });
+
+// RS1 (1.3.0): el subagente nativo de Codex liga su claim por el mismo hook que en Claude, y escribe en su reserva.
+test("RS1: en Codex el claim del subagente se liga a su agent_id por el PostToolUse y el gate le deja escribir en su reserva; a otro, no", async (t) => {
+  const { claimWorkItem, claimHook, listClaims, releaseClaim } = await import("#work/claims");
+  const parent = await mkdtemp(join(tmpdir(), "nilo-codex-claim-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "codex-claim");
+  for (const provider of ["claude", "codex"]) {
+    const entry = hooksFor(provider).find((hook) => hook.handler === "claim");
+    assert.deepEqual([entry?.event, entry?.matcher], ["PostToolUse", "Bash"], `${provider} instala el hook del claim`);
+    assert.ok(providerGuarantees(provider).hook_installed.some((item) => item.guarantee === "claim"));
+  }
+  // El subagente de Codex: agent_id de su hilo y session_id del padre.
+  const thread = "019a-hilo-subagente";
+  const patch = { hook_event_name: "PreToolUse", session_id: "S-padre", agent_id: thread, tool_name: "apply_patch",
+    tool_input: { command: "*** Begin Patch\n*** Add File: src/nuevo.mjs\n+x\n*** End Patch" } };
+  const claim = await claimWorkItem({ project: root, id: UNIT, owner: "ui-ux-codex", role: "developer", ttlSeconds: 900 });
+  // Sin vínculo (lo que pasaba): su propia reserva se le niega.
+  assert.equal((await toolDecision(root, patch, { env: {} })).decision, "deny");
+  await releaseClaim({ project: root, id: UNIT, claimId: claim.claim_id, owner: "ui-ux-codex" });
+  // La salida del shell de Codex, como texto con su cabecera o como objeto: cada forma sobre un claim nuevo.
+  const shapes = [(printed) => `Exit code: 0\nWall time: 0.4 seconds\nOutput:\n${printed}\n`, (printed) => ({ output: printed, exit_code: 0 })];
+  for (const shape of shapes) {
+    const fresh = await claimWorkItem({ project: root, id: UNIT, owner: "ui-ux-codex", role: "developer", ttlSeconds: 900 });
+    const tool_response = shape(JSON.stringify({ claim_id: fresh.claim_id, work_item_id: UNIT }));
+    await claimHook({ project: root, input: { hook_event_name: "PostToolUse", session_id: "S-padre", agent_id: thread, tool_name: "Bash",
+      tool_input: { command: `nilo claim --id ${UNIT} --owner ui-ux-codex --role developer` }, tool_response } });
+    const held = (await listClaims(root)).find((entry) => entry.claim_id === fresh.claim_id);
+    assert.equal(held.agent_id, thread, `ligado con la forma ${typeof tool_response}`);
+    assert.deepEqual(await toolDecision(root, patch, { env: {} }), { decision: "allow", notices: [] });
+    // Otro agente sigue sin poder escribir en esa reserva.
+    assert.equal((await toolDecision(root, { ...patch, agent_id: "019a-otro-hilo" }, { env: {} })).decision, "deny");
+    await releaseClaim({ project: root, id: UNIT, claimId: fresh.claim_id, owner: "ui-ux-codex" });
+  }
+});

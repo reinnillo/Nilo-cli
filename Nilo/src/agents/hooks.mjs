@@ -51,6 +51,7 @@ const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|in
  */
 const CLAUDE = Object.freeze(["claude"]);
 const CODEX = Object.freeze(["codex"]);
+const BOTH = Object.freeze(["claude", "codex"]);
 const HOOKS = Object.freeze([
   // La sesión del orchestrator (S1, 14.0.0): la abre el hook con su session_id, sin session:start.
   { event: "SessionStart", handler: "session", providers: CLAUDE },
@@ -66,8 +67,10 @@ const HOOKS = Object.freeze([
   { event: "PreToolUse", handler: "credentials", matcher: "Bash", providers: CLAUDE },
   // Identidad Git (G3): antes de git commit, git push y gh.
   { event: "PreToolUse", handler: "git", matcher: "Bash", providers: CLAUDE },
-  // Reservas (9.0.0): el claim que un subagente toma con `nilo claim` se liga a su agent_id.
-  { event: "PostToolUse", handler: "claim", matcher: "Bash", providers: CLAUDE },
+  // Reservas (9.0.0): el claim que un subagente toma con `nilo claim` se liga a su agent_id. En los dos hosts
+  // (RS1, 1.3.0): el gate de Codex (K2) exige el vínculo, y sin este hook un subagente nativo de Codex no
+  // podía escribir en su propia reserva.
+  { event: "PostToolUse", handler: "claim", matcher: "Bash", providers: BOTH },
   // Cuando un subagente devuelve (S2, 9.0.0): el estado que cambió mientras trabajaba
   // llega al orchestrator a mitad del turno. Es el único evento que inyecta en la
   // sesión padre al volver un subagente: el contexto de SubagentStop va al subagente.

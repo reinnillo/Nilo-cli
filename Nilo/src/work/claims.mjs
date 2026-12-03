@@ -469,13 +469,23 @@ const CLAIM_COMMAND = /(?:^|[\s"'/\\])nilo(?:\.mjs)?["']?\s+claim(?:\s|$)/;
  * claim con `nilo claim`, lo liga a su `agent_id`. Lo demás pasa sin tocar nada:
  * el orchestrator no trae `agent_id`, y un claim que falló no dejó `claim_id`.
  */
+/**
+ * La salida del comando de shell en la entrada de un PostToolUse, en la forma
+ * de cada host (RS1, 1.3.0): Claude la da como `{ stdout, stderr }`; Codex, como
+ * texto (con su cabecera de exit code) o como objeto con `output`. La única
+ * lectura de esa forma: lo que se busca en ella es el JSON que imprime `nilo claim`.
+ */
+function shellOutput(response) {
+  if (typeof response === "string") return response;
+  if (!response || typeof response !== "object") return "";
+  return ["stdout", "output", "aggregated_output", "formatted_output"].map((field) => response[field]).filter((value) => typeof value === "string").join("\n");
+}
+
 export async function claimHook({ project = ".", input = {}, env = process.env } = {}) {
   const command = String(input.tool_input?.command ?? "");
   const agentId = hookAgentId(input, env);
   if (input.hook_event_name !== "PostToolUse" || !agentId || !CLAIM_COMMAND.test(command)) return { bound: [] };
-  const response = input.tool_response;
-  const output = typeof response === "string" ? response : `${response?.stdout ?? ""}`;
-  const claimId = output.match(/"claim_id"\s*:\s*"([^"]+)"/)?.[1];
+  const claimId = shellOutput(input.tool_response).match(/"claim_id"\s*:\s*"([^"]+)"/)?.[1];
   if (!claimId) return { bound: [] };
   return bindClaim({ project, claimId, agentId });
 }
