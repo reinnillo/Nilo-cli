@@ -8,7 +8,7 @@ import { listHumanGates } from "#work/human-gate";
 import { autonomySettings, lastPresence, ownerPresence, readPresence, recordPresence, relayPaths, releaseLease, takeLease } from "#agents/relay-state";
 import { UNATTENDED_ENV, tokenWarnings } from "#autonomy/machine";
 import { autonomyReport } from "#autonomy/report";
-import { autonomyWindow } from "#autonomy/window";
+import { projectAutonomy, autonomyScope } from "#autonomy/activation";
 
 /**
  * Autonomía de la sesión (A2 y A3, 6.0.0): seguir sin el propietario y el parte
@@ -101,12 +101,12 @@ export async function evaluateTurnEnd({ root, input, env = process.env }) {
   if (!input.session_id || pendingWork(input)) return {};
   if (!(await autonomySettings(root)).enabled) return {};
   const unattended = env[UNATTENDED_ENV] || null;
-  // Una sesión desatendida no sigue fuera de su periodo de activación (W2, 21.6.0): termina y su supervisor la cierra.
-  if (unattended && !(await autonomyWindow({ env })).active) return {};
+  // Una sesión desatendida no sigue con la autonomía apagada: su supervisor la cierra.
+  if (unattended && !(await projectAutonomy(root, { env })).active) return {};
   // El fin de turno renueva el lease (W3); una desatendida que ya no lo tiene, o con el propietario presente, le cede el mando.
   const lease = await takeLease(root, input.session_id, { unattended });
   if (unattended && (!lease.held || (await ownerPresence(root)).present)) return {};
-  const payload = await nextAction({ project: root, sessionId: input.session_id, transcriptPath: input.transcript_path });
+  const payload = await nextAction({ project: root, sessionId: input.session_id, transcriptPath: input.transcript_path, ...(unattended ? { scope: await autonomyScope(root, { env }) } : {}) });
   return executableStep(payload).ok ? continueSession(root, input, payload) : {};
 }
 
@@ -120,7 +120,7 @@ async function pendingHumanGate(root) {
  * `nilo report`, el parte de ausencia (A3): lo que pasó desde la última vez que
  * el propietario escribió, sacado del estado de Nilo y de git, no de ninguna
  * conversación. Desde 21.6.0, también los despertares, las sesiones
- * desatendidas y el periodo de activación.
+ * desatendidas y la lista autorizada.
  */
 export async function absenceReport({ project = ".", since = null } = {}) {
   const root = await resolveProject(project);
@@ -129,7 +129,7 @@ export async function absenceReport({ project = ".", since = null } = {}) {
   const payload = await nextAction({ project: root });
   const tokens = await tokenWarnings({ root });
   return { since: presence?.last_prompt_at ?? null, units: work.units, commits: work.commits, human_gate: await pendingHumanGate(root),
-    // Lo que hizo la autonomía mientras no estaba (A1, 21.6.0): el periodo, los despertares y cada sesión desatendida.
+    // Lo que hizo la autonomía mientras no estaba: la lista, los despertares y cada sesión desatendida.
     autonomy: await autonomyReport(root, presence?.last_prompt_at ?? null),
     ...(tokens.length ? { token_warnings: tokens.map(({ account, expires_at: expires, days_left: days, why }) => ({ account, expires_at: expires, days_left: days, why })) } : {}),
     next: payload.next ? { do: payload.next.do, command: payload.next.command } : null };

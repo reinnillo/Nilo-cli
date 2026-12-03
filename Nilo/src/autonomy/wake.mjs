@@ -2,7 +2,7 @@ import { containingProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { inspectionOf, machineEnvironment, machinePaths, parseAccount, readMachine, sameRoot, wakeSwitch } from "#autonomy/machine";
 import { INSPECT_MOTIVE, inspectionDue } from "#autonomy/inspection-schedule";
-import { autonomyWindow } from "#autonomy/window";
+import { completeIfFinished, projectAutonomy } from "#autonomy/activation";
 import { probeMachine } from "#autonomy/probe";
 import { newWakeId, wakeReason, writeWakeRecord } from "#autonomy/wake-records";
 import { projectIncidents, raiseIncidents, systemGh } from "#autonomy/incidents";
@@ -17,6 +17,7 @@ import { liveUnattended } from "#autonomy/unattended-store";
 import { wakeHub } from "#hub/commands";
 import { takeMailbox } from "#hub/shares";
 import { checkMemorySources, markMemoryReviewDispatch, prepareMemoryReview, recoverMemory } from "#knowledge/memory-maintenance";
+import { memoryTransactionPending } from "#knowledge/memory-transaction";
 
 /**
  * `nilo wake` (W1, 21.6.0): el tick que corre el timer del sistema. No llama a
@@ -24,7 +25,7 @@ import { checkMemorySources, markMemoryReviewDispatch, prepareMemoryReview, reco
  * desatendida pueda hacer y, si lo hay, la lanza. Termina en cada tick.
  *
  * Por qué no lanza se pregunta en orden, del más barato al más caro: el apagado
- * de administrador, el periodo de activación (M2), en una PC la inactividad y la
+ * de administrador, la activación por proyecto, en una PC la inactividad y la
  * corriente, y por proyecto quién tiene el mando, la presencia del propietario,
  * la pausa de su cuenta y lo ejecutable de `next`; sin nada ejecutable, la
  * inspección diaria si el propietario la encendió y venció (I3, 21.7.0). Cada tick deja un registro en
@@ -51,7 +52,7 @@ async function accountPause(machine, account, now) {
 const skip = (reason, why, extra = {}) => ({ outcome: "skipped", reason, why, ...extra });
 
 /** Lo que decide un proyecto en este tick, sin lanzar nada todavía. */
-async function decideProject(machine, project, { now }) {
+async function decideProject(machine, project, { now, scope }) {
   const base = { root: project.root, account: project.account };
   const root = await containingProject(project.root).catch(() => null);
   if (!root || !sameRoot(root, project.root)) return { ...base, ...skip("missing", `${project.root} ya no es un proyecto de Nilo: quítalo con nilo autonomy:uninstall --project ${project.root}`) };
@@ -65,18 +66,21 @@ async function decideProject(machine, project, { now }) {
   if (pause) return { ...base, ...skip("account-paused", `la cuenta ${project.account} está en pausa: ${pause.why}`, { pause: { reason: pause.reason, until: pause.until } }) };
   let payload;
   try {
-    payload = await nextAction({ project: root, maintenanceNow: now.getTime() });
+    // Recuperar una operación interrumpida restaura la memoria antes de leerla;
+    // no abre una sesión ni amplía las initiatives autorizadas.
+    if (await memoryTransactionPending(root)) await recoverMemory({ project: root });
+    payload = await nextAction({ project: root, maintenanceNow: now.getTime(), scope });
     if (payload.next?.maintenance === "memory" && payload.next.command === "nilo memory:recover") {
       await recoverMemory({ project: root });
-      payload = await nextAction({ project: root, maintenanceNow: now.getTime() });
+      payload = await nextAction({ project: root, maintenanceNow: now.getTime(), scope });
     }
     if (payload.next?.maintenance === "memory" && payload.next.command === "nilo memory:review:check") {
       await checkMemorySources({ project: root, now: () => now });
-      payload = await nextAction({ project: root, maintenanceNow: now.getTime() });
+      payload = await nextAction({ project: root, maintenanceNow: now.getTime(), scope });
     }
     if (payload.next?.maintenance === "memory" && payload.next.command === "nilo memory:review") {
       await prepareMemoryReview({ project: root, now: () => now });
-      payload = await nextAction({ project: root, maintenanceNow: now.getTime() });
+      payload = await nextAction({ project: root, maintenanceNow: now.getTime(), scope });
     }
   } catch (error) {
     return { ...base, outcome: "failed", reason: "next-failed", why: `next no respondió: ${error.message}` };
@@ -141,15 +145,24 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
   if (machine.invalid) return record("failed", "machine-invalid", machine.invalid);
   try {
     return await withLock(machinePaths(env).locks, "wake", async () => {
-      const window = await autonomyWindow({ env, now: at });
-      if (!window.active) return record("skipped", "inactive", window.why);
+      const states = await Promise.all(machine.projects.map((project) => projectAutonomy(project.root, { env })));
+      if (!states.some((state) => state.active)) return record("skipped", "inactive", "ningún proyecto tiene la autonomía encendida");
       const pc = await pcReason(machine, probe);
       if (pc) return record("skipped", pc.reason, pc.why);
       // El buzón del hub (S2, 22.0.0): los encargos para esta máquina se vuelven initiatives locales antes de decidir. Un fallo queda en el registro.
       const mailbox = await takeMail({ env, now: at }).catch((error) => ({ status: "failed", error: error.message }));
       const projects = [];
       for (const project of machine.projects) {
-        const decision = await decideProject(machine, project, { now: at });
+        const state = await projectAutonomy(project.root, { env });
+        if (!state.active) { projects.push({ root: project.root, account: project.account, ...skip("autonomy-off", state.why) }); continue; }
+        const root = await containingProject(project.root).catch(() => null);
+        if (!root || !sameRoot(root, project.root)) {
+          projects.push({ root: project.root, account: project.account, ...skip("missing", `${project.root} ya no es un proyecto de Nilo`) });
+          continue;
+        }
+        const finished = await completeIfFinished(project.root, { env, now: at });
+        if (finished.completed) { projects.push({ root: project.root, account: project.account, ...skip("autonomy-completed", finished.autonomy.why) }); continue; }
+        const decision = await decideProject(machine, project, { now: at, scope: state.initiatives });
         projects.push(decision.reason === "nothing-executable" ? await inspectionDecision(project, decision, { env, now: at }) : decision);
       }
       // Turno entre proyectos (P2): primero el trabajo de más prioridad, con la misma regla que next; a igual, el orden de registro.
@@ -181,7 +194,7 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
       }
       // Lo urgente abre un issue en el repo del proyecto (A2), salvo donde alguien tiene el mando y ya lo ve.
       for (const [index, entry] of projects.entries()) {
-        if (["missing", "owner-present", "lease"].includes(entry.reason)) continue;
+        if (["missing", "owner-present", "lease", "autonomy-off", "autonomy-completed"].includes(entry.reason)) continue;
         const incidents = await projectIncidents(entry.root, { ownerWaiting: entry.owner_waiting ?? null });
         if (incidents.length) projects[index] = { ...entry, incidents: await raiseIncidents(entry.root, incidents, { gh, now: at }) };
       }

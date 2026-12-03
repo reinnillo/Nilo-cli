@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { projectIdentity } from "#autonomy/identity";
 import { hubSync, readHubFile, writeHubFile } from "#hub/hub";
 import { initHub, joinHub } from "#hub/commands";
-import { deliverPart, readPartRecord, requestPath, shareInitiative } from "#hub/shares";
+import { deliverPart, readPartRecord, requestPath, shareInitiative, takeMailbox } from "#hub/shares";
 import { publishHub } from "#hub/commands";
 import { publishHubContract } from "#hub/contracts";
 import { hubReport } from "#hub/report";
@@ -13,7 +13,7 @@ import { dependencyStatus } from "#work/dependency-graph";
 import { recordProviderEnding } from "#agents/external-providers";
 import { execFileSync } from "node:child_process";
 import { installAutonomy } from "#autonomy/autonomy";
-import { machinePaths } from "#autonomy/machine";
+import { activateAutonomy } from "#autonomy/activation";
 import { runWake } from "#autonomy/wake";
 import { listWorkItems } from "#work/work-items";
 import { writeFile } from "node:fs/promises";
@@ -69,13 +69,11 @@ test("el coordinador deja en el hub el encargo de cada parte, con su autor; otra
 async function awake(data, env, root, account) {
   await asExistingInstallation(root);
   initRepository(root);
-  await installAutonomy({ prove: provenInstall, project: root, type: "server", account, env, platform: "linux", home: join(data.directory, "home"), run: () => ({ code: 0, stdout: "", stderr: "" }) });
-  await writeFile(machinePaths(env).window, JSON.stringify({ schema_version: "1.0.0", starts_at: "2026-11-22T00:00:00.000Z", ends_at: "2026-11-23T00:00:00.000Z",
-    zone: "UTC", set_by: "owner", set_at: "2026-11-22T00:00:00.000Z" }));
+  await installAutonomy({ prove: provenInstall, project: root, type: "server", account, env: { ...env, USER: "nilo-test" }, platform: "linux", home: join(data.directory, "home"), run: () => ({ code: 0, stdout: "", stderr: "" }) });
   const launches = [];
   const wake = () => runWake({ env, now: () => new Date("2026-11-22T12:00:00.000Z"), probe: () => ({ idle_minutes: 60, on_ac: true }),
     launch: async (request) => { launches.push(request); return { session_id: `unattended-${launches.length}` }; } });
-  return { launches, wake };
+  return { launches, wake, activate: (initiative) => activateAutonomy({ project: root, initiatives: [initiative], env }) };
 }
 
 test("de punta a punta: el wake de B toma el encargo, crea su initiative ligada y la trabaja con su propia cuenta; A nunca lanza nada para la parte de B (S2)", async (t) => {
@@ -83,10 +81,11 @@ test("de punta a punta: el wake de B toma el encargo, crea su initiative ligada 
   const a = await awake(data, data.a, data.projectA, "claude:cuenta-a");
   const b = await awake(data, data.b, data.projectB, "claude:cuenta-b");
   const shared = await data.share();
-
-  const tick = await b.wake();
-  assert.equal(tick.hub.mailbox.status, "synced", JSON.stringify(tick.hub));
-  assert.deepEqual(tick.hub.mailbox.taken.map((entry) => [entry.share, entry.initiative]), [[shared.share_id, "parte-inventario-equipos"]]);
+  const received = await takeMailbox({ env: data.b, now: new Date("2026-11-22T12:00:00.000Z") });
+  assert.deepEqual(received.taken.map((entry) => [entry.share, entry.initiative]), [[shared.share_id, "parte-inventario-equipos"]]);
+  await b.activate("parte-inventario-equipos");
+  await a.activate("inventario-equipos");
+  await b.wake();
   const record = await readPartRecord(data.projectB, shared.share_id);
   assert.deepEqual(record.origin, { hub: data.remote, share: shared.share_id, part: data.pidB });
   assert.equal(record.revision, 1);
@@ -140,6 +139,8 @@ test("la entrega: las units de A quedan listas sólo con la parte entregada, y m
   assert.notEqual(payload.active?.unit_id, waiting.id, "la unit que espera la parte no se elige");
 
   // B toma el encargo y trabaja: A lo ve.
+  await takeMailbox({ env: data.b, now: new Date("2026-11-22T12:00:00.000Z") });
+  await b.activate("parte-inventario-equipos");
   await b.wake();
   payload = await nextA();
   assert.equal(partOf(payload).state, "working");

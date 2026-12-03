@@ -2,40 +2,34 @@
 
 Nilo puede despertar solo, sin que nadie abra una sesión: un timer del sistema corre `nilo wake`, que decide sin
 gastar tokens si hay trabajo y, si lo hay, abre una **sesión desatendida** del orchestrator con la cuenta de IA de
-ese proyecto. Sólo trabaja en el horario del propietario, en una rama propia y sin publicar nada. El propietario no
+ese proyecto. Sólo trabaja las initiatives autorizadas, en una rama propia y sin publicar nada. El propietario no
 escribe comandos: Nilo se la propone, él responde, y después sólo mira el estado y la apaga.
 
 ## Lo que vive el propietario
 
 1. **Nilo se la propone.** En una máquina sin autonomía y con trabajo pendiente, `next` trae `autonomy_offer` una vez:
    lo que hace y lo que no, el tipo de máquina que detectó y la cuenta que usaría. La sesión se lo pregunta con su
-   herramienta de preguntas: sí o no, de qué hora a qué hora cada día, en qué zona horaria vive y si el tipo es
-   correcto.
-2. **Responde, y nada más.** Con un sí, la sesión corre `nilo autonomy:setup` y le cuenta el resumen: cuándo trabaja
-   en su hora y en la del servidor. Con un no, no se vuelve a proponer en ese proyecto; con «más tarde», a los 7
+   herramienta de preguntas: sí o no, qué initiatives y en qué orden, y si el tipo es correcto.
+2. **Responde, y nada más.** Con un sí, la sesión corre `nilo autonomy:setup` y le cuenta la lista autorizada.
+   Con un no, no se vuelve a proponer en ese proyecto; con «más tarde», a los 7
    días. Él no escribe ningún comando.
-3. **Después sólo mira y apaga.** `nilo autonomy:status` dice qué hace (el horario en su zona y en la de la
-   máquina, cada proyecto, la última sesión desatendida con su final, la prueba del timer). `nilo autonomy:off` la
-   apaga: el horario queda suspendido hasta que pida reactivarla, y entonces la sesión corre `nilo autonomy:on`.
+3. **Después sólo mira y apaga.** `nilo autonomy:status` muestra cada proyecto, su lista y la última sesión.
+   `nilo autonomy:off` apaga el proyecto; para reactivarlo se corre `nilo autonomy:on` con una lista nueva.
 
-## El horario
+## La lista autorizada
 
-- Un horario diario en la zona del propietario: `nilo autonomy:on --daily 01:00 09:00 --zone America/Panama`. La
-  máquina puede vivir en UTC: no hay que convertir ni reactivarlo cada noche. Uno que cruza la medianoche (de 22:00 a
-  07:00) es del día en que empieza. Una hora que un cambio de horario se salta se corre lo que dura el salto; una que
-  se repite cuenta una vez.
-- O una sola vez: `nilo autonomy:on 2026-11-22 22:00 2026-11-23 07:00 [--zone ZONA]`. Siempre con final: olvidar el
-  `off` no gasta el cupo.
-- La zona es la que se pasa, la del propietario guardada en la máquina (`owner_zone` en `NILO_HOME/machine.json`) o
-  la de la máquina, y la respuesta dice cuál tomó. Un `on` nuevo reemplaza al anterior y reactiva uno suspendido.
-- `off` cierra la ocurrencia en curso; la sesión desatendida termina en el siguiente latido de su supervisor.
+- `nilo autonomy:on --initiatives segunda,primera [--project PATH]` autoriza esas initiatives en ese orden.
+  Si una espera al propietario en el Human-Gate, pasa a la siguiente y vuelve cuando la respuesta llegue.
+- Al terminar toda la lista, la autonomía se apaga. `off` la apaga antes y termina la sesión en el siguiente latido.
+- Sin un final de hora, puede gastar el cupo disponible: cada sesión tiene el límite `max_session_minutes` y el cupo
+  agotado pausa la cuenta. El registro anterior se lee apagado y hay que encenderla con la lista.
 - Ni `on`, ni `off`, ni `setup` se ejecutan desde una sesión desatendida.
 - `NILO_WAKE_DISABLED=1` en el entorno del timer o en `NILO_HOME/autonomy.env` es el apagado de administrador: manda
   sobre todo lo demás.
 
 ## Para el agente: setup e install
 
-- `nilo autonomy:setup --daily HH:MM HH:MM --zone ZONA [--type server|pc] [--account PROVEEDOR:CUENTA]` hace todo lo
+- `nilo autonomy:setup --initiatives ID[,ID…] [--type server|pc] [--account PROVEEDOR:CUENTA]` hace todo lo
   de la máquina en un paso, idempotente:
   - el tipo, el dado o el detectado (Windows y macOS son `pc`; un Linux con batería o sesión gráfica es `pc`, si no
     `server`). Una `pc` sólo trabaja inactiva (15 minutos sin uso, `idle_minutes`) y enchufada;
@@ -43,8 +37,8 @@ escribe comandos: Nilo se la propone, él responde, y después sólo mira el est
     nada comprueba que su CLI se encuentra con el PATH de la terminal y, si la CLI lo dice sin gastar modelo, que
     tiene sesión; si no, se detiene;
   - el registro y el timer (`autonomy:install`), con su PATH, su linger y su prueba; si la prueba falla, se detiene
-    sin activar el horario;
-  - el horario, con la zona del propietario.
+    sin activar la autonomía;
+  - la lista ordenada de initiatives autorizadas.
 - `nilo autonomy:install --type server --account claude:cuenta-a --token-created 2026-11-20` es la pieza que `setup`
   compone, para casos avanzados (otra cuenta con su token, `--token-created` para avisar antes de que caduque). Escribe
   el timer del sistema: un timer de usuario de systemd con `Persistent=true` en Linux, una tarea del Programador de
@@ -69,14 +63,14 @@ escribe comandos: Nilo se la propone, él responde, y después sólo mira el est
   sólo lo lee al abrir la sesión de esa cuenta.
 - Con una API key (`ANTHROPIC_API_KEY` en ese fichero), `max_budget_usd` en el registro de la máquina pone un tope de
   gasto por sesión. Con suscripción el tope es el tiempo: Claude Code no expone el uso del plan a un proceso, así que
-  la reserva del propietario es el periodo que activa.
+  el límite es el tiempo de cada sesión y puede agotarse el cupo disponible.
 - `nilo doctor` y el parte avisan desde 30 días antes de que caduque el token.
 - Una sesión que termina por cupo agotado pausa esa cuenta hasta su reinicio; una con la sesión caída, hasta que el
   propietario la inicie o ponga un token nuevo. Mientras tanto nadie la relanza; otra cuenta de la máquina sigue.
 
 ## Qué decide `wake`
 
-En cada tick, del más barato al más caro: el apagado de administrador, el periodo activo, en una PC la inactividad y
+En cada tick, del más barato al más caro: el apagado de administrador, la lista activa, en una PC la inactividad y
 la corriente, y por proyecto quién tiene el mando (el lease de la sesión que lo tiene), la presencia del propietario,
 la pausa de la cuenta y si `next` tiene algo ejecutable sin el propietario. Entre proyectos, primero el trabajo de
 más prioridad (`nilo initiative:priority`, la misma regla que sigue `next`), y una sesión a la vez por cuenta. Sin
@@ -92,15 +86,15 @@ nada ejecutable, la inspección diaria (abajo). Cada tick queda registrado con s
 ## La inspección diaria
 
 Sin initiatives que trabajar, Nilo puede revisar el proyecto una vez al día: bugs, errores ocultos, builds rotos y
-fugas. **Está apagada por defecto**, también al instalar, y activar la autonomía no la enciende: el periodo dice
-cuándo puede trabajar lo desatendido, y la inspección es otra decisión, proyecto a proyecto.
+fugas. **Está apagada por defecto**, también al instalar, y activar la autonomía no la enciende: la inspección es otra
+decisión, proyecto a proyecto.
 
 - `nilo autonomy:inspect:on [--project PATH]` la enciende y `nilo autonomy:inspect:off` la apaga. Se guarda en el
-  registro de la máquina, que el agente no escribe; reinstalar conserva lo elegido. Si el periodo está cerrado, `on`
+  registro de la máquina, que el agente no escribe; reinstalar conserva lo elegido. Si la autonomía está apagada, `on`
   lo dice: no corre hasta `autonomy:on`. `autonomy:status` y el parte dicen en qué proyectos está encendida, la
   última y la próxima.
-- `wake` la lanza sin trabajo de initiatives, con el periodo activo y vencida: 24 horas después de la última. Sólo se
-  mira dentro del periodo, así que días con la máquina apagada o el periodo cerrado dan una sola al volver. El
+- `wake` la lanza sin trabajo ejecutable de initiatives, con la autonomía activa y vencida: 24 horas después de la última.
+  Días con la máquina apagada dan una sola al volver. El
   trabajo de initiatives va siempre antes. En el registro del despertar: `inspect-off`, `inspect-not-due` o
   `launched` con motivo `inspect`.
 - La sesión de inspección trabaja en `nilo/auto/mantenimiento`. Apagar la inspección la termina en el siguiente
@@ -135,7 +129,7 @@ cualquier otro, que el propietario prioriza o cancela.
 - Su supervisor vive aparte de `wake`: en Linux con systemd, en su propia unidad transitoria
   (`nilo-unattended-<id>`, la que nombra `autonomy:status`), así que terminar `wake` no la mata. Igual los runs
   externos que lance (`nilo-external-<run>`).
-- Su tope de tiempo es el menor entre el de la máquina (`max_session_minutes`, 120) y el final del periodo.
+- Su tope de tiempo es el de la máquina (`max_session_minutes`, 120 por defecto).
 - Trabaja en la rama `nilo/auto/<initiative>`: lo que haga es reversible y la rama principal espera al propietario.
 - No publica: `nilo deploy` y un `git push` se niegan mientras haya una sesión desatendida viva en el proyecto, y la
   sesión se lanza con reglas de denegación del proveedor para push, servicios y migraciones (en Codex, su sandbox de
@@ -146,7 +140,7 @@ cualquier otro, que el propietario prioriza o cancela.
 
 ## Al volver
 
-- `nilo report` trae el parte: el periodo (activo hasta cuándo, o apagado), la inspección del proyecto, los
+- `nilo report` trae el parte: la lista y su estado, la inspección del proyecto, los
   despertares (los que lanzaron o fallaron, con su motivo, y los demás contados por motivo) y lo que hizo cada sesión
   desatendida, con su rama.
 - En la sesión del propietario, `next` nombra una vez cada sesión desatendida que terminó (`unattended_finished`):

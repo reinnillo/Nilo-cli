@@ -9,7 +9,7 @@ import { exists } from "#core/paths";
  * El Human-Gate y el parte de todas las máquinas (S4, 22.0.0).
  *
  * Cada máquina publica en su ficha las preguntas que esperan al propietario en
- * sus proyectos y su parte (el periodo, sus despertares y sus sesiones
+ * sus proyectos y su parte (la autonomía, sus despertares y sus sesiones
  * desatendidas), sin modelo. `hub:report` los junta desde cualquier máquina:
  * una pregunta pendiente en B aparece en el parte que se pide desde A, que la
  * responde en B (cada Human-Gate vive en su proyecto).
@@ -28,7 +28,7 @@ export async function machineSections(projects, { env = process.env, now = new D
           questions: entry.questions.map(({ id, kind, header, question }) => ({ id, kind, header, question })) })) });
     }
     const autonomy = await autonomyReport(root, null, { env, now });
-    report.push({ project_id: projectId, name, window: autonomy.window.state, inspection: autonomy.inspection?.enabled ?? false,
+    report.push({ project_id: projectId, name, autonomy: autonomy.autonomy.state, inspection: autonomy.inspection?.enabled ?? false,
       wakes: { launched: autonomy.wakes.launched.length, failed: autonomy.wakes.failed.length },
       unattended: autonomy.unattended.slice(-RECENT_SESSIONS).map(({ session_id: id, status, motive, initiative = null }) => ({ session_id: id, status, motive, initiative })) });
   }

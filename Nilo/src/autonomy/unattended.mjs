@@ -13,7 +13,7 @@ import { ownerPresence, releaseLease } from "#agents/relay-state";
 import { REMOTE_SHELL_DENY, UNATTENDED_ENV, accountEnvironmentPath, parseAccount, projectInspection, readEnvironmentFile } from "#autonomy/machine";
 import { INSPECT_MOTIVE } from "#autonomy/inspection-schedule";
 import { MAINTENANCE_INITIATIVE } from "#knowledge/inspection-runs";
-import { autonomyWindow, windowRemainingMs } from "#autonomy/window";
+import { projectAutonomy } from "#autonomy/activation";
 import { newUnattendedId, readUnattended, relativeToRoot, sessionPath, unattendedSessionDirectory, writeUnattended } from "#autonomy/unattended-store";
 import { outputUsage } from "#runtime/usage-formats";
 import { recordUsage } from "#runtime/usage-ledger";
@@ -28,9 +28,8 @@ export { isAlive, listUnattended, liveUnattended, readUnattended, unattendedDire
  *
  * Se lanza y se supervisa como un run de 21.5.0: un supervisor desacoplado de
  * quien la lanzó (`detachNilo`) la arranca, late (`superviseProcess`) y la
- * cierra con la taxonomía de finales de K1. Su tope de tiempo es el menor entre
- * el de la máquina y el final del periodo de activación (M2), y en cada latido
- * el supervisor relee el periodo y la presencia del propietario: si se cerró o
+ * cierra con la taxonomía de finales de K1. Su tope de tiempo es el de la
+ * máquina, y en cada latido relee la autonomía y la presencia del propietario: si se apagó o
  * él entró, la termina. Cada despertar es una sesión que termina sola; no se
  * encadenan (lo que se aprendió del relevo retirado en 15.0.0).
  *
@@ -74,7 +73,7 @@ export const INSPECT_PROMPT = [
 export const UNATTENDED_DENY = Object.freeze([
   // Publicar
   "Bash(git push:*)", "Bash(nilo deploy:*)",
-  // Lo que es del propietario: su periodo, su timer y sus prioridades
+  // Lo que es del propietario: su autonomía, su timer y sus prioridades
   "Bash(nilo autonomy:*)", "Bash(nilo initiative:priority:*)",
   // Servicios
   "Bash(systemctl:*)", "Bash(service:*)", "Bash(docker:*)", "Bash(docker-compose:*)", "Bash(kubectl:*)", "Bash(pm2:*)",
@@ -127,9 +126,9 @@ export async function accountEnvironment(account, env = process.env) {
 export async function launchUnattended({ root, account, step = null, motive = "work", wakeId = null, env = process.env, machine, now = new Date(), detach = detachNilo }) {
   const { provider } = parseAccount(account);
   const agent = EXTERNAL_AGENTS[provider];
-  const remaining = await windowRemainingMs({ env, now });
-  const limitMs = Math.min(machine.max_session_minutes * 60_000, remaining);
-  if (limitMs <= 0) throw new Error("UNATTENDED-WINDOW-CLOSED: el periodo de activación no está activo: no se abre ninguna sesión");
+  const state = await projectAutonomy(root, { env });
+  if (!state.active) throw new Error("UNATTENDED-AUTONOMY-OFF: la autonomía está apagada");
+  const limitMs = machine.max_session_minutes * 60_000;
   const sessionId = newUnattendedId();
   const directory = unattendedSessionDirectory(root, sessionId);
   await mkdir(directory, { recursive: true });
@@ -161,14 +160,14 @@ export async function launchUnattended({ root, account, step = null, motive = "w
 }
 
 /**
- * En cada latido: ¿debe seguir? Si el periodo se cerró (o terminó), el
+ * En cada latido: ¿debe seguir? Si se apagó la autonomía, el
  * propietario entró o, en la de inspección, apagó la inspección del proyecto
  * (I3, 21.7.0), no: la causa termina la sesión. Una sesión de trabajo de
  * initiatives no depende de la inspección.
  */
 async function interruption(root, session, env, now) {
-  const window = await autonomyWindow({ env, now });
-  if (!window.active) return { by: "window", why: window.why };
+  const autonomy = await projectAutonomy(root, { env });
+  if (!autonomy.active) return { by: "autonomy", why: autonomy.why };
   if (session.motive === INSPECT_MOTIVE && !(await projectInspection(root, env)).enabled) {
     return { by: "inspect-off", why: "el propietario apagó la inspección de este proyecto" };
   }
@@ -180,7 +179,7 @@ async function interruption(root, session, env, now) {
 /**
  * `nilo unattended:supervise --run ID` (interno): el dueño de la vida de una
  * sesión desatendida. Se nombra en `runner`, late, corre el host con la cuenta
- * y su tope, la termina si el periodo se cierra o entra el propietario, y la
+ * y su tope, la termina si se apaga la autonomía o entra el propietario, y la
  * cierra con su final.
  */
 export async function superviseUnattended({ project = ".", sessionId, env = process.env, now = () => new Date(), beatMs = HEARTBEAT_MS } = {}) {
@@ -200,7 +199,7 @@ export async function superviseUnattended({ project = ".", sessionId, env = proc
 /**
  * Cierra la sesión: sus logs y por qué terminó (K1), en su registro. El
  * despertar que la lanzó lee de ahí su final (U5, 22.4.1). Una interrumpida por
- * el supervisor conserva su causa (`window`, `owner`, una señal).
+ * el supervisor conserva su causa (`autonomy`, `owner`, una señal).
  */
 export async function closeUnattended(root, session, result) {
   const directory = unattendedSessionDirectory(root, session.session_id);

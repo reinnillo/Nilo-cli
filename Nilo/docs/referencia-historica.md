@@ -34,12 +34,12 @@ declara cómo se despliega (`nilo deploy:config --command TEXT`, autorizado una 
 proyecto), `next` propone `nilo deploy`: nunca se despliega antes del juicio, y un despliegue que falla deja lo
 aprobado pendiente con su salida en el registro del bloque.
 
-## Despierta solo, en el horario del propietario
+## Despierta solo con las initiatives autorizadas
 
 Nilo puede trabajar sin nadie delante. En una máquina sin autonomía y con trabajo pendiente, la sesión se la propone al
-propietario una vez (`autonomy_offer` de `next`): él responde sí o no, su horario diario y su zona horaria, y la sesión
+propietario una vez (`autonomy_offer` de `next`): él responde sí o no y elige sus initiatives en orden, y la sesión
 lo deja todo listo con `nilo autonomy:setup` (tipo de máquina detectado, la cuenta ya iniciada de su CLI, el timer con
-su PATH, su linger y su prueba, y el horario). Después sólo le quedan `nilo autonomy:status` y `nilo autonomy:off`.
+su PATH, su linger y su prueba, y la lista). Después sólo le quedan `nilo autonomy:status` y `nilo autonomy:off`.
 
 Nilo ya no depende de que alguien abra una sesión. En cada máquina (un servidor siempre encendido o una PC), un timer
 del sistema corre `nilo wake` cada pocos minutos: sin llamar a ningún modelo decide si hay trabajo y, si lo hay, abre
@@ -48,14 +48,14 @@ como un run externo. `nilo autonomy:install --type server|pc --account claude:cu
 `NILO_HOME/machine.json` y escribe el timer (systemd con `Persistent=true`, el Programador de tareas, launchd); los
 tokens los pone el propietario en el fichero de cada cuenta y Nilo no los guarda.
 
-El horario es diario y en la zona del propietario (`nilo autonomy:on --daily 01:00 09:00 --zone America/Panama`), o
-una sola vez, siempre con final; `nilo autonomy:off` lo suspende hasta que lo reactive. Fuera del horario, con él presente, con la sesión de otro al mando, con la cuenta agotada o, en una PC, en uso o con batería,
+El propietario autoriza una lista ordenada con `nilo autonomy:on --initiatives ID[,ID…]`; al terminarla, la autonomía se apaga.
+Con él presente, con la sesión de otro al mando, con la cuenta agotada o, en una PC, en uso o con batería,
 `wake` no lanza, y cada despertar queda registrado con su motivo (`nilo wake:runs`). Entre proyectos va primero el
 trabajo de más prioridad (`nilo initiative:priority`, la misma regla que sigue `next`), una sesión por cuenta.
 
 Lo desatendido es reversible: trabaja en `nilo/auto/<initiative>`, no publica (push, despliegue, servicios y
 migraciones se niegan en Nilo y en las reglas del proveedor) y cede en cuanto el propietario escribe. Al volver,
-`nilo report` dice qué despertó, qué hizo cada sesión y hasta cuándo sigue activa; lo urgente (un build roto, una
+`nilo report` dice qué despertó, qué hizo cada sesión y si sigue activa; lo urgente (un build roto, una
 cuenta sin sesión, todo esperando al Human-Gate) abre un issue en el repo. Guía `autonomy`.
 
 Sin initiatives que trabajar, puede inspeccionar el proyecto una vez al día, si el propietario lo enciende para ese

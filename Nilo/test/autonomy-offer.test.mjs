@@ -22,7 +22,7 @@ async function fixture(t) {
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Propuesta" }));
   const root = await resolveProject(created);
-  const env = { NILO_HOME: join(parent, "nilo-home") };
+  const env = { NILO_HOME: join(parent, "nilo-home"), USER: "nilo-test" };
   const observeType = async () => ({ type: "server", why: "Linux sin batería ni sesión gráfica: un servidor" });
   const offer = (extra = {}) => autonomyOffer(root, { openUnits: 1, provider: "claude", env, platform: "linux", observeType, ...extra });
   return { parent, root, env, offer };
@@ -33,8 +33,8 @@ test("se propone con el tipo detectado, la cuenta de la sesión y los comandos d
   const first = await data.offer();
   assert.equal(first.machine_type.type, "server");
   assert.equal(first.account, "claude:default");
-  assert.match(first.question, /horario diario.*zona horaria.*servidor/s);
-  assert.match(first.commands.yes, /^nilo autonomy:setup --daily HH:MM HH:MM --zone ZONA --type server --account claude:default --project /);
+  assert.match(first.question, /initiatives.*orden.*servidor/s);
+  assert.match(first.commands.yes, /^nilo autonomy:setup --initiatives ID\[,ID…\] --type server --account claude:default --project /);
   assert.match(first.commands.no, /autonomy:offer --decline/);
   assert.match(first.does_not, /No hace push/);
   assert.deepEqual(await data.offer(), first, "leer no la consume");

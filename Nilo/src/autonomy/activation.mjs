@@ -1,0 +1,90 @@
+import { join } from "node:path";
+import { exists, resolveProject } from "#core/paths";
+import { readJson, writeJsonAtomic } from "#core/json";
+import { withLock } from "#core/lock";
+import { assertAttended, machinePaths, readMachine, sameRoot } from "#autonomy/machine";
+import { unitLocations } from "#work/unit-storage";
+import { isOpenStatus } from "#work/unit-states";
+
+async function registry(env) {
+  const path = machinePaths(env).autonomy;
+  if (!await exists(path)) return { schema_version: "1.0.0", projects: [] };
+  const value = await readJson(path);
+  if (value.schema_version !== "1.0.0" || !Array.isArray(value.projects)
+    || value.projects.some((entry) => !entry || typeof entry.root !== "string" || !entry.root || typeof entry.active !== "boolean"
+      || !Array.isArray(entry.initiatives) || !entry.initiatives.length
+      || entry.initiatives.some((id) => typeof id !== "string" || !id.trim()) || new Set(entry.initiatives).size !== entry.initiatives.length)
+    || value.projects.some((entry, index) => value.projects.slice(0, index).some((other) => sameRoot(entry.root, other.root)))) {
+    throw new Error("AUTONOMY-INVALID: registro de autonomía inválido");
+  }
+  return value;
+}
+
+export async function projectAutonomy(root, { env = process.env } = {}) {
+  const entry = (await registry(env)).projects.find((item) => sameRoot(item.root, root));
+  const legacy = await exists(join(machinePaths(env).home, "autonomy-window.json"));
+  if (!entry) return { state: "off", active: false, initiatives: [], legacy_schedule: legacy,
+    why: "autonomía apagada: enciéndela con nilo autonomy:on --initiatives ID[,ID…]" };
+  const locations = await exists(join(root, ".Nilo")) ? [...(await unitLocations(root)).values()] : [];
+  const progress = entry.initiatives.map((id) => ({ initiative: id,
+    open_units: locations.filter((item) => item.initiative_id === id && isOpenStatus(item.item.status)).length }));
+  return { ...entry, state: entry.active ? "active" : entry.completed_at ? "completed" : "off", legacy_schedule: legacy,
+    progress,
+    why: entry.active ? `autonomía activa para ${entry.initiatives.join(", ")}` : entry.completed_at ? "lista terminada: autonomía apagada" : "autonomía apagada" };
+}
+
+export async function autonomyScope(root, { env = process.env } = {}) {
+  const state = await projectAutonomy(root, { env });
+  return state.active ? state.initiatives : [];
+}
+
+export async function activateAutonomy({ project = ".", initiatives, daily, zone, positionals = [], env = process.env, now = new Date() } = {}) {
+  assertAttended(env, "activar la autonomía");
+  if (daily || zone !== undefined || positionals.length) throw new Error("AUTONOMY-SCHEDULE-RETIRED: usa nilo autonomy:on --initiatives ID[,ID…]");
+  const ids = Array.isArray(initiatives) ? initiatives : typeof initiatives === "string" ? initiatives.split(",") : [];
+  if (!ids.length || ids.some((id) => typeof id !== "string" || !id.trim() || id !== id.trim()) || new Set(ids).size !== ids.length) {
+    throw new Error("AUTONOMY-INITIATIVES-INVALID: indica una lista de initiatives distintas con --initiatives ID[,ID…]");
+  }
+  const root = await resolveProject(project);
+  const machine = await readMachine(env);
+  if (!machine?.projects.some((entry) => sameRoot(entry.root, root))) throw new Error(`AUTONOMY-NOT-REGISTERED: ${root} no está registrado en esta máquina`);
+  const locations = [...(await unitLocations(root)).values()];
+  for (const id of ids) if (!locations.some((entry) => entry.initiative_id === id && isOpenStatus(entry.item.status))) {
+    throw new Error(`AUTONOMY-INITIATIVE-NOT-OPEN: ${id} no es una initiative viva con trabajo abierto`);
+  }
+  return withLock(machinePaths(env).locks, "autonomy", async () => {
+    const data = await registry(env);
+    const entry = { root, active: true, initiatives: ids, set_by: "owner", set_at: now.toISOString() };
+    data.projects = [...data.projects.filter((item) => !sameRoot(item.root, root)), entry];
+    await writeJsonAtomic(machinePaths(env).autonomy, data);
+    return { status: "active", autonomy: entry, why: "La autonomía trabaja la lista en orden hasta terminarla o apagarse; puede gastar el cupo disponible. Cada sesión tiene un límite de tiempo." };
+  });
+}
+
+export async function deactivateAutonomy({ project = ".", env = process.env, now = new Date() } = {}) {
+  assertAttended(env, "apagar la autonomía");
+  const root = await resolveProject(project);
+  return withLock(machinePaths(env).locks, "autonomy", async () => {
+    const data = await registry(env);
+    const entry = data.projects.find((item) => sameRoot(item.root, root));
+    if (!entry?.active) return { status: "off", why: "autonomía apagada" };
+    entry.active = false; entry.stopped_at = now.toISOString();
+    await writeJsonAtomic(machinePaths(env).autonomy, data);
+    return { status: "off", why: "autonomía apagada; la sesión en curso se detiene" };
+  });
+}
+
+export async function completeIfFinished(root, { env = process.env, now = new Date() } = {}) {
+  return withLock(machinePaths(env).locks, "autonomy", async () => {
+    const data = await registry(env);
+    const entry = data.projects.find((item) => sameRoot(item.root, root));
+    if (!entry?.active) return { completed: false, autonomy: await projectAutonomy(root, { env }) };
+    const locations = [...(await unitLocations(root)).values()];
+    if (locations.some((item) => entry.initiatives.includes(item.initiative_id) && isOpenStatus(item.item.status))) {
+      return { completed: false, autonomy: await projectAutonomy(root, { env }) };
+    }
+    entry.active = false; entry.completed_at = now.toISOString();
+    await writeJsonAtomic(machinePaths(env).autonomy, data);
+    return { completed: true, autonomy: await projectAutonomy(root, { env }) };
+  });
+}

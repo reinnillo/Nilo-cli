@@ -2,7 +2,7 @@ import { resolveProject } from "#core/paths";
 import { MACHINE_DEFAULTS, MACHINE_TYPES, accountEnvironmentPath, assertAttended, assertTokenDate, inspectionOf, machinePaths, parseAccount, readMachine, removeMachine, sameRoot, tokenExpiry, wakeSwitch, writeMachine } from "#autonomy/machine";
 import { systemRun } from "#core/system";
 import { autonomyTimer, ensureLinger, installTimer, lingerState, timerInstalled, uninstallTimer } from "#autonomy/timer";
-import { activateAutonomy, autonomyWindow, ownerZone } from "#autonomy/window";
+import { activateAutonomy, projectAutonomy } from "#autonomy/activation";
 import { observeMachineType } from "#autonomy/probe";
 import { exists } from "#core/paths";
 import { resolveExecutable } from "#core/system";
@@ -26,7 +26,7 @@ const timerFor = (machine, { env, platform, home }) => autonomyTimer({ platform,
 /**
  * Registra el proyecto con su cuenta y escribe el timer. Reinstalar actualiza
  * el registro del proyecto y reescribe el timer: no duplica nada. No crea el
- * periodo de activación: la autonomía sigue apagada hasta `autonomy:on`.
+ * registro de activación: la autonomía sigue apagada hasta `autonomy:on`.
  */
 export async function installAutonomy({ project = ".", type, account, tokenCreated, env = process.env, platform = process.platform, home, run = systemRun, prove = proveInstallation, now = new Date() } = {}) {
   assertAttended(env, "instalar la autonomía");
@@ -53,7 +53,7 @@ export async function installAutonomy({ project = ".", type, account, tokenCreat
     ...(probe.ok ? {} : { why: `el timer quedó instalado pero lo que lanza no trabajaría: ${probeFailures(probe)}. Corrígelo y repite la prueba con nilo autonomy:install o nilo doctor --probe` }), machine: { type: machineType, projects: machine.projects.map(({ root: path, account: name }) => ({ root: path, account: name })) },
     timer: { kind: timer.kind, files: timer.files.map((file) => file.path), commands, ...(installPath(env) ? { path: installPath(env) } : {}), ...(linger ? { linger } : {}),
       ...(timer.note ? { note: timer.note } : {}) },
-    autonomy: "apagada: instalar no la activa. Actívala por un periodo con nilo autonomy:on AAAA-MM-DD HH:MM AAAA-MM-DD HH:MM",
+    autonomy: "apagada: instalar no la activa. Actívala con nilo autonomy:on --initiatives ID[,ID…]",
     account_environment: key.endsWith(":default") ? "la cuenta default es la que la CLI tenga iniciada en esta máquina"
       : `el token de ${key} va en ${machinePaths(env).accounts}: Nilo sólo lo lee al lanzar la sesión de esa cuenta` };
 }
@@ -100,13 +100,13 @@ export async function uninstallAutonomy({ project = ".", env = process.env, plat
   return { status: "uninstalled", timer: { kind: timer.kind, removed: timer.files.map((file) => file.path), commands } };
 }
 
-/** Lo que hay en la máquina: su tipo, sus proyectos con su cuenta, el timer, el apagado de administrador y el periodo de activación. */
+/** Lo que hay en la máquina: tipo, proyectos, cuentas, timer y activación. */
 export async function autonomyStatus({ env = process.env, platform = process.platform, home, run = systemRun, now = new Date() } = {}) {
   const machine = await readMachine(env);
   const switched = await wakeSwitch(env);
-  const window = await autonomyWindow({ env, now });
   if (!machine) {
-    return { installed: false, window, ...(switched.disabled ? { disabled: switched } : {}),
+    const state = await projectAutonomy(".", { env });
+    return { installed: false, autonomy: state, ...(switched.disabled ? { disabled: switched } : {}),
       install: "nilo autonomy:install --type server|pc --account PROVEEDOR:CUENTA --project PATH" };
   }
   const timer = timerFor(machine, { env, platform, home });
@@ -117,10 +117,10 @@ export async function autonomyStatus({ env = process.env, platform = process.pla
     // La última sesión desatendida con su final y su duración (U5, 22.4.1), leídos de su registro.
     const last = live ? null : (await listUnattended(root)).at(-1) ?? null;
     const token = tokenExpiry(machine, account, now);
-    projects.push({ root, account, inspection: await inspectionStatus(project, window, { env, now }), ...(token ? { token } : {}), ...(live ? { unattended: { session_id: live.session_id, started_at: live.started_at, heartbeat_at: live.heartbeat_at, ...(live.runner?.unit ? { unit: live.runner.unit } : {}) } } : {}),
+    projects.push({ root, account, autonomy: await projectAutonomy(root, { env }), inspection: await inspectionStatus(project, { env, now }), ...(token ? { token } : {}), ...(live ? { unattended: { session_id: live.session_id, started_at: live.started_at, heartbeat_at: live.heartbeat_at, ...(live.runner?.unit ? { unit: live.runner.unit } : {}) } } : {}),
       ...(last ? { last_unattended: sessionEnding(last, now.getTime()) } : {}) });
   }
-  return { installed: true, window, owner_zone: machine.owner_zone ?? null, type: machine.type, projects, probe: machine.probe ?? null,
+  return { installed: true, type: machine.type, projects, probe: machine.probe ?? null,
     timer: { kind: timer.kind, installed: await timerInstalled(timer, { run }), interval_minutes: machine.interval_minutes,
       ...(platform === "linux" ? { linger: lingerState({ env, run }).linger } : {}) },
     limits: { max_session_minutes: machine.max_session_minutes, ...(machine.type === "pc" ? { idle_minutes: machine.idle_minutes } : {}) },
@@ -130,7 +130,7 @@ export async function autonomyStatus({ env = process.env, platform = process.pla
 /**
  * `nilo autonomy:inspect:on|off [--project PATH]` (E1, 21.7.0): enciende o apaga
  * la inspección diaria de un proyecto registrado. Activar la autonomía no la
- * enciende: el periodo dice cuándo puede trabajar lo desatendido y esto, si en
+ * enciende: la lista autoriza trabajo desatendido y esto decide si en
  * este proyecto se inspecciona. Apagarla no borra lo que ya creó (sus hallazgos
  * y la initiative de mantenimiento): eso es trabajo como cualquier otro.
  */
@@ -150,8 +150,7 @@ export async function setInspection({ project = ".", enabled, env = process.env,
   const machine = { ...current, projects: current.projects.map((candidate) => (candidate === entry ? { ...candidate, inspect } : candidate)) };
   delete machine.updated_at;
   await writeMachine(machine, env);
-  const window = await autonomyWindow({ env, now });
-  const described = await inspectionStatus({ ...entry, inspect }, window, { env, now });
+  const described = await inspectionStatus({ ...entry, inspect }, { env, now });
   return { status: enabled ? "on" : "off", project: root, changed, inspection: described,
     why: enabled ? described.why
       : "apagada: wake no la lanza y la sesión de inspección en curso termina en el siguiente latido de su supervisor; "
@@ -182,20 +181,20 @@ export async function checkAccount(account, { env = process.env } = {}) {
 }
 
 /**
- * `nilo autonomy:setup --daily HH:MM HH:MM --zone ZONA [--type server|pc]
- * [--account P:N]` (o una sola vez con las cuatro fechas): todo lo de la
+ * `nilo autonomy:setup --initiatives ID[,ID…] [--type server|pc]
+ * [--account P:N]`: todo lo de la
  * máquina en un paso (I1, 22.7.0), idempotente y negado a una sesión
  * desatendida. Compone sin duplicar: el tipo (el dado o el detectado), la
  * cuenta (la dada o `<proveedor de la sesión>:default`, comprobada antes de
  * instalar nada), `installAutonomy` con su PATH, su linger y su prueba (una
- * prueba que falla detiene el setup) y el horario en la zona del propietario.
+ * prueba que falla detiene el setup) y la lista de initiatives autorizadas.
  * Responde con lo que la sesión le cuenta al propietario.
  */
-export async function setupAutonomy({ project = ".", daily = null, positionals = [], zone, type, account, env = process.env, platform = process.platform, home,
+export async function setupAutonomy({ project = ".", initiatives, daily = null, positionals = [], zone, type, account, env = process.env, platform = process.platform, home,
   run = systemRun, prove = proveInstallation, observeType = observeMachineType, verifyAccount = checkAccount, now = new Date() } = {}) {
   assertAttended(env, "instalar la autonomía");
-  if (!daily && positionals.length !== 4) throw new Error("AUTONOMY-SETUP-SCHEDULE: di cuándo trabaja: --daily HH:MM HH:MM --zone ZONA (o una sola vez con AAAA-MM-DD HH:MM AAAA-MM-DD HH:MM)");
-  const chosenZone = await ownerZone(env, zone);
+  if (daily || zone !== undefined || positionals.length) throw new Error("AUTONOMY-SCHEDULE-RETIRED: usa nilo autonomy:setup --initiatives ID[,ID…]");
+  if (!initiatives || (Array.isArray(initiatives) && !initiatives.length)) throw new Error("AUTONOMY-INITIATIVES-INVALID: indica --initiatives ID[,ID…]");
   const detected = type ? { type, why: "lo dijo el propietario" } : await observeType({ platform, env });
   const provider = account ? parseAccount(account).provider : env.NILO_PROVIDER;
   if (!account && !PROVIDER_IDS.includes(provider)) throw new Error("AUTONOMY-SETUP-ACCOUNT: no sé con qué CLI corre esta sesión: di la cuenta con --account claude:default o codex:default");
@@ -203,10 +202,10 @@ export async function setupAutonomy({ project = ".", daily = null, positionals =
   const verified = await verifyAccount(key, { env });
   if (!verified.ok) throw new Error(`AUTONOMY-SETUP-ACCOUNT: ${verified.why}; no se instaló nada`);
   const installed = await installAutonomy({ project, type: detected.type, account: key, env, platform, home, run, prove, now });
-  if (installed.status !== "installed") throw new Error(`AUTONOMY-SETUP-PROBE: ${installed.why}; el horario no se activó`);
-  const activated = await activateAutonomy({ daily, positionals, zone: chosenZone.zone, env, now });
+  if (installed.status !== "installed") throw new Error(`AUTONOMY-SETUP-PROBE: ${installed.why}; la autonomía no se activó`);
+  const activated = await activateAutonomy({ project, initiatives, env, now });
   return { status: "ready", type: { value: detected.type, why: detected.why }, account: { key, why: verified.why }, project: installed.machine.projects.at(-1)?.root ?? null,
-    timer: installed.timer, probe: installed.probe, window: activated.window,
+    timer: installed.timer, probe: installed.probe, autonomy: activated.autonomy,
     commands: { status: "nilo autonomy:status", off: "nilo autonomy:off" },
     why: `Autonomía lista en esta máquina (${detected.type}: ${detected.why}), con la cuenta ${key}. ${activated.why} `
       + "Desde aquí sólo te quedan dos comandos: nilo autonomy:status para ver qué hace y nilo autonomy:off para apagarla; para reactivarla, pídeselo a la sesión." };

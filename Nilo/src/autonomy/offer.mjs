@@ -48,12 +48,12 @@ export async function autonomyOffer(root, { openUnits, provider = null, env = pr
   const flags = `--project ${JSON.stringify(root)}`;
   return {
     machine_type: type, account,
-    does: "Despierta en el horario que elijas, sin nadie delante, y sigue el trabajo de next con la sesión ya iniciada de tu CLI: en una rama propia (nilo/auto/<initiative>), sin publicar nada y cediendo en cuanto escribes.",
+    does: "Trabaja las initiatives que elijas, en orden, con la sesión ya iniciada de tu CLI: en una rama propia (nilo/auto/<initiative>) y cediendo en cuanto escribes.",
     does_not: "No hace push, despliegues, servicios ni migraciones; lo que es tuyo espera en el Human-Gate.",
-    question: "¿Quieres que Nilo trabaje solo en esta máquina en un horario diario? Si sí: ¿de qué hora a qué hora, y en qué zona horaria vives?"
+    question: "¿Quieres que Nilo trabaje solo en esta máquina? Si sí, ¿qué initiatives debe hacer y en qué orden?"
       + ` Detecté que esta máquina es ${type.type === "server" ? "un servidor" : "una PC"} (${type.why}): ¿es correcto?`,
     commands: {
-      yes: `nilo autonomy:setup --daily HH:MM HH:MM --zone ZONA${type.type ? ` --type ${type.type}` : ""}${account ? ` --account ${account}` : ""} ${flags}`,
+      yes: `nilo autonomy:setup --initiatives ID[,ID…]${type.type ? ` --type ${type.type}` : ""}${account ? ` --account ${account}` : ""} ${flags}`,
       later: `nilo autonomy:offer --later ${flags}`,
       no: `nilo autonomy:offer --decline ${flags}`,
     },

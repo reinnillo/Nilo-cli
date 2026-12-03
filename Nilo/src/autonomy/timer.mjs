@@ -16,8 +16,8 @@ import { systemRun } from "#core/system";
  * - Windows: una tarea del Programador de tareas;
  * - macOS: un agente de launchd.
  *
- * Instalarlo no activa nada: `wake` no lanza fuera del periodo que el
- * propietario activa con `autonomy:on` (M2).
+ * Instalarlo no activa nada: `wake` sólo lanza los proyectos con una lista
+ * autorizada mediante `autonomy:on`.
  */
 
 export const TIMER_NAME = "nilo-wake";

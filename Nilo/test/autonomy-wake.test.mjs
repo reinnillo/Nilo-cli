@@ -7,7 +7,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { installAutonomy, setInspection } from "#autonomy/autonomy";
 import { machinePaths } from "#autonomy/machine";
-import { activateAutonomy, deactivateAutonomy } from "#autonomy/window";
+import { activateAutonomy, deactivateAutonomy } from "#autonomy/activation";
 import { runWake } from "#autonomy/wake";
 import { projectInspectionStatus } from "#autonomy/inspection-schedule";
 import { wakeRuns } from "#autonomy/wake-records";
@@ -32,7 +32,7 @@ const NOW = "2026-11-22T12:00:00.000Z";
 async function machine(t, { type = "server", accounts = ["claude:cuenta-a", "claude:cuenta-b"], units = true } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "nilo wake "));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const env = { NILO_HOME: join(directory, "nilo-home") };
+  const env = { NILO_HOME: join(directory, "nilo-home"), USER: "nilo-test" };
   const projects = [];
   for (const [index, account] of accounts.entries()) {
     const created = join(directory, `proyecto-${index}`);
@@ -41,9 +41,17 @@ async function machine(t, { type = "server", accounts = ["claude:cuenta-a", "cla
     const root = await resolveProject(created);
     initRepository(root);
     await asExistingInstallation(root);
-    if (units) {
-      await addAuthorizedWorkItem({ project: root, id: `UNIT-${index}`, goal: "Documentar la puesta en marcha del servicio", risk: "low",
-        readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
+    // Sin units ejecutables, la lista necesita aun así una initiative abierta: una
+    // unit tipada que espera al Human-Gate (una legada marcaría la initiative para
+    // reestructurar y next nunca quedaría ocioso).
+    const typed = units ? {} : { kind: "general", assignedRole: "orchestrator" };
+    const unit = await addAuthorizedWorkItem({ project: root, ...(units ? { id: `UNIT-${index}` } : {}), ...typed, goal: "Documentar la puesta en marcha del servicio", risk: "low",
+      readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
+    if (!units) {
+      const { addQuestions } = await import("#work/human-gate");
+      await addQuestions(root, "fixture", [{ header: "Decisión", question: "¿Qué opción se debe usar?", options: [
+        { label: "Una", description: "La primera opción" }, { label: "Otra", description: "La segunda opción" }], affects: [unit.id] }],
+      { source: "orchestrator", openedBy: { role: "orchestrator", agent_id: "orchestrator" } });
     }
     await installAutonomy({ prove: provenInstall, project: root, type, account, env, platform: "linux", home: join(directory, "home"), run: () => ({ code: 0, stdout: "", stderr: "" }) });
     projects.push(root);
@@ -51,13 +59,34 @@ async function machine(t, { type = "server", accounts = ["claude:cuenta-a", "cla
   const launches = [];
   const launch = async (request) => { launches.push(request); return { session_id: `unattended-${launches.length}` }; };
   const wake = (options = {}) => runWake({ env, now: () => at(options.now ?? NOW), launch, probe: options.probe ?? (() => ({ idle_minutes: 60, on_ac: true })), ...options.extra });
-  const activate = (start = "2026-11-22T00:00:00.000Z", end = "2026-11-23T00:00:00.000Z") => writeFile(machinePaths(env).window,
-    JSON.stringify({ schema_version: "1.0.0", starts_at: start, ends_at: end, zone: "UTC", set_by: "owner", set_at: start }));
+  const activate = async () => {
+    for (const root of projects) await activateAutonomy({ project: root, initiatives: ["fixture"], env });
+  };
   await mkdir(env.NILO_HOME, { recursive: true });
   return { directory, env, projects, launches, wake, activate };
 }
 
 const reasons = (record) => record.projects.map((entry) => entry.reason);
+
+test("wake sólo lanza el proyecto con una lista autorizada", async (t) => {
+  const data = await machine(t);
+  await activateAutonomy({ project: data.projects[1], initiatives: ["fixture"], env: data.env, now: at(NOW) });
+  const result = await data.wake();
+  assert.equal(data.launches.length, 1);
+  assert.equal(data.launches[0].root, data.projects[1]);
+  assert.equal(result.projects.find((entry) => entry.root === data.projects[0]).reason, "autonomy-off");
+});
+
+test("wake apaga la lista cuando su última initiative termina", async (t) => {
+  const data = await machine(t, { accounts: ["claude:cuenta-a"] });
+  const root = data.projects[0];
+  await activateAutonomy({ project: root, initiatives: ["fixture"], env: data.env, now: at(NOW) });
+  const { updateWorkItem } = await import("#work/work-items");
+  await updateWorkItem(root, "UNIT-0", { status: "DONE" });
+  const result = await data.wake();
+  assert.equal(result.projects[0].reason, "autonomy-completed");
+  assert.equal(data.launches.length, 0);
+});
 
 test("wake comprueba fuentes sin abrir un agente y sólo lo lanza si detecta un cambio", async (t) => {
   const data = await machine(t, { accounts: ["claude:cuenta-a"], units: false });
@@ -113,19 +142,15 @@ test("wake recupera una transacción interrumpida sin abrir un agente", async (t
   assert.equal(await readFile(path, "utf8"), original);
 });
 
-test("fuera del periodo no se lanza nada: sin periodo, antes de su inicio, después de su final o cerrado con off (W1)", async (t) => {
+test("sin lista o tras off no se lanza nada (W1)", async (t) => {
   const data = await machine(t);
   const none = await data.wake();
   assert.deepEqual([none.outcome, none.reason], ["skipped", "inactive"]);
-  assert.match(none.why, /sin periodo de activación/);
-  await data.activate("2026-11-22T13:00:00.000Z", "2026-11-22T20:00:00.000Z");
-  assert.equal((await data.wake()).reason, "inactive", "antes de su inicio");
-  assert.equal((await data.wake({ now: "2026-11-22T20:00:00.000Z" })).reason, "inactive", "en su final");
   await data.activate();
-  await deactivateAutonomy({ env: data.env, now: at("2026-11-22T11:00:00.000Z") });
+  for (const project of data.projects) await deactivateAutonomy({ project, env: data.env, now: at("2026-11-22T11:00:00.000Z") });
   const closed = await data.wake();
   assert.equal(closed.reason, "inactive");
-  assert.match(closed.why, /autonomy:off/);
+  assert.match(closed.why, /ningún proyecto/);
   assert.equal(data.launches.length, 0);
 });
 
@@ -331,10 +356,10 @@ test("sin trabajo de initiatives wake lanza la inspección sólo encendida, con 
   assert.deepEqual(reasons(await data.wake({ now: "2026-11-25T08:15:00.000Z" })), ["inspect-not-due"]);
   assert.equal(data.launches.length, 2);
 
-  // Un periodo cerrado varios días no acumula inspecciones: al abrirse otro, una.
-  await data.activate("2026-11-25T00:00:00.000Z", "2026-11-26T00:00:00.000Z");
+  // Apagada varios días no acumula inspecciones: al reactivarse, una.
+  await deactivateAutonomy({ project: root, env: data.env });
   for (const day of ["2026-11-27", "2026-11-28", "2026-11-29"]) assert.equal((await data.wake({ now: `${day}T10:00:00.000Z` })).reason, "inactive");
-  await data.activate("2026-11-30T00:00:00.000Z", "2026-12-31T00:00:00.000Z");
+  await data.activate();
   assert.deepEqual(reasons(await data.wake({ now: "2026-11-30T09:00:00.000Z" })), ["launched"]);
   assert.deepEqual(reasons(await data.wake({ now: "2026-11-30T09:15:00.000Z" })), ["inspect-not-due"]);
   assert.equal(data.launches.length, 3);

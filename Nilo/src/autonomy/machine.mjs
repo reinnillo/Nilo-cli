@@ -52,7 +52,7 @@ export const REMOTE_SHELL_DENY = Object.freeze(["Bash(ssh:*)", "Bash(scp:*)", "B
 export const machinePaths = (env = process.env) => {
   const home = ownerHome(env);
   return { home, machine: join(home, "machine.json"), environment: join(home, "autonomy.env"), accounts: join(home, "accounts"),
-    locks: join(home, "locks"), wake: join(home, "wake"), window: join(home, "autonomy-window.json") };
+    locks: join(home, "locks"), wake: join(home, "wake"), autonomy: join(home, "autonomy.json") };
 };
 
 /** Una cuenta `proveedor:nombre` partida, o un error que dice la forma. */
@@ -136,8 +136,8 @@ export async function machineProject(root, env = process.env) {
  * ¿Se inspecciona este proyecto? (E1, 21.7.0). Es la única respuesta: la leen
  * `wake`, `nilo inspect`, la capa con modelo, el supervisor y el parte.
  *
- * Activar la autonomía decide el «cuándo» (el periodo de M2); que se inspeccione
- * un proyecto es otra decisión, del «qué», que el propietario toma proyecto a
+ * Activar la autonomía autoriza una lista; que se inspeccione un proyecto es
+ * otra decisión que el propietario toma proyecto a
  * proyecto. Vive en el registro de la máquina, en `NILO_HOME`, que el agente no
  * escribe: una sesión desatendida no puede encender su propia inspección. Sin
  * el campo, o sin registro, está apagada.
@@ -198,7 +198,7 @@ export async function wakeSwitch(env = process.env) {
 
 /**
  * Lo que una sesión desatendida no hace por sí misma: activar o apagar su
- * propio periodo, instalar el timer, fijar prioridades. Se niega aquí y en las
+ * propia autonomía, instalar el timer, fijar prioridades. Se niega aquí y en las
  * reglas de denegación con que se lanza (L1).
  */
 export function assertAttended(env, action) {

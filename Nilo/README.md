@@ -53,7 +53,7 @@ Abre una página local para consultar el avance, los agentes, las preguntas pend
 ## Qué puede hacer
 
 - **Coordinar trabajo:** organiza tareas y delegaciones, y ejecuta comprobaciones de aceptación sobre las entregas.
-- **Trabajar sin que estés delante:** puedes configurar horarios de autonomía; Nilo conserva un informe de lo ocurrido y las preguntas pendientes.
+- **Trabajar sin que estés delante:** eliges las initiatives y su orden; Nilo conserva un informe de lo ocurrido y las preguntas pendientes.
 - **Explorar el proyecto:** reúne evidencia y presenta hallazgos antes de proponer cambios.
 - **Conectar máquinas:** un hub Git privado permite compartir información y coordinar trabajo entre instalaciones.
 

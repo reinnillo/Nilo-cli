@@ -17,6 +17,8 @@ import { checkCliCommand, usageEntries } from "#cli/cli";
  */
 
 const NOT_IN_USAGE = Object.freeze({
+  "--daily": "retirado en 1.3.0: se lee para dar AUTONOMY-SCHEDULE-RETIRED",
+  "--zone": "retirado en 1.3.0: se lee para dar AUTONOMY-SCHEDULE-RETIRED",
   "--help": "global: cualquier comando imprime la ayuda",
   "--json-errors": "global: cambia el formato de los errores, documentado en la sección de errores",
   "--renew-claim": "retirado en 8.0.0 sin efecto: el hook de contexto de 7.x lo pasa en cada turno hasta que upgrade lo resincroniza",

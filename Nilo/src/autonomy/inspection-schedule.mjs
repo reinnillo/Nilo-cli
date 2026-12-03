@@ -1,17 +1,13 @@
 import { inspectionOf, machineProject } from "#autonomy/machine";
-import { autonomyWindow } from "#autonomy/window";
+import { projectAutonomy } from "#autonomy/activation";
 import { lastLaunch } from "#autonomy/wake-records";
 
 /**
  * Cuándo se inspecciona un proyecto (E1 e I3, 21.7.0).
  *
- * Sólo con la inspección encendida (E1) y dentro del periodo de activación
- * (M2): el «qué» lo decide el interruptor del proyecto y el «cuándo», el
- * periodo, que es el único. Dentro de él, una vez al día: vence 24 horas
- * después del último lanzamiento. El vencimiento sólo se mira dentro del
- * periodo, así que fuera de él no se acumulan inspecciones: tras días con el
- * periodo cerrado o la máquina apagada, al volver hay una sola, y la siguiente
- * se cuenta desde ella.
+ * Sólo con la inspección y la autonomía del proyecto encendidas: vence 24 horas
+ * después del último lanzamiento. No se acumulan inspecciones mientras la
+ * máquina está apagada; al volver hay una sola.
  */
 export const INSPECT_MOTIVE = "inspect";
 export const INSPECT_INTERVAL_MS = 24 * 60 * 60_000;
@@ -26,28 +22,28 @@ export async function inspectionDue(root, { env = process.env, now = new Date() 
 
 /**
  * La inspección de un proyecto vista por el propietario: si está encendida, si
- * va a correr, la última y la próxima. Encenderla con el periodo cerrado no
+ * va a correr, la última y la próxima. Encenderla con la autonomía apagada no
  * lanza nada hasta `autonomy:on`: lo dicen `autonomy:inspect:on`,
  * `autonomy:status` y el parte.
  */
-export function describeInspection(project, window, due = null) {
+export function describeInspection(project, autonomy, due = null) {
   const { enabled, changed_at: changedAt } = inspectionOf(project);
   const base = { enabled, ...(changedAt ? { changed_at: changedAt } : {}), ...(due?.last_at ? { last_at: due.last_at } : {}) };
   if (!enabled) return { ...base, why: "apagada: wake no inspecciona este proyecto (nilo autonomy:inspect:on la enciende)" };
-  if (!window.active) return { ...base, waiting: true, why: `encendida, pero espera a un periodo activo: ${window.why}` };
+  if (!autonomy.active) return { ...base, waiting: true, why: `encendida, pero espera a que se active la autonomía: ${autonomy.why}` };
   const next = due && !due.due ? due.next_at : null;
   return { ...base, next_at: next ?? "en el próximo despertar sin trabajo de initiatives",
-    why: `encendida: corre una vez al día dentro del periodo (${window.why}); ${next ? `la próxima vence el ${next}` : "ya toca"}` };
+    why: `encendida: corre una vez al día con la autonomía activa (${autonomy.why}); ${next ? `la próxima vence el ${next}` : "ya toca"}` };
 }
 
-/** La inspección de un proyecto registrado con el periodo vigente: lo que llevan `autonomy:status` y el parte. */
-export async function inspectionStatus(project, window, { env = process.env, now = new Date() } = {}) {
-  return describeInspection(project, window, await inspectionDue(project.root, { env, now }));
+/** La inspección de un proyecto registrado: lo que llevan `autonomy:status` y el parte. */
+export async function inspectionStatus(project, { env = process.env, now = new Date() } = {}) {
+  return describeInspection(project, await projectAutonomy(project.root, { env }), await inspectionDue(project.root, { env, now }));
 }
 
 /** La inspección del proyecto `root`, registrado o no: lo que lleva el parte. */
 export async function projectInspectionStatus(root, { env = process.env, now = new Date() } = {}) {
   const project = await machineProject(root, env);
   if (!project) return { enabled: false, registered: false, why: "el proyecto no está registrado en esta máquina: no se inspecciona" };
-  return { registered: true, ...await inspectionStatus(project, await autonomyWindow({ env, now }), { env, now }) };
+  return { registered: true, ...await inspectionStatus(project, { env, now }) };
 }

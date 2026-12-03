@@ -8,7 +8,7 @@ import { resolveProject } from "#core/paths";
 import { readJson } from "#core/json";
 import { installAutonomy, setInspection } from "#autonomy/autonomy";
 import { machinePaths, readMachine } from "#autonomy/machine";
-import { deactivateAutonomy } from "#autonomy/window";
+import { activateAutonomy, deactivateAutonomy } from "#autonomy/activation";
 import { runWake } from "#autonomy/wake";
 import { wakeRuns } from "#autonomy/wake-records";
 import { INSPECT_PROMPT, WAKE_PROMPT, launchUnattended, listUnattended, readUnattended, superviseUnattended } from "#autonomy/unattended";
@@ -35,17 +35,15 @@ async function setup(t, { account = "claude:cuenta-a" } = {}) {
   await addAuthorizedWorkItem({ project: root, id: "UNIT-A", goal: "Documentar la puesta en marcha del servicio", risk: "low",
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
   const clis = await fakeClis(directory, ["claude", "codex"]);
-  const env = { ...clis.env, NILO_HOME: join(directory, "nilo-home") };
+  const env = { ...clis.env, USER: "nilo-test", NILO_HOME: join(directory, "nilo-home") };
   await installAutonomy({ prove: provenInstall, project: root, type: "server", account, env, platform: "linux", home: join(directory, "home"), run: () => ({ code: 0, stdout: "", stderr: "" }) });
   await mkdir(machinePaths(env).accounts, { recursive: true });
   await writeFile(join(machinePaths(env).accounts, "claude@cuenta-a.env"), "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-falso\n");
-  const window = (start, end) => writeFile(machinePaths(env).window, JSON.stringify({ schema_version: "1.0.0", starts_at: new Date(start).toISOString(),
-    ends_at: new Date(end).toISOString(), zone: "UTC", set_by: "owner", set_at: new Date(start).toISOString() }));
-  await window(Date.now() - 60_000, Date.now() + 3_600_000);
+  await activateAutonomy({ project: root, initiatives: ["fixture"], env });
   const detached = [];
   const detach = async (args) => { detached.push(args); };
   const launch = (request) => launchUnattended({ ...request, detach });
-  return { directory, root, env, clis, window, detached, launch, git, machine: await readMachine(env) };
+  return { directory, root, env, clis, detached, launch, git, machine: await readMachine(env) };
 }
 
 test("wake lanza la sesión desatendida con la cuenta del proyecto; su supervisor la corre, late, la cierra y deja su final en el registro del despertar (W2)", async (t) => {
@@ -57,7 +55,7 @@ test("wake lanza la sesión desatendida con la cuenta del proyecto; su superviso
   const launched = await readUnattended(data.root, sessionId);
   assert.equal(launched.status, "RUNNING");
   assert.equal(launched.wake_id, wake.wake_id);
-  assert.ok(launched.timeout_ms <= 3_600_000 && launched.timeout_ms > 3_500_000, "el tope no pasa del final del periodo");
+  assert.equal(launched.timeout_ms, data.machine.max_session_minutes * 60_000);
   assert.deepEqual(launched.command.slice(0, 6), ["claude", "-p", "--output-format", "json", "--permission-mode", "acceptEdits"]);
 
   const finished = await superviseUnattended({ project: data.root, sessionId, env: data.env, beatMs: 50 });
@@ -79,29 +77,18 @@ test("wake lanza la sesión desatendida con la cuenta del proyecto; su superviso
     [`session:${launched.host_session}`, "claude", "cuenta-a", sessionId, "claude-opus-5-5", "COMPLETED", 0.05]);
 });
 
-test("con reloj inyectado, la sesión termina al llegar el final del periodo; con autonomy:off, en el siguiente latido (W2)", async (t) => {
+test("con autonomy:off la sesión termina en el siguiente latido (W2)", async (t) => {
   const data = await setup(t);
   const slow = { ...data.env, FAKE_CLI_SLEEP_MS: "20000" };
-  const first = await data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine });
-  let beats = 0;
-  const later = () => new Date(Date.now() + (beats++ > 0 ? 2 * 3_600_000 : 0));
-  const started = Date.now();
-  const ended = await superviseUnattended({ project: data.root, sessionId: first.session_id, env: slow, beatMs: 100, now: later });
-  assert.equal(ended.status, "INTERRUPTED");
-  assert.equal(ended.interrupted.by, "window");
-  assert.match(ended.interrupted.why, /el periodo terminó/);
-  assert.ok(Date.now() - started < 15_000, "no esperó a que la CLI terminara: se mató su árbol");
-
   const second = await data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine });
   const running = superviseUnattended({ project: data.root, sessionId: second.session_id, env: slow, beatMs: 100 });
   await new Promise((resolve) => setTimeout(resolve, 1_500));
-  await deactivateAutonomy({ env: data.env });
+  await deactivateAutonomy({ project: data.root, env: data.env });
   const closed = await running;
-  assert.equal(closed.status, "INTERRUPTED");
-  assert.equal(closed.interrupted.by, "window");
-  assert.match(closed.interrupted.why, /autonomy:off/);
-  await assert.rejects(data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine }), /UNATTENDED-WINDOW-CLOSED/,
-    "fuera del periodo no se abre ninguna");
+  assert.equal(closed.status, "INTERRUPTED", JSON.stringify(closed));
+  assert.equal(closed.interrupted.by, "autonomy");
+  assert.match(closed.interrupted.why, /apagada/);
+  await assert.rejects(data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine }), /UNATTENDED-AUTONOMY-OFF/);
 });
 
 test("su final sale de la taxonomía de K1: un cupo agotado queda EXHAUSTED con su reinicio (W2)", async (t) => {
@@ -124,7 +111,7 @@ test("sus hooks la reconocen: su prompt no es presencia del propietario, la sesi
   assert.equal(session.default_role, "orchestrator");
   const pushing = await evaluateTurnEnd({ root: data.root, input: { session_id: "S-auto" }, env });
   assert.equal(pushing.decision, "block", "dentro del periodo, sigue con el paso de next");
-  await deactivateAutonomy({ env: data.env });
+  await deactivateAutonomy({ project: data.root, env: data.env });
   assert.deepEqual(await evaluateTurnEnd({ root: data.root, input: { session_id: "S-auto" }, env }), {}, "fuera del periodo, deja parar");
 });
 
@@ -198,7 +185,7 @@ test("una sesión desatendida que agota el cupo pausa su cuenta hasta el reinici
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
   await installAutonomy({ prove: provenInstall, project: otherRoot, type: "server", account: "claude:cuenta-b", env: data.env, platform: "linux", home: join(data.directory, "home"), run: () => ({ code: 0, stdout: "", stderr: "" }) });
   const machine = await readMachine(data.env);
-  await data.window(Date.now() - 60_000, Date.now() + 5 * 3_600_000);
+  await activateAutonomy({ project: otherRoot, initiatives: ["fixture"], env: data.env });
   const session = await data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine });
   const resets = Math.floor(Date.now() / 1000) + 2 * 3600;
   const ended = await superviseUnattended({ project: data.root, sessionId: session.session_id, env: { ...data.env, FAKE_CLI_ERROR: "exhausted", FAKE_CLI_RESET_EPOCH: String(resets) }, beatMs: 50 });
@@ -281,10 +268,10 @@ test("el parte dice los despertares con su motivo y resultado, lo que hizo cada 
   const wake = await runWake({ env: data.env, launch: data.launch, probe: () => ({ idle_minutes: 60, on_ac: true }) });
   const sessionId = wake.projects[0].session.session_id;
   await superviseUnattended({ project: data.root, sessionId, env: data.env, beatMs: 50 });
+  await deactivateAutonomy({ project: data.root, env: data.env });
   await runWake({ env: data.env, launch: data.launch, now: () => new Date(Date.now() + 2 * 3_600_000), probe: () => ({ idle_minutes: 60, on_ac: true }) });
   const report = await absenceReport({ project: data.root });
-  assert.equal(report.autonomy.window.state, "active");
-  assert.match(report.autonomy.window.why, /activa hasta/);
+  assert.equal(report.autonomy.autonomy.state, "off");
   assert.equal(report.autonomy.wakes.launched.length, 1);
   assert.deepEqual([report.autonomy.wakes.launched[0].session, report.autonomy.wakes.launched[0].status], [sessionId, "COMPLETED"]);
   assert.deepEqual(report.autonomy.wakes.skipped, { inactive: 1 });
@@ -300,12 +287,11 @@ test("el parte dice los despertares con su motivo y resultado, lo que hizo cada 
   assert.equal((await nextAction({ project: data.root, sessionId: "S-owner" })).unattended_finished.sessions.length, 1);
   const first = await deliver({ project: data.root, sessionId: "S-owner" });
   assert.deepEqual(first.unattended_finished.sessions.map((entry) => [entry.session_id, entry.status]), [[sessionId, "COMPLETED"]]);
-  assert.equal(first.unattended_finished.window.state, "active");
+  assert.equal(first.unattended_finished.autonomy.state, "off");
   assert.equal(first.unattended_finished.command, "nilo report");
   assert.equal(Object.hasOwn(await deliver({ project: data.root, sessionId: "S-owner" }), "unattended_finished"), false, "una vez");
   // Apagada, el parte lo dice.
-  await deactivateAutonomy({ env: data.env });
-  assert.equal((await absenceReport({ project: data.root })).autonomy.window.state, "closed");
+  assert.equal((await absenceReport({ project: data.root })).autonomy.autonomy.state, "off");
 });
 
 test("apagar la inspección termina la sesión de inspección en el siguiente latido y no toca una de trabajo de initiatives (I3, 21.7.0)", async (t) => {

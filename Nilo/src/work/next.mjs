@@ -48,7 +48,8 @@ import { externalInput, externalNeedStep, recordProceedingWithout, unitRunsStep 
 import { externalRunSummary, listExternalRuns, markRunsAnnounced, markStaleRuns, staleRuns, unannouncedFinishedRuns, undelivered } from "#agents/external-runs";
 import { activePauses, describePause } from "#agents/external-providers";
 import { markUnattendedAnnounced, unannouncedFinishedUnattended, unattendedSummary } from "#autonomy/report";
-import { autonomyWindow } from "#autonomy/window";
+import { autonomyScope, projectAutonomy } from "#autonomy/activation";
+import { UNATTENDED_ENV } from "#autonomy/machine";
 import { autonomyOffer } from "#autonomy/offer";
 import { updateNotice } from "#runtime/update-record";
 import { architectureQuestionDue } from "#work/architecture-gate";
@@ -1153,8 +1154,9 @@ export async function applyNextEffects(project, effects, { unattended = false } 
   if (effects.unattended.length && !unattended) await markUnattendedAnnounced(root, effects.unattended);
 }
 
-async function decideNext({ project = ".", contextTokens, contextLimit, sessionId, transcriptPath, writePath, agentId = null, maintenanceNow = Date.now() } = {}, effects) {
+async function decideNext({ project = ".", contextTokens, contextLimit, sessionId, transcriptPath, writePath, agentId = null, maintenanceNow = Date.now(), scope = null } = {}, effects) {
   const root = await resolveProject(project);
+  if (scope === null && process.env[UNATTENDED_ENV]) scope = await autonomyScope(root);
   // Quien pasa tokens explícitos los mide él; si no, la medida sale de los datos
   // reales de la sesión del proveedor (statusline o transcript).
   const measured = Number.isFinite(contextTokens) || !(sessionId || transcriptPath) ? null
@@ -1188,7 +1190,8 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   // unit fuera de todo árbol va detrás, por su id.
   const order = await workTreeOrder(root);
   const rank = (item) => order.get(item.id) ?? Infinity;
-  const open = items.filter((item) => isOpenStatus(item.status)).sort((left, right) => (rank(left) - rank(right)) || left.id.localeCompare(right.id));
+  const initiativeOf = new Map([...(await unitLocations(root)).values()].map((entry) => [entry.item.id, entry.initiative_id]));
+  const open = items.filter((item) => isOpenStatus(item.status) && (!scope || scope.includes(initiativeOf.get(item.id)))).sort((left, right) => (rank(left) - rank(right)) || left.id.localeCompare(right.id));
   const restructure = await restructurePending(root);
   const dependency = dependencyResolver(root, { units: items });
   // No adelantar una unit cuyo prerequisito sigue bloqueado: `claim` la va a
@@ -1221,7 +1224,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   const exploration = await explorationGate(root);
   const exploring = exploration.required ? new Set([...(await unitLocations(root)).values()]
     .filter((entry) => entry.initiative_id === EXPLORATION_INITIATIVE).map((entry) => entry.item.id)) : null;
-  const startable = eligible.filter((item) => !phases.has(item.id) && (!exploring || exploring.has(item.id)));
+  let startable = eligible.filter((item) => !phases.has(item.id) && (!exploring || exploring.has(item.id)));
 
   // El foco es la initiative que trabaja la sesión indicada del orchestrator (#79):
   // sin él, `next` ordenaba todo el proyecto y ofrecía una unit de backlog
@@ -1230,7 +1233,6 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   // dice en qué se está trabajando, y sobrevive a cualquier compactación.
   const agents = await knownAgents(root, sessionId);
   const focus = await sessionFocus(root, agents.sessions);
-  const initiativeOf = new Map([...(await unitLocations(root)).values()].map((entry) => [entry.item.id, entry.initiative_id]));
   const inFocus = (item) => Boolean(focus) && initiativeOf.get(item.id) === focus.initiative_id;
   // Human-Gate (H4, 8.0.0): una pregunta sin responder retiene sólo las units
   // que afecta, en su fase, y a las que dependen de ellas. Hasta 7.1.2 una unit
@@ -1250,6 +1252,13 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   }
   const consentHolds = new Map([...external].filter(([, need]) => need.state === "consent").map(([id, need]) => [id, need.questions]));
   const holds = await humanGateHolds(root, startable, initiativeOf, consentHolds);
+  if (scope) {
+    const selected = scope.find((id) => {
+      const units = open.filter((item) => initiativeOf.get(item.id) === id);
+      return units.length && !units.every((item) => holds.has(item.id));
+    });
+    startable = startable.filter((item) => initiativeOf.get(item.id) === selected);
+  }
   // Una unit de código entregada mientras una hermana de su bloque trabaja la espera (8.1.0; U1, 9.0.0).
   const blocks = await blockAuditHolds(root, startable, initiativeOf);
   const workable = startable.filter((item) => !holds.has(item.id) && !blocks.holds.has(item.id) && !EXTERNAL_WAITING.has(external.get(item.id)?.state));
@@ -1341,6 +1350,10 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
       code_run: run ? { state: run.state, round: run.round, max_rounds: run.max_rounds, ...routingBrief(run, target) } : null };
     if (chosen.unknown) blockers.push(chosen.unknown.blocker);
     step = launchStep(chosen.step, target.id, launch);
+  } else if (scope) {
+    const waitingOwner = open.length > 0 && open.every((item) => holds.has(item.id));
+    step = { do: "Esperar trabajo autorizado", wait: true, ...(waitingOwner ? { owner_decision: true } : {}),
+      why: waitingOwner ? "Las initiatives autorizadas esperan al propietario" : "La lista autorizada no tiene una unit ejecutable en este momento" };
   } else if (blockedDependencies.size) {
     const [dependent, dependencies] = blockedDependencies.entries().next().value;
     step = { do: `Resolver el bloqueo de ${dependencies.join(", ")} antes de abrir ${dependent}`,
@@ -1455,8 +1468,8 @@ async function unattendedFinishedPayload(root, effects) {
   const sessions = await unannouncedFinishedUnattended(root);
   if (!sessions.length) return {};
   effects.unattended = sessions.map((session) => session.session_id);
-  const window = await autonomyWindow();
-  return { unattended_finished: { sessions: sessions.map(unattendedSummary), window: { state: window.state, why: window.why }, command: "nilo report", guide: "autonomy",
+  const autonomy = await projectAutonomy(root);
+  return { unattended_finished: { sessions: sessions.map(unattendedSummary), autonomy, command: "nilo report", guide: "autonomy",
     why: "mientras no estabas, wake abrió estas sesiones desatendidas: lo que hicieron quedó en su rama; cuéntaselo al propietario y revisa su trabajo antes de integrarlo" } };
 }
 

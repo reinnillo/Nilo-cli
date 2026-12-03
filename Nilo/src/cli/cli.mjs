@@ -25,7 +25,7 @@ import { autonomyStatus, installAutonomy, setupAutonomy, setInspection, uninstal
 import { runInspection } from "#knowledge/inspection";
 import { startInspectionExplore } from "#knowledge/inspection-explore";
 import { triageInspection } from "#knowledge/inspection-triage";
-import { activateAutonomy, deactivateAutonomy } from "#autonomy/window";
+import { activateAutonomy, deactivateAutonomy } from "#autonomy/activation";
 import { wakeRuns } from "#autonomy/wake-records";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { runWake } from "#autonomy/wake";
@@ -132,7 +132,7 @@ Uso:
   nilo report [--project PATH]
     Parte de ausencia: units que cambiaron, commits, preguntas del Human-Gate sin responder y paso actual desde la
     ultima vez que el propietario escribio. Sale del estado de Nilo y de git, no de la conversacion. Incluye la
-    autonomia: el periodo de activacion, los despertares de nilo wake, lo que hizo cada sesion desatendida y los
+    autonomia: la lista autorizada, los despertares de nilo wake, lo que hizo cada sesion desatendida y los
     tokens de cuenta a punto de caducar.
   nilo agents:autonomy [--project PATH] [--on|--off] [--presence-minutes N]
     Activa o desactiva el trabajo autonomo del proyecto y fija cuantos minutos sin mensajes del propietario
@@ -140,12 +140,10 @@ Uso:
   nilo autonomy:hook [--project PATH]
     Uso interno del hook de autonomia (Claude Code y Codex): lee la entrada del hook por stdin y escribe su respuesta.
     En UserPromptSubmit registra la presencia del propietario; en Stop hace seguir a la sesion con el paso de next.
-  nilo autonomy:setup --daily HH:MM HH:MM --zone ZONA [--type server|pc] [--account PROVEEDOR:CUENTA] [--project PATH]
-  nilo autonomy:setup AAAA-MM-DD HH:MM AAAA-MM-DD HH:MM --zone ZONA [--type server|pc] [--account PROVEEDOR:CUENTA] [--project PATH]
+  nilo autonomy:setup --initiatives ID[,ID...] [--type server|pc] [--account PROVEEDOR:CUENTA] [--project PATH]
     Todo lo de la maquina en un paso, para la sesion cuando el propietario dice que si: el tipo (el dado o el detectado),
     la cuenta (la dada o la de la CLI de la sesion, :default), comprobada antes de instalar; el registro y el timer
-    con su PATH, su linger y su prueba (si falla, se detiene) y el horario en la zona del propietario. Idempotente; se
-    niega en una sesion desatendida. Responde con lo que contarle: cuando trabaja y los dos comandos que le quedan.
+    con su PATH, su linger y su prueba (si falla, se detiene), y la lista autorizada. Se niega en una sesion desatendida.
   nilo autonomy:offer --decline|--later [--project PATH]
     La respuesta del propietario a la propuesta de autonomia de next (autonomy_offer): --decline no la vuelve a
     proponer en el proyecto; --later la propone de nuevo a los 7 dias. La corre la sesion, no el propietario.
@@ -156,39 +154,36 @@ Uso:
     Windows, launchd en macOS. Reinstalar no duplica. Instalar no activa la autonomia. NILO_WAKE_DISABLED=1 en el entorno
     o en NILO_HOME/autonomy.env la apaga por encima de todo. --token-created AAAA-MM-DD registra cuando generaste el
     token de la cuenta (claude setup-token dura un ano): doctor y el parte avisan desde 30 dias antes. No hay umbral de
-    uso del plan: Claude Code no lo expone a un proceso; la reserva del propietario es el periodo de activacion.
+    uso del plan: Claude Code no lo expone a un proceso; la autonomia puede consumir el cupo disponible.
   nilo autonomy:uninstall [--project PATH]
     Quita el proyecto del registro; sin proyectos, quita tambien el timer y el registro.
   nilo autonomy:inspect:on [--project PATH]
     Enciende la inspeccion diaria del proyecto registrado (apagada por defecto y al instalar; reinstalar conserva lo
-    elegido). Solo corre dentro del periodo de autonomy:on: si esta cerrado, lo dice y espera. Activar la autonomia no
+    elegido). Solo corre con autonomia activa: si esta apagada, lo dice y espera. Activar la autonomia no
     la enciende. Un proyecto sin registrar es un error. Se niega en una sesion desatendida.
   nilo autonomy:inspect:off [--project PATH]
     Apaga la inspeccion diaria del proyecto: wake no la lanza y la sesion de inspeccion en curso termina en el
     siguiente latido de su supervisor. Los hallazgos y la initiative de mantenimiento ya creados se quedan. Se niega
     en una sesion desatendida.
-  nilo autonomy:on --daily HH:MM HH:MM [--zone ZONA]
-  nilo autonomy:on AAAA-MM-DD HH:MM AAAA-MM-DD HH:MM [--zone ZONA]
-    Activa la autonomia con un horario diario (de 22:00 a 07:00 cruza la medianoche y es del dia en que empieza) o
-    por una sola vez, siempre con final y en la zona del propietario (--zone, la guardada en la maquina o la de la
-    maquina, y lo dice). Fuera de el, nilo wake no lanza nada. Un on nuevo reemplaza al anterior y reactiva uno
-    suspendido. Confirma el horario con las horas en su zona y en la de la maquina. Se niega en una sesion desatendida.
-  nilo autonomy:off
-    Apaga la autonomia en el acto: un horario diario queda suspendido hasta un on o un setup nuevos, y una sola vez
-    termina ahora. La sesion desatendida en curso termina en el siguiente latido de su supervisor. Se niega en una
-    sesion desatendida.
+  nilo autonomy:on --initiatives ID[,ID...] [--project PATH]
+    Autoriza las initiatives indicadas, en ese orden, para la sesion desatendida: trabaja la primera con algo ejecutable
+    y pasa a la siguiente solo mientras una espera al propietario. Al terminar la lista se apaga sola; sin final de
+    hora, puede gastar el cupo disponible (el tope por sesion, la pausa por cupo y autonomy:off la frenan). Rechaza
+    --daily, --zone y las fechas (AUTONOMY-SCHEDULE-RETIRED). Se niega en una sesion desatendida.
+  nilo autonomy:off [--project PATH]
+    Apaga la autonomia del proyecto; la sesion en curso termina en el siguiente latido. Solo lo hace el propietario.
   nilo initiative:priority --initiative ID --priority N|none [--project PATH]
     La prioridad de una initiative, la fija el propietario: del 1 (lo primero) al 9, o none para quitarla. Una
     initiative sin prioridad va detras de las que la tienen; a igual prioridad, por id. next trabaja en ese orden y
     wake elige entre proyectos con la misma regla. Reescribir el arbol no la cambia, y se niega en una sesion
     desatendida: si el orchestrator cree que debe cambiar, lo pregunta en el Human-Gate.
   nilo wake
-    El tick que corre el timer del sistema, sin modelo: con la autonomia activa (periodo de autonomy:on), sin el
+    El tick que corre el timer del sistema, sin modelo: con la autonomia activa, sin el
     apagado de administrador, en una PC inactiva y enchufada, y por proyecto sin el propietario presente, con la
     cuenta sin pausa y con trabajo ejecutable en next, abre una sesion desatendida (claude -p o codex exec con la
-    cuenta del proyecto) supervisada como un run, con tope de tiempo que no pasa del final del periodo. Sin trabajo
+    cuenta del proyecto) supervisada como un run, con el tope de tiempo de la maquina. Sin trabajo
     de initiatives, con la inspeccion del proyecto encendida (autonomy:inspect:on) y vencida (una vez al dia; tras un
-    apagado o un periodo cerrado, una sola), abre la sesion de inspeccion, que su supervisor termina si se apaga la
+    apagado, una sola), abre la sesion de inspeccion, que su supervisor termina si se apaga la
     inspeccion; si no, el motivo es inspect-off o inspect-not-due. Deja un registro de cada despertar en NILO_HOME/wake.
   nilo wake --probe
     La prueba de instalacion: la corre la unidad hermana del timer, con su entorno. No decide ni lanza trabajo:
@@ -197,15 +192,14 @@ Uso:
   nilo wake:probe-beat --wake-pid PID --after-ms MS
     Uso interno: el hijo de la prueba de instalacion. Espera a que termine wake, deja pasar MS y escribe su latido.
   nilo unattended:supervise --run SESION [--project PATH]
-    Uso interno: el supervisor desacoplado de una sesion desatendida (late, la termina si se cierra el periodo o
+    Uso interno: el supervisor desacoplado de una sesion desatendida (late, la termina si se apaga la autonomia o
     entra el propietario y deja su final).
   nilo wake:runs [--since FECHA] [--project PATH]
     Los despertares de nilo wake, del mas reciente al mas antiguo (los 20 ultimos sin --since): su resultado
     (skipped, launched o failed), el motivo de cada proyecto y la sesion desatendida que lanzo.
   nilo autonomy:status
-    La maquina: su tipo, sus proyectos con su cuenta y su inspeccion (encendida o no, y si espera a un periodo
-    activo), el timer, el apagado de administrador y el periodo de activacion (si esta activa, cuanto falta para que
-    empiece o acabe, en hora local con su zona).
+    La maquina: su tipo, cada proyecto con su cuenta, su lista autorizada y su inspeccion, el timer y el apagado
+    de administrador.
   nilo hub:init --remote URL [--project PATH]
     Crea el hub en un repo Git privado vacio y une esta maquina: el clon vive en NILO_HOME/hub y la configuracion en
     NILO_HOME/hub.json. El hub es la memoria comun de las maquinas del propietario: cada una escribe solo sus rutas
@@ -235,7 +229,7 @@ Uso:
   nilo hub:report
     El parte de todas las maquinas, desde cualquiera: baja lo ultimo del hub (sin red, lo ultimo que bajo, y lo dice)
     y junta lo que cada una publico en su ficha: las preguntas del Human-Gate que esperan al propietario en sus
-    proyectos, con en que maquina se responden, y su parte (periodo, despertares y sesiones desatendidas).
+    proyectos, con en que maquina se responden, y su parte (autonomia, despertares y sesiones desatendidas).
   nilo hub:show [--machine ID] [--project-id ID] [--contract PROYECTO/ID]
     El detalle del hub, de lo ultimo que bajo esta maquina: la ficha entera de una maquina o de un proyecto, o un
     contrato; sin flags, el indice entero (una linea por maquina, proyecto y contrato). Al abrir sesion, SessionStart
@@ -811,7 +805,7 @@ const BOOLEAN_FLAGS = Object.freeze({
  */
 const POSITIONAL_COMMANDS = new Set(["guide"]);
 
-/** Comandos que reciben varios argumentos sin flag, en orden: el periodo de autonomy:on (M2, 21.6.0). */
+/** Los argumentos antiguos se conservan para informar de su retirada. */
 const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on", "autonomy:setup"]);
 
 /**
@@ -825,7 +819,7 @@ const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on", "autonomy:setup"]);
  */
 const INSTALLING = new Set(["init", "mount"]);
 const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "owner:show", "owner:set", "git:credential",
-  "git:identity:guard", "upgrade:verify", "update", "autonomy:status", "autonomy:on", "autonomy:off", "wake:runs", "wake", "wake:probe-beat",
+  "git:identity:guard", "upgrade:verify", "update", "autonomy:status", "wake:runs", "wake", "wake:probe-beat",
   "hub:init", "hub:join", "hub:sync", "hub:show", "hub:report",
   // Corre como validación en el árbol aislado de un bloque, que no es una instalación (E1, 22.8.0).
   "structure:check"]);
@@ -1052,6 +1046,7 @@ function parseArgs(args) {
     else if (arg === "--since") options.since = args[++index];
     else if (arg === "--daily") options.daily = [args[++index], args[++index]];
     else if (arg === "--zone") options.zone = args[++index];
+    else if (arg === "--initiatives") options.initiatives = args[++index];
     else if (arg === "--wake-pid") options.wakePid = args[++index];
     else if (arg === "--after-ms") options.afterMs = args[++index];
     else if (arg === "--query") options.query = args[++index];
@@ -1515,7 +1510,7 @@ export async function runCli(args) {
     printJson(await answerAutonomyOffer({ project: options.project, answer: options.decline ? "declined" : options.later ? "later" : null })); return;
   }
   if (command === "autonomy:setup") {
-    const result = await setupAutonomy({ project: options.project, daily: options.daily ?? null, positionals: options.positionals ?? [], zone: options.zone, type: options.type, account: options.account });
+    const result = await setupAutonomy({ project: options.project, initiatives: options.initiatives, daily: options.daily ?? null, positionals: options.positionals ?? [], zone: options.zone, type: options.type, account: options.account });
     printJson(result); return;
   }
   if (command === "autonomy:install") { printJson(await installAutonomy({ project: options.project, type: options.type, account: options.account, tokenCreated: options.tokenCreated })); return; }
@@ -1524,8 +1519,8 @@ export async function runCli(args) {
     printJson(await setInspection({ project: options.project, enabled: command === "autonomy:inspect:on" })); return;
   }
   if (command === "autonomy:status") { printJson(await autonomyStatus()); return; }
-  if (command === "autonomy:on") { printJson(await activateAutonomy({ positionals: options.positionals ?? [], daily: options.daily ?? null, zone: options.zone })); return; }
-  if (command === "autonomy:off") { printJson(await deactivateAutonomy()); return; }
+  if (command === "autonomy:on") { printJson(await activateAutonomy({ project: options.project, initiatives: options.initiatives, positionals: options.positionals ?? [], daily: options.daily ?? null, zone: options.zone })); return; }
+  if (command === "autonomy:off") { printJson(await deactivateAutonomy({ project: options.project })); return; }
   if (command === "initiative:priority") { printJson(await setInitiativePriority({ project: options.project, initiativeId: options.initiativeId, priority: options.priority })); return; }
   if (command === "wake") { printJson(options.probe ? await runWakeProbe() : await runWake({ launch: launchUnattended })); return; }
   if (command === "wake:probe-beat") { await probeBeat({ wakePid: Number(options.wakePid), afterMs: Number(options.afterMs) }); return; }

@@ -1,13 +1,13 @@
 import { sameRoot } from "#autonomy/machine";
-import { autonomyWindow } from "#autonomy/window";
+import { projectAutonomy } from "#autonomy/activation";
 import { wakeRuns } from "#autonomy/wake-records";
 import { listUnattended, writeUnattended } from "#autonomy/unattended-store";
 import { projectInspectionStatus } from "#autonomy/inspection-schedule";
 
 /**
  * Lo que pasó sin el propietario (A1, 21.6.0): los despertares desde su última
- * presencia, lo que hizo cada sesión desatendida y el estado del periodo de
- * activación. Lo lleva el parte (`nilo report`) y, una vez por sesión
+ * presencia, lo que hizo cada sesión desatendida y el estado de la autonomía.
+ * Lo lleva el parte (`nilo report`) y, una vez por sesión
  * terminada, el contexto de su primer mensaje (`next`).
  */
 
@@ -24,16 +24,16 @@ export function unattendedSummary(session) {
 
 /**
  * El parte de la autonomía de un proyecto desde `since` (sin él, lo último): el
- * periodo, los despertares (los que lanzaron o fallaron, enteros; los que no
+ * estado de la autonomía, los despertares (los que lanzaron o fallaron, enteros; los que no
  * hicieron nada, contados por motivo) y las sesiones desatendidas.
  */
 export async function autonomyReport(root, since, { env = process.env, now = new Date() } = {}) {
-  const window = await autonomyWindow({ env, now });
+  const autonomy = await projectAutonomy(root, { env });
   const { wakes } = await wakeRuns({ env, ...(since ? { since } : {}) });
   const launched = [], failed = [], skipped = {};
   for (const wake of wakes) {
     const entry = wake.projects.find((project) => sameRoot(project.root, root));
-    // Un tick que no llegó a los proyectos (fuera del periodo, apagado, PC ocupada) también cuenta, por su motivo.
+    // Un tick que no llegó a los proyectos (apagado, PC ocupada) también cuenta, por su motivo.
     const outcome = entry?.outcome ?? (wake.projects.length ? null : wake.outcome);
     if (!outcome) continue;
     const reason = entry?.reason ?? wake.reason;
@@ -42,7 +42,7 @@ export async function autonomyReport(root, since, { env = process.env, now = new
     else skipped[reason] = (skipped[reason] ?? 0) + 1;
   }
   const sessions = (await listUnattended(root)).filter((session) => !since || Date.parse(session.started_at) >= Date.parse(since));
-  return { window: { state: window.state, active: window.active, ...(window.starts_at ? { starts_at: window.starts_at, ends_at: window.ends_at } : {}), why: window.why },
+  return { autonomy,
     inspection: await projectInspectionStatus(root, { env, now }),
     wakes: { total: launched.length + failed.length + Object.values(skipped).reduce((sum, count) => sum + count, 0), launched, failed, skipped },
     unattended: sessions.map(unattendedSummary) };
