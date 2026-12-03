@@ -70,7 +70,10 @@ function render() {
       paragraph("nvm install --lts", "path");
       actions().append(button("Copiar órdenes", async () => { await api.copyText(`${NVM_INSTALL}\nnvm install --lts`); say("Órdenes copiadas."); }), button("Ver la guía de nvm", () => api.source("nvm")));
       paragraph("No uses «sudo apt install nodejs»: en muchas versiones de Ubuntu instala una versión anterior a la que necesita Nilo. Cuando termines, pulsa «Comprobar de nuevo».", "notice");
-    } else paragraph("Instalar Node.js incluye npm. La descarga y la instalación las confirmas tú. Cuando termines, pulsa «Comprobar de nuevo».", "notice");
+    } else if (!linux) {
+      paragraph("«Obtener Node.js» abre la página oficial de descarga. Allí no necesitas los comandos del recuadro: pulsa el botón verde «Windows Installer (.msi)», abre el archivo descargado y acepta cada paso del asistente hasta «Finish». Node.js incluye npm.");
+      paragraph("Cuando termines, vuelve aquí y pulsa «Comprobar de nuevo».", "notice");
+    } else paragraph("Instalar Node.js incluye npm. Cuando termines, pulsa «Comprobar de nuevo».", "notice");
   } else if (step === 2) {
     paragraph("Elige el agente que usarás. Instalarlo no significa que tu cuenta esté conectada ni que tenga acceso disponible.");
     const select = document.createElement("select"); select.setAttribute("aria-label", "Agente");

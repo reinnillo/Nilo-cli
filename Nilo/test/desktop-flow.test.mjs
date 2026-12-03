@@ -140,6 +140,10 @@ test("en Linux, obtener Node da las órdenes de nvm y advierte del nodejs de apt
   assert.deepEqual(opened, []);
   const windows = await screen({ requirements: async () => ready({ node: missingNode, npm: missingNode }), source: async (name) => { opened.push(name); } });
   await windows["#next"].onclick();
+  const windowsText = JSON.stringify(windows["#content"], (k, v) => k === "marker" ? undefined : v);
+  assert.match(windowsText, /Windows Installer \(\.msi\)/);
+  assert.match(windowsText, /no necesitas los comandos/);
+  assert.doesNotMatch(windowsText, /nvm/);
   await find(windows["#content"], "Obtener Node.js").onclick();
   assert.deepEqual(opened, ["node"]);
 });
