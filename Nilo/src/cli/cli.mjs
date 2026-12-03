@@ -35,7 +35,7 @@ import { publishHubContract, readHubContract } from "#hub/contracts";
 import { showHub } from "#hub/hub-index";
 import { deliverPart, shareInitiative } from "#hub/shares";
 import { hubReport } from "#hub/report";
-import { launchUnattended, superviseUnattended } from "#autonomy/unattended";
+import { launchUnattended, superviseUnattended, takeoverUnattended } from "#autonomy/unattended";
 import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { recordSessionUsage } from "#runtime/session-usage";
 import { trackSubagent } from "#runtime/live-subagents";
@@ -172,6 +172,11 @@ Uso:
     y pasa a la siguiente solo mientras una espera al propietario. Al terminar la lista se apaga sola; sin final de
     hora, puede gastar el cupo disponible (el tope por sesion, la pausa por cupo y autonomy:off la frenan). Rechaza
     --daily, --zone y las fechas (AUTONOMY-SCHEDULE-RETIRED). Se niega en una sesion desatendida.
+  nilo autonomy:takeover --session-id ID [--project PATH]
+    El relevo: sigues tu con lo que hacia la sesion desatendida. Su supervisor la termina en el siguiente latido, lo que
+    dejo a medias (claims de sus subagentes, delegaciones abiertas) se suelta para que tu sesion lo retome, sus
+    initiatives pasan a tu sesion y la respuesta trae el paso de next donde quedo. Tu chat abierto no la detiene: solo
+    esto o autonomy:off. Se niega en una sesion desatendida y sin una desatendida viva.
   nilo autonomy:off [--project PATH]
     Apaga la autonomia del proyecto; la sesion en curso termina en el siguiente latido. Solo lo hace el propietario.
   nilo initiative:priority --initiative ID --priority N|none [--project PATH]
@@ -1526,6 +1531,7 @@ export async function runCli(args) {
   }
   if (command === "autonomy:status") { printJson(await autonomyStatus()); return; }
   if (command === "autonomy:on") { printJson(await activateAutonomy({ project: options.project, initiatives: options.initiatives, positionals: options.positionals ?? [], daily: options.daily ?? null, zone: options.zone })); return; }
+  if (command === "autonomy:takeover") { printJson(await takeoverUnattended({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "autonomy:off") { printJson(await deactivateAutonomy({ project: options.project })); return; }
   if (command === "initiative:priority") { printJson(await setInitiativePriority({ project: options.project, initiativeId: options.initiativeId, priority: options.priority })); return; }
   if (command === "wake") { printJson(options.probe ? await runWakeProbe() : await runWake({ launch: launchUnattended })); return; }

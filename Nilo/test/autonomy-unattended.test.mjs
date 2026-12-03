@@ -13,7 +13,7 @@ import { runWake } from "#autonomy/wake";
 import { wakeRuns } from "#autonomy/wake-records";
 import { INSPECT_PROMPT, WAKE_PROMPT, launchUnattended, listUnattended, readUnattended, superviseUnattended } from "#autonomy/unattended";
 import { autonomyHook, evaluateTurnEnd } from "#agents/relay";
-import { readLease, readPresence } from "#agents/relay-state";
+import { liveLeases, readPresence, takeLease } from "#agents/relay-state";
 import { sessionHook } from "#agents/agents";
 import { agentPaths } from "#agents/delegation-store";
 import { addAuthorizedWorkItem, asExistingInstallation } from "./support/planning.mjs";
@@ -127,46 +127,69 @@ test("por la CLI: el supervisor desacoplado (unattended:supervise --run) corre l
   assert.notEqual(current.runner.pid, process.pid, "lo cerró su propio supervisor, no este proceso");
 });
 
-test("una sola sesión al mando: con un lease vivo o el propietario presente wake no lanza, y un lease caducado no retiene (W3)", async (t) => {
+test("el chat del propietario no detiene la autonomía: wake lanza con él escribiendo, y deja fuera sólo la initiative que trabaja su sesión (AU4, 1.3.0)", async (t) => {
   const data = await setup(t);
-  const wake = () => runWake({ env: data.env, launch: data.launch, probe: () => ({ idle_minutes: 60, on_ac: true }) });
-  // La sesión interactiva del propietario se abre: toma el mando.
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-B", initiativeId: "otra", goal: "Documentar el despliegue del servicio", risk: "low",
+    readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
+  await activateAutonomy({ project: data.root, initiatives: ["fixture", "otra"], env: data.env });
+  const wake = () => runWake({ env: data.env, launch: async (request) => ({ session_id: "u-falsa", step: request.step }), probe: () => ({ idle_minutes: 60, on_ac: true }) });
   await sessionHook({ project: data.root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "S-owner" }, env: data.env });
-  const held = await wake();
-  assert.deepEqual(held.projects.map((entry) => entry.reason), ["lease"]);
-  assert.match(held.projects[0].why, /S-owner tiene el mando hasta/);
-  // Su lease caduca sin renovarse: ya no retiene.
-  const lease = await readLease(data.root);
-  await writeFile(join(data.root, ".Nilo", "runtime", "relay", "lease.json"), JSON.stringify({ ...lease, expires_at: new Date(Date.now() - 1_000).toISOString() }));
-  assert.deepEqual((await wake()).projects.map((entry) => entry.reason), ["launched"]);
-  // El propietario escribe: presencia y mando, y no se lanza.
   await autonomyHook({ project: data.root, input: { hook_event_name: "UserPromptSubmit", session_id: "S-owner" }, env: data.env });
-  assert.deepEqual((await wake()).projects.map((entry) => entry.reason), ["lease"]);
+  assert.ok((await readPresence(data.root))["S-owner"], "la presencia se sigue registrando para el parte");
+  const open = await wake();
+  assert.deepEqual(open.projects.map((entry) => entry.reason), ["launched"], "con el chat abierto y escribiendo");
+  assert.equal(open.projects[0].step.initiative, "fixture");
+
+  // Su sesión trabaja fixture: la autonomía no la toca y sigue con la siguiente de la lista.
+  assert.equal((await takeLease(data.root, "S-owner", { initiative: "fixture" })).held, true);
+  const aside = await wake();
+  assert.deepEqual(aside.projects.map((entry) => entry.reason), ["launched"]);
+  assert.equal(aside.projects[0].step.initiative, "otra");
+  // Un lease caducado no retiene.
+  await writeFile(join(data.root, ".Nilo", "runtime", "relay", "leases.json"), JSON.stringify({ schema_version: "2.0.0", initiatives: {
+    fixture: { ...(await liveLeases(data.root)).fixture, expires_at: new Date(Date.now() - 1_000).toISOString() } } }));
+  assert.equal((await wake()).projects[0].step.initiative, "fixture");
 });
 
-test("la sesión desatendida cede al entrar el propietario: su supervisor la termina y su Stop deja de empujar (W3)", async (t) => {
+test("escribir no interrumpe a la desatendida ni la deja de empujar; el chat no recibe su initiative y el relevo se la pasa con el paso donde quedó (AU4, 1.3.0)", async (t) => {
+  const { takeoverUnattended } = await import("#autonomy/unattended");
+  const { nextAction } = await import("#work/next");
   const data = await setup(t);
-  const session = await data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine });
+  const session = await data.launch({ root: data.root, account: "claude:cuenta-a", step: { initiative: "fixture" }, env: data.env, machine: data.machine });
   const unattendedEnv = { ...data.env, NILO_UNATTENDED: session.session_id };
   await sessionHook({ project: data.root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "S-auto" }, env: unattendedEnv });
-  assert.equal((await readLease(data.root)).unattended, session.session_id, "la desatendida toma el mando al abrirse");
+  assert.deepEqual([(await liveLeases(data.root)).fixture.holder, (await liveLeases(data.root)).fixture.unattended], ["S-auto", session.session_id],
+    "la desatendida toma su initiative al abrirse");
   const running = superviseUnattended({ project: data.root, sessionId: session.session_id, env: { ...data.env, FAKE_CLI_SLEEP_MS: "20000" }, beatMs: 100 });
-  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  await sessionHook({ project: data.root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "S-owner" }, env: data.env });
   await autonomyHook({ project: data.root, input: { hook_event_name: "UserPromptSubmit", session_id: "S-owner" }, env: data.env });
-  assert.equal((await readLease(data.root)).holder, "S-owner", "el propietario gana el mando");
-  assert.deepEqual(await evaluateTurnEnd({ root: data.root, input: { session_id: "S-auto" }, env: unattendedEnv }), {}, "la desatendida deja de empujar");
+  assert.equal((await liveLeases(data.root)).fixture.holder, "S-auto", "escribir no le quita su initiative");
+  assert.equal((await evaluateTurnEnd({ root: data.root, input: { session_id: "S-auto" }, env: unattendedEnv })).decision, "block", "y sigue empujando");
+  const chat = await nextAction({ project: data.root, sessionId: "S-owner" });
+  assert.notEqual(chat.active?.initiative_id, "fixture", "el chat no recibe pasos de su initiative");
+  assert.deepEqual(chat.held_elsewhere.map((entry) => [entry.initiative, entry.unattended]), [["fixture", session.session_id]]);
+  assert.match(chat.held_elsewhere[0].takeover, /nilo autonomy:takeover --session-id S-owner/);
+
+  await assert.rejects(takeoverUnattended({ project: data.root, sessionId: "S-auto", env: unattendedEnv }), /AUTONOMY-UNATTENDED-FORBIDDEN/);
+  const taken = await takeoverUnattended({ project: data.root, sessionId: "S-owner", env: data.env });
+  assert.deepEqual([taken.session, taken.initiatives], [session.session_id, ["fixture"]]);
+  assert.equal(taken.active.unit_id, "UNIT-A", "next le dice dónde quedó");
+  assert.equal((await liveLeases(data.root)).fixture.holder, "S-owner");
   const ended = await running;
   assert.equal(ended.status, "INTERRUPTED");
-  assert.equal(ended.interrupted.by, "owner");
-  assert.equal((await readLease(data.root)).holder, "S-owner", "cerrarla no suelta el mando del propietario");
+  assert.equal(ended.interrupted.by, "takeover");
+  assert.equal((await liveLeases(data.root)).fixture.holder, "S-owner", "cerrarla no suelta lo que ya es del chat");
+  assert.equal((await nextAction({ project: data.root, sessionId: "S-owner" })).active?.unit_id, "UNIT-A");
+  await assert.rejects(takeoverUnattended({ project: data.root, sessionId: "S-owner", env: data.env }), /AUTONOMY-TAKEOVER-NONE/);
 });
 
-test("la desatendida que termina suelta su mando: el siguiente despertar no espera a que caduque (W3)", async (t) => {
+test("la desatendida que termina suelta su initiative: el siguiente despertar no espera a que caduque (W3)", async (t) => {
   const data = await setup(t);
-  const session = await data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine });
+  const session = await data.launch({ root: data.root, account: "claude:cuenta-a", step: { initiative: "fixture" }, env: data.env, machine: data.machine });
   await sessionHook({ project: data.root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "S-auto" }, env: { ...data.env, NILO_UNATTENDED: session.session_id } });
+  assert.ok((await liveLeases(data.root)).fixture);
   await superviseUnattended({ project: data.root, sessionId: session.session_id, env: data.env, beatMs: 50 });
-  assert.equal((await readLease(data.root)).released, true);
+  assert.deepEqual(await liveLeases(data.root), {});
   const next = await runWake({ env: data.env, launch: data.launch, probe: () => ({ idle_minutes: 60, on_ac: true }) });
   assert.deepEqual(next.projects.map((entry) => entry.reason), ["launched"]);
 });
@@ -252,6 +275,10 @@ test("cada comando de Nilo que publica se niega en una sesión desatendida y no 
   await data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine });
   await assert.rejects(runDeploy({ project: data.root, env: data.env }), /UNATTENDED-PUBLISH-FORBIDDEN/);
   assert.equal((await guardGitIdentity({ project: data.root, hook: "claude", command: "git push", env: data.env })).status, "unattended");
+  // Con el propietario escribiendo en su chat (AU4, 1.3.0), lo que publica su sesión es suyo; la desatendida sigue negada por su entorno.
+  await autonomyHook({ project: data.root, input: { hook_event_name: "UserPromptSubmit", session_id: "S-owner" }, env: data.env });
+  await assert.rejects(runDeploy({ project: data.root, env: data.env }), /DEPLOY-NOT-CONFIGURED/);
+  await assert.rejects(runDeploy({ project: data.root, env: unattended }), /UNATTENDED-PUBLISH-FORBIDDEN/);
 });
 
 test("el parte dice los despertares con su motivo y resultado, lo que hizo cada sesión desatendida y el estado del periodo; next lo nombra una vez al propietario (A1)", async (t) => {

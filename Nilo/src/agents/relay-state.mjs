@@ -87,70 +87,103 @@ export async function ownerPresence(root, { now = new Date() } = {}) {
 }
 
 /**
- * Una sola sesión al mando de un proyecto (W3, 21.6.0): un lease con caducidad
- * en `.Nilo/runtime/relay/lease.json`. Lo toma la sesión del orchestrator al
- * abrirse y lo renuevan sus hooks (cada mensaje del propietario, cada fin de
- * turno). `wake` no lanza mientras haya uno vivo. Si el propietario entra en
- * otra sesión, el lease pasa a la suya: él gana, y la desatendida deja de
- * empujar. Uno caducado no retiene a nadie: tiene un final, a diferencia de
- * esperar a que el agente esté libre, que puede no llegar nunca.
+ * Quién trabaja cada initiative (W3, 21.6.0; AU4, 1.3.0): un lease con
+ * caducidad por initiative en `.Nilo/runtime/relay/leases.json`. Hasta 1.3.0 era
+ * uno por proyecto, y un chat del propietario abierto para preguntar paraba toda
+ * la autonomía aunque no tocara su initiative: el conflicto real es la
+ * initiative, no la sesión. Lo toma la sesión que trabaja una initiative (la
+ * desatendida al abrirse y en cada fin de turno, la del chat en su fin de turno)
+ * y nadie se lo quita a una sesión viva: `next` en otra sesión deja fuera esa
+ * initiative y lo dice. El relevo (`autonomy:takeover`) es la única forma de
+ * pasarlo de la desatendida al chat. Uno caducado no retiene a nadie.
  *
  * Quien lo tiene lo suelta al terminar (U4, 22.4.1): la sesión en su SessionEnd,
- * la desatendida al cerrarla su supervisor. La caducidad queda para la que muere
- * sin decirlo. Tomarlo y soltarlo van bajo el mismo candado: un SessionEnd no
- * pisa al propietario que lo está tomando en otra sesión.
+ * la desatendida al cerrarla su supervisor. Tomarlo y soltarlo van bajo el mismo
+ * candado.
  */
 export const LEASE_MINUTES = 30;
 
-const leasePath = (root) => join(relayPaths(root).directory, "lease.json");
-
-export async function readLease(root) {
-  const path = leasePath(root);
-  return (await exists(path)) ? readJson(path).catch(() => null) : null;
-}
-
-/** El lease vivo, o null si no hay o caducó. */
-export async function liveLease(root, { now = new Date() } = {}) {
-  const lease = await readLease(root);
-  return lease && Date.parse(lease.expires_at) > now.getTime() ? lease : null;
-}
-
-/**
- * Toma o renueva el lease para una sesión. Una sesión del propietario lo toma
- * aunque otra lo tenga; una desatendida no se lo quita a nadie vivo. Devuelve
- * si quedó en sus manos y, si no, quién lo tiene.
- */
+const leasesPath = (root) => join(relayPaths(root).directory, "leases.json");
 const withLease = (root, operation) => withLock(harnessPaths(root).locks, "lease", operation);
 
-export async function takeLease(root, sessionId, { unattended = null, now = new Date() } = {}) {
-  if (!sessionId) return { held: false, holder: null };
-  return withLease(root, () => takeLeaseLocked(root, sessionId, { unattended, now }));
+async function readLeases(root) {
+  const path = leasesPath(root);
+  return (await exists(path)) ? (await readJson(path).catch(() => null))?.initiatives ?? {} : {};
 }
 
-async function takeLeaseLocked(root, sessionId, { unattended, now }) {
-  const current = await liveLease(root, { now });
-  if (current && current.holder !== sessionId && unattended) return { held: false, holder: current.holder, unattended: current.unattended ?? null };
-  const lease = { holder: sessionId, unattended, taken_at: current?.holder === sessionId ? current.taken_at : now.toISOString(),
-    renewed_at: now.toISOString(), expires_at: new Date(now.getTime() + LEASE_MINUTES * 60_000).toISOString(),
-    ...(current && current.holder !== sessionId ? { took_from: current.holder } : {}) };
+async function writeLeases(root, initiatives) {
   await mkdir(relayPaths(root).directory, { recursive: true });
-  await writeJsonAtomic(leasePath(root), lease);
-  return { held: true, holder: sessionId, ...(lease.took_from ? { took_from: lease.took_from } : {}) };
+  await writeJsonAtomic(leasesPath(root), { schema_version: "2.0.0", initiatives });
+}
+
+const alive = (lease, now) => Boolean(lease) && Date.parse(lease.expires_at) > now.getTime();
+
+/** Las initiatives con un lease vivo: `{ initiative: lease }`. */
+export async function liveLeases(root, { now = new Date() } = {}) {
+  return Object.fromEntries(Object.entries(await readLeases(root)).filter(([, lease]) => alive(lease, now)));
+}
+
+/** Las initiatives que trabaja otra sesión viva que no es `sessionId`: las que `next` le deja fuera. */
+export async function initiativesHeldByOthers(root, sessionId, { now = new Date() } = {}) {
+  return Object.fromEntries(Object.entries(await liveLeases(root, { now })).filter(([, lease]) => lease.holder !== sessionId));
 }
 
 /**
- * Suelta el lease si lo tiene quien termina: la sesión del host por su
- * `session_id` (`holder`), o la desatendida por su id (`unattended`). A
- * nadie más: el SessionEnd de una sesión sin el mando no se lo quita a la que lo
- * tiene. Devuelve si lo soltó.
+ * Toma o renueva el lease de una initiative para una sesión. No se lo quita a
+ * otra sesión viva: devuelve si quedó en sus manos y, si no, quién lo tiene.
+ */
+export async function takeLease(root, sessionId, { initiative, unattended = null, now = new Date() } = {}) {
+  if (!sessionId || !initiative) return { held: false, holder: null };
+  return withLease(root, async () => {
+    const leases = await readLeases(root);
+    const current = alive(leases[initiative], now) ? leases[initiative] : null;
+    if (current && current.holder !== sessionId) return { held: false, holder: current.holder, unattended: current.unattended ?? null };
+    leases[initiative] = { holder: sessionId, unattended, taken_at: current?.taken_at ?? now.toISOString(), renewed_at: now.toISOString(),
+      expires_at: new Date(now.getTime() + LEASE_MINUTES * 60_000).toISOString() };
+    await writeLeases(root, leases);
+    return { held: true, holder: sessionId, initiative };
+  });
+}
+
+/** Renueva los leases vivos de una sesión (cada mensaje del propietario en ella). */
+export async function renewLeases(root, sessionId, { now = new Date() } = {}) {
+  if (!sessionId) return [];
+  return withLease(root, async () => {
+    const leases = await readLeases(root);
+    const own = Object.keys(leases).filter((id) => leases[id].holder === sessionId && alive(leases[id], now));
+    for (const id of own) leases[id] = { ...leases[id], renewed_at: now.toISOString(), expires_at: new Date(now.getTime() + LEASE_MINUTES * 60_000).toISOString() };
+    if (own.length) await writeLeases(root, leases);
+    return own;
+  });
+}
+
+/**
+ * Suelta los leases de quien termina: la sesión del host por su `session_id`
+ * (`holder`), o la desatendida por su id (`unattended`). A nadie más. Devuelve
+ * las initiatives que soltó.
  */
 export async function releaseLease(root, { holder = null, unattended = null, now = new Date() } = {}) {
-  if (!holder && !unattended) return false;
+  if (!holder && !unattended) return [];
   return withLease(root, async () => {
-    const lease = await liveLease(root, { now });
-    const owns = lease && ((holder && lease.holder === holder) || (unattended && lease.unattended === unattended));
-    if (!owns) return false;
-    await writeJsonAtomic(leasePath(root), { ...lease, expires_at: now.toISOString(), released: true, released_at: now.toISOString() });
-    return true;
+    const leases = await readLeases(root);
+    const owned = Object.keys(leases).filter((id) => alive(leases[id], now)
+      && ((holder && leases[id].holder === holder) || (unattended && leases[id].unattended === unattended)));
+    for (const id of owned) leases[id] = { ...leases[id], expires_at: now.toISOString(), released: true, released_at: now.toISOString() };
+    if (owned.length) await writeLeases(root, leases);
+    return owned;
+  });
+}
+
+/** El relevo (AU4): los leases de la sesión desatendida pasan a `to`. Devuelve las initiatives que pasaron. */
+export async function transferLeases(root, { unattended, to, now = new Date() } = {}) {
+  return withLease(root, async () => {
+    const leases = await readLeases(root);
+    const moved = Object.keys(leases).filter((id) => alive(leases[id], now) && leases[id].unattended === unattended);
+    for (const id of moved) {
+      leases[id] = { holder: to, unattended: null, taken_at: now.toISOString(), renewed_at: now.toISOString(), took_from: leases[id].holder,
+        expires_at: new Date(now.getTime() + LEASE_MINUTES * 60_000).toISOString() };
+    }
+    if (moved.length) await writeLeases(root, leases);
+    return moved;
   });
 }

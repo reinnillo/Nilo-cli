@@ -8,7 +8,6 @@ import { newWakeId, wakeReason, writeWakeRecord } from "#autonomy/wake-records";
 import { projectIncidents, raiseIncidents, systemGh } from "#autonomy/incidents";
 import { describePause, providerPause } from "#agents/external-providers";
 import { EXTERNAL_AGENTS } from "#agents/external-agents";
-import { liveLease, ownerPresence } from "#agents/relay-state";
 import { executableStep } from "#agents/relay";
 import { nextAction } from "#work/next";
 import { initiativePriority } from "#work/work-plan";
@@ -56,12 +55,7 @@ async function decideProject(machine, project, { now, scope, off = null }) {
   const base = { root: project.root, account: project.account };
   const root = await containingProject(project.root).catch(() => null);
   if (!root || !sameRoot(root, project.root)) return { ...base, ...skip("missing", `${project.root} ya no es un proyecto de Nilo: quítalo con nilo autonomy:uninstall --project ${project.root}`) };
-  const lease = await liveLease(root, { now });
-  if (lease) {
-    return { ...base, ...skip("lease", `la sesión ${lease.holder}${lease.unattended ? ` (desatendida ${lease.unattended})` : ""} tiene el mando hasta ${lease.expires_at}`) };
-  }
-  const presence = await ownerPresence(root, { now });
-  if (presence.present) return { ...base, ...skip("owner-present", `el propietario escribió el ${presence.last_prompt_at}: él tiene el mando`) };
+  // Un chat del propietario abierto no detiene la autonomía (AU4, 1.3.0): `next` deja fuera las initiatives que trabaja otra sesión viva.
   const pause = await accountPause(machine, project.account, now);
   if (pause) return { ...base, ...skip("account-paused", `la cuenta ${project.account} está en pausa: ${pause.why}`, { pause: { reason: pause.reason, until: pause.until } }) };
   // Sin la autonomía de initiatives no se consulta el trabajo: sólo puede tocar la inspección, que tiene su interruptor (AU2, 1.3.0).
@@ -90,7 +84,12 @@ async function decideProject(machine, project, { now, scope, off = null }) {
   const executable = executableStep(payload);
   // Todo lo ejecutable espera al Human-Gate: es lo que A2 avisa con un issue.
   const waiting = payload.next?.owner_decision && payload.human_gate?.pending ? { owner_waiting: { pending: payload.human_gate.pending, initiatives: payload.human_gate.initiatives } } : {};
-  if (!executable.ok) return { ...base, ...skip("nothing-executable", `next no tiene nada ejecutable sin el propietario: ${executable.reason}`, waiting) };
+  // Lo que queda lo trabaja otra sesión viva (AU4, 1.3.0): se dice quién, y la inspección no lo sustituye.
+  const held = payload.held_elsewhere ?? [];
+  if (!executable.ok && held.length) {
+    return { ...base, ...skip("held-elsewhere", `${held.map((lease) => `${lease.initiative} la trabaja la sesión ${lease.holder} hasta ${lease.until}`).join("; ")}`, { held_elsewhere: held }) };
+  }
+  if (!executable.ok) return { ...base, ...skip("nothing-executable",`next no tiene nada ejecutable sin el propietario: ${executable.reason}`, waiting) };
   const memoryReview = payload.next?.maintenance === "memory" ? payload.memory_maintenance : null;
   const lastDispatch = Date.parse(memoryReview?.last_dispatched_at ?? "");
   if (memoryReview?.review && Number.isFinite(lastDispatch) && now.getTime() - lastDispatch < 3_600_000) {
@@ -196,7 +195,7 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
       }
       // Lo urgente abre un issue en el repo del proyecto (A2), salvo donde alguien tiene el mando y ya lo ve.
       for (const [index, entry] of projects.entries()) {
-        if (["missing", "owner-present", "lease", "autonomy-off", "autonomy-completed"].includes(entry.reason)) continue;
+        if (["missing", "autonomy-off", "autonomy-completed", "held-elsewhere"].includes(entry.reason)) continue;
         const incidents = await projectIncidents(entry.root, { ownerWaiting: entry.owner_waiting ?? null });
         if (incidents.length) projects[index] = { ...entry, incidents: await raiseIncidents(entry.root, incidents, { gh, now: at }) };
       }

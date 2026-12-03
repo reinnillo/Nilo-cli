@@ -503,17 +503,18 @@ proyectos y la cuenta de cada uno, y el timer del sistema (`src/autonomy/timer.m
 corre `nilo wake`. `wake` (`src/autonomy/wake.mjs`) no llama a ningún modelo: bajo
 un candado de máquina pregunta el apagado de administrador y la lista autorizada
 (`src/autonomy/activation.mjs`), en una PC la
-inactividad y la corriente (`src/autonomy/probe.mjs`) y, por proyecto, el lease de
-mando y la presencia del propietario (`src/agents/relay-state.mjs`), la pausa de
-la cuenta en todos los proyectos que la usan y lo ejecutable de `next`; ordena por
+inactividad y la corriente (`src/autonomy/probe.mjs`) y, por proyecto, la pausa de
+la cuenta en todos los proyectos que la usan y lo ejecutable de `next`, que deja
+fuera las initiatives con el lease de otra sesión viva (`src/agents/relay-state.mjs`,
+uno por initiative desde 1.3.0: el chat del propietario ya no detiene la autonomía); ordena por
 la prioridad de las initiatives (`src/work/priority.mjs`) y abre una sesión por
 cuenta. La sesión desatendida (`src/autonomy/unattended.mjs`) es el host sin
 interfaz con la cuenta del proyecto, en `nilo/auto/<initiative>` y con reglas de
 denegación, lanzada por un supervisor desacoplado (`detachNilo`) que late con el
 mismo `superviseProcess` que un run externo, la termina al apagar la autonomía o
-entrar el propietario y la cierra con la taxonomía de K1; un cupo agotado o una
+cuando el propietario la toma (`autonomy:takeover`, que le pasa sus leases) y la cierra con la taxonomía de K1; un cupo agotado o una
 sesión caída pausan la cuenta. Sus hooks la reconocen por `NILO_UNATTENDED`: su
-prompt no es presencia, su Stop no empuja con la autonomía apagada ni sin el lease. Lo
+prompt no es presencia, su Stop no empuja con la autonomía apagada ni sin el lease de la initiative del paso. Lo
 que publica (`deploy`, el push) consulta `src/autonomy/unattended-store.mjs`. El
 parte (`src/autonomy/report.mjs`) y los issues urgentes (`src/autonomy/incidents.mjs`)
 cierran el ciclo.
@@ -529,7 +530,7 @@ linger lo activa `install`. La instalación se prueba por el propio timer
 (`src/autonomy/install-probe.mjs`): su unidad hermana corre `wake --probe`, que
 resuelve las CLIs con la misma resolución de PATH que la ejecución
 (`src/core/system.mjs`) y desacopla un hijo que debe latir cuando `wake` ya
-terminó. El lease se suelta en SessionEnd por su titular, y el final de cada
+terminó. Los leases se sueltan en SessionEnd por su titular, y el final de cada
 sesión se lee siempre de su registro en el proyecto (`sessionEnding`): el
 despertar no guarda una copia que un supervisor muerto por una señal no llegaría a
 escribir.

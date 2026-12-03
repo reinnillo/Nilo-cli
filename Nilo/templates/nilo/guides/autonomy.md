@@ -71,17 +71,22 @@ escribe comandos: Nilo se la propone, él responde, y después sólo mira el est
 ## Qué decide `wake`
 
 En cada tick, del más barato al más caro: el apagado de administrador, la lista activa, en una PC la inactividad y
-la corriente, y por proyecto quién tiene el mando (el lease de la sesión que lo tiene), la presencia del propietario,
-la pausa de la cuenta y si `next` tiene algo ejecutable sin el propietario. Entre proyectos, primero el trabajo de
+la corriente, y por proyecto la pausa de la cuenta y si `next` tiene algo ejecutable sin el propietario que no
+trabaje ya otra sesión viva. Entre proyectos, primero el trabajo de
 más prioridad (`nilo initiative:priority`, la misma regla que sigue `next`), y una sesión a la vez por cuenta. Sin
 nada ejecutable, la inspección diaria (abajo). Cada tick queda registrado con su motivo: `nilo wake:runs`.
 
 - Si no lanza nada, el motivo del despertar sale de sus proyectos (`reasons` los cuenta): uno solo se nombra con su
-  porqué (`lease: la sesión … tiene el mando hasta …`); varios se resumen (`owner-present (1), account-paused (1)`).
+  porqué (`held-elsewhere: ID la trabaja la sesión … hasta …`); varios se resumen (`held-elsewhere (1), account-paused (1)`).
 - La sesión que lanzó lleva su final, leído de su registro en el proyecto: `session_ended: INTERRUPTED (SIGTERM), a
   los 9 s`, `COMPLETED, a los 2400 s` o `sin supervisor` si dejó de latir.
-- Quien tiene el mando lo suelta al cerrar su sesión (SessionEnd, en Claude y en Codex): el siguiente tick no espera
-  a que caduque. Los 30 minutos del lease quedan para la sesión que muere sin cerrarse.
+- Tu chat abierto no detiene la autonomía. Lo que se reparte es cada initiative: la sesión que trabaja una la tiene
+  en exclusiva (un lease por initiative), y `next` se la deja fuera a las demás, que siguen con otra; si `next` no
+  te da nada porque todo lo trabaja otra, `held_elsewhere` dice quién y hasta cuándo.
+- Para tomar tú lo que hace la sesión desatendida: `nilo autonomy:takeover --session-id ID` (el tuyo). La detiene,
+  suelta sus claims y sus delegaciones y te pasa sus initiatives; `next` te da el paso por el que iba.
+- Quien tiene una initiative la suelta al cerrar su sesión (SessionEnd, en Claude y en Codex): el siguiente tick no
+  espera a que caduque. Los 30 minutos del lease quedan para la sesión que muere sin cerrarse.
 
 ## La inspección diaria
 

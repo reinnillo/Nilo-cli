@@ -49,8 +49,8 @@ como un run externo. `nilo autonomy:install --type server|pc --account claude:cu
 tokens los pone el propietario en el fichero de cada cuenta y Nilo no los guarda.
 
 El propietario autoriza una lista ordenada con `nilo autonomy:on --initiatives ID[,ID…]`; al terminarla, la autonomía se apaga.
-Con él presente, con la sesión de otro al mando, con la cuenta agotada o, en una PC, en uso o con batería,
-`wake` no lanza, y cada despertar queda registrado con su motivo (`nilo wake:runs`). Entre proyectos va primero el
+Con todo lo ejecutable en manos de otra sesión viva (un lease por initiative desde 1.3.0; el chat del propietario ya
+no la detiene), con la cuenta agotada o, en una PC, en uso o con batería, `wake` no lanza, y cada despertar queda registrado con su motivo (`nilo wake:runs`). Entre proyectos va primero el
 trabajo de más prioridad (`nilo initiative:priority`, la misma regla que sigue `next`), una sesión por cuenta.
 
 Lo desatendido es reversible: trabaja en `nilo/auto/<initiative>`, no publica (push, despliegue, servicios y

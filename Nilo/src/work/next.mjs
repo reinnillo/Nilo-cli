@@ -49,6 +49,7 @@ import { externalRunSummary, listExternalRuns, markRunsAnnounced, markStaleRuns,
 import { activePauses, describePause } from "#agents/external-providers";
 import { markUnattendedAnnounced, unannouncedFinishedUnattended, unattendedSummary } from "#autonomy/report";
 import { projectAutonomy, unattendedAuthority } from "#autonomy/activation";
+import { initiativesHeldByOthers } from "#agents/relay-state";
 import { SUMMARY_FILE, inspectionSummary } from "#knowledge/inspection-triage";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { autonomyOffer } from "#autonomy/offer";
@@ -1192,7 +1193,10 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   const order = await workTreeOrder(root);
   const rank = (item) => order.get(item.id) ?? Infinity;
   const initiativeOf = new Map([...(await unitLocations(root)).values()].map((entry) => [entry.item.id, entry.initiative_id]));
-  const open = items.filter((item) => isOpenStatus(item.status) && (!scope || scope.includes(initiativeOf.get(item.id)))).sort((left, right) => (rank(left) - rank(right)) || left.id.localeCompare(right.id));
+  // Lo que trabaja otra sesión viva no es de esta (AU4, 1.3.0): el chat y la desatendida no se pisan una initiative.
+  const heldElsewhere = await initiativesHeldByOthers(root, sessionId ?? null, { now: new Date(maintenanceNow) });
+  const open = items.filter((item) => isOpenStatus(item.status) && (!scope || scope.includes(initiativeOf.get(item.id)))
+    && !heldElsewhere[initiativeOf.get(item.id)]).sort((left, right) => (rank(left) - rank(right)) || left.id.localeCompare(right.id));
   const restructure = await restructurePending(root);
   const dependency = dependencyResolver(root, { units: items });
   // No adelantar una unit cuyo prerequisito sigue bloqueado: `claim` la va a
@@ -1430,6 +1434,8 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     // Lo que hizo lo desatendido llega una vez a la sesión del propietario (A1, 21.6.0), no a otra desatendida.
     ...(orchestrator && !orchestrator.unattended ? await unattendedFinishedPayload(root, effects) : {}),
     ...(orchestrator && !orchestrator.unattended ? await inspectionPendingPayload(root) : {}),
+    ...(Object.keys(heldElsewhere).length ? { held_elsewhere: Object.entries(heldElsewhere).map(([initiative, lease]) => ({ initiative, holder: lease.holder,
+      ...(lease.unattended ? { unattended: lease.unattended, takeover: `nilo autonomy:takeover --session-id ${sessionId ?? "ID"}` } : {}), until: lease.expires_at })) } : {}),
     // La autonomía se propone una vez a la sesión del propietario (P1, 22.7.0): ni a una desatendida ni a un subagente; leerla no la consume.
     ...(orchestrator && !orchestrator.unattended && !agentId ? await autonomyOfferPayload(root, open.length, orchestrator.provider ?? null) : {}),
     // La arquitectura de cada app se le pregunta al propietario (A2, 22.8.0): sin contrato la app trabaja como hoy, y nada se retiene.

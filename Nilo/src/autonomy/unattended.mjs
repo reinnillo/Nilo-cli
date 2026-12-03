@@ -9,15 +9,16 @@ import { projectRoleProfile } from "#agents/model-profile";
 import { HEARTBEAT_MS } from "#agents/external-runs";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
 import { recordProviderEnding } from "#agents/external-providers";
-import { ownerPresence, releaseLease } from "#agents/relay-state";
-import { REMOTE_SHELL_DENY, UNATTENDED_ENV, accountEnvironmentPath, parseAccount, readEnvironmentFile } from "#autonomy/machine";
+import { releaseLease, transferLeases, takeLease } from "#agents/relay-state";
+import { REMOTE_SHELL_DENY, UNATTENDED_ENV, accountEnvironmentPath, assertAttended, parseAccount, readEnvironmentFile } from "#autonomy/machine";
 import { INSPECT_MOTIVE } from "#autonomy/inspection-schedule";
 import { unattendedAuthority } from "#autonomy/activation";
-import { newUnattendedId, readUnattended, relativeToRoot, sessionPath, unattendedSessionDirectory, writeUnattended } from "#autonomy/unattended-store";
+import { liveUnattended, newUnattendedId, readUnattended, relativeToRoot, sessionPath, unattendedSessionDirectory, writeUnattended } from "#autonomy/unattended-store";
 import { outputUsage } from "#runtime/usage-formats";
 import { recordUsage } from "#runtime/usage-ledger";
 import { agentPaths, completeDelegation, listDelegations, readDirectory } from "#agents/delegation-store";
 import { releaseHolderClaims } from "#work/claims";
+import { nextAction } from "#work/next";
 export { isAlive, listUnattended, liveUnattended, readUnattended, unattendedDirectory, unattendedSessionDirectory } from "#autonomy/unattended-store";
 
 /**
@@ -30,8 +31,9 @@ export { isAlive, listUnattended, liveUnattended, readUnattended, unattendedDire
  * Se lanza y se supervisa como un run de 21.5.0: un supervisor desacoplado de
  * quien la lanzó (`detachNilo`) la arranca, late (`superviseProcess`) y la
  * cierra con la taxonomía de finales de K1. Su tope de tiempo es el de la
- * máquina, y en cada latido relee la autonomía y la presencia del propietario: si se apagó o
- * él entró, la termina. Cada despertar es una sesión que termina sola; no se
+ * máquina, y en cada latido relee lo que la autoriza y si el propietario pidió el
+ * relevo: si se apagó o él lo pidió, la termina; que él escriba en su chat no la
+ * detiene (AU4, 1.3.0). Cada despertar es una sesión que termina sola; no se
  * encadenan (lo que se aprendió del relevo retirado en 15.0.0).
  *
  * Su registro vive en el proyecto (`.Nilo/runtime/unattended/<id>/`): lo que
@@ -173,23 +175,24 @@ export async function launchUnattended({ root, account, step = null, motive = "w
 }
 
 /**
- * En cada latido: ¿debe seguir? Si se apagó la autonomía, el
- * propietario entró o, en la de inspección, apagó la inspección del proyecto
- * (I3, 21.7.0), no: la causa termina la sesión. Una sesión de trabajo de
+ * En cada latido: ¿debe seguir? Si se apagó la autonomía, el propietario tomó
+ * el relevo o, en la de inspección, apagó la inspección del proyecto (I3,
+ * 21.7.0), no: la causa termina la sesión. Una sesión de trabajo de
  * initiatives no depende de la inspección.
  */
 async function interruption(root, session, env, now) {
   const authority = await unattendedAuthority(root, { env, session });
   if (!authority.active) return { by: authority.motive === INSPECT_MOTIVE ? "inspect-off" : "autonomy", why: authority.why };
-  const presence = await ownerPresence(root, { now });
-  if (presence.present) return { by: "owner", why: `el propietario escribió el ${presence.last_prompt_at}: la sesión desatendida le cede el mando` };
+  // El relevo (AU4, 1.3.0): el propietario pidió seguir él con su trabajo. Escribir en su chat ya no la interrumpe.
+  const current = await readUnattended(root, session.session_id).catch(() => null);
+  if (current?.takeover) return { by: "takeover", why: `el propietario tomó el relevo desde su sesión ${current.takeover.by}` };
   return null;
 }
 
 /**
  * `nilo unattended:supervise --run ID` (interno): el dueño de la vida de una
  * sesión desatendida. Se nombra en `runner`, late, corre el host con la cuenta
- * y su tope, la termina si se apaga la autonomía o entra el propietario, y la
+ * y su tope, la termina si se apaga la autonomía o el propietario toma el relevo, y la
  * cierra con su final.
  */
 export async function superviseUnattended({ project = ".", sessionId, env = process.env, now = () => new Date(), beatMs = HEARTBEAT_MS } = {}) {
@@ -261,4 +264,29 @@ async function releaseUnattendedWork(root, unattendedId, status) {
       evidence: [`la sesión desatendida ${unattendedId} terminó (${status}) antes de que entregara: se retoma en la siguiente`] });
   }
   return { units, delegations: open.map((entry) => entry.delegation_id) };
+}
+
+/**
+ * `nilo autonomy:takeover --session-id ID` (AU4, 1.3.0): el propietario sigue él
+ * con lo que hacía la sesión desatendida. Su supervisor la termina en el
+ * siguiente latido (`by: "takeover"`); lo que dejó a medias se suelta como al
+ * morir (AU3), para que la sesión del chat lo retome con sus propios
+ * subagentes; sus initiatives pasan a la sesión del chat, y `next` le dice
+ * dónde quedó. Se niega en una sesión desatendida y sin una desatendida viva.
+ */
+export async function takeoverUnattended({ project = ".", sessionId, env = process.env, now = new Date() } = {}) {
+  assertAttended(env, "tomar el relevo de la sesión desatendida");
+  if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("AUTONOMY-TAKEOVER-SESSION: di la sesión del chat que toma el relevo con --session-id");
+  const root = await resolveProject(project);
+  const live = await liveUnattended(root, { now: now.getTime() });
+  if (!live) throw new Error("AUTONOMY-TAKEOVER-NONE: no hay ninguna sesión desatendida trabajando en este proyecto");
+  await writeUnattended(root, { ...live, takeover: { by: sessionId, at: now.toISOString() } });
+  const released = await releaseUnattendedWork(root, live.session_id, "TAKEOVER");
+  let initiatives = await transferLeases(root, { unattended: live.session_id, to: sessionId, now });
+  const initiative = live.step?.initiative ?? null;
+  if (!initiatives.length && initiative && (await takeLease(root, sessionId, { initiative, now })).held) initiatives = [initiative];
+  const payload = await nextAction({ project: root, sessionId });
+  return { status: "taken-over", session: live.session_id, by: sessionId, initiatives, released,
+    stops: "su supervisor la termina en el siguiente latido", ...(payload?.next ? { next: payload.next } : {}),
+    ...(payload?.active ? { active: { unit_id: payload.active.unit_id ?? null, initiative_id: payload.active.initiative_id ?? null, status: payload.active.status ?? null } } : {}) };
 }

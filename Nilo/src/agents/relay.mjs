@@ -5,7 +5,7 @@ import { withReadScope } from "#core/read-scope";
 import { nextAction } from "#work/next";
 import { listWorkItems } from "#work/work-items";
 import { listHumanGates } from "#work/human-gate";
-import { autonomySettings, lastPresence, ownerPresence, readPresence, recordPresence, relayPaths, releaseLease, takeLease } from "#agents/relay-state";
+import { autonomySettings, lastPresence, readPresence, recordPresence, relayPaths, releaseLease, renewLeases, takeLease } from "#agents/relay-state";
 import { UNATTENDED_ENV, tokenWarnings } from "#autonomy/machine";
 import { autonomyReport } from "#autonomy/report";
 import { unattendedAuthority } from "#autonomy/activation";
@@ -105,11 +105,13 @@ export async function evaluateTurnEnd({ root, input, env = process.env }) {
   // Una sesión desatendida sigue sólo con lo que la autoriza (la lista o la inspección encendida): si no, su supervisor la cierra.
   const authority = unattended ? await unattendedAuthority(root, { env }) : null;
   if (authority && !authority.active) return {};
-  // El fin de turno renueva el lease (W3); una desatendida que ya no lo tiene, o con el propietario presente, le cede el mando.
-  const lease = await takeLease(root, input.session_id, { unattended });
-  if (unattended && (!lease.held || (await ownerPresence(root)).present)) return {};
+  // `next` deja fuera las initiatives que trabaja otra sesión viva (AU4, 1.3.0); la que elige, esta sesión la toma o la renueva.
+  // El propietario escribiendo en su chat ya no detiene a la desatendida: sólo `autonomy:off` o el relevo.
   const payload = await nextAction({ project: root, sessionId: input.session_id, transcriptPath: input.transcript_path, ...(authority ? { scope: authority.scope } : {}) });
-  return executableStep(payload).ok ? continueSession(root, input, payload) : {};
+  if (!executableStep(payload).ok) return {};
+  const initiative = payload.active?.initiative_id ?? null;
+  if (initiative && !(await takeLease(root, input.session_id, { initiative, unattended })).held) return {};
+  return continueSession(root, input, payload);
 }
 
 /** Las preguntas del Human-Gate sin responder: lo único que el trabajo autónomo espera del propietario. */
@@ -153,8 +155,8 @@ async function runAutonomyHook({ project = ".", input = {}, env = process.env } 
     // La prompt de una sesión desatendida es la de `wake`, no un mensaje del propietario (W2, 21.6.0): no es presencia.
     if (!env[UNATTENDED_ENV]) {
       await recordPresence(root, input.session_id, { snapshot: await stateSnapshot(root) });
-      // El propietario toma el mando de su sesión (W3, 21.6.0): si una desatendida lo tenía, cede.
-      await takeLease(root, input.session_id);
+      // Su mensaje renueva las initiatives que trabaja esta sesión; no le quita ninguna a la desatendida (AU4, 1.3.0).
+      await renewLeases(root, input.session_id);
       // Lo que la inspección encontró y espera su decisión (AU2, 1.3.0): llega a su conversación una vez y por cambio, sin depender del modelo.
       const notice = await inspectionNotice(root, input.session_id);
       if (notice) return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: notice } };

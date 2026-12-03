@@ -182,20 +182,19 @@ test("en una PC sólo se trabaja inactiva y enchufada; lo que no se puede leer c
   assert.equal((await server.wake({ probe: () => { throw new Error("un servidor no se sondea"); } })).outcome, "launched");
 });
 
-test("con el propietario presente, con la cuenta en pausa o sin nada ejecutable, ese proyecto no se lanza y el registro dice el motivo (W1)", async (t) => {
+test("un chat del propietario no detiene la autonomía; la cuenta en pausa o nada ejecutable, sí, y el registro dice el motivo (W1, AU4)", async (t) => {
   const data = await machine(t, { accounts: ["claude:cuenta-a", "codex:default"] });
   await data.activate();
   await recordPresence(data.projects[0], "S-owner", { now: at("2026-11-22T11:55:00.000Z") });
   await recordProviderEnding(data.projects[1], { run_id: "ext-a1-abc123", provider: "codex", account: "default", status: "EXHAUSTED", resets_at: "2026-11-22T15:00:00.000Z" },
     { now: at(NOW).getTime() });
   const record = await data.wake();
-  assert.deepEqual(reasons(record), ["owner-present", "account-paused"]);
-  assert.equal(record.outcome, "skipped");
+  assert.deepEqual(reasons(record), ["launched", "account-paused"]);
   assert.match(record.projects[1].why, /codex:default está en pausa: Codex agotó el cupo/);
-  assert.equal(data.launches.length, 0);
-  // La presencia caduca y la pausa vence: entonces sí.
+  assert.equal(data.launches.length, 1);
+  // La pausa vence: entonces sí.
   const later = await data.wake({ now: "2026-11-22T15:30:00.000Z" });
-  assert.deepEqual(reasons(later), ["launched", "launched"]);
+  assert.equal(reasons(later)[1], "launched");
 
   const idle = await machine(t, { accounts: ["claude:cuenta-a"], units: false });
   await idle.activate();
@@ -386,23 +385,23 @@ test("el motivo de un despertar sale de sus proyectos: uno se nombra, varios se 
   const { readJson, writeJsonAtomic } = await import("#core/json");
   const single = await machine(t, { accounts: ["claude:cuenta-a"] });
   await single.activate();
-  await takeLease(single.projects[0], "S-owner", { now: at("2026-11-22T11:50:00.000Z") });
+  const initiative = "fixture";
+  await takeLease(single.projects[0], "S-owner", { initiative, now: at("2026-11-22T11:50:00.000Z") });
   const leased = await single.wake();
-  assert.deepEqual([leased.outcome, leased.reason, leased.reasons], ["skipped", "lease", { lease: 1 }]);
-  assert.match(leased.why, /^lease: la sesión S-owner tiene el mando hasta 2026-11-22T12:20/);
+  assert.deepEqual([leased.outcome, leased.reason, leased.reasons], ["skipped", "held-elsewhere", { "held-elsewhere": 1 }]);
+  assert.match(leased.why, new RegExp(`^held-elsewhere: ${initiative} la trabaja la sesión S-owner hasta 2026-11-22T12:20`));
 
   const both = await machine(t, { accounts: ["claude:cuenta-a", "codex:default"] });
   await both.activate();
-  for (const root of both.projects) await recordPresence(root, "S-owner", { now: at("2026-11-22T11:55:00.000Z") });
+  for (const root of both.projects) await takeLease(root, "S-owner", { initiative: "fixture", now: at("2026-11-22T11:55:00.000Z") });
   const present = await both.wake();
-  assert.deepEqual([present.reason, present.reasons], ["owner-present", { "owner-present": 2 }]);
-  assert.match(present.why, /^owner-present en los 2 proyectos: el propietario escribió/);
+  assert.deepEqual([present.reason, present.reasons], ["held-elsewhere", { "held-elsewhere": 2 }]);
+  assert.match(present.why, /^held-elsewhere en los 2 proyectos: /);
   await recordProviderEnding(both.projects[1], { run_id: "ext-a1-abc123", provider: "codex", account: "default", status: "EXHAUSTED", resets_at: "2026-11-22T15:00:00.000Z" },
     { now: at(NOW).getTime() });
-  const mixed = await both.wake({ now: "2026-11-22T12:20:00.000Z" });
-  await recordPresence(both.projects[0], "S-owner", { now: at("2026-11-22T12:25:00.000Z") });
-  const several = await both.wake({ now: "2026-11-22T12:30:00.000Z" });
-  assert.deepEqual([several.reason, several.why], ["several", "owner-present (1), account-paused (1)"]);
+  const several = await both.wake({ now: "2026-11-22T12:00:00.000Z" });
+  assert.deepEqual([several.reason, several.why], ["several", "held-elsewhere (1), account-paused (1)"]);
+  const mixed = await both.wake({ now: "2026-11-22T12:30:00.000Z" });
   assert.equal([leased, present, mixed, several].some((record) => record.reason === "no-work"), false);
 
   // Un registro de 22.4.0 (sin reasons) se lee con sus motivos contados.

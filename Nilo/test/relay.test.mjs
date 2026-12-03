@@ -172,8 +172,11 @@ test("Stop hace seguir a la sesión con el paso de next mientras haya progreso, 
   // El trabajo avanza (la unit cambia): vuelve a seguir.
   await updateWorkItem(data.root, "UNIT-RELEVO", { status: "IN_PROGRESS" });
   assert.equal((await stop(data.root, OWNER, { cli })).decision, "block");
-  // Sin medida real también sigue.
+  // Otra sesión no recibe la initiative que trabaja ésta (AU4, 1.3.0); suelta, la sigue, también sin medida real.
+  assert.deepEqual(await stop(data.root, "sin-medida", { cli }), {});
+  await autonomyHook({ project: data.root, input: { hook_event_name: "SessionEnd", cwd: data.root, session_id: OWNER } });
   assert.equal((await stop(data.root, "sin-medida", { cli })).decision, "block");
+  await autonomyHook({ project: data.root, input: { hook_event_name: "SessionEnd", cwd: data.root, session_id: "sin-medida" } });
 
   // Una decisión del propietario, trabajo en vuelo o la autonomía desactivada: para.
   assert.deepEqual(await stop(data.root, OWNER, { cli }, { background_tasks: [{ id: "agente-1" }] }), {});
@@ -192,8 +195,8 @@ test("Stop hace seguir a la sesión con el paso de next mientras haya progreso, 
   assert.equal(settings.env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP, "40");
 });
 
-test("la sesión que termina suelta el mando: sólo el titular, por su session_id; la desatendida por su id; un lease vencido no se toca (U4, 22.4.1)", async (t) => {
-  const { liveLease, readLease, releaseLease, takeLease } = await import("#agents/relay-state");
+test("la sesión que termina suelta sus initiatives: sólo el titular, por su session_id; la desatendida por su id; un lease vencido no se toca (U4, 22.4.1; AU4, 1.3.0)", async (t) => {
+  const { liveLeases, releaseLease, takeLease } = await import("#agents/relay-state");
   const { hooksFor } = await import("#agents/hooks");
   const data = await fixture("mando", { unit: false });
   t.after(data.cleanup);
@@ -202,24 +205,25 @@ test("la sesión que termina suelta el mando: sólo el titular, por su session_i
   assert.deepEqual(hooksFor("claude").filter((entry) => entry.event === "SessionEnd").map((entry) => entry.handler), ["autonomy"]);
   assert.deepEqual(hooksFor("codex").filter((entry) => entry.event === "SessionEnd").map((entry) => entry.handler), ["codexAutonomy"]);
 
-  await takeLease(data.root, OWNER);
-  // Otra sesión que termina sin el mando no se lo quita al titular.
+  await takeLease(data.root, OWNER, { initiative: "una" });
+  // Otra sesión viva no se la quita, y la que termina sin ella tampoco la suelta.
+  assert.deepEqual(await takeLease(data.root, "host-desatendida", { initiative: "una", unattended: "una-1" }), { held: false, holder: OWNER, unattended: null });
   await end("22222222-aaaa-bbbb-cccc-000000000002");
-  assert.equal((await liveLease(data.root)).holder, OWNER);
+  assert.equal((await liveLeases(data.root)).una.holder, OWNER);
   await end(OWNER);
-  assert.equal(await liveLease(data.root), null, "el siguiente wake no espera a que caduque");
-  assert.equal((await readLease(data.root)).released, true);
+  assert.deepEqual(await liveLeases(data.root), {}, "el siguiente wake no espera a que caduque");
 
-  // La desatendida: su supervisor lo suelta por su id, aunque el host termine sin SessionEnd.
-  await takeLease(data.root, "host-desatendida", { unattended: "una-1" });
-  assert.equal(await releaseLease(data.root, { unattended: "una-otra" }), false);
-  assert.equal(await releaseLease(data.root, { unattended: "una-1" }), true);
-  assert.equal(await liveLease(data.root), null);
+  // La desatendida: su supervisor suelta las suyas por su id, aunque el host termine sin SessionEnd; las de otra sesión siguen.
+  await takeLease(data.root, "host-desatendida", { initiative: "una", unattended: "una-1" });
+  await takeLease(data.root, OWNER, { initiative: "otra" });
+  assert.deepEqual(await releaseLease(data.root, { unattended: "una-otra" }), []);
+  assert.deepEqual(await releaseLease(data.root, { unattended: "una-1" }), ["una"]);
+  assert.deepEqual(Object.keys(await liveLeases(data.root)), ["otra"]);
 
-  // Un lease vencido no retiene a nadie y no se reescribe.
-  const past = new Date(Date.now() - 2 * 3_600_000);
-  await takeLease(data.root, OWNER, { now: past });
-  const before = await readLease(data.root);
-  assert.equal(await releaseLease(data.root, { holder: OWNER }), false);
-  assert.deepEqual(await readLease(data.root), before);
+  // Un lease vencido no retiene a nadie y no se suelta otra vez.
+  await releaseLease(data.root, { holder: OWNER });
+  await takeLease(data.root, OWNER, { initiative: "vieja", now: new Date(Date.now() - 2 * 3_600_000) });
+  assert.deepEqual(await liveLeases(data.root), {});
+  assert.deepEqual(await releaseLease(data.root, { holder: OWNER }), []);
+  assert.equal((await takeLease(data.root, "otra-sesion", { initiative: "vieja" })).held, true);
 });

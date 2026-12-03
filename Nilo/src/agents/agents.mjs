@@ -24,6 +24,8 @@ import { executionRulesLine } from "#agents/briefs";
 import { admitDelegation } from "#agents/admission";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { takeLease } from "#agents/relay-state";
+import { readUnattended } from "#autonomy/unattended-store";
+import { INSPECTION_INITIATIVE } from "#knowledge/inspection-runs";
 import { projectModelProfile, projectRoleProfile } from "#agents/model-profile";
 import { roleExecutor } from "#agents/role-executor";
 import { profileLaunch, startRoleRun } from "#agents/external-agents";
@@ -198,6 +200,13 @@ async function prepareSessionMemory(root, sessionId, source, snapshot) {
   });
 }
 
+/** La initiative de una sesión desatendida que se abre: la del paso con que la lanzó `wake`, o la de la inspección. */
+async function takeUnattendedLease(root, sessionId, unattendedId) {
+  const record = await readUnattended(root, unattendedId).catch(() => null);
+  const initiative = record?.motive === "inspect" ? INSPECTION_INITIATIVE : record?.step?.initiative ?? null;
+  if (initiative) await takeLease(root, sessionId, { initiative, unattended: unattendedId });
+}
+
 export async function sessionHook({ project = ".", host = "claude", input = {}, env = process.env } = {}) {
   if (!PROVIDER_IDS.includes(host)) throw new Error(`--host debe ser ${PROVIDER_IDS.join(" o ")}`);
   if ((input.hook_event_name ?? "SessionStart") !== "SessionStart" || !input.session_id) return {};
@@ -206,8 +215,8 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   try { snapshot = await memorySnapshot(root); }
   catch (error) { return memoryDeliveryFailure(error); }
   const session = await openOrchestratorSession({ project: root, provider: host, sessionId: String(input.session_id), unattended: env[UNATTENDED_ENV] || null });
-  // La sesión que se abre toma el mando del proyecto (W3, 21.6.0); una desatendida no se lo quita a nadie vivo.
-  await takeLease(root, session.session_id, { unattended: env[UNATTENDED_ENV] || null });
+  // La desatendida toma al abrirse la initiative que `wake` le dio (AU4, 1.3.0); la del chat la toma al trabajarla, en su fin de turno.
+  if (env[UNATTENDED_ENV]) await takeUnattendedLease(root, session.session_id, env[UNATTENDED_ENV]);
   // La sesión queda en el entorno de los comandos que siguen (E3, 20.1.0) para que
   // un error la nombre. No da autoridad: el entorno llega también a la Bash de
   // los subagentes y nada en él los distingue; la autoridad sigue en el flag.

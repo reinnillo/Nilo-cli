@@ -5,6 +5,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { STALE_AFTER_MS } from "#agents/external-runs";
 import { UNATTENDED_ENV } from "#autonomy/machine";
+import { ownerPresence } from "#agents/relay-state";
 import { archivedIds, markArchived } from "#core/archive-marks";
 
 /**
@@ -78,15 +79,17 @@ export async function liveUnattended(root, { now = Date.now() } = {}) {
 
 /**
  * ¿Se pide publicar desde lo desatendido? (L1, 21.6.0). Lo es la propia sesión
- * (su entorno lleva su id) y cualquier proceso del proyecto mientras haya una
- * viva: con el propietario presente no la hay, porque su supervisor la termina
- * al entrar él. Así el agente no se libra quitando la variable de su entorno.
- * Devuelve la causa, o null.
+ * (su entorno lleva su id) y, mientras haya una viva y el propietario no esté,
+ * cualquier proceso del proyecto: así el agente no se libra quitando la
+ * variable de su entorno. Desde 1.3.0 (AU4) el chat del propietario convive con
+ * la desatendida en otra initiative: con él presente, lo que publica su sesión
+ * es suyo. Devuelve la causa, o null.
  */
 export async function unattendedPublishing(root, { env = process.env, now = Date.now() } = {}) {
   if (env[UNATTENDED_ENV]) return { session_id: env[UNATTENDED_ENV], source: "entorno" };
   const live = await liveUnattended(root, { now });
-  return live ? { session_id: live.session_id, source: "registro" } : null;
+  if (!live || (await ownerPresence(root, { now: new Date(now) })).present) return null;
+  return { session_id: live.session_id, source: "registro" };
 }
 
 /** Niega una acción que publica mientras trabaja lo desatendido: espera a que entre el propietario. */
