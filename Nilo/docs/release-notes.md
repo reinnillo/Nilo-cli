@@ -1,5 +1,46 @@
 # Notas de release
 
+## 1.3.0
+
+Nilo se instala sin terminal en Windows con un instalador gráfico. La autonomía trabaja una lista de initiatives que
+autorizas, a tu lado y sin horario. Aceptar y auditar un bloque ya no se pierde si el comando tarda.
+
+- **Instalador gráfico para Windows.** Un instalador descargable desde las versiones de GitHub comprueba los
+  requisitos, guía la obtención de Node.js, instala Nilo y el CLI de Claude Code o de Codex tras confirmarlo,
+  prepara la carpeta que eliges enseñando antes lo que va a cambiar y abre el agente con la primera exploración.
+  Verificado en Windows x64. **No está firmado**: Windows puede avisar con SmartScreen («Más información» →
+  «Ejecutar de todas formas»). Linux y macOS no tienen instalador en esta versión; siguen con npm.
+- **Autonomía por initiatives.** `nilo autonomy:on --initiatives ID[,ID...]` autoriza una lista ordenada; la
+  autonomía la trabaja en ese orden y se apaga sola al terminarla. El horario se retira: `--daily`, `--zone` y las
+  fechas responden con `AUTONOMY-SCHEDULE-RETIRED`. `autonomy:setup` también recibe la lista.
+- **Tu chat no detiene la autonomía.** Cada initiative la trabaja una sola sesión a la vez: la tuya y la
+  desatendida se reparten la lista, y `next` te dice cuál lleva la otra (`held_elsewhere`). Para tomar lo que hace la
+  sesión automática: `nilo autonomy:takeover --session-id ID`, que la detiene, suelta su trabajo y te pasa sus
+  initiatives con el paso donde quedó.
+- **La inspección es un vigilante aparte.** Con `nilo autonomy:inspect:on`, una vez al día revisa el proyecto sin
+  escribir código ni crear trabajo, y te deja un resumen (`.Nilo/exploration/INSPECCION.md`). Tú decides cada
+  hallazgo: `nilo inspect:decide --finding H-NNN --authorize|--decline`. Corre aunque la autonomía de initiatives
+  esté apagada.
+- **Cupo agotado.** Una sesión desatendida que se queda sin cupo devuelve su trabajo (claims y delegaciones) para
+  que la siguiente lo retome, y la cuenta espera a la hora real de reinicio, también cuando el proveedor la da como
+  hora de reloj con zona.
+- **Bloques que no se pierden.** `nilo code:block:accept` y `nilo code:block:audit` comprueban al momento lo que
+  los impide y corren desacoplados: devuelven un `run_id` y siguen aunque el host corte el comando o termine el
+  turno. El veredicto se lee con `nilo code:block:status --run RUN [--wait]` (o con `--wait` en el propio comando).
+  Mientras corre, el bloque es del run; si su supervisor muere, se lee `INTERRUPTED` y el bloque queda libre.
+- **Validaciones de lo que el bloque toca.** Cerrar un bloque corre sólo las validaciones cuyo `scope` contiene lo
+  que cambió o depende de ello por el grafo del espacio de trabajo; las de raíz corren siempre. Lo omitido queda en
+  el registro del bloque con su motivo. El check de arquitectura elige sus apps con la misma regla.
+- **Menos trabajo repetido de los agentes.** La aceptación que el developer corre con `nilo code:run:try` entra en
+  su entrega como prueba verificada por Nilo si no cambia nada después. `nilo code:block:checks --block REF --out
+  PATH` le da al auditor la lista exacta de checks del bloque para rellenar.
+- **Subagentes de Codex.** El claim que toma un subagente nativo de Codex se liga a su identidad, y ya puede
+  escribir en su propia reserva.
+
+Ejecuta `nilo upgrade --apply` en cada proyecto después de actualizar el CLI. En Codex, aprueba de nuevo los hooks
+cuando el anfitrión lo pida: hay uno nuevo. Quien automatizaba `code:block:accept` o `code:block:audit` leyendo su
+veredicto en la salida debe usar `--wait` o `code:block:status`.
+
 ## 1.2.0
 
 Nilo revisa la memoria del proyecto periódicamente y puede consolidar entradas equivalentes conservando sus originales para recuperarlos.

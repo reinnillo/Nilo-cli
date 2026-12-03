@@ -1,4 +1,4 @@
-# Nilo 1.2.0
+# Nilo 1.3.0
 
 ![Nilo: tus agentes, trabajando en equipo. Un ajolote rosado con pañuelo morado.](https://unpkg.com/nilo-cli@latest/assets/nilo-portada.png)
 

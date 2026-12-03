@@ -1,5 +1,5 @@
 export const PRODUCT_NAME = "nilo-cli";
-export const VERSION = "1.2.0";
+export const VERSION = "1.3.0";
 /**
  * La línea de numeración de esta versión (L1, 1.0.22). La numeración empezó otra
  * línea en 1.0.22, que va después de 22.8.0: una release se ordena por su línea y,
