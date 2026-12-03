@@ -36,6 +36,10 @@ autorizas, a tu lado y sin horario. Aceptar y auditar un bloque ya no se pierde 
   PATH` le da al auditor la lista exacta de checks del bloque para rellenar.
 - **Subagentes de Codex.** El claim que toma un subagente nativo de Codex se liga a su identidad, y ya puede
   escribir en su propia reserva.
+- **Windows sin Git.** Sin Git Bash, Claude Code ejecuta los hooks y los comandos con PowerShell, y los hooks de Nilo
+  no llegaban a correr. Ahora Claude Code los lanza sin pasar por ninguna shell, y las protecciones, los permisos y
+  las reglas de denegación cubren también su herramienta `PowerShell`. `nilo upgrade --apply` reescribe los hooks de
+  un proyecto existente.
 
 Ejecuta `nilo upgrade --apply` en cada proyecto después de actualizar el CLI. En Codex, aprueba de nuevo los hooks
 cuando el anfitrión lo pida: hay uno nuevo. Quien automatizaba `code:block:accept` o `code:block:audit` leyendo su
