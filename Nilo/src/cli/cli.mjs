@@ -723,12 +723,13 @@ Uso:
   nilo brief --role developer|ui-ux|auditor|debugger --id ID [--budget BYTES] [--project PATH]
     Lo que ese rol necesita ahora de la unit, acotado a BYTES: developer, el prompt de la ronda y los esquemas
     de simbolos de lo que lee; auditor, el candidato, los checks, la aceptacion, las pruebas relacionadas y los
-    direct_tests como no verificados; debugger, rondas fallidas, clase, hipotesis y rangos de linea; ui-ux, lo
+    direct_tests (los declarados, no verificados; el de code:run:try sobre la misma entrega, verificado); debugger, rondas fallidas, clase, hipotesis y rangos de linea; ui-ux, lo
     mismo que el developer. Declara lo omitido y como pedirlo. Solo rutas, simbolos y rangos
     dentro de read/write de la unit; nunca contenido de ficheros. Usa el indice si ya existe (nilo index).
   nilo code:run:try --id ID --agent-id ID --claim-id ID --delegation-id ID [--project PATH]
     Corre acceptance.test_command por el carril de la unit (el host), con el claim del developer y en su ronda
-    abierta: exit code, cola de la salida y deriva de dependencias. No registra la ronda.
+    abierta: exit code, cola de la salida y deriva de dependencias. No registra la ronda: deja la ejecución en ella,
+    y si code:run:develop entrega sin cambios desde entonces, entra como direct_test verificado por Nilo.
   nilo code:run:develop --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --response PATH
   nilo code:run:recover --id ID --agent-id ID --claim-id ID --delegation-id ID --reason TEXT
     Ata la ronda DEVELOPING abierta al claim y la delegación vivos de un developer sustituto.

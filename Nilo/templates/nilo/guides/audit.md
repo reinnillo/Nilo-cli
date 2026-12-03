@@ -55,8 +55,9 @@ comando que da el veredicto: no hay recibo ni cierre aparte.
   recomendación mínima concreta. Añade `failure_class` sólo si no es `LOCAL_IMPLEMENTATION` y puedes
   sostenerla: `CROSS_MODULE_REGRESSION`, `SPEC_MISMATCH`, `AMBIGUOUS_REQUIREMENT` o `ARCHITECTURAL_CONFLICT`.
 - Un PASS exige `observed` y `evidence` reales: la salida del comando que se ejecutó.
-- Los `direct_tests` los declaró el implementador y el arnés no los ejecutó: no son prueba. Si la ejecución
-  real los contradice, queda en `contradicted_declarations` y va en el FAIL.
+- Los `direct_tests` declarados los escribió el implementador y el arnés no los ejecutó: no son prueba. Si la
+  ejecución real los contradice, queda en `contradicted_declarations` y va en el FAIL. El que trae `verified: true`
+  (`source: code:run:try`) sí lo corrió Nilo, sobre esta misma entrega.
 - Una deuda que ya tiene unit responsable no reprueba este candidato: el criterio va en PASS y la deuda en el
   hallazgo (`registered_follow_ups`).
 - El presupuesto de rondas lo declara el run (`max_rounds`), no tú.

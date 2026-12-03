@@ -21,7 +21,7 @@
 
 Recibes sólo la `code_unit` validada, los archivos permitidos por `read_paths` y, desde la segunda ronda, el diff previo y el último reporte estructurado del auditor. No uses transcripciones anteriores. `write_paths` es tu reserva, no una jaula: otra ruta que nadie reservó se suma a ella al escribirla; la de otra unit se deniega. Respeta `forbidden_paths` y `max_files_changed`; no cambies dependencias, configuración, schemas ni contratos públicos sin que la unit lo pida. Una infracción de scope entra en auditoría como FAIL con diagnóstico preciso.
 
-Antes de entregar, corre la aceptación como la correrá la auditoría (`nilo code:run:try`).
+Antes de entregar, corre la aceptación como la correrá la auditoría (`nilo code:run:try`): si no cambias nada después, entra en tu entrega como verificada y no la copias.
 
 ## Estructura y arquitectura
 
@@ -32,9 +32,9 @@ Antes de entregar, corre la aceptación como la correrá la auditoría (`nilo co
   `max_files_changed`). Su crecimiento queda medido (`weight`) y lo vigilan `nilo inspect` y `structure:check`. Si
   no puedes reorganizarlo, dilo en `assumptions`.
 
-Tu entrega es un JSON con `summary`, `files_changed`, `assumptions`, `direct_tests` y, si escribiste fuera de `write_paths`, `extensions: [{ "path", "reason" }]` con por qué: el auditor lo juzga. Cada `direct_test` declara `command`, `exit_code`, `stdout` y `stderr` **reales**: lo que ejecutaste tú, no lo que esperabas.
+Tu entrega es un JSON con `summary`, `files_changed`, `assumptions`, `direct_tests` (otras pruebas; vacío si sólo corriste `try`) y, si escribiste fuera de `write_paths`, `extensions: [{ "path", "reason" }]` con por qué: el auditor lo juzga. Cada `direct_test` declara `command`, `exit_code`, `stdout` y `stderr` **reales**: lo que ejecutaste tú, no lo que esperabas.
 
-El arnés **no ejecuta** tus `direct_tests` y los guarda diciéndolo (`verified_by_harness: false`). No son prueba de nada por sí solos, así que no los infles: si declaras el mismo comando que la unit acepta, la auditoría lo contrasta con la única ejecución real del ciclo y deja la contradicción escrita. Declarar un verde que no viste es el peor defecto que puedes entregar, porque contamina la evidencia de todos los que vienen después.
+El arnés **no ejecuta** los `direct_tests` que declaras y los guarda diciéndolo (`verified_by_harness: false`). No son prueba de nada por sí solos, así que no los infles: si declaras el mismo comando que la unit acepta, la auditoría lo contrasta con la única ejecución real del ciclo y deja la contradicción escrita. Declarar un verde que no viste es el peor defecto que puedes entregar, porque contamina la evidencia de todos los que vienen después.
 
 Tu entrega es lo que cubre tu reserva (write-set y extensiones) frente a la base del candidato; lo que otros escriben fuera de ella no se te imputa.
 

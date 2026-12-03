@@ -2190,19 +2190,20 @@ test("code:block:audit ejecuta la aceptación en el host sin proposal ni aprobac
 });
 
 // #78: code:run:try le da al developer la ejecución de la auditoría antes de entregar.
-test("code:run:try corre la aceptación como la auditoría sin tocar el run", async (t) => {
+test("code:run:try corre la aceptación como la auditoría sin registrar ronda ni mover el run", async (t) => {
   const data = await fixture("probar-aceptacion"); t.after(data.cleanup);
   const documento = await startPersistedCodeRun({ project: data.root });
   const id = documento.unit_id;
   const actor = await actorBinding(data.root, id, "dev-1", "developer");
   const claimPath = join(harnessPaths(data.root).claims, `${id}.json`);
   await writeFile(claimPath, JSON.stringify({ ...JSON.parse(await readFile(claimPath, "utf8")), write_set: unidad().scope.write_paths }), "utf8");
-  const antes = await readFile(join(harnessPaths(data.root).codeRuns, `${id}.json`), "utf8");
 
   const verde = await tryAcceptance({ project: data.root, id, agentId: "dev-1", ...actor });
   assert.deepEqual([verde.exit_code, verde.round], [0, 1]);
   assert.match(verde.output_tail, /^v\d+/, "la aceptación corrió de verdad");
-  assert.equal(await readFile(join(harnessPaths(data.root).codeRuns, `${id}.json`), "utf8"), antes, "el run no cambia");
+  const despues = await readCodeRun(data.root, id);
+  assert.deepEqual([despues.state, despues.round, despues.rounds.length], ["DEVELOPING", 1, 0], "ni ronda ni transición");
+  assert.equal(despues.acceptance_try.exit_code, 0, "la ejecución queda en la ronda abierta (EF1, 1.3.0)");
 
   // Lo que la auditoría vería de un fallo, lo ve el developer antes de entregar.
   const rojo = await tryAcceptance({ project: data.root, id, agentId: "dev-1", ...actor,
@@ -2214,6 +2215,46 @@ test("code:run:try corre la aceptación como la auditoría sin tocar el run", as
   await assert.rejects(tryAcceptance({ project: data.root, id, agentId: "intruso", ...actor }), /CODE-RUN-ACTOR-CLAIM-MISMATCH/);
   const auditor = await auditorBinding(data.root, id, "aud-1");
   await assert.rejects(tryAcceptance({ project: data.root, id, agentId: "aud-1", ...auditor }), /CODE-RUN-ACTOR-/);
+});
+
+// EF1 (1.3.0): lo que el developer corrió con Nilo es evidencia de su entrega, si es la misma entrega.
+test("la ejecución de code:run:try entra en la entrega como verificada sólo si nada cambió después; las declaradas siguen sin verificar", async (t) => {
+  const { roleBrief } = await import("#agents/briefs");
+  const preparar = async (nombre) => {
+    const data = await fixture(nombre); t.after(data.cleanup);
+    const id = (await startPersistedCodeRun({ project: data.root })).unit_id;
+    const actor = await actorBinding(data.root, id, "dev-1", "developer");
+    const claimPath = join(harnessPaths(data.root).claims, `${id}.json`);
+    await writeFile(claimPath, JSON.stringify({ ...JSON.parse(await readFile(claimPath, "utf8")), write_set: unidad().scope.write_paths }), "utf8");
+    await writeFile(join(data.root, "src/feature.mjs"), "export const feature = 1;\n", "utf8");
+    return { root: data.root, id, actor };
+  };
+  const entregarCon = (root, id, actor, directTests) => rawRecordDeveloperRound({ project: root, id, agentId: "dev-1", ...actor,
+    response: { ...respuesta(["src/feature.mjs"]), direct_tests: directTests } });
+
+  // Sin cambios tras try: entra sola, verificada, delante de las declaradas.
+  const igual = await preparar("try-misma-entrega");
+  await tryAcceptance({ project: igual.root, id: igual.id, agentId: "dev-1", ...igual.actor });
+  const entregado = await entregarCon(igual.root, igual.id, igual.actor, []);
+  const [verificada] = entregado.rounds.at(-1).developer.response.direct_tests;
+  assert.deepEqual([verificada.command, verificada.exit_code, verificada.source, verificada.verified_by_harness], ["node --version", 0, "code:run:try", true]);
+  assert.match(verificada.stdout, /^v\d+/);
+  const brief = await roleBrief({ project: igual.root, role: "auditor", id: igual.id });
+  assert.deepEqual(brief.direct_tests, [{ command: "node --version", exit_code: 0, verified: true, source: "code:run:try" }]);
+
+  // Con un cambio después de try: no cuenta, y sin otras pruebas la entrega se rechaza.
+  const cambiado = await preparar("try-entrega-cambiada");
+  await tryAcceptance({ project: cambiado.root, id: cambiado.id, agentId: "dev-1", ...cambiado.actor });
+  await writeFile(join(cambiado.root, "src/feature.mjs"), "export const feature = 2;\n", "utf8");
+  await assert.rejects(entregarCon(cambiado.root, cambiado.id, cambiado.actor, []), /CODE-DEVELOPER-DIRECT-TESTS-REQUIRED: .*code:run:try/);
+  const declarada = { command: "node --test", exit_code: 0, stdout: "ok", stderr: "" };
+  const soloDeclarada = await entregarCon(cambiado.root, cambiado.id, cambiado.actor, [declarada]);
+  assert.deepEqual(soloDeclarada.rounds.at(-1).developer.response.direct_tests.map((test) => [test.command, test.verified_by_harness, test.source]),
+    [["node --test", false, "declared-by-developer"]]);
+
+  // Sin try, como siempre: hace falta declarar.
+  const sinTry = await preparar("sin-try");
+  await assert.rejects(entregarCon(sinTry.root, sinTry.id, sinTry.actor, []), /CODE-DEVELOPER-DIRECT-TESTS-REQUIRED/);
 });
 
 // 9.0.0: el PASS del auditor independiente es el cierre de la unit. Aunque el

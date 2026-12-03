@@ -597,6 +597,11 @@ export async function readCodeRunLog(project = ".", id) {
  * auditoría vería: exit code, cola de la salida y la deriva de dependencias. No
  * registra ronda, no mueve el run ni certifica nada: la auditoría vuelve a
  * ejecutar la aceptación por su cuenta.
+ *
+ * Deja la ejecución en la ronda abierta (EF1, 1.3.0), con la huella de lo que
+ * su reserva tenía al correrla: si la entrega llega sin cambios desde entonces,
+ * `code:run:develop` la incorpora como `direct_test` verificado por el arnés y
+ * el developer no la copia a mano. Sólo cuenta la última de la ronda.
  */
 export async function tryAcceptance({ project = ".", id, agentId, claimId, delegationId, runCommand } = {}) {
   const root = await resolveProject(project);
@@ -605,10 +610,37 @@ export async function tryAcceptance({ project = ".", id, agentId, claimId, deleg
   const document = await loadRun(root, id);
   assertState(document, "DEVELOPING", "tryAcceptance");
   const command = await runAcceptanceCommand({ root, workItemId: id, unit: document.unit, runCommand, claimId, owner: agentId });
+  const signature = await deliverySignature(root, document);
+  await mutateRun(root, id, async ({ document: current }) => {
+    // Si la ronda avanzó mientras corría, la ejecución ya no es de la ronda abierta.
+    if (current.state !== "DEVELOPING" || current.round !== document.round) return current;
+    current.acceptance_try = { round: document.round, agent_id: agentId, command: redactSecrets(String(command.command ?? "")), exit_code: command.exit_code,
+      stdout: clip(redactSecrets(command.stdout ?? "")), stderr: clip(redactSecrets(command.stderr ?? "")), ran_at: new Date().toISOString(),
+      candidate_sha256: signature };
+    return current;
+  });
   return { schema_version: "2.0.0", work_item_id: id, round: document.round, command: command.command, exit_code: command.exit_code,
     output_tail: tailOf(command.stderr) || tailOf(command.stdout) || null, duration_ms: command.duration_ms ?? null,
     dependency_drift: command.dependency_drift ?? [],
-    note: "no registra la ronda ni certifica: la auditoría vuelve a ejecutar la aceptación" };
+    note: "no registra la ronda ni certifica: la auditoría vuelve a ejecutar la aceptación. Si entregas sin cambiar nada más, "
+      + "esta ejecución entra en tu entrega como prueba verificada por Nilo" };
+}
+
+/** La huella de lo que la reserva de la unit tiene ahora: la identidad que tendría la entrega. */
+async function deliverySignature(root, document) {
+  const { diff } = await measureDelivery(root, document, document.unit.scope);
+  return sha256(await developerCandidate(root, diff));
+}
+
+/**
+ * La ejecución de `code:run:try` de esta ronda como `direct_test` verificado,
+ * si la entrega es la misma que midió (EF1, 1.3.0); si no, null.
+ */
+function verifiedTry(document, candidate) {
+  const attempt = document.acceptance_try;
+  if (!attempt || attempt.round !== document.round || attempt.candidate_sha256 !== sha256(candidate)) return null;
+  return { command: attempt.command, exit_code: attempt.exit_code, stdout: attempt.stdout, stderr: attempt.stderr,
+    result_status: attempt.exit_code === 0 ? "PASS" : "FAIL", source: "code:run:try", verified_by_harness: true, ran_at: attempt.ran_at };
 }
 
 export async function recoverCodeRun({ project = ".", id, agentId, claimId, delegationId, reason } = {}) {
@@ -802,7 +834,9 @@ function renderPrompt(document, context) {
     "- `summary`: qué cambiaste y por qué.",
     "- `files_changed`: rutas exactas.",
     "- `assumptions`: supuestos tomados; lista vacía si no tomaste ninguno.",
-    "- `direct_tests`: al menos un comando que ejecutaste, con `command`, `exit_code`, `stdout` y `stderr` reales.",
+    "- `direct_tests`: los comandos que ejecutaste además de la aceptación, con `command`, `exit_code`, `stdout` y `stderr` reales.",
+    `  Si corriste \`nilo code:run:try --id ${unit.id}\` y no cambiaste nada después, esa ejecución entra sola como verificada por Nilo:`,
+    "  no la copies. Sin ella, declara al menos una prueba.",
   );
   if (context.previous) {
     lines.push(
@@ -1024,10 +1058,11 @@ function assertDeveloperResponse(response) {
   if (!Array.isArray(response.assumptions) || response.assumptions.some((entry) => typeof entry !== "string" || !entry.trim())) {
     throw new Error("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta assumptions");
   }
-  if (!Array.isArray(response.direct_tests) || !response.direct_tests.length) {
-    throw new Error("CODE-DEVELOPER-DIRECT-TESTS-REQUIRED: falta direct_tests con resultados reales");
+  // Pueden faltar si `code:run:try` corrió sobre esta misma entrega: lo comprueba `recordDeveloperRound` (EF1, 1.3.0).
+  if (response.direct_tests !== undefined && !Array.isArray(response.direct_tests)) {
+    throw new Error("CODE-DEVELOPER-DIRECT-TESTS-REQUIRED: direct_tests es una lista de pruebas con resultados reales");
   }
-  const directTests = response.direct_tests.map((entry, index) => {
+  const directTests = (response.direct_tests ?? []).map((entry, index) => {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)
       || !usefulText(entry.command, 1) || !Number.isInteger(entry.exit_code)
       || typeof entry.stdout !== "string" || typeof entry.stderr !== "string") {
@@ -1107,6 +1142,13 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
     const { diff, weight, verification } = await measureDelivery(root, document, document.unit.scope, inputPaths);
     const extensions = await explainedExtensions(root, document.unit_id, diff, normalized.extensions, agentId);
     const deliveryCandidate = await developerCandidate(root, diff);
+    // La aceptación que el developer corrió con Nilo sobre esta misma entrega es evidencia real (EF1, 1.3.0).
+    const verified = verifiedTry(document, deliveryCandidate);
+    if (!verified && !normalized.direct_tests.length) {
+      throw new Error("CODE-DEVELOPER-DIRECT-TESTS-REQUIRED: falta direct_tests con resultados reales; o corre la aceptación con "
+        + `nilo code:run:try --id ${document.unit_id} sin cambiar nada después y entra sola como verificada`);
+    }
+    const delivered = verified ? { ...normalized, direct_tests: [verified, ...normalized.direct_tests] } : normalized;
     const openedAt = [...document.transitions].reverse().find((entry) => entry.to === "DEVELOPING")?.at ?? document.updated_at;
     const round = {
       round: document.round,
@@ -1117,7 +1159,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
         model,
         prompt: clip(redactSecrets(prompt)),
         prompt_sha256: sha256(prompt),
-        response: normalized,
+        response: delivered,
         diff,
         candidate: deliveryCandidate,
         // El alcance se aplica al candidato, no a la ronda (#65): lo que se midió y desde dónde.
@@ -1290,7 +1332,8 @@ function commandFailure(command, unit) {
  */
 function contradictedDeclarations(entry, unit, command) {
   if (!command || !Number.isInteger(command.exit_code)) return [];
-  const declared = entry?.developer?.response?.direct_tests ?? [];
+  // Una ejecución de `code:run:try` no es una declaración: la corrió el arnés (EF1, 1.3.0).
+  const declared = (entry?.developer?.response?.direct_tests ?? []).filter((test) => !test.verified_by_harness);
   const wanted = unit.acceptance.test_command.trim();
   return declared
     .filter((test) => test.command.trim() === wanted && test.exit_code !== command.exit_code)

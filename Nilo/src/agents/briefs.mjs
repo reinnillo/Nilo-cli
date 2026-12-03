@@ -93,9 +93,11 @@ async function auditorSections(root, item, run, scope) {
       .flatMap((delivery) => delivery?.extensions ?? []).map((entry) => [entry.path, entry])).values()],
     checks: run.unit.acceptance.checks,
     acceptance_command: run.unit.acceptance.test_command,
-    // Los escribió el implementador y el arnés no los ejecutó: son una
-    // declaración que contrastar, no una prueba.
-    direct_tests: (round?.developer?.response?.direct_tests ?? []).map((entry) => ({ command: entry.command, exit_code: entry.exit_code, verified: false })),
+    // Los declarados los escribió el implementador y el arnés no los ejecutó:
+    // son una declaración que contrastar, no una prueba. El de `code:run:try`
+    // sobre esta misma entrega sí lo corrió el arnés (EF1, 1.3.0).
+    direct_tests: (round?.developer?.response?.direct_tests ?? []).map((entry) => ({ command: entry.command, exit_code: entry.exit_code,
+      verified: entry.verified_by_harness === true, ...(entry.verified_by_harness ? { source: entry.source } : {}) })),
   };
   // Cada DIRECT-CANDIDATE abierto se verifica en la auditoría con un check que lo nombra (U3, 9.0.0).
   const open = (await listFindings(root, item.id)).map(({ finding }) => finding)
