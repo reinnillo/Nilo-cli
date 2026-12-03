@@ -96,7 +96,7 @@ export const EXTERNAL_AGENTS = Object.freeze({
     // Contrastado en 2.1.322: `claude auth status` imprime un JSON con loggedIn.
     auth: Object.freeze({ args: Object.freeze(["auth", "status"]), loggedIn: "json-logged-in", login: "claude auth login", verified: "2.1.322" }),
     endings: Object.freeze({ verified: null, patterns: Object.freeze({
-      EXHAUSTED: /usage limit reached|hit your (?:usage )?limit|rate limit|out of (?:extra )?usage/i,
+      EXHAUSTED: /usage limit reached|hit your (?:[\w-]+ )?limit|rate limit|out of (?:extra )?usage/i,
       AUTH: /invalid api key|please run \/login|oauth token (?:has )?expired|not logged in|authentication_error/i,
       UNAVAILABLE: /overloaded|service unavailable|internal server error/i }) }) }),
   codex: agentEntry({ name: "Codex", vendor: "OpenAI", command: "codex", version: Object.freeze(["--version"]), verified: "0.159.0",

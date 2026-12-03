@@ -48,6 +48,13 @@ test("sin salida estructurada, cada fuente en su orden: plazo, arranque, código
   assert.equal(ending({ stderr: "TypeError: cannot read properties of undefined" }).status, "FAILED");
   assert.equal(ending({ code: 0 }).status, "COMPLETED");
   assert.equal(classifyEnding({ access: "write", result: { code: 0, stdout: "", stderr: "" }, produced: [] }).status, "EMPTY");
+  // Las formas con que Claude dice hoy que agotó el cupo, con su hora de reinicio (AU3, 1.3.0).
+  const claude = (stderr) => classifyEnding({ access: "read", patterns: EXTERNAL_AGENTS.claude.endings.patterns, result: { code: 1, stdout: "", stderr },
+    now: Date.parse("2026-11-25T09:32:00.000Z") });
+  assert.deepEqual(claude("You've hit your 5-hour limit · resets 11:40am (UTC)"), { status: "EXHAUSTED", resets_at: "2026-11-25T11:40:00.000Z" });
+  for (const said of ["You've hit your weekly limit · resets 3pm (UTC)", "You've hit your limit", "You've hit your usage limit", "Claude AI usage limit reached|1764063600"]) {
+    assert.equal(claude(said).status, "EXHAUSTED", said);
+  }
   // Un error estructurado manda sobre el texto: con su estado HTTP no se miran patrones.
   assert.equal(ending({}, { structured: { error: { message: "rate limit", status: 401 } } }).status, "AUTH");
   // Y, si hay mensaje estructurado, los patrones se aplican a él, no al stderr.
@@ -60,7 +67,16 @@ test("cuándo vuelve el cupo sólo se saca de una forma que no es ambigua", () =
   assert.equal(resetsAt("Claude AI usage limit reached|1762858800", now), "2025-11-11T11:00:00.000Z");
   assert.equal(resetsAt("You've hit your usage limit. Try again in 2 hours 30 minutes.", now), "2026-11-11T12:30:00.000Z");
   assert.equal(resetsAt("try again in 3 days", now), "2026-11-14T10:00:00.000Z");
-  assert.equal(resetsAt("You've hit your limit · resets 3pm (Europe/Madrid)", now), null, "una hora suelta depende de la zona: no se adivina");
+  // Una hora de reloj con su zona (AU3, 1.3.0): la próxima vez que llega esa hora en esa zona.
+  assert.equal(resetsAt("You've hit your 5-hour limit · resets 11:40am (UTC)", Date.parse("2026-11-25T09:32:00.000Z")), "2026-11-25T11:40:00.000Z", "el mensaje real de Claude");
+  assert.equal(resetsAt("You've hit your limit · resets 3pm (Europe/Madrid)", now), "2026-11-11T14:00:00.000Z", "Madrid en invierno es UTC+1");
+  assert.equal(resetsAt("resets 3pm (Europe/Madrid)", Date.parse("2026-07-01T10:00:00.000Z")), "2026-07-01T13:00:00.000Z", "en verano, UTC+2");
+  assert.equal(resetsAt("resets 8am (UTC)", now), "2026-11-12T08:00:00.000Z", "una hora ya pasada hoy es la de mañana: cruza la medianoche");
+  assert.equal(resetsAt("resets 12am (GMT)", now), "2026-11-12T00:00:00.000Z");
+  assert.equal(resetsAt("resets 9:30pm (America/New_York)", now), "2026-11-12T02:30:00.000Z", "su día en la zona, no en UTC");
+  for (const ambiguous of ["You've hit your limit · resets 3pm", "resets at 3pm", "resets 3pm (PST)", "resets 3pm (Mars/Olympus)", "resets 13pm (UTC)", "resets 25:00 (UTC)"]) {
+    assert.equal(resetsAt(ambiguous, now), null, `${ambiguous}: sin una zona que se lea sin adivinar, la pausa por defecto`);
+  }
   assert.equal(resetsAt("", now), null);
 });
 

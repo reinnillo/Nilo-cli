@@ -396,21 +396,35 @@ export async function releaseClaim({ project = ".", id, claimId, owner, via = nu
  */
 export async function releaseAgentClaims({ project = ".", agentId } = {}) {
   if (!agentId) return { agent_id: null, released: [] };
+  return { agent_id: agentId, released: await releaseHolderClaims({ project, agentIds: [agentId], via: "subagent-stop" }) };
+}
+
+/**
+ * Suelta los claims vivos de unos titulares: los ligados a `agentIds` (el id del
+ * host) o tomados con `owners` (el nombre que les dio el orchestrator). Una sola
+ * vía para el subagente que termina (SubagentStop) y para la sesión desatendida
+ * que muere con sus subagentes dentro (AU3, 1.3.0): su unit vuelve a su estado
+ * anterior y la siguiente sesión la retoma. Uno vencido ya no es suyo: lo
+ * recupera activeClaims como a cualquier otro. Devuelve las units soltadas.
+ */
+export async function releaseHolderClaims({ project = ".", agentIds = [], owners = [], via }) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
-  const bound = (await exists(paths.claims))
+  const agents = new Set(agentIds.filter(Boolean));
+  const names = new Set(owners.filter(Boolean));
+  if (!agents.size && !names.size) return [];
+  const held = (await exists(paths.claims))
     ? (await Promise.all((await readdir(paths.claims)).filter((name) => name.endsWith(".json"))
       .map((name) => readJson(join(paths.claims, name)).catch(() => null))))
-      // Uno vencido ya no es suyo: lo recupera activeClaims como a cualquier otro.
-      .filter((claim) => claim?.agent_id === agentId && Date.parse(claim.expires_at) > Date.now())
+      .filter((claim) => claim && (agents.has(claim.agent_id) || names.has(claim.owner)) && Date.parse(claim.expires_at) > Date.now())
     : [];
   const released = [];
-  for (const claim of bound) {
+  for (const claim of held) {
     const id = claim.work_item_id ?? claim.planning_context;
-    await releaseClaim({ project: root, id, claimId: claim.claim_id, owner: claim.owner, via: "subagent-stop" });
+    await releaseClaim({ project: root, id, claimId: claim.claim_id, owner: claim.owner, via });
     released.push(id);
   }
-  return { agent_id: agentId, released };
+  return released;
 }
 
 /**

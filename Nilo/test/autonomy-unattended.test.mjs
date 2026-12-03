@@ -372,3 +372,42 @@ test("la sesión desatendida corre con el modelo y el esfuerzo del perfil del pr
   const command = (await readUnattended(codex.root, launched.session_id)).command;
   assert.deepEqual(command.slice(-5), ["-m", "gpt-6.2-astra", "-c", "model_reasoning_effort=xhigh", "-"], "Codex: -m y -c model_reasoning_effort antes de la entrada");
 });
+
+test("la sesión desatendida que muere suelta los claims y las delegaciones de sus subagentes, y la siguiente retoma la misma unit (AU3, 1.3.0)", async (t) => {
+  const { closeUnattended } = await import("#autonomy/unattended");
+  const { openOrchestratorSession } = await import("#agents/agents");
+  const { bindClaim, claimWorkItem } = await import("#work/claims");
+  const { getWorkItem } = await import("#work/work-items");
+  const { writeJsonAtomic } = await import("#core/json");
+  const { nextAction } = await import("#work/next");
+  const data = await setup(t);
+  const launched = await data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine });
+  await openOrchestratorSession({ project: data.root, provider: "claude", sessionId: "host-muerta", unattended: launched.session_id });
+  await openOrchestratorSession({ project: data.root, provider: "claude", sessionId: "host-propietario" });
+  const { item } = await getWorkItem(data.root, "UNIT-A");
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-A", owner: "dev-a", role: item.assigned_role ?? "developer", ttlSeconds: 3600 });
+  await bindClaim({ project: data.root, claimId: claim.claim_id, agentId: "ag-a" });
+  const delegation = (id, session) => writeJsonAtomic(join(agentPaths(data.root).delegations, `${id}.json`), { schema_version: "1.0.0", delegation_id: id,
+    session_id: session, status: "DISPATCHED", agent_id: id === "D-muerta" ? "dev-a" : "otro", runtime_agent_id: id === "D-muerta" ? "ag-a" : "ag-otro",
+    to_role: "developer", work_item_id: "UNIT-A", dispatched_at: new Date().toISOString() });
+  await delegation("D-muerta", "host-muerta");
+  await delegation("D-ajena", "host-propietario");
+  assert.notEqual((await getWorkItem(data.root, "UNIT-A")).item.status, "READY", "la unit quedó tomada");
+
+  // El host entero muere por cupo: su SubagentStop nunca corre.
+  const session = await readUnattended(data.root, launched.session_id);
+  const finished = await closeUnattended(data.root, session, { code: 1, stdout: "", stderr: "You've hit your 5-hour limit · resets 11:40am (UTC)" });
+  assert.deepEqual(finished.released, { units: ["UNIT-A"], delegations: ["D-muerta"] });
+  assert.deepEqual((await readUnattended(data.root, launched.session_id)).released, finished.released, "queda en su registro");
+  await assert.rejects(readFile(join(data.root, ".Nilo", "runtime", "claims", "UNIT-A.json"), "utf8"), /ENOENT/, "ningún claim suyo queda vivo");
+  assert.equal((await getWorkItem(data.root, "UNIT-A")).item.status, "READY", "la unit vuelve a su estado");
+  const read = (id) => readJson(join(agentPaths(data.root).delegations, `${id}.json`));
+  assert.equal((await read("D-muerta")).status, "BLOCKED");
+  assert.match((await read("D-muerta")).evidence[0], /terminó \(EXHAUSTED\)/);
+  assert.equal((await read("D-ajena")).status, "DISPATCHED", "lo que no nació de ella no se toca");
+
+  // La siguiente sesión desatendida retoma la misma initiative y la misma unit.
+  const resumed = await nextAction({ project: data.root, scope: ["fixture"] });
+  assert.equal(resumed.active?.unit_id, "UNIT-A");
+  assert.equal(resumed.active?.initiative_id, "fixture");
+});

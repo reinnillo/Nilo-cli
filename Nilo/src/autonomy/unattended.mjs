@@ -16,6 +16,8 @@ import { unattendedAuthority } from "#autonomy/activation";
 import { newUnattendedId, readUnattended, relativeToRoot, sessionPath, unattendedSessionDirectory, writeUnattended } from "#autonomy/unattended-store";
 import { outputUsage } from "#runtime/usage-formats";
 import { recordUsage } from "#runtime/usage-ledger";
+import { agentPaths, completeDelegation, listDelegations, readDirectory } from "#agents/delegation-store";
+import { releaseHolderClaims } from "#work/claims";
 export { isAlive, listUnattended, liveUnattended, readUnattended, unattendedDirectory, unattendedSessionDirectory } from "#autonomy/unattended-store";
 
 /**
@@ -224,6 +226,8 @@ export async function closeUnattended(root, session, result) {
   const paused = await recordProviderEnding(root, { run_id: session.session_id, provider: session.provider, account: parseAccount(session.account).name,
     status: finished.status, resets_at: finished.resets_at ?? null });
   if (paused) finished.account_paused = paused;
+  const orphans = await releaseUnattendedWork(root, session.session_id, finished.status);
+  if (orphans.units.length || orphans.delegations.length) finished.released = orphans;
   await writeUnattended(root, finished);
   // Lo que gastó va al registro de consumo (F2, 22.1.0) con la clave de la sesión del host: si su hook Stop también midió, cuenta una vez.
   const { duration_ms: reported, ...measured } = outputUsage(agent.output, agent.name, result.stdout ?? "");
@@ -235,4 +239,26 @@ export async function closeUnattended(root, session, result) {
     started_at: session.started_at ?? null });
   await releaseLease(root, { unattended: session.session_id });
   return finished;
+}
+
+/**
+ * Lo que una sesión desatendida deja a medias al cerrarse (AU3, 1.3.0): los
+ * claims de sus subagentes y sus delegaciones abiertas. Si el host entero muere
+ * (cupo agotado, tope, caída) su SubagentStop no corre, y esos claims seguían
+ * vivos hasta su TTL: `next` veía la initiative en curso y la siguiente sesión
+ * abría otra. Sólo se suelta lo que nació de esta sesión, por su registro (las
+ * sesiones de orchestrator que guardaron su id); su unit vuelve a su estado y la
+ * siguiente sesión la retoma.
+ */
+async function releaseUnattendedWork(root, unattendedId, status) {
+  const sessions = new Set((await readDirectory(agentPaths(root).sessions)).filter((entry) => entry.unattended === unattendedId).map((entry) => entry.session_id));
+  const open = (await listDelegations(root, { includeArchived: false }))
+    .filter((entry) => sessions.has(entry.session_id) && ["PREPARED", "DISPATCHED"].includes(entry.status));
+  const units = await releaseHolderClaims({ project: root, agentIds: open.map((entry) => entry.runtime_agent_id), owners: open.map((entry) => entry.agent_id),
+    via: "unattended-closed" });
+  for (const entry of open) {
+    await completeDelegation({ project: root, delegationId: entry.delegation_id, outcome: "BLOCKED",
+      evidence: [`la sesión desatendida ${unattendedId} terminó (${status}) antes de que entregara: se retoma en la siguiente`] });
+  }
+  return { units, delegations: open.map((entry) => entry.delegation_id) };
 }
