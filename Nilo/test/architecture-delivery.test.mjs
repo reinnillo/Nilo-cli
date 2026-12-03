@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { acceptBlock } from "#execution/block-audit";
 import { readCodeRun, startCodeRun } from "#execution/code-run";
@@ -25,7 +25,7 @@ async function conContrato(t, { apps = ["src/web"], adoption = null, files = {} 
   t.after(() => rm(parent, { recursive: true, force: true }));
   const root = await proyecto(parent, "entrega", { risk: "low" });
   for (const app of apps) await mkdir(join(root, app), { recursive: true });
-  for (const [path, content] of Object.entries(files)) await writeFile(join(root, path), content);
+  for (const [path, content] of Object.entries(files)) { await mkdir(dirname(join(root, path)), { recursive: true }); await writeFile(join(root, path), content); }
   gitIn(root, ["add", "-A"]); gitIn(root, ["commit", "-q", "--allow-empty", "-m", "apps"]);
   const initiative = (await getWorkItem(root, UNIT)).initiative_id;
   for (const app of apps) {
@@ -65,6 +65,16 @@ test("una violación nueva reprueba un bloque de riesgo bajo, sin auditor, con A
   const failure = (await readCodeRun(root, UNIT)).rounds[0].audit.failures.find((entry) => /ARCHITECTURE-CHECK-FAILED/.test(entry.check));
   assert.match(failure.observed, /import\/no-restricted-paths/);
   assert.match(failure.constraint, /que eligió el propietario/);
+});
+
+test("un bloque que toca una librería de la que depende la app corre la comprobación de la app (BL1, 1.3.0)", async (t) => {
+  const { root } = await conContrato(t, { files: { "src/web/package.json": `${JSON.stringify({ name: "web", dependencies: { shared: "*" } })}\n`,
+    "src/shared/package.json": `${JSON.stringify({ name: "shared" })}\n` } });
+  await writeFile(join(root, "src", "shared", "x.js"), "export const x = 1;\n");
+  await entregar(root);
+  const { run, checks } = runner(() => false);
+  assert.equal((await aceptar(root, run)).verdict, "PASS");
+  assert.deepEqual(checks, ["src/web"], "la misma regla que las validaciones: la app depende de lo que cambió");
 });
 
 test("lo existente ya registrado no reprueba: con la comprobación en verde el bloque pasa", async (t) => {

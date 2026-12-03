@@ -83,4 +83,6 @@ con tu sesión (`nilo code:block:accept`). No subas el riesgo para tener auditor
 - Una escalación (requisito ambiguo, alcance, arquitectura) o una unit bloqueada la decides con motivo:
   `nilo decision:record --id UNIT --decision TEXT`. Si cambia lo que la unit entrega, enmienda el contrato con
   `nilo work:update`; si sólo lo decide el propietario, pregúntalo reteniendo sólo lo afectado.
-- Registras al planificar la validación que falte (`quality:validation:add`), con el comando que el proyecto usa.
+- Registras al planificar la validación que falte (`quality:validation:add`), con el comando que el proyecto usa. Dale el
+  `--scope` de lo que comprueba (la app o el paquete): al cerrar un bloque sólo corre si el bloque toca ese scope o algo de
+  lo que depende; con `--scope .`, en todos.

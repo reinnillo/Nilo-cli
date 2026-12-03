@@ -1,4 +1,4 @@
-import { buildWorkspaceGraph } from "#execution/workspace-graph";
+import { affectedBy, buildWorkspaceGraph, scopeAffected } from "#execution/workspace-graph";
 import { resolveOperationCwd } from "#execution/operation-cwd";
 
 /**
@@ -31,27 +31,36 @@ export function auditCategories(risk) {
  * Las validaciones a correr para `items` (las units auditadas juntas) y las
  * categorías que faltan, cada una con las units que la exigen. Cada validación
  * registrada corre una vez, en su `cwd` resuelto como en el resto de Nilo.
+ *
+ * Sólo corre la que comprueba algo que el bloque cambió (BL1, 1.3.0): con
+ * `paths`, las rutas que el bloque toca, una validación cuyo `scope` no las
+ * contiene ni depende de ellas por el grafo queda en `skipped` con su motivo.
+ * La de raíz o sin `scope` corre siempre; sin rutas conocidas, todas.
  */
-export async function auditValidationPlan(root, config, items) {
+export async function auditValidationPlan(root, config, items, { paths = null } = {}) {
   const required = new Map();
   for (const item of items) {
     for (const category of auditCategories(item.risk)) required.set(category, [...(required.get(category) ?? []), item.id]);
   }
   const registered = config?.quality?.validations ?? [];
   const graph = registered.length && required.size ? await buildWorkspaceGraph(root) : null;
+  const affected = affectedBy(graph, paths);
   const validations = [];
+  const skipped = [];
   const missing = [];
   for (const category of [...required.keys()].sort()) {
     const units = [...new Set(required.get(category))].sort();
     const own = registered.filter((entry) => entry.category === category);
     if (!own.length) { missing.push({ category, units }); continue; }
     for (const entry of own) {
-      if (validations.some((value) => value.id === entry.id)) continue;
+      if (validations.some((value) => value.id === entry.id) || skipped.some((value) => value.id === entry.id)) continue;
+      const scope = scopeAffected(graph, affected, entry.scope);
+      if (!scope.applies) { skipped.push({ id: entry.id, category, scope: entry.scope, reason: scope.reason, units }); continue; }
       const cwd = await resolveOperationCwd(root, graph, { id: `validación ${entry.id}`, scope: entry.scope ?? ".", cwd: entry.cwd, command: entry.command });
       validations.push({ id: entry.id, category, command: entry.command, cwd, units });
     }
   }
-  return { categories: [...required.keys()].sort(), validations, missing };
+  return { categories: [...required.keys()].sort(), validations, skipped, missing };
 }
 
 /** El seguimiento de una categoría que falta: lo encauza la sesión del orchestrator. */

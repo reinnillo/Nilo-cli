@@ -1,12 +1,13 @@
 import { runAuditSuite, withArchitectureFailures } from "#execution/code-run";
 import { deliveredPaths } from "#quality/candidate-plan";
-import { checkEnforced, contractFor, listArchitectureContracts, protectedWriter } from "#quality/architecture";
+import { checkEnforced, listArchitectureContracts, protectedWriter } from "#quality/architecture";
 import { getWorkItem } from "#work/work-items";
+import { affectedBy, buildWorkspaceGraph, scopeAffected } from "#execution/workspace-graph";
 
 /**
  * La arquitectura elegida, absoluta al entregar (A4, 22.8.0): el `check` del
- * contrato de cada app que el bloque toca corre una vez en el árbol aislado del
- * bloque, y una violación nueva reprueba a las units que la tocan sea cual sea su
+ * contrato de cada app que el bloque toca, o que depende de lo que toca (BL1,
+ * 1.3.0), corre una vez en el árbol aislado del bloque, y una violación nueva reprueba a las units que la tocan sea cual sea su
  * riesgo, también en un bloque que cierra su aceptación sin auditor. No depende
  * del juicio de nadie: es la herramienta de la arquitectura ejecutada.
  *
@@ -61,11 +62,14 @@ export async function withArchitectureVerdicts({ root, units, runs, judged, tree
   const contracts = (await listArchitectureContracts(root)).filter((contract) => contract.check);
   if (!contracts.length) return judged;
   const members = await blockUnits(root, units, runs);
+  // La misma regla que las validaciones (BL1, 1.3.0): la app que la unit toca y las que dependen de lo que tocó.
+  const graph = await buildWorkspaceGraph(root);
+  for (const member of members) member.affected = affectedBy(graph, member.paths);
   const statusOf = async (id) => (await getWorkItem(root, id).catch(() => null))?.item?.status ?? null;
   const added = new Map();
   const shrank = new Map();
   for (const contract of contracts) {
-    const touching = members.filter((member) => member.paths.some((path) => contractFor([contract], path)));
+    const touching = members.filter((member) => member.affected.known && scopeAffected(graph, member.affected, contract.app).applies);
     if (!touching.length) continue;
     const adopting = touching.some((member) => protectedWriter(contract, { initiativeId: member.initiative }));
     if (!adopting && !(await checkEnforced(contract, statusOf))) continue;

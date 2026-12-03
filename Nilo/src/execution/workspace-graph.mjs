@@ -57,3 +57,53 @@ export function resolveScopePackage(graph, scope) {
     ?? graph.packages.find((entry) => entry.path === value)
     ?? null;
 }
+
+const under = (path, directory) => directory === "." || path === directory || path.startsWith(`${directory}/`);
+
+/**
+ * Lo que afecta un cambio (BL1, 1.3.0): los paquetes que contienen las rutas
+ * tocadas (el más interior de cada una) y, por el grafo, todos los que dependen
+ * de ellos, directa o transitivamente. `paths` null o vacío no se sabe: todo
+ * aplica. Es la única regla con que se elige qué comprobar de un bloque: la usan
+ * las validaciones registradas y el `check` de arquitectura.
+ */
+export function affectedBy(graph, paths) {
+  const touched = [...new Set((paths ?? []).map((path) => String(path).replaceAll("\\", "/").replace(/^\.\//, "")))];
+  if (!touched.length) return { known: false, paths: [], packages: [] };
+  const packages = graph?.packages ?? [];
+  const byName = new Map(packages.map((entry) => [entry.name, entry]));
+  const affected = new Set();
+  for (const path of touched) {
+    const owner = packages.filter((entry) => under(path, entry.path)).sort((left, right) => right.path.length - left.path.length)[0];
+    if (owner) affected.add(owner.path);
+  }
+  const queue = [...affected];
+  while (queue.length) {
+    const current = queue.shift();
+    const entry = packages.find((candidate) => candidate.path === current);
+    for (const name of entry?.dependents ?? []) {
+      const dependent = byName.get(name);
+      if (dependent && !affected.has(dependent.path)) { affected.add(dependent.path); queue.push(dependent.path); }
+    }
+  }
+  return { known: true, paths: touched, packages: [...affected].sort() };
+}
+
+/**
+ * Si lo que comprueba `scope` cambia con `affected` (de `affectedBy`): la raíz,
+ * sin scope o sin rutas conocidas, siempre; un paquete (por nombre o ruta), si
+ * está afectado (y todos si cambió algo del paquete raíz, fuera de toda app); un directorio que no es paquete, si una ruta tocada está dentro
+ * o contiene o está dentro de un paquete afectado. Una lista separada por comas
+ * aplica si aplica cualquiera de sus partes. Devuelve el motivo cuando no aplica.
+ */
+export function scopeAffected(graph, affected, scope) {
+  const value = typeof scope === "string" ? scope.trim().replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/$/, "") : "";
+  if (!affected.known || !value || value === ".") return { applies: true };
+  const parts = value.split(",").map((part) => part.trim()).filter(Boolean);
+  for (const part of parts) {
+    const pkg = resolveScopePackage(graph ?? { packages: [] }, part);
+    if (pkg ? affected.packages.includes(pkg.path) || affected.packages.includes(".") || pkg.path === "."
+      : affected.paths.some((path) => under(path, part)) || affected.packages.some((path) => under(path, part) || under(part, path))) return { applies: true };
+  }
+  return { applies: false, reason: `${value} no contiene ${affected.paths.join(", ")} ni depende de lo que cambió` };
+}

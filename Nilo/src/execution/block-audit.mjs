@@ -11,7 +11,7 @@ import { ORCHESTRATOR_ACTOR, requirePlanningAuthority } from "#work/planning-aut
 import { scmFor } from "#core/scm";
 import { deployAfterPass } from "#execution/deploy";
 import { markStaleMemory } from "#knowledge/memory";
-import { uncommittedCandidatePaths } from "#quality/candidate-plan";
+import { deliveredPaths, uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { mountBlockTree } from "#execution/block-tree";
 import { preexistingCitations } from "#work/block-follow-ups";
 import { declaredFailureClass } from "#execution/failure-taxonomy";
@@ -251,7 +251,9 @@ async function judgeBlock({ root, state, runs, judge, checksOf, runCommand, tree
   // que ya falla no la gasta, y su culpable no es ambiguo.
   const record = await readBlockRecord(root, state.block);
   const diagnosis = pendingDiagnosis(record);
-  const plan = await auditValidationPlan(root, await readHarnessConfig(root), units.map((unit) => runs.get(unit).item));
+  // Sólo lo que comprueba algo que el bloque cambió (BL1, 1.3.0); lo omitido queda en el registro del bloque con su motivo.
+  const plan = await auditValidationPlan(root, await readHarnessConfig(root), units.map((unit) => runs.get(unit).item),
+    { paths: units.flatMap((unit) => deliveredPaths(runs.get(unit).run)) });
   const followUps = plan.missing.map(missingValidationFollowUp);
   let suite = [];
   if (judged.every((entry) => entry.judgement.result === "PASS") && plan.validations.length) {
@@ -270,11 +272,12 @@ async function judgeBlock({ root, state, runs, judge, checksOf, runCommand, tree
         `diagnóstico del debugger ${diagnosis.agent_id}: ${diagnosis.diagnosis.proposed_change}`);
     }
   }
-  return { judged, suite, followUps, diagnosis };
+  return { judged, suite, followUps, diagnosis, skipped: plan.skipped };
 }
 
 /** Con los veredictos: los commits, el registro de cada unit y del bloque, el despliegue y la memoria. */
-async function recordBlock({ root, state, runs, judge, judged, suite, followUps, diagnosis }) {
+async function recordBlock({ root, state, runs, judge, judged, suite, followUps, diagnosis, skipped = [] }) {
+  const omitted = skipped.map(({ id, scope, reason }) => ({ id, scope, reason }));
   const { agentId, claimId, delegationId, model } = judge;
   const units = state.awaiting;
   // Las units juzgadas en PASS sólo se retienen si alguna hermana reprobó (su commit espera a la del bloque entero)
@@ -324,6 +327,7 @@ async function recordBlock({ root, state, runs, judge, judged, suite, followUps,
     ...(memoryStale.length ? { memory_stale: memoryStale } : {}),
     units: recorded.map(({ findings, ...entry }) => ({ ...entry, findings: findings.length })),
     findings: recorded.flatMap((entry) => entry.findings), suite: suiteSummary(suite),
+    ...(omitted.length ? { validations_skipped: omitted } : {}),
     ...(diagnosis ? { diagnosis_applied: diagnosis.at } : {}), ...(opened.length ? { follow_ups: opened.map((entry) => entry.id) } : {}),
     ...(commits.size ? { commits: Object.fromEntries([...commits].filter(([, entry]) => entry.sha).map(([unit, entry]) => [unit, entry.sha])) } : {}) });
   // Las culpables vuelven a sus developers: el claim del auditor no las puede retener.
@@ -332,6 +336,7 @@ async function recordBlock({ root, state, runs, judge, judged, suite, followUps,
   if (verdict !== "PASS") await releaseBlockClaim({ project: root, block: state.block, claimId, owner: agentId, via: judge.role === "orchestrator" ? "code:block:accept" : "code:block:audit" });
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict, culprits, units: recorded,
     findings: recorded.flatMap((entry) => entry.findings), suite: suiteSummary(suite), follow_ups: opened, ...(deploy ? { deploy } : {}),
+    ...(omitted.length ? { validations_skipped: omitted } : {}),
     ...(memoryStale.length ? { memory_stale: memoryStale } : {}),
     ...(commits.size ? { commits: Object.fromEntries([...commits].filter(([, entry]) => !entry.behind)
       .map(([unit, entry]) => [unit, entry.sha ? { sha: entry.sha, paths: entry.paths, ...(entry.commits ? { commits: entry.commits } : {}) }
