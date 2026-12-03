@@ -536,13 +536,17 @@ escribir.
 
 Desde 21.7.0, sin trabajo de initiatives, `wake` lanza la inspección diaria si el
 propietario la encendió para ese proyecto (`autonomy:inspect:on`, en el registro de
-la máquina) y venció (`src/autonomy/inspection-schedule.mjs`). La sesión de
-inspección corre la capa sin modelo (`src/knowledge/inspection.mjs`), la capa con
-modelo sólo sobre lo commiteado desde la línea base y lo que aquélla marcó
+la máquina) y venció (`src/autonomy/inspection-schedule.mjs`); desde 1.3.0 corre con
+ese interruptor aunque la autonomía de initiatives esté apagada. La sesión de
+inspección vigila sin escribir código (sin rama propia y con `INSPECT_DENY`): corre
+la capa sin modelo (`src/knowledge/inspection.mjs`), la capa con modelo sólo sobre
+lo commiteado desde la línea base y lo que aquélla marcó
 (`src/knowledge/inspection-explore.mjs`) y el triage
-(`src/knowledge/inspection-triage.mjs`): lo de riesgo bajo es trabajo de la
-initiative `mantenimiento`, lo de riesgo alto una autorización del Human-Gate del
-proyecto. Su supervisor la termina si se apaga la inspección.
+(`src/knowledge/inspection-triage.mjs`), que no decide nada: deja cada hallazgo
+pendiente y el resumen en `.Nilo/exploration/INSPECCION.md`. El hook del mensaje del
+propietario se lo plantea (`inspectionNotice`) y `nilo inspect:decide` aplica su
+decisión, la única vía de un hallazgo al trabajo. Su supervisor la termina si se
+apaga la inspección.
 
 ## Despliegue tras el PASS
 

@@ -8,7 +8,8 @@ import { listHumanGates } from "#work/human-gate";
 import { autonomySettings, lastPresence, ownerPresence, readPresence, recordPresence, relayPaths, releaseLease, takeLease } from "#agents/relay-state";
 import { UNATTENDED_ENV, tokenWarnings } from "#autonomy/machine";
 import { autonomyReport } from "#autonomy/report";
-import { projectAutonomy, autonomyScope } from "#autonomy/activation";
+import { unattendedAuthority } from "#autonomy/activation";
+import { inspectionNotice } from "#knowledge/inspection-triage";
 
 /**
  * Autonomía de la sesión (A2 y A3, 6.0.0): seguir sin el propietario y el parte
@@ -101,12 +102,13 @@ export async function evaluateTurnEnd({ root, input, env = process.env }) {
   if (!input.session_id || pendingWork(input)) return {};
   if (!(await autonomySettings(root)).enabled) return {};
   const unattended = env[UNATTENDED_ENV] || null;
-  // Una sesión desatendida no sigue con la autonomía apagada: su supervisor la cierra.
-  if (unattended && !(await projectAutonomy(root, { env })).active) return {};
+  // Una sesión desatendida sigue sólo con lo que la autoriza (la lista o la inspección encendida): si no, su supervisor la cierra.
+  const authority = unattended ? await unattendedAuthority(root, { env }) : null;
+  if (authority && !authority.active) return {};
   // El fin de turno renueva el lease (W3); una desatendida que ya no lo tiene, o con el propietario presente, le cede el mando.
   const lease = await takeLease(root, input.session_id, { unattended });
   if (unattended && (!lease.held || (await ownerPresence(root)).present)) return {};
-  const payload = await nextAction({ project: root, sessionId: input.session_id, transcriptPath: input.transcript_path, ...(unattended ? { scope: await autonomyScope(root, { env }) } : {}) });
+  const payload = await nextAction({ project: root, sessionId: input.session_id, transcriptPath: input.transcript_path, ...(authority ? { scope: authority.scope } : {}) });
   return executableStep(payload).ok ? continueSession(root, input, payload) : {};
 }
 
@@ -153,6 +155,9 @@ async function runAutonomyHook({ project = ".", input = {}, env = process.env } 
       await recordPresence(root, input.session_id, { snapshot: await stateSnapshot(root) });
       // El propietario toma el mando de su sesión (W3, 21.6.0): si una desatendida lo tenía, cede.
       await takeLease(root, input.session_id);
+      // Lo que la inspección encontró y espera su decisión (AU2, 1.3.0): llega a su conversación una vez y por cambio, sin depender del modelo.
+      const notice = await inspectionNotice(root, input.session_id);
+      if (notice) return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: notice } };
     }
     return {};
   }

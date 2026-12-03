@@ -1,39 +1,39 @@
-import { resolveProject } from "#core/paths";
-import { assertInspectionAllowed } from "#autonomy/machine";
-import { AUTHORIZE, PROJECT_GATE, addQuestions, readHumanGate } from "#work/human-gate";
+import { join } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { readJson, sha256, writeJsonAtomic } from "#core/json";
+import { withLock } from "#core/lock";
+import { assertAttended, assertInspectionAllowed } from "#autonomy/machine";
+import { AUTHORIZE, DENY, PROJECT_GATE, answerHumanGate, readHumanGate } from "#work/human-gate";
 import { createComposedUnit } from "#work/work-items";
-import { ORCHESTRATOR_ACTOR, creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
+import { creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { locateUnitInTree, readInitiativeTree } from "#work/unit-placement";
-import { annotateExplorationFinding, inspectionRisk, listExplorationFindings } from "#knowledge/findings-ledger";
+import { annotateExplorationFinding, inspectionRisk, listExplorationFindings, readExplorationFinding } from "#knowledge/findings-ledger";
 import { EXPLORATION_SCOPE } from "#knowledge/explore";
 import { MAINTENANCE_INITIATIVE } from "#knowledge/inspection-runs";
 import { closeModelInspection } from "#knowledge/inspection-explore";
 
 /**
- * Del hallazgo al trabajo (T1, 21.7.0). Hasta aquí un hallazgo no tenía camino
- * propio a trabajo desatendido: esperaba a que el orchestrator lo clasificara
- * en una sesión con el propietario. El propietario decidió la regla:
+ * Del hallazgo a la decisión del propietario (AU2, 1.3.0). La inspección vigila
+ * y no decide trabajo: hasta 1.3.0 el triage convertía cada hallazgo de riesgo
+ * bajo en una unit de `mantenimiento` que lo desatendido programaba sin que el
+ * propietario lo supiera (T1, 21.7.0). Ahora:
  *
- * - riesgo bajo (su arreglo cambia sólo el repositorio): trabajo en la
- *   initiative `mantenimiento`, que la sesión desatendida hace en su rama;
- * - riesgo alto: una autorización en el Human-Gate del proyecto, que no retiene
- *   nada mientras espera; concedida, se vuelve trabajo de mantenimiento; negada,
- *   el hallazgo queda descartado y no vuelve si no cambia;
- * - crítico: además, el issue de lo urgente (A2, 21.6.0), que abre `wake`.
+ * - `nilo inspect:triage` deja cada hallazgo abierto pendiente de decisión,
+ *   escribe el resumen (`INSPECCION.md`) y cierra la pasada con modelo;
+ * - `nilo inspect:decide` es la decisión del propietario, la única vía de un
+ *   hallazgo al trabajo: autorizado, se vuelve una unit del orchestrator en la
+ *   initiative que él elija (`mantenimiento` si no dice otra); descartado, no
+ *   vuelve mientras su detalle no cambie;
+ * - el hook del mensaje del propietario le recuerda los pendientes una vez por
+ *   conversación y por cambio (`inspectionNotice`);
+ * - lo crítico abre además el issue de lo urgente (A2, 21.6.0), que abre `wake`.
  *
- * El riesgo lo dice `inspectionRisk`, una sola regla. Lo ejecuta la sesión del
- * orchestrator (`nilo inspect:triage`), que es quien planifica.
+ * Una autorización que el propietario ya respondió en el Human-Gate antes de
+ * 1.3.0 se aplica con la misma decisión.
  */
 
-const questionKey = (finding) => `inspect:${finding.id.toLowerCase()}`;
 const sentence = (value) => String(value ?? "").trim().replace(/[.\s]+$/, "");
-
-/** La autorización de un hallazgo de riesgo alto, compuesta de sus campos en palabras del propietario. */
-export function inspectionQuestion(finding) {
-  const structure = finding.dimension === "estructura";
-  return { key: questionKey(finding), kind: "authorization", header: structure ? "Mejora" : "Arreglo", retains: false, needed_before: "work",
-    question: `${sentence(finding.title)}. Prueba: ${sentence(finding.proof)}. ${structure ? "¿Autorizas que se reorganice antes de sumarle trabajo nuevo?" : "¿Autorizas que se arregle?"}` };
-}
 
 /**
  * La unit de un archivo que acumula (C1, 22.8.0), autorizada como mejora: el
@@ -53,85 +53,159 @@ function reorganizationSpec(finding, authorization) {
 }
 
 /** La unit que abre un hallazgo cuando se trabaja: reorganizar lo que acumula, o mantener lo que falla. */
-const workSpec = (finding, authorization = null) => (finding.dimension === "estructura"
-  ? reorganizationSpec(finding, authorization) : maintenanceSpec(finding, authorization));
+const workSpec = (finding, authorization, initiative) => (finding.dimension === "estructura"
+  ? reorganizationSpec(finding, authorization) : maintenanceSpec(finding, authorization, initiative));
 
 /** La unit de mantenimiento de un hallazgo: el orchestrator lo diagnostica y planifica su arreglo como units de código. */
-function maintenanceSpec(finding, authorization = null) {
+function maintenanceSpec(finding, authorization, initiative) {
   return { goal: `Arreglar ${finding.id}: ${finding.title}`, kind: "general", risk: "medium", deliverable: "report", assignedRole: "orchestrator",
     writeSet: [EXPLORATION_SCOPE], acceptance: [
-      `${finding.id} (${finding.subject}): ${finding.impact}.${authorization ? ` Autorizado por el propietario en ${authorization}.` : ""}`,
-      `Diagnostica la causa y planifica el arreglo como units de código de la initiative ${MAINTENANCE_INITIATIVE} con tu sesión (nilo work:add --initiative ${MAINTENANCE_INITIATIVE}); se trabajan en la rama de lo desatendido.`,
+      `${finding.id} (${finding.subject}): ${finding.impact}. Autorizado por el propietario en ${authorization}.`,
+      `Diagnostica la causa y planifica el arreglo como units de código de la initiative ${initiative} con tu sesión (nilo work:add --initiative ${initiative}).`,
       "Si el arreglo tocaría algo vivo, producción o datos, o borraría algo, no lo planifiques: pregúntalo en el Human-Gate.",
       `Qué hacer: ${finding.action}.`,
       "Registra la entrega con nilo history:record.",
     ] };
 }
 
-/** Coloca las units de este triage: la primera abre su fase y su bloque (y la initiative si no existe), las demás van en ellos. */
-async function placer(root, createdBy, day) {
+/** Coloca las units de esta decisión en `initiative`: la primera abre su fase y su bloque (y la initiative si no existe). */
+async function placer(root, initiative, createdBy, day) {
   let where = null;
   return async (spec) => {
-    const tree = where ? null : await readInitiativeTree(root, MAINTENANCE_INITIATIVE);
+    const tree = where ? null : await readInitiativeTree(root, initiative);
     const placement = where ? { phase: where.phase.id, block: where.block.id } : {
-      ...(tree ? {} : { initiativePurpose: "Arreglar en una rama lo que la inspección diaria encuentra de riesgo bajo",
-        initiativeRelease: "Cada hallazgo de mantenimiento arreglado en la rama de lo desatendido, a la espera de que el propietario lo publique" }),
-      phaseTitle: `Mantenimiento del ${day}`, phaseKind: "planeacion", phaseDeliverable: "El arreglo de cada hallazgo planificado como units de código",
+      ...(tree ? {} : { initiativePurpose: "Arreglar lo que la inspección encontró y el propietario autorizó",
+        initiativeRelease: "Cada hallazgo autorizado arreglado, a la espera de que el propietario lo publique" }),
+      phaseTitle: `Hallazgos autorizados el ${day}`, phaseKind: "planeacion", phaseDeliverable: "El arreglo de cada hallazgo planificado como units de código",
       phaseExitCriteria: "Cada hallazgo de la fase tiene su arreglo planificado o su pregunta", blockTitle: "Diagnóstico de los hallazgos", blockScope: [EXPLORATION_SCOPE] };
-    const unit = await createComposedUnit(root, { ...spec, initiativeId: MAINTENANCE_INITIATIVE, ...placement }, { createdBy });
-    where ??= locateUnitInTree((await readInitiativeTree(root, MAINTENANCE_INITIATIVE)).tree, unit.id);
+    const unit = await createComposedUnit(root, { ...spec, initiativeId: initiative, ...placement }, { createdBy });
+    where ??= locateUnitInTree((await readInitiativeTree(root, initiative)).tree, unit.id);
     return unit;
   };
 }
 
+/** ¿Espera este hallazgo la decisión del propietario? Abierto, de la inspección y sin decidir ni convertir. */
+export const awaitsDecision = (finding) => finding.source === "inspection" && finding.status === "open" && !finding.work && !finding.decision;
+
+const SEVERITY_ORDER = Object.freeze(["critica", "alta", "media", "baja"]);
+const bySeverity = (left, right) => (SEVERITY_ORDER.indexOf(left.severity) - SEVERITY_ORDER.indexOf(right.severity)) || left.id.localeCompare(right.id);
+
+/** El fichero del resumen: `.Nilo/exploration/INSPECCION.md`, generado del registro de hallazgos, nunca a mano. */
+export const SUMMARY_FILE = "INSPECCION.md";
+const summaryPath = (root) => join(harnessPaths(root).exploration, SUMMARY_FILE);
+
 /**
- * `nilo inspect:triage --session-id ID`: cada hallazgo abierto de la inspección
- * sin decidir pasa a trabajo o a pregunta; las autorizaciones ya respondidas se
- * aplican; y la pasada con modelo en curso se cierra (su línea base avanza).
+ * Lo que la inspección encontró y espera al propietario, por gravedad: cada
+ * hallazgo en pocas líneas (qué, prueba, impacto y propuesta). `fingerprint`
+ * cambia cuando cambia lo pendiente; sin pendientes, `pending` está vacío y no
+ * hay nada que avisar.
+ */
+export async function inspectionSummary(project = ".") {
+  const root = await resolveProject(project);
+  const pending = (await listExplorationFindings(root)).filter(awaitsDecision).sort(bySeverity)
+    .map((finding) => ({ id: finding.id, severity: finding.severity ?? null, risk: finding.risk ?? inspectionRisk(finding), subject: finding.subject,
+      title: sentence(finding.title), proof: sentence(finding.proof), impact: sentence(finding.impact), action: sentence(finding.action) }));
+  const fingerprint = pending.length ? sha256(JSON.stringify(pending.map((entry) => [entry.id, entry.title, entry.proof]))).slice(0, 24) : null;
+  const lines = pending.map((entry) => `- **${entry.id}** (${entry.severity ?? "sin gravedad"}): ${entry.title}. Prueba: ${entry.proof}. `
+    + `Impacto: ${entry.impact}. Propuesta: ${entry.action}.`);
+  const text = pending.length ? [`La inspección encontró ${pending.length} cosa(s) que esperan tu decisión:`, ...lines,
+    "Nada se arregla sin ti: di cuáles se convierten en trabajo y cuáles se descartan (nilo inspect:decide)."].join("\n") : null;
+  return { pending, fingerprint, text, command: "nilo inspect:decide --finding ID --authorize|--decline [--initiative ID] --session-id ID" };
+}
+
+async function writeSummary(root, summary, now) {
+  await mkdir(harnessPaths(root).exploration, { recursive: true });
+  await writeFile(summaryPath(root), summary.text
+    ? `# Resumen de la inspección\n\nGenerado el ${now.toISOString()} desde el registro de hallazgos.\n\n${summary.text}\n`
+    : `# Resumen de la inspección\n\nGenerado el ${now.toISOString()}: nada espera tu decisión.\n`, "utf8");
+  return `.Nilo/exploration/${SUMMARY_FILE}`;
+}
+
+/**
+ * Aplica la decisión del propietario sobre un hallazgo que la espera: la única
+ * vía de un hallazgo al trabajo. `authorization` dice dónde la dio.
+ */
+async function applyDecision(root, finding, { authorize, initiative = MAINTENANCE_INITIATIVE, authorization, sessionId, now }) {
+  if (!authorize) {
+    // Descartado: no vuelve mientras su detalle no cambie (la huella de I1 lo reconoce).
+    await annotateExplorationFinding(root, finding.id, { decision: "denied", status: "declined", declined_at: now.toISOString() });
+    return { finding: finding.id, decision: "declined" };
+  }
+  const authority = await requirePlanningAuthority(root, { sessionId, adds: initiative });
+  const place = await placer(root, initiative, creatorOf(planningActor(authority)), now.toISOString().slice(0, 10));
+  const unit = await place(workSpec(finding, authorization, initiative));
+  await annotateExplorationFinding(root, finding.id, { decision: "authorized", work: { initiative, unit: unit.id } });
+  return { finding: finding.id, decision: "authorized", initiative, unit: unit.id };
+}
+
+/**
+ * `nilo inspect:triage --session-id ID`: cierra la pasada de la inspección sin
+ * decidir nada. Cada hallazgo abierto queda pendiente del propietario, el
+ * resumen se reescribe y la pasada con modelo en curso se cierra (su línea base
+ * avanza). Las autorizaciones que él ya respondió en el Human-Gate (antes de
+ * 1.3.0) se aplican.
  */
 export async function triageInspection({ project = ".", sessionId, env = process.env, now = new Date() } = {}) {
   const root = await resolveProject(project);
   await assertInspectionAllowed(root, env, "el triage de la inspección");
-  const authority = await requirePlanningAuthority(root, { sessionId, adds: MAINTENANCE_INITIATIVE });
-  const createdBy = creatorOf(planningActor(authority));
-  const place = await placer(root, createdBy, now.toISOString().slice(0, 10));
-  const findings = (await listExplorationFindings(root)).filter((finding) => finding.source === "inspection");
-  const work = [], asked = [], denied = [];
-
-  // Las autorizaciones que el propietario ya respondió.
+  const authority = await requirePlanningAuthority(root, { sessionId });
+  const applied = [];
   const gate = await readHumanGate(root, PROJECT_GATE);
-  for (const finding of findings.filter((entry) => entry.gate && !entry.work && !entry.decision)) {
+  for (const finding of (await listExplorationFindings(root)).filter((entry) => awaitsDecision(entry) && entry.gate)) {
     const answer = gate.questions.find((question) => question.id === finding.gate.question_id)?.answer;
     if (!answer) continue;
-    if (answer.choice === AUTHORIZE) {
-      const unit = await place(workSpec(finding, finding.gate.question_id));
-      await annotateExplorationFinding(root, finding.id, { decision: "authorized", work: { initiative: MAINTENANCE_INITIATIVE, unit: unit.id } });
-      work.push({ finding: finding.id, unit: unit.id, authorized: finding.gate.question_id });
-    } else {
-      // Negado: no vuelve mientras su detalle no cambie (la huella de I1 lo reconoce).
-      await annotateExplorationFinding(root, finding.id, { decision: "denied", status: "declined", declined_at: now.toISOString() });
-      denied.push(finding.id);
-    }
+    applied.push(await applyDecision(root, finding, { authorize: answer.choice === AUTHORIZE, authorization: finding.gate.question_id, sessionId, now }));
   }
-
-  const pending = findings.filter((entry) => entry.status === "open" && !entry.gate && !entry.work && !entry.decision);
-  const risky = [];
-  for (const finding of pending) {
-    if ((finding.risk ?? inspectionRisk(finding)) === "high") { risky.push(finding); continue; }
-    const unit = await place(workSpec(finding));
-    await annotateExplorationFinding(root, finding.id, { work: { initiative: MAINTENANCE_INITIATIVE, unit: unit.id } });
-    work.push({ finding: finding.id, unit: unit.id });
-  }
-  if (risky.length) {
-    const written = await addQuestions(root, PROJECT_GATE, risky.map(inspectionQuestion),
-      { source: "nilo", openedBy: { role: "orchestrator", agent_id: ORCHESTRATOR_ACTOR, session_id: authority.session.session_id } });
-    for (const finding of risky) {
-      const question = written.questions.find((entry) => entry.key === questionKey(finding) && !entry.answer);
-      await annotateExplorationFinding(root, finding.id, { gate: { initiative: PROJECT_GATE, question_id: question.id, kind: question.kind } });
-      asked.push({ finding: finding.id, question: question.id, critical: finding.severity === "critica" });
-    }
-  }
+  const summary = await inspectionSummary(root);
+  const file = await writeSummary(root, summary, now);
   const closed = await closeModelInspection(root, { now, by: authority.session.session_id });
-  return { work, asked, denied, ...(closed ? { inspection: closed.id, baseline: closed.head } : {}),
-    then: work.length ? `nilo next trabaja ${MAINTENANCE_INITIATIVE}` : asked.length ? "las preguntas esperan al propietario; lo crítico abre además un issue" : "nada nuevo que trabajar" };
+  return { pending: summary.pending.map((entry) => entry.id), summary: file, ...(applied.length ? { applied } : {}),
+    ...(closed ? { inspection: closed.id, baseline: closed.head } : {}),
+    then: summary.pending.length ? "los hallazgos esperan la decisión del propietario: se le avisa en su próxima conversación" : "nada espera al propietario" };
+}
+
+/**
+ * `nilo inspect:decide --finding ID --authorize|--decline [--initiative ID]
+ * --session-id ID`: lo que el propietario decidió sobre un hallazgo, con la
+ * sesión del orchestrator que lo planifica. Se niega en una sesión desatendida:
+ * la decisión es suya.
+ */
+export async function decideInspection({ project = ".", sessionId, finding: id, decision, initiative, env = process.env, now = new Date() } = {}) {
+  assertAttended(env, "decidir un hallazgo de la inspección");
+  if (!["authorize", "decline"].includes(decision)) throw new Error("INSPECT-DECISION-REQUIRED: di --authorize o --decline");
+  if (decision === "decline" && initiative) throw new Error("INSPECT-DECISION-INVALID: --initiative sólo acompaña a --authorize");
+  const root = await resolveProject(project);
+  const finding = await readExplorationFinding(root, id);
+  if (!awaitsDecision(finding)) {
+    throw new Error(`INSPECT-DECISION-CLOSED: ${id} no espera decisión (${finding.decision ? `ya está ${finding.decision === "authorized" ? "autorizado" : "descartado"}` : finding.status})`);
+  }
+  const result = await applyDecision(root, finding, { authorize: decision === "authorize", initiative: initiative ?? MAINTENANCE_INITIATIVE,
+    authorization: "nilo inspect:decide", sessionId, now });
+  // Una pregunta que el triage abrió antes de 1.3.0 queda respondida con la misma decisión.
+  if (finding.gate && !(await readHumanGate(root, PROJECT_GATE)).questions.find((question) => question.id === finding.gate.question_id)?.answer) {
+    await answerHumanGate({ project: root, initiative: PROJECT_GATE, questionId: finding.gate.question_id, choice: decision === "authorize" ? AUTHORIZE : DENY });
+  }
+  await writeSummary(root, await inspectionSummary(root), now);
+  return result;
+}
+
+const noticesPath = (root) => join(harnessPaths(root).exploration, "inspection-notices.json");
+
+/**
+ * El aviso de lo que espera al propietario, para su conversación: el texto la
+ * primera vez que una sesión lo ve con estos pendientes, y null después, hasta
+ * que cambien. Sin pendientes no hay aviso.
+ */
+export async function inspectionNotice(root, sessionId) {
+  if (!sessionId) return null;
+  const summary = await inspectionSummary(root);
+  if (!summary.fingerprint) return null;
+  return withLock(harnessPaths(root).locks, "inspection-notices", async () => {
+    const path = noticesPath(root);
+    const seen = (await exists(path)) ? (await readJson(path).catch(() => null))?.sessions ?? {} : {};
+    if (seen[sessionId] === summary.fingerprint) return null;
+    seen[sessionId] = summary.fingerprint;
+    await writeJsonAtomic(path, { sessions: seen });
+    return `${summary.text}\nCuéntaselo al propietario y pregúntale qué decide; aplica su respuesta con ${summary.command}.`;
+  });
 }

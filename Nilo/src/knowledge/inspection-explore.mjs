@@ -67,14 +67,14 @@ export function inspectionAcceptance(group, scope) {
     "Inspección diaria, no la exploración completa: revisa sólo este alcance y nada fuera de él.",
     ...(scope.paths.length ? [`Lo que cambió desde la última inspección (${scope.baseline.head}): ${listed.join(", ")}${rest > 0 ? ` y ${rest} más (lo que cambió desde esa revisión)` : ""}.`] : []),
     ...(scope.flagged.length ? [`Lo que marcó la capa sin modelo (nilo explore:findings): ${scope.flagged.map((finding) => `${finding.id} (${finding.title})`).join("; ")}.`] : []),
-    "Busca en ese alcance bugs, errores ocultos y fugas; lo que encuentres va a trabajo o al propietario, así que title y proof van en palabras de todos los días.",
+    "Busca en ese alcance bugs, errores ocultos y fugas; lo que encuentres lo lee y lo decide el propietario, así que title y proof van en palabras de todos los días.",
     ...explorerAcceptance(group),
   ];
 }
 
 const TRIAGE_ACCEPTANCE = Object.freeze([
   "Revisa los hallazgos de esta pasada (nilo explore:findings) y corrige con nilo explore:finding --id los que no se sostengan.",
-  "Corre nilo inspect:triage con tu sesión: lo de riesgo bajo entra como trabajo de mantenimiento y lo de riesgo alto va al Human-Gate.",
+  "Corre nilo inspect:triage con tu sesión: cierra la pasada y deja el resumen de lo que espera la decisión del propietario. No conviertas ningún hallazgo en trabajo: eso lo decide él.",
   "Registra la entrega con nilo history:record.",
 ]);
 
@@ -111,7 +111,7 @@ export async function startInspectionExplore({ project = ".", sessionId, env = p
   for (const group of scopeGroups(scope)) {
     const placement = where ? { phase: where.phase.id, block: where.block.id } : {
       initiativePurpose: "Revisar cada día lo que cambió en el proyecto y lo que falló sin modelo",
-      initiativeRelease: "Los hallazgos de la pasada convertidos en trabajo de mantenimiento o en preguntas al propietario",
+      initiativeRelease: "Los hallazgos de la pasada y su resumen, a la espera de la decisión del propietario",
       phaseTitle: "Inspección", phaseKind: "exploracion", phaseDeliverable: "Los hallazgos del alcance de la pasada, cada uno con su evidencia",
       phaseExitCriteria: "Cada explorador registró sus hallazgos o dijo qué no pudo probar", blockTitle: "Exploradores sobre lo que cambió", blockScope: [EXPLORATION_SCOPE] };
     const unit = await createComposedUnit(root, { goal: `Inspeccionar ${EXPLORATION_GROUPS[group].title} en lo que cambió`, kind: "general", risk: "medium",
@@ -120,10 +120,10 @@ export async function startInspectionExplore({ project = ".", sessionId, env = p
     units[unit.id] = group;
     where ??= locateUnitInTree((await readInitiativeTree(root, INSPECTION_INITIATIVE)).tree, unit.id);
   }
-  const triage = await createComposedUnit(root, { goal: "Convertir los hallazgos de la inspección en trabajo de mantenimiento o en preguntas al propietario",
+  const triage = await createComposedUnit(root, { goal: "Cerrar la pasada de la inspección y dejar su resumen para el propietario",
     kind: "general", risk: "medium", deliverable: "report", assignedRole: "orchestrator", writeSet: [EXPLORATION_SCOPE], acceptance: [...TRIAGE_ACCEPTANCE],
-    initiativeId: INSPECTION_INITIATIVE, phaseTitle: "Triage", phaseKind: "planeacion", phaseDeliverable: "El trabajo de mantenimiento y las preguntas",
-    phaseExitCriteria: "Cada hallazgo abierto es trabajo, una pregunta o ya estaba decidido", blockTitle: "Del hallazgo al trabajo", blockScope: [EXPLORATION_SCOPE] },
+    initiativeId: INSPECTION_INITIATIVE, phaseTitle: "Triage", phaseKind: "planeacion", phaseDeliverable: "El resumen de lo que espera la decisión del propietario",
+    phaseExitCriteria: "Cada hallazgo abierto está en el resumen o ya estaba decidido", blockTitle: "Del hallazgo al resumen", blockScope: [EXPLORATION_SCOPE] },
   { createdBy });
   const run = await writeInspection(root, { build: (runs) => ({ id: nextInspectionId(runs), layer: "model", started_at: now.toISOString(), started_by: createdBy,
     head: scope.head, baseline: scope.baseline?.head ?? null, checks: scope.checks, paths: scope.paths, flagged: scope.flagged.map((finding) => finding.id),

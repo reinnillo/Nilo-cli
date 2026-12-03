@@ -7,6 +7,7 @@ import { lastAudit, readBlockRecord, recordedBlocks } from "#work/block-record";
 import { activePauses } from "#agents/external-providers";
 import { relayPaths } from "#agents/relay-state";
 import { listExplorationFindings } from "#knowledge/findings-ledger";
+import { awaitsDecision } from "#knowledge/inspection-triage";
 
 /**
  * Lo urgente no espera al parte (A2, 21.6.0): mientras trabaja lo desatendido,
@@ -52,12 +53,11 @@ export async function projectIncidents(root, { ownerWaiting = null } = {}) {
       body: `La sesión de ${pause.key} en esta máquina no está iniciada o caducó (${pause.run_id}). Nada desatendido trabaja con ella hasta que el propietario `
         + "la inicie o ponga un token nuevo (`claude setup-token`) en su fichero de cuenta." });
   }
-  // Lo crítico que encontró la inspección y espera su autorización (T1, 21.7.0): una fuga no espera al parte.
-  for (const finding of (await listExplorationFindings(root)).filter((entry) => entry.source === "inspection" && entry.severity === "critica"
-    && entry.status === "open" && entry.gate && !entry.decision)) {
+  // Lo crítico que encontró la inspección y espera su decisión (T1, 21.7.0; AU2, 1.3.0): una fuga no espera al parte.
+  for (const finding of (await listExplorationFindings(root)).filter((entry) => awaitsDecision(entry) && entry.severity === "critica")) {
     incidents.push({ key: `inspect-critical:${finding.id}`, title: `Nilo: la inspección encontró algo crítico (${finding.id})`,
-      body: `${finding.title}. ${finding.proof}.\n\nEspera tu autorización en el Human-Gate del proyecto (${finding.gate.question_id}): `
-        + "respóndela con `nilo human-gate:list` cuando entres. Hasta entonces lo desatendido no lo toca." });
+      body: `${finding.title}. ${finding.proof}.\n\nEspera tu decisión: cuando entres, Nilo te lo plantea en tu conversación `
+        + "(nilo inspect:decide). Hasta entonces nada lo toca." });
   }
   if (ownerWaiting) {
     incidents.push({ key: `human-gate:${ownerWaiting.initiatives.join(",")}`, title: "Nilo: el trabajo desatendido espera una respuesta tuya",

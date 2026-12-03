@@ -32,7 +32,7 @@ async function project(t) {
   return { directory, root, git, sessionId, env: { NILO_HOME: join(directory, "nilo-home") } };
 }
 
-const units = async (root) => (await listWorkItems(root)).filter((item) => item.goal.startsWith("Inspeccionar") || item.goal.startsWith("Convertir"));
+const units = async (root) => (await listWorkItems(root)).filter((item) => item.goal.startsWith("Inspeccionar") || item.goal.startsWith("Cerrar la pasada"));
 const quiet = async () => ({ exit_code: 0, output: "" });
 
 /** Un hallazgo de explorador en palabras del propietario, con una ruta:línea de evidencia. */

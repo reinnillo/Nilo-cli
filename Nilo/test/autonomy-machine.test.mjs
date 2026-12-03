@@ -160,7 +160,7 @@ test("la inspección la enciende y la apaga el propietario por proyecto: apagada
   const on = await setInspection({ project: uno, enabled: true, env, now });
   assert.equal(on.status, "on");
   assert.equal(on.changed, true);
-  assert.match(on.why, /espera a que se active la autonomía/);
+  assert.match(on.why, /aunque la autonomía de initiatives esté apagada/, "su interruptor basta (AU2, 1.3.0)");
   assert.deepEqual(await projectInspection(uno, env), { registered: true, enabled: true, changed_at: now.toISOString() });
   await install(uno);
   assert.equal((await projectInspection(uno, env)).enabled, true, "reinstalar conserva lo que eligió el propietario");
@@ -169,7 +169,7 @@ test("la inspección la enciende y la apaga el propietario por proyecto: apagada
 
   const status = await autonomyStatus({ env, platform: "linux", home, run, now });
   assert.deepEqual(status.projects.map((project) => [project.root, project.inspection.enabled]), [[uno, true], [dos, false]]);
-  assert.equal(status.projects[0].inspection.waiting, true);
+  assert.equal(status.projects[0].inspection.waiting, undefined, "no espera a la autonomía de initiatives");
 
   const unattended = { ...env, [UNATTENDED_ENV]: "unattended-1" };
   await assert.rejects(setInspection({ project: uno, enabled: false, env: unattended, now }), /AUTONOMY-UNATTENDED-FORBIDDEN/);

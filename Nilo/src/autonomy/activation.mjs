@@ -2,7 +2,10 @@ import { join } from "node:path";
 import { exists, resolveProject } from "#core/paths";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
-import { assertAttended, machinePaths, readMachine, sameRoot } from "#autonomy/machine";
+import { UNATTENDED_ENV, assertAttended, machinePaths, projectInspection, readMachine, sameRoot } from "#autonomy/machine";
+import { readUnattended } from "#autonomy/unattended-store";
+import { INSPECTION_INITIATIVE } from "#knowledge/inspection-runs";
+import { INSPECT_MOTIVE } from "#autonomy/inspection-schedule";
 import { unitLocations } from "#work/unit-storage";
 import { isOpenStatus } from "#work/unit-states";
 
@@ -33,9 +36,25 @@ export async function projectAutonomy(root, { env = process.env } = {}) {
     why: entry.active ? `autonomía activa para ${entry.initiatives.join(", ")}` : entry.completed_at ? "lista terminada: autonomía apagada" : "autonomía apagada" };
 }
 
-export async function autonomyScope(root, { env = process.env } = {}) {
-  const state = await projectAutonomy(root, { env });
-  return state.active ? state.initiatives : [];
+/**
+ * Lo que una sesión desatendida puede trabajar, y si debe seguir. La de
+ * trabajo, la lista que autorizó el propietario mientras la autonomía siga
+ * encendida (AU1); la de inspección, sólo su pasada (`inspeccion-proyecto`)
+ * mientras la inspección del proyecto siga encendida, con la autonomía
+ * encendida o no (AU2, 1.3.0). Una sola respuesta: la leen `next`, el Stop de
+ * la sesión y su supervisor. Sin sesión desatendida, null.
+ */
+export async function unattendedAuthority(root, { env = process.env, session = null } = {}) {
+  const id = session?.session_id ?? env[UNATTENDED_ENV];
+  if (!id) return null;
+  const record = session ?? await readUnattended(root, id).catch(() => null);
+  if (record?.motive === INSPECT_MOTIVE) {
+    const inspection = await projectInspection(root, env);
+    return { motive: INSPECT_MOTIVE, active: inspection.enabled, scope: [INSPECTION_INITIATIVE],
+      why: inspection.enabled ? "inspección encendida" : "el propietario apagó la inspección de este proyecto" };
+  }
+  const autonomy = await projectAutonomy(root, { env });
+  return { motive: "work", active: autonomy.active, scope: autonomy.active ? autonomy.initiatives : [], why: autonomy.why };
 }
 
 export async function activateAutonomy({ project = ".", initiatives, daily, zone, positionals = [], env = process.env, now = new Date() } = {}) {

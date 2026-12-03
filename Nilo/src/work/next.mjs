@@ -48,7 +48,8 @@ import { externalInput, externalNeedStep, recordProceedingWithout, unitRunsStep 
 import { externalRunSummary, listExternalRuns, markRunsAnnounced, markStaleRuns, staleRuns, unannouncedFinishedRuns, undelivered } from "#agents/external-runs";
 import { activePauses, describePause } from "#agents/external-providers";
 import { markUnattendedAnnounced, unannouncedFinishedUnattended, unattendedSummary } from "#autonomy/report";
-import { autonomyScope, projectAutonomy } from "#autonomy/activation";
+import { projectAutonomy, unattendedAuthority } from "#autonomy/activation";
+import { SUMMARY_FILE, inspectionSummary } from "#knowledge/inspection-triage";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { autonomyOffer } from "#autonomy/offer";
 import { updateNotice } from "#runtime/update-record";
@@ -1156,7 +1157,7 @@ export async function applyNextEffects(project, effects, { unattended = false } 
 
 async function decideNext({ project = ".", contextTokens, contextLimit, sessionId, transcriptPath, writePath, agentId = null, maintenanceNow = Date.now(), scope = null } = {}, effects) {
   const root = await resolveProject(project);
-  if (scope === null && process.env[UNATTENDED_ENV]) scope = await autonomyScope(root);
+  if (scope === null && process.env[UNATTENDED_ENV]) scope = (await unattendedAuthority(root))?.scope ?? [];
   // Quien pasa tokens explícitos los mide él; si no, la medida sale de los datos
   // reales de la sesión del proveedor (statusline o transcript).
   const measured = Number.isFinite(contextTokens) || !(sessionId || transcriptPath) ? null
@@ -1428,6 +1429,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     ...(orchestrator ? await externalFinishedPayload(root, effects) : {}),
     // Lo que hizo lo desatendido llega una vez a la sesión del propietario (A1, 21.6.0), no a otra desatendida.
     ...(orchestrator && !orchestrator.unattended ? await unattendedFinishedPayload(root, effects) : {}),
+    ...(orchestrator && !orchestrator.unattended ? await inspectionPendingPayload(root) : {}),
     // La autonomía se propone una vez a la sesión del propietario (P1, 22.7.0): ni a una desatendida ni a un subagente; leerla no la consume.
     ...(orchestrator && !orchestrator.unattended && !agentId ? await autonomyOfferPayload(root, open.length, orchestrator.provider ?? null) : {}),
     // La arquitectura de cada app se le pregunta al propietario (A2, 22.8.0): sin contrato la app trabaja como hoy, y nada se retiene.
@@ -1464,6 +1466,15 @@ async function externalFinishedPayload(root, effects) {
  * (A1, 21.6.0): se nombran una vez, con lo que hicieron, la rama donde quedó y
  * el estado del periodo de activación. El parte entero está en `nilo report`.
  */
+/** Lo que la inspección encontró y espera al propietario (AU2, 1.3.0): la sesión se lo plantea; nada se trabaja sin su decisión. */
+async function inspectionPendingPayload(root) {
+  const summary = await inspectionSummary(root);
+  if (!summary.pending.length) return {};
+  return { inspection_pending: { findings: summary.pending.map(({ id, severity, title }) => ({ id, severity, title })), summary: `.Nilo/exploration/${SUMMARY_FILE}`,
+    command: summary.command, guide: "autonomy",
+    why: "la inspección dejó hallazgos que sólo el propietario decide: cuéntaselos en pocas palabras y aplica lo que diga, uno por uno" } };
+}
+
 async function unattendedFinishedPayload(root, effects) {
   const sessions = await unannouncedFinishedUnattended(root);
   if (!sessions.length) return {};

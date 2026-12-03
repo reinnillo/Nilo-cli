@@ -52,7 +52,7 @@ async function accountPause(machine, account, now) {
 const skip = (reason, why, extra = {}) => ({ outcome: "skipped", reason, why, ...extra });
 
 /** Lo que decide un proyecto en este tick, sin lanzar nada todavía. */
-async function decideProject(machine, project, { now, scope }) {
+async function decideProject(machine, project, { now, scope, off = null }) {
   const base = { root: project.root, account: project.account };
   const root = await containingProject(project.root).catch(() => null);
   if (!root || !sameRoot(root, project.root)) return { ...base, ...skip("missing", `${project.root} ya no es un proyecto de Nilo: quítalo con nilo autonomy:uninstall --project ${project.root}`) };
@@ -64,6 +64,8 @@ async function decideProject(machine, project, { now, scope }) {
   if (presence.present) return { ...base, ...skip("owner-present", `el propietario escribió el ${presence.last_prompt_at}: él tiene el mando`) };
   const pause = await accountPause(machine, project.account, now);
   if (pause) return { ...base, ...skip("account-paused", `la cuenta ${project.account} está en pausa: ${pause.why}`, { pause: { reason: pause.reason, until: pause.until } }) };
+  // Sin la autonomía de initiatives no se consulta el trabajo: sólo puede tocar la inspección, que tiene su interruptor (AU2, 1.3.0).
+  if (off) return { ...base, ...skip(off.reason, off.why) };
   let payload;
   try {
     // Recuperar una operación interrumpida restaura la memoria antes de leerla;
@@ -146,24 +148,24 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
   try {
     return await withLock(machinePaths(env).locks, "wake", async () => {
       const states = await Promise.all(machine.projects.map((project) => projectAutonomy(project.root, { env })));
-      if (!states.some((state) => state.active)) return record("skipped", "inactive", "ningún proyecto tiene la autonomía encendida");
+      if (!states.some((state) => state.active) && !machine.projects.some((project) => inspectionOf(project).enabled)) {
+        return record("skipped", "inactive", "ningún proyecto tiene la autonomía ni la inspección encendidas");
+      }
       const pc = await pcReason(machine, probe);
       if (pc) return record("skipped", pc.reason, pc.why);
       // El buzón del hub (S2, 22.0.0): los encargos para esta máquina se vuelven initiatives locales antes de decidir. Un fallo queda en el registro.
       const mailbox = await takeMail({ env, now: at }).catch((error) => ({ status: "failed", error: error.message }));
       const projects = [];
       for (const project of machine.projects) {
+        // La lista autorizada (AU1): terminada, se apaga sola; apagada, el proyecto sólo puede inspeccionarse (AU2).
         const state = await projectAutonomy(project.root, { env });
-        if (!state.active) { projects.push({ root: project.root, account: project.account, ...skip("autonomy-off", state.why) }); continue; }
-        const root = await containingProject(project.root).catch(() => null);
-        if (!root || !sameRoot(root, project.root)) {
-          projects.push({ root: project.root, account: project.account, ...skip("missing", `${project.root} ya no es un proyecto de Nilo`) });
-          continue;
-        }
-        const finished = await completeIfFinished(project.root, { env, now: at });
-        if (finished.completed) { projects.push({ root: project.root, account: project.account, ...skip("autonomy-completed", finished.autonomy.why) }); continue; }
-        const decision = await decideProject(machine, project, { now: at, scope: state.initiatives });
-        projects.push(decision.reason === "nothing-executable" ? await inspectionDecision(project, decision, { env, now: at }) : decision);
+        const finished = state.active && await containingProject(project.root).then((root) => sameRoot(root, project.root), () => false)
+          ? await completeIfFinished(project.root, { env, now: at }) : null;
+        const off = !state.active ? { reason: "autonomy-off", why: state.why }
+          : finished?.completed ? { reason: "autonomy-completed", why: finished.autonomy.why } : null;
+        const decision = await decideProject(machine, project, { now: at, scope: state.initiatives, off });
+        const idle = decision.reason === "nothing-executable" || (off && decision.reason === off.reason && inspectionOf(project).enabled);
+        projects.push(idle ? await inspectionDecision(project, decision, { env, now: at }) : decision);
       }
       // Turno entre proyectos (P2): primero el trabajo de más prioridad, con la misma regla que next; a igual, el orden de registro.
       const ready = projects.map((decision, index) => ({ decision, index })).filter(({ decision }) => decision.outcome === "ready")

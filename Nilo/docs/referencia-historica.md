@@ -58,12 +58,13 @@ migraciones se niegan en Nilo y en las reglas del proveedor) y cede en cuanto el
 `nilo report` dice qué despertó, qué hizo cada sesión y si sigue activa; lo urgente (un build roto, una
 cuenta sin sesión, todo esperando al Human-Gate) abre un issue en el repo. Guía `autonomy`.
 
-Sin initiatives que trabajar, puede inspeccionar el proyecto una vez al día, si el propietario lo enciende para ese
-proyecto (`nilo autonomy:inspect:on`; apagado por defecto, y activar la autonomía no lo enciende). Primero sin modelo,
+Puede vigilar el proyecto una vez al día, si el propietario lo enciende para ese proyecto (`nilo autonomy:inspect:on`;
+apagado por defecto, y activar la autonomía no lo enciende), con la autonomía de initiatives encendida o no. Primero sin modelo,
 `nilo inspect`: las validaciones del proyecto, la compilación, las pruebas, la auditoría de dependencias, las
 contraseñas versionadas y la salud de sus servicios locales, sin gastar tokens. Después, sólo sobre lo que cambió
-desde la última inspección y lo que falló, los exploradores. Lo de riesgo bajo se arregla en la rama
-`nilo/auto/mantenimiento`; lo de riesgo alto se le pregunta al propietario, y lo crítico abre además un issue.
+desde la última inspección y lo que falló, los exploradores. No escribe código ni crea trabajo: deja un resumen de lo
+encontrado, Nilo se lo plantea al propietario en su siguiente conversación y él decide qué se vuelve trabajo
+(`nilo inspect:decide`); lo crítico abre además un issue.
 
 ## Un solo Nilo en muchas máquinas
 

@@ -85,20 +85,21 @@ nada ejecutable, la inspección diaria (abajo). Cada tick queda registrado con s
 
 ## La inspección diaria
 
-Sin initiatives que trabajar, Nilo puede revisar el proyecto una vez al día: bugs, errores ocultos, builds rotos y
-fugas. **Está apagada por defecto**, también al instalar, y activar la autonomía no la enciende: la inspección es otra
-decisión, proyecto a proyecto.
+La inspección es un vigilante aparte del trabajo de initiatives: una vez al día revisa el proyecto (bugs, errores
+ocultos, builds rotos, dependencias y fugas), **no escribe código ni crea trabajo** y te deja un resumen para decidir.
+**Está apagada por defecto**, también al instalar, y activar la autonomía no la enciende: es otra decisión, proyecto a
+proyecto.
 
 - `nilo autonomy:inspect:on [--project PATH]` la enciende y `nilo autonomy:inspect:off` la apaga. Se guarda en el
-  registro de la máquina, que el agente no escribe; reinstalar conserva lo elegido. Si la autonomía está apagada, `on`
-  lo dice: no corre hasta `autonomy:on`. `autonomy:status` y el parte dicen en qué proyectos está encendida, la
-  última y la próxima.
-- `wake` la lanza sin trabajo ejecutable de initiatives, con la autonomía activa y vencida: 24 horas después de la última.
-  Días con la máquina apagada dan una sola al volver. El
-  trabajo de initiatives va siempre antes. En el registro del despertar: `inspect-off`, `inspect-not-due` o
-  `launched` con motivo `inspect`.
-- La sesión de inspección trabaja en `nilo/auto/mantenimiento`. Apagar la inspección la termina en el siguiente
-  latido de su supervisor; una sesión de trabajo de initiatives no se ve afectada.
+  registro de la máquina, que el agente no escribe; reinstalar conserva lo elegido. Corre con su propio interruptor,
+  aunque la autonomía de initiatives esté apagada. `autonomy:status` y el parte dicen en qué proyectos está
+  encendida, la última y la próxima.
+- `wake` la lanza vencida (24 horas después de la última) y sin trabajo ejecutable de la lista autorizada: el trabajo
+  de initiatives va siempre antes. Días con la máquina apagada dan una sola al volver. En el registro del despertar:
+  `inspect-off`, `inspect-not-due` o `launched` con motivo `inspect`.
+- La sesión de inspección no cambia de rama y se lanza sin poder editar ni commitear (`INSPECT_DENY`): lo que
+  registra lo escriben los comandos de Nilo. Apagar la inspección la termina en el siguiente latido de su
+  supervisor; una sesión de trabajo de initiatives no se ve afectada.
 
 Tiene dos capas, de la más barata a la más cara:
 
@@ -110,17 +111,18 @@ Tiene dos capas, de la más barata a la más cara:
 2. **Con modelo** (`nilo inspect:explore`): los exploradores, sólo sobre lo commiteado desde la línea base (el HEAD de
    la última pasada terminada) y lo que marcó la primera capa. Sin cambios y con la primera capa limpia, no se lanza.
 
-Con lo encontrado, `nilo inspect:triage`:
+Al terminar, `nilo inspect:triage` cierra la pasada **sin decidir nada**: cada hallazgo abierto espera al propietario y
+el resumen queda en `.Nilo/exploration/INSPECCION.md`, por gravedad, cada uno con qué pasa, la prueba, el impacto y la
+propuesta. Lo crítico (una contraseña en el repositorio) abre además un issue en el repo, como lo urgente.
 
-- **riesgo bajo** (su arreglo sólo cambia el repositorio): una unit de la initiative `mantenimiento`, que la sesión
-  desatendida diagnostica y arregla en su rama;
-- **riesgo alto** (toca algo vivo, producción o datos, borra, es de seguridad o crítico): una autorización en el
-  Human-Gate del proyecto, que no retiene nada mientras espera. Concedida, se vuelve trabajo de mantenimiento;
-  negada, el hallazgo queda descartado y no vuelve mientras no cambie;
-- **crítico** (una contraseña en el repositorio): además, un issue en el repo, como lo urgente.
+**Lo que decide el propietario.** En su siguiente conversación, el hook de su mensaje le plantea los pendientes una
+vez, y otra sólo si cambian; `next` los trae en `inspection_pending`. La sesión se los cuenta en pocas palabras y
+aplica lo que diga, uno por uno, con `nilo inspect:decide --finding H-NNN --authorize|--decline [--initiative ID]
+--session-id ID`: autorizado, se vuelve una unit del orchestrator que diagnostica y planifica el arreglo en la
+initiative que él elija (`mantenimiento` si no dice otra; un archivo que acumula, su reorganización); descartado, no
+vuelve mientras su detalle no cambie. Es la única vía de un hallazgo al trabajo, y se niega en una sesión desatendida.
 
-Apagar la inspección no borra lo que ya creó: los hallazgos y la initiative de mantenimiento son trabajo como
-cualquier otro, que el propietario prioriza o cancela.
+Apagar la inspección no borra lo que ya creó: los hallazgos, y el trabajo que el propietario autorizó, se quedan.
 
 ## Qué hace y qué no hace una sesión desatendida
 

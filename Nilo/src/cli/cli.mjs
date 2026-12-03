@@ -24,7 +24,7 @@ import { configureAutonomy } from "#agents/relay-state";
 import { autonomyStatus, installAutonomy, setupAutonomy, setInspection, uninstallAutonomy } from "#autonomy/autonomy";
 import { runInspection } from "#knowledge/inspection";
 import { startInspectionExplore } from "#knowledge/inspection-explore";
-import { triageInspection } from "#knowledge/inspection-triage";
+import { decideInspection, triageInspection } from "#knowledge/inspection-triage";
 import { activateAutonomy, deactivateAutonomy } from "#autonomy/activation";
 import { wakeRuns } from "#autonomy/wake-records";
 import { UNATTENDED_ENV } from "#autonomy/machine";
@@ -159,8 +159,10 @@ Uso:
     Quita el proyecto del registro; sin proyectos, quita tambien el timer y el registro.
   nilo autonomy:inspect:on [--project PATH]
     Enciende la inspeccion diaria del proyecto registrado (apagada por defecto y al instalar; reinstalar conserva lo
-    elegido). Solo corre con autonomia activa: si esta apagada, lo dice y espera. Activar la autonomia no
-    la enciende. Un proyecto sin registrar es un error. Se niega en una sesion desatendida.
+    elegido). Es un vigilante aparte: corre una vez al dia aunque la autonomia de initiatives este apagada, sin
+    escribir codigo ni commitear (sus permisos se lo niegan) y sin crear trabajo: deja el resumen para que el
+    propietario decida (inspect:decide). Activar la autonomia no la enciende. Un proyecto sin registrar es un error.
+    Se niega en una sesion desatendida.
   nilo autonomy:inspect:off [--project PATH]
     Apaga la inspeccion diaria del proyecto: wake no la lanza y la sesion de inspeccion en curso termina en el
     siguiente latido de su supervisor. Los hallazgos y la initiative de mantenimiento ya creados se quedan. Se niega
@@ -353,16 +355,20 @@ Uso:
     La capa con modelo de la inspeccion, con la sesion del orchestrator: abre la initiative inspeccion-proyecto con
     un explorer por grupo que pida el alcance (codigo si algo cambio; el grupo de cada dimension que marco la capa
     sin modelo), cuyo brief lleva solo lo que cambio desde la linea base (el HEAD de la ultima pasada terminada) y lo
-    que marco nilo inspect, y la unit que lo convierte en trabajo (inspect:triage). Sin cambios y con la capa sin
+    que marco nilo inspect, y la unit que cierra la pasada con su resumen (inspect:triage). Sin cambios y con la capa sin
     modelo limpia no lanza nada; la primera vez, sin nada marcado, solo fija la linea base. Se niega con la
     exploracion o otra inspeccion en el plan, y en una sesion desatendida con la inspeccion del proyecto apagada.
   nilo inspect:triage --session-id ID [--project PATH]
-    Del hallazgo al trabajo, con la sesion del orchestrator: cada hallazgo abierto de la inspeccion sin decidir de
-    riesgo bajo (su arreglo cambia solo el repositorio) es una unit de la initiative mantenimiento, que lo
-    desatendido trabaja en su rama; uno de riesgo alto (toca algo vivo, produccion o datos, borra, es de seguridad o
-    critico) es una autorizacion en el Human-Gate del proyecto que no retiene nada, y si es critico wake abre ademas
-    un issue. Una autorizacion concedida se vuelve trabajo de mantenimiento; una negada descarta el hallazgo, que no
-    vuelve si no cambia. Cierra la pasada con modelo en curso: su linea base avanza.
+    Cierra la pasada de la inspeccion sin decidir nada, con la sesion del orchestrator: cada hallazgo abierto queda
+    pendiente del propietario, el resumen se reescribe en .Nilo/exploration/INSPECCION.md (por gravedad: que, prueba,
+    impacto y propuesta) y la pasada con modelo en curso se cierra (su linea base avanza). Ningun hallazgo se vuelve
+    trabajo aqui. Lo critico abre ademas un issue (wake). El hook del mensaje del propietario le plantea los
+    pendientes una vez por conversacion y por cambio, y next los trae en inspection_pending.
+  nilo inspect:decide --finding H-NNN --authorize|--decline [--initiative ID] --session-id ID [--project PATH]
+    La decision del propietario sobre un hallazgo que la espera, aplicada por la sesion del orchestrator: autorizado,
+    se vuelve una unit del orchestrator que diagnostica y planifica su arreglo en la initiative que el elija
+    (mantenimiento si no dice otra; un archivo que acumula, la reorganizacion); descartado, no vuelve mientras su
+    detalle no cambie. Es la unica via de un hallazgo al trabajo. Se niega en una sesion desatendida.
   nilo explore:probe [--project PATH]
     El catalogo de sondas de la exploracion: cada tipo, que responde, sus parametros y en que plataforma corre.
   nilo explore:probe --type TYPE [--param NOMBRE=VALOR] [--project PATH]
@@ -795,7 +801,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--renew-claim": "renewClaim",
   "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen", "--stop": "stop", "--foreground": "foreground",
-  "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--pin": "pin", "--probe": "probe", "--clear": "clear", "--decline": "decline", "--later": "later",
+  "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--pin": "pin", "--probe": "probe", "--clear": "clear", "--decline": "decline", "--later": "later", "--authorize": "authorize",
   "--change": "change", "--check": "check", "--save": "save",
 });
 
@@ -1597,6 +1603,12 @@ export async function runCli(args) {
   }
   if (command === "inspect") { printJson(await runInspection({ project: options.project })); return; }
   if (command === "inspect:triage") { printJson(await triageInspection({ project: options.project, sessionId: options.sessionId })); return; }
+  if (command === "inspect:decide") {
+    if (options.authorize && options.decline) throw new Error("INSPECT-DECISION-INVALID: --authorize o --decline, no los dos");
+    if ((options.findings ?? []).length !== 1) throw new Error("INSPECT-DECISION-INVALID: un hallazgo por decisión: --finding H-NNN");
+    printJson(await decideInspection({ project: options.project, sessionId: options.sessionId, finding: options.findings[0],
+      decision: options.authorize ? "authorize" : options.decline ? "decline" : null, initiative: options.initiativeId })); return;
+  }
   if (command === "inspect:explore") { printJson(await startInspectionExplore({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "explore:findings") { printJson({ findings: await listExplorationFindings(await resolveProject(options.project)) }); return; }
   if (command === "explore:probe") {

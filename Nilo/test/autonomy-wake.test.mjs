@@ -331,7 +331,7 @@ test("lo urgente abre un issue con gh: uno por incidente, su repetición el mism
   assert.match(waiting.find((entry) => entry.key === "human-gate:fixture").body, /espera 2 pregunta\(s\) del Human-Gate/);
 });
 
-test("sin trabajo de initiatives wake lanza la inspección sólo encendida, con el periodo activo y vencida; cada otro caso deja su motivo (I3, 21.7.0)", async (t) => {
+test("sin trabajo de initiatives wake lanza la inspección sólo encendida y vencida; cada otro caso deja su motivo (I3, 21.7.0; AU2, 1.3.0)", async (t) => {
   const data = await machine(t, { accounts: ["claude:cuenta-a"], units: false });
   const [root] = data.projects;
   await data.activate("2026-11-22T00:00:00.000Z", "2026-12-31T00:00:00.000Z");
@@ -356,16 +356,18 @@ test("sin trabajo de initiatives wake lanza la inspección sólo encendida, con 
   assert.deepEqual(reasons(await data.wake({ now: "2026-11-25T08:15:00.000Z" })), ["inspect-not-due"]);
   assert.equal(data.launches.length, 2);
 
-  // Apagada varios días no acumula inspecciones: al reactivarse, una.
+  // La inspección es un vigilante aparte (AU2, 1.3.0): con la autonomía de initiatives apagada sigue con su interruptor, una vez al día.
   await deactivateAutonomy({ project: root, env: data.env });
-  for (const day of ["2026-11-27", "2026-11-28", "2026-11-29"]) assert.equal((await data.wake({ now: `${day}T10:00:00.000Z` })).reason, "inactive");
-  await data.activate();
-  assert.deepEqual(reasons(await data.wake({ now: "2026-11-30T09:00:00.000Z" })), ["launched"]);
-  assert.deepEqual(reasons(await data.wake({ now: "2026-11-30T09:15:00.000Z" })), ["inspect-not-due"]);
+  const alone = await data.wake({ now: "2026-11-27T10:00:00.000Z" });
+  assert.deepEqual(reasons(alone), ["launched"]);
+  assert.equal(alone.projects[0].motive, "inspect");
+  assert.deepEqual(reasons(await data.wake({ now: "2026-11-27T10:15:00.000Z" })), ["inspect-not-due"]);
   assert.equal(data.launches.length, 3);
 
   await setInspection({ project: root, enabled: false, env: data.env });
-  assert.deepEqual(reasons(await data.wake({ now: "2026-12-05T09:00:00.000Z" })), ["inspect-off"], "apagada no se lanza nunca");
+  assert.equal((await data.wake({ now: "2026-12-05T09:00:00.000Z" })).reason, "inactive", "sin autonomía ni inspección no se mira nada");
+  await data.activate();
+  assert.deepEqual(reasons(await data.wake({ now: "2026-12-05T09:10:00.000Z" })), ["inspect-off"], "apagada no se lanza nunca");
   assert.equal(data.launches.length, 3);
 });
 

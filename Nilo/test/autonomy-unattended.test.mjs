@@ -88,7 +88,7 @@ test("con autonomy:off la sesión termina en el siguiente latido (W2)", async (t
   assert.equal(closed.status, "INTERRUPTED", JSON.stringify(closed));
   assert.equal(closed.interrupted.by, "autonomy");
   assert.match(closed.interrupted.why, /apagada/);
-  await assert.rejects(data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine }), /UNATTENDED-AUTONOMY-OFF/);
+  await assert.rejects(data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine }), /UNATTENDED-NOT-AUTHORIZED/);
 });
 
 test("su final sale de la taxonomía de K1: un cupo agotado queda EXHAUSTED con su reinicio (W2)", async (t) => {
@@ -294,6 +294,26 @@ test("el parte dice los despertares con su motivo y resultado, lo que hizo cada 
   assert.equal((await absenceReport({ project: data.root })).autonomy.autonomy.state, "off");
 });
 
+test("la sesión de inspección vigila sin escribir código: sin autonomía de initiatives, sin cambiar de rama y sin editar ni commitear (AU2, 1.3.0)", async (t) => {
+  const { INSPECT_DENY, UNATTENDED_DENY } = await import("#autonomy/unattended");
+  const data = await setup(t);
+  await deactivateAutonomy({ project: data.root, env: data.env });
+  await assert.rejects(data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine }), /UNATTENDED-NOT-AUTHORIZED/,
+    "sin la lista no se abre una sesión de trabajo");
+  await assert.rejects(data.launch({ root: data.root, account: "claude:cuenta-a", motive: "inspect", env: data.env, machine: data.machine }), /UNATTENDED-NOT-AUTHORIZED/,
+    "ni una de inspección con la inspección apagada");
+  await setInspection({ project: data.root, enabled: true, env: data.env });
+  const inspection = await data.launch({ root: data.root, account: "claude:cuenta-a", motive: "inspect", env: data.env, machine: data.machine });
+  const session = await readUnattended(data.root, inspection.session_id);
+  assert.equal(session.branch, null);
+  assert.equal(data.git("rev-parse", "--abbrev-ref", "HEAD"), "main", "la rama del propietario no cambia");
+  const deny = JSON.parse(await readFile(join(data.root, session.command[session.command.indexOf("--settings") + 1]), "utf8")).permissions.deny;
+  assert.deepEqual(deny, [...UNATTENDED_DENY, ...INSPECT_DENY]);
+  for (const rule of ["Edit", "Write", "Bash(git commit:*)"]) assert.ok(deny.includes(rule), rule);
+  assert.match(session.prompt, /no edites ni crees ficheros del proyecto, no hagas commits/);
+  assert.doesNotMatch(session.prompt, /mantenimiento/);
+});
+
 test("apagar la inspección termina la sesión de inspección en el siguiente latido y no toca una de trabajo de initiatives (I3, 21.7.0)", async (t) => {
   const data = await setup(t);
   await setInspection({ project: data.root, enabled: true, env: data.env });
@@ -301,7 +321,6 @@ test("apagar la inspección termina la sesión de inspección en el siguiente la
   const launched = await readUnattended(data.root, inspection.session_id);
   assert.equal(launched.motive, "inspect");
   assert.equal(launched.prompt, INSPECT_PROMPT);
-  assert.equal(launched.branch.name, "nilo/auto/mantenimiento", "lo que arregla la inspección va a la rama de mantenimiento");
   const running = superviseUnattended({ project: data.root, sessionId: inspection.session_id, env: { ...data.env, FAKE_CLI_SLEEP_MS: "20000" }, beatMs: 100 });
   await new Promise((resolve) => setTimeout(resolve, 600));
   await setInspection({ project: data.root, enabled: false, env: data.env });
@@ -309,7 +328,6 @@ test("apagar la inspección termina la sesión de inspección en el siguiente la
   assert.equal(ended.status, "INTERRUPTED");
   assert.equal(ended.interrupted.by, "inspect-off");
 
-  data.git("switch", "-q", "main");
   const work = await data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine: data.machine });
   assert.equal((await readUnattended(data.root, work.session_id)).prompt, WAKE_PROMPT);
   const finished = await superviseUnattended({ project: data.root, sessionId: work.session_id, env: data.env, beatMs: 50 });

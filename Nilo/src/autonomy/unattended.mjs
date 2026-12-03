@@ -10,10 +10,9 @@ import { HEARTBEAT_MS } from "#agents/external-runs";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
 import { recordProviderEnding } from "#agents/external-providers";
 import { ownerPresence, releaseLease } from "#agents/relay-state";
-import { REMOTE_SHELL_DENY, UNATTENDED_ENV, accountEnvironmentPath, parseAccount, projectInspection, readEnvironmentFile } from "#autonomy/machine";
+import { REMOTE_SHELL_DENY, UNATTENDED_ENV, accountEnvironmentPath, parseAccount, readEnvironmentFile } from "#autonomy/machine";
 import { INSPECT_MOTIVE } from "#autonomy/inspection-schedule";
-import { MAINTENANCE_INITIATIVE } from "#knowledge/inspection-runs";
-import { projectAutonomy } from "#autonomy/activation";
+import { unattendedAuthority } from "#autonomy/activation";
 import { newUnattendedId, readUnattended, relativeToRoot, sessionPath, unattendedSessionDirectory, writeUnattended } from "#autonomy/unattended-store";
 import { outputUsage } from "#runtime/usage-formats";
 import { recordUsage } from "#runtime/usage-ledger";
@@ -51,16 +50,17 @@ export const WAKE_PROMPT = [
 ].join("\n");
 
 /**
- * El encargo de la sesión de inspección (I3, 21.7.0): la lanza `wake` cuando
- * no hay trabajo de initiatives, la inspección del proyecto está encendida y
- * venció. Sus límites son los mismos: los ponen Nilo y el proveedor, no esto.
+ * El encargo de la sesión de inspección (I3, 21.7.0; AU2, 1.3.0): la lanza
+ * `wake` con la inspección del proyecto encendida y vencida. Vigila y no
+ * escribe código: sus permisos (`INSPECT_DENY`) le quitan editar y commitear, y
+ * lo que encuentra espera la decisión del propietario.
  */
 export const INSPECT_PROMPT = [
-  "Eres el orchestrator de Nilo en una sesión desatendida: la abrió `nilo wake` para la inspección diaria del proyecto, porque no hay trabajo de initiatives y el propietario no está.",
+  "Eres el orchestrator de Nilo en una sesión desatendida de inspección: la abrió `nilo wake` para la vigilancia diaria del proyecto y el propietario no está.",
+  "Sólo vigilas: no edites ni crees ficheros del proyecto, no hagas commits y no trabajes initiatives. Lo que encuentres lo decide el propietario.",
   "1. Corre `nilo inspect`: las comprobaciones del proyecto, sin modelo.",
-  "2. Corre `nilo inspect:explore` con tu sesión y sigue `nilo next` hasta terminar sus exploradores y su triage. Si no lanza nada, corre `nilo inspect:triage` con tu sesión.",
-  "3. Sigue `nilo next` con el trabajo de mantenimiento que haya quedado, en tu rama, hasta que no haya nada ejecutable sin el propietario. Lo de riesgo alto ya se lo pregunta Nilo: no lo decidas tú.",
-  "No publiques nada: ni push, ni despliegues, ni servicios, ni datos de producción. Cuando next no tenga nada ejecutable, termina: nadie va a contestar.",
+  "2. Corre `nilo inspect:explore` con tu sesión y sigue `nilo next` hasta terminar sus exploradores y su triage. Si no lanza nada, corre `nilo inspect:triage` con tu sesión: deja el resumen en .Nilo/exploration/INSPECCION.md.",
+  "Cuando el triage termine, termina tú: nadie va a contestar, y Nilo le plantea el resumen al propietario en su próxima conversación.",
 ].join("\n");
 
 /**
@@ -83,6 +83,16 @@ export const UNATTENDED_DENY = Object.freeze([
   // Otra máquina (X1, 22.0.0): ningún Nilo trabaja sobre otra por ssh
   ...REMOTE_SHELL_DENY,
 ]);
+
+/**
+ * Lo que además se niega a la sesión de inspección (AU2, 1.3.0): escribir
+ * código y commitear. Lo que registra (hallazgos, pasadas, el resumen) lo
+ * escriben los comandos de Nilo, no sus herramientas de edición. En Codex el
+ * sandbox no distingue rutas dentro del proyecto: ahí lo sostienen su encargo y
+ * la rama, que no cambia.
+ */
+export const INSPECT_DENY = Object.freeze(["Edit", "Write", "MultiEdit", "NotebookEdit",
+  "Bash(git commit:*)", "Bash(git add:*)", "Bash(git switch:*)", "Bash(git checkout:*)", "Bash(git reset:*)", "Bash(git stash:*)", "Bash(git merge:*)", "Bash(git rebase:*)"]);
 
 /** La línea del host sin interfaz por proveedor: la de la CLI de su catálogo, con la cuenta que trae el entorno. */
 const HEADLESS = Object.freeze({
@@ -126,8 +136,9 @@ export async function accountEnvironment(account, env = process.env) {
 export async function launchUnattended({ root, account, step = null, motive = "work", wakeId = null, env = process.env, machine, now = new Date(), detach = detachNilo }) {
   const { provider } = parseAccount(account);
   const agent = EXTERNAL_AGENTS[provider];
-  const state = await projectAutonomy(root, { env });
-  if (!state.active) throw new Error("UNATTENDED-AUTONOMY-OFF: la autonomía está apagada");
+  const authority = await unattendedAuthority(root, { env, session: { session_id: "launch", motive } });
+  if (!authority.active) throw new Error(`UNATTENDED-NOT-AUTHORIZED: ${authority.why}: no se abre ninguna sesión`);
+  const inspecting = motive === INSPECT_MOTIVE;
   const limitMs = machine.max_session_minutes * 60_000;
   const sessionId = newUnattendedId();
   const directory = unattendedSessionDirectory(root, sessionId);
@@ -137,9 +148,9 @@ export async function launchUnattended({ root, account, step = null, motive = "w
   // Es el orchestrator: corre con el modelo y el esfuerzo del perfil del proyecto (P2, 22.5.0).
   const role = await projectRoleProfile(root, provider, "orchestrator");
   const launchModel = profileLaunch(provider, { model: role.model, effort: role.thinking });
-  await writeFile(settings, `${JSON.stringify({ permissions: { deny: UNATTENDED_DENY }, ...launchModel.settings }, null, 2)}\n`, "utf8");
-  // Lo que arregla la inspección es mantenimiento: su rama es la de esa initiative.
-  const branch = switchToUnattendedBranch(root, motive === INSPECT_MOTIVE ? MAINTENANCE_INITIATIVE : step?.initiative ?? null);
+  await writeFile(settings, `${JSON.stringify({ permissions: { deny: inspecting ? [...UNATTENDED_DENY, ...INSPECT_DENY] : UNATTENDED_DENY }, ...launchModel.settings }, null, 2)}\n`, "utf8");
+  // La inspección no escribe código: no necesita rama propia y no cambia la del propietario.
+  const branch = inspecting ? null : switchToUnattendedBranch(root, step?.initiative ?? null);
   // Con API key hay gasto en dinero que acotar; con suscripción, el tope es el tiempo.
   const budget = provider === "claude" && machine.max_budget_usd && (await accountEnvironment(account, env)).ANTHROPIC_API_KEY ? machine.max_budget_usd : null;
   const at = now.toISOString();
@@ -147,7 +158,7 @@ export async function launchUnattended({ root, account, step = null, motive = "w
     command: [agent.command, ...HEADLESS[provider]({ hostSession, budget, settings: relativeToRoot(root, settings), model: launchModel.args })], timeout_ms: limitMs,
     profile: { name: role.profile, model: launchModel.model, effort: launchModel.effort, applied: launchModel.applied },
     ...(budget ? { max_budget_usd: budget } : {}), branch,
-    step, motive, prompt: motive === INSPECT_MOTIVE ? INSPECT_PROMPT : WAKE_PROMPT, status: "RUNNING", started_at: at, heartbeat_at: at, runner: null };
+    step, motive, prompt: inspecting ? INSPECT_PROMPT : WAKE_PROMPT, status: "RUNNING", started_at: at, heartbeat_at: at, runner: null };
   await writeUnattended(root, record);
   try {
     await detach(["unattended:supervise", "--run", sessionId, "--project", root], join(directory, "supervisor.log"), env, { unit: `nilo-unattended-${sessionId}` });
@@ -166,11 +177,8 @@ export async function launchUnattended({ root, account, step = null, motive = "w
  * initiatives no depende de la inspección.
  */
 async function interruption(root, session, env, now) {
-  const autonomy = await projectAutonomy(root, { env });
-  if (!autonomy.active) return { by: "autonomy", why: autonomy.why };
-  if (session.motive === INSPECT_MOTIVE && !(await projectInspection(root, env)).enabled) {
-    return { by: "inspect-off", why: "el propietario apagó la inspección de este proyecto" };
-  }
+  const authority = await unattendedAuthority(root, { env, session });
+  if (!authority.active) return { by: authority.motive === INSPECT_MOTIVE ? "inspect-off" : "autonomy", why: authority.why };
   const presence = await ownerPresence(root, { now });
   if (presence.present) return { by: "owner", why: `el propietario escribió el ${presence.last_prompt_at}: la sesión desatendida le cede el mando` };
   return null;
