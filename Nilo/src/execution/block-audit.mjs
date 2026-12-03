@@ -151,6 +151,18 @@ async function readyBlock(root, ref) {
  * units cerradas sin su commit.
  */
 export async function auditBlock({ project = ".", block: ref, agentId, claimId, delegationId, model = null, checkResults, runCommand } = {}) {
+  const { root, state, runs, groups } = await prepareAudit({ project, block: ref, agentId, claimId, delegationId, checkResults });
+  return closeBlock({ root, state, runs, runCommand, checksOf: (unit) => groups.get(unit),
+    judge: { agentId, claimId, delegationId, model, role: "auditor", sessionId: null } });
+}
+
+/**
+ * Lo que la auditoría comprueba antes de ejecutar nada, sin escribir: el bloque
+ * listo, el auditor con su claim y su delegación en cada unit y los checks de
+ * todas. Lo usa también quien la lanza desacoplada (BL2, 1.3.0): un error se
+ * dice al pedirla, no minutos después.
+ */
+export async function prepareAudit({ project = ".", block: ref, agentId, claimId, delegationId, checkResults } = {}) {
   if (typeof agentId !== "string" || !agentId.trim()) throw new Error("CODE-AUDIT-CHECKS-INCOMPLETE: falta agent_id del auditor");
   const root = await resolveProject(project);
   const state = await readyBlock(root, ref);
@@ -177,8 +189,7 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
     } catch (error) { problems.push(`${unit}: ${error.message}`); }
   }
   if (problems.length) throw new Error(`CODE-AUDIT-CHECKS-INCOMPLETE: los checks del bloque ${state.block} no se sostienen; no se ejecutó nada:\n${problems.map((entry) => `  - ${entry}`).join("\n")}`);
-  return closeBlock({ root, state, runs, runCommand, checksOf: (unit) => groups.get(unit),
-    judge: { agentId, claimId, delegationId, model, role: "auditor", sessionId: null } });
+  return { root, state, runs, groups };
 }
 
 /**
@@ -190,16 +201,11 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
  * aparte. Toma el bloque como orchestrator para correr la aceptación con su
  * claim, y lo suelta si algo para antes del cierre.
  */
-export async function acceptBlock({ project = ".", block: ref, sessionId, runCommand } = {}) {
-  const root = await resolveProject(project);
-  const { session } = await requirePlanningAuthority(root, { sessionId });
-  const state = await readyBlock(root, ref);
-  if (state.closer !== "acceptance") {
-    const audited = state.units.filter((entry) => auditedByAgent(entry)).map((entry) => `${entry.unit} (${entry.risk})`);
-    throw new Error(`BLOCK-NEEDS-AUDITOR: ${state.block} tiene units de riesgo alto (${audited.join(", ")}) y lo juzga un auditor: `
-      + `nilo delegation:add --session-id ${session.session_id} --block ${state.block} --role auditor --agent-id ID --objective TEXT`);
-  }
+export async function acceptBlock({ project = ".", block: ref, sessionId, runCommand, onClaimed = null } = {}) {
+  const { root, session, state } = await prepareAccept({ project, block: ref, sessionId });
   const claim = await claimBlock({ project: root, block: state.block, owner: ORCHESTRATOR_ACTOR, role: "orchestrator" });
+  // El run que la corre desacoplada (BL2, 1.3.0) guarda el claim: si muere, quien lo detecta lo suelta.
+  if (onClaimed) await onClaimed(claim);
   const runs = new Map();
   for (const unit of state.awaiting) {
     const { item } = await getWorkItem(root, unit);
@@ -213,6 +219,19 @@ export async function acceptBlock({ project = ".", block: ref, sessionId, runCom
     await releaseBlockClaim({ project: root, block: state.block, claimId: claim.claim_id, owner: ORCHESTRATOR_ACTOR, via: "code:block:accept" });
     throw error;
   }
+}
+
+/** Lo que la aceptación comprueba antes de tomar el bloque, sin escribir (BL2, 1.3.0): la sesión, el bloque listo y que no exige auditor. */
+export async function prepareAccept({ project = ".", block: ref, sessionId } = {}) {
+  const root = await resolveProject(project);
+  const { session } = await requirePlanningAuthority(root, { sessionId });
+  const state = await readyBlock(root, ref);
+  if (state.closer !== "acceptance") {
+    const audited = state.units.filter((entry) => auditedByAgent(entry)).map((entry) => `${entry.unit} (${entry.risk})`);
+    throw new Error(`BLOCK-NEEDS-AUDITOR: ${state.block} tiene units de riesgo alto (${audited.join(", ")}) y lo juzga un auditor: `
+      + `nilo delegation:add --session-id ${session.session_id} --block ${state.block} --role auditor --agent-id ID --objective TEXT`);
+  }
+  return { root, session, state };
 }
 
 /**

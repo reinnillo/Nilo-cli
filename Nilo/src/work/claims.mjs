@@ -1,4 +1,5 @@
 import { mkdir, readdir, rename } from "node:fs/promises";
+import { liveBlockRunClaims } from "#work/block-runs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { assertString, readJson, writeJsonAtomic } from "#core/json";
@@ -406,17 +407,23 @@ export async function releaseAgentClaims({ project = ".", agentId } = {}) {
  * que muere con sus subagentes dentro (AU3, 1.3.0): su unit vuelve a su estado
  * anterior y la siguiente sesión la retoma. Uno vencido ya no es suyo: lo
  * recupera activeClaims como a cualquier otro. Devuelve las units soltadas.
+ * `claimIds` suelta claims por su id (el de un run de bloque muerto, BL2).
+ * El claim del bloque que juzga un run vivo es del run (BL2, 1.3.0): lo suelta
+ * su cierre, no el fin del agente que lo lanzó ni el de su sesión.
  */
-export async function releaseHolderClaims({ project = ".", agentIds = [], owners = [], via }) {
+export async function releaseHolderClaims({ project = ".", agentIds = [], owners = [], claimIds = [], via }) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
+  const except = await liveBlockRunClaims(root);
   const agents = new Set(agentIds.filter(Boolean));
   const names = new Set(owners.filter(Boolean));
-  if (!agents.size && !names.size) return [];
+  const ids = new Set(claimIds.filter(Boolean));
+  if (!agents.size && !names.size && !ids.size) return [];
   const held = (await exists(paths.claims))
     ? (await Promise.all((await readdir(paths.claims)).filter((name) => name.endsWith(".json"))
       .map((name) => readJson(join(paths.claims, name)).catch(() => null))))
-      .filter((claim) => claim && (agents.has(claim.agent_id) || names.has(claim.owner)) && Date.parse(claim.expires_at) > Date.now())
+      .filter((claim) => claim && (agents.has(claim.agent_id) || names.has(claim.owner) || ids.has(claim.claim_id)) && !except.has(claim.claim_id)
+        && Date.parse(claim.expires_at) > Date.now())
     : [];
   const released = [];
   for (const claim of held) {

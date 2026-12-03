@@ -1,4 +1,6 @@
 import { readdir } from "node:fs/promises";
+import { settleStaleBlockRuns } from "#execution/block-run";
+import { unsettledBlockRuns } from "#work/block-runs";
 import { join } from "node:path";
 import { readJson } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
@@ -384,6 +386,13 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
     return { do: `Esperar al bloque ${state.block}: se audita entero cuando entreguen las units que faltan`,
       command: `nilo code:block:show --block ${state.block}`,
       why: `${item.id} ya entregó y el bloque ${state.block} se audita entero; faltan ${state.working.join(", ") || "units por entregar"}` };
+  }
+  // Lo juzga un run desacoplado (BL2, 1.3.0): se lee su veredicto, que sigue aunque quien lo lanzó ya no esté.
+  if (state.run) {
+    return { do: `Esperar el veredicto del bloque ${state.block}: lo está juzgando el run ${state.run.run_id}`,
+      command: `nilo code:block:status --run ${state.run.run_id} --wait`,
+      why: `la ${state.run.kind === "accept" ? "aceptación" : "auditoría"} del bloque corre desacoplada desde ${state.run.started_at} y tiene el claim del bloque; `
+        + "relanzarla devolvería el mismo run. Con --wait el comando espera hasta 9 minutos; si sigue corriendo, vuelve a pedirlo" };
   }
   const live = claim && !claim.expired;
   // Sin units de riesgo alto el bloque lo cierra su aceptación con la sesión (A1, 20.0.0): no se lanza auditor.
@@ -1131,7 +1140,7 @@ async function unownedChanges(root, { repositories, reservations }) {
  * la sesión del propietario.
  */
 export async function nextDecision(options = {}) {
-  const effects = { stale: false, proceeding: [], runs: [], unattended: [] };
+  const effects = { stale: false, staleBlocks: false, proceeding: [], runs: [], unattended: [] };
   // La decisión lee cada árbol, cada run y la raíz una vez (N2, 1.0.24); sus efectos se aplican fuera.
   const payload = await withReadScope(() => decideNext(options, effects));
   return { payload, effects };
@@ -1151,6 +1160,8 @@ export async function nextAction(options = {}) {
 export async function applyNextEffects(project, effects, { unattended = false } = {}) {
   const root = await resolveProject(project);
   if (effects.stale) await markStaleRuns(root, { detectedBy: "next" });
+  // Un run de bloque cuyo supervisor murió suelta el claim del bloque (BL2, 1.3.0).
+  if (effects.staleBlocks) await settleStaleBlockRuns(root);
   for (const { unit, record } of effects.proceeding) await recordProceedingWithout(root, unit, record);
   if (effects.runs.length) await markRunsAnnounced(root, effects.runs, { detectedBy: "next" });
   if (effects.unattended.length && !unattended) await markUnattendedAnnounced(root, effects.unattended);
@@ -1188,6 +1199,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   // Un run externo que perdió a quien lo lanzó se lee cortado (K2, 21.3.0); persistirlo es un efecto (V1, 22.4.1).
   const interruptedRuns = await staleRuns(root);
   effects.stale = interruptedRuns.length > 0;
+  effects.staleBlocks = (await unsettledBlockRuns(root)).length > 0;
   // En orden del árbol: fase, bloque y unit por su número (7.0.0). Una
   // unit fuera de todo árbol va detrás, por su id.
   const order = await workTreeOrder(root);

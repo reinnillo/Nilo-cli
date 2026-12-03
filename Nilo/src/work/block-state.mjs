@@ -2,6 +2,7 @@ import { getWorkItem } from "#work/work-items";
 import { awaitingDiagnosis, awaitingInstall, readBlockRecord } from "#work/block-record";
 import { dependencyDrift } from "#execution/dependency-drift";
 import { readBlock } from "#work/blocks";
+import { liveBlockRun } from "#work/block-runs";
 import { readUnitCodeRun } from "#work/candidate";
 import { auditedByAgent, isClosed } from "#work/unit-states";
 
@@ -60,8 +61,11 @@ export async function blockAuditState(root, ref) {
   // vuelve a medir, así que instalar basta para auditar de nuevo (H3, 9.0.0).
   const drift = complete && !blocked ? await remainingDrift(root, awaitingInstall(record)) : [];
   const ready = complete ? (blocked ? "debug" : (drift.length ? "install" : "audit")) : null;
+  // Un run vivo lo está juzgando (BL2, 1.3.0): se espera su veredicto, no se lanza otro.
+  const run = await liveBlockRun(root, block.ref);
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: block.ref, title: block.title, units,
     awaiting: of("awaiting"), working, ready, closer,
+    ...(run ? { run: { run_id: run.run_id, kind: run.kind, started_at: run.started_at, heartbeat_at: run.heartbeat_at } } : {}),
     ...(blocked ? { suite_failures: blocked.suite.filter((entry) => entry.exit_code !== 0).map(({ id, category, command, exit_code }) => ({ id, category, command, exit_code })) } : {}),
     ...(drift.length ? { dependency_drift: drift } : {}) };
 }

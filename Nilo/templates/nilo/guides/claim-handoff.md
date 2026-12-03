@@ -20,4 +20,6 @@ El claim de una unit es único: el rol siguiente no puede reclamar mientras el a
   su veredicto: con el PASS, Nilo lo suelta solo.
 - El código se audita por bloque: su auditor lo toma con `nilo claim --block INITIATIVE/B-000`: un mismo
   `claim_id` en cada unit, que se suelta entero con `release --block`.
-  `code:block:audit` lo suelta si una unit reprueba, para que la culpable vuelva a su developer.
+  `code:block:audit` lo suelta si una unit reprueba, para que la culpable vuelva a su developer. Mientras el run de
+  una aceptación o auditoría del bloque late, su claim es del run: nada más lo suelta, y lo suelta su cierre o, si
+  su supervisor muere, quien lo detecta (`code:block:status`, `next`).

@@ -69,7 +69,8 @@ import { completeDelegation, confirmDelegationLaunch, listDelegations, readAgent
 import { externalRunStatus, listExternalAgents, planExternalNeed, runExternalAgent, superviseExternalRun } from "#agents/external-agents";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
-import { acceptBlock, auditBlock, diagnoseBlock } from "#execution/block-audit";
+import { diagnoseBlock } from "#execution/block-audit";
+import { blockRunStatus, launchBlockRun, superviseBlockRun } from "#execution/block-run";
 import { blockAuditState } from "#work/block-state";
 import { developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, escalateCodeRun, startCodeRun, tryAcceptance } from "#execution/code-run";
 import { reviewCodeUnit } from "#execution/code-unit";
@@ -745,15 +746,26 @@ Uso:
     El debugger no cierra el run y vuelve a quien lo pidio: al developer en su misma ronda (DEVELOPING, si se
     abrio en desarrollo) o a quien juzga el bloque (AUDITING); lo que no tiene arreglo, FAILED, lo decide la sesion. Suelta su claim.
   nilo code:run:log --id ID [--project PATH]
+  nilo code:block:status --run RUN [--wait] [--project PATH]
+    El estado del run de una aceptación o auditoría de bloque (RUNNING, COMPLETED con su verdict y result,
+    FAILED con su error, INTERRUPTED si su supervisor dejó de latir: su claim se suelta). --wait espera a que
+    termine, hasta 9 minutos; si sigue, se vuelve a pedir.
+  nilo code:block:supervise --run RUN [--project PATH]
+    Uso interno: el supervisor desacoplado de un run de bloque.
   nilo code:block:show --block INITIATIVE/B-000 [--project PATH]
     En qué está cada unit de código sin cerrar del bloque (awaiting, working) y si toca
     auditarlo (ready: audit) o diagnosticar la suite que falló (ready: debug, con suite_failures).
-  nilo code:block:accept --block INITIATIVE/B-000 --session-id ID [--project PATH]
+  nilo code:block:accept --block INITIATIVE/B-000 --session-id ID [--wait] [--project PATH]
+    Corre desacoplado (desde 1.3.0): comprueba al momento lo que puede impedirlo, devuelve un run_id y sigue
+    aunque el host corte el comando o termine el turno; el veredicto se lee con code:block:status. Con un run
+    vivo del mismo bloque devuelve ese run (reused). --wait espera el veredicto, hasta 9 minutos.
     La sesión del orchestrator cierra un bloque sin units de riesgo alto (high, critical, l5) con la aceptación de
     cada unit y las validaciones del proyecto, por el mismo camino que code:block:audit: cada check lo juzga la
     ejecución real de acceptance.test_command, sin auditor. Un FAIL devuelve la unit a su developer con la salida;
     con todas en PASS, Nilo commitea, cierra y despliega igual. Con una unit de riesgo alto: BLOCK-NEEDS-AUDITOR.
-  nilo code:block:audit --block INITIATIVE/B-000 --agent-id ID --claim-id ID --delegation-id ID [--model ID] [--check-results PATH]
+  nilo code:block:audit --block INITIATIVE/B-000 --agent-id ID --claim-id ID --delegation-id ID [--model ID] [--check-results PATH] [--wait]
+    Corre desacoplado como code:block:accept: devuelve un run_id y el claim del bloque es del run hasta que se
+    cierra (SubagentStop no lo suelta mientras late). El veredicto se lee con code:block:status.
     La auditoría de un bloque con alguna unit de riesgo alto. El auditor del bloque (claim --block y delegation:add --block) lo juzga entero
     cuando todas sus units de código han entregado; una unit general no lo retiene. --check-results es una lista
     de checks, cada uno con la unit que juzga ({"unit", "check", "status", ...}). Un DIRECT-CANDIDATE abierto de
@@ -2071,15 +2083,30 @@ export async function runCli(args) {
     return;
   }
 
-  if (command === "code:block:audit") {
-    printJson(await auditBlock({ project: options.project, block: options.block, agentId: options.agentId, claimId: options.claimId,
-      delegationId: options.delegationId, model: options.model,
-      checkResults: options.checkResults ? await readProjectJson(options.project, options.checkResults, "check-results") : undefined }));
+  if (command === "code:block:audit" || command === "code:block:accept") {
+    // Desacoplados (BL2, 1.3.0): el veredicto lo deja el run; --wait lo espera aquí.
+    const launched = command === "code:block:accept"
+      ? await launchBlockRun({ project: options.project, kind: "accept", block: options.block, sessionId: options.sessionId })
+      : await launchBlockRun({ project: options.project, kind: "audit", block: options.block, agentId: options.agentId, claimId: options.claimId,
+        delegationId: options.delegationId, model: options.model,
+        checkResults: options.checkResults ? await readProjectJson(options.project, options.checkResults, "check-results") : undefined });
+    const result = options.wait === true && launched.status === "RUNNING"
+      ? await blockRunStatus({ project: options.project, runId: launched.run_id, wait: true }) : launched;
+    printJson(result);
+    if (result.status === "FAILED" || result.status === "INTERRUPTED") process.exitCode = 1;
     return;
   }
 
-  if (command === "code:block:accept") {
-    printJson(await acceptBlock({ project: options.project, block: options.block, sessionId: options.sessionId }));
+  if (command === "code:block:status") {
+    const result = await blockRunStatus({ project: options.project, runId: options.run, wait: options.wait === true });
+    printJson(result);
+    if (result.status === "FAILED" || result.status === "INTERRUPTED") process.exitCode = 1;
+    return;
+  }
+
+  if (command === "code:block:supervise") {
+    const result = await superviseBlockRun({ project: options.project, runId: options.run });
+    if (result.status !== "COMPLETED") process.exitCode = 1;
     return;
   }
 

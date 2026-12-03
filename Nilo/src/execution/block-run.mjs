@@ -1,0 +1,129 @@
+import { hostname } from "node:os";
+import { join } from "node:path";
+import { harnessPaths, resolveProject } from "#core/paths";
+import { withLock } from "#core/lock";
+import { detachNilo } from "#agents/external-agents";
+import { acceptBlock, auditBlock, prepareAccept, prepareAudit } from "#execution/block-audit";
+import { releaseHolderClaims } from "#work/claims";
+import { BLOCK_RUN_HEARTBEAT_MS, blockRunDirectory, liveBlockRun, newBlockRunId, readBlockRun, readBlockRunRecord, unsettledBlockRuns,
+  withStaleCut, writeBlockRun } from "#work/block-runs";
+
+/**
+ * La aceptación y la auditoría de un bloque como run desacoplado (BL2, 1.3.0).
+ *
+ * `code:block:accept` y `code:block:audit` comprueban al momento lo que antes
+ * comprobaban (`prepareAccept`, `prepareAudit`: el mismo código, sin efectos),
+ * escriben el run y arrancan su supervisor fuera del árbol de quien llama
+ * (`detachNilo`, el de los runs externos). El supervisor late, juzga el bloque
+ * con `acceptBlock` o `auditBlock` y deja el veredicto en el registro; el
+ * agente lo lee con `code:block:status --run ID [--wait]`. Cortar el comando o
+ * terminar el turno no cambia nada: el claim del bloque es del run mientras
+ * late (`releaseHolderClaims` no lo suelta) y lo suelta su cierre. Si el
+ * supervisor muere, el primero que lo lee sin latido lo asienta y suelta el
+ * claim. Pedir otra vez el mismo bloque con un run vivo devuelve ese run.
+ */
+
+const summary = (run) => ({ schema_version: "1.0.0", run_id: run.run_id, kind: run.kind, block: run.block, status: run.status,
+  started_at: run.started_at, ...(run.finished_at ? { finished_at: run.finished_at } : {}),
+  ...(run.result ? { verdict: run.result.verdict ?? null, result: run.result } : {}), ...(run.error ? { error: run.error } : {}),
+  ...(run.interrupted ? { interrupted: run.interrupted } : {}),
+  ...(run.status === "RUNNING" ? { next: `nilo code:block:status --run ${run.run_id} --wait` } : {}) });
+
+/** Arranca `nilo code:block:supervise` para el run, fuera del árbol de quien llama y, con systemd, en su unidad. */
+export function detachBlockSupervisor(root, runId, env = process.env, options = {}) {
+  return detachNilo(["code:block:supervise", "--run", runId, "--project", root], join(blockRunDirectory(root, runId), "supervisor.log"), env,
+    { unit: `nilo-block-${runId}`, ...options });
+}
+
+/** Asienta los runs que murieron sin cerrarse: su registro dice INTERRUPTED y su claim se suelta. */
+export async function settleStaleBlockRuns(root, { now = Date.now() } = {}) {
+  const settled = [];
+  for (const run of await unsettledBlockRuns(root, { now })) {
+    const cut = await writeBlockRun(root, withStaleCut(run, { now }));
+    if (run.claim_id) await releaseHolderClaims({ project: root, claimIds: [run.claim_id], via: "block-run-interrupted" });
+    settled.push(cut);
+  }
+  return settled;
+}
+
+/**
+ * Lanza la aceptación (`kind: "accept"`, con `sessionId`) o la auditoría
+ * (`kind: "audit"`, con la identidad del auditor y sus checks) del bloque.
+ */
+export async function launchBlockRun({ project = ".", kind, block, sessionId, agentId, claimId, delegationId, model = null, checkResults,
+  env = process.env, detach = detachBlockSupervisor, now = Date.now() } = {}) {
+  if (kind !== "accept" && kind !== "audit") throw new Error(`BLOCK-RUN-KIND: ${kind} no es accept ni audit`);
+  const root = await resolveProject(project);
+  await settleStaleBlockRuns(root, { now });
+  const prepared = kind === "accept" ? await prepareAccept({ project: root, block, sessionId })
+    : await prepareAudit({ project: root, block, agentId, claimId, delegationId, checkResults });
+  const ref = prepared.state.block;
+  const { run, launched } = await withLock(harnessPaths(root).runtime, `block-run-${ref.replaceAll("/", "-")}`, async () => {
+    const live = await liveBlockRun(root, ref, { now });
+    if (live) return { run: live, launched: false };
+    const at = new Date(now).toISOString();
+    const record = { schema_version: "1.0.0", run_id: newBlockRunId(), kind, block: ref, status: "RUNNING", started_at: at, heartbeat_at: at,
+      requested_by: kind === "accept" ? { session_id: prepared.session.session_id } : { agent_id: agentId, claim_id: claimId, delegation_id: delegationId, model },
+      claim_id: kind === "audit" ? claimId : null, ...(kind === "audit" ? { check_results: checkResults } : {}) };
+    return { run: await writeBlockRun(root, record), launched: true };
+  });
+  if (!launched) return { ...summary(run), reused: true };
+  try {
+    await detach(root, run.run_id, env);
+  } catch (error) {
+    // Sin supervisor no hay run: se cierra con su motivo y nada queda tomado (el claim del bloque aún no se tomó, o es del auditor).
+    const failed = await writeBlockRun(root, { ...run, status: "FAILED", finished_at: new Date().toISOString(), error: `el supervisor no arrancó: ${error.message}` });
+    return summary(failed);
+  }
+  return summary(run);
+}
+
+/**
+ * `nilo code:block:supervise --run ID` (interno): el dueño de la vida del run.
+ * Late, juzga el bloque y deja el veredicto o el error en el registro; al
+ * cerrarse suelta el claim del bloque que siga vivo a su nombre.
+ */
+export async function superviseBlockRun({ project = ".", runId, runCommand, beatMs = BLOCK_RUN_HEARTBEAT_MS } = {}) {
+  const root = await resolveProject(project);
+  let current = await readBlockRunRecord(root, runId);
+  if (!current) throw new Error(`BLOCK-RUN-UNKNOWN: no hay un run de bloque ${runId} en este proyecto`);
+  if (current.status !== "RUNNING") return summary(current);
+  let queue = Promise.resolve();
+  const write = (patch) => {
+    current = { ...current, ...patch };
+    const snapshot = current;
+    queue = queue.then(() => writeBlockRun(root, snapshot)).catch((error) => { current = { ...current, heartbeat_error: error.message }; });
+    return queue;
+  };
+  await write({ runner: { pid: process.pid, host: hostname() }, heartbeat_at: new Date().toISOString() });
+  const timer = setInterval(() => { write({ heartbeat_at: new Date().toISOString() }); }, beatMs);
+  let ending;
+  try {
+    const result = current.kind === "accept"
+      ? await acceptBlock({ project: root, block: current.block, sessionId: current.requested_by.session_id, runCommand,
+        onClaimed: (claim) => write({ claim_id: claim.claim_id }) })
+      : await auditBlock({ project: root, block: current.block, agentId: current.requested_by.agent_id, claimId: current.requested_by.claim_id,
+        delegationId: current.requested_by.delegation_id, model: current.requested_by.model, checkResults: current.check_results, runCommand });
+    ending = { status: "COMPLETED", result };
+  } catch (error) {
+    ending = { status: "FAILED", error: error.message };
+  } finally {
+    clearInterval(timer);
+  }
+  await write({ ...ending, finished_at: new Date().toISOString() });
+  // Cerrado el run, su claim deja de estar protegido: lo que el cierre no soltó (un FAIL de auditoría ya lo soltó; un error, no) se suelta aquí.
+  if (current.claim_id) await releaseHolderClaims({ project: root, claimIds: [current.claim_id], via: "block-run-closed" });
+  return summary(current);
+}
+
+/** `nilo code:block:status --run ID [--wait]`: el estado y, terminado, el veredicto. Con `wait`, espera hasta `timeoutMs`. */
+export async function blockRunStatus({ project = ".", runId, wait = false, timeoutMs = 540_000, pollMs = 2_000, now = () => Date.now() } = {}) {
+  const root = await resolveProject(project);
+  const deadline = now() + timeoutMs;
+  for (;;) {
+    await settleStaleBlockRuns(root, { now: now() });
+    const run = await readBlockRun(root, runId, { now: now() });
+    if (run.status !== "RUNNING" || !wait || now() >= deadline) return summary(run);
+    await new Promise((resolve) => { setTimeout(resolve, pollMs); });
+  }
+}

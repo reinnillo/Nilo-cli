@@ -18,6 +18,11 @@ comando que da el veredicto: no hay recibo ni cierre aparte.
    `[{"unit": "INITIATIVE/U-000", "check": "...", "status": "PASS", "observed": "...", "evidence": "..."}]`. Se
    validan todos antes de ejecutar ninguna aceptación, y la de cada unit corre por su carril, sin propuesta ni
    aprobación.
+   - El comando no espera a la suite: comprueba al momento lo que lo impide (checks, claim, bloque listo), lanza
+     la auditoría desacoplada y devuelve su `run_id`. Lee el veredicto con `nilo code:block:status --run RUN
+     --wait` (espera hasta 9 minutos; si sigue, vuelve a pedirlo), o añade `--wait` al propio `code:block:audit`.
+     Si el host corta el comando o terminas el turno, el run sigue y tu claim del bloque es suyo hasta que se
+     cierra; repetir el comando con el run vivo te devuelve ese mismo run.
    - Si una unit reprueba, vuelve sólo ella a su developer con sus hallazgos, y Nilo suelta tu claim del bloque.
      Las demás esperan, y la siguiente auditoría del bloque las vuelve a juzgar.
    - Con todas en PASS, Nilo hace un commit por unit y por repo con lo de su reserva, en orden de dependencias, sus units

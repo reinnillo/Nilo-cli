@@ -1,5 +1,13 @@
 # {{PROJECT_NAME}} — upgrades del Harness
 
+## Nilo 1.3.0
+
+- `nilo code:block:accept` y `nilo code:block:audit` corren desacoplados: comprueban al momento lo que los
+  impide, devuelven un `run_id` y siguen aunque el host corte el comando o termine el turno. El veredicto se lee
+  con `nilo code:block:status --run RUN [--wait]` (o con `--wait` en el propio comando), y `next` lo pide mientras
+  el run late. El claim del bloque es del run hasta que se cierra; un run cuyo supervisor murió se lee
+  `INTERRUPTED` y suelta el bloque.
+
 ## Nilo 22.0.0
 
 - **De `--host` a un Nilo por máquina.** `nilo explore:probe --host` se retiró (`PROBE-HOST-RETIRED`) y las sesiones
