@@ -69,13 +69,13 @@ import { completeDelegation, confirmDelegationLaunch, listDelegations, readAgent
 import { externalRunStatus, listExternalAgents, planExternalNeed, runExternalAgent, superviseExternalRun } from "#agents/external-agents";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
-import { diagnoseBlock } from "#execution/block-audit";
+import { blockCheckTemplate, diagnoseBlock } from "#execution/block-audit";
 import { blockRunStatus, launchBlockRun, superviseBlockRun } from "#execution/block-run";
 import { blockAuditState } from "#work/block-state";
 import { developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, escalateCodeRun, startCodeRun, tryAcceptance } from "#execution/code-run";
 import { reviewCodeUnit } from "#execution/code-unit";
 import { readExternalServiceContract, recordExternalServiceContract, validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { readJson, sha256 } from "#core/json";
 import { cliInputPath, containingProject, exists, resolveInstallTarget, resolveProject } from "#core/paths";
 import { ECOSYSTEM_LOCATOR } from "#install/release-16-migration";
@@ -88,7 +88,7 @@ import { hostOutput, toolDecision } from "#agents/tool-policy";
 import { answerAutonomyOffer } from "#autonomy/offer";
 import { applyArchitecture, proposeArchitecture, showArchitecture } from "#work/architecture-gate";
 import { structureCheck } from "#quality/structure";
-import { join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const help = `Nilo ${VERSION}
 
@@ -747,6 +747,10 @@ Uso:
     El debugger no cierra el run y vuelve a quien lo pidio: al developer en su misma ronda (DEVELOPING, si se
     abrio en desarrollo) o a quien juzga el bloque (AUDITING); lo que no tiene arreglo, FAILED, lo decide la sesion. Suelta su claim.
   nilo code:run:log --id ID [--project PATH]
+  nilo code:block:checks --block INITIATIVE/B-000 [--out PATH] [--project PATH]
+    La plantilla de --check-results del bloque: cada check de cada unit que espera auditoría, escrito como la
+    auditoría lo exige, y cada DIRECT-CANDIDATE abierto que verificar; status y evidencia van vacíos para
+    rellenar. --out la escribe en PATH (dentro del proyecto) como la lista que lee code:block:audit.
   nilo code:block:status --run RUN [--wait] [--project PATH]
     El estado del run de una aceptación o auditoría de bloque (RUNNING, COMPLETED con su verdict y result,
     FAILED con su error, INTERRUPTED si su supervisor dejó de latir: su claim se suelta). --wait espera a que
@@ -1077,6 +1081,7 @@ function parseArgs(args) {
     else if (arg === "--max-rounds") options.maxRounds = Number(args[++index]);
     else if (arg === "--response") options.response = args[++index];
     else if (arg === "--check-results") options.checkResults = args[++index];
+    else if (arg === "--out") options.out = args[++index];
     else if (arg === "--diagnosis") options.diagnosis = args[++index];
     else if (arg === "--scope-authorization") options.scopeAuthorization = args[++index];
     else if (arg === "--kind") options.kind = args[++index];
@@ -2095,6 +2100,23 @@ export async function runCli(args) {
       ? await blockRunStatus({ project: options.project, runId: launched.run_id, wait: true }) : launched;
     printJson(result);
     if (result.status === "FAILED" || result.status === "INTERRUPTED") process.exitCode = 1;
+    return;
+  }
+
+  if (command === "code:block:checks") {
+    const template = await blockCheckTemplate({ project: options.project, block: options.block });
+    if (options.out !== undefined) {
+      const root = await resolveProject(options.project);
+      const target = resolve(root, String(options.out));
+      const inside = relative(root, target);
+      if (!inside || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) throw new Error(`--out está fuera del proyecto (${root}): ${options.out}`);
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, `${JSON.stringify(template.check_results, null, 2)}
+`, "utf8");
+      printJson({ ...template, check_results: undefined, written: inside.split(sep).join("/"), checks: template.check_results.length });
+      return;
+    }
+    printJson(template);
     return;
   }
 

@@ -12,7 +12,6 @@
 - Nunca inventes evidencia ni des por buenas pruebas no ejecutadas. Emite sólo `PASS` o `FAIL`, y sostén los dos
   con lo observado y su evidencia real.
 - Auditas un bloque entero: tomas el bloque (`claim --block`), juzgas todas sus units de código en un solo
-  `code:block:audit` con los checks de cada una etiquetados con su `unit`. Corre desacoplado: lee su veredicto con
-  `nilo code:block:status --run RUN --wait`. El orden completo hasta DONE, los
-  findings `DIRECT-CANDIDATE` abiertos, cómo escribir el veredicto y cómo pedir el debugger están en
-  `nilo guide audit`.
+  `code:block:audit` con la lista de checks que da `code:block:checks`, rellenada. Corre desacoplado: su veredicto,
+  con `nilo code:block:status --run RUN --wait`. El orden completo hasta DONE, los findings `DIRECT-CANDIDATE`
+  abiertos, cómo escribir el veredicto y cómo pedir el debugger están en `nilo guide audit`.

@@ -14,7 +14,7 @@ import { developerBrief, openDebuggingTask, readCodeRun, recordDebuggerRound, re
 import { nextAction } from "#work/next";
 import { roleBrief } from "#agents/briefs";
 import { checkCliCommand } from "#cli/cli";
-import { auditBlock, diagnoseBlock } from "#execution/block-audit";
+import { auditBlock, diagnoseBlock, blockCheckTemplate } from "#execution/block-audit";
 import { blockAuditState } from "#work/block-state";
 import { auditCategories, auditValidationPlan } from "#quality/audit-validations";
 import { createFinding, listFindings, resolveFinding, verifyFindings } from "#governance/findings";
@@ -959,4 +959,39 @@ test("S2: con el seguimiento cerrado ya no se cita, y una validación que nadie 
     causality: "La validación suite falla en la base, antes del bloque", paths: ["src/a/base.mjs"], evidence: ["src/a/base.mjs"], targetId: otro.unit });
   const { preexistingCitations } = await import("#work/block-follow-ups");
   assert.deepEqual((await preexistingCitations(root, otro.block)).candidates, []);
+});
+
+// --- EF2 (1.3.0): la plantilla de los checks del bloque ---
+
+/** La plantilla rellenada sin tocar sus claves: el veredicto y la evidencia, nada más. */
+const rellenar = (plantilla) => plantilla.check_results.map((entry) => (entry.finding
+  ? { ...entry, status: "PASS", observed: verificacion(entry.unit, "PASS").observed, evidence: verificacion(entry.unit, "PASS").evidence }
+  : { ...entry, status: "PASS", observed: PASS_CHECK.observed, evidence: PASS_CHECK.evidence }));
+
+test("la plantilla del bloque, rellenada sin tocar sus claves, es justo lo que la auditoría exige; sin rellenar no pasa", async (t) => {
+  const { root, units } = await bloque(t, "plantilla-checks");
+  await entregar(root, units[0], units);
+  // Con el bloque no listo, el mismo error que la auditoría.
+  await assert.rejects(blockCheckTemplate({ project: root, block: BLOCK }), /BLOCK-NOT-READY/);
+  for (const unit of units.slice(1)) await entregar(root, unit, units);
+  await createFinding({ project: root, id: units[1], ...DIRECTO });
+  const plantilla = await blockCheckTemplate({ project: root, block: BLOCK });
+  assert.deepEqual(plantilla.units, units);
+  const esperados = [];
+  for (const unit of units) {
+    for (const check of (await readCodeRun(root, unit)).unit.acceptance.checks) esperados.push([unit, check]);
+    if (unit === units[1]) esperados.push([unit, `finding:${DIRECTO.findingId}`]);
+  }
+  assert.deepEqual(plantilla.check_results.map((entry) => [entry.unit, entry.check ?? `finding:${entry.finding}`]), esperados);
+  assert.ok(plantilla.check_results.every((entry) => entry.status === "" && entry.evidence === ""), "nada prellenado");
+  // Sin rellenar, la auditoría la rechaza como vaga: nunca un PASS por omisión.
+  const vacio = await auditorDelBloque(root, units);
+  await assert.rejects(auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, ...vacio, runCommand: ejecuta(), checkResults: plantilla.check_results }),
+    /CODE-AUDIT-REPORT-VAGUE/);
+  await releaseBlockClaim({ project: root, block: BLOCK, claimId: vacio.claimId, owner: AUDITOR });
+  // Rellenada, cubre cada check y verifica el hallazgo: el bloque pasa.
+  const actor = await auditorDelBloque(root, units);
+  const resultado = await auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, ...actor, runCommand: ejecuta(), checkResults: rellenar(plantilla) });
+  assert.equal(resultado.verdict, "PASS");
+  assert.equal((await estadoDe(root, units[1])).status, "RESOLVED");
 });

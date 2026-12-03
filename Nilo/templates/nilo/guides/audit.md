@@ -13,6 +13,9 @@ comando que da el veredicto: no hay recibo ni cierre aparte.
    unit y el motivo: quien entregó parte del bloque no lo audita (`AUDITOR-NOT-INDEPENDENT`). Una unit de código
    no se reclama sola como auditor (`CLAIM-AUDIT-BY-BLOCK` da el comando del bloque).
 2. `nilo code:block:show --block INITIATIVE/B-000` dice qué espera auditoría (`awaiting`) y qué sigue trabajando.
+   `nilo code:block:checks --block INITIATIVE/B-000 --out PATH` te escribe en PATH la lista de checks del bloque
+   (cada check de cada unit y cada `DIRECT-CANDIDATE` abierto) con `status` y evidencia vacíos: rellénalos tras
+   juzgar, sin tocar `unit`, `check` ni `finding`. No la copies a mano.
 3. `nilo code:block:audit --block INITIATIVE/B-000 --agent-id AGENT_ID --claim-id UUID --delegation-id UUID
    --check-results PATH`. PATH es una lista con los checks de todas las units, cada uno con la unit que juzga:
    `[{"unit": "INITIATIVE/U-000", "check": "...", "status": "PASS", "observed": "...", "evidence": "..."}]`. Se

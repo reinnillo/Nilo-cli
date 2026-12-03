@@ -15,6 +15,7 @@ import { deliveredPaths, uncommittedCandidatePaths } from "#quality/candidate-pl
 import { mountBlockTree } from "#execution/block-tree";
 import { preexistingCitations } from "#work/block-follow-ups";
 import { declaredFailureClass } from "#execution/failure-taxonomy";
+import { openDirectFindings } from "#governance/findings";
 import { withArchitectureVerdicts } from "#execution/architecture-check";
 import { annotatePass, assertCheckCoverage, assertFindingChecks, passBlockers, splitFindingChecks, withCommitRejection, assertDiagnosis, auditTarget, failedCommandDrift, judgeDelivery,
   normalizeCheckResults, recordJudgement, requireRoundActor, runAuditSuite, withSuiteFailures } from "#execution/code-run";
@@ -141,6 +142,30 @@ async function readyBlock(root, ref) {
       + (waiting.length ? `falta: ${waiting.join(", ")}` : "no hay entregas que auditar"));
   }
   return state;
+}
+
+/**
+ * La plantilla de `--check-results` del bloque (EF2, 1.3.0): cada check de la
+ * aceptación de cada unit que espera auditoría, escrito exactamente como la
+ * auditoría lo exige (`assertCheckCoverage`), y cada DIRECT-CANDIDATE abierto
+ * que hay que verificar (`assertFindingChecks`). La lista sale de los mismos
+ * datos que valida `auditBlock`, no de una copia. El veredicto y la evidencia
+ * van vacíos: una plantilla sin rellenar se rechaza como vaga, nunca pasa.
+ */
+export async function blockCheckTemplate({ project = ".", block: ref } = {}) {
+  const root = await resolveProject(project);
+  const state = await readyBlock(root, ref);
+  const checkResults = [];
+  for (const unit of state.awaiting) {
+    const run = await readUnitCodeRun(root, unit);
+    for (const check of run.unit.acceptance.checks) {
+      checkResults.push({ unit, check, status: "", expected: "", observed: "", evidence: "", constraint: "", recommendation: "" });
+    }
+    for (const finding of await openDirectFindings(root, unit)) checkResults.push({ unit, finding, status: "", observed: "", evidence: "" });
+  }
+  return { schema_version: "1.0.0", block: state.block, units: state.awaiting, check_results: checkResults,
+    fill: "status es PASS o FAIL; un PASS se sostiene con observed y evidence reales; un FAIL, además, con expected, constraint y recommendation. "
+      + "No cambies unit, check ni finding: la auditoría los compara por igualdad exacta. Pasa la lista (check_results) con --check-results" };
 }
 
 /**
