@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'">
+  <title>Nilo – Instalador</title>
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./renderer.js"></script>
+</head>
+<body>
+  <aside class="brand">
+    <div class="logo" role="img" aria-label="Nilo"></div>
+    <p class="tagline">Crea proyectos con IA<br>sin programar</p>
+    <div class="mascot" role="img" aria-label="La mascota de Nilo saluda"></div>
+    <div class="feature"><span>ϟ</span><div><strong>Rápido y sencillo</strong><small>Todo listo en pocos pasos</small></div></div>
+    <div class="feature"><span aria-hidden="true">●</span><div><strong>Pensado para ti</strong><small>Te guiamos paso a paso</small></div></div>
+    <div class="feature"><span>✦</span><div><strong>Con el poder de la IA</strong><small>Crea, personaliza y lanza tus ideas</small></div></div>
+  </aside>
+  <main>
+    <header><h1>Prepara tu proyecto <span>✦</span></h1><p>Nilo te guía paso a paso para dejar todo listo y crear tu proyecto con IA.</p></header>
+    <ol class="progress" aria-label="Progreso">
+      <li data-step="0"><span>1</span>Bienvenida</li><li data-step="1"><span>2</span>Requisitos</li><li data-step="2"><span>3</span>Proyecto</li><li data-step="3"><span>4</span>Listo</li>
+    </ol>
+    <div class="workspace">
+      <nav class="sections" aria-label="Etapas">
+        <div data-group="0"><span class="step-icon welcome" aria-hidden="true"></span><p><b>Bienvenida</b><small>Conoce qué es Nilo y qué puedes hacer.</small></p></div>
+        <div data-group="1"><span class="step-icon requirements" aria-hidden="true"></span><p><b>Requisitos</b><small>Verificamos qué tienes disponible.</small></p></div>
+        <div data-group="2"><span class="step-icon project" aria-hidden="true"></span><p><b>Proyecto</b><small>Elige dónde preparar tu proyecto.</small></p></div>
+      </nav>
+      <section class="panel" aria-live="polite" aria-atomic="false">
+        <div class="illustration" aria-hidden="true"></div>
+        <div id="content" class="content"></div>
+      </section>
+    </div>
+    <p id="message" class="message" role="status"></p>
+    <footer><button id="back" class="secondary">← &nbsp;Anterior</button><button id="cancel" class="secondary" hidden>Detener preparación</button><button id="next" class="primary">Continuar &nbsp; →</button></footer>
+  </main>
+</body>
+</html>

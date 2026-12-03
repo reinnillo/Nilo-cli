@@ -1,0 +1,149 @@
+const content = document.querySelector("#content");
+const message = document.querySelector("#message");
+const next = document.querySelector("#next");
+const back = document.querySelector("#back");
+const cancel = document.querySelector("#cancel");
+const api = Object.fromEntries(Object.entries(window.nilo).map(([name, fn]) => [name, async (...args) => {
+  const result = await fn(...args);
+  if (!result.ok) throw Object.assign(new Error(result.message), { code: result.code });
+  return result.value;
+}]));
+let step = 0, report = null, provider = "claude", project = null, preview = null, scm = "auto", busy = false, showNodeSteps = false;
+const NVM_INSTALL = "wget -qO- https://raw.githubusercontent.com/nvm-sh/nvm/v0.41.0/install.sh | bash";
+const providerLabel = () => report?.providers?.find(({ id }) => id === provider)?.label ?? provider;
+const labels = ["Bienvenida", "Requisitos", "Agente y cuenta", "Proyecto", "Revisa los cambios", "Primera exploración"];
+const groupFor = [0, 1, 1, 2, 2, 3];
+const say = (text = "") => { message.textContent = text; };
+const button = (label, action) => { const node = document.createElement("button"); node.className = "inline"; node.textContent = label; node.onclick = () => run(action); return node; };
+const run = async (action) => {
+  if (busy) return;
+  busy = true; next.disabled = true; back.disabled = true; say();
+  try { await action(); } catch (error) {
+    const messages = {
+      NILO_REPOSITORY_ROOT_REQUIRED: "Esta carpeta está dentro de otro proyecto con Git. Elige la carpeta principal de ese proyecto o selecciona «Instantáneas de Nilo (sin Git)».",
+      NILO_EXISTING_VERSION: "Este proyecto ya tiene una instalación de Nilo de otra versión o que no se puede verificar. Revísala y actualízala antes de continuar.",
+    };
+    say(messages[error?.code] ?? error?.message ?? String(error));
+  }
+  finally { busy = false; updateButtons(); }
+};
+function updateButtons() {
+  back.disabled = busy || step === 0 || step === 5;
+  next.disabled = busy || (step === 1 && (!report || report.node.state !== "available" || report.npm.state !== "available" || report.nilo.version !== report.requiredNiloVersion))
+    || (step === 2 && report?.[provider]?.state !== "available") || (step === 3 && !project);
+  next.textContent = step === 5 ? "Finalizar" : step === 4 ? "Confirmar y preparar →" : "Continuar  →";
+}
+function row(title, description, state, version) {
+  const el = document.createElement("div"); el.className = `row${state === "available" ? " good" : ""}`;
+  const body = document.createElement("div"); const name = document.createElement("strong"); const detail = document.createElement("small");
+  name.textContent = title; detail.textContent = description; body.append(name, detail);
+  const badge = document.createElement("span"); badge.className = "badge";
+  badge.textContent = state === "available" ? `✓ ${version || "Detectado"}` : state === "unsupported" ? "Versión incompatible" : "No detectado";
+  el.append(body, badge); return el;
+}
+function render() {
+  const group = groupFor[step];
+  document.querySelectorAll(".progress li").forEach((el, i) => { el.classList.toggle("active", i === group); el.classList.toggle("done", i < group); el.querySelector("span").textContent = i < group ? "✓" : String(i + 1); });
+  document.querySelectorAll(".sections > div").forEach((el, i) => el.classList.toggle("active", i === group));
+  content.replaceChildren();
+  const heading = document.createElement("h2"); heading.textContent = step === 5 && preview?.operation === "upgrade" ? "Proyecto actualizado" : labels[step]; content.append(heading);
+  const paragraph = (text, className = "") => { const p = document.createElement("p"); p.textContent = text; p.className = className; content.append(p); return p; };
+  const actions = () => { const a = document.createElement("div"); a.className = "actions"; content.append(a); return a; };
+  if (step === 0) {
+    paragraph("Nilo prepara tu proyecto para trabajar con un agente de inteligencia artificial. Te mostraremos cada decisión antes de modificar tus archivos.");
+    paragraph("Necesitarás una cuenta del proveedor que elijas. El servicio puede tener costes o límites de uso.", "notice");
+  } else if (step === 1) {
+    paragraph("Revisamos las herramientas de tu computador. Si instalas algo, vuelve a comprobarlo.");
+    if (report) {
+      content.append(row("Node.js", `Ejecuta Nilo (versión ${report.nodeRequirement})`, report.node.state, report.node.version));
+      content.append(row("npm", "Permite instalar Nilo y otras herramientas", report.npm.state, report.npm.version));
+      content.append(row("Nilo", `Se necesita la versión ${report.requiredNiloVersion} para el agente${report.nilo.version ? `; detectada: ${report.nilo.version}` : ""}`, report.nilo.version === report.requiredNiloVersion ? "available" : report.nilo.state === "available" ? "unsupported" : "missing", report.nilo.version));
+      content.append(row("Git", "Opcional; Nilo también puede guardar instantáneas", report.git.state, report.git.version));
+    } else paragraph("Todavía no se ha completado la comprobación.");
+    const linux = report?.platform === "linux";
+    const a = actions(); a.append(button("Comprobar de nuevo", check), button("Obtener Node.js", async () => { if (linux) { showNodeSteps = true; render(); } else await api.source("node"); }));
+    if (report?.node.state === "available" && report?.npm.state === "available" && report?.nilo.version !== report.requiredNiloVersion) a.append(button("Instalar Nilo", async () => { say("Si aceptas, se instalará Nilo; espera a que termine."); const installed = await api.installCli(); if (installed) { await check(); say(`Nilo ${installed.version} instalado y comprobado.`); } else say("Instalación cancelada."); }));
+    if (linux && showNodeSteps) {
+      paragraph("En Linux, instala Node.js con nvm, el gestor que propone nodejs.org. Abre una terminal y ejecuta:");
+      paragraph(NVM_INSTALL, "path");
+      paragraph("Cierra esa terminal, abre otra y ejecuta:");
+      paragraph("nvm install --lts", "path");
+      actions().append(button("Copiar órdenes", async () => { await api.copyText(`${NVM_INSTALL}\nnvm install --lts`); say("Órdenes copiadas."); }), button("Ver la guía de nvm", () => api.source("nvm")));
+      paragraph("No uses «sudo apt install nodejs»: en muchas versiones de Ubuntu instala una versión anterior a la que necesita Nilo. Cuando termines, pulsa «Comprobar de nuevo».", "notice");
+    } else paragraph("Instalar Node.js incluye npm. La descarga y la instalación las confirmas tú. Cuando termines, pulsa «Comprobar de nuevo».", "notice");
+  } else if (step === 2) {
+    paragraph("Elige el agente que usarás. Instalarlo no significa que tu cuenta esté conectada ni que tenga acceso disponible.");
+    const select = document.createElement("select"); select.setAttribute("aria-label", "Agente");
+    for (const { id, label } of report?.providers ?? []) { const o = document.createElement("option"); o.value = id; o.textContent = label; o.selected = id === provider; select.append(o); }
+    select.onchange = () => { provider = select.value; render(); }; content.append(select);
+    const label = providerLabel(); const found = report?.[provider];
+    if (found) content.append(row(label, found.state !== "available" ? `No encontramos ${label}. Instálalo con el botón de abajo y pulsa «Comprobar de nuevo» si hace falta.`
+      : found.session === "credentials-present" ? "Instalado, con una sesión iniciada. El acceso y el saldo de tu cuenta no se pueden comprobar desde aquí."
+      : "Instalado. No pudimos comprobar si has iniciado sesión: si al abrirlo te lo pide, entra con tu cuenta.", found.state, found.version));
+    const a = actions();
+    if (found && found.state !== "available" && report?.npm.state === "available") a.append(button(`Instalar ${label}`, async () => {
+      say(`Si aceptas, se instalará ${label}; espera a que termine.`);
+      const installed = await api.installAgent(provider);
+      if (installed) { await check(); say(`${label} instalado. Iniciarás sesión cuando lo abras al final.`); } else say("Instalación cancelada.");
+    }));
+    a.append(button("Comprobar de nuevo", check), button("Abrir guía oficial", () => api.source(provider)));
+    paragraph(`Puedes instalar ${label} desde aquí o con su guía oficial. Al abrirlo por primera vez te pedirá iniciar sesión con tu cuenta. El proveedor puede pedirte aprobaciones y cobrar por su uso.`, "notice");
+  } else if (step === 3) {
+    paragraph("Selecciona una carpeta existente. Hasta que confirmes el plan, Nilo no modificará tu proyecto.");
+    const path = paragraph(project || "Aún no has elegido una carpeta.", "path"); path.setAttribute("aria-label", "Carpeta elegida");
+    actions().append(button("Elegir carpeta", async () => { const chosen = await api.chooseProject(); if (chosen) { project = chosen; preview = null; render(); } }),
+      button("Guía para actualizar", () => api.source("upgrade")));
+    const label = document.createElement("label"); label.textContent = "Control de versiones ";
+    const select = document.createElement("select"); for (const [value, text] of [["auto", "Elegir según el proyecto"], ["none", "Instantáneas de Nilo (sin Git)"]]) { const o = document.createElement("option"); o.value = value; o.textContent = text; o.selected = scm === value; select.append(o); } select.onchange = () => { scm = select.value; preview = null; }; label.append(select); content.append(label);
+  } else if (step === 4 && preview) {
+    paragraph(`Carpeta: ${preview.root}`, "path");
+    paragraph(preview.scm === "git" ? "Se usará el repositorio Git de esta carpeta." : "Se usarán instantáneas de Nilo sin Git.");
+    paragraph(preview.operation === "upgrade" ? "Revisa los cambios de la actualización. Nilo guarda copias de los archivos migrados; la integración de agentes queda fuera de esa copia." : "Revisa lo que se creará, conservará o actualizará. Las instrucciones existentes se preservan.");
+    if (preview.operation === "upgrade") paragraph("La actualización también puede registrar la identidad de este equipo fuera del proyecto.", "notice");
+    const list = document.createElement("ul"); list.className = "plan";
+    const names = { create: "Crear", preserve: "Conservar", replace: "Actualizar", update: "Actualizar", delete: "Eliminar", noop: "Sin cambios", merge: "Combinar" };
+    for (const action of preview.actions) { const li = document.createElement("li"); li.textContent = `${names[action.action] ?? action.action}: ${action.path}`; list.append(li); } content.append(list);
+    paragraph("Nilo configurará hooks y permisos para sus propios comandos en Claude y Codex, y guardará los ajustes anteriores que sustituya. En Codex tendrás que confiar en el proyecto y aprobar sus hooks; el agente puede pedirte otras aprobaciones.", "notice");
+    const details = document.createElement("details"); const summary = document.createElement("summary"); summary.textContent = "Ver archivos de integración"; details.append(summary);
+    const integration = document.createElement("ul"); integration.className = "plan"; for (const path of preview.integrationFiles) { const li = document.createElement("li"); li.textContent = path; integration.append(li); } details.append(integration); content.append(details);
+  } else if (step === 5) {
+    const label = providerLabel(); const upgrade = preview?.operation === "upgrade";
+    paragraph(upgrade ? `El proyecto está actualizado. Puedes seguir trabajando con ${label} como siempre.` : `El proyecto está preparado. Abre ${label} para empezar: se abrirá en la carpeta del proyecto con esta primera petición ya enviada.`);
+    paragraph(project, "path");
+    if (!upgrade) {
+      paragraph(report?.firstRequest ?? "", "notice");
+      actions().append(button(`Abrir ${label} con la primera petición`, async () => {
+        const opened = await api.launchAgent(provider);
+        say(opened ? `Se abrió una ventana con ${label}. Si te pide iniciar sesión, confiar en la carpeta o dar permisos, revisa cada solicitud antes de aceptarla.`
+          : `No encontramos una terminal en este equipo. Copia la petición y pégala en ${label} dentro de la carpeta del proyecto.`);
+      }), button("Copiar petición", async () => { await api.copyRequest(); say("Petición copiada."); }));
+    }
+    paragraph("El panel de Nilo muestra las tareas de tu proyecto, su estado y su avance. Solo muestra información y se abre en tu navegador.");
+    actions().append(button("Ver el panel de Nilo", async () => { await api.openView(); say("El panel de Nilo se abrió en tu navegador."); }));
+    paragraph("Al finalizar se cierra el instalador y también el panel de Nilo que hayas abierto desde aquí. La ventana del agente sigue abierta.", "notice");
+  }
+  updateButtons();
+}
+async function check() { report = await api.requirements(); render(); }
+next.onclick = () => run(async () => {
+  if (step === 5) { await api.finish(); return; }
+  if (step === 0) { step = 1; render(); await check(); return; }
+  if (step === 3) { say("Revisando el proyecto y preparando el plan…"); preview = await api.preview(scm); step = 4; render(); say(); return; }
+  if (step === 4) {
+    cancel.hidden = false;
+    try { say("Aplicando los cambios…"); await api.confirm(); say(); }
+    catch (error) {
+      preview = null; step = 3; render();
+      throw new Error(`${error?.message ?? String(error)}. La preparación pudo dejar cambios parciales. Revisa el proyecto y vuelve a revisar el plan.`);
+    } finally { cancel.hidden = true; }
+    step = 5; render(); return;
+  }
+  step++; render();
+});
+back.onclick = () => run(async () => { if (step === 4) { await api.cancelPlan(); preview = null; } step--; render(); });
+cancel.onclick = async () => {
+  cancel.disabled = true;
+  try { await api.cancelCurrent(); } catch (error) { say(error?.message ?? String(error)); }
+  finally { cancel.disabled = false; }
+};
+render();

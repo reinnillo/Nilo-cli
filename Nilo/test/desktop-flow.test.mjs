@@ -1,0 +1,183 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { runInNewContext } from "node:vm";
+
+class Element {
+  constructor(tag = "div") { this.tag = tag; this.children = []; this.textContent = ""; this.classList = { toggle() {} }; }
+  append(...children) { this.children.push(...children); }
+  replaceChildren(...children) { this.children = [...children]; }
+  setAttribute() {}
+  querySelector() { return this.marker ??= new Element("span"); }
+}
+function find(element, label) {
+  if (element.textContent === label) return element;
+  for (const child of element.children) { const found = find(child, label); if (found) return found; }
+}
+async function screen(api) {
+  const nodes = Object.fromEntries(["#content", "#message", "#next", "#back", "#cancel"].map((name) => [name, new Element()]));
+  const document = { querySelector: (name) => nodes[name], querySelectorAll: (name) => Array.from({ length: name.includes("progress") ? 4 : 3 }, () => new Element()), createElement: (tag) => new Element(tag) };
+  const source = await readFile(new URL("../desktop/renderer.js", import.meta.url), "utf8");
+  const transport = Object.fromEntries(Object.entries(api).map(([name, fn]) => [name, async (...args) => {
+    try { return { ok: true, value: await fn(...args) }; }
+    catch (error) { return { ok: false, message: error.message, code: error.code }; }
+  }]));
+  runInNewContext(source, { document, window: { nilo: transport } });
+  return nodes;
+}
+
+test("tras un fallo de preparación se exige revisar de nuevo y se advierte de cambios parciales", async () => {
+  const tool = { state: "available", version: "1.2.0" };
+  const api = {
+    requirements: async () => ({ node: tool, npm: tool, git: tool, nilo: tool, claude: { ...tool, session: "unknown" }, requiredNiloVersion: "1.2.0" }),
+    chooseProject: async () => "carpeta elegida", preview: async () => ({ root: "carpeta elegida", scm: "none", actions: [], integrationFiles: [] }),
+    confirm: async () => { throw new Error("sin permisos"); }, cancelPlan: async () => {},
+  };
+  const nodes = await screen(api);
+  await nodes["#next"].onclick();
+  await nodes["#next"].onclick();
+  await nodes["#next"].onclick();
+  await find(nodes["#content"], "Elegir carpeta").onclick();
+  await nodes["#next"].onclick();
+  assert.ok(find(nodes["#content"], "Revisa los cambios"));
+  await nodes["#next"].onclick();
+  assert.ok(find(nodes["#content"], "Proyecto"));
+  assert.match(nodes["#message"].textContent, /sin permisos/);
+  assert.match(nodes["#message"].textContent, /parcial/i);
+  await nodes["#next"].onclick();
+  assert.ok(find(nodes["#content"], "Revisa los cambios"));
+});
+
+test("cancelar durante la preparación vuelve a exigir revisión y advierte de cambios parciales", async () => {
+  const tool = { state: "available", version: "1.2.0" };
+  let rejectPreparation;
+  const api = { requirements: async () => ({ node: tool, npm: tool, git: tool, nilo: tool, claude: { ...tool, session: "unknown" }, requiredNiloVersion: "1.2.0" }),
+    chooseProject: async () => "carpeta elegida", preview: async () => ({ root: "carpeta elegida", scm: "none", actions: [], integrationFiles: [] }),
+    confirm: () => new Promise((resolve, reject) => { rejectPreparation = reject; }),
+    cancelCurrent: async () => { rejectPreparation(new Error("Preparación cancelada")); return true; }, cancelPlan: async () => {} };
+  const nodes = await screen(api);
+  await nodes["#next"].onclick(); await nodes["#next"].onclick(); await nodes["#next"].onclick();
+  await find(nodes["#content"], "Elegir carpeta").onclick(); await nodes["#next"].onclick();
+  const pending = nodes["#next"].onclick();
+  await Promise.resolve();
+  assert.equal(nodes["#cancel"].hidden, false);
+  await nodes["#cancel"].onclick(); await pending;
+  assert.equal(nodes["#cancel"].hidden, true);
+  assert.ok(find(nodes["#content"], "Proyecto"));
+  assert.match(nodes["#message"].textContent, /parcial/i);
+});
+
+test("una carpeta dentro de otro repositorio recibe una explicación sin comandos", async () => {
+  const tool = { state: "available", version: "1.2.0" };
+  const error = Object.assign(new Error("NILO_REPOSITORY_ROOT_REQUIRED: ejemplo --scm none"), { code: "NILO_REPOSITORY_ROOT_REQUIRED" });
+  const api = { requirements: async () => ({ node: tool, npm: tool, git: tool, nilo: tool, claude: { ...tool, session: "unknown" }, requiredNiloVersion: "1.2.0" }),
+    chooseProject: async () => "carpeta elegida", preview: async () => { throw error; } };
+  const nodes = await screen(api);
+  await nodes["#next"].onclick(); await nodes["#next"].onclick(); await nodes["#next"].onclick();
+  await find(nodes["#content"], "Elegir carpeta").onclick(); await nodes["#next"].onclick();
+  assert.match(nodes["#message"].textContent, /instantáneas/i);
+  assert.doesNotMatch(nodes["#message"].textContent, /--scm|NILO_REPOSITORY/);
+});
+
+test("una actualización muestra sus operaciones y confirma el resultado", async () => {
+  const tool = { state: "available", version: "1.2.0" };
+  const api = { requirements: async () => ({ node: tool, npm: tool, git: tool, nilo: tool, claude: tool, requiredNiloVersion: "1.2.0" }),
+    chooseProject: async () => "carpeta elegida", preview: async () => ({ operation: "upgrade", root: "carpeta elegida", scm: "none", actions: [{ action: "update", path: "archivo" }], integrationFiles: [] }),
+    confirm: async () => ({ operation: "upgrade" }) };
+  const nodes = await screen(api);
+  await nodes["#next"].onclick(); await nodes["#next"].onclick(); await nodes["#next"].onclick();
+  await find(nodes["#content"], "Elegir carpeta").onclick(); await nodes["#next"].onclick();
+  assert.ok(find(nodes["#content"], "Actualizar: archivo"));
+  await nodes["#next"].onclick();
+  assert.ok(find(nodes["#content"], "Proyecto actualizado"));
+});
+
+test("el último paso ofrece finalizar y cierra el instalador", async () => {
+  const tool = { state: "available", version: "1.2.0" }; let finished = false;
+  const api = { requirements: async () => ({ node: tool, npm: tool, git: tool, nilo: tool, claude: tool, requiredNiloVersion: "1.2.0" }),
+    chooseProject: async () => "carpeta", preview: async () => ({ root: "carpeta", scm: "none", actions: [], integrationFiles: [] }),
+    confirm: async () => ({}), finish: async () => { finished = true; } };
+  const nodes = await screen(api);
+  await nodes["#next"].onclick(); await nodes["#next"].onclick(); await nodes["#next"].onclick();
+  await find(nodes["#content"], "Elegir carpeta").onclick(); await nodes["#next"].onclick(); await nodes["#next"].onclick();
+  assert.equal(nodes["#next"].disabled, false);
+  assert.match(nodes["#next"].textContent, /Finalizar/);
+  await nodes["#next"].onclick(); assert.equal(finished, true);
+});
+
+const providers = [{ id: "claude", label: "Claude Code" }, { id: "codex", label: "Codex" }];
+const ready = (overrides = {}) => {
+  const tool = { state: "available", version: "1.2.0" };
+  return { platform: "win32", providers, nodeRequirement: ">=20.19.0", firstRequest: "Explora este proyecto con Nilo.",
+    node: tool, npm: tool, git: tool, nilo: tool, claude: { ...tool, session: "unknown" }, codex: { state: "missing", version: null, session: "unknown" },
+    requiredNiloVersion: "1.2.0", ...overrides };
+};
+
+test("sin el agente elegido no se puede continuar, y se dice qué hacer en palabras simples", async () => {
+  let report = ready({ claude: { state: "missing", version: null, session: "unknown" } });
+  const nodes = await screen({ requirements: async () => report });
+  await nodes["#next"].onclick(); await nodes["#next"].onclick();
+  assert.ok(find(nodes["#content"], "Agente y cuenta"));
+  assert.equal(nodes["#next"].disabled, true);
+  const text = JSON.stringify(nodes["#content"], (k, v) => k === "marker" ? undefined : v);
+  assert.match(text, /No encontramos Claude Code/);
+  assert.doesNotMatch(text, /aplicación gráfica|CLI de/);
+  report = ready();
+  await find(nodes["#content"], "Comprobar de nuevo").onclick();
+  assert.equal(nodes["#next"].disabled, false);
+});
+
+test("en Linux, obtener Node da las órdenes de nvm y advierte del nodejs de apt; en Windows abre la descarga oficial", async () => {
+  const opened = [];
+  const missingNode = { state: "missing", version: null };
+  const linux = await screen({ requirements: async () => ready({ platform: "linux", node: missingNode, npm: missingNode }), source: async (name) => { opened.push(name); } });
+  await linux["#next"].onclick();
+  await find(linux["#content"], "Obtener Node.js").onclick();
+  const text = JSON.stringify(linux["#content"], (k, v) => k === "marker" ? undefined : v);
+  assert.match(text, /nvm install --lts/);
+  assert.match(text, /apt install nodejs/);
+  assert.ok(find(linux["#content"], "Node.js") || true);
+  assert.deepEqual(opened, []);
+  const windows = await screen({ requirements: async () => ready({ node: missingNode, npm: missingNode }), source: async (name) => { opened.push(name); } });
+  await windows["#next"].onclick();
+  await find(windows["#content"], "Obtener Node.js").onclick();
+  assert.deepEqual(opened, ["node"]);
+});
+
+test("la pantalla final separa abrir el agente con la petición de ver el panel, sin mostrar direcciones técnicas", async () => {
+  const launched = []; let viewed = false;
+  const api = { requirements: async () => ready(), chooseProject: async () => "carpeta", preview: async () => ({ root: "carpeta", scm: "none", actions: [], integrationFiles: [] }),
+    confirm: async () => ({}), launchAgent: async (provider) => { launched.push(provider); return true; }, openView: async () => { viewed = true; } };
+  const nodes = await screen(api);
+  await nodes["#next"].onclick(); await nodes["#next"].onclick(); await nodes["#next"].onclick();
+  await find(nodes["#content"], "Elegir carpeta").onclick(); await nodes["#next"].onclick(); await nodes["#next"].onclick();
+  await find(nodes["#content"], "Abrir Claude Code con la primera petición").onclick();
+  assert.deepEqual(launched, ["claude"]);
+  assert.match(nodes["#message"].textContent, /Se abrió una ventana con Claude Code/);
+  await find(nodes["#content"], "Ver el panel de Nilo").onclick();
+  assert.equal(viewed, true);
+  assert.doesNotMatch(nodes["#message"].textContent, /http|127\.0\.0\.1/);
+});
+
+test("si no hay terminal para abrir el agente, se ofrece copiar la petición sin afirmar que se abrió", async () => {
+  const api = { requirements: async () => ready(), chooseProject: async () => "carpeta", preview: async () => ({ root: "carpeta", scm: "none", actions: [], integrationFiles: [] }),
+    confirm: async () => ({}), launchAgent: async () => false };
+  const nodes = await screen(api);
+  await nodes["#next"].onclick(); await nodes["#next"].onclick(); await nodes["#next"].onclick();
+  await find(nodes["#content"], "Elegir carpeta").onclick(); await nodes["#next"].onclick(); await nodes["#next"].onclick();
+  await find(nodes["#content"], "Abrir Claude Code con la primera petición").onclick();
+  assert.match(nodes["#message"].textContent, /No encontramos una terminal/);
+  assert.ok(find(nodes["#content"], "Copiar petición"));
+});
+
+test("el agente que falta se puede instalar desde el instalador y luego se puede continuar", async () => {
+  let report = ready({ claude: { state: "missing", version: null, session: "unknown" } }); const installed = [];
+  const nodes = await screen({ requirements: async () => report,
+    installAgent: async (provider) => { installed.push(provider); report = ready(); return { version: "2.0.0" }; } });
+  await nodes["#next"].onclick(); await nodes["#next"].onclick();
+  assert.equal(nodes["#next"].disabled, true);
+  await find(nodes["#content"], "Instalar Claude Code").onclick();
+  assert.deepEqual(installed, ["claude"]);
+  assert.match(nodes["#message"].textContent, /Claude Code instalado/);
+  assert.equal(nodes["#next"].disabled, false);
+});

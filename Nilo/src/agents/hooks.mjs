@@ -8,7 +8,7 @@ import { mergeGitignore } from "#core/files";
 import { VERSION } from "#core/version";
 import { CODEX_SETTINGS, codexSettingValues, codexWrites, hasNiloSettings, withCodexSettings } from "#agents/codex-config";
 import { DELEGATE_ROLE_IDS, EXTERNAL_ENV, RETIRED_ROLE_IDS, ROLE_AGENT_ENV, providerRoleProfile } from "#agents/roles";
-import { nativeProfilesPlan, removeNativeProfiles, syncNativeProfiles } from "#agents/native-profiles";
+import { nativeProfilePath, nativeProfilesPlan, removeNativeProfiles, syncNativeProfiles } from "#agents/native-profiles";
 import { MEMORY_DIRECTORY, MEMORY_INDEX } from "#knowledge/memory";
 import { projectModelProfile } from "#agents/model-profile";
 import { REMOTE_SHELL_DENY } from "#autonomy/machine";
@@ -451,6 +451,19 @@ function integrationPaths(root) {
     codexHooks: join(root, ".codex", "hooks.json"), codexConfig: join(root, ".codex", "config.toml"),
     record: join(agents, "integration.json"), previousStatusline: join(agents, "statusline-previous.json"),
     previousSession: join(agents, "session-model-previous.json") };
+}
+
+/** Ficheros que el sync consulta o puede modificar; quien revisa un plan debe incluirlos. */
+export async function agentIntegrationFiles(project) {
+  const root = await resolveProject(project);
+  const paths = integrationPaths(root);
+  const handlers = await renderHandlers(root);
+  return [...new Set([
+    paths.local, paths.shared, paths.mcp, paths.codexHooks, paths.codexConfig, paths.record,
+    paths.previousStatusline, paths.previousSession,
+    ...Object.values(handlers).map((entry) => entry.path),
+    ...DELEGATE_ROLE_IDS.map((role) => nativeProfilePath(root, role)),
+  ])];
 }
 
 /** Los hooks de Codex llevan rutas de esta máquina, como la configuración local de Claude Code. */

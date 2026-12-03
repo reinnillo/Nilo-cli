@@ -8,6 +8,17 @@ Nilo ayuda a planificar tareas, coordinar agentes y comprobar sus entregas. Pued
 
 ## Instala Nilo
 
+### Instalador gráfico
+
+En Windows, descarga el instalador de las [versiones en GitHub](https://github.com/reinnillo/Nilo-cli/releases)
+(`nilo-X.Y.Z-windows-x64.exe`). El nombre indica el sistema y la arquitectura; revisa las notas y la huella SHA-256
+de la versión para saber cómo se ha verificado. El instalador no está firmado: Windows puede avisar de que protegió
+tu equipo; pulsa «Más información» y «Ejecutar de todas formas». Para macOS y Linux, instala desde npm. El instalador te guía para comprobar las
+herramientas, elegir una carpeta y revisar los cambios antes de preparar el proyecto. La cuenta del agente y sus
+aprobaciones se gestionan con su proveedor.
+
+### Desde npm
+
 Necesitas **Node.js 20.19.0 o posterior** y npm. Para trabajar con agentes necesitas además una CLI compatible y su cuenta. Git y GitHub CLI se usan según el proyecto; `nilo init` te indica qué falta.
 
 ```sh

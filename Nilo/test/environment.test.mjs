@@ -12,6 +12,13 @@ import { ENVIRONMENT_TOOLS, inspectEnvironment } from "#install/environment";
 
 const respuestas = (tabla) => async (executable) => tabla[executable] ?? { available: false };
 
+test("Node respeta el mínimo completo declarado por el paquete", async () => {
+  for (const [version, state] of [["v20.18.9", "unsupported"], ["v20.19.0", "available"], ["v21.0.0", "available"], ["v19.99.99", "unsupported"], ["v20.19.0-rc.1", "unsupported"], [null, "unsupported"]]) {
+    const report = await inspectEnvironment({ runner: respuestas({ node: { available: true, version } }) });
+    assert.equal(report.tools.node.state, state, String(version));
+  }
+});
+
 test("el entorno dice cada herramienta que falta o no se soporta, con su uso y cómo tenerla", async () => {
   for (const [tabla, faltan] of [
     [{ node: { available: true, version: "v22.1.0" }, git: { available: true, version: "2.45.0" }, gh: { available: true, version: "2.60.0" } }, []],

@@ -1,4 +1,9 @@
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+
+export const NODE_REQUIREMENT = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).engines.node;
+const minimumNode = /^>=(\d+)\.(\d+)\.(\d+)$/.exec(NODE_REQUIREMENT)?.slice(1).map(Number);
+if (!minimumNode) throw new Error(`Requisito de Node no compatible: ${NODE_REQUIREMENT}`);
 
 /**
  * Lo que el entorno trae y le falta a Nilo (R10, 13.0.0). Hasta 12.x lo
@@ -11,8 +16,8 @@ import { spawn } from "node:child_process";
  */
 
 const TOOLS = Object.freeze({
-  node: { command: ["node", ["--version"]], why: "ejecuta Nilo (Node 20 o posterior)",
-    remedy: "instala Node.js 20 o posterior (https://nodejs.org) y vuelve a abrir la terminal" },
+  node: { command: ["node", ["--version"]], why: `ejecuta Nilo (Node ${NODE_REQUIREMENT})`,
+    remedy: `instala Node.js ${NODE_REQUIREMENT} (https://nodejs.org) y vuelve a abrir la terminal` },
   git: { command: ["git", ["--version"]], why: "versiona el proyecto y deja un commit por unit (sin git, Nilo usa instantáneas propias)",
     remedy: "instala git (https://git-scm.com) o instala con --scm none" },
   gh: { command: ["gh", ["--version"]], why: "abre los informes de harness:feedback y da la credencial de git:identity:apply",
@@ -34,13 +39,17 @@ export function fixedCommandRunner(executable, args, { platform = process.platfo
     let stdout = "";
     child.stdout?.on("data", (chunk) => { if (stdout.length < 128) stdout += String(chunk).slice(0, 128 - stdout.length); });
     child.once("error", () => resolveRun({ available: false }));
-    child.once("exit", (code) => resolveRun({ available: code === 0, version: /v?\d+(?:\.\d+){0,2}/.exec(stdout.trim())?.[0] ?? null }));
+    child.once("close", (code) => resolveRun({ available: code === 0, version: /v?\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?/.exec(stdout.trim())?.[0] ?? null }));
   });
 }
 
 function nodeSupported(version) {
-  const major = /^v?(\d+)/.exec(version ?? "")?.[1];
-  return major !== undefined && Number(major) >= 20;
+  const parts = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(version ?? "")?.slice(1).map(Number);
+  if (!parts) return false;
+  for (let i = 0; i < minimumNode.length; i++) {
+    if (parts[i] !== minimumNode[i]) return parts[i] > minimumNode[i];
+  }
+  return true;
 }
 
 /**

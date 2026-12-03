@@ -20,6 +20,8 @@
     "README.md"
   ],
   "scripts": {
+    "desktop": "electron desktop/main.mjs",
+    "desktop:package": "electron-builder --publish never",
     "test": "node --test --test-concurrency=4",
     "check": "node --test --test-concurrency=4 && node ./bin/nilo.mjs --help",
     "verify:package": "node ./src/validation/package-verify.mjs",
@@ -38,5 +40,36 @@
   "dependencies": {
     "gsap": "3.15.1",
     "three": "0.187.0"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.nilo.instalador",
+    "productName": "Nilo Instalador",
+    "asarUnpack": [
+      "desktop/worker.mjs"
+    ],
+    "extraMetadata": {
+      "main": "desktop/main.mjs"
+    },
+    "directories": {
+      "output": "../artifacts/desktop"
+    },
+    "files": [
+      "desktop/**/*",
+      "src/**/*",
+      "templates/**/*",
+      "assets/**/*",
+      "bin/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "artifactName": "nilo-${version}-windows-${arch}.${ext}"
+    }
   }
 }
