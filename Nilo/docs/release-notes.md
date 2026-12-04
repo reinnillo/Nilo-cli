@@ -6,8 +6,10 @@ Nilo se instala sin terminal en Windows con un instalador gráfico. La autonomí
 autorizas, a tu lado y sin horario. Aceptar y auditar un bloque ya no se pierde si el comando tarda.
 
 - **Instalador gráfico para Windows.** Un instalador descargable desde las versiones de GitHub comprueba los
-  requisitos, guía la obtención de Node.js, instala Nilo y el CLI de Claude Code o de Codex tras confirmarlo,
-  prepara la carpeta que eliges enseñando antes lo que va a cambiar y abre el agente con la primera exploración.
+  requisitos, guía la obtención de Node.js, instala Nilo tras confirmarlo y prepara la carpeta que eliges enseñando
+  antes lo que va a cambiar. Por defecto te lleva a la app de Claude, sin terminal: en su sección «Code» eliges la
+  carpeta y pegas la primera petición, y Nilo actúa allí como en la terminal. Si prefieres la terminal, instala el CLI
+  de Claude Code o de Codex y lo abre en la carpeta con la primera exploración ya enviada.
   Verificado en Windows x64. **No está firmado**: Windows puede avisar con SmartScreen («Más información» →
   «Ejecutar de todas formas»). Linux y macOS no tienen instalador en esta versión; siguen con npm.
 - **Autonomía por initiatives.** `nilo autonomy:on --initiatives ID[,ID...]` autoriza una lista ordenada; la
