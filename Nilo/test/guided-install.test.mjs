@@ -260,7 +260,7 @@ test("después de un fallo parcial, el nuevo plan conserva lo que ya quedó escr
 });
 
 test("instala el paquete oficial de cada agente con sus scripts, y sólo esos paquetes", async () => {
-  for (const provider of Object.values(AGENT_PROVIDERS)) {
+  for (const provider of Object.values(AGENT_PROVIDERS).filter(({ kind }) => kind === "cli")) {
     const calls = [];
     const result = await installAgentCli(provider.id, { runInstall: async (source) => { calls.push(source); }, runner: async (command) => ({ available: command === provider.command, version: "9.9.9" }) });
     assert.deepEqual(calls, [{ kind: "agent", spec: provider.npmPackage }]);
@@ -274,17 +274,33 @@ test("instala el paquete oficial de cada agente con sus scripts, y sólo esos pa
     assert.throws(() => npmInstallCommand({ kind: "agent", spec }, { platform: "linux" }), { code: "NILO_INSTALLER_PACKAGE_INVALID" });
   }
   await assert.rejects(installAgentCli("otro"), { code: "NILO_AGENT_PROVIDER_UNKNOWN" });
+  await assert.rejects(installAgentCli("claudeApp"), { code: "NILO_AGENT_PROVIDER_KIND" }, "una app no se instala con npm");
   await assert.rejects(installAgentCli("codex", { runInstall: async () => {}, runner: async () => ({ available: false }) }), /Comprobar de nuevo/);
 });
 
 test("los requisitos comprueban cada agente con el comando de su definición", async () => {
   const asked = [];
   const report = await inspectGuidedRequirements({ platform: "linux", runner: async (command) => { asked.push(command); return { available: false }; }, sessionProbe: async () => "unknown" });
-  for (const provider of Object.values(AGENT_PROVIDERS)) {
+  for (const provider of Object.values(AGENT_PROVIDERS).filter(({ kind }) => kind === "cli")) {
     assert.ok(asked.includes(provider.command));
     assert.equal(report[provider.id].state, "missing");
   }
-  assert.deepEqual(report.providers.map(({ id }) => id), Object.keys(AGENT_PROVIDERS));
+  // La app de Claude es la vía sin terminal de Windows; en Linux no se ofrece.
+  assert.deepEqual(report.providers.map(({ id }) => id), ["claude", "codex"]);
+  assert.equal(report.claudeApp, undefined);
   assert.match(report.nodeRequirement, /^>=\d+\.\d+\.\d+$/);
   assert.equal(report.platform, "linux");
+});
+
+// Quien no programa trabaja desde la app del modelo (1.3.0): en Windows es la primera opción, se detecta por el
+// esquema de enlaces que registra y su sesión no se afirma, porque no se puede comprobar desde fuera.
+test("en Windows la app de Claude es el primer agente, se detecta por su esquema y su sesión no se afirma", async () => {
+  const probed = [];
+  const appProbe = async (protocol) => { probed.push(protocol); return true; };
+  const report = await inspectGuidedRequirements({ platform: "win32", runner: async () => ({ available: false }), sessionProbe: async () => "unknown", appProbe });
+  assert.deepEqual(report.providers.map(({ id, kind }) => [id, kind]), [["claudeApp", "app"], ["claude", "cli"], ["codex", "cli"]]);
+  assert.deepEqual(probed, ["claude"]);
+  assert.deepEqual(report.claudeApp, { state: "available", version: null, session: "unverifiable" });
+  const missing = await inspectGuidedRequirements({ platform: "win32", runner: async () => ({ available: false }), sessionProbe: async () => "unknown", appProbe: async () => false });
+  assert.equal(missing.claudeApp.state, "missing");
 });

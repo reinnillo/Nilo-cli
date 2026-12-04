@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { delimiter, join } from "node:path";
-import { FIRST_REQUEST, agentProvider } from "../src/install/agent-providers.mjs";
+import { FIRST_REQUEST, providerOfKind } from "../src/install/agent-providers.mjs";
 
 // Terminales de Linux, en orden, con cómo se les pasa la orden que ejecutan.
 const LINUX_TERMINALS = Object.freeze([
@@ -26,7 +26,7 @@ function onPath(name, path) {
  */
 export function agentLaunchCommand({ provider, project, platform = process.platform, path = process.env.PATH ?? "",
   comSpec = process.env.ComSpec, exists = onPath } = {}) {
-  const { command } = agentProvider(provider);
+  const { command } = providerOfKind(provider, "cli");
   if (typeof project !== "string" || !project) throw new Error("Primero prepara el proyecto");
   const options = { cwd: project, detached: true, stdio: "ignore", windowsHide: false };
   if (platform === "win32") {

@@ -4,7 +4,7 @@ import { agentLaunchCommand, launchAgent } from "../desktop/agent-launch.mjs";
 import { AGENT_PROVIDERS, FIRST_REQUEST } from "#install/agent-providers";
 
 test("en Windows abre una consola propia en la carpeta, con el CLI del proveedor y la petición como argumentos", () => {
-  for (const { id, command } of Object.values(AGENT_PROVIDERS)) {
+  for (const { id, command } of Object.values(AGENT_PROVIDERS).filter(({ kind }) => kind === "cli")) {
     const launch = agentLaunchCommand({ provider: id, project: "C:\\Mis proyectos\\Tienda & Co", platform: "win32", comSpec: "C:\\Windows\\cmd.exe" });
     assert.equal(launch.command, "C:\\Windows\\cmd.exe");
     assert.deepEqual(launch.args, ["/d", "/k", command, FIRST_REQUEST]);
@@ -35,9 +35,12 @@ test("un proveedor desconocido o un proyecto sin preparar no abren nada", async 
 });
 
 test("cada proveedor guía a la instalación oficial del mismo CLI que se comprueba", () => {
-  for (const provider of Object.values(AGENT_PROVIDERS)) {
+  for (const provider of Object.values(AGENT_PROVIDERS).filter(({ kind }) => kind === "cli")) {
     assert.match(provider.guide, /^https:\/\//);
     assert.doesNotMatch(provider.guide, /desktop|\/app\b/, `${provider.id} no debe llevar a una aplicación de escritorio`);
     assert.ok(provider.command && provider.sessionArgs.length);
   }
+  // La app de Claude (1.3.0): su guía es su descarga oficial, y no se abre como un CLI en una consola.
+  assert.equal(AGENT_PROVIDERS.claudeApp.guide, "https://claude.ai/download");
+  assert.throws(() => agentLaunchCommand({ provider: "claudeApp", project: "C:\p", platform: "win32" }), { code: "NILO_AGENT_PROVIDER_KIND" });
 });

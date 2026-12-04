@@ -185,3 +185,41 @@ test("el agente que falta se puede instalar desde el instalador y luego se puede
   assert.match(nodes["#message"].textContent, /Claude Code instalado/);
   assert.equal(nodes["#next"].disabled, false);
 });
+
+// Quien no programa trabaja desde la app del modelo (1.3.0): en Windows la app de Claude es la opción por
+// defecto, no exige el CLI, y la pantalla final guía los pasos en la app en lugar de abrir una consola.
+test("en Windows la app de Claude es la vía por defecto: exige la app, no el CLI, y la pantalla final guía sus pasos", async () => {
+  const tool = { state: "available", version: "1.3.0" };
+  let appInstalled = false; const opened = []; const copied = []; let launched = false;
+  const api = {
+    requirements: async () => ({ platform: "win32", node: tool, npm: tool, git: tool, nilo: tool, requiredNiloVersion: "1.3.0", firstRequest: "Explora este proyecto con Nilo.",
+      providers: [{ id: "claudeApp", label: "App de Claude", kind: "app" }, { id: "claude", label: "Claude Code (terminal)", kind: "cli" }],
+      claudeApp: { state: appInstalled ? "available" : "missing", version: null, session: "unverifiable" }, claude: { state: "missing", version: null, session: "unknown" } }),
+    source: async (name) => { opened.push(name); }, chooseProject: async () => "C:\Proyectos\tienda",
+    preview: async () => ({ root: "C:\Proyectos\tienda", scm: "none", actions: [], integrationFiles: [] }), confirm: async () => ({}),
+    openApp: async (id) => { opened.push(`app:${id}`); return true; }, copyText: async (text) => { copied.push(text); }, copyRequest: async () => { copied.push("petición"); },
+    launchAgent: async () => { launched = true; return true; },
+  };
+  const nodes = await screen(api);
+  await nodes["#next"].onclick(); await nodes["#next"].onclick();
+  const text = () => JSON.stringify(nodes["#content"], (k, v) => k === "marker" ? undefined : v);
+  assert.match(text(), /No encontramos la app de Claude/);
+  assert.equal(nodes["#next"].disabled, true, "sin la app no se continúa");
+  assert.equal(find(nodes["#content"], "Instalar App de Claude"), undefined, "la app no se instala con npm");
+  await find(nodes["#content"], "Descargar la app de Claude").onclick();
+  assert.deepEqual(opened, ["claudeApp"]);
+  appInstalled = true;
+  await find(nodes["#content"], "Comprobar de nuevo").onclick();
+  assert.equal(nodes["#next"].disabled, false, "con la app instalada se continúa aunque no haya CLI");
+  assert.match(text(), /no se puede comprobar/);
+  await nodes["#next"].onclick();
+  await find(nodes["#content"], "Elegir carpeta").onclick(); await nodes["#next"].onclick(); await nodes["#next"].onclick();
+  assert.match(text(), /sección «Code»/);
+  assert.equal(find(nodes["#content"], "Abrir App de Claude con la primera petición"), undefined, "no promete abrirla en la carpeta");
+  await find(nodes["#content"], "Abrir la app de Claude").onclick();
+  await find(nodes["#content"], "Copiar la ruta de la carpeta").onclick();
+  await find(nodes["#content"], "Copiar petición").onclick();
+  assert.deepEqual(opened, ["claudeApp", "app:claudeApp"]);
+  assert.deepEqual(copied, ["C:\Proyectos\tienda", "petición"]);
+  assert.equal(launched, false);
+});

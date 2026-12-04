@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { guidedCliSource, inspectGuidedRequirements, installAgentCli, installGuidedCli } from "../src/install/guided.mjs";
-import { AGENT_PROVIDERS, FIRST_REQUEST, agentProvider } from "../src/install/agent-providers.mjs";
+import { AGENT_PROVIDERS, FIRST_REQUEST, providerOfKind } from "../src/install/agent-providers.mjs";
 import { VERSION } from "../src/core/version.mjs";
 import { startViewServer } from "../src/view/server.mjs";
 import { createInstallWorker, globalNiloRoot } from "./worker-client.mjs";
@@ -64,7 +64,7 @@ function registerActions(window) {
     finally { installingCli = false; }
   });
   handle("install-agent", async (id) => {
-    const { label } = agentProvider(id);
+    const { label } = providerOfKind(id, "cli");
     const answer = await dialog.showMessageBox(window, { type: "question", buttons: ["Cancelar", `Instalar ${label}`], defaultId: 0, cancelId: 0,
       title: `Instalar ${label}`, message: `¿Instalar ${label} en este equipo?`,
       detail: `${label} se descargará de su fuente oficial. Después tendrás que iniciar sesión con tu cuenta; su uso puede tener costes o límites. Necesita conexión a internet y puede tardar unos minutos.` });
@@ -110,6 +110,12 @@ function registerActions(window) {
   handle("copy-text", (text) => {
     if (typeof text !== "string" || text.length > 2000) throw new Error("Texto no admitido");
     clipboard.writeText(text);
+  });
+  // Una app de escritorio se abre por su esquema de enlaces; la carpeta y la petición las elige el usuario en ella.
+  handle("open-app", async (id) => {
+    if (!installedProject) throw new Error("Primero prepara el proyecto");
+    await shell.openExternal(`${providerOfKind(id, "app").protocol}://`);
+    return true;
   });
   handle("launch-agent", async (provider) => {
     if (!installedProject) throw new Error("Primero prepara el proyecto");

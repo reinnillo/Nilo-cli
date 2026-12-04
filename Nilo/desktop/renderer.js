@@ -8,9 +8,11 @@ const api = Object.fromEntries(Object.entries(window.nilo).map(([name, fn]) => [
   if (!result.ok) throw Object.assign(new Error(result.message), { code: result.code });
   return result.value;
 }]));
-let step = 0, report = null, provider = "claude", project = null, preview = null, scm = "auto", busy = false, showNodeSteps = false;
+let step = 0, report = null, provider = "claude", providerChosen = false, project = null, preview = null, scm = "auto", busy = false, showNodeSteps = false;
 const NVM_INSTALL = "wget -qO- https://raw.githubusercontent.com/nvm-sh/nvm/v0.41.0/install.sh | bash";
 const providerLabel = () => report?.providers?.find(({ id }) => id === provider)?.label ?? provider;
+// Una app de escritorio trae su agente y su cuenta; un CLI se instala aquí y se abre en una consola.
+const isApp = () => report?.providers?.find(({ id }) => id === provider)?.kind === "app";
 const labels = ["Bienvenida", "Requisitos", "Agente y cuenta", "Proyecto", "Revisa los cambios", "Primera exploración"];
 const groupFor = [0, 1, 1, 2, 2, 3];
 const say = (text = "") => { message.textContent = text; };
@@ -78,8 +80,14 @@ function render() {
     paragraph("Elige el agente que usarás. Instalarlo no significa que tu cuenta esté conectada ni que tenga acceso disponible.");
     const select = document.createElement("select"); select.setAttribute("aria-label", "Agente");
     for (const { id, label } of report?.providers ?? []) { const o = document.createElement("option"); o.value = id; o.textContent = label; o.selected = id === provider; select.append(o); }
-    select.onchange = () => { provider = select.value; render(); }; content.append(select);
+    select.onchange = () => { provider = select.value; providerChosen = true; render(); }; content.append(select);
     const label = providerLabel(); const found = report?.[provider];
+    if (isApp()) {
+      if (found) content.append(row(label, found.state !== "available" ? "No encontramos la app de Claude en este equipo. Descárgala con el botón de abajo, instálala y pulsa «Comprobar de nuevo»."
+        : "Instalada. Al abrirla te pedirá iniciar sesión con tu cuenta de Claude; desde aquí no se puede comprobar.", found.state, found.version));
+      actions().append(button("Descargar la app de Claude", () => api.source(provider)), button("Comprobar de nuevo", check));
+      paragraph("La app de Claude trae dentro todo lo necesario para trabajar con Nilo: no necesitas la terminal. Si prefieres trabajar en la terminal, elige «Claude Code (terminal)» en la lista. Tu cuenta puede tener costes o límites de uso.", "notice");
+    } else {
     if (found) content.append(row(label, found.state !== "available" ? `No encontramos ${label}. Instálalo con el botón de abajo y pulsa «Comprobar de nuevo» si hace falta.`
       : found.session === "credentials-present" ? "Instalado, con una sesión iniciada. El acceso y el saldo de tu cuenta no se pueden comprobar desde aquí."
       : "Instalado. No pudimos comprobar si has iniciado sesión: si al abrirlo te lo pide, entra con tu cuenta.", found.state, found.version));
@@ -91,6 +99,7 @@ function render() {
     }));
     a.append(button("Comprobar de nuevo", check), button("Abrir guía oficial", () => api.source(provider)));
     paragraph(`Puedes instalar ${label} desde aquí o con su guía oficial. Al abrirlo por primera vez te pedirá iniciar sesión con tu cuenta. El proveedor puede pedirte aprobaciones y cobrar por su uso.`, "notice");
+    }
   } else if (step === 3) {
     paragraph("Selecciona una carpeta existente. Hasta que confirmes el plan, Nilo no modificará tu proyecto.");
     const path = paragraph(project || "Aún no has elegido una carpeta.", "path"); path.setAttribute("aria-label", "Carpeta elegida");
@@ -111,9 +120,25 @@ function render() {
     const integration = document.createElement("ul"); integration.className = "plan"; for (const path of preview.integrationFiles) { const li = document.createElement("li"); li.textContent = path; integration.append(li); } details.append(integration); content.append(details);
   } else if (step === 5) {
     const label = providerLabel(); const upgrade = preview?.operation === "upgrade";
+    if (isApp() && !upgrade) {
+      paragraph("El proyecto está preparado. Para empezar, en la app de Claude:");
+      const steps = document.createElement("ol"); steps.className = "plan";
+      for (const text of ["Abre la app de Claude y entra en la sección «Code».", "Elige como carpeta la del proyecto (abajo puedes copiar su ruta).", "Pega la primera petición y envíala."]) {
+        const li = document.createElement("li"); li.textContent = text; steps.append(li);
+      }
+      content.append(steps);
+      paragraph(project, "path");
+      paragraph(report?.firstRequest ?? "", "notice");
+      actions().append(button("Abrir la app de Claude", async () => {
+        await api.openApp(provider);
+        say("Se pidió a Windows abrir la app de Claude. Si no aparece, ábrela desde el menú Inicio. Si te pide iniciar sesión o dar permisos, revisa cada solicitud antes de aceptarla.");
+      }), button("Copiar la ruta de la carpeta", async () => { await api.copyText(project); say("Ruta copiada."); }),
+      button("Copiar petición", async () => { await api.copyRequest(); say("Petición copiada."); }));
+    } else {
     paragraph(upgrade ? `El proyecto está actualizado. Puedes seguir trabajando con ${label} como siempre.` : `El proyecto está preparado. Abre ${label} para empezar: se abrirá en la carpeta del proyecto con esta primera petición ya enviada.`);
     paragraph(project, "path");
-    if (!upgrade) {
+    }
+    if (!upgrade && !isApp()) {
       paragraph(report?.firstRequest ?? "", "notice");
       actions().append(button(`Abrir ${label} con la primera petición`, async () => {
         const opened = await api.launchAgent(provider);
@@ -127,7 +152,12 @@ function render() {
   }
   updateButtons();
 }
-async function check() { report = await api.requirements(); render(); }
+async function check() {
+  report = await api.requirements();
+  // El primero de la lista es el recomendado en este sistema, mientras el usuario no elija otro.
+  if (!providerChosen || !report.providers?.some(({ id }) => id === provider)) provider = report.providers?.[0]?.id ?? provider;
+  render();
+}
 next.onclick = () => run(async () => {
   if (step === 5) { await api.finish(); return; }
   if (step === 0) { step = 1; render(); await check(); return; }

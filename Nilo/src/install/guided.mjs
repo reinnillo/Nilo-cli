@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { exists, resolveInstallTarget } from "#core/paths";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { NODE_REQUIREMENT, fixedCommandRunner, inspectEnvironment } from "#install/environment";
-import { AGENT_PROVIDERS, FIRST_REQUEST, agentProvider } from "#install/agent-providers";
+import { AGENT_PROVIDERS, FIRST_REQUEST, guidedProviders, providerOfKind } from "#install/agent-providers";
 import { RELEASE_LINE, VERSION } from "#core/version";
 import { agentIntegrationFiles } from "#agents/hooks";
 import { applyUpgradePlan, planUpgrade } from "#install/migrations";
@@ -21,7 +21,7 @@ async function guidedRunner(executable, args) {
 }
 
 async function probeSession(id) {
-  const { command, sessionArgs } = agentProvider(id);
+  const { command, sessionArgs } = providerOfKind(id, "cli");
   const attempt = (executable, commandArgs) => new Promise((resolve) => {
     const child = spawn(executable, commandArgs, { windowsHide: true, stdio: "ignore", env: process.env });
     const timer = setTimeout(() => { child.kill(); resolve("unknown"); }, 8000);
@@ -34,17 +34,38 @@ async function probeSession(id) {
   return attempt(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `${command}.cmd ${sessionArgs.join(" ")}`]);
 }
 
-export async function inspectGuidedRequirements({ runner = guidedRunner, sessionProbe = probeSession, platform = process.platform } = {}) {
+/**
+ * ¿Está instalada una app de escritorio? En Windows registra su esquema de enlaces
+ * (`HKCR\<protocolo>`, que reúne el del usuario y el del equipo). Sólo llegan aquí
+ * constantes de AGENT_PROVIDERS.
+ */
+async function probeApp(protocol, { platform = process.platform } = {}) {
+  if (platform !== "win32") return false;
+  return new Promise((resolve) => {
+    const child = spawn("reg.exe", ["query", `HKCR\\${protocol}`, "/ve"], { windowsHide: true, stdio: "ignore" });
+    const timer = setTimeout(() => { child.kill(); resolve(false); }, 8000);
+    child.once("error", () => { clearTimeout(timer); resolve(false); });
+    child.once("close", (code) => { clearTimeout(timer); resolve(code === 0); });
+  });
+}
+
+export async function inspectGuidedRequirements({ runner = guidedRunner, sessionProbe = probeSession, appProbe = probeApp, platform = process.platform } = {}) {
   const environment = await inspectEnvironment({ runner });
-  const providers = Object.values(AGENT_PROVIDERS);
-  const results = await Promise.all(["npm", "nilo", ...providers.map((provider) => provider.id)].map(async (id) => {
-    const provider = Object.hasOwn(AGENT_PROVIDERS, id) ? AGENT_PROVIDERS[id] : null;
-    const found = await runner(provider?.command ?? id, ["--version"]);
-    return [id, { state: found.available ? "available" : "missing", version: found.version ?? null,
-      ...(provider ? { session: found.available ? await sessionProbe(id) : "unknown" } : {}) }];
-  }));
+  const providers = guidedProviders(platform);
+  const tool = async (id) => {
+    const found = await runner(id, ["--version"]);
+    return [id, { state: found.available ? "available" : "missing", version: found.version ?? null }];
+  };
+  const agent = async (provider) => {
+    // Una app trae su agente y su cuenta: se detecta su instalación; su sesión no se puede comprobar desde fuera.
+    if (provider.kind === "app") return [provider.id, { state: (await appProbe(provider.protocol, { platform })) ? "available" : "missing", version: null, session: "unverifiable" }];
+    const found = await runner(provider.command, ["--version"]);
+    return [provider.id, { state: found.available ? "available" : "missing", version: found.version ?? null,
+      session: found.available ? await sessionProbe(provider.id) : "unknown" }];
+  };
+  const results = await Promise.all([tool("npm"), tool("nilo"), ...providers.map(agent)]);
   return { platform, requiredNiloVersion: VERSION, nodeRequirement: NODE_REQUIREMENT, firstRequest: FIRST_REQUEST,
-    providers: providers.map(({ id, label }) => ({ id, label })),
+    providers: providers.map(({ id, label, kind }) => ({ id, label, kind })),
     node: environment.tools.node, git: environment.tools.git, ...Object.fromEntries(results) };
 }
 
@@ -86,7 +107,7 @@ export async function guidedCliSource({ env = process.env, version = VERSION } =
 
 /** La orden de npm para una fuente ya validada; en Windows pasa por cmd con la ruta entre comillas. */
 // Lo único que la instalación guiada instala con npm: Nilo en su versión, o el paquete oficial de un agente.
-const AGENT_PACKAGES = new Set(Object.values(AGENT_PROVIDERS).map((provider) => provider.npmPackage));
+const AGENT_PACKAGES = new Set(Object.values(AGENT_PROVIDERS).flatMap((provider) => provider.npmPackage ? [provider.npmPackage] : []));
 
 export function npmInstallCommand(source, { platform = process.platform, comSpec = process.env.ComSpec } = {}) {
   const agent = source.kind === "agent" && AGENT_PACKAGES.has(source.spec);
@@ -120,7 +141,7 @@ export async function installGuidedCli({ source, env = process.env, runInstall =
 
 /** Instala el CLI oficial del agente con npm, tras la confirmación explícita, y comprueba que responde. */
 export async function installAgentCli(id, { runInstall = runNpmInstall, runner = guidedRunner } = {}) {
-  const provider = agentProvider(id);
+  const provider = providerOfKind(id, "cli");
   await runInstall({ kind: "agent", spec: provider.npmPackage });
   const found = await runner(provider.command, ["--version"]);
   if (!found.available) throw new Error(`No se pudo comprobar ${provider.label} recién instalado; pulsa «Comprobar de nuevo» o cierra y vuelve a abrir el instalador`);
