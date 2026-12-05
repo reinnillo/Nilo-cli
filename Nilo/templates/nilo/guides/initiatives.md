@@ -6,6 +6,9 @@ Léela al convertir en trabajo una investigación, un pedido grande o las mejora
 
 - Un pedido nuevo abre un frente nuevo: declara `placement.stream` con `{ "id": "slug", "title": "Nombre del pedido" }` en su primera initiative y el mismo id en las demás. No reutilices un frente de otro pedido. `nilo stream:list` muestra los frentes y su avance.
 - Para initiatives anteriores, propón las agrupaciones al propietario y, sólo cuando las confirme, aplica `nilo stream:assign --stream ID --title TITULO --initiatives A,B`.
+- Pausar un frente es del propietario: cuando diga «pausa X», corre `nilo stream:pause --stream ID [--reason TEXTO]`; «retoma X»
+  es `nilo stream:resume --stream ID`. En pausa, sus units no salen en `next` para ninguna sesión ni para la autonomía, y
+  vuelven como quedaron. Lo que una unit tenía reclamado termina su paso y suelta; no abras nada nuevo del frente.
 - Una initiative resuelve un solo problema o mejora y llega sola a producción. Si el trabajo trae varios (una
   columna de datos, un cálculo, una pantalla, un correo), son varias initiatives, cada una con su árbol.
 - Por cada parte, pregúntate: ¿el propietario la vería útil en producción aunque las demás no existieran? Si sí, es

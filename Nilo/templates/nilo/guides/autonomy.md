@@ -21,6 +21,8 @@ escribe comandos: Nilo se la propone, él responde, y después sólo mira el est
 - `nilo autonomy:on --initiatives segunda,primera [--project PATH]` autoriza esas initiatives en ese orden.
   Si una espera al propietario en el Human-Gate, pasa a la siguiente y vuelve cuando la respuesta llegue.
 - Al terminar toda la lista, la autonomía se apaga. `off` la apaga antes y termina la sesión en el siguiente latido.
+- Una initiative de un frente en pausa (`nilo stream:pause`) no se trabaja aunque esté en la lista: pasa a la siguiente
+  y vuelve cuando el propietario la retome con `nilo stream:resume`.
 - Sin un final de hora, puede gastar el cupo disponible: cada sesión tiene el límite `max_session_minutes` y el cupo
   agotado pausa la cuenta. El registro anterior se lee apagado y hay que encenderla con la lista.
 - Ni `on`, ni `off`, ni `setup` se ejecutan desde una sesión desatendida.

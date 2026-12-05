@@ -56,6 +56,12 @@ function initiativeScope(initiative) {
   </dl>`;
 }
 
+/** Su frente en pausa (FRE2, 1.4.0): desde cuándo y por qué, para que no se olvide. */
+function pausedChip(paused) {
+  const why = `Frente ${paused.stream_title} en pausa desde ${fullDate(paused.since)}${paused.reason ? `: ${paused.reason}` : ""}. nilo stream:resume --stream ${paused.stream} lo retoma.`;
+  return `<span class="chip plain tone-waiting" title="${esc(why)}">En pausa</span>`;
+}
+
 function initiativeCard(initiative, keep, params) {
   const phases = initiative.phases.map((phase) => {
     const blocks = phase.blocks.map((block) => ({ block, units: block.units.filter(keep) })).filter((entry) => entry.units.length);
@@ -80,7 +86,7 @@ function initiativeCard(initiative, keep, params) {
   return `<section class="card initiative" data-section="work">
     <div class="initiative-head">
       <div class="min0"><h2 class="ellipsis">${esc(initiative.title)}</h2><span class="mono small muted">${esc(initiative.id)}</span></div>
-      <span class="spacer"></span>${chip(UNIT_STATUS, initiative.status)}
+      <span class="spacer"></span>${initiative.paused ? pausedChip(initiative.paused) : ""}${chip(UNIT_STATUS, initiative.status)}
       <span class="initiative-progress"><span class="small muted">${percent(initiative.progress.done, initiative.progress.total)}% · ${initiative.progress.done}/${initiative.progress.total}</span>${doneBar(initiative.progress, { size: "", key: `initiative:${initiative.id}` })}</span>
     </div>
     ${initiativeScope(initiative)}

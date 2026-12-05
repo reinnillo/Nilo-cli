@@ -20,6 +20,7 @@ import { nextAction } from "#work/next";
 import { NODE_DECLARATIONS, PHASE_KINDS, declarationErrors } from "#work/phase-kinds";
 import { UNIT_STATUSES, isClosed, isOpenStatus, satisfiesDependency } from "#work/unit-states";
 import { initiativeTrees } from "#work/work-plan";
+import { pausedInitiatives } from "#work/stream-pause";
 import { usageView } from "#view/usage-view";
 
 /**
@@ -69,6 +70,8 @@ async function work(root, { trees, items, paths }, audits) {
   const lastAudit = new Map(audits.map((record) => [record.block, record.last]));
   const initiatives = [];
   const initiativeOf = new Map();
+  // Lo que el propietario pausó (FRE2, 1.4.0) se ve en pausa, con su frente.
+  const paused = await pausedInitiatives(root);
   for (const tree of trees) {
     const phases = [];
     for (const phase of tree.phases ?? []) {
@@ -89,7 +92,9 @@ async function work(root, { trees, items, paths }, audits) {
     const units = phases.flatMap((phase) => phase.blocks.flatMap((block) => block.units));
     // Lo que resuelve y publica sola (19.0.0): sin las dos, la cabecera lo dice.
     const declared = Object.fromEntries(Object.keys(NODE_DECLARATIONS.initiative).map((field) => [field, typeof tree[field] === "string" ? tree[field] : null]));
+    const stream = paused.get(tree.id);
     initiatives.push({ id: tree.id, title: tree.title ?? tree.id, ...declared, declared: !declarationErrors("initiative", tree).length, status: tree.status,
+      ...(stream ? { paused: { stream: stream.id, stream_title: stream.title, since: stream.paused.since, reason: stream.paused.reason ?? null } } : {}),
       progress: progressOf(units), phases });
   }
   const all = initiatives.flatMap((initiative) => initiative.phases.flatMap((phase) => phase.blocks.flatMap((block) => block.units)));

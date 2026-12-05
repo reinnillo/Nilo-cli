@@ -5,6 +5,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { listWorkItems } from "#work/work-items";
 import { heldBy } from "#work/human-gate";
 import { selectCurrent } from "#work/unit-states";
+import { withoutPaused } from "#work/stream-pause";
 
 function bullets(values, empty = "- Ninguno") {
   return values.length ? values.map((value) => `- \`${value}\``).join("\n") : empty;
@@ -31,7 +32,8 @@ export function renderHandoff(projectName, docsRoot, item, humanGate = null) {
 /** La unit actual y lo que de ella retiene el Human-Gate, con la config del proyecto. */
 async function currentState(root) {
   const config = JSON.parse(await readFile(harnessPaths(root).config, "utf8"));
-  const item = selectCurrent(await listWorkItems(root));
+  // Lo de un frente en pausa no es lo actual (FRE2, 1.4.0).
+  const item = selectCurrent(await withoutPaused(root, await listWorkItems(root)));
   return { config, item, humanGate: await currentHumanGate(root, item) };
 }
 

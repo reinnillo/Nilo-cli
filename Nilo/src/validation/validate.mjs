@@ -9,6 +9,7 @@ import { readWorkPlan, reconcileWorkTree, verifyWorkTree } from "#work/work-plan
 import { unregisteredInitiatives } from "#work/unit-storage";
 import { CROSS_INITIATIVE_REMEDY, describeCrossing, initiativeCrossings } from "#work/initiative-dependencies";
 import { isActiveStatus, selectCurrent } from "#work/unit-states";
+import { withoutPaused } from "#work/stream-pause";
 import { verifyFindings } from "#governance/findings";
 import { agentRuntimeDoctor } from "#agents/agents";
 import { modelProfileProblems } from "#agents/model-profile";
@@ -132,7 +133,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
   const active = items.filter((item) => isActiveStatus(item.status));
   if (!integrity) check(active.length <= 1, "current-cardinality", `hay ${active.length} work-items activos`, errors);
   else check(active.length <= 1, "current-cardinality", `hay ${active.length} work-items activos`, warnings);
-  const selected = selectCurrent(items);
+  const selected = selectCurrent(await withoutPaused(root, items));
   check(current.work_item_id === (selected?.id ?? null), "current-work-item", `${current.work_item_id} != ${selected?.id ?? null}`, errors);
   if (selected) {
     check(current.status === selected.status, "current-status", `${current.status} != ${selected.status}`, errors);

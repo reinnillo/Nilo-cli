@@ -51,6 +51,7 @@ import { PROBE_HOST_RETIRED, parseProbeParams, probeCatalog, runProbe } from "#k
 import { applyExploration, classifyExploration, startExploration, verifyExploration } from "#knowledge/explore";
 import { writeExplorationReport } from "#knowledge/exploration-report";
 import { annotateExplorationFinding, listExplorationFindings, readExplorationFinding, recordExplorationFinding } from "#knowledge/findings-ledger";
+import { pauseStreams, resumeStream } from "#work/stream-pause";
 import { archiveDoneWork, assignStream, listStreams, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, setInitiativePriority, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { inspectEnvironment } from "#install/environment";
 import { bindClaim, claimBlock, claimHook, claimWorkItem, listClaims, releaseAgentClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
@@ -193,6 +194,12 @@ Uso:
   nilo stream:assign --stream ID [--title TEXT] --initiatives A,B [--project PATH]
     Agrupa initiatives existentes en un frente, nuevo (con --title) o existente. Se aplica cuando el propietario
     confirma la agrupacion.
+  nilo stream:pause --stream ID[,ID...] [--reason TEXT] [--session-id ID] [--project PATH]
+    Pausa frentes, del propietario y en una sesion atendida: salen de next para todas las sesiones, de CURRENT.json,
+    de la autonomia y de wake, sin tocar sus units; lo reclamado termina su paso. next, report, stream:list y la vista
+    los ensenan en pausa con su avance, desde cuando y por que.
+  nilo stream:resume --stream ID [--project PATH]
+    Retoma un frente en pausa: vuelve a next con sus units como quedaron.
   nilo wake
     El tick que corre el timer del sistema, sin modelo: con la autonomia activa, sin el
     apagado de administrador, en una PC inactiva y enchufada, y por proyecto sin el propietario presente, con la
@@ -1620,6 +1627,8 @@ export async function runCli(args) {
   if (command === "initiative:priority") { printJson(await setInitiativePriority({ project: options.project, initiativeId: options.initiativeId, priority: options.priority })); return; }
   if (command === "stream:list") { printJson(await listStreams(options.project)); return; }
   if (command === "stream:assign") { printJson(await assignStream(options)); return; }
+  if (command === "stream:pause") { printJson(await pauseStreams({ project: options.project, streams: options.stream, reason: options.reason ?? null, sessionId: options.sessionId ?? null })); return; }
+  if (command === "stream:resume") { printJson(await resumeStream({ project: options.project, stream: options.stream })); return; }
   if (command === "wake") { printJson(options.probe ? await runWakeProbe() : await runWake({ launch: launchUnattended })); return; }
   if (command === "wake:probe-beat") { await probeBeat({ wakePid: Number(options.wakePid), afterMs: Number(options.afterMs) }); return; }
   if (command === "unattended:supervise") { printJson(await superviseUnattended({ project: options.project, sessionId: options.run })); return; }

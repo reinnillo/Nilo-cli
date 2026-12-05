@@ -24,6 +24,7 @@ import { resolveExecutionRoute } from "#work/execution-profile";
 import { placementFile, readInitiativeTree, unitPosition } from "#work/unit-placement";
 import { liveInitiativeIds, phaseGate, readStreams, restructurePending, workTreeOrder } from "#work/work-plan";
 import { acknowledgeStreamNotice } from "#work/stream-registry";
+import { pausedInitiatives, pausedStreams } from "#work/stream-pause";
 import { driftRemedy, storeDrift } from "#work/store-journal";
 import { RESTRUCTURE_MARK, RESTRUCTURE_REMEDY } from "#work/phase-kinds";
 import { installationRepositories, scmFor } from "#core/scm";
@@ -1210,8 +1211,10 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   const initiativeOf = new Map([...(await unitLocations(root)).values()].map((entry) => [entry.item.id, entry.initiative_id]));
   // Lo que trabaja otra sesión viva no es de esta (AU4, 1.3.0): el chat y la desatendida no se pisan una initiative.
   const heldElsewhere = await initiativesHeldByOthers(root, sessionId ?? null, { now: new Date(maintenanceNow) });
+  // Lo que el propietario pausó no es de ninguna sesión (FRE2, 1.4.0): ni del chat, ni de la desatendida, ni de wake.
+  const paused = await pausedInitiatives(root);
   const open = items.filter((item) => isOpenStatus(item.status) && (!scope || scope.includes(initiativeOf.get(item.id)))
-    && !heldElsewhere[initiativeOf.get(item.id)]).sort((left, right) => (rank(left) - rank(right)) || left.id.localeCompare(right.id));
+    && !heldElsewhere[initiativeOf.get(item.id)] && !paused.has(initiativeOf.get(item.id))).sort((left, right) => (rank(left) - rank(right)) || left.id.localeCompare(right.id));
   const restructure = await restructurePending(root);
   const dependency = dependencyResolver(root, { units: items });
   // No adelantar una unit cuyo prerequisito sigue bloqueado: `claim` la va a
@@ -1397,11 +1400,17 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     step = restructureStep(agents.sessions, restructure[0]);
   } else if (exploration.required && !exploration.open) {
     step = exploreStep(agents.sessions);
+  } else if (paused.size && !open.length) {
+    // Lo que queda está en pausa: retomarlo o empezar otro pedido lo decide el propietario.
+    const plan = firstUnitStep(agents.sessions);
+    step = { do: "Retomar un frente en pausa o planificar un pedido nuevo", command: plan.command, owner_decision: true,
+      alternatives: [...new Set([...paused.values()].map((stream) => `nilo stream:resume --stream ${stream.id}`))],
+      why: `todo lo abierto está en frentes en pausa (${[...new Set([...paused.values()].map((stream) => stream.title))].join(", ")}): retomarlos es del propietario` };
   } else {
     step = firstUnitStep(agents.sessions);
     if (!exploration.open && !exploration.report.exists) step = { ...step, alternatives: [...(step.alternatives ?? []), exploreStep(agents.sessions).command] };
   }
-  const idle = !chosen && !blockedDependencies.size && !waitingParts.size && !outsideWrites.size && !restructure.length;
+  const idle = !chosen && !blockedDependencies.size && !waitingParts.size && !outsideWrites.size && !restructure.length && !(paused.size && !open.length);
 
   // Lo aprobado y commiteado se despliega antes de seguir (F3, 15.0.0): es un paso
   // del orchestrator, corto, y lo que espera la autorización o falló es un bloqueo.
@@ -1460,6 +1469,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     // Lo que hizo lo desatendido llega una vez a la sesión del propietario (A1, 21.6.0), no a otra desatendida.
     ...(orchestrator && !orchestrator.unattended ? await unattendedFinishedPayload(root, effects) : {}),
     ...(orchestrator && !orchestrator.unattended ? await inspectionPendingPayload(root) : {}),
+    ...(paused.size ? { paused_streams: await pausedPayload(root, paused, claims, initiativeOf) } : {}),
     ...(Object.keys(heldElsewhere).length ? { held_elsewhere: Object.entries(heldElsewhere).map(([initiative, lease]) => ({ initiative, holder: lease.holder,
       ...(lease.unattended ? { unattended: lease.unattended, takeover: `nilo autonomy:takeover --session-id ${sessionId ?? "ID"}` } : {}), until: lease.expires_at })) } : {}),
     // La autonomía se propone una vez a la sesión del propietario (P1, 22.7.0): ni a una desatendida ni a un subagente; leerla no la consume.
@@ -1478,6 +1488,23 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     ...await openViewUrl(root),
     session: contextVerdict(context),
     ...await write() };
+}
+
+/**
+ * Los frentes en pausa (FRE2, 1.4.0), con su avance, desde cuándo y por qué, y
+ * los claims vivos de sus units, que terminan su paso y sueltan sin abrir nada
+ * nuevo. Nada de otro frente espera a uno en pausa: una unit no depende de otra
+ * sin terminar de otra initiative, y la parte compartida publica `paused`.
+ */
+async function pausedPayload(root, paused, claims, initiativeOf) {
+  const now = Date.now();
+  return (await pausedStreams(root)).map((stream) => {
+    const initiatives = new Set([...paused].filter(([, entry]) => entry.id === stream.id).map(([initiative]) => initiative));
+    const live = claims.filter((claim) => initiatives.has(initiativeOf.get(claim.work_item_id)) && Date.parse(claim.expires_at) > now);
+    return { ...stream, ...(live.length ? { live_claims: live.map((claim) => ({ unit: claim.work_item_id, owner: claim.owner, role: claim.role })),
+      claims_why: "terminan el paso en curso, entregan y sueltan; no se abre nada nuevo del frente" } : {}),
+      resume: `nilo stream:resume --stream ${stream.id}` };
+  });
 }
 
 /**

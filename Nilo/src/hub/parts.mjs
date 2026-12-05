@@ -8,6 +8,7 @@ import { wakeRuns } from "#autonomy/wake-records";
 import { liveUnattended } from "#autonomy/unattended-store";
 import { providerPause } from "#agents/external-providers";
 import { pendingQuestions, readHumanGate } from "#work/human-gate";
+import { pausedInitiatives } from "#work/stream-pause";
 import { hubProjects, writeHubFile } from "#hub/hub";
 import { partStatusPath } from "#hub/part-state";
 
@@ -58,6 +59,9 @@ export async function partState(root, record, { env = process.env, now = new Dat
     const pause = await providerPause(root, provider, { now: now.getTime(), account: name });
     if (pause) return { state: "paused", until: pause.until ?? null, reason: pause.reason ?? null };
   }
+  // El propietario pausó su frente (FRE2, 1.4.0): la parte no avanza hasta que lo retome.
+  const stream = (await pausedInitiatives(root)).get(record.initiative);
+  if (stream) return { state: "paused", until: null, reason: stream.paused.reason ?? `frente ${stream.title} en pausa` };
   const pending = pendingQuestions(await readHumanGate(root, record.initiative)).length;
   if (pending) return { state: "waiting-owner", pending };
   const live = await liveUnattended(root, { now: now.getTime() });
