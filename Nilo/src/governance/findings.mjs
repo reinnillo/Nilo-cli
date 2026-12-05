@@ -13,6 +13,7 @@ import { blockOf } from "#work/blocks";
 import { placeCommand } from "#work/unit-placement";
 import { openFollowUps } from "#work/block-record";
 import { isClosed, isCompleted } from "#work/unit-states";
+import { deferToNote } from "#knowledge/notes";
 
 const FINDING_ID = UPPER_ID;
 const CLASSIFICATIONS = new Set(["DIRECT-CANDIDATE", "RELATED-FOLLOW-UP", "UNRELATED-EVIDENCE"]);
@@ -110,6 +111,11 @@ export async function createFinding({
       const pinned = await pinFile(root, path, "evidencia");
       evidenceEntries.push({ path: pinned.path, sha256: pinned.sha256 });
     }
+    // Un fallo ajeno no es deuda de la unit ni la bloquea, pero tampoco se pierde (NT4, 1.4.0): queda en una nota,
+    // nueva o la abierta que ya habla de lo mismo, y el finding guarda su número.
+    const note = classification === "UNRELATED-EVIDENCE" ? (await deferToNote(root, { title: summary, kind: "error", paths: normalizedPaths,
+      body: [summary, causality, `Lo registró ${actorRole ?? "un agente"} en ${id} como ${findingId} (UNRELATED-EVIDENCE): no es de esa unit.`].filter(Boolean).join("\n\n"),
+      origin: `finding ${findingId} de ${id}` })).note.id : null;
     const body = {
       schema_version: "1.2.0",
       finding_id: findingId,
@@ -123,6 +129,7 @@ export async function createFinding({
       candidate: scmFor(root).candidate(),
       candidate_effect: classification === "DIRECT-CANDIDATE" ? "local" : "none",
       actor_role: actorRole,
+      ...(note ? { note } : {}),
       created_at: new Date().toISOString(),
     };
     const finding = signedFinding(body);

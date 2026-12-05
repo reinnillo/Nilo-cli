@@ -214,32 +214,63 @@ export async function addNote({ project = ".", title, body, kind = "idea", topic
   return withNotesLock(root, async () => {
     const records = await freshNotesSearch(root);
     const sources = await cite(root, paths);
-    if (to) {
-      checkText(body);
-      const record = findRecord(records, to);
-      const note = await readNote(root, record);
-      // Lo que se añade es lo comprobado: sus fuentes se citan con su contenido de ahora y la nota deja de estar por comprobar.
-      const renewed = [];
-      for (const source of note.sources) {
-        const hash = await sourceHash(root, source.path);
-        if (hash) renewed.push({ path: source.path, sha256: hash });
-      }
-      const merged = new Map([...renewed, ...sources].map((source) => [source.path, source]));
-      const next = { ...note, sources: [...merged.values()], stale: null, body: withObservation(note.body, body, { at: today(now), origin }) };
-      await writeNoteFile(root, record.file, next);
-      return { status: "observed", note: output(root, next) };
-    }
-    if (typeof title !== "string" || title.trim().length < 3 || title.length > 200) throw noteError("NOTE-TITLE-INVALID", "--title dice de qué trata la nota, entre 3 y 200 caracteres");
-    if (!NOTE_KINDS.includes(kind)) throw noteError("NOTE-KIND-INVALID", `--kind debe ser ${NOTE_KINDS.join(", ")}`);
-    if (topic !== null && topic !== undefined && (typeof topic !== "string" || !TOPIC.test(topic))) throw noteError("NOTE-TOPIC-INVALID", `--topic no es un tema: ${topic}`);
-    checkText(title, body);
-    const last = records.reduce((max, record) => Math.max(max, Number(ID.exec(record.id ?? "")?.[1] ?? 0)), 0);
-    const id = `N-${String(last + 1).padStart(3, "0")}`;
-    const file = `${id}-${slugOf(title)}.md`;
-    const note = { file, id, title: title.trim(), kind, ...(topic ? { topic } : {}), created: today(now), origin: origin.trim(), status: "abierta", closure: null, sources, body: body.trim() };
-    const similar = await similarOpen(root, note, await writeNoteFile(root, file, note));
-    return { status: "created", note: output(root, note), similar,
+    if (to) return observeNote(root, findRecord(records, to), { body, sources, origin, now });
+    const created = await createNote(root, records, { title, body, kind, topic, sources, origin, now });
+    const similar = await similarOpen(root, created.note, created.records);
+    return { status: "created", note: output(root, created.note), similar,
       ...(similar.length ? { similar_hint: "si una de estas trata lo mismo, añade lo nuevo con nilo note:add --to N-NNN --body TEXTO y descarta esta con nilo note:close N-NNN --duplicate-of N-MMM" } : {}) };
+  });
+}
+
+/** Añade una observación a una nota (requiere el lock): lo añadido es lo comprobado, así que renueva sus fuentes y le quita la marca. */
+async function observeNote(root, record, { body, sources, origin, now }) {
+  checkText(body);
+  const note = await readNote(root, record);
+  const renewed = [];
+  for (const source of note.sources) {
+    const hash = await sourceHash(root, source.path);
+    if (hash) renewed.push({ path: source.path, sha256: hash });
+  }
+  const merged = new Map([...renewed, ...sources].map((source) => [source.path, source]));
+  const next = { ...note, sources: [...merged.values()], stale: null, body: withObservation(note.body, body, { at: today(now), origin }) };
+  await writeNoteFile(root, record.file, next);
+  return { status: "observed", note: output(root, next) };
+}
+
+/** Abre una nota con el número siguiente al mayor (requiere el lock); devuelve la nota y las del catálogo. */
+async function createNote(root, records, { title, body, kind, topic, sources, origin, now }) {
+  if (typeof title !== "string" || title.trim().length < 3 || title.length > 200) throw noteError("NOTE-TITLE-INVALID", "--title dice de qué trata la nota, entre 3 y 200 caracteres");
+  if (!NOTE_KINDS.includes(kind)) throw noteError("NOTE-KIND-INVALID", `--kind debe ser ${NOTE_KINDS.join(", ")}`);
+  if (topic !== null && topic !== undefined && (typeof topic !== "string" || !TOPIC.test(topic))) throw noteError("NOTE-TOPIC-INVALID", `--topic no es un tema: ${topic}`);
+  checkText(title, body);
+  const last = records.reduce((max, record) => Math.max(max, Number(ID.exec(record.id ?? "")?.[1] ?? 0)), 0);
+  const id = `N-${String(last + 1).padStart(3, "0")}`;
+  const file = `${id}-${slugOf(title)}.md`;
+  const note = { file, id, title: title.trim(), kind, ...(topic ? { topic } : {}), created: today(now), origin: origin.trim(), status: "abierta", closure: null, sources, body: body.trim() };
+  return { note, records: await writeNoteFile(root, file, note) };
+}
+
+/**
+ * Lo que otro registro deja para después llega a las notas (NT4, 1.4.0): un
+ * fallo ajeno que un agente registra como finding (`UNRELATED-EVIDENCE`) o un
+ * hallazgo de la inspección que el propietario aplaza. Si una nota abierta sin
+ * resolver ya habla de lo mismo (su título dice los términos que distinguen el
+ * de esta), recibe lo nuevo como observación; si no, se abre una. Cita las
+ * rutas que existen y no son sensibles: lo que no se puede citar no impide
+ * anotarlo. Devuelve `{ status: "created" | "observed", note }`.
+ */
+export async function deferToNote(project, { title, body, kind = "error", paths = [], origin, now = () => new Date() }) {
+  if (typeof origin !== "string" || !origin.trim()) throw noteError("NOTE-ORIGIN-INVALID", "lo aplazado dice de dónde sale");
+  const root = await resolveProject(project);
+  return withNotesLock(root, async () => {
+    const records = await freshNotesSearch(root);
+    const sources = await citeSources(root, paths, { own: NOTES_DIRECTORY, ownLabel: "una nota", fail: (code, detail) => noteError(`NOTE-${code}`, detail), skipUncitable: true });
+    const links = await noteLinks(root);
+    const open = records.filter((record) => workState(record, links).state === "abierta");
+    const [same] = await openRelated(root, open, { text: title, max: 1 });
+    if (same) return observeNote(root, findRecord(records, same.id), { body: `${title.trim()}. ${body.trim()}`, sources, origin, now });
+    const created = await createNote(root, records, { title: title.length > 200 ? `${title.slice(0, 199)}…` : title, body, kind, topic: null, sources, origin, now });
+    return { status: "created", note: output(root, created.note) };
   });
 }
 

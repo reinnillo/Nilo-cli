@@ -12,6 +12,7 @@ import { annotateExplorationFinding, inspectionRisk, listExplorationFindings, re
 import { EXPLORATION_SCOPE } from "#knowledge/explore";
 import { MAINTENANCE_INITIATIVE } from "#knowledge/inspection-runs";
 import { closeModelInspection } from "#knowledge/inspection-explore";
+import { deferToNote } from "#knowledge/notes";
 
 /**
  * Del hallazgo a la decisión del propietario (AU2, 1.3.0). La inspección vigila
@@ -24,7 +25,8 @@ import { closeModelInspection } from "#knowledge/inspection-explore";
  * - `nilo inspect:decide` es la decisión del propietario, la única vía de un
  *   hallazgo al trabajo: autorizado, se vuelve una unit del orchestrator en la
  *   initiative que él elija (`mantenimiento` si no dice otra); descartado, no
- *   vuelve mientras su detalle no cambie;
+ *   vuelve mientras su detalle no cambie; aplazado (NT4, 1.4.0), queda en una
+ *   nota y sale de la pregunta con la misma regla;
  * - el hook del mensaje del propietario le recuerda los pendientes una vez por
  *   conversación y por cambio (`inspectionNotice`);
  * - lo crítico abre además el issue de lo urgente (A2, 21.6.0), que abre `wake`.
@@ -109,8 +111,8 @@ export async function inspectionSummary(project = ".") {
   const lines = pending.map((entry) => `- **${entry.id}** (${entry.severity ?? "sin gravedad"}): ${entry.title}. Prueba: ${entry.proof}. `
     + `Impacto: ${entry.impact}. Propuesta: ${entry.action}.`);
   const text = pending.length ? [`La inspección encontró ${pending.length} cosa(s) que esperan tu decisión:`, ...lines,
-    "Nada se arregla sin ti: di cuáles se convierten en trabajo y cuáles se descartan (nilo inspect:decide)."].join("\n") : null;
-  return { pending, fingerprint, text, command: "nilo inspect:decide --finding ID --authorize|--decline [--initiative ID] --session-id ID" };
+    "Nada se arregla sin ti: di cuáles se convierten en trabajo, cuáles se descartan y cuáles quedan para más adelante en una nota (nilo inspect:decide)."].join("\n") : null;
+  return { pending, fingerprint, text, command: "nilo inspect:decide --finding ID --authorize|--decline|--later [--initiative ID] --session-id ID" };
 }
 
 async function writeSummary(root, summary, now) {
@@ -125,11 +127,21 @@ async function writeSummary(root, summary, now) {
  * Aplica la decisión del propietario sobre un hallazgo que la espera: la única
  * vía de un hallazgo al trabajo. `authorization` dice dónde la dio.
  */
-async function applyDecision(root, finding, { authorize, initiative = MAINTENANCE_INITIATIVE, authorization, sessionId, now }) {
-  if (!authorize) {
+async function applyDecision(root, finding, { decision, initiative = MAINTENANCE_INITIATIVE, authorization, sessionId, now }) {
+  if (decision === "decline") {
     // Descartado: no vuelve mientras su detalle no cambie (la huella de I1 lo reconoce).
     await annotateExplorationFinding(root, finding.id, { decision: "denied", status: "declined", declined_at: now.toISOString() });
     return { finding: finding.id, decision: "declined" };
+  }
+  if (decision === "later") {
+    // Aplazado: no es trabajo ni se descarta; queda en una nota con lo que es, su prueba y qué pasa si se deja, y lo
+    // que pase después es de la nota. Sale de la pregunta como uno descartado.
+    const deferred = await deferToNote(root, { title: sentence(finding.title), kind: finding.class === "mejora" ? "mejora" : "error",
+      paths: finding.paths ?? [], origin: `hallazgo ${finding.id} de la inspección, aplazado por el propietario en ${authorization}`, now: () => now,
+      body: [`${finding.id} (${finding.subject}): ${sentence(finding.title)}.`, `Prueba: ${sentence(finding.proof)}.`,
+        `Si se deja: ${sentence(finding.impact)}.`, `Propuesta: ${sentence(finding.action)}.`].join("\n\n") });
+    await annotateExplorationFinding(root, finding.id, { decision: "deferred", status: "deferred", deferred_at: now.toISOString(), note: deferred.note.id });
+    return { finding: finding.id, decision: "deferred", note: deferred.note.id, note_status: deferred.status };
   }
   const authority = await requirePlanningAuthority(root, { sessionId, adds: initiative });
   const place = await placer(root, initiative, creatorOf(planningActor(authority)), now.toISOString().slice(0, 10));
@@ -154,7 +166,7 @@ export async function triageInspection({ project = ".", sessionId, env = process
   for (const finding of (await listExplorationFindings(root)).filter((entry) => awaitsDecision(entry) && entry.gate)) {
     const answer = gate.questions.find((question) => question.id === finding.gate.question_id)?.answer;
     if (!answer) continue;
-    applied.push(await applyDecision(root, finding, { authorize: answer.choice === AUTHORIZE, authorization: finding.gate.question_id, sessionId, now }));
+    applied.push(await applyDecision(root, finding, { decision: answer.choice === AUTHORIZE ? "authorize" : "decline", authorization: finding.gate.question_id, sessionId, now }));
   }
   const summary = await inspectionSummary(root);
   const file = await writeSummary(root, summary, now);
@@ -165,25 +177,28 @@ export async function triageInspection({ project = ".", sessionId, env = process
 }
 
 /**
- * `nilo inspect:decide --finding ID --authorize|--decline [--initiative ID]
- * --session-id ID`: lo que el propietario decidió sobre un hallazgo, con la
- * sesión del orchestrator que lo planifica. Se niega en una sesión desatendida:
- * la decisión es suya.
+ * `nilo inspect:decide --finding ID --authorize|--decline|--later
+ * [--initiative ID] --session-id ID`: lo que el propietario decidió sobre un
+ * hallazgo, con la sesión del orchestrator que lo planifica. Se niega en una
+ * sesión desatendida: la decisión es suya.
  */
 export async function decideInspection({ project = ".", sessionId, finding: id, decision, initiative, env = process.env, now = new Date() } = {}) {
   assertAttended(env, "decidir un hallazgo de la inspección");
-  if (!["authorize", "decline"].includes(decision)) throw new Error("INSPECT-DECISION-REQUIRED: di --authorize o --decline");
-  if (decision === "decline" && initiative) throw new Error("INSPECT-DECISION-INVALID: --initiative sólo acompaña a --authorize");
+  if (!["authorize", "decline", "later"].includes(decision)) throw new Error("INSPECT-DECISION-REQUIRED: di --authorize, --decline o --later");
+  if (decision !== "authorize" && initiative) throw new Error("INSPECT-DECISION-INVALID: --initiative sólo acompaña a --authorize");
   const root = await resolveProject(project);
   const finding = await readExplorationFinding(root, id);
   if (!awaitsDecision(finding)) {
-    throw new Error(`INSPECT-DECISION-CLOSED: ${id} no espera decisión (${finding.decision ? `ya está ${finding.decision === "authorized" ? "autorizado" : "descartado"}` : finding.status})`);
+    const decided = { authorized: "autorizado", deferred: `aplazado en la nota ${finding.note}` }[finding.decision] ?? "descartado";
+    throw new Error(`INSPECT-DECISION-CLOSED: ${id} no espera decisión (${finding.decision ? `ya está ${decided}` : finding.status})`);
   }
-  const result = await applyDecision(root, finding, { authorize: decision === "authorize", initiative: initiative ?? MAINTENANCE_INITIATIVE,
+  const result = await applyDecision(root, finding, { decision, initiative: initiative ?? MAINTENANCE_INITIATIVE,
     authorization: "nilo inspect:decide", sessionId, now });
-  // Una pregunta que el triage abrió antes de 1.3.0 queda respondida con la misma decisión.
+  // Una pregunta que el triage abrió antes de 1.3.0 queda respondida con la misma decisión. Sus opciones son las fijas
+  // de una autorización: aplazar es no autorizar ahora, con la nota que lo guarda.
   if (finding.gate && !(await readHumanGate(root, PROJECT_GATE)).questions.find((question) => question.id === finding.gate.question_id)?.answer) {
-    await answerHumanGate({ project: root, initiative: PROJECT_GATE, questionId: finding.gate.question_id, choice: decision === "authorize" ? AUTHORIZE : DENY });
+    await answerHumanGate({ project: root, initiative: PROJECT_GATE, questionId: finding.gate.question_id, choice: decision === "authorize" ? AUTHORIZE : DENY,
+      ...(result.note ? { note: `Aplazado: queda en la nota ${result.note}` } : {}) });
   }
   await writeSummary(root, await inspectionSummary(root), now);
   return result;

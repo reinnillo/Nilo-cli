@@ -359,8 +359,13 @@ export async function annotateExplorationFinding(root, id, patch) {
  * - `resolved`: la comprobación volvió a pasar. Si falla otra vez, es otro.
  * - `declined`: el propietario dijo que no. No se reabre mientras su detalle
  *   no cambie; con otro detalle, es otro hallazgo y otra decisión.
+ * - `deferred`: el propietario lo dejó para más adelante (NT4, 1.4.0): vive en
+ *   su nota (`note`) y está decidido como uno descartado, con la misma regla.
  */
-export const FINDING_STATUSES = Object.freeze(["open", "resolved", "declined"]);
+export const FINDING_STATUSES = Object.freeze(["open", "resolved", "declined", "deferred"]);
+
+/** Los estados que el propietario ya decidió sin convertirlos en trabajo: no se reabren con el mismo detalle. */
+const DECIDED = Object.freeze(["declined", "deferred"]);
 
 export const findingFingerprint = (parts) => sha256(JSON.stringify(parts)).slice(0, 24);
 
@@ -386,8 +391,9 @@ const KEPT_ON_UPDATE = ["id", "schema_version", "recorded_at", "recorded_by", "r
 /**
  * Registra un hallazgo por su huella. `finding` ya está en su forma guardada
  * (lo compone Nilo, o `normalizeFinding` para el de un explorador) y trae
- * `fingerprint` y `detail_sha256`. Devuelve `created`, `updated` o `declined`
- * (el propietario ya lo descartó con este mismo detalle: no se registra).
+ * `fingerprint` y `detail_sha256`. Devuelve `created`, `updated`, `declined` o
+ * `deferred` (el propietario ya lo descartó o lo aplazó con este mismo detalle:
+ * no se registra).
  */
 export async function upsertInspectionFinding(root, finding, { now = new Date() } = {}) {
   if (typeof finding?.fingerprint !== "string" || typeof finding?.detail_sha256 !== "string") {
@@ -404,8 +410,8 @@ export async function upsertInspectionFinding(root, finding, { now = new Date() 
       await writeJsonAtomic(findingPath(root, open.id), updated);
       return { status: "updated", finding: updated };
     }
-    const declined = same.find((entry) => entry.status === "declined" && entry.detail_sha256 === finding.detail_sha256);
-    if (declined) return { status: "declined", finding: declined };
+    const decided = same.find((entry) => DECIDED.includes(entry.status) && entry.detail_sha256 === finding.detail_sha256);
+    if (decided) return { status: decided.status, finding: decided };
     const record = { schema_version: FINDING_SCHEMA_VERSION, id: nextFindingId(existing), run: null, ...finding, status: "open",
       recorded_at: at, last_seen_at: at, occurrences: 1 };
     await writeJsonAtomic(findingPath(root, record.id), record);

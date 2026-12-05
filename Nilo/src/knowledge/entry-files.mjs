@@ -143,15 +143,18 @@ export async function scanChangedSources(root, entries, { maxSources = 100, maxB
  * colección (`own`, su directorio relativo) y lo que no existe; `fail(code,
  * detalle)` da el error con el prefijo de la colección.
  */
-export async function citeSources(root, paths, { own, ownLabel, fail }) {
+export async function citeSources(root, paths, { own, ownLabel, fail, skipUncitable = false }) {
   const sources = [];
+  // Con `skipUncitable`, lo que no se puede citar (sensible, propio o que no existe) se deja fuera en vez de rechazar
+  // la entrada: lo usa lo que otro registro aplaza a una nota, que no debe perderse por una ruta (NT4).
+  const refuse = (code, detail) => { if (!skipUncitable) throw fail(code, detail); };
   for (const raw of [...new Set(paths)]) {
     const path = raw.replaceAll("\\", "/").replace(/^\.\//, "");
     underRoot(root, path);
-    if (path.split("/").some((segment) => SENSITIVE_NAMES.test(segment))) throw fail("SOURCE-SENSITIVE", `${path} es un fichero sensible: no se cita`);
-    if (path === own || path.startsWith(`${own}/`)) throw fail("SOURCE-INVALID", `${path} es ${ownLabel}: cita lo que la respalda`);
+    if (path.split("/").some((segment) => SENSITIVE_NAMES.test(segment))) { refuse("SOURCE-SENSITIVE", `${path} es un fichero sensible: no se cita`); continue; }
+    if (path === own || path.startsWith(`${own}/`)) { refuse("SOURCE-INVALID", `${path} es ${ownLabel}: cita lo que la respalda`); continue; }
     const hash = await sourceHash(root, path);
-    if (!hash) throw fail("SOURCE-MISSING", `${path} no es un fichero de la instalación`);
+    if (!hash) { refuse("SOURCE-MISSING", `${path} no es un fichero de la instalación`); continue; }
     sources.push({ path, sha256: hash });
   }
   return sources;

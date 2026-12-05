@@ -424,11 +424,12 @@ Uso:
     impacto y propuesta) y la pasada con modelo en curso se cierra (su linea base avanza). Ningun hallazgo se vuelve
     trabajo aqui. Lo critico abre ademas un issue (wake). El hook del mensaje del propietario le plantea los
     pendientes una vez por conversacion y por cambio, y next los trae en inspection_pending.
-  nilo inspect:decide --finding H-NNN --authorize|--decline [--initiative ID] --session-id ID [--project PATH]
+  nilo inspect:decide --finding H-NNN --authorize|--decline|--later [--initiative ID] --session-id ID [--project PATH]
     La decision del propietario sobre un hallazgo que la espera, aplicada por la sesion del orchestrator: autorizado,
     se vuelve una unit del orchestrator que diagnostica y planifica su arreglo en la initiative que el elija
     (mantenimiento si no dice otra; un archivo que acumula, la reorganizacion); descartado, no vuelve mientras su
-    detalle no cambie. Es la unica via de un hallazgo al trabajo. Se niega en una sesion desatendida.
+    detalle no cambie; --later lo deja en una nota (nueva, o la abierta que ya habla de lo mismo) y sale de la
+    pregunta con la misma regla. Es la unica via de un hallazgo al trabajo. Se niega en una sesion desatendida.
   nilo explore:probe [--project PATH]
     El catalogo de sondas de la exploracion: cada tipo, que responde, sus parametros y en que plataforma corre.
   nilo explore:probe --type TYPE [--param NOMBRE=VALOR] [--project PATH]
@@ -1731,10 +1732,10 @@ export async function runCli(args) {
   if (command === "inspect") { printJson(await runInspection({ project: options.project })); return; }
   if (command === "inspect:triage") { printJson(await triageInspection({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "inspect:decide") {
-    if (options.authorize && options.decline) throw new Error("INSPECT-DECISION-INVALID: --authorize o --decline, no los dos");
+    if ([options.authorize, options.decline, options.later].filter(Boolean).length > 1) throw new Error("INSPECT-DECISION-INVALID: --authorize, --decline o --later, sólo uno");
     if ((options.findings ?? []).length !== 1) throw new Error("INSPECT-DECISION-INVALID: un hallazgo por decisión: --finding H-NNN");
     printJson(await decideInspection({ project: options.project, sessionId: options.sessionId, finding: options.findings[0],
-      decision: options.authorize ? "authorize" : options.decline ? "decline" : null, initiative: options.initiativeId })); return;
+      decision: options.authorize ? "authorize" : options.decline ? "decline" : options.later ? "later" : null, initiative: options.initiativeId })); return;
   }
   if (command === "inspect:explore") { printJson(await startInspectionExplore({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "explore:findings") { printJson({ findings: await listExplorationFindings(await resolveProject(options.project)) }); return; }

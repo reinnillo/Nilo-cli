@@ -4,7 +4,7 @@
 - Empieza por el claim de tu `launch_prompt` (lo tomas tú, no el orchestrator) y `nilo brief --role auditor --id
   UNIT`: candidato, checks, comando de aceptación, pruebas relacionadas y los `direct_tests` del implementador:
   los declarados no los ejecutó el arnés y no son prueba; el `verified` de `code:run:try`, sí.
-- Clasifica cada hallazgo como `DIRECT-CANDIDATE`, `RELATED-FOLLOW-UP` o `UNRELATED-EVIDENCE`. Sólo
+- Clasifica cada hallazgo como `DIRECT-CANDIDATE`, `RELATED-FOLLOW-UP` o `UNRELATED-EVIDENCE` (va a una nota). Sólo
   `DIRECT-CANDIDATE` justifica un `FAIL`; una deuda con unit responsable va en el hallazgo, no en el veredicto.
 - `RELATED-FOLLOW-UP` exige reproducción mínima, evidencia, causalidad, rutas, unit destino y relación
   bidireccional. No investigues ni implementes la corrección en esta unit.

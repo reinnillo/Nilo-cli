@@ -706,6 +706,18 @@ nota con su prueba o con `note:add --to`, que renueva los hashes de sus fuentes.
 La sesión desatendida no se abre para revisar notas: `executableStep` sólo
 continúa sin units abiertas para la memoria.
 
+Lo que otro registro deja para después llega a las notas (NT4). Registrar un
+finding `UNRELATED-EVIDENCE` (`createFinding`), en el mismo paso, abre una nota
+de tipo `error` con el finding como origen y sus rutas citables, o añade una
+observación a la abierta sin resolver cuyo título habla de lo mismo
+(`deferToNote`, la misma regla que el recuerdo); el finding guarda su número y
+sigue sin ser deuda ni bloquear. En la inspección, `inspect:decide --later`
+deja el hallazgo en una nota con su prueba, su impacto y su propuesta, y lo pasa
+a `deferred` (`#knowledge/findings-ledger`): está decidido como uno descartado,
+así que la misma comprobación con el mismo detalle no vuelve a la pregunta. Una
+pregunta del Human-Gate abierta antes de 1.3.0 tiene las opciones fijas de una
+autorización: aplazar la responde «No autorizar», con la nota como comentario.
+
 ## Memoria del proyecto
 
 Hay una sola memoria del proyecto en `.Nilo/memory/`, sin tope (desde 1.4.0).

@@ -8,7 +8,7 @@
 - Registra fallos directos como `DIRECT-CANDIDATE`.
 - Registra un fallo causalmente relacionado que pertenece a otra unit como `RELATED-FOLLOW-UP`, con
   evidencia, causalidad, rutas y una unit destino existente. No lo arregles dentro del candidato actual.
-- Registra un fallo realmente ajeno como `UNRELATED-EVIDENCE`; no abre deuda.
+- Registra un fallo realmente ajeno como `UNRELATED-EVIDENCE`: queda en una nota, sin deuda.
 - No declares deuda técnica sin una unit responsable.
 - Las validaciones del proyecto que pide el riesgo las corre la auditoría, una vez por bloque; no las sustituyas
   por una regresión general por prudencia.

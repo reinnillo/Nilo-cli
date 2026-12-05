@@ -124,10 +124,12 @@ propuesta. Lo crítico (una contraseña en el repositorio) abre además un issue
 
 **Lo que decide el propietario.** En su siguiente conversación, el hook de su mensaje le plantea los pendientes una
 vez, y otra sólo si cambian; `next` los trae en `inspection_pending`. La sesión se los cuenta en pocas palabras y
-aplica lo que diga, uno por uno, con `nilo inspect:decide --finding H-NNN --authorize|--decline [--initiative ID]
---session-id ID`: autorizado, se vuelve una unit del orchestrator que diagnostica y planifica el arreglo en la
-initiative que él elija (`mantenimiento` si no dice otra; un archivo que acumula, su reorganización); descartado, no
-vuelve mientras su detalle no cambie. Es la única vía de un hallazgo al trabajo, y se niega en una sesión desatendida.
+aplica lo que diga, uno por uno, con `nilo inspect:decide --finding H-NNN --authorize|--decline|--later
+[--initiative ID] --session-id ID`: autorizado, se vuelve una unit del orchestrator que diagnostica y planifica el
+arreglo en la initiative que él elija (`mantenimiento` si no dice otra; un archivo que acumula, su reorganización);
+descartado, no vuelve mientras su detalle no cambie; «más adelante» (`--later`), queda en una nota con su prueba y su
+impacto y sale de la pregunta con la misma regla. Es la única vía de un hallazgo al trabajo, y se niega en una sesión
+desatendida.
 
 Apagar la inspección no borra lo que ya creó: los hallazgos, y el trabajo que el propietario autorizó, se quedan.
 

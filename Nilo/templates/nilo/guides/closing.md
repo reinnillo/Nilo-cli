@@ -7,7 +7,9 @@ No hay cierre aparte: una unit llega a `DONE` con el PASS del auditor o, si no e
 - Verifica que el veredicto se limite al candidato y a sus criterios de aceptación directos.
 - No cierres un `RELATED-FOLLOW-UP` sin evidencia, causalidad, rutas, unit destino existente y relación
   bidireccional. Si la unit destino ya está `DONE`, el drift de su evidencia histórica queda como warning.
-- `UNRELATED-EVIDENCE` no crea deuda ni bloquea el candidato. Un fallo de salud global no amplía el alcance.
+- `UNRELATED-EVIDENCE` no crea deuda ni bloquea el candidato. Un fallo de salud global no amplía el alcance. No se
+  pierde: Nilo lo deja en una nota (`note:list`), nueva o la abierta que ya habla de lo mismo, y el finding guarda
+  su número.
 - Rechaza deuda técnica sin unit responsable.
 - Un finding `DIRECT-CANDIDATE` abierto reprueba la entrega: el PASS no llega hasta resolverlo (guía
   `audit`).

@@ -21,7 +21,7 @@ lo commiteado desde la **línea base** (el HEAD de la última pasada con modelo 
 inspect`. Si te toca uno, no salgas de ese alcance. La línea base avanza cuando el triage (`nilo inspect:triage`)
 cierra la pasada; la primera vez, sin nada marcado, sólo se fija. Lo que registras durante una pasada es de ella, va
 por su huella (repetido no se duplica) y, como puede llegar entero al propietario, title y proof van en palabras de
-todos los días. Exploración e inspección no corren a la vez.
+todos los días: si lo deja para más adelante, pasa tal cual a una nota. Exploración e inspección no corren a la vez.
 
 ## Explorador (un grupo de dimensiones)
 
