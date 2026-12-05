@@ -51,7 +51,9 @@ export async function readMemoryContextRecord(root, sessionId) {
     const validHash = (value) => value === null || (typeof value === "string" && /^[a-f0-9]{64}$/.test(value));
     if (!record || typeof record !== "object" || Array.isArray(record) || !validHash(record.index_hash)
       || !record.entries || typeof record.entries !== "object" || Array.isArray(record.entries)
-      || Object.values(record.entries).some((value) => !validHash(value) || value === null)) throw new Error("formato inválido");
+      || Object.values(record.entries).some((value) => !validHash(value) || value === null)
+      || (record.recalled !== undefined && (!record.recalled || typeof record.recalled !== "object" || Array.isArray(record.recalled)
+        || Object.values(record.recalled).some((value) => typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value))))) throw new Error("formato inválido");
     return record;
   } catch (error) {
     if (error.code === "ENOENT") return null;

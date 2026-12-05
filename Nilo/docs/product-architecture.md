@@ -501,7 +501,8 @@ agents:autonomy`) y un paso ejecutable (no es preguntar el Human-Gate), la sesi�
 sigue con ese paso mientras el trabajo avance; dos bloqueos seguidos sin progreso
 la dejan parar; si el paso es de un subagente, lo nombra para relanzarlo en vez de
 pedir al orchestrator su comando. UserPromptSubmit registra la presencia del
-propietario con una foto del estado, y nunca bloquea su mensaje.
+propietario con una foto del estado, le trae lo que la memoria sabe de su
+mensaje (ver «Recuerdo» en la memoria del proyecto), y nunca bloquea su mensaje.
 
 A la vuelta, `nilo report` resume desde su último mensaje las units que
 cambiaron, los commits, las decisiones abiertas y el paso actual, sacado del
@@ -735,6 +736,20 @@ Nilo gestiona la memoria común:
   los informes. Los tiempos y los bytes del índice se miden; los tokens y el coste
   del agente quedan desconocidos si no hay datos atribuibles. El tamaño por sí
   solo no demuestra ahorro de tokens en lecturas futuras.
+- **Recuerdo.** Desde 1.4.0, lo que la memoria sabe de cada mensaje y de cada
+  encargo llega sin que el agente lo busque (`recallMemory`). En
+  UserPromptSubmit, el mismo proceso de `autonomy:hook` (Claude y Codex) añade
+  «Memoria relacionada con tu mensaje»; el lanzamiento de cada rol añade
+  «Memoria relacionada con tu encargo», primero las entradas que citan lo que va
+  a escribir. Del índice de búsqueda sólo sale una entrada cuyo nombre o
+  descripción dice un término raro del texto (dos si el texto tiene más de
+  tres), hasta 5 entradas y 3 KB, con su línea y un extracto del cuerpo; de las
+  que ya trae la vista sale el nombre, sin repetir la línea. Lo recordado en
+  una sesión queda en su huella (`recalled`) y no se repite hasta que la
+  entrada cambie o la sesión se abra de nuevo o compacte. No construye el
+  índice ni espera más de un segundo a la memoria: si no puede, el mensaje
+  sigue y se dice por qué. Hasta 1.3.0 la memoria sólo llegaba por la vista y
+  por lo que el agente decidiera buscar.
 - **Briefs.** No repiten el índice entregado al agente. La ronda del developer
   sigue priorizando la lectura de fuentes relacionadas con las rutas de la unit.
 

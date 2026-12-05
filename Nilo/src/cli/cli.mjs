@@ -140,7 +140,8 @@ Uso:
     cuentan como ausencia (10 por defecto). Sin flags, muestra la configuracion.
   nilo autonomy:hook [--project PATH]
     Uso interno del hook de autonomia (Claude Code y Codex): lee la entrada del hook por stdin y escribe su respuesta.
-    En UserPromptSubmit registra la presencia del propietario; en Stop hace seguir a la sesion con el paso de next.
+    En UserPromptSubmit registra la presencia del propietario y anade lo que la memoria sabe de su mensaje; en Stop
+    hace seguir a la sesion con el paso de next.
   nilo autonomy:setup --initiatives ID[,ID...] [--type server|pc] [--account PROVEEDOR:CUENTA] [--project PATH]
     Todo lo de la maquina en un paso, para la sesion cuando el propietario dice que si: el tipo (el dado o el detectado),
     la cuenta (la dada o la de la CLI de la sesion, :default), comprobada antes de instalar; el registro y el timer

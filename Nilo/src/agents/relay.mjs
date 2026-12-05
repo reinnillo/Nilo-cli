@@ -10,6 +10,7 @@ import { UNATTENDED_ENV, tokenWarnings } from "#autonomy/machine";
 import { autonomyReport } from "#autonomy/report";
 import { unattendedAuthority } from "#autonomy/activation";
 import { inspectionNotice } from "#knowledge/inspection-triage";
+import { recallForPrompt } from "#agents/memory-delivery";
 
 /**
  * Autonomía de la sesión (A2 y A3, 6.0.0): seguir sin el propietario y el parte
@@ -159,7 +160,10 @@ async function runAutonomyHook({ project = ".", input = {}, env = process.env } 
       await renewLeases(root, input.session_id);
       // Lo que la inspección encontró y espera su decisión (AU2, 1.3.0): llega a su conversación una vez y por cambio, sin depender del modelo.
       const notice = await inspectionNotice(root, input.session_id);
-      if (notice) return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: notice } };
+      // Lo que la memoria sabe del mensaje (MEM3, 1.4.0), en este mismo proceso y en los dos proveedores.
+      const recall = await recallForPrompt(root, input.session_id ?? null, String(input.prompt ?? ""));
+      const context = [notice, recall].filter(Boolean).join("\n\n");
+      if (context) return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context } };
     }
     return {};
   }

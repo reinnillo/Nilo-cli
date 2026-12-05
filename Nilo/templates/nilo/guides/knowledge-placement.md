@@ -18,7 +18,9 @@
 - **Buscar en la memoria:** `nilo memory:search "consulta" [--topic TEMA] [--type TIPO]` encuentra entradas por
   nombre, descripción, tema, rutas citadas y cuerpo, sin mayúsculas ni acentos, y dice cuántas hay de cada tema; si
   no sale lo que buscas, reformula con las palabras del proyecto o filtra por tema. `nilo memory:show NOMBRE` da la
-  entrada entera. Antes de guardar algo, búscalo: si ya hay una entrada que lo dice, actualiza esa. Al guardar,
+  entrada entera. Cada mensaje tuyo y cada encargo de un rol llegan con «Memoria relacionada»: lo que la memoria sabe
+  de ellos, unas pocas entradas con un extracto, sin repetir lo ya recibido en la sesión; no es todo lo que hay, así
+  que si necesitas más, busca. Antes de guardar algo, búscalo: si ya hay una entrada que lo dice, actualiza esa. Al guardar,
   `memory:add` devuelve en `similar` las entradas más parecidas: si una dice lo mismo, reescribe esa con su nombre
   y borra la nueva con `memory:remove`; si sólo se parecen, déjalas.
 - **Un comentario junto al código:** úsalo cuando su cercanía ayude a evitar que se rompa una restricción o se

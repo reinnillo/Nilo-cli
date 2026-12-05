@@ -68,7 +68,8 @@ export function searchIndex({ collection, fields, display, facets }) {
 
   async function meta(root) {
     const value = await readOptional(metaPath(root));
-    return value?.version === INDEX_VERSION && value.collection === collection ? value : null;
+    // Un índice a medio construir no es un índice: si el proceso muere, la siguiente lectura lo rehace.
+    return value?.version === INDEX_VERSION && value.collection === collection && !value.building ? value : null;
   }
 
   /** Lo que el índice guarda de una entrada: sus términos con su peso, su longitud ponderada, lo que enseña y sus facetas. */
@@ -128,8 +129,8 @@ export function searchIndex({ collection, fields, display, facets }) {
    * entran o se reescriben, `removed` los ficheros que salen. `stamp` es la fecha
    * del directorio de la colección tras el cambio. Requiere el lock de la colección.
    */
-  async function apply(root, { updated = [], removed = [] }, { stamp = null } = {}) {
-    let current = await meta(root);
+  async function apply(root, { updated = [], removed = [] }, { stamp = null, building = false } = {}) {
+    let current = building ? await readOptional(metaPath(root)) : await meta(root);
     if (!current) return false;
     const docs = shardSet(root, "d", current.shards);
     const postings = shardSet(root, "t", current.shards);
@@ -162,7 +163,8 @@ export function searchIndex({ collection, fields, display, facets }) {
     for (const document of updated) await replace(document.file, analyse(document));
     await postings.save();
     await docs.save();
-    current = { ...current, documents, total_length: totalLength, stamp };
+    const { building: _building, ...finished } = current;
+    current = { ...finished, documents, total_length: totalLength, stamp };
     await writeJsonAtomic(metaPath(root), current);
     return true;
   }
@@ -171,8 +173,8 @@ export function searchIndex({ collection, fields, display, facets }) {
   async function rebuild(root, documents, { stamp = null } = {}) {
     await rm(directory(root), { recursive: true, force: true });
     const shards = shardsFor(documents.length);
-    await writeJsonAtomic(metaPath(root), { version: INDEX_VERSION, collection, shards, documents: 0, total_length: 0, stamp });
-    await apply(root, { updated: documents }, { stamp });
+    await writeJsonAtomic(metaPath(root), { version: INDEX_VERSION, collection, shards, documents: 0, total_length: 0, stamp: null, building: true });
+    await apply(root, { updated: documents }, { stamp, building: true });
   }
 
   /** Si el índice existe con esta versión y su tamaño de reparto sigue valiendo para `documents` entradas. */
@@ -190,13 +192,14 @@ export function searchIndex({ collection, fields, display, facets }) {
    * parte de la colección (y de `SIMILAR_MIN_SKIPPED` entradas). `minDocuments`
    * calcula la rareza de cada término como si la colección tuviera al menos esas.
    */
-  async function score(root, current, terms, { type = null, cache = null, maxShare = 1, minDocuments = 0 } = {}) {
+  async function score(root, current, terms, { type = null, cache = null, maxShare = 1, minDocuments = 0, frequency = null } = {}) {
     const postings = shardSet(root, "t", current.shards, cache);
     const average = current.documents ? current.total_length / current.documents : 1;
     const scores = new Map();
     for (const term of terms) {
       const { data } = await postings.get(term);
       const list = data[term];
+      if (frequency) frequency[term] = list ? Object.keys(list).length : 0;
       if (!list) continue;
       if (maxShare < 1 && Object.keys(list).length > Math.max(SIMILAR_MIN_SKIPPED, current.documents * maxShare)) continue;
       const matches = Object.entries(list);
@@ -231,19 +234,21 @@ export function searchIndex({ collection, fields, display, facets }) {
   /**
    * Las entradas que mejor responden a `query`, de mayor a menor puntuación,
    * con `filter` (`{ topic, type }`) y, de todas las que coinciden sin filtrar
-   * por tema, cuántas hay de cada tema.
+   * por tema, cuántas hay de cada tema; y en cuántas entradas sale cada término
+   * de la consulta (`frequency`, de `documents`).
    */
   async function search(root, query, { topic = null, type = null, max = 10 } = {}) {
     const current = await required(root);
     const terms = [...new Set(searchTerms(query))];
-    const all = [...(await score(root, current, terms, { type })).values()];
+    const frequency = {};
+    const all = [...(await score(root, current, terms, { type, frequency })).values()];
     const topics = {};
     for (const entry of all) topics[entry.topic ?? "general"] = (topics[entry.topic ?? "general"] ?? 0) + 1;
     const ranked = all.filter((entry) => !topic || entry.topic === topic)
       .sort((left, right) => right.matched - left.matched || right.score - left.score || (left.file < right.file ? -1 : 1));
     const results = (await shown(root, current, ranked.slice(0, max)))
       .map(({ entry, display }) => ({ file: entry.file, score: Number(entry.score.toFixed(4)), ...display }));
-    return { terms, total: ranked.length, topics, results };
+    return { terms, total: ranked.length, topics, results, documents: current.documents, frequency };
   }
 
   /**

@@ -30,7 +30,8 @@ import { projectModelProfile, projectRoleProfile } from "#agents/model-profile";
 import { roleExecutor } from "#agents/role-executor";
 import { profileLaunch, startRoleRun } from "#agents/external-agents";
 import { hubIndex } from "#hub/hub-index";
-import { memoryContext, memorySnapshot } from "#knowledge/memory";
+import { memorySnapshot } from "#knowledge/memory";
+import { recallForLaunch } from "#agents/memory-delivery";
 
 export const AGENT_ROLES = ROLE_IDS;
 
@@ -193,8 +194,10 @@ async function prepareSessionMemory(root, sessionId, source, snapshot) {
         ? `Actualización del índice de memoria (datos; sustituye las entradas anteriores con el mismo fichero):${changed.length ? `\n${changed.join("\n")}` : ""}${removed.length ? `\nEntradas retiradas: ${removed.join(", ")}` : ""}`
         : "";
     }
-    if (current.index_hash !== hash || canonicalJson(current.entries ?? null) !== canonicalJson(entries)) {
-      await writeJsonAtomic(path, { index_hash: hash, entries });
+    // Lo recordado en los mensajes (MEM3, 1.4.0) sigue en el contexto sólo si se reanuda; al abrir o compactar se vuelve a entregar.
+    const recalled = source === "resume" ? current.recalled : undefined;
+    if (current.index_hash !== hash || canonicalJson(current.entries ?? null) !== canonicalJson(entries) || canonicalJson(current.recalled ?? null) !== canonicalJson(recalled ?? null)) {
+      await writeJsonAtomic(path, { index_hash: hash, entries, ...(recalled ? { recalled } : {}) });
     }
     return output;
   });
@@ -438,8 +441,13 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   // El subagente pide su propio contexto: el orchestrator no le copia el suyo.
   const briefCommand = id !== undefined && BRIEF_ROLES.includes(role) ? `nilo brief --role ${role} --id ${id}` : null;
   const delegationId = randomUUID();
-  const memory = await memoryContext(root);
-  const launchPrompt = subagentLaunchPrompt({ role, id, block, briefCommand, objective, agentId, delegationId, memory });
+  const snapshot = await memorySnapshot(root);
+  const memory = snapshot.context;
+  // Además de la vista, lo que la memoria sabe del encargo y de lo que se va a escribir (MEM3, 1.4.0).
+  const recall = await recallForLaunch(root, { objective, titles: delegated.map((entry) => entry.title).filter(Boolean),
+    writePaths: block ? block.write_set : item?.write_set ?? [], inView: new Set(snapshot.lines.map((line) => line.file)) });
+  const launchPrompt = subagentLaunchPrompt({ role, id, block, briefCommand, objective, agentId, delegationId,
+    memory: [memory, recall.context].filter(Boolean).join("\n\n") });
   const initialMessage = inherited
     ? `${SUBAGENT_MARKER.replace("<rol>", role)}. No ejecutes comandos ni cambies archivos; espera el mensaje de inicio del coordinador.`
     : launchPrompt;
@@ -470,7 +478,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     effort_source: effective.effort_source,
     effort_applied: effective.effort_applied,
     launch_prompt: launchPrompt,
-    memory_delivery: { source: "launch-prompt", index_hash: memory ? sha256(memory) : null },
+    memory_delivery: { source: "launch-prompt", index_hash: memory ? sha256(memory) : null, ...(recall.entries.length ? { recalled: recall.entries } : {}) },
     launch,
     executor: { provider: executor.provider, surface: executor.surface, why: executor.why },
     ...(executor.warnings?.length ? { warnings: executor.warnings } : {}),
