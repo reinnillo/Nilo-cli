@@ -684,6 +684,19 @@ Nilo gestiona la memoria común:
   cada lectura lista el directorio y comprueba tamaño y fecha de una tanda de
   ficheros, así que lo que se añade, borra o edita fuera de Nilo también entra.
   Los ficheros siguen siendo la fuente: `memory:sync` lo rehace desde ellos.
+- **Búsqueda y temas.** `nilo memory:search "consulta" [--topic] [--type] [--max]`
+  consulta un índice invertido con puntuación BM25 en
+  `.Nilo/runtime/memory/search/`, repartido en ficheros por término y por
+  entrada (su número crece con la memoria), que el catálogo actualiza en la
+  misma escritura. Busca en nombre, descripción, tema, rutas citadas y cuerpo,
+  sin mayúsculas ni acentos, con más peso en nombre y descripción, y dice
+  cuántas coinciden de cada tema; cada resultado se comprueba contra su fichero
+  antes de salir. `nilo memory:show NOMBRE…` da la entrada entera. El tema de
+  una entrada es el de `--topic` o el repo bajo la raíz que contiene sus fuentes
+  (varios: `ecosistema`; ninguna: `general`), derivado al leer. Desde 1.4.0 el
+  área `.Nilo/memory/` sólo la cambia la CLI: el gate deniega a un agente Edit y
+  Write ahí y le da `memory:add` y `memory:remove`; el propietario puede seguir
+  editando a mano, y el catálogo lo ve.
 - **Obsolescencia.** El PASS de un bloque, al commitear, marca obsoleta cada
   entrada que cita una ruta del commit cuyo contenido ya no es el que citó: en su
   fichero y en su línea del índice, que el modelo ve al abrir sesión. Sólo se

@@ -26,10 +26,13 @@ export const CATALOG_CHECK_BATCH = 256;
 const missing = (error) => error.code === "ENOENT";
 
 /**
- * `describe(text, file)` da lo que el catálogo guarda de una entrada (sin el
- * cuerpo); `accepts(file)` dice qué nombres del directorio son entradas.
+ * `describe(text, file, root)` da lo que el catálogo guarda de una entrada (sin
+ * el cuerpo); `accepts(file)` dice qué nombres del directorio son entradas.
+ * `onChange(root, delta, records)` recibe, en la misma escritura y bajo el mismo
+ * lock, lo que entró o cambió (`updated`, con el texto ya leído) y lo que salió
+ * (`removed`); `onRebuild(root, documents)` todo, cuando el catálogo se rehace.
  */
-export function entryCatalog({ collection, directory, accepts, describe }) {
+export function entryCatalog({ collection, directory, accepts, describe, onChange = async () => {}, onRebuild = async () => {} }) {
   const catalogPath = (root) => join(harnessPaths(root).runtime, collection, "catalog.json");
 
   async function stored(root) {
@@ -43,6 +46,7 @@ export function entryCatalog({ collection, directory, accepts, describe }) {
     }
   }
 
+  /** El fichero leído: su registro y su texto. `null` si ya no está. */
   async function describeFile(root, file) {
     const path = join(directory(root), file);
     let info; let bytes;
@@ -54,7 +58,8 @@ export function entryCatalog({ collection, directory, accepts, describe }) {
       if (missing(error)) return null;
       throw error;
     }
-    return { file, size: info.size, mtime_ms: info.mtimeMs, sha256: sha256(bytes), ...describe(bytes.toString("utf8"), file) };
+    const text = bytes.toString("utf8");
+    return { record: { file, size: info.size, mtime_ms: info.mtimeMs, sha256: sha256(bytes), ...describe(text, file, root) }, text };
   }
 
   async function listFiles(root) {
@@ -62,32 +67,27 @@ export function entryCatalog({ collection, directory, accepts, describe }) {
     return names.filter(accepts).sort();
   }
 
-  /** Comprueba un fichero conocido por tamaño y fecha, y lo vuelve a leer sólo si cambió. */
-  async function verified(root, record) {
-    let info;
-    try { info = await stat(join(directory(root), record.file)); }
-    catch (error) { if (missing(error)) return null; throw error; }
-    if (info.isFile() && info.size === record.size && info.mtimeMs === record.mtime_ms) return record;
-    const current = await describeFile(root, record.file);
-    if (current && current.sha256 === record.sha256) return { ...record, size: current.size, mtime_ms: current.mtime_ms };
-    return current;
-  }
+  const byFile = (left, right) => (left.file < right.file ? -1 : left.file > right.file ? 1 : 0);
 
   /** Cada guardado sube la generación: quien guarda lo que leyó sin lock comprueba que nadie guardó entre medias. */
-  async function save(root, records, generation = null) {
+  async function save(root, records, generation, delta) {
     const current = generation ?? (await stored(root))?.generation ?? 0;
     await writeJsonAtomic(catalogPath(root), { version: CATALOG_VERSION, collection, generation: current + 1, entries: records });
+    if (delta.updated.length || delta.removed.length) await onChange(root, delta, records);
   }
 
   /**
-   * Las entradas de la colección, por fichero. Con `persist`, quien llama tiene
-   * el lock de la colección y lo reconciliado se guarda; sin él no se escribe nada.
+   * Las entradas de la colección conciliadas con el directorio, sin guardar: lo
+   * nuevo se lee, lo que falta sale, y de la tanda que toca se comprueban tamaño
+   * y fecha. `delta` es lo que cambió respecto del catálogo guardado.
    */
   async function reconcile(root, { now = Date.now(), except = new Set() } = {}) {
     const previous = await stored(root);
     const known = new Map((previous?.entries ?? []).map((record) => [record.file, record]));
     const files = await listFiles(root);
-    let changed = !previous || files.length !== known.size;
+    const present = new Set(files);
+    const delta = { updated: [], removed: [...known.keys()].filter((file) => !present.has(file) && !except.has(file)) };
+    let changed = !previous || delta.removed.length > 0;
     const existing = files.filter((file) => known.has(file));
     const window = new Set(existing.length <= CATALOG_CHECK_BATCH ? existing
       : Array.from({ length: CATALOG_CHECK_BATCH }, (_, index) => existing[(Math.floor(now / 1000) * CATALOG_CHECK_BATCH + index) % existing.length]));
@@ -95,50 +95,70 @@ export function entryCatalog({ collection, directory, accepts, describe }) {
     for (const file of files) {
       if (except.has(file)) continue;
       const before = known.get(file);
-      const record = !before ? await describeFile(root, file) : window.has(file) ? await verified(root, before) : before;
-      if (record !== before) changed = true;
+      let record = before;
+      if (!before || window.has(file)) {
+        let info = null;
+        if (before) {
+          try { info = await stat(join(directory(root), file)); } catch (error) { if (!missing(error)) throw error; }
+        }
+        if (!before || !info || !info.isFile() || info.size !== before.size || info.mtimeMs !== before.mtime_ms) {
+          const current = await describeFile(root, file);
+          if (!current) { if (before) delta.removed.push(file); record = null; }
+          else if (before && current.record.sha256 === before.sha256) record = { ...before, size: current.record.size, mtime_ms: current.record.mtime_ms };
+          else { record = current.record; delta.updated.push(current); }
+          changed = true;
+        }
+      }
       if (record) records.push(record);
     }
-    return { records, changed, generation: previous?.generation ?? 0 };
+    return { records, changed, generation: previous?.generation ?? 0, delta };
   }
 
-  async function read(root, { persist = false, now, except } = {}) {
-    const { records, changed, generation } = await reconcile(root, { now, except });
-    if (changed && persist) await save(root, records, generation);
+  /**
+   * Las entradas de la colección, por fichero. Con `persist`, quien llama tiene
+   * el lock de la colección y lo conciliado se guarda; sin él no se escribe nada.
+   */
+  async function read(root, { persist = false, now } = {}) {
+    const { records, changed, generation, delta } = await reconcile(root, { now });
+    if (changed && persist) await save(root, records, generation, delta);
     return records;
   }
 
-  /** Lo reconciliado sin guardarlo, con la generación de la que partió; para quien lee sin el lock. */
+  /** Lo conciliado sin guardarlo, con la generación de la que partió; para quien lee sin el lock. */
   const inspect = (root, options) => reconcile(root, options);
 
   /** Guarda lo que se leyó sin lock si nadie guardó desde entonces. Requiere el lock. */
-  async function saveIf(root, records, generation) {
+  async function saveIf(root, { records, generation, delta }) {
     if (((await stored(root))?.generation ?? 0) !== generation) return false;
-    await save(root, records, generation);
+    await save(root, records, generation, delta);
     return true;
   }
 
   /** Lo que escribió o borró el escritor de la colección, al día en el catálogo. Requiere el lock. */
   async function refresh(root, files) {
     const written = new Set(files);
-    const records = new Map((await read(root, { except: written })).map((record) => [record.file, record]));
+    const { records, delta } = await reconcile(root, { except: written });
+    const byName = new Map(records.map((record) => [record.file, record]));
     for (const file of written) {
       const current = await describeFile(root, file);
-      if (current) records.set(file, current); else records.delete(file);
+      if (current) { byName.set(file, current.record); delta.updated.push(current); }
+      else { byName.delete(file); delta.removed.push(file); }
     }
-    const sorted = [...records.values()].sort((left, right) => (left.file < right.file ? -1 : left.file > right.file ? 1 : 0));
-    await save(root, sorted);
+    const sorted = [...byName.values()].sort(byFile);
+    await save(root, sorted, null, delta);
     return sorted;
   }
 
   /** Rehace el catálogo desde los ficheros, sin fiarse del guardado. Requiere el lock. */
   async function rebuild(root) {
-    const records = [];
+    const documents = [];
     for (const file of await listFiles(root)) {
-      const record = await describeFile(root, file);
-      if (record) records.push(record);
+      const current = await describeFile(root, file);
+      if (current) documents.push(current);
     }
-    await save(root, records);
+    const records = documents.map((document) => document.record);
+    await save(root, records, null, { updated: [], removed: [] });
+    await onRebuild(root, documents);
     return records;
   }
 

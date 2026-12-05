@@ -344,7 +344,7 @@ test("I1 (21.1.0): el gate permite lo que redacta un agente en .Nilo/ y deniega 
   const { root, claims } = await enParalelo(t, "areas");
   await ligar(root, claims[UNIT], "ag-unit");
   const redactable = [".Nilo/runtime/planning/unit.json", ".Nilo/runtime/planning/sub/owner.json", ".Nilo/runtime/human-gate-answers.json",
-    ".Nilo/runtime/evidence/retest.txt", ".Nilo/exploration/drafts/h.json", ".Nilo/memory/MEMORY.md", ".Nilo/memory/proyecto.md", ".Nilo/docs/nota.md"];
+    ".Nilo/runtime/evidence/retest.txt", ".Nilo/exploration/drafts/h.json", ".Nilo/docs/nota.md"];
   const deLaCli = {
     ".Nilo/scm/HEAD": /nilo scm:commit/, ".Nilo/scm/snapshots/abc.json": /nilo scm:commit/, ".Nilo/scm/objects/ab/cd": /nilo scm:commit/,
     ".Nilo/hooks/claude-write-gate.mjs": /nilo agents:hooks:sync/, ".Nilo/runtime/claims/X.json": /nilo claim/, ".Nilo/runtime/reservations/X.json": /nilo claim/,
@@ -354,6 +354,8 @@ test("I1 (21.1.0): el gate permite lo que redacta un agente en .Nilo/ y deniega 
     ".Nilo/work/queue/x/units/u.json": /almacén de trabajo/, ".Nilo/work/index.json": /vista derivada/, ".Nilo/OWNER.md": /owner:set/,
     ".Nilo/CURRENT.json": /nilo generate/, ".Nilo/runtime/nota.json": /comando que lo registra/, ".Nilo/sessions/s.json": /comando que lo registra/,
     ".Nilo/area-nueva/x.json": /no es un área declarada/, ".Nilo/raro.txt": /no es un área declarada/,
+    // MEM1 (1.4.0): la memoria la escribe un agente sólo por su comando, que comprueba secretos y repetidos y la deja buscable.
+    ".Nilo/memory/MEMORY.md": /nilo memory:add/, ".Nilo/memory/proyecto.md": /nilo memory:add/,
   };
   const reservas = async () => JSON.stringify(await liveReservations(root));
   const antes = await reservas();

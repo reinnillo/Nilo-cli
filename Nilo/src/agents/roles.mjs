@@ -8,7 +8,7 @@ import { RISK_LEVELS } from "#work/unit-definition";
  */
 export const ROLE_CATALOG = Object.freeze({
   orchestrator: role("control-plane", "coordination-and-planning", false,
-    [".Nilo/runtime/planning/**", ".Nilo/runtime/human-gate-answers.json", ".Nilo/docs/**", ".Nilo/memory/**"],
+    [".Nilo/runtime/planning/**", ".Nilo/runtime/human-gate-answers.json", ".Nilo/docs/**"],
     ["product implementation", "fake delegation", "self-audit", "acceptance invention", "unapproved stack decision"],
     "Planifica (units, dependencias, riesgos, write-sets y aceptación verificable), decide lo que no es del propietario, coordina especialistas y aplica gates; no implementa producto."),
   developer: role("implementation", "declared-write-set", true,

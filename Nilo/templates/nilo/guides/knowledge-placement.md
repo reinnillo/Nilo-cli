@@ -11,7 +11,14 @@
   la memoria del proyecto, en `.Nilo/memory/`. Apunta al código o al documento dueño sin copiar su contenido. Se escribe con
   `nilo memory:add --name SLUG --description TEXTO --body TEXTO --path RUTA`: un hecho por entrada, la descripción
   es su línea en `MEMORY.md` (el índice que Nilo entrega al iniciar agentes) y cada `--path` es un fichero que lo
-  respalda, guardado con su hash. Las preferencias del propietario van con `--type feedback`.
+  respalda, guardado con su hash. Las preferencias del propietario van con `--type feedback`. Cada entrada tiene un
+  tema: el repo bajo la raíz que contiene sus fuentes, o el que des con `--topic`. Escribe la memoria sólo con
+  `memory:add` y bórrala con `memory:remove`: el gate te deniega Edit y Write en `.Nilo/memory/`, porque el comando
+  comprueba secretos, fuentes y repetidos y deja la entrada buscable.
+- **Buscar en la memoria:** `nilo memory:search "consulta" [--topic TEMA] [--type TIPO]` encuentra entradas por
+  nombre, descripción, tema, rutas citadas y cuerpo, sin mayúsculas ni acentos, y dice cuántas hay de cada tema; si
+  no sale lo que buscas, reformula con las palabras del proyecto o filtra por tema. `nilo memory:show NOMBRE` da la
+  entrada entera. Antes de guardar algo, búscalo: si ya hay una entrada que lo dice, actualiza esa.
 - **Un comentario junto al código:** úsalo cuando su cercanía ayude a evitar que se rompa una restricción o se
   pierda una referencia útil que no sea evidente. Que sea breve y mantenlo al cambiar el código; evita separadores,
   narraciones de cambios y comentarios que sólo repiten lo que ya se lee. No borres en masa los que aportan contexto.

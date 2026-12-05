@@ -44,7 +44,7 @@ import { applyGitIdentity, checkGitIdentity, gitCredential, guardGitIdentity, in
 import { unitRoleStatus } from "#agents/role-requirements";
 import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
 import { runUpdate } from "#runtime/self-update";
-import { memoryStatus, removeMemory, syncMemoryIndex, writeMemory } from "#knowledge/memory";
+import { memoryStatus, removeMemory, searchMemory, showMemory, syncMemoryIndex, writeMemory } from "#knowledge/memory";
 import { cancelMemoryReview, checkMemorySources, finishMemoryReview, memoryReviewBrief, memoryReviewHistory, prepareMemoryReview, recoverMemory, restoreMemoryReview, showMemoryReview } from "#knowledge/memory-maintenance";
 import { PROBE_HOST_RETIRED, parseProbeParams, probeCatalog, runProbe } from "#knowledge/probes";
 import { applyExploration, classifyExploration, startExploration, verifyExploration } from "#knowledge/explore";
@@ -294,16 +294,23 @@ Uso:
     --compact (o NILO_AGENT=1) da el estado en JSON de una linea, sin ruta absoluta
     ni textos fijos (precedencia y politica de sesion). --full devuelve el payload completo.
   nilo memory:add --name SLUG --description TEXT --body TEXT [--type user|feedback|project|reference] [--path PATH]
-      [--project PATH]
+      [--topic TEMA] [--project PATH]
     Escribe o reescribe una entrada de la memoria del proyecto (.Nilo/memory/SLUG.md) y su linea de MEMORY.md, el
     indice que Nilo entrega al iniciar agentes. Cada --path (repetible) es una fuente que el hecho cita: se
     guarda con su sha256, y reescribir la entrada lo renueva. Rechaza secretos, una descripcion que ya tiene otra
     entrada (MEMORY-DUPLICATE) y lo que dejaria el indice por encima de 200 lineas o 25 KB (MEMORY-INDEX-FULL).
+    Cada entrada tiene un tema: --topic, o el repo bajo la raiz que contiene sus fuentes (varios: ecosistema;
+    sin fuentes: general). Es la unica forma en que un agente escribe la memoria: el gate le deniega Edit y Write ahi.
   nilo memory:list [--project PATH]
     Cada entrada con su tipo, sus fuentes y si esta obsoleta o sus fuentes cambiaron; las descripciones repetidas
     son candidatas, no prueba de equivalencia; tambien muestra cuanto
     ocupa el indice frente a su presupuesto. El PASS de un bloque marca obsoletas las entradas que
-    citan lo que commitea si su contenido cambio, y next propone ponerlas al dia.
+    citan lo que commitea si su contenido cambio, y next propone ponerlas al dia. Da tambien cuantas hay de cada tema.
+  nilo memory:search "CONSULTA" [--topic TEMA] [--type user|feedback|project|reference] [--max N] [--project PATH]
+    Busca en la memoria por nombre, descripcion, tema, rutas citadas y cuerpo, sin mayusculas ni acentos: cada
+    resultado con su linea del indice, su tema y si esta obsoleta, y cuantas coinciden de cada tema (--max, 10).
+  nilo memory:show NOMBRE... [--project PATH]
+    Cada entrada entera, leida de su fichero, con su tema y sus fuentes.
   nilo memory:sync [--project PATH]
     Reconstruye MEMORY.md desde las entradas sin cambiar sus contenidos; exige que el indice quepa en su presupuesto.
   nilo memory:recover [--project PATH]
@@ -831,10 +838,10 @@ const BOOLEAN_FLAGS = Object.freeze({
  * Comandos que reciben un argumento sin flag: el tema de la guía. En el resto,
  * un argumento suelto sigue siendo un error.
  */
-const POSITIONAL_COMMANDS = new Set(["guide"]);
+const POSITIONAL_COMMANDS = new Set(["guide", "memory:search"]);
 
 /** Los argumentos antiguos se conservan para informar de su retirada. */
-const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on", "autonomy:setup"]);
+const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on", "autonomy:setup", "memory:show"]);
 
 /**
  * Sobre qué proyecto trabaja un comando (P1, 12.2.0): la instalación de Nilo que
@@ -1085,6 +1092,8 @@ function parseArgs(args) {
     else if (arg === "--diagnosis") options.diagnosis = args[++index];
     else if (arg === "--scope-authorization") options.scopeAuthorization = args[++index];
     else if (arg === "--kind") options.kind = args[++index];
+    else if (arg === "--topic") options.topic = args[++index];
+    else if (arg === "--max") options.max = Number(args[++index]);
     else if (arg === "--deterministic") (options.profile ??= {}).deterministic = args[++index];
     else if (arg === "--ambiguity") (options.profile ??= {}).ambiguity = args[++index];
     else if (arg === "--architecture-dependency") (options.profile ??= {}).architecture_dependency = args[++index];
@@ -1582,10 +1591,15 @@ export async function runCli(args) {
   if (command === "ui:paths") { printJson(await uiPathsCommand(options)); return; }
   if (command === "memory:add") {
     printJson(await writeMemory({ project: options.project, name: options.name, description: options.description,
-      type: options.type, body: options.body, paths: options.paths }));
+      type: options.type, body: options.body, paths: options.paths, topic: options.topic ?? null }));
     return;
   }
   if (command === "memory:list") { printJson(await memoryStatus({ project: options.project })); return; }
+  if (command === "memory:search") {
+    printJson(await searchMemory({ project: options.project, query: options.positional, topic: options.topic ?? null, type: options.type ?? null, max: options.max ?? 10 }));
+    return;
+  }
+  if (command === "memory:show") { printJson(await showMemory({ project: options.project, names: options.positionals ?? [] })); return; }
   if (command === "memory:sync") { printJson(await syncMemoryIndex({ project: options.project })); return; }
   if (command === "memory:recover") { printJson(await recoverMemory({ project: options.project })); return; }
   if (command === "memory:review") { printJson(memoryReviewBrief(await prepareMemoryReview({ project: options.project }))); return; }

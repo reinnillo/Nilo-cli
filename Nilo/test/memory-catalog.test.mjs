@@ -77,7 +77,7 @@ test("lo que cambia fuera de Nilo se ve en la siguiente lectura, y un catálogo 
   assert.equal(listed.find((entry) => entry.name === "hecho-005").description, "Editado a mano por el propietario");
   assert.ok(names.includes("a-mano"));
   assert.ok(!names.includes("hecho-010"));
-  assert.deepEqual(listed.map(({ size: _size, mtime_ms: _mtime, sha256: _hash, ...entry }) => entry),
+  assert.deepEqual(listed.map(({ size: _size, mtime_ms: _mtime, sha256: _hash, topic: _topic, ...entry }) => entry),
     (await readMemory(root)).map(({ body: _body, ...entry }) => entry));
 
   await writeFile(catalogFile(root), "{ roto", "utf8");

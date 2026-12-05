@@ -30,7 +30,6 @@ export const HARNESS_AREAS = Object.freeze([
   { id: "human-gate-answers", writer: "agent", match: under(".Nilo/runtime/human-gate-answers.json"), label: "respuestas del propietario para human-gate:answer" },
   { id: "evidence", writer: "agent", match: under(".Nilo/runtime/evidence/"), label: "evidencia que citan los findings (--evidence)" },
   { id: "exploration-drafts", writer: "agent", match: under(".Nilo/exploration/drafts/"), label: "hallazgos que registra explore:finding --from" },
-  { id: "memory", writer: "agent", match: under(".Nilo/memory/"), label: "la memoria del proyecto y la de memory:add" },
   { id: "docs", writer: "agent", match: under(".Nilo/docs/"), label: "la documentación del proyecto" },
   // Lo que produce un agente de otro proveedor en su run (E2, 21.2.0): su directorio de trabajo. El resto del run es de la CLI.
   { id: "external-output", writer: "agent", match: (path) => /^\.Nilo\/runtime\/external\/[^/]+\/out\//.test(path), label: "lo que produjo un agente externo en su run" },
@@ -56,6 +55,9 @@ export const HARNESS_AREAS = Object.freeze([
   { id: "findings", writer: "cli", match: under(".Nilo/runtime/findings/", ".Nilo/runtime/finding-evidence/"),
     reason: cli("un finding o la evidencia que fija", "nilo finding:add, finding:resolve, finding:verify o finding:accept-limitation") },
   { id: "exploration", writer: "cli", match: under(".Nilo/exploration/"), reason: cli("la exploración", "los comandos explore:*") },
+  // La memoria (MEM1, 1.4.0): un agente la escribe por su comando, que rechaza secretos y repetidos y la deja buscable; el propietario puede editarla a mano.
+  { id: "memory", writer: "cli", match: under(".Nilo/memory/"),
+    reason: (path) => `${path} es la memoria del proyecto: un agente la escribe con nilo memory:add (y la borra con nilo memory:remove), que comprueba secretos, fuentes y repetidos y la deja buscable con nilo memory:search.` },
   // El contrato de arquitectura (A1, 22.8.0): lo elige el propietario y ningún agente lo escribe.
   { id: "architecture", writer: "cli", match: under(".Nilo/architecture/"),
     reason: (path) => `${path} es el contrato de arquitectura que eligió el propietario: sólo cambia con su respuesta del Human-Gate y nilo architecture:apply. `
@@ -70,7 +72,7 @@ export const HARNESS_AREAS = Object.freeze([
 
 const UNDECLARED = Object.freeze({ id: "undeclared", writer: "cli",
   reason: (path) => `${path} no es un área declarada de .Nilo/: lo que escribe un agente va en ${WORK_STORE_DRAFTS}, .Nilo/runtime/evidence/, `
-    + ".Nilo/exploration/drafts/, .Nilo/memory/ o .Nilo/docs/; lo demás lo escribe la CLI." });
+    + ".Nilo/exploration/drafts/ o .Nilo/docs/; la memoria, con nilo memory:add; lo demás lo escribe la CLI." });
 
 /**
  * El área de `.Nilo/` de una ruta relativa al proyecto (o absoluta, para el

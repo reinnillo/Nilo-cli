@@ -5,7 +5,7 @@
 - `nilo next --session-id ID`, con el id de esta sesión, manda sobre qué toca ahora; ejecútalo cuando dudes. Cuando trae `guide`, léela
   antes de actuar: el procedimiento llega en ese momento, no antes.
 - Perfil vacío: lee `nilo guide human-gate`.
-- Cuando el host y las instrucciones superiores permitan delegar, delega lecturas grandes; consulta la memoria antes de leer ficheros enteros.
+- Cuando el host y las instrucciones superiores permitan delegar, delega lecturas grandes; consulta la memoria (`nilo memory:search "consulta"`) antes de leer ficheros enteros.
   Lo que toda sesión debe saber lo guardas en ella con sus fuentes (`nilo guide knowledge-placement`).
   `session` mide la ventana real; al compactar, Nilo te devuelve el estado con `next`.
 - Una instalación cubre los repos que hay bajo su raíz: una unit escribe en cualquiera de ellos, y el PASS hace un

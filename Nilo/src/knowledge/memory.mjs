@@ -1,9 +1,11 @@
+import { existsSync } from "node:fs";
 import { open, readdir, readFile, rm, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { confinedPath, exists, harnessPaths, resolveProject, underRoot } from "#core/paths";
 import { sha256, writeTextAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { entryCatalog } from "#knowledge/entry-catalog";
+import { searchIndex } from "#knowledge/search-index";
 import { SENSITIVE_NAMES, containsSensitiveMaterial } from "#core/untrusted-text";
 
 /**
@@ -30,6 +32,8 @@ export const MEMORY_INDEX_BUDGET = Object.freeze({ lines: 200, bytes: 25_000 });
 /** Una línea del índice tiene que decir de qué trata la entrada, no contenerla. */
 export const MEMORY_DESCRIPTION_MAX = 200;
 const NAME = /^[a-z0-9][a-z0-9-]{1,79}$/;
+/** Un tema: el prefijo de un repo bajo la raíz o una palabra, en minúsculas. */
+const TOPIC = /^[a-z0-9][a-z0-9._\/-]{0,79}$/;
 const INDEX_HEADER = ["# Memoria del proyecto", "", "Una línea por entrada; el detalle está en su fichero. Lo escribe `nilo memory:add`.", ""];
 
 export function memoryPaths(root) {
@@ -99,6 +103,7 @@ export function parseMemoryEntry(text, file) {
     type: metadata.type ?? fields.type ?? null,
     sources: (Array.isArray(metadata.sources) ? metadata.sources : []).map(parseSource),
     stale: metadata.stale_since ? { since: metadata.stale_since, sources: staleSources } : null,
+    ...(typeof metadata.topic === "string" && metadata.topic ? { topic: metadata.topic } : {}),
     body: body.trim(),
   };
 }
@@ -108,6 +113,7 @@ const quoted = (value) => JSON.stringify(value);
 /** El fichero de una entrada: el frontmatter de la memoria nativa, con las fuentes y su obsolescencia en `metadata`. */
 export function renderMemoryEntry(entry) {
   const lines = ["---", `name: ${entry.name}`, `description: ${quoted(entry.description)}`, "metadata:", `  type: ${entry.type}`];
+  if (entry.topic) lines.push(`  topic: ${quoted(entry.topic)}`);
   if (entry.sources.length) lines.push("  sources:", ...entry.sources.map((source) => `    - ${quoted(`${source.path} sha256:${source.sha256}`)}`));
   if (entry.stale) lines.push(`  stale_since: ${quoted(entry.stale.since)}`, "  stale_sources:", ...entry.stale.sources.map((path) => `    - ${quoted(path)}`));
   lines.push("---", "", entry.body.trim(), "");
@@ -129,13 +135,56 @@ const isEntryFile = (name) => /\.md$/i.test(name) && name !== MEMORY_INDEX;
  * El catálogo de la memoria (MEM0, 1.4.0): lo que se sabe de cada entrada sin
  * abrir su fichero. Los ficheros de `.Nilo/memory/` siguen siendo la fuente.
  */
+const MEMORY_SEARCH_FIELDS = Object.freeze({ name: 3, description: 3, topic: 2, paths: 2, body: 1 });
+
+/**
+ * El índice de búsqueda de la memoria (MEM1, 1.4.0): nombre y descripción pesan
+ * más que el cuerpo; el tema y las rutas citadas también se buscan.
+ */
+const memorySearch = searchIndex({
+  collection: "memory",
+  fields: ({ record, body }) => ({ name: [record.name.replaceAll("-", " "), MEMORY_SEARCH_FIELDS.name],
+    description: [record.description, MEMORY_SEARCH_FIELDS.description], topic: [record.topic, MEMORY_SEARCH_FIELDS.topic],
+    paths: [record.sources.map((source) => source.path).join(" "), MEMORY_SEARCH_FIELDS.paths], body: [body, MEMORY_SEARCH_FIELDS.body] }),
+  display: ({ record }) => ({ name: record.name, description: record.description, type: record.type, topic: record.topic,
+    stale: Boolean(record.stale), size: record.size, mtime_ms: record.mtime_ms }),
+  facets: ({ record }) => ({ topic: record.topic, type: record.type }),
+});
+
+const indexDocument = ({ record, text }) => ({ file: record.file, record, body: parseMemoryEntry(text, record.file).body });
+
+/**
+ * El tema de una entrada: el que se le dio con `--topic` o, si no, el repo bajo
+ * la raíz que contiene sus fuentes (el más cercano con `.git`; la raíz se llama
+ * como su carpeta). Fuentes en varios repos: `ecosistema`; sin fuentes: `general`.
+ */
+export function memoryTopic(root, entry) {
+  if (entry.topic) return entry.topic;
+  const repos = new Set(entry.sources.map((source) => {
+    const segments = source.path.replaceAll("\\", "/").split("/").slice(0, -1);
+    for (let depth = segments.length; depth > 0; depth -= 1) {
+      if (existsSync(join(root, ...segments.slice(0, depth), ".git"))) return segments.slice(0, depth).join("/").toLowerCase();
+    }
+    return basename(root).toLowerCase();
+  }));
+  if (!repos.size) return "general";
+  return repos.size === 1 ? [...repos][0] : "ecosistema";
+}
+
 const memoryCatalog = entryCatalog({
   collection: "memory",
   directory: (root) => memoryPaths(root).directory,
   accepts: isEntryFile,
-  describe: (text, file) => {
+  describe: (text, file, root) => {
     const { body: _body, ...described } = parseMemoryEntry(text, file);
-    return described;
+    return { ...described, topic: memoryTopic(root, described) };
+  },
+  onChange: async (root, { updated, removed }) => {
+    await memorySearch.apply(root, { updated: updated.map(indexDocument), removed },
+      { stamp: await memorySearch.directoryStamp(memoryPaths(root).directory) });
+  },
+  onRebuild: async (root, documents) => {
+    await memorySearch.rebuild(root, documents.map(indexDocument), { stamp: await memorySearch.directoryStamp(memoryPaths(root).directory) });
   },
 });
 
@@ -162,11 +211,12 @@ async function readOutsideLock(root, read) {
  */
 export async function memoryEntries(root, { locked = false, readOnly = false } = {}) {
   if (readOnly) {
-    const { records, changed, generation } = await readOutsideLock(root, () => memoryCatalog.inspect(root));
+    const inspection = await readOutsideLock(root, () => memoryCatalog.inspect(root));
+    const { records, changed } = inspection;
     // Quien lee sin lock no espera a nadie: guarda lo reconciliado sólo si el lock está libre ahora y
     // nadie guardó el catálogo desde que lo leyó; si no, lo guardará la siguiente lectura.
     if (changed) {
-      await withLock(harnessPaths(root).locks, "memory", () => memoryCatalog.saveIf(root, records, generation), { timeoutMs: 0 })
+      await withLock(harnessPaths(root).locks, "memory", () => memoryCatalog.saveIf(root, inspection), { timeoutMs: 0 })
         .catch((error) => { if (error.code !== "LOCK-BUSY") throw error; });
     }
     return records.sort(byName);
@@ -354,7 +404,10 @@ export async function scanChangedMemorySources(root, entries, { maxSources = 100
     next_cursor: sources.length ? (start + attempted) % sources.length : 0 };
 }
 
-function validEntry({ name, description, type, body }) {
+function validEntry({ name, description, type, body, topic }) {
+  if (topic !== undefined && topic !== null && (typeof topic !== "string" || !TOPIC.test(topic))) {
+    throw memoryError("MEMORY-TOPIC-INVALID", `--topic es un tema en minúsculas (a-z, 0-9, punto, guion y barra, hasta 80): ${topic}`);
+  }
   if (typeof name !== "string" || !NAME.test(name)) throw memoryError("MEMORY-NAME-INVALID", `--name debe ser un slug en minúsculas (a-z, 0-9 y guiones, 2-80): ${name}`);
   if (typeof description !== "string" || !description.trim() || /[\r\n]/.test(description)) {
     throw memoryError("MEMORY-DESCRIPTION-INVALID", "--description es una línea que dice de qué trata la entrada");
@@ -372,10 +425,10 @@ function validEntry({ name, description, type, body }) {
  * le quita la marca de obsoleta. Rechaza una descripción repetida para que el
  * índice distinga las entradas, y lo que dejaría el índice fuera del presupuesto.
  */
-export async function writeMemory({ project = ".", name, description, type = "project", body, paths = [] } = {}) {
+export async function writeMemory({ project = ".", name, description, type = "project", body, paths = [], topic = null } = {}) {
   const root = await resolveProject(project);
   return withMemoryLock(root, async () => {
-    validEntry({ name, description, type, body });
+    validEntry({ name, description, type, body, topic });
     const sources = [];
     for (const raw of [...new Set(paths)]) {
       const path = raw.replaceAll("\\", "/").replace(/^\.\//, "");
@@ -393,7 +446,7 @@ export async function writeMemory({ project = ".", name, description, type = "pr
       throw memoryError("MEMORY-DUPLICATE", `la descripción coincide con ${duplicate.name}: distingue las entradas o actualiza la existente si realmente son equivalentes`);
     }
     const previous = existing.find((entry) => entry.name === name);
-    const entry = { file: previous?.file ?? `${name}.md`, name, description: description.trim(), type, body: body.trim(), sources, stale: null };
+    const entry = { file: previous?.file ?? `${name}.md`, name, description: description.trim(), type, body: body.trim(), sources, stale: null, ...(topic ? { topic } : {}) };
     const next = [...others, entry].sort((left, right) => left.name.localeCompare(right.name));
     const budget = indexBudget(next);
     if (!budget.within) {
@@ -402,7 +455,7 @@ export async function writeMemory({ project = ".", name, description, type = "pr
     }
     await writeEntryFile(root, entry.file, renderMemoryEntry(entry));
     await writeMemoryIndex(root, next);
-    return { status: previous ? "updated" : "created", entry: { name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type, sources }, index: budget };
+    return { status: previous ? "updated" : "created", entry: { name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type, topic: memoryTopic(root, entry), sources }, index: budget };
   });
 }
 
@@ -509,9 +562,83 @@ export async function memoryStatus({ project = "." } = {}) {
   const listed = [];
   for (const entry of entries) {
     const changed = await changedSources(root, entry);
-    listed.push({ name: entry.name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type: entry.type, description: entry.description,
+    listed.push({ name: entry.name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type: entry.type, topic: entry.topic, description: entry.description,
       sources: entry.sources.length, ...(entry.stale ? { stale: entry.stale } : {}), ...(changed.length ? { changed } : {}) });
   }
   return { directory: MEMORY_DIRECTORY, index: `${MEMORY_DIRECTORY}/${MEMORY_INDEX}`, entries: listed,
+    topics: Object.fromEntries([...entries.reduce((counts, entry) => counts.set(entry.topic, (counts.get(entry.topic) ?? 0) + 1), new Map())].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))),
     duplicates: duplicateGroups(entries), budget: indexBudget(entries) };
+}
+
+/**
+ * Deja el índice de búsqueda al día antes de consultarlo (requiere el lock): si
+ * falta, es de otra versión o su reparto ya no sirve, se rehace desde los
+ * ficheros; si el directorio cambió desde su última escritura (algo entró o
+ * salió fuera de Nilo), el catálogo concilia y le pasa el cambio.
+ */
+async function freshMemorySearch(root) {
+  const directory = memoryPaths(root).directory;
+  const current = await memorySearch.meta(root);
+  if (!current || !(await memorySearch.usable(root, current.documents))) {
+    await memoryCatalog.rebuild(root);
+    return;
+  }
+  const stamp = await memorySearch.directoryStamp(directory);
+  if (current.stamp === stamp) return;
+  await memoryCatalog.read(root, { persist: true });
+  if ((await memorySearch.meta(root)).stamp !== stamp) await memorySearch.apply(root, {}, { stamp });
+}
+
+/**
+ * `nilo memory:search`: las entradas que mejor responden a la consulta (por
+ * nombre, descripción, tema, rutas citadas y cuerpo, sin mayúsculas ni
+ * acentos), con su línea del índice, su tema y si están obsoletas, y cuántas
+ * coinciden de cada tema para filtrar con `--topic`. Cada resultado se comprueba
+ * contra su fichero antes de salir: lo editado o borrado fuera de Nilo se
+ * vuelve a leer y no sale como era.
+ */
+export async function searchMemory({ project = ".", query, topic = null, type = null, max = 10 } = {}) {
+  if (typeof query !== "string" || !query.trim()) throw memoryError("MEMORY-QUERY-REQUIRED", "nilo memory:search \"consulta\": di qué buscas");
+  if (topic !== null && topic !== undefined && (typeof topic !== "string" || !TOPIC.test(topic))) throw memoryError("MEMORY-TOPIC-INVALID", `--topic no es un tema: ${topic}`);
+  if (type !== null && type !== undefined && !MEMORY_TYPES.includes(type)) throw memoryError("MEMORY-TYPE-INVALID", `--type debe ser ${MEMORY_TYPES.join(", ")}`);
+  if (!Number.isSafeInteger(max) || max < 1 || max > 100) throw memoryError("MEMORY-MAX-INVALID", "--max es un entero entre 1 y 100");
+  const root = await resolveProject(project);
+  return withMemoryLock(root, async () => {
+    await freshMemorySearch(root);
+    let found = await memorySearch.search(root, query, { topic: topic || null, type: type || null, max });
+    const moved = [];
+    for (const result of found.results) {
+      let info = null;
+      try { info = await stat(join(memoryPaths(root).directory, result.file)); } catch (error) { if (error.code !== "ENOENT") throw error; }
+      if (!info || info.size !== result.size || info.mtimeMs !== result.mtime_ms) moved.push(result.file);
+    }
+    if (moved.length) {
+      await memoryCatalog.refresh(root, moved);
+      found = await memorySearch.search(root, query, { topic: topic || null, type: type || null, max });
+    }
+    return { query, terms: found.terms, total: found.total, topics: found.topics,
+      results: found.results.map(({ file, name, description, type: entryType, topic: entryTopic, stale, score }) => ({
+        name, file: `${MEMORY_DIRECTORY}/${file}`, type: entryType, topic: entryTopic, ...(stale ? { stale: true } : {}), score,
+        line: indexLine({ name, file, description, stale }) })),
+      ...(found.total ? {} : { hint: "sin resultados: reformula con otras palabras o mira los temas con nilo memory:list" }) };
+  });
+}
+
+/** `nilo memory:show`: cada entrada entera, leída de su fichero, con su tema. */
+export async function showMemory({ project = ".", names = [] } = {}) {
+  const wanted = [...new Set(names)];
+  if (!wanted.length) throw memoryError("MEMORY-NAME-REQUIRED", "nilo memory:show NOMBRE…: di qué entradas quieres leer");
+  const root = await resolveProject(project);
+  return withMemoryLock(root, async () => {
+    const byEntryName = new Map((await memoryEntries(root, { locked: true })).map((entry) => [entry.name, entry]));
+    const missingNames = wanted.filter((name) => !byEntryName.has(name));
+    if (missingNames.length) throw memoryError("MEMORY-NOT-FOUND", `no hay entrada ${missingNames.join(", ")}; nilo memory:search las encuentra`);
+    const entries = [];
+    for (const name of wanted) {
+      const listed = byEntryName.get(name);
+      const entry = parseMemoryEntry(await readFile(join(memoryPaths(root).directory, listed.file), "utf8"), listed.file);
+      entries.push({ ...entry, file: `${MEMORY_DIRECTORY}/${listed.file}`, topic: memoryTopic(root, entry) });
+    }
+    return { entries };
+  });
 }
