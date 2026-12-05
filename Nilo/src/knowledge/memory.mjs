@@ -1,12 +1,12 @@
-import { existsSync } from "node:fs";
 import { open, readdir, readFile, rm, stat } from "node:fs/promises";
-import { basename, join } from "node:path";
-import { confinedPath, exists, harnessPaths, resolveProject, underRoot } from "#core/paths";
+import { join } from "node:path";
+import { confinedPath, exists, harnessPaths, resolveProject } from "#core/paths";
 import { sha256, writeTextAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { entryCatalog } from "#knowledge/entry-catalog";
 import { searchIndex, searchTerms } from "#knowledge/search-index";
 import { SENSITIVE_NAMES, containsSensitiveMaterial } from "#core/untrusted-text";
+import { TOPIC, citeSources, entryTopic, parseFrontmatter, parseSource, quoted, renderSource, sourceHash } from "#knowledge/entry-files";
 
 /**
  * La memoria del proyecto vive en `.Nilo/memory/`; Nilo entrega su índice a los agentes.
@@ -33,61 +33,10 @@ export const MEMORY_INDEX_BUDGET = Object.freeze({ lines: 200, bytes: 25_000 });
 /** Una línea del índice tiene que decir de qué trata la entrada, no contenerla. */
 export const MEMORY_DESCRIPTION_MAX = 200;
 const NAME = /^[a-z0-9][a-z0-9-]{1,79}$/;
-/** Un tema: el prefijo de un repo bajo la raíz o una palabra, en minúsculas. */
-const TOPIC = /^[a-z0-9][a-z0-9._\/-]{0,79}$/;
 
 export function memoryPaths(root) {
   const directory = join(root, ...MEMORY_DIRECTORY.split("/"));
   return { directory, index: join(directory, MEMORY_INDEX) };
-}
-
-const scalar = (raw) => {
-  const value = raw.trim();
-  if (value.startsWith("\"")) { try { return JSON.parse(value); } catch { return value; } }
-  return value.replace(/^'(.*)'$/, "$1");
-};
-
-/**
- * El frontmatter que escriben Nilo y el proveedor: claves de primer nivel,
- * `metadata` con las suyas y listas de `- valor`. No es un parser de YAML
- * general: lo que no entiende lo deja fuera, y la entrada se sigue leyendo.
- */
-function parseFrontmatter(text) {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
-  if (!match) return { fields: {}, body: text };
-  const fields = {};
-  // La clave abierta (sin valor en su línea) de cada nivel: es un mapa si le
-  // siguen pares más sangrados, y una lista si le siguen `- valor`.
-  let open = null;
-  let parent = null;
-  for (const line of match[1].split(/\r?\n/)) {
-    const item = /^\s*-\s+(.*)$/.exec(line);
-    if (item) {
-      if (open && !Array.isArray(open.owner[open.key])) open.owner[open.key] = [];
-      if (open) open.owner[open.key].push(scalar(item[1]));
-      continue;
-    }
-    const pair = /^(\s*)([A-Za-z_][\w-]*):(?:\s+(.*))?$/.exec(line);
-    if (!pair) continue;
-    const [, indent, key, value] = pair;
-    if (!indent) parent = null;
-    const owner = indent && parent && !Array.isArray(parent) ? parent : fields;
-    if (value === undefined || value === "") {
-      owner[key] = {};
-      open = { owner, key };
-      if (!indent) parent = owner[key];
-      continue;
-    }
-    open = null;
-    owner[key] = scalar(value);
-  }
-  return { fields, body: text.slice(match[0].length) };
-}
-
-/** `ruta sha256:hex`: la fuente tal como la escribe `nilo memory:add`. */
-function parseSource(value) {
-  const match = /^(.+?)\s+sha256:([0-9a-f]{64})$/.exec(String(value).trim());
-  return match ? { path: match[1], sha256: match[2] } : { path: String(value).trim(), sha256: null };
 }
 
 /** Una entrada de la memoria leída de su fichero. */
@@ -110,14 +59,12 @@ export function parseMemoryEntry(text, file) {
   };
 }
 
-const quoted = (value) => JSON.stringify(value);
-
 /** El fichero de una entrada: el frontmatter de la memoria nativa, con las fuentes y su obsolescencia en `metadata`. */
 export function renderMemoryEntry(entry) {
   const lines = ["---", `name: ${entry.name}`, `description: ${quoted(entry.description)}`, "metadata:", `  type: ${entry.type}`];
   if (entry.topic) lines.push(`  topic: ${quoted(entry.topic)}`);
   if (entry.core) lines.push("  core: true");
-  if (entry.sources.length) lines.push("  sources:", ...entry.sources.map((source) => `    - ${quoted(`${source.path} sha256:${source.sha256}`)}`));
+  if (entry.sources.length) lines.push("  sources:", ...entry.sources.map((source) => `    - ${renderSource(source)}`));
   if (entry.stale) lines.push(`  stale_since: ${quoted(entry.stale.since)}`, "  stale_sources:", ...entry.stale.sources.map((path) => `    - ${quoted(path)}`));
   if (entry.updated) lines.push(`  updated: ${quoted(entry.updated)}`);
   lines.push("---", "", entry.body.trim(), "");
@@ -157,23 +104,8 @@ const memorySearch = searchIndex({
 
 const indexDocument = ({ record, text }) => ({ file: record.file, record, body: parseMemoryEntry(text, record.file).body });
 
-/**
- * El tema de una entrada: el que se le dio con `--topic` o, si no, el repo bajo
- * la raíz que contiene sus fuentes (el más cercano con `.git`; la raíz se llama
- * como su carpeta). Fuentes en varios repos: `ecosistema`; sin fuentes: `general`.
- */
-export function memoryTopic(root, entry) {
-  if (entry.topic) return entry.topic;
-  const repos = new Set(entry.sources.map((source) => {
-    const segments = source.path.replaceAll("\\", "/").split("/").slice(0, -1);
-    for (let depth = segments.length; depth > 0; depth -= 1) {
-      if (existsSync(join(root, ...segments.slice(0, depth), ".git"))) return segments.slice(0, depth).join("/").toLowerCase();
-    }
-    return basename(root).toLowerCase();
-  }));
-  if (!repos.size) return "general";
-  return repos.size === 1 ? [...repos][0] : "ecosistema";
-}
+/** El tema de una entrada de la memoria (MEM1, 1.4.0): ver `entryTopic`. */
+export const memoryTopic = entryTopic;
 
 /** Lo que el catálogo y la vista saben de una entrada: su fichero sin el cuerpo y con su tema. */
 export function describeMemoryEntry(root, text, file) {
@@ -392,18 +324,6 @@ function memoryError(code, detail) {
   return error;
 }
 
-/** El sha256 de una fuente, leída dentro de la instalación; `null` si ya no existe. */
-async function sourceHash(root, path) {
-  const absolute = underRoot(root, path);
-  try {
-    if (!(await stat(absolute)).isFile()) return null;
-    return sha256(await readFile(absolute));
-  } catch (error) {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  }
-}
-
 /** Las fuentes de una entrada cuyo contenido ya no es el que citó. */
 export async function changedSources(root, entry) {
   const changed = [];
@@ -485,16 +405,8 @@ export async function writeMemory({ project = ".", name, description, type = "pr
   const root = await resolveProject(project);
   return withMemoryLock(root, async () => {
     validEntry({ name, description, type, body, topic });
-    const sources = [];
-    for (const raw of [...new Set(paths)]) {
-      const path = raw.replaceAll("\\", "/").replace(/^\.\//, "");
-      underRoot(root, path);
-      if (path.split("/").some((segment) => SENSITIVE_NAMES.test(segment))) throw memoryError("MEMORY-SOURCE-SENSITIVE", `${path} es un fichero sensible: no se cita`);
-      if (path === MEMORY_DIRECTORY || path.startsWith(`${MEMORY_DIRECTORY}/`)) throw memoryError("MEMORY-SOURCE-INVALID", `${path} es la propia memoria: cita lo que la respalda`);
-      const hash = await sourceHash(root, path);
-      if (!hash) throw memoryError("MEMORY-SOURCE-MISSING", `${path} no es un fichero de la instalación`);
-      sources.push({ path, sha256: hash });
-    }
+    const sources = await citeSources(root, paths, { own: MEMORY_DIRECTORY, ownLabel: "la propia memoria",
+      fail: (code, detail) => memoryError(`MEMORY-${code}`, detail) });
     const existing = await memoryEntries(root, { locked: true });
     const others = existing.filter((entry) => entry.name !== name);
     const duplicate = others.find((entry) => normalizedText(entry.description) === normalizedText(description));
