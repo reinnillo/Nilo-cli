@@ -1,8 +1,11 @@
 import { sha256 } from "#core/json";
 
-/** La huella sólo señala cambios para revisar; nunca demuestra equivalencia semántica. */
+/**
+ * La huella sólo señala cambios para revisar; nunca demuestra equivalencia semántica.
+ * Una entrada del catálogo trae el sha256 de su fichero, que ya cubre su cuerpo.
+ */
 export function memoryReviewFingerprint(entries) {
-  return sha256([...entries].sort((a, b) => a.file.localeCompare(b.file)));
+  return sha256([...entries].sort((a, b) => a.file.localeCompare(b.file)).map((entry) => [entry.file, entry.sha256 ?? sha256(entry)]));
 }
 
 /** La señal de cambio se limita a una pasada por hora; la revisión periódica, a una por día. */

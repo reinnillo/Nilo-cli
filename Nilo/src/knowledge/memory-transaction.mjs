@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { exists, harnessPaths } from "#core/paths";
-import { memoryPaths, parseMemoryEntry, readMemory, renderMemoryIndex } from "#knowledge/memory";
+import { memoryEntries, memoryPaths, parseMemoryEntry, refreshMemoryCatalog, renderMemoryIndex } from "#knowledge/memory";
 
 const base = (root) => join(harnessPaths(root).runtime, "memory-maintenance");
 const activePath = (root) => join(base(root), "transaction.json");
@@ -13,6 +13,8 @@ const archive = (root, id) => join(base(root), "transactions", id);
 const validFile = (name, allowIndex = false) => typeof name === "string" && basename(name) === name && !/[\\/]/.test(name) && /\.md$/i.test(name)
   && (name.toLowerCase() !== "memory.md" || (allowIndex && name === "MEMORY.md"));
 const outputsOf = (plan) => plan.outputs ?? (plan.output ? [plan.output] : []);
+/** Los ficheros de entrada que una transacción mueve: el catálogo los vuelve a leer, porque el enlace no pasa por su escritor. */
+const refreshPlanFiles = (root, plan) => refreshMemoryCatalog(root, [...plan.inputs, ...outputsOf(plan)].map((item) => item.file));
 
 async function readOptional(path) {
   try { return await readJson(path); } catch (error) { if (error.code === "ENOENT") return null; throw error; }
@@ -53,7 +55,8 @@ async function verifyInput(directory, input) {
 
 async function verifyProjectedIndex(root, plan) {
   const expected = outputsOf(plan).find((output) => output.file === "MEMORY.md");
-  const actual = renderMemoryIndex(await readMemory(root, { locked: true }));
+  await refreshPlanFiles(root, plan);
+  const actual = renderMemoryIndex(await memoryEntries(root, { locked: true }));
   if (!expected || expected.text !== actual) throw new Error("MEMORY-RECOVERY-CONFLICT: las entradas cambiaron durante la operación; no se confirma el índice");
 }
 
@@ -67,6 +70,7 @@ async function recoverLocked(root) {
   const backups = archive(root, plan.id);
   if (journal.status === "committed") {
     await writeJsonAtomic(join(backups, "committed.json"), { id: plan.id, outputs: outputsOf(plan).map((output) => output.file) });
+    await refreshPlanFiles(root, plan);
     await rm(activePath(root), { force: true });
     return { status: "committed", id: plan.id };
   }
@@ -136,6 +140,7 @@ async function recoverLocked(root) {
     }
     await rm(backup);
   }
+  await refreshPlanFiles(root, plan);
   if (journal.needs_index_repair) {
     const indexPath = memoryPaths(root).index;
     const oldBackup = join(backups, "repair-index.old");
@@ -145,7 +150,7 @@ async function recoverLocked(root) {
       let current;
       try { current = await readFile(indexPath); } catch (error) { if (error.code !== "ENOENT") throw error; }
       if ((current ? sha256(current) : null) !== expected) throw new Error("MEMORY-RECOVERY-CONFLICT: el índice cambió; no se sobrescribe");
-      const text = renderMemoryIndex(await readMemory(root, { locked: true }));
+      const text = renderMemoryIndex(await memoryEntries(root, { locked: true }));
       if (!current || current.toString("utf8") !== text) {
         journal.repair = { old_sha256: expected, text };
         await writeJsonAtomic(activePath(root), journal);
@@ -183,7 +188,7 @@ export async function applyMemoryTransaction(root, plan, { afterMove = async () 
     await recoverLocked(root);
     const directory = memoryPaths(root).directory;
     const backups = archive(root, plan.id);
-    const entries = await readMemory(root, { locked: true });
+    const entries = await memoryEntries(root, { locked: true });
     const replaced = new Set(plan.inputs.map((input) => input.file));
     const finalEntries = [...entries.filter((entry) => !replaced.has(entry.file)),
       ...outputsOf(plan).map((output) => parseMemoryEntry(output.text, output.file))].sort((a, b) => a.name.localeCompare(b.name));

@@ -1,4 +1,4 @@
-import { readMemory, writeMemory, MEMORY_DESCRIPTION_MAX } from "#knowledge/memory";
+import { memoryEntries, writeMemory, MEMORY_DESCRIPTION_MAX } from "#knowledge/memory";
 import { listExplorationFindings, DIMENSIONS } from "#knowledge/findings-ledger";
 import { listProbes } from "#knowledge/probes";
 import { addQualityValidation, listQualityValidations } from "#quality/quality-validations";
@@ -84,5 +84,5 @@ export async function explorationOutputs(root, runId) {
     const added = found.filter((path) => !current.includes(path));
     ui = added.length ? { status: "added", added, paths: (await uiPathsCommand({ project: root, paths: [...current, ...added] })).paths } : { status: "kept", paths: current };
   }
-  return { memory, validations, deploy, ui_paths: ui, index_entries: (await readMemory(root)).length };
+  return { memory, validations, deploy, ui_paths: ui, index_entries: (await memoryEntries(root)).length };
 }

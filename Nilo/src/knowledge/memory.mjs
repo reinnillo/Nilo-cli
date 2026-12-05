@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { confinedPath, exists, harnessPaths, resolveProject, underRoot } from "#core/paths";
 import { sha256, writeTextAtomic } from "#core/json";
 import { withLock } from "#core/lock";
+import { entryCatalog } from "#knowledge/entry-catalog";
 import { SENSITIVE_NAMES, containsSensitiveMaterial } from "#core/untrusted-text";
 
 /**
@@ -122,28 +123,85 @@ export async function withMemoryLock(root, operation) {
   });
 }
 
-/** Las entradas de la memoria, por nombre. Sin directorio, ninguna. */
-export async function readMemory(root, { locked = false, readOnly = false } = {}) {
+const isEntryFile = (name) => /\.md$/i.test(name) && name !== MEMORY_INDEX;
+
+/**
+ * El catálogo de la memoria (MEM0, 1.4.0): lo que se sabe de cada entrada sin
+ * abrir su fichero. Los ficheros de `.Nilo/memory/` siguen siendo la fuente.
+ */
+const memoryCatalog = entryCatalog({
+  collection: "memory",
+  directory: (root) => memoryPaths(root).directory,
+  accepts: isEntryFile,
+  describe: (text, file) => {
+    const { body: _body, ...described } = parseMemoryEntry(text, file);
+    return described;
+  },
+});
+
+const byName = (left, right) => left.name.localeCompare(right.name);
+
+/** Lectura sin lock: falla si una operación de memoria está a medias o cambia el índice mientras dura. */
+async function readOutsideLock(root, read) {
+  const transaction = join(harnessPaths(root).runtime, "memory-maintenance", "transaction.json");
+  const indexHash = async () => {
+    try { return sha256(await readFile(memoryPaths(root).index)); }
+    catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  };
+  const before = await indexHash();
+  if (await exists(transaction)) throw Object.assign(new Error("MEMORY-TRANSACTION-PENDING: hay una operación de memoria pendiente"), { code: "MEMORY-TRANSACTION-PENDING" });
+  const entries = await read();
+  if (await exists(transaction) || before !== await indexHash()) throw Object.assign(new Error("MEMORY-TRANSACTION-PENDING: la memoria cambió durante la lectura"), { code: "MEMORY-TRANSACTION-PENDING" });
+  return entries;
+}
+
+/**
+ * Las entradas de la memoria, por nombre, sin su cuerpo: las del catálogo, con
+ * el sha256 de su fichero. Es lo que leen las listas; sólo abre los ficheros que
+ * cambiaron fuera de Nilo. Con `readOnly` no toma el lock ni guarda el catálogo.
+ */
+export async function memoryEntries(root, { locked = false, readOnly = false } = {}) {
   if (readOnly) {
-    const transaction = join(harnessPaths(root).runtime, "memory-maintenance", "transaction.json");
-    const indexHash = async () => {
-      try { return sha256(await readFile(memoryPaths(root).index)); }
-      catch (error) { if (error.code === "ENOENT") return null; throw error; }
-    };
-    const before = await indexHash();
-    if (await exists(transaction)) throw Object.assign(new Error("MEMORY-TRANSACTION-PENDING: hay una operación de memoria pendiente"), { code: "MEMORY-TRANSACTION-PENDING" });
-    const entries = await readMemory(root, { locked: true });
-    if (await exists(transaction) || before !== await indexHash()) throw Object.assign(new Error("MEMORY-TRANSACTION-PENDING: la memoria cambió durante la lectura"), { code: "MEMORY-TRANSACTION-PENDING" });
-    return entries;
+    const { records, changed, generation } = await readOutsideLock(root, () => memoryCatalog.inspect(root));
+    // Quien lee sin lock no espera a nadie: guarda lo reconciliado sólo si el lock está libre ahora y
+    // nadie guardó el catálogo desde que lo leyó; si no, lo guardará la siguiente lectura.
+    if (changed) {
+      await withLock(harnessPaths(root).locks, "memory", () => memoryCatalog.saveIf(root, records, generation), { timeoutMs: 0 })
+        .catch((error) => { if (error.code !== "LOCK-BUSY") throw error; });
+    }
+    return records.sort(byName);
   }
+  if (!locked) return withMemoryLock(root, () => memoryEntries(root, { locked: true }));
+  return (await memoryCatalog.read(root, { persist: true })).sort(byName);
+}
+
+/** El catálogo al día con lo que la transacción de la memoria movió. Requiere el lock. */
+export async function refreshMemoryCatalog(root, files) {
+  await memoryCatalog.refresh(root, files.filter(isEntryFile));
+}
+
+/** Las entradas de la memoria, por nombre, con su cuerpo: abre todos sus ficheros. Sin directorio, ninguna. */
+export async function readMemory(root, { locked = false, readOnly = false } = {}) {
+  if (readOnly) return readOutsideLock(root, () => readMemory(root, { locked: true }));
   if (!locked) return withMemoryLock(root, () => readMemory(root, { locked: true }));
   const { directory } = memoryPaths(root);
   const files = await readdir(directory).catch((error) => { if (error.code === "ENOENT") return []; throw error; });
   const entries = [];
-  for (const file of files.filter((name) => /\.md$/i.test(name) && name !== MEMORY_INDEX).sort()) {
+  for (const file of files.filter(isEntryFile).sort()) {
     entries.push(parseMemoryEntry(await readFile(join(directory, file), "utf8"), file));
   }
-  return entries.sort((left, right) => left.name.localeCompare(right.name));
+  return entries.sort(byName);
+}
+
+/** El único escritor de los ficheros de entrada: escribe o borra y deja el catálogo al día. Requiere el lock. */
+async function writeEntryFile(root, file, text) {
+  await writeTextAtomic(join(memoryPaths(root).directory, file), text);
+  await memoryCatalog.refresh(root, [file]);
+}
+
+async function removeEntryFile(root, file) {
+  await rm(join(memoryPaths(root).directory, file), { force: true });
+  await memoryCatalog.refresh(root, [file]);
 }
 
 /** La línea del índice: el nombre enlazado a su fichero, de qué trata y si sus fuentes cambiaron. */
@@ -157,7 +215,7 @@ export function renderMemoryIndex(entries) {
 }
 
 async function boundedMemoryIndex(root) {
-  const entries = await readMemory(root, { locked: true });
+  const entries = await memoryEntries(root, { locked: true });
   const expected = renderMemoryIndex(entries);
   const budget = indexBudget(entries);
   if (!budget.within) throw memoryError("MEMORY-INDEX-FULL", `el índice necesita ${budget.lines} líneas y ${budget.bytes} bytes; consolida la memoria con nilo memory:list`);
@@ -195,7 +253,7 @@ export function indexBudget(entries) {
 
 /** Reescribe `MEMORY.md` desde los ficheros: el índice es una vista, nunca una segunda fuente. */
 export async function writeMemoryIndex(root, entries = null) {
-  const current = entries ?? await readMemory(root);
+  const current = entries ?? await memoryEntries(root);
   await writeTextAtomic(memoryPaths(root).index, renderMemoryIndex(current));
   return indexBudget(current);
 }
@@ -204,6 +262,7 @@ export async function writeMemoryIndex(root, entries = null) {
 export async function syncMemoryIndex({ project = "." } = {}) {
   const root = await resolveProject(project);
   return withMemoryLock(root, async () => {
+    await memoryCatalog.rebuild(root);
     const { entries, budget } = await boundedMemoryIndex(root);
     await writeMemoryIndex(root, entries);
     return { status: "synced", index: `${MEMORY_DIRECTORY}/${MEMORY_INDEX}`, budget };
@@ -327,7 +386,7 @@ export async function writeMemory({ project = ".", name, description, type = "pr
       if (!hash) throw memoryError("MEMORY-SOURCE-MISSING", `${path} no es un fichero de la instalación`);
       sources.push({ path, sha256: hash });
     }
-    const existing = await readMemory(root, { locked: true });
+    const existing = await memoryEntries(root, { locked: true });
     const others = existing.filter((entry) => entry.name !== name);
     const duplicate = others.find((entry) => normalizedText(entry.description) === normalizedText(description));
     if (duplicate) {
@@ -341,7 +400,7 @@ export async function writeMemory({ project = ".", name, description, type = "pr
       throw memoryError("MEMORY-INDEX-FULL", `el índice pasaría a ${budget.lines} líneas y ${budget.bytes} bytes, más del presupuesto común `
         + `(${MEMORY_INDEX_BUDGET.lines} líneas, ${MEMORY_INDEX_BUDGET.bytes} bytes): consolida entradas antes de añadir otra`);
     }
-    await writeTextAtomic(join(memoryPaths(root).directory, entry.file), renderMemoryEntry(entry));
+    await writeEntryFile(root, entry.file, renderMemoryEntry(entry));
     await writeMemoryIndex(root, next);
     return { status: previous ? "updated" : "created", entry: { name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type, sources }, index: budget };
   });
@@ -353,7 +412,7 @@ export async function writeMemory({ project = ".", name, description, type = "pr
  * fuentes no es de ninguna ruta y no sale.
  */
 export async function memoryFor(root, cited) {
-  return (await readMemory(root)).filter((entry) => entry.sources.some((source) => cited(source.path)))
+  return (await memoryEntries(root)).filter((entry) => entry.sources.some((source) => cited(source.path)))
     .map((entry) => ({ name: entry.name, file: `${MEMORY_DIRECTORY}/${entry.file}`, description: entry.description, ...(entry.stale ? { stale: true } : {}) }));
 }
 
@@ -364,7 +423,7 @@ export async function memoryFor(root, cited) {
  */
 export async function memoryReadPriority(root, written) {
   const ordered = [];
-  for (const entry of await readMemory(root)) {
+  for (const entry of await memoryEntries(root)) {
     if (!entry.sources.some((source) => written(source.path))) continue;
     for (const source of entry.sources) if (!written(source.path) && !ordered.includes(source.path)) ordered.push(source.path);
   }
@@ -375,10 +434,10 @@ export async function memoryReadPriority(root, written) {
 export async function removeMemory({ project = ".", name } = {}) {
   const root = await resolveProject(project);
   return withMemoryLock(root, async () => {
-    const entries = await readMemory(root, { locked: true });
+    const entries = await memoryEntries(root, { locked: true });
     const entry = entries.find((candidate) => candidate.name === name);
     if (!entry) throw memoryError("MEMORY-NOT-FOUND", `no hay entrada ${name}; nilo memory:list da las que hay`);
-    await rm(join(memoryPaths(root).directory, entry.file), { force: true });
+    await removeEntryFile(root, entry.file);
     const rest = entries.filter((candidate) => candidate !== entry);
     return { status: "removed", name, index: await writeMemoryIndex(root, rest) };
   });
@@ -395,15 +454,18 @@ export async function markStaleMemory(root, paths, at = new Date().toISOString()
   const touched = new Set(paths.map((path) => path.replaceAll("\\", "/")));
   if (!touched.size) return [];
   return withMemoryLock(root, async () => {
-    const entries = await readMemory(root, { locked: true });
+    const entries = await memoryEntries(root, { locked: true });
     const marked = [];
-    for (const entry of entries) {
-      const cited = entry.sources.filter((source) => touched.has(source.path));
+    for (const [index, listed] of entries.entries()) {
+      const cited = listed.sources.filter((source) => touched.has(source.path));
       if (!cited.length) continue;
-      const changed = await changedSources(root, { ...entry, sources: cited });
+      const changed = await changedSources(root, { ...listed, sources: cited });
       if (!changed.length) continue;
+      // Sólo se abre el fichero de la entrada que se marca: su cuerpo se reescribe igual.
+      const entry = parseMemoryEntry(await readFile(join(memoryPaths(root).directory, listed.file), "utf8"), listed.file);
       entry.stale = { since: entry.stale?.since ?? at, sources: [...new Set([...(entry.stale?.sources ?? []), ...changed])].sort() };
-      await writeTextAtomic(join(memoryPaths(root).directory, entry.file), renderMemoryEntry({ ...entry, type: entry.type ?? "project" }));
+      await writeEntryFile(root, entry.file, renderMemoryEntry({ ...entry, type: entry.type ?? "project" }));
+      entries[index] = { ...listed, stale: entry.stale };
       marked.push(entry.name);
     }
     if (marked.length) await writeMemoryIndex(root, entries);
@@ -418,7 +480,7 @@ export async function markStaleMemory(root, paths, at = new Date().toISOString()
  * bloques: el PASS no es el único camino por el que pueden cambiar.
  */
 export async function memoryCuration(root, { scanChanged = true, readOnly = false } = {}) {
-  const entries = await readMemory(root, { readOnly });
+  const entries = await memoryEntries(root, { readOnly });
   const stale = entries.filter((entry) => entry.stale).map((entry) => entry.name);
   const scan = scanChanged ? await scanChangedMemorySources(root, entries) : null;
   const changed = scan?.changed ?? [];
@@ -443,7 +505,7 @@ export async function memoryCuration(root, { scanChanged = true, readOnly = fals
  */
 export async function memoryStatus({ project = "." } = {}) {
   const root = await resolveProject(project);
-  const entries = await readMemory(root);
+  const entries = await memoryEntries(root);
   const listed = [];
   for (const entry of entries) {
     const changed = await changedSources(root, entry);

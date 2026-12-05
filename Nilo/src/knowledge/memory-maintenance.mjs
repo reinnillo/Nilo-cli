@@ -5,7 +5,7 @@ import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { containsSensitiveMaterial, SENSITIVE_NAMES } from "#core/untrusted-text";
 import { harnessPaths, resolveProject } from "#core/paths";
-import { MEMORY_TYPES, indexBudget, memoryPaths, parseMemoryEntry, readMemory, renderMemoryEntry, scanChangedMemorySources } from "#knowledge/memory";
+import { MEMORY_TYPES, indexBudget, memoryEntries, memoryPaths, parseMemoryEntry, readMemory, renderMemoryEntry, scanChangedMemorySources } from "#knowledge/memory";
 import { memoryReviewCandidates, memoryReviewDue, memoryReviewFingerprint } from "#knowledge/memory-review";
 import { applyMemoryTransaction, recoverMemoryTransaction } from "#knowledge/memory-transaction";
 
@@ -104,7 +104,7 @@ export async function memoryMaintenanceStatus(root, { now = Date.now(), readOnly
     if (completed?.completed_at) previous = { ...previous, reviewed_at: completed.completed_at, fingerprint: completed.fingerprint_after ?? completed.fingerprint, source_pending: false };
     else if (completed?.status === "cancelled") previous = { ...previous, source_pending: true };
   }
-  const entries = await readMemory(root, { readOnly });
+  const entries = await memoryEntries(root, { readOnly });
   const due = memoryReviewDue(entries, previous, now);
   if (!due.due && previous?.source_pending) return { due: true, reason: "sources_changed", step: { do: "Revisar la memoria del proyecto", maintenance: "memory",
     command: "nilo memory:review", why: "una fuente citada cambió desde la revisión anterior" } };
@@ -145,7 +145,7 @@ export async function checkMemorySources({ project = ".", now = () => new Date()
     const at = now();
     const last = Date.parse(state.checked_at ?? "");
     if (Number.isFinite(last) && at.getTime() - last < 3_600_000) return { status: "not_due", checked_at: state.checked_at };
-    const scan = await scanChangedMemorySources(root, await readMemory(root), { cursor: state.source_cursor ?? 0 });
+    const scan = await scanChangedMemorySources(root, await memoryEntries(root), { cursor: state.source_cursor ?? 0 });
     const observed = sourceObservations(state.source_observed, scan);
     await writeJsonAtomic(statePath(root), { ...state, checked_at: at.toISOString(), source_cursor: scan.next_cursor,
       source_observed: observed.observed, source_pending: Boolean(state.source_pending || observed.changed) });
@@ -161,6 +161,7 @@ export async function prepareMemoryReview({ project = ".", now = () => new Date(
     if (pending) return pending;
     const started = Date.now();
     const entries = await readMemory(root);
+    const listed = await memoryEntries(root);
     if (new Set(entries.map((entry) => entry.name)).size !== entries.length) {
       throw new Error("MEMORY-REVIEW-AMBIGUOUS: dos ficheros tienen el mismo nombre de memoria");
     }
@@ -203,12 +204,12 @@ export async function prepareMemoryReview({ project = ".", now = () => new Date(
     const completed = selectedPairs.length === 0;
     const indexBefore = await measureMemoryIndex(root);
     const review = { id, status: completed ? "completed" : "awaiting_review", started_at: now().toISOString(),
-      fingerprint: memoryReviewFingerprint(entries), entries_total: entries.length, candidates: selectedPairs,
+      fingerprint: memoryReviewFingerprint(listed), entries_total: entries.length, candidates: selectedPairs,
       coverage: { entries_examined: candidates.entries_examined, truncated: candidates.truncated || skippedPairs > 0, skipped_pairs: skippedPairs, skipped_reasons: skippedReasons,
         candidate_bytes: selectedBytes, sources: scan }, originals,
       index_before: indexBefore, index_budget_before: indexBudget(entries), index_after: completed ? indexBefore : null,
       usage: { processing_ms: Date.now() - started, elapsed_ms: Date.now() - started, tokens: null, cost: null },
-      ...(completed ? { completed_at: now().toISOString(), fingerprint_after: memoryReviewFingerprint(entries), merges: [], doubts: [] } : {}) };
+      ...(completed ? { completed_at: now().toISOString(), fingerprint_after: memoryReviewFingerprint(listed), merges: [], doubts: [] } : {}) };
     if (completed) review.summary = reviewSummary(review);
     await writeJsonAtomic(reviewPath(root, id), review);
     const observed = sourceObservations(previous?.source_observed, scan);
@@ -331,7 +332,7 @@ export async function finishMemoryReview({ project = ".", response, now = () => 
         await applyMemoryTransaction(root, { id: transactionId, inputs, outputs });
       }
     }
-    const entries = await readMemory(root);
+    const entries = await memoryEntries(root);
     const result = { ...review, status: "completed", completed_at: now().toISOString(), merges,
       doubts: [...judgments.filter((judgment) => judgment.decision !== "merge" && judgment.decision !== "distinct"), ...extraDoubts],
       index_after: await measureMemoryIndex(root), index_budget_after: indexBudget(entries), fingerprint_after: memoryReviewFingerprint(entries), source_verification: verification, judgments,
@@ -392,7 +393,7 @@ export async function restoreMemoryReview({ project = ".", id, now = () => new D
       await writeJsonAtomic(reviewPath(root, id), review);
       await applyMemoryTransaction(root, { id: transactionId, inputs, outputs });
     }
-    const entries = await readMemory(root);
+    const entries = await memoryEntries(root);
     const result = { ...review, status: "restored", restored_at: now().toISOString(), index_restored: await measureMemoryIndex(root), index_budget_restored: indexBudget(entries) };
     await writeJsonAtomic(reviewPath(root, id), result);
     const state = await readOptional(statePath(root));

@@ -675,6 +675,15 @@ Nilo gestiona la memoria común:
   que permite el presupuesto. Una entrada escrita por el proveedor, sin fuentes, se
   lee igual. `nilo memory:sync` reconstruye un índice ausente o desactualizado
   desde las entradas si cabe en el presupuesto; no modifica ni trunca las entradas.
+- **Catálogo.** Las listas de la memoria (`next`, la apertura de sesión, el
+  lanzamiento de roles, `memory:list`, la vista) no abren cada fichero: leen un
+  catálogo derivado en `.Nilo/runtime/memory/catalog.json` con el nombre, la
+  descripción, el tipo, las fuentes, la obsolescencia, el tamaño, la fecha y el
+  sha256 de cada entrada. Lo mantiene al día el único escritor de entradas
+  (`memory:add`, `memory:remove`, el curador y la transacción de la revisión);
+  cada lectura lista el directorio y comprueba tamaño y fecha de una tanda de
+  ficheros, así que lo que se añade, borra o edita fuera de Nilo también entra.
+  Los ficheros siguen siendo la fuente: `memory:sync` lo rehace desde ellos.
 - **Obsolescencia.** El PASS de un bloque, al commitear, marca obsoleta cada
   entrada que cita una ruta del commit cuyo contenido ya no es el que citó: en su
   fichero y en su línea del índice, que el modelo ve al abrir sesión. Sólo se
