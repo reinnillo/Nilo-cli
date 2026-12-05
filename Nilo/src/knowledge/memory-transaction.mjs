@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { exists, harnessPaths } from "#core/paths";
-import { memoryEntries, memoryPaths, parseMemoryEntry, refreshMemoryCatalog, renderMemoryIndex } from "#knowledge/memory";
+import { describeMemoryEntry, memoryEntries, memoryPaths, refreshMemoryCatalog, renderMemoryIndex } from "#knowledge/memory";
 
 const base = (root) => join(harnessPaths(root).runtime, "memory-maintenance");
 const activePath = (root) => join(base(root), "transaction.json");
@@ -191,7 +191,7 @@ export async function applyMemoryTransaction(root, plan, { afterMove = async () 
     const entries = await memoryEntries(root, { locked: true });
     const replaced = new Set(plan.inputs.map((input) => input.file));
     const finalEntries = [...entries.filter((entry) => !replaced.has(entry.file)),
-      ...outputsOf(plan).map((output) => parseMemoryEntry(output.text, output.file))].sort((a, b) => a.name.localeCompare(b.name));
+      ...outputsOf(plan).map((output) => describeMemoryEntry(root, output.text, output.file))].sort((a, b) => a.name.localeCompare(b.name));
     let priorIndex;
     try { priorIndex = await readFile(memoryPaths(root).index); } catch (error) { if (error.code !== "ENOENT") throw error; }
     plan = { ...plan, inputs: [...plan.inputs, { file: "MEMORY.md", sha256: priorIndex ? sha256(priorIndex) : null }],

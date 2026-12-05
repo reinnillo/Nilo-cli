@@ -6,7 +6,7 @@ import { headId as snapshotHead } from "#core/snapshot";
 import { instructionBlockRange, managedContentMatches } from "#install/install";
 import { agentIntegrationStatus } from "#agents/hooks";
 import { observeHookTrust } from "#agents/hook-trust";
-import { memoryContext } from "#knowledge/memory";
+import { indexBudget, memoryEntries } from "#knowledge/memory";
 import { memoryDeliveryEvidence } from "#agents/memory-delivery";
 import { roleConfinement } from "#agents/external-providers";
 import { machineProject, readMachine, tokenExpiry } from "#autonomy/machine";
@@ -108,8 +108,13 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
     checks.push(integration.status === "current"
       ? { id: "agent-integration", status: "PASS", detail: "hooks, statusline y perfiles como los genera esta versión" }
       : { id: "agent-integration", status: "WARN", ...(integration.code ? { code: integration.code } : {}), detail: integration.detail, command: integration.command });
-    let memoryIssue;
-    try { await memoryContext(root); } catch (error) { memoryIssue = error; }
+    // El tamaño de la memoria no es un fallo (MEM2, 1.4.0): se informa de él y de lo que la vista deja fuera.
+    let memoryIssue; let size = "";
+    try {
+      const view = indexBudget(await memoryEntries(root, { readOnly: true }));
+      size = `la memoria tiene ${view.entries} entradas en ${view.topics} temas; la vista mide ${view.lines} de ${view.max_lines} líneas y `
+        + `${view.bytes} de ${view.max_bytes} bytes, con ${view.core.delivered} de ${view.core.total} entradas del núcleo`;
+    } catch (error) { memoryIssue = error; }
     let evidence;
     let evidenceIssue;
     try { evidence = await memoryDeliveryEvidence(root); } catch (error) { evidenceIssue = error; }
@@ -120,12 +125,12 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
       : `registros con huella de esta versión: ${primary}; ${pairs}; la recepción real por cada anfitrión y agente no se puede verificar desde la configuración`;
     if (memoryIssue) {
       checks.push({ id: "memory-delivery", status: "FAIL", detail: `${memoryIssue.message}; ${evidenceDetail}`,
-        command: memoryIssue.code === "MEMORY-INDEX-STALE" || memoryIssue.code === "MEMORY-INDEX-MISSING" ? "nilo memory:sync" : "nilo memory:list", ...evidence });
+        command: memoryIssue.code === "MEMORY-TRANSACTION-PENDING" ? "nilo memory:recover" : "nilo memory:list", ...evidence });
     } else if (evidenceIssue) {
-      checks.push({ id: "memory-delivery", status: "WARN", detail: `el índice es válido, pero ${evidenceDetail}`,
+      checks.push({ id: "memory-delivery", status: "WARN", detail: `${size}; pero ${evidenceDetail}`,
         ...(evidenceRemedy ? { command: evidenceRemedy } : {}) });
     } else {
-      checks.push({ id: "memory-delivery", status: "INFO", detail: `el índice es válido; ${evidenceDetail}`, ...evidence });
+      checks.push({ id: "memory-delivery", status: "INFO", detail: `${size}; ${evidenceDetail}`, ...evidence });
     }
     // Si Codex correrá los hooks de Nilo aquí (K1, 22.8.0): la confianza del propietario, leída de su configuración, nunca escrita.
     const trust = await observeHookTrust(root, "codex");

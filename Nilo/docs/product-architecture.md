@@ -645,20 +645,26 @@ no retiene nada. 18.0.0 retiró `project:explore`, `docs:ensure` y las plantilla
 
 ## Memoria del proyecto
 
-Hay una sola memoria del proyecto en `.Nilo/memory/`. Nilo entrega su índice
-íntegro, `MEMORY.md`, en el contexto de apertura de sesión y en el lanzamiento
-de cada rol. El índice no puede exceder 200 líneas ni 25.000 bytes, y debe
-coincidir con las entradas: si no, Nilo informa el error en vez de entregar una
-vista incompleta. Al reanudar una sesión, Nilo registra huellas de las líneas
-emitidas y envía sólo las entradas nuevas, modificadas o retiradas; tras limpiar
-o compactar vuelve a entregar el índice. Las huellas indican lo que Nilo preparó,
+Hay una sola memoria del proyecto en `.Nilo/memory/`, sin tope (desde 1.4.0).
+Nilo entrega su vista, `MEMORY.md`, en el contexto de apertura de sesión y en
+el lanzamiento de cada rol. La vista cabe siempre en 200 líneas y 25.000 bytes:
+una cabecera con el total de entradas y temas y cómo buscar, el núcleo (lo
+fijado con `memory:add --core`, luego las preferencias `feedback` y lo del
+propietario `user`, las más recientes primero), el mapa de temas y, si sobra
+sitio, las demás entradas; lo que no cabe se cuenta al final con el comando que
+lo encuentra, y ninguna línea se corta. Depende sólo del contenido de las
+entradas; si falta o no cuadra, Nilo la rehace al entregarla. Hasta 1.3.0 el
+índice listaba cada entrada, `memory:add` rechazaba lo que no cabía
+(`MEMORY-INDEX-FULL`) y un índice que no cabía detenía la sesión. Al reanudar
+una sesión, Nilo registra huellas de las líneas emitidas y envía sólo las nuevas,
+modificadas o retiradas; tras limpiar o compactar vuelve a entregar la vista. Las huellas indican lo que Nilo preparó,
 no prueban lo que recibió el modelo. Si una huella no se puede leer,
 `nilo memory:reset-context --session-id ID` la descarta y la próxima reanudación
-prepara el índice completo otra vez. El host debe ejecutar sus hooks; la configuración por sí sola
+prepara la vista entera otra vez. El host debe ejecutar sus hooks; la configuración por sí sola
 no demuestra lo que el modelo recibió. En la prueba de Codex CLI
 0.171.0-alpha.13.2, un `SessionStart` detenido no mostró el motivo de Nilo en
-la salida no interactiva; `nilo doctor` informa el estado del índice, cómo
-repararlo y la cantidad de contextos preparados y despachos comunicados por
+la salida no interactiva; `nilo doctor` informa del tamaño de la memoria y de
+la vista, y la cantidad de contextos preparados y despachos comunicados por
 combinación de proveedores. Esos registros no prueban recepción por el modelo.
 Hasta 16.0.0 Nilo mantenía un índice propio
 del código (`index`, `find`, `outline`, `related`, `where` y `nilo mcp`), que
@@ -669,12 +675,12 @@ Nilo gestiona la memoria común:
 
 - **Formato.** `nilo memory:add` escribe un hecho por fichero con el
   frontmatter nativo (`name`, `description`, `metadata.type`) y las fuentes que
-  cita con su sha256, y deriva `MEMORY.md` de los ficheros: una línea por
-  entrada. Rechaza secretos, fuentes sensibles o fuera de la instalación, una
-  descripción que ya tiene otra entrada y lo que dejaría el índice fuera de lo
-  que permite el presupuesto. Una entrada escrita por el proveedor, sin fuentes, se
-  lee igual. `nilo memory:sync` reconstruye un índice ausente o desactualizado
-  desde las entradas si cabe en el presupuesto; no modifica ni trunca las entradas.
+  cita con su sha256 (y, si se dan, su tema, `core` y la fecha `updated`), y
+  deriva `MEMORY.md` de los ficheros. Rechaza secretos, fuentes sensibles o fuera
+  de la instalación y una descripción que ya tiene otra entrada; nunca por tamaño.
+  Una entrada escrita por el proveedor, sin fuentes, se lee igual. `nilo memory:sync`
+  rehace el catálogo, la búsqueda y la vista desde las entradas, sin modificarlas;
+  `upgrade` hace lo mismo.
 - **Catálogo.** Las listas de la memoria (`next`, la apertura de sesión, el
   lanzamiento de roles, `memory:list`, la vista) no abren cada fichero: leen un
   catálogo derivado en `.Nilo/runtime/memory/catalog.json` con el nombre, la

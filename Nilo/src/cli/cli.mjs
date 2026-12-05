@@ -294,17 +294,18 @@ Uso:
     --compact (o NILO_AGENT=1) da el estado en JSON de una linea, sin ruta absoluta
     ni textos fijos (precedencia y politica de sesion). --full devuelve el payload completo.
   nilo memory:add --name SLUG --description TEXT --body TEXT [--type user|feedback|project|reference] [--path PATH]
-      [--topic TEMA] [--project PATH]
-    Escribe o reescribe una entrada de la memoria del proyecto (.Nilo/memory/SLUG.md) y su linea de MEMORY.md, el
-    indice que Nilo entrega al iniciar agentes. Cada --path (repetible) es una fuente que el hecho cita: se
-    guarda con su sha256, y reescribir la entrada lo renueva. Rechaza secretos, una descripcion que ya tiene otra
-    entrada (MEMORY-DUPLICATE) y lo que dejaria el indice por encima de 200 lineas o 25 KB (MEMORY-INDEX-FULL).
+    [--topic TEMA] [--core] [--project PATH]
+    Escribe o reescribe una entrada de la memoria del proyecto (.Nilo/memory/SLUG.md) y rehace MEMORY.md, la vista
+    que Nilo entrega al iniciar agentes. Cada --path (repetible) es una fuente que el hecho cita: se guarda con su
+    sha256, y reescribir la entrada lo renueva. Rechaza secretos y una descripcion que ya tiene otra entrada
+    (MEMORY-DUPLICATE). La memoria no tiene tope: la vista lleva el nucleo (lo fijado con --core, las preferencias
+    --type feedback y lo del propietario --type user) y el mapa de temas; lo demas se busca con memory:search.
     Cada entrada tiene un tema: --topic, o el repo bajo la raiz que contiene sus fuentes (varios: ecosistema;
     sin fuentes: general). Es la unica forma en que un agente escribe la memoria: el gate le deniega Edit y Write ahi.
   nilo memory:list [--project PATH]
     Cada entrada con su tipo, sus fuentes y si esta obsoleta o sus fuentes cambiaron; las descripciones repetidas
     son candidatas, no prueba de equivalencia; tambien muestra cuanto
-    ocupa el indice frente a su presupuesto. El PASS de un bloque marca obsoletas las entradas que
+    ocupa la vista que se entrega y que deja fuera. El PASS de un bloque marca obsoletas las entradas que
     citan lo que commitea si su contenido cambio, y next propone ponerlas al dia. Da tambien cuantas hay de cada tema.
   nilo memory:search "CONSULTA" [--topic TEMA] [--type user|feedback|project|reference] [--max N] [--project PATH]
     Busca en la memoria por nombre, descripcion, tema, rutas citadas y cuerpo, sin mayusculas ni acentos: cada
@@ -312,7 +313,7 @@ Uso:
   nilo memory:show NOMBRE... [--project PATH]
     Cada entrada entera, leida de su fichero, con su tema y sus fuentes.
   nilo memory:sync [--project PATH]
-    Reconstruye MEMORY.md desde las entradas sin cambiar sus contenidos; exige que el indice quepa en su presupuesto.
+    Rehace el catalogo, el indice de busqueda y MEMORY.md desde las entradas sin cambiar sus contenidos.
   nilo memory:recover [--project PATH]
     Recupera una transaccion interrumpida sin sobrescribir cambios ajenos.
   nilo memory:review [--project PATH]
@@ -330,7 +331,7 @@ Uso:
   nilo memory:review:show --id ID [--project PATH]
     Muestra el informe de una revision, sus dudas, fusiones y medidas.
   nilo memory:reset-context --session-id ID [--project PATH]
-    Descarta la huella de memoria de una sesion; la siguiente reanudacion recibe el indice completo otra vez.
+    Descarta la huella de memoria de una sesion; la siguiente reanudacion recibe la vista entera otra vez.
   nilo memory:remove --name SLUG [--project PATH]
     Borra una entrada (la que se fundio en otra) y su linea de MEMORY.md.
   nilo explore --session-id ID [--project PATH]
@@ -822,7 +823,7 @@ Reglas de instalacion:
 
 /** Flags sin valor: parseArgs las fija a true y checkCliCommand no les busca valor. */
 const BOOLEAN_FLAGS = Object.freeze({
-  "--dry-run": "dryRun", "--apply": "apply", "--handoff": "handoff",
+  "--dry-run": "dryRun", "--apply": "apply", "--handoff": "handoff", "--core": "core",
   // `--renew-claim` no hace nada desde 8.0.0 (esperar al propietario ya no
   // retiene claims), pero el hook de contexto que instaló 7.x lo pasa en cada
   // turno hasta que `upgrade` lo resincroniza: rechazarlo dejaría al agente sin
@@ -1591,7 +1592,7 @@ export async function runCli(args) {
   if (command === "ui:paths") { printJson(await uiPathsCommand(options)); return; }
   if (command === "memory:add") {
     printJson(await writeMemory({ project: options.project, name: options.name, description: options.description,
-      type: options.type, body: options.body, paths: options.paths, topic: options.topic ?? null }));
+      type: options.type, body: options.body, paths: options.paths, topic: options.topic ?? null, core: Boolean(options.core) }));
     return;
   }
   if (command === "memory:list") { printJson(await memoryStatus({ project: options.project })); return; }

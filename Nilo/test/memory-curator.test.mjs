@@ -81,13 +81,13 @@ test("memory:add escribe un hecho por fichero con sus fuentes y su hash, y una l
 
   const index = await readFile(join(memoryDir(root), "MEMORY.md"), "utf8");
   assert.match(index, /^- \[despliegue\]\(despliegue\.md\) — Cómo se despliega: fly desde src\/deploy\.mjs$/m);
-  assert.equal(index.split("\n").filter((line) => line.startsWith("- ")).length, 1);
+  assert.equal(index.split("\n").filter((line) => line.startsWith("- [")).length, 1);
 
   // Reescribirla con el mismo nombre la actualiza: un solo fichero, una sola línea.
   const again = await writeMemory({ project: root, name: "despliegue", description: "Cómo se despliega el servicio", body: "Con Fly.", paths: [] });
   assert.equal(again.status, "updated");
   assert.deepEqual((await readdir(memoryDir(root))).sort(), ["MEMORY.md", "despliegue.md"]);
-  assert.equal((await readFile(join(memoryDir(root), "MEMORY.md"), "utf8")).split("\n").filter((line) => line.startsWith("- ")).length, 1);
+  assert.equal((await readFile(join(memoryDir(root), "MEMORY.md"), "utf8")).split("\n").filter((line) => line.startsWith("- [")).length, 1);
 });
 
 test("una entrada escrita por el proveedor, sin fuentes ni frontmatter de Nilo, se lee igual y entra en el índice", async (t) => {
@@ -116,7 +116,7 @@ test("el frontmatter se lee con listas bajo metadata y bajo la raíz", () => {
   assert.equal(entry.body, "cuerpo");
 });
 
-test("memory:add rechaza secretos, fuentes sensibles o ajenas, descripciones repetidas y lo que no cabe en el índice", async (t) => {
+test("memory:add rechaza secretos, fuentes sensibles o ajenas y descripciones repetidas, pero no por tamaño: la memoria no tiene tope", async (t) => {
   const root = await fixture(t);
   const base = { project: root, name: "uno", description: "Primera entrada", body: "texto" };
   await assert.rejects(writeMemory({ ...base, body: "password=supersecreto123" }), /MEMORY-SENSITIVE/);
@@ -130,19 +130,17 @@ test("memory:add rechaza secretos, fuentes sensibles o ajenas, descripciones rep
   await writeMemory(base);
   await assert.rejects(writeMemory({ ...base, name: "otra", description: "  primera ENTRADA " }), /MEMORY-DUPLICATE: la descripción coincide con uno/);
 
-  // El índice no pasa de lo que el proveedor carga: la entrada que lo desbordaría se rechaza.
-  const lines = MEMORY_INDEX_BUDGET.lines;
-  let added = 1;
-  let full = null;
-  for (; added < lines; added += 1) {
-    try { await writeMemory({ project: root, name: `e-${added}`, description: `Entrada ${added}`, body: "x" }); }
-    catch (error) { full = error; break; }
+  // MEM2 (1.4.0): hasta 1.3.0 la entrada que desbordaba el índice se rechazaba (MEMORY-INDEX-FULL). Ahora se guarda,
+  // y la vista que se entrega sigue cabiendo en lo que el proveedor carga, con lo que no cabe contado.
+  for (let added = 1; added <= MEMORY_INDEX_BUDGET.lines + 50; added += 1) {
+    await writeMemory({ project: root, name: `e-${added}`, description: `Entrada ${added} con una descripción larga para llenar la vista ${"x".repeat(120)}`, body: "x" });
   }
-  assert.match(full?.message ?? "", /MEMORY-INDEX-FULL/);
   const status = await memoryStatus({ project: root });
+  assert.equal(status.entries.length, MEMORY_INDEX_BUDGET.lines + 51);
   assert.equal(status.budget.within, true);
-  assert.ok(status.budget.lines <= lines);
-  assert.equal(status.budget.lines, lines, "se llena hasta el último renglón que carga");
+  assert.ok(status.budget.lines <= MEMORY_INDEX_BUDGET.lines && status.budget.bytes <= MEMORY_INDEX_BUDGET.bytes);
+  assert.ok(status.budget.omitted.entries > 0, "lo que no cabe se cuenta, no se pierde");
+  assert.match(await readFile(join(memoryDir(root), "MEMORY.md"), "utf8"), /Fuera de esta vista: \d+ entradas más/);
 });
 
 test("memory:list dice qué fuentes cambiaron, las entradas duplicadas y el presupuesto; el CLI escribe y lista", async (t) => {
@@ -210,12 +208,17 @@ test("descripciones iguales se revisan sin asumir equivalencia; memory:remove si
   assert.equal(await memoryCuration(root), null);
   await assert.rejects(removeMemory({ project: root, name: "dos" }), /MEMORY-NOT-FOUND/);
 
-  // Entradas escritas por el proveedor pueden pasar del presupuesto: se propone consolidar.
+  // Muchas entradas no son un fallo (MEM2); un núcleo que no cabe entero en la vista sí se propone consolidar.
   for (let index = 0; index < MEMORY_INDEX_BUDGET.lines; index += 1) {
     await writeFile(join(memoryDir(root), `n-${index}.md`), `---\nname: n-${index}\ndescription: Nota ${index}\n---\nx\n`, "utf8");
   }
+  assert.equal(await memoryCuration(root), null);
+  for (let index = 0; index < MEMORY_INDEX_BUDGET.lines; index += 1) {
+    await writeFile(join(memoryDir(root), `p-${index}.md`), `---\nname: p-${index}\ndescription: Preferencia ${index}\nmetadata:\n  type: feedback\n---\nx\n`, "utf8");
+  }
   const over = await memoryCuration(root);
-  assert.ok(over.over_budget.lines > MEMORY_INDEX_BUDGET.lines);
+  assert.ok(over.core_omitted > 0);
+  assert.match(over.step.why, /consolidar el núcleo/);
 });
 
 test("el PASS de un bloque marca obsoleta la memoria que cita lo commiteado y next propone ponerla al día", async (t) => {

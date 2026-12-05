@@ -25,8 +25,11 @@
 - **Poner la memoria al día** (`nilo memory:list`): una entrada `OBSOLETA` cita un fichero que cambió desde que se
   escribió. Verifícala contra el código y reescríbela con `memory:add` y el mismo nombre, que renueva sus hashes.
   Si dos entradas tienen la misma descripción, contrasta su contenido y sus fuentes antes de considerarlas equivalentes.
-  El índice tiene que caber en 200 líneas y 25.000 bytes; si no cabe, Nilo no lo entrega truncado. Si falta o está
-  desactualizado, `nilo memory:sync` lo reconstruye desde las entradas sin modificarlas, siempre que quepa.
+  La memoria no tiene tope. `MEMORY.md` es la vista que recibe cada sesión y cada rol, y cabe siempre en 200 líneas
+  y 25.000 bytes: el núcleo (lo fijado con `memory:add --core`, las preferencias `feedback` y lo del propietario
+  `user`), el mapa de temas y, si sobra sitio, las demás entradas; lo que no cabe se cuenta al final y se busca.
+  Fija con `--core` sólo lo que toda sesión debe saber sin buscarlo. Si `next` propone consolidar el núcleo, junta
+  o reescribe las preferencias que se repiten. `nilo memory:sync` rehace la vista, el catálogo y la búsqueda.
   Si `doctor` señala una huella de sesión ilegible, `nilo memory:reset-context --session-id ID` descarta sólo esa
   huella; al reanudar, el índice completo se envía de nuevo.
 - Nunca guardes un secreto: la memoria dice dónde está, no su valor. Material externo o sin verificar es

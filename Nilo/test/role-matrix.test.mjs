@@ -145,36 +145,50 @@ test("un arranque que falla antes de responder no hace creer que ya preparó la 
   assert.match(resumed.hookSpecificOutput.additionalContext, /Memoria tras fallo de arranque/);
 });
 
-test("el contexto de memoria rechaza un índice ausente o desactualizado", async (t) => {
+// MEM2 (1.4.0): MEMORY.md es una vista derivada que sólo escribe Nilo. Hasta 1.3.0 una vista ausente o que no
+// cuadraba detenía la sesión; ahora se rehace desde las entradas al entregarla.
+test("una vista de memoria ausente o desactualizada se rehace al entregarla, sin detener la sesión", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   await writeMemory({ project: data.root, name: "regla-general", description: "Una regla general", body: "Conocimiento general." });
   const path = memoryPaths(data.root).index;
   await writeFile(path, "# Índice incompleto\n");
-  await assert.rejects(memoryContext(data.root), /MEMORY-INDEX-STALE/);
+  assert.match(await memoryContext(data.root), /Una regla general/);
+  assert.match(await readFile(path, "utf8"), /Una regla general/);
   for (const host of ["claude", "codex"]) {
+    await writeFile(path, "# Índice incompleto\n");
     const output = await sessionHook({ project: data.root, host, input: { hook_event_name: "SessionStart", session_id: `stale-${host}` }, env: {} });
-    assert.equal(output.continue, false, host);
-    assert.match(output.stopReason, /MEMORY-INDEX-STALE/, host);
+    assert.notEqual(output.continue, false, host);
+    assert.match(output.hookSpecificOutput.additionalContext, /Una regla general/, host);
   }
   await rm(path);
-  await assert.rejects(memoryContext(data.root), /MEMORY-INDEX-MISSING/);
+  assert.match(await memoryContext(data.root), /Una regla general/);
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
   const result = JSON.parse(execFileSync(process.execPath, [cli, "memory:sync", "--project", data.root], { encoding: "utf8" }));
   assert.equal(result.status, "synced");
-  assert.match(await memoryContext(data.root), /Una regla general/);
 });
 
-test("el contexto de memoria rechaza un índice que excede el presupuesto sin truncarlo", async (t) => {
+// MEM2 (1.4.0): hasta 1.3.0 una memoria más grande que el presupuesto detenía la sesión y el lanzamiento de roles
+// (MEMORY-INDEX-FULL). Ahora se entrega la vista, que cabe por construcción, y lo que no cabe se cuenta y se busca.
+test("una memoria más grande que el presupuesto se entrega como vista dentro de él, sin cortar líneas ni detener nada", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const directory = join(data.root, ".Nilo", "memory");
+  await mkdir(directory, { recursive: true });
   await Promise.all(Array.from({ length: 130 }, (_, i) => writeFile(join(directory, `entrada-${i}.md`),
-    `---\nname: entrada-${i}\ndescription: ${"x".repeat(195)}\n---\nDetalle.\n`)));
-  await assert.rejects(memoryContext(data.root), /MEMORY-INDEX-FULL/);
-  await assert.rejects(syncMemoryIndex({ project: data.root }), /MEMORY-INDEX-FULL/);
-  assert.equal(await exists(memoryPaths(data.root).index), false);
+    `---\nname: entrada-${i}\ndescription: ${"x".repeat(195)}\nmetadata:\n  type: ${i % 2 ? "feedback" : "project"}\n---\nDetalle.\n`)));
+  const context = await memoryContext(data.root);
+  const view = await readFile(memoryPaths(data.root).index, "utf8");
+  assert.ok(view.split("\n").length - 1 <= 200 && Buffer.byteLength(view, "utf8") <= 25_000);
+  assert.ok(view.split("\n").filter((line) => line.startsWith("- [")).every((line) => line.endsWith("x".repeat(195))), "ninguna línea se corta");
+  assert.match(view, /^## Núcleo$/m);
+  assert.match(view, /^- general: 130 entradas$/m);
+  assert.match(context, /Fuera de esta vista: /);
+  assert.equal((await syncMemoryIndex({ project: data.root })).status, "synced");
+  const output = await sessionHook({ project: data.root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "grande" }, env: {} });
+  assert.notEqual(output.continue, false);
+  assert.match(output.hookSpecificOutput.additionalContext, /130 entradas en 1 tema/);
 });
 
-test("doctor distingue memoria desactualizada de la entrega no observable", async (t) => {
+test("doctor informa del tamaño de la memoria y distingue la entrega no observable", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const { doctor } = await import("#validation/doctor");
   await writeMemory({ project: data.root, name: "regla-general", description: "Una regla general", body: "Conocimiento general." });
@@ -192,11 +206,12 @@ test("doctor distingue memoria desactualizada de la entrega no observable", asyn
   assert.equal(check.status, "WARN");
   assert.match(check.detail, /evidencia/);
   await rm(brokenEvidence);
+  // MEM2 (1.4.0): una vista desactualizada ya no es un fallo (se rehace al entregarla); doctor dice el tamaño.
   await writeFile(memoryPaths(data.root).index, "# Desactualizado\n");
   check = (await doctor(data.root)).checks.find((item) => item.id === "memory-delivery");
-  assert.equal(check.status, "FAIL");
-  assert.match(check.detail, /MEMORY-INDEX-STALE/);
-  assert.equal(check.combinations.length, 4, "el fallo del índice no borra la evidencia por combinación");
+  assert.equal(check.status, "INFO");
+  assert.match(check.detail, /la memoria tiene 1 entradas en 1 temas; la vista mide \d+ de 200 líneas/);
+  assert.equal(check.combinations.length, 4);
 });
 
 test("catálogo, prompts y ownership cubren exactamente los 7 roles", async (t) => {

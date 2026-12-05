@@ -102,8 +102,8 @@ test("el upgrade aplana las sesiones, renumera fases y bloques, conserva las uni
   const after = { work: await files(root, ".Nilo/work"), runtime: await files(root, ".Nilo/runtime") };
   for (const [path, content] of Object.entries(evidence)) assert.equal(after.work[path], content, path);
   // Lo único que el upgrade escribe en runtime es suyo: su backup con el recibo, el registro de la integración y la
-  // fuente del relevo, que regenera con los estados migrados (G1).
-  const upgradeOwn = (path) => path.startsWith(".Nilo/runtime/upgrades/")
+  // fuente del relevo, que regenera con los estados migrados (G1), y las vistas derivadas de la memoria (MEM2, 1.4.0).
+  const upgradeOwn = (path) => path.startsWith(".Nilo/runtime/upgrades/") || path.startsWith(".Nilo/runtime/memory/")
     || [".Nilo/runtime/agents/integration.json", ".Nilo/runtime/handoff-source.json"].includes(path);
   const evidenceOf = (snapshot) => Object.fromEntries(Object.entries(snapshot).filter(([path]) => !upgradeOwn(path)));
   assert.deepEqual(evidenceOf(after.runtime), evidenceOf(before.runtime));

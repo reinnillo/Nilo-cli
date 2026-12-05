@@ -35,6 +35,7 @@ import { retiredWatchFiles } from "#install/release-12-migration";
 import { scmMigration } from "#install/release-12-1-migration";
 import { strayHarnessDirectories } from "#install/release-12-2-migration";
 import { isOpenStatus } from "#work/unit-states";
+import { rebuildMemoryViews } from "#knowledge/memory";
 import { PREVIOUS_UNIT_SCHEMA_VERSION, UNIT_SCHEMA_VERSION } from "#work/unit-fields";
 
 const TARGET_VERSION = "2.1.0";
@@ -754,7 +755,8 @@ async function applyPreparedUpgrade(plan, { publicPlan, integration, env }) {
   if (plan.idempotent) {
     const history = await migrateHistoryEvents(plan.project); const archive = await archiveDoneWork({ project: plan.project });
     const synced = integrationSummary(await syncAgentIntegration({ project: plan.project, apply: true }));
-    return { ...publicPlan, applied: true, idempotent: true, backup: null, history_events: history, archive, agent_integration: synced, machine: await registeredMachine(env) };
+    const memory = await rebuildMemoryViews(plan.project);
+    return { ...publicPlan, applied: true, idempotent: true, memory, backup: null, history_events: history, archive, agent_integration: synced, machine: await registeredMachine(env) };
   }
   await assertQueueSnapshot(plan);
   const { backupRoot } = await createBackup(plan);
@@ -801,7 +803,9 @@ async function applyPreparedUpgrade(plan, { publicPlan, integration, env }) {
   // Fuera del backup: la integración vive en .claude y .mcp.json, y
   // `agents:integration --remove` es quien la deshace.
   const synced = integrationSummary(await syncAgentIntegration({ project: plan.project, apply: true }));
-  return { ...publicPlan, applied: true, idempotent: false, backup: backupRoot, workspace_drift: workspace.drift, receipt, agent_integration: synced,
+  // La memoria no tiene tope desde 1.4.0 (MEM2): su vista, su catálogo y su índice se rehacen con la forma nueva.
+  const memory = await rebuildMemoryViews(plan.project);
+  return { ...publicPlan, applied: true, idempotent: false, memory, backup: backupRoot, workspace_drift: workspace.drift, receipt, agent_integration: synced,
     machine: await registeredMachine(env) };
 }
 

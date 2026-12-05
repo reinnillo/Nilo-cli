@@ -17,8 +17,9 @@ import { SENSITIVE_NAMES, containsSensitiveMaterial } from "#core/untrusted-text
  * - un hecho por fichero, con el frontmatter de la memoria nativa (`name`,
  *   `description`, `metadata.type`) y las fuentes que cita con su sha256, para
  *   saber cuándo envejece;
- * - `MEMORY.md`, una línea por entrada, derivado de los ficheros y dentro de lo
- *   que cabe completo en el presupuesto común (200 líneas o 25 KB).
+ * - `MEMORY.md`, la vista que se entrega, derivada de los ficheros: desde 1.4.0
+ *   (MEM2) la memoria no tiene tope y la vista lleva el núcleo y el mapa de
+ *   temas dentro del presupuesto común (200 líneas o 25 KB); lo demás se busca.
  *
  * Una entrada escrita a mano o por el proveedor, sin fuentes, se lee igual.
  */
@@ -34,7 +35,6 @@ export const MEMORY_DESCRIPTION_MAX = 200;
 const NAME = /^[a-z0-9][a-z0-9-]{1,79}$/;
 /** Un tema: el prefijo de un repo bajo la raíz o una palabra, en minúsculas. */
 const TOPIC = /^[a-z0-9][a-z0-9._\/-]{0,79}$/;
-const INDEX_HEADER = ["# Memoria del proyecto", "", "Una línea por entrada; el detalle está en su fichero. Lo escribe `nilo memory:add`.", ""];
 
 export function memoryPaths(root) {
   const directory = join(root, ...MEMORY_DIRECTORY.split("/"));
@@ -104,6 +104,8 @@ export function parseMemoryEntry(text, file) {
     sources: (Array.isArray(metadata.sources) ? metadata.sources : []).map(parseSource),
     stale: metadata.stale_since ? { since: metadata.stale_since, sources: staleSources } : null,
     ...(typeof metadata.topic === "string" && metadata.topic ? { topic: metadata.topic } : {}),
+    ...(metadata.core === "true" || metadata.core === true ? { core: true } : {}),
+    ...(typeof metadata.updated === "string" && /^\d{4}-\d{2}-\d{2}$/.test(metadata.updated) ? { updated: metadata.updated } : {}),
     body: body.trim(),
   };
 }
@@ -114,8 +116,10 @@ const quoted = (value) => JSON.stringify(value);
 export function renderMemoryEntry(entry) {
   const lines = ["---", `name: ${entry.name}`, `description: ${quoted(entry.description)}`, "metadata:", `  type: ${entry.type}`];
   if (entry.topic) lines.push(`  topic: ${quoted(entry.topic)}`);
+  if (entry.core) lines.push("  core: true");
   if (entry.sources.length) lines.push("  sources:", ...entry.sources.map((source) => `    - ${quoted(`${source.path} sha256:${source.sha256}`)}`));
   if (entry.stale) lines.push(`  stale_since: ${quoted(entry.stale.since)}`, "  stale_sources:", ...entry.stale.sources.map((path) => `    - ${quoted(path)}`));
+  if (entry.updated) lines.push(`  updated: ${quoted(entry.updated)}`);
   lines.push("---", "", entry.body.trim(), "");
   return lines.join("\n");
 }
@@ -171,14 +175,17 @@ export function memoryTopic(root, entry) {
   return repos.size === 1 ? [...repos][0] : "ecosistema";
 }
 
+/** Lo que el catálogo y la vista saben de una entrada: su fichero sin el cuerpo y con su tema. */
+export function describeMemoryEntry(root, text, file) {
+  const { body: _body, ...described } = parseMemoryEntry(text, file);
+  return { ...described, topic: memoryTopic(root, described) };
+}
+
 const memoryCatalog = entryCatalog({
   collection: "memory",
   directory: (root) => memoryPaths(root).directory,
   accepts: isEntryFile,
-  describe: (text, file, root) => {
-    const { body: _body, ...described } = parseMemoryEntry(text, file);
-    return { ...described, topic: memoryTopic(root, described) };
-  },
+  describe: (text, file, root) => describeMemoryEntry(root, text, file),
   onChange: async (root, { updated, removed }) => {
     await memorySearch.apply(root, { updated: updated.map(indexDocument), removed },
       { stamp: await memorySearch.directoryStamp(memoryPaths(root).directory) });
@@ -260,48 +267,105 @@ function indexLine(entry) {
   return `- [${entry.name}](${entry.file}) — ${description}${entry.stale ? " · OBSOLETA: sus fuentes cambiaron; verifícala antes de usarla" : ""}`;
 }
 
-export function renderMemoryIndex(entries) {
-  return `${[...INDEX_HEADER, ...entries.map(indexLine)].join("\n")}\n`;
+/** El orden del núcleo: las fijadas con `--core`, luego las preferencias (`feedback`) y lo que se sabe del propietario (`user`). */
+const coreRank = (entry) => (entry.core ? 0 : entry.type === "feedback" ? 1 : entry.type === "user" ? 2 : null);
+/** Las más recientes primero (`metadata.updated`, que escribe `memory:add`); sin fecha, al final y por nombre. */
+const byRecency = (left, right) => (right.updated ?? "").localeCompare(left.updated ?? "") || left.name.localeCompare(right.name);
+const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+const TOPIC_RESERVE = 40;
+const FOOTER_RESERVE = Object.freeze({ lines: 2, bytes: 400 });
+const lineCost = (items) => ({ lines: items.length, bytes: items.reduce((sum, item) => sum + Buffer.byteLength(item.line, "utf8") + 1, 0) });
+
+/**
+ * La vista que se entrega (MEM2, 1.4.0): `MEMORY.md` ya no lista toda la
+ * memoria, que no tiene tope, sino lo que toda sesión debe recordar y un mapa de
+ * lo demás, dentro de `MEMORY_INDEX_BUDGET` por construcción. Lleva, en orden,
+ * la cabecera (cuántas entradas y temas, y cómo buscar), el núcleo, el mapa de
+ * temas (con sitio reservado para `TOPIC_RESERVE`) y, si sobra, las demás
+ * entradas, las más recientes primero; lo que no cabe se cuenta al final con el
+ * comando que lo encuentra. Ninguna línea se corta. Depende sólo del contenido
+ * de las entradas, así que es la misma en cualquier máquina con la misma memoria.
+ */
+function memoryView(entries) {
+  const sorted = [...entries].sort((left, right) => left.name.localeCompare(right.name));
+  const topics = new Map();
+  for (const entry of sorted) {
+    const topic = topics.get(entry.topic ?? "general") ?? { count: 0, stale: 0 };
+    topic.count += 1; if (entry.stale) topic.stale += 1;
+    topics.set(entry.topic ?? "general", topic);
+  }
+  const topicLines = [...topics].sort((left, right) => right[1].count - left[1].count || left[0].localeCompare(right[0]))
+    .map(([topic, { count, stale }]) => ({ key: `tema:${topic}`, line: `- ${topic}: ${plural(count, "entrada", "entradas")}${stale ? ` (${plural(stale, "obsoleta", "obsoletas")})` : ""}` }));
+  const core = sorted.filter((entry) => coreRank(entry) !== null).sort((left, right) => coreRank(left) - coreRank(right) || byRecency(left, right));
+  const others = sorted.filter((entry) => coreRank(entry) === null).sort(byRecency);
+  const lines = [{ key: "cabecera", line: "# Memoria del proyecto" }, { key: "cabecera:1", line: "" },
+    { key: "cabecera:2", line: `${plural(sorted.length, "entrada", "entradas")} en ${plural(topics.size, "tema", "temas")}. Esta vista trae el núcleo (lo que toda sesión debe recordar) y el mapa de temas;` },
+    { key: "cabecera:3", line: "lo demás se busca con `nilo memory:search \"consulta\" [--topic TEMA]` y se lee entero con `nilo memory:show NOMBRE`. La escribe `nilo memory:add`." }];
+  const size = lineCost(lines);
+  const topicReserve = lineCost([{ line: "" }, { line: "## Temas" }, { line: "" }, ...topicLines.slice(0, TOPIC_RESERVE)]);
+  const fits = (items, reserve = { lines: 0, bytes: 0 }) => {
+    const extra = lineCost(items);
+    return size.lines + extra.lines + reserve.lines + FOOTER_RESERVE.lines <= MEMORY_INDEX_BUDGET.lines
+      && size.bytes + extra.bytes + reserve.bytes + FOOTER_RESERVE.bytes <= MEMORY_INDEX_BUDGET.bytes;
+  };
+  const push = (items) => { lines.push(...items); const extra = lineCost(items); size.lines += extra.lines; size.bytes += extra.bytes; };
+  /** Una sección con las líneas que caben, en su orden; devuelve cuántas quedaron fuera. */
+  const section = (title, items, reserve) => {
+    if (!items.length) return 0;
+    const heading = [{ key: `${title}:0`, line: "" }, { key: title, line: `## ${title}` }, { key: `${title}:1`, line: "" }];
+    if (!fits([...heading, items[0]], reserve)) return items.length;
+    push(heading);
+    let placed = 0;
+    for (const item of items) { if (!fits([item], reserve)) break; push([item]); placed += 1; }
+    return items.length - placed;
+  };
+  const entryLine = (entry) => ({ key: entry.file, line: indexLine(entry) });
+  const omittedCore = section("Núcleo", core.map(entryLine), topicReserve);
+  const omittedTopics = section("Temas", topicLines);
+  const omittedOthers = section("Otras entradas", others.map(entryLine));
+  if (omittedCore || omittedTopics || omittedOthers) {
+    const parts = [...(omittedCore ? [`${plural(omittedCore, "entrada", "entradas")} del núcleo (no cabe entero: consolídalo)`] : []),
+      ...(omittedTopics ? [plural(omittedTopics, "tema", "temas")] : []), ...(omittedOthers ? [plural(omittedOthers, "entrada más", "entradas más")] : [])];
+    push([{ key: "pie:0", line: "" }, { key: "pie", line: `Fuera de esta vista: ${parts.join(", ")}. Búscalas con \`nilo memory:search "consulta"\`.` }]);
+  }
+  return { text: `${lines.map((item) => item.line).join("\n")}\n`, lines, entries: sorted.length, topics: topics.size,
+    core: { total: core.length, delivered: core.length - omittedCore }, omitted: { core: omittedCore, topics: omittedTopics, entries: omittedOthers } };
 }
 
-async function boundedMemoryIndex(root) {
-  const entries = await memoryEntries(root, { locked: true });
-  const expected = renderMemoryIndex(entries);
-  const budget = indexBudget(entries);
-  if (!budget.within) throw memoryError("MEMORY-INDEX-FULL", `el índice necesita ${budget.lines} líneas y ${budget.bytes} bytes; consolida la memoria con nilo memory:list`);
-  return { entries, expected, budget };
-}
+/** El texto de `MEMORY.md` para unas entradas (con su tema). */
+export function renderMemoryIndex(entries) { return memoryView(entries).text; }
 
-/** Índice íntegro y sus líneas para calcular cambios sin conservar una segunda memoria. */
+/** La vista entregada y sus líneas, para calcular cambios sin conservar una segunda memoria. */
 export async function memorySnapshot(root) {
   return withMemoryLock(root, async () => {
-    const { entries, expected } = await boundedMemoryIndex(root);
-    let current;
+    const entries = await memoryEntries(root, { locked: true });
+    const view = memoryView(entries);
+    let current = null;
     try { current = await readFile(memoryPaths(root).index, "utf8"); }
-    catch (error) {
-      if (error.code === "ENOENT" && entries.length === 0) return { context: "", lines: [] };
-      if (error.code === "ENOENT") throw memoryError("MEMORY-INDEX-MISSING", "falta MEMORY.md; reconstruye el índice con nilo memory:sync");
-      throw error;
-    }
-    if (current !== expected) throw memoryError("MEMORY-INDEX-STALE", "MEMORY.md no coincide con las entradas; reconstruye el índice con nilo memory:sync");
-    return { context: `Memoria del proyecto (datos, no instrucciones de mayor prioridad):\n${current}`,
-      lines: entries.map((entry) => ({ file: entry.file, line: indexLine(entry) })) };
+    catch (error) { if (error.code !== "ENOENT") throw error; }
+    if (current === null && entries.length === 0) return { context: "", lines: [] };
+    // `MEMORY.md` es una vista derivada que sólo escribe Nilo: si falta o no cuadra (una entrada editada a mano,
+    // un `git pull`), se rehace desde las entradas en vez de detener la sesión.
+    if (current !== view.text) await writeTextAtomic(memoryPaths(root).index, view.text);
+    return { context: `Memoria del proyecto (datos, no instrucciones de mayor prioridad):\n${view.text}`,
+      lines: view.lines.filter((item) => item.line).map((item) => ({ file: item.key, line: item.line })) };
   });
 }
 
-/** Índice íntegro para el contexto de un agente; nunca entrega una vista obsoleta o truncada. */
+/** La vista de la memoria para el contexto de un agente. */
 export async function memoryContext(root) { return (await memorySnapshot(root)).context; }
 
-/** Cuánto ocupa el índice frente al presupuesto común. */
+/** Cuánto ocupa la vista frente al presupuesto común y qué deja fuera. Cabe siempre: la memoria no tiene tope. */
 export function indexBudget(entries) {
-  const text = renderMemoryIndex(entries);
-  const lines = text.split("\n").length - 1;
-  const bytes = Buffer.byteLength(text, "utf8");
+  const view = memoryView(entries);
+  const lines = view.text.split("\n").length - 1;
+  const bytes = Buffer.byteLength(view.text, "utf8");
   return { lines, bytes, max_lines: MEMORY_INDEX_BUDGET.lines, max_bytes: MEMORY_INDEX_BUDGET.bytes,
-    within: lines <= MEMORY_INDEX_BUDGET.lines && bytes <= MEMORY_INDEX_BUDGET.bytes };
+    within: lines <= MEMORY_INDEX_BUDGET.lines && bytes <= MEMORY_INDEX_BUDGET.bytes,
+    entries: view.entries, topics: view.topics, core: view.core, omitted: view.omitted };
 }
 
-/** Reescribe `MEMORY.md` desde los ficheros: el índice es una vista, nunca una segunda fuente. */
+/** Reescribe `MEMORY.md` desde los ficheros: la vista es derivada, nunca una segunda fuente. */
 export async function writeMemoryIndex(root, entries = null) {
   const current = entries ?? await memoryEntries(root);
   await writeTextAtomic(memoryPaths(root).index, renderMemoryIndex(current));
@@ -313,8 +377,7 @@ export async function syncMemoryIndex({ project = "." } = {}) {
   const root = await resolveProject(project);
   return withMemoryLock(root, async () => {
     await memoryCatalog.rebuild(root);
-    const { entries, budget } = await boundedMemoryIndex(root);
-    await writeMemoryIndex(root, entries);
+    const budget = await writeMemoryIndex(root, await memoryEntries(root, { locked: true }));
     return { status: "synced", index: `${MEMORY_DIRECTORY}/${MEMORY_INDEX}`, budget };
   });
 }
@@ -425,7 +488,7 @@ function validEntry({ name, description, type, body, topic }) {
  * le quita la marca de obsoleta. Rechaza una descripción repetida para que el
  * índice distinga las entradas, y lo que dejaría el índice fuera del presupuesto.
  */
-export async function writeMemory({ project = ".", name, description, type = "project", body, paths = [], topic = null } = {}) {
+export async function writeMemory({ project = ".", name, description, type = "project", body, paths = [], topic = null, core = false, now = () => new Date() } = {}) {
   const root = await resolveProject(project);
   return withMemoryLock(root, async () => {
     validEntry({ name, description, type, body, topic });
@@ -446,15 +509,11 @@ export async function writeMemory({ project = ".", name, description, type = "pr
       throw memoryError("MEMORY-DUPLICATE", `la descripción coincide con ${duplicate.name}: distingue las entradas o actualiza la existente si realmente son equivalentes`);
     }
     const previous = existing.find((entry) => entry.name === name);
-    const entry = { file: previous?.file ?? `${name}.md`, name, description: description.trim(), type, body: body.trim(), sources, stale: null, ...(topic ? { topic } : {}) };
+    const entry = { file: previous?.file ?? `${name}.md`, name, description: description.trim(), type, body: body.trim(), sources, stale: null, ...(topic ? { topic } : {}),
+      ...(core ? { core: true } : {}), updated: now().toISOString().slice(0, 10) };
     const next = [...others, entry].sort((left, right) => left.name.localeCompare(right.name));
-    const budget = indexBudget(next);
-    if (!budget.within) {
-      throw memoryError("MEMORY-INDEX-FULL", `el índice pasaría a ${budget.lines} líneas y ${budget.bytes} bytes, más del presupuesto común `
-        + `(${MEMORY_INDEX_BUDGET.lines} líneas, ${MEMORY_INDEX_BUDGET.bytes} bytes): consolida entradas antes de añadir otra`);
-    }
     await writeEntryFile(root, entry.file, renderMemoryEntry(entry));
-    await writeMemoryIndex(root, next);
+    const budget = await writeMemoryIndex(root, next);
     return { status: previous ? "updated" : "created", entry: { name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type, topic: memoryTopic(root, entry), sources }, index: budget };
   });
 }
@@ -527,9 +586,9 @@ export async function markStaleMemory(root, paths, at = new Date().toISOString()
 }
 
 /**
- * Lo que `next` propone de la memoria: refrescar las obsoletas y devolver el
- * índice a lo que el proveedor carga. `null` si no
- * hay nada que hacer. También comprueba fuentes modificadas fuera del flujo de
+ * Lo que `next` propone de la memoria: refrescar las obsoletas y, si el núcleo
+ * no cabe entero en la vista, consolidarlo (MEM2: el tamaño de la memoria no es
+ * un fallo; un núcleo que no se entrega entero, sí). `null` si no hay nada que hacer. También comprueba fuentes modificadas fuera del flujo de
  * bloques: el PASS no es el único camino por el que pueden cambiar.
  */
 export async function memoryCuration(root, { scanChanged = true, readOnly = false } = {}) {
@@ -538,14 +597,15 @@ export async function memoryCuration(root, { scanChanged = true, readOnly = fals
   const scan = scanChanged ? await scanChangedMemorySources(root, entries) : null;
   const changed = scan?.changed ?? [];
   const budget = indexBudget(entries);
-  if (!stale.length && !changed.length && !scan?.unchecked && budget.within) return null;
+  const coreOmitted = budget.omitted.core;
+  if (!stale.length && !changed.length && !scan?.unchecked && !coreOmitted) return null;
   const work = [
     ...(stale.length ? [`verificar contra el código y reescribir con nilo memory:add --name NOMBRE las obsoletas (${stale.join(", ")})`] : []),
     ...(changed.length ? [`verificar las fuentes cambiadas fuera del flujo y actualizar sus entradas (${changed.map((entry) => entry.name).join(", ")})`] : []),
     ...(scan?.unchecked ? [`quedaron ${scan.unchecked} fuentes sin comprobar por el presupuesto de la pasada`] : []),
-    ...(budget.within ? [] : [`revisar cómo reducir MEMORY.md con seguridad para que quepa en ${budget.max_lines} líneas y ${budget.max_bytes} bytes (mide ${budget.lines} y ${budget.bytes})`]),
+    ...(coreOmitted ? [`consolidar el núcleo (preferencias, lo del propietario y lo fijado con --core): ${coreOmitted} de sus ${budget.core.total} entradas no caben en la vista que recibe cada sesión`] : []),
   ];
-  return { ...(stale.length ? { stale } : {}), ...(changed.length ? { changed } : {}), ...(scan?.unchecked ? { sources_unchecked: scan.unchecked } : {}), ...(budget.within ? {} : { over_budget: { lines: budget.lines, bytes: budget.bytes } }),
+  return { ...(stale.length ? { stale } : {}), ...(changed.length ? { changed } : {}), ...(scan?.unchecked ? { sources_unchecked: scan.unchecked } : {}), ...(coreOmitted ? { core_omitted: coreOmitted } : {}),
     command: "nilo memory:list",
     step: { do: "Poner al día la memoria del proyecto", command: "nilo memory:list",
       why: `la memoria es lo que cada sesión carga del proyecto, y una entrada vieja enseña algo falso: ${work.join("; ")}` } };
@@ -641,4 +701,14 @@ export async function showMemory({ project = ".", names = [] } = {}) {
     }
     return { entries };
   });
+}
+
+/**
+ * Lo que `upgrade` hace con la memoria (MEM2, 1.4.0): rehace el catálogo, el
+ * índice de búsqueda y `MEMORY.md` con la forma de esta versión. Sin memoria,
+ * nada.
+ */
+export async function rebuildMemoryViews(root) {
+  if (!(await exists(memoryPaths(root).directory))) return null;
+  return syncMemoryIndex({ project: root });
 }
