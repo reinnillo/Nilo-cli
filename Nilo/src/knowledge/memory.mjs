@@ -423,7 +423,7 @@ const oneLine = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
  * `bytes`, cada una con su línea y, si cabe, un extracto del cuerpo. No construye el índice: si falta, o la memoria
  * está ocupada más de `lockMs`, no hay recuerdo y se dice por qué.
  */
-export async function recallMemory(root, { text = "", cited = null, exclude = {}, inView = new Set(), label = "esto" } = {}) {
+export async function recallMemory(root, { text = "", cited = null, exclude = {}, inView = new Set(), label = "esto", budget = MEMORY_RECALL.bytes } = {}) {
   const names = await readdir(memoryPaths(root).directory).catch((error) => { if (error.code === "ENOENT") return []; throw error; });
   if (!names.some(isEntryFile)) return { status: "empty", entries: [], context: "" };
   try {
@@ -453,14 +453,14 @@ export async function recallMemory(root, { text = "", cited = null, exclude = {}
         if (entries.length === MEMORY_RECALL.entries) break;
         const line = inView.has(record.file) ? `- [${record.name}](${record.file}) (ya en la vista)` : `${indexLine(record)}${record.topic ? ` · tema ${record.topic}` : ""}`;
         const lineBytes = Buffer.byteLength(line, "utf8") + 1;
-        if (bytes + lineBytes > MEMORY_RECALL.bytes) break;
+        if (bytes + lineBytes > budget) break;
         bytes += lineBytes;
         let excerpt = null;
         try {
           const body = oneLine(parseMemoryEntry(await readFile(join(memoryPaths(root).directory, record.file), "utf8"), record.file).body);
           const candidate = body.length > MEMORY_RECALL.excerpt ? `${body.slice(0, MEMORY_RECALL.excerpt - 1)}…` : body;
           const excerptBytes = Buffer.byteLength(`  > ${candidate}`, "utf8") + 1;
-          if (candidate && !containsSensitiveMaterial(candidate) && bytes + excerptBytes <= MEMORY_RECALL.bytes) { excerpt = candidate; bytes += excerptBytes; }
+          if (candidate && !containsSensitiveMaterial(candidate) && bytes + excerptBytes <= budget) { excerpt = candidate; bytes += excerptBytes; }
         } catch (error) { if (error.code !== "ENOENT") throw error; }
         entries.push({ name: record.name, file: record.file, sha256: record.sha256, line, excerpt });
       }

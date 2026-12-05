@@ -685,6 +685,25 @@ devuelve `notes_to_check`: las abiertas que citan una ruta de su commit o hablan
 de lo que hacían sus units, para que el agente las compruebe y las cierre con su
 prueba. Nada se cierra sólo por parecerse.
 
+Las notas olvidadas llegan solas (NT3). El recuerdo de cada mensaje y de cada
+encargo (`#agents/memory-delivery`) es uno solo: primero hasta tres notas
+abiertas y sin resolver que citan una ruta del encargo o cuyo título dice los
+términos que distinguen el texto (`recallNotes`), y después la memoria, en los
+bytes que dejan dentro del mismo presupuesto. Lo entregado se registra en la
+misma huella de la sesión, la nota por su ruta, y no se repite hasta que cambie.
+Una nota abierta cuyas fuentes cambian queda por comprobar (`stale_since` y
+`stale_sources` en su cabecera): al cerrar un bloque, en el mismo paso que la
+memoria obsoleta (`markStaleNotes`), y en la pasada acotada por sus fuentes de
+`note:review` (`scanChangedSources`, compartida con la memoria en
+`#knowledge/entry-files`), que encuentra lo cambiado fuera de un bloque. Sin otro
+trabajo ni mantenimiento de memoria, `next` propone `note:review` como mucho una
+vez al día (`notesReviewStatus`, que no escribe); la revisión da hasta diez notas
+con sus fuentes de ahora y guarda su cursor y su fecha en
+`.Nilo/runtime/notes/review.json`. La marca sólo la quita un agente: cerrando la
+nota con su prueba o con `note:add --to`, que renueva los hashes de sus fuentes.
+La sesión desatendida no se abre para revisar notas: `executableStep` sólo
+continúa sin units abiertas para la memoria.
+
 ## Memoria del proyecto
 
 Hay una sola memoria del proyecto en `.Nilo/memory/`, sin tope (desde 1.4.0).

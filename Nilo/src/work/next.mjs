@@ -31,6 +31,7 @@ import { withReadScope } from "#core/read-scope";
 import { deployStep } from "#execution/deploy";
 import { memoryCuration } from "#knowledge/memory";
 import { memoryMaintenanceStatus } from "#knowledge/memory-maintenance";
+import { notesReviewStatus } from "#knowledge/notes";
 import { memoryTransactionPending } from "#knowledge/memory-transaction";
 import { EXPLORATION_INITIATIVE, explorationGate } from "#knowledge/explore";
 import { effectiveLaunch } from "#agents/agents";
@@ -1426,8 +1427,11 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   }
   if (memory && idle && !deploy?.step) step = memory.step;
   if (memoryMaintenance && idle && !deploy?.step) step = memoryMaintenance.step;
+  // Después de la memoria, las notas por comprobar, con su cadencia (NT3, 1.4.0).
+  const notesMaintenance = idle && !deploy?.step && !memory && !memoryMaintenance ? await notesReviewStatus(root, { now: maintenanceNow }) : null;
+  if (notesMaintenance) step = notesMaintenance.step;
   // Un informe que ya no dice lo que prueba el registro se regenera cuando no hay otra cosa.
-  if (exploration.report.stale && idle && !deploy?.step && !memory && !memoryMaintenance) {
+  if (exploration.report.stale && idle && !deploy?.step && !memory && !memoryMaintenance && !notesMaintenance) {
     step = { do: "Regenerar el informe de la exploración", command: "nilo explore:report",
       why: "EXPLORACION.md ya no dice lo que prueba el registro de hallazgos (cambió un hallazgo, una respuesta o se editó a mano)" };
   }
@@ -1469,6 +1473,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     ...explorationPayload(exploration),
     ...(memory ? { memory: (({ step: _step, ...proposal }) => proposal)(memory) } : {}),
     ...(memoryMaintenance ? { memory_maintenance: (({ step: _step, ...proposal }) => proposal)(memoryMaintenance) } : {}),
+    ...(notesMaintenance ? { notes_maintenance: (({ step: _step, ...proposal }) => proposal)(notesMaintenance) } : {}),
     ...(launch ? { launch } : {}),
     ...await openViewUrl(root),
     session: contextVerdict(context),

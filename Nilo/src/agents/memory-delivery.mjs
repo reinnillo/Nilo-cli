@@ -4,44 +4,60 @@ import { withLock } from "#core/lock";
 import { harnessPaths } from "#core/paths";
 import { agentPaths, memoryContextPath, readDirectory, readMemoryContextRecord } from "#agents/delegation-store";
 import { pathMatchesPattern } from "#execution/code-unit";
-import { recallMemory } from "#knowledge/memory";
+import { MEMORY_RECALL, recallMemory } from "#knowledge/memory";
+import { recallNotes } from "#knowledge/notes";
 
 /** Lo que dice la sesión cuando no hay recuerdo por un motivo que no es la falta de relación. */
 const unavailable = (reason) => `Memoria relacionada: no se buscó (${reason}). Búscalo con \`nilo memory:search "consulta"\` si lo necesitas.`;
+const notesUnavailable = (reason) => `Notas relacionadas: no se buscaron (${reason}). Búscalas con \`nilo note:search "consulta"\` si las necesitas.`;
 
 /**
- * El recuerdo del mensaje de una sesión (MEM3, 1.4.0): lo que la memoria sabe
- * de él y la sesión no ha recibido ya. Lo entregado queda en la huella de la
- * sesión (`recalled`: fichero → sha256), que se vacía al abrirla de nuevo o
- * compactar; una entrada que cambia se vuelve a entregar. Sin sesión, sin
- * registro.
+ * Un solo recuerdo para un mensaje o un encargo (MEM3 y NT3, 1.4.0): primero las
+ * notas abiertas relacionadas, con su tope, y la memoria en los bytes que dejan
+ * dentro del mismo presupuesto. `delivered` (clave → sha256) es lo que la sesión
+ * registra como recibido: los ficheros de memoria por su nombre y las notas por
+ * su ruta, `.Nilo/notes/<fichero>`.
+ */
+async function recallRelated(root, { text, cited = null, exclude = {}, inView = new Set(), label }) {
+  const notes = await recallNotes(root, { text, cited, exclude });
+  const used = notes.context ? Buffer.byteLength(notes.context, "utf8") + 2 : 0;
+  const memory = await recallMemory(root, { text, cited, exclude, inView, label, budget: MEMORY_RECALL.bytes - used });
+  const context = [notes.status === "unavailable" ? notesUnavailable(notes.reason) : notes.context,
+    memory.status === "unavailable" ? unavailable(memory.reason) : memory.context].filter(Boolean).join("\n\n");
+  const delivered = { ...Object.fromEntries(memory.entries.map((entry) => [entry.file, entry.sha256])),
+    ...Object.fromEntries(notes.entries.map((entry) => [entry.key, entry.sha256])) };
+  return { context, delivered, memory: memory.entries.map((entry) => entry.name), notes: notes.entries.map((entry) => entry.id) };
+}
+
+/**
+ * El recuerdo del mensaje de una sesión (MEM3 y NT3, 1.4.0): las notas abiertas
+ * y lo que la memoria sabe de él que la sesión no ha recibido ya. Lo entregado
+ * queda en la huella de la sesión (`recalled`: clave → sha256), que se vacía al
+ * abrirla de nuevo o compactar; una entrada o una nota que cambia se vuelve a
+ * entregar. Sin sesión, sin registro.
  */
 export async function recallForPrompt(root, sessionId, prompt) {
   const record = sessionId ? await readMemoryContextRecord(root, sessionId).catch(() => null) : null;
-  const recall = await recallMemory(root, { text: prompt, exclude: record?.recalled ?? {}, inView: new Set(Object.keys(record?.entries ?? {})), label: "tu mensaje" });
-  if (recall.status === "unavailable") return unavailable(recall.reason);
-  if (!recall.entries.length) return "";
-  if (sessionId) {
+  const recall = await recallRelated(root, { text: prompt, exclude: record?.recalled ?? {}, inView: new Set(Object.keys(record?.entries ?? {})), label: "tu mensaje" });
+  if (sessionId && Object.keys(recall.delivered).length) {
     await withLock(harnessPaths(root).locks, "control", async () => {
       const current = await readMemoryContextRecord(root, sessionId).catch(() => null) ?? { index_hash: null, entries: {} };
-      const recalled = { ...(current.recalled ?? {}), ...Object.fromEntries(recall.entries.map((entry) => [entry.file, entry.sha256])) };
-      await writeJsonAtomic(memoryContextPath(root, sessionId), { ...current, recalled });
+      await writeJsonAtomic(memoryContextPath(root, sessionId), { ...current, recalled: { ...(current.recalled ?? {}), ...recall.delivered } });
     });
   }
   return recall.context;
 }
 
 /**
- * El recuerdo del encargo de un rol (MEM3, 1.4.0): lo que la memoria sabe de su
- * objetivo y de lo que va a escribir, primero lo que cita esas rutas. Cada rol
- * es un contexto nuevo: no se excluye nada, y de lo que ya trae la vista que
- * recibe (`inView`) no se repite la línea.
+ * El recuerdo del encargo de un rol (MEM3 y NT3, 1.4.0): las notas abiertas y
+ * lo que la memoria sabe de su objetivo y de lo que va a escribir, primero lo
+ * que cita esas rutas. Cada rol es un contexto nuevo: no se excluye nada, y de
+ * lo que ya trae la vista que recibe (`inView`) no se repite la línea.
  */
 export async function recallForLaunch(root, { objective = "", titles = [], writePaths = [], inView = new Set() } = {}) {
   const cited = writePaths.length ? (path) => writePaths.some((pattern) => pathMatchesPattern(path, pattern)) : null;
-  const recall = await recallMemory(root, { text: [objective, ...titles].join("\n"), cited, inView, label: "tu encargo" });
-  if (recall.status === "unavailable") return { context: unavailable(recall.reason), entries: [] };
-  return { context: recall.context, entries: recall.entries.map((entry) => entry.name) };
+  const recall = await recallRelated(root, { text: [objective, ...titles].join("\n"), cited, inView, label: "tu encargo" });
+  return { context: recall.context, entries: recall.memory, notes: recall.notes };
 }
 
 /** Evidencia registrada de mensajes preparados; el anfitrión no confirma su recepción. */

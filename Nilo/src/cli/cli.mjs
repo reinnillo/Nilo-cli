@@ -45,7 +45,7 @@ import { unitRoleStatus } from "#agents/role-requirements";
 import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
 import { runUpdate } from "#runtime/self-update";
 import { memoryStatus, removeMemory, searchMemory, showMemory, syncMemoryIndex, writeMemory } from "#knowledge/memory";
-import { addNote, closeNote, listNotes, relatedNotes, reopenNote, searchNotes, showNotes } from "#knowledge/notes";
+import { addNote, closeNote, listNotes, relatedNotes, reopenNote, reviewNotes, searchNotes, showNotes } from "#knowledge/notes";
 import { cancelMemoryReview, checkMemorySources, finishMemoryReview, memoryReviewBrief, memoryReviewHistory, prepareMemoryReview, recoverMemory, restoreMemoryReview, showMemoryReview } from "#knowledge/memory-maintenance";
 import { PROBE_HOST_RETIRED, parseProbeParams, probeCatalog, runProbe } from "#knowledge/probes";
 import { applyExploration, classifyExploration, startExploration, verifyExploration } from "#knowledge/explore";
@@ -359,6 +359,10 @@ Uso:
     Cierra una nota como duplicada de otra, que recibe su contenido como observacion.
   nilo note:reopen N-NNN [--by TEXTO] [--project PATH]
     Reabre una nota cerrada; el cierre queda como observacion.
+  nilo note:review [--max N] [--project PATH]
+    Pasa por las fuentes de las notas abiertas desde donde quedo la anterior y da hasta 10 notas por comprobar (citan
+    un fichero que cambio) con sus fuentes de ahora. Cierra las resueltas con su prueba; a las demas, note:add --to
+    con lo comprobado, que renueva sus fuentes y les quita la marca.
   nilo memory:review:cancel --id ID [--project PATH]
     Cancela un juicio pendiente que ya no corresponde a los originales y permite preparar otro.
   nilo memory:review:history [--project PATH]
@@ -1674,6 +1678,7 @@ export async function runCli(args) {
       reason: options.reason ?? null, duplicateOf: options.duplicateOf ?? null, paths: options.paths, by: options.by ?? "propietario" }));
     return;
   }
+  if (command === "note:review") { printJson(await reviewNotes({ project: options.project, ...(options.max !== undefined ? { max: options.max } : {}) })); return; }
   if (command === "note:reopen") { printJson(await reopenNote({ project: options.project, id: options.positional, by: options.by ?? "propietario" })); return; }
   if (command === "memory:sync") { printJson(await syncMemoryIndex({ project: options.project })); return; }
   if (command === "memory:recover") { printJson(await recoverMemory({ project: options.project })); return; }

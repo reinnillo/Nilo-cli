@@ -34,6 +34,12 @@
   RUTA]`) o con su motivo (`--discarded --reason TEXTO`); `note:reopen` la reabre. Una nota no se convierte sola en
   trabajo: la initiative la pide el propietario. Una unit que la resuelve la cita en `notes`: queda en trabajo y se
   resuelve cuando la unit llega a `DONE` (guía `planning`). El gate te deniega Edit y Write en `.Nilo/notes/`.
+- **Las notas que llegan solas:** cada mensaje y cada encargo traen «Notas abiertas relacionadas» (hasta 3, con
+  número, título y antigüedad), antes de la memoria relacionada y sin repetirse en la sesión. Una nota cuyas fuentes
+  cambian queda por comprobar (`to_check` en `note:list`): al cerrar un bloque que las commitea o en la pasada diaria
+  por sus fuentes. Sin otro trabajo, `next` propone `nilo note:review`, que da hasta 10 con sus fuentes de ahora: si
+  lo que dice ya está hecho, ciérrala con su prueba; si no, añade lo que comprobaste con `note:add --to N-NNN`, que
+  renueva sus fuentes y le quita la marca. Que cambie un fichero no cierra ninguna nota.
 - **Un comentario junto al código:** úsalo cuando su cercanía ayude a evitar que se rompa una restricción o se
   pierda una referencia útil que no sea evidente. Que sea breve y mantenlo al cambiar el código; evita separadores,
   narraciones de cambios y comentarios que sólo repiten lo que ya se lee. No borres en masa los que aportan contexto.
