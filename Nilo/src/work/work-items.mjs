@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { INITIATIVE_ID, UNIT_REF, UPPER_ID, assertObject, describePattern, assertString, assertStringArray } from "#core/json";
+import { INITIATIVE_ID, NOTE_ID, UNIT_REF, UPPER_ID, assertObject, describePattern, assertString, assertStringArray } from "#core/json";
 import { exists, harnessPaths, resolveProject, scopedRelativePath } from "#core/paths";
 import { withLock } from "#core/lock";
 import { ASSIGNABLE_ROLE_IDS, CODE_ROLES, DEFAULT_CODE_ROLE, isCodeRole, retiredRoleError } from "#agents/roles";
@@ -25,7 +25,7 @@ import { externalNeedProblems } from "#agents/external-capabilities";
 import { plannedWeight } from "#quality/structure";
 import { listExplorationFindings } from "#knowledge/findings-ledger";
 import { contractFor, describePlacement, listArchitectureContracts, placementOf, protectedHits, protectedWriter } from "#quality/architecture";
-import { NOTE_ID, assertNotesLinkable } from "#knowledge/notes";
+import { assertNotesLinkable } from "#knowledge/notes";
 import { readStreams, prepareStream, saveStreams } from "#work/stream-registry";
 
 /**

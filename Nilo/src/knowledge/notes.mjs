@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { harnessPaths, resolveProject } from "#core/paths";
-import { readJson, writeJsonAtomic, writeTextAtomic } from "#core/json";
+import { NOTE_ID, readJson, writeJsonAtomic, writeTextAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { containsSensitiveMaterial } from "#core/untrusted-text";
 import { pathMatchesPattern } from "#execution/code-unit";
@@ -39,7 +39,6 @@ export const NOTE_KINDS = Object.freeze(["idea", "mejora", "error"]);
 export const NOTE_STATUSES = Object.freeze(["abierta", "cerrada", "todas"]);
 export const NOTE_CLOSURES = Object.freeze(["resuelta", "descartada", "duplicada"]);
 /** El número de una nota: `N-` y tres cifras o más. */
-export const NOTE_ID = /^N-(\d{3,})$/;
 const ID = NOTE_ID;
 const FILE = /^N-\d{3,}(?:-[a-z0-9-]+)?\.md$/i;
 const OBSERVATIONS = "## Observaciones";

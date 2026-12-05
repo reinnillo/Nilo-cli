@@ -110,6 +110,9 @@ export const INITIATIVE_SLUG = describedPattern(/^(?=[a-zA-Z0-9-]{3,80}(?![a-zA-
 export const INITIATIVE_ID = describedPattern(new RegExp(`^(?:${body(INITIATIVE_SLUG)}|${body(UPPER_ID)})$`),
   "slug de initiative (creacion-componente-btnSubmint) o id legado en MAYÚSCULAS");
 
+/** Número de una nota del proyecto (1.4.0): lo asigna `note:add`, el siguiente al mayor. */
+export const NOTE_ID = describedPattern(/^N-(\d{3,})$/, "N- y un número de al menos tres dígitos (N-001) que asigna note:add");
+
 /** Número de un nodo del árbol: el nivel y su secuencia dentro de la initiative. */
 export const NODE_SEQ_ID = describedPattern(/^[PBU]-\d{3,}$/,
   "P-000, B-000 o U-000: el nivel y un número de al menos tres dígitos que asigna Nilo");
