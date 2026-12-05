@@ -21,8 +21,9 @@ import { admission, admissionCapacity, preparationLive } from "#agents/admission
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
 import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
-import { placementFile, unitPosition } from "#work/unit-placement";
-import { liveInitiativeIds, phaseGate, restructurePending, workTreeOrder } from "#work/work-plan";
+import { placementFile, readInitiativeTree, unitPosition } from "#work/unit-placement";
+import { liveInitiativeIds, phaseGate, readStreams, restructurePending, workTreeOrder } from "#work/work-plan";
+import { acknowledgeStreamNotice } from "#work/stream-registry";
 import { driftRemedy, storeDrift } from "#work/store-journal";
 import { RESTRUCTURE_MARK, RESTRUCTURE_REMEDY } from "#work/phase-kinds";
 import { installationRepositories, scmFor } from "#core/scm";
@@ -598,7 +599,7 @@ function firstUnitStep(sessions) {
     ...(prerequisites.length ? { prerequisites } : {}),
     why: "no hay units abiertas. Las units del pedido las escribes tú con tu sesión, una por work:add: PATH es un JSON (goal, kind, "
       + "placement y, con kind=code, code_unit y execution_profile; el resto se deriva), en una initiative existente o nueva "
-      + "(placement.initiative, un slug). --dry-run valida sin escribir y work:add devuelve todos los errores juntos; Nilo asigna la "
+      + "(placement.initiative, un slug; una nueva declara el frente de su pedido, placement.stream { id, title }). --dry-run valida sin escribir y work:add devuelve todos los errores juntos; Nilo asigna la "
       + "referencia de la unit (<initiative>/U-000)" };
 }
 
@@ -1140,7 +1141,7 @@ async function unownedChanges(root, { repositories, reservations }) {
  * la sesión del propietario.
  */
 export async function nextDecision(options = {}) {
-  const effects = { stale: false, staleBlocks: false, proceeding: [], runs: [], unattended: [] };
+  const effects = { stale: false, staleBlocks: false, proceeding: [], runs: [], unattended: [], streamNotice: false };
   // La decisión lee cada árbol, cada run y la raíz una vez (N2, 1.0.24); sus efectos se aplican fuera.
   const payload = await withReadScope(() => decideNext(options, effects));
   return { payload, effects };
@@ -1165,6 +1166,7 @@ export async function applyNextEffects(project, effects, { unattended = false } 
   for (const { unit, record } of effects.proceeding) await recordProceedingWithout(root, unit, record);
   if (effects.runs.length) await markRunsAnnounced(root, effects.runs, { detectedBy: "next" });
   if (effects.unattended.length && !unattended) await markUnattendedAnnounced(root, effects.unattended);
+  if (effects.streamNotice && !unattended) await acknowledgeStreamNotice(root);
 }
 
 async function decideNext({ project = ".", contextTokens, contextLimit, sessionId, transcriptPath, writePath, agentId = null, maintenanceNow = Date.now(), scope = null } = {}, effects) {
@@ -1356,7 +1358,12 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   if (chosen) {
     const { item: target, run, roles, claim, initiative } = chosen;
     const position = await unitPosition(root, initiative, target.id);
+    const tree = (await readInitiativeTree(root, initiative))?.tree;
+    const streamId = tree?.stream ?? initiative;
+    const registered = (await readStreams(root)).streams.find((entry) => entry.id === streamId);
+    const stream = { id: streamId, title: registered?.title ?? tree?.title ?? initiative };
     active = { unit_id: target.id, initiative_id: initiative, status: target.status, risk: target.risk, kind: target.kind ?? null,
+      stream,
       goal: target.goal, write_set: target.write_set ?? [], claim,
       // Dónde está, cuánto mide su initiative y quién la tiene ahora: lo que
       // pinta la statusline sin recalcular next.
@@ -1429,8 +1436,11 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   // Lo que el propietario tiene que decidir, por adelantado: el orchestrator lo
   // pregunta en lote en cuanto esté presente (H3), sin parar el resto.
   const gates = await listHumanGates({ project: root });
+  const streamNotice = orchestrator && !orchestrator.unattended && !agentId && (await readStreams(root)).legacy_notice_pending;
+  if (streamNotice) effects.streamNotice = true;
   return { ...header,
     active, next: guided.step, blockers: guided.blockers,
+    ...(streamNotice ? { stream_grouping: { message: "Propón cómo agrupar las initiatives anteriores por pedido y pide confirmación al propietario antes de usar stream:assign.", command: "nilo stream:list" } } : {}),
     open_units: open.length, blocked_dependencies: Object.fromEntries(blockedDependencies),
     ...(waitingParts.size ? { shared_parts: sharedParts(waitingParts) } : {}),
     ...await inFlight(root, open, { claims, agents, initiativeOf, blockStates: blocks.blockOfUnit }),

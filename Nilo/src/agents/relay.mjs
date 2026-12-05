@@ -137,6 +137,7 @@ export async function absenceReport({ project = ".", since = null } = {}) {
     // Lo que hizo la autonomía mientras no estaba: la lista, los despertares y cada sesión desatendida.
     autonomy: await autonomyReport(root, presence?.last_prompt_at ?? null),
     ...(tokens.length ? { token_warnings: tokens.map(({ account, expires_at: expires, days_left: days, why }) => ({ account, expires_at: expires, days_left: days, why })) } : {}),
+    active: payload.active ? { unit_id: payload.active.unit_id, initiative_id: payload.active.initiative_id, stream: payload.active.stream } : null,
     next: payload.next ? { do: payload.next.do, command: payload.next.command } : null };
 }
 

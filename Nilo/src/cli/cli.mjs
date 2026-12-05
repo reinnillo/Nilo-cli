@@ -51,7 +51,7 @@ import { PROBE_HOST_RETIRED, parseProbeParams, probeCatalog, runProbe } from "#k
 import { applyExploration, classifyExploration, startExploration, verifyExploration } from "#knowledge/explore";
 import { writeExplorationReport } from "#knowledge/exploration-report";
 import { annotateExplorationFinding, listExplorationFindings, readExplorationFinding, recordExplorationFinding } from "#knowledge/findings-ledger";
-import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, setInitiativePriority, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
+import { archiveDoneWork, assignStream, listStreams, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, setInitiativePriority, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { inspectEnvironment } from "#install/environment";
 import { bindClaim, claimBlock, claimHook, claimWorkItem, listClaims, releaseAgentClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
 import { generateCurrent, renderCurrentHandoff, writeHandoff } from "#work/handoff";
@@ -187,6 +187,12 @@ Uso:
     initiative sin prioridad va detras de las que la tienen; a igual prioridad, por id. next trabaja en ese orden y
     wake elige entre proyectos con la misma regla. Reescribir el arbol no la cambia, y se niega en una sesion
     desatendida: si el orchestrator cree que debe cambiar, lo pregunta en el Human-Gate.
+  nilo stream:list [--project PATH]
+    Los frentes (las initiatives que nacieron de un mismo pedido), cada uno con sus initiatives y las units cerradas
+    sobre el total. Una initiative anterior sin frente es un frente de una hasta que se agrupe.
+  nilo stream:assign --stream ID [--title TEXT] --initiatives A,B [--project PATH]
+    Agrupa initiatives existentes en un frente, nuevo (con --title) o existente. Se aplica cuando el propietario
+    confirma la agrupacion.
   nilo wake
     El tick que corre el timer del sistema, sin modelo: con la autonomia activa, sin el
     apagado de administrador, en una PC inactiva y enchufada, y por proyecto sin el propietario presente, con la
@@ -481,7 +487,7 @@ Uso:
     Planifica la sesion del orchestrator, con su sesion como autoridad (el hook completa --session-id): cualquier
     unit de cualquier initiative. created_by guarda la sesion. --agent-id, --claim-id, --delegation-id y
     --planning-context ya no planifican (PLANNING-AUTHORITY-PLANNER-RETIRED).
-  nilo work:add --goal TEXT --kind general|code --session-id ID --initiative SLUG [--initiative-purpose TEXT --initiative-release TEXT] [--phase P-000|--phase-title TEXT --phase-kind KIND --phase-deliverable TEXT --phase-exit-criteria TEXT] [--block B-000|--block-title TEXT --block-scope PATH...] [--risk LEVEL] [--read PATH] [--write PATH]
+  nilo work:add --goal TEXT --kind general|code --session-id ID --initiative SLUG [--stream ID --stream-title TEXT] [--initiative-purpose TEXT --initiative-release TEXT] [--phase P-000|--phase-title TEXT --phase-kind KIND --phase-deliverable TEXT --phase-exit-criteria TEXT] [--block B-000|--block-title TEXT --block-scope PATH...] [--risk LEVEL] [--read PATH] [--write PATH]
     Ubicacion obligatoria del modelo: --initiative y, por nivel, el numero de un nodo existente (--phase P-000)
     o uno nuevo con su titulo (--phase-title TEXT). Una initiative nueva declara el unico problema que resuelve
     (--initiative-purpose) y que ve el propietario en produccion cuando termina, sin las demas (--initiative-release);
@@ -1076,6 +1082,8 @@ function parseArgs(args) {
     else if (arg === "--finding") (options.findings ??= []).push(args[++index]);
     else if (arg === "--delegation-id") options.delegationId = args[++index];
     else if (arg === "--initiative") options.initiativeId = args[++index];
+    else if (arg === "--stream") options.stream = args[++index];
+    else if (arg === "--stream-title") options.streamTitle = args[++index];
     else if (arg === "--initiative-purpose") options.initiativePurpose = args[++index];
     else if (arg === "--initiative-release") options.initiativeRelease = args[++index];
     else if (arg === "--phase") options.phase = args[++index];
@@ -1606,6 +1614,8 @@ export async function runCli(args) {
   if (command === "autonomy:takeover") { printJson(await takeoverUnattended({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "autonomy:off") { printJson(await deactivateAutonomy({ project: options.project })); return; }
   if (command === "initiative:priority") { printJson(await setInitiativePriority({ project: options.project, initiativeId: options.initiativeId, priority: options.priority })); return; }
+  if (command === "stream:list") { printJson(await listStreams(options.project)); return; }
+  if (command === "stream:assign") { printJson(await assignStream(options)); return; }
   if (command === "wake") { printJson(options.probe ? await runWakeProbe() : await runWake({ launch: launchUnattended })); return; }
   if (command === "wake:probe-beat") { await probeBeat({ wakePid: Number(options.wakePid), afterMs: Number(options.afterMs) }); return; }
   if (command === "unattended:supervise") { printJson(await superviseUnattended({ project: options.project, sessionId: options.run })); return; }

@@ -15,7 +15,8 @@ import { DELIVERED_STATUSES, isClosed, isCompleted } from "#work/unit-states";
 import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, removeUnitFile, unitFileName, unitLocations, writeTree,
   writeUnit } from "#work/unit-storage";
 import { assertStoreIntegrity } from "#work/store-journal";
-import { assertInitiativeTree, locateUnitInTree, normalizePlacement, readInitiativeTree, removeUnitFromTree, reviewUnitPlacement } from "#work/unit-placement";
+import { assertInitiativeTree, locateUnitInTree, normalizePlacement, readArchivedTree, readInitiativeTree, removeUnitFromTree, reviewUnitPlacement } from "#work/unit-placement";
+import { prepareStream, saveStreams } from "#work/stream-registry";
 import { archivedStatuses, nodeNumber } from "#work/work-plan";
 import { dependencyResolver, detectCycles } from "#work/dependency-graph";
 import { isPartRef } from "#hub/part-state";
@@ -256,7 +257,7 @@ const positionIn = (initiativeId, tree, id) => {
  * escribía el de origen sin validarlo. Una referencia `<initiative>/U-000`
  * lleva su initiative dentro y no se mueve a otra (UNIT-PLACE-CROSS-INITIATIVE).
  */
-async function movedUnit(root, { item, next, initiativeId, value }) {
+async function movedUnit(root, { item, next, initiativeId, value, sessionId }) {
   const { errors, fail } = specErrors();
   if (!value || typeof value !== "object" || Array.isArray(value)) fail(PLACEMENT, "debe ser un objeto con initiative, phase y block", null);
   const where = placementWhere(value, fail);
@@ -269,6 +270,16 @@ async function movedUnit(root, { item, next, initiativeId, value }) {
   }
   const placement = normalizePlacement(levels);
   const origin = await readInitiativeTree(root, initiativeId);
+  const destinationTree = (await readInitiativeTree(root, destination))?.tree ?? await readArchivedTree(root, destination);
+  let prepared = null;
+  if (!destinationTree) {
+    if (where.stream === undefined) throw new Error("STREAM-REQUIRED: una initiative nueva necesita placement.stream con id y título");
+    prepared = await prepareStream(root, where.stream, { sessionId });
+    placement.stream = prepared.stream.id;
+  } else if (where.stream !== undefined) {
+    const id = typeof where.stream === "string" ? where.stream : where.stream?.id;
+    if (id !== destinationTree.stream) throw new Error("STREAM-ASSIGN-REQUIRED: la initiative conserva su frente; usa nilo stream:assign");
+  }
   const before = positionIn(initiativeId, origin?.tree, item.id);
   if (destination !== initiativeId) {
     await assertInitiativeAvailable(root, destination);
@@ -282,7 +293,7 @@ async function movedUnit(root, { item, next, initiativeId, value }) {
   }
   const preview = await previewInitiativeUnit(root, destination, next, placement);
   const after = positionIn(destination, preview.tree, item.id);
-  return { destination, placement, origin, before, after, moved: differs(before, after), tree: preview.tree };
+  return { destination, placement, origin, before, after, moved: differs(before, after), tree: preview.tree, prepared };
 }
 
 export async function updateWorkUnit({ project = ".", id, spec, reason, agentId, claimId, delegationId, planningContext, sessionId } = {}) {
@@ -319,7 +330,7 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
     }
     const { patch, next, fields } = await updatedUnit(root, item, spec);
     const placed = Object.hasOwn(spec, PLACEMENT);
-    const move = placed ? await movedUnit(root, { item, next, initiativeId, value: spec[PLACEMENT] }) : null;
+    const move = placed ? await movedUnit(root, { item, next, initiativeId, value: spec[PLACEMENT], sessionId }) : null;
     if (move?.moved) fields.push(PLACEMENT);
     if (move && move.destination !== initiativeId) await assertStoreIntegrity(root, { initiatives: [move.destination] });
     if (!fields.length) throw new Error(`WORK-UPDATE-UNCHANGED: lo que trae el fichero es lo vigente de ${id}; no se escribió nada`);
@@ -365,6 +376,7 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
     } else await writeUnit(root, path, written, record);
     if (move?.moved) {
       await registerInitiativeUnit(root, move.destination, written, move.placement, record);
+      if (move.prepared?.created) await saveStreams(root, move.prepared.registry);
       const review = await reviewUnitPlacement(root, move.destination, id);
       if (!review.ok) throw new Error(`UNIT-PLACEMENT-FAILED: ${review.reason}`);
     }

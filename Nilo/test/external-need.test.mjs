@@ -44,7 +44,7 @@ const IMAGE = { capability: "image-generation", required: true, purpose: "La ima
 const designSpec = (needs) => ({
   goal: "Los recursos visuales de la pantalla de inicio", kind: "general", risk: "low", deliverable: "report", assigned_role: "ui-ux",
   write_set: ["docs/portada.md"], acceptance: ["La portada tiene su imagen"], tests: [],
-  placement: { initiative: "portada", initiative_purpose: "Dar a la pantalla de inicio su imagen", initiative_release: "La pantalla de inicio con su portada",
+  placement: { initiative: "portada", stream: { id: "portada", title: "Pedido de portada" }, initiative_purpose: "Dar a la pantalla de inicio su imagen", initiative_release: "La pantalla de inicio con su portada",
     phase: { title: "Diseño de la portada", kind: "diseno", deliverable: "La portada diseñada", exit_criteria: "Sus units terminan en DONE" },
     block: { title: "Imagen de portada", scope: ["docs/**"] } },
   ...(needs === undefined ? {} : { needs_external: needs }),

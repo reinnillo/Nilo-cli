@@ -11,6 +11,7 @@
     "schema_version": { "const": "1.0.0" },
     "id": { "type": "string", "minLength": 3, "maxLength": 80, "pattern": "^(?:[a-z][a-zA-Z0-9]*(?:-[a-zA-Z0-9]+)*|[A-Z0-9][A-Z0-9._-]{2,79})$" },
     "title": true,
+    "stream": { "type": "string", "minLength": 3, "description": "Identificador del frente del pedido; las initiatives anteriores pueden no tenerlo." },
     "status": true,
     "purpose": { "type": "string", "minLength": 3, "description": "The one problem or improvement the initiative solves. Required outside a tree marked restructure_required (src/work/unit-placement.mjs initiativeTreeErrors)." },
     "priority": { "type": "integer", "minimum": 1, "maximum": 9, "description": "The owner's priority, 1 first; an initiative without one goes after every prioritized one. Set only with nilo initiative:priority (src/work/priority.mjs)." },

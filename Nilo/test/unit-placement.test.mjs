@@ -6,9 +6,9 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { getWorkItem, listWorkItems, updateWorkItem } from "#work/work-items";
-import { archiveDoneWork } from "#work/work-plan";
+import { archiveDoneWork, assignStream, listStreams } from "#work/work-plan";
 import { normalizePlacement, reviewUnitPlacement } from "#work/unit-placement";
-import { addAuthorizedWorkItem, addWorkItemAsPlanner, placeAuthorizedUnit, writeAuthorizedWorkPlan } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, addWorkItemAsPlanner, placeAuthorizedUnit, writeAuthorizedWorkPlan, writeWorkPlanAsPlanner } from "./support/planning.mjs";
 
 const INITIATIVE = "aislamiento-tenants";
 const NEW_NODES = { phaseTitle: "Implementación", phaseKind: "planeacion", blockTitle: "CLI y gates" };
@@ -34,6 +34,50 @@ function unit(goal, extra = {}) {
 async function tree(root, initiative) {
   return JSON.parse(await readFile(join(root, ".Nilo", "work", "queue", initiative, "initiative.json"), "utf8"));
 }
+
+test("las initiatives anteriores conservan frentes individuales hasta que se asignan", async (t) => {
+  const { parent, root } = await fixture(); t.after(() => rm(parent, { recursive: true, force: true }));
+  for (const initiativeId of ["primera", "segunda"]) await addAuthorizedWorkItem({ project: root, initiativeId, ...unit(initiativeId), assignedRole: null });
+  const before = await listStreams(root);
+  assert.deepEqual(before.map((stream) => stream.id), ["primera", "segunda"]);
+  const grouped = await assignStream({ project: root, stream: "pedido", title: "Pedido anterior", initiatives: ["primera", "segunda"] });
+  assert.deepEqual(grouped.initiatives.map((entry) => entry.id).sort(), ["primera", "segunda"]);
+  assert.deepEqual(grouped.progress, { closed: 0, total: 2 });
+  assert.equal((await tree(root, "primera")).stream, "pedido");
+  await assert.rejects(assignStream({ project: root, stream: "otro", title: "Otro pedido", initiatives: ["primera", "ausente"] }), /STREAM-INITIATIVE-UNKNOWN/);
+  assert.equal((await tree(root, "primera")).stream, "pedido");
+});
+
+test("reubicar una unit legada en una initiative nueva declara su frente", async (t) => {
+  const { parent, root } = await fixture(); t.after(() => rm(parent, { recursive: true, force: true }));
+  await seedLegacyUnit(root, "WORK-001");
+  await assert.rejects(placeAuthorizedUnit({ project: root, id: "WORK-001", initiativeId: "destino", ...NEW_NODES }), /placement\.stream/);
+  await placeAuthorizedUnit({ project: root, id: "WORK-001", initiativeId: "destino", stream: { id: "pedido", title: "Pedido de prueba" }, ...NEW_NODES });
+  assert.equal((await tree(root, "destino")).stream, "pedido");
+});
+
+test("work:add con flags no crea una initiative nueva sin frente", async (t) => {
+  const { parent, root } = await fixture(); t.after(() => rm(parent, { recursive: true, force: true }));
+  await assert.rejects(addWorkItemAsPlanner({ project: root, initiativeId: "nueva", initiativePurpose: "Resolver el problema", initiativeRelease: "La mejora publicada", ...unit("primera"), ...NEW_NODES,
+    phaseDeliverable: "El análisis", phaseExitCriteria: "Análisis verificado", blockScope: ["docs/**"] }), /placement\.stream/);
+});
+
+test("un árbol nuevo escrito con work:plan:write declara su frente", async (t) => {
+  const { parent, root } = await fixture(); t.after(() => rm(parent, { recursive: true, force: true }));
+  await addAuthorizedWorkItem({ project: root, initiativeId: "huerfana", ...unit("primera"), ...NEW_NODES });
+  const previous = await tree(root, "huerfana");
+  await rm(join(root, ".Nilo/work/queue/huerfana/initiative.json"));
+  await adoptWorkStore(root);
+  const { $schema, schema_version, ...newTree } = previous;
+  delete newTree.sequences;
+  delete newTree.stream;
+  for (const phase of newTree.phases) { delete phase.id; for (const block of phase.blocks) { delete block.id; for (const entry of block.units) delete entry.id; } }
+  const plan = { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [newTree] };
+  await assert.rejects(writeWorkPlanAsPlanner({ project: root, plan }), /placement\.stream/);
+  newTree.placement = { stream: { id: "pedido", title: "Pedido anterior" } };
+  await writeWorkPlanAsPlanner({ project: root, plan });
+  assert.equal((await tree(root, "huerfana")).stream, "pedido");
+});
 
 /**
  * Una unit nacida antes de 5.0.0: en `UNASSIGNED`, sin arbol y con su id legado.
@@ -200,7 +244,7 @@ test("work:update con placement ubica una unit legada y conserva su número al r
   await seedLegacyUnit(root, "WORK-001");
   assert.equal((await getWorkItem(root, "WORK-001")).initiative_id, "UNASSIGNED");
 
-  const moved = await placeAuthorizedUnit({ project: root, id: "WORK-001", initiativeId: INITIATIVE, ...NEW_NODES });
+  const moved = await placeAuthorizedUnit({ project: root, id: "WORK-001", initiativeId: INITIATIVE, stream: { id: "pedido", title: "Pedido de prueba" }, ...NEW_NODES });
   assert.deepEqual(moved.change.fields, ["placement"]);
   assert.deepEqual(moved.change.previous, { placement: null }, "una unit legada no estaba en ningún árbol");
   assert.deepEqual(moved.placement, { initiative: INITIATIVE, phase: "P-000", block: "B-000" });

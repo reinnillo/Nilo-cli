@@ -32,7 +32,7 @@ async function project(t) {
     units[initiative] = (await addWorkItemFromSpec({ project: root, sessionId: "S-claude", spec: {
       goal: `Los recursos visuales de ${initiative}`, kind: "general", risk: "low", deliverable: "report", assigned_role: "ui-ux",
       write_set: [`docs/${initiative}.md`], acceptance: ["Tiene su imagen"], tests: [], needs_external: IMAGE,
-      placement: { initiative, initiative_purpose: `Dar a ${initiative} su imagen`, initiative_release: `${initiative} con su imagen`,
+      placement: { initiative, stream: { id: initiative, title: `Pedido ${initiative}` }, initiative_purpose: `Dar a ${initiative} su imagen`, initiative_release: `${initiative} con su imagen`,
         phase: { title: "Diseño", kind: "diseno", deliverable: "El diseño", exit_criteria: "Sus units terminan en DONE" },
         block: { title: "Imagen", scope: ["docs/**"] } } } })).id;
   }

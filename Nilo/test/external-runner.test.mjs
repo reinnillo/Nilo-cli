@@ -31,7 +31,7 @@ async function project(t) {
     goal: "Los recursos visuales de la pantalla de inicio", kind: "general", risk: "low", deliverable: "report", assigned_role: "ui-ux",
     write_set: ["docs/portada.md"], acceptance: ["La portada tiene su imagen"], tests: [],
     needs_external: { capability: "image-generation", required: true, purpose: "La imagen de portada de la pantalla de inicio, en PNG" },
-    placement: { initiative: "portada", initiative_purpose: "Dar a la pantalla de inicio su imagen", initiative_release: "La pantalla de inicio con su portada",
+    placement: { initiative: "portada", stream: { id: "portada", title: "Pedido de portada" }, initiative_purpose: "Dar a la pantalla de inicio su imagen", initiative_release: "La pantalla de inicio con su portada",
       phase: { title: "Diseño de la portada", kind: "diseno", deliverable: "La portada diseñada", exit_criteria: "Sus units terminan en DONE" },
       block: { title: "Imagen de portada", scope: ["docs/**"] } } } })).id;
   // El permiso por initiative lo cubre la decisión permanente del propietario (E3, 22.5.0): no hay pregunta que contestar.

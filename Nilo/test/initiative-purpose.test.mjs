@@ -53,7 +53,7 @@ for (const [omitted, flag] of [["initiativePurpose", "--initiative-purpose"], ["
 test("work:add con purpose y release crea la initiative con ellas, y una unit más no las repite", async (t) => {
   const root = await fixture(t);
   await addWorkItemAsPlanner({ project: root, initiativeId: INITIATIVE, ...unit(), ...NEW_NODES,
-    initiativePurpose: `  ${DECLARED.initiativePurpose} `, initiativeRelease: DECLARED.initiativeRelease });
+    stream: { id: "avisos-de-pago", title: "Avisos de pago" }, initiativePurpose: `  ${DECLARED.initiativePurpose} `, initiativeRelease: DECLARED.initiativeRelease });
   const tree = await readTree(root, INITIATIVE);
   assert.equal(tree.purpose, DECLARED.initiativePurpose);
   assert.equal(tree.release, DECLARED.initiativeRelease);
@@ -83,7 +83,7 @@ test("work:add --from declara la initiative con initiative_purpose e initiative_
 
   const { options } = await reviewWorkAddSpec({ project: root, spec: { ...spec, initiative_purpose: DECLARED.initiativePurpose } });
   await assert.rejects(addWorkItemAsPlanner({ project: root, ...options }), /WORK-TREE-DECLARATION: la initiative avisos-de-pago .* no declara release/);
-  await addWorkItemAsPlanner({ project: root, ...flat.options });
+  await addWorkItemAsPlanner({ project: root, ...flat.options, stream: { id: "avisos-de-pago", title: "Avisos de pago" } });
   assert.equal((await readTree(root, INITIATIVE)).release, DECLARED.initiativeRelease);
 });
 

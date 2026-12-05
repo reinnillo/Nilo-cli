@@ -29,7 +29,8 @@ async function fixture() {
 
 const SESSION = { sessionId: "planning-session" };
 /** Una unit que abre su fase abre su initiative, y la declara (19.0.0); una que referencia una fase existente va en una initiative que ya existe. */
-const opening = (initiative) => ({ initiativePurpose: `Resolver el problema de ${initiative}`, initiativeRelease: `${initiative} publicada sola` });
+const opening = (initiative) => ({ initiativePurpose: `Resolver el problema de ${initiative}`, initiativeRelease: `${initiative} publicada sola`,
+  stream: { id: initiative, title: `Pedido ${initiative}` } });
 function unit(data, overrides = {}) {
   const initiativeId = overrides.initiativeId ?? "init-a";
   return { project: data.root, goal: "Revisar una entrega verificable y acotada", kind: "general", assignedRole: "auditor", deliverable: "report", risk: "low",

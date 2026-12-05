@@ -9,6 +9,8 @@ import { resolveProject } from "#core/paths";
 import { createDelegation, startAgentSession } from "#agents/agents";
 import { claimWorkItem } from "#work/claims";
 import { nextAction } from "#work/next";
+import { assignStream, generateWorkIndex } from "#work/work-plan";
+import { absenceReport } from "#agents/relay";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { safeSessionName } from "#core/session-key";
 
@@ -45,11 +47,15 @@ test("next.active dice la posición completa de la unit, el tamaño de su initia
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
   const first = await tree(root);
+  await assignStream({ project: root, stream: "pedido", title: "Pedido del botón", initiatives: [INITIATIVE] });
   const idle = (await nextAction({ project: root })).active;
   assert.equal(idle.unit_id, first.id);
   assert.deepEqual(idle.placement, { initiative: INITIATIVE, phase: "P-000", block: "B-000", unit: "U-000" });
   assert.deepEqual(idle.initiative_size, { phases: 2, blocks: 3, units: 4 });
   assert.equal(idle.actor_role, "orchestrator", "sin delegación ni claim, la unit está con quien tiene la sesión");
+  assert.equal(idle.stream.title, "Pedido del botón");
+  assert.equal((await absenceReport({ project: root })).active.stream.id, "pedido");
+  assert.equal((await generateWorkIndex(root)).initiatives[INITIATIVE].stream_title, "Pedido del botón");
 
   // Una unit de planificación la trabaja la sesión (P3, 20.0.0): no se delega, y su claim la deja con el orchestrator.
   await claimWorkItem({ project: root, id: first.id, owner: "orchestrator", role: "orchestrator", ttlSeconds: 60 });

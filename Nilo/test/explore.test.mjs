@@ -90,7 +90,7 @@ test("el gate de escritura no deja a un explorador escribir fuera de .Nilo/, y a
 
 async function otherUnit(root, sessionId) {
   return addWorkItem({ project: root, sessionId, goal: "Redactar la guía de contribución del proyecto", kind: "general", assignedRole: "orchestrator",
-    deliverable: "report", writeSet: ["docs/**"], acceptance: ["La guía explica cómo proponer un cambio"], initiativeId: "otra-cosa",
+    deliverable: "report", writeSet: ["docs/**"], acceptance: ["La guía explica cómo proponer un cambio"], initiativeId: "otra-cosa", stream: { id: "otra-cosa", title: "Guía de contribución" },
     initiativePurpose: "Que cualquiera sepa cómo contribuir", initiativeRelease: "La guía de contribución publicada",
     phaseTitle: "Planeación", phaseKind: "planeacion", phaseDeliverable: "La guía", phaseExitCriteria: "La guía está revisada",
     blockTitle: "Guía", blockScope: ["docs/**"] });

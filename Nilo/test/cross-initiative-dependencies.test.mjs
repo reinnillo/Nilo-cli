@@ -92,16 +92,18 @@ test("work:update que añade una dependencia cruzada sin terminar se rechaza; qu
   assert.deepEqual(item.depends_on, [hermana.id]);
 });
 
+const AVISOS_STREAM = { id: "avisos", title: "Avisos de pago" };
+
 test("work:update con placement no deja cruzada ni una dependencia propia ni una ajena", async (t) => {
   const root = await fixture(t);
   const pago = await add(root, PAGOS, "registrar el pago fallido");
   // Un id legado no lleva su initiative en la referencia: es el único que puede cambiar de initiative.
   const propia = await add(root, PAGOS, "conciliar el pago", { id: "CONCILIAR-PAGO", dependsOn: [pago.id] });
-  await assert.rejects(placeAuthorizedUnit({ project: root, id: propia.id, initiativeId: AVISOS, phaseTitle: "Análisis", phaseKind: "planeacion", blockTitle: "Mover" }),
+  await assert.rejects(placeAuthorizedUnit({ project: root, id: propia.id, initiativeId: AVISOS, stream: AVISOS_STREAM, phaseTitle: "Análisis", phaseKind: "planeacion", blockTitle: "Mover" }),
     new RegExp(`CONCILIAR-PAGO \\(avisos\\) depende de ${pago.id} \\(pagos\\)`));
   const ajena = await add(root, PAGOS, "cobrar el pago", { id: "COBRAR-PAGO" });
   await add(root, PAGOS, "confirmar el cobro", { dependsOn: [ajena.id] });
-  await assert.rejects(placeAuthorizedUnit({ project: root, id: ajena.id, initiativeId: AVISOS, phaseTitle: "Análisis", phaseKind: "planeacion", blockTitle: "Mover" }),
+  await assert.rejects(placeAuthorizedUnit({ project: root, id: ajena.id, initiativeId: AVISOS, stream: AVISOS_STREAM, phaseTitle: "Análisis", phaseKind: "planeacion", blockTitle: "Mover" }),
     /pagos\/U-\d{3} \(pagos\) depende de COBRAR-PAGO \(avisos\)/);
   assert.equal((await getWorkItem(root, ajena.id)).initiative_id, PAGOS, "el rechazo no mueve la unit");
 });

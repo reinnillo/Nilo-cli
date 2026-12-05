@@ -184,7 +184,8 @@ export function initiativeTreeFor(id, current, archived, placement) {
   }
   const inherited = Object.fromEntries(Object.keys(NODE_DECLARATIONS.initiative).filter((field) => archived?.[field] !== undefined)
     .map((field) => [field, archived[field]]));
-  return { id, title: archived?.title ?? `Iniciativa ${id}`, ...inherited, ...(declared ?? {}), status: "READY", sequences: emptySequences(), phases: [] };
+  return { id, title: archived?.title ?? `Iniciativa ${id}`, ...inherited, ...(declared ?? {}),
+    ...(archived?.stream || placement?.stream ? { stream: archived?.stream ?? placement.stream } : {}), status: "READY", sequences: emptySequences(), phases: [] };
 }
 
 function declaredNode(kind, fields) {
@@ -301,6 +302,7 @@ export function initiativeTreeErrors(tree, items = new Map()) {
     if (plural && Array.isArray(node[plural]) && listOf(node[plural]).length !== node[plural].length) errors.push(`WORK-TREE-SHAPE: ${label} tiene ${plural} que no son objetos`);
   };
   if (tree.priority !== undefined && !isPriority(tree.priority)) errors.push(`WORK-TREE-SHAPE: la prioridad de la initiative ${tree.id} es un entero de ${PRIORITY_RANGE.min} a ${PRIORITY_RANGE.max}`);
+  if (tree.stream !== undefined && (typeof tree.stream !== "string" || !INITIATIVE_ID.test(tree.stream))) errors.push(`WORK-TREE-SHAPE: el frente de ${tree.id} no tiene un id válido`);
   if (typeof tree.id !== "string" || !INITIATIVE_ID.test(tree.id)) errors.push(`WORK-TREE-SHAPE: la initiative ${JSON.stringify(tree.id ?? null)} no tiene un id válido (${describePattern(INITIATIVE_ID)})`);
   shape("initiative", tree, `la initiative ${tree.id}`, "phases");
   const declarations = (level, node) => {

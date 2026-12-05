@@ -23,6 +23,8 @@ units, al reescribir un árbol y al decidir una escalación.
 
 ## El árbol
 
+Un pedido nuevo abre un frente: en la primera initiative declara `placement.stream` como `{ "id": "slug", "title": "Nombre del pedido" }`; las demás declaran el mismo id. Consulta `nilo stream:list` antes de planificar. No agrupes initiatives antiguas sin confirmación del propietario (guía `initiatives`).
+
 Toda unit vive en **Initiative → Phase → Block → Unit**; Nilo numera (`P-000/B-009/U-000`), tú no eliges números.
 Cada unit con `nilo work:add --from UNIT.json`; reescribir el árbol es `nilo work:plan:write`; reubicar,
 `nilo work:update` con `placement`. `--dry-run` valida sin escribir. Nada se edita a mano: redacta los ficheros en

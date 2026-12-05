@@ -21,6 +21,66 @@ import { assertAttended } from "#autonomy/machine";
 import { archiveSettledDelegations } from "#agents/delegation-store";
 import { archiveSettledRuns } from "#agents/external-runs";
 import { archiveSettledUnattended } from "#autonomy/unattended-store";
+import { withLock } from "#core/lock";
+
+export { readStreams, prepareStream, saveStreams } from "#work/stream-registry";
+import { readStreams, prepareStream, saveStreams } from "#work/stream-registry";
+
+/** La vista une registro y árboles, incluidos los archivados para contar el avance. */
+export async function listStreams(project = ".") {
+  const root = await resolveProject(project); const paths = harnessPaths(root);
+  const registry = await readStreams(root); const groups = new Map(registry.streams.map((stream) => [`stream:${stream.id}`, { ...stream, initiatives: [], progress: { closed: 0, total: 0 } }]));
+  const locations = new Map([...(await archivedUnitLocations(root)), ...(await unitLocations(root))]);
+  const trees = new Map();
+  for (const area of ["history", "queue"]) {
+    const base = join(paths.work, area);
+    if (!(await exists(base))) continue;
+    for (const entry of await readdir(base, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const path = join(base, entry.name, "initiative.json");
+      if (!(await exists(path))) continue;
+      const tree = JSON.parse(await readFile(path, "utf8"));
+      const key = tree.stream ? `stream:${tree.stream}` : `legacy:${entry.name}`;
+      const previous = trees.get(entry.name);
+      trees.set(entry.name, { id: entry.name, title: tree.title, stream: key, units: [...(previous?.units ?? []), ...treeUnits(tree).map(({ unit }) => unit)] });
+    }
+  }
+  for (const tree of trees.values()) {
+    if (!groups.has(tree.stream)) {
+      if (!tree.stream.startsWith("legacy:")) throw new Error(`STREAM-REGISTRY-MISSING: la initiative ${tree.id} referencia un frente inexistente`);
+      groups.set(tree.stream, { id: tree.id, title: tree.title, origin: null, status: "active", legacy: true, initiatives: [], progress: { closed: 0, total: 0 } });
+    }
+    const group = groups.get(tree.stream); const units = [...new Map(tree.units.map((unit) => [unit.work_item_id, unit])).values()];
+    const progress = { closed: units.filter((unit) => isClosed(locations.get(unit.work_item_id)?.item.status)).length, total: units.length };
+    group.initiatives.push({ id: tree.id, title: tree.title, progress });
+    group.progress.closed += progress.closed; group.progress.total += progress.total;
+  }
+  return [...groups.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+export async function assignStream({ project = ".", stream, title, initiatives = [] } = {}) {
+  const root = await resolveProject(project); const paths = harnessPaths(root);
+  const ids = typeof initiatives === "string" ? initiatives.split(",").map((id) => id.trim()).filter(Boolean) : initiatives;
+  if (!Array.isArray(ids) || !ids.length || ids.some((id) => typeof id !== "string" || !INITIATIVE_ID.test(id))) throw new Error("STREAM-INITIATIVES-REQUIRED: declara --initiatives A,B");
+  return withLock(paths.locks, "control", async () => {
+    const prepared = await prepareStream(root, { id: stream, ...(title === undefined ? {} : { title }) });
+    const changes = [];
+    for (const id of [...new Set(ids)]) {
+      let found = false;
+      for (const area of ["queue", "history"]) {
+        const path = join(paths.work, area, id, "initiative.json");
+        if (!(await exists(path))) continue;
+        found = true; changes.push({ path, tree: JSON.parse(await readFile(path, "utf8")) });
+      }
+      if (!found) throw new Error(`STREAM-INITIATIVE-UNKNOWN: no existe la initiative ${id}`);
+    }
+    await assertStoreIntegrity(root, { initiatives: ids });
+    for (const { path, tree } of changes) await writeTree(root, path, { ...tree, stream }, { event: "stream-assign", actor: "owner" });
+    if (prepared.created) await saveStreams(root, prepared.registry);
+    await generateWorkIndex(root);
+    return (await listStreams(root)).find((entry) => entry.id === stream);
+  });
+}
 
 const derive = (children) => children.some((x) => x.status === "BLOCKED") ? "BLOCKED" : children.some((x) => x.status === "ACTIVE") ? "ACTIVE" : children.some((x) => x.status === "READY") ? "READY" : "DONE";
 
@@ -81,10 +141,12 @@ export async function snapshotQueue(project = ".") {
  * inventada —ni "Sin fase asignada" ni un nodo de relleno—: el índice la lista
  * como huérfana y `work:reconcile` la bloquea con el comando que la ubica.
  */
-function hierarchyFor(entry, planRows) {
+function hierarchyFor(entry, planRows, streams) {
   const row = planRows.get(entry.item.id);
   if (!row || row.initiative.id !== entry.initiative_id) return null;
-  return { initiative_id: row.initiative.id, initiative_title: row.initiative.title, phase_id: row.phase.id, phase_title: row.phase.title,
+  const streamId = row.initiative.stream ?? row.initiative.id;
+  return { initiative_id: row.initiative.id, initiative_title: row.initiative.title, stream_id: streamId,
+    stream_title: streams.get(streamId)?.title ?? row.initiative.title, phase_id: row.phase.id, phase_title: row.phase.title,
     block_id: row.block.id, block_title: row.block.title, unit_title: row.unit.title };
 }
 
@@ -132,9 +194,10 @@ export async function buildInitiativesWorkspace(project = ".", snapshot = null, 
   const archived = await archivedUnits(paths);
   detectCycles(queue.entries, new Map(archived.map((unit) => [unit.id, unit.status])));
   const planRows = new Map((await hierarchyRows(paths, queue.entries.map((x) => x.item), trees)).map((row) => [row.unit.work_item_id, row]));
+  const streams = new Map((await readStreams(root)).streams.map((stream) => [stream.id, stream]));
   const files = []; const units = [];
   for (const entry of queue.entries) {
-    const hierarchy = hierarchyFor(entry, planRows);
+    const hierarchy = hierarchyFor(entry, planRows, streams);
     units.push({ id: entry.id, title: hierarchy?.unit_title ?? entry.item.goal, path: entry.file, sha256: entry.sha256,
       status: entry.item.status, ...(hierarchy ?? { initiative_id: entry.initiative_id, orphan: true }) });
   }
@@ -145,7 +208,7 @@ export async function buildInitiativesWorkspace(project = ".", snapshot = null, 
     // nombra por su id mostrable, que se resuelve con la initiative del padre.
     const add = (map, key, id, value, childKey, child) => { if (!map[key]) map[key] = { id, ...value, [childKey]: [] }; if (!map[key][childKey].includes(child)) map[key][childKey].push(child); };
     const scoped = (id) => nodeKey(unit.initiative_id, id);
-    add(hierarchyMaps.initiatives, unit.initiative_id, unit.initiative_id, { title: unit.initiative_title }, "phase_ids", unit.phase_id);
+    add(hierarchyMaps.initiatives, unit.initiative_id, unit.initiative_id, { title: unit.initiative_title, stream_id: unit.stream_id, stream_title: unit.stream_title }, "phase_ids", unit.phase_id);
     add(hierarchyMaps.phases, scoped(unit.phase_id), unit.phase_id, { title: unit.phase_title, initiative_id: unit.initiative_id }, "block_ids", unit.block_id);
     add(hierarchyMaps.blocks, scoped(unit.block_id), unit.block_id, { title: unit.block_title, initiative_id: unit.initiative_id, phase_id: unit.phase_id }, "unit_ids", unit.id);
   }
@@ -704,6 +767,8 @@ export async function readWorkPlan(project = ".") {
 
 export async function writeWorkPlan({ project = ".", plan, sessionId, ...credentials }) {
   const root = await resolveProject(project); const paths = harnessPaths(root);
+  return withLock(paths.locks, "control", async () => {
+  let registry = await readStreams(root); let changedRegistry = false;
   // Nilo numera los nodos nuevos y rechaza un id que no asignó (7.0.0).
   const numbered = { ...assertObject(plan, "work-plan"), initiatives: [] };
   // Lo que toca la escritura: los árboles nuevos o cambiados, y los que el plan
@@ -717,7 +782,20 @@ export async function writeWorkPlan({ project = ".", plan, sessionId, ...credent
         throw new Error(`WORK-PLAN-RESTRUCTURE-MARK: ${initiative.id} se escribe reestructurado; quita ${RESTRUCTURE_MARK} y declara el tipo de cada fase`);
       }
       const current = await readFile(join(paths.work, "queue", String(initiative.id), "initiative.json"), "utf8").then(JSON.parse).catch(() => null);
-      const tree = numberInitiativeTree(initiative, current, await readArchivedTree(root, initiative.id));
+      const archived = await readArchivedTree(root, initiative.id);
+      const declaration = initiative.placement?.stream;
+      const { placement: _placement, stream: _stream, ...rest } = initiative;
+      const inherited = current?.stream ?? archived?.stream;
+      if (_stream !== undefined && _stream !== inherited) throw new Error(`STREAM-ASSIGN-REQUIRED: el frente de ${initiative.id} se cambia con nilo stream:assign`);
+      let stream = inherited;
+      if (inherited && declaration !== undefined && (typeof declaration === "string" ? declaration : declaration?.id) !== inherited) {
+        throw new Error(`STREAM-ASSIGN-REQUIRED: ${initiative.id} conserva su frente; usa nilo stream:assign`);
+      }
+      if (!current && !archived) {
+        const prepared = await prepareStream(root, declaration, { summary: initiative.purpose, sessionId, registry });
+        registry = prepared.registry; changedRegistry ||= prepared.created; stream = prepared.stream.id;
+      }
+      const tree = numberInitiativeTree({ ...rest, ...(stream ? { stream } : {}) }, current, archived);
       numbered.initiatives.push(tree);
       const { $schema, schema_version: version, ...stored } = current ?? {};
       if (!current || canonicalJson(stored) !== canonicalJson(tree)) changed.push(tree.id);
@@ -746,6 +824,7 @@ export async function writeWorkPlan({ project = ".", plan, sessionId, ...credent
     } else await assertInitiativeAvailable(root, initiative.id);
   }
   await assertStoreIntegrity(root, { initiatives: normalized.initiatives.map((initiative) => initiative.id) });
+  if (changedRegistry) await saveStreams(root, registry);
   for (const initiative of normalized.initiatives) {
     const path = join(paths.work, "queue", initiative.id, "initiative.json");
     await writeTree(root, path, initiative, { event: "work-plan-write", actor });
@@ -755,6 +834,7 @@ export async function writeWorkPlan({ project = ".", plan, sessionId, ...credent
   await generateWorkIndex(root);
   await archiveDoneWork({ project: root });
   return normalized;
+  });
 }
 
 async function materializeWorkspace(root, workspace) {

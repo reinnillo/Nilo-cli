@@ -102,7 +102,7 @@ test("una unit huérfana bloquea work:reconcile con el comando que la ubica, sin
   assert.deepEqual(JSON.parse(await readFile(join(work, "work-plan.json"), "utf8")).initiatives, ["GHOST"]);
 
   // El planner las ubica y la reconciliación sincroniza el manifiesto y retira un directorio vacío.
-  await placeAuthorizedUnit({ project: data.root, id: "UNIT-ONE", initiativeId: "entrega-auth", phaseTitle: "Entrega", phaseKind: "entrega", blockTitle: "Emisión" });
+  await placeAuthorizedUnit({ project: data.root, id: "UNIT-ONE", initiativeId: "entrega-auth", stream: { id: "entrega-auth", title: "Entrega de autenticación" }, phaseTitle: "Entrega", phaseKind: "entrega", blockTitle: "Emisión" });
   await placeAuthorizedUnit({ project: data.root, id: "UNIT-TWO", initiativeId: "entrega-auth", phase: "P-000", block: "B-000" });
   await mkdir(join(work, "queue", "vacia"));
   const preview = await reconcileWorkTree({ project: data.root });

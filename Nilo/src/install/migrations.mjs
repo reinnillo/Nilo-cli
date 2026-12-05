@@ -475,6 +475,10 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
   // The queue is captured before any target is planned.  No control work-item is
   // created here: the exact captured set is what gets mirrored.
   const queueSnapshot = await snapshotQueue(root);
+  const streamsPath = join(root, ".Nilo/work/streams.json");
+  if (!(await exists(streamsPath))) {
+    targets.push(target(root, ".Nilo/work/streams.json", `${JSON.stringify({ schema_version: "1.0.0", streams: [], legacy_notice_pending: queueSnapshot.entries.length > 0 }, null, 2)}\n`, "runtime-state"));
+  }
   // La agrupacion en iniciativas vive ahora en el propio arbol de directorios,
   // no en un fichero regenerable, asi que el indice puede reconstruirse siempre
   // sin destruir curacion. Se acabo la rama "workspace curado".

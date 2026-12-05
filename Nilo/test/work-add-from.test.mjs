@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { startAgentSession } from "#agents/agents";
-import { addWorkItemFromSpec, listWorkItems } from "#work/work-items";
+import { addWorkItemFromSpec, listWorkItems, updateWorkItem } from "#work/work-items";
 import { runCli } from "#cli/cli";
 
 const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
@@ -37,13 +37,34 @@ const codeUnit = () => ({
 
 const specDeCodigo = (overrides = {}) => ({
   goal: "Normalizar las rutas del proyecto en el helper compartido", kind: "code", risk: "medium",
-  placement: { initiative: CONTEXT, initiative_purpose: "Normalizar las rutas del proyecto", initiative_release: "Las rutas normalizadas en el helper publicado",
+  placement: { initiative: CONTEXT, stream: { id: "normalizacion-rutas", title: "Normalizar rutas" }, initiative_purpose: "Normalizar las rutas del proyecto", initiative_release: "Las rutas normalizadas en el helper publicado",
     phase: { title: "Helpers compartidos", kind: "desarrollo", deliverable: "Los helpers compartidos normalizados",
     exit_criteria: "Sus suites pasan en verde" }, block: { title: "Normalizar rutas", scope: ["src/**", "test/**"] } },
   execution_profile: { deterministic: true, ambiguity: "low", architecture_dependency: false,
     justification: "Cambio acotado a un módulo con aceptación por comando" },
   code_unit: codeUnit(),
   ...overrides,
+});
+
+test("una initiative nueva exige declarar el frente del pedido", async (t) => {
+  const data = await fixture("frente-obligatorio"); t.after(data.cleanup);
+  const spec = specDeCodigo(); delete spec.placement.stream;
+  await assert.rejects(addWorkItemFromSpec({ project: data.root, spec, ...data.identity }), /placement\.stream/);
+});
+
+test("las initiatives del mismo pedido conservan su frente y se listan juntas", async (t) => {
+  const data = await fixture("frente-compartido"); t.after(data.cleanup);
+  const base = specDeCodigo();
+  for (const initiative of ["rutas-uno", "rutas-dos", "rutas-tres"]) {
+    const placement = { ...base.placement, initiative, stream: { id: "rutas", title: "Normalización de rutas" } };
+    await addWorkItemFromSpec({ project: data.root, spec: { ...base, placement }, ...data.identity });
+  }
+  const { listStreams } = await import("#work/work-plan");
+  const frente = (await listStreams(data.root)).find((entry) => entry.id === "rutas");
+  assert.deepEqual(frente.initiatives.map((entry) => entry.id).sort(), ["rutas-dos", "rutas-tres", "rutas-uno"]);
+  assert.deepEqual(frente.progress, { closed: 0, total: 3 });
+  await updateWorkItem(data.root, "rutas-uno/U-000", { status: "DONE" });
+  assert.deepEqual((await listStreams(data.root)).find((entry) => entry.id === "rutas").progress, { closed: 1, total: 3 });
 });
 
 test("una unit de código sale en un solo intento: alcance, aceptación, tests y rol salen del code_unit", async (t) => {
@@ -121,7 +142,7 @@ test("--dry-run valida todo y no crea ni la unit ni los nodos de su ubicación",
   const sinTitulo = specDeCodigo({ placement: { ...specDeCodigo().placement, block: {} } });
   await assert.rejects(addWorkItemFromSpec({ project: data.root, spec: sinTitulo, dryRun: true, ...data.identity }), /placement\.block\.title/);
   // Y un número que la initiative no tiene, también.
-  const inventado = specDeCodigo({ placement: { initiative: CONTEXT, phase: "P-003", block: "B-000" } });
+  const inventado = specDeCodigo({ placement: { initiative: CONTEXT, stream: { id: "normalizacion-rutas", title: "Normalizar rutas" }, phase: "P-003", block: "B-000" } });
   await assert.rejects(addWorkItemFromSpec({ project: data.root, spec: inventado, dryRun: true, ...data.identity }), /UNIT-PLACEMENT-UNKNOWN-NUMBER/);
   // El ensayo dice qué referencia y qué nodos recibiría.
   assert.equal(ensayo.id, `${CONTEXT}/U-000`);

@@ -1,7 +1,7 @@
 import { startAgentSession } from "./simulated-delegation.mjs";
 import { addWorkItem, getWorkItem, reviewNewWorkItem, updateWorkItem } from "#work/work-items";
 import { archiveDoneWork, writeWorkPlan } from "#work/work-plan";
-import { locateUnitInTree } from "#work/unit-placement";
+import { locateUnitInTree, readArchivedTree } from "#work/unit-placement";
 import { updateWorkUnit } from "#work/work-update";
 import { removeWorkUnit } from "#work/work-remove";
 import { AUTHORIZE, answerQuestions, declareQuestions, pendingQuestions, readHumanGate } from "#work/human-gate";
@@ -246,6 +246,9 @@ export async function addAuthorizedWorkItem(input) {
     write_set: rest.writeSet ?? [] };
   const initiativeId = rest.initiativeId ?? (placed && !declared ? await defaultInitiative(await resolveProject(rest.project), false) : FIXTURE_PLACEMENT.initiativeId);
   const value = !placed ? rest : declared ? await withDeclarations(rest.project, rest) : { ...(await fixturePlacement(rest.project, initiativeId, shape)), ...rest };
+  if (placed && value.stream === undefined && !(await readTree(value.project, initiativeId)) && !(await readArchivedTree(value.project, initiativeId))) {
+    value.stream = { id: `test-${initiativeId.toLowerCase().replace(/[^a-z0-9-]+/g, "-")}`, title: `Pedido ${initiativeId}` };
+  }
   const created = await withAuthority(value.project, (identity) => addWorkItem({ ...value, ...identity }));
   return legacyId === undefined || created.dry_run ? created : withLegacyId(value.project, created, legacyId);
 }
@@ -299,7 +302,7 @@ export async function writeWorkPlanAsPlanner(input) {
 }
 
 /** Las claves de `placement` en `--from` para cada opción de ubicación de los fixtures. */
-const PLACEMENT_KEYS = Object.freeze({ initiativeId: "initiative", initiativePurpose: "initiative_purpose", initiativeRelease: "initiative_release", phase: "phase", phaseTitle: "phase_title", phaseKind: "phase_kind",
+const PLACEMENT_KEYS = Object.freeze({ initiativeId: "initiative", initiativePurpose: "initiative_purpose", initiativeRelease: "initiative_release", stream: "stream", phase: "phase", phaseTitle: "phase_title", phaseKind: "phase_kind",
   phaseDeliverable: "phase_deliverable", phaseExitCriteria: "phase_exit_criteria", block: "block", blockTitle: "block_title", blockScope: "block_scope",
   session: "session", sessionTitle: "session_title", sessionGoal: "session_goal" });
 

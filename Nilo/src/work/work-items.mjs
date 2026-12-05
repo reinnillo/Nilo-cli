@@ -7,7 +7,7 @@ import { withLock } from "#core/lock";
 import { ASSIGNABLE_ROLE_IDS, CODE_ROLES, DEFAULT_CODE_ROLE, isCodeRole, retiredRoleError } from "#agents/roles";
 import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, removeUnitFile, unitFileName, unitLocation, unitLocations, unregisteredInitiatives, writeUnit } from "#work/unit-storage";
 import { assertStoreIntegrity } from "#work/store-journal";
-import { SESSION_RETIRED_ERROR, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, requiredPlacementError, reviewUnitPlacement } from "#work/unit-placement";
+import { SESSION_RETIRED_ERROR, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readArchivedTree, readInitiativeTree, requiredPlacementError, reviewUnitPlacement } from "#work/unit-placement";
 import { NODE_DECLARATIONS, declarationErrors, isPhaseKind, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
 import { RISK_LEVELS, reviewUnitDefinition, undeclaredRisk } from "#work/unit-definition";
 import { isPartRef, partVerdict } from "#hub/part-state";
@@ -26,6 +26,7 @@ import { plannedWeight } from "#quality/structure";
 import { listExplorationFindings } from "#knowledge/findings-ledger";
 import { contractFor, describePlacement, listArchitectureContracts, placementOf, protectedHits, protectedWriter } from "#quality/architecture";
 import { NOTE_ID, assertNotesLinkable } from "#knowledge/notes";
+import { readStreams, prepareStream, saveStreams } from "#work/stream-registry";
 
 /**
  * Detecta y agrega señales de sobredimensión a la revisión de una unit.
@@ -431,7 +432,7 @@ export function validateWorkItem(value) {
 }
 
 export async function addWorkItem({ project = ".", id, goal, risk, readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
-  initiativePurpose, initiativeRelease, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile, needsExternal = null, structureDecision = null, notes = [],
+  initiativePurpose, initiativeRelease, stream, streamTitle, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile, needsExternal = null, structureDecision = null, notes = [],
   phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false,
   agentId, claimId, delegationId, planningContext, sessionId }) {
   const root = await resolveProject(project);
@@ -441,7 +442,8 @@ export async function addWorkItem({ project = ".", id, goal, risk, readSet = [],
   // cerrado y no se puede sondear con peticiones bien formadas.
   const authority = await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, sessionId, touches: [initiativeId],
     adds: initiativeId });
-  return createWorkItem(root, { id, goal, risk, readSet, writeSet, acceptance, tests, initiativeId, initiativePurpose, initiativeRelease, securityMode, securityPhase,
+  const declaration = streamTitle === undefined ? stream : { id: stream, title: streamTitle };
+  return createWorkItem(root, { id, goal, risk, readSet, writeSet, acceptance, tests, initiativeId, initiativePurpose, initiativeRelease, stream: declaration, requireStream: true, securityMode, securityPhase,
     securitySurfaces, rollback, safeTest, assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile, needsExternal, structureDecision, notes, phase, phaseTitle,
     phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun,
     createdBy: creatorOf(planningActor(authority)) });
@@ -453,8 +455,8 @@ export async function addWorkItem({ project = ".", id, goal, risk, readSet = [],
  * orchestrator.
  */
 async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
-  initiativePurpose, initiativeRelease, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile, needsExternal = null, structureDecision = null, notes = [],
-  phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false, createdBy }) {
+  initiativePurpose, initiativeRelease, stream, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile, needsExternal = null, structureDecision = null, notes = [],
+  phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false, createdBy, requireStream = false }) {
   const paths = harnessPaths(root);
   // 7.0.0: la referencia de la unit la asigna Nilo (`<initiative>/U-000`). Un id
   // elegido por el planner repetiría números y no diría el nivel.
@@ -476,6 +478,13 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
   // Una initiative nueva se nombra con un slug y no puede chocar con otra: se
   // comprueba antes de validar nada más, también en --dry-run.
   await assertInitiativeAvailable(root, initiativeId);
+  if (stream !== undefined) {
+    const prior = (await readInitiativeTree(root, initiativeId))?.tree ?? await readArchivedTree(root, initiativeId);
+    const streamId = typeof stream === "string" ? stream : stream?.id;
+    if (prior && prior.stream !== streamId) throw new Error("STREAM-ASSIGN-REQUIRED: una initiative existente conserva su frente; usa nilo stream:assign");
+    if (prior) stream = undefined;
+    else placement.stream = (await prepareStream(root, stream, { summary: stream?.summary, sessionId: createdBy?.session_id })).stream.id;
+  }
   const input = { goal, risk, readSet, writeSet, acceptance, tests, securityMode, securityPhase, securitySurfaces, rollback, safeTest,
     assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile, needsExternal, structureDecision, notes, createdBy };
   // La fase decide qué trabajo admite: se le pasa lo que la unit declara.
@@ -483,6 +492,9 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
     write_set: normalizePaths(writeSet, "write_set") };
   const preview = await previewInitiativeUnit(root, initiativeId, shape, placement);
   const { item, definition, build } = await reviewNewWorkItem(root, input, preview.node.work_item_id);
+  if (requireStream && stream === undefined && !(await readInitiativeTree(root, initiativeId)) && !(await readArchivedTree(root, initiativeId))) {
+    throw new Error("STREAM-REQUIRED: una initiative nueva necesita placement.stream con id y título");
+  }
   // Una initiative no espera a otra (N2, 19.0.0): la unit no depende de una sin terminar de otra initiative.
   await assertNoCrossInitiativeWait(root, [{ id: item.id, initiative: initiativeId, item }]);
   // Trabajo nuevo sobre un punto caliente: antes su reorganización o la decisión de no hacerla (F2, 22.8.0).
@@ -500,6 +512,7 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
     // Crear escribe la unit y el árbol: ninguno de la initiative puede estar cambiado por fuera.
     await assertStoreIntegrity(root, { initiatives: [initiativeId] });
     const locked = await previewInitiativeUnit(root, initiativeId, shape, placement);
+    const prepared = stream === undefined ? null : await prepareStream(root, stream, { summary: stream?.summary, sessionId: createdBy?.session_id });
     const assigned = locked.node.work_item_id;
     const final = assigned === item.id ? item : build(assigned);
     const locations = await unitLocations(root);
@@ -524,7 +537,8 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
     // aqui y no tres pasos mas tarde en `close`.
     const placementReview = await reviewUnitPlacement(root, initiativeId, final.id);
     if (!placementReview.ok) throw new Error(`UNIT-PLACEMENT-FAILED: ${placementReview.reason}`);
-    return { ...final, ref: final.id, path: relative(root, path).replaceAll("\\", "/"), definition_review: definition, placement_review: placementReview };
+    if (prepared?.created) await saveStreams(root, prepared.registry);
+    return { ...final, ref: final.id, path: relative(root, path).replaceAll("\\", "/"), definition_review: definition, placement_review: placementReview, streams: (await readStreams(root)).streams };
   });
 }
 
@@ -666,7 +680,7 @@ const FLAT_DECLARATIONS = Object.entries(NODE_DECLARATIONS).flatMap(([level, fie
   .map((field) => [`${level}_${field}`, level, field]));
 /** La sesión salió del árbol (9.0.0): sus claves se leen sólo para rechazarlas con la forma nueva. */
 const RETIRED_PLACEMENT_KEYS = Object.freeze(["session", "session_title", "session_goal"]);
-const PLACEMENT_KEYS = ["initiative", "phase", "phase_title", "block", "block_title", ...FLAT_DECLARATIONS.map(([key]) => key), ...RETIRED_PLACEMENT_KEYS];
+const PLACEMENT_KEYS = ["initiative", "stream", "phase", "phase_title", "block", "block_title", ...FLAT_DECLARATIONS.map(([key]) => key), ...RETIRED_PLACEMENT_KEYS];
 const SPEC_KEYS = new Set(["id", "goal", "kind", "risk", "deliverable", "placement", ...PLACEMENT_KEYS, "execution_profile", "code_unit", "depends_on",
   "read_set", "write_set", "acceptance", "tests", "assigned_role", "security", "needs_external", "structure_decision", "notes"]);
 const DECLARATION_EXAMPLES = Object.freeze({ kind: '"desarrollo"', deliverable: '"El helper de rutas normalizado y probado"',
@@ -743,7 +757,7 @@ export function reviewPlacementNodes(where, fail) {
 
 /** La ubicación de `where` con la forma de `normalizePlacement`, y su initiative. */
 export const placementOptions = (where) => ({ initiativeId: where.initiative, initiativePurpose: where.initiative_purpose,
-  initiativeRelease: where.initiative_release, phase: where.phase, phaseTitle: where.phase_title,
+  initiativeRelease: where.initiative_release, stream: where.stream, phase: where.phase, phaseTitle: where.phase_title,
   phaseKind: where.phase_kind, phaseDeliverable: where.phase_deliverable, phaseExitCriteria: where.phase_exit_criteria,
   block: where.block, blockTitle: where.block_title, blockScope: where.block_scope });
 
@@ -887,6 +901,16 @@ export async function addWorkItemFromSpec({ project = ".", spec, source = "--fro
   sessionId } = {}) {
   const { errors, options } = await reviewWorkAddSpec({ project, spec, codeUnit });
   if (errors.length) throw workAddSpecError(errors, source);
+  const root = await resolveProject(project);
+  const current = (await readInitiativeTree(root, options.initiativeId))?.tree;
+  const archived = await readArchivedTree(root, options.initiativeId);
+  if (!current && !archived && options.stream === undefined) throw new Error("STREAM-REQUIRED: una initiative nueva necesita placement.stream con id y título");
+  const prior = current ?? archived;
+  if (prior && options.stream !== undefined) {
+    const id = typeof options.stream === "string" ? options.stream : options.stream?.id;
+    if (id !== prior.stream) throw new Error("STREAM-ASSIGN-REQUIRED: una initiative existente conserva su frente; usa nilo stream:assign para cambiarlo");
+    options.stream = undefined;
+  }
   return addWorkItem({ ...options, project, dryRun, agentId, claimId, delegationId, planningContext, sessionId });
 }
 

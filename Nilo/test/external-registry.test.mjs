@@ -22,7 +22,7 @@ import { fakeClis } from "./support/fake-cli.mjs";
  * run terminó nadie lo supo.
  */
 const IMAGE = { capability: "image-generation", required: true, purpose: "La imagen de portada de la pantalla de inicio, en PNG" };
-const PLACEMENT = { initiative: "portada", initiative_purpose: "Dar a la pantalla de inicio su imagen", initiative_release: "La pantalla de inicio con su portada",
+const PLACEMENT = { initiative: "portada", stream: { id: "portada", title: "Pedido de portada" }, initiative_purpose: "Dar a la pantalla de inicio su imagen", initiative_release: "La pantalla de inicio con su portada",
   phase: { title: "Diseño de la portada", kind: "diseno", deliverable: "La portada diseñada", exit_criteria: "Sus units terminan en DONE" },
   block: { title: "Imagen de portada", scope: ["docs/**"] } };
 const spec = (goal, needs, placement = PLACEMENT) => ({ goal, kind: "general", risk: "low", deliverable: "report", assigned_role: "ui-ux",
