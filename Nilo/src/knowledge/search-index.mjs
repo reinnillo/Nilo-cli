@@ -1,4 +1,4 @@
-import { readdir, rm, stat } from "node:fs/promises";
+import { rm, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
@@ -14,11 +14,17 @@ import { harnessPaths } from "#core/paths";
  * una escritura sólo los de la entrada que cambia. El número de ficheros crece
  * con la colección (`shardsFor`), y cuando se queda corto o largo se rehace.
  *
+ * Cada entrada tiene un número, y la tabla `docs.json` da, por número, su
+ * fichero, su longitud y sus facetas: así la lista de un término es sólo
+ * `[número, peso, …]`, y la de uno que dicen miles de entradas se lee en poco
+ * (NT1, 1.4.0: con 20.000 notas, repetir el nombre y las facetas en cada lista
+ * era la mitad de una búsqueda).
+ *
  * No es la fuente: lo actualiza el catálogo cuando ve un cambio, y lo que no
  * cuadre con él (falta, otra versión) se rehace desde los ficheros.
  */
 
-const INDEX_VERSION = 1;
+const INDEX_VERSION = 2;
 const K1 = 1.2;
 const B = 0.75;
 /** Cuántos términos de una entrada, en su orden, buscan sus vecinas: lo que dice su nombre y su descripción y el principio del cuerpo. */
@@ -54,12 +60,14 @@ const shardName = (prefix, shard) => `${prefix}-${String(shard).padStart(4, "0")
 
 /**
  * `fields(document)` da, por campo, su texto y su peso: `{ name: [texto, peso], … }`;
- * `display(document)` lo que un resultado enseña; `facets(document)` el tema y el
- * tipo con que se filtra y se cuenta.
+ * `display(document)` lo que un resultado enseña; `facets(document)` el tema, el
+ * tipo y, si la colección lo tiene, el estado (`state`) con que se filtra y se
+ * cuenta: un filtro se aplica en el índice, antes de leer lo que se enseña.
  */
 export function searchIndex({ collection, fields, display, facets }) {
   const directory = (root) => join(harnessPaths(root).runtime, collection, "search");
   const metaPath = (root) => join(directory(root), "meta.json");
+  const tablePath = (root) => join(directory(root), "docs.json");
 
   async function readOptional(path) {
     try { return await readJson(path); }
@@ -83,6 +91,14 @@ export function searchIndex({ collection, fields, display, facets }) {
       }
     }
     return { terms: weights, length, display: display(document), ...facets(document) };
+  }
+
+  /** La tabla de entradas: por número, `[fichero, longitud, tema, tipo, estado]`, o `null` si el número está libre. */
+  async function readTable(root, cache = null) {
+    if (cache?.table) return cache.table;
+    const table = (await readOptional(tablePath(root))) ?? [];
+    if (cache) cache.table = table;
+    return table;
   }
 
   /**
@@ -120,67 +136,80 @@ export function searchIndex({ collection, fields, display, facets }) {
     };
   }
 
-  async function directoryStamp(source) {
-    try { return (await stat(source)).mtimeMs; } catch (error) { if (error.code === "ENOENT") return null; throw error; }
-  }
-
   /**
    * Aplica un cambio: `updated` son documentos completos (con su cuerpo) que
-   * entran o se reescriben, `removed` los ficheros que salen. `stamp` es la fecha
-   * del directorio de la colección tras el cambio. Requiere el lock de la colección.
+   * entran o se reescriben, `removed` los ficheros que salen. Requiere el lock
+   * de la colección.
    */
-  async function apply(root, { updated = [], removed = [] }, { stamp = null, building = false } = {}) {
+  async function apply(root, { updated = [], removed = [] }, { building = false } = {}) {
     let current = building ? await readOptional(metaPath(root)) : await meta(root);
     if (!current) return false;
     const docs = shardSet(root, "d", current.shards);
     const postings = shardSet(root, "t", current.shards);
+    const table = await readTable(root);
+    // Los números libres, del menor al mayor: una entrada nueva toma el primero.
+    const free = [];
+    for (let id = table.length - 1; id >= 0; id -= 1) if (!table[id]) free.push(id);
     let { documents, total_length: totalLength } = current;
     const replace = async (file, next) => {
       const { shard, data } = await docs.get(file);
       const previous = data[file];
+      let id = null;
       if (previous) {
+        id = previous.id;
         for (const term of previous.terms) {
           const slot = await postings.get(term);
-          delete slot.data[term]?.[file];
-          if (slot.data[term] && !Object.keys(slot.data[term]).length) delete slot.data[term];
+          const list = slot.data[term];
+          if (list) {
+            for (let index = 0; index < list.length; index += 2) {
+              if (list[index] === id) { list.splice(index, 2); break; }
+            }
+            if (!list.length) delete slot.data[term];
+          }
           postings.touch(slot.shard);
         }
         documents -= 1; totalLength -= previous.length;
+        table[id] = null;
         delete data[file];
       }
       if (next) {
+        id ??= free.length ? free.pop() : table.length;
         for (const [term, weight] of next.terms) {
           const slot = await postings.get(term);
-          (slot.data[term] ??= {})[file] = [weight, next.length, next.topic ?? null, next.type ?? null];
+          (slot.data[term] ??= []).push(id, weight);
           postings.touch(slot.shard);
         }
-        data[file] = { terms: [...next.terms.keys()], length: next.length, topic: next.topic ?? null, type: next.type ?? null, display: next.display };
+        table[id] = [file, next.length, next.topic ?? null, next.type ?? null, next.state ?? null];
+        data[file] = { id, terms: [...next.terms.keys()], length: next.length, display: next.display };
         documents += 1; totalLength += next.length;
-      }
+      } else if (id !== null) free.push(id);
       docs.touch(shard);
     };
     for (const file of removed) await replace(file, null);
     for (const document of updated) await replace(document.file, analyse(document));
     await postings.save();
     await docs.save();
+    while (table.length && !table.at(-1)) table.pop();
+    await writeJsonAtomic(tablePath(root), table);
     const { building: _building, ...finished } = current;
-    current = { ...finished, documents, total_length: totalLength, stamp };
+    current = { ...finished, documents, total_length: totalLength };
     await writeJsonAtomic(metaPath(root), current);
     return true;
   }
 
   /** Rehace el índice entero desde los documentos (con su cuerpo). Requiere el lock de la colección. */
-  async function rebuild(root, documents, { stamp = null } = {}) {
+  async function rebuild(root, documents) {
     await rm(directory(root), { recursive: true, force: true });
     const shards = shardsFor(documents.length);
-    await writeJsonAtomic(metaPath(root), { version: INDEX_VERSION, collection, shards, documents: 0, total_length: 0, stamp: null, building: true });
-    await apply(root, { updated: documents }, { stamp, building: true });
+    await writeJsonAtomic(metaPath(root), { version: INDEX_VERSION, collection, shards, documents: 0, total_length: 0, building: true });
+    await apply(root, { updated: documents }, { building: true });
   }
 
   /** Si el índice existe con esta versión y su tamaño de reparto sigue valiendo para `documents` entradas. */
   async function usable(root, documents) {
     const current = await meta(root);
     if (!current) return null;
+    if (current.documents && !(await stat(tablePath(root)).then((info) => info.isFile(), () => false))) return null;
     const target = shardsFor(documents);
     if (target >= current.shards * 4 || target * 4 <= current.shards) return null;
     return current;
@@ -188,24 +217,29 @@ export function searchIndex({ collection, fields, display, facets }) {
 
   /**
    * Puntuación BM25 de cada entrada que dice alguno de `terms`, con cuántos
-   * coinciden; `type` filtra y `maxShare` salta los términos que dice más de esa
+   * coinciden; `type` y `state` filtran (salvo a `keep`) y `maxShare` salta los términos que dice más de esa
    * parte de la colección (y de `SIMILAR_MIN_SKIPPED` entradas). `minDocuments`
    * calcula la rareza de cada término como si la colección tuviera al menos esas.
    */
-  async function score(root, current, terms, { type = null, cache = null, maxShare = 1, minDocuments = 0, frequency = null } = {}) {
+  async function score(root, current, terms, { type = null, state = null, keep = null, cache = null, maxShare = 1, minDocuments = 0, frequency = null } = {}) {
     const postings = shardSet(root, "t", current.shards, cache);
+    const table = await readTable(root, cache);
     const average = current.documents ? current.total_length / current.documents : 1;
     const scores = new Map();
     for (const term of terms) {
       const { data } = await postings.get(term);
       const list = data[term];
-      if (frequency) frequency[term] = list ? Object.keys(list).length : 0;
+      const count = list ? list.length / 2 : 0;
+      if (frequency) frequency[term] = count;
       if (!list) continue;
-      if (maxShare < 1 && Object.keys(list).length > Math.max(SIMILAR_MIN_SKIPPED, current.documents * maxShare)) continue;
-      const matches = Object.entries(list);
-      const idf = Math.log(1 + (Math.max(current.documents, minDocuments) - matches.length + 0.5) / (matches.length + 0.5));
-      for (const [file, [weight, length, docTopic, docType]] of matches) {
-        if (type && docType !== type) continue;
+      if (maxShare < 1 && count > Math.max(SIMILAR_MIN_SKIPPED, current.documents * maxShare)) continue;
+      const idf = Math.log(1 + (Math.max(current.documents, minDocuments) - count + 0.5) / (count + 0.5));
+      for (let index = 0; index < list.length; index += 2) {
+        const document = table[list[index]];
+        if (!document) continue;
+        const [file, length, docTopic, docType, docState] = document;
+        if (file !== keep && ((type && docType !== type) || (state && docState !== state))) continue;
+        const weight = list[index + 1];
         const value = idf * (weight * (K1 + 1)) / (weight + K1 * (1 - B + B * length / average));
         const entry = scores.get(file) ?? { file, score: 0, matched: 0, topic: docTopic, type: docType };
         entry.score += value; entry.matched += 1;
@@ -233,15 +267,15 @@ export function searchIndex({ collection, fields, display, facets }) {
 
   /**
    * Las entradas que mejor responden a `query`, de mayor a menor puntuación,
-   * con `filter` (`{ topic, type }`) y, de todas las que coinciden sin filtrar
-   * por tema, cuántas hay de cada tema; y en cuántas entradas sale cada término
+   * filtradas por `topic`, `type` y `state` y, de todas las que coinciden sin
+   * filtrar por tema, cuántas hay de cada tema; y en cuántas entradas sale cada término
    * de la consulta (`frequency`, de `documents`).
    */
-  async function search(root, query, { topic = null, type = null, max = 10 } = {}) {
+  async function search(root, query, { topic = null, type = null, state = null, max = 10 } = {}) {
     const current = await required(root);
     const terms = [...new Set(searchTerms(query))];
     const frequency = {};
-    const all = [...(await score(root, current, terms, { type, frequency })).values()];
+    const all = [...(await score(root, current, terms, { type, state, frequency })).values()];
     const topics = {};
     for (const entry of all) topics[entry.topic ?? "general"] = (topics[entry.topic ?? "general"] ?? 0) + 1;
     const ranked = all.filter((entry) => !topic || entry.topic === topic)
@@ -256,15 +290,16 @@ export function searchIndex({ collection, fields, display, facets }) {
    * parecen, con `similarity` entre 0 y 1, que es su puntuación con los términos
    * de la entrada (los primeros `SIMILAR_TERMS`: nombre, descripción, tema,
    * rutas y el principio del cuerpo, sin los que dice más de
-   * `SIMILAR_MAX_SHARE` de la colección) dividida por la de la propia entrada.
-   * Un parecido no demuestra que digan lo mismo.
+   * `SIMILAR_MAX_SHARE` de la colección) dividida por la de la propia entrada;
+   * `state` deja sólo las vecinas en ese estado. Un parecido no demuestra que
+   * digan lo mismo.
    */
-  async function similar(root, file, { max = 5, min = 0, cache = null } = {}) {
+  async function similar(root, file, { max = 5, min = 0, state = null, cache = null } = {}) {
     const current = cache?.meta ?? await required(root);
     if (cache) cache.meta = current;
     const { data } = await shardSet(root, "d", current.shards, cache).get(file);
     if (!data[file]) return [];
-    const scores = await score(root, current, data[file].terms.slice(0, SIMILAR_TERMS), { cache, maxShare: SIMILAR_MAX_SHARE, minDocuments: SIMILAR_MIN_DOCUMENTS });
+    const scores = await score(root, current, data[file].terms.slice(0, SIMILAR_TERMS), { state, keep: file, cache, maxShare: SIMILAR_MAX_SHARE, minDocuments: SIMILAR_MIN_DOCUMENTS });
     const own = scores.get(file)?.score ?? 0;
     if (!own) return [];
     const ranked = [...scores.values()].filter((entry) => entry.file !== file)
@@ -276,22 +311,24 @@ export function searchIndex({ collection, fields, display, facets }) {
   }
 
   /** Una caché de ficheros para varias consultas seguidas sin escrituras entre ellas (las vecinas de una revisión). */
-  function readCache() { return { meta: null, shards: new Map() }; }
+  function readCache() { return { meta: null, table: null, shards: new Map() }; }
 
-  /** Las facetas de todas las entradas, sin leer ningún fichero de la colección: para el mapa de temas. */
-  async function facetCounts(root) {
-    const current = await meta(root);
-    if (!current) return null;
-    const counts = {};
-    const names = await readdir(directory(root)).catch((error) => { if (error.code === "ENOENT") return []; throw error; });
-    for (const name of names.filter((file) => /^d-\d{4}\.json$/.test(file))) {
-      for (const document of Object.values((await readOptional(join(directory(root), name))) ?? {})) {
-        const key = document.topic ?? "general";
-        counts[key] = (counts[key] ?? 0) + 1;
-      }
-    }
-    return counts;
+  return { collection, meta, usable, apply, rebuild, search, similar, readCache };
+}
+
+/**
+ * Deja al día el índice de una colección antes de consultarlo (requiere el lock
+ * de la colección): si falta, es de otra versión o su reparto ya no sirve, se
+ * rehace desde los ficheros, salvo con `build: false`, que entonces devuelve
+ * `false`; si no, el catálogo concilia (lo que entró, salió o cambió fuera de
+ * Nilo, con su tanda de comprobaciones) y le pasa el cambio. Devuelve las
+ * entradas del catálogo, ya conciliadas, para no leerlo otra vez.
+ */
+export async function freshIndex(index, catalog, root, { build = true } = {}) {
+  const current = await index.meta(root);
+  if (!current || !(await index.usable(root, current.documents))) {
+    if (!build) return false;
+    return catalog.rebuild(root);
   }
-
-  return { collection, meta, usable, apply, rebuild, search, similar, readCache, facetCounts, directoryStamp };
+  return catalog.read(root, { persist: true });
 }

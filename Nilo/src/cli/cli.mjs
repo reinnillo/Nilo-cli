@@ -45,6 +45,7 @@ import { unitRoleStatus } from "#agents/role-requirements";
 import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
 import { runUpdate } from "#runtime/self-update";
 import { memoryStatus, removeMemory, searchMemory, showMemory, syncMemoryIndex, writeMemory } from "#knowledge/memory";
+import { addNote, closeNote, listNotes, reopenNote, searchNotes, showNotes } from "#knowledge/notes";
 import { cancelMemoryReview, checkMemorySources, finishMemoryReview, memoryReviewBrief, memoryReviewHistory, prepareMemoryReview, recoverMemory, restoreMemoryReview, showMemoryReview } from "#knowledge/memory-maintenance";
 import { PROBE_HOST_RETIRED, parseProbeParams, probeCatalog, runProbe } from "#knowledge/probes";
 import { applyExploration, classifyExploration, startExploration, verifyExploration } from "#knowledge/explore";
@@ -329,6 +330,29 @@ Uso:
     Aplica el juicio JSON del agente para cada par, conserva originales y deja dudas y contradicciones sin fusionar.
   nilo memory:review:restore --id ID [--project PATH]
     Restaura los originales de una revision si sus memorias fusionadas no cambiaron desde entonces.
+  nilo note:add --title TEXTO --body TEXTO [--kind idea|mejora|error] [--topic TEMA] [--path PATH] [--origin TEXTO]
+    [--project PATH]
+    Guarda lo que queda para despues (una idea, una mejora o un error que no es prioridad, con lo investigado) como
+    una nota en .Nilo/notes/N-NNN-titulo.md, abierta, con su numero y su tema; no es memoria ni un documento. Cada
+    --path (repetible) es una fuente que cita, con su sha256. Rechaza secretos. Devuelve en similar las notas
+    abiertas mas parecidas: si una trata lo mismo, amplia esa.
+  nilo note:add --to N-NNN --body TEXTO [--path PATH] [--origin TEXTO] [--project PATH]
+    Anade una observacion con su fecha a una nota que ya existe, en vez de abrir otra.
+  nilo note:search "CONSULTA" [--topic TEMA] [--kind idea|mejora|error] [--status abierta|cerrada|todas] [--max N]
+    [--project PATH]
+    Busca notas por numero, titulo, tema, rutas citadas y cuerpo, sin mayusculas ni acentos; por defecto las abiertas.
+  nilo note:list [--topic TEMA] [--status abierta|cerrada|todas] [--project PATH]
+    Las notas por tema, con cuantas hay abiertas y cerradas de cada uno, y los numeros repetidos.
+  nilo note:show N-NNN... [--project PATH]
+    Cada nota entera, con su estado, su cierre y sus fuentes.
+  nilo note:close N-NNN --resolved --evidence TEXTO [--path PATH] [--by TEXTO] [--project PATH]
+    Cierra una nota como resuelta, con lo que la resolvio y como se comprueba (y las rutas que lo respaldan).
+  nilo note:close N-NNN --discarded --reason TEXTO [--by TEXTO] [--project PATH]
+    Cierra una nota como descartada, con el motivo.
+  nilo note:close N-NNN --duplicate-of N-NNN [--by TEXTO] [--project PATH]
+    Cierra una nota como duplicada de otra, que recibe su contenido como observacion.
+  nilo note:reopen N-NNN [--by TEXTO] [--project PATH]
+    Reabre una nota cerrada; el cierre queda como observacion.
   nilo memory:review:cancel --id ID [--project PATH]
     Cancela un juicio pendiente que ya no corresponde a los originales y permite preparar otro.
   nilo memory:review:history [--project PATH]
@@ -837,17 +861,17 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen", "--stop": "stop", "--foreground": "foreground",
   "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--pin": "pin", "--probe": "probe", "--clear": "clear", "--decline": "decline", "--later": "later", "--authorize": "authorize",
-  "--change": "change", "--check": "check", "--save": "save",
+  "--change": "change", "--check": "check", "--save": "save", "--resolved": "resolved", "--discarded": "discarded",
 });
 
 /**
  * Comandos que reciben un argumento sin flag: el tema de la guía. En el resto,
  * un argumento suelto sigue siendo un error.
  */
-const POSITIONAL_COMMANDS = new Set(["guide", "memory:search"]);
+const POSITIONAL_COMMANDS = new Set(["guide", "memory:search", "note:search", "note:close", "note:reopen"]);
 
 /** Los argumentos antiguos se conservan para informar de su retirada. */
-const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on", "autonomy:setup", "memory:show"]);
+const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on", "autonomy:setup", "memory:show", "note:show"]);
 
 /**
  * Sobre qué proyecto trabaja un comando (P1, 12.2.0): la instalación de Nilo que
@@ -1099,6 +1123,11 @@ function parseArgs(args) {
     else if (arg === "--scope-authorization") options.scopeAuthorization = args[++index];
     else if (arg === "--kind") options.kind = args[++index];
     else if (arg === "--topic") options.topic = args[++index];
+    else if (arg === "--to") options.to = args[++index];
+    else if (arg === "--status") options.status = args[++index];
+    else if (arg === "--origin") options.origin = args[++index];
+    else if (arg === "--by") options.by = args[++index];
+    else if (arg === "--duplicate-of") options.duplicateOf = args[++index];
     else if (arg === "--max") options.max = Number(args[++index]);
     else if (arg === "--deterministic") (options.profile ??= {}).deterministic = args[++index];
     else if (arg === "--ambiguity") (options.profile ??= {}).ambiguity = args[++index];
@@ -1606,6 +1635,26 @@ export async function runCli(args) {
     return;
   }
   if (command === "memory:show") { printJson(await showMemory({ project: options.project, names: options.positionals ?? [] })); return; }
+  if (command === "note:add") {
+    printJson(await addNote({ project: options.project, title: options.title, body: options.body, kind: options.kind ?? "idea", topic: options.topic ?? null,
+      paths: options.paths, to: options.to ?? null, origin: options.origin ?? "propietario" }));
+    return;
+  }
+  if (command === "note:search") {
+    printJson(await searchNotes({ project: options.project, query: options.positional, topic: options.topic ?? null, kind: options.kind ?? null,
+      status: options.status ?? "abierta", max: options.max ?? 10 }));
+    return;
+  }
+  if (command === "note:list") { printJson(await listNotes({ project: options.project, topic: options.topic ?? null, status: options.status ?? "abierta" })); return; }
+  if (command === "note:show") { printJson(await showNotes({ project: options.project, ids: options.positionals ?? [] })); return; }
+  if (command === "note:close") {
+    const as = [options.resolved && "resuelta", options.discarded && "descartada", options.duplicateOf && "duplicada"].filter(Boolean);
+    if (as.length > 1) throw new Error("NOTE-CLOSE-INVALID: una nota se cierra de una sola forma: --resolved, --discarded o --duplicate-of");
+    printJson(await closeNote({ project: options.project, id: options.positional, as: as[0] ?? null, evidence: options.evidence?.join("\n") || null,
+      reason: options.reason ?? null, duplicateOf: options.duplicateOf ?? null, paths: options.paths, by: options.by ?? "propietario" }));
+    return;
+  }
+  if (command === "note:reopen") { printJson(await reopenNote({ project: options.project, id: options.positional, by: options.by ?? "propietario" })); return; }
   if (command === "memory:sync") { printJson(await syncMemoryIndex({ project: options.project })); return; }
   if (command === "memory:recover") { printJson(await recoverMemory({ project: options.project })); return; }
   if (command === "memory:review") { printJson(memoryReviewBrief(await prepareMemoryReview({ project: options.project }))); return; }

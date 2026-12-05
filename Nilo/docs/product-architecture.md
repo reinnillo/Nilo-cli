@@ -644,6 +644,27 @@ exploración lo compara con la anterior. `next` la exige mientras no haya inform
 (`exploration.mandatory`, que fija `init`), y en una anterior la propone. Con el informe escrito, la limpieza pendiente
 no retiene nada. 18.0.0 retiró `project:explore`, `docs:ensure` y las plantillas de documentos.
 
+## Notas
+
+Desde 1.4.0 lo que queda para después (una idea, una mejora o un error que no es
+prioridad, con lo investigado) es una nota, no memoria ni un documento: la
+memoria se entrega en cada sesión y es la memoria nativa del proveedor, y los
+documentos no tienen estado. Las escribe sólo `#knowledge/notes`, bajo el lock
+`notes`, en `.Nilo/notes/N-NNN-titulo.md` (versionado; el gate deniega Edit y
+Write a los agentes): número, título, tipo (`idea`, `mejora`, `error`), tema
+(el de `--topic` o el del repo de sus fuentes, como la memoria), fecha, origen,
+fuentes con su hash, cuerpo y observaciones con fecha. El número es el siguiente
+al mayor, bajo el lock, y el nombre lleva además el título: dos máquinas que
+crean a la vez no se pisan y `note:list` avisa del número repetido. El cierre va
+en la cabecera: `resuelta` (con su prueba y sus rutas), `descartada` (con su
+motivo) o `duplicada` de otra, que recibe su contenido; `note:reopen` lo deshace
+y lo deja como observación. Usan el mismo motor que la memoria (`#knowledge/entry-files`,
+el catálogo y el índice por colección en `.Nilo/runtime/notes/`): `note:search`
+busca por número, título, tema, rutas y cuerpo, por defecto las abiertas, y
+`note:add` devuelve en `similar` las abiertas más parecidas. Antes de cada
+búsqueda, el catálogo concilia lo que cambió a mano (`freshIndex`, también en la
+memoria).
+
 ## Memoria del proyecto
 
 Hay una sola memoria del proyecto en `.Nilo/memory/`, sin tope (desde 1.4.0).
@@ -694,8 +715,8 @@ Nilo gestiona la memoria común:
 - **Búsqueda y temas.** `nilo memory:search "consulta" [--topic] [--type] [--max]`
   consulta un índice invertido con puntuación BM25 en
   `.Nilo/runtime/memory/search/`, repartido en ficheros por término y por
-  entrada (su número crece con la memoria), que el catálogo actualiza en la
-  misma escritura. Busca en nombre, descripción, tema, rutas citadas y cuerpo,
+  entrada (su número crece con la memoria) y una tabla con el fichero y las
+  facetas de cada entrada, que el catálogo actualiza en la misma escritura. Busca en nombre, descripción, tema, rutas citadas y cuerpo,
   sin mayúsculas ni acentos, con más peso en nombre y descripción, y dice
   cuántas coinciden de cada tema; cada resultado se comprueba contra su fichero
   antes de salir. `nilo memory:show NOMBRE…` da la entrada entera. El tema de

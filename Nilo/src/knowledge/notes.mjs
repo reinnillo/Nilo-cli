@@ -1,0 +1,325 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { harnessPaths, resolveProject } from "#core/paths";
+import { writeTextAtomic } from "#core/json";
+import { withLock } from "#core/lock";
+import { containsSensitiveMaterial } from "#core/untrusted-text";
+import { entryCatalog } from "#knowledge/entry-catalog";
+import { TOPIC, citeSources, entryTopic, parseFrontmatter, parseSource, quoted, renderSource } from "#knowledge/entry-files";
+import { freshIndex, searchIndex } from "#knowledge/search-index";
+
+/**
+ * Las notas del proyecto (NT1, 1.4.0): lo que queda para después (una idea, una
+ * mejora o un error que no es prioridad, con lo investigado) y todavía no es
+ * trabajo definido. No son memoria: no se entregan en cada sesión ni pasan por
+ * la revisión de la memoria. Tienen número, tema, tipo y estado (abierta o
+ * cerrada, con su prueba o su motivo), y se buscan como la memoria, con el
+ * mismo catálogo y el mismo índice por colección.
+ *
+ * Un fichero por nota en `.Nilo/notes/N-NNN-slug.md`, versionado. Sólo lo
+ * escribe este módulo (el gate se lo deniega a los agentes), bajo el lock
+ * `notes`; el propietario puede editarlas a mano y la siguiente lectura lo ve.
+ */
+
+export const NOTES_DIRECTORY = ".Nilo/notes";
+export const NOTE_KINDS = Object.freeze(["idea", "mejora", "error"]);
+export const NOTE_STATUSES = Object.freeze(["abierta", "cerrada", "todas"]);
+export const NOTE_CLOSURES = Object.freeze(["resuelta", "descartada", "duplicada"]);
+const ID = /^N-(\d{3,})$/;
+const FILE = /^N-\d{3,}(?:-[a-z0-9-]+)?\.md$/i;
+const OBSERVATIONS = "## Observaciones";
+/** Parecido mínimo para avisar de una nota abierta parecida; con una fuente en común basta la mitad. Como la memoria (MEM4). */
+const NOTE_SIMILARITY = 0.35;
+
+const notesDirectory = (root) => join(root, ...NOTES_DIRECTORY.split("/"));
+
+function noteError(code, detail) {
+  return Object.assign(new Error(`${code}: ${detail}`), { code });
+}
+
+const slugOf = (title) => title.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/[^a-z0-9]+/g, "-")
+  .replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/g, "") || "nota";
+const today = (now) => now().toISOString().slice(0, 10);
+
+/** Una nota leída de su fichero. Lo que no entiende lo deja fuera; el número sale del nombre si falta. */
+export function parseNote(text, file) {
+  const { fields, body } = parseFrontmatter(text);
+  const metadata = fields.metadata && typeof fields.metadata === "object" && !Array.isArray(fields.metadata) ? fields.metadata : {};
+  const id = typeof fields.id === "string" && ID.test(fields.id) ? fields.id : (/^(N-\d{3,})/i.exec(file)?.[1] ?? null)?.toUpperCase() ?? null;
+  const firstLine = body.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
+  const closure = metadata.status === "cerrada" && NOTE_CLOSURES.includes(metadata.closed_as) ? {
+    as: metadata.closed_as, by: metadata.closed_by ?? null, at: metadata.closed_at ?? null,
+    ...(metadata.closed_evidence ? { evidence: metadata.closed_evidence } : {}),
+    ...(metadata.closed_reason ? { reason: metadata.closed_reason } : {}),
+    ...(metadata.duplicate_of ? { duplicate_of: metadata.duplicate_of } : {}),
+    sources: (Array.isArray(metadata.closed_sources) ? metadata.closed_sources : []).map(parseSource),
+  } : null;
+  return {
+    file, id,
+    title: typeof fields.title === "string" && fields.title ? fields.title : firstLine.slice(0, 200),
+    kind: NOTE_KINDS.includes(metadata.kind) ? metadata.kind : "idea",
+    ...(typeof metadata.topic === "string" && metadata.topic ? { topic: metadata.topic } : {}),
+    created: typeof metadata.created === "string" ? metadata.created : null,
+    origin: typeof metadata.origin === "string" ? metadata.origin : null,
+    status: closure ? "cerrada" : "abierta",
+    closure,
+    sources: (Array.isArray(metadata.sources) ? metadata.sources : []).map(parseSource),
+    body: body.trim(),
+  };
+}
+
+/** El fichero de una nota. */
+export function renderNote(note) {
+  const lines = ["---", `id: ${note.id}`, `title: ${quoted(note.title)}`, "metadata:", `  kind: ${note.kind}`];
+  if (note.topic) lines.push(`  topic: ${quoted(note.topic)}`);
+  lines.push(`  created: ${quoted(note.created)}`, `  origin: ${quoted(note.origin)}`, `  status: ${note.status}`);
+  if (note.closure) {
+    lines.push(`  closed_as: ${note.closure.as}`, `  closed_by: ${quoted(note.closure.by)}`, `  closed_at: ${quoted(note.closure.at)}`);
+    if (note.closure.evidence) lines.push(`  closed_evidence: ${quoted(note.closure.evidence)}`);
+    if (note.closure.reason) lines.push(`  closed_reason: ${quoted(note.closure.reason)}`);
+    if (note.closure.duplicate_of) lines.push(`  duplicate_of: ${quoted(note.closure.duplicate_of)}`);
+    if (note.closure.sources?.length) lines.push("  closed_sources:", ...note.closure.sources.map((source) => `    - ${renderSource(source)}`));
+  }
+  if (note.sources.length) lines.push("  sources:", ...note.sources.map((source) => `    - ${renderSource(source)}`));
+  lines.push("---", "", note.body.trim(), "");
+  return lines.join("\n");
+}
+
+function describeNote(root, text, file) {
+  const { body: _body, ...note } = parseNote(text, file);
+  return { ...note, topic: entryTopic(root, note) };
+}
+
+const notesSearch = searchIndex({
+  collection: "notes",
+  fields: ({ record, body }) => ({ id: [record.id ?? "", 3], title: [record.title, 3], topic: [record.topic, 2],
+    paths: [record.sources.map((source) => source.path).join(" "), 2], body: [body, 1] }),
+  display: ({ record }) => ({ id: record.id, title: record.title, kind: record.kind, topic: record.topic, status: record.status, size: record.size, mtime_ms: record.mtime_ms }),
+  facets: ({ record }) => ({ topic: record.topic, type: record.kind, state: record.status }),
+});
+
+const indexDocument = ({ record, text }) => ({ file: record.file, record, body: parseNote(text, record.file).body });
+
+const notesCatalog = entryCatalog({
+  collection: "notes",
+  directory: notesDirectory,
+  accepts: (name) => FILE.test(name),
+  describe: (text, file, root) => describeNote(root, text, file),
+  onChange: async (root, { updated, removed }) => {
+    await notesSearch.apply(root, { updated: updated.map(indexDocument), removed });
+  },
+  onRebuild: async (root, documents) => {
+    await notesSearch.rebuild(root, documents.map(indexDocument));
+  },
+});
+
+const withNotesLock = (root, operation) => withLock(harnessPaths(root).locks, "notes", operation);
+const idNumber = (record) => Number(ID.exec(record.id ?? "")?.[1] ?? Infinity);
+/** Las notas por número (las sin número al final) y, con el mismo, por fichero; el número se lee una vez por nota. */
+function byId(records) {
+  const keyed = records.map((record) => [idNumber(record), record]);
+  keyed.sort(([left, a], [right, b]) => (left - right) || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+  return keyed.map(([, record]) => record);
+}
+
+/** El índice de las notas al día antes de consultarlo (requiere el lock), y las notas del catálogo: ver `freshIndex`. */
+const freshNotesSearch = (root) => freshIndex(notesSearch, notesCatalog, root);
+
+async function noteRecords(root) {
+  return byId(await notesCatalog.read(root, { persist: true }));
+}
+
+/** Escribe una nota y la pone al día en el catálogo y el índice; devuelve las notas del catálogo. */
+async function writeNoteFile(root, file, note) {
+  await writeTextAtomic(join(notesDirectory(root), file), renderNote(note));
+  return notesCatalog.refresh(root, [file]);
+}
+
+async function readNote(root, record) {
+  return parseNote(await readFile(join(notesDirectory(root), record.file), "utf8"), record.file);
+}
+
+function findRecord(records, id) {
+  if (typeof id !== "string" || !ID.test(id.toUpperCase())) throw noteError("NOTE-ID-INVALID", `${id ?? "(nada)"} no es un número de nota: N-NNN`);
+  const matches = records.filter((record) => record.id === id.toUpperCase());
+  if (!matches.length) throw noteError("NOTE-NOT-FOUND", `no hay nota ${id}; nilo note:search o nilo note:list las encuentran`);
+  if (matches.length > 1) throw noteError("NOTE-ID-AMBIGUOUS", `${id} lo llevan ${matches.map((record) => record.file).join(" y ")}: renombra una a mano con otro número`);
+  return matches[0];
+}
+
+const output = (root, note) => ({ id: note.id, file: `${NOTES_DIRECTORY}/${note.file}`, title: note.title, kind: note.kind,
+  topic: entryTopic(root, note), status: note.status, ...(note.closure ? { closure: note.closure } : {}) });
+
+function checkText(...texts) {
+  if (containsSensitiveMaterial(texts.join("\n"))) throw noteError("NOTE-SENSITIVE", "la nota lleva un secreto: una nota nombra dónde está, nunca su valor");
+}
+
+const cite = (root, paths) => citeSources(root, paths, { own: NOTES_DIRECTORY, ownLabel: "una nota", fail: (code, detail) => noteError(`NOTE-${code}`, detail) });
+
+/** Añade una observación con su fecha al final de la nota, bajo «Observaciones». */
+function withObservation(body, text, { at, origin }) {
+  const line = `- ${at}${origin ? ` (${origin})` : ""}: ${text.trim().replace(/\s*\n\s*/g, " ")}`;
+  return body.includes(`\n${OBSERVATIONS}\n`) || body.startsWith(`${OBSERVATIONS}\n`) ? `${body.trimEnd()}\n${line}` : `${body.trimEnd()}\n\n${OBSERVATIONS}\n\n${line}`;
+}
+
+/** Las notas abiertas más parecidas a una ya indexada, por texto o por fuentes compartidas (el motor de MEM4). */
+async function similarOpen(root, note, records, { max = 3 } = {}) {
+  const byFile = new Map(records.map((record) => [record.file, record]));
+  const own = new Set(note.sources.map((source) => source.path));
+  const found = [];
+  for (const candidate of await notesSearch.similar(root, note.file, { max: max * 4, min: NOTE_SIMILARITY / 2, state: "abierta" })) {
+    const record = byFile.get(candidate.file);
+    if (!record || record.file === note.file) continue;
+    const shared = record.sources.map((source) => source.path).filter((path) => own.has(path));
+    if (candidate.similarity < NOTE_SIMILARITY && !shared.length) continue;
+    found.push({ id: record.id, title: record.title, similarity: candidate.similarity, ...(shared.length ? { shared_sources: shared.sort() } : {}) });
+    if (found.length === max) break;
+  }
+  return found;
+}
+
+/**
+ * `nilo note:add`: abre una nota con su número (el siguiente al mayor que hay,
+ * bajo el lock; el fichero lleva además el título, así que dos máquinas no se
+ * pisan) y devuelve en `similar` las notas abiertas más parecidas. Con `to`
+ * añade el cuerpo como observación a esa nota en vez de abrir otra.
+ */
+export async function addNote({ project = ".", title, body, kind = "idea", topic = null, paths = [], to = null, origin = "propietario", now = () => new Date() } = {}) {
+  if (typeof body !== "string" || !body.trim()) throw noteError("NOTE-BODY-REQUIRED", "--body lleva qué es, por qué importa y lo investigado");
+  if (typeof origin !== "string" || !origin.trim()) throw noteError("NOTE-ORIGIN-INVALID", "--origin dice de dónde sale la nota");
+  const root = await resolveProject(project);
+  return withNotesLock(root, async () => {
+    const records = await freshNotesSearch(root);
+    const sources = await cite(root, paths);
+    if (to) {
+      checkText(body);
+      const record = findRecord(records, to);
+      const note = await readNote(root, record);
+      const merged = new Map([...note.sources, ...sources].map((source) => [source.path, source]));
+      const next = { ...note, sources: [...merged.values()], body: withObservation(note.body, body, { at: today(now), origin }) };
+      await writeNoteFile(root, record.file, next);
+      return { status: "observed", note: output(root, next) };
+    }
+    if (typeof title !== "string" || title.trim().length < 3 || title.length > 200) throw noteError("NOTE-TITLE-INVALID", "--title dice de qué trata la nota, entre 3 y 200 caracteres");
+    if (!NOTE_KINDS.includes(kind)) throw noteError("NOTE-KIND-INVALID", `--kind debe ser ${NOTE_KINDS.join(", ")}`);
+    if (topic !== null && topic !== undefined && (typeof topic !== "string" || !TOPIC.test(topic))) throw noteError("NOTE-TOPIC-INVALID", `--topic no es un tema: ${topic}`);
+    checkText(title, body);
+    const last = records.reduce((max, record) => Math.max(max, Number(ID.exec(record.id ?? "")?.[1] ?? 0)), 0);
+    const id = `N-${String(last + 1).padStart(3, "0")}`;
+    const file = `${id}-${slugOf(title)}.md`;
+    const note = { file, id, title: title.trim(), kind, ...(topic ? { topic } : {}), created: today(now), origin: origin.trim(), status: "abierta", closure: null, sources, body: body.trim() };
+    const similar = await similarOpen(root, note, await writeNoteFile(root, file, note));
+    return { status: "created", note: output(root, note), similar,
+      ...(similar.length ? { similar_hint: "si una de estas trata lo mismo, añade lo nuevo con nilo note:add --to N-NNN --body TEXTO y descarta esta con nilo note:close N-NNN --duplicate-of N-MMM" } : {}) };
+  });
+}
+
+function validStatus(status) {
+  if (!NOTE_STATUSES.includes(status)) throw noteError("NOTE-STATUS-INVALID", `--status debe ser ${NOTE_STATUSES.join(", ")}`);
+}
+
+/** `nilo note:search`: las notas que mejor responden, por número, título, tema, rutas y cuerpo, sin mayúsculas ni acentos; por defecto las abiertas. */
+export async function searchNotes({ project = ".", query, topic = null, kind = null, status = "abierta", max = 10 } = {}) {
+  if (typeof query !== "string" || !query.trim()) throw noteError("NOTE-QUERY-REQUIRED", "nilo note:search \"consulta\": di qué buscas");
+  if (kind !== null && !NOTE_KINDS.includes(kind)) throw noteError("NOTE-KIND-INVALID", `--kind debe ser ${NOTE_KINDS.join(", ")}`);
+  if (topic !== null && (typeof topic !== "string" || !TOPIC.test(topic))) throw noteError("NOTE-TOPIC-INVALID", `--topic no es un tema: ${topic}`);
+  if (!Number.isSafeInteger(max) || max < 1 || max > 100) throw noteError("NOTE-MAX-INVALID", "--max es un entero entre 1 y 100");
+  validStatus(status);
+  const root = await resolveProject(project);
+  return withNotesLock(root, async () => {
+    await freshNotesSearch(root);
+    const found = await notesSearch.search(root, query, { topic, type: kind, state: status === "todas" ? null : status, max });
+    const results = found.results.map(({ file, id, title, kind: noteKind, topic: noteTopic, status: noteStatus, score }) => ({ id, title, kind: noteKind, topic: noteTopic, status: noteStatus,
+        file: `${NOTES_DIRECTORY}/${file}`, score }));
+    return { query, terms: found.terms, results, topics: found.topics,
+      ...(results.length ? {} : { hint: "sin resultados: reformula con otras palabras, filtra por tema o mira --status todas" }) };
+  });
+}
+
+/** `nilo note:list`: las notas por tema, con sus cuentas, y los números repetidos (dos máquinas que crearon a la vez). */
+export async function listNotes({ project = ".", topic = null, status = "abierta" } = {}) {
+  validStatus(status);
+  const root = await resolveProject(project);
+  return withNotesLock(root, async () => {
+    const records = await noteRecords(root);
+    const counts = {};
+    for (const record of records) {
+      const entry = (counts[record.topic] ??= { abiertas: 0, cerradas: 0 });
+      entry[record.status === "abierta" ? "abiertas" : "cerradas"] += 1;
+    }
+    const shown = records.filter((record) => (status === "todas" || record.status === status) && (!topic || record.topic === topic));
+    const byTopic = {};
+    for (const record of shown) (byTopic[record.topic] ??= []).push({ id: record.id, title: record.title, kind: record.kind, status: record.status,
+      created: record.created, file: `${NOTES_DIRECTORY}/${record.file}`, ...(record.closure ? { closed_as: record.closure.as } : {}) });
+    const seen = new Map();
+    for (const record of records) seen.set(record.id, [...(seen.get(record.id) ?? []), record.file]);
+    const repeated = [...seen].filter(([id, files]) => id && files.length > 1).map(([id, files]) => ({ id, files: files.map((file) => `${NOTES_DIRECTORY}/${file}`) }));
+    return { directory: NOTES_DIRECTORY, status, topics: counts, notes: byTopic,
+      ...(repeated.length ? { repeated_ids: repeated, repeated_hint: "dos notas llevan el mismo número (se crearon a la vez en dos máquinas): renombra una a mano con un número libre" } : {}) };
+  });
+}
+
+/** `nilo note:show`: cada nota entera, con su tema. */
+export async function showNotes({ project = ".", ids = [] } = {}) {
+  if (!ids.length) throw noteError("NOTE-ID-REQUIRED", "nilo note:show N-NNN…: di qué notas quieres leer");
+  const root = await resolveProject(project);
+  return withNotesLock(root, async () => {
+    const records = await noteRecords(root);
+    const notes = [];
+    for (const id of [...new Set(ids)]) {
+      const note = await readNote(root, findRecord(records, id));
+      notes.push({ ...note, file: `${NOTES_DIRECTORY}/${note.file}`, topic: entryTopic(root, note) });
+    }
+    return { notes };
+  });
+}
+
+/**
+ * `nilo note:close`: cierra una nota como `resuelta` (con su prueba y, si las
+ * hay, las rutas que la respaldan), `descartada` (con su motivo) o `duplicada`
+ * de otra, que recibe sus observaciones. Se deshace con `note:reopen`.
+ */
+export async function closeNote({ project = ".", id, as, evidence = null, reason = null, duplicateOf = null, paths = [], by = "propietario", now = () => new Date() } = {}) {
+  if (!NOTE_CLOSURES.includes(as)) throw noteError("NOTE-CLOSE-INVALID", "di cómo se cierra: --resolved --evidence TEXTO, --discarded --reason TEXTO o --duplicate-of N-NNN");
+  if (as === "resuelta" && (typeof evidence !== "string" || !evidence.trim())) throw noteError("NOTE-EVIDENCE-REQUIRED", "--resolved necesita --evidence: qué la resolvió y cómo se comprueba");
+  if (as === "descartada" && (typeof reason !== "string" || !reason.trim())) throw noteError("NOTE-REASON-REQUIRED", "--discarded necesita --reason: por qué ya no hace falta");
+  checkText(evidence ?? "", reason ?? "");
+  const root = await resolveProject(project);
+  return withNotesLock(root, async () => {
+    const records = await noteRecords(root);
+    const record = findRecord(records, id);
+    const note = await readNote(root, record);
+    if (note.status === "cerrada") throw noteError("NOTE-CLOSED", `${note.id} ya está cerrada (${note.closure.as}); nilo note:reopen ${note.id} la reabre`);
+    const at = now().toISOString();
+    let target = null;
+    if (as === "duplicada") {
+      const other = findRecord(records, duplicateOf);
+      if (other.file === record.file) throw noteError("NOTE-DUPLICATE-SELF", "una nota no es duplicada de sí misma");
+      target = await readNote(root, other);
+      const merged = new Map([...target.sources, ...note.sources].map((source) => [source.path, source]));
+      target = { ...target, sources: [...merged.values()],
+        body: withObservation(target.body, `De ${note.id} (${note.title}), cerrada como duplicada: ${note.body}`, { at: today(now), origin: by }) };
+    }
+    const closure = { as, by, at, ...(evidence ? { evidence: evidence.trim() } : {}), ...(reason ? { reason: reason.trim() } : {}),
+      ...(target ? { duplicate_of: target.id } : {}), sources: as === "resuelta" ? await cite(root, paths) : [] };
+    const closed = { ...note, status: "cerrada", closure };
+    if (target) await writeNoteFile(root, `${target.file}`, target);
+    await writeNoteFile(root, record.file, closed);
+    return { status: "closed", note: output(root, closed), ...(target ? { duplicate_of: output(root, target) } : {}) };
+  });
+}
+
+/** `nilo note:reopen`: deshace el cierre; lo cerrado queda como observación. */
+export async function reopenNote({ project = ".", id, by = "propietario", now = () => new Date() } = {}) {
+  const root = await resolveProject(project);
+  return withNotesLock(root, async () => {
+    const record = findRecord(await noteRecords(root), id);
+    const note = await readNote(root, record);
+    if (note.status !== "cerrada") throw noteError("NOTE-OPEN", `${note.id} ya está abierta`);
+    const said = note.closure.evidence ?? note.closure.reason ?? (note.closure.duplicate_of ? `duplicada de ${note.closure.duplicate_of}` : "");
+    const reopened = { ...note, status: "abierta", closure: null,
+      body: withObservation(note.body, `Reabierta; estaba cerrada como ${note.closure.as}${said ? `: ${said}` : ""}`, { at: today(now), origin: by }) };
+    await writeNoteFile(root, record.file, reopened);
+    return { status: "reopened", note: output(root, reopened) };
+  });
+}

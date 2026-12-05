@@ -4,7 +4,7 @@ import { confinedPath, exists, harnessPaths, resolveProject } from "#core/paths"
 import { sha256, writeTextAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { entryCatalog } from "#knowledge/entry-catalog";
-import { searchIndex, searchTerms } from "#knowledge/search-index";
+import { freshIndex, searchIndex, searchTerms } from "#knowledge/search-index";
 import { SENSITIVE_NAMES, containsSensitiveMaterial } from "#core/untrusted-text";
 import { TOPIC, citeSources, entryTopic, parseFrontmatter, parseSource, quoted, renderSource, sourceHash } from "#knowledge/entry-files";
 
@@ -119,11 +119,10 @@ const memoryCatalog = entryCatalog({
   accepts: isEntryFile,
   describe: (text, file, root) => describeMemoryEntry(root, text, file),
   onChange: async (root, { updated, removed }) => {
-    await memorySearch.apply(root, { updated: updated.map(indexDocument), removed },
-      { stamp: await memorySearch.directoryStamp(memoryPaths(root).directory) });
+    await memorySearch.apply(root, { updated: updated.map(indexDocument), removed });
   },
   onRebuild: async (root, documents) => {
-    await memorySearch.rebuild(root, documents.map(indexDocument), { stamp: await memorySearch.directoryStamp(memoryPaths(root).directory) });
+    await memorySearch.rebuild(root, documents.map(indexDocument));
   },
 });
 
@@ -637,27 +636,8 @@ export async function memoryStatus({ project = ".", readOnly = false } = {}) {
     duplicates: duplicateGroups(entries), budget: indexBudget(entries) };
 }
 
-/**
- * Deja el índice de búsqueda al día antes de consultarlo (requiere el lock): si
- * falta, es de otra versión o su reparto ya no sirve, se rehace desde los
- * ficheros, salvo con `build: false`, que entonces devuelve `false`; si el
- * directorio cambió desde su última escritura (algo entró o salió fuera de
- * Nilo), el catálogo concilia y le pasa el cambio.
- */
-async function freshMemorySearch(root, { build = true } = {}) {
-  const directory = memoryPaths(root).directory;
-  const current = await memorySearch.meta(root);
-  if (!current || !(await memorySearch.usable(root, current.documents))) {
-    if (!build) return false;
-    await memoryCatalog.rebuild(root);
-    return true;
-  }
-  const stamp = await memorySearch.directoryStamp(directory);
-  if (current.stamp === stamp) return true;
-  await memoryCatalog.read(root, { persist: true });
-  if ((await memorySearch.meta(root)).stamp !== stamp) await memorySearch.apply(root, {}, { stamp });
-  return true;
-}
+/** El índice de la memoria al día antes de consultarlo (requiere el lock): ver `freshIndex`. */
+const freshMemorySearch = (root, options) => freshIndex(memorySearch, memoryCatalog, root, options);
 
 /**
  * `nilo memory:search`: las entradas que mejor responden a la consulta (por

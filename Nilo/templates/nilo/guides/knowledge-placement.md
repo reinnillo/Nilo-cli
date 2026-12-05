@@ -23,6 +23,16 @@
   que si necesitas más, busca. Antes de guardar algo, búscalo: si ya hay una entrada que lo dice, actualiza esa. Al guardar,
   `memory:add` devuelve en `similar` las entradas más parecidas: si una dice lo mismo, reescribe esa con su nombre
   y borra la nueva con `memory:remove`; si sólo se parecen, déjalas.
+- **Lo que queda para después** (una idea, una mejora o un error que no es prioridad, o lo que investigaste para
+  atenderlo más adelante): una nota, nunca la memoria ni `.Nilo/docs/`. «Anota esto» o «investiga y deja una nota» es
+  `nilo note:add --title T --body B [--kind idea|mejora|error] [--topic TEMA] [--path RUTA]`: en el cuerpo, qué es, por
+  qué importa y lo investigado; cada `--path` es una fuente, con su hash. Cada nota tiene número (`N-NNN`), tema y
+  estado. Si `note:add` devuelve en `similar` una nota abierta que trata lo mismo, amplía esa con `note:add --to N-NNN
+  --body TEXTO` y cierra la nueva con `note:close N-NNN --duplicate-of N-MMM`. Se buscan con `nilo note:search
+  "consulta"` (las abiertas, o `--status todas`), se listan por tema con `nilo note:list` y se leen con `nilo note:show`.
+  Cuando lo que dice ya está hecho, ciérrala con su prueba (`note:close N-NNN --resolved --evidence TEXTO [--path
+  RUTA]`) o con su motivo (`--discarded --reason TEXTO`); `note:reopen` la reabre. Una nota no se convierte sola en
+  trabajo: la initiative la pide el propietario. El gate te deniega Edit y Write en `.Nilo/notes/`.
 - **Un comentario junto al código:** úsalo cuando su cercanía ayude a evitar que se rompa una restricción o se
   pierda una referencia útil que no sea evidente. Que sea breve y mantenlo al cambiar el código; evita separadores,
   narraciones de cambios y comentarios que sólo repiten lo que ya se lee. No borres en masa los que aportan contexto.

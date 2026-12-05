@@ -90,16 +90,17 @@ export function entryCatalog({ collection, directory, accepts, describe, onChang
     const existing = files.filter((file) => known.has(file));
     const window = new Set(existing.length <= CATALOG_CHECK_BATCH ? existing
       : Array.from({ length: CATALOG_CHECK_BATCH }, (_, index) => existing[(Math.floor(now / 1000) * CATALOG_CHECK_BATCH + index) % existing.length]));
+    // La tanda se comprueba de una vez: de uno en uno, sus 256 stat son la mitad de una lectura.
+    const checked = new Map(await Promise.all([...window].filter((file) => !except.has(file)).map(async (file) => {
+      try { return [file, await stat(join(directory(root), file))]; } catch (error) { if (!missing(error)) throw error; return [file, null]; }
+    })));
     const records = [];
     for (const file of files) {
       if (except.has(file)) continue;
       const before = known.get(file);
       let record = before;
       if (!before || window.has(file)) {
-        let info = null;
-        if (before) {
-          try { info = await stat(join(directory(root), file)); } catch (error) { if (!missing(error)) throw error; }
-        }
+        const info = before ? checked.get(file) ?? null : null;
         if (!before || !info || !info.isFile() || info.size !== before.size || info.mtimeMs !== before.mtime_ms) {
           const current = await describeFile(root, file);
           if (!current) { if (before) delta.removed.push(file); record = null; }
