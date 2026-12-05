@@ -486,7 +486,8 @@ function validEntry({ name, description, type, body, topic }) {
  * su línea del índice. Cada `--path` es una fuente que el hecho cita: se guarda
  * con el sha256 de su contenido de ahora, y reescribir la entrada lo renueva y
  * le quita la marca de obsoleta. Rechaza una descripción repetida para que el
- * índice distinga las entradas, y lo que dejaría el índice fuera del presupuesto.
+ * índice distinga las entradas, y devuelve en `similar` las que más se le
+ * parecen, para que quien escribe actualice la existente si es lo mismo.
  */
 export async function writeMemory({ project = ".", name, description, type = "project", body, paths = [], topic = null, core = false, now = () => new Date() } = {}) {
   const root = await resolveProject(project);
@@ -514,7 +515,47 @@ export async function writeMemory({ project = ".", name, description, type = "pr
     const next = [...others, entry].sort((left, right) => left.name.localeCompare(right.name));
     await writeEntryFile(root, entry.file, renderMemoryEntry(entry));
     const budget = await writeMemoryIndex(root, next);
-    return { status: previous ? "updated" : "created", entry: { name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type, topic: memoryTopic(root, entry), sources }, index: budget };
+    await freshMemorySearch(root);
+    const similar = (await memoryNeighbors(root, { ...entry, sources }, new Map(others.map((record) => [record.file, record])), { max: 3 }))
+      .map(({ name: other, similarity, shared_sources: shared }) => ({ name: other, similarity, ...(shared.length ? { shared_sources: shared } : {}) }));
+    return { status: previous ? "updated" : "created", entry: { name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type, topic: memoryTopic(root, entry), sources }, index: budget,
+      similar, ...(similar.length ? { similar_hint: "si una de estas dice lo mismo, actualiza esa con memory:add y su nombre y borra esta con memory:remove" } : {}) };
+  });
+}
+
+/** Parecido mínimo para avisar o proponer un par; con una fuente en común basta la mitad. No demuestra equivalencia. */
+export const MEMORY_SIMILARITY = 0.35;
+
+/**
+ * Las vecinas de una entrada (MEM4, 1.4.0): las más parecidas por texto en el
+ * índice de búsqueda, con las fuentes que comparten. Sale una vecina con
+ * `MEMORY_SIMILARITY`, o con la mitad si comparten una fuente. `byFile` son
+ * las entradas del catálogo por fichero. Requiere el lock y el índice al día.
+ */
+async function memoryNeighbors(root, entry, byFile, { max = 5, cache = null } = {}) {
+  const own = new Set(entry.sources.map((source) => source.path));
+  const neighbors = [];
+  for (const found of await memorySearch.similar(root, entry.file, { max: max * 4, min: MEMORY_SIMILARITY / 2, cache })) {
+    const record = byFile.get(found.file);
+    if (!record || record.file === entry.file) continue;
+    const shared = record.sources.map((source) => source.path).filter((path) => own.has(path)).sort();
+    if (found.similarity >= MEMORY_SIMILARITY || shared.length) neighbors.push({ name: record.name, file: record.file, similarity: found.similarity, shared_sources: shared });
+    if (neighbors.length === max) break;
+  }
+  return neighbors;
+}
+
+/**
+ * Da a `use` una función que devuelve las vecinas de una entrada del catálogo,
+ * con el lock de la memoria y el índice al día: es lo que usa la revisión para
+ * elegir sus pares.
+ */
+export async function withMemoryNeighbors(root, use, { max = 5 } = {}) {
+  return withMemoryLock(root, async () => {
+    await freshMemorySearch(root);
+    const byFile = new Map((await memoryEntries(root, { locked: true })).map((record) => [record.file, record]));
+    const cache = memorySearch.readCache();
+    return use((entry) => memoryNeighbors(root, entry, byFile, { max, cache }));
   });
 }
 

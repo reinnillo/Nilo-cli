@@ -712,8 +712,16 @@ Nilo gestiona la memoria común:
   o tras un cambio y el intervalo mínimo de una hora; no desplaza trabajo activo.
   La comprobación acotada de fuentes corre como máximo cada hora y `wake` puede
   hacerla y preparar candidatos sin lanzar un agente; sólo lo abre si hay pares
-  que juzgar. `memory:review` prepara candidatos por similitud
-  y el agente contrasta cada par y sus fuentes antes de responder con
+  que juzgar. `memory:review` prepara candidatos por vecindad (desde 1.4.0):
+  cada entrada examinada trae sus vecinas más parecidas de toda la memoria en el
+  índice de búsqueda (`similar`: su puntuación BM25 con los términos de la
+  entrada, dividida por la de la propia entrada, sin los términos que dice más
+  del 20 % de la memoria), primero las cambiadas o con fuentes cambiadas y
+  después las demás con un cursor que da la vuelta completa (`coverage.round`).
+  Una pasada examina hasta 200 entradas y propone hasta 40 pares, sin partir una
+  entrada; un par juzgado no vuelve mientras sus dos ficheros y sus fuentes no
+  cambien. `memory:add` usa las mismas vecinas para devolver `similar`. El
+  agente contrasta cada par y sus fuentes antes de responder con
   `memory:review:finish`. Una coincidencia superficial no es una equivalencia;
   las dudas y contradicciones no se fusionan. Se eliminan sólo párrafos idénticos,
   se conservan las fuentes y los fragmentos únicos, y se dejan sin fusionar los

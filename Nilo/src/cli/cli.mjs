@@ -298,7 +298,8 @@ Uso:
     Escribe o reescribe una entrada de la memoria del proyecto (.Nilo/memory/SLUG.md) y rehace MEMORY.md, la vista
     que Nilo entrega al iniciar agentes. Cada --path (repetible) es una fuente que el hecho cita: se guarda con su
     sha256, y reescribir la entrada lo renueva. Rechaza secretos y una descripcion que ya tiene otra entrada
-    (MEMORY-DUPLICATE). La memoria no tiene tope: la vista lleva el nucleo (lo fijado con --core, las preferencias
+    (MEMORY-DUPLICATE), y devuelve en similar las tres mas parecidas: si una dice lo mismo, actualiza esa con su
+    nombre y borra la nueva. Un parecido no prueba equivalencia. La memoria no tiene tope: la vista lleva el nucleo (lo fijado con --core, las preferencias
     --type feedback y lo del propietario --type user) y el mapa de temas; lo demas se busca con memory:search.
     Cada entrada tiene un tema: --topic, o el repo bajo la raiz que contiene sus fuentes (varios: ecosistema;
     sin fuentes: general). Es la unica forma en que un agente escribe la memoria: el gate le deniega Edit y Write ahi.
@@ -317,7 +318,10 @@ Uso:
   nilo memory:recover [--project PATH]
     Recupera una transaccion interrumpida sin sobrescribir cambios ajenos.
   nilo memory:review [--project PATH]
-    Prepara o muestra la revision pendiente de memorias y sus fuentes. Sin candidatos, termina sin llamar a un agente.
+    Prepara o muestra la revision pendiente de memorias y sus fuentes. Compara cada entrada con sus vecinas mas
+    parecidas de toda la memoria: primero las cambiadas y las de fuentes cambiadas, luego las demas por turno, y
+    coverage.round dice cuanto lleva la vuelta y cuantas pasadas faltan. Un par ya juzgado no vuelve mientras
+    ninguna de las dos ni sus fuentes cambien. Sin candidatos, termina sin llamar a un agente.
   nilo memory:review:check [--project PATH]
     Comprueba un lote acotado de fuentes como maximo una vez por hora, sin llamar a un agente.
   nilo memory:review:finish --response PATH [--project PATH]

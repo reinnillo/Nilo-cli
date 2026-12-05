@@ -19,37 +19,69 @@ export function memoryReviewDue(entries, previous, now = Date.now()) {
   return { due: false, reason: "within_interval" };
 }
 
-/** Selección económica de candidatos; sólo un revisor puede juzgar su significado. */
-const words = (text) => new Set(String(text ?? "").slice(0, 16_000).toLowerCase().normalize("NFD")
-  .replace(/\p{M}/gu, "").match(/[\p{L}\p{N}]{3,}/gu) ?? []);
+const pairKey = (names) => [...names].sort().join("\0");
 
-export function memoryReviewCandidates(entries, { maxEntries = 200, maxPairs = 40, cursor = 0, pairCursor = 0 } = {}) {
-  if (!Number.isSafeInteger(maxEntries) || maxEntries < 1 || !Number.isSafeInteger(maxPairs) || maxPairs < 1
-    || !Number.isSafeInteger(cursor) || cursor < 0 || !Number.isSafeInteger(pairCursor) || pairCursor < 0) {
+/**
+ * Candidatos de una revisión por vecindad (MEM4, 1.4.0). Se examinan primero las
+ * entradas cuyo fichero cambió desde `since` (reloj real) y después las demás, por nombre, desde
+ * `cursor`: de cada una, sus vecinas (`neighbors(entry)`, del índice de
+ * búsqueda). Un par sale una vez, y no vuelve si ya se juzgó (`judged`) y
+ * ninguna de las dos cambió, ni una fuente que citan (`sourcesChanged`, por
+ * nombre: también se examinan primero). Se para en `maxEntries` examinadas o `maxPairs`
+ * pares; el cursor avanza sólo por lo examinado, así la vuelta cubre toda la
+ * memoria. Selección económica: sólo un revisor juzga el significado.
+ */
+export async function memoryReviewCandidates(entries, { neighbors, maxEntries = 200, maxPairs = 40, cursor = 0, since = null, judged = {}, sourcesChanged = [] } = {}) {
+  if (typeof neighbors !== "function" || !Number.isSafeInteger(maxEntries) || maxEntries < 1 || !Number.isSafeInteger(maxPairs) || maxPairs < 1
+    || !Number.isSafeInteger(cursor) || cursor < 0) {
     throw new RangeError("Los presupuestos de revisión deben ser enteros positivos");
   }
   const sorted = [...entries].sort((a, b) => a.name.localeCompare(b.name));
+  const byName = new Map(sorted.map((entry) => [entry.name, entry]));
   const start = sorted.length ? cursor % sorted.length : 0;
-  const selected = Array.from({ length: Math.min(maxEntries, sorted.length) }, (_, index) => sorted[(start + index) % sorted.length])
-    .map((entry) => ({ entry, words: words(`${entry.description}\n${entry.body}`),
-      sources: new Set((entry.sources ?? []).map((source) => source.path)) }));
-  const pairs = [];
-  for (let i = 0; i < selected.length; i += 1) {
-    for (let j = i + 1; j < selected.length; j += 1) {
-      const left = selected[i]; const right = selected[j];
-      const sharedWords = [...left.words].filter((word) => right.words.has(word)).length;
-      const denominator = Math.max(left.words.size, right.words.size, 1);
-      const sharedSources = [...left.sources].filter((path) => right.sources.has(path));
-      const score = sharedWords / denominator;
-      if (score < 0.25 && sharedSources.length === 0) continue;
-      pairs.push({ names: [left.entry.name, right.entry.name], score, shared_sources: sharedSources.sort() });
+  const changedSince = Date.parse(since ?? "");
+  const reread = new Set(sourcesChanged);
+  const changed = sorted.filter((entry) => reread.has(entry.name) || (Number.isFinite(changedSince) && (entry.mtime_ms ?? 0) > changedSince));
+  const queue = [...changed.map((entry) => ({ entry, fromCursor: false })),
+    ...Array.from({ length: sorted.length }, (_, index) => ({ entry: sorted[(start + index) % sorted.length], fromCursor: true }))];
+  const examined = new Set(); const seen = new Set(); const pairs = [];
+  let advanced = 0; let stopped = null;
+  for (const { entry, fromCursor } of queue) {
+    if (examined.size >= maxEntries) { stopped = "entries"; break; }
+    if (examined.has(entry.name)) { if (fromCursor) advanced += 1; continue; }
+    const found = [];
+    for (const neighbor of await neighbors(entry)) {
+      const other = byName.get(neighbor.name);
+      const key = pairKey([entry.name, neighbor.name]);
+      if (!other || seen.has(key) || found.some((pair) => pair.key === key)) continue;
+      const [left, right] = [entry, other].sort((a, b) => a.name.localeCompare(b.name));
+      const previous = judged[key];
+      found.push({ key, judged: Boolean(previous && previous[0] === left.sha256 && previous[1] === right.sha256 && !reread.has(left.name) && !reread.has(right.name)),
+        names: [left.name, right.name], score: neighbor.similarity, shared_sources: neighbor.shared_sources ?? [] });
     }
+    const fresh = found.filter((pair) => !pair.judged);
+    // Una entrada se examina entera o no se examina: lo que no cabe espera a la pasada siguiente.
+    if (pairs.length && pairs.length + fresh.length > maxPairs) { stopped = "pairs"; break; }
+    examined.add(entry.name);
+    if (fromCursor) advanced += 1;
+    for (const pair of found) seen.add(pair.key);
+    pairs.push(...fresh.map(({ key: _key, judged: _judged, ...pair }) => pair));
   }
   pairs.sort((a, b) => b.score - a.score || a.names.join("\0").localeCompare(b.names.join("\0")));
-  const pairStart = pairs.length ? pairCursor % pairs.length : 0;
-  return { entries_total: entries.length, entries_examined: selected.length, examined_names: selected.map(({ entry }) => entry.name),
-    next_cursor: sorted.length ? (start + selected.length) % sorted.length : 0,
-    next_pair_cursor: pairs.length ? (pairStart + Math.min(maxPairs, pairs.length)) % pairs.length : 0,
-    pairs: Array.from({ length: Math.min(maxPairs, pairs.length) }, (_, index) => pairs[(pairStart + index) % pairs.length]),
-    truncated: selected.length < entries.length || pairs.length > maxPairs };
+  return { entries_total: entries.length, entries_examined: examined.size, examined_names: [...examined],
+    entries_changed: changed.length, advanced, max_entries: maxEntries, next_cursor: sorted.length ? (start + advanced) % sorted.length : 0,
+    pairs, truncated: stopped !== null };
+}
+
+/** Recuerda los pares juzgados con la huella de sus dos ficheros, los más recientes, hasta `max`. */
+export function rememberJudged(judged, pairs, max = 10_000) {
+  const next = { ...(judged ?? {}) };
+  for (const { names, sha256: hashes } of pairs) {
+    const key = pairKey(names);
+    delete next[key];
+    next[key] = hashes;
+  }
+  const keys = Object.keys(next);
+  for (const key of keys.slice(0, Math.max(0, keys.length - max))) delete next[key];
+  return next;
 }

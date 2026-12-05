@@ -5,8 +5,8 @@ import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { containsSensitiveMaterial, SENSITIVE_NAMES } from "#core/untrusted-text";
 import { harnessPaths, resolveProject } from "#core/paths";
-import { MEMORY_TYPES, indexBudget, memoryEntries, memoryPaths, parseMemoryEntry, readMemory, renderMemoryEntry, scanChangedMemorySources } from "#knowledge/memory";
-import { memoryReviewCandidates, memoryReviewDue, memoryReviewFingerprint } from "#knowledge/memory-review";
+import { MEMORY_TYPES, indexBudget, memoryEntries, memoryPaths, parseMemoryEntry, renderMemoryEntry, scanChangedMemorySources, withMemoryNeighbors } from "#knowledge/memory";
+import { memoryReviewCandidates, memoryReviewDue, memoryReviewFingerprint, rememberJudged } from "#knowledge/memory-review";
 import { applyMemoryTransaction, recoverMemoryTransaction } from "#knowledge/memory-transaction";
 
 const maintenanceDir = (root) => join(harnessPaths(root).runtime, "memory-maintenance");
@@ -16,15 +16,16 @@ const reviewPath = (root, id) => {
   return join(maintenanceDir(root), "reviews", `${id}.json`);
 };
 
+/** Lo observado de cada fuente citada y, de lo nuevo, si alguna cambió y qué entradas la citan. */
 function sourceObservations(previous, scan) {
   const observed = { ...(previous ?? {}) };
-  let changed = false;
+  const names = new Set();
   for (const item of scan.observations) {
     const key = JSON.stringify([item.name, item.path]);
-    if (item.actual !== item.expected && observed[key] !== item.actual) changed = true;
+    if (item.actual !== item.expected && observed[key] !== item.actual) names.add(item.name);
     observed[key] = item.actual;
   }
-  return { observed, changed };
+  return { observed, changed: names.size > 0, names: [...names] };
 }
 
 async function readOptional(path) {
@@ -148,9 +149,25 @@ export async function checkMemorySources({ project = ".", now = () => new Date()
     const scan = await scanChangedMemorySources(root, await memoryEntries(root), { cursor: state.source_cursor ?? 0 });
     const observed = sourceObservations(state.source_observed, scan);
     await writeJsonAtomic(statePath(root), { ...state, checked_at: at.toISOString(), source_cursor: scan.next_cursor,
-      source_observed: observed.observed, source_pending: Boolean(state.source_pending || observed.changed) });
+      source_observed: observed.observed, source_pending: Boolean(state.source_pending || observed.changed),
+      source_changed_names: [...new Set([...(state.source_changed_names ?? []), ...observed.names])] });
     return { status: "checked", ...scan, review_due: Boolean(state.source_pending || observed.changed) };
   });
+}
+
+/**
+ * La vuelta de la revisión sobre toda la memoria (MEM4, 1.4.0): cuántas entradas
+ * ha recorrido el cursor desde que empezó la vuelta, cuántas pasadas faltan con
+ * el tope de entradas por pasada y cuándo se completó la anterior.
+ */
+function roundCoverage(previous, candidates, at) {
+  const total = candidates.entries_total;
+  let examined = (previous?.examined ?? 0) + candidates.advanced;
+  let completedAt = previous?.completed_at ?? null;
+  let started = previous?.started_at ?? at.toISOString();
+  if (total && examined >= total) { completedAt = at.toISOString(); examined -= total; started = at.toISOString(); }
+  return { examined: Math.min(examined, total), total, started_at: started, last_completed_at: completedAt,
+    passes_left: total ? Math.ceil((total - Math.min(examined, total)) / candidates.max_entries) : 0 };
 }
 
 /** Prepara una sola revisión y conserva los originales fuera de la memoria activa. */
@@ -160,14 +177,18 @@ export async function prepareMemoryReview({ project = ".", now = () => new Date(
     const pending = await pendingMemoryReview(root);
     if (pending) return pending;
     const started = Date.now();
-    const entries = await readMemory(root);
-    const listed = await memoryEntries(root);
+    const entries = await memoryEntries(root);
     if (new Set(entries.map((entry) => entry.name)).size !== entries.length) {
       throw new Error("MEMORY-REVIEW-AMBIGUOUS: dos ficheros tienen el mismo nombre de memoria");
     }
     const previous = await readOptional(statePath(root));
     const scan = await scanChangedMemorySources(root, entries, { cursor: previous?.source_cursor ?? 0 });
-    const candidates = memoryReviewCandidates(entries, { cursor: previous?.candidate_cursor ?? 0, pairCursor: previous?.pair_cursor ?? 0 });
+    const observed = sourceObservations(previous?.source_observed, scan);
+    // Una entrada con una fuente cambiada se vuelve a juzgar con sus vecinas hasta que una revisión termine.
+    const sourcesChanged = [...new Set([...(previous?.source_changed_names ?? []), ...observed.names])];
+    const candidates = await withMemoryNeighbors(root, (neighbors) => memoryReviewCandidates(entries, { neighbors, sourcesChanged,
+      cursor: previous?.candidate_cursor ?? 0, since: previous?.candidates_since ?? null, judged: previous?.judged ?? {} }));
+    const round = roundCoverage(previous?.round, candidates, now());
     const byName = new Map(entries.map((entry) => [entry.name, entry]));
     const originalsByName = new Map();
     const selectedPairs = [];
@@ -188,10 +209,10 @@ export async function prepareMemoryReview({ project = ".", now = () => new Date(
         if (containsSensitiveMaterial(text) || entry.sources.some((source) => source.path.replaceAll("\\", "/").split("/").some((segment) => SENSITIVE_NAMES.test(segment)))) {
           skipReason = "sensitive"; break;
         }
-        if (raw.length > 24_000 || sha256(parseMemoryEntry(text, entry.file)) !== sha256(entry)) {
+        if (raw.length > 24_000 || sha256(raw) !== entry.sha256) {
           throw new Error(`MEMORY-REVIEW-CHANGED: ${entry.file} cambió al preparar la revisión`);
         }
-        additions.push({ ...entry, text, sha256: sha256(raw), bytes: raw.length });
+        additions.push({ ...parseMemoryEntry(text, entry.file), text, sha256: sha256(raw), bytes: raw.length });
       }
       const bytes = additions.reduce((sum, entry) => sum + (entry?.bytes ?? 0), 0);
       if (!skipReason && selectedBytes + bytes > 120_000) skipReason = "budget";
@@ -204,18 +225,18 @@ export async function prepareMemoryReview({ project = ".", now = () => new Date(
     const completed = selectedPairs.length === 0;
     const indexBefore = await measureMemoryIndex(root);
     const review = { id, status: completed ? "completed" : "awaiting_review", started_at: now().toISOString(),
-      fingerprint: memoryReviewFingerprint(listed), entries_total: entries.length, candidates: selectedPairs,
-      coverage: { entries_examined: candidates.entries_examined, truncated: candidates.truncated || skippedPairs > 0, skipped_pairs: skippedPairs, skipped_reasons: skippedReasons,
+      fingerprint: memoryReviewFingerprint(entries), entries_total: entries.length, candidates: selectedPairs,
+      coverage: { entries_examined: candidates.entries_examined, entries_changed: candidates.entries_changed, round,
+        truncated: candidates.truncated || skippedPairs > 0, skipped_pairs: skippedPairs, skipped_reasons: skippedReasons,
         candidate_bytes: selectedBytes, sources: scan }, originals,
       index_before: indexBefore, index_budget_before: indexBudget(entries), index_after: completed ? indexBefore : null,
       usage: { processing_ms: Date.now() - started, elapsed_ms: Date.now() - started, tokens: null, cost: null },
-      ...(completed ? { completed_at: now().toISOString(), fingerprint_after: memoryReviewFingerprint(listed), merges: [], doubts: [] } : {}) };
+      ...(completed ? { completed_at: now().toISOString(), fingerprint_after: memoryReviewFingerprint(entries), merges: [], doubts: [] } : {}) };
     if (completed) review.summary = reviewSummary(review);
     await writeJsonAtomic(reviewPath(root, id), review);
-    const observed = sourceObservations(previous?.source_observed, scan);
     await writeJsonAtomic(statePath(root), { ...(previous ?? {}), pending: completed ? null : id, source_cursor: scan.next_cursor,
-      checked_at: review.started_at, source_observed: observed.observed, source_pending: completed ? false : Boolean(previous?.source_pending || observed.changed),
-      candidate_cursor: candidates.next_cursor, pair_cursor: candidates.next_pair_cursor, history: [id, ...(previous?.history ?? [])].slice(0, 100),
+      checked_at: review.started_at, source_observed: observed.observed, source_pending: completed ? false : Boolean(previous?.source_pending || observed.changed), source_changed_names: completed ? [] : sourcesChanged,
+      candidate_cursor: candidates.next_cursor, candidates_since: new Date(started).toISOString(), round, history: [id, ...(previous?.history ?? [])].slice(0, 100),
       ...(completed ? { reviewed_at: review.completed_at, fingerprint: review.fingerprint, last_review: id } : {}) });
     return review;
   });
@@ -341,8 +362,13 @@ export async function finishMemoryReview({ project = ".", response, now = () => 
     result.summary = reviewSummary(result);
     await writeJsonAtomic(reviewPath(root, review.id), result);
     const state = await readOptional(statePath(root));
-    await writeJsonAtomic(statePath(root), { ...state, pending: null, source_pending: false, reviewed_at: result.completed_at,
-      fingerprint: memoryReviewFingerprint(entries), last_review: review.id });
+    const merged = new Set(merges.flatMap((merge) => merge.names));
+    const hashes = new Map(review.originals.map((original) => [original.name, original.sha256]));
+    const judged = judgments.filter((judgment) => !judgment.names.some((name) => merged.has(name)))
+      .map((judgment) => { const names = [...judgment.names].sort((a, b) => a.localeCompare(b)); return { names, sha256: names.map((name) => hashes.get(name)) }; });
+    const { pair_cursor: _retired, ...kept } = state ?? {};
+    await writeJsonAtomic(statePath(root), { ...kept, pending: null, source_pending: false, source_changed_names: [], reviewed_at: result.completed_at,
+      fingerprint: memoryReviewFingerprint(entries), last_review: review.id, judged: rememberJudged(state?.judged, judged) });
     return publicReview(result);
   });
 }

@@ -21,6 +21,19 @@ import { harnessPaths } from "#core/paths";
 const INDEX_VERSION = 1;
 const K1 = 1.2;
 const B = 0.75;
+/** Cuántos términos de una entrada, en su orden, buscan sus vecinas: lo que dice su nombre y su descripción y el principio del cuerpo. */
+const SIMILAR_TERMS = 64;
+/** Un término que dice más de esta parte de la colección no distingue vecinas y es el más caro de puntuar. */
+const SIMILAR_MAX_SHARE = 0.2;
+/** En una colección pequeña ningún término es caro: sólo se salta uno que dicen más de estas entradas. */
+const SIMILAR_MIN_SKIPPED = 50;
+/**
+ * En una colección pequeña, un término que dicen dos de dos entradas no es
+ * común: la rareza del parecido se calcula como si hubiera al menos estas.
+ */
+const SIMILAR_MIN_DOCUMENTS = 100;
+/** Cuántos ficheros del índice guarda en memoria una caché de lectura: los más antiguos salen primero. */
+const CACHE_SHARDS = 1024;
 
 const STOPWORDS = new Set(("a al algo como con de del el en es esa ese eso esta este esto la las lo los mas o para pero por que se sin "
   + "su sus un una uno y ya and are as at be by for from in is it of on or that the this to with").split(" "));
@@ -71,14 +84,28 @@ export function searchIndex({ collection, fields, display, facets }) {
     return { terms: weights, length, display: display(document), ...facets(document) };
   }
 
-  /** Carga perezosa de ficheros de un lado, con lo modificado para guardarlo al final. */
-  function shardSet(root, prefix, shards) {
+  /**
+   * Carga perezosa de ficheros de un lado, con lo modificado para guardarlo al
+   * final. Una lectura puede compartir `cache` (de `readCache`) entre consultas.
+   */
+  function shardSet(root, prefix, shards, cache = null) {
     const loaded = new Map();
     const dirty = new Set();
     return {
       async get(key) {
         const shard = shardOf(key, shards);
-        if (!loaded.has(shard)) loaded.set(shard, (await readOptional(join(directory(root), shardName(prefix, shard)))) ?? {});
+        if (!loaded.has(shard)) {
+          const name = shardName(prefix, shard);
+          let data = cache?.shards.get(name);
+          if (!data) {
+            data = (await readOptional(join(directory(root), name))) ?? {};
+            if (cache) {
+              if (cache.shards.size >= CACHE_SHARDS) cache.shards.delete(cache.shards.keys().next().value);
+              cache.shards.set(name, data);
+            }
+          }
+          loaded.set(shard, data);
+        }
         return { shard, data: loaded.get(shard) };
       },
       touch(shard) { dirty.add(shard); },
@@ -158,44 +185,93 @@ export function searchIndex({ collection, fields, display, facets }) {
   }
 
   /**
-   * Las entradas que mejor responden a `query`, de mayor a menor puntuación,
-   * con `filter` (`{ topic, type }`) y, de todas las que coinciden sin filtrar
-   * por tema, cuántas hay de cada tema.
+   * Puntuación BM25 de cada entrada que dice alguno de `terms`, con cuántos
+   * coinciden; `type` filtra y `maxShare` salta los términos que dice más de esa
+   * parte de la colección (y de `SIMILAR_MIN_SKIPPED` entradas). `minDocuments`
+   * calcula la rareza de cada término como si la colección tuviera al menos esas.
    */
-  async function search(root, query, { topic = null, type = null, max = 10 } = {}) {
-    const current = await meta(root);
-    if (!current) throw Object.assign(new Error(`SEARCH-INDEX-MISSING: falta el índice de ${collection}`), { code: "SEARCH-INDEX-MISSING" });
-    const terms = [...new Set(searchTerms(query))];
-    const postings = shardSet(root, "t", current.shards);
+  async function score(root, current, terms, { type = null, cache = null, maxShare = 1, minDocuments = 0 } = {}) {
+    const postings = shardSet(root, "t", current.shards, cache);
     const average = current.documents ? current.total_length / current.documents : 1;
     const scores = new Map();
     for (const term of terms) {
       const { data } = await postings.get(term);
       const list = data[term];
       if (!list) continue;
+      if (maxShare < 1 && Object.keys(list).length > Math.max(SIMILAR_MIN_SKIPPED, current.documents * maxShare)) continue;
       const matches = Object.entries(list);
-      const idf = Math.log(1 + (current.documents - matches.length + 0.5) / (matches.length + 0.5));
+      const idf = Math.log(1 + (Math.max(current.documents, minDocuments) - matches.length + 0.5) / (matches.length + 0.5));
       for (const [file, [weight, length, docTopic, docType]] of matches) {
         if (type && docType !== type) continue;
-        const score = idf * (weight * (K1 + 1)) / (weight + K1 * (1 - B + B * length / average));
+        const value = idf * (weight * (K1 + 1)) / (weight + K1 * (1 - B + B * length / average));
         const entry = scores.get(file) ?? { file, score: 0, matched: 0, topic: docTopic, type: docType };
-        entry.score += score; entry.matched += 1;
+        entry.score += value; entry.matched += 1;
         scores.set(file, entry);
       }
     }
-    const all = [...scores.values()];
+    return scores;
+  }
+
+  async function required(root) {
+    const current = await meta(root);
+    if (!current) throw Object.assign(new Error(`SEARCH-INDEX-MISSING: falta el índice de ${collection}`), { code: "SEARCH-INDEX-MISSING" });
+    return current;
+  }
+
+  async function shown(root, current, ranked, cache = null) {
+    const docs = shardSet(root, "d", current.shards, cache);
+    const results = [];
+    for (const entry of ranked) {
+      const { data } = await docs.get(entry.file);
+      if (data[entry.file]) results.push({ entry, display: data[entry.file].display });
+    }
+    return results;
+  }
+
+  /**
+   * Las entradas que mejor responden a `query`, de mayor a menor puntuación,
+   * con `filter` (`{ topic, type }`) y, de todas las que coinciden sin filtrar
+   * por tema, cuántas hay de cada tema.
+   */
+  async function search(root, query, { topic = null, type = null, max = 10 } = {}) {
+    const current = await required(root);
+    const terms = [...new Set(searchTerms(query))];
+    const all = [...(await score(root, current, terms, { type })).values()];
     const topics = {};
     for (const entry of all) topics[entry.topic ?? "general"] = (topics[entry.topic ?? "general"] ?? 0) + 1;
     const ranked = all.filter((entry) => !topic || entry.topic === topic)
       .sort((left, right) => right.matched - left.matched || right.score - left.score || (left.file < right.file ? -1 : 1));
-    const docs = shardSet(root, "d", current.shards);
-    const results = [];
-    for (const entry of ranked.slice(0, max)) {
-      const { data } = await docs.get(entry.file);
-      if (data[entry.file]) results.push({ file: entry.file, score: Number(entry.score.toFixed(4)), ...data[entry.file].display });
-    }
+    const results = (await shown(root, current, ranked.slice(0, max)))
+      .map(({ entry, display }) => ({ file: entry.file, score: Number(entry.score.toFixed(4)), ...display }));
     return { terms, total: ranked.length, topics, results };
   }
+
+  /**
+   * Las vecinas de una entrada ya indexada (MEM4, 1.4.0): las que más se le
+   * parecen, con `similarity` entre 0 y 1, que es su puntuación con los términos
+   * de la entrada (los primeros `SIMILAR_TERMS`: nombre, descripción, tema,
+   * rutas y el principio del cuerpo, sin los que dice más de
+   * `SIMILAR_MAX_SHARE` de la colección) dividida por la de la propia entrada.
+   * Un parecido no demuestra que digan lo mismo.
+   */
+  async function similar(root, file, { max = 5, min = 0, cache = null } = {}) {
+    const current = cache?.meta ?? await required(root);
+    if (cache) cache.meta = current;
+    const { data } = await shardSet(root, "d", current.shards, cache).get(file);
+    if (!data[file]) return [];
+    const scores = await score(root, current, data[file].terms.slice(0, SIMILAR_TERMS), { cache, maxShare: SIMILAR_MAX_SHARE, minDocuments: SIMILAR_MIN_DOCUMENTS });
+    const own = scores.get(file)?.score ?? 0;
+    if (!own) return [];
+    const ranked = [...scores.values()].filter((entry) => entry.file !== file)
+      .map((entry) => ({ file: entry.file, similarity: Math.min(1, entry.score / own) }))
+      .filter((entry) => entry.similarity >= min)
+      .sort((left, right) => right.similarity - left.similarity || (left.file < right.file ? -1 : 1));
+    return (await shown(root, current, ranked.slice(0, max), cache))
+      .map(({ entry, display }) => ({ file: entry.file, similarity: Number(entry.similarity.toFixed(3)), ...display }));
+  }
+
+  /** Una caché de ficheros para varias consultas seguidas sin escrituras entre ellas (las vecinas de una revisión). */
+  function readCache() { return { meta: null, shards: new Map() }; }
 
   /** Las facetas de todas las entradas, sin leer ningún fichero de la colección: para el mapa de temas. */
   async function facetCounts(root) {
@@ -212,5 +288,5 @@ export function searchIndex({ collection, fields, display, facets }) {
     return counts;
   }
 
-  return { collection, meta, usable, apply, rebuild, search, facetCounts, directoryStamp };
+  return { collection, meta, usable, apply, rebuild, search, similar, readCache, facetCounts, directoryStamp };
 }

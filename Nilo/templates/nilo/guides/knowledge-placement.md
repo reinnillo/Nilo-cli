@@ -18,7 +18,9 @@
 - **Buscar en la memoria:** `nilo memory:search "consulta" [--topic TEMA] [--type TIPO]` encuentra entradas por
   nombre, descripción, tema, rutas citadas y cuerpo, sin mayúsculas ni acentos, y dice cuántas hay de cada tema; si
   no sale lo que buscas, reformula con las palabras del proyecto o filtra por tema. `nilo memory:show NOMBRE` da la
-  entrada entera. Antes de guardar algo, búscalo: si ya hay una entrada que lo dice, actualiza esa.
+  entrada entera. Antes de guardar algo, búscalo: si ya hay una entrada que lo dice, actualiza esa. Al guardar,
+  `memory:add` devuelve en `similar` las entradas más parecidas: si una dice lo mismo, reescribe esa con su nombre
+  y borra la nueva con `memory:remove`; si sólo se parecen, déjalas.
 - **Un comentario junto al código:** úsalo cuando su cercanía ayude a evitar que se rompa una restricción o se
   pierda una referencia útil que no sea evidente. Que sea breve y mantenlo al cambiar el código; evita separadores,
   narraciones de cambios y comentarios que sólo repiten lo que ya se lee. No borres en masa los que aportan contexto.
@@ -40,8 +42,11 @@
 
 Cuando no hay trabajo activo, `next` propone una revisión inicial y después como máximo una diaria; si cambia la
 memoria puede proponer otra tras una hora. La autonomía instalada puede continuarla sin units abiertas. También puedes
-lanzarla con `nilo memory:review`: prepara hasta 200 entradas y 40 pares candidatos; comprueba hasta 100 fuentes y
-4 MB por pasada, e informa la cobertura. La comprobación de fuentes sin agente se hace como máximo una vez por hora
+lanzarla con `nilo memory:review`: compara cada entrada con sus vecinas más parecidas de toda la memoria, primero las
+que cambiaron o cuyas fuentes cambiaron y después las demás por turno, hasta 200 entradas y 40 pares por pasada;
+`coverage.round` dice cuántas lleva la vuelta y cuántas pasadas faltan para cubrirla entera. Un par ya juzgado no
+vuelve mientras ninguna de las dos ni sus fuentes cambien. Comprueba hasta 100 fuentes y 4 MB por pasada, e informa
+la cobertura. La comprobación de fuentes sin agente se hace como máximo una vez por hora
 con `nilo memory:review:check`. Para el juicio se entregan como máximo 120 KB de originales y 24 KB por entrada;
 los pares que no caben se informan sin truncar. También se omiten pares con secretos reconocibles o fuentes de
 credenciales, y se informa el motivo sin copiar su contenido. Que dos entradas se parezcan no demuestra equivalencia.
