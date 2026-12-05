@@ -25,6 +25,7 @@ import { externalNeedProblems } from "#agents/external-capabilities";
 import { plannedWeight } from "#quality/structure";
 import { listExplorationFindings } from "#knowledge/findings-ledger";
 import { contractFor, describePlacement, listArchitectureContracts, placementOf, protectedHits, protectedWriter } from "#quality/architecture";
+import { NOTE_ID, assertNotesLinkable } from "#knowledge/notes";
 
 /**
  * Detecta y agrega señales de sobredimensión a la revisión de una unit.
@@ -326,7 +327,7 @@ export function validateWorkItem(value) {
   const item = assertObject(value, "work-item");
   if (item.schema_version !== UNIT_SCHEMA_VERSION) {
     // Una unit anterior la convierte upgrade, viva o archivada: no se lee de dos formas.
-    throw new Error(/^1\.[0-5]\.0$/.test(item.schema_version)
+    throw new Error(/^1\.[0-6]\.0$/.test(item.schema_version)
       ? `WORK-ITEM-SCHEMA-OUTDATED: ${item.id ?? "work-item"} está en el schema ${item.schema_version}, anterior al vigente; nilo upgrade --apply la lleva a ${UNIT_SCHEMA_VERSION}`
       : `work-item.schema_version desconocido: ${item.schema_version}`);
   }
@@ -366,6 +367,12 @@ export function validateWorkItem(value) {
   if (item.needs_external !== undefined && item.needs_external !== null) {
     const problems = externalNeedProblems(item.needs_external);
     if (problems.length) throw new Error(`work-item.needs_external: ${problems.join("; ")}`);
+  }
+  // Las notas que resuelve (NT2, 1.4.0): que existan y sigan abiertas lo comprueba quien escribe (`assertNotesLinkable`).
+  if (item.notes !== undefined) {
+    if (!Array.isArray(item.notes)) throw new Error("work-item.notes debe ser una lista de números de nota (N-NNN)");
+    for (const note of item.notes) assertString(note, "work-item.notes", { pattern: NOTE_ID });
+    if (new Set(item.notes).size !== item.notes.length) throw new Error("work-item.notes repite una nota");
   }
   if (item.structure_decision !== undefined) {
     const decision = assertObject(item.structure_decision, "work-item.structure_decision");
@@ -424,7 +431,7 @@ export function validateWorkItem(value) {
 }
 
 export async function addWorkItem({ project = ".", id, goal, risk, readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
-  initiativePurpose, initiativeRelease, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile, needsExternal = null, structureDecision = null,
+  initiativePurpose, initiativeRelease, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile, needsExternal = null, structureDecision = null, notes = [],
   phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false,
   agentId, claimId, delegationId, planningContext, sessionId }) {
   const root = await resolveProject(project);
@@ -435,7 +442,7 @@ export async function addWorkItem({ project = ".", id, goal, risk, readSet = [],
   const authority = await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, sessionId, touches: [initiativeId],
     adds: initiativeId });
   return createWorkItem(root, { id, goal, risk, readSet, writeSet, acceptance, tests, initiativeId, initiativePurpose, initiativeRelease, securityMode, securityPhase,
-    securitySurfaces, rollback, safeTest, assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile, needsExternal, structureDecision, phase, phaseTitle,
+    securitySurfaces, rollback, safeTest, assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile, needsExternal, structureDecision, notes, phase, phaseTitle,
     phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun,
     createdBy: creatorOf(planningActor(authority)) });
 }
@@ -446,7 +453,7 @@ export async function addWorkItem({ project = ".", id, goal, risk, readSet = [],
  * orchestrator.
  */
 async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
-  initiativePurpose, initiativeRelease, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile, needsExternal = null, structureDecision = null,
+  initiativePurpose, initiativeRelease, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile, needsExternal = null, structureDecision = null, notes = [],
   phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false, createdBy }) {
   const paths = harnessPaths(root);
   // 7.0.0: la referencia de la unit la asigna Nilo (`<initiative>/U-000`). Un id
@@ -470,7 +477,7 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
   // comprueba antes de validar nada más, también en --dry-run.
   await assertInitiativeAvailable(root, initiativeId);
   const input = { goal, risk, readSet, writeSet, acceptance, tests, securityMode, securityPhase, securitySurfaces, rollback, safeTest,
-    assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile, needsExternal, structureDecision, createdBy };
+    assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile, needsExternal, structureDecision, notes, createdBy };
   // La fase decide qué trabajo admite: se le pasa lo que la unit declara.
   const shape = { goal, kind: kind ?? "general", assigned_role: assignedRole ?? (kind === "code" ? DEFAULT_CODE_ROLE : null), deliverable,
     write_set: normalizePaths(writeSet, "write_set") };
@@ -564,7 +571,7 @@ export function testsWithoutChange(item, initiativeId, locations) {
 
 export async function reviewNewWorkItem(root, { goal, risk: declaredRisk, readSet = [], writeSet = [], acceptance = [], tests = [],
   securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [],
-  kind, codeUnit, deliverable = null, executionProfile, needsExternal = null, structureDecision = null, createdBy = null }, ref) {
+  kind, codeUnit, deliverable = null, executionProfile, needsExternal = null, structureDecision = null, notes = [], createdBy = null }, ref) {
   // Sin riesgo declarado, el que exige su alcance (E2, 20.1.0).
   const risk = declaredRisk ?? undeclaredRisk(normalizePaths(writeSet, "write_set"));
   // Una unit de código nace con su perfil: lo observable se deriva del
@@ -609,6 +616,7 @@ export async function reviewNewWorkItem(root, { goal, risk: declaredRisk, readSe
       depends_on: [...new Set(dependsOn)].sort(),
       ...(needsExternal === null || needsExternal === undefined ? {} : { needs_external: needsExternal }),
       ...(decided ? { structure_decision: decided } : {}),
+      ...(Array.isArray(notes) && notes.length ? { notes: [...new Set(notes)].sort() } : notes === undefined || Array.isArray(notes) ? {} : { notes }),
       security: risk === "l5" ? {
         level: "L5",
         mode: securityMode,
@@ -629,6 +637,7 @@ export async function reviewNewWorkItem(root, { goal, risk: declaredRisk, readSe
   const item = build(ref);
   await validateExternalContractsForUnit({ project: root, unit: item.code_unit });
   await validatePathScope(root, item, { writing: true });
+  await assertNotesLinkable(root, item.notes ?? []);
   // Una unit mal definida arrastra su defecto a todo lo que viene despues: el
   // auditor ejecuta su aceptacion y el gate de auditoria lee su riesgo.
   const definition = reviewDefinition(item, { created: planned.created });
@@ -659,7 +668,7 @@ const FLAT_DECLARATIONS = Object.entries(NODE_DECLARATIONS).flatMap(([level, fie
 const RETIRED_PLACEMENT_KEYS = Object.freeze(["session", "session_title", "session_goal"]);
 const PLACEMENT_KEYS = ["initiative", "phase", "phase_title", "block", "block_title", ...FLAT_DECLARATIONS.map(([key]) => key), ...RETIRED_PLACEMENT_KEYS];
 const SPEC_KEYS = new Set(["id", "goal", "kind", "risk", "deliverable", "placement", ...PLACEMENT_KEYS, "execution_profile", "code_unit", "depends_on",
-  "read_set", "write_set", "acceptance", "tests", "assigned_role", "security", "needs_external", "structure_decision"]);
+  "read_set", "write_set", "acceptance", "tests", "assigned_role", "security", "needs_external", "structure_decision", "notes"]);
 const DECLARATION_EXAMPLES = Object.freeze({ kind: '"desarrollo"', deliverable: '"El helper de rutas normalizado y probado"',
   exit_criteria: '"La suite del helper pasa en verde"', goal: '"Normalizar las rutas del helper"', scope: '["src/paths.mjs"]' });
 const EXAMPLES = Object.freeze({
@@ -668,7 +677,7 @@ const EXAMPLES = Object.freeze({
   phase: '"P-000" (una fase que ya existe) o {"title":"Implementación","kind":"desarrollo","deliverable":"...","exit_criteria":"..."} (una nueva)',
   block: '"B-000" (un bloque que ya existe) o {"title":"Normalizar","scope":["src/paths.mjs"]} (uno nuevo; "audit":"block" lo audita entero)', title: '"Normalización de rutas"',
   execution_profile: '{"deterministic":true,"ambiguity":"low","architecture_dependency":false,"justification":"Cambio acotado con aceptación por comando"}',
-  depends_on: '["normalizacion-rutas/U-000"]', code_unit: '{"title":"...","scope":{...},"acceptance":{"checks":[...],"test_command":"npm test"}, ...} o "ruta/a/code-unit.json"',
+  depends_on: '["normalizacion-rutas/U-000"]', notes: '["N-001"]', code_unit: '{"title":"...","scope":{...},"acceptance":{"checks":[...],"test_command":"npm test"}, ...} o "ruta/a/code-unit.json"',
 });
 
 /** Una referencia válida de la initiative para revisar la unit antes de que Nilo le asigne la suya. */
@@ -768,6 +777,9 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
   if (spec.needs_external !== undefined && spec.needs_external !== null) {
     for (const problem of externalNeedProblems(spec.needs_external)) fail("needs_external", problem);
   }
+  if (spec.notes !== undefined && (!Array.isArray(spec.notes) || spec.notes.some((note) => typeof note !== "string" || !NOTE_ID.test(note)))) {
+    fail("notes", "es la lista de las notas que la unit resuelve, por su número");
+  }
   const dependencies = spec.depends_on ?? [];
   if (!Array.isArray(dependencies)) fail("depends_on", "debe ser una lista de ids");
   else {
@@ -841,7 +853,7 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
     readSet: spec.read_set ?? derived.read_set ?? [], writeSet: spec.write_set ?? derived.write_set ?? [],
     acceptance: spec.acceptance ?? derived.acceptance ?? [], tests: spec.tests ?? derived.tests ?? [],
     assignedRole: spec.assigned_role ?? derived.assigned_role ?? null,
-    needsExternal: spec.needs_external ?? null, structureDecision: spec.structure_decision ?? null,
+    needsExternal: spec.needs_external ?? null, structureDecision: spec.structure_decision ?? null, notes: spec.notes ?? [],
     ...(spec.kind === "code" ? { codeUnit: codeUnit ?? spec.code_unit, executionProfile: spec.execution_profile } : {}),
     ...(spec.security ? { securityMode: spec.security.mode, securityPhase: spec.security.phase, securitySurfaces: spec.security.surfaces ?? [],
       rollback: spec.security.rollback ?? null, safeTest: spec.security.safe_test ?? null } : {}) };

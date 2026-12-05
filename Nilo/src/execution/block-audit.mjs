@@ -11,6 +11,7 @@ import { ORCHESTRATOR_ACTOR, requirePlanningAuthority } from "#work/planning-aut
 import { scmFor } from "#core/scm";
 import { deployAfterPass } from "#execution/deploy";
 import { markStaleMemory } from "#knowledge/memory";
+import { notesToCheck } from "#knowledge/notes";
 import { deliveredPaths, uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { mountBlockTree } from "#execution/block-tree";
 import { preexistingCitations } from "#work/block-follow-ups";
@@ -365,7 +366,12 @@ async function recordBlock({ root, state, runs, judge, judged, suite, followUps,
   const shas = [...commits.values()].map((entry) => entry.sha).filter(Boolean);
   const deploy = verdict === "PASS" ? await deployAfterPass(root, state.block, shas) : null;
   // La memoria que cita lo commiteado y ya no dice lo que hay queda obsoleta (M3, 17.0.0).
-  const memoryStale = await markStaleMemory(root, [...commits.values()].filter((entry) => entry.sha).flatMap((entry) => entry.paths), at);
+  const committedPaths = [...commits.values()].filter((entry) => entry.sha).flatMap((entry) => entry.paths);
+  const memoryStale = await markStaleMemory(root, committedPaths, at);
+  // Las notas abiertas que el bloque puede haber resuelto (NT2, 1.4.0): el agente las comprueba; las que citan sus units se resuelven solas.
+  const toCheck = verdict === "PASS" && committedPaths.length
+    ? await notesToCheck(root, { paths: committedPaths, units: units.map((unit) => ({ id: unit, goal: runs.get(unit).item.goal })) })
+    : { notes: [] };
   const recordPath = await appendBlockEntry(root, state.block, { kind: "audit", at, auditor: agentId, model, verdict, culprits, ...(deploy ? { deploy } : {}),
     ...(judge.role === "orchestrator" ? { judged_by: "acceptance", session_id: judge.sessionId } : {}),
     ...(memoryStale.length ? { memory_stale: memoryStale } : {}),
@@ -382,6 +388,7 @@ async function recordBlock({ root, state, runs, judge, judged, suite, followUps,
     findings: recorded.flatMap((entry) => entry.findings), suite: suiteSummary(suite), follow_ups: opened, ...(deploy ? { deploy } : {}),
     ...(omitted.length ? { validations_skipped: omitted } : {}),
     ...(memoryStale.length ? { memory_stale: memoryStale } : {}),
+    ...(toCheck.notes.length ? { notes_to_check: toCheck.notes, notes_hint: toCheck.hint } : {}),
     ...(commits.size ? { commits: Object.fromEntries([...commits].filter(([, entry]) => !entry.behind)
       .map(([unit, entry]) => [unit, entry.sha ? { sha: entry.sha, paths: entry.paths, ...(entry.commits ? { commits: entry.commits } : {}) }
         : { rejected: true, paths: entry.paths }])) } : {}),

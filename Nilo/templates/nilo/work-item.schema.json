@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:nilo:schema:work-item-1.6.0",
+  "$id": "urn:nilo:schema:work-item-1.7.0",
   "title": "Nilo work item",
   "type": "object",
   "additionalProperties": false,
   "required": ["$schema", "schema_version", "id", "goal", "status", "risk", "read_set", "write_set", "acceptance", "tests", "relations", "assigned_role", "depends_on", "security", "created_by", "changes", "created_at", "updated_at"],
   "properties": {
     "$schema": { "const": "../schema/work-item.schema.json" },
-    "schema_version": { "const": "1.6.0" },
+    "schema_version": { "const": "1.7.0" },
     "id": { "type": "string", "pattern": "^(?:(?:(?=[a-zA-Z0-9-]{3,80}(?![a-zA-Z0-9-]))[a-z][a-zA-Z0-9]*(?:-[a-zA-Z0-9]+)*|[A-Z0-9][A-Z0-9._-]{2,79})/U-\\d{3,}|[A-Z0-9][A-Z0-9._-]{2,79})$" },
     "goal": { "type": "string", "minLength": 12 },
     "status": { "enum": ["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "BLOCKED", "DONE", "REMOVED"] },
@@ -56,6 +56,10 @@
     },
     "human_gate": { "type": ["string", "null"], "description": "Heredado de 7.x y de sólo lectura: nadie lo lee ni lo escribe desde 8.0.0; upgrade lo convierte en las units abiertas y lo conserva en las cerradas" },
     "deliverable": { "enum": ["code", "report", null] },
+    "notes": {
+      "description": "Las notas que la unit resuelve (1.4.0): la nota pasa a en trabajo y queda resuelta cuando todas las units que la citan están DONE.",
+      "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^N-[0-9]{3,}$" }
+    },
     "structure_decision": {
       "description": "Por qué no se reorganiza antes el archivo que acumula (hallazgo de estructura abierto) que la unit toca (22.8.0): lo decide y registra la sesión del orchestrator al planificar, sin firma del propietario.",
       "type": "object", "additionalProperties": false, "required": ["decision", "decided_at"],

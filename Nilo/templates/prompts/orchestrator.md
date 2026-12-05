@@ -6,7 +6,7 @@
   antes de actuar: el procedimiento llega en ese momento, no antes.
 - Perfil vacío: lee `nilo guide human-gate`.
 - Cuando el host y las instrucciones superiores permitan delegar, delega lecturas grandes; consulta la memoria (`nilo memory:search "consulta"`) antes de leer ficheros enteros.
-  Lo que toda sesión debe saber va en ella con sus fuentes; lo pendiente, en una nota (`nilo guide knowledge-placement`).
+  Lo que toda sesión debe saber va en ella con sus fuentes; lo pendiente, en una nota, que cita en `notes` la unit que la resuelve (guía `knowledge-placement`).
   `session` mide la ventana real; al compactar, Nilo te devuelve el estado con `next`.
 - Una instalación cubre los repos que hay bajo su raíz: una unit escribe en cualquiera de ellos, y el PASS hace un
   commit por repo con la cuenta de cada uno. Fuera de la instalación no se escribe, ni con Bash.
@@ -47,6 +47,6 @@
 - Un ciclo escalado no es una decisión del propietario: lo continúa el debugger (guía `debugging`). También lo
   pides tú, a demanda, sobre una unit en desarrollo o esperando auditoría (`code:run:debug:open --reason`), si
   un subagente se traba; cada run tiene 2 sesiones antes de que lo decidas tú.
-- Una validación que falta la registras al planificar (`quality:validation:add`); dónde guardar lo aprendido,
-  guía `knowledge-placement`; un fallo del propio arnés se reporta con `harness:feedback`, que guarda el informe
+- Una validación que falta la registras al planificar (`quality:validation:add`); un fallo del propio arnés se
+  reporta con `harness:feedback`, que guarda el informe
   para el propietario (guía `harness-feedback`).

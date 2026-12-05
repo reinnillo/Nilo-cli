@@ -4,7 +4,7 @@ import { confinedPath, exists, harnessPaths, resolveProject } from "#core/paths"
 import { sha256, writeTextAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { entryCatalog } from "#knowledge/entry-catalog";
-import { freshIndex, searchIndex, searchTerms } from "#knowledge/search-index";
+import { distinguishingTerms, freshIndex, saysDistinguishing, searchIndex } from "#knowledge/search-index";
 import { SENSITIVE_NAMES, containsSensitiveMaterial } from "#core/untrusted-text";
 import { TOPIC, citeSources, entryTopic, parseFrontmatter, parseSource, quoted, renderSource, sourceHash } from "#knowledge/entry-files";
 
@@ -464,10 +464,6 @@ export async function withMemoryNeighbors(root, use, { max = 5 } = {}) {
 
 /** El presupuesto del recuerdo de cada mensaje y encargo (MEM3, 1.4.0). */
 export const MEMORY_RECALL = Object.freeze({ entries: 5, bytes: 3_000, excerpt: 240, lockMs: 1_000 });
-/** Un término distingue si es raro: su rareza (con al menos 100 entradas, como el parecido) pasa de esto, unas 4 de cada 100. */
-const RECALL_MIN_IDF = 3;
-
-const recallIdf = (documents, frequency) => Math.log(1 + (Math.max(documents, 100) - frequency + 0.5) / (frequency + 0.5));
 const oneLine = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
 
 /**
@@ -499,12 +495,10 @@ export async function recallMemory(root, { text = "", cited = null, exclude = {}
       };
       if (cited) for (const record of records) if (record.sources.some((source) => cited(source.path))) take(record);
       const found = oneLine(text) ? await memorySearch.search(root, text, { max: 20 }) : { results: [], terms: [], frequency: {}, documents: 0 };
-      const rare = found.terms.filter((term) => (found.frequency[term] ?? 0) > 0 && recallIdf(found.documents, found.frequency[term]) >= RECALL_MIN_IDF);
-      const need = rare.length > 3 ? 2 : 1;
+      const distinguishing = distinguishingTerms(found);
       for (const result of found.results) {
-        const said = new Set(searchTerms(`${result.name.replaceAll("-", " ")} ${result.description}`));
         const record = byFile.get(result.file);
-        if (record && rare.filter((term) => said.has(term)).length >= need) take(record);
+        if (record && saysDistinguishing(`${result.name.replaceAll("-", " ")} ${result.description}`, distinguishing)) take(record);
       }
       const entries = [];
       let bytes = 0;

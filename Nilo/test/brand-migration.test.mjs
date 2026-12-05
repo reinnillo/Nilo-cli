@@ -70,7 +70,7 @@ test("los IDs de schemas usan URN Nilo y conservan cada nombre y version", async
     "finding.schema.json": "finding-1.4.0",
     "initiative-plan.schema.json": "initiative-plan-1.0.0",
     "role-catalog.schema.json": "role-catalog-2.0.0",
-    "work-item.schema.json": "work-item-1.6.0",
+    "work-item.schema.json": "work-item-1.7.0",
     "work-plan.schema.json": "work-plan-3.0.0",
   };
   const schemaFiles = (await readdir(schemaDir)).filter((name) => name.endsWith(".schema.json")).sort();

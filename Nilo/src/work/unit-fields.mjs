@@ -15,11 +15,17 @@
  * `depends_on` admitía una petición a otro servicio (`request:<servicio>/REQ-…`);
  * las peticiones salen en 16.0.0 (U4) y `upgrade` quita las que quedaron. 1.6.0
  * (21.3.0, W1): `needs_external`, opcional; `upgrade` sólo cambia la versión.
+ * 1.7.0 (1.4.0, NT2): `notes`, las notas que la unit resuelve, opcional; `upgrade`
+ * sólo cambia la versión.
  */
-export const UNIT_SCHEMA_VERSION = "1.6.0";
+export const UNIT_SCHEMA_VERSION = "1.7.0";
 
-/** La versión anterior, la única que `upgrade` convierte a la vigente. */
-export const PREVIOUS_UNIT_SCHEMA_VERSION = "1.5.0";
+/**
+ * Las versiones anteriores que `upgrade` convierte a la vigente: las que puede
+ * tener un proyecto desde `UPGRADE_FROM` (11.0.0). Cada una sólo se diferencia
+ * por campos opcionales (y 1.5.0 por las peticiones, que se quitan aparte).
+ */
+export const PREVIOUS_UNIT_SCHEMA_VERSIONS = Object.freeze(["1.5.0", "1.6.0"]);
 
 /** Las clases de campo, con quién los cambia. */
 export const FIELD_CLASSES = Object.freeze({
@@ -62,6 +68,8 @@ export const UNIT_FIELDS = Object.freeze({
   needs_external: field("planning"),
   // Por qué no se reorganiza ahora el punto caliente que la unit toca (F2, 22.8.0): lo decide la sesión al planificar.
   structure_decision: field("planning", { kinds: ["code"] }),
+  // Las notas que la unit resuelve (NT2, 1.4.0): su estado se deriva del de las units que las citan.
+  notes: field("planning"),
   status: field("runtime"),
   updated_at: field("runtime"),
   relations: field("runtime"),

@@ -32,7 +32,8 @@
   "consulta"` (las abiertas, o `--status todas`), se listan por tema con `nilo note:list` y se leen con `nilo note:show`.
   Cuando lo que dice ya está hecho, ciérrala con su prueba (`note:close N-NNN --resolved --evidence TEXTO [--path
   RUTA]`) o con su motivo (`--discarded --reason TEXTO`); `note:reopen` la reabre. Una nota no se convierte sola en
-  trabajo: la initiative la pide el propietario. El gate te deniega Edit y Write en `.Nilo/notes/`.
+  trabajo: la initiative la pide el propietario. Una unit que la resuelve la cita en `notes`: queda en trabajo y se
+  resuelve cuando la unit llega a `DONE` (guía `planning`). El gate te deniega Edit y Write en `.Nilo/notes/`.
 - **Un comentario junto al código:** úsalo cuando su cercanía ayude a evitar que se rompa una restricción o se
   pierda una referencia útil que no sea evidente. Que sea breve y mantenlo al cambiar el código; evita separadores,
   narraciones de cambios y comentarios que sólo repiten lo que ya se lee. No borres en masa los que aportan contexto.

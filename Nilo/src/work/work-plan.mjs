@@ -14,6 +14,7 @@ import { HUMAN_GATE_FILE } from "#work/human-gate";
 import { isClosed, isOpenStatus, treeStatus } from "#work/unit-states";
 import { unitFile } from "#work/unit-ref";
 import { detectCycles } from "#work/dependency-graph";
+import { archivedNoteLinks } from "#work/note-links";
 import { assertStoreIntegrity, driftRemedy, storeDrift } from "#work/store-journal";
 import { compareInitiatives, isPriority, PRIORITY_RANGE } from "#work/priority";
 import { assertAttended } from "#autonomy/machine";
@@ -93,10 +94,10 @@ async function hierarchyRows(paths, items, trees = null) {
   return rows(await loadManifestPlan(paths, items, trees));
 }
 
-/** El estado de cada unit archivada (`DONE` o `REMOVED`), por id: lo que el grafo necesita del historial. */
-export async function archivedStatuses(paths) {
-  const history = join(paths.work, "history"); const statuses = new Map();
-  if (!(await exists(history))) return statuses;
+/** Las units archivadas (`DONE` o `REMOVED`): su id, su estado y las notas que citan. */
+async function archivedUnits(paths) {
+  const history = join(paths.work, "history"); const archived = [];
+  if (!(await exists(history))) return archived;
   for (const initiative of await readdir(history, { withFileTypes: true })) {
     if (!initiative.isDirectory() || initiative.name === "events") continue;
     const units = join(history, initiative.name, "units");
@@ -104,12 +105,19 @@ export async function archivedStatuses(paths) {
     for (const name of (await readdir(units)).filter((entry) => entry.endsWith(".json"))) {
       try {
         const item = JSON.parse(await readFile(join(units, name), "utf8"));
-        if (UNIT_REF.test(item?.id ?? "") && isClosed(item.status)) statuses.set(item.id, item.status);
+        if (UNIT_REF.test(item?.id ?? "") && isClosed(item.status)) archived.push({ id: item.id, status: item.status, notes: Array.isArray(item.notes) ? item.notes : [] });
       } catch { /* un archivo histórico ilegible no concede una dependencia */ }
     }
   }
-  return statuses;
+  return archived;
 }
+
+/** El estado de cada unit archivada (`DONE` o `REMOVED`), por id: lo que el grafo necesita del historial. */
+export async function archivedStatuses(paths) {
+  return new Map((await archivedUnits(paths)).map((unit) => [unit.id, unit.status]));
+}
+
+
 
 /**
  * Vista derivada del arbol de units: el indice y su snapshot. Ya no se genera
@@ -121,7 +129,8 @@ export async function archivedStatuses(paths) {
  */
 export async function buildInitiativesWorkspace(project = ".", snapshot = null, { trees = null } = {}) {
   const root = await resolveProject(project); const paths = harnessPaths(root); const queue = snapshot ?? await snapshotQueue(root);
-  detectCycles(queue.entries, await archivedStatuses(paths));
+  const archived = await archivedUnits(paths);
+  detectCycles(queue.entries, new Map(archived.map((unit) => [unit.id, unit.status])));
   const planRows = new Map((await hierarchyRows(paths, queue.entries.map((x) => x.item), trees)).map((row) => [row.unit.work_item_id, row]));
   const files = []; const units = [];
   for (const entry of queue.entries) {
@@ -144,6 +153,8 @@ export async function buildInitiativesWorkspace(project = ".", snapshot = null, 
     snapshot: queue.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })),
     ...hierarchyMaps, units: Object.fromEntries(units.map((unit) => [unit.id, unit])),
     orphans: units.filter((unit) => unit.orphan).map((unit) => unit.id),
+    // Las units archivadas que citan cada nota (NT2, 1.4.0); las vivas se leen de sus ficheros (`#work/note-links`).
+    notes: archivedNoteLinks(archived),
     edges: queue.entries.flatMap(({ item }) => [...(item.depends_on ?? []).map((to) => ({ from: item.id, to, type: "DEPENDS_ON" })), ...(item.relations ?? []).map((relation) => ({ from: item.id, to: relation.work_item_id, type: relation.type, direction: relation.direction, finding_id: relation.finding_id }))]) };
   files.push({ path: "index.json", content: Buffer.from(`${JSON.stringify(index, null, 2)}
 `) });

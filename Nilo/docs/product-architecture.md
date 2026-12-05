@@ -665,6 +665,24 @@ busca por número, título, tema, rutas y cuerpo, por defecto las abiertas, y
 búsqueda, el catálogo concilia lo que cambió a mano (`freshIndex`, también en la
 memoria).
 
+Una nota se enlaza con el trabajo desde la unit (desde 1.4.0, esquema de unit
+1.7.0): su campo `notes` lista las que resuelve, y sólo admite notas que existen
+y están abiertas. El estado de la nota no se escribe en ella: se deriva al
+leerla de las units que la citan (`#work/note-links`), que se leen de sus
+ficheros —el índice de trabajo no se regenera cuando una unit cambia de estado—
+y, las archivadas, del índice, que las guarda al archivar. Mientras alguna está
+abierta, la nota está `en trabajo`; cuando todas están `DONE`, por cualquier
+camino, `resuelta`; una retirada no cuenta, así que la nota vuelve a abierta.
+`note:list`, `note:show` y `note:search` dan ese estado, y una resuelta cuenta
+como cerrada. Al planificar, `work:add`, `work:update` y `work:plan:write`
+devuelven `related_notes`: hasta cinco notas abiertas sin trabajo que citan una
+ruta del `write_set` de una unit o cuyo título dice los términos que distinguen
+su objetivo (la regla del recuerdo de la memoria), con su razón. Al cerrar un
+bloque con PASS, en el mismo paso que marca obsoleta la memoria, el veredicto
+devuelve `notes_to_check`: las abiertas que citan una ruta de su commit o hablan
+de lo que hacían sus units, para que el agente las compruebe y las cierre con su
+prueba. Nada se cierra sólo por parecerse.
+
 ## Memoria del proyecto
 
 Hay una sola memoria del proyecto en `.Nilo/memory/`, sin tope (desde 1.4.0).

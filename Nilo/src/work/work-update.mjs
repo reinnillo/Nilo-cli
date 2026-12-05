@@ -19,6 +19,7 @@ import { assertInitiativeTree, locateUnitInTree, normalizePlacement, readInitiat
 import { archivedStatuses, nodeNumber } from "#work/work-plan";
 import { dependencyResolver, detectCycles } from "#work/dependency-graph";
 import { isPartRef } from "#hub/part-state";
+import { assertNotesLinkable } from "#knowledge/notes";
 import { assertNoCrossInitiativeWait } from "#work/initiative-dependencies";
 
 /**
@@ -113,6 +114,12 @@ const RULES = Object.freeze({
   },
   // Lo que la unit necesita de otro proveedor (W1, 21.3.0); null lo quita. Su forma la valida la unit entera.
   needs_external: (value) => ({ needs_external: value }),
+  // Las notas que la unit resuelve (NT2, 1.4.0): la lista nueva sustituye a la vigente; null o [] las quita.
+  notes: (value) => {
+    if (value !== null && !Array.isArray(value)) throw invalid("notes debe ser la lista completa de las notas que la unit resuelve (N-NNN)");
+    const notes = [...new Set(value ?? [])].sort();
+    return { notes: notes.length ? notes : undefined };
+  },
   // Por qué no se reorganiza ahora el punto caliente (F2, 22.8.0); null lo quita.
   structure_decision: (value, item) => ({ structure_decision: normalizeStructureDecision(value, item.kind) }),
   // La forma de work:add --from; null lo quita (un riesgo que deja de ser l5).
@@ -135,6 +142,8 @@ async function updatedUnit(root, item, spec) {
     if (String(error.message).startsWith("WORK-UPDATE-")) throw error;
     throw invalid(error.message);
   }
+  // Una nota que la unit empieza a citar existe y sigue abierta; las que ya citaba se quedan aunque se cerraran.
+  if (patch.notes) await assertNotesLinkable(root, patch.notes.filter((note) => !(item.notes ?? []).includes(note)));
   const fields = Object.keys(patch).filter((name) => differs(item[name], next[name])).sort();
   return { patch, next, fields };
 }

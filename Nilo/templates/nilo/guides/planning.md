@@ -16,6 +16,10 @@ units, al reescribir un árbol y al decidir una escalación.
 - Si la unit necesita algo que tu proveedor no hace (una imagen, leer muchos documentos), decláralo en ella:
   `needs_external { capability, required, purpose }`. Nilo deja el permiso del proveedor que lo tiene en el
   Human-Gate, en el mismo lote, y `next` propone el run antes de delegarla (guía `external-agents`).
+- Si `work:add`, `work:update` o `work:plan:write` devuelven `related_notes`, lee cada nota (`nilo note:show N-NNN`):
+  si la unit la resuelve, cítala en su `notes` (`["N-001"]`) y se cierra sola cuando la unit llega a `DONE`. Al
+  cerrar un bloque, `notes_to_check` son notas que pudo resolver: compruébalas contra el código y ciérralas con
+  `nilo note:close N-NNN --resolved --evidence TEXTO`, o déjalas abiertas.
 
 ## El árbol
 

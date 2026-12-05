@@ -1,12 +1,14 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { writeTextAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { containsSensitiveMaterial } from "#core/untrusted-text";
+import { pathMatchesPattern } from "#execution/code-unit";
+import { noteLinks } from "#work/note-links";
 import { entryCatalog } from "#knowledge/entry-catalog";
 import { TOPIC, citeSources, entryTopic, parseFrontmatter, parseSource, quoted, renderSource } from "#knowledge/entry-files";
-import { freshIndex, searchIndex } from "#knowledge/search-index";
+import { distinguishingTerms, freshIndex, saysDistinguishing, searchIndex } from "#knowledge/search-index";
 
 /**
  * Las notas del proyecto (NT1, 1.4.0): lo que queda para después (una idea, una
@@ -19,13 +21,21 @@ import { freshIndex, searchIndex } from "#knowledge/search-index";
  * Un fichero por nota en `.Nilo/notes/N-NNN-slug.md`, versionado. Sólo lo
  * escribe este módulo (el gate se lo deniega a los agentes), bajo el lock
  * `notes`; el propietario puede editarlas a mano y la siguiente lectura lo ve.
+ *
+ * Una unit cita en `notes` las que resuelve (NT2, 1.4.0). El enlace vive en la
+ * unit y el estado de la nota se deriva al leer, de las units que la citan
+ * (`#work/note-links`): en trabajo mientras alguna sigue abierta, resuelta
+ * cuando todas están `DONE`, y abierta otra vez si se retiran. Nada se escribe
+ * en la nota.
  */
 
 export const NOTES_DIRECTORY = ".Nilo/notes";
 export const NOTE_KINDS = Object.freeze(["idea", "mejora", "error"]);
 export const NOTE_STATUSES = Object.freeze(["abierta", "cerrada", "todas"]);
 export const NOTE_CLOSURES = Object.freeze(["resuelta", "descartada", "duplicada"]);
-const ID = /^N-(\d{3,})$/;
+/** El número de una nota: `N-` y tres cifras o más. */
+export const NOTE_ID = /^N-(\d{3,})$/;
+const ID = NOTE_ID;
 const FILE = /^N-\d{3,}(?:-[a-z0-9-]+)?\.md$/i;
 const OBSERVATIONS = "## Observaciones";
 /** Parecido mínimo para avisar de una nota abierta parecida; con una fuente en común basta la mitad. Como la memoria (MEM4). */
@@ -214,6 +224,22 @@ export async function addNote({ project = ".", title, body, kind = "idea", topic
   });
 }
 
+/**
+ * El estado de una nota con su trabajo: `cerrada` si su fichero lo dice; si no,
+ * de las units que la citan sin contar las retiradas: ninguna, `abierta`;
+ * alguna sin terminar, `en trabajo` (con ellas); todas `DONE`, `resuelta`.
+ */
+function workState(record, links) {
+  if (record.status === "cerrada") return { state: "cerrada" };
+  const live = (links.get(record.id) ?? []).filter((link) => link.status !== "REMOVED");
+  if (!live.length) return { state: "abierta" };
+  const pending = live.filter((link) => link.status !== "DONE").map((link) => link.unit);
+  return pending.length ? { state: "en trabajo", units: pending } : { state: "resuelta", resolved_by: live.map((link) => link.unit) };
+}
+
+/** Lo que una nota es para quien la busca: abierta (también en trabajo) o cerrada (también resuelta por sus units). */
+const settled = (state) => state === "cerrada" || state === "resuelta";
+
 function validStatus(status) {
   if (!NOTE_STATUSES.includes(status)) throw noteError("NOTE-STATUS-INVALID", `--status debe ser ${NOTE_STATUSES.join(", ")}`);
 }
@@ -227,10 +253,16 @@ export async function searchNotes({ project = ".", query, topic = null, kind = n
   validStatus(status);
   const root = await resolveProject(project);
   return withNotesLock(root, async () => {
-    await freshNotesSearch(root);
-    const found = await notesSearch.search(root, query, { topic, type: kind, state: status === "todas" ? null : status, max });
+    const records = await freshNotesSearch(root);
+    const links = await noteLinks(root);
+    const states = new Map(records.map((record) => [record.file, workState(record, links)]));
+    // Abiertas: el índice filtra por el estado del fichero, y salen las resueltas por sus units.
+    // Cerradas: las del fichero y las resueltas, que su fichero aún dice abiertas.
+    const filter = status === "abierta" ? { state: "abierta", include: (file) => !settled(states.get(file)?.state) }
+      : status === "cerrada" ? { include: (file) => settled(states.get(file)?.state) } : {};
+    const found = await notesSearch.search(root, query, { topic, type: kind, ...filter, max });
     const results = found.results.map(({ file, id, title, kind: noteKind, topic: noteTopic, status: noteStatus, score }) => ({ id, title, kind: noteKind, topic: noteTopic, status: noteStatus,
-        file: `${NOTES_DIRECTORY}/${file}`, score }));
+        ...(states.get(file) ?? { state: noteStatus }), file: `${NOTES_DIRECTORY}/${file}`, score }));
     return { query, terms: found.terms, results, topics: found.topics,
       ...(results.length ? {} : { hint: "sin resultados: reformula con otras palabras, filtra por tema o mira --status todas" }) };
   });
@@ -242,15 +274,18 @@ export async function listNotes({ project = ".", topic = null, status = "abierta
   const root = await resolveProject(project);
   return withNotesLock(root, async () => {
     const records = await noteRecords(root);
+    const links = await noteLinks(root);
+    const states = new Map(records.map((record) => [record.file, workState(record, links)]));
     const counts = {};
     for (const record of records) {
       const entry = (counts[record.topic] ??= { abiertas: 0, cerradas: 0 });
-      entry[record.status === "abierta" ? "abiertas" : "cerradas"] += 1;
+      entry[settled(states.get(record.file).state) ? "cerradas" : "abiertas"] += 1;
     }
-    const shown = records.filter((record) => (status === "todas" || record.status === status) && (!topic || record.topic === topic));
+    const wanted = (record) => status === "todas" || (status === "cerrada") === settled(states.get(record.file).state);
+    const shown = records.filter((record) => wanted(record) && (!topic || record.topic === topic));
     const byTopic = {};
     for (const record of shown) (byTopic[record.topic] ??= []).push({ id: record.id, title: record.title, kind: record.kind, status: record.status,
-      created: record.created, file: `${NOTES_DIRECTORY}/${record.file}`, ...(record.closure ? { closed_as: record.closure.as } : {}) });
+      ...states.get(record.file), created: record.created, file: `${NOTES_DIRECTORY}/${record.file}`, ...(record.closure ? { closed_as: record.closure.as } : {}) });
     const seen = new Map();
     for (const record of records) seen.set(record.id, [...(seen.get(record.id) ?? []), record.file]);
     const repeated = [...seen].filter(([id, files]) => id && files.length > 1).map(([id, files]) => ({ id, files: files.map((file) => `${NOTES_DIRECTORY}/${file}`) }));
@@ -265,10 +300,11 @@ export async function showNotes({ project = ".", ids = [] } = {}) {
   const root = await resolveProject(project);
   return withNotesLock(root, async () => {
     const records = await noteRecords(root);
+    const links = await noteLinks(root);
     const notes = [];
     for (const id of [...new Set(ids)]) {
       const note = await readNote(root, findRecord(records, id));
-      notes.push({ ...note, file: `${NOTES_DIRECTORY}/${note.file}`, topic: entryTopic(root, note) });
+      notes.push({ ...note, ...workState(note, links), file: `${NOTES_DIRECTORY}/${note.file}`, topic: entryTopic(root, note) });
     }
     return { notes };
   });
@@ -321,5 +357,104 @@ export async function reopenNote({ project = ".", id, by = "propietario", now = 
       body: withObservation(note.body, `Reabierta; estaba cerrada como ${note.closure.as}${said ? `: ${said}` : ""}`, { at: today(now), origin: by }) };
     await writeNoteFile(root, record.file, reopened);
     return { status: "reopened", note: output(root, reopened) };
+  });
+}
+
+/** Si hay alguna nota: sin ninguna, relacionar no construye el índice. */
+async function hasNotes(root) {
+  const names = await readdir(notesDirectory(root)).catch((error) => { if (error.code === "ENOENT") return []; throw error; });
+  return names.some((name) => FILE.test(name));
+}
+
+/**
+ * Las notas abiertas (sin trabajo que las cite) relacionadas con un trabajo:
+ * primero las que citan una ruta que cumple `touches`, después las que el
+ * índice encuentra para `text` si su título dice sus términos que distinguen
+ * (la regla del recuerdo de la memoria). Cada una con su razón. Parecido no es
+ * resuelto: esto propone, no cierra. Requiere el lock y el índice al día.
+ */
+async function openRelated(root, records, links, { text = "", touches = null, unit = null, max }) {
+  const open = records.filter((record) => workState(record, links).state === "abierta");
+  const found = [];
+  const add = (record, reason) => {
+    if (found.length < max && !found.some((entry) => entry.id === record.id)) found.push({ id: record.id, title: record.title, ...(unit ? { unit } : {}), reason });
+  };
+  if (touches) {
+    for (const record of open) {
+      const cited = record.sources.find((source) => touches(source.path));
+      if (cited) add(record, `cita ${cited.path}`);
+    }
+  }
+  if (text.trim() && found.length < max) {
+    const openFiles = new Set(open.map((record) => record.file));
+    const byFile = new Map(open.map((record) => [record.file, record]));
+    const result = await notesSearch.search(root, text, { state: "abierta", include: (file) => openFiles.has(file), max: 20 });
+    const distinguishing = distinguishingTerms(result);
+    for (const hit of result.results) {
+      const terms = saysDistinguishing(hit.title, distinguishing);
+      if (terms) add(byFile.get(hit.file), `habla de ${terms.join(", ")}`);
+    }
+  }
+  return found;
+}
+
+/** Lo que se pide a quien recibe notas relacionadas con lo que planifica. */
+const RELATED_HINT = "si la unit resuelve una de estas notas, añádela a su campo notes (work:update --from con \"notes\": [\"N-NNN\"]); se cierra sola cuando la unit termina";
+
+/**
+ * Las notas abiertas relacionadas con unas units que se planifican (NT2):
+ * `units` son `{ id, goal, title, write_set, notes }`. Hasta `max`, con su
+ * unit y su razón, sin las que ya cita una unit.
+ */
+export async function relatedNotes(project, units, { max = 5 } = {}) {
+  const root = await resolveProject(project);
+  if (!units.length || !(await hasNotes(root))) return { notes: [] };
+  return withNotesLock(root, async () => {
+    const records = await freshNotesSearch(root);
+    const links = await noteLinks(root);
+    const notes = [];
+    for (const unit of units) {
+      if (notes.length >= max) break;
+      const touches = (path) => (unit.write_set ?? []).some((pattern) => pathMatchesPattern(path, pattern));
+      for (const note of await openRelated(root, records, links, { text: [unit.title, unit.goal].filter(Boolean).join(". "), touches, unit: unit.id, max: max - notes.length })) {
+        if (!notes.some((entry) => entry.id === note.id) && !(unit.notes ?? []).includes(note.id)) notes.push(note);
+      }
+    }
+    return { notes, ...(notes.length ? { hint: RELATED_HINT } : {}) };
+  });
+}
+
+/**
+ * Las notas abiertas que un bloque recién cerrado puede haber resuelto (NT2):
+ * las que citan una ruta de su commit o hablan de lo que hacían sus units. Las
+ * que sus units citan ya se resuelven solas. El agente las comprueba contra el
+ * código y las cierra con su prueba, o las deja.
+ */
+export async function notesToCheck(project, { paths = [], units = [] }, { max = 10 } = {}) {
+  const root = await resolveProject(project);
+  if (!(await hasNotes(root))) return { notes: [] };
+  return withNotesLock(root, async () => {
+    const records = await freshNotesSearch(root);
+    const links = await noteLinks(root);
+    const committed = new Set(paths.map((path) => String(path).replaceAll("\\", "/")));
+    const notes = await openRelated(root, records, links, { text: units.map((unit) => unit.goal).filter(Boolean).join(". "),
+      touches: (path) => committed.has(path), max });
+    return { notes, ...(notes.length ? { hint: "comprueba cada una contra el código: si quedó resuelta, nilo note:close N-NNN --resolved --evidence TEXTO; si no, déjala" } : {}) };
+  });
+}
+
+/**
+ * Que una unit pueda citar estas notas: cada número existe, es de una sola
+ * nota y no está cerrada. Lo usan `work:add` y `work:update` al escribir `notes`.
+ */
+export async function assertNotesLinkable(project, ids = []) {
+  if (!ids.length) return;
+  const root = await resolveProject(project);
+  await withNotesLock(root, async () => {
+    const records = await noteRecords(root);
+    for (const id of ids) {
+      const record = findRecord(records, id);
+      if (record.status === "cerrada") throw noteError("NOTE-CLOSED", `${record.id} está cerrada: una unit sólo cita notas abiertas (nilo note:reopen ${record.id} la reabre)`);
+    }
   });
 }

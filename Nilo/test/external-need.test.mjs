@@ -138,21 +138,24 @@ test("work:add por la CLI devuelve lo que la planificación hizo con la necesida
   assert.equal(printed.external_need.consent.state, "granted");
 });
 
-test("una unit del schema anterior no se lee hasta upgrade, que sólo le cambia la versión", async (t) => {
-  const data = await project(t);
-  const created = await addWorkItemFromSpec({ project: data.root, spec: designSpec(), sessionId: "S-claude" });
-  const path = join(data.root, created.path);
-  const stored = JSON.parse(await readFile(path, "utf8"));
-  const previous = { ...stored, schema_version: "1.5.0" };
-  assert.throws(() => validateWorkItem(previous), /WORK-ITEM-SCHEMA-OUTDATED: .*upgrade --apply la lleva a 1\.6\.0/);
-  await writeFile(path, `${JSON.stringify(previous, null, 2)}\n`, "utf8");
-  const { adoptWorkStore } = await import("#work/store-journal");
-  await adoptWorkStore(data.root);
-  await applyUpgrade({ project: data.root, apply: true });
-  const migrated = JSON.parse(await readFile(path, "utf8"));
-  assert.deepEqual(migrated, { ...stored, schema_version: UNIT_SCHEMA_VERSION });
-  assert.equal((await getWorkItem(data.root, created.id)).item.schema_version, UNIT_SCHEMA_VERSION);
-});
+// Desde UPGRADE_FROM (11.0.0) una unit puede estar en 1.5.0 o 1.6.0; las dos suben a la vigente (1.7.0, NT2).
+for (const version of ["1.5.0", "1.6.0"]) {
+  test(`una unit del schema ${version} no se lee hasta upgrade, que sólo le cambia la versión`, async (t) => {
+    const data = await project(t);
+    const created = await addWorkItemFromSpec({ project: data.root, spec: designSpec(), sessionId: "S-claude" });
+    const path = join(data.root, created.path);
+    const stored = JSON.parse(await readFile(path, "utf8"));
+    const previous = { ...stored, schema_version: version };
+    assert.throws(() => validateWorkItem(previous), (error) => error.message.includes(`WORK-ITEM-SCHEMA-OUTDATED`) && error.message.includes(`la lleva a ${UNIT_SCHEMA_VERSION}`));
+    await writeFile(path, `${JSON.stringify(previous, null, 2)}\n`, "utf8");
+    const { adoptWorkStore } = await import("#work/store-journal");
+    await adoptWorkStore(data.root);
+    await applyUpgrade({ project: data.root, apply: true });
+    const migrated = JSON.parse(await readFile(path, "utf8"));
+    assert.deepEqual(migrated, { ...stored, schema_version: UNIT_SCHEMA_VERSION });
+    assert.equal((await getWorkItem(data.root, created.id)).item.schema_version, UNIT_SCHEMA_VERSION);
+  });
+}
 
 test("external:run --id liga el run a la unit: su initiative, su capacidad, su propósito como tarea y el acceso de la capacidad", async (t) => {
   const data = await project(t);

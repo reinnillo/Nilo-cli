@@ -50,6 +50,28 @@ export function searchTerms(text) {
     .filter((term) => !STOPWORDS.has(term));
 }
 
+/** Un término distingue si su rareza (con al menos 100 entradas, como el parecido) pasa de esto: unas 4 de cada 100. */
+const DISTINGUISHING_IDF = 3;
+
+/**
+ * Los términos de una búsqueda (`search`) que distinguen, y cuántos tiene que
+ * decir el título de un resultado para contar como relacionado: dos si la
+ * consulta tiene más de tres, uno si no (MEM3; las notas lo usan en NT2). Un
+ * término que dice media colección encuentra mucho y no relaciona nada.
+ */
+export function distinguishingTerms(found) {
+  const rare = found.terms.filter((term) => (found.frequency[term] ?? 0) > 0
+    && Math.log(1 + (Math.max(found.documents, SIMILAR_MIN_DOCUMENTS) - found.frequency[term] + 0.5) / (found.frequency[term] + 0.5)) >= DISTINGUISHING_IDF);
+  return { rare, need: rare.length > 3 ? 2 : 1 };
+}
+
+/** Los términos que distinguen que dice `text`, si son los que hacen falta; si no, `null`. */
+export function saysDistinguishing(text, { rare, need }) {
+  const said = new Set(searchTerms(text));
+  const hits = rare.filter((term) => said.has(term));
+  return hits.length >= need ? hits : null;
+}
+
 /** Cuántos ficheros por lado: unas doce entradas por fichero, entre 16 y 4096. */
 export function shardsFor(documents) {
   return Math.min(4096, Math.max(16, 2 ** Math.ceil(Math.log2(Math.max(1, documents) / 12))));
@@ -217,11 +239,11 @@ export function searchIndex({ collection, fields, display, facets }) {
 
   /**
    * Puntuación BM25 de cada entrada que dice alguno de `terms`, con cuántos
-   * coinciden; `type` y `state` filtran (salvo a `keep`) y `maxShare` salta los términos que dice más de esa
+   * coinciden; `type`, `state` e `include(fichero)` filtran (salvo a `keep`) y `maxShare` salta los términos que dice más de esa
    * parte de la colección (y de `SIMILAR_MIN_SKIPPED` entradas). `minDocuments`
    * calcula la rareza de cada término como si la colección tuviera al menos esas.
    */
-  async function score(root, current, terms, { type = null, state = null, keep = null, cache = null, maxShare = 1, minDocuments = 0, frequency = null } = {}) {
+  async function score(root, current, terms, { type = null, state = null, include = null, keep = null, cache = null, maxShare = 1, minDocuments = 0, frequency = null } = {}) {
     const postings = shardSet(root, "t", current.shards, cache);
     const table = await readTable(root, cache);
     const average = current.documents ? current.total_length / current.documents : 1;
@@ -238,7 +260,7 @@ export function searchIndex({ collection, fields, display, facets }) {
         const document = table[list[index]];
         if (!document) continue;
         const [file, length, docTopic, docType, docState] = document;
-        if (file !== keep && ((type && docType !== type) || (state && docState !== state))) continue;
+        if (file !== keep && ((type && docType !== type) || (state && docState !== state) || (include && !include(file)))) continue;
         const weight = list[index + 1];
         const value = idf * (weight * (K1 + 1)) / (weight + K1 * (1 - B + B * length / average));
         const entry = scores.get(file) ?? { file, score: 0, matched: 0, topic: docTopic, type: docType };
@@ -267,15 +289,15 @@ export function searchIndex({ collection, fields, display, facets }) {
 
   /**
    * Las entradas que mejor responden a `query`, de mayor a menor puntuación,
-   * filtradas por `topic`, `type` y `state` y, de todas las que coinciden sin
+   * filtradas por `topic`, `type`, `state` e `include(fichero)` y, de todas las que coinciden sin
    * filtrar por tema, cuántas hay de cada tema; y en cuántas entradas sale cada término
    * de la consulta (`frequency`, de `documents`).
    */
-  async function search(root, query, { topic = null, type = null, state = null, max = 10 } = {}) {
+  async function search(root, query, { topic = null, type = null, state = null, include = null, max = 10 } = {}) {
     const current = await required(root);
     const terms = [...new Set(searchTerms(query))];
     const frequency = {};
-    const all = [...(await score(root, current, terms, { type, state, frequency })).values()];
+    const all = [...(await score(root, current, terms, { type, state, include, frequency })).values()];
     const topics = {};
     for (const entry of all) topics[entry.topic ?? "general"] = (topics[entry.topic ?? "general"] ?? 0) + 1;
     const ranked = all.filter((entry) => !topic || entry.topic === topic)

@@ -45,7 +45,7 @@ import { unitRoleStatus } from "#agents/role-requirements";
 import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
 import { runUpdate } from "#runtime/self-update";
 import { memoryStatus, removeMemory, searchMemory, showMemory, syncMemoryIndex, writeMemory } from "#knowledge/memory";
-import { addNote, closeNote, listNotes, reopenNote, searchNotes, showNotes } from "#knowledge/notes";
+import { addNote, closeNote, listNotes, relatedNotes, reopenNote, searchNotes, showNotes } from "#knowledge/notes";
 import { cancelMemoryReview, checkMemorySources, finishMemoryReview, memoryReviewBrief, memoryReviewHistory, prepareMemoryReview, recoverMemory, restoreMemoryReview, showMemoryReview } from "#knowledge/memory-maintenance";
 import { PROBE_HOST_RETIRED, parseProbeParams, probeCatalog, runProbe } from "#knowledge/probes";
 import { applyExploration, classifyExploration, startExploration, verifyExploration } from "#knowledge/explore";
@@ -1402,6 +1402,16 @@ async function withExternalNeed(options, unit, written) {
   return need ? { ...written, external_need: need } : written;
 }
 
+/**
+ * Lo planificado con las notas abiertas que tienen que ver con sus units (NT2,
+ * 1.4.0): las que citan una ruta de su write_set o hablan de lo mismo, con su
+ * razón, para que el planner las enlace en `notes`. Sin ninguna, tal cual.
+ */
+async function withRelatedNotes(project, items, written) {
+  const related = await relatedNotes(project, items.map((item) => ({ id: item.id, goal: item.goal, write_set: item.write_set ?? [], notes: item.notes ?? [] })));
+  return related.notes.length ? { ...written, related_notes: related.notes, related_notes_hint: related.hint } : written;
+}
+
 async function readProjectJson(project, path, label, { fromRoot = false } = {}) {
   return (await readProjectJsonInput(project, path, label, { fromRoot })).value;
 }
@@ -1781,7 +1791,7 @@ export async function runCli(args) {
     const item = await addWorkItemFromSpec({ project: options.project, spec, source: options.from, codeUnit, dryRun: options.dryRun,
       agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, sessionId: options.sessionId });
     if (!options.dryRun) await generateCurrent(options.project);
-    printJson(options.dryRun ? item : await withExternalNeed(options, item.id, item));
+    printJson(options.dryRun ? item : await withRelatedNotes(options.project, [item], await withExternalNeed(options, item.id, item)));
     return;
   }
 
@@ -1789,7 +1799,7 @@ export async function runCli(args) {
     if (options.codeUnitPath !== undefined) options.codeUnit = await readProjectJson(options.project, options.codeUnitPath, "--code-unit");
     const item = await addWorkItem({ ...options, executionProfile: options.profile });
     await generateCurrent(options.project);
-    printJson(await withExternalNeed(options, item.id, item));
+    printJson(await withRelatedNotes(options.project, [item], await withExternalNeed(options, item.id, item)));
     return;
   }
 
@@ -1823,7 +1833,8 @@ export async function runCli(args) {
     const result = await updateWorkUnit({ project: options.project, id: options.id, spec, reason: options.reason,
       agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, sessionId: options.sessionId });
     await generateCurrent(options.project);
-    printJson(result.change.fields.includes("needs_external") ? await withExternalNeed(options, options.id, result) : result);
+    const withNeed = result.change.fields.includes("needs_external") ? await withExternalNeed(options, options.id, result) : result;
+    printJson(await withRelatedNotes(options.project, [result.item], withNeed));
     return;
   }
 
@@ -1853,7 +1864,12 @@ export async function runCli(args) {
 
   if (command === "work:plan:write") {
     const plan = await readProjectJson(options.project, options.plan, "--plan");
-    printJson(await writeWorkPlan({ ...options, plan }));
+    const written = await writeWorkPlan({ ...options, plan });
+    const root = await resolveProject(options.project);
+    const ids = written.initiatives.flatMap((initiative) => initiative.phases.flatMap((phase) => phase.blocks.flatMap((block) => block.units.map((unit) => unit.work_item_id))));
+    const items = [];
+    for (const id of ids) items.push((await getWorkItem(root, id)).item);
+    printJson(await withRelatedNotes(options.project, items, written));
     return;
   }
 
