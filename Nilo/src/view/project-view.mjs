@@ -202,7 +202,7 @@ export async function projectView(project = ".", { now = new Date() } = {}) {
   const root = await resolveProject(project);
   const [name, next, tree, delegations, registry, audits, gateView, explorationView, deploy, memory, owner, usage] = await Promise.all([
     projectName(root), nextAction({ project: root }), initiativeTrees(root), listDelegations(root), allLiveSubagents(root),
-    auditRecords(root), gate(root), exploration(root), readDeployState(root), memoryStatus({ project: root }), loadOwnerProfile(root),
+    auditRecords(root), gate(root), exploration(root), readDeployState(root), memoryStatus({ project: root, readOnly: true }), loadOwnerProfile(root),
     usageView(root, {}, { now }),
   ]);
   // Un run sin latido se lee cortado (K2; V1, 22.4.1): la vista lo muestra así sin escribirlo.

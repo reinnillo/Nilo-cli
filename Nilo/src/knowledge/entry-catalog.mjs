@@ -69,10 +69,9 @@ export function entryCatalog({ collection, directory, accepts, describe, onChang
 
   const byFile = (left, right) => (left.file < right.file ? -1 : left.file > right.file ? 1 : 0);
 
-  /** Cada guardado sube la generación: quien guarda lo que leyó sin lock comprueba que nadie guardó entre medias. */
-  async function save(root, records, generation, delta) {
-    const current = generation ?? (await stored(root))?.generation ?? 0;
-    await writeJsonAtomic(catalogPath(root), { version: CATALOG_VERSION, collection, generation: current + 1, entries: records });
+  /** Guarda el catálogo y pasa a `onChange` lo que cambió. Requiere el lock de la colección. */
+  async function save(root, records, delta) {
+    await writeJsonAtomic(catalogPath(root), { version: CATALOG_VERSION, collection, entries: records });
     if (delta.updated.length || delta.removed.length) await onChange(root, delta, records);
   }
 
@@ -111,27 +110,18 @@ export function entryCatalog({ collection, directory, accepts, describe, onChang
       }
       if (record) records.push(record);
     }
-    return { records, changed, generation: previous?.generation ?? 0, delta };
+    return { records, changed, delta };
   }
 
   /**
    * Las entradas de la colección, por fichero. Con `persist`, quien llama tiene
-   * el lock de la colección y lo conciliado se guarda; sin él no se escribe nada.
+   * el lock de la colección y lo conciliado se guarda; sin él no se escribe nada:
+   * así leen quienes prometen no escribir (la decisión de `next`, la vista).
    */
   async function read(root, { persist = false, now } = {}) {
-    const { records, changed, generation, delta } = await reconcile(root, { now });
-    if (changed && persist) await save(root, records, generation, delta);
+    const { records, changed, delta } = await reconcile(root, { now });
+    if (changed && persist) await save(root, records, delta);
     return records;
-  }
-
-  /** Lo conciliado sin guardarlo, con la generación de la que partió; para quien lee sin el lock. */
-  const inspect = (root, options) => reconcile(root, options);
-
-  /** Guarda lo que se leyó sin lock si nadie guardó desde entonces. Requiere el lock. */
-  async function saveIf(root, { records, generation, delta }) {
-    if (((await stored(root))?.generation ?? 0) !== generation) return false;
-    await save(root, records, generation, delta);
-    return true;
   }
 
   /** Lo que escribió o borró el escritor de la colección, al día en el catálogo. Requiere el lock. */
@@ -145,7 +135,7 @@ export function entryCatalog({ collection, directory, accepts, describe, onChang
       else { byName.delete(file); delta.removed.push(file); }
     }
     const sorted = [...byName.values()].sort(byFile);
-    await save(root, sorted, null, delta);
+    await save(root, sorted, delta);
     return sorted;
   }
 
@@ -157,10 +147,10 @@ export function entryCatalog({ collection, directory, accepts, describe, onChang
       if (current) documents.push(current);
     }
     const records = documents.map((document) => document.record);
-    await save(root, records, null, { updated: [], removed: [] });
+    await save(root, records, { updated: [], removed: [] });
     await onRebuild(root, documents);
     return records;
   }
 
-  return { collection, path: catalogPath, read, inspect, saveIf, refresh, rebuild };
+  return { collection, path: catalogPath, read, refresh, rebuild };
 }

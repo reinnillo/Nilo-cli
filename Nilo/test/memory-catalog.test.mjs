@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { join, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { resolveProject } from "#core/paths";
+import { exists, resolveProject } from "#core/paths";
 import { markStaleMemory, memoryEntries, memorySnapshot, memoryStatus, readMemory, renderMemoryEntry, syncMemoryIndex, writeMemory } from "#knowledge/memory";
 import { nextAction } from "#work/next";
 
@@ -86,9 +86,10 @@ test("lo que cambia fuera de Nilo se ve en la siguiente lectura, y un catálogo 
   assert.equal((await memoryEntries(root)).length, 20);
   assert.equal(JSON.parse(await readFile(catalogFile(root), "utf8")).entries.length, 20);
 
-  // `next` lee sin lock: también deja el catálogo guardado, y la lectura siguiente ya no abre las entradas.
+  // La decisión de `next` no escribe (V1, 22.4.1): sin catálogo concilia en memoria y no lo guarda; con él no abre las entradas.
   await rm(catalogFile(root));
   await nextAction({ project: root });
-  assert.equal(JSON.parse(await readFile(catalogFile(root), "utf8")).entries.length, 20);
+  assert.equal(await exists(catalogFile(root)), false);
+  await memoryEntries(root);
   assert.deepEqual(await entryReads(root, () => nextAction({ project: root })), []);
 });

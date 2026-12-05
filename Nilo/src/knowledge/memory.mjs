@@ -217,17 +217,9 @@ async function readOutsideLock(root, read) {
  * cambiaron fuera de Nilo. Con `readOnly` no toma el lock ni guarda el catálogo.
  */
 export async function memoryEntries(root, { locked = false, readOnly = false } = {}) {
-  if (readOnly) {
-    const inspection = await readOutsideLock(root, () => memoryCatalog.inspect(root));
-    const { records, changed } = inspection;
-    // Quien lee sin lock no espera a nadie: guarda lo reconciliado sólo si el lock está libre ahora y
-    // nadie guardó el catálogo desde que lo leyó; si no, lo guardará la siguiente lectura.
-    if (changed) {
-      await withLock(harnessPaths(root).locks, "memory", () => memoryCatalog.saveIf(root, inspection), { timeoutMs: 0 })
-        .catch((error) => { if (error.code !== "LOCK-BUSY") throw error; });
-    }
-    return records.sort(byName);
-  }
+  // Quien lee sin escribir (la decisión de `next`, la vista) concilia en memoria y no guarda: lo guardan los
+  // escritores y las lecturas con lock (abrir sesión, lanzar un rol, los comandos de memoria).
+  if (readOnly) return (await readOutsideLock(root, () => memoryCatalog.read(root))).sort(byName);
   if (!locked) return withMemoryLock(root, () => memoryEntries(root, { locked: true }));
   return (await memoryCatalog.read(root, { persist: true })).sort(byName);
 }
@@ -657,9 +649,9 @@ export async function memoryCuration(root, { scanChanged = true, readOnly = fals
  * `changed` son fuentes que cambiaron sin marcar todavía (se editaron fuera del
  * flujo). Las descripciones repetidas son candidatas, no equivalencias; también da el presupuesto.
  */
-export async function memoryStatus({ project = "." } = {}) {
+export async function memoryStatus({ project = ".", readOnly = false } = {}) {
   const root = await resolveProject(project);
-  const entries = await memoryEntries(root);
+  const entries = await memoryEntries(root, { readOnly });
   const listed = [];
   for (const entry of entries) {
     const changed = await changedSources(root, entry);
