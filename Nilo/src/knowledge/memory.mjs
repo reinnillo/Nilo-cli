@@ -1,12 +1,12 @@
-import { open, readdir, readFile, rm, stat } from "node:fs/promises";
+import { readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { confinedPath, exists, harnessPaths, resolveProject } from "#core/paths";
+import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { sha256, writeTextAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { entryCatalog } from "#knowledge/entry-catalog";
 import { distinguishingTerms, freshIndex, saysDistinguishing, searchIndex } from "#knowledge/search-index";
-import { SENSITIVE_NAMES, containsSensitiveMaterial } from "#core/untrusted-text";
-import { TOPIC, citeSources, entryTopic, parseFrontmatter, parseSource, quoted, renderSource, sourceHash } from "#knowledge/entry-files";
+import { containsSensitiveMaterial } from "#core/untrusted-text";
+import { TOPIC, changedSources, citeSources, entryTopic, parseFrontmatter, parseSource, quoted, renderSource, scanChangedSources, sourceHash } from "#knowledge/entry-files";
 
 /**
  * La memoria del proyecto vive en `.Nilo/memory/`; Nilo entrega su índice a los agentes.
@@ -323,61 +323,6 @@ function memoryError(code, detail) {
   return error;
 }
 
-/** Las fuentes de una entrada cuyo contenido ya no es el que citó. */
-export async function changedSources(root, entry) {
-  const changed = [];
-  for (const source of entry.sources) {
-    if (!source.sha256) continue;
-    if ((await sourceHash(root, source.path)) !== source.sha256) changed.push(source.path);
-  }
-  return changed;
-}
-
-/** Una pasada acotada: lo no comprobado queda explícito, no se presenta como vigente. */
-export async function scanChangedMemorySources(root, entries, { maxSources = 100, maxBytes = 4_000_000, maxSourceBytes = maxBytes, cursor = 0 } = {}) {
-  if (!Number.isSafeInteger(maxSources) || maxSources < 0 || !Number.isSafeInteger(maxBytes) || maxBytes < 0
-    || !Number.isSafeInteger(maxSourceBytes) || maxSourceBytes < 0 || !Number.isSafeInteger(cursor) || cursor < 0) {
-    throw new RangeError("El presupuesto de fuentes debe ser un entero no negativo");
-  }
-  const sources = entries.flatMap((entry) => entry.sources.map((source) => ({ entry, source })));
-  const changed = new Map();
-  const observations = [];
-  let checked = 0; let consumed = 0; let attempted = 0;
-  const start = sources.length ? cursor % sources.length : 0;
-  for (let i = 0; i < Math.min(maxSources, sources.length); i += 1) {
-    const { entry, source } = sources[(start + i) % sources.length];
-    attempted += 1;
-    let handle;
-    try {
-      if (!source.sha256) continue;
-      if (source.path.replaceAll("\\", "/").split("/").some((segment) => SENSITIVE_NAMES.test(segment))) continue;
-      const path = await confinedPath(root, source.path);
-      handle = await open(path, "r");
-      const before = await handle.stat();
-      if (!before.isFile() || before.size > maxSourceBytes || before.size > maxBytes - consumed) continue;
-      const bytes = Buffer.alloc(before.size);
-      const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
-      const after = await handle.stat();
-      consumed += bytesRead;
-      if (bytesRead !== before.size || before.size !== after.size || before.mtimeMs !== after.mtimeMs) continue;
-      checked += 1;
-      const actual = sha256(bytes);
-      observations.push({ name: entry.name, path: source.path, expected: source.sha256, actual });
-      if (actual !== source.sha256) changed.set(entry.name, [...(changed.get(entry.name) ?? []), source.path]);
-    } catch (error) {
-      if (String(error.message).startsWith("SYMLINK-ESCAPE:")) continue;
-      if (error.code !== "ENOENT") throw error;
-      checked += 1;
-      observations.push({ name: entry.name, path: source.path, expected: source.sha256, actual: null });
-      changed.set(entry.name, [...(changed.get(entry.name) ?? []), source.path]);
-    } finally {
-      if (handle) await handle.close();
-    }
-  }
-  return { changed: [...changed].map(([name, paths]) => ({ name, sources: paths })), observations, checked, unchecked: sources.length - checked, bytes: consumed,
-    next_cursor: sources.length ? (start + attempted) % sources.length : 0 };
-}
-
 function validEntry({ name, description, type, body, topic }) {
   if (topic !== undefined && topic !== null && (typeof topic !== "string" || !TOPIC.test(topic))) {
     throw memoryError("MEMORY-TOPIC-INVALID", `--topic es un tema en minúsculas (a-z, 0-9, punto, guion y barra, hasta 80): ${topic}`);
@@ -594,7 +539,7 @@ export async function markStaleMemory(root, paths, at = new Date().toISOString()
 export async function memoryCuration(root, { scanChanged = true, readOnly = false } = {}) {
   const entries = await memoryEntries(root, { readOnly });
   const stale = entries.filter((entry) => entry.stale).map((entry) => entry.name);
-  const scan = scanChanged ? await scanChangedMemorySources(root, entries) : null;
+  const scan = scanChanged ? await scanChangedSources(root, entries) : null;
   const changed = scan?.changed ?? [];
   const budget = indexBudget(entries);
   const coreOmitted = budget.omitted.core;

@@ -1,3 +1,4 @@
+import { scanChangedSources } from "#knowledge/entry-files";
 import { randomUUID } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -5,7 +6,7 @@ import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { containsSensitiveMaterial, SENSITIVE_NAMES } from "#core/untrusted-text";
 import { harnessPaths, resolveProject } from "#core/paths";
-import { MEMORY_TYPES, indexBudget, memoryEntries, memoryPaths, parseMemoryEntry, renderMemoryEntry, scanChangedMemorySources, withMemoryNeighbors } from "#knowledge/memory";
+import { MEMORY_TYPES, indexBudget, memoryEntries, memoryPaths, parseMemoryEntry, renderMemoryEntry, withMemoryNeighbors } from "#knowledge/memory";
 import { memoryReviewCandidates, memoryReviewDue, memoryReviewFingerprint, rememberJudged } from "#knowledge/memory-review";
 import { applyMemoryTransaction, recoverMemoryTransaction } from "#knowledge/memory-transaction";
 
@@ -146,7 +147,7 @@ export async function checkMemorySources({ project = ".", now = () => new Date()
     const at = now();
     const last = Date.parse(state.checked_at ?? "");
     if (Number.isFinite(last) && at.getTime() - last < 3_600_000) return { status: "not_due", checked_at: state.checked_at };
-    const scan = await scanChangedMemorySources(root, await memoryEntries(root), { cursor: state.source_cursor ?? 0 });
+    const scan = await scanChangedSources(root, await memoryEntries(root), { cursor: state.source_cursor ?? 0 });
     const observed = sourceObservations(state.source_observed, scan);
     await writeJsonAtomic(statePath(root), { ...state, checked_at: at.toISOString(), source_cursor: scan.next_cursor,
       source_observed: observed.observed, source_pending: Boolean(state.source_pending || observed.changed),
@@ -182,7 +183,7 @@ export async function prepareMemoryReview({ project = ".", now = () => new Date(
       throw new Error("MEMORY-REVIEW-AMBIGUOUS: dos ficheros tienen el mismo nombre de memoria");
     }
     const previous = await readOptional(statePath(root));
-    const scan = await scanChangedMemorySources(root, entries, { cursor: previous?.source_cursor ?? 0 });
+    const scan = await scanChangedSources(root, entries, { cursor: previous?.source_cursor ?? 0 });
     const observed = sourceObservations(previous?.source_observed, scan);
     // Una entrada con una fuente cambiada se vuelve a juzgar con sus vecinas hasta que una revisión termine.
     const sourcesChanged = [...new Set([...(previous?.source_changed_names ?? []), ...observed.names])];
@@ -331,7 +332,7 @@ export async function finishMemoryReview({ project = ".", response, now = () => 
       const unsafe = new Set(judgments.filter((judgment) => judgment.decision !== "merge").flatMap((judgment) => judgment.names));
       const inputs = []; const outputs = [];
       const mergeNames = new Set(judgments.filter((item) => item.decision === "merge").flatMap((item) => item.names));
-      verification = await scanChangedMemorySources(root, review.originals.filter((entry) => mergeNames.has(entry.name)), { maxBytes: 120_000, maxSourceBytes: 24_000 });
+      verification = await scanChangedSources(root, review.originals.filter((entry) => mergeNames.has(entry.name)), { maxBytes: 120_000, maxSourceBytes: 24_000 });
       const verifiedSources = new Set(verification.observations.map((item) => JSON.stringify([item.name, item.path])));
       const changedNames = new Set(verification.changed.map((item) => item.name));
       for (const judgment of judgments.filter((item) => item.decision === "merge")) {

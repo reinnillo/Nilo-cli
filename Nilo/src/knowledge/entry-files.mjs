@@ -1,14 +1,14 @@
 import { existsSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { open, readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { underRoot } from "#core/paths";
+import { confinedPath, underRoot } from "#core/paths";
 import { sha256 } from "#core/json";
 import { SENSITIVE_NAMES } from "#core/untrusted-text";
 
 /**
  * Lo común de las colecciones de entradas en ficheros Markdown de `.Nilo/` (la
  * memoria y las notas, 1.4.0): su frontmatter, las fuentes que citan con su
- * hash y el tema que se deriva de ellas. Cada colección decide sus campos; aquí
+ * hash (y cuáles cambiaron desde entonces) y el tema que se deriva de ellas. Cada colección decide sus campos; aquí
  * sólo está cómo se leen, se escriben y se comprueban.
  */
 
@@ -77,6 +77,64 @@ export async function sourceHash(root, path) {
     if (error.code === "ENOENT") return null;
     throw error;
   }
+}
+
+/** Las fuentes de una entrada cuyo contenido ya no es el que citó. */
+export async function changedSources(root, entry) {
+  const changed = [];
+  for (const source of entry.sources) {
+    if (!source.sha256) continue;
+    if ((await sourceHash(root, source.path)) !== source.sha256) changed.push(source.path);
+  }
+  return changed;
+}
+
+/**
+ * Una pasada acotada por las fuentes de unas entradas (`{ name, sources }`),
+ * desde `cursor`: lo no comprobado queda explícito, no se presenta como vigente.
+ */
+export async function scanChangedSources(root, entries, { maxSources = 100, maxBytes = 4_000_000, maxSourceBytes = maxBytes, cursor = 0 } = {}) {
+  if (!Number.isSafeInteger(maxSources) || maxSources < 0 || !Number.isSafeInteger(maxBytes) || maxBytes < 0
+    || !Number.isSafeInteger(maxSourceBytes) || maxSourceBytes < 0 || !Number.isSafeInteger(cursor) || cursor < 0) {
+    throw new RangeError("El presupuesto de fuentes debe ser un entero no negativo");
+  }
+  const sources = entries.flatMap((entry) => entry.sources.map((source) => ({ entry, source })));
+  const changed = new Map();
+  const observations = [];
+  let checked = 0; let consumed = 0; let attempted = 0;
+  const start = sources.length ? cursor % sources.length : 0;
+  for (let i = 0; i < Math.min(maxSources, sources.length); i += 1) {
+    const { entry, source } = sources[(start + i) % sources.length];
+    attempted += 1;
+    let handle;
+    try {
+      if (!source.sha256) continue;
+      if (source.path.replaceAll("\\", "/").split("/").some((segment) => SENSITIVE_NAMES.test(segment))) continue;
+      const path = await confinedPath(root, source.path);
+      handle = await open(path, "r");
+      const before = await handle.stat();
+      if (!before.isFile() || before.size > maxSourceBytes || before.size > maxBytes - consumed) continue;
+      const bytes = Buffer.alloc(before.size);
+      const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+      const after = await handle.stat();
+      consumed += bytesRead;
+      if (bytesRead !== before.size || before.size !== after.size || before.mtimeMs !== after.mtimeMs) continue;
+      checked += 1;
+      const actual = sha256(bytes);
+      observations.push({ name: entry.name, path: source.path, expected: source.sha256, actual });
+      if (actual !== source.sha256) changed.set(entry.name, [...(changed.get(entry.name) ?? []), source.path]);
+    } catch (error) {
+      if (String(error.message).startsWith("SYMLINK-ESCAPE:")) continue;
+      if (error.code !== "ENOENT") throw error;
+      checked += 1;
+      observations.push({ name: entry.name, path: source.path, expected: source.sha256, actual: null });
+      changed.set(entry.name, [...(changed.get(entry.name) ?? []), source.path]);
+    } finally {
+      if (handle) await handle.close();
+    }
+  }
+  return { changed: [...changed].map(([name, paths]) => ({ name, sources: paths })), observations, checked, unchecked: sources.length - checked, bytes: consumed,
+    next_cursor: sources.length ? (start + attempted) % sources.length : 0 };
 }
 
 /**
