@@ -197,10 +197,11 @@ Uso:
   nilo stream:assign --stream ID [--title TEXT] --initiatives A,B [--project PATH]
     Agrupa initiatives existentes en un frente, nuevo (con --title) o existente. Se aplica cuando el propietario
     confirma la agrupacion.
-  nilo stream:pause --stream ID[,ID...] [--reason TEXT] [--session-id ID] [--project PATH]
+  nilo stream:pause --stream ID[,ID...] | --all [--except ID] [--reason TEXT] [--session-id ID] [--project PATH]
     Pausa frentes, del propietario y en una sesion atendida: salen de next para todas las sesiones, de CURRENT.json,
     de la autonomia y de wake, sin tocar sus units; lo reclamado termina su paso. next, report, stream:list y la vista
-    los ensenan en pausa con su avance, desde cuando y por que.
+    los ensenan en pausa con su avance, desde cuando y por que. --all pausa todos los activos salvo --except, cuando
+    algo urgente pasa delante; cada uno se retoma con stream:resume.
   nilo stream:resume --stream ID [--project PATH]
     Retoma un frente en pausa: vuelve a next con sus units como quedaron.
   nilo wake
@@ -893,7 +894,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen", "--stop": "stop", "--foreground": "foreground",
   "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--pin": "pin", "--probe": "probe", "--clear": "clear", "--decline": "decline", "--later": "later", "--authorize": "authorize",
-  "--change": "change", "--check": "check", "--save": "save", "--resolved": "resolved", "--discarded": "discarded",
+  "--change": "change", "--check": "check", "--save": "save", "--resolved": "resolved", "--discarded": "discarded", "--all": "all",
 });
 
 /**
@@ -1110,6 +1111,7 @@ function parseArgs(args) {
     else if (arg === "--initiative") options.initiativeId = args[++index];
     else if (arg === "--stream") options.stream = args[++index];
     else if (arg === "--stream-title") options.streamTitle = args[++index];
+    else if (arg === "--except") options.except = args[++index];
     else if (arg === "--initiative-purpose") options.initiativePurpose = args[++index];
     else if (arg === "--initiative-release") options.initiativeRelease = args[++index];
     else if (arg === "--phase") options.phase = args[++index];
@@ -1648,7 +1650,11 @@ export async function runCli(args) {
   if (command === "initiative:priority") { printJson(await setInitiativePriority({ project: options.project, initiativeId: options.initiativeId, priority: options.priority })); return; }
   if (command === "stream:list") { printJson(await listStreams(options.project)); return; }
   if (command === "stream:assign") { printJson(await assignStream(options)); return; }
-  if (command === "stream:pause") { printJson(await pauseStreams({ project: options.project, streams: options.stream, reason: options.reason ?? null, sessionId: options.sessionId ?? null })); return; }
+  if (command === "stream:pause") {
+    printJson(await pauseStreams({ project: options.project, streams: options.stream, all: options.all === true, except: options.except ?? null,
+      reason: options.reason ?? null, sessionId: options.sessionId ?? null }));
+    return;
+  }
   if (command === "stream:resume") { printJson(await resumeStream({ project: options.project, stream: options.stream })); return; }
   if (command === "wake") { printJson(options.probe ? await runWakeProbe() : await runWake({ launch: launchUnattended })); return; }
   if (command === "wake:probe-beat") { await probeBeat({ wakePid: Number(options.wakePid), afterMs: Number(options.afterMs) }); return; }

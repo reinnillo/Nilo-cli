@@ -28,19 +28,30 @@ function findStreams(registry, wanted) {
   });
 }
 
-/** `nilo stream:pause`: del propietario, en una sesión atendida, como la prioridad. */
-export async function pauseStreams({ project = ".", streams, reason = null, sessionId = null, env = process.env, now = () => new Date() } = {}) {
+/**
+ * `nilo stream:pause`: del propietario, en una sesión atendida, como la prioridad.
+ * Con `all`, todos los frentes activos salvo `except` (SES2, 1.4.0): lo urgente
+ * pasa delante en un paso, y cada frente se retoma por separado.
+ */
+export async function pauseStreams({ project = ".", streams, all = false, except = null, reason = null, sessionId = null, env = process.env, now = () => new Date() } = {}) {
   assertAttended(env, "pausar un frente");
   if (reason !== null && (typeof reason !== "string" || !reason.trim())) throw new Error("STREAM-REASON-INVALID: --reason dice por qué se pausa");
+  if (all && ids(streams).length) throw new Error("STREAM-PAUSE-SCOPE: o --stream ID[,ID…] o --all [--except ID], no los dos");
+  if (!all && except !== null) throw new Error("STREAM-PAUSE-SCOPE: --except va con --all");
   const root = await resolveProject(project);
   return withLock(harnessPaths(root).locks, "control", async () => {
     const registry = await readStreams(root);
-    const chosen = new Set(findStreams(registry, ids(streams)).map((stream) => stream.id));
+    const kept = except === null ? [] : findStreams(registry, ids(except)).map((stream) => stream.id);
+    const chosen = new Set(all ? registry.streams.filter((stream) => !stream.paused && !kept.includes(stream.id)).map((stream) => stream.id)
+      : findStreams(registry, ids(streams)).map((stream) => stream.id));
     const at = now().toISOString();
     const paused = { since: at, ...(reason ? { reason: reason.trim() } : {}), ...(sessionId ? { by: sessionId } : {}) };
     await saveStreams(root, { ...registry, streams: registry.streams.map((stream) => chosen.has(stream.id) && !stream.paused ? { ...stream, status: "paused", paused } : stream) });
     await generateCurrent(root);
-    return { paused: (await pausedStreams(root)).filter((stream) => chosen.has(stream.id)),
+    // Una initiative anterior sin frente no se puede pausar: se dice, para que no se crea pausada.
+    const ungrouped = all ? (await liveStreams(root)).filter((stream) => stream.legacy && stream.progress.closed < stream.progress.total).map((stream) => stream.id) : [];
+    return { paused: (await pausedStreams(root)).filter((stream) => chosen.has(stream.id)), ...(kept.length ? { kept: kept[0] } : {}),
+      ...(ungrouped.length ? { not_paused: { initiatives: ungrouped, why: "no tienen frente: nilo stream:assign las agrupa y entonces se pueden pausar" } } : {}),
       why: "next, CURRENT.json, la autonomía y wake dejan de proponerlo; lo reclamado termina su paso. nilo stream:resume lo devuelve como quedó" };
   });
 }

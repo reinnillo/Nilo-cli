@@ -83,7 +83,8 @@ export async function sessionSummary(root, { sessionId, purpose }) {
     session_purpose: { state: purpose ?? "sin propósito", ...(purpose ? {} : { set: PURPOSE_COMMAND.replace("ID", sessionId) }),
       why: purpose === "consult"
         ? "Esta sesión es de consulta: no recibe trabajo, no toma frentes ni reclama units y sólo escribe lo que redacta un agente en .Nilo/ (las notas, con note:add). "
-          + "Al terminar, ofrece al propietario: nada, una nota con lo investigado (note:add) o trabajo (session:purpose work)."
+          + "Al terminar, ofrece al propietario: nada, una nota con lo investigado (note:add) o trabajo (session:purpose work y un frente nuevo "
+          + "con lo investigado como origen; si va primero, stream:pause --all --except: nilo guide initiatives)."
         : "Esta sesión aún no dice a qué viene: con el primer mensaje del propietario, fija si trabaja la cola (work, con --stream si es un frente) o consulta (consult); si dudas, pregúntale." },
     summary: { streams, ...(paused.length ? { paused_streams: paused } : {}),
       ...(gates.pending ? { human_gate: { pending: gates.pending, command: "nilo human-gate:list" } } : {}) },

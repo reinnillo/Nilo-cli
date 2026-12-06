@@ -32,7 +32,8 @@
   "consulta"` (las abiertas, o `--status todas`), se listan por tema con `nilo note:list` y se leen con `nilo note:show`.
   Cuando lo que dice ya está hecho, ciérrala con su prueba (`note:close N-NNN --resolved --evidence TEXTO [--path
   RUTA]`) o con su motivo (`--discarded --reason TEXTO`); `note:reopen` la reabre. Una nota no se convierte sola en
-  trabajo: la initiative la pide el propietario. Una unit que la resuelve la cita en `notes`: queda en trabajo y se
+  trabajo: la initiative la pide el propietario; si nace de lo que guarda, su frente la cita como origen
+  (`placement.stream.note`, guía `initiatives`). Una unit que la resuelve la cita en `notes`: queda en trabajo y se
   resuelve cuando la unit llega a `DONE` (guía `planning`). El gate te deniega Edit y Write en `.Nilo/notes/`.
 - **Las notas que llegan solas:** cada mensaje y cada encargo traen «Notas abiertas relacionadas» (hasta 3, con
   número, título y antigüedad), antes de la memoria relacionada y sin repetirse en la sesión. Una nota cuyas fuentes

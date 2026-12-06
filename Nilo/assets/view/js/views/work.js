@@ -44,6 +44,13 @@ function blockCard(block, units, params) {
   </article>`;
 }
 
+/** De dónde nace su frente cuando es lo investigado (SES2, 1.4.0): el resumen, y la nota o las fuentes. */
+function initiativeOrigin(origin) {
+  if (!origin) return "";
+  const backing = origin.note ? `nota ${origin.note}` : origin.sources.join(", ");
+  return `<div><dt>Nace de</dt><dd>${esc(origin.summary)} <span class="small muted">(${esc(backing)})</span></dd></div>`;
+}
+
 /** Lo que la initiative resuelve y lo que publica sola (19.0.0); sin declararlo, lo dice y cómo arreglarlo. */
 function initiativeScope(initiative) {
   if (!initiative.declared) {
@@ -53,6 +60,7 @@ function initiativeScope(initiative) {
   return `<dl class="initiative-scope">
     <div><dt>Resuelve</dt><dd>${esc(initiative.purpose)}</dd></div>
     <div><dt>Publica</dt><dd>${esc(initiative.release)}</dd></div>
+    ${initiativeOrigin(initiative.origin)}
   </dl>`;
 }
 

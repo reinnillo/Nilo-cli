@@ -1,7 +1,30 @@
 import { readFile } from "node:fs/promises";
-import { INITIATIVE_SLUG, writeJsonAtomic } from "#core/json";
+import { INITIATIVE_SLUG, NOTE_ID, describePattern, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
+import { citeSources } from "#knowledge/entry-files";
+import { assertNotesLinkable } from "#knowledge/notes";
+
+const DECLARATION_KEYS = Object.freeze(["id", "title", "summary", "sources", "note"]);
+
+/**
+ * Lo investigado de donde nace un frente (SES2, 1.4.0), p. ej. al convertir una
+ * consulta en trabajo: las fuentes que lo respaldan, citadas con su contenido
+ * como las de una nota, o la nota abierta que lo guarda entero. Así el trabajo
+ * empieza desde ahí y no se vuelve a investigar.
+ */
+async function researched(root, value) {
+  if (value.sources !== undefined && (!Array.isArray(value.sources) || value.sources.some((path) => typeof path !== "string" || !path.trim()))) {
+    throw new Error("STREAM-INVALID: sources es la lista de rutas que respaldan lo investigado");
+  }
+  if (value.note !== undefined && (typeof value.note !== "string" || !NOTE_ID.test(value.note))) {
+    throw new Error(`STREAM-INVALID: note es el número de la nota que guarda lo investigado: ${describePattern(NOTE_ID)}`);
+  }
+  const sources = value.sources?.length ? await citeSources(root, value.sources, { own: ".Nilo/work", ownLabel: "el propio plan",
+    fail: (code, detail) => new Error(`STREAM-${code}: ${detail}`) }) : [];
+  if (value.note) await assertNotesLinkable(root, [value.note]);
+  return { ...(sources.length ? { sources } : {}), ...(value.note ? { note: value.note } : {}) };
+}
 
 /** Registro explícito de los pedidos; las initiatives anteriores no se migran a ciegas. */
 export async function readStreams(project = ".") {
@@ -18,7 +41,7 @@ export async function prepareStream(project, declaration, { summary = null, sess
   if (!value || typeof value !== "object" || Array.isArray(value) || typeof value.id !== "string" || !INITIATIVE_SLUG.test(value.id)) {
     throw new Error("STREAM-REQUIRED: placement.stream necesita un slug o { id, title }");
   }
-  if (Object.keys(value).some((key) => !["id", "title", "summary"].includes(key))) throw new Error("STREAM-INVALID: placement.stream sólo admite id, title y summary");
+  if (Object.keys(value).some((key) => !DECLARATION_KEYS.includes(key))) throw new Error(`STREAM-INVALID: placement.stream sólo admite ${DECLARATION_KEYS.join(", ")}`);
   if (value.summary !== undefined && (typeof value.summary !== "string" || !value.summary.trim())) throw new Error("STREAM-INVALID: summary debe ser texto no vacío");
   const registry = givenRegistry ?? await readStreams(project);
   const existing = registry.streams.find((stream) => stream.id === value.id);
@@ -28,8 +51,8 @@ export async function prepareStream(project, declaration, { summary = null, sess
   }
   if (registry.streams.some((stream) => stream.id.toLowerCase() === value.id.toLowerCase())) throw new Error(`STREAM-ID-COLLISION: ya existe un frente con ese id: ${value.id}`);
   if (typeof value.title !== "string" || value.title.trim().length < 3) throw new Error("STREAM-TITLE-REQUIRED: la primera declaración de placement.stream necesita title");
-  const stream = { id: value.id, title: value.title.trim(), origin: { summary: value.summary?.trim() ?? summary ?? value.title.trim(), session: sessionId },
-    created_at: new Date().toISOString(), status: "active" };
+  const origin = { summary: value.summary?.trim() ?? summary ?? value.title.trim(), session: sessionId, ...(await researched(await resolveProject(project), value)) };
+  const stream = { id: value.id, title: value.title.trim(), origin, created_at: new Date().toISOString(), status: "active" };
   return { registry: { ...registry, streams: [...registry.streams, stream] }, stream, created: true };
 }
 

@@ -9,6 +9,12 @@ Léela al convertir en trabajo una investigación, un pedido grande o las mejora
 - Pausar un frente es del propietario: cuando diga «pausa X», corre `nilo stream:pause --stream ID [--reason TEXTO]`; «retoma X»
   es `nilo stream:resume --stream ID`. En pausa, sus units no salen en `next` para ninguna sesión ni para la autonomía, y
   vuelven como quedaron. Lo que una unit tenía reclamado termina su paso y suelta; no abras nada nuevo del frente.
+- Una consulta que acaba en trabajo no se vuelve a investigar: `nilo session:purpose work --session-id ID` y el
+  frente nuevo con lo investigado en `placement.stream`, `"summary"` (qué se encontró) y `"note": "N-NNN"` (la nota que lo
+  guarda entero) o `"sources": ["ruta", …]` (lo que lo respalda). `stream:list` y la vista lo enseñan como su origen.
+  Si el propietario dice que va primero, confirma con él y corre `nilo stream:pause --all --except FRENTE --reason
+  TEXTO`: pausa los demás frentes activos, que se retoman uno a uno con `stream:resume`. Después, `nilo
+  session:purpose work --session-id ID --stream FRENTE` para trabajarlo en esta misma sesión.
 - Una initiative resuelve un solo problema o mejora y llega sola a producción. Si el trabajo trae varios (una
   columna de datos, un cálculo, una pantalla, un correo), son varias initiatives, cada una con su árbol.
 - Por cada parte, pregúntate: ¿el propietario la vería útil en producción aunque las demás no existieran? Si sí, es
