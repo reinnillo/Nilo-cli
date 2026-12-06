@@ -82,6 +82,25 @@ test("N1: con un frente en pausa, next tampoco lee la historia del frente (FRE2)
     `next hizo ${conHistoria.reads} lecturas con historia y ${base.reads} sin ella: el avance del frente en pausa no debe leer el historial`);
 });
 
+test("N1: el resumen de una sesión que aún no dice a qué viene tampoco lee la historia (SES1)", async (t) => {
+  const vivo = await proyectoGrande(t, { units: UNITS });
+  const historico = await proyectoGrande(t, { units: UNITS, history: HISTORY });
+  await archiveDoneWork({ project: historico });
+  const nueva = "sesion-sin-proposito";
+  for (const root of [vivo, historico]) {
+    await writeFile(join(harnessPaths(root).runtime, "agents", "sessions", `${nueva}.json`),
+      JSON.stringify({ session_id: nueva, default_role: "orchestrator", provider: "claude", started_at: new Date().toISOString(), purpose: null }));
+  }
+  const args = ["next", "--compact", "--session-id", nueva];
+  const base = await lecturas(vivo, args);
+  const conHistoria = await lecturas(historico, args);
+  t.diagnostic(`resumen: ${base.reads} lecturas sin historia, ${conHistoria.reads} con ${HISTORY} registros`);
+  assert.equal(conHistoria.payload.session_purpose?.state, "sin propósito");
+  assert.deepEqual(conHistoria.payload.summary.streams.map((stream) => stream.id), base.payload.summary.streams.map((stream) => stream.id));
+  assert.ok(conHistoria.reads - base.reads <= 10,
+    `el resumen hizo ${conHistoria.reads} lecturas con historia y ${base.reads} sin ella: lo asentado no debe leerse en cada turno`);
+});
+
 test("N1: el archivado marca sólo lo asentado y los listados completos lo siguen dando", async (t) => {
   const root = await proyectoGrande(t, { units: UNITS });
   const paths = harnessPaths(root);

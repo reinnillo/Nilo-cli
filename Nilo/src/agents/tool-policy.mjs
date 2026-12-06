@@ -1,5 +1,6 @@
 import { guardGitIdentity } from "#install/git-identity";
 import { writeDecision } from "#work/reservations";
+import { CLAIM_COMMAND, assertWorkSession } from "#agents/session-purpose";
 import { hookAgentId } from "#agents/roles";
 import { isShellTool } from "#agents/shell-tools";
 
@@ -57,11 +58,15 @@ export async function toolDecision(root, input, { env = process.env } = {}) {
   const agentId = hookAgentId(input, env);
   const notices = [];
   for (const path of toolWrites(input?.tool_name, input?.tool_input)) {
-    const verdict = await writeDecision(root, path, { agentId, record: true });
+    const verdict = await writeDecision(root, path, { agentId, sessionId: input?.session_id ?? null, record: true });
     if (verdict.decision === "deny") return { decision: "deny", reason: `Nilo: ${verdict.reason}` };
     if (verdict.extension) notices.push(`Nilo: ${verdict.reason}`);
   }
   const command = shellCommand(input?.tool_name, input?.tool_input);
+  // Una consulta no reclama units (SES1, 1.4.0): en Codex la sesión llega en la entrada del hook, no en el entorno.
+  if (command && CLAIM_COMMAND.test(command) && input?.session_id) {
+    try { await assertWorkSession(root, String(input.session_id)); } catch (error) { if (error.code !== "SESSION-CONSULT") throw error; return { decision: "deny", reason: `Nilo: ${error.message}` }; }
+  }
   if (command) {
     const verdict = await guardGitIdentity({ project: root, hook: "claude", command, agentId: input?.agent_id ?? null, sessionId: input?.session_id ?? null, env });
     if (verdict.ok === false) return { decision: "deny", reason: verdict.message ?? `Nilo: ${verdict.reasons.join("; ")}. Arréglalo con \`${verdict.fix}\`.` };

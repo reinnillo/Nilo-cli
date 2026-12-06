@@ -22,8 +22,9 @@ import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/fa
 import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
 import { placementFile, readInitiativeTree, unitPosition } from "#work/unit-placement";
-import { liveInitiativeIds, phaseGate, readStreams, restructurePending, workTreeOrder } from "#work/work-plan";
+import { liveInitiativeIds, liveStreams, phaseGate, readStreams, restructurePending, workTreeOrder } from "#work/work-plan";
 import { acknowledgeStreamNotice } from "#work/stream-registry";
+import { sessionPurpose, sessionSummary } from "#agents/session-purpose";
 import { acknowledgeImportReview, importReviewNotice } from "#knowledge/note-import";
 import { pausedInitiatives, pausedStreams } from "#work/stream-pause";
 import { driftRemedy, storeDrift } from "#work/store-journal";
@@ -1189,7 +1190,15 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   const header = { schema_version: NEXT_SCHEMA_VERSION, generated_at: new Date().toISOString(), project: root, authority: NEXT_AUTHORITY,
     owner: { name: isOwnerName(owner.effective.name) ? owner.effective.name : null, alias } };
   // El veredicto del gate sin registrar nada (L1, 9.0.0): sin agent_id es el del orchestrator.
-  const write = async () => (writePath === undefined ? {} : { write: { path: writePath, ...await writeDecision(root, writePath, { agentId }) } });
+  const write = async () => (writePath === undefined ? {} : { write: { path: writePath, ...await writeDecision(root, writePath, { agentId, sessionId }) } });
+  // Una sesión atendida que no trabaja la cola recibe un resumen, no un paso (SES1, 1.4.0); la de trabajo con frente, sólo su frente.
+  const own = sessionId && !agentId ? await sessionPurpose(root, sessionId) : null;
+  if (own && own.purpose !== "work") {
+    // Lo que el propietario tiene que saber no depende de trabajar la cola: la versión nueva y lo que hicieron las desatendidas.
+    return { ...header, active: null, next: null, blockers: [], ...await sessionSummary(root, { sessionId, purpose: own.purpose }),
+      ...await unattendedFinishedPayload(root, effects), ...await updateAvailablePayload(), session: contextVerdict(context), ...await write() };
+  }
+  if (own?.stream && scope === null) scope = (await liveStreams(root)).find((stream) => stream.id === own.stream)?.initiatives.map((initiative) => initiative.id) ?? [];
   // El almacén cambiado por fuera de sus comandos va antes que todo (I1, 10.0.0):
   // lo demás se deduciría de una edición a mano, o ni se leería. Se comprueba lo
   // vivo, que es lo que esta decisión lee (N1, 1.0.25): lo archivado entero no

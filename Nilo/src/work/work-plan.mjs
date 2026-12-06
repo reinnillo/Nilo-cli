@@ -74,8 +74,8 @@ const addDelta = (deltas, stream, count) => { if (stream && count) deltas.set(st
  * más lo asentado que lleva el registro. Es lo que leen las decisiones de cada
  * turno (los frentes en pausa de `next`, el resumen de una sesión, el frente de
  * una sesión de trabajo); `listStreams` sigue siendo el listado completo, con
- * las initiatives archivadas. Cada frente lleva sus initiatives vivas (id y
- * título). Una initiative anterior sin frente es el suyo, con lo archivado de
+ * las initiatives archivadas. Cada frente lleva sus initiatives vivas (id,
+ * título y si les quedan units abiertas). Una initiative anterior sin frente es el suyo, con lo archivado de
  * su propio árbol.
  */
 export async function liveStreams(project = ".") {
@@ -97,9 +97,10 @@ export async function liveStreams(project = ".") {
       groups.set(`legacy:${id}`, group);
     }
     const units = [...new Set(treeUnits(tree).map(({ unit }) => unit.work_item_id))];
-    group.initiatives.push({ id, title: tree.title });
+    const closed = units.filter((unit) => isClosed(locations.get(unit)?.item.status)).length;
+    group.initiatives.push({ id, title: tree.title, open: closed < units.length });
     group.progress.total += units.length;
-    group.progress.closed += units.filter((unit) => isClosed(locations.get(unit)?.item.status)).length;
+    group.progress.closed += closed;
   }
   return [...groups.values()].sort((a, b) => a.id.localeCompare(b.id));
 }

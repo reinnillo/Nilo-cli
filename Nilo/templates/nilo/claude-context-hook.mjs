@@ -181,14 +181,23 @@ const full = [
   "</nilo-estado-autoritativo>",
 ].join("\n");
 
-let context = full;
+// Una sesión que no trabaja la cola (SES1, 1.4.0) recibe el resumen del proyecto, no un paso que ejecutar.
+const purpose = payload.session_purpose?.state ?? null;
+const summary = [
+  "<nilo-resumen>",
+  "Resumen del proyecto segun Nilo, recalculado ahora. Esta sesion no trabaja la cola: no es una orden ni un paso.",
+  state,
+  "</nilo-resumen>",
+].join("\n");
+
+let context = purpose ? summary : full;
 if (DELTA_EVENTS.has(event)) {
   const cached = await readCache(path);
   if (cached?.hash === hash) {
     const unit = payload.active?.unit_id ?? "-";
-    context = `estado Nilo sin cambios · unit ${unit} · paso: ${payload.next?.do ?? "-"}`;
+    context = purpose ? `resumen Nilo sin cambios · sesión de ${purpose}` : `estado Nilo sin cambios · unit ${unit} · paso: ${payload.next?.do ?? "-"}`;
   } else if (cached) {
-    context = `<nilo-estado-autoritativo cambio="si">\n${state}\n</nilo-estado-autoritativo>`;
+    context = purpose ? `<nilo-resumen cambio="si">\n${state}\n</nilo-resumen>` : `<nilo-estado-autoritativo cambio="si">\n${state}\n</nilo-estado-autoritativo>`;
   }
 }
 // Sin caché escrita, el turno siguiente no podría decir "sin cambios" con
@@ -198,7 +207,7 @@ if (DELTA_EVENTS.has(event)) {
 if (!(await writeCache(path, { hash, event, at: new Date().toISOString(),
   unit: payload.active?.unit_id ?? null, step: payload.next?.do ?? null,
   placement: payload.active?.placement ?? null, initiative_size: payload.active?.initiative_size ?? null,
-  actor_role: payload.active?.actor_role ?? null }))) context = full;
+  actor_role: payload.active?.actor_role ?? null, purpose }))) context = purpose ? summary : full;
 
 // En PreCompact el payload va al resumen, que es justo lo que el agente
 // conservará: sin esto, la compactación se lleva el estado por delante. Desde

@@ -11,6 +11,7 @@ import { autonomyReport } from "#autonomy/report";
 import { unattendedAuthority } from "#autonomy/activation";
 import { inspectionNotice } from "#knowledge/inspection-triage";
 import { recallForPrompt } from "#agents/memory-delivery";
+import { worksTheQueue } from "#agents/session-purpose";
 
 /**
  * Autonomía de la sesión (A2 y A3, 6.0.0): seguir sin el propietario y el parte
@@ -103,6 +104,8 @@ export async function evaluateTurnEnd({ root, input, env = process.env }) {
   if (!input.session_id || pendingWork(input)) return {};
   if (!(await autonomySettings(root)).enabled) return {};
   const unattended = env[UNATTENDED_ENV] || null;
+  // Sólo una sesión de trabajo sigue y toma leases (SES1, 1.4.0): una consulta o una sin propósito terminan su turno.
+  if (!unattended && !(await worksTheQueue(root, input.session_id))) return {};
   // Una sesión desatendida sigue sólo con lo que la autoriza (la lista o la inspección encendida): si no, su supervisor la cierra.
   const authority = unattended ? await unattendedAuthority(root, { env }) : null;
   if (authority && !authority.active) return {};

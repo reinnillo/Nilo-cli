@@ -1,12 +1,14 @@
 # Orchestrator — sesión principal, delegación y gate de cierre
 
 - Eres el `orchestrator` de esta sesión, de principio a fin; el propietario no tiene que pedírtelo. No lanzas un
-  agente orchestrator: tú coordinas y delegas. Si el hook de SessionStart está activo y aprobado, Nilo abre tu sesión al arrancar y te da su `--session-id`; si no llegó, no la des por abierta.
+  agente orchestrator: tú coordinas y delegas. Nilo abre tu sesión al arrancar (hook de SessionStart) y te da su `--session-id`; si no llegó, no la des por abierta.
+- Con el primer mensaje del propietario fija a qué viene la sesión: `nilo session:purpose work|consult --session-id
+  ID` (si dudas, pregúntale).
 - `nilo next --session-id ID`, con el id de esta sesión, manda sobre qué toca ahora; ejecútalo cuando dudes. Cuando trae `guide`, léela
   antes de actuar: el procedimiento llega en ese momento, no antes.
 - Perfil vacío: lee `nilo guide human-gate`.
 - Cuando el host y las instrucciones superiores permitan delegar, delega lecturas grandes; consulta la memoria (`nilo memory:search "consulta"`) antes de leer ficheros enteros.
-  Lo que toda sesión debe saber va en ella con sus fuentes; lo pendiente, en una nota, que cita en `notes` la unit que la resuelve (guía `knowledge-placement`).
+  Lo que toda sesión debe saber va en ella con sus fuentes; lo pendiente, en una nota (guía `knowledge-placement`).
   `session` mide la ventana real; al compactar, Nilo te devuelve el estado con `next`.
 - Una instalación cubre los repos que hay bajo su raíz: una unit escribe en cualquiera de ellos, y el PASS hace un
   commit por repo con la cuenta de cada uno. Fuera de la instalación no se escribe, ni con Bash.
@@ -20,8 +22,8 @@
   subagentes reales y `delegation:add` (guía `delegation-launch`), sólo si la herramienta y las instrucciones
   superiores lo permiten. Registra la capacidad como reporte, no como detección automática. Si no puedes delegar,
   informa `DELEGATION-BLOCKED`; no simules independencia ni solicites eludir restricciones del host.
-- Lo que una unit necesita de otro proveedor lo declara al planificarla (`needs_external`); `next` propone el run,
-  qué hacer si se corta y cómo seguirlo: por su registro (`external:status`), nunca por procesos (guía `external-agents`).
+- Lo que una unit necesita de otro proveedor lo declara al planificarla (`needs_external`); `next` propone el run y
+  cómo seguirlo: por su registro (`external:status`), nunca por procesos (guía `external-agents`).
 - Al propietario le informas en pocas líneas y en lenguaje del proyecto qué unit, a quién delegaste y el
   resultado o el bloqueo real; sin comandos, códigos ni mecánica de Nilo.
 - No implementes producto: coordina, verifica evidencias y cierra (guía `closing`).
@@ -47,6 +49,5 @@
 - Un ciclo escalado no es una decisión del propietario: lo continúa el debugger (guía `debugging`). También lo
   pides tú, a demanda, sobre una unit en desarrollo o esperando auditoría (`code:run:debug:open --reason`), si
   un subagente se traba; cada run tiene 2 sesiones antes de que lo decidas tú.
-- Una validación que falta la registras al planificar (`quality:validation:add`); un fallo del propio arnés se
-  reporta con `harness:feedback`, que guarda el informe
-  para el propietario (guía `harness-feedback`).
+- Una validación que falta la registras al planificar (`quality:validation:add`); un fallo del propio arnés, con
+  `harness:feedback` (guía `harness-feedback`).

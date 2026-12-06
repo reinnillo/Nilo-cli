@@ -32,6 +32,9 @@
     "role_matrix": { "enum": ["COMPLETE", "INVALID"] },
     "role_count": { "type": "integer", "minimum": 1 },
     "started_at": { "type": "string", "format": "date-time" },
-    "unattended": { "type": "string", "pattern": "^una-[a-z0-9]+-[a-f0-9]+$" }
+    "unattended": { "type": "string", "pattern": "^una-[a-z0-9]+-[a-f0-9]+$" },
+    "purpose": { "description": "A qué viene la sesión (SES1, 1.4.0): work trabaja la cola, consult consulta, null aún sin decidir.", "enum": ["work", "consult", null] },
+    "purpose_set_at": { "type": "string", "format": "date-time" },
+    "stream": { "description": "El frente al que se ciñe una sesión de trabajo.", "type": "string" }
   }
 }

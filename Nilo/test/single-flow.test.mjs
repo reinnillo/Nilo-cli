@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { sessionHook } from "#agents/agents";
+import { setSessionPurpose } from "#agents/session-purpose";
 import { runCli } from "#cli/cli";
 import { getWorkItem } from "#work/work-items";
 import { blockOf } from "#work/blocks";
@@ -45,6 +46,8 @@ async function proyecto(t) {
   gitIn(root, ["add", "."]); gitIn(root, ["commit", "-m", "baseline"]);
   // La sesión del orchestrator la abre el hook de SessionStart.
   await sessionHook({ project: root, host: "claude", input: { hook_event_name: "SessionStart", session_id: SESSION } });
+  // Viene a trabajar la cola (SES1, 1.4.0).
+  await setSessionPurpose({ project: root, sessionId: SESSION, purpose: "work", env: {} });
   return root;
 }
 

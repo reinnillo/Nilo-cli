@@ -17,6 +17,7 @@ import { checkCliCommand, runCli } from "#cli/cli";
 import { qualityDoctor } from "#quality/quality-doctor";
 import { addAuthorizedWorkItem, asExistingInstallation, planningSession } from "./support/planning.mjs";
 import { sessionHook } from "#agents/agents";
+import { setSessionPurpose } from "#agents/session-purpose";
 import { createDelegation, startAgentSession } from "./support/simulated-delegation.mjs";
 
 const CODE_UNIT = Object.freeze({
@@ -280,6 +281,8 @@ test("en un proyecto vacío, next da el work:add del orchestrator con su sesión
 
   // La sesión del orchestrator la abre el hook de SessionStart (S1, 14.0.0), no un paso de next.
   await sessionHook({ project: root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "S-VACIO" } });
+  // Viene a trabajar la cola (SES1, 1.4.0): hasta decirlo, recibe un resumen.
+  await setSessionPurpose({ project: root, sessionId: "S-VACIO", purpose: "work", env: {} });
   const payload = await nextAction({ project: root, sessionId: "S-VACIO" });
   assert.ok(Buffer.byteLength(JSON.stringify(payload)) < 4096, "el paso sigue cabiendo en un turno");
   assert.equal(payload.next.command, "nilo work:add --from PATH --session-id S-VACIO");

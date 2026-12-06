@@ -87,6 +87,8 @@ import { fileURLToPath } from "node:url";
 import { setModelProfile, showModelProfile } from "#agents/model-profile";
 import { refreshObservations } from "#agents/role-executor";
 import { EXTERNAL_ENV, ROLE_AGENT_ENV, ROLE_EXECUTOR_ROLES } from "#agents/roles";
+import { assertWorkSession, setSessionPurpose } from "#agents/session-purpose";
+import { SESSION_ENV } from "#work/planning-authority";
 import { hostOutput, toolDecision } from "#agents/tool-policy";
 import { answerAutonomyOffer } from "#autonomy/offer";
 import { applyArchitecture, proposeArchitecture, showArchitecture } from "#work/architecture-gate";
@@ -666,6 +668,10 @@ Uso:
   nilo session:hook [--host claude|codex] [--project PATH]
     Uso interno del hook de SessionStart: abre la sesión del orchestrator con el session_id de la entrada
     (idempotente al reanudar, tras /clear o al compactar) y le dice su --session-id.
+  nilo session:purpose work|consult --session-id ID [--stream FRENTE] [--project PATH]
+    A qué viene una sesión atendida: work trabaja la cola (con --stream, solo ese frente, y toma sus initiatives
+    libres); consult no recibe trabajo, no toma frentes ni reclama units y solo escribe lo que redacta un agente en
+    .Nilo/. Una sesion nueva empieza sin proposito y recibe un resumen; las desatendidas son de trabajo.
   nilo session:capability --session-id ID --state reported_available|unavailable [--runtime collaboration|claude-code] [--evidence TEXT] [--project PATH]
     Registra lo que el llamador comprobó sobre la herramienta y las instrucciones vigentes; no es una detección automática del host.
   nilo session:list [--project PATH]
@@ -748,7 +754,7 @@ Uso:
     Resumen de las metricas de cada subagente (duracion, turnos, herramientas, tokens y contexto pico) por rol de
     Nilo y por tipo, desde el registro de consumo (.Nilo/runtime/metrics/usage.jsonl). Las registra el hook SubagentStop; no limitan nada.
     Un subagente cuenta una vez aunque se detenga y se reanude: gana su ultima parada (stops dice cuantas).
-  nilo write:gate --path PATH [--agent-id ID] [--project PATH]
+  nilo write:gate --path PATH [--agent-id ID] [--session-id ID] [--project PATH]
     Uso interno del hook PreToolUse de escritura: el veredicto sobre la ruta para el agente del hook. Quien trabaja una
     unit escribe en su reserva y, fuera de toda reserva viva, la extiende; la reserva de otra unit se deniega con su dueno.
   nilo claim:hook [--project PATH]
@@ -894,7 +900,7 @@ const BOOLEAN_FLAGS = Object.freeze({
  * Comandos que reciben un argumento sin flag: el tema de la guía. En el resto,
  * un argumento suelto sigue siendo un error.
  */
-const POSITIONAL_COMMANDS = new Set(["guide", "memory:search", "note:search", "note:close", "note:reopen"]);
+const POSITIONAL_COMMANDS = new Set(["guide", "memory:search", "note:search", "note:close", "note:reopen", "session:purpose"]);
 
 /** Los argumentos antiguos se conservan para informar de su retirada. */
 const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on", "autonomy:setup", "memory:show", "note:show"]);
@@ -1558,6 +1564,10 @@ export async function runCli(args) {
     return;
   }
   if (command === "session:capability") { printJson(await declareSubagentCapability(options)); return; }
+  if (command === "session:purpose") {
+    printJson(await setSessionPurpose({ project: options.project, sessionId: options.sessionId, purpose: options.positional, stream: options.stream ?? null }));
+    return;
+  }
   if (command === "autonomy:hook") {
     let raw = "";
     for await (const chunk of process.stdin) raw += chunk;
@@ -1567,7 +1577,7 @@ export async function runCli(args) {
   if (command === "write:gate") {
     const root = await resolveProject(options.project);
     const path = options.paths.at(-1);
-    printJson({ path, ...await writeDecision(root, path, { agentId: options.agentId ?? null, record: true }) });
+    printJson({ path, ...await writeDecision(root, path, { agentId: options.agentId ?? null, sessionId: options.sessionId ?? null, record: true }) });
     return;
   }
   if (command === "claim:hook") {
@@ -1934,6 +1944,8 @@ export async function runCli(args) {
   }
 
   if (command === "claim") {
+    // Una consulta no reclama units (SES1, 1.4.0): la sesión llega en el entorno de su Bash, también a sus subagentes.
+    if (process.env[SESSION_ENV]) await assertWorkSession(await resolveProject(options.project), process.env[SESSION_ENV]);
     const claim = options.block ? await claimBlock(options) : await claimWorkItem(options);
     // En el run de un rol (K2, 22.8.0) el claim se liga a su agente desde el entorno, sin depender del hook del proveedor.
     if (process.env[EXTERNAL_ENV] && process.env[ROLE_AGENT_ENV] && claim?.claim_id) {

@@ -71,7 +71,9 @@ const relative = absolute.replaceAll("\\", "/")
 // Quien escribe: el subagente que da el host o, en un run de rol (E2, 22.5.0), el de su delegación.
 const agentId = typeof input.agent_id === "string" && input.agent_id ? input.agent_id : process.env["{{NILO_ROLE_AGENT_ENV}}"] || null;
 const agent = agentId ? ["--agent-id", agentId] : [];
-const output = await runNilo([String.raw`{{NILO_CLI}}`, "write:gate", "--project", ROOT, "--path", relative, ...agent], ROOT);
+// La sesión dice si escribe como una consulta (SES1, 1.4.0).
+const session = typeof input.session_id === "string" && /^[A-Za-z0-9._-]+$/.test(input.session_id) ? ["--session-id", input.session_id] : [];
+const output = await runNilo([String.raw`{{NILO_CLI}}`, "write:gate", "--project", ROOT, "--path", relative, ...agent, ...session], ROOT);
 if (!output) {
   // Nilo no pudo responder. Callar es lo correcto: un gate roto no debe
   // convertirse en un bloqueo silencioso de todo el trabajo.

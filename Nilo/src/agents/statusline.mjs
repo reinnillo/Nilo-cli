@@ -129,6 +129,8 @@ export function renderStatusline(state = {}, { columns = Infinity, color = true 
       segments.push({ text: " • " }, { text: initiative, color: "bold" }, { text: " → " },
         { text: `${phase}/${block}/`, color: "dim" }, { text: unit ?? "?", color: "bold" });
     } else if (state.unit) segments.push({ text: " • " }, { text: state.unit, color: "bold" });
+    // Una sesión que no trabaja la cola (SES1, 1.4.0) no tiene unit: se dice a qué viene.
+    else if (state.purpose) segments.push({ text: " • " }, { text: state.purpose, color: "dim" });
     return segments;
   };
   const width = (segments) => segments.reduce((sum, segment) => sum + segment.text.length, 0);
@@ -187,7 +189,7 @@ export async function paintStatusline({ root, input = {}, env = {}, now = new Da
   const sub = safe ? await subagentSessionTokens(root, input.session_id) : null;
   const state = {
     roles: live.length ? live.map((agent) => agent.role ?? agent.agent_type ?? "subagente") : hook?.actor_role ? [hook.actor_role] : [],
-    placement: hook?.placement ?? null, unit: hook?.unit ?? null, step: hook?.step ?? null,
+    placement: hook?.placement ?? null, unit: hook?.unit ?? null, step: hook?.step ?? null, purpose: hook?.purpose ?? null,
     context: measured ? { pct: measured.pct, window: measured.window } : null,
     session_tokens: usage?.total ?? null, subagent_tokens: sub?.subagents ? sub.total : null,
     cache_pct: ratioPercent(input.prompt_cache?.hit_ratio),

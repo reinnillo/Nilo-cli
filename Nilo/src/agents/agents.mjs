@@ -32,6 +32,7 @@ import { profileLaunch, startRoleRun } from "#agents/external-agents";
 import { hubIndex } from "#hub/hub-index";
 import { memorySnapshot } from "#knowledge/memory";
 import { recallForLaunch } from "#agents/memory-delivery";
+import { purposeOf } from "#agents/session-purpose";
 
 export const AGENT_ROLES = ROLE_IDS;
 
@@ -74,7 +75,7 @@ export const HOST_LAUNCH = Object.freeze({
  * disponibilidad sólo se registra con `declareSubagentCapability`, que exige
  * superficie y evidencia; hasta 20.x bastaba nombrar el proveedor.
  */
-export async function startAgentSession({ project = ".", provider = "generic", sessionId = randomUUID(), supportsSubagents, withoutSubagents, workItemId, unattended = null } = {}) {
+export async function startAgentSession({ project = ".", provider = "generic", sessionId = randomUUID(), supportsSubagents, withoutSubagents, workItemId, unattended = null, purpose = "work" } = {}) {
   assertProviderId(provider);
   assertString(sessionId, "session-id");
   if (supportsSubagents !== undefined) {
@@ -117,6 +118,8 @@ export async function startAgentSession({ project = ".", provider = "generic", s
     started_at: new Date().toISOString(),
     // La abrió `nilo wake` sin nadie delante (W2, 21.6.0): el id de su sesión desatendida.
     ...(unattended ? { unattended } : {}),
+    // A qué viene (SES1, 1.4.0): trabajar la cola (`work`), consultar (`consult`) o aún sin decidir (null).
+    purpose: unattended ? "work" : purpose,
   };
   const paths = agentPaths(root);
   await mkdir(paths.sessions, { recursive: true });
@@ -166,7 +169,8 @@ export async function openOrchestratorSession({ project = ".", provider, session
   assertString(sessionId, "session-id");
   const existing = await readJson(join(agentPaths(root).sessions, `${sessionId}.json`)).catch(() => null);
   if (existing) return { ...existing, reused: true };
-  return startAgentSession({ project: root, provider, sessionId, unattended });
+  // Una sesión atendida nueva empieza sin propósito (SES1, 1.4.0): lo fija session:purpose.
+  return startAgentSession({ project: root, provider, sessionId, unattended, purpose: unattended ? "work" : null });
 }
 
 /**
@@ -231,8 +235,14 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   let memory;
   try { memory = await prepareSessionMemory(root, session.session_id, input.source, snapshot); }
   catch (error) { return memoryDeliveryFailure(error); }
+  const purpose = await purposeOf(root, session);
+  // Sin propósito o en consulta, la sesión no recibe trabajo (SES1, 1.4.0): lo dice al abrir, igual en Claude y en Codex.
+  const opening = purpose === "work" ? `Nilo abrió tu sesión de orchestrator: --session-id ${session.session_id} (delegation:add la usa).`
+    : purpose === "consult" ? `Nilo reabrió tu sesión de consulta: --session-id ${session.session_id}. No recibe trabajo; para trabajar la cola, nilo session:purpose work --session-id ${session.session_id} [--stream FRENTE].`
+      : `Nilo abrió tu sesión: --session-id ${session.session_id}. Aún no dice a qué viene: con el primer mensaje del propietario fija si trabaja la cola `
+        + `(nilo session:purpose work --session-id ${session.session_id} [--stream FRENTE]) o consulta (consult); si dudas, pregúntale. Hasta entonces no recibe trabajo.`;
   return { hookSpecificOutput: { hookEventName: "SessionStart",
-    additionalContext: `Nilo abrió tu sesión de orchestrator: --session-id ${session.session_id} (delegation:add la usa).${hub ? `\n\n${hub}` : ""}${memory ? `\n\n${memory}` : ""}` } };
+    additionalContext: `${opening}${hub ? `\n\n${hub}` : ""}${memory ? `\n\n${memory}` : ""}` } };
 }
 
 export async function listAgentSessions(project = ".") {

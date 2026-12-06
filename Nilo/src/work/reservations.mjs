@@ -17,6 +17,7 @@ import { unitLocation } from "#work/unit-storage";
 import { locateUnitInTree, readInitiativeTree } from "#work/unit-placement";
 import { blockSiblings } from "#work/blocks";
 import { listArchitectureContracts, protectedHits, protectedWriter } from "#quality/architecture";
+import { sessionPurpose } from "#agents/session-purpose";
 
 /**
  * La reserva de una unit (9.0.0): las rutas que son suyas mientras trabaja.
@@ -261,7 +262,7 @@ export async function dropReservation(root, unitId) {
  * dejaba escribir si algún claim cubría la ruta y denegaba todo lo demás, y el
  * developer que descubría un fichero necesario quedaba parado hasta una enmienda.
  */
-export async function writeDecision(root, relativePath, { agentId = null, record = false } = {}) {
+export async function writeDecision(root, relativePath, { agentId = null, sessionId = null, record = false } = {}) {
   if (!relativePath) return { decision: "deny", reason: "no se pudo determinar la ruta a escribir: repite la edición con una ruta del proyecto" };
   // Quién escribe cada área de `.Nilo/` lo dice una sola tabla (I1, 21.1.0): lo
   // que redacta un agente se permite y lo que sólo cambia la CLI se deniega con
@@ -283,6 +284,11 @@ export async function writeDecision(root, relativePath, { agentId = null, record
   if (exploring.length && !area) {
     return { decision: "deny", unit: exploring[0], reason: `${exploring.join(", ")} es de la fase de exploración, que es de sólo lectura: no escribe fuera de .Nilo/. `
       + "Lo que encuentres va como hallazgo (nilo explore:finding --from FILE, con el fichero en .Nilo/exploration/drafts/), y lo que haya que cambiar lo autoriza el propietario en el Human-Gate" };
+  }
+  // Una consulta (SES1, 1.4.0) escribe como un explorador: sólo lo que redacta un agente en `.Nilo/`.
+  if (sessionId && !area && (await sessionPurpose(root, sessionId)).purpose === "consult") {
+    return { decision: "deny", reason: "esta sesión es de consulta: no escribe fuera de .Nilo/. Lo que encuentres puede quedar en una nota "
+      + `(nilo note:add); para cambiarlo, el propietario lo vuelve trabajo con nilo session:purpose work --session-id ${sessionId} [--stream FRENTE]` };
   }
   // El estado del arnés no es producto: no se reserva, lo decide su área.
   if (area) return areaDecision(area, path);

@@ -75,7 +75,9 @@ async function historiaAsentada(root, count) {
     const id = randomUUID();
     await writeFile(join(delegations, `${id}.json`), JSON.stringify({ ...delegation, delegation_id: id, status: "COMPLETED", completed_at: AYER }));
     const session = index === 0 ? SESION_HISTORICA : randomUUID();
-    await writeFile(join(sessions, `${session}.json`), JSON.stringify({ session_id: session, default_role: "orchestrator", provider: "claude", started_at: AYER }));
+    // La sesión histórica es la del propietario trabajando la cola (SES1, 1.4.0); las demás ya terminaron.
+    await writeFile(join(sessions, `${session}.json`), JSON.stringify({ session_id: session, default_role: "orchestrator", provider: "claude", started_at: AYER,
+      ...(session === SESION_HISTORICA ? { purpose: "work" } : {}) }));
     const run = `ext-h${index.toString(36)}-${randomBytes(3).toString("hex")}`;
     await mkdir(join(paths.runtime, "external", run), { recursive: true });
     await writeFile(join(paths.runtime, "external", run, "run.json"), JSON.stringify({ run_id: run, status: "COMPLETED", provider: "codex",
