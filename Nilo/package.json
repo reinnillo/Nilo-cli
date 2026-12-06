@@ -64,12 +64,6 @@
       "assets/**/*",
       "bin/**/*",
       "package.json"
-    ],
-    "win": {
-      "target": [
-        "nsis"
-      ],
-      "artifactName": "nilo-${version}-windows-${arch}.${ext}"
-    }
+    ]
   }
 }
