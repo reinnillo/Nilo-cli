@@ -91,7 +91,9 @@ async function historiaAsentada(root, count) {
     const id = `archivada-${index}`;
     const target = join(paths.work, "history", id);
     await mkdir(join(target, "units"), { recursive: true });
-    await writeFile(join(target, "initiative.json"), (await readFile(join(live, "initiative.json"), "utf8")).replaceAll("fixture", id));
+    // Lo archivado es del mismo frente que lo vivo, como lo deja el archivado.
+    const original = await readFile(join(live, "initiative.json"), "utf8");
+    await writeFile(join(target, "initiative.json"), JSON.stringify({ ...JSON.parse(original.replaceAll("fixture", id)), stream: JSON.parse(original).stream }));
     for (const unit of units) await writeFile(join(target, "units", unit), (await readFile(join(live, "units", unit), "utf8")).replaceAll("fixture", id));
   }
 }

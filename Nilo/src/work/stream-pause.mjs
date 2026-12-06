@@ -5,7 +5,7 @@ import { readStreams, saveStreams } from "#work/stream-registry";
 import { generateCurrent } from "#work/handoff";
 import { readInitiativeTree } from "#work/unit-placement";
 import { unitLocations } from "#work/unit-storage";
-import { listStreams, liveInitiativeIds } from "#work/work-plan";
+import { listStreams, liveInitiativeIds, liveStreams } from "#work/work-plan";
 
 /**
  * La pausa de un frente (FRE2, 1.4.0): la decisión del propietario de no
@@ -86,9 +86,9 @@ export async function withoutPaused(root, items) {
   return items.filter((item) => !paused.has(initiativeOf.get(item.id)));
 }
 
-/** Los frentes en pausa con su avance, desde cuándo y por qué: lo que enseñan `next`, `report` y la vista. */
+/** Los frentes en pausa con su avance, desde cuándo y por qué: lo que enseñan `next`, `report` y la vista. Sin leer el historial. */
 export async function pausedStreams(root) {
   if (!(await readStreams(root)).streams.some((stream) => stream.paused)) return [];
-  return (await listStreams(root)).filter((stream) => stream.paused).map((stream) => ({ id: stream.id, title: stream.title,
+  return (await liveStreams(root)).filter((stream) => stream.paused).map((stream) => ({ id: stream.id, title: stream.title,
     progress: `${stream.progress.closed}/${stream.progress.total}`, since: stream.paused.since, ...(stream.paused.reason ? { reason: stream.paused.reason } : {}) }));
 }

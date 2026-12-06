@@ -11,7 +11,8 @@ import { ARCHIVED_SUFFIX } from "#core/archive-marks";
 import { listDelegations } from "#agents/delegation-store";
 import { listExternalRuns } from "#agents/external-runs";
 import { listUnattended } from "#autonomy/unattended-store";
-import { archiveDoneWork } from "#work/work-plan";
+import { archiveDoneWork, readStreams } from "#work/work-plan";
+import { pauseStreams } from "#work/stream-pause";
 import { updateRecordPath } from "#runtime/update-record";
 import { SESION_HISTORICA, proyectoGrande } from "./support/large-project.mjs";
 
@@ -61,6 +62,24 @@ test("N1: las lecturas de next no crecen con la historia asentada del proyecto",
   assert.deepEqual(decision(conHistoria.payload), decision(base.payload), "la historia no cambia la decisión");
   assert.ok(conHistoria.reads - base.reads <= 10,
     `next hizo ${conHistoria.reads} lecturas con historia y ${base.reads} sin ella: lo asentado no debe leerse en cada decisión`);
+});
+
+test("N1: con un frente en pausa, next tampoco lee la historia del frente (FRE2)", async (t) => {
+  const vivo = await proyectoGrande(t, { units: UNITS });
+  const historico = await proyectoGrande(t, { units: UNITS, history: HISTORY });
+  await archiveDoneWork({ project: historico });
+  // El frente de lo vivo, con su historia archivada, queda en pausa en los dos.
+  for (const root of [vivo, historico]) {
+    const [stream] = (await readStreams(root)).streams;
+    await pauseStreams({ project: root, streams: stream.id, env: {} });
+  }
+  const args = ["next", "--compact", "--session-id", SESION_HISTORICA];
+  const base = await lecturas(vivo, args);
+  const conHistoria = await lecturas(historico, args);
+  t.diagnostic(`next con un frente en pausa: ${base.reads} lecturas sin historia, ${conHistoria.reads} con ${HISTORY} registros`);
+  assert.ok(conHistoria.payload.paused_streams?.length, "next enseña el frente en pausa");
+  assert.ok(conHistoria.reads - base.reads <= 10,
+    `next hizo ${conHistoria.reads} lecturas con historia y ${base.reads} sin ella: el avance del frente en pausa no debe leer el historial`);
 });
 
 test("N1: el archivado marca sólo lo asentado y los listados completos lo siguen dando", async (t) => {

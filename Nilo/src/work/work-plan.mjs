@@ -58,6 +58,52 @@ export async function listStreams(project = ".") {
   return [...groups.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
+/**
+ * Las units archivadas de cada frente: todas cerradas, y sólo las cambian el
+ * archivado y `stream:assign`, que las llevan al registro (`settled_units`).
+ * Así el avance de un frente se sabe sin leer el historial.
+ */
+function addSettled(registry, deltas) {
+  return { ...registry, streams: registry.streams.map((stream) => (deltas.get(stream.id)
+    ? { ...stream, settled_units: (stream.settled_units ?? 0) + deltas.get(stream.id) } : stream)) };
+}
+const addDelta = (deltas, stream, count) => { if (stream && count) deltas.set(stream, (deltas.get(stream) ?? 0) + count); };
+
+/**
+ * Los frentes con su avance, sin leer el historial (N1): lo vivo de `queue/`
+ * más lo asentado que lleva el registro. Es lo que leen las decisiones de cada
+ * turno (los frentes en pausa de `next`, el resumen de una sesión, el frente de
+ * una sesión de trabajo); `listStreams` sigue siendo el listado completo, con
+ * las initiatives archivadas. Cada frente lleva sus initiatives vivas (id y
+ * título). Una initiative anterior sin frente es el suyo, con lo archivado de
+ * su propio árbol.
+ */
+export async function liveStreams(project = ".") {
+  const root = await resolveProject(project); const paths = harnessPaths(root);
+  const registry = await readStreams(root);
+  const groups = new Map(registry.streams.map((stream) => [stream.id,
+    { ...stream, initiatives: [], progress: { closed: stream.settled_units ?? 0, total: stream.settled_units ?? 0 } }]));
+  const locations = await unitLocations(root);
+  const readTree = (path) => scopedText(path).then((text) => (text ? JSON.parse(text) : null)).catch(() => null);
+  for (const id of await queueDirectories(paths)) {
+    const tree = await readTree(join(paths.queue, id, "initiative.json"));
+    if (!tree) continue;
+    let group = tree.stream ? groups.get(tree.stream) : null;
+    if (tree.stream && !group) throw new Error(`STREAM-REGISTRY-MISSING: la initiative ${id} referencia un frente inexistente`);
+    if (!group) {
+      const archived = await readTree(join(paths.work, "history", id, "initiative.json"));
+      const settled = archived ? treeUnits(archived).length : 0;
+      group = { id, title: tree.title, origin: null, status: "active", legacy: true, initiatives: [], progress: { closed: settled, total: settled } };
+      groups.set(`legacy:${id}`, group);
+    }
+    const units = [...new Set(treeUnits(tree).map(({ unit }) => unit.work_item_id))];
+    group.initiatives.push({ id, title: tree.title });
+    group.progress.total += units.length;
+    group.progress.closed += units.filter((unit) => isClosed(locations.get(unit)?.item.status)).length;
+  }
+  return [...groups.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
 export async function assignStream({ project = ".", stream, title, initiatives = [] } = {}) {
   const root = await resolveProject(project); const paths = harnessPaths(root);
   const ids = typeof initiatives === "string" ? initiatives.split(",").map((id) => id.trim()).filter(Boolean) : initiatives;
@@ -75,8 +121,16 @@ export async function assignStream({ project = ".", stream, title, initiatives =
       if (!found) throw new Error(`STREAM-INITIATIVE-UNKNOWN: no existe la initiative ${id}`);
     }
     await assertStoreIntegrity(root, { initiatives: ids });
+    // Lo archivado de cada initiative pasa con ella de frente: el avance asentado lo sigue.
+    const deltas = new Map();
+    for (const { path, tree } of changes) {
+      if (!path.startsWith(join(paths.work, "history")) || tree.stream === stream) continue;
+      const settled = treeUnits(tree).length;
+      addDelta(deltas, tree.stream, -settled);
+      addDelta(deltas, stream, settled);
+    }
     for (const { path, tree } of changes) await writeTree(root, path, { ...tree, stream }, { event: "stream-assign", actor: "owner" });
-    if (prepared.created) await saveStreams(root, prepared.registry);
+    if (prepared.created || deltas.size) await saveStreams(root, addSettled(prepared.registry, deltas));
     await generateWorkIndex(root);
     return (await listStreams(root)).find((entry) => entry.id === stream);
   });
@@ -535,6 +589,7 @@ async function archiveHumanGate(source, archiveRoot) {
 
 export async function archiveDoneWork({ project = "." } = {}) {
   const root = await resolveProject(project); const paths = harnessPaths(root); const actions = []; const pending = [];
+  const settled = new Map();
   for (const initiativeId of await queueDirectories(paths)) {
     const source = join(paths.queue, initiativeId); const treePath = join(source, "initiative.json");
     let tree;
@@ -552,7 +607,9 @@ export async function archiveDoneWork({ project = "." } = {}) {
       await mkdir(archiveUnits, { recursive: true });
       const archivePath = join(archiveRoot, "initiative.json");
       const existing = (await exists(archivePath)) ? JSON.parse(await readFile(archivePath, "utf8")) : null;
-      await writeTree(root, archivePath, mergeArchivedTree(existing, filteredTree(tree, doneIds)), { event: "work-archive" });
+      const archived = mergeArchivedTree(existing, filteredTree(tree, doneIds));
+      await writeTree(root, archivePath, archived, { event: "work-archive" });
+      addDelta(settled, archived.stream, treeUnits(archived).length - (existing ? treeUnits(existing).length : 0));
       for (const entry of done) {
         const destination = join(archiveUnits, entry.file);
         if (await exists(destination)) {
@@ -567,6 +624,7 @@ export async function archiveDoneWork({ project = "." } = {}) {
     } catch (error) { pending.push({ initiative_id: initiativeId, error: error.message }); }
   }
   if (actions.length) await synchronizeQueue(root);
+  if (settled.size) await saveStreams(root, addSettled(await readStreams(root), settled));
   const records = await archiveSettledRecords(root);
   return { archived: actions, pending, ok: pending.length === 0, records };
 }

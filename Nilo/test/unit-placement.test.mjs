@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { getWorkItem, listWorkItems, updateWorkItem } from "#work/work-items";
-import { archiveDoneWork, assignStream, listStreams } from "#work/work-plan";
+import { archiveDoneWork, assignStream, listStreams, liveStreams } from "#work/work-plan";
 import { normalizePlacement, reviewUnitPlacement } from "#work/unit-placement";
 import { addAuthorizedWorkItem, addWorkItemAsPlanner, placeAuthorizedUnit, writeAuthorizedWorkPlan, writeWorkPlanAsPlanner } from "./support/planning.mjs";
 
@@ -271,4 +271,24 @@ test("una referencia <initiative>/U-000 no se mueve a otra initiative", async (t
   const created = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...unit("propia"), ...NEW_NODES });
   await assert.rejects(placeAuthorizedUnit({ project: root, id: created.id, initiativeId: "otra-iniciativa", ...NEW_NODES }),
     /UNIT-PLACE-CROSS-INITIATIVE/);
+});
+
+test("el avance de un frente se sabe sin leer el historial y coincide con el listado completo al archivar y al reagrupar", async (t) => {
+  const { parent, root } = await fixture(); t.after(() => rm(parent, { recursive: true, force: true }));
+  const add = (initiativeId, goal, stream) => addAuthorizedWorkItem({ project: root, initiativeId, ...unit(goal), ...NEW_NODES, ...(stream ? { stream } : {}) });
+  const ventas = [await add("ventas-a", "a1", { id: "ventas", title: "Ventas" }), await add("ventas-a", "a2", "ventas"), await add("ventas-b", "b1", "ventas")];
+  const otro = await add("soporte", "s1", { id: "soporte", title: "Soporte" });
+  await addAuthorizedWorkItem({ project: root, initiativeId: "anterior", ...unit("legado"), assignedRole: null });
+  const progress = (streams) => Object.fromEntries(streams.map((stream) => [stream.id, stream.progress]));
+  const same = async (label) => assert.deepEqual(progress(await liveStreams(root)), progress(await listStreams(root)), label);
+  await same("sin nada archivado");
+  // Una unit archivada de una initiative viva, una initiative archivada entera y la legada a medias.
+  for (const item of [ventas[0], ventas[2], otro]) await updateWorkItem(root, item.id, { status: "DONE" });
+  await archiveDoneWork({ project: root });
+  await same("tras archivar");
+  assert.deepEqual(progress(await liveStreams(root)).ventas, { closed: 2, total: 3 });
+  // Lo archivado pasa con su initiative a otro frente.
+  await assignStream({ project: root, stream: "soporte", initiatives: ["ventas-b"] });
+  await same("tras reagrupar una initiative archivada");
+  assert.deepEqual(progress(await liveStreams(root)).soporte, { closed: 2, total: 2 });
 });
