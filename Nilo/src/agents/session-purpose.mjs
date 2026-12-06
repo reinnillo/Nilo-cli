@@ -7,7 +7,7 @@ import { agentPaths, readAgentSession } from "#agents/delegation-store";
 import { liveLeases, releaseLease, takeLease } from "#agents/relay-state";
 import { listHumanGates } from "#work/human-gate";
 import { liveStreams } from "#work/work-plan";
-import { pausedStreams } from "#work/stream-pause";
+import { pausedStreams } from "#work/stream-paused";
 
 /**
  * Cada sesión atendida tiene un propósito (SES1, 1.4.0): trabajar la cola o

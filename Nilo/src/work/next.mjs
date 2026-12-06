@@ -26,7 +26,7 @@ import { liveInitiativeIds, liveStreams, phaseGate, readStreams, restructurePend
 import { acknowledgeStreamNotice } from "#work/stream-registry";
 import { sessionPurpose, sessionSummary } from "#agents/session-purpose";
 import { acknowledgeImportReview, importReviewNotice } from "#knowledge/note-import";
-import { pausedInitiatives, pausedStreams } from "#work/stream-pause";
+import { pausedInitiatives, pausedStreams } from "#work/stream-paused";
 import { driftRemedy, storeDrift } from "#work/store-journal";
 import { RESTRUCTURE_MARK, RESTRUCTURE_REMEDY } from "#work/phase-kinds";
 import { installationRepositories, scmFor } from "#core/scm";

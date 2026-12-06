@@ -5,7 +5,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { listWorkItems } from "#work/work-items";
 import { heldBy } from "#work/human-gate";
 import { selectCurrent } from "#work/unit-states";
-import { withoutPaused } from "#work/stream-pause";
+import { withoutPaused } from "#work/stream-paused";
 
 function bullets(values, empty = "- Ninguno") {
   return values.length ? values.map((value) => `- \`${value}\``).join("\n") : empty;

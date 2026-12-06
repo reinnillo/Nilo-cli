@@ -8,7 +8,7 @@ import { wakeRuns } from "#autonomy/wake-records";
 import { liveUnattended } from "#autonomy/unattended-store";
 import { providerPause } from "#agents/external-providers";
 import { pendingQuestions, readHumanGate } from "#work/human-gate";
-import { pausedInitiatives } from "#work/stream-pause";
+import { pausedInitiatives } from "#work/stream-paused";
 import { hubProjects, writeHubFile } from "#hub/hub";
 import { partStatusPath } from "#hub/part-state";
 

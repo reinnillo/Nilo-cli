@@ -21,7 +21,7 @@ import { nextAction } from "#work/next";
 import { NODE_DECLARATIONS, PHASE_KINDS, declarationErrors } from "#work/phase-kinds";
 import { UNIT_STATUSES, isClosed, isOpenStatus, satisfiesDependency } from "#work/unit-states";
 import { initiativeTrees, readStreams } from "#work/work-plan";
-import { pausedInitiatives } from "#work/stream-pause";
+import { pausedInitiatives } from "#work/stream-paused";
 import { usageView } from "#view/usage-view";
 
 /**

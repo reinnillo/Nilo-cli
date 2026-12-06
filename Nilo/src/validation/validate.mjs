@@ -9,7 +9,7 @@ import { readWorkPlan, reconcileWorkTree, verifyWorkTree } from "#work/work-plan
 import { unregisteredInitiatives } from "#work/unit-storage";
 import { CROSS_INITIATIVE_REMEDY, describeCrossing, initiativeCrossings } from "#work/initiative-dependencies";
 import { isActiveStatus, selectCurrent } from "#work/unit-states";
-import { withoutPaused } from "#work/stream-pause";
+import { withoutPaused } from "#work/stream-paused";
 import { verifyFindings } from "#governance/findings";
 import { agentRuntimeDoctor } from "#agents/agents";
 import { modelProfileProblems } from "#agents/model-profile";
