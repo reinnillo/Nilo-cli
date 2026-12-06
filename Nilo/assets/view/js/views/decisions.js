@@ -1,4 +1,5 @@
-// «Decisiones» (I6, 18.1.0): lo que espera al propietario, lo que encontró la exploración y lo que Nilo recuerda.
+// «Decisiones» (I6, 18.1.0): lo que espera al propietario, lo que encontró la exploración, lo que Nilo recuerda
+// y lo que queda para después (las notas, NT6, 1.4.0).
 
 const NEEDED_BEFORE = { work: "antes de trabajar", certify: "antes de certificar", close: "antes de cerrar" };
 const QUESTION_KIND = { decision: "Decisión", authorization: "Autorización" };
@@ -110,6 +111,82 @@ function memorySection(memory) {
   </section>`;
 }
 
+const NOTE_KIND = { idea: "Idea", mejora: "Mejora", error: "Error" };
+const NOTE_STATE = { abierta: ["Abierta", "tone-muted"], "en trabajo": ["En trabajo", "tone-active"], resuelta: ["Resuelta", "tone-done"], cerrada: ["Cerrada", "tone-done"] };
+const NOTE_CLOSURE = { resuelta: "resuelta", descartada: "descartada", duplicada: "duplicada" };
+
+/**
+ * Lo último pedido a /api/notes: la búsqueda o la nota abierta, con la huella de
+ * `notes` con que se pidió. Si cambia cualquiera de las dos se vuelve a pedir, y
+ * una respuesta que llega tarde no pisa a la siguiente.
+ */
+const noteRequests = { search: { key: null, data: null, error: null, pending: null }, show: { key: null, data: null, error: null, pending: null } };
+
+function wantNotes(ctx, kind, value) {
+  if (!ctx.source.notes || !value) return null;
+  const slot = noteRequests[kind];
+  const key = `${value}|${ctx.view.section_hash?.notes ?? ""}`;
+  if (slot.key === key) return slot;
+  Object.assign(slot, { key, error: null });
+  const pending = ctx.source.notes[kind](value)
+    .then((data) => { if (slot.pending === pending) { slot.data = { value, ...data }; slot.pending = null; ctx.repaint(); } })
+    .catch((error) => { if (slot.pending === pending) { slot.error = error.message; slot.pending = null; ctx.repaint(); } });
+  slot.pending = pending;
+  return slot;
+}
+
+const noteHref = (params, id) => { const next = new URLSearchParams(params); next.set("nota", id); return `#/decisiones?${next}`; };
+
+function noteRow(note, params) {
+  const [label, tone] = NOTE_STATE[note.state] ?? [note.state, "tone-muted"];
+  return `<li class="row" data-key="note:${esc(note.id ?? note.file)}"><a class="mono" href="${esc(noteHref(params, note.id))}">${esc(note.id ?? "sin número")}</a>
+    <span class="ellipsis">${esc(note.title)}</span><span class="spacer"></span>
+    ${note.to_check ? '<span class="chip tone-waiting" title="Una fuente que cita cambió">Por comprobar</span>' : ""}
+    <span class="chip ${tone}">${esc(label)}${note.closed_as && note.closed_as !== "resuelta" ? ` · ${esc(NOTE_CLOSURE[note.closed_as] ?? note.closed_as)}` : ""}</span>
+    <span class="badge soft">${esc(NOTE_KIND[note.kind] ?? note.kind)}</span><span class="muted small">${esc(note.topic ?? "")}</span></li>`;
+}
+
+function noteDetail(state, live) {
+  if (!live) return '<p class="muted small">En la copia no se abre una nota entera: ábrela con <code>nilo view</code>.</p>';
+  if (state?.error) return `<p class="muted small">${icon("alert")} No se pudo abrir la nota: ${esc(state.error)}</p>`;
+  const note = state?.data?.notes?.[0];
+  if (!note) return '<div class="empty">Abriendo la nota…</div>';
+  const closure = note.closure ? `<p class="small"><b>Cerrada como ${esc(note.closure.as)}</b>${note.closure.at ? ` el ${esc(note.closure.at.slice(0, 10))}` : ""}: ${esc(note.closure.evidence ?? note.closure.reason ?? note.closure.duplicate_of ?? "")}</p>` : "";
+  return `<article class="card note-detail" data-key="note-detail:${esc(note.id)}">
+    <div class="row"><b class="mono">${esc(note.id)}</b><b>${esc(note.title)}</b><span class="spacer"></span><span class="badge soft">${esc(NOTE_KIND[note.kind] ?? note.kind)}</span></div>
+    <p class="muted small">${esc(note.origin ?? "")} · ${esc(note.created ?? "")}${note.topic ? ` · ${esc(note.topic)}` : ""}</p>
+    ${closure}<pre class="note-body">${esc(note.body ?? "")}</pre>
+    ${note.sources?.length ? `<p class="small">Fuentes: ${note.sources.map((source) => esc(source.path)).join(", ")}</p>` : ""}
+  </article>`;
+}
+
+function notesSection(notes, ctx) {
+  const params = ctx.route.params;
+  const live = Boolean(ctx.source.notes);
+  const query = params.get("buscar-nota") ?? "";
+  const opened = params.get("nota");
+  const found = query ? wantNotes(ctx, "search", query) : null;
+  const shownNote = opened ? wantNotes(ctx, "show", opened) : null;
+  const topics = Object.entries(notes.topics).sort(([left], [right]) => left.localeCompare(right))
+    .map(([topic, count]) => `<span class="chip tone-muted">${esc(topic)} · ${count.abierta + count["en trabajo"]}</span>`).join(" ");
+  const list = (rows, total, empty) => (rows.length ? `<ul class="note-list">${rows.map((note) => noteRow(note, params)).join("")}</ul>
+    ${total > rows.length ? `<p class="muted small">Se ven las ${rows.length} más recientes de ${total}; busca para encontrar las demás.</p>` : ""}` : `<div class="empty">${empty}</div>`);
+  const results = !query ? "" : !live ? '<p class="muted small">En la copia no se busca: ábrela con <code>nilo view</code>.</p>'
+    : found?.error ? `<p class="muted small">${icon("alert")} No se pudo buscar: ${esc(found.error)}</p>`
+      : found?.data?.value === query ? `<h3 class="moment-title">Resultados de «${esc(query)}»</h3>${list(found.data.results, found.data.results.length, "Ninguna nota responde a esa búsqueda")}`
+        : '<div class="empty">Buscando…</div>';
+  return `<section class="card section" data-section="notes" id="notas">
+    <div class="card-head"><h2>Lo que queda para después</h2><span class="badge soft">${notes.open_total}</span><span class="spacer"></span>
+      <span class="muted small">${plural(notes.counts["en trabajo"], "en trabajo", "en trabajo")} · ${plural(notes.counts.to_check, "por comprobar", "por comprobar")} · ${plural(notes.closed_total, `cerrada en ${notes.closed_days} días`, `cerradas en ${notes.closed_days} días`)}</span></div>
+    ${live ? `<div class="filters" role="search" aria-label="Buscar notas"><label>Buscar<input type="search" data-notes-search value="${esc(query)}" placeholder="título, tema, ruta o texto"></label></div>` : ""}
+    ${topics ? `<p class="small">${topics}</p>` : ""}
+    ${opened ? noteDetail(shownNote, live) : ""}
+    ${results}
+    <h3 class="moment-title">Abiertas</h3>${list(notes.open, notes.open_total, "Ninguna nota abierta")}
+    <h3 class="moment-title">Cerradas en los últimos ${notes.closed_days} días</h3>${list(notes.closed, notes.closed_total, "Ninguna nota cerrada en estos días")}
+  </section>`;
+}
+
 const DecisionsView = {
   render(ctx) {
     const { gate, exploration, memory } = ctx.view;
@@ -117,6 +194,13 @@ const DecisionsView = {
     return `<div class="view-title"><h1>Decisiones</h1><p>${plural(gate.pending, "pregunta espera", "preguntas esperan")} tu respuesta · ${plural(exploration.findings.length, "hallazgo", "hallazgos")} · ${plural(memory.entries.length, "memoria", "memorias")}</p></div>
       ${gateSection(gate, units)}
       ${explorationSection(exploration, ctx.route.params)}
-      ${memorySection(memory)}`;
+      ${memorySection(memory)}
+      ${ctx.view.notes ? notesSection(ctx.view.notes, ctx) : ""}`;
+  },
+  change(control, ctx) {
+    if (!control.matches("[data-notes-search]")) return;
+    const next = new URLSearchParams(ctx.route.params);
+    if (control.value.trim()) next.set("buscar-nota", control.value.trim()); else next.delete("buscar-nota");
+    location.hash = `#/decisiones${next.toString() ? `?${next}` : ""}`;
   },
 };

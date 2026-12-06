@@ -735,6 +735,15 @@ es de `next`: otro upgrade no lo toca. `next` lo propone una vez a
 la sesión del propietario (`notes_import`); `note:import:list` es el informe, con
 el índice de la memoria de cuando se propuso y el de ahora.
 
+Las notas se ven en `nilo view` (NT6), en «Decisiones»: la sección `notes`
+(`notesView`) lleva las abiertas con su estado derivado y las cerradas de los
+últimos 30 días, las más recientes de cada lista con su total, y las cuentas por
+tema. Como el resto de la vista, no escribe: concilia el catálogo en memoria sin
+guardarlo ni tocar el índice. Buscar y leer una entera no cargan la colección: `/api/notes/search` usa
+el índice de las notas y `/api/notes/show`, `note:show`. La vista en vivo ya
+observa `.Nilo/`, así que una nota nueva o cerrada llega como cambio de la
+sección.
+
 ## Memoria del proyecto
 
 Hay una sola memoria del proyecto en `.Nilo/memory/`, sin tope (desde 1.4.0).

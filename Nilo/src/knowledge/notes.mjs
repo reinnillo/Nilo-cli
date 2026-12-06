@@ -358,6 +358,48 @@ export async function listNotes({ project = ".", topic = null, status = "abierta
   });
 }
 
+/**
+ * Las notas en `nilo view` (NT6, 1.4.0): las abiertas con su estado derivado
+ * (abierta, en trabajo, por comprobar), las cerradas de los últimos 30 días y
+ * las cuentas por tema. Con miles de notas la sección lleva las más recientes
+ * de cada lista y su total; buscar y leer una entera van por la vista, con
+ * `searchNotes` y `showNotes`. No escribe nada.
+ */
+export const NOTES_VIEW = Object.freeze({ open: 200, closed: 100, closedDays: 30 });
+
+export async function notesView(project = ".", { now = new Date() } = {}) {
+  const root = await resolveProject(project);
+  // La vista promete no escribir: el catálogo se concilia en memoria y no se guarda, y el índice no se toca
+  // (lo guardan los comandos de notas, con su lock).
+  const records = byId(await notesCatalog.read(root));
+  const links = await noteLinks(root);
+  const since = new Date(now.getTime() - NOTES_VIEW.closedDays * 86_400_000).toISOString();
+  const recent = (left, right) => String(right.created ?? "").localeCompare(String(left.created ?? "")) || idNumber(right) - idNumber(left);
+  const open = []; const closed = []; const topics = {};
+  const counts = { abierta: 0, "en trabajo": 0, to_check: 0, closed_recent: 0 };
+  for (const record of records) {
+    const state = workState(record, links);
+    const row = { id: record.id, title: record.title, kind: record.kind, topic: record.topic, created: record.created, ...state,
+      ...(record.stale ? { to_check: true } : {}), file: `${NOTES_DIRECTORY}/${record.file}`,
+      ...(record.closure ? { closed_as: record.closure.as, closed_at: record.closure.at } : {}) };
+    if (!settled(state.state)) {
+      open.push(row);
+      counts[state.state] += 1;
+      if (record.stale) counts.to_check += 1;
+      const topic = (topics[record.topic] ??= { abierta: 0, "en trabajo": 0 });
+      topic[state.state] += 1;
+    } else if (state.state === "resuelta" || String(record.closure?.at ?? "") >= since) {
+      // Una resuelta por sus units no tiene fecha de cierre: se ve mientras exista.
+      closed.push(row);
+    }
+  }
+  counts.closed_recent = closed.length;
+  return { directory: NOTES_DIRECTORY, total: records.length, counts, topics,
+    open: open.sort(recent).slice(0, NOTES_VIEW.open), open_total: open.length,
+    closed: closed.sort((left, right) => String(right.closed_at ?? "").localeCompare(String(left.closed_at ?? "")) || recent(left, right)).slice(0, NOTES_VIEW.closed),
+    closed_total: closed.length, closed_days: NOTES_VIEW.closedDays };
+}
+
 /** `nilo note:show`: cada nota entera, con su tema. */
 export async function showNotes({ project = ".", ids = [] } = {}) {
   if (!ids.length) throw noteError("NOTE-ID-REQUIRED", "nilo note:show N-NNN…: di qué notas quieres leer");

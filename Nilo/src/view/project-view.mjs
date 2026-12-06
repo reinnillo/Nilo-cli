@@ -10,6 +10,7 @@ import { readRuns } from "#knowledge/exploration-runs";
 import { FINDINGS_DIRECTORY, FINDING_SEVERITIES, listExplorationFindings } from "#knowledge/findings-ledger";
 import { REPORT_FILE } from "#knowledge/exploration-report";
 import { memoryStatus } from "#knowledge/memory";
+import { notesView } from "#knowledge/notes";
 import { loadOwnerProfile } from "#governance/owner-profile";
 import { allLiveSubagents } from "#runtime/live-subagents";
 import { EXTERNAL_PROVIDERS } from "#agents/external-agents";
@@ -39,7 +40,7 @@ import { usageView } from "#view/usage-view";
  */
 
 export const VIEW_SCHEMA_VERSION = "1.0.0";
-export const VIEW_SECTIONS = Object.freeze(["now", "flow", "work", "agents", "audits", "gate", "exploration", "deploy", "memory", "usage"]);
+export const VIEW_SECTIONS = Object.freeze(["now", "flow", "work", "agents", "audits", "gate", "exploration", "deploy", "memory", "notes", "usage"]);
 
 const progressOf = (units) => ({ done: units.filter((unit) => unit.status === "DONE").length,
   closed: units.filter((unit) => isClosed(unit.status)).length, total: units.length });
@@ -205,10 +206,10 @@ async function exploration(root) {
 /** El modelo entero. Cada lector es el del comando que muestra ese dato; nada se escribe: de next, sólo la decisión (V1, 22.4.1). */
 export async function projectView(project = ".", { now = new Date() } = {}) {
   const root = await resolveProject(project);
-  const [name, next, tree, delegations, registry, audits, gateView, explorationView, deploy, memory, owner, usage] = await Promise.all([
+  const [name, next, tree, delegations, registry, audits, gateView, explorationView, deploy, memory, owner, usage, notes] = await Promise.all([
     projectName(root), nextAction({ project: root }), initiativeTrees(root), listDelegations(root), allLiveSubagents(root),
     auditRecords(root), gate(root), exploration(root), readDeployState(root), memoryStatus({ project: root, readOnly: true }), loadOwnerProfile(root),
-    usageView(root, {}, { now }),
+    usageView(root, {}, { now }), notesView(root, { now }),
   ]);
   // Un run sin latido se lee cortado (K2; V1, 22.4.1): la vista lo muestra así sin escribirlo.
   const external = await externalRuns(root);
@@ -226,6 +227,8 @@ export async function projectView(project = ".", { now = new Date() } = {}) {
     exploration: explorationView,
     deploy,
     memory: { entries: memory.entries, budget: memory.budget },
+    // Lo pendiente que no es trabajo (NT6, 1.4.0): buscar y leer una nota entera van por /api/notes.
+    notes,
     // El consumo de todos los proveedores (O1, 22.2.0): agregados del registro de consumo; el detalle va por /api/usage.
     usage,
   };

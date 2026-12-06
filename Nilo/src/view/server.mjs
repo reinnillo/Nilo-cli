@@ -5,6 +5,7 @@ import { renderShell, sceneModule, uiBundle } from "#view/bundle";
 import { niloFiles, readNiloFile } from "#view/files";
 import { startLive } from "#view/live";
 import { projectView } from "#view/project-view";
+import { searchNotes, showNotes } from "#knowledge/notes";
 import { usageDetail } from "#view/usage-view";
 import { vendorFile } from "#view/vendor";
 
@@ -82,11 +83,17 @@ export function viewHandler(root, { routes = {} } = {}) {
       }
       // El detalle del consumo con filtros (O2, 22.2.0), del mismo lector que la sección `usage`.
       if (url.pathname === "/api/usage") return sendJson(response, 200, await usageDetail(root, url.searchParams));
+      // Las notas (NT6, 1.4.0): la búsqueda la hace el motor de las notas, sin cargarlas todas; el detalle, note:show.
+      if (url.pathname === "/api/notes/search") {
+        return sendJson(response, 200, await searchNotes({ project: root, query: url.searchParams.get("q") ?? "", status: url.searchParams.get("status") ?? "todas", max: 50 }));
+      }
+      if (url.pathname === "/api/notes/show") return sendJson(response, 200, await showNotes({ project: root, ids: [url.searchParams.get("id") ?? ""] }));
       if (url.pathname === "/api/files") return sendJson(response, 200, await niloFiles(root));
       if (url.pathname === "/api/file") return sendJson(response, 200, await readNiloFile(root, url.searchParams.get("path") ?? ""));
       return sendJson(response, 404, { error: { code: "VIEW-NOT-FOUND" } });
     } catch (error) {
-      const status = { "VIEW-FILE-NOT-LISTED": 404, "VIEW-USAGE-FILTER": 400 }[error.code] ?? 500;
+      const status = { "VIEW-FILE-NOT-LISTED": 404, "VIEW-USAGE-FILTER": 400, "NOTE-QUERY-REQUIRED": 400, "NOTE-STATUS-INVALID": 400, "NOTE-NOT-FOUND": 404,
+        "NOTE-ID-REQUIRED": 400 }[error.code] ?? 500;
       return sendJson(response, status, { error: { code: status === 500 ? "VIEW-BUILD-FAILED" : error.code, message: error.message } });
     }
   };

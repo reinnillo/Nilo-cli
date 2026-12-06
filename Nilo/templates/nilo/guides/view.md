@@ -12,7 +12,7 @@ flujo está, qué pasó y qué espera de él, sin leer ficheros. Tú sigues trab
 - Las secciones: «Ahora» (el paso actual, el siguiente y lo que bloquea), «Trabajo» (el árbol con su avance y el
   ciclo de cada unit), «Agentes» (cada delegación en el tiempo y los runs de otro proveedor), «Observatorio» (el
   consumo de todos los proveedores), «Actividad», «Decisiones» (las preguntas del
-  Human-Gate con el comando de cada opción, los hallazgos y la memoria) y «Ficheros».
+  Human-Gate con el comando de cada opción, los hallazgos, la memoria y las notas) y «Ficheros».
 - Para compartirla sin el repo: `nilo view --export FILE` deja un solo HTML con el estado de ese momento. Lleva
   lo que se ve en la página, sin ficheros sensibles y con los secretos redactados; aun así, revisa a quién se lo
   mandas.
@@ -24,6 +24,9 @@ flujo está, qué pasó y qué espera de él, sin leer ficheros. Tú sigues trab
   con su motivo, y el coste sólo aparece si el proveedor lo da.
 - En vivo, cada cambio llega con lo que el servidor calculó y en orden, y una banda dice qué cambió: qué unit, run,
   delegación, pregunta o subagente pasó de qué estado a cuál, con enlace a su sitio.
+- Las notas (sección `notes`): las abiertas con su estado (abierta, en trabajo, por comprobar) y su tema, y las
+  cerradas de los últimos 30 días; con muchas, las más recientes y su total. El buscador y la nota entera van por
+  `/api/notes/search?q=` y `/api/notes/show?id=N-NNN`, sin cargarlas todas; la copia exportada no busca.
 - El Observatorio lee la sección `usage` (`nilo view --json`) y su detalle filtrado, `/api/usage`:
   - *Tokens medidos* y *sin medir*: lo sin medir cuenta aparte, nunca como cero.
   - *Caché aprovechada*: de la entrada, la parte leída de la caché.

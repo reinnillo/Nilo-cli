@@ -249,3 +249,30 @@ test("del detalle de una ejecución se llega al fichero de su run externo, que l
   assert.ok(listed.includes(".Nilo/runtime/external/ext-v3-aaaaaa/run.json"));
   assert.ok(!listed.some((path) => path.includes("/out/")), "lo que produjo el agente no es estado de Nilo y no se lista");
 });
+
+test("NT6: las notas están en la vista con su estado derivado, y se buscan y se abren por /api/notes sin cargarlas todas", async (t) => {
+  const { root, port } = await served(t);
+  const { addNote, closeNote } = await import("#knowledge/notes");
+  const { projectView } = await import("#view/project-view");
+  const now = () => new Date();
+  await addNote({ project: root, title: "Revisar el timeout del proxy de facturas", kind: "mejora", body: "Las exportaciones grandes fallan a los 30 s." });
+  await addNote({ project: root, title: "Pintar la portada de verde", body: "Una idea para la portada." });
+  await addNote({ project: root, title: "Cachear el proxy de facturas", body: "Lo pidió el cliente." });
+  await addNote({ project: root, title: "Redondeo de céntimos en negativos", kind: "error", body: "Math.round redondea -0,5 hacia arriba." });
+  await closeNote({ project: root, id: "N-003", as: "descartada", reason: "El cliente lo retiró", now });
+  await closeNote({ project: root, id: "N-004", as: "descartada", reason: "Ya no aplica", now: () => new Date(Date.now() - 40 * 86_400_000) });
+  // Hasta NT6 la vista no tenía notas: sólo se veían preguntando al agente.
+  const { notes } = await projectView(root);
+  assert.deepEqual(notes.open.map((note) => [note.id, note.state]).sort(), [["N-001", "abierta"], ["N-002", "abierta"]]);
+  assert.deepEqual(notes.closed.map((note) => [note.id, note.closed_as]), [["N-003", "descartada"]], "sólo las cerradas de los últimos 30 días");
+  assert.deepEqual([notes.open_total, notes.closed_total, notes.total], [2, 1, 4]);
+  const get = async (path) => { const answer = await call(port, path); return { status: answer.status, body: JSON.parse(answer.body) }; };
+  const found = await get(`/api/notes/search?q=${encodeURIComponent("proxy facturas")}`);
+  assert.equal(found.status, 200);
+  assert.deepEqual(found.body.results.map((note) => note.id).sort(), ["N-001", "N-003"], "busca en todas, abiertas y cerradas");
+  const shown = await get("/api/notes/show?id=N-001");
+  assert.match(shown.body.notes[0].body, /30 s/);
+  assert.equal((await get("/api/notes/search?q=")).status, 400);
+  assert.equal((await get("/api/notes/show?id=N-999")).status, 404);
+  for (const method of ["POST", "PUT", "DELETE"]) assert.equal((await call(port, "/api/notes/search?q=x", { method })).status, 405, method);
+});

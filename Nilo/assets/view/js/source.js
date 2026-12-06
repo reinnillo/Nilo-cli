@@ -26,6 +26,8 @@ function createSource() {
       events: () => null,
       // La copia lleva el consumo agregado del modelo, sin el detalle: filtrar necesita nilo view.
       usage: null,
+      // Y las notas recientes del modelo: buscar y leer una entera necesitan nilo view.
+      notes: null,
     };
   }
   return {
@@ -36,5 +38,9 @@ function createSource() {
     file: (path) => getJson(`/api/file?path=${encodeURIComponent(path)}`),
     events: () => new EventSource("/api/events"),
     usage: (query) => getJson(`/api/usage${query ? `?${query}` : ""}`),
+    notes: {
+      search: (query) => getJson(`/api/notes/search?q=${encodeURIComponent(query)}`),
+      show: (id) => getJson(`/api/notes/show?id=${encodeURIComponent(id)}`),
+    },
   };
 }
