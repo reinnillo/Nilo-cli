@@ -718,6 +718,23 @@ así que la misma comprobación con el mismo detalle no vuelve a la pregunta. Un
 pregunta del Human-Gate abierta antes de 1.3.0 tiene las opciones fijas de una
 autorización: aplazar la responde «No autorizar», con la nota como comentario.
 
+Lo escrito antes de las notas se traslada a ellas (NT5). `note:import --memory
+NOMBRE | --doc RUTA` (`#knowledge/note-import`) abre la nota con el contenido,
+las fuentes tal como las citó el original y su fecha, y retira el original en la
+misma operación: de la memoria, con una transacción de la memoria
+(`applyMemoryTransaction`, que admite una retirada sin reemplazo con `outputs:
+[]`) dentro de la cual se abre la nota, así que si la nota no se abre la entrada
+vuelve a su sitio; de un documento .md de `.Nilo/docs/`, archivado antes y
+borrado después, sólo si no cambió. El original queda en
+`.Nilo/runtime/notes/imports/` y `note:import:restore` lo devuelve sin sustituir
+lo que ocupe su sitio y descarta la nota. Qué es pendiente lo juzga el agente:
+al actualizar desde antes de 1.4.0 con memoria o documentos (sin contar los
+avisos que el propio upgrade escribe en `.Nilo/docs/`), la migración crea una
+sola vez `.Nilo/runtime/notes/import-review.json` pendiente, que desde entonces
+es de `next`: otro upgrade no lo toca. `next` lo propone una vez a
+la sesión del propietario (`notes_import`); `note:import:list` es el informe, con
+el índice de la memoria de cuando se propuso y el de ahora.
+
 ## Memoria del proyecto
 
 Hay una sola memoria del proyecto en `.Nilo/memory/`, sin tope (desde 1.4.0).

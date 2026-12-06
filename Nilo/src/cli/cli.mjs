@@ -46,6 +46,7 @@ import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedba
 import { runUpdate } from "#runtime/self-update";
 import { memoryStatus, removeMemory, searchMemory, showMemory, syncMemoryIndex, writeMemory } from "#knowledge/memory";
 import { addNote, closeNote, listNotes, relatedNotes, reopenNote, reviewNotes, searchNotes, showNotes } from "#knowledge/notes";
+import { importNote, importReport, restoreImport } from "#knowledge/note-import";
 import { cancelMemoryReview, checkMemorySources, finishMemoryReview, memoryReviewBrief, memoryReviewHistory, prepareMemoryReview, recoverMemory, restoreMemoryReview, showMemoryReview } from "#knowledge/memory-maintenance";
 import { PROBE_HOST_RETIRED, parseProbeParams, probeCatalog, runProbe } from "#knowledge/probes";
 import { applyExploration, classifyExploration, startExploration, verifyExploration } from "#knowledge/explore";
@@ -366,6 +367,13 @@ Uso:
     Cierra una nota como duplicada de otra, que recibe su contenido como observacion.
   nilo note:reopen N-NNN [--by TEXTO] [--project PATH]
     Reabre una nota cerrada; el cierre queda como observacion.
+  nilo note:import --memory NOMBRE | --doc RUTA [--title T] [--kind idea|mejora|error] [--project PATH]
+    Pasa a una nota (contenido, fuentes y fecha) una entrada de memoria o un documento .md de .Nilo/docs/ que guarda
+    algo para mas adelante, y retira el original en la misma operacion, archivado. Lo vigente no se pasa.
+  nilo note:import:restore --id import-ID [--project PATH]
+    Devuelve el original de un traslado a su sitio, sin sustituir lo que lo ocupe, y descarta su nota.
+  nilo note:import:list [--project PATH]
+    Los traslados hechos y los restaurados, y el indice de la memoria antes de la revision y ahora.
   nilo note:review [--max N] [--project PATH]
     Pasa por las fuentes de las notas abiertas desde donde quedo la anterior y da hasta 10 notas por comprobar (citan
     un fichero que cambio) con sus fuentes de ahora. Cierra las resueltas con su prueba; a las demas, note:add --to
@@ -1160,6 +1168,8 @@ function parseArgs(args) {
     else if (arg === "--contract") options.contractPath = args[++index];
     else if (arg === "--title") options.title = args[++index];
     else if (arg === "--id") options.id = args[++index];
+    else if (arg === "--memory") options.memory = args[++index];
+    else if (arg === "--doc") options.doc = args[++index];
     else if (arg === "--goal") options.goal = args[++index];
     else if (arg === "--assigned-role") options.assignedRole = args[++index];
     else if (arg === "--depends-on") options.dependsOn.push(args[++index]);
@@ -1688,6 +1698,13 @@ export async function runCli(args) {
       reason: options.reason ?? null, duplicateOf: options.duplicateOf ?? null, paths: options.paths, by: options.by ?? "propietario" }));
     return;
   }
+  if (command === "note:import") {
+    printJson(await importNote({ project: options.project, memory: options.memory ?? null, doc: options.doc ?? null, title: options.title ?? null,
+      kind: options.kind ?? "mejora" }));
+    return;
+  }
+  if (command === "note:import:restore") { printJson(await restoreImport({ project: options.project, id: options.id })); return; }
+  if (command === "note:import:list") { printJson(await importReport({ project: options.project })); return; }
   if (command === "note:review") { printJson(await reviewNotes({ project: options.project, ...(options.max !== undefined ? { max: options.max } : {}) })); return; }
   if (command === "note:reopen") { printJson(await reopenNote({ project: options.project, id: options.positional, by: options.by ?? "propietario" })); return; }
   if (command === "memory:sync") { printJson(await syncMemoryIndex({ project: options.project })); return; }

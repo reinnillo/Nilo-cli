@@ -40,6 +40,12 @@
   por sus fuentes. Sin otro trabajo, `next` propone `nilo note:review`, que da hasta 10 con sus fuentes de ahora: si
   lo que dice ya está hecho, ciérrala con su prueba; si no, añade lo que comprobaste con `note:add --to N-NNN`, que
   renueva sus fuentes y le quita la marca. Que cambie un fichero no cierra ninguna nota.
+- **Lo pendiente que quedó en la memoria o en `.Nilo/docs/`** (de antes de las notas): pásalo con `nilo note:import
+  --memory NOMBRE` o `--doc RUTA` (sólo documentos .md de `.Nilo/docs/`) `[--title T] [--kind idea|mejora|error]`:
+  la nota lleva su contenido, sus fuentes y su fecha, y el original sale de su sitio en la misma operación, archivado.
+  Lo vigente (un hecho, una preferencia, un documento que se sigue usando) no se pasa. `note:import:restore --id ID`
+  lo devuelve. Tras actualizar, `next` lo propone una vez (`notes_import`): lee por lotes, pasa lo pendiente y
+  cuéntale al propietario lo pasado con `nilo note:import:list`, que dice también cuánto bajó el índice de memoria.
 - **Un comentario junto al código:** úsalo cuando su cercanía ayude a evitar que se rompa una restricción o se
   pierda una referencia útil que no sea evidente. Que sea breve y mantenlo al cambiar el código; evita separadores,
   narraciones de cambios y comentarios que sólo repiten lo que ya se lee. No borres en masa los que aportan contexto.

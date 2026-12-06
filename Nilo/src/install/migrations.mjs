@@ -7,6 +7,7 @@ import { renderRolePrompt, harnessSchemas, renderTemplate } from "#install/templ
 import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
 import { VERSION, installedProduct } from "#core/version";
 import { releaseAtLeast, releaseOfProduct } from "#core/release-order";
+import { NOTES_IMPORT_REVIEW_FILE, looseNotesCandidates } from "#knowledge/note-import";
 import { isGeneratedProfile, ownershipDocument, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
 import { archiveDoneWork, buildInitiativesWorkspace, inspectInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "#work/work-plan";
 import { migrateHistoryEvents } from "#work/history";
@@ -478,6 +479,13 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
   const streamsPath = join(root, ".Nilo/work/streams.json");
   if (!(await exists(streamsPath))) {
     targets.push(target(root, ".Nilo/work/streams.json", `${JSON.stringify({ schema_version: "1.0.0", streams: [], legacy_notice_pending: queueSnapshot.entries.length > 0 }, null, 2)}\n`, "runtime-state"));
+  }
+  // Lo escrito antes de las notas (NT5, 1.4.0) puede estar en la memoria o en .Nilo/docs/: next propone una vez revisarlo.
+  // El fichero se crea una sola vez: después es de next, que lo da por propuesto.
+  const niloDocs = targets.filter((candidate) => candidate.kind === "documentation").map((candidate) => candidate.relative_path);
+  if (!releaseAtLeast(installedRelease, { version: "1.4.0", line: "1" }) && !(await exists(join(root, NOTES_IMPORT_REVIEW_FILE)))
+    && await looseNotesCandidates(root, { niloDocs })) {
+    targets.push(target(root, NOTES_IMPORT_REVIEW_FILE, `${JSON.stringify({ pending: true }, null, 2)}\n`, "runtime-state"));
   }
   // La agrupacion en iniciativas vive ahora en el propio arbol de directorios,
   // no en un fichero regenerable, asi que el indice puede reconstruirse siempre

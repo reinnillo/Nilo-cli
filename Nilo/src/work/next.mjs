@@ -24,6 +24,7 @@ import { resolveExecutionRoute } from "#work/execution-profile";
 import { placementFile, readInitiativeTree, unitPosition } from "#work/unit-placement";
 import { liveInitiativeIds, phaseGate, readStreams, restructurePending, workTreeOrder } from "#work/work-plan";
 import { acknowledgeStreamNotice } from "#work/stream-registry";
+import { acknowledgeImportReview, importReviewNotice } from "#knowledge/note-import";
 import { pausedInitiatives, pausedStreams } from "#work/stream-pause";
 import { driftRemedy, storeDrift } from "#work/store-journal";
 import { RESTRUCTURE_MARK, RESTRUCTURE_REMEDY } from "#work/phase-kinds";
@@ -1143,7 +1144,7 @@ async function unownedChanges(root, { repositories, reservations }) {
  * la sesión del propietario.
  */
 export async function nextDecision(options = {}) {
-  const effects = { stale: false, staleBlocks: false, proceeding: [], runs: [], unattended: [], streamNotice: false };
+  const effects = { stale: false, staleBlocks: false, proceeding: [], runs: [], unattended: [], streamNotice: false, notesImport: false };
   // La decisión lee cada árbol, cada run y la raíz una vez (N2, 1.0.24); sus efectos se aplican fuera.
   const payload = await withReadScope(() => decideNext(options, effects));
   return { payload, effects };
@@ -1169,6 +1170,7 @@ export async function applyNextEffects(project, effects, { unattended = false } 
   if (effects.runs.length) await markRunsAnnounced(root, effects.runs, { detectedBy: "next" });
   if (effects.unattended.length && !unattended) await markUnattendedAnnounced(root, effects.unattended);
   if (effects.streamNotice && !unattended) await acknowledgeStreamNotice(root);
+  if (effects.notesImport && !unattended) await acknowledgeImportReview(root);
 }
 
 async function decideNext({ project = ".", contextTokens, contextLimit, sessionId, transcriptPath, writePath, agentId = null, maintenanceNow = Date.now(), scope = null } = {}, effects) {
@@ -1451,8 +1453,12 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   const gates = await listHumanGates({ project: root });
   const streamNotice = orchestrator && !orchestrator.unattended && !agentId && (await readStreams(root)).legacy_notice_pending;
   if (streamNotice) effects.streamNotice = true;
+  // Lo escrito antes de las notas se revisa una vez tras actualizar (NT5, 1.4.0), con la sesión del propietario.
+  const notesImport = orchestrator && !orchestrator.unattended && !agentId ? await importReviewNotice(root) : null;
+  if (notesImport) effects.notesImport = true;
   return { ...header,
     active, next: guided.step, blockers: guided.blockers,
+    ...(notesImport ? { notes_import: notesImport } : {}),
     ...(streamNotice ? { stream_grouping: { message: "Propón cómo agrupar las initiatives anteriores por pedido y pide confirmación al propietario antes de usar stream:assign.", command: "nilo stream:list" } } : {}),
     open_units: open.length, blocked_dependencies: Object.fromEntries(blockedDependencies),
     ...(waitingParts.size ? { shared_parts: sharedParts(waitingParts) } : {}),

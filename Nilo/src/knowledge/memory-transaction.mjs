@@ -31,7 +31,9 @@ function validatePlan(plan, { allowIndex = false } = {}) {
   if (!plan || typeof plan.id !== "string" || !/^[a-zA-Z0-9-]{1,80}$/.test(plan.id) || !Array.isArray(plan.inputs) || !plan.inputs.length
     || plan.inputs.some((input) => !validFile(input.file, allowIndex) || (input.sha256 !== null && !/^[a-f0-9]{64}$/.test(input.sha256)))
     || new Set(plan.inputs.map((input) => input.file)).size !== plan.inputs.length
-    || !Array.isArray(outputsOf(plan)) || !outputsOf(plan).length
+    // Sin salidas sólo con `outputs: []` explícito: retirar entradas sin reemplazo (lo que se pasa a una nota, NT5);
+    // el índice siempre es una salida, la que añade applyMemoryTransaction.
+    || !Array.isArray(outputsOf(plan)) || (!outputsOf(plan).length && !Array.isArray(plan.outputs))
     || outputsOf(plan).some((output) => !validFile(output.file, allowIndex) || typeof output.text !== "string" || !plan.inputs.some((input) => input.file === output.file))
     || new Set(outputsOf(plan).map((output) => output.file)).size !== outputsOf(plan).length) {
     throw new Error("MEMORY-TRANSACTION-INVALID: plan de fusión inválido");

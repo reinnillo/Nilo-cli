@@ -251,6 +251,19 @@ async function createNote(root, records, { title, body, kind, topic, sources, or
 }
 
 /**
+ * La nota de lo que se traslada desde la memoria o un documento (NT5, 1.4.0):
+ * con su contenido, las fuentes como las citó el original (si cambiaron después,
+ * la revisión de notas la marca) y su fecha. La retirada del original es de
+ * `#knowledge/note-import`.
+ */
+export async function importedNote(root, { title, body, kind, topic = null, sources = [], created, origin }) {
+  return withNotesLock(root, async () => {
+    const created_ = await createNote(root, await freshNotesSearch(root), { title, body, kind, topic, sources, origin, now: () => new Date(`${created}T12:00:00Z`) });
+    return output(root, created_.note);
+  });
+}
+
+/**
  * Lo que otro registro deja para después llega a las notas (NT4, 1.4.0): un
  * fallo ajeno que un agente registra como finding (`UNRELATED-EVIDENCE`) o un
  * hallazgo de la inspección que el propietario aplaza. Si una nota abierta sin
