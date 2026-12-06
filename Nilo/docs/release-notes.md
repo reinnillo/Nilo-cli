@@ -1,5 +1,51 @@
 # Notas de release
 
+## 1.4.0
+
+La memoria ya no tiene tope y se busca. Lo que dejas para después se guarda como notas, que vuelven solas cuando
+importan. Los pedidos grandes forman frentes que se pausan y se retoman, y cada sesión dice a qué viene: trabajo o
+consulta.
+
+- **Memoria sin tope.** `memory:add`, `memory:sync` y la exploración ya no rechazan por tamaño
+  (`MEMORY-INDEX-FULL` desaparece). Cada sesión recibe el núcleo (tus preferencias y lo que fijes con
+  `memory:add --core`) y un mapa de temas por app; lo demás se busca con `nilo memory:search "consulta"
+  [--topic TEMA]` y se lee con `nilo memory:show`. `MEMORY.md` pasa a ser ese núcleo y el mapa, no la lista entera.
+- **Los agentes guardan memoria sólo por comando.** El gate les deniega escribir en `.Nilo/memory/` con Edit o Write
+  y les da `nilo memory:add` y `nilo memory:remove`, que comprueban secretos y repetidos; `memory:add` avisa de las
+  entradas parecidas (`similar`) para actualizar en vez de duplicar. Tú puedes seguir editando a mano.
+- **Recuerdo en el momento justo.** Cada mensaje tuyo y cada encargo a un agente llegan con lo poco que la memoria y
+  las notas saben de ellos, sin que nadie tenga que acordarse de buscar.
+- **Notas.** Lo que queda para después (una idea, una mejora, un error que no es prioridad, lo investigado) se guarda
+  con `nilo note:add`, no como memoria ni como documento: cada nota tiene número, tema y estado, se busca con
+  `note:search`, se lista con `note:list`, se lee con `note:show` y se cierra con su prueba o su motivo
+  (`note:close`, `note:reopen`). Viven en `.Nilo/notes/`, versionadas, y sólo las cambia la CLI.
+- **Las notas se enlazan con el trabajo.** Una unit declara las notas que resuelve (`notes`): pasan a «en trabajo» y
+  se cierran cuando la unit termina. Al planificar y al cerrar un bloque, Nilo enseña las relacionadas. Si cambian
+  los ficheros que cita una nota, queda por comprobar y, sin otro trabajo, `next` propone `nilo note:review`.
+- **Nada se pierde «para luego».** Un error que un agente encuentra fuera de su tarea se guarda como nota (o se
+  añade a una parecida), y a un hallazgo de la inspección puedes responder `nilo inspect:decide --finding H-NNN
+  --later`, que lo deja en una nota.
+- **De la memoria y los documentos a las notas.** Tras actualizar, Nilo propone una sola vez revisar la memoria y
+  `.Nilo/docs/`: el agente pasa a nota lo que era un pendiente con `nilo note:import --memory NOMBRE | --doc RUTA`,
+  sin perder nada (`note:import:restore` lo devuelve) y `note:import:list` te dice qué pasó y cuánto bajó la memoria.
+- **Las notas en `nilo view`.** Una sección con las abiertas por tema, las cerradas recientes, un buscador y la nota
+  entera.
+- **Frentes.** Las initiatives que nacen de un mismo pedido forman un frente con su avance («Real Estate 5/9»). Una
+  initiative nueva lo declara al crearse (`placement.stream` en `work:add --from` y en `work:plan:write`; sin él, el
+  comando lo pide). `nilo stream:list` los enseña y `nilo stream:assign` agrupa las que ya tienes cuando lo confirmas.
+- **Pausar y retomar un frente.** `nilo stream:pause --stream ID [--reason TEXTO]` lo saca de `next` para todas las
+  sesiones, de la autonomía y de `wake`, sin tocar sus units; `nilo stream:resume --stream ID` lo devuelve donde
+  quedó. `--all --except ID` pausa todos los demás en un paso cuando algo urgente pasa delante.
+- **Cada sesión dice a qué viene.** Una sesión nueva recibe un resumen y no trabajo hasta que dices a qué viene:
+  `nilo session:purpose work --session-id ID [--stream FRENTE]` para trabajar la cola (con `--stream`, sólo ese
+  frente) o `consult` para preguntar o investigar. Una consulta no recibe trabajo, no reclama units ni cambia código,
+  y termina en nada, en una nota o en un frente nuevo que guarda lo investigado como su origen. Las sesiones
+  desatendidas siguen siendo de trabajo.
+
+Ejecuta `nilo upgrade --apply` en cada proyecto después de actualizar el CLI. Después del upgrade, al abrir una
+sesión dile a qué viene (el orchestrator lo pregunta): hasta entonces no recibe trabajo. Una initiative nueva tiene que
+declarar su frente, y un agente que escribía en `.Nilo/memory/` con Edit o Write debe usar `nilo memory:add`.
+
 ## 1.3.0
 
 Nilo se instala sin terminal en Windows con un instalador gráfico. La autonomía trabaja una lista de initiatives que
