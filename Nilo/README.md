@@ -2,45 +2,53 @@
 
 ![Nilo: tus agentes, trabajando en equipo. Un ajolote rosado con pañuelo morado.](https://unpkg.com/nilo-cli@latest/assets/nilo-portada.png)
 
-**Organiza el trabajo de agentes de IA en tus proyectos y sigue su avance desde una vista local.**
+### Tus agentes de IA, trabajando como un equipo. Tú dices qué quieres; Nilo lo organiza, lo comprueba y te enseña cómo va.
 
-Nilo ayuda a planificar tareas, coordinar agentes y comprobar sus entregas. Puedes trabajar con Claude Code o Codex y consultar qué está pasando sin perseguir conversaciones y archivos.
+Nilo se instala en tu proyecto y trabaja con **Claude Code** o **Codex**. Convierte tus peticiones en trabajo
+ordenado, reparte cada parte al agente que toca, revisa lo que entregan y lo recuerda todo. Tú sigues el avance en
+una página, sin perseguir conversaciones ni archivos.
 
-## Instala Nilo
+## Empieza en tres pasos
 
-### Instalador gráfico
+**En Windows, sin terminal:**
 
-En Windows, descarga el instalador de las [versiones en GitHub](https://github.com/reinnillo/Nilo-cli/releases)
-(`nilo-X.Y.Z-windows-x64.exe`). El nombre indica el sistema y la arquitectura; revisa las notas y la huella SHA-256
-de la versión para saber cómo se ha verificado. El instalador no está firmado: Windows puede avisar de que protegió
-tu equipo; pulsa «Más información» y «Ejecutar de todas formas». Para macOS y Linux, instala desde npm. El instalador te guía para comprobar las
-herramientas, elegir una carpeta y revisar los cambios antes de preparar el proyecto. Por defecto te lleva a la app de
-Claude: en su sección «Code» eliges la carpeta y pegas la primera petición, sin terminal. Si prefieres la terminal,
-elige Claude Code o Codex y el instalador lo abre con la petición enviada. La cuenta del agente y sus aprobaciones se
-gestionan con su proveedor.
+1. Descarga el instalador `nilo-X.Y.Z-windows-x64.exe` de las [versiones en GitHub](https://github.com/reinnillo/Nilo-cli/releases).
+2. Ábrelo: comprueba lo que falta, te deja elegir la carpeta y te enseña qué va a cambiar antes de tocar nada.
+3. Abre la app de Claude, entra en **Code**, elige esa carpeta y pide lo que quieras.
 
-### Desde npm
-
-Necesitas **Node.js 20.19.0 o posterior** y npm. Para trabajar con agentes necesitas además una CLI compatible y su cuenta. Git y GitHub CLI se usan según el proyecto; `nilo init` te indica qué falta.
+**Con npm, en Windows, macOS o Linux:**
 
 ```sh
 npm install -g nilo-cli
-nilo --version
+nilo init --project ./mi-proyecto --name MiProyecto --dry-run   # mira qué va a cambiar
+nilo init --project ./mi-proyecto --name MiProyecto
 ```
 
-## Empieza en tu proyecto
+Después abre Claude Code o Codex en la carpeta y habla con él. En Codex, aprueba los hooks de Nilo en `/hooks`.
 
-Primero revisa los cambios que propone la instalación; luego monta Nilo en la raíz que quieras gestionar:
+## Háblale como a tu equipo
 
-```sh
-nilo init --project /ruta/a/tu-proyecto --name MiProyecto --dry-run
-nilo init --project /ruta/a/tu-proyecto --name MiProyecto
-nilo validate --project /ruta/a/tu-proyecto --scope integrity
-```
+| Le dices | Nilo |
+|---|---|
+| «Explora el proyecto y dime qué mejorarías» | Lo recorre, reúne pruebas y te presenta los hallazgos para que decidas. |
+| «Añade la exportación de facturas a Excel» | Lo parte en tareas, las reparte entre agentes, ejecuta sus pruebas y pide una auditoría antes de darlo por hecho. |
+| «Anota esto para después» | Lo guarda como nota, con su número y su app, y te lo recuerda cuando vuelva a importar. |
+| «Esto es urgente, va primero» | Pausa lo que estaba en curso en un paso y lo retoma después donde quedó. |
+| «Solo quiero preguntarte por qué falla esto» | Investiga sin cambiar código ni empujarte otro trabajo. |
 
-`init` prepara archivos y configuración del proyecto; no instala las herramientas que falten. Abre Claude Code o Codex en el proyecto para continuar con la exploración y planificación. En Codex, los hooks de Nilo necesitan tu aprobación en `/hooks`.
+## Por qué Nilo
 
-Para actualizar un proyecto que ya tiene Nilo, usa `nilo upgrade`: `init` no sustituye esa migración. Para actualizar el CLI, consulta `nilo update` y usa `nilo update --apply` cuando decidas instalarla. [Guía de instalación y actualización](https://unpkg.com/nilo-cli@latest/docs/private-organization-updates.md).
+- **Ves todo en un sitio.** `nilo view` abre una página local con el avance, los agentes, lo que espera tu decisión
+  y el consumo de cada proveedor.
+- **No se olvida de nada.** La memoria del proyecto crece sin tope y se busca al instante; cada mensaje llega con lo
+  que Nilo sabe de él. Lo que dejas para después queda en notas que vuelven solas cuando importan.
+- **Trabajo comprobado.** Las entregas de código pasan sus comprobaciones de aceptación y la revisión de un auditor
+  antes de cerrarse.
+- **Tú mandas.** Los pedidos grandes se agrupan en frentes con su avance («Ventas 5/9»): los pausas y los retomas
+  cuando quieras. Cada sesión dice si viene a trabajar o a consultar.
+- **Sigue sin ti.** Eliges qué trabajos y en qué orden; Nilo los avanza aunque no estés delante y te deja un informe
+  y las preguntas pendientes.
+- **Varias máquinas, un proyecto.** Un hub Git privado comparte el trabajo entre instalaciones.
 
 ## Mira el trabajo
 
@@ -48,23 +56,37 @@ Para actualizar un proyecto que ya tiene Nilo, usa `nilo upgrade`: `init` no sus
 nilo view
 ```
 
-Abre una página local para consultar el avance, los agentes, las preguntas pendientes y el consumo comunicado por los proveedores. Para cerrarla, usa `nilo view --stop`.
-
 ![Vista local de Nilo con el observatorio de consumo](https://unpkg.com/nilo-cli@latest/docs/img/nilo-view.png)
 
-## Qué puede hacer
+Para cerrarla, `nilo view --stop`.
 
-- **Coordinar trabajo:** organiza tareas y delegaciones, y ejecuta comprobaciones de aceptación sobre las entregas.
-- **Trabajar sin que estés delante:** eliges las initiatives y su orden; Nilo conserva un informe de lo ocurrido y las preguntas pendientes.
-- **Explorar el proyecto:** reúne evidencia y presenta hallazgos antes de proponer cambios.
-- **Recordar y anotar:** la memoria del proyecto crece sin tope y cada mensaje llega con lo que sabe de él; lo que queda para después se guarda como nota (`nilo note:add`), con su número, su app y su estado, y se encuentra con `nilo note:search`; las abiertas que tienen que ver llegan solas con cada mensaje, y las que un cambio pudo resolver se revisan con `nilo note:review`.
-- **Conectar máquinas:** un hub Git privado permite compartir información y coordinar trabajo entre instalaciones.
+## Ya usas Nilo
 
-La autonomía y los permisos dependen de tu configuración y del proveedor. En Codex, la protección mediante hooks requiere confiar en el proyecto y aprobarlos; Claude y Codex no ofrecen las mismas señales de seguimiento. Las pruebas y revisiones ayudan a detectar problemas, pero no garantizan que el resultado esté libre de errores. `nilo agents:doctor` muestra las capacidades de la integración instalada.
+`nilo update` te dice si hay una versión nueva y `nilo update --apply` la instala. Después, en cada proyecto,
+`nilo upgrade --apply` lo pone al día: `init` no sustituye esa migración. Más detalle en la
+[guía de instalación y actualización](https://unpkg.com/nilo-cli@latest/docs/private-organization-updates.md).
+
+## Lo que necesitas
+
+- **Node.js 20.19.0 o posterior** y npm (el instalador de Windows te guía para conseguirlo).
+- Una CLI de agente compatible (Claude Code o Codex) y su cuenta.
+- Git y GitHub CLI, según el proyecto: `nilo init` te dice qué falta y no instala nada por su cuenta.
+
+## Bueno saberlo
+
+- El instalador de Windows **no está firmado**: si Windows avisa de que protegió tu equipo, pulsa «Más información» y
+  «Ejecutar de todas formas». Cada versión publica junto al instalador su huella SHA-256. macOS y Linux se instalan con npm.
+- La autonomía y los permisos dependen de tu configuración y del proveedor. En Codex, la protección con hooks requiere
+  confiar en el proyecto y aprobarlos; Claude y Codex no dan las mismas señales de seguimiento. `nilo agents:doctor`
+  enseña lo que tu integración puede hacer.
+- Las pruebas y las auditorías ayudan a detectar problemas, pero no garantizan que el resultado esté libre de errores.
 
 ## Componentes y comprobaciones
 
-Nilo declara **GSAP** y **Three.js** como dependencias npm para la vista. Sus versiones, licencias y huellas están en los [avisos de terceros](https://unpkg.com/nilo-cli@latest/assets/view/vendor/LICENSES.md) y el manifiesto de esa carpeta. `npm run verify:package` comprueba que esos archivos incluidos coincidan con sus huellas; eso no equivale a una auditoría de seguridad completa. Los análisis de dependencias de npm cubren lo declarado y no sustituyen una auditoría de seguridad completa.
+La vista usa **GSAP** y **Three.js**, declaradas como dependencias npm. Sus versiones, licencias y huellas están en
+los [avisos de terceros](https://unpkg.com/nilo-cli@latest/assets/view/vendor/LICENSES.md) y el manifiesto de esa
+carpeta. `npm run verify:package` comprueba que los archivos incluidos coinciden con sus huellas; no es una auditoría
+de seguridad completa.
 
 ## Documentación
 
@@ -73,4 +95,6 @@ Nilo declara **GSAP** y **Three.js** como dependencias npm para la vista. Sus ve
 - [Notas de versiones](https://unpkg.com/nilo-cli@latest/docs/release-notes.md)
 - [Referencia histórica del README](https://unpkg.com/nilo-cli@latest/docs/referencia-historica.md)
 
-El código propio de Nilo se distribuye bajo la licencia MIT. Los componentes de terceros tienen licencias separadas: consulta [LICENSE](https://unpkg.com/nilo-cli@latest/LICENSE) y los [avisos de terceros](https://unpkg.com/nilo-cli@latest/assets/view/vendor/LICENSES.md).
+El código propio de Nilo se distribuye bajo la licencia MIT. Los componentes de terceros tienen licencias separadas:
+consulta [LICENSE](https://unpkg.com/nilo-cli@latest/LICENSE) y los
+[avisos de terceros](https://unpkg.com/nilo-cli@latest/assets/view/vendor/LICENSES.md).
