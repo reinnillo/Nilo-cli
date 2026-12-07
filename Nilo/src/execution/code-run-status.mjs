@@ -66,3 +66,17 @@ export function runContradiction(state, current, to) {
   if (to === target || (target === "READY" && to === "IN_PROGRESS")) return null;
   return target ?? "la fase que le dé el run";
 }
+
+// Desde dónde se abre la depuración (N2, 9.0.0): en desarrollo, esperando
+// auditoría o escalado. El debugger vuelve a quien lo pidió.
+export const DEBUG_ORIGINS = Object.freeze({ DEVELOPING: ["DEVELOPING", "FAILED"], AUDITING: ["AUDITING", "FAILED"], ESCALATED: ["AUDITING", "FAILED"] });
+
+/** La apertura de la sesión de depuración en curso: desde dónde, quién la pidió y por qué. */
+export function debugOpening(document) {
+  return [...(document.transitions ?? [])].reverse().find((entry) => entry.event === "open-debug") ?? null;
+}
+
+/** Los outcomes que admite la sesión en curso: vuelve a quien la pidió, o termina sin arreglo. */
+export function debugOutcomes(document) {
+  return DEBUG_ORIGINS[debugOpening(document)?.from] ?? DEBUG_ORIGINS.ESCALATED;
+}

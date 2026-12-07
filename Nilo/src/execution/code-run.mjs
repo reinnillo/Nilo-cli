@@ -25,7 +25,7 @@ import { auditedByAgent } from "#work/unit-states";
 import { ORCHESTRATOR_ACTOR } from "#work/planning-authority";
 import { unitFile, unitKey } from "#work/unit-ref";
 import { listFindings, openDirectFindings, resolveVerifiedFinding } from "#governance/findings";
-import { unitStatusForRunState } from "#execution/code-run-status";
+import { DEBUG_ORIGINS, debugOpening, debugOutcomes, unitStatusForRunState } from "#execution/code-run-status";
 import { VERSION } from "#core/version";
 import { classifyAudit, declaredFailureClass, decisionPolicy, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
 import { dependencyDrift } from "#execution/dependency-drift";
@@ -62,9 +62,6 @@ export const DEFAULT_MAX_ROUNDS = 3;
 // unit va al planner (N1). Sin tope, el vaivén developer-debugger no acabaría.
 export const MAX_DEBUG_SESSIONS = 2;
 
-// Desde dónde se abre la depuración (N2, 9.0.0): en desarrollo, esperando
-// auditoría o escalado. El debugger vuelve a quien lo pidió.
-const DEBUG_ORIGINS = Object.freeze({ DEVELOPING: ["DEVELOPING", "FAILED"], AUDITING: ["AUDITING", "FAILED"], ESCALATED: ["AUDITING", "FAILED"] });
 
 export const CODE_RUN_STATES = Object.freeze([
   "PENDING", "DEVELOPING", "AUDITING", "COMPLETED", "ESCALATED", "DEBUGGING", "FAILED",
@@ -302,16 +299,6 @@ async function appendLogEvents(paths, unitId, events) {
 /** Las sesiones del debugger que lleva el run: cada apertura de la depuración es una. */
 export function debugSessions(document) {
   return (document.transitions ?? []).filter((entry) => entry.event === "open-debug").length;
-}
-
-/** La apertura de la sesión de depuración en curso: desde dónde, quién la pidió y por qué. */
-export function debugOpening(document) {
-  return [...(document.transitions ?? [])].reverse().find((entry) => entry.event === "open-debug") ?? null;
-}
-
-/** Los outcomes que admite la sesión en curso: vuelve a quien la pidió, o termina sin arreglo. */
-export function debugOutcomes(document) {
-  return DEBUG_ORIGINS[debugOpening(document)?.from] ?? DEBUG_ORIGINS.ESCALATED;
 }
 
 function applyTransition(document, event, { actor, reason }) {
