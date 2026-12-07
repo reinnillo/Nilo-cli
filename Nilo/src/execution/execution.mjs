@@ -94,11 +94,11 @@ function sanitizedEnvironment(allowlist = []) {
 export async function operationFromCommand(root, id, command, options = {}) {
   const parsed = parseCommand(command);
   const environment = sanitizedEnvironment(options.environment_allowlist ?? []);
-  const projectBinding = await projectNiloBinding(root, parsed.executable, environment);
-  const resolvedExecutable = projectBinding?.executable ?? await resolveExecutable(parsed.executable, environment);
-  const binding = projectBinding ?? await executableBinding(parsed.executable, resolvedExecutable, environment);
   const cwd = options.cwd ?? ".";
   if (typeof cwd !== "string" || !cwd.trim() || isAbsolute(cwd) || /\0/.test(cwd)) throw new Error("cwd debe ser relativa y no vacía");
+  const projectBinding = await projectNiloBinding(root, parsed.executable, environment);
+  const resolvedExecutable = projectBinding?.executable ?? await resolveExecutable(parsed.executable, environment, underRoot(options.execution_root ?? root, cwd));
+  const binding = projectBinding ?? await executableBinding(parsed.executable, resolvedExecutable, environment);
   const networkPolicy = options.network_policy ?? "deny";
   if (!NETWORK_POLICIES.has(networkPolicy)) throw new Error(`network_policy inválida: ${networkPolicy}`);
   return {
@@ -197,7 +197,7 @@ function spawnCaptured(operation, root) {
  */
 export async function runUnitLocalOperation({ project = ".", workItemId, command, cwd = ".", label = "acceptance", claimId, owner, tree = null } = {}) {
   const root = await resolveProject(project);
-  const operation = await operationFromCommand(root, label, command, { cwd, network_policy: "deny" });
+  const operation = await operationFromCommand(root, label, command, { cwd, network_policy: "deny", execution_root: tree ?? root });
   const candidateBinding = await bindingFor(root, await unitScopePaths(root, workItemId));
   const authorization = await authorizeOperation({ root, workItemId, claimId, owner, operation });
   await verifyExecutable(operation, root);

@@ -19,9 +19,18 @@ export function systemRun(command, args, { env, timeout } = {}) {
  * PATH y, en Windows, PATHEXT. Falla si no está. La usan la ejecución de
  * comandos y la prueba de instalación de la autonomía (U3, 22.4.1).
  */
-export async function resolveExecutable(executable, environment = process.env) {
+export async function resolveExecutable(executable, environment = process.env, base) {
   if (isAbsolute(executable)) return executable;
-  if (executable.includes("/") || executable.includes("\\")) return resolve(executable);
+  if (executable.includes("/") || executable.includes("\\")) {
+    if (!base || !isAbsolute(base)) throw new Error(`EXECUTABLE-BASE-REQUIRED: el ejecutable relativo ${executable} necesita una carpeta base absoluta`);
+    const path = resolve(base, executable);
+    try { await access(path, constants.F_OK); }
+    catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+      throw new Error(`EXECUTABLE-RELATIVE-NOT-FOUND: ejecutable relativo ${executable} no encontrado en ${base}`);
+    }
+    return path;
+  }
   const pathValue = environment.PATH ?? environment.Path ?? environment.path ?? "";
   const extensions = process.platform === "win32"
     ? (environment.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(";") : [""];

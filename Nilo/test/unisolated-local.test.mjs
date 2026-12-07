@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
@@ -62,4 +62,21 @@ test("en el host, la aceptación corre y registra integridad no verificada", asy
   assert.equal(run.authorization.human_authenticated, false);
   assert.equal(run.result.exit_code, 0);
   assert.equal(run.result.enforcement.status, "UNVERIFIED");
+});
+
+test("el ejecutable relativo de una validación se liga y corre desde el árbol aislado", async (t) => {
+  const data = await fixture("arbol"); t.after(data.cleanup);
+  const tree = join(data.root, "arbol-aislado");
+  const directory = join(tree, "sub", "venv", "bin");
+  await mkdir(directory, { recursive: true });
+  await mkdir(join(data.root, "sub"));
+  const name = process.platform === "win32" ? "tool.exe" : "tool";
+  const command = `venv/bin/${name} --version`;
+  const options = { project: data.root, workItemId: "UNIT-LOCAL", command, cwd: "sub", claimId: data.claim.claim_id, owner: data.claim.owner, tree };
+  await assert.rejects(runUnitLocalOperation(options), /ejecutable relativo.*no encontrado/);
+  await copyFile(process.execPath, join(directory, name));
+  const run = await runUnitLocalOperation(options);
+  assert.equal(run.operation.executable, join(directory, name));
+  assert.equal(run.result.exit_code, 0);
+  assert.equal(run.result.stdout.trim(), process.version);
 });
