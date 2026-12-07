@@ -1074,6 +1074,15 @@ function runUsage(agent, run, closed, stdout) {
 }
 
 /**
+ * Qué autorizó un run, según su forma (ES1, 1.4.1): el de tarea, la pregunta de
+ * consentimiento de su initiative; el de rol (`role_run`), la delegación que lo
+ * lanzó, que no pasa por consentimiento. El informe suponía la forma de tarea.
+ */
+function externalRunAuthorization(run) {
+  return run.role_run ? { delegation_id: run.role_run.delegation_id } : { consent_question: run.consent.question_id };
+}
+
+/**
  * El informe de un run terminado, leído sólo de su registro y su directorio
  * (R1, 21.5.0): lo que dijo, lo producido, por qué no entregó y qué hacer.
  */
@@ -1090,7 +1099,7 @@ export async function externalRunReport(root, run) {
   const paused = run.provider_paused ?? null;
   return {
     run_id: run.run_id, status: run.status, provider: run.provider, initiative_id: run.initiative_id, ...(run.work_item_id ? { work_item_id: run.work_item_id } : {}),
-    ...(run.resumed_from ? { resumed_from: run.resumed_from } : {}), consent_question: run.consent.question_id, access: run.access, confinement: run.confinement,
+    ...(run.resumed_from ? { resumed_from: run.resumed_from } : {}), ...externalRunAuthorization(run), access: run.access, confinement: run.confinement,
     exit_code: run.exit_code, ...(why ? { why, stderr_tail: tail(await read(relativeToRoot(root, join(runDirectory, "stderr.log"))), 15) } : {}),
     last_message: lastMessage.length > RETURNED_MESSAGE_CHARS ? `${lastMessage.slice(0, RETURNED_MESSAGE_CHARS)}\n[… recortado: entero en ${run.last_message_file ?? stdoutLog}]` : lastMessage,
     produced: run.produced ?? [], ...(run.partial ? { partial: true } : {}), ...(run.provider_session ? { provider_session: run.provider_session } : {}),

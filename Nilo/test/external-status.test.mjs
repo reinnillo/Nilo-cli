@@ -114,3 +114,20 @@ test("por la CLI, external:status --run entrega el informe y sale 1 si el run no
     assert.ok((await readExternalRun(data.root, "ext-d1-dddddd")).delivered_at);
   }).then(() => done(), done);
 });
+
+test("status distingue la autorización de tareas, roles y roles reanudados", async (t) => {
+  const data = await project(t);
+  const base = { work_item_id: data.unit, initiative_id: "portada", timeout_minutes: 30, confinement: "enforced", last_message_file: null };
+  await writeExternalRun(data.root, finished("ext-e1-eeeeee", { ...base, access: "read", consent: { question_id: "Q-001" } }));
+  await writeExternalRun(data.root, finished("ext-f1-ffffff", { ...base, access: "role", role_run: { delegation_id: "D-001", role: "ui-ux", agent_id: "A-001" } }));
+  await writeExternalRun(data.root, finished("ext-a2-abcdef", { ...base, access: "role", role_run: { delegation_id: "D-001", role: "ui-ux", agent_id: "A-001" }, resumed_from: "ext-f1-ffffff" }));
+  assert.equal((await externalRunStatus({ project: data.root, initiative: "portada" })).runs.length, 3);
+  const task = await externalRunStatus({ project: data.root, run: "ext-e1-eeeeee" });
+  assert.equal(task.consent_question, "Q-001");
+  for (const id of ["ext-f1-ffffff", "ext-a2-abcdef"]) {
+    const role = await externalRunStatus({ project: data.root, run: id });
+    assert.equal(role.delegation_id, "D-001");
+    assert.equal(Object.hasOwn(role, "consent_question"), false);
+  }
+  assert.equal((await externalRunStatus({ project: data.root, run: "ext-a2-abcdef" })).resumed_from, "ext-f1-ffffff");
+});
