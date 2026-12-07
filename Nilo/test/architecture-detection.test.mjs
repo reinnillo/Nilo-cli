@@ -232,3 +232,52 @@ test("un proyecto sin apps con manifiesto no tiene nada que preguntar", async (t
   const root = await project(t, { "README.md": "# Proyecto\n" });
   assert.equal(await architectureQuestionDue(root), null);
 });
+
+// AQ1 (1.4.1): la propuesta sólo veía lo que existía, y una pregunta respondida con texto propio bastaba para que
+// next no la pidiera nunca más, aunque architecture:apply no pudiera convertirla en contrato.
+test("AQ1: lo planificado cuenta como evidencia de carpetas: una app sin código recibe recomendación por lo que va a tener", async (t) => {
+  const service = JSON.stringify({ name: "api", dependencies: { express: "4.0.0" } });
+  const root = await project(t, { "api/package.json": service });
+  const app = ecosystemApps(root).find((entry) => entry.directory === "api");
+  assert.equal(detectAppArchitecture(root, app).shape, "ninguna", "sin lo planificado no hay forma");
+  const planned = ["api/src/domain/**", "api/src/application/casos/crear.js", "api/src/infrastructure/db.js"];
+  const detection = detectAppArchitecture(root, app, undefined, { planned });
+  assert.equal(detection.shape, "capas");
+  assert.deepEqual(detection.planned, [...planned].sort());
+  assert.deepEqual(detection.folders.map(({ name, files, planned: count }) => [name, files, count]).sort(),
+    [["application", 0, 1], ["domain", 0, 1], ["infrastructure", 0, 1]]);
+  assert.deepEqual(detection.catch_all, [], "lo planificado no es código que mida el cajón de sastre");
+
+  const { addAuthorizedWorkItem } = await import("./support/planning.mjs");
+  const { CODE_UNIT } = await import("./support/code-cycle.mjs");
+  const write = (paths) => ({ kind: "code", assignedRole: "developer", goal: "Construir el servicio desde cero",
+    codeUnit: { ...CODE_UNIT, scope: { ...CODE_UNIT.scope, read_paths: paths, write_paths: paths } }, readSet: paths, writeSet: paths,
+    acceptance: CODE_UNIT.acceptance.checks, tests: ["node --version"] });
+  await addAuthorizedWorkItem({ project: root, ...write(["api/src/domain/**"]) });
+  await addAuthorizedWorkItem({ project: root, ...write(["api/src/application/**", "api/src/infrastructure/**"]) });
+  await addAuthorizedWorkItem({ project: root, ...write(["herramientas/generar.js"]) });
+  const sessionId = await planningSession(root);
+  const proposal = await proposeArchitecture({ project: root, sessionId });
+  assert.deepEqual(proposal.planned_without_app, ["herramientas/generar.js"], "lo que no cae en ninguna app se nombra, sin inventarla");
+  const question = (await readHumanGate(root, PROJECT_GATE)).questions.find((entry) => entry.key === "architecture:api");
+  assert.equal(question.recommended, "Clean Architecture", "sin lo planificado sería Hexagonal");
+  assert.match(question.question, /La app «api» aún no tiene código; lo planificado crea application, domain, infrastructure/);
+});
+
+test("AQ1: una pregunta respondida con texto propio vuelve a pedirse; una con opción, no", async (t) => {
+  const root = await project(t, { "web/package.json": react, "web/src/components/a.jsx": "", "web/src/hooks/b.js": "" });
+  const sessionId = await planningSession(root);
+  await proposeArchitecture({ project: root, sessionId });
+  assert.equal(await architectureQuestionDue(root), null);
+  const first = (await readHumanGate(root, PROJECT_GATE)).questions.find((entry) => entry.key === "architecture:web");
+  await answerHumanGate({ project: root, initiative: PROJECT_GATE, questionId: first.id, other: "Quiero algo parecido a lo de mi otro proyecto" });
+  const applied = await applyArchitecture({ project: root, sessionId });
+  assert.match(applied.skipped[0].why, /texto propio/);
+  assert.deepEqual(await architectureQuestionDue(root), { apps: ["web"] }, "sin contrato y sin pregunta viva, se vuelve a pedir");
+  const { asked } = await proposeArchitecture({ project: root, sessionId });
+  assert.deepEqual(asked.map((entry) => entry.key), ["architecture:web"]);
+  const second = (await readHumanGate(root, PROJECT_GATE)).questions.filter((entry) => entry.key === "architecture:web").at(-1);
+  assert.notEqual(second.id, first.id);
+  await answerHumanGate({ project: root, initiative: PROJECT_GATE, questionId: second.id, choice: second.recommended });
+  assert.equal(await architectureQuestionDue(root), null, "respondida con una opción, la aplica architecture:apply");
+});

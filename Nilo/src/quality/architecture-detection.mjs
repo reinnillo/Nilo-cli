@@ -23,23 +23,41 @@ const IMPORT = /(?:import\s[^'"]*?from\s*|import\s*\(\s*|require\s*\(\s*|export\
 const MAX_SCANNED = 2000;
 const MAX_BYTES = 256 * 1024;
 
-/** El directorio de código de la app: su `src/` si lo tiene. */
-const codeBase = (app) => (app.files.some((path) => path.startsWith(at(app.directory, "src/"))) ? at(app.directory, "src") : app.directory);
+/**
+ * Lo planificado como si fuera un archivo (AQ1, 1.4.1): un literal es su ruta, y
+ * un patrón, un archivo dentro de su parte fija (`src/features/fotos/**` →
+ * `src/features/fotos/*`). Sólo dice qué carpetas va a tener la app.
+ */
+const plannedEntry = (path) => {
+  if (!/[*?]/.test(path)) return path;
+  const fixed = [];
+  for (const segment of path.split("/")) { if (/[*?]/.test(segment)) break; fixed.push(segment); }
+  return fixed.length ? `${fixed.join("/")}/*` : null;
+};
 
-/** Las carpetas de primer nivel del código de la app, con cuántos archivos tiene cada una dentro (directos y en total). */
-function topFolders(app) {
-  const base = codeBase(app);
+/** El directorio de código de la app: su `src/` si lo tiene, o si lo planificado lo crea. */
+const codeBase = (app, planned = []) => ([...app.files, ...planned].some((path) => path.startsWith(at(app.directory, "src/"))) ? at(app.directory, "src") : app.directory);
+
+/**
+ * Las carpetas de primer nivel del código de la app, con cuántos archivos tiene
+ * cada una dentro (directos y en total) y cuántas rutas planificadas caen en ella
+ * (AQ1, 1.4.1): una carpeta sólo planificada cuenta para la forma, no como código.
+ */
+function topFolders(app, planned = []) {
+  const base = codeBase(app, planned);
   const prefix = base === "." ? "" : `${base}/`;
   const folders = new Map();
-  for (const path of app.files) {
-    if (!path.startsWith(prefix)) continue;
+  const count = (path, field) => {
+    if (!path.startsWith(prefix)) return;
     const rest = path.slice(prefix.length).split("/");
-    if (rest.length < 2 || NOT_UNITS.has(rest[0])) continue;
-    const entry = folders.get(rest[0]) ?? { name: rest[0], path: `${prefix}${rest[0]}`, direct: 0, total: 0 };
-    entry.total += 1;
-    if (rest.length === 2) entry.direct += 1;
+    if (rest.length < 2 || NOT_UNITS.has(rest[0])) return;
+    const entry = folders.get(rest[0]) ?? { name: rest[0], path: `${prefix}${rest[0]}`, direct: 0, total: 0, planned: 0 };
+    entry[field] += 1;
+    if (field === "total" && rest.length === 2) entry.direct += 1;
     folders.set(rest[0], entry);
-  }
+  };
+  for (const path of app.files) count(path, "total");
+  for (const path of planned) count(path, "planned");
   return [...folders.values()];
 }
 
@@ -192,13 +210,19 @@ export function declaredArchitecture(root, app, configs = toolConfigs(root, app.
  * Todo con evidencia `ruta:línea`. Con lo que el proyecto ya declaró (P1,
  * 1.0.23) y las configuraciones de herramientas que ya tiene (`configs`, que usa
  * la propuesta para decir qué comprobará cada alternativa).
+ *
+ * `planned` (AQ1, 1.4.1): las rutas que escriben las units abiertas de la app.
+ * Cuentan como evidencia de carpetas, con su procedencia, para que la
+ * recomendación vea hacia dónde crece la app y una app aún sin código la tenga;
+ * nunca como código que leer.
  */
-export function detectAppArchitecture(root, app, apps = ecosystemApps(root)) {
-  const folders = topFolders(app);
+export function detectAppArchitecture(root, app, apps = ecosystemApps(root), { planned = [] } = {}) {
+  const entries = planned.map(plannedEntry).filter(Boolean);
+  const folders = topFolders(app, entries);
   const { shape, partial = false } = detectShape(folders.map((folder) => folder.name));
   const catchAll = folders.filter((folder) => CATCH_ALL.has(folder.name) && folder.direct >= CATCH_ALL_FILES)
     .map((folder) => ({ folder: folder.path, files: folder.direct, evidence: `${app.files.find((path) => path.startsWith(`${folder.path}/`))}:1` }));
-  const base = codeBase(app);
+  const base = codeBase(app, entries);
   const featureRoot = ["features", "modules"].map((name) => (base === "." ? name : `${base}/${name}`)).find((path) => app.files.some((file) => file.startsWith(`${path}/`)));
   const featureOf = (path) => (featureRoot && path.startsWith(`${featureRoot}/`) ? path.slice(featureRoot.length + 1).split("/")[0] : null);
   const crossFeature = [];
@@ -217,17 +241,18 @@ export function detectAppArchitecture(root, app, apps = ecosystemApps(root)) {
     }
   }
   const configs = toolConfigs(root, app.directory);
-  return { app: app.directory, ecosystem: app.ecosystem, kind: appKind(root, app), shape, partial, folders: folders.map(({ name, path, total }) => ({ name, path, files: total })),
-    catch_all: catchAll, cross_feature: crossFeature, cross_app: crossApp, declared: declaredArchitecture(root, app, configs), configs };
+  return { app: app.directory, ecosystem: app.ecosystem, kind: appKind(root, app, entries), shape, partial,
+    folders: folders.map(({ name, path, total, planned: count }) => ({ name, path, files: total, ...(count ? { planned: count } : {}) })),
+    catch_all: catchAll, cross_feature: crossFeature, cross_app: crossApp, declared: declaredArchitecture(root, app, configs), configs, planned: [...planned].sort() };
 }
 
 /** ¿Es una app web o un servicio? Lo dicen sus dependencias, o sus carpetas si no las declara. */
-function appKind(root, app) {
+function appKind(root, app, planned = []) {
   if (app.ecosystem !== "npm") return "servicio";
   const manifest = (() => { try { return JSON.parse(readFileSync(join(root, at(app.directory, "package.json")), "utf8")); } catch { return {}; } })();
   const names = Object.keys({ ...(manifest.dependencies ?? {}), ...(manifest.devDependencies ?? {}) });
   if (names.some((name) => ["react", "vue", "svelte", "@angular/core", "vite", "next", "nuxt", "solid-js", "preact"].includes(name))) return "web";
-  return topFolders(app).some((folder) => ["components", "pages", "widgets", "views"].includes(folder.name)) ? "web" : "servicio";
+  return topFolders(app, planned).some((folder) => ["components", "pages", "widgets", "views"].includes(folder.name)) ? "web" : "servicio";
 }
 
 /**

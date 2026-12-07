@@ -5,7 +5,8 @@ import { addQualityValidation } from "#quality/quality-validations";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { PROJECT_GATE, addQuestions, readHumanGate } from "#work/human-gate";
 import { ORCHESTRATOR_ACTOR, creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
-import { createComposedUnit } from "#work/work-items";
+import { createComposedUnit, listWorkItems } from "#work/work-items";
+import { isClosed } from "#work/unit-states";
 import { architectureAlternatives, baselineSummary, declaredBy, detectAppArchitecture, ecosystemCrossings } from "#quality/architecture-detection";
 import { ARCHITECTURES, ECOSYSTEM_CONTRACT, appKey, architectureOfChoice, architectureQuestionKey, composeContract, resolveContractTool, composeEcosystemContract, contractHistory, contractProblems, ecosystemApps, recordAdoptionUnit, revertArchitectureContract,
   listArchitectureContracts, readArchitectureContract, writeArchitectureContract } from "#quality/architecture";
@@ -59,6 +60,34 @@ function targetOf(root, key) {
 }
 
 
+/**
+ * ¿Respondió el propietario con texto propio, sin elegir una opción? `apply` no
+ * puede convertirlo en contrato, así que esa pregunta no cuenta como hecha y la
+ * app vuelve a necesitar la suya (AQ1, 1.4.1): antes, su clave bastaba para que
+ * `next` no la pidiera nunca más.
+ */
+const answeredInOwnWords = (question) => Boolean(question.answer) && typeof question.answer.choice !== "string";
+
+/**
+ * Lo planificado de cada app (AQ1, 1.4.1): las rutas que escriben las units sin
+ * cerrar, en la app más honda que las contiene. Lo que no cae en ninguna app no
+ * dice dónde estará su raíz: va aparte, sin inventar una app.
+ */
+async function plannedByApp(root, apps) {
+  const paths = [...new Set((await listWorkItems(root)).filter((item) => !isClosed(item.status))
+    .flatMap((item) => [...(item.write_set ?? []), ...(item.code_unit?.scope?.write_paths ?? [])])
+    .filter((path) => !path.startsWith(".Nilo/")))].sort();
+  const byApp = new Map();
+  const without = [];
+  for (const path of paths) {
+    const app = apps.filter((entry) => entry.directory === "." || path === entry.directory || path.startsWith(`${entry.directory}/`))
+      .sort((left, right) => right.directory.length - left.directory.length)[0];
+    if (app) byApp.set(app.directory, [...(byApp.get(app.directory) ?? []), path]);
+    else without.push(path);
+  }
+  return { byApp, without };
+}
+
 function ownerRequired(detail) {
   return new Error(`ARCHITECTURE-OWNER-REQUIRED: ${detail}. Sólo el propietario elige o cambia la arquitectura: nilo architecture:propose `
     + "compone su pregunta en el Human-Gate, él la responde y la sesión aplica su respuesta con nilo architecture:apply");
@@ -94,7 +123,7 @@ export async function applyArchitecture({ project = ".", sessionId, env = proces
     // Una respuesta anterior a la vigente ya no manda: la aplicada después la sustituyó.
     if (current && Date.parse(current.decided_by.answered_at) >= Date.parse(question.answer.answered_at)) continue;
     const choice = question.answer.choice;
-    if (typeof choice !== "string") {
+    if (answeredInOwnWords(question)) {
       skipped.push({ question: question.id, why: "el propietario respondió con texto propio: conviértelo en una pregunta nueva con sus opciones" });
       continue;
     }
@@ -224,7 +253,13 @@ function describeDetection(detection) {
   const issues = [];
   if (detection.catch_all.length) issues.push(`${detection.catch_all.length} carpeta${detection.catch_all.length === 1 ? "" : "s"} que mezcla${detection.catch_all.length === 1 ? "" : "n"} de todo`);
   if (detection.cross_feature.length) issues.push(`${detection.cross_feature.length} sitio${detection.cross_feature.length === 1 ? "" : "s"} donde una funcionalidad usa el código de otra`);
-  return `La app «${appName(detection.app)}» ${SHAPES[detection.shape](detection)}${issues.length ? `, y tiene ${issues.join(" y ")}` : ""}`;
+  // Lo planificado y aún sin escribir (AQ1, 1.4.1): una app sin código se describe por lo que va a tener.
+  const planned = detection.folders.filter((folder) => folder.planned && !folder.files).map((folder) => folder.name);
+  if (planned.length && !detection.folders.some((folder) => folder.files)) {
+    return `La app «${appName(detection.app)}» aún no tiene código; lo planificado crea ${planned.join(", ")}`;
+  }
+  return `La app «${appName(detection.app)}» ${SHAPES[detection.shape](detection)}${issues.length ? `, y tiene ${issues.join(" y ")}` : ""}`
+    + (planned.length ? `; lo planificado le añade ${planned.join(", ")}` : "");
 }
 
 /** Cada clase de documento declarado, en palabras del propietario. */
@@ -302,12 +337,14 @@ export async function proposeArchitecture({ project = ".", sessionId, app = null
   const gate = await readHumanGate(root, PROJECT_GATE);
   const pending = new Set(gate.questions.filter((question) => !question.answer).map((question) => question.key));
   const contracts = await listArchitectureContracts(root);
+  const planned = await plannedByApp(root, apps);
+  const detect = (entry) => detectAppArchitecture(root, entry, apps, { planned: planned.byApp.get(entry.directory) ?? [] });
   const questions = [];
   const detections = [];
   if (change) {
     const current = contracts.find((contract) => contract.app === app);
     if (!current) throw new Error(`ARCHITECTURE-NOT-CHOSEN: ${app} no tiene arquitectura elegida que cambiar; su pregunta es la de elegir: nilo architecture:propose --app ${app}`);
-    const detection = detectAppArchitecture(root, apps.find((entry) => entry.directory === app), apps);
+    const detection = detect(apps.find((entry) => entry.directory === app));
     detections.push(detection);
     if (!pending.has(architectureQuestionKey(app, { change: true }))) questions.push(changeArchitectureQuestion(detection, current));
   }
@@ -316,7 +353,7 @@ export async function proposeArchitecture({ project = ".", sessionId, app = null
       throw new Error(`ARCHITECTURE-ALREADY-CHOSEN: ${entry.directory} ya tiene contrato (${contracts.find((contract) => contract.app === entry.directory).architecture}); `
         + `cambiarlo es otra decisión del propietario: nilo architecture:propose --change --app ${entry.directory}`);
     }
-    const detection = detectAppArchitecture(root, entry, apps);
+    const detection = detect(entry);
     detections.push(detection);
     if (!pending.has(architectureQuestionKey(entry.directory))) questions.push(appArchitectureQuestion(detection));
   }
@@ -331,7 +368,7 @@ export async function proposeArchitecture({ project = ".", sessionId, app = null
   const written = questions.length ? await addQuestions(root, PROJECT_GATE, questions,
     { source: "nilo", openedBy: { role: "orchestrator", agent_id: ORCHESTRATOR_ACTOR, session_id: session.session_id } }) : null;
   return { asked: written ? written.questions.slice(-questions.length).map((question) => ({ question: question.id, key: question.key, header: question.header })) : [],
-    detections, crossings,
+    detections, crossings, ...(planned.without.length ? { planned_without_app: planned.without } : {}),
     then: questions.length ? "pregúntalo al propietario en el lote del Human-Gate (nilo human-gate:list); con sus respuestas, nilo architecture:apply" : "no hay nada nuevo que preguntar" };
 }
 
@@ -344,7 +381,7 @@ export async function architectureQuestionDue(root) {
   const apps = ecosystemApps(root);
   if (!apps.length) return null;
   const contracts = await listArchitectureContracts(root);
-  const keys = new Set((await readHumanGate(root, PROJECT_GATE)).questions.map((question) => question.key));
+  const keys = new Set((await readHumanGate(root, PROJECT_GATE)).questions.filter((question) => !answeredInOwnWords(question)).map((question) => question.key));
   const due = apps.filter((app) => !contracts.some((contract) => contract.app === app.directory) && !keys.has(architectureQuestionKey(app.directory)));
   return due.length ? { apps: due.map((app) => app.directory) } : null;
 }

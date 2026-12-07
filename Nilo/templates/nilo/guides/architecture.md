@@ -19,13 +19,16 @@ herramienta que exige cada una para comprobar sus reglas.
 1. `next` trae `architecture_question` mientras haya apps sin contrato y el propietario esté en la sesión.
 2. La sesión corre `nilo architecture:propose --session-id ID`. Nilo detecta, sin modelo, cómo está organizada hoy
    cada app y escribe su pregunta en el Human-Gate del proyecto. La recomendada va primero y «Fijar la actual» está
-   siempre. Cada opción dice qué cambia, qué herramienta la exigirá y qué queda registrado como existente.
+   siempre. Cada opción dice qué cambia, qué herramienta la exigirá y qué queda registrado como existente. Lo que
+   escriben las units abiertas cuenta como las carpetas que la app va a tener, así que una app aún sin código también
+   recibe recomendación; lo planificado fuera de toda app sale aparte (`planned_without_app`).
 3. La sesión se lo pregunta en el lote del Human-Gate (`nilo human-gate:list`). La pregunta no retiene nada: sin
    contrato la app trabaja como hoy, pero un archivo nuevo que no cae donde lo pondría la opción propuesta da
    `ARCHITECTURE-PLACEMENT-ADVISORY` en `work:add`, `work:update` y el veredicto del bloque. Avisa sin reprobar; con
    «Fijar la actual» no avisa.
 4. Con la respuesta, la sesión corre `nilo architecture:apply --session-id ID`. Sin respuesta del propietario, o
-   en una sesión desatendida, se niega (`ARCHITECTURE-OWNER-REQUIRED`).
+   en una sesión desatendida, se niega (`ARCHITECTURE-OWNER-REQUIRED`). Una respuesta con texto propio no se aplica:
+   `next` vuelve a traer `architecture_question` para esa app, y la pregunta nueva recoge lo que dijo.
 
 `nilo architecture:show [--app DIR]` dice qué contrato tiene cada app.
 
