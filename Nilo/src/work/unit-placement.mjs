@@ -340,7 +340,8 @@ export function initiativeTreeErrors(tree, items = new Map()) {
         const outside = scope ? (item.write_set ?? []).filter((path) => !scopeFitsWorkSet(scope, [path])) : [];
         if (outside.length) {
           errors.push(`WORK-TREE-SCOPE: ${unit.work_item_id} escribe ${outside.join(", ")} fuera del ámbito del bloque ${block.id} «${block.title}» (${scope.join(", ")}); `
-            + `va en un bloque cuyo ámbito lo cubra o abre uno con ${newNodeFlags("block")}`);
+            + `va en un bloque cuyo ámbito lo cubra, amplía este con nilo work:block:scope --block ${tree.id}/${block.id} --add PATH --reason TEXT `
+            + `--session-id ID, o abre uno con ${newNodeFlags("block")}`);
         }
       }
     }

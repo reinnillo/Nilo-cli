@@ -44,7 +44,9 @@ Una unit del orchestrator la trabajas tú, sin delegarla.
 - Una **unit es pequeña** si tiene un write-set explícito, `max_files_changed` acotado, una sola entrega verificable
   y sus dependencias nombradas; si no, pártela.
 - Un **bloque es coherente** si sus units comparten etapa, resultado y dependencia de coordinación, y escriben
-  dentro de su `scope`. Una cadena corta va en un bloque: dentro, la entrega cumple la dependencia.
+  dentro de su `scope`. Una cadena corta va en un bloque: dentro, la entrega cumple la dependencia. Si una unit
+  del mismo propósito necesita otra ruta, amplía el bloque con `nilo work:block:scope --block INITIATIVE/B-000 --add
+  PATH --reason TEXT` en vez de abrir otro; no se amplía con su auditoría en curso ni con units cerradas.
 - Cada deuda o follow-up tiene su unit; un hallazgo nunca amplía la activa.
 
 ## Units de código

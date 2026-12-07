@@ -6,6 +6,7 @@ import { showWorkItem } from "#work/work-show";
 import { applyNextEffects, nextDecision } from "#work/next";
 import { writeDecision } from "#work/reservations";
 import { updateWorkUnit } from "#work/work-update";
+import { expandBlockScope } from "#work/block-scope";
 import { removeWorkUnit } from "#work/work-remove";
 import { agentMode, projectForAgent } from "#cli/agent-output";
 import { buildRunTrace } from "#execution/routing-trace";
@@ -564,6 +565,11 @@ Uso:
     cambia el contrato con el run abierto, lo cierra FAILED (contract-amend): audita el contrato anterior. Después: nilo code:run:start.
     Si sólo amplía el alcance del code_unit (más write_paths o read_paths, menos forbidden_paths, max_files_changed
     mayor), el run sigue con su ronda (contract-widen) y la entrega reprobada por el alcance vuelve a juzgarse.
+  nilo work:block:scope --block INITIATIVE/B-000 --add PATH [--add PATH...] --reason TEXT --session-id ID [--project PATH]
+    Amplía las rutas que cubre un bloque, en vez de abrir otro y mover la unit (WORK-TREE-SCOPE). Pasa por el
+    validador del árbol y deja constancia en el bloque (scope_changes). Se niega con su auditoría en curso
+    (BLOCK-SCOPE-AUDITING), con units cerradas (BLOCK-SCOPE-CLOSED) o si lo añadido pisa la reserva viva de una unit
+    de otro bloque (BLOCK-SCOPE-RESERVED).
   nilo work:remove --id ID --reason TEXT --session-id ID [--project PATH]
     Retira una unit sin trabajo entregado (READY, BLOCKED o IN_PROGRESS) con la sesion del orchestrator.
     Queda REMOVED con su constancia (removal: razón, agente, estado, run), sale del árbol (un bloque vacío desaparece) y se
@@ -1121,6 +1127,7 @@ function parseArgs(args) {
     else if (arg === "--phase-exit-criteria") options.phaseExitCriteria = args[++index];
     else if (arg === "--session-goal") options.sessionGoal = args[++index];
     else if (arg === "--block-scope") (options.blockScope ??= []).push(args[++index]);
+    else if (arg === "--add") (options.add ??= []).push(args[++index]);
     else if (arg === "--block-audit") throw retired("--block-audit");
     else if (arg === "--session") options.session = args[++index];
     else if (arg === "--session-title") options.sessionTitle = args[++index];
@@ -1893,6 +1900,12 @@ export async function runCli(args) {
     await generateCurrent(options.project);
     const withNeed = result.change.fields.includes("needs_external") ? await withExternalNeed(options, options.id, result) : result;
     printJson(await withRelatedNotes(options.project, [result.item], withNeed));
+    return;
+  }
+
+  if (command === "work:block:scope") {
+    printJson(await expandBlockScope({ project: options.project, block: options.block, add: options.add, reason: options.reason,
+      sessionId: options.sessionId }));
     return;
   }
 

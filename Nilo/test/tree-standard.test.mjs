@@ -146,7 +146,7 @@ test("una fase sin exit_criteria y una unit fuera del ámbito de su bloque se re
   await assert.rejects(addWorkItemAsPlanner({ ...unit("todo el proyecto"), project: root, ...PHASE, blockTitle: "Bloque", blockScope: ["**"] }),
     /UNIT-PLACEMENT-DECLARATION: el bloque nuevo «Bloque» scope \*\* nombra el proyecto entero/);
   await assert.rejects(addWorkItemAsPlanner({ ...unit("fuera", [".Nilo/docs/notas.md"]), project: root, ...PHASE, ...BLOCK }),
-    /WORK-TREE-SCOPE: estandar-arbol\/U-000 escribe .Nilo\/docs\/notas.md fuera del ámbito del bloque B-000 «Bloque» \(docs\/\*\*\); va en un bloque cuyo ámbito lo cubra o abre uno con --block-title TEXT --block-scope PATH/);
+    /WORK-TREE-SCOPE: estandar-arbol\/U-000 escribe .Nilo\/docs\/notas.md fuera del ámbito del bloque B-000 «Bloque» \(docs\/\*\*\); va en un bloque cuyo ámbito lo cubra, amplía este con nilo work:block:scope --block estandar-arbol\/B-000 --add PATH --reason TEXT --session-id ID, o abre uno con --block-title TEXT --block-scope PATH/);
   await assert.rejects(readFile(join(root, ".Nilo", "work", "queue", INITIATIVE, "initiative.json")), /ENOENT/);
 });
 
@@ -253,7 +253,8 @@ test("work:update no puede sacar lo que escribe una unit del ámbito de su bloqu
   const a = await addAuthorizedWorkItem({ ...unit("a"), project: root, ...PHASE, ...BLOCK });
   await assert.rejects(updateAuthorizedUnit({ project: root, id: a.id, spec: { write_set: [".Nilo/docs/a.md"] }, reason: "Mover lo que escribe fuera del bloque" }),
     (error) => { assert.deepEqual(error.errors, [`WORK-TREE-SCOPE: ${a.id} escribe .Nilo/docs/a.md fuera del ámbito del bloque B-000 «Bloque» (docs/**); `
-      + "va en un bloque cuyo ámbito lo cubra o abre uno con --block-title TEXT --block-scope PATH"]); return true; });
+      + `va en un bloque cuyo ámbito lo cubra, amplía este con nilo work:block:scope --block ${a.id.split("/")[0]}/B-000 --add PATH --reason TEXT `
+      + "--session-id ID, o abre uno con --block-title TEXT --block-scope PATH"]); return true; });
   assert.deepEqual((await getWorkItem(root, a.id)).item.write_set, ["docs/**"]);
   await updateAuthorizedUnit({ project: root, id: a.id, spec: { write_set: ["docs/a.md"] }, reason: "Acotar lo que escribe dentro del bloque" });
   assert.deepEqual((await getWorkItem(root, a.id)).item.write_set, ["docs/a.md"]);

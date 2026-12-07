@@ -292,3 +292,56 @@ test("el avance de un frente se sabe sin leer el historial y coincide con el lis
   await same("tras reagrupar una initiative archivada");
   assert.deepEqual(progress(await liveStreams(root)).soporte, { closed: 2, total: 2 });
 });
+
+// BS1 (1.4.1): el ámbito de un bloque se declaraba al nacer y ningún comando lo cambiaba; si el plan crecía sólo
+// quedaba abrir otro bloque y mover la unit. work:block:scope lo amplía por el validador del árbol y con constancia,
+// salvo que cambie lo ya juzgado (auditoría en curso, units cerradas) o pise la reserva viva de otra unit.
+test("BS1: work:block:scope amplía el ámbito de un bloque y deja constancia; WORK-TREE-SCOPE lo ofrece", async (t) => {
+  const { parent, root } = await fixture(); t.after(() => rm(parent, { recursive: true, force: true }));
+  const { expandBlockScope } = await import("#work/block-scope");
+  const { planningSession } = await import("./support/planning.mjs");
+  await addAuthorizedWorkItem({ project: root, initiativeId: "ambito", ...unit("primera", { writeSet: ["docs/a/**"] }), ...NEW_NODES });
+  const block = "ambito/B-000";
+  assert.deepEqual((await tree(root, "ambito")).phases[0].blocks[0].scope, ["docs/a/**"]);
+  // Hoy: una unit que escribe fuera del ámbito sólo puede ir a otro bloque.
+  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: "ambito", ...unit("segunda", { writeSet: ["docs/b/**"] }), ...FIRST }),
+    new RegExp(`WORK-TREE-SCOPE: .*amplía este con nilo work:block:scope --block ${block} --add PATH`));
+  const sessionId = await planningSession(root);
+  await assert.rejects(expandBlockScope({ project: root, block, add: ["docs/a/**"], reason: "Nada nuevo que cubrir aquí", sessionId }), /BLOCK-SCOPE-UNCHANGED/);
+  const result = await expandBlockScope({ project: root, block, add: ["docs/b/**"], reason: "La segunda parte toca otra carpeta de documentos", sessionId });
+  assert.deepEqual([result.scope, result.added, result.previous], [["docs/a/**", "docs/b/**"], ["docs/b/**"], ["docs/a/**"]]);
+  const node = (await tree(root, "ambito")).phases[0].blocks[0];
+  assert.deepEqual(node.scope, ["docs/a/**", "docs/b/**"]);
+  assert.deepEqual(node.scope_changes.map(({ added, reason }) => [added, reason]), [[["docs/b/**"], "La segunda parte toca otra carpeta de documentos"]]);
+  // La unit que antes no cabía entra en el mismo bloque.
+  const second = await addAuthorizedWorkItem({ project: root, initiativeId: "ambito", ...unit("segunda", { writeSet: ["docs/b/**"] }), ...FIRST });
+  assert.deepEqual((await tree(root, "ambito")).phases[0].blocks[0].units.map((entry) => entry.work_item_id).at(-1), second.id);
+});
+
+test("BS1: work:block:scope se niega con la auditoría en curso, con units cerradas y sobre la reserva viva de otra unit", async (t) => {
+  const { parent, root } = await fixture(); t.after(() => rm(parent, { recursive: true, force: true }));
+  const { expandBlockScope } = await import("#work/block-scope");
+  const { planningSession } = await import("./support/planning.mjs");
+  const { writeBlockRun, newBlockRunId } = await import("#work/block-runs");
+  const { claimWorkItem } = await import("#work/claims");
+  const first = await addAuthorizedWorkItem({ project: root, initiativeId: "ambito", ...unit("primera", { writeSet: ["docs/a/**"] }), ...NEW_NODES });
+  const other = await addAuthorizedWorkItem({ project: root, initiativeId: "otra", ...unit("ajena", { writeSet: ["docs/b/**"] }), ...NEW_NODES });
+  const sessionId = await planningSession(root);
+  const before = await tree(root, "ambito");
+  const expand = (add) => expandBlockScope({ project: root, block: "ambito/B-000", add, reason: "Ampliar el bloque para la prueba", sessionId });
+
+  // Lo que pisa la reserva viva de una unit de otro bloque.
+  await claimWorkItem({ project: root, id: other.id, owner: "orquestador", role: "orchestrator", ttlSeconds: 900 });
+  await assert.rejects(expand(["docs/b/**"]), (error) => error.message.startsWith(`BLOCK-SCOPE-RESERVED: docs/b/** pisa la reserva viva de ${other.id}`));
+
+  // Con su auditoría en curso: un run de bloque vivo.
+  const now = new Date().toISOString();
+  await writeBlockRun(root, { run_id: newBlockRunId(), block: "ambito/B-000", status: "RUNNING", started_at: now, heartbeat_at: now });
+  await assert.rejects(expand(["docs/c/**"]), /BLOCK-SCOPE-AUDITING/);
+  await rm(join(root, ".Nilo", "runtime", "block-runs"), { recursive: true, force: true });
+
+  // Con units cerradas: lo aprobado se juzgó con el ámbito de entonces.
+  await updateWorkItem(root, first.id, { status: "DONE" }, null, { event: "test" });
+  await assert.rejects(expand(["docs/c/**"]), /BLOCK-SCOPE-CLOSED/);
+  assert.deepEqual(await tree(root, "ambito"), before, "ninguna negativa escribe");
+});
