@@ -291,7 +291,7 @@ async function judgeBlock({ root, state, runs, judge, checksOf, runCommand, tree
   if (acceptanceDrift.length) return { result: await blockedByDependencies({ root, state, agentId, claimId, model, drift: acceptanceDrift, suite: [] }) };
   // La arquitectura que eligió el propietario, en cada bloque que toca su app (A4, 22.8.0): una violación nueva reprueba sea cual sea el riesgo.
   const architectural = await withArchitectureVerdicts({ root, units, runs, judged, tree, runCommand, claimId, owner: agentId });
-  judged.splice(0, judged.length, ...architectural);
+  judged.splice(0, judged.length, ...architectural.judged);
   // La suite del proyecto, una vez por bloque y sólo con todas en PASS: una entrega
   // que ya falla no la gasta, y su culpable no es ambiguo.
   const record = await readBlockRecord(root, state.block);
@@ -305,8 +305,8 @@ async function judgeBlock({ root, state, runs, judge, checksOf, runCommand, tree
     suite = await runAuditSuite({ root, unitId: units[0], validations: plan.validations, runCommand, claimId, owner: agentId, tree });
     const failed = suite.filter((entry) => entry.exit_code !== 0);
     const suiteDrift = failedCommandDrift(failed);
-    if (suiteDrift.length) return { result: await blockedByDependencies({ root, state, agentId, claimId, model, drift: suiteDrift, suite }) };
-    if (failed.length && !diagnosis) return { result: await blockedBySuite({ root, state, agentId, claimId, model, suite, followUps }) };
+    if (suiteDrift.length) return { result: await blockedByDependencies({ root, state, agentId, claimId, model, drift: suiteDrift, suite, architectureChecks: architectural.checks }) };
+    if (failed.length && !diagnosis) return { result: await blockedBySuite({ root, state, agentId, claimId, model, suite, followUps, architectureChecks: architectural.checks }) };
     if (failed.length && diagnosis.culprit === "preexisting") {
       // Un diagnóstico citado (S2, 20.1.0) ya tiene su seguimiento abierto en el bloque citado: no se abre otro.
       const cited = new Set(diagnosis.cited?.validations ?? []);
@@ -317,11 +317,11 @@ async function judgeBlock({ root, state, runs, judge, checksOf, runCommand, tree
         `diagnóstico del debugger ${diagnosis.agent_id}: ${diagnosis.diagnosis.proposed_change}`);
     }
   }
-  return { judged, suite, followUps, diagnosis, skipped: plan.skipped };
+  return { judged, suite, followUps, diagnosis, skipped: plan.skipped, architectureChecks: architectural.checks };
 }
 
 /** Con los veredictos: los commits, el registro de cada unit y del bloque, el despliegue y la memoria. */
-async function recordBlock({ root, state, runs, judge, judged, suite, followUps, diagnosis, skipped = [] }) {
+async function recordBlock({ root, state, runs, judge, judged, suite, followUps, diagnosis, skipped = [], architectureChecks = [] }) {
   const omitted = skipped.map(({ id, scope, reason }) => ({ id, scope, reason }));
   const { agentId, claimId, delegationId, model } = judge;
   const units = state.awaiting;
@@ -380,6 +380,7 @@ async function recordBlock({ root, state, runs, judge, judged, suite, followUps,
     ...(notesStale.length ? { notes_stale: notesStale } : {}),
     units: recorded.map(({ findings, ...entry }) => ({ ...entry, findings: findings.length })),
     findings: recorded.flatMap((entry) => entry.findings), suite: suiteSummary(suite),
+    ...(architectureChecks.length ? { architecture_checks: architectureChecks } : {}),
     ...(omitted.length ? { validations_skipped: omitted } : {}),
     ...(diagnosis ? { diagnosis_applied: diagnosis.at } : {}), ...(opened.length ? { follow_ups: opened.map((entry) => entry.id) } : {}),
     ...(commits.size ? { commits: Object.fromEntries([...commits].filter(([, entry]) => entry.sha).map(([unit, entry]) => [unit, entry.sha])) } : {}) });
@@ -408,13 +409,14 @@ function suiteSummary(suite) {
  * nada se escribe en las units ni se gasta ronda. El registro guarda la salida,
  * el auditor suelta el bloque y `next` delega el debugger (H2, 9.0.0).
  */
-async function blockedBySuite({ root, state, agentId, claimId, model, suite, followUps }) {
+async function blockedBySuite({ root, state, agentId, claimId, model, suite, followUps, architectureChecks = [] }) {
   const at = new Date().toISOString();
   const opened = await openFollowUps(root, state.block, followUps);
   const output = suite.map(({ id, category, command, exit_code: exitCode, stdout, stderr }) => ({ id, category, command, exit_code: exitCode,
     ...(exitCode !== 0 ? { stdout, stderr } : {}) }));
   const recordPath = await appendBlockEntry(root, state.block, { kind: "audit", at, auditor: agentId, model, verdict: "BLOCKED", culprits: [],
     units: state.awaiting.map((unit) => ({ unit, result: "PASS", held: true })), findings: [], suite: output,
+    ...(architectureChecks.length ? { architecture_checks: architectureChecks } : {}),
     ...(opened.length ? { follow_ups: opened.map((entry) => entry.id) } : {}) });
   await releaseBlockClaim({ project: root, block: state.block, claimId, owner: agentId, via: "code:block:audit" });
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict: "BLOCKED", culprits: [],
@@ -427,11 +429,12 @@ async function blockedBySuite({ root, state, agentId, claimId, model, suite, fol
  * escribe en las units, no se gasta ronda ni se llama al debugger. El registro
  * guarda la deriva, el auditor suelta el bloque y `next` da la instalación.
  */
-async function blockedByDependencies({ root, state, agentId, claimId, model, drift, suite }) {
+async function blockedByDependencies({ root, state, agentId, claimId, model, drift, suite, architectureChecks = [] }) {
   const at = new Date().toISOString();
   const units = state.awaiting.map((unit) => ({ unit, held: true }));
   const recordPath = await appendBlockEntry(root, state.block, { kind: "audit", at, auditor: agentId, model, verdict: "BLOCKED",
-    blocked_by: "dependencies", culprits: [], units, findings: [], suite: suiteSummary(suite), dependency_drift: drift });
+    blocked_by: "dependencies", culprits: [], units, findings: [], suite: suiteSummary(suite), dependency_drift: drift,
+    ...(architectureChecks.length ? { architecture_checks: architectureChecks } : {}) });
   await releaseBlockClaim({ project: root, block: state.block, claimId, owner: agentId, via: "code:block:audit" });
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict: "BLOCKED", blocked_by: "dependencies", culprits: [],
     units, findings: [], suite: suiteSummary(suite), follow_ups: [], dependency_drift: drift,

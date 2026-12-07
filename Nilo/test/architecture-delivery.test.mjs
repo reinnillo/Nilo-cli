@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { acceptBlock } from "#execution/block-audit";
 import { readCodeRun, startCodeRun } from "#execution/code-run";
 import { blockOf } from "#work/blocks";
+import { readBlockRecord } from "#work/block-record";
 import { getWorkItem } from "#work/work-items";
 import { writeDecision } from "#work/reservations";
 import { PROJECT_GATE } from "#work/human-gate";
@@ -59,9 +60,12 @@ test("una violación nueva reprueba un bloque de riesgo bajo, sin auditor, con A
   await writeFile(join(root, "src", "web", "nuevo.js"), "import x from '../album/x.js';\n");
   await entregar(root);
   const { run, checks } = runner(() => true);
+  const block = (await blockOf(root, UNIT)).ref;
   const result = await aceptar(root, run);
   assert.equal(result.verdict, "FAIL");
   assert.deepEqual(checks, ["src/web"], "corre una vez, en la app que el bloque toca");
+  assert.deepEqual((await readBlockRecord(root, block)).entries.at(-1).architecture_checks.map(({ app, exit_code }) => ({ app, exit_code })),
+    [{ app: "src/web", exit_code: 1 }]);
   const failure = (await readCodeRun(root, UNIT)).rounds[0].audit.failures.find((entry) => /ARCHITECTURE-CHECK-FAILED/.test(entry.check));
   assert.match(failure.observed, /import\/no-restricted-paths/);
   assert.match(failure.constraint, /que eligió el propietario/);
@@ -82,8 +86,29 @@ test("lo existente ya registrado no reprueba: con la comprobación en verde el b
   await writeFile(join(root, "src", "web", "nuevo.js"), "export const x = 1;\n");
   await entregar(root);
   const { run, checks } = runner(() => false);
+  const block = (await blockOf(root, UNIT)).ref;
   assert.equal((await aceptar(root, run)).verdict, "PASS");
   assert.deepEqual(checks, ["src/web"]);
+  const record = await readBlockRecord(root, block);
+  assert.deepEqual(record.entries.at(-1).architecture_checks.map(({ app, exit_code }) => ({ app, exit_code })),
+    [{ app: "src/web", exit_code: 0 }], "el resultado del check queda registrado aunque pase");
+});
+
+test("el check de arquitectura queda registrado aunque después falle la suite del bloque", async (t) => {
+  const { root } = await conContrato(t);
+  await writeFile(join(root, "src", "web", "nuevo.js"), "export const x = 1;\n");
+  await entregar(root);
+  const block = (await blockOf(root, UNIT)).ref;
+  let checked = false;
+  const run = async ({ command }) => {
+    const architecture = command === "npx eslint src";
+    const exit_code = checked && !architecture ? 1 : 0;
+    if (architecture) checked = true;
+    return { exit_code, stdout: "", stderr: exit_code ? "falló la suite" : "", started_at: new Date().toISOString(), finished_at: new Date().toISOString(), enforcement: null };
+  };
+  assert.equal((await aceptar(root, run)).verdict, "BLOCKED");
+  assert.deepEqual((await readBlockRecord(root, block)).entries.at(-1).architecture_checks.map(({ app, exit_code }) => ({ app, exit_code })),
+    [{ app: "src/web", exit_code: 0 }]);
 });
 
 test("un bloque que no toca la app no corre su comprobación", async (t) => {

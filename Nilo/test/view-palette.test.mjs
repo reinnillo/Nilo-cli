@@ -8,7 +8,20 @@ import { loadScripts } from "./support/browser.mjs";
  * o fichero desde el modelo cargado, y se maneja entera con teclado.
  */
 
-const { paletteEntries, paletteMatches } = await loadScripts(["format.js", "dom.js", "views/work.js", "palette.js"], ["paletteEntries", "paletteMatches"]);
+const { paletteEntries, paletteMatches, partsTable } = await loadScripts(["format.js", "dom.js", "views/work.js", "palette.js"], ["paletteEntries", "paletteMatches", "partsTable"]);
+
+test("la tabla de partes muestra las respuestas literales y distingue los checks sin interpretar HTML", () => {
+  const html = partsTable([{ title: "Parte <uno>", purpose: "Resolver", status: "READY", progress: { done: 0, total: 1 },
+    decisions: [{ question: "¿Cuál?", answer: { choice: { other: "<libre>" }, note: "sin cambios" } }],
+    apps: [{ app: "web", architecture: "hexagonal", check: { exit_code: 0 } }, { app: "admin", architecture: null, check: null },
+      { app: "api", architecture: "onion", check: { exit_code: 1 } }] }]);
+  assert.match(html, /Parte &lt;uno&gt;/);
+  assert.match(html, /&lt;libre&gt; · sin cambios/);
+  assert.match(html, /Comprobación aprobada/);
+  assert.match(html, /Comprobación falló/);
+  assert.match(html, /Sin contrato · Sin comprobación registrada/);
+  assert.match(partsTable([{ title: "Parte", purpose: null, status: "READY", progress: { done: 0, total: 0 }, decisions: [], apps: [] }], true), /Datos actuales/);
+});
 
 const routes = [{ id: "ahora", label: "Ahora" }, { id: "trabajo", label: "Trabajo" }, { id: "ficheros", label: "Ficheros" }];
 const unit = (ref, status, code_run = null) => ({ ref, id: ref.split("/").at(-1), title: `Hacer ${ref}`, status, code_run });

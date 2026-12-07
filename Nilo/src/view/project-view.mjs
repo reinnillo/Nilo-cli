@@ -4,6 +4,9 @@ import { resolveProject } from "#core/paths";
 import { readHarnessConfig } from "#install/install";
 import { listDelegations } from "#agents/delegation-store";
 import { CODE_RUN_STATES, LEGAL_TRANSITIONS, findCodeRun } from "#execution/code-run";
+import { affectedBy, buildWorkspaceGraph, scopeAffected } from "#execution/workspace-graph";
+import { patternsIntersect } from "#execution/code-unit";
+import { ARCHITECTURES, ecosystemApps, listArchitectureContracts } from "#quality/architecture";
 import { readDeployState } from "#execution/deploy";
 import { explorationGate } from "#knowledge/explore";
 import { readRuns } from "#knowledge/exploration-runs";
@@ -20,7 +23,7 @@ import { PROJECT_GATE, answerCommand, humanGatePath, listHumanGates, readHumanGa
 import { nextAction } from "#work/next";
 import { NODE_DECLARATIONS, PHASE_KINDS, declarationErrors } from "#work/phase-kinds";
 import { UNIT_STATUSES, isClosed, isOpenStatus, satisfiesDependency } from "#work/unit-states";
-import { initiativeTrees, readStreams } from "#work/work-plan";
+import { initiativeTrees, readStreams, workTreeOrder } from "#work/work-plan";
 import { pausedInitiatives } from "#work/stream-paused";
 import { usageView } from "#view/usage-view";
 
@@ -77,6 +80,9 @@ async function work(root, { trees, items, paths }, audits) {
   const researched = new Map((await readStreams(root)).streams.filter((stream) => stream.origin?.note || stream.origin?.sources?.length)
     .map((stream) => [stream.id, { stream: stream.id, stream_title: stream.title, summary: stream.origin.summary, note: stream.origin.note ?? null,
       sources: (stream.origin.sources ?? []).map((source) => source.path) }]));
+  const [contracts, graph] = await Promise.all([listArchitectureContracts(root), buildWorkspaceGraph(root)]);
+  const apps = ecosystemApps(root);
+  const checks = audits.flatMap((record) => record.entries.flatMap((entry) => (entry.architecture_checks ?? []).map((check) => ({ ...check, at: entry.at }))));
   for (const tree of trees) {
     const phases = [];
     for (const phase of tree.phases ?? []) {
@@ -113,7 +119,30 @@ async function work(root, { trees, items, paths }, audits) {
     cross: initiativeOf.get(unit.ref) !== initiativeOf.get(to) && !satisfiesDependency(status.get(to)) })));
   // El ciclo de código lo dibuja la página con los estados y las transiciones de su dueño.
   const runMachine = { states: CODE_RUN_STATES, transitions: LEGAL_TRANSITIONS };
-  return { totals, progress: progressOf(all), initiatives, edges, run_machine: runMachine };
+  // Las partes en orden de entrega (VW1, 1.4.1): el mismo rango que usa `next` para elegir unit (`workTreeOrder`),
+  // no un orden propio de la vista. Cada initiative va donde está su primera unit; sin units, al final.
+  const rank = await workTreeOrder(root);
+  const first = (initiative) => Math.min(Infinity, ...initiative.phases.flatMap((phase) => phase.blocks.flatMap((block) =>
+    block.units.map((unit) => rank.get(unit.ref) ?? Infinity))));
+  const parts = [];
+  for (const initiative of [...initiatives].sort((left, right) => first(left) - first(right))) {
+    const units = initiative.phases.flatMap((phase) => phase.blocks.flatMap((block) => block.units));
+    const writes = units.flatMap((unit) => items.get(unit.ref)?.write_set ?? []);
+    const affected = affectedBy(graph, writes);
+    const decisions = ((await readHumanGate(root, initiative.id))?.questions ?? []).filter((question) => question.answer?.answered_at)
+      .map((question) => ({ question: question.question, answer: question.answer }));
+    const touched = affected.known ? apps.filter((app) => scopeAffected(graph, affected, app.directory).applies
+      || writes.some((path) => patternsIntersect(path, app.directory === "." ? "**" : `${app.directory}/**`))) : [];
+    parts.push({ id: initiative.id, title: initiative.title, purpose: initiative.purpose, status: initiative.status, progress: initiative.progress, decisions,
+      apps: touched.map(({ directory }) => {
+        const contract = contracts.find((entry) => entry.app === directory);
+        const last = checks.filter((entry) => entry.app === directory).sort((a, b) => String(a.at).localeCompare(String(b.at))).at(-1);
+        return { app: directory, architecture: contract?.architecture ?? null,
+          architecture_title: contract ? (ARCHITECTURES[contract.architecture]?.title ?? contract.architecture) : null,
+          check: last ? { exit_code: last.exit_code, at: last.at } : null };
+      }) });
+  }
+  return { totals, progress: progressOf(all), initiatives, parts, edges, run_machine: runMachine };
 }
 
 /** Las fases de cada initiative en su orden, y dónde está el trabajo activo. */
@@ -132,7 +161,8 @@ async function auditRecords(root) {
     const record = await readBlockRecord(root, ref);
     const entries = record.entries.map((entry) => ({ kind: entry.kind, at: entry.at ?? null, verdict: entry.verdict ?? null,
       actor: entry.auditor ?? entry.agent_id ?? null, culprits: entry.culprits ?? (entry.culprit ? [entry.culprit] : []),
-      ...(entry.kind === "deploy" ? { passed: entry.passed ?? null } : {}) }));
+      ...(entry.kind === "deploy" ? { passed: entry.passed ?? null } : {}),
+      ...(entry.architecture_checks ? { architecture_checks: entry.architecture_checks } : {}) }));
     records.push({ block: ref, last: entries.filter((entry) => entry.kind === "audit").at(-1) ?? null, entries,
       follow_ups: record.follow_ups.length });
   }

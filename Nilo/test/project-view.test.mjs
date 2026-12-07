@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
@@ -13,8 +13,11 @@ import { listHumanGates, readHumanGate } from "#work/human-gate";
 import { runCli } from "#cli/cli";
 import { listWorkItems } from "#work/work-items";
 import { nextAction } from "#work/next";
+import { setInitiativePriority } from "#work/work-plan";
+import { appendBlockEntry } from "#work/block-record";
+import { composeContract, writeArchitectureContract } from "#quality/architecture";
 import { VIEW_SECTIONS, projectView } from "#view/project-view";
-import { FIXTURE_PLACEMENT, declareHumanGateAsPlanner, withClosedSibling } from "./support/planning.mjs";
+import { FIXTURE_PLACEMENT, addAuthorizedWorkItem, declareHumanGateAsPlanner, withClosedSibling } from "./support/planning.mjs";
 import { UNIT, auditar, entregar, proyecto } from "./support/code-cycle.mjs";
 import { classifiedFixture } from "./support/exploration.mjs";
 
@@ -89,6 +92,34 @@ test("un proyecto sin trabajo: la vista no tiene initiatives, ni preguntas, ni a
   await agreesWithCommands(root, view);
 });
 
+test("las partes siguen la prioridad y muestran el contrato y el último check de las apps afectadas", async (t) => {
+  const root = await proyecto(await parent(t), "partes");
+  for (const app of ["web", "admin"]) {
+    await mkdir(join(root, "src", app), { recursive: true });
+    await writeFile(join(root, "src", app, "package.json"), JSON.stringify({ name: app }));
+  }
+  await writeArchitectureContract(root, { ...composeContract(root, { directory: "src/web", ecosystem: "npm", architecture: "bulletproof-react" }),
+    decided_by: { gate: "@proyecto", question_id: "Q-001", choice: "Bulletproof React", answered_at: new Date().toISOString() } });
+  await addAuthorizedWorkItem({ project: root, initiativeId: "adelante", goal: "Documentar la entrega de las partes", kind: "general", risk: "low",
+    readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["La entrega queda documentada"], tests: ["node --version"] });
+  await setInitiativePriority({ project: root, initiativeId: "adelante", priority: 2 });
+  // El archivo puede conservar la prioridad anterior aunque la activa ya no tenga ninguna.
+  const archived = JSON.parse(await readFile(join(root, ".Nilo", "work", "queue", FIXTURE_PLACEMENT.initiativeId, "initiative.json"), "utf8"));
+  await mkdir(join(root, ".Nilo", "work", "history", FIXTURE_PLACEMENT.initiativeId), { recursive: true });
+  await writeFile(join(root, ".Nilo", "work", "history", FIXTURE_PLACEMENT.initiativeId, "initiative.json"), JSON.stringify({ ...archived, priority: 1 }));
+  await appendBlockEntry(root, `${FIXTURE_PLACEMENT.initiativeId}/B-000`, { kind: "audit", at: "2026-01-01T00:00:00.000Z", verdict: "PASS",
+    architecture_checks: [{ app: "src/web", exit_code: 0, units: [UNIT] }] });
+  const view = await projectView(root);
+  assert.deepEqual(view.work.parts.map((part) => part.id), ["adelante", FIXTURE_PLACEMENT.initiativeId]);
+  const part = view.work.parts[1];
+  assert.equal(part.progress.total, 1);
+  assert.deepEqual(part.apps.map(({ app, architecture, check }) => [app, architecture, check?.exit_code ?? null]),
+    [["src/admin", null, null], ["src/web", "bulletproof-react", 0]]);
+  await appendBlockEntry(root, `${FIXTURE_PLACEMENT.initiativeId}/B-000`, { kind: "audit", at: "2026-01-02T00:00:00.000Z", verdict: "FAIL",
+    architecture_checks: [{ app: "src/web", exit_code: 1, units: [UNIT] }] });
+  assert.equal((await projectView(root)).work.parts[1].apps.find((app) => app.app === "src/web").check.exit_code, 1);
+});
+
 test("un bloque en desarrollo: la unit entregada con su run y su ronda, el avance del bloque y el flujo en desarrollo", async (t) => {
   const root = await developing(t);
   const before = await footprint(root);
@@ -156,6 +187,9 @@ test("un Human-Gate abierto: la pregunta con sus opciones, su recomendada y el c
   try { await runCli([...shellWords(question.options[2].answer).slice(1), "--project", root]); } finally { console.log = original; }
   const stored = (await readHumanGate(root, FIXTURE_PLACEMENT.initiativeId)).questions.find((entry) => entry.id === question.id);
   assert.equal(stored.answer.choice, labels[2]);
+  const updated = await projectView(root);
+  assert.deepEqual(updated.work.parts.find((part) => part.id === FIXTURE_PLACEMENT.initiativeId).decisions,
+    [{ question: stored.question, answer: stored.answer }]);
   assert.ok(await exists(join(root, entry.source)), entry.source);
 });
 

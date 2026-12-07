@@ -60,7 +60,7 @@ function baselineGrowth(contract, file) {
  */
 export async function withArchitectureVerdicts({ root, units, runs, judged, tree, runCommand, claimId, owner }) {
   const contracts = (await listArchitectureContracts(root)).filter((contract) => contract.check);
-  if (!contracts.length) return judged;
+  if (!contracts.length) return { judged, checks: [] };
   const members = await blockUnits(root, units, runs);
   // La misma regla que las validaciones (BL1, 1.3.0): la app que la unit toca y las que dependen de lo que tocó.
   const graph = await buildWorkspaceGraph(root);
@@ -68,6 +68,7 @@ export async function withArchitectureVerdicts({ root, units, runs, judged, tree
   const statusOf = async (id) => (await getWorkItem(root, id).catch(() => null))?.item?.status ?? null;
   const added = new Map();
   const shrank = new Map();
+  const checks = [];
   for (const contract of contracts) {
     const touching = members.filter((member) => member.affected.known && scopeAffected(graph, member.affected, contract.app).applies);
     if (!touching.length) continue;
@@ -75,6 +76,7 @@ export async function withArchitectureVerdicts({ root, units, runs, judged, tree
     if (!adopting && !(await checkEnforced(contract, statusOf))) continue;
     const [result] = await runAuditSuite({ root, unitId: touching[0].unit, runCommand, claimId, owner, tree,
       validations: [{ id: `architecture:${contract.app}`, category: "architecture", command: contract.check.command, cwd: contract.check.cwd }] });
+    checks.push({ app: contract.app, exit_code: result.exit_code, units: touching.map((member) => member.unit) });
     for (const member of touching) {
       const failures = result.exit_code === 0 ? [] : [checkFailure(contract, result)];
       const file = contract.baseline ? member.weight.find((entry) => entry.path === contract.baseline && entry.status === "changed") : null;
@@ -85,11 +87,11 @@ export async function withArchitectureVerdicts({ root, units, runs, judged, tree
       if (failures.length) added.set(member.unit, [...(added.get(member.unit) ?? []), { result, failures }]);
     }
   }
-  return judged.map((entry) => {
+  return { checks, judged: judged.map((entry) => {
     let judgement = entry.judgement;
     for (const { result, failures } of added.get(entry.unit) ?? []) {
       judgement = withArchitectureFailures(runs.get(entry.unit).run, judgement, result.exit_code === 0 ? [] : [result], failures);
     }
     return { ...entry, judgement: shrank.has(entry.unit) ? { ...judgement, architecture: { baseline_shrank: shrank.get(entry.unit) } } : judgement };
-  });
+  }) };
 }

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { UI_VENDOR } from "#view/bundle";
 import { exportView } from "#view/export";
+import { answerHumanGate } from "#work/human-gate";
 import { FIXTURE_PLACEMENT, declareHumanGateAsPlanner, withClosedSibling } from "./support/planning.mjs";
 import { UNIT, entregar, proyecto } from "./support/code-cycle.mjs";
 
@@ -59,6 +60,16 @@ test("un texto con </script> no cierra el script de los datos", async (t) => {
   // El de datos, uno por librería de terceros (R1, 22.3.0) y el de la página, ninguno más.
   assert.equal(scripts.length, 2 + UI_VENDOR.length);
   assert.equal(html.match(/<\/script>/g).length, 2 + UI_VENDOR.length);
+});
+
+test("la respuesta literal se muestra en vivo, pero la copia oculta secretos reconocibles", async (t) => {
+  const { root, out } = await exported(t);
+  await answerHumanGate({ project: root, initiative: FIXTURE_PLACEMENT.initiativeId, questionId: "Q-001", other: "token=secreto123456" });
+  await exportView({ project: root, out });
+  const html = await readFile(out, "utf8");
+  assert.doesNotMatch(html, /secreto123456/);
+  const data = embedded(html);
+  assert.equal(data.view.work.parts[0].decisions[0].answer.choice.other, "token=[REDACTADO]");
 });
 
 test("nilo view --export escribe la copia y dice dónde", async (t) => {

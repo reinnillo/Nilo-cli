@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { resolveProject } from "#core/paths";
+import { redactSecrets } from "#execution/code-run";
 import { projectActivity } from "#view/activity";
 import { renderShell, uiBundle } from "#view/bundle";
 import { niloFiles, readNiloFile } from "#view/files";
@@ -18,6 +19,14 @@ const ACTIVITY_LIMIT = 500;
 const MAX_FILE_BYTES = 256 * 1024;
 const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
 
+/** En la copia compartible, los textos del modelo y la actividad pasan por el mismo redactor que los ficheros. */
+function redactValues(value) {
+  if (typeof value === "string") return redactSecrets(value);
+  if (Array.isArray(value)) return value.map(redactValues);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, redactValues(entry)]));
+  return value;
+}
+
 export async function exportView({ project = ".", out, now = new Date() } = {}) {
   if (typeof out !== "string" || !out.trim()) throw new Error("VIEW-EXPORT-OUT-REQUIRED: --export necesita el fichero de salida");
   const root = await resolveProject(project);
@@ -30,7 +39,7 @@ export async function exportView({ project = ".", out, now = new Date() } = {}) 
     contents[file.path] = await readNiloFile(root, file.path);
     total += file.size;
   }
-  const data = { exported_at: now.toISOString(), view, activity, files, contents };
+  const data = { exported_at: now.toISOString(), view: redactValues(view), activity: redactValues(activity), files, contents };
   const html = renderShell({ title: `Nilo · ${view.project.name}`, inline: { ...bundle, data } });
   const file = resolve(out);
   await mkdir(dirname(file), { recursive: true });

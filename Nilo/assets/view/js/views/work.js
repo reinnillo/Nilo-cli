@@ -12,6 +12,20 @@ const STATUS_GROUPS = [
 const allUnits = (work) => work.initiatives.flatMap((initiative) => initiative.phases.flatMap((phase) => phase.blocks.flatMap((block) =>
   block.units.map((unit) => ({ ...unit, initiative, phase, block })))));
 
+/** Las partes en el orden de entrega, con las respuestas y la arquitectura que constan en el modelo. */
+function partsTable(parts, past = false) {
+  if (!parts?.length) return "";
+  const answer = (value) => {
+    const choice = value.choice?.other ?? value.choice;
+    return [Array.isArray(choice) ? choice.join(", ") : choice, value.note].filter(Boolean).map(esc).join(" · ");
+  };
+  return `<section class="card section" data-section="work"><div class="card-head"><h2>Partes</h2>${past ? '<span class="small muted">Datos actuales</span>' : ""}</div>
+    <div class="parts-scroll"><table class="parts-table"><thead><tr><th scope="col">N.º</th><th scope="col">Parte</th><th scope="col">Qué resuelve</th><th scope="col">Estado</th><th scope="col">Tareas hechas</th><th scope="col">Tus decisiones</th><th scope="col">Arquitectura</th></tr></thead>
+    <tbody>${parts.map((part, index) => `<tr><td>${index + 1}</td><th scope="row">${esc(part.title)}</th><td>${esc(part.purpose ?? "Sin declarar")}</td><td>${esc(meta(UNIT_STATUS, part.status).label)}</td><td>${part.progress.done}/${part.progress.total}</td>
+      <td>${part.decisions.length ? part.decisions.map((decision) => `<p><strong>${esc(decision.question)}</strong><br>${answer(decision.answer)}</p>`).join("") : "Sin decisiones respondidas"}</td>
+      <td>${part.apps.length ? part.apps.map((app) => `<p><strong>${esc(app.app)}</strong><br>${esc(app.architecture_title ?? app.architecture ?? "Sin contrato")} · ${app.check ? (app.check.exit_code === 0 ? "Comprobación aprobada" : "Comprobación falló") : "Sin comprobación registrada"}</p>`).join("") : "Sin apps identificadas"}</td></tr>`).join("")}</tbody></table></div></section>`;
+}
+
 function unitRow(unit, params) {
   const tone = toneOfUnit(unit.status);
   const status = meta(UNIT_STATUS, unit.status);
@@ -244,6 +258,7 @@ const WorkView = {
       : "";
     return `<div class="view-title"><h1>Trabajo</h1><p>${plural(work.progress.total, "unit", "units")} · ${percent(work.progress.done, work.progress.total)}% hecho</p>${scene3d.switcher(ctx.source)}</div>
       ${constellation}
+      ${partsTable(work.parts, ctx.view.past)}
       <div class="filters" data-keyed data-twin="work-tree">${filters}<span class="spacer"></span><input class="search" type="search" placeholder="Buscar unit (/)" aria-label="Buscar unit"></div>
       ${cards || `<div class="empty">${units.length ? "Ninguna unit en este filtro" : "Todavía no hay trabajo planificado"}</div>`}
       ${dependencyGraph(work)}

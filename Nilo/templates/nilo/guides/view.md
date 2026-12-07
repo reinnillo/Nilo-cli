@@ -18,6 +18,10 @@ flujo está, qué pasó y qué espera de él, sin leer ficheros. Tú sigues trab
   mandas.
 - `nilo view --json` imprime el modelo que pinta la página, con las mismas cifras que `next`, `work:list`,
   `delegation:list` y `human-gate:list`.
+- En «Trabajo», «Partes» reúne las initiatives en el orden de entrega de `next`, con su avance, las respuestas del
+  propietario y la arquitectura y el último check registrado de las apps afectadas. Los checks anteriores que no
+  quedaron registrados aparecen sin resultado, no como aprobados. En la máquina del tiempo, esta tabla muestra los
+  datos actuales y lo indica.
 - El consumo que ve sale del registro de consumo (`.Nilo/runtime/metrics/usage.jsonl`): subagentes de Claude, la
   sesión principal de Claude o Codex al terminar cada turno, y cada run externo o sesión desatendida al cerrarse. Se
   mide lo que el proveedor informa y nunca se estima: un run de Gemini, sin formato contrastado, queda «sin medir»
