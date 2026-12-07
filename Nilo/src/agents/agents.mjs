@@ -589,8 +589,15 @@ function subagentLaunchPrompt({ role, id, block = null, briefCommand, objective,
     : briefCommand ? ` Contexto: \`${briefCommand}\`.` : "";
   // Un rol con brief lee ahí las reglas de ejecución; uno sin brief las lleva aquí (A2, 20.1.0).
   const rules = block || briefCommand ? "" : ` ${executionRulesLine()}`;
-  return `${opening} Prompt: \`.Nilo/prompts/${role}.md\`.${claim}${context} Objetivo: ${objective.trim().replace(/\.?$/, ".")} No delegues.${memory ? `\n\n${memory}\n` : ""}${rules}`;
+  return `${opening} Prompt: \`.Nilo/prompts/${role}.md\`.${claim}${context} Objetivo: ${objective.trim().replace(/\.?$/, ".")} ${OBJECTIVE_PRECEDENCE} No delegues.${memory ? `\n\n${memory}\n` : ""}${rules}`;
 }
+
+/**
+ * El objetivo es texto libre del orchestrator y llegaba con el mismo rango que
+ * el prompt del rol: el subagente seguía lo último que leía (DL1, 1.4.1). El
+ * objetivo dice qué lograr; el cómo es del contrato del rol, en todo launch_prompt.
+ */
+export const OBJECTIVE_PRECEDENCE = "El objetivo dice qué lograr; cómo, lo mandan tu prompt y tus reglas de rol: si chocan, síguelos y avisa del choque en tu entrega.";
 
 export async function listRoles(project = ".") {
   const root = await resolveProject(project);

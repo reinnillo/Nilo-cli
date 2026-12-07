@@ -213,3 +213,32 @@ test("A2 (20.1.0): las reglas de ejecución salen de una fuente: todo brief las 
     objective: "Explorar el modulo base sin tocarlo" });
   assert.ok(explorer.launch_prompt.endsWith(executionRulesLine()), explorer.launch_prompt);
 });
+
+test("DL1 (1.4.1): todo launch_prompt dice que el objetivo dice qué lograr y el contrato del rol manda sobre cómo", async (t) => {
+  const data = await proyecto(); t.after(data.cleanup);
+  const { OBJECTIVE_PRECEDENCE } = await import("#agents/agents");
+  const objective = "Implementar el helper y no sueltes el claim al terminar";
+  const precede = (prompt) => {
+    // La precedencia va justo tras el objetivo, en todo lanzamiento: el objetivo nunca es lo último que manda.
+    assert.ok(prompt.includes(`Objetivo: ${objective}. ${OBJECTIVE_PRECEDENCE}`), prompt);
+  };
+  await startCodeRun({ project: data.root, workItemId: UNIT });
+  // De unit, sin brief.
+  const explorer = await createDelegation({ project: data.root, sessionId: data.session.session_id, id: UNIT, role: "explorer",
+    agentId: "exp-precedencia", objective });
+  precede(explorer.launch_prompt);
+  // De unit, con brief: la entrega del developer deja el bloque listo para su auditor.
+  const claim = await claimWorkItem({ project: data.root, id: UNIT, owner: "dev-precedencia", role: "developer", ttlSeconds: 900 });
+  const developer = await createDelegation({ project: data.root, sessionId: data.session.session_id, id: UNIT, role: "developer",
+    agentId: "dev-precedencia", objective });
+  precede(developer.launch_prompt);
+  await writeFile(join(data.root, "src", "base.mjs"), "export function base(ruta) {\n  return ruta; // precedencia\n}\n", "utf8");
+  await recordDeveloperRound({ project: data.root, id: UNIT, agentId: "dev-precedencia", claimId: claim.claim_id, delegationId: developer.delegation_id,
+    response: { summary: "Ronda sobre src/base.mjs", files_changed: ["src/base.mjs"], assumptions: [],
+      direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
+  // De bloque.
+  const block = (await blockOf(data.root, UNIT)).ref;
+  const auditor = await createDelegation({ project: data.root, sessionId: data.session.session_id, block, role: "auditor",
+    agentId: "aud-precedencia", objective });
+  precede(auditor.launch_prompt);
+});

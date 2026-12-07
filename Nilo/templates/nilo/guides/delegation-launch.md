@@ -21,7 +21,9 @@ la superficie declarada es `claude-code` y la llamada usa el tipo nativo del rol
 - `launch_prompt` es la instrucción del subagente, sin añadirle tu contexto. Empieza con
   `Eres el <rol> de la unit`, que le dice que no es el orchestrator, y nombra su prompt, el claim que toma él con
   su `agent_id`, la identidad con la que registra, su `brief_command` (`nilo brief --role ROL --id UNIT`) y el
-  objetivo. No reclames la unit por él. El brief le da lo que necesita y le dice cómo pedir lo que omitió.
+  objetivo, seguido de su precedencia: el objetivo dice qué lograr y el prompt y las reglas del rol, cómo; si
+  chocan, el subagente sigue su rol y avisa en su entrega. No des en el objetivo instrucciones de ejecución (soltar
+  o conservar el claim, qué comando correr). No reclames la unit por él. El brief le da lo que necesita y le dice cómo pedir lo que omitió.
   Si escribe sin reclamar, el gate le rechaza la edición con el `nilo claim` exacto.
 - La sesión que abre el hook de SessionStart delega cualquier unit. En Claude Code no copies credenciales: el
   hook completa el `--session-id` de `delegation:add`, y en el subagente su `--agent-id`, `--claim-id` y

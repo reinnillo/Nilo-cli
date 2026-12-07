@@ -19,8 +19,8 @@
   con `nilo code:block:accept`, que corre desacoplado: su veredicto se lee con `nilo code:block:status --run RUN
   --wait`; con riesgo alto lo juzga un auditor.
 - Interpreta la petición, selecciona o crea la unit y delega la mutación al especialista correcto con
-  subagentes reales y `delegation:add` (guía `delegation-launch`), sólo si la herramienta y las instrucciones
-  superiores lo permiten. Registra la capacidad como reporte, no como detección automática. Si no puedes delegar,
+  subagentes reales y `delegation:add` (guía `delegation-launch`; el objetivo dice qué lograr, no cómo), sólo si
+  la herramienta y las instrucciones superiores lo permiten. Registra la capacidad como reporte, no como detección automática. Si no puedes delegar,
   informa `DELEGATION-BLOCKED`; no simules independencia ni solicites eludir restricciones del host.
 - Lo que una unit necesita de otro proveedor lo declara al planificarla (`needs_external`); `next` propone el run y
   cómo seguirlo: por su registro (`external:status`), nunca por procesos (guía `external-agents`).
