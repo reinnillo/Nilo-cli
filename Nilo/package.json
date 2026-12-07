@@ -1,6 +1,6 @@
 {
   "name": "nilo-cli",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Coordina agentes de IA, comprueba sus entregas y sigue el trabajo desde una vista local.",
   "type": "module",
   "imports": {

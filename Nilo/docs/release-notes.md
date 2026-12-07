@@ -1,5 +1,41 @@
 # Notas de release
 
+## 1.4.1
+
+Antes de construir, el orquestador te enseña las partes de un pedido y su orden con criterios fijos, y puede partir
+una initiative que ya empezó. La vista enseña esas partes con tus decisiones y su arquitectura, la arquitectura se
+avisa mientras decides, y llegan los arreglos del informe del proyecto de tarjetas.
+
+- **Partes antes del árbol.** La guía `initiatives` separa una parte si se publica sola, se prueba sola, depende de
+  un servicio externo o de otra aprobación, o usa otros datos o permisos (basta uno), y el orquestador te enseña la
+  lista con su orden antes de escribir el árbol.
+- **Partir una initiative que ya empezó.** `nilo work:split --initiative ID --units U-000,U-001 --title TEXTO
+  --initiative-purpose TEXTO --initiative-release TEXTO` pasa lo que aún no empezó a una initiative nueva, en su
+  fase y su bloque equivalentes; lo cerrado o en curso se queda. Cada unit nueva dice de dónde viene (`moved_from`) y
+  la original queda retirada con un enlace a ella (`removal.moved_to`). Se niega sin escribir nada si algo está
+  empezado o vivo, o si deja una dependencia esperando entre las dos.
+- **Ampliar un bloque.** `nilo work:block:scope --block INITIATIVE/B-000 --add RUTA --reason TEXTO` amplía las
+  carpetas que cubre un bloque en vez de abrir otro, con constancia en el árbol (`scope_changes`). No se amplía con su
+  auditoría en curso, con units cerradas ni sobre la reserva viva de otra unit. `WORK-TREE-SCOPE` lo ofrece.
+- **Arquitectura mientras decides.** Con la pregunta de arquitectura pendiente, un archivo nuevo que no cae donde lo
+  pondría la opción propuesta da `ARCHITECTURE-PLACEMENT-ADVISORY` en `work:add`, `work:update` y el veredicto del
+  bloque: avisa, no reprueba. Cuando la eliges, pasa a exigirse como antes.
+- **La propuesta ve lo planificado.** Lo que escriben las units abiertas cuenta como las carpetas que una app va a
+  tener, así que una app aún sin código también recibe recomendación; lo planificado fuera de toda app se nombra
+  aparte. Si respondes la pregunta con texto propio, `next` vuelve a pedirla en vez de darla por hecha.
+- **La vista de trabajo, por partes.** `nilo view` enseña las partes en el orden en que se entregan, con su estado,
+  las decisiones que respondiste y, por app, su arquitectura y la última comprobación del bloque. La exportación
+  oculta los secretos.
+- **El rol manda sobre el encargo.** El objetivo de una delegación dice qué lograr; si choca con el prompt del rol,
+  el agente sigue su rol y lo avisa en su entrega.
+- **Las entregas tienen un sitio fijo.** La respuesta del developer, el diagnóstico del debugger y los checks del
+  auditor van en `.Nilo/runtime/`, con la ruta escrita en el comando que dan `next` y el encargo, fuera del diff.
+- **Arreglos.** Una validación con ejecutable de ruta relativa se busca desde su carpeta, no desde donde arrancó
+  `nilo`. `external:status` informa de un run de rol sin fallar. Cuando no se puede reclamar una unit, la negativa
+  dice en qué paso está su ciclo de código y quién tiene que actuar.
+
+Ejecuta `nilo upgrade --apply` en cada proyecto después de actualizar el CLI. No cambia ningún comando existente.
+
 ## 1.4.0
 
 La memoria ya no tiene tope y se busca. Lo que dejas para después se guarda como notas, que vuelven solas cuando
