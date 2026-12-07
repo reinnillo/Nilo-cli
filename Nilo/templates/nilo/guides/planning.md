@@ -12,7 +12,8 @@ units, al reescribir un árbol y al decidir una escalación.
   arquitectura de una app no la preguntas tú: la pregunta `nilo architecture:propose` y queda como contrato (guía
   `architecture`).
 - Un servicio externo: registra su `external-service-contract` desde su código y cítalo en `external_contract_refs[]`.
-- Una initiative resuelve un solo problema y se publica sola (guía `initiatives`).
+- Una initiative resuelve un solo problema y se publica sola. Antes de escribir el árbol, revisa qué partes van
+  por separado con los cuatro criterios y enseña al propietario la lista de partes en su orden (guía `initiatives`).
 - Si la unit necesita algo que tu proveedor no hace (una imagen, leer muchos documentos), decláralo en ella:
   `needs_external { capability, required, purpose }`. Nilo deja el permiso del proveedor que lo tiene en el
   Human-Gate, en el mismo lote, y `next` propone el run antes de delegarla (guía `external-agents`).

@@ -17,8 +17,20 @@ Léela al convertir en trabajo una investigación, un pedido grande o las mejora
   session:purpose work --session-id ID --stream FRENTE` para trabajarlo en esta misma sesión.
 - Una initiative resuelve un solo problema o mejora y llega sola a producción. Si el trabajo trae varios (una
   columna de datos, un cálculo, una pantalla, un correo), son varias initiatives, cada una con su árbol.
-- Por cada parte, pregúntate: ¿el propietario la vería útil en producción aunque las demás no existieran? Si sí, es
-  su propia initiative. Si no (un cambio de esquema y su primer uso), van juntas.
+- Antes de escribir el árbol, revisa cada parte con estos cuatro criterios. Basta uno para separarla en su propia
+  initiative:
+  1. Se publica sola: el propietario la vería útil en producción aunque las demás no existieran.
+  2. Se prueba sola: se comprueba de punta a punta sin las demás.
+  3. Depende de un servicio externo o de otra aprobación: manda datos fuera (a un proveedor de IA, a otra API) o
+     necesita un permiso que las demás no.
+  4. Usa otros datos o permisos: otras tablas, otros roles de usuario, otros secretos.
+  Sólo van juntas si no pueden publicarse por separado (un cambio de esquema y su primer uso).
+- Ejemplo: «subir facturas y leerlas con IA». Subir sin leer quizá no parezca útil a nadie (criterio 1), pero leerlas
+  manda la factura a un proveedor externo y pide otra aprobación (criterio 3): son dos initiatives, y la subida
+  se publica primero.
+- Si el pedido da más de una parte, enséñale al propietario la lista antes de escribir el árbol: cada parte con su
+  número de orden de entrega, lo que resuelve y el criterio que la separa. Es para informar, no para aprobar:
+  sigue con el árbol y corrige si él te lo pide. Después, `nilo work:plan:write` o `nilo work:add`.
 - Las fases y los bloques ordenan el trabajo dentro de una initiative; no sirven para meter otro propósito.
 
 ## Qué declarar

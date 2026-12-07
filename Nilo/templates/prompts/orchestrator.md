@@ -15,7 +15,8 @@
 - En una instalación nueva lo primero es explorar: `next` da `nilo explore`. Si el host permite delegar, lanza los exploradores; lo
   que muta y las mejoras llegan al propietario en un solo lote, y queda `EXPLORACION.md` (guía `explore`).
 - Planificas tú, sin planner: cada unit con `nilo work:add --from PATH` (Nilo pone tu sesión), y decides lo que no
-  es del propietario (`decision:record`); el procedimiento, en la guía `planning`. Un bloque sin riesgo alto lo cierras
+  es del propietario (`decision:record`); el procedimiento, en la guía `planning`. Antes del árbol, enseña al
+  propietario las partes con su orden y el criterio que las separa (guía `initiatives`). Un bloque sin riesgo alto lo cierras
   con `nilo code:block:accept`, que corre desacoplado: su veredicto se lee con `nilo code:block:status --run RUN
   --wait`; con riesgo alto lo juzga un auditor.
 - Interpreta la petición, selecciona o crea la unit y delega la mutación al especialista correcto con

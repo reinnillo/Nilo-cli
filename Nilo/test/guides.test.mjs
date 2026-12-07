@@ -36,6 +36,22 @@ test("el adaptador cabe en 2 KB y los prompts de orchestrator y auditor bajan al
   assert.ok(await size("prompts/auditor.md") <= MEDIDO_EN_5_11.auditor / 2);
 });
 
+// Partir el trabajo (PL1, 1.4.1): un solo criterio («¿útil en producción sola?») juntó la subida de facturas y su
+// lectura con IA, que manda datos fuera y pedía otra aprobación. La guía da cuatro, basta uno para separar, y la
+// lista de partes se enseña al propietario antes de escribir el árbol.
+test("la guía de initiatives separa partes con cuatro criterios y enseña la lista antes del árbol", async () => {
+  const guide = await readFile(join(PACKAGE, "templates", "nilo", "guides", "initiatives.md"), "utf8");
+  const section = guide.slice(guide.indexOf("## Partir el trabajo"), guide.indexOf("## Qué declarar"));
+  assert.match(section, /Basta uno para separarla/);
+  for (const criterion of [/1\. Se publica sola/, /2\. Se prueba sola/, /3\. Depende de un servicio externo o de otra aprobación/,
+    /4\. Usa otros datos o permisos/]) assert.match(section, criterion);
+  assert.match(section, /leerlas con IA[^]*\(criterio 3\): son dos initiatives/);
+  assert.match(section, /enséñale al propietario la lista antes de escribir el árbol/);
+  assert.match(await readFile(join(PACKAGE, "templates", "nilo", "guides", "planning.md"), "utf8"), /cuatro criterios/);
+  assert.match(await readFile(join(PACKAGE, "templates", "prompts", "orchestrator.md"), "utf8"),
+    /Antes del árbol, enseña al\s+propietario las partes con su orden/);
+});
+
 // Un ejecutor que falla antes del comando (C4, 21.0.0) no es un fallo de Nilo ni un
 // resultado: el adaptador lo dice, con el diagnóstico de sólo lectura y la evidencia mínima.
 test("el adaptador trata el fallo del ejecutor como incidente de entorno con diagnóstico de sólo lectura", async () => {
