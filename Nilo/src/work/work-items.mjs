@@ -194,7 +194,8 @@ export async function withObservedWeight(root, item, patch) {
 const ID = UPPER_ID;
 const RISKS = new Set(RISK_LEVELS);
 const STATUSES = new Set(UNIT_STATUSES);
-const REMOVAL_KEYS = Object.freeze(["reason", "agent_id", "delegation_id", "session_id", "removed_at", "status_when_removed", "run", "working_tree_changes"]);
+const REMOVAL_KEYS = Object.freeze(["reason", "agent_id", "delegation_id", "session_id", "removed_at", "status_when_removed", "run", "working_tree_changes", "moved_to"]);
+const MOVED_FROM_KEYS = Object.freeze(["work_item_id", "initiative_id", "reason", "moved_at"]);
 /**
  * Qué entrega la unit: código ejecutable o juicio escrito.
  *
@@ -419,6 +420,15 @@ export function validateWorkItem(value) {
     for (const key of ["reason", "agent_id", by, "removed_at", "status_when_removed"]) assertString(removal[key], `work-item.removal.${key}`);
     const extra = Object.keys(removal).filter((key) => !REMOVAL_KEYS.includes(key));
     if (extra.length) throw new Error(`work-item.removal no admite ${extra.join(", ")}`);
+    if (removal.moved_to !== undefined) assertString(removal.moved_to, "work-item.removal.moved_to", { pattern: UNIT_REF });
+  }
+  // La unit que work:split recreó en otra initiative (PL2, 1.4.1): de cuál viene, por qué y cuándo.
+  if (item.moved_from !== undefined) {
+    const moved = assertObject(item.moved_from, "work-item.moved_from");
+    assertString(moved.work_item_id, "work-item.moved_from.work_item_id", { pattern: UNIT_REF });
+    for (const key of ["initiative_id", "reason", "moved_at"]) assertString(moved[key], `work-item.moved_from.${key}`);
+    const extra = Object.keys(moved).filter((key) => !MOVED_FROM_KEYS.includes(key));
+    if (extra.length) throw new Error(`work-item.moved_from no admite ${extra.join(", ")}`);
   }
   if (item.deliverable !== undefined && item.deliverable !== null && !DELIVERABLES.has(item.deliverable)) {
     throw new Error(`work-item.deliverable desconocido: ${item.deliverable}`);

@@ -174,7 +174,20 @@
               "properties": { "run_id": { "type": "string" }, "state": { "type": "string" }, "round": { "type": "integer" } } }
           ]
         },
-        "working_tree_changes": { "type": "array", "items": { "type": "string" } }
+        "working_tree_changes": { "type": "array", "items": { "type": "string" } },
+        "moved_to": { "type": "string", "minLength": 1, "description": "La unit que la sustituye en otra initiative, cuando la retiró work:split (PL2, 1.4.1)" }
+      }
+    },
+    "moved_from": {
+      "description": "De qué unit viene la que work:split recreó en otra initiative (PL2, 1.4.1): su referencia, su initiative, por qué y cuándo.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["work_item_id", "initiative_id", "reason", "moved_at"],
+      "properties": {
+        "work_item_id": { "type": "string", "minLength": 1 },
+        "initiative_id": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 12 },
+        "moved_at": { "type": "string", "format": "date-time" }
       }
     },
     "created_by": {

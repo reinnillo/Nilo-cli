@@ -7,6 +7,7 @@ import { applyNextEffects, nextDecision } from "#work/next";
 import { writeDecision } from "#work/reservations";
 import { updateWorkUnit } from "#work/work-update";
 import { expandBlockScope } from "#work/block-scope";
+import { splitInitiative } from "#work/work-split";
 import { removeWorkUnit } from "#work/work-remove";
 import { agentMode, projectForAgent } from "#cli/agent-output";
 import { buildRunTrace } from "#execution/routing-trace";
@@ -570,6 +571,12 @@ Uso:
     validador del árbol y deja constancia en el bloque (scope_changes). Se niega con su auditoría en curso
     (BLOCK-SCOPE-AUDITING), con units cerradas (BLOCK-SCOPE-CLOSED) o si lo añadido pisa la reserva viva de una unit
     de otro bloque (BLOCK-SCOPE-RESERVED).
+  nilo work:split --initiative ID --units U-000,U-001 --title TEXT --initiative-purpose TEXT --initiative-release TEXT --session-id ID [--reason TEXT] [--project PATH]
+    Parte una initiative que ya tiene trabajo hecho: las units nombradas, sin empezar (READY o BLOCKED), pasan a una
+    initiative nueva (su id sale del título) con su contenido, su fase y su bloque equivalentes y moved_from; las
+    originales quedan REMOVED con removal.moved_to. Lo cerrado se queda donde está. Se niega, sin escribir nada, con una
+    unit empezada, con run abierto o con algo vivo que la sostenga (WORK-SPLIT-REFUSED), y si deja una dependencia
+    esperando entre las dos initiatives (WORK-DEPENDENCY-CROSS-INITIATIVE).
   nilo work:remove --id ID --reason TEXT --session-id ID [--project PATH]
     Retira una unit sin trabajo entregado (READY, BLOCKED o IN_PROGRESS) con la sesion del orchestrator.
     Queda REMOVED con su constancia (removal: razón, agente, estado, run), sale del árbol (un bloque vacío desaparece) y se
@@ -1128,6 +1135,7 @@ function parseArgs(args) {
     else if (arg === "--session-goal") options.sessionGoal = args[++index];
     else if (arg === "--block-scope") (options.blockScope ??= []).push(args[++index]);
     else if (arg === "--add") (options.add ??= []).push(args[++index]);
+    else if (arg === "--units") options.units = args[++index];
     else if (arg === "--block-audit") throw retired("--block-audit");
     else if (arg === "--session") options.session = args[++index];
     else if (arg === "--session-title") options.sessionTitle = args[++index];
@@ -1906,6 +1914,14 @@ export async function runCli(args) {
   if (command === "work:block:scope") {
     printJson(await expandBlockScope({ project: options.project, block: options.block, add: options.add, reason: options.reason,
       sessionId: options.sessionId }));
+    return;
+  }
+
+  if (command === "work:split") {
+    const result = await splitInitiative({ project: options.project, initiative: options.initiativeId, units: options.units, title: options.title,
+      initiativePurpose: options.initiativePurpose, initiativeRelease: options.initiativeRelease, reason: options.reason, sessionId: options.sessionId });
+    await generateCurrent(options.project);
+    printJson(result);
     return;
   }
 

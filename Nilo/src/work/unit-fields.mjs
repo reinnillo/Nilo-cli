@@ -52,6 +52,8 @@ export const UNIT_FIELDS = Object.freeze({
   kind: field("identity", { tree: true }),
   created_at: field("identity"),
   created_by: field("identity"),
+  // De qué unit viene la que work:split recreó en otra initiative (PL2, 1.4.1).
+  moved_from: field("identity"),
   goal: field("contract"),
   read_set: field("contract", { derivedInCode: true }),
   write_set: field("contract", { derivedInCode: true, tree: true }),

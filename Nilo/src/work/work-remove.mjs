@@ -40,7 +40,7 @@ const TERMINAL_RUN_STATES = new Set(["COMPLETED", "FAILED"]);
  * retener toda la initiative—, y quitarla en cascada cambiaría lo ajeno sin
  * decisión. Las cerradas se quedan como evidencia: la unit sigue existiendo.
  */
-async function openReferences(root, item, initiativeId) {
+export async function openReferences(root, item, initiativeId, { leaving = new Set() } = {}) {
   const references = [];
   const add = (kind, ref, detail, remedy) => references.push({ kind, ref, detail, remedy });
   const live = [...(await unitLocations(root)).values()];
@@ -67,7 +67,8 @@ async function openReferences(root, item, initiativeId) {
         : `crea la unit que lo asume y enlázalo: nilo finding:add --id ${source} --finding-id ${followUp.id} --classification RELATED-FOLLOW-UP ... --target-id UNIT`);
   }
   // Una pregunta sin `affects` retiene toda la initiative: sostiene la unit si es la última que le queda en queue/.
-  const last = !live.some((entry) => entry.initiative_id === initiativeId && entry.item.id !== item.id);
+  // `leaving`: las que salen con ella de la initiative (work:split, PL2 1.4.1); tampoco le quedan.
+  const last = !live.some((entry) => entry.initiative_id === initiativeId && entry.item.id !== item.id && !leaving.has(entry.item.id));
   for (const question of pendingQuestions(await readHumanGate(root, initiativeId))) {
     const named = question.affects.includes(item.id);
     if (!named && !(last && !question.affects.length)) continue;
@@ -93,7 +94,7 @@ async function openReferences(root, item, initiativeId) {
  * fases es una initiative sin units vivas, y sale de `queue/`; si le quedan
  * units fuera del árbol, el validador lo rechaza.
  */
-async function treeWithout(root, initiativeId, id) {
+export async function treeWithout(root, initiativeId, id) {
   const found = await readInitiativeTree(root, initiativeId);
   if (!found) return { tree: null, left: null };
   const left = structuredClone(found.tree);

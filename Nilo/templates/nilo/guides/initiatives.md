@@ -56,7 +56,8 @@ Léela al convertir en trabajo una investigación, un pedido grande o las mejora
 - Una initiative marcada `restructure_required` (motivo «declarar propósito y publicación») sigue trabajando sus
   units. Antes de planificar más en ella, reescribe su árbol con `nilo work:plan:write` declarando `purpose` y
   `release`.
-- Si ya mezcla propósitos, parte lo pendiente: el trabajo nuevo va en initiatives nuevas; lo que ya existe se
-  termina donde está.
+- Si ya mezcla propósitos, parte lo pendiente con `nilo work:split --initiative ID --units U-000,U-001 --title TEXT
+  --initiative-purpose TEXT --initiative-release TEXT`: lo que aún no empezó pasa a una initiative nueva con su fase y
+  su bloque, y lo cerrado o en curso se termina donde está. Enséñale antes al propietario qué pasa y por qué criterio.
 - Las dependencias cruzadas que ya había no se rompen: `nilo validate` y `nilo work:review` las avisan con su
   remedio.
