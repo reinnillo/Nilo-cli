@@ -12,7 +12,8 @@ import { dependencyResolver } from "#work/dependency-graph";
 import { unitFile, unitKey } from "#work/unit-ref";
 import { auditorIndependence, runAwaitsAudit } from "#work/candidate";
 import { activeTestAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
-import { unitStatusForRunState } from "#execution/code-run-status";
+import { CLOSED_RUN_STATES, unitStatusForRunState } from "#execution/code-run-status";
+import { codeRunStep } from "#work/code-run-step";
 import { ROLE_IDS, retiredRoleError } from "#agents/roles";
 import { claimWrites, retainingReservation, settleReservation } from "#work/reservations";
 import { blockOf, readBlock } from "#work/blocks";
@@ -221,6 +222,22 @@ export async function claimBlock({ project = ".", block: ref, owner, role = "aud
 }
 
 /**
+ * Por qué no se puede reclamar una unit con su ciclo de código abierto (CL1,
+ * 1.4.1): manda el run, y quien choca necesita la misma decisión que da `next`
+ * (`codeRunStep`), no sólo el estado de la unit: en qué estado está el run, quién
+ * lo continúa y con qué comando. Sin run abierto, nada que añadir.
+ */
+async function openCycleStep(paths, item, active) {
+  const run = await readJson(unitFile(paths.codeRuns, item.id)).catch(() => null);
+  if (run?.unit_id !== item.id || CLOSED_RUN_STATES.has(run.state)) return null;
+  const live = active.find((claim) => claim.work_item_id === item.id) ?? null;
+  const step = codeRunStep(run, item.id, live && { ...live, expired: false }, item);
+  const who = step.claim?.role ?? step.actor?.role ?? "orchestrator";
+  return `; su ciclo de código está en ${run.state} (ronda ${run.round}/${run.max_rounds}) y lo continúa el ${who}: `
+    + `${step.do}: ${step.command} (${step.why})`;
+}
+
+/**
  * Si `owner` puede tomar `id` con `role` ahora: la fase de la unit reconciliada
  * con su run, sus dependencias, el rol, la seguridad L5 y los choques con los
  * claims vivos. Devuelve la unit y lo que llevará el claim; sólo escribe la
@@ -235,7 +252,7 @@ async function admitClaim(root, paths, active, { id, owner, role, activeTest = n
   const outside = await unitWriteOutsideProblem(root, item);
   if (outside) throw new Error(outsideWriteRetention(id, outside));
   if (new Set(["READY", "IN_PROGRESS"]).has(item.status) && item.assigned_role && item.assigned_role !== role) {
-    throw new Error(`${id} requiere rol ${item.assigned_role}; recibió ${role}`);
+    throw new Error(`${id} requiere rol ${item.assigned_role}; recibió ${role}${await openCycleStep(paths, item, active) ?? ""}`);
   }
   const dependency = dependencyResolver(root);
   for (const ref of item.depends_on ?? []) {
@@ -252,7 +269,8 @@ async function admitClaim(root, paths, active, { id, owner, role, activeTest = n
     // Por qué un auditor no puede juzgar: el código dice qué condición falló.
     const refusal = role === "auditor" && item.status === "AWAITING_AUDIT"
       ? await auditorIndependence(root, item, owner) : null;
-    throw new Error(`${refusal ? `${refusal.code}: ` : ""}Rol ${role} no puede reclamar ${id} desde ${item.status}${refusal ? `; ${refusal.detail}` : ""}`);
+    const cycle = refusal ? null : await openCycleStep(paths, item, active);
+    throw new Error(`${refusal ? `${refusal.code}: ` : ""}Rol ${role} no puede reclamar ${id} desde ${item.status}${refusal ? `; ${refusal.detail}` : ""}${cycle ?? ""}`);
   }
   let security = null;
   if (role === "hack") {

@@ -147,3 +147,45 @@ test("claims expone y release acepta planning_context sin revelar su filename in
   const released = await releaseClaim({ project: data.root, id: "INIT-RELEASE", claimId: claim.claim_id, owner: claim.owner });
   await access(released.released_path);
 });
+
+// CL1 (1.4.1): mientras el ciclo de código está abierto manda el run, y la negativa sólo decía «desde READY». Un
+// auditor chocaba con un bloque cuyo developer no había registrado la entrega sin saber por qué. La negativa da
+// ahora la misma decisión que `next`: el estado del run, quién lo continúa y su comando.
+test("CL1: la negativa a reclamar nombra el estado del run, quién lo continúa y su comando", async (t) => {
+  const { proyecto, UNIT, agotarRondas, soltar } = await import("./support/code-cycle.mjs");
+  const { startCodeRun, openDebuggingTask } = await import("#execution/code-run");
+  const { claimBlock } = await import("#work/claims");
+  const { blockOf } = await import("#work/blocks");
+  const parent = await mkdtemp(join(tmpdir(), "nilo-claims-ciclo-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+
+  // DEVELOPING sin claim: el developer terminó sin registrar su entrega.
+  const developing = await proyecto(parent, "developing");
+  await startCodeRun({ project: developing, workItemId: UNIT });
+  const block = (await blockOf(developing, UNIT)).ref;
+  await assert.rejects(claimBlock({ project: developing, block, owner: "aud-1", role: "auditor", ttlSeconds: 60 }), (error) => {
+    assert.match(error.message, /BLOCK-CLAIM-REFUSED/);
+    assert.match(error.message, /recibió auditor; su ciclo de código está en DEVELOPING \(ronda 1\/\d+\) y lo continúa el developer/);
+    assert.match(error.message, new RegExp(`nilo claim --id ${UNIT} --owner OWNER --role developer`));
+    assert.match(error.message, /no hay claim vivo de developer/);
+    return true;
+  });
+
+  // ESCALATED: agotó sus rondas; lo continúa el orchestrator abriendo la depuración.
+  const escalated = await proyecto(parent, "escalated");
+  assert.equal((await agotarRondas(escalated)).state, "ESCALATED");
+  await soltar(escalated);
+  await assert.rejects(claimWorkItem({ project: escalated, id: UNIT, owner: "dev-2", role: "developer", ttlSeconds: 60 }), (error) => {
+    assert.match(error.message, /su ciclo de código está en ESCALATED \(ronda \d+\/\d+\) y lo continúa el orchestrator/);
+    assert.match(error.message, new RegExp(`nilo code:run:debug:open --id ${UNIT}`));
+    return true;
+  });
+
+  // DEBUGGING con la tarea abierta: lo continúa el debugger, que la reclama.
+  await openDebuggingTask({ project: escalated, id: UNIT });
+  await assert.rejects(claimWorkItem({ project: escalated, id: UNIT, owner: "dev-2", role: "developer", ttlSeconds: 60 }), (error) => {
+    assert.match(error.message, /su ciclo de código está en DEBUGGING \(ronda \d+\/\d+\) y lo continúa el debugger/);
+    assert.match(error.message, new RegExp(`nilo claim --id ${UNIT} --owner OWNER --role debugger`));
+    return true;
+  });
+});

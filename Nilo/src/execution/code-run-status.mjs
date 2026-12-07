@@ -67,6 +67,9 @@ export function runContradiction(state, current, to) {
   return target ?? "la fase que le dé el run";
 }
 
+/** Estados en que el run ya no gobierna la unit: el ciclo terminó, con arreglo o sin él. */
+export const CLOSED_RUN_STATES = Object.freeze(new Set(["COMPLETED", "FAILED"]));
+
 // Desde dónde se abre la depuración (N2, 9.0.0): en desarrollo, esperando
 // auditoría o escalado. El debugger vuelve a quien lo pidió.
 export const DEBUG_ORIGINS = Object.freeze({ DEVELOPING: ["DEVELOPING", "FAILED"], AUDITING: ["AUDITING", "FAILED"], ESCALATED: ["AUDITING", "FAILED"] });
