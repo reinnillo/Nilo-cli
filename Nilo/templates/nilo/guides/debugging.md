@@ -20,7 +20,9 @@
   bloque entero si es del auditor). No gasta ronda. Cada run tiene 2 sesiones; con ellas gastadas, abrir otra
   termina el run en `FAILED` y lo decide la sesión del orchestrator.
 - `nilo code:run:debug --id UNIT --agent-id AGENT_ID --claim-id UUID --delegation-id UUID --diagnosis PATH
-  --outcome DEVELOPING|AUDITING|FAILED`. El diagnóstico nombra causa, reproducción mínima y cambio propuesto.
+  --outcome DEVELOPING|AUDITING|FAILED`. El diagnóstico nombra causa, reproducción mínima y cambio propuesto. Su
+  PATH, como el de `code:block:diagnose`, es el que traen `next` y tu `launch_prompt`, dentro de `.Nilo/runtime/`:
+  no lo dejes en `/tmp` ni en la raíz.
   La sesión vuelve a quien la pidió y suelta el claim del debugger.
 - `--outcome DEVELOPING` (sólo si se abrió en desarrollo) devuelve la unit al developer en la misma ronda,
   con el diagnóstico en su brief. `--outcome AUDITING` (desde auditoría o escalación) la devuelve a

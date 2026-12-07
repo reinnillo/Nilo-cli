@@ -42,7 +42,7 @@ const BUDGETS = Object.freeze({
   "hook:unchanged": { max: 200, reason: "la línea de un turno sin cambios de estado (X1)" },
   "next:update_available": { max: 120, reason: "el aviso de versión nueva para la sesión del propietario (U3, 1.0.22): versión y comando, ~70 bytes; sólo aparece cuando NILO_HOME/update.json trae una versión posterior" },
   // Salidas compactas de los comandos que más usa un agente (X3).
-  "delegation:add:compact": { max: 1_050, reason: "X3 exige bajar al menos un 60% de los 2075 bytes medidos en 5.11.0; mide ~790 con launch_prompt (R2, 5.14.5), que absorbe brief_command, y ~1000 desde que el launch_prompt trae el claim del subagente y su identidad de registro (#61, 5.20.0)" },
+  "delegation:add:compact": { max: 1_100, reason: "X3 exige bajar al menos un 60% de los 2075 bytes medidos en 5.11.0; mide ~790 con launch_prompt (R2, 5.14.5), que absorbe brief_command, y ~1000 desde que el launch_prompt trae el claim del subagente y su identidad de registro (#61, 5.20.0); ~1060 en 1.4.1 con la precedencia del objetivo sobre el rol (DL1) y la ruta donde va la entrega (RP1)" },
   // El brief de cada rol en su momento del ciclo, con la memoria del proyecto (X4; desde 17.0.0 sin índice).
   "brief:developer": { max: 2_350, reason: "prompt de la ronda más esquemas de símbolos: 1613 medidos en 5.13.0; 2033 en 17.0.0 con la memoria del proyecto que cita lo que la unit lee, que sustituye a los esquemas del índice (M4); 2241 en 20.1.0 con las reglas de ejecución comunes a todo subagente (A2)" },
   "brief:auditor": { max: 850, reason: "candidato, checks, aceptación y pruebas relacionadas: 410 medidos en 5.13.0; 775 en 20.1.0 con las reglas de ejecución comunes a todo subagente (A2)" },

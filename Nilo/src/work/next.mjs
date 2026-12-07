@@ -63,6 +63,7 @@ import { autonomyOffer } from "#autonomy/offer";
 import { updateNotice } from "#runtime/update-record";
 import { architectureQuestionDue } from "#work/architecture-gate";
 import { EXTERNAL_AGENTS } from "#agents/external-agents";
+import { blockDeliveryPath } from "#execution/delivery-input";
 import { amendStep, claimActor, claimOf, codeRoleOf, codeRunStep, decisionStep, latestOrchestratorSession, OPEN_SESSION, releaseFor, sessionRoute } from "#work/code-run-step";
 
 /**
@@ -261,7 +262,7 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
   if (live) {
     return { do: `Auditar el bloque ${state.block} entero: ${where}`,
       command: `nilo code:block:audit --block ${state.block} --agent-id ${claim.owner} --claim-id ${claim.claim_id} `
-        + `--delegation-id ${delegation?.delegation_id ?? "UUID"} --check-results PATH`, ...claimActor(claim),
+        + `--delegation-id ${delegation?.delegation_id ?? "UUID"} --check-results ${blockDeliveryPath(state.block, "check-results")}`, ...claimActor(claim),
       why: `todas las units del bloque entregaron (${units}): un auditor las juzga juntas, con los checks de cada una etiquetados con su unit; `
         + `un FAIL devuelve sólo la culpable y, con todas en PASS, Nilo hace un commit por unit y las cierra; ${where}` };
   }
@@ -302,7 +303,7 @@ function blockDebugStep(item, claim, state, { delegations = [], sessions = [], i
   if (live) {
     return { do: `Diagnosticar la suite del bloque ${state.block} y nombrar al culpable`,
       command: `nilo code:block:diagnose --block ${state.block} --agent-id ${claim.owner} --claim-id ${claim.claim_id} `
-        + `--delegation-id ${delegation?.delegation_id ?? "UUID"} --diagnosis PATH --culprit ${state.awaiting.join("|")}|preexisting`, ...claimActor(claim),
+        + `--delegation-id ${delegation?.delegation_id ?? "UUID"} --diagnosis ${blockDeliveryPath(state.block, "diagnosis")} --culprit ${state.awaiting.join("|")}|preexisting`, ...claimActor(claim),
       why: `la suite del proyecto falló con el bloque entero (${failures}); ninguna unit gastó ronda: el culpable recibe el FAIL en la `
         + "siguiente auditoría, y preexisting lo pasa a seguimiento si ya fallaba sin el bloque" };
   }

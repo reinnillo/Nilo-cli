@@ -16,6 +16,7 @@ import { generateCurrent } from "#work/handoff";
 import { openDirectFindings } from "#governance/findings";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { blockOf } from "#work/blocks";
+import { blockDeliveryPath } from "#execution/delivery-input";
 import { historyLocations, readHistoryAt } from "#work/history-store";
 
 const ROLES = new Set(ROLE_IDS);
@@ -150,7 +151,7 @@ export async function recordRoleOutcome(options) {
       const block = await blockOf(root, options.id);
       throw new Error(`HISTORY-AUDITOR-PASS-REQUIRES-CODE-RUN: ${options.id} es kind=code y su PASS lo da la auditoría de su bloque, que `
         + `ejecuta su aceptación. No se escribió nada: nilo code:block:audit --block ${block?.ref ?? "INITIATIVE/B-000"} `
-        + `--agent-id ${options.agentId ?? "AGENT_ID"} --claim-id UUID --delegation-id UUID --check-results PATH`);
+        + `--agent-id ${options.agentId ?? "AGENT_ID"} --claim-id UUID --delegation-id UUID --check-results ${block ? blockDeliveryPath(block.ref, "check-results") : "PATH"}`);
     }
   }
   return recordHistory(options);

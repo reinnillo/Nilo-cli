@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { claimWorkItem, listClaims } from "#work/claims";
+import { claimBlock, claimWorkItem, listClaims } from "#work/claims";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { blockOf } from "#work/blocks";
 import { blockAuditState } from "#work/block-state";
@@ -196,4 +196,57 @@ test("S1: lo que el árbol tiene sin commitear fuera de toda reserva es del orch
   await writeFile(join(root, "suelto.md"), "lo escribió el orchestrator\n", "utf8");
   const payload = await nextAction({ project: root });
   assert.deepEqual(payload.unowned, { total: 1, paths: ["suelto.md"] }, "lo de la reserva de la unit no es del orchestrator, y .Nilo/ tampoco");
+});
+
+// RP1 (1.4.1): el fichero que un agente entrega a la CLI no tenía sitio. `next` daba el literal PATH, y la respuesta
+// acababa en /tmp (fuera de la instalación: rechazada) o suelta en la raíz. Ahora la ruta viene en el comando de `next`
+// y en el launch_prompt, dentro de `.Nilo/runtime/`, y lo que se escribe ahí no entra en el diff de la entrega.
+test("RP1: los comandos de entrega traen su ruta en .Nilo/runtime, el launch_prompt la nombra y no entra en el diff", async (t) => {
+  const cycle = await import("./support/code-cycle.mjs");
+  const { codeRunStep } = await import("#work/code-run-step");
+  const { blockDeliveryPath, unitDeliveryPath } = await import("#execution/delivery-input");
+  const { readCodeRun } = await import("#execution/code-run");
+  const { createDelegation, startAgentSession } = await import("./support/simulated-delegation.mjs");
+  const parent = await mkdtemp(join(tmpdir(), "nilo-entrega-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  // Riesgo alto: el bloque lo juzga un auditor, no la aceptación de la sesión.
+  const root = await cycle.proyecto(parent, "entrega", { risk: "high" });
+  const { UNIT } = cycle;
+  await startCodeRun({ project: root, workItemId: UNIT });
+  const session = await startAgentSession({ project: root, provider: "claude", workItemId: UNIT });
+  const claim = await claimWorkItem({ project: root, id: UNIT, owner: "dev-rp1", role: "developer", ttlSeconds: 900 });
+  const delegation = await createDelegation({ project: root, sessionId: session.session_id, id: UNIT, role: "developer", agentId: "dev-rp1",
+    objective: "Implementar el helper" });
+  const response = unitDeliveryPath(UNIT, "response", 1);
+  assert.equal(response, `.Nilo/runtime/code-runs/${UNIT}/response-r1.json`);
+  assert.ok(delegation.launch_prompt.includes(`Entrega en \`${response}\``), delegation.launch_prompt);
+  const item = (await getWorkItem(root, UNIT)).item;
+  const develop = codeRunStep(await readCodeRun(root, UNIT), UNIT, { ...claim, expired: false }, item);
+  assert.ok(develop.command.endsWith(`--response ${response}`), develop.command);
+  assert.doesNotMatch(develop.command, /\bPATH\b/);
+
+  // La CLI acepta esa ruta, y ni la respuesta ni su carpeta aparecen en el diff de la entrega.
+  await writeFile(join(root, "src", "entrega.mjs"), "export const entrega = 1;\n", "utf8");
+  await mkdir(join(root, ...response.split("/").slice(0, -1)), { recursive: true });
+  await writeFile(join(root, ...response.split("/")), JSON.stringify({ summary: "Implementado el helper en src/entrega.mjs",
+    files_changed: ["src/entrega.mjs"], assumptions: [], direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] }), "utf8");
+  execFileSync(process.execPath, [join(import.meta.dirname, "..", "bin", "nilo.mjs"), "code:run:develop", "--id", UNIT, "--agent-id", "dev-rp1",
+    "--claim-id", claim.claim_id, "--delegation-id", delegation.delegation_id, "--response", response], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+  const status = execFileSync("git", ["status", "--porcelain", "--untracked-files=all"], { cwd: root, encoding: "utf8" });
+  assert.doesNotMatch(status, /code-runs/);
+  assert.match(status, /src\/entrega\.mjs/);
+  assert.equal((await readCodeRun(root, UNIT)).state, "AUDITING");
+
+  // El debugger de la unit, en la ronda de su run; el auditor y el debugger del bloque, junto a su registro.
+  const debug = codeRunStep({ state: "DEBUGGING", round: 2, max_rounds: 2, transitions: [{ event: "open-debug", from: "ESCALATED" }] }, UNIT,
+    { role: "debugger", owner: "dbg-rp1", claim_id: "c", expired: false }, item);
+  assert.match(debug.command, new RegExp(`--diagnosis \.Nilo/runtime/code-runs/${UNIT}/diagnosis-r2\.json `));
+  const block = (await blockOf(root, UNIT)).ref;
+  await claimBlock({ project: root, block, owner: "aud-rp1", role: "auditor", ttlSeconds: 900 });
+  const checks = blockDeliveryPath(block, "check-results");
+  assert.equal(checks, `.Nilo/runtime/block-audits/${block}/check-results.json`);
+  assert.ok(JSON.stringify(await nextAction({ project: root })).includes(`--check-results ${checks}`));
+  const auditor = await createDelegation({ project: root, sessionId: session.session_id, block, role: "auditor", agentId: "aud-rp1",
+    objective: "Auditar el bloque" });
+  assert.ok(auditor.launch_prompt.includes(`Entrega en \`${checks}\``), auditor.launch_prompt);
 });

@@ -102,7 +102,7 @@ test("delegation:add y code:run:show adelgazan en modo agente lo que la prueba e
   // launch_contract con su texto; en 14.0.0 (S3) la completa adelgazó y la
   // proporción dejó de medir la proyección. Se mide lo que ella decide: qué deja
   // fuera y el techo absoluto, el mismo de context-budget (delegation:add:compact).
-  assert.ok(Buffer.byteLength(compacta) <= 1_050, `delegation:add compacta mide ${Buffer.byteLength(compacta)} bytes`);
+  assert.ok(Buffer.byteLength(compacta) <= 1_100, `delegation:add compacta mide ${Buffer.byteLength(compacta)} bytes`);
   assert.ok(Buffer.byteLength(compacta) < Buffer.byteLength(completa));
   const proyectada = JSON.parse(compacta);
   for (const key of ["role_profile", "read_set", "write_set", "objective", "routing", "dispatched_at"]) {

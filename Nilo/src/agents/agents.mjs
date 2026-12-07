@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { SESSION_ENV } from "#work/planning-authority";
 import { assertString, canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { blockDeliveryPath, unitDeliveryPath } from "#execution/delivery-input";
+import { unitFile } from "#work/unit-ref";
 import { withLock } from "#core/lock";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { resolveExecutionRoute } from "#work/execution-profile";
@@ -18,7 +20,7 @@ import { installedNativeProfile, nativeProfileName } from "#agents/native-profil
 import { providerGuarantees } from "#agents/hooks";
 import { readHarnessConfig } from "#install/install";
 import { gitIdentityBlockers } from "#install/git-identity";
-import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
+import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, isCodeRole, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
 import { highestRisk } from "#work/unit-definition";
 import { executionRulesLine } from "#agents/briefs";
 import { admitDelegation } from "#agents/admission";
@@ -457,7 +459,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   const recall = await recallForLaunch(root, { objective, titles: delegated.map((entry) => entry.title).filter(Boolean),
     writePaths: block ? block.write_set : item?.write_set ?? [], inView: new Set(snapshot.lines.map((line) => line.file)) });
   const launchPrompt = subagentLaunchPrompt({ role, id, block, briefCommand, objective, agentId, delegationId,
-    memory: [memory, recall.context].filter(Boolean).join("\n\n") });
+    delivery: await deliveryPath(root, role, { id, block, item }), memory: [memory, recall.context].filter(Boolean).join("\n\n") });
   const initialMessage = inherited
     ? `${SUBAGENT_MARKER.replace("<rol>", role)}. No ejecutes comandos ni cambies archivos; espera el mensaje de inicio del coordinador.`
     : launchPrompt;
@@ -578,7 +580,7 @@ function delegationBlocked(session) {
  * claim del mismo rol choca. Aquí están todos los valores que lo forman, así
  * que el prompt lo da entero junto con la identidad con la que registra.
  */
-function subagentLaunchPrompt({ role, id, block = null, briefCommand, objective, agentId, delegationId, memory = "" }) {
+function subagentLaunchPrompt({ role, id, block = null, briefCommand, objective, agentId, delegationId, delivery = null, memory = "" }) {
   const opening = `${SUBAGENT_MARKER.replace("<rol>", role)} ${block ? `del bloque ${block.ref}` : id}.`;
   const register = `Registra con \`--agent-id ${agentId} --delegation-id ${delegationId}\` y el claim_id que devuelva.`;
   const claim = block
@@ -589,7 +591,22 @@ function subagentLaunchPrompt({ role, id, block = null, briefCommand, objective,
     : briefCommand ? ` Contexto: \`${briefCommand}\`.` : "";
   // Un rol con brief lee ahí las reglas de ejecución; uno sin brief las lleva aquí (A2, 20.1.0).
   const rules = block || briefCommand ? "" : ` ${executionRulesLine()}`;
-  return `${opening} Prompt: \`.Nilo/prompts/${role}.md\`.${claim}${context} Objetivo: ${objective.trim().replace(/\.?$/, ".")} ${OBJECTIVE_PRECEDENCE} No delegues.${memory ? `\n\n${memory}\n` : ""}${rules}`;
+  const file = delivery ? ` Entrega en \`${delivery}\`.` : "";
+  return `${opening} Prompt: \`.Nilo/prompts/${role}.md\`.${claim}${file}${context} Objetivo: ${objective.trim().replace(/\.?$/, ".")} ${OBJECTIVE_PRECEDENCE} No delegues.${memory ? `\n\n${memory}\n` : ""}${rules}`;
+}
+
+/**
+ * El fichero que entrega el rol a la CLI (RP1, 1.4.1), el mismo que pone `next`
+ * en su comando: la respuesta del rol de código y el diagnóstico del debugger de
+ * una unit de código, en la ronda de su run; los checks del auditor y el
+ * diagnóstico del debugger de un bloque. Los demás roles no entregan fichero.
+ */
+async function deliveryPath(root, role, { id, block, item }) {
+  if (block) return blockDeliveryPath(block.ref, role === "auditor" ? "check-results" : "diagnosis");
+  const kind = item?.kind !== "code" ? null : isCodeRole(role) ? "response" : role === "debugger" ? "diagnosis" : null;
+  if (!kind) return null;
+  const run = await readJson(unitFile(harnessPaths(root).codeRuns, id)).catch(() => null);
+  return unitDeliveryPath(id, kind, run?.unit_id === id ? run.round : 1);
 }
 
 /**
@@ -597,7 +614,7 @@ function subagentLaunchPrompt({ role, id, block = null, briefCommand, objective,
  * el prompt del rol: el subagente seguía lo último que leía (DL1, 1.4.1). El
  * objetivo dice qué lograr; el cómo es del contrato del rol, en todo launch_prompt.
  */
-export const OBJECTIVE_PRECEDENCE = "El objetivo dice qué lograr; cómo, lo mandan tu prompt y tus reglas de rol: si chocan, síguelos y avisa del choque en tu entrega.";
+export const OBJECTIVE_PRECEDENCE = "El objetivo dice qué lograr; el cómo es de tu prompt de rol: si chocan, síguelo y avísalo en tu entrega.";
 
 export async function listRoles(project = ".") {
   const root = await resolveProject(project);
