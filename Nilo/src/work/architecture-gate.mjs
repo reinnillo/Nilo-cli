@@ -7,7 +7,7 @@ import { PROJECT_GATE, addQuestions, readHumanGate } from "#work/human-gate";
 import { ORCHESTRATOR_ACTOR, creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { createComposedUnit } from "#work/work-items";
 import { architectureAlternatives, baselineSummary, declaredBy, detectAppArchitecture, ecosystemCrossings } from "#quality/architecture-detection";
-import { ARCHITECTURES, ECOSYSTEM_CONTRACT, appKey, composeContract, resolveContractTool, composeEcosystemContract, contractHistory, contractProblems, ecosystemApps, recordAdoptionUnit, revertArchitectureContract,
+import { ARCHITECTURES, ECOSYSTEM_CONTRACT, appKey, architectureOfChoice, architectureQuestionKey, composeContract, resolveContractTool, composeEcosystemContract, contractHistory, contractProblems, ecosystemApps, recordAdoptionUnit, revertArchitectureContract,
   listArchitectureContracts, readArchitectureContract, writeArchitectureContract } from "#quality/architecture";
 
 /**
@@ -19,8 +19,7 @@ import { ARCHITECTURES, ECOSYSTEM_CONTRACT, appKey, composeContract, resolveCont
  * `.Nilo/architecture/`.
  */
 
-/** La clave de la pregunta de arquitectura de una app o del ecosistema; `change` es la de cambiarla (A6). */
-export const architectureQuestionKey = (directory, { change = false } = {}) => `${change ? "architecture-change" : "architecture"}:${directory === ECOSYSTEM_CONTRACT ? ECOSYSTEM_CONTRACT : appKey(directory)}`;
+export { architectureQuestionKey };
 
 /** El límite de tamaño con trinquete como validación del proyecto (E1, 22.8.0): su pregunta, su respuesta y la validación. */
 export const STRUCTURE_QUESTION_KEY = "structure:check";
@@ -59,8 +58,6 @@ function targetOf(root, key) {
   return app ? { scope: "app", app, change } : { scope: "app", app: null, key: match[2], change };
 }
 
-/** La arquitectura del catálogo que nombra la opción elegida, por su título. */
-const architectureOfChoice = (choice) => Object.entries(ARCHITECTURES).find(([, entry]) => entry.title === choice)?.[0] ?? null;
 
 function ownerRequired(detail) {
   return new Error(`ARCHITECTURE-OWNER-REQUIRED: ${detail}. Sólo el propietario elige o cambia la arquitectura: nilo architecture:propose `

@@ -211,3 +211,60 @@ test("el brief del developer lleva el contrato de la app que toca; sin contrato 
   const sin = await conContrato(t, { apps: [] });
   assert.equal((await roleBrief({ project: sin.root, role: "developer", id: UNIT })).architecture, undefined);
 });
+
+// AQ2 (1.4.1): entre que se compone la pregunta de arquitectura y el propietario la responde, lo nuevo crecía sin
+// señal. La colocación de la opción que propone la pregunta se mide con la misma regla, pero sólo avisa.
+async function conPregunta(t, { recommended = "Bulletproof React" } = {}) {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-arq-pregunta-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "pregunta", { risk: "low" });
+  await mkdir(join(root, "src", "web"), { recursive: true });
+  await writeFile(join(root, "src", "web", "package.json"), "{\"name\":\"web\"}\n");
+  gitIn(root, ["add", "-A"]); gitIn(root, ["commit", "-q", "-m", "app"]);
+  if (recommended) {
+    const { addQuestions } = await import("#work/human-gate");
+    const { architectureQuestionKey } = await import("#quality/architecture");
+    await addQuestions(root, PROJECT_GATE, [{ key: architectureQuestionKey("src/web"), kind: "decision", header: "Arquitectura", retains: false,
+      needed_before: "work", question: "¿Qué organización quieres que Nilo haga cumplir desde ahora?",
+      options: [{ label: "Bulletproof React", description: "Por funcionalidad" }, { label: "Fijar la actual", description: "Lo de hoy" }], recommended }],
+    { source: "nilo", openedBy: { role: "orchestrator", agent_id: "orchestrator" } });
+  }
+  return root;
+}
+
+const advisoriesOf = (result) => (result.definition_review?.advisory ?? result.advisory ?? []).filter((entry) => /ARCHITECTURE-PLACEMENT-ADVISORY/.test(entry));
+
+test("AQ2: con la pregunta pendiente, lo nuevo fuera de la colocación propuesta se avisa al planificar sin rechazar", async (t) => {
+  const root = await conPregunta(t);
+  const misplaced = await planned(root, ["src/web/src/reglas/x.ts"]);
+  assert.ok(misplaced.id, "no se rechaza");
+  const [advisory] = advisoriesOf(misplaced);
+  assert.match(advisory, /^ARCHITECTURE-PLACEMENT-ADVISORY: src\/web\/src\/reglas\/x\.ts no cae donde lo pondría Bulletproof React/);
+  assert.match(advisory, /funcionalidad: src\/web\/src\/features\/\*\*/);
+  assert.match(advisory, /pasa a exigirse cuando el propietario la elija/);
+  assert.deepEqual(advisoriesOf(await planned(root, ["src/web/src/features/fotos/regla.ts"])), [], "dentro de su lugar no avisa");
+  // work:update avisa con la misma regla.
+  const { updateAuthorizedUnit } = await import("./support/planning.mjs");
+  const updated = await updateAuthorizedUnit({ project: root, id: misplaced.id, reason: "Mover el helper a otra carpeta nueva",
+    spec: { code_unit: { ...CODE_UNIT, id: misplaced.id, scope: { ...CODE_UNIT.scope, read_paths: ["src/**"], write_paths: ["src/web/src/ayudas/y.ts"] } } } });
+  assert.match(advisoriesOf(updated)[0] ?? "", /src\/web\/src\/ayudas\/y\.ts no cae donde lo pondría/);
+});
+
+test("AQ2: sin pregunta pendiente, o con «Fijar la actual» recomendada, no hay aviso; con contrato, el mismo caso se rechaza", async (t) => {
+  assert.deepEqual(advisoriesOf(await planned(await conPregunta(t, { recommended: null }), ["src/web/src/reglas/x.ts"])), []);
+  assert.deepEqual(advisoriesOf(await planned(await conPregunta(t, { recommended: "Fijar la actual" }), ["src/web/src/reglas/x.ts"])), []);
+  const { root } = await conContrato(t);
+  await assert.rejects(planned(root, ["src/web/src/reglas/x.ts"]), /WORK-ARCHITECTURE-PLACEMENT/);
+});
+
+test("AQ2: lo que la entrega crea fuera de la colocación propuesta queda como aviso en el veredicto, sin reprobar", async (t) => {
+  const root = await conPregunta(t);
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await mkdir(join(root, "src", "web", "src", "reglas"), { recursive: true });
+  await writeFile(join(root, "src", "web", "src", "reglas", "x.ts"), "export const x = 1;\n");
+  await entregar(root);
+  assert.equal((await aceptar(root, runner().run)).verdict, "PASS");
+  const [advisory, ...rest] = (await readCodeRun(root, UNIT)).rounds[0].audit.architecture.placement_advisories;
+  assert.deepEqual(rest, []);
+  assert.match(advisory, /^ARCHITECTURE-PLACEMENT-ADVISORY: src\/web\/src\/reglas\/x\.ts no cae donde lo pondría Bulletproof React/);
+});

@@ -173,9 +173,11 @@ async function assertClassRules(root, { item, next, fields, run, initiativeId, p
   // Lo que la unit escribe, de quién depende o su decisión cambian: el punto caliente sigue atendido (F2, 22.8.0).
   if (["code_unit", "write_set", "depends_on", "structure_decision"].some((name) => fields.includes(name))) await assertHotspotsAddressed(root, next, destination);
   // Lo que escribe sigue fuera de lo que protege la arquitectura elegida (A4, 22.8.0).
-  if (["code_unit", "write_set"].some((name) => fields.includes(name)) || fields.includes(PLACEMENT)) await assertArchitectureAdmits(root, next, destination);
+  // Mientras la app espera su pregunta de arquitectura, lo que cae fuera de la propuesta se avisa (AQ2, 1.4.1).
+  const advisory = ["code_unit", "write_set"].some((name) => fields.includes(name)) || fields.includes(PLACEMENT) ? await assertArchitectureAdmits(root, next, destination) : [];
   // Lo que la unit necesita y lo que necesitan de ella, en la initiative donde queda (N2, 19.0.0).
   if (fields.includes("depends_on") || fields.includes(PLACEMENT)) await assertNoCrossInitiativeWait(root, [{ id: next.id, initiative: destination, item: next }]);
+  return advisory;
 }
 
 /** Una unit en curso o entregada ya pasó el control de dependencias al reclamarla. */
@@ -336,7 +338,7 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
     if (!fields.length) throw new Error(`WORK-UPDATE-UNCHANGED: lo que trae el fichero es lo vigente de ${id}; no se escribió nada`);
     fields.sort();
     const run = item.kind === "code" ? await runOf(root, id) : null;
-    await assertClassRules(root, { item, next, fields, run, initiativeId, placed, destination: move?.destination ?? initiativeId });
+    const advisory = await assertClassRules(root, { item, next, fields, run, initiativeId, placed, destination: move?.destination ?? initiativeId });
     const valuesOf = (unit, position) => Object.fromEntries(fields.map((name) => [name, name === PLACEMENT ? position : unit[name] ?? null]));
     const previous = valuesOf(item, move?.before ?? null);
     const actor = planningActor(authority);
@@ -382,6 +384,7 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
     }
     // Lo que un forbidden recorta del write se dice al cambiarlo, como en work:add (R2, 20.1.0).
     return { status: "updated", work_item_id: id, change, item: written, scope_notes: reviewDefinition(written).scope_notes,
+      ...(advisory.length ? { advisory } : {}),
       ...(move?.moved ? { placement: move.after } : {}),
       next: contract && run && !widened ? `nilo code:run:start --id ${id}` : null };
   });

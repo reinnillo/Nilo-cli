@@ -5,6 +5,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { ecosystemDirectories } from "#core/project-stack";
 import { pathMatchesPattern, patternContains } from "#execution/code-unit";
+import { PROJECT_GATE, readHumanGate } from "#work/human-gate";
 
 /**
  * La arquitectura que elige el propietario (A1, 22.8.0): un contrato por app y
@@ -248,6 +249,49 @@ export function ecosystemApps(root) {
 export async function readArchitectureContract(root, directory) {
   const path = contractFile(root, directory === ECOSYSTEM_CONTRACT ? ECOSYSTEM_CONTRACT : appKey(directory));
   return (await exists(path)) ? readJson(path) : null;
+}
+
+/** La clave de la pregunta de arquitectura de una app o del ecosistema; `change` es la de cambiarla (A6). */
+export const architectureQuestionKey = (directory, { change = false } = {}) => `${change ? "architecture-change" : "architecture"}:${directory === ECOSYSTEM_CONTRACT ? ECOSYSTEM_CONTRACT : appKey(directory)}`;
+
+/** La arquitectura del catálogo que nombra una opción de su pregunta, por su título, o null. */
+export const architectureOfChoice = (choice) => Object.entries(ARCHITECTURES).find(([, entry]) => entry.title === choice)?.[0] ?? null;
+
+/**
+ * La colocación de la app mientras su pregunta espera (AQ2, 1.4.1): por cada
+ * app sin contrato con pregunta de arquitectura, un contrato provisional con
+ * sólo el `placement` de la opción que manda hoy (la que respondió el
+ * propietario si ya lo hizo, si no la recomendada). Lo mide el mismo
+ * `placementOf` que un contrato, pero sólo avisa: imponer sin contrato sería
+ * imponer una arquitectura que el propietario no eligió. «Fijar la actual» no
+ * declara lugares nuevos y no avisa. `contracts`: los guardados, si ya se leyeron.
+ */
+export async function provisionalContracts(root, contracts = null) {
+  const chosen = new Set((contracts ?? await listArchitectureContracts(root)).map((contract) => contract.app));
+  const questions = (await readHumanGate(root, PROJECT_GATE)).questions;
+  return ecosystemApps(root).filter(({ directory }) => !chosen.has(directory)).flatMap(({ directory }) => {
+    const question = questions.filter((entry) => entry.key === architectureQuestionKey(directory)).at(-1);
+    const architecture = architectureOfChoice(question?.answer ? question.answer.choice : question?.recommended);
+    const placement = ARCHITECTURES[architecture]?.placement?.(directory);
+    return placement ? [{ app: directory, architecture, placement, provisional: true }] : [];
+  });
+}
+
+/**
+ * Lo nuevo que cae fuera de la colocación (A5; AQ2, 1.4.1): `[{ path, contract }]`,
+ * con el contrato de la app de cada ruta (el más hondo), provisional o no. Una
+ * sola regla para la planificación y la entrega; quien llama decide si un
+ * contrato provisional avisa y uno elegido reprueba.
+ */
+export function misplacedPaths(contracts, paths, { initiativeId = null } = {}) {
+  return paths.map((path) => ({ path, contract: contractFor(contracts, path) }))
+    .filter(({ path, contract }) => contract?.placement && !protectedWriter(contract, { initiativeId }) && !placementOf(contract, path));
+}
+
+/** El aviso de una ruta nueva que no cae donde la pondría la arquitectura que aún no se eligió (AQ2, 1.4.1). */
+export function placementAdvisory({ path, contract }) {
+  return `ARCHITECTURE-PLACEMENT-ADVISORY: ${path} no cae donde lo pondría ${ARCHITECTURES[contract.architecture].title}, la que la pregunta de arquitectura `
+    + `de la app ${contract.app} propone; sus lugares: ${describePlacement(contract)}. Aún no se exige: pasa a exigirse cuando el propietario la elija`;
 }
 
 /** Todos los contratos de apps guardados, por directorio. */

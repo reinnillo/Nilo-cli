@@ -21,7 +21,9 @@ herramienta que exige cada una para comprobar sus reglas.
    cada app y escribe su pregunta en el Human-Gate del proyecto. La recomendada va primero y «Fijar la actual» está
    siempre. Cada opción dice qué cambia, qué herramienta la exigirá y qué queda registrado como existente.
 3. La sesión se lo pregunta en el lote del Human-Gate (`nilo human-gate:list`). La pregunta no retiene nada: sin
-   contrato la app trabaja como hoy.
+   contrato la app trabaja como hoy, pero un archivo nuevo que no cae donde lo pondría la opción propuesta da
+   `ARCHITECTURE-PLACEMENT-ADVISORY` en `work:add`, `work:update` y el veredicto del bloque. Avisa sin reprobar; con
+   «Fijar la actual» no avisa.
 4. Con la respuesta, la sesión corre `nilo architecture:apply --session-id ID`. Sin respuesta del propietario, o
    en una sesión desatendida, se niega (`ARCHITECTURE-OWNER-REQUIRED`).
 

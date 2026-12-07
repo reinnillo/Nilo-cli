@@ -24,7 +24,7 @@ import { uiPathsProblem } from "#work/ui-paths";
 import { externalNeedProblems } from "#agents/external-capabilities";
 import { plannedWeight } from "#quality/structure";
 import { listExplorationFindings } from "#knowledge/findings-ledger";
-import { contractFor, describePlacement, listArchitectureContracts, placementOf, protectedHits, protectedWriter } from "#quality/architecture";
+import { describePlacement, listArchitectureContracts, misplacedPaths, placementAdvisory, protectedHits, provisionalContracts } from "#quality/architecture";
 import { assertNotesLinkable } from "#knowledge/notes";
 import { readStreams, prepareStream, saveStreams } from "#work/stream-registry";
 
@@ -128,11 +128,16 @@ export async function assertHotspotsAddressed(root, item, initiativeId) {
  * configuración de su herramienta, su registro), salvo en su initiative de
  * adopción o migración. Un write-set más amplio que lo protegido se admite: lo
  * protegido se suma a su `forbidden_paths` al entregar.
+ *
+ * Mientras la app espera su pregunta de arquitectura (AQ2, 1.4.1), la misma
+ * colocación se mide contra la opción que la pregunta propone y sólo avisa:
+ * devuelve esos avisos, que la salida de work:add y work:update enseña.
  */
 export async function assertArchitectureAdmits(root, item, initiativeId) {
-  if (item.kind !== "code") return;
+  if (item.kind !== "code") return [];
   const contracts = await listArchitectureContracts(root);
-  if (!contracts.length) return;
+  const provisional = await provisionalContracts(root, contracts);
+  if (!contracts.length && !provisional.length) return [];
   const writes = item.code_unit?.scope?.write_paths ?? item.write_set ?? [];
   const guarded = writes.flatMap((write) => protectedHits(contracts, write, { initiativeId }).map((hit) => ({ write, ...hit })));
   if (guarded.length) {
@@ -140,13 +145,14 @@ export async function assertArchitectureAdmits(root, item, initiativeId) {
       + "Sólo lo cambia la unit de su adopción o de su migración; si la tarea lo necesita, el cambio de arquitectura lo decide el propietario (nilo architecture:propose --change)");
   }
   // Cada archivo nuevo cae en un lugar del contrato (A5): por rutas, sin depender del lenguaje. Lo que ya existe sólo lo juzga su check.
-  const misplaced = writes.filter((write) => isNewPath(root, write)).map((write) => ({ write, contract: contractFor(contracts, write) }))
-    .filter(({ write, contract }) => contract && !protectedWriter(contract, { initiativeId }) && !placementOf(contract, write));
+  const outside = misplacedPaths([...contracts, ...provisional], writes.filter((write) => isNewPath(root, write)), { initiativeId });
+  const misplaced = outside.filter(({ contract }) => !contract.provisional);
   if (misplaced.length) {
-    throw new Error(`WORK-ARCHITECTURE-PLACEMENT: ${misplaced.map(({ write, contract }) => `${write} no cae en ningún lugar del contrato de la app ${contract.app} `
+    throw new Error(`WORK-ARCHITECTURE-PLACEMENT: ${misplaced.map(({ path: write, contract }) => `${write} no cae en ningún lugar del contrato de la app ${contract.app} `
       + `(${contract.architecture}); sus lugares: ${describePlacement(contract)}`).join(". ")}. Dos remedios: recoloca el archivo en el lugar de su tipo de código, `
       + "o pide al propietario un cambio de arquitectura (nilo architecture:propose --change --app APP); el contrato no lo cambia nadie más");
   }
+  return outside.filter(({ contract }) => contract.provisional).map(placementAdvisory);
 }
 
 /**
@@ -500,7 +506,7 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
   // Trabajo nuevo sobre un punto caliente: antes su reorganización o la decisión de no hacerla (F2, 22.8.0).
   await assertHotspotsAddressed(root, item, initiativeId);
   // Lo que la arquitectura elegida protege no lo escribe una unit ajena a su adopción (A4, 22.8.0).
-  await assertArchitectureAdmits(root, item, initiativeId);
+  definition.advisory.push(...await assertArchitectureAdmits(root, item, initiativeId));
   const baseline = testsWithoutChange(item, initiativeId, [...(await unitLocations(root)).values()]);
   if (baseline) definition.advisory.push(baseline);
   // --dry-run: todo lo anterior ya se validó, ubicación y numeración incluidas

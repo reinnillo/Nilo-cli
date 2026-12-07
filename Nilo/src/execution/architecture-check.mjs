@@ -1,6 +1,6 @@
 import { runAuditSuite, withArchitectureFailures } from "#execution/code-run";
 import { deliveredPaths } from "#quality/candidate-plan";
-import { checkEnforced, listArchitectureContracts, protectedWriter } from "#quality/architecture";
+import { checkEnforced, listArchitectureContracts, misplacedPaths, placementAdvisory, protectedWriter, provisionalContracts } from "#quality/architecture";
 import { getWorkItem } from "#work/work-items";
 import { affectedBy, buildWorkspaceGraph, scopeAffected } from "#execution/workspace-graph";
 
@@ -26,6 +26,9 @@ async function blockUnits(root, units, runs) {
     return { unit, item, initiative, run, paths: deliveredPaths(run), weight: deliveryWeightOf(run) };
   }));
 }
+
+/** Lo que creó la entrega (T1, 22.8.0): las rutas nuevas, que son las que juzga la colocación. */
+const createdPaths = (weight) => weight.filter((file) => file.status === "created").map((file) => file.path);
 
 /** El peso de la última entrega del run: lo que pesaba y pesa cada ruta (T1). */
 function deliveryWeightOf(run) {
@@ -57,11 +60,20 @@ function baselineGrowth(contract, file) {
  * con los fallos de cada app sumados a las units que la tocan, y lo que encogió
  * el registro. Rige el `check` de un contrato cuya adopción llegó a DONE y, antes,
  * en el bloque de su propia adopción.
+ *
+ * Mientras una app espera su pregunta de arquitectura (AQ2, 1.4.1), lo que la
+ * entrega creó fuera de la colocación propuesta queda como aviso en el veredicto
+ * (`architecture.placement_advisories`), sin reprobar.
  */
 export async function withArchitectureVerdicts({ root, units, runs, judged, tree, runCommand, claimId, owner }) {
-  const contracts = (await listArchitectureContracts(root)).filter((contract) => contract.check);
-  if (!contracts.length) return { judged, checks: [] };
+  const stored = await listArchitectureContracts(root);
+  const contracts = stored.filter((contract) => contract.check);
+  const provisional = await provisionalContracts(root, stored);
+  if (!contracts.length && !provisional.length) return { judged, checks: [] };
   const members = await blockUnits(root, units, runs);
+  const advisories = new Map(members.map((member) => [member.unit, misplacedPaths([...stored, ...provisional], createdPaths(member.weight),
+    { initiativeId: member.initiative }).filter(({ contract }) => contract.provisional).map(placementAdvisory)]).filter(([, list]) => list.length));
+  if (!contracts.length) return { judged: withNotes(judged, new Map(), advisories), checks: [] };
   // La misma regla que las validaciones (BL1, 1.3.0): la app que la unit toca y las que dependen de lo que tocó.
   const graph = await buildWorkspaceGraph(root);
   for (const member of members) member.affected = affectedBy(graph, member.paths);
@@ -87,11 +99,20 @@ export async function withArchitectureVerdicts({ root, units, runs, judged, tree
       if (failures.length) added.set(member.unit, [...(added.get(member.unit) ?? []), { result, failures }]);
     }
   }
-  return { checks, judged: judged.map((entry) => {
+  return { checks, judged: withNotes(judged.map((entry) => {
     let judgement = entry.judgement;
     for (const { result, failures } of added.get(entry.unit) ?? []) {
       judgement = withArchitectureFailures(runs.get(entry.unit).run, judgement, result.exit_code === 0 ? [] : [result], failures);
     }
-    return { ...entry, judgement: shrank.has(entry.unit) ? { ...judgement, architecture: { baseline_shrank: shrank.get(entry.unit) } } : judgement };
-  }) };
+    return { ...entry, judgement };
+  }), shrank, advisories) };
+}
+
+/** Lo que el veredicto anota de la arquitectura sin reprobar: el registro que encogió y los avisos de colocación (AQ2). */
+function withNotes(judged, shrank, advisories) {
+  return judged.map((entry) => {
+    const architecture = { ...(shrank.has(entry.unit) ? { baseline_shrank: shrank.get(entry.unit) } : {}),
+      ...(advisories.has(entry.unit) ? { placement_advisories: advisories.get(entry.unit) } : {}) };
+    return Object.keys(architecture).length ? { ...entry, judgement: { ...entry.judgement, architecture } } : entry;
+  });
 }
