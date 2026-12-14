@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { hubInit, hubJoin, hubPaths, hubSync, readHubFile, sensitiveContent, writeHubFile } from "#hub/hub";
@@ -45,9 +45,23 @@ test("cada máquina sólo escribe sus rutas; lo ajeno o con secretos se rechaza 
   }
   // Ni un secreto, tampoco entre comillas de JSON.
   await assert.rejects(writeHubFile(a, `nodes/${idA}/x.json`, { password: "hunter2-muy-larga" }), /HUB-SENSITIVE/);
+  await assert.rejects(writeHubFile(a, `nodes/${idA}/x.json`, { nested: [{ password: "abcdefghij" }] }), (error) => {
+    assert.match(error.message, /regla assignment en nested\[0\].password/);
+    assert.ok(!error.message.includes("abcdefghij"));
+    return true;
+  });
   await assert.rejects(writeHubFile(a, `nodes/${idA}/x.json`, { url: "postgres://admin:clave@db:5432/app" }), /HUB-SENSITIVE/);
   assert.equal(sensitiveContent(JSON.stringify({ token_created_at: "2026-01-01", accounts: ["claude:cuenta-a"] })), false, "una fecha o un nombre de cuenta no son secretos");
   assert.equal(commits(a), before, "nada rechazado llegó a commitearse");
+
+  const secretFile = join(hubPaths(a).clone, "nodes", idA, "x.json");
+  await writeFile(secretFile, JSON.stringify({ nested: [{ password: "abcdefghij" }] }));
+  await assert.rejects(hubSync({ env: a }), (error) => {
+    assert.match(error.message, /HUB-SYNC-REFUSED[\s\S]*regla assignment en nested\[0\].password/);
+    assert.ok(!error.message.includes("abcdefghij"));
+    return true;
+  });
+  await rm(secretFile);
 
   // Lo editado a mano en el clon también se comprueba al sincronizar.
   await mkdir(join(hubPaths(a).clone, "nodes", idB), { recursive: true });

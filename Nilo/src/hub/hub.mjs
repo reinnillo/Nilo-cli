@@ -4,7 +4,7 @@ import { dirname, join, posix } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { containingProject, exists } from "#core/paths";
 import { withLock } from "#core/lock";
-import { containsSensitiveMaterial } from "#core/untrusted-text";
+import { sensitiveMaterial } from "#core/untrusted-text";
 import { ownerHome } from "#governance/owner-profile";
 import { assertAttended, readMachine, sameRoot } from "#autonomy/machine";
 import { machineIdentity, projectIdentity } from "#autonomy/identity";
@@ -116,17 +116,27 @@ export async function writeRefusal(clone, machineId, relativePath) {
 }
 
 /** Las hojas de un JSON como `clave=valor`: así el detector reconoce un secreto también entre comillas. */
-function flattened(value, key = "") {
-  if (Array.isArray(value)) return value.flatMap((entry) => flattened(entry, key));
-  if (value && typeof value === "object") return Object.entries(value).flatMap(([name, entry]) => flattened(entry, name));
-  return typeof value === "string" ? [`${key}=${value}`] : [];
+function flattened(value, path = "", key = "") {
+  if (Array.isArray(value)) return value.flatMap((entry, index) => flattened(entry, `${path}[${index}]`, key));
+  if (value && typeof value === "object") return Object.entries(value).flatMap(([name, entry]) => flattened(entry, path ? `${path}.${name}` : name, name));
+  return typeof value === "string" ? [{ text: `${key}=${value}`, path: path || "$" }] : [];
 }
 
-/** ¿Lleva este texto material sensible? El detector de la memoria, sobre el texto y, si es JSON, sobre cada hoja. */
-export function sensitiveContent(text) {
-  if (containsSensitiveMaterial(text)) return true;
-  try { return flattened(JSON.parse(text)).some((line) => containsSensitiveMaterial(line)); } catch { return false; }
+/** El JSON conserva la ubicación de cada hoja; el texto libre sólo tiene raíz. */
+export function sensitiveContentDetail(text) {
+  let value;
+  try { value = JSON.parse(text); } catch { return sensitiveMaterial(text); }
+  for (const leaf of flattened(value)) {
+    const detail = sensitiveMaterial(leaf.text, leaf.path);
+    if (detail) return detail;
+  }
+  return sensitiveMaterial(text);
 }
+
+/** Los consumidores que sólo deciden si rechazar conservan su contrato booleano. */
+export const sensitiveContent = (text) => sensitiveContentDetail(text) !== null;
+
+const sensitiveReason = ({ rule, path }) => `lleva algo con forma de secreto: regla ${rule} en ${path}`;
 
 async function requireClone(env) {
   const paths = hubPaths(env);
@@ -148,7 +158,8 @@ export async function writeHubFile(env, relativePath, value) {
   const refusal = await writeRefusal(paths.clone, machineId, relativePath);
   if (refusal) throw hubError("HUB-PATH-FOREIGN", `${machineId} no escribe ${normalize(relativePath)}: ${refusal}`);
   const text = `${JSON.stringify(value, null, 2)}\n`;
-  if (sensitiveContent(text)) throw hubError("HUB-SENSITIVE", `${normalize(relativePath)} lleva algo con forma de secreto: el hub no guarda secretos, ni redactados`);
+  const sensitive = sensitiveContentDetail(text);
+  if (sensitive) throw hubError("HUB-SENSITIVE", `${normalize(relativePath)} ${sensitiveReason(sensitive)}: el hub no guarda secretos, ni redactados`);
   await mkdir(dirname(join(paths.clone, relativePath)), { recursive: true });
   await writeFile(join(paths.clone, relativePath), text, "utf8");
   return normalize(relativePath);
@@ -176,7 +187,10 @@ async function commitOwn(clone, machineId, message) {
   for (const { path, state } of changes) {
     const refusal = await writeRefusal(clone, machineId, path);
     if (refusal) { refusals.push(`${path}: ${refusal}`); continue; }
-    if (!state.includes("D") && sensitiveContent(await readFile(join(clone, path), "utf8"))) refusals.push(`${path}: lleva algo con forma de secreto`);
+    if (!state.includes("D")) {
+      const sensitive = sensitiveContentDetail(await readFile(join(clone, path), "utf8"));
+      if (sensitive) refusals.push(`${path}: ${sensitiveReason(sensitive)}`);
+    }
   }
   if (refusals.length) {
     throw hubError("HUB-SYNC-REFUSED", `no se commiteó nada; hay cambios que ${machineId} no puede subir:\n${refusals.map((line) => `  - ${line}`).join("\n")}\n`

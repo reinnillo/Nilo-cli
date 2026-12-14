@@ -46,10 +46,20 @@ export const CREDENTIAL_NAMES = namesWith(CREDENTIAL_WORDS);
  */
 export const SENSITIVE_NAMES = namesWith(`${CREDENTIAL_WORDS}|credentials?|secrets?|cookies?|tokens?`);
 
+const SENSITIVE_RULES = [
+  ["private-key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/i],
+  ["assignment", /\b(password|passwd|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*["']?[^\s"']{8,}/i],
+  ["connection-string", /\b(?:postgres(?:ql)?|mysql|mongodb):\/\/[^\s/:]+:[^\s@]+@/i],
+  ["aws-key", /\bAKIA[0-9A-Z]{16}\b/],
+];
+
+/** Sólo regla y ubicación: nunca se devuelve la coincidencia ni parte del secreto. */
+export function sensitiveMaterial(text, path = "$") {
+  const match = SENSITIVE_RULES.find(([, pattern]) => pattern.test(text));
+  return match ? { rule: match[0], path } : null;
+}
+
 /** ¿El texto lleva un secreto con formato conocido? Se descarta entero, no se redacta. */
 export function containsSensitiveMaterial(text) {
-  return /-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(text)
-    || /\b(password|passwd|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*["']?[^\s"']{8,}/i.test(text)
-    || /\b(?:postgres(?:ql)?|mysql|mongodb):\/\/[^\s/:]+:[^\s@]+@/i.test(text)
-    || /\bAKIA[0-9A-Z]{16}\b/.test(text);
+  return sensitiveMaterial(text) !== null;
 }
