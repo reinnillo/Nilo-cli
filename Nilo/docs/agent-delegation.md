@@ -20,6 +20,13 @@ sobrevive a un cambio de perfil. `nilo profile:show` da la matriz efectiva y de 
 sale cada valor (`profile`, `owner`, `risk`); `nilo profile:set` la cambia, valida
 contra los modelos y esfuerzos de cada proveedor y regenera lo que la aplica.
 
+`.Nilo/ROLES.md` se genera desde ese mismo perfil al instalar, al cambiarlo con `profile:set` y con `upgrade`:
+incluye los ajustes y las bajadas efectivas por riesgo que informa `roles:doctor`.
+SubagentStop conserva en el registro de consumo el `model` observado, `expected_model`, `model_source` y
+`model_mismatch` (`null` si falta alguno de los modelos). Compara los alias de Claude con la familia del ID del
+transcript, sin fijar su versión. Una divergencia no bloquea: `next` y `roles:doctor` la muestran en
+`model_warnings`, desde la última medición de cada ejecución.
+
 | Perfil | Claude: developer, explorer | Claude: orchestrator, debugger, UI/UX | Claude: auditor | Claude: hack | Codex: toda la sesión |
 |---|---|---|---|---|---|
 | `economico` | Sonnet medium | Sonnet high | Sonnet medium | Opus high | `gpt-6-luna` high |

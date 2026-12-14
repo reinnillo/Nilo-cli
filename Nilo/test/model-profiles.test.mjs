@@ -171,3 +171,44 @@ test("en Codex interactivo Nilo recomienda el modelo del perfil y dice el que ob
   const codexConfig = await readFile(join(root, ".codex", "config.toml"), "utf8").catch(() => "");
   assert.doesNotMatch(codexConfig, /^model\s*=/m);
 });
+
+test("ROLES.md refleja el perfil efectivo, los ajustes y la bajada en instalación, profile:set y upgrade (RL2)", async (t) => {
+  const root = await project(t);
+  const documentPath = join(root, ".Nilo", "ROLES.md");
+  const check = async () => {
+    const text = await readFile(documentPath, "utf8");
+    const doctor = await roleMatrixDoctor(root);
+    assert.ok(text.includes(`Perfil del proyecto: \`${doctor.model_profile}\``));
+    for (const [role, providers] of Object.entries(doctor.model_matrix)) {
+      for (const [provider, entry] of Object.entries(providers)) {
+        assert.ok(text.includes(`| ${role} | ${provider} | ${entry.model} | ${entry.thinking} |`), `${role}/${provider}`);
+      }
+    }
+    const shown = await showModelProfile({ project: root });
+    for (const [provider, roles] of Object.entries(shown.lowered_by_risk)) {
+      for (const [role, down] of Object.entries(roles)) {
+        assert.ok(text.includes(`| ${role} | ${provider} | ${down.up_to} | ${down.model} | ${down.effort} |`));
+        assert.deepEqual(doctor.lowered_by_risk[role][provider], { model: down.model, thinking: down.effort });
+      }
+    }
+    return text;
+  };
+  await check();
+  for (const profile of MODEL_PROFILES) {
+    await setModelProfile({ project: root, profile });
+    await check();
+    // Instalar sobre una configuración existente también usa su selección.
+    const plan = await buildInstallPlan({ project: root });
+    assert.equal(plan.actions.find((entry) => entry.relativePath === ".Nilo/ROLES.md").content, await check());
+  }
+  await setModelProfile({ project: root, profile: "economico", role: "ui-ux", effort: "max" });
+  await check();
+  assert.equal((await roleMatrixDoctor(root)).lowered_by_risk["ui-ux"], undefined, "sin bajada efectiva no se publica una ficticia");
+  const expected = await check();
+  await writeFile(documentPath, "Tabla antigua: ui-ux usa Opus high.\n");
+  const preview = await applyUpgrade({ project: root });
+  assert.ok(preview.actions.some((entry) => entry.path === ".Nilo/ROLES.md" && entry.action === "update"));
+  await applyUpgrade({ project: root, apply: true });
+  assert.equal(await check(), expected);
+  assert.equal((await applyUpgrade({ project: root })).actions.find((entry) => entry.path === ".Nilo/ROLES.md").action, "noop");
+});

@@ -749,6 +749,7 @@ Uso:
   nilo roles:list [--project PATH]
   nilo roles:doctor [--project PATH]
     Catalogo, prompts, guias y la matriz efectiva del perfil del proyecto por rol y proveedor.
+    model_warnings avisa si un subagente corrio con otro modelo que el esperado; next tambien lo muestra.
   nilo profile:show [--project PATH]
     El perfil de modelos del proyecto (economico, equilibrado o maxima-calidad; equilibrado si no eligio) y, por
     proveedor y rol, el modelo y el esfuerzo efectivos y de donde sale cada valor: el perfil, un ajuste del
@@ -756,6 +757,7 @@ Uso:
   nilo profile:set [--profile economico|equilibrado|maxima-calidad] [--role ROL [--model M] [--effort E] [--clear]] [--project PATH]
     Cambia el perfil o el ajuste de un rol (que gana al perfil y sobrevive a un cambio de perfil; --clear lo quita).
     Valida contra los modelos y esfuerzos que admite cada proveedor antes de escribir.
+    Regenera .Nilo/ROLES.md con el perfil, los ajustes y las bajadas por riesgo, igual que init y upgrade.
   nilo update [--check] [--save] [--apply] [--project PATH]
     Consulta en npm la última versión de nilo-cli (--check, lo que hace sin flags) y, con --apply, la instala en el
     mismo prefijo que este CLI y dice qué proyectos necesitan nilo upgrade (el actual y los del hub). No corre upgrade.

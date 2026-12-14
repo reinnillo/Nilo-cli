@@ -263,16 +263,17 @@ externo o una prueba de seguridad activa.
 
 ## Delegación y modelos de agentes
 
-Cada rol tiene un modelo fijo (20.0.0), y la unit sólo lo cambia en la bajada por riesgo de la tabla (`ROLE_RISK_TIER`, 20.1.0): el agente UI/UX con riesgo `low` o menos trabaja en Sonnet 5.5 medium. Por lo demás: developer y
-explorer en Sonnet 5.5 medium (en Codex, `gpt-5.6-terra` medium); orchestrator,
-auditor, debugger y agente UI/UX en Opus 5.5 high (`gpt-5.6-sol` high); el hack
-en Opus 5.5 max. La sesión principal es el orchestrator, y la integración fija su
-modelo y esfuerzo. Hasta 19.x todo rol trabajaba en Opus high (UI/UX en max) y
-una tarea básica bajaba el tier, con un piso para el auditor: casi nunca
-aplicaba, y cada lanzamiento se pagaba al precio más alto.
+El modelo y el esfuerzo de cada rol salen de `MODEL_PROFILE_TABLE` (`src/agents/roles.mjs`):
+el perfil del proyecto, sus ajustes por rol y su bajada por riesgo. `profile:show` y `roles:doctor`
+publican esa resolución; `.Nilo/ROLES.md` se genera desde ella al instalar, al `profile:set` y en `upgrade`.
+La sesión principal es el orchestrator. Los perfiles nativos generados y la sesión de Claude siguen el perfil;
+en Codex interactivo se recomienda el modelo porque sus subagentes heredan el de la sesión.
+Los perfiles y sus restricciones están documentados en [Delegación de agentes](agent-delegation.md#perfiles-de-modelos-2250).
 
 El perfil de un rol no es evidencia de que el proveedor haya lanzado el modelo
-correcto. Cada `delegation:add` devuelve `launch`, la llamada exacta: en Claude,
+correcto. SubagentStop guarda el modelo observado en el transcript y el esperado por la delegación;
+si sus familias difieren, `next` y `roles:doctor` muestran el aviso `model_warnings` sin bloquear.
+Cada `delegation:add` devuelve `launch`, la llamada exacta: en Claude,
 `Agent` con el tipo nativo `nilo-<rol>`, cuyo frontmatter (que `init` y
 `upgrade` instalan) fija modelo y esfuerzo; en Codex, la superficie de
 colaboración recibe `task_name` y `message` y hereda el modelo de la sesión.

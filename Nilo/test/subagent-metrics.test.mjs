@@ -13,6 +13,8 @@ import { usageLedgerPath } from "#runtime/usage-ledger";
 import { agentPaths } from "#agents/delegation-store";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { handlerOf } from "./support/hook-entry.mjs";
+import { roleMatrixDoctor } from "#agents/agents";
+import { nextAction } from "#work/next";
 
 /**
  * Métricas de subagentes (S1, 6.0.0): cada subagente deja al terminar una línea
@@ -142,4 +144,40 @@ test("un subagente que se detiene y se reanuda cuenta una vez, con su última pa
   assert.deepEqual([summary.total.runs, summary.by_role.debugger.runs, summary.by_role.debugger.tokens.output], [4, 1, 300]);
   const session = await subagentSessionTokens(data.root, "S-1");
   assert.deepEqual([session.subagents, session.tokens.output], [4, 300 + 100 * 3], "la statusline suma un subagente una vez");
+});
+
+test("el modelo observado se contrasta con la delegación por familia, y next y roles:doctor muestran el mismo aviso (RL2)", async (t) => {
+  const data = await fixture("modelos"); t.after(data.cleanup);
+  const id = "00000000-0000-4000-8000-0000000000c1";
+  await mkdir(agentPaths(data.root).delegations, { recursive: true });
+  const path = join(data.parent, "modelo.jsonl");
+  const measure = async (expected, observed, agentId = "medido") => {
+    await writeFile(join(agentPaths(data.root).delegations, `${id}.json`), JSON.stringify({ delegation_id: id,
+      to_role: "ui-ux", model: expected, model_source: "launch-override", status: "DISPATCHED" }));
+    await writeFile(path, transcript(`delegation_id: ${id}`).replaceAll("claude-sonnet-5", observed ?? ""));
+    return (await recordSubagentMetrics({ project: data.root, input: { agent_id: agentId, agent_transcript_path: path } })).line;
+  };
+  for (const [expected, observed, mismatch] of [
+    ["sonnet", "claude-sonnet-5-5", false], ["opus", "claude-opus-5-5", false], ["haiku", "claude-haiku-4-5-20251001", false],
+    ["sonnet", "claude-3-5-sonnet-20241022", false], ["opus", "opus", false],
+    ["opus", "claude-sonnet-5-5", true], ["sonnet", "claude-haiku-4-5", true],
+    ["sonnet", "modelo-desconocido", true], [null, "claude-sonnet-5-5", null], ["opus", null, null],
+  ]) {
+    const measured = await measure(expected, observed);
+    assert.equal(measured.expected_model, expected);
+    assert.equal(measured.model_source, "launch-override");
+    assert.equal(measured.model_mismatch, mismatch, `${expected}/${observed}`);
+  }
+  await measure("opus", "claude-sonnet-5-5");
+  const doctor = await roleMatrixDoctor(data.root);
+  assert.equal(doctor.ok, true, "una divergencia avisa sin bloquear");
+  assert.equal(doctor.model_warnings.length, 1);
+  assert.deepEqual([doctor.model_warnings[0].expected_model, doctor.model_warnings[0].model, doctor.model_warnings[0].delegation_id],
+    ["opus", "claude-sonnet-5-5", id]);
+  assert.match(doctor.model_warnings[0].detail, /opus.*claude-sonnet-5-5/);
+  assert.deepEqual((await nextAction({ project: data.root })).model_warnings, doctor.model_warnings);
+  // Una nueva parada sustituye la medición acumulada anterior; no quedan avisos duplicados ni obsoletos.
+  await measure("opus", "claude-opus-5-5");
+  assert.deepEqual((await roleMatrixDoctor(data.root)).model_warnings, []);
+  assert.equal((await nextAction({ project: data.root })).model_warnings, undefined);
 });

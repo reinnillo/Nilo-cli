@@ -234,6 +234,19 @@ export function modelClass(provider, model) {
   return Object.hasOwn(classes, model) ? classes[model] : "unknown";
 }
 
+/** Un alias de Claude representa su familia, no una versión concreta del transcript. */
+function modelFamily(provider, model) {
+  if (provider !== "claude") return model;
+  if (providerModels(provider).includes(model)) return model;
+  return /^claude-(?:\d+(?:-\d+)*-)?(opus|sonnet|haiku)(?:-\d+(?:-\d+)*)?$/.exec(model)?.[1] ?? model;
+}
+
+/** Sin alguno de los modelos no hay evidencia para afirmar una divergencia. */
+export function modelMismatch(provider, expected, observed) {
+  if (!expected || !observed) return null;
+  return modelFamily(provider, expected) !== modelFamily(provider, observed);
+}
+
 /** El tier, derivado: `max` por el esfuerzo, `basic` un modelo ligero, `standard` el resto. */
 export const reasoningTierOf = (provider, { model, effort }) => (effort === "max" ? "max" : modelClass(provider, model) === "light" ? "basic" : "standard");
 
@@ -322,8 +335,9 @@ export function roleModelMatrix(profileFor = providerRoleProfile, { profile = DE
   const loweredByRisk = {};
   for (const provider of PROVIDER_IDS) {
     for (const [roleId, down] of Object.entries(MODEL_PROFILE_TABLE[profile]?.[provider]?.lowered ?? {})) {
-      const resolved = providerRoleProfile(provider, roleId, { risk: down.up_to, profile });
-      loweredByRisk[roleId] ??= { up_to: down.up_to, reasoning_tier: providerRoleProfile("claude", roleId, { risk: down.up_to, profile }).reasoning_tier };
+      const resolved = profileFor(provider, roleId, { risk: down.up_to, profile });
+      if (!resolved.lowered_by_risk) continue;
+      loweredByRisk[roleId] ??= { up_to: down.up_to, reasoning_tier: resolved.reasoning_tier };
       loweredByRisk[roleId][provider] = { model: resolved.model, thinking: resolved.thinking };
     }
   }

@@ -1,5 +1,6 @@
 import { appendFile, mkdir, readFile, readdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import { subagentModelWarnings } from "#runtime/subagent-metrics";
 import { join } from "node:path";
 import { SESSION_ENV } from "#work/planning-authority";
 import { assertString, canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
@@ -683,7 +684,8 @@ export async function roleMatrixDoctor(project = ".", { profileFor = providerRol
   }
   return { ok: errors.length === 0, roles: ROLE_IDS.length, prompts: promptFiles.length,
     profiles: 0, providers: PROVIDER_IDS,
-    model_profile: profile, reasoning_tiers: models.tiers, model_matrix: models.roles, lowered_by_risk: models.lowered_by_risk, owner_profiles: ownerProfiles, errors };
+    model_profile: profile, reasoning_tiers: models.tiers, model_matrix: models.roles, lowered_by_risk: models.lowered_by_risk, owner_profiles: ownerProfiles,
+    model_warnings: await subagentModelWarnings(root), errors };
 }
 
 export async function agentRuntimeDoctor(project = ".") {

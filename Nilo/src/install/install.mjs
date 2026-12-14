@@ -8,6 +8,7 @@ import { sha256 } from "#core/json";
 import { isDerivedView } from "#core/paths";
 import { PRODUCT_NAME, installedProduct } from "#core/version";
 import { DEFAULT_MODEL_PROFILE, ownershipDocument, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
+import { renderRolesDocument } from "#agents/roles-document";
 import { runProbe } from "#knowledge/probes";
 import { projectProfileTemplate } from "#governance/owner-profile";
 import { syncAgentIntegration } from "#agents/hooks";
@@ -288,7 +289,7 @@ export async function buildInstallPlan({
         content: await renderTemplate("nilo/UPGRADES.md", context),
         kind: "harness",
       },
-      { path: join(root, ".Nilo", "ROLES.md"), content: await renderTemplate("nilo/ROLES.md", context), kind: "harness" },
+      { path: join(root, ".Nilo", "ROLES.md"), content: await renderRolesDocument(existingConfig?.agent_runtime), kind: "harness" },
       {
         path: join(root, ".Nilo", ".gitignore"),
         content: await renderTemplate("nilo/runtime.gitignore", context),

@@ -1,6 +1,7 @@
 import { readJson } from "#core/json";
 import { harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { readUsage } from "#runtime/usage-ledger";
+import { writeRolesDocument } from "#agents/roles-document";
 import { DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, MODEL_PROFILES, PROVIDER_EFFORTS, PROVIDER_IDS, ROLE_IDS, providerModels, providerRoleProfile } from "#agents/roles";
 
 /**
@@ -109,5 +110,6 @@ export async function setModelProfile({ project = ".", profile, role, model, eff
   if (problems.length) throw new Error(`PROFILE-INVALID: ${problems.join("; ")}`);
   // Un cambio gobernado de la config no es deriva: la vía común lo reestampa en el manifest.
   await writeManagedJson(path, { ...config, agent_runtime: runtime });
+  await writeRolesDocument(root, runtime);
   return { status: "configured", ...await showModelProfile({ project: root }) };
 }

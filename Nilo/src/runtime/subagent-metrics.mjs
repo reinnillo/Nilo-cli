@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolveProject } from "#core/paths";
 import { listDelegations } from "#agents/delegation-store";
+import { modelMismatch } from "#agents/roles";
 import { lastModel, responseUsage } from "#runtime/transcript-usage";
 import { addTokens, contextTokens, emptyTokens, totalTokens } from "#runtime/usage-formats";
 import { readUsage, recordUsage } from "#runtime/usage-ledger";
@@ -101,6 +102,8 @@ export async function recordSubagentMetrics({ project = ".", input = {} } = {}) 
     // Perfil, esfuerzo y ejecutor de su delegación (M0, 22.5.0): sin delegación, sin ellos.
     ...(delegation ? { profile: delegation.role_profile?.profile ?? null, effort: delegation.effort ?? null,
       executor: `${delegation.executor?.provider ?? "claude"}:${delegation.executor?.surface ?? "subagent"}` } : {}),
+    expected_model: delegation?.model ?? null, model_source: delegation?.model_source ?? null,
+    model_mismatch: modelMismatch("claude", delegation?.model, measured.model),
     stops: (previous?.stops ?? 0) + 1, ...measured });
   return { recorded: true, line };
 }
@@ -120,6 +123,15 @@ export async function subagentSessionTokens(root, sessionId) {
  */
 export async function readSubagentMetrics(root, filter = {}) {
   return readUsage(root, { ...filter, source: "subagent" });
+}
+
+/** La última medición de cada ejecución es la autoridad del aviso; no hay un segundo registro que pueda quedar obsoleto. */
+export async function subagentModelWarnings(root) {
+  return (await readSubagentMetrics(root)).filter((entry) => entry.model_mismatch === true).map((entry) => ({
+    agent_id: entry.agent_id, delegation_id: entry.delegation_id, role: entry.role,
+    expected_model: entry.expected_model, model: entry.model, model_source: entry.model_source,
+    detail: `la delegación esperaba ${entry.expected_model}, pero el subagente corrió ${entry.model}`,
+  }));
 }
 
 function aggregate(lines) {

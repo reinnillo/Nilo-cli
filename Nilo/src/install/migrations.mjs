@@ -22,6 +22,7 @@ import { CANONICAL_CONFIG, HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, instruction
 import { agentIntegrationStatus, removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
 import { openUnitsWritingOutside } from "#install/release-11-migration";
 import { config13, release13Archive } from "#install/release-13-migration";
+import { renderRolesDocument } from "#agents/roles-document";
 import { release15Archive } from "#install/release-15-migration";
 import { ECOSYSTEM_LOCATOR, ecosystemArchive, legacyEcosystemRoot, release16Archive, withoutRequestDependencies } from "#install/release-16-migration";
 import { release17Archive } from "#install/release-17-migration";
@@ -340,7 +341,7 @@ async function buildTargets(root, config, scm = null) {
       .map((adapter) => target(root, adapter.relativePath, adapter.content, "integration")),
     target(root, ".Nilo/roles/catalog.json", `${JSON.stringify(roleCatalogDocument(), null, 2)}\n`),
     target(root, ".Nilo/ownership.json", `${JSON.stringify(ownershipDocument(), null, 2)}\n`),
-    target(root, ".Nilo/ROLES.md", await renderTemplate("nilo/ROLES.md", context)),
+    target(root, ".Nilo/ROLES.md", await renderRolesDocument(nextConfig.agent_runtime)),
     target(root, ".Nilo/docs/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", await renderTemplate("nilo/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", context), "documentation"),
   ];
   if (!(await exists(join(root, ".Nilo/work/work-plan.json")))) {
