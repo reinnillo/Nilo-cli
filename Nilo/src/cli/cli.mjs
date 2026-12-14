@@ -451,11 +451,13 @@ Uso:
     El catalogo de sondas de la exploracion: cada tipo, que responde, sus parametros y en que plataforma corre.
   nilo explore:probe --type TYPE [--param NOMBRE=VALOR] [--project PATH]
     Corre la consulta fija de solo lectura del tipo (repos, containers, processes, ports, schedules, proxy, traffic,
-    schema, storage, compare, usage, definitions, http) en esta maquina y la registra en .Nilo/exploration/probes/ con
+    schema, storage, compare, usage, definitions, http, pm2env) en esta maquina y la registra en .Nilo/exploration/probes/ con
     su id, hora, codigo de salida y el sha256 de su salida. Guarda un resumen y un extracto redactados: ningun secreto
     en claro. Sin Docker, sin permisos o sin logs queda unavailable con su motivo, y no prueba nada. --param
     (repetible) da cada parametro del catalogo. --host se retiro en 22.0.0 (PROBE-HOST-RETIRED): ningun Nilo trabaja
     sobre otra maquina por ssh; esa maquina se inspecciona con su propio Nilo y lo publica en el hub.
+    http admite --param fields=RUTA,RUTA sólo en exploration.http_fields por URL exacta. pm2env requiere
+    --param process=NOMBRE_O_ID: presencia de variables y booleanos sólo de exploration.flags; sin cuerpo ni entorno.
   nilo explore:finding --from FILE [--id H-NNN] [--agent-id ID] [--project PATH]
     Registra un hallazgo de la exploracion (o, con --id, reescribe uno que aun no esta en el Human-Gate). FILE trae
     dimension, category, class, severity, subject, title, proof, consequence, impact, action, mutates, effect,

@@ -44,6 +44,7 @@ const PATTERNS = Object.freeze({
   name: /^[\w.-]{1,128}$/,
   days: /^\d{1,3}$/,
   url: /^https?:\/\/[\w.-]+(?::\d{1,5})?(?:\/[\w./%~+@:?&=-]*)?$/,
+  fields: /^[\w-]+(?:\.[\w-]+)*(?:,[\w-]+(?:\.[\w-]+)*)*$/,
 });
 
 const param = (pattern, { required = false, fallback = undefined, description }) => Object.freeze({ pattern, required, fallback, description });
@@ -136,19 +137,41 @@ export const PROBE_TYPES = Object.freeze({
     linux: ({ file }) => [{ label: "compose", argv: ["docker", "compose", "-f", file, "config", "-q"] }],
     win32: ({ file }) => [{ label: "compose", argv: ["docker", "compose", "-f", file, "config", "-q"] }],
   }, summarizeDefinitions, { acceptsExit: true }),
-  http: probeType("qué responde una dirección: estado, tipo de contenido y tamaño, sin guardar el cuerpo", {
+  http: probeType("qué responde una dirección: metadatos y sólo los campos JSON permitidos por URL, sin guardar el cuerpo", {
     url: param(PATTERNS.url, { required: true, description: "la dirección" }),
+    fields: param(PATTERNS.fields, { description: "rutas JSON separadas por comas, declaradas en exploration.http_fields para esa URL" }),
   }, {
-    linux: ({ url }) => [{ label: "curl", argv: ["curl", "-sS", "-o", "/dev/null", "--max-time", "15", "-w", CURL_FORMAT, url] }],
-    win32: ({ url }) => [{ label: "curl", argv: ["curl", "-sS", "-o", "NUL", "--max-time", "15", "-w", CURL_FORMAT, url] }],
-  }, summarizeHttp),
+    linux: (params) => httpCommands(params, "/dev/null"),
+    win32: (params) => httpCommands(params, "NUL"),
+  }, summarizeHttp, { prepare: prepareHttp, privateOutput: true }),
+  pm2env: probeType("los nombres de variables de un proceso PM2: presencia y sólo booleanos de flags declarados", {
+    process: param(PATTERNS.name, { required: true, description: "nombre o id del proceso PM2" }),
+  }, {
+    linux: () => [{ label: "pm2", argv: ["pm2", "jlist"] }],
+    // PM2 se instala como .cmd en Windows: el intérprete sólo recibe esta consulta fija.
+    win32: () => [{ label: "pm2", argv: ["cmd.exe", "/d", "/s", "/c", "pm2 jlist"] }],
+  }, summarizePm2env, { privateOutput: true }),
+
 });
 
 export const PROBE_TYPE_IDS = Object.freeze(Object.keys(PROBE_TYPES));
 
-function probeType(purpose, params, platforms, summarize, { acceptsExit = false, requiresOneOf = null, local = null } = {}) {
+function probeType(purpose, params, platforms, summarize, { acceptsExit = false, requiresOneOf = null, local = null, prepare = null, privateOutput = false } = {}) {
   return Object.freeze({ purpose, params: Object.freeze(params), platforms: Object.freeze(platforms), summarize, accepts_exit: acceptsExit,
-    requires_one_of: requiresOneOf, local });
+    requires_one_of: requiresOneOf, local, prepare, private_output: privateOutput });
+}
+
+function httpCommands({ url, fields }, discard) {
+  return [{ label: "curl", argv: ["curl", "-sS", ...(fields ? [] : ["-o", discard]), "--max-time", "15", "-w", fields ? `\n${CURL_FORMAT}` : CURL_FORMAT, url] }];
+}
+
+/** La lista por URL es el borde: se comprueba antes de consultar la red. */
+function prepareHttp({ url, fields }, config) {
+  if (!fields) return;
+  const allowed = Object.hasOwn(config.http_fields ?? {}, url) ? config.http_fields[url] : [];
+  for (const path of fields.split(",")) {
+    if (!Array.isArray(allowed) || !allowed.includes(path)) throw probeError("PROBE-FIELD-NOT-ALLOWED", `campo ${path} no permitido para esa URL`);
+  }
 }
 
 /** Un script fijo de sh: los parámetros llegan como `$1`, `$2`…, nunca dentro del texto. */
@@ -292,6 +315,8 @@ export async function runProbe({ project = ".", type, params: input = {}, execut
   const params = probeParams(type, input);
   const target = platform === "win32" ? "win32" : "linux";
   const definition = PROBE_TYPES[type];
+  const config = (await readJson(harnessPaths(root).config)).exploration ?? {};
+  await definition.prepare?.(params, config);
   const started = new Date().toISOString();
   const base = { schema_version: PROBE_SCHEMA_VERSION, id: `${type}-${randomUUID().slice(0, 8)}`, type, host: "local", platform: target, params, started_at: started };
   // Lo que se prueba en el proceso (el inventario de la instalación) no corre comandos.
@@ -318,14 +343,19 @@ export async function runProbe({ project = ".", type, params: input = {}, execut
   if (failed) {
     const { command, result } = primary;
     const reason = result.missing ? `no está ${command.argv[0]} en esta máquina`
-      : `${command.argv[0]} salió con ${result.code}${firstLine(result.stderr) ? `: ${firstLine(result.stderr)}` : ""}`;
+      : `${command.argv[0]} salió con ${result.code}${!definition.private_output && firstLine(result.stderr) ? `: ${firstLine(result.stderr)}` : ""}`;
     return recordProbe(root, { ...base, status: "unavailable", reason, exit_code: result.code, output });
   }
   // El resumen se saca de la salida ya redactada: un secreto partido en varias
   // líneas (una clave privada) sólo se reconoce entero.
-  const outputs = Object.fromEntries(sections.map(({ label, result }) => [label, { ...result, stdout: redactUntrustedText(result.stdout) }]));
-  const summary = clean(await definition.summarize(outputs, params, { root }));
-  return recordProbe(root, { ...base, status: "ok", reason: null, exit_code: primary?.result.code ?? 0, output, summary });
+  const outputs = Object.fromEntries(sections.map(({ label, result }) => [label, { ...result, stdout: definition.private_output ? result.stdout : redactUntrustedText(result.stdout) }]));
+  let summary;
+  try { summary = clean(await definition.summarize(outputs, params, { root, config })); }
+  catch (error) {
+    if (error.code !== "PROBE-OUTPUT-INVALID") throw error;
+    return recordProbe(root, { ...base, status: "unavailable", reason: error.message, exit_code: primary?.result.code ?? 0, output, retainExcerpt: false });
+  }
+  return recordProbe(root, { ...base, status: "ok", reason: null, exit_code: primary?.result.code ?? 0, output, summary, retainExcerpt: !definition.private_output });
 }
 
 /**
@@ -333,14 +363,14 @@ export async function runProbe({ project = ".", type, params: input = {}, execut
  * redactados, el resumen y un extracto. La salida en claro no se guarda.
  * La usa también el inventario de la instalación (X2), que corre en el proceso.
  */
-export async function recordProbe(root, { output = "", summary = null, ...probe }) {
+export async function recordProbe(root, { output = "", summary = null, retainExcerpt = true, ...probe }) {
   const record = { ...probe, finished_at: new Date().toISOString(), output_sha256: sha256(output), output_bytes: Buffer.byteLength(output, "utf8"),
-    summary, excerpt: probe.status === "ok" ? excerptOf(output) : null };
+    summary, excerpt: probe.status === "ok" && retainExcerpt ? excerptOf(output) : null };
   await writeJsonAtomic(join(harnessPaths(root).exploration, "probes", `${record.id}.json`), record);
   return record;
 }
 
-export const PROBE_ID = /^[a-z]+-[0-9a-f]{8}$/;
+export const PROBE_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*-[0-9a-f]{8}$/;
 
 /** Una corrida registrada, o null si no existe. */
 export async function readProbe(root, id) {
@@ -650,9 +680,48 @@ function summarizeDefinitions({ compose }, { file }) {
   return { file, valid: compose.code === 0, problem: compose.code === 0 ? null : firstLine(compose.stderr) || `salió con ${compose.code}` };
 }
 
-function summarizeHttp({ curl }, { url }) {
-  const [status, contentType, size, redirect] = curl.stdout.trim().split("\t");
-  return { url, status: Number(status), content_type: contentType || null, size: Number(size), redirect: redirect || null };
+function summarizeHttp({ curl }, { url, fields }) {
+  const split = fields ? curl.stdout.lastIndexOf("\n") : -1;
+  const [status, contentType, size, redirect] = curl.stdout.slice(split + 1).trim().split("\t");
+  const summary = { url, status: Number(status), content_type: contentType || null, size: Number(size), redirect: redirect || null };
+  if (!fields) return summary;
+  const body = parseOutputJson(curl.stdout.slice(0, split));
+  const selected = {}; const discarded = []; const missing = [];
+  for (const path of fields.split(",")) {
+    const value = path.split(".").reduce((entry, key) => entry && typeof entry === "object" && Object.hasOwn(entry, key) ? entry[key] : undefined, body);
+    if (value === undefined) missing.push(path);
+    else if (sensitiveValue(value, path.split(".").at(-1))) discarded.push(path);
+    else Object.defineProperty(selected, path, { value, enumerable: true });
+  }
+  return { ...summary, fields: selected, discarded, missing };
+}
+
+/** Ni mensajes de parseo (pueden citar el cuerpo) ni valores descartados salen al registro. */
+function parseOutputJson(text) {
+  try { return JSON.parse(text); } catch { throw probeError("PROBE-OUTPUT-INVALID", "la respuesta no es JSON válido"); }
+}
+
+function sensitiveValue(value, key = "") {
+  if (value && typeof value === "object") return Object.entries(value).some(([name, entry]) => sensitiveValue(entry, name));
+  const text = `${key}=${String(value)}`;
+  return containsSensitiveMaterial(text) || redactUntrustedText(text) !== text;
+}
+
+function summarizePm2env({ pm2 }, { process }, { config }) {
+  const apps = parseOutputJson(pm2.stdout);
+  if (!Array.isArray(apps)) throw probeError("PROBE-OUTPUT-INVALID", "PM2 no devolvió una lista de procesos");
+  const matches = apps.filter((app) => app.name === process || String(app.pm_id) === process);
+  if (matches.length !== 1) throw probeError("PROBE-OUTPUT-INVALID", "el proceso PM2 no existe o su nombre es ambiguo; usa su id");
+  const env = matches[0].pm2_env?.env;
+  if (!env || typeof env !== "object" || Array.isArray(env)) throw probeError("PROBE-OUTPUT-INVALID", "PM2 no devolvió el entorno del proceso");
+  const flags = new Set(Array.isArray(config.flags) ? config.flags : []);
+  const boolean = (value) => [true, 1, "1", "true"].includes(value) ? true : [false, 0, "0", "false"].includes(value) ? false : undefined;
+  const variables = Object.fromEntries(Object.entries(env).map(([name, value]) => {
+    const state = value === "" || value === null || value === undefined ? "unset" : "set";
+    const flag = flags.has(name) ? boolean(value) : undefined;
+    return [name, { state, ...(flag === undefined ? {} : { value: flag }) }];
+  }));
+  return { process, variables };
 }
 
 /** Para las pruebas: el resumen de tráfico con un instante fijo. */

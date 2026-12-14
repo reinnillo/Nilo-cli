@@ -39,6 +39,29 @@ todos los días: si lo deja para más adelante, pasa tal cual a una nota. Explor
    `impact` y `action`.
 6. Cuando tus dimensiones están cubiertas, registra la entrega con `nilo history:record`.
 
+## Sondas con datos permitidos
+
+### Campos HTTP y variables de PM2
+
+El propietario declara en config las rutas JSON permitidas por URL exacta y los flags cuyo booleano puede verse:
+
+```json
+{ "exploration": {
+  "http_fields": { "https://app.example/status": ["ready", "flags.enabled", "workers.0.active"] },
+  "flags": ["FEATURE_ENABLED"]
+} }
+```
+
+`nilo explore:probe --type http --param url=https://app.example/status --param fields=ready,flags.enabled`
+consulta sólo esos campos; las rutas usan puntos e índices numéricos, sin comodines. Un campo no permitido se
+rechaza antes de consultar. El resumen indica campos ausentes y descartados por material sensible. El cuerpo sólo
+deja su huella, nunca un extracto. Sin `fields`, HTTP conserva estado, tipo y tamaño.
+
+`nilo explore:probe --type pm2env --param process=api` consulta PM2 en esta máquina. Por variable da `set` o
+`unset` (vacía o nula); sólo para nombres en `flags` devuelve `value` booleano cuando el original es `true`,
+`false`, `0` o `1` (también sus cadenas). Cualquier otro valor sólo da presencia. Si el nombre del proceso es
+ambiguo, usa su id. Ni el entorno ni un extracto se guardan: sólo el resumen y la huella de la respuesta.
+
 ## Lo que exige cada clase
 
 | Clase | Prueba |

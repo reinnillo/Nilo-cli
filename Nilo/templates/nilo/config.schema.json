@@ -457,7 +457,18 @@
       "description": "La exploración del proyecto (18.0.0): obligatoria tras instalar (init la fija), o sólo propuesta en una instalación anterior.",
       "type": "object",
       "additionalProperties": false,
-      "properties": { "mandatory": { "type": "boolean" } }
+      "properties": {
+        "mandatory": { "type": "boolean" },
+        "http_fields": {
+          "description": "Rutas JSON que http puede devolver, por URL exacta. No autoriza otros campos ni otras URLs.",
+          "type": "object",
+          "additionalProperties": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[\\w-]+(?:\\.[\\w-]+)*$" } }
+        },
+        "flags": {
+          "description": "Variables de PM2 cuyo valor puede mostrarse sólo si es true, false, 0 o 1; las demás sólo dan presencia.",
+          "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 }
+        }
+      }
     },
     "ui": {
       "type": "object",

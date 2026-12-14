@@ -6,8 +6,9 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { createServer } from "node:http";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { resolveProject } from "#core/paths";
+import { harnessPaths, resolveProject } from "#core/paths";
 import { PROBE_TYPE_IDS, listProbes, parseAccessLine, parseNginx, probeCatalog, probeParams, readProbe, runProbe,
   summarizeTrafficAt } from "#knowledge/probes";
 import { REMOTE_SHELL_DENY } from "#autonomy/machine";
@@ -38,6 +39,79 @@ function fakeExecutor(responses) {
   return { executor, calls };
 }
 
+async function explorationConfig(root, exploration) {
+  const file = harnessPaths(root).config;
+  const config = JSON.parse(await readFile(file, "utf8"));
+  await writeFile(file, JSON.stringify({ ...config, exploration: { ...config.exploration, ...exploration } }));
+}
+
+test("http sólo publica las rutas JSON permitidas para esa URL y descarta secretos sin guardar el cuerpo", async (t) => {
+  const root = await fixture(t);
+  const url = "http://localhost:3000/status";
+  await explorationConfig(root, { http_fields: { [url]: ["ready", "nested.count", "credentials", "aws", "items.0.enabled"] } });
+  const body = JSON.stringify({ ready: true, nested: { count: 3 }, credentials: { password: "abcdefghij" },
+    aws: "AKIAABCDEFGHIJKLMNOP", ignored: "valor-no-permitido", items: [{ enabled: false }] });
+  const fake = fakeExecutor({ curl: { code: 0, stdout: `${body}\n200\tapplication/json\t123\t`, stderr: "" } });
+  const probe = await runProbe({ project: root, type: "http", params: { url, fields: "ready,nested.count,credentials,aws,items.0.enabled" }, executor: fake.executor });
+  assert.deepEqual(probe.summary.fields, { ready: true, "nested.count": 3, "items.0.enabled": false });
+  assert.deepEqual(probe.summary.discarded, ["credentials", "aws"]);
+  assert.equal(probe.output_sha256, hash(`## curl\n${body}\n200\tapplication/json\t123\t`));
+  const stored = JSON.stringify(await readProbe(root, probe.id));
+  for (const value of ["abcdefghij", "AKIAABCDEFGHIJKLMNOP", "valor-no-permitido"]) assert.ok(!stored.includes(value));
+  assert.equal(probe.excerpt, null);
+  for (const params of [{ url, fields: "ignored" }, { url: `${url}/other`, fields: "ready" }]) {
+    await assert.rejects(runProbe({ project: root, type: "http", params, executor: fake.executor }), /PROBE-FIELD-NOT-ALLOWED/);
+  }
+  assert.equal(fake.calls.length, 1, "la lista permitida se comprueba antes de ejecutar");
+  assert.ok(!fake.calls[0].includes("/dev/null"));
+  const invalid = await runProbe({ project: root, type: "http", params: { url, fields: "ready" },
+    executor: fakeExecutor({ curl: { code: 0, stdout: "no es JSON\n200\ttext/plain\t10\t", stderr: "" } }).executor });
+  assert.equal(invalid.status, "unavailable");
+});
+
+test("pm2env sólo publica presencia y booleanos de flags declarados del proceso pedido", async (t) => {
+  const root = await fixture(t);
+  await explorationConfig(root, { flags: ["A", "B", "C", "D", "E", "F", "SECRET"] });
+  const stdout = JSON.stringify([{ name: "api", pm_id: 2, pm2_env: { env: { A: "true", B: "false", C: "0", D: "1", E: true, F: false,
+    SECRET: "clave-sin-formato", PASSWORD: "valor-super-secreto", EMPTY: "", OTHER: "1" } } },
+  { name: "otro", pm_id: 3, pm2_env: { env: { AJENA: "otro-secreto" } } }]);
+  const fake = fakeExecutor({ pm2: { code: 0, stdout, stderr: "" } });
+  const probe = await runProbe({ project: root, type: "pm2env", params: { process: "api" }, executor: fake.executor, platform: "linux" });
+  assert.deepEqual(fake.calls, [["pm2", "jlist"]]);
+  assert.deepEqual(probe.summary.variables, {
+    A: { state: "set", value: true }, B: { state: "set", value: false }, C: { state: "set", value: false }, D: { state: "set", value: true },
+    E: { state: "set", value: true }, F: { state: "set", value: false }, SECRET: { state: "set" }, PASSWORD: { state: "set" },
+    EMPTY: { state: "unset" }, OTHER: { state: "set" },
+  });
+  assert.equal(probe.output_sha256, hash(`## pm2\n${stdout}`));
+  assert.equal(probe.excerpt, null);
+  const stored = JSON.stringify(await readProbe(root, probe.id));
+  for (const value of ["clave-sin-formato", "valor-super-secreto", "otro-secreto", "AJENA"]) assert.ok(!stored.includes(value));
+  const missing = await runProbe({ project: root, type: "pm2env", params: { process: "ausente" }, executor: fake.executor, platform: "linux" });
+  assert.equal(missing.status, "unavailable");
+  const windows = fakeExecutor({ "cmd.exe": { code: 0, stdout, stderr: "" } });
+  const byId = await runProbe({ project: root, type: "pm2env", params: { process: "2" }, executor: windows.executor, platform: "win32" });
+  assert.deepEqual(windows.calls, [["cmd.exe", "/d", "/s", "/c", "pm2 jlist"]]);
+  assert.deepEqual(byId.summary.variables, probe.summary.variables);
+});
+
+test("http lee campos contra un servidor real sin persistir otros datos de la respuesta", async (t) => {
+  const root = await fixture(t);
+  const server = createServer((_request, response) => {
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify({ ready: true, private: "secreto-desconocido" }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}/status`;
+  await explorationConfig(root, { http_fields: { [url]: ["ready"] } });
+  const probe = await runProbe({ project: root, type: "http", params: { url, fields: "ready" } });
+  assert.equal(probe.status, "ok");
+  assert.equal(probe.summary.status, 200);
+  assert.deepEqual(probe.summary.fields, { ready: true });
+  assert.ok(!JSON.stringify(await readProbe(root, probe.id)).includes("secreto-desconocido"));
+});
+
 /**
  * El catálogo es cerrado (X1, 18.0.0): el agente elige el tipo y sus parámetros,
  * nunca el comando, y un parámetro viaja como argumento aparte con su patrón.
@@ -45,7 +119,7 @@ function fakeExecutor(responses) {
 test("el catálogo de sondas es cerrado y cada tipo corre su consulta fija, con los parámetros como argumentos aparte", async (t) => {
   const root = await fixture(t);
   assert.deepEqual(PROBE_TYPE_IDS, ["inventory", "repos", "containers", "processes", "ports", "schedules", "proxy", "traffic", "schema", "storage", "compare",
-    "usage", "definitions", "http"]);
+    "usage", "definitions", "http", "pm2env"]);
   assert.deepEqual(probeCatalog().map((entry) => entry.type), PROBE_TYPE_IDS);
   await assert.rejects(runProbe({ project: root, type: "shell", executor: fakeExecutor({}).executor }), /PROBE-TYPE-UNKNOWN/);
   // Un parámetro que no es del tipo, o que no cumple su patrón, no llega a ejecutarse.

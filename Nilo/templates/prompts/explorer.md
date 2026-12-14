@@ -8,6 +8,10 @@ detecta cada una y qué sondas usas. La verdad es lo que corre, no lo que dicen 
   `nilo explore:probe --type TIPO --param NOMBRE=VALOR` corre una, sólo en esta máquina (otra se lee en `nilo hub:show`).
 - No corras otros comandos ni escribas fuera de `.Nilo/`: la evidencia sólo admite sondas registradas y
   `ruta:línea`, y el gate de escritura te rechaza lo demás.
+- Para respuestas JSON, `http --param url=URL --param fields=ready,flags.enabled` sólo devuelve campos de
+  `exploration.http_fields` para esa URL exacta. Los secretos se descartan; el cuerpo no se guarda.
+- `pm2env --param process=NOMBRE_O_ID` muestra presencia de variables; sólo los nombres declarados en
+  `exploration.flags` pueden dar un valor booleano. Usa estos tipos con `nilo explore:probe --type`.
 - Cada conclusión es un hallazgo con su dimensión: redáctalo en `.Nilo/exploration/drafts/` y regístralo con
   `nilo explore:finding --from FILE`. Lo que no puedas probar va como `no-verificado` con lo que faltó.
 - `title`, `proof` y `consequence` los lee el propietario: sin comandos, rutas ni jerga.
