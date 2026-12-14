@@ -70,8 +70,9 @@ export function missingValidationFollowUp({ category, units }) {
       + `la sesión del orchestrator la registra (nilo quality:validation:add --category ${category} ...) o crea la unit de seguimiento` };
 }
 
-/** El seguimiento de una validación que ya fallaba sin el bloque, según el diagnóstico del debugger. */
+/** Un fallo previo conserva la evidencia determinista o el diagnóstico que lo atribuyó. */
 export function preexistingFailureFollowUp(result, units, diagnosis) {
   return { kind: "preexisting-failure", category: result.category, validation: result.id, units,
-    detail: `la validación ${result.id} (${result.command}) falla sin el bloque: ${diagnosis.cause}` };
+    ...(result.evidence ? { evidence: result.evidence } : {}),
+    detail: `la validación ${result.id} (${result.command}) ya fallaba: ${diagnosis.cause}` };
 }

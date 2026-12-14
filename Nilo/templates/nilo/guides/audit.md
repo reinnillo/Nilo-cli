@@ -39,6 +39,14 @@ comando que da el veredicto: no hay recibo ni cierre aparte.
      y no gasta ronda; el bloque se vuelve a auditar cuando el debugger la devuelve (guía `debugging`).
 
 - La aceptación corre en el host, por el carril de la unit.
+- Si falla en el árbol aislado, Nilo repite el comando una vez sobre el candidato y lo ejecuta una vez sobre la
+  base. `acceptance_comparison` registra la atribución por comando: `CAUSADO` (base verde y candidato rojo dos
+  veces) reprueba; `PREEXISTENTE` (base y candidato rojos) abre un seguimiento con las tres ejecuciones y no
+  gasta ronda si nada más falla; `INESTABLE` (el candidato cambia de resultado) deja el bloque `BLOCKED`, sin
+  gastar ronda. `next` pide estabilizar la prueba o su entorno antes de volver a juzgar; no delega otro diagnóstico.
+  El veredicto aclara que el comando puede abarcar más que el write-set: no atribuye pruebas individuales a partir
+  de su texto. Un hallazgo independiente del auditor sigue reprobando. Sin árbol aislado no compara la base y
+  conserva el fallo, indicando la limitación.
 - Una unit `refactor` (una reorganización) corre su aceptación en la base y en el candidato: si no pasa en la base,
   reprueba con `REFACTOR-BASE-RED`, porque no puede probar que conserva el comportamiento.
 - Si una app que el bloque toca tiene contrato de arquitectura, su `check` corre una vez en la aceptación del bloque.

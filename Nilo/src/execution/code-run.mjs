@@ -27,7 +27,7 @@ import { unitFile, unitKey } from "#work/unit-ref";
 import { listFindings, openDirectFindings, resolveVerifiedFinding } from "#governance/findings";
 import { DEBUG_ORIGINS, debugOpening, debugOutcomes, unitStatusForRunState } from "#execution/code-run-status";
 import { VERSION } from "#core/version";
-import { classifyAudit, declaredFailureClass, decisionPolicy, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
+import { classifyAcceptance, classifyAudit, declaredFailureClass, decisionPolicy, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
 import { dependencyDrift } from "#execution/dependency-drift";
 import { delegationCovers } from "#agents/delegation-scope";
 import { CODE_ROLES, isCodeRole } from "#agents/roles";
@@ -610,7 +610,7 @@ export async function tryAcceptance({ project = ".", id, agentId, claimId, deleg
     output_tail: tailOf(command.stderr) || tailOf(command.stdout) || null, duration_ms: command.duration_ms ?? null,
     dependency_drift: command.dependency_drift ?? [],
     note: "no registra la ronda ni certifica: la auditoría vuelve a ejecutar la aceptación. Si entregas sin cambiar nada más, "
-      + "esta ejecución entra en tu entrega como prueba verificada por Nilo" };
+      + "esta ejecución entra en tu entrega como prueba verificada por Nilo. Sin árbol aislado no se compara el fallo con la base" };
 }
 
 /** La huella de lo que la reserva de la unit tiene ahora: la identidad que tendría la entrega. */
@@ -860,6 +860,7 @@ function auditReportOf(round) {
     checks: round.audit.checks,
     failures: round.audit.failures,
     commands: round.audit.commands,
+    ...(round.audit.acceptance_comparison ? { acceptance_comparison: round.audit.acceptance_comparison } : {}),
     // Ausente en documentos 1.1.0: no se inventa una clase para historia anterior.
     ...(round.audit.classification ? { classification: round.audit.classification } : {}),
   };
@@ -1382,7 +1383,7 @@ function isInfrastructureOrBindingFailure(failures, commands) {
  * sustituye la ejecución en las pruebas. `tree` es dónde corre (por defecto la
  * raíz): el árbol aislado de un bloque (S1, 20.1.0).
  */
-async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "acceptance", runCommand, claimId, owner, tree = null }) {
+async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "acceptance", runCommand, claimId, owner, tree = null, against = "candidate" }) {
   const parsed = parseCommand(command);
   const argv = [parsed.executable, ...parsed.args];
   // Antes de probar: si lo instalado no es lo del lockfile, el resultado lo dice (H3, 9.0.0).
@@ -1393,7 +1394,7 @@ async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "a
   const invokedAt = new Date().toISOString();
   try {
     if (typeof runCommand === "function") {
-      result = await runCommand({ root, command, argv, cwd, tree });
+      result = await runCommand({ root, command, argv, cwd, tree, against, label });
     } else {
       // Sin el claim de la unit, el rechazo de la política se propaga tal cual.
       const run = await runUnitLocalOperation({ project: root, workItemId, command, cwd, label, claimId, owner, tree });
@@ -1443,22 +1444,28 @@ async function placeContent(target, bytes) {
 }
 
 /**
- * La aceptación de una reorganización sobre la base (F1, 22.8.0): en el mismo
+ * La aceptación sobre la base (F1, 22.8.0; BA1): en el mismo
  * árbol aislado del bloque, lo que la entrega cambió vuelve a su contenido en la
  * base del candidato, corre `run` y lo de la entrega vuelve a su sitio. Si la
  * base no guarda el contenido de algo que cambió (una instantánea sin git que
  * sólo guarda su hash), no se puede probar sobre ella y se dice.
  */
+/** La primera ruta cambiada cuyo contenido en la base no se guarda (existía, pero sólo con su hash), o null. */
+function unavailableBasePath(root, base, paths) {
+  const scm = scmFor(root);
+  return paths.find((path) => Boolean(base) && scm.contentId(base, path) !== null && scm.blobAt(base, path) === null) ?? null;
+}
+
 async function onBaseContent({ root, tree, base, paths, run }) {
   const scm = scmFor(root);
+  const missing = unavailableBasePath(root, base, paths);
+  if (missing) {
+    throw new Error(`ACCEPTANCE-BASE-UNAVAILABLE: la base ${String(base).slice(0, 12)} no guarda el contenido de ${missing}; la aceptación no se puede comparar sobre ella`);
+  }
   const restored = [];
   for (const path of paths) {
     const existed = Boolean(base) && scm.contentId(base, path) !== null;
-    const bytes = existed ? scm.blobAt(base, path) : null;
-    if (existed && bytes === null) {
-      throw new Error(`REFACTOR-BASE-UNAVAILABLE: la base ${String(base).slice(0, 12)} no guarda el contenido de ${path}; la reorganización no se puede probar sobre ella`);
-    }
-    restored.push({ path, base: bytes });
+    restored.push({ path, base: existed ? scm.blobAt(base, path) : null });
   }
   const saved = [];
   try {
@@ -1547,11 +1554,11 @@ function withFailedCommands(document, judgement, failed, added) {
   const failures = [...judgement.failures, ...added];
   const commands = [...judgement.commands, ...failed];
   const drift = failedCommandDrift(commands);
-  const blocked = drift.length > 0 || isInfrastructureOrBindingFailure(failures, commands);
+  const blocked = drift.length > 0 || judgement.acceptanceComparison?.status === "INESTABLE" || isInfrastructureOrBindingFailure(failures, commands);
   const result = blocked ? "BLOCKED" : "FAIL";
   const classification = classifyAudit({ result, blocked, failures, commands, verification: judgement.verification,
     pendingScopeFailure: false, declared: null,
-    dependencyDrift: drift });
+    dependencyDrift: drift, acceptanceComparison: judgement.acceptanceComparison });
   const recovery = withRemedies(recoveryFor(classification, { round: document.round,
     maxRounds: document.max_rounds, scopeOk: judgement.verification.ok }), drift);
   return { ...judgement, result, blocked, failures, commands, classification, recovery, dependencyDrift: drift };
@@ -1588,12 +1595,13 @@ function hypothesesFrom(document) {
     }
   }
 
-  const exitCodes = rounds.map((round) => round.audit.commands.at(-1)?.exit_code).filter((code) => Number.isInteger(code));
+  // La aceptación del candidato va primero; al final puede estar su base o una validación del proyecto.
+  const exitCodes = rounds.map((round) => round.audit.commands[0]?.exit_code).filter((code) => Number.isInteger(code));
   if (exitCodes.length === rounds.length && new Set(exitCodes).size === 1 && exitCodes[0] !== 0) {
     hypotheses.push({
       statement: `El comando de aceptación terminó siempre con exit code ${exitCodes[0]}: el fallo es estable, no intermitente.`,
       derived_from: derivedFrom,
-      evidence: rounds.map((round) => `round-${round.round}: ${round.audit.commands.at(-1).command} -> ${round.audit.commands.at(-1).exit_code}`),
+      evidence: rounds.map((round) => `round-${round.round}: ${round.audit.commands[0].command} -> ${round.audit.commands[0].exit_code}`),
     });
   }
 
@@ -1654,14 +1662,16 @@ export async function annotatePass({ project, id, recordedAt, annotation }) {
  * del contrato se juzga con la ejecución real de `acceptance.test_command`, sin
  * un auditor que declare lo que observó.
  */
-function acceptanceChecks(unit, command) {
-  const passed = command.exit_code === 0;
+function acceptanceChecks(unit, command, { preexisting = false } = {}) {
+  // Se acepta la entrega, conservando el rojo medido: el fallo previo tiene su seguimiento.
+  const passed = command.exit_code === 0 || preexisting;
   const ran = command.command ?? unit.acceptance.test_command;
   const output = (command.stderr || command.stdout || "").trim().split("\n").slice(-3).join(" | ").slice(0, 400);
   return unit.acceptance.checks.map((check) => ({ check, status: passed ? "PASS" : "FAIL",
     expected: `${ran} termina con exit 0`,
-    observed: `${ran} terminó con exit ${command.exit_code}${output ? `: ${output}` : " y sin salida"}`,
-    evidence: `aceptación ejecutada por Nilo en el host: ${ran}`,
+    observed: `${ran} terminó con exit ${command.exit_code}${output ? `: ${output}` : " y sin salida"}`
+      + (preexisting ? "; PREEXISTENTE: el mismo comando falla también sobre la base" : ""),
+    evidence: preexisting ? "audit.commands: candidato, repetición y base; audit.acceptance_comparison" : `aceptación ejecutada por Nilo en el host: ${ran}`,
     ...(passed ? {} : { constraint: `acceptance.test_command del contrato: ${unit.acceptance.test_command}`,
       recommendation: `corrige lo que hace fallar ${unit.acceptance.test_command} y vuelve a entregar` }) }));
 }
@@ -1699,24 +1709,47 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   let failures = [];
   let commands = [];
   let declaredClass = null;
+  let acceptanceComparison = null;
   // Una reorganización corre su aceptación primero en la base y después en el
   // candidato, en el mismo árbol aislado del bloque (F1, 22.8.0). Sin árbol (la
   // prueba previa del developer) no hay dónde volver a la base sin tocar el proyecto.
   const refactor = unit.intent === "refactor" && Boolean(tree);
   const accept = async () => {
-    const onBase = refactor ? await onBaseContent({ root, tree, base: changes.base, paths: changes.paths,
-      run: () => runAcceptanceCommand({ root, workItemId: id, unit, runCommand, claimId, owner: agentId, tree, label: "acceptance:base" }) }) : null;
-    const candidate = await runAcceptanceCommand({ root, workItemId: id, unit, runCommand, claimId, owner: agentId, tree });
+    const run = (options = {}) => runAcceptanceCommand({ root, workItemId: id, unit, runCommand, claimId, owner: agentId, tree, ...options });
+    const base = () => onBaseContent({ root, tree, base: changes.base, paths: changes.paths,
+      run: () => run({ label: "acceptance:base", against: "base" }) });
+    let onBase = refactor ? await base() : null;
+    const candidate = await run();
+    // Sin el contenido de la base (una instantánea que sólo guarda hashes) no hay con qué comparar: el fallo cuenta
+    // como siempre y se dice. Una reorganización sí lo necesita, y su base ya lo exigió arriba.
+    const missing = candidate.exit_code !== 0 && tree && !onBase ? unavailableBasePath(root, changes.base, changes.paths) : null;
+    if (missing) {
+      acceptanceComparison = { status: "UNAVAILABLE", reason: `la base ${String(changes.base).slice(0, 12)} no guarda el contenido de ${missing}; no se compara el fallo con ella` };
+      return [candidate];
+    }
+    if (candidate.exit_code !== 0 && tree) {
+      const repeated = await run({ label: "acceptance:repeat" });
+      onBase ??= await base();
+      acceptanceComparison = { status: classifyAcceptance(candidate, repeated, onBase), level: "command", base: changes.base,
+        write_paths: scope.write_paths,
+        scope_notice: "se clasifica el comando completo; la aceptación puede abarcar más que el write-set de la unit" };
+      return [candidate, { ...repeated, attempt: 2 }, { ...onBase, against: "base" }];
+    }
+    if (candidate.exit_code !== 0) acceptanceComparison = { status: "UNAVAILABLE", reason: "sin árbol aislado no se compara con la base" };
     // El del candidato va primero: es el que decide la aceptación de siempre.
     return onBase ? [candidate, { ...onBase, against: "base" }] : [candidate];
   };
-  const baseFailures = () => (commands[1]?.against === "base" && commands[1].exit_code !== 0 ? [refactorBaseFailure(commands[1], unit)] : []);
+  const preexisting = () => !refactor && acceptanceComparison?.status === "PREEXISTENTE";
+  const baseFailures = () => {
+    const base = commands.find((command) => command.against === "base");
+    return refactor && base?.exit_code !== undefined && base.exit_code !== 0 ? [refactorBaseFailure(base, unit)] : [];
+  };
   if (!verification.ok) {
     // El diff ya incumple el contrato: el veredicto no depende de la suite.
     failures = scopeFailures(verification, changes, scope, scmFor(root));
   } else if (byAcceptance) {
     commands = await accept();
-    checks = normalizeCheckResults(acceptanceChecks(unit, commands[0]));
+    checks = normalizeCheckResults(acceptanceChecks(unit, commands[0], { preexisting: preexisting() }));
     failures = [...baseFailures(), ...checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => rest)];
   } else {
     assertCheckCoverage(unit.acceptance.checks, declaredChecks);
@@ -1726,7 +1759,7 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
     declaredClass = declaredFailureClass(declaredChecks);
     commands = await accept();
     failures = [...baseFailures(), ...checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => rest)];
-    if (commands[0].exit_code !== 0 && !failures.some((entry) => !entry.check.includes("REFACTOR-BASE-RED"))) failures.push(commandFailure(commands[0], unit));
+    if (commands[0].exit_code !== 0 && !preexisting() && !failures.some((entry) => !entry.check.includes("REFACTOR-BASE-RED"))) failures.push(commandFailure(commands[0], unit));
   }
   // Un hallazgo directo abierto reprueba la entrega hasta que el auditor lo
   // verifica corregido en esta auditoría (U3, 9.0.0): el PASS lo resuelve.
@@ -1741,14 +1774,14 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   }
   const contradicted = contradictedDeclarations(target.entry, unit, commands[0]);
   const followUps = await registeredFollowUps(root, id);
-  const passed = verification.ok && !failures.length && commands[0]?.exit_code === 0;
+  const passed = verification.ok && !failures.length && (commands[0]?.exit_code === 0 || preexisting());
   // Una aceptación que falla con lo instalado distinto del
   // lockfile no dice nada del candidato hasta instalar (H3, 9.0.0).
   const dependencyDrift = failedCommandDrift(commands);
-  const blocked = !passed && (dependencyDrift.length > 0 || isInfrastructureOrBindingFailure(failures, commands));
-  const result = passed ? "PASS" : (blocked ? "BLOCKED" : "FAIL");
+  const blocked = dependencyDrift.length > 0 || (!passed && (acceptanceComparison?.status === "INESTABLE" || isInfrastructureOrBindingFailure(failures, commands)));
+  const result = blocked ? "BLOCKED" : (passed ? "PASS" : "FAIL");
   const classification = classifyAudit({ result, blocked, failures, commands, verification,
-    pendingScopeFailure: !verification.ok, declared: declaredClass, dependencyDrift });
+    pendingScopeFailure: !verification.ok, declared: declaredClass, dependencyDrift, acceptanceComparison });
   // El presupuesto cuenta los FAIL de auditoría (N1, 9.0.0): tras una vuelta del
   // debugger se sigue midiendo con la ronda del run.
   const recovery = withRemedies(recoveryFor(classification, { round: document.round,
@@ -1768,7 +1801,7 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   }
   // La suite del proyecto no es de la unit: corre una vez por bloque (`auditBlock`).
   return { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
-    dependencyDrift, verifiedFindings,
+    dependencyDrift, verifiedFindings, acceptanceComparison,
     // Una reorganización muestra lo que pesaba y pesa (F1, 22.8.0): la evidencia de que redujo.
     ...(unit.intent === "refactor" ? { weight: delivery.weight ?? [] } : {}) };
 }
@@ -1815,10 +1848,10 @@ export async function passBlockers(root, item, resolving = []) {
  */
 export async function recordJudgement({ project, id, agentId, claimId, delegationId, model, judgement, block = null, role = "auditor", sessionId = null }) {
   const { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
-    dependencyDrift = [], verifiedFindings = [], weight = null, architecture = null } = judgement;
+    dependencyDrift = [], verifiedFindings = [], weight = null, architecture = null, acceptanceComparison = null } = judgement;
   // En un bloque que no pasó entero, un PASS espera a sus hermanas sin moverse de
   // AUDITING: la siguiente auditoría del bloque lo vuelve a juzgar (#84).
-  const held = Boolean(block?.hold) && result === "PASS";
+  const held = Boolean(block?.hold) && (result === "PASS" || classification?.class === "INESTABLE");
   // Lo que `history` exigirá para cerrar la unit se comprueba antes de mover el
   // run: un PASS que no puede llevarla a DONE no se escribe a medias.
   if (result === "PASS" && !held) {
@@ -1862,6 +1895,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
       scope_verification: verification,
       classification,
       recovery,
+      ...(acceptanceComparison ? { acceptance_comparison: acceptanceComparison } : {}),
       ...(dependencyDrift.length ? { dependency_drift: dependencyDrift } : {}),
       ...(weight ? { weight } : {}),
       // Lo que encogió el registro de lo existente de su arquitectura (A4, 22.8.0).

@@ -159,6 +159,13 @@ test("una reorganización roja en la base no puede probar que conserva nada: REF
   assert.match(failure.recommendation, /unit change previa/);
 });
 
+test("BA1: una reorganización roja en ambos sigue reprobando aunque el comando sea PREEXISTENTE", async (t) => {
+  const { result, audit } = await reorganizacion(t, { baseRota: true, candidatoRoto: true });
+  assert.equal(result.verdict, "FAIL");
+  assert.equal(audit.acceptance_comparison.status, "PREEXISTENTE");
+  assert.ok(audit.failures.some((entry) => /REFACTOR-BASE-RED/.test(entry.check)));
+});
+
 test("una unit change sigue corriendo su aceptación sólo sobre el candidato (F1)", async (t) => {
   const { root, block, sessionId } = await bloque(t, "medium");
   const result = await acceptBlock({ project: root, block, sessionId, runCommand: ejecuta() });

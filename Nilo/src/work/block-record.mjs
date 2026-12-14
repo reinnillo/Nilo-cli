@@ -67,7 +67,7 @@ export function pendingDiagnosis(record) {
 /** ¿Espera el bloque el diagnóstico del debugger? Su última entrada es una auditoría BLOCKED por la suite. */
 export function awaitingDiagnosis(record) {
   const last = lastJudging(record);
-  return last?.kind === "audit" && last.verdict === "BLOCKED" ? last : null;
+  return last?.kind === "audit" && last.verdict === "BLOCKED" && last.blocked_by !== "instability" ? last : null;
 }
 
 /**

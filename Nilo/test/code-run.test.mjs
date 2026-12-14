@@ -306,9 +306,9 @@ test("#43: si el evento del developer no se puede escribir, el run no avanza", a
 
 function ejecutorFalso({ exitCode = 0, stdout = "ok", stderr = "", enforcement = null } = {}) {
   const calls = [];
-  const run = async ({ root, command, argv }) => {
+  const run = async ({ root, command, argv, against }) => {
     calls.push({ root, command, argv });
-    return { exit_code: exitCode, stdout, stderr, started_at: new Date(Date.now() - 5).toISOString(),
+    return { exit_code: against === "base" ? 0 : exitCode, stdout, stderr, started_at: new Date(Date.now() - 5).toISOString(),
       finished_at: new Date().toISOString(), enforcement };
   };
   run.calls = calls;
@@ -708,7 +708,7 @@ test("infraestructura o binding bloquean la unit sin consumir el reintento", asy
   assert.equal(blocked.rounds.length, 1);
   assert.equal(blocked.rounds[0].audit.result, "BLOCKED");
   assert.match(blocked.transitions.at(-1).reason, /bloqueo sin reintento/);
-  assert.equal(runner.calls.length, 1);
+  assert.equal(runner.calls.length, 3, "candidato, repetición y base, sin reintentos adicionales");
 });
 
 test("un fallo de aserción que menciona read-only sigue siendo del candidato", async (t) => {
@@ -732,7 +732,7 @@ test("una falla funcional que menciona network conserva el reintento", async (t)
   assert.equal(failed.state, "DEVELOPING");
   assert.equal(failed.round, 2);
   assert.equal(failed.rounds[0].audit.result, "FAIL");
-  assert.equal(runner.calls.length, 1);
+  assert.equal(runner.calls.length, 3, "candidato, repetición y base, sin reintentos adicionales");
 });
 
 test("el log estructurado registra cada transicion y nunca lleva secretos", async (t) => {
@@ -1840,7 +1840,7 @@ test("la politica cubre cada clase y nunca reintenta lo que el developer no pued
   // Con presupuesto: sólo el fallo local y la desviacion dentro del write-set reintentan.
   assert.deepEqual(FAILURE_CLASSES.filter((clase) => de(clase).action === "retry"), ["LOCAL_IMPLEMENTATION", "SPEC_MISMATCH"]);
   // Sin presupuesto ninguna clase reintenta, y las locales pasan al debugger.
-  for (const clase of FAILURE_CLASSES) assert.equal(de(clase, { round: 2 }).action, "escalate", clase);
+  for (const clase of FAILURE_CLASSES) assert.equal(de(clase, { round: 2 }).action, clase === "INESTABLE" ? "hold" : "escalate", clase);
   assert.equal(de("LOCAL_IMPLEMENTATION", { round: 2 }).route, "debugger");
   assert.equal(de("SPEC_MISMATCH", { round: 2 }).route, "debugger");
   // Una desviacion cuya correccion ya no cabe en el write-set se decide, no se reintenta.
@@ -2210,6 +2210,7 @@ test("code:run:try corre la aceptación como la auditoría sin registrar ronda n
     runCommand: ejecutorFalso({ exitCode: 1, stderr: "AssertionError: normalizar devolvió undefined" }) });
   assert.equal(rojo.exit_code, 1);
   assert.match(rojo.output_tail, /normalizar devolvió undefined/);
+  assert.match(rojo.note, /Sin árbol aislado no se compara el fallo con la base/);
 
   // Sólo el developer de la ronda: ni otro agente ni otro rol.
   await assert.rejects(tryAcceptance({ project: data.root, id, agentId: "intruso", ...actor }), /CODE-RUN-ACTOR-CLAIM-MISMATCH/);

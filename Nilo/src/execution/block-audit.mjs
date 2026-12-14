@@ -300,6 +300,13 @@ async function judgeBlock({ root, state, runs, judge, checksOf, runCommand, tree
   const plan = await auditValidationPlan(root, await readHarnessConfig(root), units.map((unit) => runs.get(unit).item),
     { paths: units.flatMap((unit) => deliveredPaths(runs.get(unit).run)) });
   const followUps = plan.missing.map(missingValidationFollowUp);
+  for (const { unit, judgement } of judged) {
+    if (judgement.acceptanceComparison?.status !== "PREEXISTENTE" || runs.get(unit).run.unit.intent === "refactor") continue;
+    followUps.push(preexistingFailureFollowUp({ id: `acceptance:${unit}`, category: "acceptance",
+      command: runs.get(unit).run.unit.acceptance.test_command,
+      evidence: { ...judgement.acceptanceComparison, commands: judgement.commands } }, [unit],
+    { cause: "Nilo ejecutó el comando dos veces en el candidato y una en la base: las tres fallaron" }));
+  }
   let suite = [];
   if (judged.every((entry) => entry.judgement.result === "PASS") && plan.validations.length) {
     suite = await runAuditSuite({ root, unitId: units[0], validations: plan.validations, runCommand, claimId, owner: agentId, tree });
@@ -345,8 +352,10 @@ async function recordBlock({ root, state, runs, judge, judged, suite, followUps,
     const rejected = commits.get(entry.unit)?.rejected;
     if (rejected) entry.judgement = withCommitRejection(runs.get(entry.unit).run, entry.judgement, rejected);
   }
-  const culprits = judged.filter((entry) => entry.judgement.result !== "PASS").map((entry) => entry.unit);
-  const verdict = culprits.length ? "FAIL" : "PASS";
+  const culprits = judged.filter((entry) => entry.judgement.result === "FAIL" || (entry.judgement.result === "BLOCKED"
+    && entry.judgement.classification?.class !== "INESTABLE")).map((entry) => entry.unit);
+  const unstable = judged.some((entry) => entry.judgement.classification?.class === "INESTABLE");
+  const verdict = culprits.length ? "FAIL" : unstable ? "BLOCKED" : "PASS";
   const held = (unit) => !passed || Boolean(commits.get(unit)?.behind);
   const recorded = [];
   for (const { unit, judgement } of judged) {
@@ -357,7 +366,8 @@ async function recordBlock({ root, state, runs, judge, judged, suite, followUps,
       annotation: { unit_commit: { sha: commit.sha, paths: commit.paths, ...(commit.commits ? { commits: commit.commits } : {}) } } });
     recorded.push({ unit, result: judgement.result, state: document.state, round: document.round, max_rounds: document.max_rounds,
       ...(judgement.classification ? { class: judgement.classification.class, route: judgement.recovery?.route ?? null } : {}),
-      ...(judgement.result === "PASS" && held(unit) ? { held: true } : {}),
+      ...(held(unit) && (judgement.result === "PASS" || judgement.classification?.class === "INESTABLE") ? { held: true } : {}),
+      ...(judgement.acceptanceComparison ? { acceptance_comparison: judgement.acceptanceComparison } : {}),
       findings: judgement.failures.map((failure) => findingOf(unit, failure)) });
   }
   const at = new Date().toISOString();
@@ -375,6 +385,7 @@ async function recordBlock({ root, state, runs, judge, judged, suite, followUps,
     ? await notesToCheck(root, { paths: committedPaths, units: units.map((unit) => ({ id: unit, goal: runs.get(unit).item.goal })) })
     : { notes: [] };
   const recordPath = await appendBlockEntry(root, state.block, { kind: "audit", at, auditor: agentId, model, verdict, culprits, ...(deploy ? { deploy } : {}),
+    ...(unstable ? { blocked_by: "instability" } : {}),
     ...(judge.role === "orchestrator" ? { judged_by: "acceptance", session_id: judge.sessionId } : {}),
     ...(memoryStale.length ? { memory_stale: memoryStale } : {}),
     ...(notesStale.length ? { notes_stale: notesStale } : {}),
@@ -389,6 +400,7 @@ async function recordBlock({ root, state, runs, judge, judged, suite, followUps,
   // el PASS cada unit llegó a DONE y `history` ya soltó su claim.
   if (verdict !== "PASS") await releaseBlockClaim({ project: root, block: state.block, claimId, owner: agentId, via: judge.role === "orchestrator" ? "code:block:accept" : "code:block:audit" });
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict, culprits, units: recorded,
+    ...(unstable ? { blocked_by: "instability" } : {}),
     findings: recorded.flatMap((entry) => entry.findings), suite: suiteSummary(suite), follow_ups: opened, ...(deploy ? { deploy } : {}),
     ...(omitted.length ? { validations_skipped: omitted } : {}),
     ...(memoryStale.length ? { memory_stale: memoryStale } : {}),

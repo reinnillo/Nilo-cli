@@ -45,7 +45,8 @@ export function gitIn(root, args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-export const ejecuta = ({ exitCode = 0, stderr = "" } = {}) => async () => ({ exit_code: exitCode, stdout: exitCode ? "" : "ok", stderr,
+// Este doble representa una regresión del candidato; las pruebas de fallos previos aportan su propio runner.
+export const ejecuta = ({ exitCode = 0, stderr = "" } = {}) => async ({ against } = {}) => ({ exit_code: against === "base" ? 0 : exitCode, stdout: exitCode ? "" : "ok", stderr,
   started_at: new Date().toISOString(), finished_at: new Date().toISOString(), enforcement: null });
 
 /** Unit L5 que corrige una vulnerabilidad: tras el PASS del auditor espera el retest del hack. */

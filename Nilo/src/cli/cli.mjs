@@ -857,6 +857,9 @@ Uso:
     cada unit y las validaciones del proyecto, por el mismo camino que code:block:audit: cada check lo juzga la
     ejecución real de acceptance.test_command, sin auditor. Un FAIL devuelve la unit a su developer con la salida;
     con todas en PASS, Nilo commitea, cierra y despliega igual. Con una unit de riesgo alto: BLOCK-NEEDS-AUDITOR.
+    Una aceptación roja se repite una vez en el candidato y se compara con la base en el árbol aislado:
+    CAUSADO reprueba; PREEXISTENTE abre seguimiento sin gastar ronda si nada más falla; INESTABLE deja el
+    bloque BLOCKED para estabilizar la prueba o su entorno, con las tres ejecuciones como evidencia.
   nilo code:block:audit --block INITIATIVE/B-000 --agent-id ID --claim-id ID --delegation-id ID [--model ID] [--check-results PATH] [--wait]
     Corre desacoplado como code:block:accept: devuelve un run_id y el claim del bloque es del run hasta que se
     cierra (SubagentStop no lo suelta mientras late). El veredicto se lee con code:block:status.

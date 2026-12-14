@@ -24,6 +24,7 @@ export const FAILURE_TAXONOMY_VERSION = "1.0.0";
 
 export const FAILURE_CLASSES = Object.freeze([
   "INFRASTRUCTURE",
+  "INESTABLE",
   "LOCAL_IMPLEMENTATION",
   "CROSS_MODULE_REGRESSION",
   "SPEC_MISMATCH",
@@ -44,7 +45,13 @@ export const DECLARABLE_FAILURE_CLASSES = Object.freeze([
   "ARCHITECTURAL_CONFLICT",
 ]);
 
-const DERIVED_ONLY = Object.freeze(["INFRASTRUCTURE"]);
+const DERIVED_ONLY = Object.freeze(["INFRASTRUCTURE", "INESTABLE"]);
+
+/** Se comparan resultados del comando, nunca texto libre ni códigos de error entre sí. */
+export function classifyAcceptance(candidate, repeated, base) {
+  if ((candidate.exit_code === 0) !== (repeated.exit_code === 0)) return "INESTABLE";
+  return base.exit_code === 0 ? "CAUSADO" : "PREEXISTENTE";
+}
 
 /**
  * Clase que declara el auditor en los checks reprobados. Devuelve null si no
@@ -89,13 +96,18 @@ export function declaredFailureClass(checkResults) {
  * reintento que el ciclo ofrece. Que un fallo se repita no cambia su clase (N1,
  * 9.0.0): lo que acota los intentos es el presupuesto de rondas.
  */
-export function classifyAudit({ result, blocked, failures, commands, verification, pendingScopeFailure, declared = null, dependencyDrift = [] }) {
+export function classifyAudit({ result, blocked, failures, commands, verification, pendingScopeFailure, declared = null, dependencyDrift = [], acceptanceComparison = null }) {
   if (result === "PASS") return null;
   const base = { schema_version: FAILURE_TAXONOMY_VERSION, declared };
   if (blocked && dependencyDrift.length) {
     return { ...base, class: "INFRASTRUCTURE", origin: "derived",
       basis: `${dependencyDrift.map((entry) => entry.detail).join("; ")}; el candidato no se puede juzgar hasta instalar`,
       evidence_refs: dependencyDrift.map((_, index) => `audit.dependency_drift[${index}]`) };
+  }
+  if (acceptanceComparison?.status === "INESTABLE") {
+    return { ...base, class: "INESTABLE", origin: "derived",
+      basis: "el mismo comando dio resultados distintos en dos ejecuciones del candidato; no se atribuye a la unit",
+      evidence_refs: ["audit.acceptance_comparison", ...commands.map((_, index) => `audit.commands[${index}]`)] };
   }
   if (blocked) {
     const refs = [...commands.map((_, index) => `audit.commands[${index}]`), ...failures.map((_, index) => `audit.failures[${index}]`)];
@@ -162,6 +174,9 @@ export function recoveryFor(classification, { round, maxRounds, scopeOk = true }
   const retry = { ...base, action: "retry", route: "developer", actor: "developer", gate: null, consumes_round: true };
   const debuggerRoute = (reason) => ({ ...base, action: "escalate", route: "debugger", actor: "debugger", gate: null, consumes_round: false, reason });
   switch (classification.class) {
+    case "INESTABLE":
+      return { ...base, action: "hold", route: "stabilization", actor: "orchestrator", gate: null, consumes_round: false,
+        reason: "estabiliza la prueba o su entorno antes de volver a juzgar el bloque; repetir hasta verde ocultaría la inestabilidad" };
     case "LOCAL_IMPLEMENTATION":
       return budget ? { ...retry, reason: "corrección local dentro del write-set y con presupuesto" }
         : debuggerRoute("el presupuesto de rondas se agotó con un fallo local");

@@ -65,6 +65,8 @@ export async function blockAuditState(root, ref) {
   const run = await liveBlockRun(root, block.ref);
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: block.ref, title: block.title, units,
     awaiting: of("awaiting"), working, ready, closer,
+    ...(complete && record.entries.at(-1)?.blocked_by === "instability" ? { instability: record.entries.at(-1).units
+      .filter((entry) => entry.class === "INESTABLE") } : {}),
     ...(run ? { run: { run_id: run.run_id, kind: run.kind, started_at: run.started_at, heartbeat_at: run.heartbeat_at } } : {}),
     ...(blocked ? { suite_failures: blocked.suite.filter((entry) => entry.exit_code !== 0).map(({ id, category, command, exit_code }) => ({ id, category, command, exit_code })) } : {}),
     ...(drift.length ? { dependency_drift: drift } : {}) };

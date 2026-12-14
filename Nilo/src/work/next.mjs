@@ -236,6 +236,14 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
         + "relanzarla devolvería el mismo run. Con --wait el comando espera hasta 9 minutos; si sigue corriendo, vuelve a pedirlo" };
   }
   const live = claim && !claim.expired;
+  if (state.instability?.length) {
+    return { do: `Estabilizar la aceptación del bloque ${state.block} antes de volver a juzgarlo`,
+      command: `nilo code:block:show --block ${state.block}`,
+      why: `INESTABLE: ${state.instability.map((entry) => entry.unit).join(", ")} dio resultados distintos al repetir el candidato. `
+        + "El run de cada unit conserva candidato, repetición y base; ninguna de esas units gastó ronda. Corrige la prueba o su entorno y "
+        + `vuelve a ejecutar nilo code:block:${state.closer === "acceptance" ? "accept" : "audit"} --block ${state.block}; `
+        + "no necesita un debugger que vuelva a atribuir un fallo ya clasificado" };
+  }
   // Sin units de riesgo alto el bloque lo cierra su aceptación con la sesión (A1, 20.0.0): no se lanza auditor.
   if (state.closer === "acceptance") {
     if (live && claim.role !== "orchestrator") {
