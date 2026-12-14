@@ -176,11 +176,13 @@ Uso:
     Apaga la inspeccion diaria del proyecto: wake no la lanza y la sesion de inspeccion en curso termina en el
     siguiente latido de su supervisor. Los hallazgos y la initiative de mantenimiento ya creados se quedan. Se niega
     en una sesion desatendida.
-  nilo autonomy:on --initiatives ID[,ID...] [--project PATH]
+  nilo autonomy:on --initiatives ID[,ID...] [--dry-run] [--project PATH]
     Autoriza las initiatives indicadas, en ese orden, para la sesion desatendida: trabaja la primera con algo ejecutable
     y pasa a la siguiente solo mientras una espera al propietario. Al terminar la lista se apaga sola; sin final de
     hora, puede gastar el cupo disponible (el tope por sesion, la pausa por cupo y autonomy:off la frenan). Rechaza
-    --daily, --zone y las fechas (AUTONOMY-SCHEDULE-RETIRED). Se niega en una sesion desatendida.
+    --daily, --zone y las fechas (AUTONOMY-SCHEDULE-RETIRED). Se niega en una sesion desatendida. La respuesta trae
+    preview: las units del primer lote (con el tope de lo desatendido), su rol, modelo y esfuerzo, y los tokens medios
+    por unit terminada de ese rol (o sin datos); con --dry-run da solo eso, sin encender nada.
   nilo autonomy:takeover --session-id ID [--project PATH]
     El relevo: sigues tu con lo que hacia la sesion desatendida. Su supervisor la termina en el siguiente latido, lo que
     dejo a medias (claims de sus subagentes, delegaciones abiertas) se suelta para que tu sesion lo retome, sus
@@ -1663,7 +1665,7 @@ export async function runCli(args) {
     printJson(await setInspection({ project: options.project, enabled: command === "autonomy:inspect:on" })); return;
   }
   if (command === "autonomy:status") { printJson(await autonomyStatus()); return; }
-  if (command === "autonomy:on") { printJson(await activateAutonomy({ project: options.project, initiatives: options.initiatives, positionals: options.positionals ?? [], daily: options.daily ?? null, zone: options.zone })); return; }
+  if (command === "autonomy:on") { printJson(await activateAutonomy({ project: options.project, initiatives: options.initiatives, positionals: options.positionals ?? [], daily: options.daily ?? null, zone: options.zone, dryRun: options.dryRun === true })); return; }
   if (command === "autonomy:takeover") { printJson(await takeoverUnattended({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "autonomy:off") { printJson(await deactivateAutonomy({ project: options.project })); return; }
   if (command === "initiative:priority") { printJson(await setInitiativePriority({ project: options.project, initiativeId: options.initiativeId, priority: options.priority })); return; }

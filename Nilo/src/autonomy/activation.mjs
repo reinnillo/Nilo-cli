@@ -59,7 +59,7 @@ export async function unattendedAuthority(root, { env = process.env, session = n
   return { motive: "work", active: autonomy.active, scope: autonomy.active ? autonomy.initiatives : [], why: autonomy.why };
 }
 
-export async function activateAutonomy({ project = ".", initiatives, daily, zone, positionals = [], env = process.env, now = new Date() } = {}) {
+export async function activateAutonomy({ project = ".", initiatives, daily, zone, positionals = [], env = process.env, now = new Date(), dryRun = false } = {}) {
   assertAttended(env, "activar la autonomía");
   if (daily || zone !== undefined || positionals.length) throw new Error("AUTONOMY-SCHEDULE-RETIRED: usa nilo autonomy:on --initiatives ID[,ID…]");
   const ids = Array.isArray(initiatives) ? initiatives : typeof initiatives === "string" ? initiatives.split(",") : [];
@@ -74,16 +74,21 @@ export async function activateAutonomy({ project = ".", initiatives, daily, zone
   for (const id of ids) if (!locations.some((entry) => entry.initiative_id === id && isOpenStatus(entry.item.status))) {
     throw new Error(`AUTONOMY-INITIATIVE-NOT-OPEN: ${id} no es una initiative viva con trabajo abierto`);
   }
+  // Lo que lanzará el primer despertar (CO3, 1.5.0), antes de encenderlo; con --dry-run, sólo eso.
+  const { provider } = parseAccount(registered.account);
+  const { autonomyPreview } = await import("#autonomy/preview");
+  const preview = await autonomyPreview(root, { initiatives: ids, provider });
+  const budget = await declaredBudget(root, provider);
+  const budgetAdvice = budget ? { budget } : { recommendation: `declara un presupuesto de consumo para que el automático deje de lanzar antes de agotar la cuenta: agent_runtime.budget.${provider}.tokens_per_window en .Nilo/config.json (corta al 70 % de una ventana de 5 h)` };
+  if (dryRun) return { status: "dry-run", initiatives: ids, preview, ...budgetAdvice, why: "no se encendió nada: es lo que lanzaría el primer despertar ahora" };
   return withLock(machinePaths(env).locks, "autonomy", async () => {
     const data = await registry(env);
     const entry = { root, active: true, initiatives: ids, set_by: "owner", set_at: now.toISOString() };
     data.projects = [...data.projects.filter((item) => !sameRoot(item.root, root)), entry];
     await writeJsonAtomic(machinePaths(env).autonomy, data);
     // Sin presupuesto, el automático sólo frena al agotar la cuenta (CO2, 1.5.0): se recomienda declararlo.
-    const { provider } = parseAccount(registered.account);
-    const budget = await declaredBudget(root, provider);
-    return { status: "active", autonomy: entry, why: "La autonomía trabaja la lista en orden hasta terminarla o apagarse; puede gastar el cupo disponible. Cada sesión tiene un límite de tiempo.",
-      ...(budget ? { budget } : { recommendation: `declara un presupuesto de consumo para que el automático deje de lanzar antes de agotar la cuenta: agent_runtime.budget.${provider}.tokens_per_window en .Nilo/config.json (corta al 70 % de una ventana de 5 h)` }) };
+    return { status: "active", autonomy: entry, preview, why: "La autonomía trabaja la lista en orden hasta terminarla o apagarse; puede gastar el cupo disponible. Cada sesión tiene un límite de tiempo.",
+      ...budgetAdvice };
   });
 }
 

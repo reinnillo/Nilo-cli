@@ -998,7 +998,8 @@ export async function applyNextEffects(project, effects, { unattended = false } 
   if (effects.notesImport && !unattended) await acknowledgeImportReview(root);
 }
 
-async function decideNext({ project = ".", contextTokens, contextLimit, sessionId, transcriptPath, writePath, agentId = null, maintenanceNow = Date.now(), scope = null } = {}, effects) {
+async function decideNext({ project = ".", contextTokens, contextLimit, sessionId, transcriptPath, writePath, agentId = null, maintenanceNow = Date.now(), scope = null,
+  unattended = Boolean(process.env[UNATTENDED_ENV]) } = {}, effects) {
   const root = await resolveProject(project);
   if (scope === null && process.env[UNATTENDED_ENV]) scope = (await unattendedAuthority(root))?.scope ?? [];
   // Quien pasa tokens explícitos los mide él; si no, la medida sale de los datos
@@ -1141,7 +1142,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
 
   // El tope de subagentes Opus (A3, 20.1.0) se mide una vez y sólo si algún paso delega a uno.
   let measuredCapacity = null;
-  const capacity = async () => (measuredCapacity ??= await admissionCapacity(root));
+  const capacity = async () => (measuredCapacity ??= await admissionCapacity(root, Date.now(), { unattended }));
   /** El paso de una unit y lo que hace falta para describirla. */
   const plan = async (item) => {
     const run = await readCodeRun(root, item.id).catch(() => null);
@@ -1176,7 +1177,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   const head = candidates[0] ?? startable.find(inFocus) ?? startable[0] ?? null;
   const launch = head ? await launchPayload(root, { initiative: initiativeOf.get(head.id) ?? (await getWorkItem(root, head.id)).initiative_id,
     items, order, initiativeOf, claims, holds, phases, outside: outsideWrites, external, agents, capacity, reservations: await reservations(),
-    unattended: Boolean(process.env[UNATTENDED_ENV]) }) : null;
+    unattended }) : null;
   // El paso del orchestrator (S1, 9.0.0): el primero sin `actor` de las candidatas.
   // Lo que el lote deja esperando no da paso (su claim fallaría), y lo que está
   // con un subagente sólo es el paso si no queda nada del orchestrator: entonces
