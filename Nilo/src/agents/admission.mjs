@@ -21,7 +21,10 @@ import { PROVIDER_IDS, modelClass } from "#agents/roles";
  * de la cuenta y cada una esperó al resto.
  *
  * Lo que cuenta:
- * - los subagentes de clase pesada vivos por proveedor (Opus en Claude). Un
+ * - todos los subagentes vivos por proveedor, de cualquier clase (CO1, 1.5.0):
+ *   el supuesto «el coste lo ponen los modelos pesados» dejó de valer cuando un
+ *   perfil pone roles en Sonnet, y seis Sonnet a la vez agotan la cuenta igual;
+ * - dentro de ellos, los de clase pesada (Opus en Claude), con su sub-tope. Un
  *   modelo sin clase (`unknown`, L1) cuenta como pesado: sin saberlo, se cuida
  *   la cuenta. Los vivos son los `DISPATCHED` con su claim vigente y los
  *   `PREPARED` cuya preparación no venció;
@@ -30,14 +33,19 @@ import { PROVIDER_IDS, modelClass } from "#agents/roles";
  * - los procesos de CLI que Nilo arranca en la máquina, que no pasan de lo que
  *   ésta expone (`os.availableParallelism()`), con margen.
  *
- * Los límites son `agent_runtime.limits` (`<proveedor>.heavy`, 4 por defecto;
- * `<proveedor>.external_runs`, 2 por defecto; 0 desactiva el límite). Hasta
+ * Los límites son `agent_runtime.limits` (`<proveedor>.subagents`, 4 por
+ * defecto; `<proveedor>.heavy`, 4; `<proveedor>.external_runs`, 2; y
+ * `unattended_batch`, las units que una sesión desatendida lanza a la vez, 2;
+ * 0 desactiva cada límite). Hasta
  * 22.4.x eran un solo `max_parallel_opus`; `upgrade` lo lleva a
  * `limits.claude.heavy` y deja de leerse. Lo que no se puede leer deja los
  * límites seguros (los de por defecto) y lo dice.
  */
 
-export const DEFAULT_LIMITS = Object.freeze({ heavy: 4, external_runs: 2 });
+export const DEFAULT_LIMITS = Object.freeze({ subagents: 4, heavy: 4, external_runs: 2 });
+/** Las units que una sesión desatendida lanza a la vez (CO1, 1.5.0); 0, sin tope. */
+export const DEFAULT_UNATTENDED_BATCH = 2;
+const PROVIDER_LIMIT_KEYS = Object.keys(DEFAULT_LIMITS);
 
 /** ¿Es `model` de clase pesada en `provider`? */
 export function heavyModel(provider, model) {
@@ -56,17 +64,24 @@ export function preparationLive(delegation, at = Date.now()) {
   return delegation.status === "PREPARED" && Date.parse(delegation.prepared_at) + DEFAULT_CLAIM_TTL_SECONDS * 1000 > at;
 }
 
+const countLimit = (value) => Number.isInteger(value) && value >= 0;
+
 /** Los problemas de `agent_runtime.limits` (vacío si es válido). */
 export function limitsProblems(limits) {
   if (limits === undefined) return [];
-  if (!limits || typeof limits !== "object" || Array.isArray(limits)) return ["limits es { <proveedor>: { heavy?, external_runs? } }"];
+  const shape = `limits es { unattended_batch?, <proveedor>: { ${PROVIDER_LIMIT_KEYS.map((key) => `${key}?`).join(", ")} } }`;
+  if (!limits || typeof limits !== "object" || Array.isArray(limits)) return [shape];
   const problems = [];
   for (const [provider, entry] of Object.entries(limits)) {
+    if (provider === "unattended_batch") {
+      if (!countLimit(entry)) problems.push("limits.unattended_batch es un entero mayor o igual que 0 (0 desactiva el tope)");
+      continue;
+    }
     if (!PROVIDER_IDS.includes(provider) && provider !== "gemini") { problems.push(`limits.${provider}: no es un proveedor`); continue; }
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) { problems.push(`limits.${provider} es { heavy?, external_runs? }`); continue; }
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) { problems.push(`limits.${provider} es { ${PROVIDER_LIMIT_KEYS.map((key) => `${key}?`).join(", ")} }`); continue; }
     for (const [key, value] of Object.entries(entry)) {
-      if (!Object.hasOwn(DEFAULT_LIMITS, key)) problems.push(`limits.${provider}.${key}: sólo heavy y external_runs`);
-      else if (!(Number.isInteger(value) && value >= 0)) problems.push(`limits.${provider}.${key} es un entero mayor o igual que 0 (0 desactiva el límite)`);
+      if (!Object.hasOwn(DEFAULT_LIMITS, key)) problems.push(`limits.${provider}.${key}: sólo ${PROVIDER_LIMIT_KEYS.join(", ")}`);
+      else if (!countLimit(value)) problems.push(`limits.${provider}.${key} es un entero mayor o igual que 0 (0 desactiva el límite)`);
     }
   }
   return problems;
@@ -78,7 +93,8 @@ async function projectLimits(root) {
   const limits = config?.agent_runtime?.limits;
   const problems = config ? limitsProblems(limits) : ["no se pudo leer .Nilo/config.json"];
   const of = (provider, key) => (!problems.length && Number.isInteger(limits?.[provider]?.[key]) ? limits[provider][key] : DEFAULT_LIMITS[key]);
-  return { of, ...(problems.length ? { fallback: `límites seguros por defecto: ${problems.join("; ")}` } : {}) };
+  const unattendedBatch = !problems.length && countLimit(limits?.unattended_batch) ? limits.unattended_batch : DEFAULT_UNATTENDED_BATCH;
+  return { of, unattendedBatch, ...(problems.length ? { fallback: `límites seguros por defecto: ${problems.join("; ")}` } : {}) };
 }
 
 /** Cuántos procesos de CLI deja correr la máquina a la vez: la mitad de lo que expone, al menos uno. */
@@ -94,16 +110,18 @@ export async function admissionCapacity(root, at = Date.now(), { parallelism = a
   const limits = await projectLimits(root);
   const holders = new Set((await readLiveClaims(root, at)).map((claim) => claim.owner));
   const heavyLive = new Map(PROVIDER_IDS.map((provider) => [provider, new Map()]));
+  const allLive = new Map(PROVIDER_IDS.map((provider) => [provider, new Map()]));
   for (const delegation of await listDelegations(root, { includeArchived: false })) {
     if (delegation.executor?.surface === "external-cli") continue;
     const dispatched = delegation.status === "DISPATCHED" && holders.has(delegation.agent_id);
     if (!dispatched && !preparationLive(delegation, at)) continue;
     const provider = delegation.role_profile?.provider ?? "claude";
-    if (!heavyLive.has(provider) || !countsHeavy(provider, delegation.model)) continue;
-    const live = heavyLive.get(provider);
-    if (live.get(delegation.agent_id)?.status === "DISPATCHED") continue;
-    live.set(delegation.agent_id, { agent_id: delegation.agent_id, role: delegation.to_role, target: delegation.block ?? delegation.work_item_id,
-      status: delegation.status, ...(modelClass(provider, delegation.model) === "unknown" ? { unknown_model: true } : {}) });
+    if (!heavyLive.has(provider)) continue;
+    const entry = { agent_id: delegation.agent_id, role: delegation.to_role, target: delegation.block ?? delegation.work_item_id,
+      status: delegation.status, ...(modelClass(provider, delegation.model) === "unknown" ? { unknown_model: true } : {}) };
+    // Un mismo agente cuenta una vez: su delegación despachada pesa más que una preparación.
+    const buckets = [allLive.get(provider), ...(countsHeavy(provider, delegation.model) ? [heavyLive.get(provider)] : [])];
+    for (const live of buckets) if (live.get(delegation.agent_id)?.status !== "DISPATCHED") live.set(delegation.agent_id, entry);
   }
   const running = (await listExternalRuns(root, {}, { now: at, includeArchived: false })).filter((run) => run.status === "RUNNING"
     && at - Date.parse(run.heartbeat_at ?? run.started_at) < STALE_AFTER_MS);
@@ -115,18 +133,20 @@ export async function admissionCapacity(root, at = Date.now(), { parallelism = a
     .map((delegation) => ({ run_id: `(preparada ${delegation.delegation_id})`, provider: delegation.executor.provider, role_run: { role: delegation.to_role }, work_item_id: delegation.work_item_id }));
   const runs = [...running, ...preparedRoleRuns];
   const pauses = await activePauses(root, { now: at });
-  const heavy = Object.fromEntries([...heavyLive.entries()].map(([provider, live]) => {
-    const limit = limits.of(provider, "heavy");
+  const bucketsOf = (map, key) => Object.fromEntries([...map.entries()].map(([provider, live]) => {
+    const limit = limits.of(provider, key);
     const entries = [...live.values()].sort((left, right) => left.agent_id.localeCompare(right.agent_id));
     return [provider, { limit, live: entries, free: limit === 0 ? Infinity : Math.max(0, limit - entries.length) }];
   }));
+  const heavy = bucketsOf(heavyLive, "heavy");
+  const subagents = bucketsOf(allLive, "subagents");
   const external = Object.fromEntries([...new Set([...PROVIDER_IDS, ...runs.map((run) => run.provider)])].map((provider) => {
     const limit = limits.of(provider, "external_runs");
     const live = runs.filter((run) => run.provider === provider).map((run) => ({ run_id: run.run_id, account: run.account ?? null, role: run.role_run?.role ?? null, unit: run.work_item_id ?? null }));
     return [provider, { limit, live, free: limit === 0 ? Infinity : Math.max(0, limit - live.length), pauses: pauses.filter((pause) => pause.provider === provider) }];
   }));
   const local = { limit: localProcessLimit(parallelism), live: runs.length };
-  return { heavy, external, local, ...(limits.fallback ? { fallback: limits.fallback } : {}) };
+  return { heavy, subagents, external, local, unattended_batch: limits.unattendedBatch, ...(limits.fallback ? { fallback: limits.fallback } : {}) };
 }
 
 /** Los subagentes pesados vivos de un proveedor, como se nombran en un rechazo o en la espera de `next`. */
@@ -141,7 +161,9 @@ export function describeLive(verdict) {
  * `model` en `provider` (`kind: "subagent"`), o un run externo de `provider`
  * con su `account` (`kind: "external-run"`). Volver a delegar al mismo agente
  * vivo no suma otro; `reserved` descuenta lo que quien pregunta ya propone en
- * el mismo paso. Un rechazo dice por qué; una espera por pausa, hasta cuándo.
+ * el mismo paso: un número, o `{ subagents, heavy, external }` por tope. Un
+ * rechazo dice por qué y qué tope lo llenó (`cap`); una espera por pausa,
+ * hasta cuándo.
  */
 export function admission(capacity, { kind = "subagent", provider, model = null, account = null, agentId = null, reserved = 0 }) {
   const fallback = capacity.fallback ? { fallback: capacity.fallback } : {};
@@ -150,21 +172,34 @@ export function admission(capacity, { kind = "subagent", provider, model = null,
     const base = { kind, heavy: false, limit: bucket.limit, live: bucket.live, ...fallback };
     const pause = bucket.pauses.find((entry) => !account || entry.account === account) ?? null;
     if (pause) return { ...base, admitted: false, free: 0, pause, until: pause.until ?? null, why: `${provider} (${pause.account}) está en pausa por ${pause.reason}${pause.until ? ` hasta ${pause.until}` : ""}` };
-    const free = Math.max(0, bucket.free - reserved);
+    const reservedRuns = typeof reserved === "number" ? reserved : reserved.external ?? 0;
+    const free = Math.max(0, bucket.free - reservedRuns);
     if (free <= 0) return { ...base, admitted: false, free, why: `hay ${bucket.live.length} runs de ${provider} vivos y el límite es ${bucket.limit} (agent_runtime.limits.${provider}.external_runs): ${describeLive(base)}` };
-    if (capacity.local.live + reserved >= capacity.local.limit) {
+    if (capacity.local.live + reservedRuns >= capacity.local.limit) {
       return { ...base, admitted: false, free: 0, why: `la máquina ya corre ${capacity.local.live} procesos de CLI de Nilo y deja ${capacity.local.limit} (la mitad de sus núcleos)` };
     }
     return { ...base, admitted: true, free, why: null };
   }
-  const bucket = capacity.heavy[provider] ?? { limit: DEFAULT_LIMITS.heavy, live: [], free: DEFAULT_LIMITS.heavy };
+  const emptyBucket = (key) => ({ limit: DEFAULT_LIMITS[key], live: [], free: DEFAULT_LIMITS[key] });
+  const all = capacity.subagents?.[provider] ?? emptyBucket("subagents");
+  const bucket = capacity.heavy[provider] ?? emptyBucket("heavy");
   const counts = countsHeavy(provider, model);
+  const reservedAll = typeof reserved === "number" ? reserved : reserved.subagents ?? 0;
+  const reservedHeavy = typeof reserved === "number" ? reserved : reserved.heavy ?? 0;
   const base = { kind, heavy: counts, limit: bucket.limit, live: bucket.live, ...fallback };
-  if (!counts) return { ...base, admitted: true, free: bucket.free, why: null };
+  // Volver a delegar al mismo agente vivo no suma otro, en ningún tope.
+  if (agentId && all.live.some((entry) => entry.agent_id === agentId)) return { ...base, admitted: true, free: bucket.free, why: null };
+  // Todos los subagentes vivos, de cualquier clase (CO1, 1.5.0): primero el tope de la cuenta entera.
+  const freeAll = Math.max(0, all.free - reservedAll);
+  if (freeAll <= 0) {
+    return { ...base, cap: "subagents", limit: all.limit, live: all.live, admitted: false, free: 0,
+      why: `hay ${all.live.length} subagentes de ${provider} vivos y el límite es ${all.limit} (agent_runtime.limits.${provider}.subagents)${all.live.length ? `: ${describeLive({ live: all.live })}` : ""}` };
+  }
+  if (!counts) return { ...base, admitted: true, free: Math.min(freeAll, bucket.free), why: null };
   if (agentId && bucket.live.some((entry) => entry.agent_id === agentId)) return { ...base, admitted: true, free: bucket.free, why: null };
-  const free = Math.max(0, bucket.free - reserved);
+  const free = Math.max(0, bucket.free - reservedHeavy);
   const unknown = modelClass(provider, model) === "unknown" ? `; el modelo ${model ?? "heredado"} no tiene clase y cuenta como pesado` : "";
-  return { ...base, admitted: free > 0, free,
+  return { ...base, ...(free > 0 ? {} : { cap: "heavy" }), admitted: free > 0, free,
     why: free > 0 ? null : `hay ${bucket.live.length} subagentes pesados de ${provider} vivos y el límite es ${bucket.limit} (agent_runtime.limits.${provider}.heavy): ${describeLive(base)}${unknown}` };
 }
 

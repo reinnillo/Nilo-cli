@@ -518,7 +518,9 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
       : await admitDelegation(root, { provider: session.provider, model: effective.model, agentId, ...timingScope });
     if (!verdict.admitted) {
       throw new Error(external ? `DELEGATION-ADMISSION: ${verdict.why}. Delega cuando uno termine`
-        : `DELEGATION-OPUS-CAP: ${verdict.why}. Delega cuando uno termine y suelte su claim, o sube agent_runtime.limits.${session.provider}.heavy en .Nilo/config.json`);
+        : verdict.cap === "subagents"
+          ? `DELEGATION-CAPACITY: ${verdict.why}. Delega cuando uno termine y suelte su claim, o sube agent_runtime.limits.${session.provider}.subagents en .Nilo/config.json`
+          : `DELEGATION-OPUS-CAP: ${verdict.why}. Delega cuando uno termine y suelte su claim, o sube agent_runtime.limits.${session.provider}.heavy en .Nilo/config.json`);
     }
     await mkdir(paths.delegations, { recursive: true });
     await writeJsonAtomic(join(paths.delegations, `${delegation.delegation_id}.json`), delegation);

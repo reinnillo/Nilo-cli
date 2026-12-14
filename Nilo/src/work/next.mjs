@@ -649,7 +649,7 @@ async function cappedDelegation(root, step, item, sessions, capacity, initiative
   step = await withExecutor(root, step, initiative);
   const verdict = await intentAdmission(root, step?.delegation, sessions, capacity);
   if (!verdict || verdict.admitted) return step;
-  const what = verdict.kind === "external-run" ? `un run de ${step.delegation.executor.provider}` : "un subagente Opus";
+  const what = verdict.kind === "external-run" ? `un run de ${step.delegation.executor.provider}` : verdict.cap === "heavy" ? "un subagente pesado" : "un subagente";
   return { do: `Esperar a que termine ${what} antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true,
     ...(verdict.until ? { until: verdict.until } : {}),
     why: `la admisión está llena: ${verdict.why}. Cuando haya sitio, ${step.command}; mientras, sigue lo que no espera a esto (agent_runtime.limits lo cambia)` };
@@ -659,24 +659,36 @@ async function cappedDelegation(root, step, item, sessions, capacity, initiative
  * El lote lanzable con el comando de cada unit (L4, 9.0.0): el mismo que daría
  * su paso (`delegation:add`, o el claim del subagente ya delegado), para que el
  * orchestrator las delegue a la vez. Lo que espera va con su motivo; también lo
- * que pasaría del tope de subagentes Opus (A3, 20.1.0).
+ * que pasaría de un tope de la admisión: todos los subagentes vivos, los
+ * pesados (A3, 20.1.0) y los runs externos, descontando lo que el propio lote ya
+ * propone. En una sesión desatendida, además, el lote no pasa de
+ * `agent_runtime.limits.unattended_batch` units nuevas (CO1, 1.5.0): el resto
+ * espera con motivo `capacity`, en orden del árbol.
  */
-async function launchPayload(root, { agents, capacity, ...context }) {
+async function launchPayload(root, { agents, capacity, unattended = false, ...context }) {
   const batch = await launchBatch(root, context);
   if (!batch || (!batch.units.length && !batch.waiting.length)) return null;
   const waiting = [...batch.waiting];
-  let reserved = 0;
+  const reserved = { subagents: 0, heavy: 0, external: 0 };
+  const batchLimit = unattended ? (await capacity()).unattended_batch : 0;
+  let launched = 0;
   const units = [];
   for (const { write_set: _writeSet, ...entry } of batch.units) {
     const step = await withExecutor(root, delegatedClaim({ do: `Lanzar ${entry.unit}`, ...claimOf(entry.unit, entry.role),
       why: `lista en la fase ${batch.phase}, sin dependencias abiertas y con su write-set libre` }, { ...agents, initiative: batch.initiative }, entry.unit,
       entry.risk ?? (await getWorkItem(root, entry.unit)).item.risk), batch.initiative);
-    const verdict = await intentAdmission(root, step.delegation, agents.sessions, capacity, reserved);
-    if (verdict && !verdict.admitted) {
-      waiting.push({ unit: entry.unit, reason: verdict.kind === "external-run" ? "admission" : "opus-cap", detail: verdict.why });
+    if (!step.actor && batchLimit > 0 && launched >= batchLimit) {
+      waiting.push({ unit: entry.unit, reason: "capacity", detail: `la sesión desatendida lanza ${batchLimit} units a la vez (agent_runtime.limits.unattended_batch)` });
       continue;
     }
-    if (verdict?.heavy) reserved += 1;
+    const verdict = await intentAdmission(root, step.delegation, agents.sessions, capacity, reserved);
+    if (verdict && !verdict.admitted) {
+      waiting.push({ unit: entry.unit, reason: verdict.kind === "external-run" ? "admission" : verdict.cap === "heavy" ? "opus-cap" : "capacity", detail: verdict.why });
+      continue;
+    }
+    if (verdict?.kind === "external-run") reserved.external += 1;
+    else if (verdict) { reserved.subagents += 1; if (verdict.heavy) reserved.heavy += 1; }
+    if (!step.actor) launched += 1;
     units.push({ ...entry, command: step.command, ...(step.actor ? { actor: step.actor } : {}), ...(step.delegation ? { delegation: step.delegation } : {}) });
   }
   return { initiative: batch.initiative, phase: batch.phase, units, ...(waiting.length ? { waiting } : {}) };
@@ -1156,7 +1168,8 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   // El lote es de la initiative de la primera candidata (L4): la del foco si lo hay.
   const head = candidates[0] ?? startable.find(inFocus) ?? startable[0] ?? null;
   const launch = head ? await launchPayload(root, { initiative: initiativeOf.get(head.id) ?? (await getWorkItem(root, head.id)).initiative_id,
-    items, order, initiativeOf, claims, holds, phases, outside: outsideWrites, external, agents, capacity, reservations: await reservations() }) : null;
+    items, order, initiativeOf, claims, holds, phases, outside: outsideWrites, external, agents, capacity, reservations: await reservations(),
+    unattended: Boolean(process.env[UNATTENDED_ENV]) }) : null;
   // El paso del orchestrator (S1, 9.0.0): el primero sin `actor` de las candidatas.
   // Lo que el lote deja esperando no da paso (su claim fallaría), y lo que está
   // con un subagente sólo es el paso si no queda nada del orchestrator: entonces

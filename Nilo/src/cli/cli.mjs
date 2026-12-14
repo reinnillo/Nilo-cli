@@ -695,8 +695,10 @@ Uso:
     el host ya creó el agente. Tras recibir su id, registra delegation:started. En colaboración Codex se hereda el
     modelo y --model no aplica. En Claude --model debe coincidir con el perfil. launch_prompt nombra su prompt y brief.
     El perfil sale del perfil del proyecto, el rol y el riesgo mas alto de lo delegado. developer y explorer van a la
-    otra CLI si puede ejecutarlos (executor). Con agent_runtime.limits.<proveedor>.heavy (4) subagentes pesados vivos se
-    rechaza otro (DELEGATION-OPUS-CAP); un run de rol pasa por external_runs (2), su pausa y la maquina (DELEGATION-ADMISSION).
+    otra CLI si puede ejecutarlos (executor). Con agent_runtime.limits.<proveedor>.subagents (4) subagentes vivos de
+    cualquier modelo se rechaza otro (DELEGATION-CAPACITY), y con .heavy (4) pesados vivos, otro pesado (DELEGATION-OPUS-CAP);
+    un run de rol pasa por external_runs (2), su pausa y la maquina (DELEGATION-ADMISSION). Desatendido, el lote de next
+    no pasa de agent_runtime.limits.unattended_batch (2) units.
   nilo delegation:complete --delegation-id ID --outcome COMPLETED|BLOCKED|FAILED [--evidence TEXT]
   nilo delegation:started --delegation-id ID --session-id ID --runtime-agent-id ID [--project PATH]
     Registra el identificador comunicado por el llamador tras recibir la respuesta del host.

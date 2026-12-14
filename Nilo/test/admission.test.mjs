@@ -187,7 +187,9 @@ test("C1: una sola admisión para subagentes y runs externos: límite por provee
   assert.equal(admission(capacity, { kind: "external-run", provider: "gemini", reserved: 1 }).admitted, false, "lo ya propuesto se descuenta");
   assert.deepEqual([localProcessLimit(16), localProcessLimit(1), localProcessLimit(Number.NaN)], [8, 1, 1]);
   assert.deepEqual(limitsProblems({ claude: { heavy: 2, external_runs: 0 } }), []);
-  assert.match(limitsProblems({ claude: { heavy: -1, otro: 1 } }).join(), /heavy es un entero.*sólo heavy y external_runs|sólo heavy y external_runs.*heavy es un entero/);
+  assert.match(limitsProblems({ claude: { heavy: -1, otro: 1 } }).join(), /heavy es un entero.*sólo subagents, heavy, external_runs|sólo subagents, heavy, external_runs.*heavy es un entero/);
+  assert.deepEqual(limitsProblems({ unattended_batch: 0, claude: { subagents: 6 } }), []);
+  assert.match(limitsProblems({ unattended_batch: -2 }).join(), /unattended_batch es un entero/);
 });
 
 test("C1: un run de rol cuenta una sola vez: desde que su delegación se prepara hasta que se confirma, aunque su run ya exista", async (t) => {
@@ -218,4 +220,88 @@ test("C1: unos límites ilegibles dejan los seguros por defecto y lo dicen; vali
   assert.equal(capacity.heavy.claude.limit, 4);
   assert.match(capacity.fallback, /límites seguros por defecto: limits\.claude\.heavy es un entero/);
   assert.ok((await validateProject(data.root)).errors.some((error) => /config-agent-limits/.test(error)));
+});
+
+/**
+ * CO1 (1.5.0): el 14 de diciembre un despertar lanzó seis units de una initiative,
+ * cada una con un subagente Sonnet, y la cuenta se agotó en once minutos. Lo
+ * ligero no contaba en ningún tope y el lote salía entero. Ahora todos los
+ * subagentes vivos cuentan (`limits.<proveedor>.subagents`, 4) y una sesión
+ * desatendida no lanza más de `limits.unattended_batch` (2) units a la vez.
+ */
+async function proyectoLigero(t, limits = undefined, count = 6) {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-capacity-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const created = join(parent, "ligero");
+  await mkdir(created);
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Tope ligero" }));
+  const root = await resolveProject(created);
+  if (limits !== undefined) {
+    const path = join(root, ".Nilo", "config.json");
+    const config = JSON.parse(await readFile(path, "utf8"));
+    await writeFile(path, `${JSON.stringify({ ...config, agent_runtime: { ...config.agent_runtime, limits } }, null, 2)}\n`);
+  }
+  const units = [];
+  for (let index = 1; index <= count; index += 1) {
+    const area = `src/p${index}/**`;
+    const unit = { ...CODE_UNIT, id: `UI-P${index}`, scope: { ...CODE_UNIT.scope, read_paths: [area], write_paths: [area] } };
+    units.push((await addAuthorizedWorkItem({ project: root, id: unit.id, goal: `Pantalla ${index} del agente UI/UX`, kind: "code", risk: "low",
+      readSet: [area], writeSet: [area], acceptance: unit.acceptance.checks, tests: [unit.acceptance.test_command], codeUnit: unit, assignedRole: "ui-ux" })).id);
+  }
+  const { getWorkItem } = await import("#work/work-items");
+  const initiative = (await getWorkItem(root, units[0])).initiative_id;
+  const session = await startAgentSession({ project: root, provider: "claude" });
+  const delegar = (index, agentId = `ui-p${index}`) => createDelegation({ project: root, sessionId: session.session_id, id: units[index - 1], role: "ui-ux",
+    agentId, mode: "sequential", objective: "Diseñar e implementar la pantalla de la unit." });
+  const reclamar = (index, owner = `ui-p${index}`) => claimWorkItem({ project: root, id: units[index - 1], owner, role: "ui-ux", ttlSeconds: 900 });
+  return { root, units, initiative, delegar, reclamar, sessionId: session.session_id };
+}
+
+const delegaciones = (payload) => (payload.launch?.units ?? []).filter((entry) => /^nilo delegation:add /.test(entry.command ?? "")).map((entry) => entry.unit);
+
+test("CO1: el tope cuenta todos los subagentes vivos: el quinto Sonnet se rechaza nombrando a los vivos; 0 lo desactiva", async (t) => {
+  const data = await proyectoLigero(t);
+  for (const index of [1, 2, 3, 4]) {
+    assert.equal((await data.delegar(index)).model, "sonnet", "riesgo low: un modelo ligero");
+    await data.reclamar(index);
+  }
+  const capacity = await admissionCapacity(data.root);
+  assert.deepEqual([capacity.subagents.claude.limit, capacity.subagents.claude.live.length, capacity.heavy.claude.live.length], [4, 4, 0]);
+  await assert.rejects(data.delegar(5), /DELEGATION-CAPACITY: hay 4 subagentes de claude vivos y el límite es 4 \(agent_runtime\.limits\.claude\.subagents\): ui-p1 \(ui-ux de UI-P1\).*ui-p4 .*agent_runtime\.limits\.claude\.subagents/);
+  assert.equal((await data.delegar(2)).model, "sonnet", "volver a delegar a un subagente vivo no suma otro");
+
+  const sinTope = await proyectoLigero(t, { claude: { subagents: 0 } });
+  for (const index of [1, 2, 3, 4, 5, 6]) { await sinTope.delegar(index); await sinTope.reclamar(index); }
+  assert.equal((await admissionCapacity(sinTope.root)).subagents.claude.free, Infinity);
+});
+
+test("CO1: next corta el lote en el tope de subagentes y lo que queda espera con motivo capacity", async (t) => {
+  const data = await proyectoLigero(t);
+  const payload = await nextAction({ project: data.root, sessionId: data.sessionId });
+  assert.equal(delegaciones(payload).length, 4, JSON.stringify(payload.launch));
+  const espera = (payload.launch.waiting ?? []).filter((entry) => entry.reason === "capacity");
+  assert.equal(espera.length, 2);
+  assert.match(espera[0].detail, /agent_runtime\.limits\.claude\.subagents/);
+  assert.match(payload.next.do, /lote de 4 units/);
+  // Con dos ya vivos, el lote propone sólo los dos que caben.
+  for (const index of [1, 2]) { await data.delegar(index); await data.reclamar(index); }
+  assert.equal(delegaciones(await nextAction({ project: data.root, sessionId: data.sessionId })).length, 2);
+});
+
+test("CO1: una sesión desatendida lanza como mucho unattended_batch units nuevas; 0 la deja en el tope de subagentes", async (t) => {
+  const { UNATTENDED_ENV } = await import("#autonomy/machine");
+  const unattended = async (data) => {
+    process.env[UNATTENDED_ENV] = "1";
+    try { return await nextAction({ project: data.root, sessionId: data.sessionId, scope: [data.initiative] }); } finally { delete process.env[UNATTENDED_ENV]; }
+  };
+  const data = await proyectoLigero(t);
+  const payload = await unattended(data);
+  assert.deepEqual(delegaciones(payload), data.units.slice(0, 2), "el corte va en orden del árbol");
+  const espera = payload.launch.waiting.filter((entry) => entry.reason === "capacity");
+  assert.deepEqual(espera.map((entry) => entry.unit), data.units.slice(2));
+  assert.match(espera[0].detail, /unattended_batch/);
+  assert.equal(delegaciones(await nextAction({ project: data.root, sessionId: data.sessionId })).length, 4, "atendida, sólo el tope de subagentes");
+
+  const sinCorte = await proyectoLigero(t, { unattended_batch: 0 });
+  assert.equal(delegaciones(await unattended(sinCorte)).length, 4);
 });
