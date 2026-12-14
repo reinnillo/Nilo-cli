@@ -103,7 +103,9 @@ proyecto.
   encendida, la última y la próxima.
 - `wake` la lanza vencida (24 horas después de la última) y sin trabajo ejecutable de la lista autorizada: el trabajo
   de initiatives va siempre antes. Días con la máquina apagada dan una sola al volver. En el registro del despertar:
-  `inspect-off`, `inspect-not-due` o `launched` con motivo `inspect`.
+  `inspect-off`, `inspect-not-due` o `launched` con motivo `inspect`. Si lo que podría avanzar espera respuestas del
+  propietario, el motivo es `owner-waiting`, con sus initiatives y preguntas. Una initiative de la lista cuyo trabajo
+  ejecutable espera una respuesta no detiene a las demás: el automático pasa a la siguiente que tenga trabajo.
 - La sesión de inspección no cambia de rama y se lanza sin poder editar ni commitear (`INSPECT_DENY`): lo que
   registra lo escriben los comandos de Nilo. Apagar la inspección la termina en el siguiente latido de su
   supervisor; una sesión de trabajo de initiatives no se ve afectada.

@@ -1105,10 +1105,11 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   const consentHolds = new Map([...external].filter(([, need]) => need.state === "consent").map(([id, need]) => [id, need.questions]));
   const holds = await humanGateHolds(root, startable, initiativeOf, consentHolds);
   if (scope) {
-    const selected = scope.find((id) => {
-      const units = open.filter((item) => initiativeOf.get(item.id) === id);
-      return units.length && !units.every((item) => holds.has(item.id));
-    });
+    // La primera de la lista con algo ejecutable (WK1, 1.5.0): una unit que puede empezar y que el gate no retiene.
+    // Mirar las abiertas no basta: las de una fase posterior o que esperan dependencias no pueden empezar, y la
+    // initiative se elegía para esperar al propietario mientras la siguiente tenía trabajo. Sin ninguna, nada se
+    // elige y el paso es esperar: al propietario, si lo que podría empezar está retenido.
+    const selected = scope.find((id) => startable.some((item) => initiativeOf.get(item.id) === id && !holds.has(item.id)));
     startable = startable.filter((item) => initiativeOf.get(item.id) === selected);
   }
   // Una unit de código entregada mientras una hermana de su bloque trabaja la espera (8.1.0; U1, 9.0.0).
@@ -1209,7 +1210,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     if (chosen.unknown) blockers.push(chosen.unknown.blocker);
     step = launchStep(chosen.step, target.id, launch);
   } else if (scope) {
-    const waitingOwner = open.length > 0 && open.every((item) => holds.has(item.id));
+    const waitingOwner = holds.size > 0;
     step = { do: "Esperar trabajo autorizado", wait: true, ...(waitingOwner ? { owner_decision: true } : {}),
       why: waitingOwner ? "Las initiatives autorizadas esperan al propietario" : "La lista autorizada no tiene una unit ejecutable en este momento" };
   } else if (blockedDependencies.size) {

@@ -89,6 +89,13 @@ async function decideProject(machine, project, { now, scope, off = null }) {
   if (!executable.ok && held.length) {
     return { ...base, ...skip("held-elsewhere", `${held.map((lease) => `${lease.initiative} la trabaja la sesión ${lease.holder} hasta ${lease.until}`).join("; ")}`, { held_elsewhere: held }) };
   }
+  // Todo lo que podría avanzar espera una respuesta (WK1, 1.5.0): el motivo lo dice con sus initiatives y preguntas.
+  // Hasta 1.4.1 era `nothing-executable` y la inspección lo tapaba con su propio motivo (`inspect-off`).
+  if (!executable.ok && waiting.owner_waiting) {
+    const pending = payload.human_gate.pending;
+    return { ...base, ...skip("owner-waiting", `todo lo ejecutable espera al propietario: ${waiting.owner_waiting.initiatives.join(", ")} `
+      + `(${pending} pregunta${pending === 1 ? "" : "s"}); se responden con nilo human-gate:list`, waiting) };
+  }
   if (!executable.ok) return { ...base, ...skip("nothing-executable",`next no tiene nada ejecutable sin el propietario: ${executable.reason}`, waiting) };
   const memoryReview = payload.next?.maintenance === "memory" ? payload.memory_maintenance : null;
   const lastDispatch = Date.parse(memoryReview?.last_dispatched_at ?? "");
@@ -105,10 +112,12 @@ async function decideProject(machine, project, { now, scope, off = null }) {
  * inspección del proyecto encendida (E1) y vencida. Cada caso deja su motivo.
  */
 async function inspectionDecision(project, decision, { env, now }) {
-  if (!inspectionOf(project).enabled) return { ...decision, reason: "inspect-off", why: `${decision.why}; la inspección de este proyecto está apagada` };
+  // Lo que espera al propietario conserva su motivo: la inspección sólo lo sustituye si se lanza.
+  const reason = (own) => (decision.reason === "owner-waiting" ? "owner-waiting" : own);
+  if (!inspectionOf(project).enabled) return { ...decision, reason: reason("inspect-off"), why: `${decision.why}; la inspección de este proyecto está apagada` };
   const due = await inspectionDue(project.root, { env, now });
   if (!due.due) {
-    return { ...decision, reason: "inspect-not-due", next_inspection_at: due.next_at,
+    return { ...decision, reason: reason("inspect-not-due"), next_inspection_at: due.next_at,
       why: `${decision.why}; la inspección ya se lanzó el ${due.last_at} y vence de nuevo el ${due.next_at}` };
   }
   return { ...decision, outcome: "ready", reason: null, motive: INSPECT_MOTIVE, priority: null,
@@ -163,7 +172,7 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
         const off = !state.active ? { reason: "autonomy-off", why: state.why }
           : finished?.completed ? { reason: "autonomy-completed", why: finished.autonomy.why } : null;
         const decision = await decideProject(machine, project, { now: at, scope: state.initiatives, off });
-        const idle = decision.reason === "nothing-executable" || (off && decision.reason === off.reason && inspectionOf(project).enabled);
+        const idle = ["nothing-executable", "owner-waiting"].includes(decision.reason) || (off && decision.reason === off.reason && inspectionOf(project).enabled);
         projects.push(idle ? await inspectionDecision(project, decision, { env, now: at }) : decision);
       }
       // Turno entre proyectos (P2): primero el trabajo de más prioridad, con la misma regla que next; a igual, el orden de registro.

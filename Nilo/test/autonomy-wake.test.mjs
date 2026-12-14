@@ -199,9 +199,11 @@ test("un chat del propietario no detiene la autonomía; la cuenta en pausa o nad
   const idle = await machine(t, { accounts: ["claude:cuenta-a"], units: false });
   await idle.activate();
   const nothing = await idle.wake();
-  // Sin trabajo de initiatives el motivo dice qué pasa con la inspección (I3, 21.7.0): aquí está apagada.
-  assert.deepEqual(reasons(nothing), ["inspect-off"]);
-  assert.match(nothing.projects[0].why, /next no tiene nada ejecutable/);
+  // Todo espera al propietario (WK1, 1.5.0): el motivo lo dice con sus initiatives y preguntas, no el de la inspección apagada.
+  assert.deepEqual(reasons(nothing), ["owner-waiting"]);
+  assert.deepEqual(nothing.projects[0].owner_waiting.initiatives, ["fixture"]);
+  assert.match(nothing.projects[0].why, /espera al propietario: fixture \(1 pregunta\)/);
+  assert.match(nothing.projects[0].why, /la inspección de este proyecto está apagada/);
 });
 
 test("con todo libre se lanza una sola sesión por proyecto, y dos ticks a la vez no lanzan dos (W1)", async (t) => {
@@ -334,7 +336,10 @@ test("sin trabajo de initiatives wake lanza la inspección sólo encendida y ven
   const data = await machine(t, { accounts: ["claude:cuenta-a"], units: false });
   const [root] = data.projects;
   await data.activate("2026-11-22T00:00:00.000Z", "2026-12-31T00:00:00.000Z");
-  assert.deepEqual(reasons(await data.wake()), ["inspect-off"], "activar la autonomía no enciende la inspección");
+  // Su única unit espera al propietario (WK1, 1.5.0): ése es el motivo, y la inspección apagada va en el porqué.
+  const off = await data.wake();
+  assert.deepEqual(reasons(off), ["owner-waiting"], "activar la autonomía no enciende la inspección");
+  assert.match(off.projects[0].why, /la inspección de este proyecto está apagada/);
   assert.equal(data.launches.length, 0);
 
   await setInspection({ project: root, enabled: true, env: data.env });
@@ -345,14 +350,15 @@ test("sin trabajo de initiatives wake lanza la inspección sólo encendida y ven
   assert.deepEqual([data.launches.length, data.launches[0].motive, data.launches[0].step.command], [1, "inspect", "nilo inspect"]);
 
   const soon = await data.wake({ now: "2026-11-22T13:00:00.000Z" });
-  assert.deepEqual(reasons(soon), ["inspect-not-due"]);
+  assert.deepEqual(reasons(soon), ["owner-waiting"]);
+  assert.match(soon.projects[0].why, /vence de nuevo el 2026-11-23T12:00:00.000Z/);
   assert.equal(soon.projects[0].next_inspection_at, "2026-11-23T12:00:00.000Z");
   const status = await projectInspectionStatus(root, { env: data.env, now: at("2026-11-22T13:00:00.000Z") });
   assert.deepEqual([status.enabled, status.last_at, status.next_at], [true, "2026-11-22T12:00:00.000Z", "2026-11-23T12:00:00.000Z"], "el parte dice la última y la próxima");
 
   // Dos días con la máquina apagada: al volver, una inspección, no dos.
   assert.deepEqual(reasons(await data.wake({ now: "2026-11-25T08:00:00.000Z" })), ["launched"]);
-  assert.deepEqual(reasons(await data.wake({ now: "2026-11-25T08:15:00.000Z" })), ["inspect-not-due"]);
+  assert.deepEqual(reasons(await data.wake({ now: "2026-11-25T08:15:00.000Z" })), ["owner-waiting"]);
   assert.equal(data.launches.length, 2);
 
   // La inspección es un vigilante aparte (AU2, 1.3.0): con la autonomía de initiatives apagada sigue con su interruptor, una vez al día.
@@ -366,7 +372,7 @@ test("sin trabajo de initiatives wake lanza la inspección sólo encendida y ven
   await setInspection({ project: root, enabled: false, env: data.env });
   assert.equal((await data.wake({ now: "2026-12-05T09:00:00.000Z" })).reason, "inactive", "sin autonomía ni inspección no se mira nada");
   await data.activate();
-  assert.deepEqual(reasons(await data.wake({ now: "2026-12-05T09:10:00.000Z" })), ["inspect-off"], "apagada no se lanza nunca");
+  assert.deepEqual(reasons(await data.wake({ now: "2026-12-05T09:10:00.000Z" })), ["owner-waiting"], "apagada no se lanza nunca");
   assert.equal(data.launches.length, 3);
 });
 
