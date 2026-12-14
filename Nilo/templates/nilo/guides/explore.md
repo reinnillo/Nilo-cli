@@ -41,6 +41,27 @@ todos los días: si lo deja para más adelante, pasa tal cual a una nota. Explor
 
 ## Sondas con datos permitidos
 
+### Consultas de datos con nombre
+
+El propietario declara `exploration.queries`, por ejemplo:
+
+```json
+{ "exploration": { "queries": {
+  "totals": { "command": "node scripts/read-totals.mjs", "description": "Totales de operaciones" }
+} } }
+```
+
+`nilo explore:probe --type db-read --query totals` sólo elige ese nombre; no acepta SQL ni un comando del agente.
+La primera vez se niega sin ejecutar y da el comando para responder la pregunta del gate del proyecto. El
+propietario revisa el comando y lo autoriza allí; la respuesta se conserva por huella (AC0), separada de otras
+consultas y del despliegue. Un comando cambiado exige otro permiso.
+
+El comando corre desde la raíz del proyecto y obtiene credenciales de su propio entorno: nunca las declares en
+config ni las imprimas. Usa un usuario de base de datos de sólo lectura y una consulta acotada. Nilo no puede
+demostrar que un programa arbitrario no escribe: el permiso del propietario cubre exactamente ese programa.
+El registro conserva huellas del comando y de la salida completa, y un extracto redactado de la salida. Un
+fallo queda `unavailable` y no prueba nada.
+
 ### Campos HTTP y variables de PM2
 
 El propietario declara en config las rutas JSON permitidas por URL exacta y los flags cuyo booleano puede verse:

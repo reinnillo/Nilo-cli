@@ -467,6 +467,18 @@
         "flags": {
           "description": "Variables de PM2 cuyo valor puede mostrarse sólo si es true, false, 0 o 1; las demás sólo dan presencia.",
           "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 }
+        },
+        "queries": {
+          "description": "Consultas nombradas del propietario. El comando obtiene credenciales de su entorno; Nilo exige autorización AC0 por huella.",
+          "type": "object", "propertyNames": { "pattern": "^[\\w.-]{1,128}$" },
+          "additionalProperties": {
+            "type": "object", "additionalProperties": false, "required": ["command", "description"],
+            "properties": {
+              "command": { "type": "string", "minLength": 1 },
+              "description": { "type": "string", "minLength": 1 },
+              "authorized_by": { "$ref": "#/$defs/probeAuthorization" }
+            }
+          }
         }
       }
     },
@@ -507,6 +519,14 @@
     }
   },
   "$defs": {
+    "probeAuthorization": {
+      "type": ["object", "null"], "additionalProperties": false,
+      "required": ["command_sha256", "question_id", "answered_at"],
+      "properties": {
+        "command_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "question_id": { "type": "string" }, "answered_at": { "type": "string", "format": "date-time" }
+      }
+    },
     "commands": {
       "type": "array",
       "items": {

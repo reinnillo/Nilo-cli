@@ -13,6 +13,7 @@ import { PROBE_TYPE_IDS, listProbes, parseAccessLine, parseNginx, probeCatalog, 
   summarizeTrafficAt } from "#knowledge/probes";
 import { REMOTE_SHELL_DENY } from "#autonomy/machine";
 import { UNATTENDED_DENY } from "#autonomy/unattended";
+import { AUTHORIZE, DENY, PROJECT_GATE, answerHumanGate, readHumanGate } from "#work/human-gate";
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-sondas-${process.pid}`);
 const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
@@ -112,6 +113,48 @@ test("http lee campos contra un servidor real sin persistir otros datos de la re
   assert.ok(!JSON.stringify(await readProbe(root, probe.id)).includes("secreto-desconocido"));
 });
 
+async function answerProbe(root, choice = AUTHORIZE) {
+  const question = (await readHumanGate(root, PROJECT_GATE)).questions.at(-1);
+  await answerHumanGate({ project: root, initiative: PROJECT_GATE, questionId: question.id, choice });
+  return question;
+}
+
+test("db-read sólo ejecuta consultas declaradas y autorizadas por huella, redacta y vuelve a pedir permiso al cambiar", async (t) => {
+  const root = await fixture(t);
+  await explorationConfig(root, { queries: { totals: { command: "node query.mjs", description: "Totales" } } });
+  const fake = fakeExecutor({ "node query.mjs": { code: 0, stdout: "total=42 password=abcdefghij", stderr: "" } });
+  await assert.rejects(runProbe({ project: root, type: "db-read", params: { query: "totals" }, executor: fake.executor }), /PROBE-AUTHORIZATION-PENDING.*human-gate:answer/);
+  assert.equal(fake.calls.length, 0);
+  await answerProbe(root);
+  const probe = await runProbe({ project: root, type: "db-read", params: { query: "totals" }, executor: fake.executor });
+  assert.equal(probe.status, "ok");
+  assert.equal(probe.command_sha256, hash("node query.mjs"));
+  assert.equal(probe.output_sha256, hash("total=42 password=abcdefghij"));
+  assert.match(probe.summary.output, /total=42 password=\[REDACTED\]/);
+  assert.ok(!JSON.stringify(await readProbe(root, probe.id)).includes("abcdefghij"));
+  await assert.rejects(runProbe({ project: root, type: "db-read", params: { query: "unknown" }, executor: fake.executor }), /PROBE-NOT-CONFIGURED/);
+  await assert.rejects(runProbe({ project: root, type: "db-read", params: { query: "totals", sql: "DELETE" }, executor: fake.executor }), /PROBE-PARAM-UNKNOWN/);
+  await explorationConfig(root, { queries: { totals: { command: "node changed.mjs", description: "Otro" } } });
+  await assert.rejects(runProbe({ project: root, type: "db-read", params: { query: "totals" }, executor: fake.executor }), /PROBE-AUTHORIZATION-PENDING/);
+  await answerProbe(root, DENY);
+  await assert.rejects(runProbe({ project: root, type: "db-read", params: { query: "totals" }, executor: fake.executor }), /PROBE-AUTHORIZATION-DENIED/);
+  assert.equal(fake.calls.length, 1);
+});
+
+test("db-read ejecuta realmente el comando del proyecto desde su raíz y recibe el entorno sin persistirlo", async (t) => {
+  const root = await fixture(t);
+  await writeFile(join(root, "query.mjs"), 'console.log("total=" + (process.cwd() === process.env.EXPECTED_ROOT ? "42" : "mal")); console.log("password=" + process.env.QUERY_SECRET);');
+  await explorationConfig(root, { queries: { totals: { command: 'node query.mjs', description: "Totales" } } });
+  const options = { project: root, type: "db-read", params: { query: "totals" }, env: { ...process.env, EXPECTED_ROOT: root, QUERY_SECRET: "abcdefghij" } };
+  await assert.rejects(runProbe(options), /PROBE-AUTHORIZATION-PENDING/);
+  await answerProbe(root);
+  const probe = JSON.parse(execFileSync(process.execPath, [CLI, "explore:probe", "--type", "db-read", "--query", "totals", "--project", root],
+    { encoding: "utf8", env: options.env }));
+  assert.equal(probe.status, "ok");
+  assert.match(probe.summary.output, /total=42/);
+  assert.ok(!JSON.stringify(probe).includes("abcdefghij"));
+});
+
 /**
  * El catálogo es cerrado (X1, 18.0.0): el agente elige el tipo y sus parámetros,
  * nunca el comando, y un parámetro viaja como argumento aparte con su patrón.
@@ -119,7 +162,7 @@ test("http lee campos contra un servidor real sin persistir otros datos de la re
 test("el catálogo de sondas es cerrado y cada tipo corre su consulta fija, con los parámetros como argumentos aparte", async (t) => {
   const root = await fixture(t);
   assert.deepEqual(PROBE_TYPE_IDS, ["inventory", "repos", "containers", "processes", "ports", "schedules", "proxy", "traffic", "schema", "storage", "compare",
-    "usage", "definitions", "http", "pm2env"]);
+    "usage", "definitions", "http", "pm2env", "db-read"]);
   assert.deepEqual(probeCatalog().map((entry) => entry.type), PROBE_TYPE_IDS);
   await assert.rejects(runProbe({ project: root, type: "shell", executor: fakeExecutor({}).executor }), /PROBE-TYPE-UNKNOWN/);
   // Un parámetro que no es del tipo, o que no cumple su patrón, no llega a ejecutarse.

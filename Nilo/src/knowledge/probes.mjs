@@ -6,6 +6,8 @@ import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, underRoot } from "#core/paths";
 import { SENSITIVE_NAMES, containsSensitiveMaterial, redactUntrustedText } from "#core/untrusted-text";
 import { inventoryProject } from "#knowledge/exploration";
+import { askCommandAuthorization, commandAuthorization } from "#execution/authorized-command";
+import { AUTHORIZE, PROJECT_GATE } from "#work/human-gate";
 
 /**
  * Las sondas de la exploración (X1, 18.0.0): la verdad es lo que corre, no lo
@@ -17,9 +19,10 @@ import { inventoryProject } from "#knowledge/exploration";
  * de lo que la exploración puede preguntar a una máquina, cada tipo con su
  * consulta fija por plataforma, y el registro de cada corrida como evidencia.
  *
- * La sólo lectura se garantiza por construcción: el agente elige el tipo y sus
- * parámetros, nunca el comando. Cada parámetro tiene su patrón y viaja como un
- * argumento aparte, nunca interpolado en un script. Corre en esta máquina: desde
+ * El agente elige el tipo y sus parámetros, nunca el comando. Las consultas de
+ * sistema son fijas; los programas del proyecto requieren autorización por huella
+ * del propietario, que revisa su sólo lectura. Cada parámetro tiene su patrón y
+ * viaja aparte, nunca interpolado en un script. Corre en esta máquina: desde
  * 22.0.0 no hay vía por ssh hacia otra (cada una se inspecciona a sí misma).
  *
  * Cada corrida queda en `.Nilo/exploration/probes/` con su id, tipo, host,
@@ -151,14 +154,21 @@ export const PROBE_TYPES = Object.freeze({
     // PM2 se instala como .cmd en Windows: el intérprete sólo recibe esta consulta fija.
     win32: () => [{ label: "pm2", argv: ["cmd.exe", "/d", "/s", "/c", "pm2 jlist"] }],
   }, summarizePm2env, { privateOutput: true }),
+  "db-read": probeType("el resultado redactado de una consulta declarada y autorizada por su huella", {
+    query: param(PATTERNS.name, { required: true, description: "nombre de la consulta en exploration.queries; nunca SQL" }),
+  }, {}, null, { declared: ({ query }, config) => ({
+    entry: Object.hasOwn(config.queries ?? {}, query) ? config.queries[query] : null,
+    scope: `probe-db-read-${query}`, configPath: ["exploration", "queries", query],
+    question: `¿Autorizas consultar los datos reales para «${redactUntrustedText(config.queries?.[query]?.description ?? query)}» usando la forma de consultar que configuraste para este proyecto?`,
+  }) }),
 
 });
 
 export const PROBE_TYPE_IDS = Object.freeze(Object.keys(PROBE_TYPES));
 
-function probeType(purpose, params, platforms, summarize, { acceptsExit = false, requiresOneOf = null, local = null, prepare = null, privateOutput = false } = {}) {
+function probeType(purpose, params, platforms, summarize, { acceptsExit = false, requiresOneOf = null, local = null, prepare = null, privateOutput = false, declared = null } = {}) {
   return Object.freeze({ purpose, params: Object.freeze(params), platforms: Object.freeze(platforms), summarize, accepts_exit: acceptsExit,
-    requires_one_of: requiresOneOf, local, prepare, private_output: privateOutput });
+    requires_one_of: requiresOneOf, local, prepare, private_output: privateOutput, declared });
 }
 
 function httpCommands({ url, fields }, discard) {
@@ -279,10 +289,10 @@ export const PROBE_HOST_RETIRED = "PROBE-HOST-RETIRED: --host se retiró en 22.0
   + "Esa máquina se inspecciona a sí misma: instala Nilo en ella, únela al hub (nilo hub:join --remote URL --project RUTA) y su ficha publica su inventario; "
   + "lo que necesites de ella es una initiative compartida (nilo initiative:share)";
 
-/** El ejecutor de verdad: sin shell, con plazo y sin heredar una ventana. */
-export function defaultProbeExecutor(argv, { timeoutMs = TIMEOUT_MS } = {}) {
+/** Con plazo y sin ventana; sólo los comandos del propietario ya autorizados piden shell. */
+export function defaultProbeExecutor(argv, { timeoutMs = TIMEOUT_MS, cwd, env, shell = false } = {}) {
   return new Promise((resolve) => {
-    execFile(argv[0], argv.slice(1), { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs, windowsHide: true, shell: false },
+    execFile(argv[0], argv.slice(1), { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs, windowsHide: true, shell, cwd, env },
       (error, stdout, stderr) => {
         if (error?.code === "ENOENT") return resolve({ code: null, stdout: "", stderr: "", missing: true });
         resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout: stdout ?? "", stderr: stderr ?? "", missing: false });
@@ -310,7 +320,7 @@ function excerptOf(text) {
  * `nilo explore:probe`: corre la consulta fija del tipo en esta máquina y la
  * registra. `executor` y `platform` son para las pruebas.
  */
-export async function runProbe({ project = ".", type, params: input = {}, executor = defaultProbeExecutor, platform = process.platform } = {}) {
+export async function runProbe({ project = ".", type, params: input = {}, executor = defaultProbeExecutor, platform = process.platform, env = process.env } = {}) {
   const root = await resolveProject(project);
   const params = probeParams(type, input);
   const target = platform === "win32" ? "win32" : "linux";
@@ -319,6 +329,7 @@ export async function runProbe({ project = ".", type, params: input = {}, execut
   await definition.prepare?.(params, config);
   const started = new Date().toISOString();
   const base = { schema_version: PROBE_SCHEMA_VERSION, id: `${type}-${randomUUID().slice(0, 8)}`, type, host: "local", platform: target, params, started_at: started };
+  if (definition.declared) return runDeclaredProbe(root, base, definition.declared(params, config), { executor, env });
   // Lo que se prueba en el proceso (el inventario de la instalación) no corre comandos.
   if (definition.local) {
     const summary = clean(await definition.local(root, params));
@@ -356,6 +367,26 @@ export async function runProbe({ project = ".", type, params: input = {}, execut
     return recordProbe(root, { ...base, status: "unavailable", reason: error.message, exit_code: primary?.result.code ?? 0, output, retainExcerpt: false });
   }
   return recordProbe(root, { ...base, status: "ok", reason: null, exit_code: primary?.result.code ?? 0, output, summary, retainExcerpt: !definition.private_output });
+}
+
+/** Un solo camino para comandos del propietario: el agente sólo aporta el nombre del catálogo. */
+async function runDeclaredProbe(root, base, declaration, { executor, env }) {
+  const { entry, scope, configPath } = declaration;
+  const command = typeof entry?.command === "string" ? entry.command.trim() : "";
+  if (!command) throw probeError("PROBE-NOT-CONFIGURED", "la sonda necesita un comando declarado en exploration");
+  const authorization = await commandAuthorization(root, { scope, command, configPath });
+  if (authorization.status === "denied") throw probeError("PROBE-AUTHORIZATION-DENIED", "el propietario denegó este comando; no se ejecutó nada");
+  if (authorization.status !== "authorized") {
+    const question = await askCommandAuthorization(root, { scope, command, header: "Sonda",
+      question: declaration.question });
+    throw probeError("PROBE-AUTHORIZATION-PENDING", `no se ejecutó nada; autoriza el comando: nilo human-gate:answer --initiative ${PROJECT_GATE} --question ${question.id} --choice ${AUTHORIZE}`);
+  }
+  const result = await executor([command], { cwd: root, env, shell: true, timeoutMs: TIMEOUT_MS });
+  const output = `${result.stdout ?? ""}${result.stderr ? `\n${result.stderr}` : ""}`;
+  const record = { ...base, command_sha256: sha256(command), output, exit_code: result.code, retainExcerpt: false };
+  if (result.missing || result.code !== 0) return recordProbe(root, { ...record, status: "unavailable", reason: `el comando de la sonda salió con ${result.code ?? "programa ausente"}` });
+  const summary = { query: base.params.query, output: redactUntrustedText(output).slice(0, PROBE_EXCERPT_MAX) };
+  return recordProbe(root, { ...record, status: "ok", reason: null, summary });
 }
 
 /**
@@ -399,7 +430,7 @@ export function probeCatalog() {
     const definition = PROBE_TYPES[type];
     return { type, purpose: definition.purpose,
       params: Object.entries(definition.params).map(([name, spec]) => ({ name, required: spec.required, ...(spec.fallback ? { default: spec.fallback } : {}), description: spec.description })),
-      platforms: definition.local ? ["instalación"] : Object.entries(definition.platforms).filter(([, build]) => build).map(([name]) => name) };
+      platforms: definition.local ? ["instalación"] : definition.declared ? ["linux", "win32"] : Object.entries(definition.platforms).filter(([, build]) => build).map(([name]) => name) };
   });
 }
 
