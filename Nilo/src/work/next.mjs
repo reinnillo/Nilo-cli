@@ -649,6 +649,11 @@ async function cappedDelegation(root, step, item, sessions, capacity, initiative
   step = await withExecutor(root, step, initiative);
   const verdict = await intentAdmission(root, step?.delegation, sessions, capacity);
   if (!verdict || verdict.admitted) return step;
+  if (verdict.cap === "budget") {
+    return { do: `Esperar a que el presupuesto de ${verdict.budget.provider} deje sitio antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true,
+      ...(verdict.until ? { until: verdict.until } : {}),
+      why: `${verdict.why}. Mientras, sigue lo que no lanza otro agente (agent_runtime.budget lo cambia)` };
+  }
   const what = verdict.kind === "external-run" ? `un run de ${step.delegation.executor.provider}` : verdict.cap === "heavy" ? "un subagente pesado" : "un subagente";
   return { do: `Esperar a que termine ${what} antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true,
     ...(verdict.until ? { until: verdict.until } : {}),
@@ -683,7 +688,8 @@ async function launchPayload(root, { agents, capacity, unattended = false, ...co
     }
     const verdict = await intentAdmission(root, step.delegation, agents.sessions, capacity, reserved);
     if (verdict && !verdict.admitted) {
-      waiting.push({ unit: entry.unit, reason: verdict.kind === "external-run" ? "admission" : verdict.cap === "heavy" ? "opus-cap" : "capacity", detail: verdict.why });
+      waiting.push({ unit: entry.unit, reason: verdict.cap === "budget" ? "budget" : verdict.kind === "external-run" ? "admission" : verdict.cap === "heavy" ? "opus-cap" : "capacity",
+        detail: verdict.why, ...(verdict.until ? { until: verdict.until } : {}) });
       continue;
     }
     if (verdict?.kind === "external-run") reserved.external += 1;

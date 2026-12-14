@@ -8,6 +8,8 @@ import { INSPECTION_INITIATIVE } from "#knowledge/inspection-runs";
 import { INSPECT_MOTIVE } from "#autonomy/inspection-schedule";
 import { unitLocations } from "#work/unit-storage";
 import { isOpenStatus } from "#work/unit-states";
+import { declaredBudget } from "#runtime/usage-budget";
+import { parseAccount } from "#autonomy/machine";
 
 async function registry(env) {
   const path = machinePaths(env).autonomy;
@@ -66,7 +68,8 @@ export async function activateAutonomy({ project = ".", initiatives, daily, zone
   }
   const root = await resolveProject(project);
   const machine = await readMachine(env);
-  if (!machine?.projects.some((entry) => sameRoot(entry.root, root))) throw new Error(`AUTONOMY-NOT-REGISTERED: ${root} no está registrado en esta máquina`);
+  const registered = machine?.projects.find((entry) => sameRoot(entry.root, root));
+  if (!registered) throw new Error(`AUTONOMY-NOT-REGISTERED: ${root} no está registrado en esta máquina`);
   const locations = [...(await unitLocations(root)).values()];
   for (const id of ids) if (!locations.some((entry) => entry.initiative_id === id && isOpenStatus(entry.item.status))) {
     throw new Error(`AUTONOMY-INITIATIVE-NOT-OPEN: ${id} no es una initiative viva con trabajo abierto`);
@@ -76,7 +79,11 @@ export async function activateAutonomy({ project = ".", initiatives, daily, zone
     const entry = { root, active: true, initiatives: ids, set_by: "owner", set_at: now.toISOString() };
     data.projects = [...data.projects.filter((item) => !sameRoot(item.root, root)), entry];
     await writeJsonAtomic(machinePaths(env).autonomy, data);
-    return { status: "active", autonomy: entry, why: "La autonomía trabaja la lista en orden hasta terminarla o apagarse; puede gastar el cupo disponible. Cada sesión tiene un límite de tiempo." };
+    // Sin presupuesto, el automático sólo frena al agotar la cuenta (CO2, 1.5.0): se recomienda declararlo.
+    const { provider } = parseAccount(registered.account);
+    const budget = await declaredBudget(root, provider);
+    return { status: "active", autonomy: entry, why: "La autonomía trabaja la lista en orden hasta terminarla o apagarse; puede gastar el cupo disponible. Cada sesión tiene un límite de tiempo.",
+      ...(budget ? { budget } : { recommendation: `declara un presupuesto de consumo para que el automático deje de lanzar antes de agotar la cuenta: agent_runtime.budget.${provider}.tokens_per_window en .Nilo/config.json (corta al 70 % de una ventana de 5 h)` }) };
   });
 }
 

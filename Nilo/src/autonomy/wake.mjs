@@ -9,6 +9,8 @@ import { projectIncidents, raiseIncidents, systemGh } from "#autonomy/incidents"
 import { describePause, providerPause } from "#agents/external-providers";
 import { EXTERNAL_AGENTS } from "#agents/external-agents";
 import { executableStep } from "#agents/relay";
+import { admissionCapacity } from "#agents/admission";
+import { describeBudget } from "#runtime/usage-budget";
 import { nextAction } from "#work/next";
 import { initiativePriority } from "#work/work-plan";
 import { comparePriority } from "#work/priority";
@@ -60,6 +62,14 @@ async function decideProject(machine, project, { now, scope, off = null }) {
   if (pause) return { ...base, ...skip("account-paused", `la cuenta ${project.account} está en pausa: ${pause.why}`, { pause: { reason: pause.reason, until: pause.until } }) };
   // Sin la autonomía de initiatives no se consulta el trabajo: sólo puede tocar la inspección, que tiene su interruptor (AU2, 1.3.0).
   if (off) return { ...base, ...skip(off.reason, off.why) };
+  // El presupuesto de consumo (CO2, 1.5.0), antes de leer el trabajo: al llegar a su corte no se lanza nada,
+  // tampoco la inspección, hasta que lo antiguo sale de la ventana. Sin presupuesto declarado no cuenta.
+  const { provider } = parseAccount(project.account);
+  const budget = (await admissionCapacity(root, now.getTime(), { unattended: true }))?.budget?.[provider];
+  if (budget?.reached) {
+    return { ...base, ...skip("budget", describeBudget(budget), { budget: { provider, spent: budget.spent, reserved: budget.reserved, cutoff: budget.cutoff,
+      tokens_per_window: budget.tokens_per_window, window_hours: budget.window_hours, reopens_at: budget.reopens_at } }) };
+  }
   let payload;
   try {
     // Recuperar una operación interrumpida restaura la memoria antes de leerla;

@@ -14,6 +14,7 @@ import { verifyFindings } from "#governance/findings";
 import { agentRuntimeDoctor } from "#agents/agents";
 import { modelProfileProblems } from "#agents/model-profile";
 import { limitsProblems } from "#agents/admission";
+import { budgetProblems } from "#runtime/usage-budget";
 import { externalConfigProblems } from "#agents/external-providers";
 import { structureConfigProblems } from "#quality/structure";
 
@@ -87,6 +88,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
     // El perfil de modelos y los ajustes por rol (P1, 22.5.0), contra los valores que admite cada proveedor.
     for (const problem of modelProfileProblems(config.agent_runtime ?? {})) errors.push(`config-agent-profile: ${problem}`);
     for (const problem of limitsProblems(config.agent_runtime?.limits)) errors.push(`config-agent-limits: ${problem}`);
+  for (const problem of budgetProblems(config.agent_runtime?.budget)) errors.push(`config-agent-budget: ${problem}`);
     check(config.agent_runtime?.default_role === "orchestrator", "agent-default-role", config.agent_runtime?.default_role, errors);
     for (const validation of config.quality?.validations ?? []) {
       allowedKeys(validation, ["id", "category", "scope", "command"], ["id", "category", "scope", "command", "cwd"], `quality-validation ${validation?.id}`, errors);

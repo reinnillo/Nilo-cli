@@ -517,7 +517,8 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     const verdict = external ? await admitDelegation(root, { kind: "external-run", provider: executor.provider, agentId, ...timingScope })
       : await admitDelegation(root, { provider: session.provider, model: effective.model, agentId, ...timingScope });
     if (!verdict.admitted) {
-      throw new Error(external ? `DELEGATION-ADMISSION: ${verdict.why}. Delega cuando uno termine`
+      throw new Error(external && verdict.cap !== "budget" ? `DELEGATION-ADMISSION: ${verdict.why}. Delega cuando uno termine`
+        : verdict.cap === "budget" ? `DELEGATION-BUDGET: ${verdict.why}. No se lanza otro agente desatendido hasta entonces`
         : verdict.cap === "subagents"
           ? `DELEGATION-CAPACITY: ${verdict.why}. Delega cuando uno termine y suelte su claim, o sube agent_runtime.limits.${session.provider}.subagents en .Nilo/config.json`
           : `DELEGATION-OPUS-CAP: ${verdict.why}. Delega cuando uno termine y suelte su claim, o sube agent_runtime.limits.${session.provider}.heavy en .Nilo/config.json`);

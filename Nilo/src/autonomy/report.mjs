@@ -3,6 +3,7 @@ import { projectAutonomy } from "#autonomy/activation";
 import { wakeRuns } from "#autonomy/wake-records";
 import { listUnattended, writeUnattended } from "#autonomy/unattended-store";
 import { projectInspectionStatus } from "#autonomy/inspection-schedule";
+import { budgetReport } from "#runtime/usage-budget";
 
 /**
  * Lo que pasó sin el propietario (A1, 21.6.0): los despertares desde su última
@@ -42,8 +43,11 @@ export async function autonomyReport(root, since, { env = process.env, now = new
     else skipped[reason] = (skipped[reason] ?? 0) + 1;
   }
   const sessions = (await listUnattended(root)).filter((session) => !since || Date.parse(session.started_at) >= Date.parse(since));
+  const budget = await budgetReport(root, { now: now.getTime() });
   return { autonomy,
     inspection: await projectInspectionStatus(root, { env, now }),
+    // Lo gastado en la ventana de cada presupuesto (CO2, 1.5.0).
+    ...(budget.length ? { budget } : {}),
     wakes: { total: launched.length + failed.length + Object.values(skipped).reduce((sum, count) => sum + count, 0), launched, failed, skipped },
     unattended: sessions.map(unattendedSummary) };
 }

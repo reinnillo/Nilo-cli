@@ -106,6 +106,11 @@ proyecto.
   `inspect-off`, `inspect-not-due` o `launched` con motivo `inspect`. Si lo que podría avanzar espera respuestas del
   propietario, el motivo es `owner-waiting`, con sus initiatives y preguntas. Una initiative de la lista cuyo trabajo
   ejecutable espera una respuesta no detiene a las demás: el automático pasa a la siguiente que tenga trabajo.
+- Presupuesto de consumo: `agent_runtime.budget.<proveedor>: { tokens_per_window, window_hours (5), stop_at_pct (70) }`
+  en `.Nilo/config.json`. Al llegar al corte, ni el despertar ni la sesión desatendida lanzan otro agente de ese
+  proveedor hasta que lo gastado sale de la ventana (motivo `budget`, con lo gastado y cuándo vuelve); `nilo report`
+  da lo gastado por ventana. Es de Nilo, no de la cuenta: lo que se gasta fuera de Nilo no cuenta. Sin presupuesto no
+  se corta nada, y `autonomy:on` recomienda declararlo.
 - La sesión de inspección no cambia de rama y se lanza sin poder editar ni commitear (`INSPECT_DENY`): lo que
   registra lo escriben los comandos de Nilo. Apagar la inspección la termina en el siguiente latido de su
   supervisor; una sesión de trabajo de initiatives no se ve afectada.

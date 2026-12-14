@@ -178,6 +178,20 @@
             }
           }
         },
+        "budget": {
+          "type": "object",
+          "description": "Presupuesto de consumo del automático por proveedor (CO2, 1.5.0): tokens_per_window, los tokens que puede gastar en una ventana deslizante de window_hours (5 por defecto); al llegar a stop_at_pct (70) no lanza más hasta que lo antiguo sale de la ventana. Sin presupuesto no se corta nada. Es de Nilo, no de la cuenta: lo que se gasta fuera de Nilo no cuenta.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["tokens_per_window"],
+            "properties": {
+              "tokens_per_window": { "type": "integer", "minimum": 1 },
+              "window_hours": { "type": "number", "exclusiveMinimum": 0 },
+              "stop_at_pct": { "type": "number", "exclusiveMinimum": 0, "maximum": 100 }
+            }
+          }
+        },
         "autonomy": {
           "type": "object",
           "additionalProperties": false,

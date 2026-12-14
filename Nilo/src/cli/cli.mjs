@@ -214,7 +214,8 @@ Uso:
     de initiatives, con la inspeccion del proyecto encendida (autonomy:inspect:on) y vencida (una vez al dia; tras un
     apagado, una sola), abre la sesion de inspeccion, que su supervisor termina si se apaga la
     inspeccion; si no, el motivo es inspect-off o inspect-not-due, u owner-waiting si lo ejecutable espera respuestas
-    del propietario (con sus initiatives y preguntas). Deja un registro de cada despertar en NILO_HOME/wake.
+    del propietario (con sus initiatives y preguntas), o budget si el automatico llego al corte de agent_runtime.budget
+    (no lanza nada hasta que lo gastado sale de la ventana). Deja un registro de cada despertar en NILO_HOME/wake.
   nilo wake --probe
     La prueba de instalacion: la corre la unidad hermana del timer, con su entorno. No decide ni lanza trabajo:
     resuelve la CLI de cada cuenta registrada y nilo, y desacopla un hijo que late tras terminar wake.

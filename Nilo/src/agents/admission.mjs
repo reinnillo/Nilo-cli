@@ -12,6 +12,8 @@ import { listDelegations } from "#agents/delegation-store";
 import { listExternalRuns, STALE_AFTER_MS } from "#agents/external-runs";
 import { activePauses } from "#agents/external-providers";
 import { PROVIDER_IDS, modelClass } from "#agents/roles";
+import { UNATTENDED_ENV } from "#autonomy/machine";
+import { budgetStatus, describeBudget } from "#runtime/usage-budget";
 
 /**
  * La admisión de un agente más (A3, 20.1.0; N2, 22.4.1; C1, 22.5.0), en un
@@ -31,7 +33,10 @@ import { PROVIDER_IDS, modelClass } from "#agents/roles";
  * - los runs externos vivos por proveedor, de rol (E2) y de capacidad, con
  *   latido reciente; una pausa del proveedor cierra su admisión hasta su vuelta;
  * - los procesos de CLI que Nilo arranca en la máquina, que no pasan de lo que
- *   ésta expone (`os.availableParallelism()`), con margen.
+ *   ésta expone (`os.availableParallelism()`), con margen;
+ * - en una sesión desatendida, el presupuesto de consumo del proveedor
+ *   (`agent_runtime.budget`, CO2 1.5.0): al llegar a su corte no entra nada más
+ *   de ese proveedor hasta que lo antiguo sale de la ventana.
  *
  * Los límites son `agent_runtime.limits` (`<proveedor>.subagents`, 4 por
  * defecto; `<proveedor>.heavy`, 4; `<proveedor>.external_runs`, 2; y
@@ -106,7 +111,7 @@ export function localProcessLimit(parallelism = availableParallelism()) {
  * Lo que hay vivo y los límites, medido ahora. Sólo lee: se puede medir bajo el
  * candado `control`.
  */
-export async function admissionCapacity(root, at = Date.now(), { parallelism = availableParallelism() } = {}) {
+export async function admissionCapacity(root, at = Date.now(), { parallelism = availableParallelism(), unattended = Boolean(process.env[UNATTENDED_ENV]) } = {}) {
   const limits = await projectLimits(root);
   const holders = new Set((await readLiveClaims(root, at)).map((claim) => claim.owner));
   const heavyLive = new Map(PROVIDER_IDS.map((provider) => [provider, new Map()]));
@@ -146,7 +151,15 @@ export async function admissionCapacity(root, at = Date.now(), { parallelism = a
     return [provider, { limit, live, free: limit === 0 ? Infinity : Math.max(0, limit - live.length), pauses: pauses.filter((pause) => pause.provider === provider) }];
   }));
   const local = { limit: localProcessLimit(parallelism), live: runs.length };
-  return { heavy, subagents, external, local, unattended_batch: limits.unattendedBatch, ...(limits.fallback ? { fallback: limits.fallback } : {}) };
+  // El presupuesto sólo gobierna lo desatendido: lo que lanza el propietario lo decide él.
+  const budget = {};
+  if (unattended) {
+    for (const provider of new Set([...PROVIDER_IDS, ...Object.keys(external)])) {
+      const status = await budgetStatus(root, provider, { now: at, live: (subagents[provider]?.live.length ?? 0) + (external[provider]?.live.length ?? 0) });
+      if (status) budget[provider] = status;
+    }
+  }
+  return { heavy, subagents, external, local, budget, unattended_batch: limits.unattendedBatch, ...(limits.fallback ? { fallback: limits.fallback } : {}) };
 }
 
 /** Los subagentes pesados vivos de un proveedor, como se nombran en un rechazo o en la espera de `next`. */
@@ -167,6 +180,11 @@ export function describeLive(verdict) {
  */
 export function admission(capacity, { kind = "subagent", provider, model = null, account = null, agentId = null, reserved = 0 }) {
   const fallback = capacity.fallback ? { fallback: capacity.fallback } : {};
+  const budget = capacity.budget?.[provider];
+  const alreadyLive = agentId && (capacity.subagents?.[provider]?.live ?? []).some((entry) => entry.agent_id === agentId);
+  if (budget?.reached && !alreadyLive) {
+    return { kind, heavy: false, cap: "budget", admitted: false, free: 0, budget, until: budget.reopens_at, live: [], why: describeBudget(budget), ...fallback };
+  }
   if (kind === "external-run") {
     const bucket = capacity.external[provider] ?? { limit: DEFAULT_LIMITS.external_runs, live: [], free: DEFAULT_LIMITS.external_runs, pauses: [] };
     const base = { kind, heavy: false, limit: bucket.limit, live: bucket.live, ...fallback };

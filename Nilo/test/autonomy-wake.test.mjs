@@ -446,3 +446,23 @@ test("el final de la sesión que lanzó un despertar se lee de su registro: term
   await writeUnattended(data.projects[0], { ...base, status: "RUNNING", heartbeat_at: "2026-11-22T12:00:05.000Z" });
   assert.match((await ended()).session_ended, /^sin supervisor: dejó de latir el 2026-11-22T12:00:05/);
 });
+
+test("CO2: con el presupuesto alcanzado el despertar no lanza nada y dice cuánto gastó y cuándo vuelve; sin él, autonomy:on lo recomienda", async (t) => {
+  const { recordUsage } = await import("#runtime/usage-ledger");
+  const data = await machine(t, { accounts: ["claude:cuenta-a"] });
+  const [root] = data.projects;
+  const activated = await activateAutonomy({ project: root, initiatives: ["fixture"], env: data.env, now: at(NOW) });
+  assert.match(activated.recommendation, /agent_runtime\.budget\.claude\.tokens_per_window/);
+  const path = join(root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(path, "utf8"));
+  await writeFile(path, `${JSON.stringify({ ...config, agent_runtime: { ...config.agent_runtime, budget: { claude: { tokens_per_window: 1000 } } } }, null, 2)}\n`);
+  assert.equal((await activateAutonomy({ project: root, initiatives: ["fixture"], env: data.env, now: at(NOW) })).budget.tokens_per_window, 1000);
+  await recordUsage(root, { source: "session", provider: "claude", session_id: "unattended-0", tokens: { input: 800 }, recorded_at: "2026-11-22T10:00:00.000Z" });
+  const record = await data.wake();
+  assert.deepEqual(reasons(record), ["budget"]);
+  assert.equal(data.launches.length, 0);
+  assert.deepEqual([record.projects[0].budget.spent, record.projects[0].budget.cutoff, record.projects[0].budget.reopens_at], [800, 700, "2026-11-22T15:00:00.000Z"]);
+  assert.match(record.projects[0].why, /vuelve a lanzar desde 2026-11-22T15:00:00.000Z/);
+  // Cuando lo gastado sale de la ventana, vuelve a lanzar.
+  assert.deepEqual(reasons(await data.wake({ now: "2026-11-22T15:30:00.000Z" })), ["launched"]);
+});
