@@ -120,7 +120,7 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
     try { evidence = await memoryDeliveryEvidence(root); } catch (error) { evidenceIssue = error; }
     const evidenceRemedy = evidenceIssue?.code === "MEMORY-CONTEXT-INVALID" ? `nilo memory:reset-context --session-id ${evidenceIssue.sessionId}` : null;
     const primary = evidence?.primary.map((item) => `${item.provider}: ${item.prepared_sessions} sesiones preparadas`).join("; ");
-    const pairs = evidence?.combinations.map((item) => `${item.host}→${item.executor}: ${item.prepared} preparados, ${item.dispatch_reported} despachos comunicados`).join("; ");
+    const pairs = evidence?.combinations.map((item) => `${item.host}→${item.executor}: ${item.prepared} preparados${item.compact ? ` (${item.compact} con memoria compacta)` : ""}, ${item.dispatch_reported} despachos comunicados`).join("; ");
     const evidenceDetail = evidenceIssue ? `no se puede leer la evidencia de entrega: ${evidenceIssue.message}${evidenceRemedy ? `; repara con ${evidenceRemedy}` : ""}`
       : `registros con huella de esta versión: ${primary}; ${pairs}; la recepción real por cada anfitrión y agente no se puede verificar desde la configuración`;
     if (memoryIssue) {

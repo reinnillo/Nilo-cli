@@ -714,7 +714,10 @@ Uso:
     Registra lo que el llamador comprobó sobre la herramienta y las instrucciones vigentes; no es una detección automática del host.
   nilo session:list [--project PATH]
   nilo delegation:add --session-id ID (--id WORK|--block INITIATIVE/B-000) --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
-    [--model ID]
+    [--model ID] [--compact-memory]
+    Con --compact-memory (o profile:set --launch-memory compact) el launch_prompt lleva sólo las líneas de la memoria
+    que citan su write-set y lo que la memoria sabe del encargo, y nombra lo omitido (memory_delivery.omitted), que el
+    rol lee con memory:show. Sin ella, la vista entera.
     Exige capacidad declarada para una superficie admitida. Devuelve PREPARED y la llamada completa: no afirma que
     el host ya creó el agente. Tras recibir su id, registra delegation:started. En colaboración Codex se hereda el
     modelo y --model no aplica. En Claude --model debe coincidir con el perfil. launch_prompt nombra su prompt y brief.
@@ -767,8 +770,9 @@ Uso:
     El perfil de modelos del proyecto (economico, equilibrado o maxima-calidad; equilibrado si no eligio) y, por
     proveedor y rol, el modelo y el esfuerzo efectivos y de donde sale cada valor: el perfil, un ajuste del
     propietario o la bajada por riesgo. En Codex los subagentes heredan el modelo de la sesion.
-  nilo profile:set [--profile economico|equilibrado|maxima-calidad] [--role ROL [--model M] [--effort E] [--clear]] [--project PATH]
+  nilo profile:set [--profile economico|equilibrado|maxima-calidad] [--role ROL [--model M] [--effort E] [--clear]] [--launch-memory full|compact] [--project PATH]
     Cambia el perfil o el ajuste de un rol (que gana al perfil y sobrevive a un cambio de perfil; --clear lo quita).
+    --launch-memory fija la memoria del encargo de cada rol: full (la vista entera) o compact (ver delegation:add).
     Valida contra los modelos y esfuerzos que admite cada proveedor antes de escribir.
     Regenera .Nilo/ROLES.md con el perfil, los ajustes y las bajadas por riesgo, igual que init y upgrade.
   nilo update [--check] [--save] [--apply] [--project PATH]
@@ -937,7 +941,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--renew-claim": "renewClaim",
   "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen", "--stop": "stop", "--foreground": "foreground",
-  "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--pin": "pin", "--probe": "probe", "--clear": "clear", "--decline": "decline", "--later": "later", "--authorize": "authorize",
+  "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--compact-memory": "compactMemory", "--pin": "pin", "--probe": "probe", "--clear": "clear", "--decline": "decline", "--later": "later", "--authorize": "authorize",
   "--change": "change", "--check": "check", "--save": "save", "--resolved": "resolved", "--discarded": "discarded", "--all": "all",
 });
 
@@ -1194,6 +1198,7 @@ function parseArgs(args) {
     else if (arg === "--daily") options.daily = [args[++index], args[++index]];
     else if (arg === "--zone") options.zone = args[++index];
     else if (arg === "--initiatives") options.initiatives = args[++index];
+    else if (arg === "--launch-memory") options.launchMemory = args[++index];
     else if (arg === "--wake-pid") options.wakePid = args[++index];
     else if (arg === "--after-ms") options.afterMs = args[++index];
     else if (arg === "--query") options.query = args[++index];
@@ -2164,7 +2169,8 @@ export async function runCli(args) {
   if (command === "roles:list") { printJson(await listRoles(options.project)); return; }
   if (command === "profile:show") { printJson(await showModelProfile({ project: options.project })); return; }
   if (command === "profile:set") {
-    const configured = await setModelProfile({ project: options.project, profile: options.modelProfile, role: options.role, model: options.model, effort: options.effort, clear: Boolean(options.clear) });
+    const configured = await setModelProfile({ project: options.project, profile: options.modelProfile, role: options.role, model: options.model, effort: options.effort, clear: Boolean(options.clear),
+      launchMemory: options.launchMemory });
     // Cambiar el perfil regenera lo que lo aplica (P2, 22.5.0): los perfiles nativos generados y la sesión, si la integración está.
     const root = await resolveProject(options.project);
     const installed = (await agentIntegrationStatus(root)).status !== "missing";

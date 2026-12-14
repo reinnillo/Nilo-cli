@@ -12,15 +12,23 @@ import { DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, MODEL_PROFILES, PROVIDER_EFFO
  * validación y los comandos que lo muestran y lo cambian.
  *
  * Un ajuste del propietario sobrevive a un cambio de perfil: son dos decisiones.
+ * `agent_runtime.launch_memory` (LP1, 1.5.0) dice qué memoria lleva el encargo de
+ * cada rol: `full` (por defecto, la vista entera) o `compact`.
  * Un modelo vale en el proveedor que lo tiene en su catálogo; en el otro, el rol
  * sigue su perfil.
  */
 
-/** Los problemas de `profile` y `roles` en un `agent_runtime` (vacío si es válido). */
+/** La memoria del encargo de un rol: la vista entera (1.1.0) o la compacta (LP1, 1.5.0). */
+export const LAUNCH_MEMORY = Object.freeze(["full", "compact"]);
+
+/** Los problemas de `profile`, `launch_memory` y `roles` en un `agent_runtime` (vacío si es válido). */
 export function modelProfileProblems(agentRuntime = {}) {
   const problems = [];
   if (agentRuntime.profile !== undefined && !MODEL_PROFILES.includes(agentRuntime.profile)) {
     problems.push(`profile es uno de ${MODEL_PROFILES.join(", ")} (no ${JSON.stringify(agentRuntime.profile)})`);
+  }
+  if (agentRuntime.launch_memory !== undefined && !LAUNCH_MEMORY.includes(agentRuntime.launch_memory)) {
+    problems.push(`launch_memory es uno de ${LAUNCH_MEMORY.join(", ")} (no ${JSON.stringify(agentRuntime.launch_memory)})`);
   }
   const roles = agentRuntime.roles;
   if (roles === undefined) return problems;
@@ -39,12 +47,12 @@ export function modelProfileProblems(agentRuntime = {}) {
   return problems;
 }
 
-/** Lo que el proyecto eligió: su perfil (`equilibrado` si no eligió) y sus ajustes por rol. */
+/** Lo que el proyecto eligió: su perfil (`equilibrado` si no eligió), sus ajustes por rol y la memoria del encargo (`full` si no eligió). */
 export async function projectModelProfile(root) {
   const runtime = (await readJson(harnessPaths(root).config).catch(() => null))?.agent_runtime ?? {};
   return { profile: MODEL_PROFILES.includes(runtime.profile) ? runtime.profile : DEFAULT_MODEL_PROFILE,
     overrides: runtime.roles && typeof runtime.roles === "object" && !Array.isArray(runtime.roles) ? runtime.roles : {},
-    declared: runtime.profile !== undefined };
+    launch_memory: LAUNCH_MEMORY.includes(runtime.launch_memory) ? runtime.launch_memory : "full", declared: runtime.profile !== undefined };
 }
 
 /** El perfil efectivo de un rol en el proyecto: el único camino con que lo leen el lanzamiento, los perfiles nativos y la sesión. */
@@ -74,7 +82,7 @@ async function codexSessionAdvice(root, recommended) {
 /** `nilo profile:show`: el perfil efectivo por proveedor y rol, y de dónde sale cada valor. */
 export async function showModelProfile({ project = "." } = {}) {
   const root = await resolveProject(project);
-  const { profile, overrides, declared } = await projectModelProfile(root);
+  const { profile, overrides, declared, launch_memory: launchMemory } = await projectModelProfile(root);
   const matrix = Object.fromEntries(PROVIDER_IDS.map((provider) => [provider, Object.fromEntries(ROLE_IDS.map((role) => {
     const resolved = providerRoleProfile(provider, role, { profile, overrides });
     return [role, { model: resolved.model, effort: resolved.thinking, source: resolved.source }];
@@ -83,23 +91,26 @@ export async function showModelProfile({ project = "." } = {}) {
     const resolved = providerRoleProfile(provider, role, { profile, overrides, risk: "low" });
     return resolved.lowered_by_risk ? [role, { up_to: "low", model: resolved.model, effort: resolved.thinking }] : null;
   }).filter(Boolean))]));
-  return { profile, ...(declared ? {} : { profile_source: "por defecto: el proyecto no eligió" }), profiles: MODEL_PROFILES, overrides, matrix, lowered_by_risk: lowered,
+  return { profile, ...(declared ? {} : { profile_source: "por defecto: el proyecto no eligió" }), profiles: MODEL_PROFILES, overrides, launch_memory: launchMemory, matrix, lowered_by_risk: lowered,
     codex_session: await codexSessionAdvice(root, matrix.codex.orchestrator), notes: PROVIDER_NOTES };
 }
 
 /**
- * `nilo profile:set --profile P [--role R --model M --effort E] [--clear]`:
- * cambia el perfil o el ajuste de un rol. Valida antes de escribir; un ajuste
+ * `nilo profile:set --profile P [--role R --model M --effort E] [--clear] [--launch-memory full|compact]`:
+ * cambia el perfil, el ajuste de un rol o la memoria del encargo. Valida antes de escribir; un ajuste
  * de rol no se toca al cambiar el perfil.
  */
-export async function setModelProfile({ project = ".", profile, role, model, effort, clear = false } = {}) {
+export async function setModelProfile({ project = ".", profile, role, model, effort, clear = false, launchMemory } = {}) {
   const root = await resolveProject(project);
-  if (profile === undefined && role === undefined) throw new Error(`PROFILE-SET-EMPTY: di --profile (${MODEL_PROFILES.join(", ")}) o --role ROL con --model, --effort o --clear`);
+  if (profile === undefined && role === undefined && launchMemory === undefined) {
+    throw new Error(`PROFILE-SET-EMPTY: di --profile (${MODEL_PROFILES.join(", ")}), --role ROL con --model, --effort o --clear, o --launch-memory (${LAUNCH_MEMORY.join(", ")})`);
+  }
   if (role !== undefined && !clear && model === undefined && effort === undefined) throw new Error(`PROFILE-SET-EMPTY: --role ${role} necesita --model, --effort o --clear`);
   const path = harnessPaths(root).config;
   const config = await readJson(path);
   const runtime = { ...(config.agent_runtime ?? {}) };
   if (profile !== undefined) runtime.profile = profile;
+  if (launchMemory !== undefined) runtime.launch_memory = launchMemory;
   if (role !== undefined) {
     const roles = { ...(runtime.roles ?? {}) };
     const entry = clear ? {} : { ...(roles[role] ?? {}), ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) };

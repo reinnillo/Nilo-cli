@@ -34,7 +34,7 @@ import { roleExecutor } from "#agents/role-executor";
 import { profileLaunch, startRoleRun } from "#agents/external-agents";
 import { hubIndex } from "#hub/hub-index";
 import { memorySnapshot } from "#knowledge/memory";
-import { recallForLaunch } from "#agents/memory-delivery";
+import { launchMemory } from "#agents/memory-delivery";
 import { purposeOf } from "#agents/session-purpose";
 
 export const AGENT_ROLES = ROLE_IDS;
@@ -390,7 +390,7 @@ async function dispatchRoleRun(root, delegation, { provider, roleProfile, env, s
   return updated;
 }
 
-export async function createDelegation({ project = ".", sessionId, id, block: blockRef, role, agentId, mode = "background", objective = "", model, env = process.env, startRun = startRoleRun } = {}) {
+export async function createDelegation({ project = ".", sessionId, id, block: blockRef, role, agentId, mode = "background", objective = "", model, compactMemory, env = process.env, startRun = startRoleRun } = {}) {
   assertString(sessionId, "session-id");
   const targets = [id, blockRef].filter((value) => value !== undefined);
   if (!targets.length) throw new Error("delegation requiere id o block");
@@ -454,13 +454,12 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   // El subagente pide su propio contexto: el orchestrator no le copia el suyo.
   const briefCommand = id !== undefined && BRIEF_ROLES.includes(role) ? `nilo brief --role ${role} --id ${id}` : null;
   const delegationId = randomUUID();
-  const snapshot = await memorySnapshot(root);
-  const memory = snapshot.context;
-  // Además de la vista, lo que la memoria sabe del encargo y de lo que se va a escribir (MEM3, 1.4.0).
-  const recall = await recallForLaunch(root, { objective, titles: delegated.map((entry) => entry.title).filter(Boolean),
-    writePaths: block ? block.write_set : item?.write_set ?? [], inView: new Set(snapshot.lines.map((line) => line.file)) });
+  // Además de la vista, lo que la memoria sabe del encargo y de lo que se va a escribir (MEM3, 1.4.0);
+  // compacta (LP1, 1.5.0) con --compact-memory o agent_runtime.launch_memory, y lo omitido nombrado.
+  const memory = await launchMemory(root, { compact: compactMemory ?? (await projectModelProfile(root)).launch_memory === "compact",
+    objective, titles: delegated.map((entry) => entry.title).filter(Boolean), writePaths: block ? block.write_set : item?.write_set ?? [] });
   const launchPrompt = subagentLaunchPrompt({ role, id, block, briefCommand, objective, agentId, delegationId,
-    delivery: await deliveryPath(root, role, { id, block, item }), memory: [memory, recall.context].filter(Boolean).join("\n\n") });
+    delivery: await deliveryPath(root, role, { id, block, item }), memory: memory.context });
   const initialMessage = inherited
     ? `${SUBAGENT_MARKER.replace("<rol>", role)}. No ejecutes comandos ni cambies archivos; espera el mensaje de inicio del coordinador.`
     : launchPrompt;
@@ -491,8 +490,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     effort_source: effective.effort_source,
     effort_applied: effective.effort_applied,
     launch_prompt: launchPrompt,
-    memory_delivery: { source: "launch-prompt", index_hash: memory ? sha256(memory) : null, ...(recall.entries.length ? { recalled: recall.entries } : {}),
-      ...(recall.notes.length ? { recalled_notes: recall.notes } : {}) },
+    memory_delivery: memory.delivery,
     launch,
     executor: { provider: executor.provider, surface: executor.surface, why: executor.why },
     ...(executor.warnings?.length ? { warnings: executor.warnings } : {}),

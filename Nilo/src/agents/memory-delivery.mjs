@@ -1,10 +1,10 @@
 import { readdir } from "node:fs/promises";
-import { writeJsonAtomic } from "#core/json";
+import { sha256, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { harnessPaths } from "#core/paths";
 import { agentPaths, memoryContextPath, readDirectory, readMemoryContextRecord } from "#agents/delegation-store";
 import { pathMatchesPattern } from "#execution/code-unit";
-import { MEMORY_RECALL, recallMemory } from "#knowledge/memory";
+import { MEMORY_RECALL, compactMemorySnapshot, memorySnapshot, recallMemory } from "#knowledge/memory";
 import { recallNotes } from "#knowledge/notes";
 
 /** Lo que dice la sesión cuando no hay recuerdo por un motivo que no es la falta de relación. */
@@ -60,6 +60,26 @@ export async function recallForLaunch(root, { objective = "", titles = [], write
   return { context: recall.context, entries: recall.memory, notes: recall.notes };
 }
 
+/**
+ * La memoria del encargo de un rol y lo que su delegación registra de ella. Por
+ * defecto, la vista entera más el recuerdo del encargo: la misma memoria para
+ * todos los roles (1.1.0). Compacta (LP1, 1.5.0), sólo las líneas de la vista que
+ * citan lo que va a escribir, el recuerdo y los nombres de lo que se deja fuera,
+ * que quedan también en `memory_delivery.omitted`: un rol que necesita una
+ * entrada omitida la ve nombrada y la pide.
+ */
+export async function launchMemory(root, { compact = false, objective = "", titles = [], writePaths = [] } = {}) {
+  const cited = writePaths.length ? (path) => writePaths.some((pattern) => pathMatchesPattern(path, pattern)) : null;
+  const snapshot = compact ? await compactMemorySnapshot(root, { cited }) : await memorySnapshot(root);
+  const recall = await recallForLaunch(root, { objective, titles, writePaths, inView: new Set(snapshot.lines.map((line) => line.file)) });
+  const omitted = compact ? snapshot.omitted.filter((name) => !recall.entries.includes(name)) : [];
+  const view = omitted.length ? `${snapshot.context}\nOmitidas de la vista: ${omitted.join(", ")}.\n` : snapshot.context;
+  return { context: [view, recall.context].filter(Boolean).join("\n\n"),
+    delivery: { source: "launch-prompt", ...(compact ? { mode: "compact" } : {}), index_hash: view ? sha256(view) : null,
+      ...(recall.entries.length ? { recalled: recall.entries } : {}), ...(recall.notes.length ? { recalled_notes: recall.notes } : {}),
+      ...(omitted.length ? { omitted } : {}) } };
+}
+
 /** Evidencia registrada de mensajes preparados; el anfitrión no confirma su recepción. */
 export async function memoryDeliveryEvidence(root) {
   const paths = agentPaths(root);
@@ -77,12 +97,13 @@ export async function memoryDeliveryEvidence(root) {
   const primary = providers.map((provider) => ({ provider,
     prepared_sessions: sessions.filter((session) => session.provider === provider && contexts.has(session.session_id)).length,
     received: "unknown" }));
-  const combinations = providers.flatMap((host) => providers.map((executor) => ({ host, executor, prepared: 0, dispatch_reported: 0, received: "unknown" })));
+  const combinations = providers.flatMap((host) => providers.map((executor) => ({ host, executor, prepared: 0, compact: 0, dispatch_reported: 0, received: "unknown" })));
   for (const delegation of delegations) {
     if (delegation.memory_delivery?.source !== "launch-prompt" || !delegation.memory_delivery.index_hash) continue;
     const match = combinations.find((item) => item.host === byId.get(delegation.session_id) && item.executor === delegation.executor?.provider);
     if (!match) continue;
     match.prepared += 1;
+    if (delegation.memory_delivery.mode === "compact") match.compact += 1;
     if (delegation.launch_evidence) match.dispatch_reported += 1;
   }
   return { primary, combinations };
