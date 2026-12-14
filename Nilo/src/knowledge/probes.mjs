@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, underRoot } from "#core/paths";
@@ -161,7 +161,12 @@ export const PROBE_TYPES = Object.freeze({
     scope: `probe-db-read-${query}`, configPath: ["exploration", "queries", query],
     question: `¿Autorizas consultar los datos reales para «${redactUntrustedText(config.queries?.[query]?.description ?? query)}» usando la forma de consultar que configuraste para este proyecto?`,
   }) }),
-
+  browser: probeType("una página viva con el navegador autorizado del proyecto: captura, consola, peticiones fallidas y accesibilidad", {
+    url: param(PATTERNS.url, { required: true, description: "URL HTTP(S) de uno de exploration.browser.domains" }),
+  }, {}, null, { prepare: prepareBrowser, declared: (_params, config) => ({
+    entry: config.browser, scope: "probe-browser", configPath: ["exploration", "browser"], artifacts: true,
+    question: "¿Autorizas mirar las páginas de los sitios que declaraste y guardar una captura y sus problemas, con la herramienta de sólo lectura que configuraste para este proyecto?",
+  }) }),
 });
 
 export const PROBE_TYPE_IDS = Object.freeze(Object.keys(PROBE_TYPES));
@@ -181,6 +186,17 @@ function prepareHttp({ url, fields }, config) {
   const allowed = Object.hasOwn(config.http_fields ?? {}, url) ? config.http_fields[url] : [];
   for (const path of fields.split(",")) {
     if (!Array.isArray(allowed) || !allowed.includes(path)) throw probeError("PROBE-FIELD-NOT-ALLOWED", `campo ${path} no permitido para esa URL`);
+  }
+}
+
+/** Dominios exactos: ni sufijos, ni subdominios implícitos ni credenciales en la URL. */
+function prepareBrowser({ url }, config) {
+  let parsed;
+  try { parsed = new URL(url); } catch { throw probeError("PROBE-URL-NOT-ALLOWED", "la URL no es válida"); }
+  const domains = config.browser?.domains;
+  if (parsed.username || parsed.password || !["http:", "https:"].includes(parsed.protocol)
+    || !Array.isArray(domains) || !domains.some((domain) => typeof domain === "string" && domain.toLowerCase() === parsed.hostname.toLowerCase())) {
+    throw probeError("PROBE-URL-NOT-ALLOWED", "la URL no pertenece a los dominios declarados en exploration.browser.domains");
   }
 }
 
@@ -381,12 +397,72 @@ async function runDeclaredProbe(root, base, declaration, { executor, env }) {
       question: declaration.question });
     throw probeError("PROBE-AUTHORIZATION-PENDING", `no se ejecutó nada; autoriza el comando: nilo human-gate:answer --initiative ${PROJECT_GATE} --question ${question.id} --choice ${AUTHORIZE}`);
   }
-  const result = await executor([command], { cwd: root, env, shell: true, timeoutMs: TIMEOUT_MS });
-  const output = `${result.stdout ?? ""}${result.stderr ? `\n${result.stderr}` : ""}`;
-  const record = { ...base, command_sha256: sha256(command), output, exit_code: result.code, retainExcerpt: false };
-  if (result.missing || result.code !== 0) return recordProbe(root, { ...record, status: "unavailable", reason: `el comando de la sonda salió con ${result.code ?? "programa ausente"}` });
-  const summary = { query: base.params.query, output: redactUntrustedText(output).slice(0, PROBE_EXCERPT_MAX) };
-  return recordProbe(root, { ...record, status: "ok", reason: null, summary });
+  const directory = join(harnessPaths(root).exploration, "probes");
+  let temporary;
+  if (declaration.artifacts) {
+    await mkdir(directory, { recursive: true });
+    temporary = await mkdtemp(join(directory, ".browser-"));
+  }
+  try {
+    const result = await executor([command], { cwd: root, env: temporary ? { ...env, NILO_PROBE_URL: base.params.url, NILO_PROBE_OUT: temporary } : env,
+      shell: true, timeoutMs: TIMEOUT_MS });
+    const output = `${result.stdout ?? ""}${result.stderr ? `\n${result.stderr}` : ""}`;
+    const record = { ...base, command_sha256: sha256(command), output, exit_code: result.code, retainExcerpt: false };
+    if (result.missing || result.code !== 0) return recordProbe(root, { ...record, status: "unavailable", reason: `el comando de la sonda salió con ${result.code ?? "programa ausente"}` });
+    let summary;
+    try { summary = temporary ? await collectBrowserArtifacts(root, base.id, temporary) : { query: base.params.query, output: redactUntrustedText(output).slice(0, PROBE_EXCERPT_MAX) }; }
+    catch (error) {
+      if (error.code !== "PROBE-ARTIFACT-INVALID") throw error;
+      return recordProbe(root, { ...record, status: "unavailable", reason: error.message });
+    }
+    return recordProbe(root, { ...record, status: "ok", reason: null, summary });
+  } finally {
+    // El programa puede haber dejado JSON en claro, incluso al fallar: nunca se conserva esa carpeta.
+    if (temporary) await rm(temporary, { recursive: true, force: true });
+  }
+}
+
+const BROWSER_ARTIFACTS = ["screenshot.png", "console.json", "failed-requests.json", "accessibility.json"];
+
+/** Se valida todo antes de guardar: las huellas son del original, los JSON persistidos ya están redactados. */
+async function collectBrowserArtifacts(root, id, temporary) {
+  const files = [];
+  for (const name of BROWSER_ARTIFACTS) {
+    const path = join(temporary, name);
+    let bytes;
+    try {
+      const stat = await lstat(path);
+      if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("no es fichero regular");
+      bytes = await readFile(path);
+    } catch { throw probeError("PROBE-ARTIFACT-INVALID", `falta o no se puede leer ${name} como fichero regular`); }
+    let saved = bytes; let excerpt = null;
+    if (name.endsWith(".json")) {
+      let value;
+      try { value = JSON.parse(bytes.toString("utf8")); }
+      catch { throw probeError("PROBE-ARTIFACT-INVALID", `${name} no es JSON válido`); }
+      saved = Buffer.from(`${JSON.stringify(redactJson(value), null, 2)}\n`);
+      excerpt = saved.toString("utf8").slice(0, PROBE_EXCERPT_MAX);
+    } else if (!bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) {
+      throw probeError("PROBE-ARTIFACT-INVALID", `${name} no tiene cabecera PNG`);
+    }
+    files.push({ name, bytes, saved, excerpt });
+  }
+  const relative = `${PROBE_DIRECTORY}/${id}`;
+  await mkdir(join(root, relative), { recursive: true });
+  const artifacts = [];
+  for (const { name, bytes, saved, excerpt } of files) {
+    await writeFile(join(root, relative, name), saved);
+    artifacts.push({ name, path: `${relative}/${name}`, sha256: sha256(bytes), bytes: bytes.length,
+      stored_sha256: sha256(saved), ...(excerpt === null ? {} : { excerpt }) });
+  }
+  return { artifacts };
+}
+
+function redactJson(value, key = "") {
+  if (Array.isArray(value)) return value.map((entry) => redactJson(entry, key));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, redactJson(entry, name)]));
+  if (sensitiveValue(value, key)) return "[REDACTED]";
+  return typeof value === "string" ? redactUntrustedText(value) : value;
 }
 
 /**

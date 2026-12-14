@@ -41,6 +41,63 @@ todos los días: si lo deja para más adelante, pasa tal cual a una nota. Explor
 
 ## Sondas con datos permitidos
 
+### Navegador del proyecto
+
+Declara `exploration.browser: { "command": "node scripts/probe-browser.mjs", "domains": ["app.example"] }`.
+`nilo explore:probe --type browser --url https://app.example/status` comprueba el dominio exacto antes de ejecutar;
+no admite subdominios implícitos ni sufijos. Exige la misma autorización por huella de AC0 que las consultas:
+sin ella da el comando para responder en el gate, y un comando cambiado pierde el permiso.
+
+El programa recibe `NILO_PROBE_URL` y una carpeta temporal `NILO_PROBE_OUT`. Debe dejar `screenshot.png`,
+`console.json`, `failed-requests.json` y `accessibility.json`. Si falta uno, no es regular o no es válido,
+la sonda queda `unavailable`. Nilo conserva la captura local y los JSON redactados en
+`.Nilo/exploration/probes/<id>/`, con huellas originales y de lo guardado; el registro lleva extractos redactados.
+La carpeta temporal se elimina también si el programa falla. Las capturas pueden contener datos personales:
+se quedan fuera de git y no se envían al hub.
+
+Nilo no incluye navegador. Este ejemplo usa el Playwright que ya tenga el proyecto (ARIA snapshots desde 1.49):
+
+```js
+import { chromium } from "playwright";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+const config = JSON.parse(await readFile(".Nilo/config.json", "utf8"));
+const domains = new Set(config.exploration.browser.domains.map((domain) => domain.toLowerCase()));
+const out = process.env.NILO_PROBE_OUT;
+const browser = await chromium.launch();
+try {
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  // También las redirecciones y los recursos deben quedarse en los dominios declarados.
+  await context.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    return ["http:", "https:"].includes(url.protocol) && domains.has(url.hostname.toLowerCase())
+      ? route.continue() : route.abort();
+  });
+  const page = await context.newPage();
+  const messages = []; const failed = [];
+  page.on("console", (message) => messages.push({ type: message.type(), text: message.text() }));
+  page.on("pageerror", (error) => messages.push({ type: "pageerror", text: error.message }));
+  page.on("requestfailed", (request) => failed.push({ url: request.url(), error: request.failure()?.errorText }));
+  page.on("response", (response) => {
+    if (response.status() >= 400) failed.push({ url: response.url(), status: response.status() });
+  });
+  await page.goto(process.env.NILO_PROBE_URL, { waitUntil: "load" });
+  await page.screenshot({ path: join(out, "screenshot.png"), fullPage: true });
+  const accessibility = await page.locator("body").ariaSnapshot();
+  for (const [name, value] of [["console.json", messages], ["failed-requests.json", failed], ["accessibility.json", accessibility]]) {
+    await writeFile(join(out, name), JSON.stringify(value));
+  }
+} finally {
+  await browser.close();
+}
+```
+
+El [snapshot ARIA](https://playwright.dev/docs/api/class-locator#locator-aria-snapshot) se guarda como cadena JSON.
+El bloqueo de Service Workers permite [interceptar peticiones](https://playwright.dev/docs/api/class-browsercontext#browser-context-route).
+El propietario debe revisar que el programa sólo navega, sin clics ni formularios; Nilo no puede demostrarlo.
+Abrir una página ejecuta su JavaScript: usa páginas preparadas para lectura y credenciales con permisos limitados.
+
 ### Consultas de datos con nombre
 
 El propietario declara `exploration.queries`, por ejemplo:

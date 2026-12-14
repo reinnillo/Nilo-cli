@@ -449,9 +449,9 @@ Uso:
     pregunta con la misma regla. Es la unica via de un hallazgo al trabajo. Se niega en una sesion desatendida.
   nilo explore:probe [--project PATH]
     El catalogo de sondas de la exploracion: cada tipo, que responde, sus parametros y en que plataforma corre.
-  nilo explore:probe --type TYPE [--param NOMBRE=VALOR] [--query NOMBRE] [--project PATH]
+  nilo explore:probe --type TYPE [--param NOMBRE=VALOR] [--query NOMBRE] [--url URL] [--project PATH]
     Corre la consulta fija de solo lectura del tipo (repos, containers, processes, ports, schedules, proxy, traffic,
-    schema, storage, compare, usage, definitions, http, pm2env, db-read) en esta maquina y la registra en .Nilo/exploration/probes/ con
+    schema, storage, compare, usage, definitions, http, pm2env, db-read, browser) en esta maquina y la registra en .Nilo/exploration/probes/ con
     su id, hora, codigo de salida y el sha256 de su salida. Guarda un resumen y un extracto redactados: ningun secreto
     en claro. Sin Docker, sin permisos o sin logs queda unavailable con su motivo, y no prueba nada. --param
     (repetible) da cada parametro del catalogo. --host se retiro en 22.0.0 (PROBE-HOST-RETIRED): ningun Nilo trabaja
@@ -460,6 +460,9 @@ Uso:
     --param process=NOMBRE_O_ID: presencia de variables y booleanos sólo de exploration.flags; sin cuerpo ni entorno.
     db-read --query NOMBRE ejecuta sólo exploration.queries.NOMBRE.command, autorizado por huella en el gate del
     proyecto; cambiar el comando pierde el permiso. Guarda salida redactada y huellas, nunca credenciales.
+    browser --url URL exige exploration.browser.domains y el permiso por huella de exploration.browser.command.
+    El comando recibe NILO_PROBE_URL y NILO_PROBE_OUT; entrega screenshot.png, console.json, failed-requests.json
+    y accessibility.json. Guarda captura local, JSON redactados y huellas; si falta un fichero queda unavailable.
   nilo explore:finding --from FILE [--id H-NNN] [--agent-id ID] [--project PATH]
     Registra un hallazgo de la exploracion (o, con --id, reescribe uno que aun no esta en el Human-Gate). FILE trae
     dimension, category, class, severity, subject, title, proof, consequence, impact, action, mutates, effect,
@@ -1179,6 +1182,7 @@ function parseArgs(args) {
     else if (arg === "--wake-pid") options.wakePid = args[++index];
     else if (arg === "--after-ms") options.afterMs = args[++index];
     else if (arg === "--query") options.query = args[++index];
+    else if (arg === "--url") options.url = args[++index];
     else if (arg === "--max-rounds") options.maxRounds = Number(args[++index]);
     else if (arg === "--response") options.response = args[++index];
     else if (arg === "--check-results") options.checkResults = args[++index];
@@ -1804,7 +1808,7 @@ export async function runCli(args) {
     // La vía por ssh se retiró en 22.0.0 (X1): se dice cuál es la nueva, no un «desconocido».
     if (options.host !== undefined) throw new Error(PROBE_HOST_RETIRED);
     const params = parseProbeParams(options.params);
-    for (const name of ["query"]) {
+    for (const name of ["query", "url"]) {
       if (options[name] === undefined) continue;
       if (params[name] !== undefined && params[name] !== options[name]) throw new Error(`PROBE-PARAM-INVALID: ${name} repetida con valores distintos`);
       params[name] = options[name];

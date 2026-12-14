@@ -479,6 +479,16 @@
               "authorized_by": { "$ref": "#/$defs/probeAuthorization" }
             }
           }
+        },
+        "browser": {
+          "description": "Navegador del proyecto autorizado por huella (AC0); recibe NILO_PROBE_URL y NILO_PROBE_OUT.",
+          "type": "object", "additionalProperties": false, "required": ["command", "domains"],
+          "properties": {
+            "command": { "type": "string", "minLength": 1 },
+            "domains": { "type": "array", "minItems": 1, "uniqueItems": true,
+              "items": { "type": "string", "pattern": "^[A-Za-z0-9.-]+$" } },
+            "authorized_by": { "$ref": "#/$defs/probeAuthorization" }
+          }
         }
       }
     },

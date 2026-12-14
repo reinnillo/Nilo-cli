@@ -155,6 +155,91 @@ test("db-read ejecuta realmente el comando del proyecto desde su raíz y recibe 
   assert.ok(!JSON.stringify(probe).includes("abcdefghij"));
 });
 
+test("browser restringe dominios antes de ejecutar, requiere autorización y guarda cuatro artefactos con huellas", async (t) => {
+  const root = await fixture(t);
+  await explorationConfig(root, { browser: { command: "node browser.mjs", domains: ["app.example"] } });
+  const calls = [];
+  const screenshot = Buffer.from("89504e470d0a1a0a", "hex");
+  const executor = async (argv, options) => {
+    calls.push({ argv, options });
+    await writeFile(join(options.env.NILO_PROBE_OUT, "screenshot.png"), screenshot);
+    for (const name of ["console.json", "failed-requests.json", "accessibility.json"]) {
+      await writeFile(join(options.env.NILO_PROBE_OUT, name), JSON.stringify({ message: "token=abcdefghij" }));
+    }
+    return { code: 0, stdout: "token=abcdefghij", stderr: "" };
+  };
+  const options = { project: root, type: "browser", params: { url: "https://app.example/status" }, executor };
+  for (const url of ["https://app.example.evil.test/", "https://sub.app.example/", "https://other.example/", "https://app.example@evil.test/"]) {
+    await assert.rejects(runProbe({ ...options, params: { url } }), /PROBE-URL-NOT-ALLOWED|PROBE-PARAM-INVALID/);
+  }
+  await assert.rejects(runProbe(options), /PROBE-AUTHORIZATION-PENDING/);
+  assert.equal(calls.length, 0);
+  await answerProbe(root);
+  const probe = await runProbe(options);
+  assert.equal(probe.status, "ok");
+  assert.equal(probe.command_sha256, hash("node browser.mjs"));
+  assert.equal(calls[0].options.env.NILO_PROBE_URL, options.params.url);
+  assert.equal(probe.summary.artifacts.length, 4);
+  const capture = probe.summary.artifacts.find((artifact) => artifact.name === "screenshot.png");
+  assert.equal(capture.sha256, hash(screenshot));
+  assert.deepEqual(await readFile(join(root, capture.path)), screenshot);
+  assert.ok(!JSON.stringify(probe).includes("abcdefghij"));
+  for (const artifact of probe.summary.artifacts.filter((entry) => entry.name.endsWith(".json"))) {
+    const saved = await readFile(join(root, artifact.path), "utf8");
+    assert.ok(!saved.includes("abcdefghij"));
+    assert.match(saved, /REDACTED/);
+    assert.equal(artifact.sha256, hash(JSON.stringify({ message: "token=abcdefghij" })));
+  }
+  assert.equal(await readFile(join(root, ".Nilo/exploration/probes", `${probe.id}.json`), "utf8").then((text) => text.includes("abcdefghij")), false);
+  await explorationConfig(root, { browser: { command: "node other.mjs", domains: ["app.example"] } });
+  await assert.rejects(runProbe(options), /PROBE-AUTHORIZATION-PENDING/);
+  assert.equal(calls.length, 1);
+});
+
+test("browser queda unavailable si faltan artefactos o su JSON es inválido y elimina la salida temporal", async (t) => {
+  const root = await fixture(t);
+  await explorationConfig(root, { browser: { command: "node browser.mjs", domains: ["app.example"] } });
+  let output; let invalid = false;
+  const options = { project: root, type: "browser", params: { url: "https://app.example/" }, executor: async (_argv, { env }) => {
+    output = env.NILO_PROBE_OUT;
+    await writeFile(join(output, "console.json"), "dato privado");
+    if (invalid) {
+      await writeFile(join(output, "screenshot.png"), Buffer.from("89504e470d0a1a0a", "hex"));
+      for (const name of ["failed-requests.json", "accessibility.json"]) await writeFile(join(output, name), "[]");
+    }
+    return { code: 0, stdout: "", stderr: "" };
+  } };
+  await assert.rejects(runProbe(options), /PROBE-AUTHORIZATION-PENDING/);
+  await answerProbe(root);
+  const probe = await runProbe(options);
+  assert.equal(probe.status, "unavailable");
+  assert.match(probe.reason, /screenshot.png/);
+  await assert.rejects(readFile(join(output, "console.json")), /ENOENT/);
+  invalid = true;
+  const malformed = await runProbe(options);
+  assert.equal(malformed.status, "unavailable");
+  assert.match(malformed.reason, /console.json no es JSON válido/);
+  await assert.rejects(readFile(join(output, "console.json")), /ENOENT/);
+});
+
+test("browser ejecuta el adaptador real del proyecto con la URL y la carpeta de salida", async (t) => {
+  const root = await fixture(t);
+  await writeFile(join(root, "browser.mjs"), `import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+await writeFile(join(process.env.NILO_PROBE_OUT, 'screenshot.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
+for (const name of ['console.json', 'failed-requests.json', 'accessibility.json']) {
+  await writeFile(join(process.env.NILO_PROBE_OUT, name), JSON.stringify({ url: process.env.NILO_PROBE_URL }));
+}`);
+  await explorationConfig(root, { browser: { command: "node browser.mjs", domains: ["app.example"] } });
+  const options = { project: root, type: "browser", params: { url: "https://app.example/status" } };
+  await assert.rejects(runProbe(options), /PROBE-AUTHORIZATION-PENDING/);
+  await answerProbe(root);
+  const probe = JSON.parse(execFileSync(process.execPath, [CLI, "explore:probe", "--type", "browser", "--url", options.params.url, "--project", root], { encoding: "utf8" }));
+  assert.equal(probe.status, "ok");
+  const artifact = probe.summary.artifacts.find((entry) => entry.name === "accessibility.json");
+  assert.equal(JSON.parse(await readFile(join(root, artifact.path), "utf8")).url, options.params.url);
+});
+
 /**
  * El catálogo es cerrado (X1, 18.0.0): el agente elige el tipo y sus parámetros,
  * nunca el comando, y un parámetro viaja como argumento aparte con su patrón.
@@ -162,7 +247,7 @@ test("db-read ejecuta realmente el comando del proyecto desde su raíz y recibe 
 test("el catálogo de sondas es cerrado y cada tipo corre su consulta fija, con los parámetros como argumentos aparte", async (t) => {
   const root = await fixture(t);
   assert.deepEqual(PROBE_TYPE_IDS, ["inventory", "repos", "containers", "processes", "ports", "schedules", "proxy", "traffic", "schema", "storage", "compare",
-    "usage", "definitions", "http", "pm2env", "db-read"]);
+    "usage", "definitions", "http", "pm2env", "db-read", "browser"]);
   assert.deepEqual(probeCatalog().map((entry) => entry.type), PROBE_TYPE_IDS);
   await assert.rejects(runProbe({ project: root, type: "shell", executor: fakeExecutor({}).executor }), /PROBE-TYPE-UNKNOWN/);
   // Un parámetro que no es del tipo, o que no cumple su patrón, no llega a ejecutarse.
