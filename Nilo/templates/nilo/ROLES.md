@@ -19,6 +19,11 @@ El agente UI/UX sustituye al product-designer: es dueño de todo lo que ve el us
 El agente hack sustituye al security-adversary: el mismo contrato L5, y su prueba activa la autoriza el propietario
 en el Human-Gate, sin recibo.
 
+El explorer responde «qué hay y en qué estado»; el hack, «qué podría hacer un atacante».
+Si exige intención adversaria, el explorer registra `class: mejora` y en `action` pide evaluación por el hack;
+usa `category: seguridad` sólo si corresponde a la dimensión `seguridad`. La clasificación lleva la propuesta
+al propietario y, aprobada, el orchestrator crea la unit del hack. El hack cita hallazgos y sondas
+sin repetir el inventario; lo descriptivo pendiente vuelve al explorer. La prueba activa conserva su Human-Gate.
 
 ## Modelos
 

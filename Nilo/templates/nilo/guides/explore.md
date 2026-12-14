@@ -4,6 +4,13 @@ La verdad es lo que corre, no lo que dicen los ficheros. Cada hallazgo se demues
 sistema vivo antes de clasificarlo, y nada se declara muerto por su nombre o su fecha. La exploración es de sólo
 lectura: detecta, prueba y propone. Lo que muta lo autoriza el propietario en el Human-Gate.
 
+El explorer responde «qué hay y en qué estado»; el hack, «qué podría hacer un atacante».
+Si lo observado requiere intención adversaria, registra `class: mejora` y en `action` pide evaluación por el hack;
+usa `category: seguridad` sólo en la dimensión `seguridad`. Describe la evidencia observable, sin afirmar
+una explotación no probada. La clasificación lleva la propuesta al propietario; aprobada, el orchestrator abre
+su initiative y la unit del hack. Una prueba activa conserva su autorización en el Human-Gate.
+El hack cita los hallazgos y sondas del explorer sin repetir el inventario; lo descriptivo pendiente vuelve al explorer.
+
 ## Cómo se abre
 
 - `nilo explore` (el orchestrator, con su sesión) abre la initiative `exploracion-proyecto`: una unit del explorer
