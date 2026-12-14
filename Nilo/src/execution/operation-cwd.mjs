@@ -57,10 +57,14 @@ async function definesScript(root, directory, script) {
 }
 
 /**
- * Si el comando ya nombra el scope desde la raíz (`node apps/x/run.mjs`), correrlo
- * desde el scope duplicaría la ruta: `apps/x/apps/x/run.mjs` (#58).
+ * ¿Nombra el comando, en alguno de sus argumentos, esta ruta (o algo dentro) o
+ * este nombre de paquete? Por argumentos ya separados, nunca buscando en el
+ * texto: `node apps/x/run.mjs`, `--workspace=x`, `--filter x`. Si el comando ya
+ * nombra el scope desde la raíz, correrlo desde el scope duplicaría la ruta:
+ * `apps/x/apps/x/run.mjs` (#58). La revisión del plan lo usa para saber si una
+ * aceptación se acota a su paquete (PL1, 1.5.0).
  */
-function namesPath(command, path) {
+export function commandNames(command, path) {
   let parsed;
   try { parsed = parseCommand(command); } catch { return false; }
   return parsed.args.some((arg) => {
@@ -80,7 +84,7 @@ export async function resolveOperationCwd(root, workspaceGraph, { id, scope, cwd
   const candidatePath = raw && !raw.includes(",") ? safeRelativePath(raw, "cwd") || "." : ".";
   if (candidatePath === "." || !(await exists(underRoot(root, candidatePath)))) return ".";
   const target = packageScriptTarget(command);
-  if (target?.workspace_run || namesPath(command, candidatePath)) return ".";
+  if (target?.workspace_run || commandNames(command, candidatePath)) return ".";
   if (!target) return candidatePath;
   if (await definesScript(root, candidatePath, target.script)) return candidatePath;
   if (await definesScript(root, ".", target.script)) return ".";

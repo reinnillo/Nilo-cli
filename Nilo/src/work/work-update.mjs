@@ -11,6 +11,7 @@ import { unitFile } from "#work/unit-ref";
 import { CONTRACT_AMEND_EVENT, endRunByPlanning, readCodeRun, widenRunContract } from "#execution/code-run";
 import { reviewCodeUnit, scopeWidens } from "#execution/code-unit";
 import { deriveExecutionProfile } from "#work/execution-profile";
+import { assertPlanSignals, signalAdvisories, unitPlanSignals } from "#work/plan-lint";
 import { DELIVERED_STATUSES, isClosed, isCompleted } from "#work/unit-states";
 import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, removeUnitFile, unitFileName, unitLocations, writeTree,
   writeUnit } from "#work/unit-storage";
@@ -177,6 +178,12 @@ async function assertClassRules(root, { item, next, fields, run, initiativeId, p
   const advisory = ["code_unit", "write_set"].some((name) => fields.includes(name)) || fields.includes(PLACEMENT) ? await assertArchitectureAdmits(root, next, destination) : [];
   // Lo que la unit necesita y lo que necesitan de ella, en la initiative donde queda (N2, 19.0.0).
   if (fields.includes("depends_on") || fields.includes(PLACEMENT)) await assertNoCrossInitiativeWait(root, [{ id: next.id, initiative: destination, item: next }]);
+  // Lo que cruza la unit con el resto de su plan, como en work:add (PL1, 1.5.0): sólo si cambia algo que lo decide.
+  if (PLAN_FIELDS.some((name) => fields.includes(name))) {
+    const signals = await unitPlanSignals(root, next, destination);
+    assertPlanSignals(signals);
+    advisory.push(...signalAdvisories(signals));
+  }
   return advisory;
 }
 
@@ -244,6 +251,8 @@ async function assertDependencies(root, { item, next, initiativeId }) {
 
 /** La clave de `work:update` que cambia la ubicación: vive en el árbol, no en la unit. */
 const PLACEMENT = "placement";
+/** Lo que decide las señales de la revisión del plan. */
+const PLAN_FIELDS = Object.freeze(["code_unit", "read_set", "write_set", "depends_on", "risk", "execution_profile", PLACEMENT]);
 
 /** Dónde está la unit en un árbol, o null. */
 const positionIn = (initiativeId, tree, id) => {

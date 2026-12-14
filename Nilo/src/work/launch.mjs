@@ -4,6 +4,7 @@ import { liveReservations, reservationOverlaps, retainingReservation } from "#wo
 import { isOpenStatus } from "#work/unit-states";
 import { dependencyResolver } from "#work/dependency-graph";
 import { blockSiblings } from "#work/blocks";
+import { sharesAcceptance } from "#work/plan-lint";
 
 /**
  * El lote lanzable (L4, 9.0.0): las units que el orchestrator puede delegar a
@@ -20,6 +21,10 @@ import { blockSiblings } from "#work/blocks";
  * (`retainingReservation`) ni la de otra unit ya elegida. La elección es voraz
  * en orden del árbol: dos units que se pisan nunca salen juntas, y la segunda
  * espera a que la primera se cierre o, si es su hermana del bloque, entregue.
+ * Tampoco salen juntas, ni con una ya en curso, dos units que se juzgan con el
+ * mismo comando de aceptación (`sharesAcceptance`, PL1 1.5.0): cada una fallaría
+ * por lo que la otra cambia a la vez. La segunda espera con `acceptance-overlap`,
+ * salvo que una declare su aceptación aislada.
  *
  * `items` son las units del proyecto, `order` su rango en el árbol
  * (`workTreeOrder`), `initiativeOf` su initiative, `claims` los claims vivos,
@@ -44,6 +49,9 @@ export async function launchBatch(root, { initiative, items, order, initiativeOf
   // Las reservas vivas, si quien llama ya las leyó (la decisión de `next`).
   const reservations = known ?? await liveReservations(root);
   const siblings = blockSiblings(root);
+  // Las que trabajan ahora, con su claim vivo. Una ya entregada no cambia nada más, y esperar a que cierre
+  // dejaría a su hermana del bloque esperando a una auditoría que la necesita entregada.
+  const inFlight = items.filter((item) => claimed.has(item.id) && isOpenStatus(item.status));
   const units = [];
   const waiting = [];
   for (const item of own.filter((entry) => !phases.has(entry.id) && entry.status === "READY" && !claimed.has(entry.id))) {
@@ -62,8 +70,10 @@ export async function launchBatch(root, { initiative, items, order, initiativeOf
     if (reserved) { waiting.push({ unit: item.id, reason: "reservation", with: reserved.unit_id }); continue; }
     const sibling = units.find((entry) => reservationOverlaps({ patterns: entry.write_set }, writeSet));
     if (sibling) { waiting.push({ unit: item.id, reason: "reservation", with: sibling.unit }); continue; }
-    units.push({ unit: item.id, role: item.assigned_role ?? null, block: placements.get(item.id).block, write_set: writeSet,
+    const sharing = units.find((entry) => sharesAcceptance(entry.item, item)) ?? inFlight.find((other) => sharesAcceptance(other, item));
+    if (sharing) { waiting.push({ unit: item.id, reason: "acceptance-overlap", with: sharing.unit ?? sharing.id }); continue; }
+    units.push({ unit: item.id, item, role: item.assigned_role ?? null, block: placements.get(item.id).block, write_set: writeSet,
       ...(item.kind === "code" && !run ? { prepare: `nilo code:run:start --id ${item.id}` } : {}) });
   }
-  return { initiative, phase, units, waiting };
+  return { initiative, phase, units: units.map(({ item, ...entry }) => entry), waiting };
 }

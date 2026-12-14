@@ -155,6 +155,9 @@ async function withLegacyId(project, created, legacyId) {
  * una unit kind=code exige declararlo; los tests que verifican otra ruta (o el
  * rechazo) pasan su propio `executionProfile` o llaman a `addWorkItem`.
  */
+/** Por qué la aceptación de un fixture no choca con la de sus hermanas (PL1, 1.5.0). */
+export const FIXTURE_ISOLATION = "el comando del fixture no lee lo que cambian las demás units";
+
 export const FIXTURE_EXECUTION_PROFILE = Object.freeze({
   deterministic: true, ambiguity: "low", architecture_dependency: false,
   justification: "Fixture de prueba: cambio acotado con aceptacion por comando.",
@@ -237,7 +240,10 @@ export async function addAuthorizedWorkItem(input) {
   // Sin kind, o general sin rol: la forma de una unit anterior a 7.0.0.
   const legacy = raw.kind === undefined || (raw.kind === "general" && !raw.assignedRole);
   if (placed && !declared && legacy && !raw.dryRun) return seedLegacyUnit(raw, legacyId);
-  const profiled = raw.kind === "code" && raw.executionProfile === undefined ? { ...raw, executionProfile: FIXTURE_EXECUTION_PROFILE } : raw;
+  // Los comandos de los fixtures no leen lo que cambian las demás units: su aceptación se declara aislada, y una
+  // prueba de la revisión del plan (PL1) pasa su propio perfil sin aislar.
+  const profiled = raw.kind === "code" && raw.executionProfile === undefined
+    ? { ...raw, executionProfile: { ...FIXTURE_EXECUTION_PROFILE, acceptance_isolated: FIXTURE_ISOLATION } } : raw;
   // El code_unit del test lleva el id del test; el de la unit lo asigna Nilo.
   const rest = profiled.codeUnit && typeof profiled.codeUnit === "object" ? { ...profiled, codeUnit: withoutId(profiled.codeUnit) } : profiled;
   // `placed: false` es como un test pide el camino que 5.0.0 rechaza: pasar por

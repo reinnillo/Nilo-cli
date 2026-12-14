@@ -17,7 +17,8 @@ import { isClosed, isOpenStatus, UNIT_STATUSES } from "#work/unit-states";
 import { admitsField, needsPlanningAuthority, TREE_FIELDS, UNIT_SCHEMA_VERSION } from "#work/unit-fields";
 import { pathMatchesPattern, patternsIntersect, reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from "#execution/code-unit";
 import { creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
-import { assertExecutionProfile, deriveExecutionProfile, isTestPath, normalizeSemanticProfile } from "#work/execution-profile";
+import { assertExecutionProfile, deriveExecutionProfile, isTestPath, normalizeSemanticProfile, semanticOf } from "#work/execution-profile";
+import { assertPlanSignals, signalAdvisories, unitPlanSignals } from "#work/plan-lint";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { writeOutsideProblem } from "#core/project-boundary";
 import { uiPathsProblem } from "#work/ui-paths";
@@ -187,8 +188,7 @@ export async function withObservedWeight(root, item, patch) {
   const unit = validateCodeUnit(patch.code_unit ?? item.code_unit);
   const { heavy_files: heavyFiles } = await plannedWeight(root, unit.scope.write_paths);
   const profile = patch.execution_profile;
-  return { ...patch, execution_profile: deriveExecutionProfile(unit, { deterministic: profile.acceptance.deterministic, ambiguity: profile.ambiguity,
-    architecture_dependency: profile.architecture_dependency, justification: profile.justification }, { heavyFiles }) };
+  return { ...patch, execution_profile: deriveExecutionProfile(unit, semanticOf(profile), { heavyFiles }) };
 }
 
 const ID = UPPER_ID;
@@ -519,6 +519,10 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
   definition.advisory.push(...await assertArchitectureAdmits(root, item, initiativeId));
   const baseline = testsWithoutChange(item, initiativeId, [...(await unitLocations(root)).values()]);
   if (baseline) definition.advisory.push(baseline);
+  // La revisión del plan con la unit dentro (PL1, 1.5.0): en riesgo alto lo que la cruza mal con las demás no se registra.
+  const signals = await unitPlanSignals(root, item, initiativeId);
+  assertPlanSignals(signals);
+  definition.advisory.push(...signalAdvisories(signals));
   // --dry-run: todo lo anterior ya se validó, ubicación y numeración incluidas
   // (sobre una copia del árbol); lo que queda es escribir.
   if (dryRun) {
@@ -956,9 +960,7 @@ export async function getWorkItem(root, id) {
  */
 export function withDerivedProfile(item, patch) {
   if (patch.code_unit === undefined || !item.execution_profile || patch.execution_profile !== undefined) return patch;
-  return { ...patch, execution_profile: deriveExecutionProfile(validateCodeUnit(patch.code_unit), {
-    deterministic: item.execution_profile.acceptance.deterministic, ambiguity: item.execution_profile.ambiguity,
-    architecture_dependency: item.execution_profile.architecture_dependency, justification: item.execution_profile.justification }) };
+  return { ...patch, execution_profile: deriveExecutionProfile(validateCodeUnit(patch.code_unit), semanticOf(item.execution_profile)) };
 }
 
 /**

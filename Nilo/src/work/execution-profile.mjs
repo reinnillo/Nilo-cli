@@ -54,6 +54,9 @@ export const EXECUTION_ROUTES = Object.freeze(["execution", "control"]);
 export const ROUTINE_LIMITS = Object.freeze({ max_files_changed: 3, modules: 1 });
 
 const SEMANTIC_KEYS = Object.freeze(["deterministic", "ambiguity", "architecture_dependency", "justification"]);
+// Opcionales (PL1, 1.5.0): justifican una señal de la revisión del plan, cada una con su motivo.
+const PLAN_KEYS = Object.freeze(["acceptance_isolated", "independent_of"]);
+const MIN_REASON = 12;
 
 /**
  * Módulo al que pertenece un patrón de escritura: el prefijo estático de la
@@ -104,7 +107,7 @@ export function normalizeSemanticProfile(input) {
       + "architecture_dependency y justification (work:add --deterministic true|false --ambiguity low|medium|high "
       + "--architecture-dependency true|false --profile-justification TEXT)");
   }
-  const unknown = Object.keys(input).filter((key) => !SEMANTIC_KEYS.includes(key));
+  const unknown = Object.keys(input).filter((key) => !SEMANTIC_KEYS.includes(key) && !PLAN_KEYS.includes(key));
   if (unknown.length) throw new Error(`EXECUTION-PROFILE-INVALID: claves desconocidas: ${unknown.join(", ")}`);
   const missing = SEMANTIC_KEYS.filter((key) => input[key] === undefined || input[key] === null || input[key] === "");
   if (missing.length) throw new Error(`EXECUTION-PROFILE-INCOMPLETE: falta ${missing.join(", ")}`);
@@ -119,7 +122,36 @@ export function normalizeSemanticProfile(input) {
     ambiguity: input.ambiguity,
     architecture_dependency: asBoolean(input.architecture_dependency, "architecture_dependency"),
     justification: input.justification.trim(),
+    ...planJustifications(input),
   };
+}
+
+/** `acceptance_isolated` (el motivo) e `independent_of` (`[{ unit, reason }]`), validados; ausentes, nada. */
+function planJustifications({ acceptance_isolated: isolated, independent_of: independent }) {
+  const result = {};
+  if (isolated !== undefined && isolated !== null) {
+    if (typeof isolated !== "string" || isolated.trim().length < MIN_REASON) {
+      throw new Error(`EXECUTION-PROFILE-INVALID: acceptance_isolated es el motivo por el que la aceptación no lee lo que cambian las demás units, en al menos ${MIN_REASON} caracteres`);
+    }
+    result.acceptance_isolated = isolated.trim();
+  }
+  if (independent !== undefined && independent !== null) {
+    if (!Array.isArray(independent) || independent.some((entry) => typeof entry?.unit !== "string" || !entry.unit.trim()
+      || typeof entry?.reason !== "string" || entry.reason.trim().length < MIN_REASON)) {
+      throw new Error(`EXECUTION-PROFILE-INVALID: independent_of es una lista de { unit, reason }, con el motivo en al menos ${MIN_REASON} caracteres`);
+    }
+    const units = new Map(independent.map((entry) => [entry.unit.trim(), entry.reason.trim()]));
+    if (units.size) result.independent_of = [...units].sort(([left], [right]) => left.localeCompare(right)).map(([unit, reason]) => ({ unit, reason }));
+  }
+  return result;
+}
+
+/** Lo que declaró el planner en un perfil guardado: la entrada con que se vuelve a derivar. */
+export function semanticOf(profile) {
+  return { deterministic: profile.acceptance?.deterministic, ambiguity: profile.ambiguity,
+    architecture_dependency: profile.architecture_dependency, justification: profile.justification,
+    ...(profile.acceptance?.isolated ? { acceptance_isolated: profile.acceptance.isolated.reason } : {}),
+    ...(profile.independent_of ? { independent_of: profile.independent_of } : {}) };
 }
 
 /** Señales que llevan una unit a control; vacío significa rutina. */
@@ -182,9 +214,11 @@ export function deriveExecutionProfile(codeUnit, semantic, { version = EXECUTION
   const profile = {
     schema_version: version,
     scope,
-    acceptance: { deterministic: declared.deterministic, commands: [codeUnit.acceptance.test_command] },
+    acceptance: { deterministic: declared.deterministic, commands: [codeUnit.acceptance.test_command],
+      ...(declared.acceptance_isolated ? { isolated: { reason: declared.acceptance_isolated } } : {}) },
     ambiguity: declared.ambiguity,
     architecture_dependency: declared.architecture_dependency,
+    ...(declared.independent_of ? { independent_of: declared.independent_of } : {}),
   };
   const signals = controlSignals(profile);
   return {
@@ -206,10 +240,7 @@ export function assertExecutionProfile(profile, codeUnit) {
     throw new Error("EXECUTION-PROFILE-INVALID: execution_profile debe ser un objeto");
   }
   // La regla es la de la versión con la que se declaró el perfil.
-  const expected = deriveExecutionProfile(codeUnit, {
-    deterministic: profile.acceptance?.deterministic, ambiguity: profile.ambiguity,
-    architecture_dependency: profile.architecture_dependency, justification: profile.justification,
-  }, { version: profile.schema_version, heavyFiles: profile.scope?.heavy_files ?? [] });
+  const expected = deriveExecutionProfile(codeUnit, semanticOf(profile), { version: profile.schema_version, heavyFiles: profile.scope?.heavy_files ?? [] });
   if (canonicalJson(expected) !== canonicalJson(profile)) {
     throw new Error("EXECUTION-PROFILE-STALE: execution_profile no coincide con lo que derivan el code_unit y la declaración del planner; "
       + "los valores observables y la ruta no se escriben a mano");

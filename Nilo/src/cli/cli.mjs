@@ -56,6 +56,7 @@ import { writeExplorationReport } from "#knowledge/exploration-report";
 import { annotateExplorationFinding, listExplorationFindings, readExplorationFinding, recordExplorationFinding } from "#knowledge/findings-ledger";
 import { pauseStreams, resumeStream } from "#work/stream-pause";
 import { archiveDoneWork, assignStream, listStreams, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, setInitiativePriority, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
+import { lintPlan } from "#work/plan-lint";
 import { inspectEnvironment } from "#install/environment";
 import { bindClaim, claimBlock, claimHook, claimWorkItem, listClaims, releaseAgentClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
 import { generateCurrent, renderCurrentHandoff, writeHandoff } from "#work/handoff";
@@ -550,7 +551,9 @@ Uso:
     Perfil de ejecucion (obligatorio con --kind code): el arnes deriva archivos, modulos, comando y ruta del
     code_unit; quien planifica declara solo lo semantico, con justificacion.
     [--deterministic true|false --ambiguity low|medium|high --architecture-dependency true|false]
-    [--profile-justification TEXT]
+    [--profile-justification TEXT] [--acceptance-isolated TEXT] [--independent-of ID=TEXT]
+      --acceptance-isolated justifica que la aceptación no lee lo que cambian las demás units (acceptance-broad y
+      acceptance-collision); --independent-of (repetible), que no depende de lo que escribe esa unit (missing-dependency).
       Rutina (execution) solo si el codigo es acotado (<= 3 archivos, un modulo), su aceptacion es un comando,
       la ambiguedad es baja y no depende de arquitectura; cualquier otra senal sube a control.
     [--accept TEXT] [--test COMMAND]
@@ -566,7 +569,8 @@ Uso:
   nilo work:update --id ID --from FILE --reason TEXT --session-id ID [--project PATH]
     Cambia una unit abierta con la sesion del orchestrator. FILE trae sólo los campos que cambian, con la
     forma de work:add --from: goal; en kind=code, code_unit (objeto o ruta; alcance, aceptación y tests se derivan de él)
-    y execution_profile {deterministic, ambiguity, architecture_dependency, justification}; en kind=general, read_set,
+    y execution_profile {deterministic, ambiguity, architecture_dependency, justification, y opcionales acceptance_isolated e
+    independent_of, que justifican la revisión del plan}; en kind=general, read_set,
     write_set, acceptance, tests y assigned_role; risk (bajarlo exige que el alcance lo sostenga), deliverable, security,
     depends_on (la lista completa: cada dependencia nueva existe, no cierra un ciclo, no vive en una fase posterior y no
     retiene una unit en curso), structure_decision (por qué no se reorganiza ahora el archivo que acumula; null la quita)
@@ -600,6 +604,14 @@ Uso:
   nilo work:plan [--project PATH]
   nilo work:plan:write --plan FILE --session-id ID [--project PATH]
     FILE es un manifiesto work-plan 2.0.0 completo, con initiatives[] y el árbol inline; Nilo escribe initiative.json y deja work-plan.json 3.0.0 con IDs.
+    plan_lint trae la revisión del plan de las initiatives escritas, como nilo plan:lint.
+  nilo plan:lint [--initiative ID] [--project PATH]
+    La revisión del plan, sin escribir: por unit de código abierta, acceptance-broad (su aceptación corre desde la
+    raíz sin nombrar el paquete de su write-set), acceptance-collision (otra unit no ordenada se juzga con el mismo
+    comando), acceptance-template (el mismo comando en más de 3 units) y missing-dependency (lee lo que otra escribe
+    sin depender de ella). En riesgo high, critical o l5, broad, collision y missing-dependency bloquean work:add y
+    work:update (PLAN-LINT-<SEÑAL>) hasta corregirlas o justificarlas; en low y medium avisan. El lote no lanza a la
+    vez dos units con el mismo comando de aceptación: la segunda espera acceptance-overlap.
   nilo work:reconcile [--project PATH] [--apply]
     Diagnostica cola, manifiesto, árboles e índice. Sin --apply no escribe;
     con --apply sólo repara jerarquía recuperable y vuelve a intentar archivo.
@@ -1203,6 +1215,11 @@ function parseArgs(args) {
     else if (arg === "--ambiguity") (options.profile ??= {}).ambiguity = args[++index];
     else if (arg === "--architecture-dependency") (options.profile ??= {}).architecture_dependency = args[++index];
     else if (arg === "--profile-justification") (options.profile ??= {}).justification = args[++index];
+    else if (arg === "--acceptance-isolated") (options.profile ??= {}).acceptance_isolated = args[++index];
+    else if (arg === "--independent-of") {
+      const value = args[++index] ?? ""; const at = value.indexOf("=");
+      ((options.profile ??= {}).independent_of ??= []).push({ unit: at > 0 ? value.slice(0, at) : value, reason: at > 0 ? value.slice(at + 1) : "" });
+    }
     else if (arg === "--deliverable") options.deliverable = args[++index];
     else if (arg === "--code-unit") options.codeUnitPath = args[++index];
     else if (arg === "--app") options.app = args[++index];
@@ -1981,7 +1998,14 @@ export async function runCli(args) {
     const ids = written.initiatives.flatMap((initiative) => initiative.phases.flatMap((phase) => phase.blocks.flatMap((block) => block.units.map((unit) => unit.work_item_id))));
     const items = [];
     for (const id of ids) items.push((await getWorkItem(root, id)).item);
-    printJson(await withRelatedNotes(options.project, items, written));
+    // La revisión del plan de lo que se escribió (PL1, 1.5.0): el árbol no cambia las units, así que avisa.
+    const lint = await lintPlan({ project: root, initiatives: written.initiatives.map((initiative) => initiative.id) });
+    printJson({ ...await withRelatedNotes(options.project, items, written), plan_lint: lint });
+    return;
+  }
+
+  if (command === "plan:lint") {
+    printJson(await lintPlan({ project: options.project, initiatives: options.initiative ? [options.initiative] : null }));
     return;
   }
 

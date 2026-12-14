@@ -49,11 +49,15 @@ async function desarrollo(root) {
     : { initiativeId: "fixture", phaseTitle: "Construcción", phaseKind: "desarrollo", blockTitle: "Construcción", blockScope: ["src/**"] };
 }
 
+/** Cada unit se juzga con su propia prueba: el lote de estas pruebas se decide por reservas, no por aceptación compartida (PL1). */
+const propia = (id) => `node --test test/${id.toLowerCase()}.test.mjs`;
+
 /** Una unit de código con su write-set, en el bloque de desarrollo de la prueba. */
 async function codigo(root, id, writeSet, extra = {}) {
   return addAuthorizedWorkItem({ project: root, id, ...(await desarrollo(root)), goal: `Unit ${id} que trabaja ${writeSet.join(", ")}`, kind: "code", risk: "medium",
-    readSet: writeSet, writeSet, acceptance: ["La suite termina en verde"], tests: ["node --version"], assignedRole: "developer",
-    codeUnit: { ...CODE_UNIT, id, scope: { ...CODE_UNIT.scope, read_paths: writeSet, write_paths: writeSet, max_files_changed: 10 } }, ...extra });
+    readSet: writeSet, writeSet, acceptance: ["La suite termina en verde"], tests: [propia(id)], assignedRole: "developer",
+    codeUnit: { ...CODE_UNIT, id, scope: { ...CODE_UNIT.scope, read_paths: writeSet, write_paths: writeSet, max_files_changed: 10 },
+      acceptance: { ...CODE_UNIT.acceptance, test_command: propia(id) } }, ...extra });
 }
 
 /**

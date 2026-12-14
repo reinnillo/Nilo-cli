@@ -63,6 +63,18 @@ invariants[], edge_cases[] }`, `implementation_guidance { required[], forbidden[
 `execution_profile`: `deterministic`, `ambiguity` (low|medium|high), `architecture_dependency` y `justification`.
 Corrige errores y `warnings` de `code:unit:validate` antes de delegar.
 
+Nilo revisa cada unit contra el resto de su initiative al registrarla (`nilo plan:lint` la enseña entera):
+
+- `acceptance-broad`: la aceptación corre desde la raíz sin nombrar el paquete de su write-set. Acótala.
+- `acceptance-collision`: otra unit no ordenada se juzga con el mismo comando y escribe otra cosa; una puede fallar
+  por lo que cambia la otra. Nilo no las lanza a la vez (la segunda espera `acceptance-overlap`).
+- `acceptance-template`: el mismo comando en más de 3 units; di qué comprueba cada una.
+- `missing-dependency`: lee lo que otra escribe sin depender de ella. Ordénalas con `depends_on`.
+
+En `high`, `critical` y `l5` las tres que no son `template` rechazan el registro hasta corregirlas o justificarlas en
+el `execution_profile`: `acceptance_isolated` (por qué su aceptación no lee lo de las demás) o `independent_of`
+(`[{ unit, reason }]`). En `low` y `medium` avisan.
+
 ### Reorganizar en vez de acumular
 
 - `code_unit.intent` es `"change"` (por defecto) o `"refactor"`: una reorganización que conserva el
