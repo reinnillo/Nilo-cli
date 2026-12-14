@@ -1,0 +1,72 @@
+import { readJson, sha256, writeJsonAtomic } from "#core/json";
+import { harnessPaths } from "#core/paths";
+import { AUTHORIZE, PROJECT_GATE, addQuestions, readHumanGate } from "#work/human-gate";
+
+/**
+ * La autorización de un comando que actúa fuera de la máquina (AC0, 1.5.0).
+ *
+ * Única regla de Nilo para «el propietario autorizó este comando»: la pregunta
+ * vive en el gate del proyecto (`PROJECT_GATE`, que no se archiva con ninguna
+ * initiative), la clave de la pregunta lleva la huella sha256 del comando, y la
+ * respuesta afirmativa se copia a `authorized_by` dentro del objeto de config
+ * que diga el llamador, para que el gate pueda seguir creciendo. Un comando
+ * distinto tiene otra huella: no hereda la autorización del anterior.
+ *
+ * Cada llamador nombra su ámbito (`scope`, que prefija la clave de la pregunta)
+ * y dónde guarda su autorización (`configPath`, la ruta del objeto de config).
+ * Nada más decide aquí: el despliegue, la persona de prueba o una sonda usan la
+ * misma regla con su propio estado.
+ */
+
+/** La clave de la pregunta del gate para un comando de un ámbito. */
+export const authorizationKey = (scope, command) => `${scope}:${sha256(command).slice(0, 16)}`;
+
+const at = (object, path) => path.reduce((value, key) => (value && typeof value === "object" ? value[key] : undefined), object);
+
+function withAuthorizedBy(config, path, authorizedBy) {
+  if (!path.length) throw new Error("AUTHORIZED-COMMAND-PATH: la autorización necesita la ruta de su objeto de config");
+  const [key, ...rest] = path;
+  const current = config?.[key] && typeof config[key] === "object" ? config[key] : {};
+  return { ...config, [key]: rest.length ? withAuthorizedBy(current, rest, authorizedBy) : { ...current, authorized_by: authorizedBy } };
+}
+
+/**
+ * La autorización guardada en config que sigue valiendo para `command`, o null.
+ * Lo usa quien reescribe su objeto de config para no perder la de ese comando.
+ */
+export function carriedAuthorization(config, configPath, command) {
+  const authorizedBy = at(config, [...configPath, "authorized_by"]);
+  return authorizedBy?.command_sha256 === sha256(String(command ?? "").trim()) ? authorizedBy : null;
+}
+
+/**
+ * Estado de la autorización de `command`: `unconfigured` (sin comando),
+ * `authorized`, `denied`, `pending` (la pregunta espera al propietario) o
+ * `unasked`. Si la respuesta afirmativa aún no está en config, la copia.
+ */
+export async function commandAuthorization(root, { scope, command, configPath }) {
+  const current = typeof command === "string" ? command.trim() : "";
+  if (!current) return { status: "unconfigured" };
+  const file = harnessPaths(root).config;
+  const config = await readJson(file);
+  const fingerprint = sha256(current);
+  const stored = at(config, [...configPath, "authorized_by"]);
+  if (stored?.command_sha256 === fingerprint) return { status: "authorized", ...stored };
+  const question = (await readHumanGate(root, PROJECT_GATE)).questions.filter((entry) => entry.key === authorizationKey(scope, current)).at(-1);
+  if (!question) return { status: "unasked" };
+  if (!question.answer) return { status: "pending", question_id: question.id };
+  if (question.answer.choice !== AUTHORIZE) return { status: "denied", question_id: question.id, note: question.answer.note ?? null };
+  const authorizedBy = { command_sha256: fingerprint, question_id: question.id, answered_at: question.answer.answered_at };
+  await writeJsonAtomic(file, withAuthorizedBy(config, configPath, authorizedBy));
+  return { status: "authorized", ...authorizedBy };
+}
+
+/** Añade al gate del proyecto la pregunta de `command`, si no hay una sin responder. Devuelve la pregunta. */
+export async function askCommandAuthorization(root, { scope, command, header, question }) {
+  const key = authorizationKey(scope, command.trim());
+  const existing = (await readHumanGate(root, PROJECT_GATE)).questions.find((entry) => entry.key === key && !entry.answer);
+  if (existing) return existing;
+  const gate = await addQuestions(root, PROJECT_GATE, [{ kind: "authorization", header, question, key }],
+    { source: "nilo", openedBy: { role: "nilo", agent_id: "nilo" } });
+  return gate.questions.at(-1);
+}

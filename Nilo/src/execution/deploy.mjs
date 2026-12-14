@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
-import { readJson, sha256, writeJsonAtomic } from "#core/json";
+import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { scmFor } from "#core/scm";
 import { appendBlockEntry } from "#work/block-record";
-import { AUTHORIZE, PROJECT_GATE, addQuestions, readHumanGate } from "#work/human-gate";
+import { PROJECT_GATE } from "#work/human-gate";
+import { askCommandAuthorization, carriedAuthorization, commandAuthorization } from "#execution/authorized-command";
 import { assertNotUnattended } from "#autonomy/unattended-store";
 
 /**
@@ -25,7 +26,8 @@ import { assertNotUnattended } from "#autonomy/unattended-store";
  * con la salida en el registro, hasta que uno pase.
  *
  * Este módulo es el dueño del estado (`.Nilo/runtime/deploy.json`: lo pendiente
- * y el último intento) y de la autorización.
+ * y el último intento). La regla de la autorización es de
+ * `#execution/authorized-command`; aquí sólo se dice su ámbito y su sitio.
  */
 
 export const DEPLOY_SCHEMA_VERSION = "1.0.0";
@@ -33,7 +35,7 @@ const OUTPUT_TAIL = 4000;
 const now = () => new Date().toISOString();
 
 const statePath = (root) => join(harnessPaths(root).runtime, "deploy.json");
-const authorizationKey = (command) => `deploy:${sha256(command).slice(0, 16)}`;
+const AUTHORIZATION = { scope: "deploy", configPath: ["deploy"] };
 
 /** Ejecuta un comando del proyecto en el shell, con límite de tiempo. Nunca lanza. */
 export function runShell(command, { cwd, timeoutMs = 10 * 60_000 } = {}) {
@@ -85,29 +87,13 @@ async function mutateState(root, mutate) {
  */
 export async function deployAuthorization(root, command = null) {
   const current = command ?? await deployCommand(root);
-  if (!current) return { status: "unconfigured" };
-  const file = harnessPaths(root).config;
-  const config = await readJson(file);
-  const fingerprint = sha256(current);
-  if (config.deploy?.authorized_by?.command_sha256 === fingerprint) return { status: "authorized", ...config.deploy.authorized_by };
-  const question = (await readHumanGate(root, PROJECT_GATE)).questions.filter((entry) => entry.key === authorizationKey(current)).at(-1);
-  if (!question) return { status: "unasked" };
-  if (!question.answer) return { status: "pending", question_id: question.id };
-  if (question.answer.choice !== AUTHORIZE) return { status: "denied", question_id: question.id, note: question.answer.note ?? null };
-  const authorizedBy = { command_sha256: fingerprint, question_id: question.id, answered_at: question.answer.answered_at };
-  await writeJsonAtomic(file, { ...config, deploy: { ...config.deploy, authorized_by: authorizedBy } });
-  return { status: "authorized", ...authorizedBy };
+  return commandAuthorization(root, { ...AUTHORIZATION, command: current });
 }
 
 /** Añade al gate del proyecto la pregunta del comando vigente, si no la tiene. */
-async function askAuthorization(root, command) {
-  const key = authorizationKey(command);
-  const existing = (await readHumanGate(root, PROJECT_GATE)).questions.find((entry) => entry.key === key && !entry.answer);
-  if (existing) return existing;
-  const gate = await addQuestions(root, PROJECT_GATE, [{ kind: "authorization", header: "Publicar",
-    question: "¿Autorizas que Nilo publique cada cambio aprobado por el revisor, con la forma de publicar que tiene configurada este proyecto?",
-    key }], { source: "nilo", openedBy: { role: "nilo", agent_id: "nilo" } });
-  return gate.questions.at(-1);
+function askAuthorization(root, command) {
+  return askCommandAuthorization(root, { scope: AUTHORIZATION.scope, command, header: "Publicar",
+    question: "¿Autorizas que Nilo publique cada cambio aprobado por el revisor, con la forma de publicar que tiene configurada este proyecto?" });
 }
 
 /**
@@ -124,7 +110,7 @@ export async function configureDeploy({ project = ".", command } = {}) {
   if (typeof command !== "string" || !command.trim()) throw new Error("DEPLOY-CONFIG-INVALID: --command es el comando que despliega el proyecto");
   const file = harnessPaths(root).config;
   const config = await readJson(file);
-  const authorizedBy = config.deploy?.authorized_by?.command_sha256 === sha256(command.trim()) ? config.deploy.authorized_by : null;
+  const authorizedBy = carriedAuthorization(config, AUTHORIZATION.configPath, command);
   await writeJsonAtomic(file, { ...config, deploy: { command: command.trim(), authorized_by: authorizedBy } });
   const authorization = await deployAuthorization(root, command.trim());
   if (authorization.status === "unasked") await askAuthorization(root, command.trim());
