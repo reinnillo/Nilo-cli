@@ -705,9 +705,10 @@ Uso:
   nilo session:hook [--host claude|codex] [--project PATH]
     Uso interno del hook de SessionStart: abre la sesión del orchestrator con el session_id de la entrada
     (idempotente al reanudar, tras /clear o al compactar) y le dice su --session-id.
-  nilo session:purpose work|consult --session-id ID [--stream FRENTE] [--project PATH]
+  nilo session:purpose work|consult --session-id ID [--stream FRENTE | --initiatives A,B] [--project PATH]
     A qué viene una sesión atendida: work trabaja la cola (con --stream, solo ese frente, y toma sus initiatives
-    libres); consult no recibe trabajo, no toma frentes ni reclama units y solo escribe lo que redacta un agente en
+    libres; con --initiatives, solo esas, sin pausar nada para las demás sesiones: next, el Stop y la statusline no
+    salen de ellas, y sin ninguna viva la sesión no tiene trabajo autorizado); consult no recibe trabajo, no toma frentes ni reclama units y solo escribe lo que redacta un agente en
     .Nilo/. Una sesion nueva empieza sin proposito y recibe un resumen; las desatendidas son de trabajo.
   nilo session:capability --session-id ID --state reported_available|unavailable [--runtime collaboration|claude-code] [--evidence TEXT] [--project PATH]
     Registra lo que el llamador comprobó sobre la herramienta y las instrucciones vigentes; no es una detección automática del host.
@@ -1618,7 +1619,8 @@ export async function runCli(args) {
   }
   if (command === "session:capability") { printJson(await declareSubagentCapability(options)); return; }
   if (command === "session:purpose") {
-    printJson(await setSessionPurpose({ project: options.project, sessionId: options.sessionId, purpose: options.positional, stream: options.stream ?? null }));
+    printJson(await setSessionPurpose({ project: options.project, sessionId: options.sessionId, purpose: options.positional, stream: options.stream ?? null,
+      initiatives: options.initiatives ? String(options.initiatives).split(",").map((id) => id.trim()).filter(Boolean) : null }));
     return;
   }
   if (command === "autonomy:hook") {

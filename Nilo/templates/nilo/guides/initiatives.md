@@ -9,6 +9,8 @@ Léela al convertir en trabajo una investigación, un pedido grande o las mejora
 - Pausar un frente es del propietario: cuando diga «pausa X», corre `nilo stream:pause --stream ID [--reason TEXTO]`; «retoma X»
   es `nilo stream:resume --stream ID`. En pausa, sus units no salen en `next` para ninguna sesión ni para la autonomía, y
   vuelven como quedaron. Lo que una unit tenía reclamado termina su paso y suelta; no abras nada nuevo del frente.
+- Si el propietario quiere que **esta sesión** trabaje sólo unas initiatives, sin parar las demás para nadie, no pauses:
+  `nilo session:purpose work --session-id ID --initiatives A,B`. `next` y el fin de turno no salen de ellas.
 - Una consulta que acaba en trabajo no se vuelve a investigar: `nilo session:purpose work --session-id ID` y el
   frente nuevo con lo investigado en `placement.stream`, `"summary"` (qué se encontró) y `"note": "N-NNN"` (la nota que lo
   guarda entero) o `"sources": ["ruta", …]` (lo que lo respalda). `stream:list` y la vista lo enseñan como su origen.

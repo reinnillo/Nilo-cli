@@ -6,7 +6,7 @@ import { UNATTENDED_ENV } from "#autonomy/machine";
 import { agentPaths, readAgentSession } from "#agents/delegation-store";
 import { liveLeases, releaseLease, takeLease } from "#agents/relay-state";
 import { listHumanGates } from "#work/human-gate";
-import { liveStreams } from "#work/work-plan";
+import { liveInitiativeIds, liveStreams } from "#work/work-plan";
 import { pausedStreams } from "#work/stream-paused";
 
 /**
@@ -20,7 +20,8 @@ import { pausedStreams } from "#work/stream-paused";
  * - Una sesión atendida nueva empieza sin propósito y recibe un resumen, no un
  *   paso; `nilo session:purpose work|consult` lo fija y se puede cambiar.
  * - Sólo una sesión de trabajo recibe `next` como paso, la hace seguir el
- *   `Stop` y toma leases; con `--stream`, se ciñe a ese frente.
+ *   `Stop` y toma leases; con `--stream`, se ciñe a ese frente, y con
+ *   `--initiatives` a esa lista (SC1, 1.5.0), sin pausar nada para las demás.
  * - Una consulta no recibe trabajo ni toma leases, no reclama units y el gate
  *   de escritura le aplica la regla del explorador.
  * - Las desatendidas son de trabajo. Una sesión que Nilo no abrió (sin
@@ -29,7 +30,7 @@ import { pausedStreams } from "#work/stream-paused";
  */
 
 export const SESSION_PURPOSES = Object.freeze(["work", "consult"]);
-export const PURPOSE_COMMAND = "nilo session:purpose work|consult --session-id ID [--stream FRENTE]";
+export const PURPOSE_COMMAND = "nilo session:purpose work|consult --session-id ID [--stream FRENTE | --initiatives A,B]";
 const LABEL = { work: "trabajo", consult: "consulta" };
 
 function purposeError(code, detail) {
@@ -48,7 +49,7 @@ export async function purposeOf(root, session) {
 /** El propósito de la sesión `sessionId` y su registro (null si Nilo no la abrió). */
 export async function sessionPurpose(root, sessionId) {
   const session = sessionId ? await readAgentSession(root, String(sessionId)) : null;
-  return { purpose: await purposeOf(root, session), stream: session?.stream ?? null, session };
+  return { purpose: await purposeOf(root, session), stream: session?.stream ?? null, initiatives: session?.initiatives ?? null, session };
 }
 
 /** Una consulta no reclama: lo que lo intenta se niega y dice cómo volverla de trabajo. */
@@ -97,29 +98,35 @@ export async function sessionSummary(root, { sessionId, purpose }) {
  * trabajo toma el lease de cada initiative abierta del frente que no trabaje
  * otra; en consulta suelta los que tenga.
  */
-export async function setSessionPurpose({ project = ".", sessionId, purpose, stream = null, env = process.env, now = new Date() } = {}) {
+export async function setSessionPurpose({ project = ".", sessionId, purpose, stream = null, initiatives = null, env = process.env, now = new Date() } = {}) {
   if (!SESSION_PURPOSES.includes(purpose)) throw purposeError("SESSION-PURPOSE-INVALID", "di work (trabaja la cola) o consult (consulta)");
   if (stream && purpose !== "work") throw purposeError("SESSION-PURPOSE-INVALID", "--stream sólo acompaña a work");
+  const listed = initiatives?.length ? [...new Set(initiatives)] : null;
+  if (listed && purpose !== "work") throw purposeError("SESSION-PURPOSE-INVALID", "--initiatives sólo acompaña a work");
+  if (listed && stream) throw purposeError("SESSION-PURPOSE-INVALID", "--stream y --initiatives son excluyentes: un frente o una lista de initiatives");
   if (env[UNATTENDED_ENV]) throw purposeError("SESSION-PURPOSE-UNATTENDED", "una sesión desatendida es de trabajo: su propósito no cambia");
   const root = await resolveProject(project);
   const known = stream ? (await liveStreams(root)).find((entry) => entry.id === stream && !entry.legacy) : null;
   if (stream && !known) throw purposeError("SESSION-PURPOSE-STREAM", `no hay frente ${stream}; nilo stream:list da los que hay`);
   if (known?.paused) throw purposeError("SESSION-PURPOSE-STREAM", `${stream} está en pausa: el propietario lo retoma con nilo stream:resume --stream ${stream}`);
+  const live = listed ? await liveInitiativeIds(root) : [];
+  const unknown = (listed ?? []).filter((id) => !live.includes(id));
+  if (unknown.length) throw purposeError("SESSION-PURPOSE-INITIATIVES", `no hay initiative viva ${unknown.join(", ")}; nilo work:plan da las que hay`);
   const updated = await withLock(harnessPaths(root).locks, "control", async () => {
     const session = await readAgentSession(root, sessionId);
     if (!session) throw purposeError("SESSION-NOT-FOUND", `no hay sesión ${sessionId}: la abre el hook de SessionStart`);
     if (session.unattended) throw purposeError("SESSION-PURPOSE-UNATTENDED", "una sesión desatendida es de trabajo: su propósito no cambia");
-    const { stream: _previous, ...rest } = session;
-    const next = { ...rest, purpose, purpose_set_at: now.toISOString(), ...(stream ? { stream } : {}) };
+    const { stream: _previous, initiatives: _listed, ...rest } = session;
+    const next = { ...rest, purpose, purpose_set_at: now.toISOString(), ...(stream ? { stream } : {}), ...(listed ? { initiatives: listed } : {}) };
     await writeJsonAtomic(join(agentPaths(root).sessions, `${session.session_id}.json`), next);
     return next;
   });
   const leases = { taken: [], held_by_others: [] };
   if (purpose === "consult") leases.released = await releaseLease(root, { holder: sessionId, now });
-  for (const initiative of known?.initiatives.filter((entry) => entry.open) ?? []) {
-    const taken = await takeLease(root, sessionId, { initiative: initiative.id, now });
-    if (taken.held) leases.taken.push(initiative.id); else leases.held_by_others.push({ initiative: initiative.id, holder: taken.holder });
+  for (const initiative of known?.initiatives.filter((entry) => entry.open).map((entry) => entry.id) ?? listed ?? []) {
+    const taken = await takeLease(root, sessionId, { initiative, now });
+    if (taken.held) leases.taken.push(initiative); else leases.held_by_others.push({ initiative, holder: taken.holder });
   }
-  return { session_id: updated.session_id, purpose: LABEL[purpose], ...(stream ? { stream } : {}), leases,
+  return { session_id: updated.session_id, purpose: LABEL[purpose], ...(stream ? { stream } : {}), ...(listed ? { initiatives: listed } : {}), leases,
     then: purpose === "work" ? "next ya te da el paso" : "lo que investigues puede quedar en una nota (note:add) o volverse trabajo con session:purpose work" };
 }

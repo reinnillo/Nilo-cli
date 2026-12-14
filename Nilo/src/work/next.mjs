@@ -1035,6 +1035,8 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
       ...await unattendedFinishedPayload(root, effects), ...await updateAvailablePayload(), session: contextVerdict(context), ...await write() };
   }
   if (own?.stream && scope === null) scope = (await liveStreams(root)).find((stream) => stream.id === own.stream)?.initiatives.map((initiative) => initiative.id) ?? [];
+  // La lista de la sesión (SC1, 1.5.0): sólo las que siguen vivas; vacía, la sesión no tiene trabajo autorizado.
+  if (own?.initiatives && scope === null) { const live = await liveInitiativeIds(root); scope = own.initiatives.filter((id) => live.includes(id)); }
   // El almacén cambiado por fuera de sus comandos va antes que todo (I1, 10.0.0):
   // lo demás se deduciría de una edición a mano, o ni se leería. Se comprueba lo
   // vivo, que es lo que esta decisión lee (N1, 1.0.25): lo archivado entero no
