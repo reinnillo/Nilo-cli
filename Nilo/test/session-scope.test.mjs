@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
@@ -69,4 +69,11 @@ test("SC1: --initiatives no va con --stream ni con consult, y sólo admite initi
   await assert.rejects(setSessionPurpose({ project: root, sessionId: "S-X", purpose: "work", stream: "finance", initiatives: [FINANCE], env: {} }), /SESSION-PURPOSE-INVALID.*excluyentes/);
   await assert.rejects(setSessionPurpose({ project: root, sessionId: "S-X", purpose: "consult", initiatives: [FINANCE], env: {} }), /SESSION-PURPOSE-INVALID/);
   await assert.rejects(setSessionPurpose({ project: root, sessionId: "S-X", purpose: "work", initiatives: ["no-existe"], env: {} }), /SESSION-PURPOSE-INITIATIVES.*no-existe/);
+});
+
+test("SC1: el esquema de la sesión declara la lista que guarda session:purpose --initiatives", async () => {
+  // La sesión no admite claves de más: lo que escribe --initiatives tiene que estar declarado.
+  const schema = JSON.parse(await readFile(new URL("../templates/nilo/agent-session.schema.json", import.meta.url), "utf8"));
+  assert.equal(schema.additionalProperties, false);
+  assert.equal(schema.properties.initiatives.type, "array");
 });
