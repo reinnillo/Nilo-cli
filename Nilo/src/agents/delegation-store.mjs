@@ -127,6 +127,18 @@ export async function listDelegations(project = ".", { includeArchived = true } 
 
 const SETTLED_DELEGATION = new Set(["COMPLETED", "BLOCKED", "FAILED"]);
 
+/** El agente terminó, no su encargo: las rondas futuras necesitan DISPATCHED. */
+export async function markHolderDelegationsEnded(root, { agentIds = [], owners = [] } = {}) {
+  return withLock(harnessPaths(root).locks, "control", async () => {
+    for (const delegation of await listDelegations(root, { includeArchived: false })) {
+      if (delegation.status !== "DISPATCHED" || delegation.agent_ended_at
+        || !(agentIds.includes(delegation.runtime_agent_id) || owners.includes(delegation.agent_id))) continue;
+      await writeJsonAtomic(join(agentPaths(root).delegations, `${delegation.delegation_id}.json`),
+        { ...delegation, agent_ended_at: new Date().toISOString() });
+    }
+  });
+}
+
 /**
  * Marca como archivada cada delegación cerrada aún sin marca (N1, 1.0.25): un
  * cierre es definitivo y ninguna decisión lee una cerrada. Lo llama el

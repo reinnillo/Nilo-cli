@@ -17,7 +17,7 @@ import { deliveryWeight } from "#execution/file-weight";
 import { grewHeavy, readStructureSettings } from "#quality/structure";
 import { listArchitectureContracts, protectedPathsFor } from "#quality/architecture";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
-import { releaseBlockClaim, releaseClaim } from "#work/claims";
+import { isClaimLive, releaseBlockClaim, releaseClaim } from "#work/claims";
 import { phaseGate, phaseNotOpenError } from "#work/work-plan";
 import { contentFingerprint, finishBlockers, recordRunHistory, recordVerifiedRoundHistory } from "#work/history";
 import { readHistory } from "#work/history-store";
@@ -366,7 +366,7 @@ export async function requireRoundActor(paths, { unitId, agentId, role, claimId,
     throw new Error("CODE-RUN-ACTOR-BINDING-REQUIRED: falta assignedRole");
   }
   const claim = await readJson(unitFile(paths.claims, unitId)).catch(() => null);
-  if (!claim || !Number.isFinite(Date.parse(claim.expires_at)) || Date.parse(claim.expires_at) <= Date.now()) {
+  if (!await isClaimLive(paths.root, claim)) {
     const recovery = isCodeRole(role)
       ? `; recupera la ronda con nilo code:run:recover --id ${unitId} --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT`
       : "";
@@ -398,7 +398,7 @@ async function requireAcceptanceActor(paths, { unitId, claimId, sessionId, item 
     throw new Error(`CODE-RUN-ACCEPTANCE-NEEDS-AUDITOR: ${unitId} es de riesgo ${item.risk} y la juzga un auditor (code:block:audit)`);
   }
   const claim = await readJson(unitFile(paths.claims, unitId)).catch(() => null);
-  if (!claim || !Number.isFinite(Date.parse(claim.expires_at)) || Date.parse(claim.expires_at) <= Date.now()
+  if (!await isClaimLive(paths.root, claim)
     || claim.claim_id !== claimId || claim.role !== "orchestrator") {
     throw new Error("CODE-RUN-ACTOR-CLAIM-MISMATCH: la aceptación del bloque la cierra la sesión con el claim del bloque que tomó al empezar");
   }
@@ -1961,7 +1961,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
  */
 async function debugRequester(paths, unitId, claimId) {
   const claim = await readJson(unitFile(paths.claims, unitId)).catch(() => null);
-  const live = claim && Date.parse(claim.expires_at) > Date.now() ? claim : null;
+  const live = await isClaimLive(paths.root, claim) ? claim : null;
   if (!live || live.role === "debugger") return { role: "orchestrator", handover: null };
   if (live.claim_id !== claimId) {
     throw new Error(`CODE-DEBUG-UNIT-CLAIMED: ${unitId} la tiene ${live.owner} (${live.role}); si es quien pide el debugger, `

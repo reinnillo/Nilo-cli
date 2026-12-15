@@ -11,9 +11,11 @@ El claim de una unit es único: el rol siguiente no puede reclamar mientras el a
   `launch_prompt`. El orchestrator reclama sólo como orchestrator.
 - `Conflicto con claim activo` significa que otro rol lo tiene: que lo suelte quien lo tiene. No lo fuerces
   ni edites `.Nilo/runtime/claims`.
-- Un claim no se renueva: vive mientras el subagente que lo tomó. Al terminar, el hook SubagentStop suelta lo que
-  no entregó y la unit vuelve a su estado anterior. El TTL de 4 h es sólo una red: un claim vencido ya no existe
-  y se vuelve a reclamar.
+- El claim vive mientras su titular siga vivo en el registro de subagentes o en un run con latido, incluso
+  pasado el TTL de 4 h. Un subagente `stale` no lo mantiene. Al terminar el titular (SubagentStop, run de rol,
+  sesión desatendida o run de bloque), se suelta lo que no entregó y la unit vuelve a su estado anterior.
+  Sin titular vivo, el vencimiento se anuncia en `next` y se recupera el claim. La delegación conserva
+  `DISPATCHED` para las rondas siguientes: `agent_ended_at` indica que quedó parada y puede relanzarse.
 - La reserva de una unit (su write-set y lo que escribió fuera de él) sigue viva mientras tenga un claim de
   escritura o una entrega sin cerrar. `RESERVATION-CONFLICT` significa que otra unit la tiene: la tuya espera.
 - `code:run:develop` suelta el claim del developer al registrar la entrega; el auditor suelta el suyo al tener

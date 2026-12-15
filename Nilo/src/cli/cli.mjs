@@ -1035,7 +1035,7 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "candidate:list": "sin certificación no hay árboles aislados de candidatos",
   "candidate:release": "sin certificación no hay árboles aislados de candidatos que liberar",
   "quality:waive": CATEGORY_GAP,
-  heartbeat: "un claim no se renueva: vive mientras el subagente que lo tomo (SubagentStop lo suelta) o hasta que su fase lo entrega, y su TTL de 4 h es solo una red; uno vencido se vuelve a reclamar con nilo claim",
+  heartbeat: "un claim no se renueva: vive mientras su titular siga vivo en el registro o en un run con latido, incluso pasado el TTL de 4 h; el fin del titular lo suelta, y next avisa del vencido sin titular vivo antes de recuperarlo",
   "code:run:audit": "una unit de código se audita con su bloque: nilo code:block:audit --block INITIATIVE/B-000 --agent-id ID --claim-id UUID --delegation-id UUID --check-results PATH",
   "--block-audit": "todo bloque se audita entero: no hay nada que declarar al crearlo",
   "code:run:reopen": "no hay rondas que devolver: lo que entrega una unit es lo que cubre su reserva, así que ninguna reprueba por lo que escribe otra",

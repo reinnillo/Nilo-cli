@@ -10,7 +10,7 @@ import { getWorkItem, listWorkItems, outsideWriteRetention, unitWriteOutsideProb
 import { gatePhase, listHumanGates, readHumanGate, unitHolds } from "#work/human-gate";
 import { liveReservations, reservationCovers, writeDecision } from "#work/reservations";
 import { launchBatch } from "#work/launch";
-import { listClaims } from "#work/claims";
+import { listClaims, readClaimState } from "#work/claims";
 import { readHistory } from "#work/history-store";
 import { blockDecided, isOpenStatus } from "#work/unit-states";
 import { dependencyResolver } from "#work/dependency-graph";
@@ -88,7 +88,7 @@ function claimFor(claims, unitId) {
   if (!claim) return null;
   const remaining = Math.floor((Date.parse(claim.expires_at) - Date.now()) / 1000);
   return { claim_id: claim.claim_id, owner: claim.owner, role: claim.role, ...(claim.block ? { block: claim.block } : {}), expires_in_seconds: remaining,
-    expired: !Number.isFinite(remaining) || remaining <= 0 };
+    expired: !claim.holder_alive && (!Number.isFinite(remaining) || remaining <= 0) };
 }
 
 /**
@@ -615,7 +615,7 @@ function delegatedClaim(fullStep, { delegations, sessions, initiative = null }, 
   if (delegation) {
     return { ...step, command: step.command.replace(`--owner ${owner}`, `--owner ${delegation.agent_id}`),
       actor: { role, agent_id: delegation.agent_id, delegation_id: delegation.delegation_id },
-      why: `${step.why}; lo ejecuta el subagente ${delegation.agent_id}, no el orchestrator; si no está en marcha, relánzalo con su launch_prompt` };
+      why: `${step.why}; lo ejecuta el subagente ${delegation.agent_id}, no el orchestrator; ${delegation.agent_ended_at ? `la delegación está parada desde ${delegation.agent_ended_at}: ` : "si no está en marcha, "}relánzalo con su launch_prompt` };
   }
   const session = orchestratorSession(sessions, unitId, initiative);
   const capability = capabilityStep(session);
@@ -980,7 +980,7 @@ function planAuditStep(agents, orchestrator, initiative, gate) {
 
 /** Quién tiene el bloque: el claim vivo de su auditor o su debugger o, sin él, su delegación abierta. */
 function blockHolder(claims, delegations, ref) {
-  const claim = claims.find((entry) => entry.block === ref && Date.parse(entry.expires_at) > Date.now());
+  const claim = claims.find((entry) => entry.block === ref);
   if (claim) return { role: claim.role, agent: claim.owner };
   const delegation = latestDelegation(delegations, (entry) => entry.block === ref);
   return delegation ? { role: delegation.to_role, agent: delegation.agent_id } : null;
@@ -1006,7 +1006,7 @@ async function inFlight(root, open, { claims, agents, initiativeOf, blockStates 
     const block = await blockContaining(root, initiativeOf.get(item.id), item.id);
     const run = item.kind === "code" ? await readCodeRun(root, item.id).catch(() => null) : null;
     units.push(pruneEmpty({ unit: item.id, status: item.status, role: live?.role ?? delegation?.to_role, agent: live?.owner ?? delegation?.agent_id,
-      block: block?.ref, run: run?.state }));
+      block: block?.ref, run: run?.state, ...(delegation?.agent_ended_at ? { stopped_at: delegation.agent_ended_at, state: "parada" } : {}) }));
     if (block && item.kind === "code") refs.add(block.ref);
   }
   const known = new Map([...blockStates.values()].map((state) => [state.block, state]));
@@ -1082,6 +1082,7 @@ export async function nextAction(options = {}) {
  */
 export async function applyNextEffects(project, effects, { unattended = false } = {}) {
   const root = await resolveProject(project);
+  if (effects.claims) await listClaims(root);
   if (effects.stale) await markStaleRuns(root, { detectedBy: "next" });
   // Un run de bloque cuyo supervisor murió suelta el claim del bloque (BL2, 1.3.0).
   if (effects.staleBlocks) await settleStaleBlockRuns(root);
@@ -1132,8 +1133,12 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     return { ...header, active: null, next: outOfBandStep(drift), blockers: [], work_store: { out_of_band: drift },
       session: contextVerdict(context), ...await write() };
   }
-  const items = await listWorkItems(root);
-  const claims = await listClaims(root);
+  const claimState = await readClaimState(root);
+  const claims = claimState.active;
+  effects.claims = claimState.expired.length > 0;
+  const expiredByUnit = new Map(claimState.expired.flatMap((claim) => (claim.work_item_ids ?? [claim.work_item_id]).map((id) => [id, claim])));
+  const items = (await listWorkItems(root)).map((item) => item.status === "IN_PROGRESS" && expiredByUnit.has(item.id)
+    ? { ...item, status: expiredByUnit.get(item.id).previous_status ?? "READY" } : item);
   // Un run externo que perdió a quien lo lanzó se lee cortado (K2, 21.3.0); persistirlo es un efecto (V1, 22.4.1).
   const interruptedRuns = await staleRuns(root);
   effects.stale = interruptedRuns.length > 0;
@@ -1262,7 +1267,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
         why: `todo el trabajo elegible espera respuestas del Human-Gate (${[...new Set([...holds.values()].flat())].join(", ")}); `
           + "pregúntalas en lote con la herramienta de opción múltiple y registra lo que responda", owner_decision: true }
       : externalStepOf(external.get(item.id)) ?? unitStep(item, roles, run, claim, {
-          expired: claim ? null : await lastExpiredClaim(root, item.id),
+          expired: claim ? null : expiredByUnit.get(item.id) ?? await lastExpiredClaim(root, item.id),
           amendment: await amendmentContext(root, item, run, agents.sessions), delegations: agents.delegations,
           block: blocks.blockOfUnit.get(item.id) ?? null, sessions: agents.sessions, initiative, history });
     const unknown = step ? null : noPathToDone(item, run, claim);
@@ -1411,6 +1416,8 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     ...(planGate.size ? { plan_audit: [...planGate].map(([initiative, gate]) => ({ initiative, ...gate })) } : {}),
     ...(waitingParts.size ? { shared_parts: sharedParts(waitingParts) } : {}),
     ...await inFlight(root, open, { claims, agents, initiativeOf, blockStates: blocks.blockOfUnit }),
+    ...(claimState.expired.length ? { expired_claims: claimState.expired.map((claim) => ({ unit: claim.work_item_id ?? claim.planning_context,
+      owner: claim.owner, why: "el claim venció sin titular vivo; se suelta y la unit vuelve a su estado anterior" })) } : {}),
     ...(await unownedChanges(root, { repositories, reservations }) ?? {}),
     ...(gates.pending ? { human_gate: { pending: gates.pending, initiatives: gates.initiatives.map((entry) => entry.initiative_id),
       command: "nilo human-gate:list", guide: "human-gate" } } : {}),
@@ -1451,10 +1458,9 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
  * sin terminar de otra initiative, y la parte compartida publica `paused`.
  */
 async function pausedPayload(root, paused, claims, initiativeOf) {
-  const now = Date.now();
   return (await pausedStreams(root)).map((stream) => {
     const initiatives = new Set([...paused].filter(([, entry]) => entry.id === stream.id).map(([initiative]) => initiative));
-    const live = claims.filter((claim) => initiatives.has(initiativeOf.get(claim.work_item_id)) && Date.parse(claim.expires_at) > now);
+    const live = claims.filter((claim) => initiatives.has(initiativeOf.get(claim.work_item_id)));
     return { ...stream, ...(live.length ? { live_claims: live.map((claim) => ({ unit: claim.work_item_id, owner: claim.owner, role: claim.role })),
       claims_why: "terminan el paso en curso, entregan y sueltan; no se abre nada nuevo del frente" } : {}),
       resume: `nilo stream:resume --stream ${stream.id}` };

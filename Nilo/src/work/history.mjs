@@ -1,3 +1,4 @@
+import { isClaimLive } from "#work/claims";
 import { mkdir, readFile, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
@@ -211,7 +212,7 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
     if (!(await exists(claimPath))) throw new Error(`${id} no tiene claim activo`);
     const claim = await readJson(claimPath);
     authorize(claim);
-    if (Date.parse(claim.expires_at) <= Date.now()) throw new Error("El claim expiro antes de registrar el resultado");
+    if (!await isClaimLive(root, claim)) throw new Error("El claim expiro antes de registrar el resultado");
     const counters = counterAfter(history.counters, role, outcome);
     if (role === "debugger") {
       if (counters.escalations >= 1) throw new Error("Sólo se permite una escalación al Debugger por work-item");

@@ -22,6 +22,9 @@ import { blockAuditState, blockAwaitsDiagnosis } from "#work/block-state";
 import { hookAgentId } from "#agents/roles";
 import { phaseGate, phaseNotOpenError } from "#work/work-plan";
 import { recordStage } from "#runtime/timing-ledger";
+import { allLiveSubagents } from "#runtime/live-subagents";
+import { listExternalRuns } from "#agents/external-runs";
+import { markHolderDelegationsEnded } from "#agents/delegation-store";
 
 async function recordClaimTiming(root, claim, endedAt = null, outcome = "ACTIVE") {
   if (!claim.timing_started_at) return;
@@ -43,25 +46,49 @@ const KNOWN_ROLES = new Set(ROLE_IDS);
  */
 export const DEFAULT_CLAIM_TTL_SECONDS = 4 * 60 * 60;
 
+/** La vida del titular prevalece sobre el reloj; stale nunca mantiene autoridad. */
+async function liveHolders(root, at) {
+  const [subagents, runs, blocks] = await Promise.all([allLiveSubagents(root),
+    listExternalRuns(root, {}, { now: at, includeArchived: false }), liveBlockRunClaims(root, { now: at })]);
+  return { agents: new Set(subagents.agents.filter((agent) => !agent.stale).map((agent) => agent.agent_id)),
+    owners: new Set(runs.filter((run) => run.status === "RUNNING").map((run) => run.role_run?.agent_id).filter(Boolean)), blocks };
+}
+
+export async function isClaimLive(root, claim, at = Date.now(), holders = null) {
+  if (!claim || !Number.isFinite(Date.parse(claim.expires_at))) return false;
+  if (Date.parse(claim.expires_at) > at) return true;
+  holders ??= await liveHolders(root, at);
+  return holders.blocks.has(claim.claim_id) || holders.agents.has(claim.agent_id) || holders.owners.has(claim.owner);
+}
+
+/** Foto sin escrituras: una decisión anuncia los vencidos y luego los recupera. */
+export async function readClaimState(root, at = Date.now()) {
+  const paths = harnessPaths(root);
+  const active = [], expired = [], expiredFiles = [];
+  if (!(await exists(paths.claims))) return { active, expired, expiredFiles };
+  let holders = null;
+  for (const name of (await readdir(paths.claims)).filter((entry) => entry.endsWith(".json"))) {
+    const claim = await readJson(join(paths.claims, name));
+    if (Date.parse(claim.expires_at) <= at) holders ??= await liveHolders(root, at);
+    if (await isClaimLive(root, claim, at, holders)) active.push(Date.parse(claim.expires_at) <= at ? { ...claim, holder_alive: true } : claim);
+    else { expired.push(claim); expiredFiles.push({ name, claim }); }
+  }
+  return { active, expired, expiredFiles };
+}
+
 async function activeClaims(paths, at = Date.now()) {
   if (!(await exists(paths.claims))) return [];
   await mkdir(paths.recovery, { recursive: true });
-  const claims = [];
-  for (const name of (await readdir(paths.claims)).filter((entry) => entry.endsWith(".json"))) {
-    const path = join(paths.claims, name);
-    const claim = await readJson(path);
-    if (Date.parse(claim.expires_at) <= at) {
-      await rename(path, join(paths.recovery, `${Date.now()}-${name}`));
-      await recordClaimTiming(paths.root, claim, claim.expires_at, "EXPIRED");
-      if (claim.work_item_id) {
-        const { item } = await getWorkItem(paths.root, claim.work_item_id);
-        if (item.status === "IN_PROGRESS") {
-          await updateWorkItem(paths.root, claim.work_item_id, { status: claim.previous_status ?? "READY" }, null, { event: "claim-expire" });
-        }
-        await settleReservation(paths.root, item);
+  const { active: claims, expiredFiles } = await readClaimState(paths.root, at);
+  for (const { name, claim } of expiredFiles) {
+    await rename(join(paths.claims, name), join(paths.recovery, `${Date.now()}-${name}`));
+    await recordClaimTiming(paths.root, claim, claim.expires_at, "EXPIRED");
+    for (const id of claim.work_item_ids ?? (claim.work_item_id ? [claim.work_item_id] : [])) {
+      const { item } = await getWorkItem(paths.root, id);
+      if (item.status === "IN_PROGRESS") {
+        await updateWorkItem(paths.root, id, { status: claim.previous_status ?? "READY" }, null, { event: "claim-expire" });
       }
-    } else {
-      claims.push(claim);
+      await settleReservation(paths.root, item);
     }
   }
   return claims;
@@ -311,7 +338,7 @@ async function admitClaim(root, paths, active, { id, owner, role, activeTest = n
   return { item, security, writeSet: effectiveWriteSet };
 }
 
-async function mutateOwnedClaim({ project, id, claimId, owner }, operation) {
+async function mutateOwnedClaim({ project, id, claimId, owner, holderEnded = false }, operation) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
@@ -330,7 +357,7 @@ async function mutateOwnedClaim({ project, id, claimId, owner }, operation) {
     }
     if (!claim) throw new Error(`No hay claim activo para ${id}`);
     if (claim.claim_id !== claimId || claim.owner !== owner) throw new Error("El claim no pertenece al solicitante");
-    if (Date.parse(claim.expires_at) <= Date.now()) throw new Error("El claim expiro y requiere recovery");
+    if (!holderEnded && !await isClaimLive(root, claim)) throw new Error("El claim expiro y requiere recovery");
     const claimKey = claim.work_item_id ? unitKey(claim.work_item_id) : `planning-${claim.claim_id}`;
     return operation({ root, paths, claimPath, claim, claimKey });
   });
@@ -380,9 +407,9 @@ async function handedOffClaim(project, id, claimId, owner) {
   return null;
 }
 
-export async function releaseClaim({ project = ".", id, claimId, owner, via = null }) {
+export async function releaseClaim({ project = ".", id, claimId, owner, via = null, holderEnded = false }) {
   try {
-    return await mutateOwnedClaim({ project, id, claimId, owner }, async ({ paths, claimPath, claim, claimKey }) => {
+    return await mutateOwnedClaim({ project, id, claimId, owner, holderEnded }, async ({ paths, claimPath, claim, claimKey }) => {
       // Un claim de planificación no representa un work-item y por eso su id
       // (`planning-<uuid>`) no satisface el patrón de unidades. Para los demás,
       // resolvemos y validamos la unidad antes de mover el claim: un error no
@@ -423,8 +450,8 @@ export async function releaseAgentClaims({ project = ".", agentId } = {}) {
  * host) o tomados con `owners` (el nombre que les dio el orchestrator). Una sola
  * vía para el subagente que termina (SubagentStop) y para la sesión desatendida
  * que muere con sus subagentes dentro (AU3, 1.3.0): su unit vuelve a su estado
- * anterior y la siguiente sesión la retoma. Uno vencido ya no es suyo: lo
- * recupera activeClaims como a cualquier otro. Devuelve las units soltadas.
+ * anterior y la siguiente sesión la retoma. El fin suelta también el claim que
+ * superó su TTL mientras el titular vivía. Devuelve las units soltadas.
  * `claimIds` suelta claims por su id (el de un run de bloque muerto, BL2).
  * El claim del bloque que juzga un run vivo es del run (BL2, 1.3.0): lo suelta
  * su cierre, no el fin del agente que lo lanzó ni el de su sesión.
@@ -440,15 +467,15 @@ export async function releaseHolderClaims({ project = ".", agentIds = [], owners
   const held = (await exists(paths.claims))
     ? (await Promise.all((await readdir(paths.claims)).filter((name) => name.endsWith(".json"))
       .map((name) => readJson(join(paths.claims, name)).catch(() => null))))
-      .filter((claim) => claim && (agents.has(claim.agent_id) || names.has(claim.owner) || ids.has(claim.claim_id)) && !except.has(claim.claim_id)
-        && Date.parse(claim.expires_at) > Date.now())
+      .filter((claim) => claim && (agents.has(claim.agent_id) || names.has(claim.owner) || ids.has(claim.claim_id)) && !except.has(claim.claim_id))
     : [];
   const released = [];
   for (const claim of held) {
     const id = claim.work_item_id ?? claim.planning_context;
-    await releaseClaim({ project: root, id, claimId: claim.claim_id, owner: claim.owner, via });
+    await releaseClaim({ project: root, id, claimId: claim.claim_id, owner: claim.owner, via, holderEnded: true });
     released.push(id);
   }
+  await markHolderDelegationsEnded(root, { agentIds, owners });
   return released;
 }
 
@@ -514,14 +541,7 @@ export async function claimHook({ project = ".", input = {}, env = process.env }
  * o sólo lee (`next`). `listClaims` además retira los vencidos.
  */
 export async function readLiveClaims(root, at = Date.now()) {
-  const { claims: directory } = harnessPaths(root);
-  if (!(await exists(directory))) return [];
-  const live = [];
-  for (const name of (await readdir(directory)).filter((entry) => entry.endsWith(".json"))) {
-    const claim = await readJson(join(directory, name)).catch(() => null);
-    if (claim && Date.parse(claim.expires_at) > at) live.push(claim);
-  }
-  return live;
+  return (await readClaimState(root, at)).active;
 }
 
 export async function listClaims(project = ".") {
@@ -534,7 +554,7 @@ export async function requireExecutionClaim(project, id, { claimId, owner, role 
   const root = await resolveProject(project);
   const { item } = await getWorkItem(root, id);
   const claim = await readJson(unitFile(harnessPaths(root).claims, item.id)).catch(() => null);
-  if (!claim || !Number.isFinite(Date.parse(claim.expires_at)) || Date.parse(claim.expires_at) <= Date.now()) throw new Error("EXECUTION-CLAIM-REQUIRED");
+  if (!await isClaimLive(root, claim)) throw new Error("EXECUTION-CLAIM-REQUIRED");
   if (!claimId || !owner || claim.claim_id !== claimId || claim.owner !== owner || (role && claim.role !== role)) throw new Error("EXECUTION-CLAIM-IDENTITY-MISMATCH");
   if (claim.work_item_id !== item.id || !(await allowedRole(root, item, claim.role, claim.owner))) throw new Error("EXECUTION-CLAIM-ROLE-INVALID");
   if (JSON.stringify(claim.write_set) !== JSON.stringify(item.write_set) && claim.write_set.length) throw new Error("EXECUTION-WRITE-SET-DRIFT");

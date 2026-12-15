@@ -9,6 +9,17 @@ import { claimWorkItem, listClaims, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
 import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { bindClaim, readLiveClaims, requireExecutionClaim } from "#work/claims";
+import { trackSubagent } from "#runtime/live-subagents";
+import { newExternalRunId, writeExternalRun } from "#agents/external-runs";
+import { unitFile } from "#work/unit-ref";
+import { writeJsonAtomic } from "#core/json";
+import { agentPaths, listDelegations } from "#agents/delegation-store";
+import { nextAction } from "#work/next";
+import { nextDecision, applyNextEffects } from "#work/next";
+import { newBlockRunId, writeBlockRun } from "#work/block-runs";
+import { releaseHolderClaims } from "#work/claims";
+import { liveUnitClaims } from "#work/reservations";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-claims-"));
@@ -28,6 +39,85 @@ async function awaitingAudit(root, id, owner = "developer-1") {
   await recordHistory({ project: root, id, role: "developer", outcome: "COMPLETED", runId: `${id}-dev`, agentId: owner });
   await releaseClaim({ project: root, id, claimId: claim.claim_id, owner });
 }
+
+test("CL1: el cierre de cada run de rol libera al titular y permite el siguiente intento", async (t) => {
+  const data = await fixture("fin-del-titular"); t.after(data.cleanup);
+  await addDeveloperUnit(data.root, "CLAIM-001", "low");
+  for (const status of ["BLOCKED", "COMPLETED", "EXHAUSTED", "FAILED", "INTERRUPTED"]) {
+    const run_id = newExternalRunId();
+    const run = { run_id, status: "RUNNING", started_at: new Date().toISOString(), heartbeat_at: new Date().toISOString(),
+      role_run: { agent_id: "developer-1", delegation_id: "delegacion-prueba" } };
+    await writeExternalRun(data.root, run);
+    const claim = await claimWorkItem({ project: data.root, id: "CLAIM-001", owner: "developer-1", role: "developer" });
+    await writeJsonAtomic(join(agentPaths(data.root).delegations, "delegacion-prueba.json"), {
+      delegation_id: "delegacion-prueba", agent_id: claim.owner, status: "DISPATCHED", work_item_id: "CLAIM-001", to_role: "developer",
+    });
+    await writeExternalRun(data.root, { ...run, status, finished_at: new Date().toISOString() });
+    assert.deepEqual(await readLiveClaims(data.root), [], status);
+    assert.equal((await getWorkItem(data.root, "CLAIM-001")).item.status, "READY", status);
+    const [delegation] = await listDelegations(data.root);
+    assert.equal(delegation.status, "DISPATCHED", "la ronda siguiente conserva la delegación");
+    assert.ok(delegation.agent_ended_at, status);
+    const next = await nextAction({ project: data.root });
+    assert.match(JSON.stringify(next), /parad[ao]/, "next nombra el trabajo parado");
+    const retry = await claimWorkItem({ project: data.root, id: "CLAIM-001", owner: "developer-1", role: "developer" });
+    await writeExternalRun(data.root, { ...run, status, finished_at: new Date().toISOString(), announced_at: new Date().toISOString() });
+    assert.equal((await readLiveClaims(data.root))[0].claim_id, retry.claim_id, "anunciar un final anterior no suelta el nuevo intento");
+    await releaseClaim({ project: data.root, id: "CLAIM-001", claimId: retry.claim_id, owner: retry.owner });
+  }
+});
+
+test("CL1: la vida del titular mantiene el claim después del TTL; stale deja de mantenerlo", async (t) => {
+  const data = await fixture("titular-vivo"); t.after(data.cleanup);
+  await addDeveloperUnit(data.root, "CLAIM-001", "low");
+  const claim = await claimWorkItem({ project: data.root, id: "CLAIM-001", owner: "developer-1", role: "developer" });
+  await bindClaim({ project: data.root, claimId: claim.claim_id, agentId: "host-1" });
+  const expired = { ...claim, agent_id: "host-1", expires_at: new Date(Date.now() - 1000).toISOString() };
+  await writeJsonAtomic(unitFile(harnessPaths(data.root).claims, "CLAIM-001"), expired);
+  await trackSubagent({ project: data.root, input: { session_id: "sesion", agent_id: "host-1", hook_event_name: "SubagentStart" } });
+  assert.equal((await listClaims(data.root)).length, 1);
+  assert.equal((await readLiveClaims(data.root)).length, 1);
+  await requireExecutionClaim(data.root, "CLAIM-001", { claimId: claim.claim_id, owner: claim.owner, role: claim.role });
+  await trackSubagent({ project: data.root, input: { session_id: "sesion", agent_id: "host-1", hook_event_name: "SubagentStart",
+    agent_transcript_path: join(data.root, "desaparecido.jsonl") } });
+  assert.equal((await listClaims(data.root)).length, 0);
+  assert.equal((await getWorkItem(data.root, "CLAIM-001")).item.status, "READY");
+});
+
+test("CL1: un latido mantiene el claim vencido de rol o bloque y su cierre lo suelta", async (t) => {
+  const data = await fixture("latidos-del-titular"); t.after(data.cleanup);
+  await addDeveloperUnit(data.root, "CLAIM-001", "low");
+  for (const kind of ["rol", "bloque"]) {
+    const claim = await claimWorkItem({ project: data.root, id: "CLAIM-001", owner: "developer-1", role: "developer" });
+    await writeJsonAtomic(unitFile(harnessPaths(data.root).claims, "CLAIM-001"), { ...claim, expires_at: new Date(0).toISOString() });
+    const run = { run_id: kind === "rol" ? newExternalRunId() : newBlockRunId(), status: "RUNNING", started_at: new Date().toISOString(),
+      heartbeat_at: new Date().toISOString(), claim_id: claim.claim_id, role_run: { agent_id: claim.owner } };
+    const write = kind === "rol" ? writeExternalRun : writeBlockRun;
+    await write(data.root, run);
+    assert.equal((await readLiveClaims(data.root)).length, 1, kind);
+    assert.equal((await liveUnitClaims(data.root)).length, 1, "el gate conserva la reserva");
+    if (kind === "bloque") {
+      assert.deepEqual(await releaseHolderClaims({ project: data.root, owners: [claim.owner], via: "subagent-stop" }), []);
+    }
+    await write(data.root, { ...run, status: "COMPLETED", finished_at: new Date().toISOString() });
+    if (kind === "bloque") await releaseHolderClaims({ project: data.root, claimIds: [claim.claim_id], via: "block-run-closed" });
+    assert.equal((await listClaims(data.root)).length, 0, kind);
+    assert.equal((await getWorkItem(data.root, "CLAIM-001")).item.status, "READY", kind);
+  }
+});
+
+test("CL1: next anuncia el vencimiento sin escribir y su efecto recupera la unit", async (t) => {
+  const data = await fixture("aviso-de-vencimiento"); t.after(data.cleanup);
+  await addDeveloperUnit(data.root, "CLAIM-001", "low");
+  const claim = await claimWorkItem({ project: data.root, id: "CLAIM-001", owner: "developer-1", role: "developer" });
+  await writeJsonAtomic(unitFile(harnessPaths(data.root).claims, "CLAIM-001"), { ...claim, expires_at: new Date(0).toISOString() });
+  const { payload, effects } = await nextDecision({ project: data.root });
+  assert.equal(payload.expired_claims[0].unit, "CLAIM-001");
+  assert.equal((await getWorkItem(data.root, "CLAIM-001")).item.status, "IN_PROGRESS");
+  await applyNextEffects(data.root, effects);
+  assert.equal((await getWorkItem(data.root, "CLAIM-001")).item.status, "READY");
+  assert.deepEqual(await listClaims(data.root), []);
+});
 
 test("AWAITING_AUDIT admite sólo auditor independiente del último productor", async (t) => {
   const data = await fixture("independent-auditor"); t.after(data.cleanup);

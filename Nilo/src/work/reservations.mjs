@@ -1,3 +1,4 @@
+import { readLiveClaims } from "#work/claims";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { scmFor } from "#core/scm";
@@ -76,7 +77,7 @@ async function jsonFiles(folder) {
 
 /** Los claims vivos de units, sin moverlos a recovery: eso es de `claims`, que lo hace bajo su lock. */
 export async function liveUnitClaims(root, now = Date.now()) {
-  return (await jsonFiles(harnessPaths(root).claims)).filter((claim) => claim.work_item_id && Date.parse(claim.expires_at) > now);
+  return (await readLiveClaims(root, now)).filter((claim) => claim.work_item_id);
 }
 
 /**

@@ -32,10 +32,19 @@ export function externalRunDirectory(root, runId) {
 export const externalRunPath = (root, runId) => join(externalRunDirectory(root, runId), "run.json");
 
 export async function writeExternalRun(root, record) {
+  const ending = record.status !== "RUNNING" && record.role_run?.agent_id;
+  const previous = ending ? await readJson(externalRunPath(root, record.run_id)).catch((error) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }) : null;
   // Sólo la creación abre la medición; los latidos confirman el estado observado, también tras un corte por latido.
   const opening = record.status === "RUNNING" && !record.timing_started_at && !(await exists(externalRunPath(root, record.run_id)));
   if (opening) record = { ...record, timing_started_at: record.started_at ?? null };
   await writeJsonAtomic(externalRunPath(root, record.run_id), record);
+  if (ending && (!previous || previous.status === "RUNNING")) {
+    const { releaseHolderClaims } = await import("#work/claims");
+    await releaseHolderClaims({ project: root, owners: [record.role_run.agent_id], via: "external-run-ended" });
+  }
   if (record.timing_started_at) {
     await recordStage(root, { id: `external:${record.run_id}`, kind: "provider+tool", source: "external-run",
       run_id: record.run_id, provider: record.provider, unit: record.work_item_id, initiative: record.initiative_id ?? null,

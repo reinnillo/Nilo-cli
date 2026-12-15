@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { CANONICAL_CONFIG, managedContentMatches } from "#install/install";
 import { canonicalJson } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
-import { listClaims } from "#work/claims";
+import { isClaimLive, listClaims } from "#work/claims";
 import { listWorkItems, validateWorkItem } from "#work/work-items";
 import { readWorkPlan, reconcileWorkTree, verifyWorkTree } from "#work/work-plan";
 import { unregisteredInitiatives } from "#work/unit-storage";
@@ -149,7 +149,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
       // Un claim de planificación no apunta a una unit: su ancla es el contexto.
       const planning = claim.work_item_id === null && typeof claim.planning_context === "string";
       if (!planning) check(items.some((item) => item.id === claim.work_item_id), "claim-work-item", claim.work_item_id, errors);
-      check(Date.parse(claim.expires_at) > Date.now(), "claim-expiry", planning ? `planning:${claim.planning_context}` : claim.work_item_id, errors);
+      check(await isClaimLive(root, claim), "claim-expiry", planning ? `planning:${claim.planning_context}` : claim.work_item_id, errors);
     }
   } catch (error) { errors.push(`claims: ${error.message}`); }
 

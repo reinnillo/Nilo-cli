@@ -1,3 +1,4 @@
+import { isClaimLive } from "#work/claims";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { UNIT_REF, UPPER_ID, assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
@@ -284,7 +285,7 @@ export async function resolveFinding({ project = ".", id, findingId, claimId, ow
     if (claim.claim_id !== claimId || claim.owner !== owner || claim.role !== "auditor") {
       throw new Error("finding:resolve sólo admite el auditor propietario del claim activo");
     }
-    if (Date.parse(claim.expires_at) <= Date.now()) throw new Error("El claim del auditor expiró");
+    if (!await isClaimLive(root, claim)) throw new Error("El claim del auditor expiró");
     const { findingPath, finding } = await openDirectFinding(root, harness, id, findingId);
     const currentCandidate = scmFor(root).candidate(head);
     if (sameCandidate(currentCandidate, finding.body.candidate) || currentCandidate.tree_sha === finding.body.candidate?.tree_sha) {

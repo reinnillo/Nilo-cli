@@ -261,6 +261,9 @@ async function releaseUnattendedWork(root, unattendedId, status) {
   const units = await releaseHolderClaims({ project: root, agentIds: open.map((entry) => entry.runtime_agent_id), owners: open.map((entry) => entry.agent_id),
     via: "unattended-closed" });
   for (const entry of open) {
+    // El agente terminó, pero la delegación despachada puede firmar otra ronda.
+    // releaseHolderClaims ya la marcó parada; sólo se cierra lo que nunca arrancó.
+    if (entry.status === "DISPATCHED") continue;
     await completeDelegation({ project: root, delegationId: entry.delegation_id, outcome: "BLOCKED",
       evidence: [`la sesión desatendida ${unattendedId} terminó (${status}) antes de que entregara: se retoma en la siguiente`] });
   }

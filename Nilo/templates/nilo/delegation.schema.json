@@ -65,6 +65,7 @@
     "status": { "enum": ["PREPARED", "DISPATCHED", "COMPLETED", "BLOCKED", "FAILED"] },
     "prepared_at": { "type": "string", "format": "date-time" },
     "runtime_agent_id": { "type": "string", "minLength": 1 },
+    "agent_ended_at": { "type": "string", "format": "date-time", "description": "El titular terminó sin cerrar su encargo; DISPATCHED se conserva para las rondas siguientes y next lo muestra parado." },
     "launch_evidence": { "type": "object" },
     "evidence": { "type": "array", "items": { "type": "string" } },
     "dispatched_at": { "type": "string", "format": "date-time" },

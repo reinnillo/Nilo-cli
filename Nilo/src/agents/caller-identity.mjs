@@ -1,6 +1,5 @@
-import { readdir } from "node:fs/promises";
+import { readLiveClaims } from "#work/claims";
 import { join } from "node:path";
-import { readJson } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { listDelegations } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
@@ -95,17 +94,8 @@ const missing = (words, flag) => {
   return value === undefined || value === null || PLACEHOLDERS.has(value);
 };
 
-const live = (claim) => Number.isFinite(Date.parse(claim?.expires_at)) && Date.parse(claim.expires_at) > Date.now();
-
 async function boundClaims(root, agentId) {
-  const directory = harnessPaths(root).claims;
-  if (!(await exists(directory))) return [];
-  const claims = [];
-  for (const name of (await readdir(directory)).filter((entry) => entry.endsWith(".json"))) {
-    const claim = await readJson(join(directory, name)).catch(() => null);
-    if (claim?.agent_id === agentId && live(claim)) claims.push(claim);
-  }
-  return claims;
+  return (await readLiveClaims(root)).filter((claim) => claim.agent_id === agentId);
 }
 
 /**

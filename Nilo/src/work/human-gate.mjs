@@ -1,3 +1,4 @@
+import { isClaimLive } from "#work/claims";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { INITIATIVE_ID, assertString, readJson, writeJsonAtomic } from "#core/json";
@@ -211,7 +212,7 @@ export async function addQuestions(root, initiativeId, questions, { source, open
  */
 async function sessionOnlyError(root, { id, owner }) {
   const claim = await Promise.resolve().then(() => readJson(unitFile(harnessPaths(root).claims, id))).catch(() => null);
-  const role = claim && claim.owner === owner && Date.parse(claim.expires_at) > Date.now() ? claim.role : null;
+  const role = claim && claim.owner === owner && await isClaimLive(root, claim) ? claim.role : null;
   const routes = role && ROLE_ESCALATION[role] ? `el ${role} escala así: ${ROLE_ESCALATION[role]}`
     : `cada rol escala por la vía de su resultado: ${Object.entries(ROLE_ESCALATION).map(([name, route]) => `${name}, ${route}`).join("; ")}`;
   return new Error(`HUMAN-GATE-SESSION-ONLY: las preguntas del Human-Gate las escribe la sesión del orchestrator (--session-id); `

@@ -432,8 +432,8 @@ test("la sesión desatendida que muere suelta los claims y las delegaciones de s
   await assert.rejects(readFile(join(data.root, ".Nilo", "runtime", "claims", "UNIT-A.json"), "utf8"), /ENOENT/, "ningún claim suyo queda vivo");
   assert.equal((await getWorkItem(data.root, "UNIT-A")).item.status, "READY", "la unit vuelve a su estado");
   const read = (id) => readJson(join(agentPaths(data.root).delegations, `${id}.json`));
-  assert.equal((await read("D-muerta")).status, "BLOCKED");
-  assert.match((await read("D-muerta")).evidence[0], /terminó \(EXHAUSTED\)/);
+  assert.equal((await read("D-muerta")).status, "DISPATCHED", "CL1 conserva la delegación para las rondas siguientes");
+  assert.ok((await read("D-muerta")).agent_ended_at, "el subagente quedó parado");
   assert.equal((await read("D-ajena")).status, "DISPATCHED", "lo que no nació de ella no se toca");
 
   // La siguiente sesión desatendida retoma la misma initiative y la misma unit.

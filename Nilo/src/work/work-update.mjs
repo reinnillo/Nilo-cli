@@ -1,3 +1,4 @@
+import { isClaimLive } from "#work/claims";
 import { UNIT_REF, assertString, canonicalJson, readJson, sha256 } from "#core/json";
 import { withLock } from "#core/lock";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
@@ -70,7 +71,7 @@ async function liveClaimOf(root, id) {
   const path = unitFile(harnessPaths(root).claims, id);
   if (!(await exists(path))) return null;
   const claim = await readJson(path);
-  return Date.parse(claim.expires_at) > Date.now() ? claim : null;
+  return await isClaimLive(root, claim) ? claim : null;
 }
 
 /** Los campos del fichero que el planner no cambia en esta unit, cada uno con su motivo y su vía. */
