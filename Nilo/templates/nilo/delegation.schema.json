@@ -25,7 +25,11 @@
       "additionalProperties": false,
       "properties": {
         "source": { "const": "launch-prompt" },
-        "index_hash": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" }
+        "index_hash": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+        "recalled": { "description": "Las entradas de la memoria que el recuerdo del encargo entregó (MEM3, 1.4.0).", "type": "array", "items": { "type": "string" } },
+        "recalled_notes": { "description": "Las notas abiertas que el recuerdo del encargo entregó (NT3, 1.4.0).", "type": "array", "items": { "type": "string" } },
+        "mode": { "description": "compact: el encargo llevó la memoria compacta (LP1, 1.5.0); sin él, la vista entera.", "const": "compact" },
+        "omitted": { "description": "Las entradas de la vista que el encargo compacto nombró sin entregar (LP1, 1.5.0).", "type": "array", "items": { "type": "string" } }
       }
     },
     "warnings": {

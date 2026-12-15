@@ -78,6 +78,9 @@ test("LP1: sin la opción el encargo lleva la vista entera; con --compact-memory
   assert.ok(!compacta.memory_delivery.omitted.includes("guia-estilo"), "lo entregado no se nombra como omitido");
   for (const name of compacta.memory_delivery.recalled ?? []) assert.ok(!compacta.memory_delivery.omitted.includes(name), `${name} llega en el recuerdo`);
   assert.notEqual(compacta.memory_delivery.index_hash, entera.memory_delivery.index_hash, "la huella es la de lo que se entregó");
+  // memory_delivery no admite claves de más: cada una que registra la delegación está en su esquema.
+  const schema = JSON.parse(await readFile(new URL("../templates/nilo/delegation.schema.json", import.meta.url), "utf8")).properties.memory_delivery;
+  for (const key of new Set([...Object.keys(entera.memory_delivery), ...Object.keys(compacta.memory_delivery)])) assert.ok(schema.properties[key], `${key} está en el esquema`);
 });
 
 test("LP1: launch_memory del perfil decide por defecto, la opción de la delegación gana y un valor desconocido se rechaza", async (t) => {
