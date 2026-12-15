@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { setModelProfile } from "#agents/model-profile";
+import { LAUNCH_MEMORY, setModelProfile } from "#agents/model-profile";
 import { MEMORY_DIRECTORY, renderMemoryEntry, syncMemoryIndex, writeMemory } from "#knowledge/memory";
 import { createDelegation, startAgentSession } from "./support/simulated-delegation.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -91,4 +91,10 @@ test("LP1: launch_memory del perfil decide por defecto, la opción de la delegac
   const entera = await delegar(root, "S-PIDE-ENTERA", UNITS[1], { compactMemory: false });
   assert.equal(entera.memory_delivery.mode, undefined);
   assert.match(entera.launch_prompt, /relleno-000/);
+});
+
+test("LP1: el esquema de la config admite launch_memory con los mismos valores que profile:set", async () => {
+  // agent_runtime no admite claves de más: sin esto, lo que escribe profile:set --launch-memory sale como error en el editor.
+  const schema = JSON.parse(await readFile(new URL("../templates/nilo/config.schema.json", import.meta.url), "utf8"));
+  assert.deepEqual(schema.properties.agent_runtime.properties.launch_memory.enum, [...LAUNCH_MEMORY]);
 });

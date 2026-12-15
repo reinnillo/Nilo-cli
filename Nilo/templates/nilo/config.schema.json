@@ -149,6 +149,10 @@
           "enum": ["economico", "equilibrado", "maxima-calidad"],
           "description": "Perfil de modelos del proyecto (P1, 22.5.0): el modelo y el esfuerzo de cada rol en cada proveedor. nilo profile:show y nilo profile:set."
         },
+        "launch_memory": {
+          "enum": ["full", "compact"],
+          "description": "La memoria del encargo de cada rol (LP1, 1.5.0): full, la vista entera (por defecto); compact, las líneas que citan su write-set, el recuerdo del encargo y los nombres de lo omitido. nilo profile:set --launch-memory."
+        },
         "roles": {
           "type": "object",
           "description": "Ajustes del propietario por rol, que ganan al perfil y sobreviven a un cambio de perfil (P1, 22.5.0).",
