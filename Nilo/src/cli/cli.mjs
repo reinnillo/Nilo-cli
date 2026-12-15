@@ -2016,7 +2016,7 @@ export async function runCli(args) {
   }
 
   if (command === "plan:lint") {
-    printJson(await lintPlan({ project: options.project, initiatives: options.initiative ? [options.initiative] : null }));
+    printJson(await lintPlan({ project: options.project, initiatives: options.initiativeId ? [options.initiativeId] : null }));
     return;
   }
 

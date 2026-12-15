@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { listWorkItems } from "#work/work-items";
@@ -103,4 +104,15 @@ test("PL1: work:update aplica la misma revisión: subir a high una unit que coli
   await assert.rejects(updateAuthorizedUnit({ project: root, id: b.id, spec: { risk: "high" }, reason: "El cambio toca datos de los clientes" }),
     /PLAN-LINT-ACCEPTANCE-COLLISION/);
   assert.equal((await getWorkItem(root, b.id)).item.risk, "medium");
+});
+test("PL1: plan:lint --initiative revisa sólo esa initiative", async (t) => {
+  const root = await proyecto(t);
+  await codigo(root, "W-0001", ["src/a/**"]);
+  await addAuthorizedWorkItem({ project: root, initiativeId: "otra", goal: "Objetivo verificable: una initiative aparte", kind: "general",
+    assignedRole: "orchestrator", risk: "low", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Queda hecho"], tests: ['node -e "process.exit(0)"'] });
+  const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+  const lint = (args) => JSON.parse(execFileSync(process.execPath, [cli, "plan:lint", ...args, "--project", root], { encoding: "utf8" }));
+  // El parser guarda --initiative en initiativeId: plan:lint lo leía de otro sitio y revisaba todas.
+  assert.deepEqual(lint(["--initiative", "otra"]).initiatives.map((entry) => entry.initiative), ["otra"]);
+  assert.ok(lint([]).initiatives.map((entry) => entry.initiative).includes("fixture"));
 });
