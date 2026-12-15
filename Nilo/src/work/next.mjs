@@ -868,6 +868,13 @@ function pruneEmpty(value) {
  * queda cuántas declaraciones le faltan, no cuáles: las nombra el paso que lo
  * reestructura, y el `next` completo; repetirlas en cada turno crecía con cada
  * nivel que declara algo (19.0.0).
+ *
+ * Lo de otras initiatives va como contadores (NX1, 1.5.0): un bloqueo, una unit
+ * en curso, un bloque o una dependencia de una initiative que no es la de la
+ * unit activa se cuenta en `elsewhere` (los bloqueos por código), con el
+ * comando que da la lista. Así el tamaño lo marca la initiative de la sesión, no
+ * el proyecto: un seguimiento abierto de cada initiative ajena entraba entero en
+ * cada turno. Lo que no es de ninguna (la instalación, la identidad) va entero.
  */
 export function compactNext(payload) {
   const { generated_at: _generated, project: _project, authority: _authority, session = {}, restructure, ...state } = payload;
@@ -875,7 +882,62 @@ export function compactNext(payload) {
     ? { measured: true, used_pct: session.used_pct, window: session.window, source: session.source, window_source: session.window_source }
     : { measured: false };
   const pending = restructure?.map(({ errors = [], ...entry }) => ({ ...entry, missing: errors.length }));
-  return pruneEmpty({ ...state, ...(pending ? { restructure: pending } : {}), session: verdict });
+  return pruneEmpty({ ...state, ...ownInitiative(payload), ...(pending ? { restructure: pending } : {}), session: verdict });
+}
+
+/** La initiative de una referencia `<slug>/U-000` o `<slug>/B-000`; null en un id legado, que no la dice. */
+function refInitiative(ref) {
+  const value = String(ref ?? "");
+  const slash = value.indexOf("/");
+  return slash > 0 ? value.slice(0, slash) : null;
+}
+
+/** Las secciones de `next` que la salida compacta resume por initiative, y la referencia de cada entrada. */
+const SUMMARIZED_SECTIONS = Object.freeze({
+  blockers: (entry) => entry.block ?? entry.unit ?? entry.unit_id,
+  in_flight: (entry) => entry.unit,
+  blocks: (entry) => entry.block,
+  external_needs: (entry) => entry.unit,
+});
+
+/** Las secciones que `nilo next --detail SECCION` da enteras. */
+export const NEXT_DETAIL_SECTIONS = Object.freeze([...Object.keys(SUMMARIZED_SECTIONS), "blocked_dependencies"]);
+
+/**
+ * De cada sección resumida, lo de la initiative de la unit activa y lo que no es
+ * de ninguna; lo demás, contado en `elsewhere`. Sin unit activa, toda initiative
+ * es ajena.
+ */
+function ownInitiative(payload) {
+  const focus = payload.active?.initiative_id ?? null;
+  const own = (ref) => { const initiative = refInitiative(ref); return initiative === null || initiative === focus; };
+  const kept = {};
+  const counts = {};
+  for (const [section, refOf] of Object.entries(SUMMARIZED_SECTIONS)) {
+    const list = payload[section];
+    if (!Array.isArray(list)) continue;
+    kept[section] = list.filter((entry) => own(refOf(entry)));
+    const others = list.filter((entry) => !own(refOf(entry)));
+    if (!others.length) continue;
+    counts[section] = section === "blockers"
+      ? others.reduce((byCode, entry) => ({ ...byCode, [entry.code]: (byCode[entry.code] ?? 0) + 1 }), {}) : others.length;
+  }
+  const dependencies = Object.entries(payload.blocked_dependencies ?? {});
+  if (dependencies.length) {
+    kept.blocked_dependencies = Object.fromEntries(dependencies.filter(([unit]) => own(unit)));
+    const others = dependencies.length - Object.keys(kept.blocked_dependencies).length;
+    if (others) counts.blocked_dependencies = others;
+  }
+  const sections = Object.keys(counts);
+  return { ...kept, ...(sections.length ? { elsewhere: { ...counts, detail: `nilo next --detail ${sections.join("|")}` } } : {}) };
+}
+
+/** `nilo next --detail SECCION`: la sección entera del payload, sin resumir. */
+export function nextDetail(payload, section) {
+  if (!NEXT_DETAIL_SECTIONS.includes(section)) {
+    throw Object.assign(new Error(`NEXT-DETAIL-UNKNOWN: --detail es una de ${NEXT_DETAIL_SECTIONS.join(", ")} (no ${section})`), { code: "NEXT-DETAIL-UNKNOWN" });
+  }
+  return { detail: section, [section]: payload[section] ?? (section === "blocked_dependencies" ? {} : []) };
 }
 
 /** El payload de `next`: 2.0.0 trae lo que está en curso (`in_flight`, `blocks`, `unowned`) y el lote (S1, 9.0.0). */

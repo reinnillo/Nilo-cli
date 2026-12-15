@@ -89,6 +89,15 @@ function fingerprint(payload) {
   return createHash("sha256").update(JSON.stringify(stable(payload))).digest("hex");
 }
 
+/**
+ * Una huella por sección de primer nivel (NX1, 1.5.0). Con una sola huella del
+ * payload entero, cualquier cambio (un claim ajeno, una espera) reenviaba el
+ * estado completo; con una por sección, el turno lleva sólo las que cambiaron.
+ */
+function sectionPrints(payload) {
+  return Object.fromEntries(Object.keys(payload).map((key) => [key, fingerprint(payload[key] ?? null)]));
+}
+
 /** Un session_id es texto del proveedor: se reduce a un nombre de fichero seguro. */
 function cachePath(sessionId) {
   const safe = safeSessionName(sessionId);
@@ -166,6 +175,7 @@ if (!payload) {
 }
 const state = JSON.stringify(payload);
 const hash = fingerprint(payload);
+const sections = sectionPrints(payload);
 
 // La precedencia y la política de sesión son texto fijo: van completas al abrir
 // sesión (también tras /clear) y al compactar, que es cuando el agente no las
@@ -176,7 +186,8 @@ const full = [
   "resumen de una compactacion dicen otra cosa, manda este payload. Ejecuta el",
   "comando de `next` en vez de inferir el siguiente paso de la documentacion.",
   "Politica de sesion: `session` mide tu contexto real; al compactar, este estado vuelve con `next`.",
-  "En los turnos siguientes solo recibes el estado cuando cambia.",
+  "En los turnos siguientes solo recibes el estado cuando cambia, y solo las secciones que cambiaron:",
+  "las de `igual` siguen como las tienes y las de `quitado` ya no estan.",
   state,
   "</nilo-estado-autoritativo>",
 ].join("\n");
@@ -196,6 +207,14 @@ if (DELTA_EVENTS.has(event)) {
   if (cached?.hash === hash) {
     const unit = payload.active?.unit_id ?? "-";
     context = purpose ? `resumen Nilo sin cambios · sesión de ${purpose}` : `estado Nilo sin cambios · unit ${unit} · paso: ${payload.next?.do ?? "-"}`;
+  } else if (cached?.sections && typeof cached.sections === "object") {
+    // Sólo las secciones que cambiaron, enteras, y los nombres de las que siguen igual o ya no están: el resto no viaja.
+    const changed = Object.keys(sections).filter((key) => cached.sections[key] !== sections[key]);
+    const same = Object.keys(sections).filter((key) => cached.sections[key] === sections[key]);
+    const gone = Object.keys(cached.sections).filter((key) => !(key in sections));
+    const attributes = `cambio="si" igual="${same.join(",")}"${gone.length ? ` quitado="${gone.join(",")}"` : ""}`;
+    const delta = JSON.stringify(Object.fromEntries(changed.map((key) => [key, payload[key]])));
+    context = purpose ? `<nilo-resumen ${attributes}>\n${delta}\n</nilo-resumen>` : `<nilo-estado-autoritativo ${attributes}>\n${delta}\n</nilo-estado-autoritativo>`;
   } else if (cached) {
     context = purpose ? `<nilo-resumen cambio="si">\n${state}\n</nilo-resumen>` : `<nilo-estado-autoritativo cambio="si">\n${state}\n</nilo-estado-autoritativo>`;
   }
@@ -204,7 +223,7 @@ if (DELTA_EVENTS.has(event)) {
 // fundamento: se entrega completo, nunca menos.
 // La unit, su posición en el árbol, el tamaño de su initiative, con quién está y
 // el paso van también a la caché: la statusline los pinta sin recalcular `next`.
-if (!(await writeCache(path, { hash, event, at: new Date().toISOString(),
+if (!(await writeCache(path, { hash, sections, event, at: new Date().toISOString(),
   unit: payload.active?.unit_id ?? null, step: payload.next?.do ?? null,
   placement: payload.active?.placement ?? null, initiative_size: payload.active?.initiative_size ?? null,
   actor_role: payload.active?.actor_role ?? null, purpose }))) context = purpose ? summary : full;

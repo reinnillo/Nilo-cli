@@ -3,7 +3,7 @@ import { doctor } from "#validation/doctor";
 import { validateProject } from "#validation/validate";
 import { addWorkItem, addWorkItemFromSpec, getWorkItem, listWorkItems, reportWorkDefinition, reviewWorkItems } from "#work/work-items";
 import { showWorkItem } from "#work/work-show";
-import { applyNextEffects, nextDecision } from "#work/next";
+import { applyNextEffects, nextDecision, nextDetail } from "#work/next";
 import { writeDecision } from "#work/reservations";
 import { updateWorkUnit } from "#work/work-update";
 import { expandBlockScope } from "#work/block-scope";
@@ -310,7 +310,7 @@ Uso:
     identidad. Solo lo aplica con --apply y el arbol limpio. Los ya publicados se informan y no se tocan.
   nilo git:identity:guard --hook pre-commit|pre-push|claude [--command TEXT] [--agent-id ID --session-id ID] [--repository PATH] [--project PATH]
     La comprobacion que ejecutan esos hooks y el de Claude; no la invoca el agente.
-  nilo next [--project PATH] [--session-id ID] [--transcript PATH] [--context-tokens N --context-limit N] [--write-path PATH [--agent-id ID]] [--compact] [--full]
+  nilo next [--project PATH] [--session-id ID] [--transcript PATH] [--context-tokens N --context-limit N] [--write-path PATH [--agent-id ID]] [--compact] [--full] [--detail SECCION]
     Responde "que toca ahora": unit activa, claim, bloqueos y el comando exacto
     siguiente, calculado del estado persistido. Es la fuente de verdad del agente
     y reemplaza inferir el paso desde la documentacion. Una unit retenida por una
@@ -319,6 +319,8 @@ Uso:
     --write-path anade el veredicto del gate de escritura para esa ruta (allow|deny), sin registrar nada; sin --agent-id, el del orchestrator.
     --compact (o NILO_AGENT=1) da el estado en JSON de una linea, sin ruta absoluta
     ni textos fijos (precedencia y politica de sesion). --full devuelve el payload completo.
+    En la compacta, lo de otras initiatives (bloqueos, units en curso, bloques, dependencias) va contado en
+    elsewhere; --detail blockers|in_flight|blocks|external_needs|blocked_dependencies da esa seccion entera.
   nilo memory:add --name SLUG --description TEXT --body TEXT [--type user|feedback|project|reference] [--path PATH]
     [--topic TEMA] [--core] [--project PATH]
     Escribe o reescribe una entrada de la memoria del proyecto (.Nilo/memory/SLUG.md) y rehace MEMORY.md, la vista
@@ -1879,7 +1881,9 @@ export async function runCli(args) {
   // después aplica sus efectos (V1, 22.4.1). Los demás lectores de next sólo deciden.
   if (command === "next") {
     const { payload, effects } = await nextDecision(options);
-    printJson(payload);
+    // La sección entera, también para un agente: es lo que la salida compacta resume (NX1, 1.5.0).
+    if (options.detail !== undefined) output.command = "next:detail";
+    printJson(options.detail !== undefined ? nextDetail(payload, options.detail) : payload);
     await applyNextEffects(options.project ?? ".", effects, { unattended: Boolean(process.env[UNATTENDED_ENV]) });
     return;
   }

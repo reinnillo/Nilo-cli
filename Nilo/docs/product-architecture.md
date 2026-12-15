@@ -431,7 +431,14 @@ suyo de otra matriz o de otra raíz pasaba por del propietario. Hace esto:
   `/clear`—, antes de compactar y cuando vuelve un subagente (PostToolUse de la
   herramienta Agent, el evento que llega a la sesión que lo lanzó). En los turnos
   intermedios sólo la reinyecta si el estado cambió: guarda por `session_id` una
-  huella del `next` compacto sin lo que cambia con el reloj. Si `next` falla, pasa
+  huella del `next` compacto sin lo que cambia con el reloj, y una por sección de
+  primer nivel (NX1, 1.5.0). Un turno con cambios lleva sólo las secciones que
+  cambiaron, enteras, con los nombres de las que siguen igual (`igual`) y de las
+  que ya no están (`quitado`); sin caché por sección, el estado entero. La
+  compacta trae lo de la initiative de la unit activa y lo que no es de ninguna;
+  de las demás, bloqueos, units en curso, bloques y dependencias van contados en
+  `elsewhere`, con `nilo next --detail SECCION` para la lista: su tamaño lo marca
+  la initiative de la sesión, no el proyecto. Si `next` falla, pasa
   su presupuesto o no devuelve JSON, el hook inyecta la causa y lo dice, en vez de
   callar.
 - Juzga cada escritura en el momento del edit (`nilo write:gate`) y nunca
