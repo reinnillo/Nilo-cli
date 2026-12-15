@@ -8,9 +8,9 @@ import { exists, harnessPaths } from "#core/paths";
 import { withLock } from "#core/lock";
 import { pathMatchesPattern, patternsIntersect } from "#execution/code-unit";
 import { unitFile } from "#work/unit-ref";
-import { listWorkItems } from "#work/work-items";
+import { listWorkItems, unitWritePaths } from "#work/work-items";
 import { areaDecision, harnessArea } from "#work/harness-areas";
-import { isUiPath, readUiPaths } from "#work/ui-paths";
+import { uiPathsProblem } from "#work/ui-paths";
 import { UI_ROLE } from "#agents/roles";
 import { DELIVERED_STATUSES, isClosed, isOpenStatus } from "#work/unit-states";
 import { readUnitCodeRun } from "#work/candidate";
@@ -307,12 +307,14 @@ export async function writeDecision(root, relativePath, { agentId = null, sessio
         + `(${blocked.contract.architecture}): sólo lo cambia la unit de su adopción o de su migración. Si la tarea lo necesita, escálala; no se resuelve editándolo` };
     }
   }
-  // La interfaz es del agente UI/UX (R2, 14.0.0): sólo la escribe quien trabaja una unit suya.
-  const uiPaths = await readUiPaths(root);
-  if (isUiPath(uiPaths, path) && !units.some((unit) => unit.assigned_role === UI_ROLE)) {
-    return { decision: "deny", reason: `${path} es interfaz (config.ui.paths): sólo la escribe el agente UI/UX en una unit suya. `
-      + "Si hace falta, devuélvelo al planner para que la planifique como unit del ui-ux." };
-  }
+  // La misma clasificación que work:add/update, también al extender la reserva.
+  // Con varias units se conserva la autoridad visual de una UI/UX; sin ella,
+  // tomar otro claim no permite eludir las señales de las units no visuales.
+  const nonvisual = units.filter((entry) => entry.visual === false);
+  const unit = units.length === 1 ? units[0]
+    : units.find((entry) => entry.assigned_role === UI_ROLE && entry.visual !== false) ?? nonvisual[0] ?? {};
+  const ui = await uiPathsProblem(root, unit, unit.visual === false ? [...nonvisual.flatMap(unitWritePaths), path] : [path]);
+  if (ui) return { decision: "deny", reason: ui.message };
   const reservations = await liveReservations(root);
   const mine = units.map((unit) => unit.id);
   const own = mine.length === 1 ? reservations.find((entry) => entry.unit_id === mine[0]) ?? null : null;

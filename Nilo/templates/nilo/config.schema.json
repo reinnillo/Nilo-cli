@@ -506,7 +506,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "paths": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }
+        "paths": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+        "visual_signals": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true,
+          "description": "Patrones de componentes que renderizan o textos de interfaz (p. ej. **/render/*.ts, **/copy/*.json). Amplían las señales predeterminadas: css/scss/sass/less, jsx/tsx/vue/svelte/html, imágenes svg/png/jpg/jpeg/webp/gif/avif/ico y locales/i18n. Una unit visual:false cuyo write-set intersecta una señal se rechaza (UI-VISUAL-MISMATCH)." }
       }
     },
     "security_adversary": {

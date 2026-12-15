@@ -297,7 +297,7 @@ export async function validatePathScope(root, item, { writing = false } = {}) {
   if (problem) throw Object.assign(new Error(problem), { code: "WRITE-OUTSIDE-PROJECT" });
   // La interfaz es del agente UI/UX (R2, 14.0.0).
   const ui = await uiPathsProblem(root, item, unitWritePaths(item));
-  if (ui) throw Object.assign(new Error(ui), { code: "UI-PATHS-RESERVED" });
+  if (ui) throw Object.assign(new Error(ui.message), { code: ui.code });
   for (const value of item.read_set ?? []) {
     const child = relative(root, resolve(root, value));
     if (child.startsWith("..") || isAbsolute(child)) throw new Error(`work-item.read_set sale de la instalación: ${value}`);
@@ -346,6 +346,9 @@ export function validateWorkItem(value) {
   normalizePaths(item.read_set, "work-item.read_set");
   normalizePaths(item.write_set, "work-item.write_set");
   const codeContract = normalizeKindAndCodeUnit(item, { legacy: item.kind === undefined });
+  if (item.visual !== undefined && (item.kind !== "code" || typeof item.visual !== "boolean")) {
+    throw new Error("work-item.visual debe ser boolean y sólo se admite con kind=code");
+  }
   // Un perfil sólo existe para una unit de código y sólo vale si es lo que el
   // code_unit y la declaración del planner derivan: la ruta no se escribe a mano.
   if (item.execution_profile !== undefined && item.execution_profile !== null) {
@@ -448,7 +451,7 @@ export function validateWorkItem(value) {
 }
 
 export async function addWorkItem({ project = ".", id, goal, risk, readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
-  initiativePurpose, initiativeRelease, stream, streamTitle, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile, needsExternal = null, structureDecision = null, notes = [],
+  initiativePurpose, initiativeRelease, stream, streamTitle, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, visual, deliverable = null, executionProfile, needsExternal = null, structureDecision = null, notes = [],
   phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false,
   agentId, claimId, delegationId, planningContext, sessionId }) {
   const root = await resolveProject(project);
@@ -460,7 +463,7 @@ export async function addWorkItem({ project = ".", id, goal, risk, readSet = [],
     adds: initiativeId });
   const declaration = streamTitle === undefined ? stream : { id: stream, title: streamTitle };
   return createWorkItem(root, { id, goal, risk, readSet, writeSet, acceptance, tests, initiativeId, initiativePurpose, initiativeRelease, stream: declaration, requireStream: true, securityMode, securityPhase,
-    securitySurfaces, rollback, safeTest, assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile, needsExternal, structureDecision, notes, phase, phaseTitle,
+    securitySurfaces, rollback, safeTest, assignedRole, dependsOn, kind, codeUnit, visual, deliverable, executionProfile, needsExternal, structureDecision, notes, phase, phaseTitle,
     phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun,
     createdBy: creatorOf(planningActor(authority)) });
 }
@@ -471,7 +474,7 @@ export async function addWorkItem({ project = ".", id, goal, risk, readSet = [],
  * orchestrator.
  */
 async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
-  initiativePurpose, initiativeRelease, stream, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile, needsExternal = null, structureDecision = null, notes = [],
+  initiativePurpose, initiativeRelease, stream, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, visual, deliverable = null, executionProfile, needsExternal = null, structureDecision = null, notes = [],
   phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false, createdBy, requireStream = false }) {
   const paths = harnessPaths(root);
   // 7.0.0: la referencia de la unit la asigna Nilo (`<initiative>/U-000`). Un id
@@ -502,7 +505,7 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
     else placement.stream = (await prepareStream(root, stream, { summary: stream?.summary, sessionId: createdBy?.session_id })).stream.id;
   }
   const input = { goal, risk, readSet, writeSet, acceptance, tests, securityMode, securityPhase, securitySurfaces, rollback, safeTest,
-    assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile, needsExternal, structureDecision, notes, createdBy };
+    assignedRole, dependsOn, kind, codeUnit, visual, deliverable, executionProfile, needsExternal, structureDecision, notes, createdBy };
   // La fase decide qué trabajo admite: se le pasa lo que la unit declara.
   const shape = { goal, kind: kind ?? "general", assigned_role: assignedRole ?? (kind === "code" ? DEFAULT_CODE_ROLE : null), deliverable,
     write_set: normalizePaths(writeSet, "write_set") };
@@ -605,7 +608,7 @@ export function testsWithoutChange(item, initiativeId, locations) {
 
 export async function reviewNewWorkItem(root, { goal, risk: declaredRisk, readSet = [], writeSet = [], acceptance = [], tests = [],
   securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [],
-  kind, codeUnit, deliverable = null, executionProfile, needsExternal = null, structureDecision = null, notes = [], createdBy = null }, ref) {
+  kind, codeUnit, visual, deliverable = null, executionProfile, needsExternal = null, structureDecision = null, notes = [], createdBy = null }, ref) {
   // Sin riesgo declarado, el que exige su alcance (E2, 20.1.0).
   const risk = declaredRisk ?? undeclaredRisk(normalizePaths(writeSet, "write_set"));
   // Una unit de código nace con su perfil: lo observable se deriva del
@@ -635,6 +638,7 @@ export async function reviewNewWorkItem(root, { goal, risk: declaredRisk, readSe
       goal,
       ...(kind === undefined ? {} : { kind }),
       ...(unit === undefined ? {} : { code_unit: unit }),
+      ...(visual === undefined ? {} : { visual }),
       ...profiled,
       deliverable,
       status: "READY",
@@ -701,7 +705,7 @@ const FLAT_DECLARATIONS = Object.entries(NODE_DECLARATIONS).flatMap(([level, fie
 /** La sesión salió del árbol (9.0.0): sus claves se leen sólo para rechazarlas con la forma nueva. */
 const RETIRED_PLACEMENT_KEYS = Object.freeze(["session", "session_title", "session_goal"]);
 const PLACEMENT_KEYS = ["initiative", "stream", "phase", "phase_title", "block", "block_title", ...FLAT_DECLARATIONS.map(([key]) => key), ...RETIRED_PLACEMENT_KEYS];
-const SPEC_KEYS = new Set(["id", "goal", "kind", "risk", "deliverable", "placement", ...PLACEMENT_KEYS, "execution_profile", "code_unit", "depends_on",
+const SPEC_KEYS = new Set(["id", "goal", "kind", "visual", "risk", "deliverable", "placement", ...PLACEMENT_KEYS, "execution_profile", "code_unit", "depends_on",
   "read_set", "write_set", "acceptance", "tests", "assigned_role", "security", "needs_external", "structure_decision", "notes"]);
 const DECLARATION_EXAMPLES = Object.freeze({ kind: '"desarrollo"', deliverable: '"El helper de rutas normalizado y probado"',
   exit_criteria: '"La suite del helper pasa en verde"', goal: '"Normalizar las rutas del helper"', scope: '["src/paths.mjs"]' });
@@ -881,7 +885,7 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
     const outside = writeSet.filter((path) => typeof path === "string" && !scopeFitsWorkSet(scope, [path]));
     if (outside.length) fail("placement.block.scope", `WORK-TREE-SCOPE: la unit escribe ${outside.join(", ")} fuera del ámbito del bloque (${scope.join(", ")})`, JSON.stringify(writeSet));
   }
-  const options = { goal: spec.goal, kind: spec.kind, risk, deliverable: spec.deliverable ?? null,
+  const options = { goal: spec.goal, kind: spec.kind, visual: spec.visual, risk, deliverable: spec.deliverable ?? null,
     ...placementOptions(where),
     dependsOn: Array.isArray(dependencies) ? dependencies : [],
     readSet: spec.read_set ?? derived.read_set ?? [], writeSet: spec.write_set ?? derived.write_set ?? [],
@@ -896,7 +900,7 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
   if (!errors.length) {
     try {
       const ref = sampleRef(options.initiativeId);
-      const item = validateWorkItem({ schema_version: UNIT_SCHEMA_VERSION, id: ref, goal: options.goal, kind: options.kind,
+      const item = validateWorkItem({ schema_version: UNIT_SCHEMA_VERSION, id: ref, goal: options.goal, kind: options.kind, visual: options.visual,
         ...(options.kind === "code" ? { code_unit: { ...options.codeUnit, id: ref } } : {}), status: "READY", risk, deliverable: options.deliverable,
         read_set: normalizePaths(options.readSet, "read_set"), write_set: normalizePaths(options.writeSet, "write_set"),
         acceptance: options.acceptance, tests: options.tests, relations: [], assigned_role: options.assignedRole,

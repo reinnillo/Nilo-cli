@@ -97,6 +97,7 @@ function fieldErrors(item, spec) {
  */
 const RULES = Object.freeze({
   goal: (value) => ({ goal: value }),
+  visual: (value) => ({ visual: value }),
   code_unit: (value) => {
     const review = reviewCodeUnit(value);
     if (!review.ok) throw invalid(`code_unit: ${review.errors.join("; ")}`);

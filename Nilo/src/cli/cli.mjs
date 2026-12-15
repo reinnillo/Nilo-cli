@@ -506,11 +506,12 @@ Uso:
     autorizacion del propietario no ejecuta nada (HUMAN-GATE-AUTHORIZATION-PENDING, DEPLOY-DENIED). El resultado y su
     salida van al registro de cada bloque; un fallo (status FAILED, exit 1) deja lo pendiente como estaba.
   nilo ui:paths [--path PATTERN ...] [--project PATH]
-    Rutas de interfaz (config.ui.paths): sin --path las lee; con --path las fija. Sólo el agente UI/UX las
-    escribe: work:add y work:update rechazan una unit de otro rol que las toque, y el gate de escritura la edición.
+    Rutas de interfaz (config.ui.paths): sin --path las lee; con --path las fija. Se reservan al UI/UX salvo una
+    unit developer visual:false sin señales visuales (config.ui.visual_signals amplía las predeterminadas).
   nilo work:add --from FILE --session-id ID [--dry-run] [--project PATH]
     La unit en un JSON del proyecto: goal, kind, risk, deliverable, placement {initiative, phase, block},
-    depends_on, security y, con kind=code, code_unit sin id (objeto o ruta) y execution_profile {deterministic,
+    depends_on, security y, con kind=code, visual (true: UI/UX; false: lógica sin señales visuales),
+    code_unit sin id (objeto o ruta) y execution_profile {deterministic,
     ambiguity, architecture_dependency, justification}. Cada nivel de placement es el numero de un nodo existente
     ("P-000") o uno nuevo con sus campos: fase {title, kind, deliverable, exit_criteria} o bloque
     {title, scope: [rutas]}. Nilo asigna la referencia (<initiative>/U-000) y los
@@ -571,8 +572,8 @@ Uso:
   nilo work:definition-report [--project PATH]
   nilo work:update --id ID --from FILE --reason TEXT --session-id ID [--project PATH]
     Cambia una unit abierta con la sesion del orchestrator. FILE trae sólo los campos que cambian, con la
-    forma de work:add --from: goal; en kind=code, code_unit (objeto o ruta; alcance, aceptación y tests se derivan de él)
-    y execution_profile {deterministic, ambiguity, architecture_dependency, justification, y opcionales acceptance_isolated e
+    forma de work:add --from: goal; en kind=code, code_unit (objeto o ruta; alcance, aceptación y tests se derivan de él),
+    visual y execution_profile {deterministic, ambiguity, architecture_dependency, justification, y opcionales acceptance_isolated e
     independent_of, que justifican la revisión del plan}; en kind=general, read_set,
     write_set, acceptance, tests y assigned_role; risk (bajarlo exige que el alcance lo sostenga), deliverable, security,
     depends_on (la lista completa: cada dependencia nueva existe, no cierra un ciclo, no vive en una fase posterior y no

@@ -19,6 +19,9 @@
 // En `.Nilo/` decide la tabla de propiedad (I1, 21.1.0): lo que redacta un agente
 // (borradores, evidencia, memoria, docs) sigue al host, y lo que sólo cambia la
 // CLI (scm, claims, hooks, el perfil del propietario…) se deniega con su comando.
+// La clasificación visual la decide `write:gate` con la unit, igual que al
+// planificar: visual:false permite lógica en ui.paths y deniega señales visuales,
+// también en las extensiones de la reserva (UI-VISUAL-MISMATCH).
 //
 // Contrato (verificado contra el esquema de settings.json): JSON por stdin, JSON
 // por stdout, SIEMPRE exit 0. Un gate que falla no puede bloquear la sesión.

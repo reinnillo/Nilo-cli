@@ -52,6 +52,16 @@ test("una initiative nueva exige declarar el frente del pedido", async (t) => {
   await assert.rejects(addWorkItemFromSpec({ project: data.root, spec, ...data.identity }), /placement\.stream/);
 });
 
+test("work:add --from conserva visual false en la unit de lógica", async (t) => {
+  const data = await fixture("logica-no-visual"); t.after(data.cleanup);
+  const configPath = join(data.root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  await writeFile(configPath, JSON.stringify({ ...config, ui: { paths: ["src/**"] } }));
+  const item = await addWorkItemFromSpec({ project: data.root, spec: specDeCodigo({ visual: false }), ...data.identity });
+  assert.equal(item.visual, false);
+  assert.equal((await listWorkItems(data.root))[0].visual, false);
+});
+
 test("las initiatives del mismo pedido conservan su frente y se listan juntas", async (t) => {
   const data = await fixture("frente-compartido"); t.after(data.cleanup);
   const base = specDeCodigo();

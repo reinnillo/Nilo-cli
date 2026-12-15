@@ -60,6 +60,7 @@ export const UNIT_FIELDS = Object.freeze({
   acceptance: field("contract", { derivedInCode: true }),
   tests: field("contract", { derivedInCode: true }),
   code_unit: field("contract", { kinds: ["code"] }),
+  visual: field("contract", { kinds: ["code"] }),
   risk: field("planning"),
   execution_profile: field("planning", { kinds: ["code"] }),
   depends_on: field("planning"),

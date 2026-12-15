@@ -19,10 +19,10 @@ test("cada propiedad de work-item.schema.json tiene una clase del catálogo, y e
 });
 
 test("las reglas que leen work:update y el árbol salen del catálogo", () => {
-  assert.deepEqual(CONTRACT_FIELDS, ["goal", "read_set", "write_set", "acceptance", "tests", "code_unit"]);
+  assert.deepEqual(CONTRACT_FIELDS, ["goal", "read_set", "write_set", "acceptance", "tests", "code_unit", "visual"]);
   assert.deepEqual([...TREE_FIELDS].sort(), ["assigned_role", "deliverable", "kind", "write_set"]);
   assert.deepEqual(DERIVED_IN_CODE, ["read_set", "write_set", "acceptance", "tests"]);
-  assert.deepEqual(writableContract("code"), ["goal", "code_unit"]);
+  assert.deepEqual(writableContract("code"), ["goal", "code_unit", "visual"]);
   assert.deepEqual(writableContract("general"), ["goal", "read_set", "write_set", "acceptance", "tests"]);
   for (const kind of ["code", "general"]) {
     assert.equal(admitsField("execution_profile", kind), kind === "code");

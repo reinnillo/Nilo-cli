@@ -6,12 +6,9 @@ import { UI_ROLE } from "#agents/roles";
 /**
  * Rutas de interfaz (R2, 14.0.0): `config.ui.paths`.
  *
- * Que el agente UI/UX sea dueño exclusivo de lo que ve el usuario necesita que el
- * arnés sepa qué rutas son de interfaz: sin eso, «exclusivo» sólo lo diría su
- * prompt. Las declara el planner (`nilo ui:paths`) y, desde 18.0.0, también la
- * exploración con lo que prueba. Con ellas, `work:add` y `work:update` rechazan una unit de otro
- * rol que las escribe, y el gate de escritura deniega a quien no trabaja una
- * unit del agente UI/UX.
+ * Las rutas son un indicio, no la naturaleza del trabajo. Una unit `visual:
+ * false` puede escribir lógica en ellas; las señales evitan que esa declaración
+ * oculte estilos, componentes o textos. Registro y gate consultan esta regla.
  */
 export async function readUiPaths(root) {
   const config = await readJson(harnessPaths(root).config).catch(() => null);
@@ -24,17 +21,43 @@ export async function readUiPaths(root) {
 
 export const isUiPath = (uiPaths, path) => uiPaths.some((pattern) => pathMatchesPattern(path, pattern));
 
+// Las señales del proyecto amplían estas rutas: los estilos no dejan de ser
+// visuales por configurar componentes de otro framework o textos propios.
+const VISUAL_SIGNALS = Object.freeze(["**/*.css", "**/*.scss", "**/*.sass", "**/*.less",
+  "**/*.jsx", "**/*.tsx", "**/*.vue", "**/*.svelte", "**/*.html",
+  "**/*.svg", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.webp", "**/*.gif", "**/*.avif", "**/*.ico",
+  "**/locales/**", "**/i18n/**"]);
+
+async function visualSignals(root) {
+  const config = await readJson(harnessPaths(root).config);
+  const signals = config.ui?.visual_signals ?? [];
+  if (!Array.isArray(signals) || signals.some((entry) => typeof entry !== "string" || !entry.trim())) {
+    throw new Error("UI-VISUAL-SIGNALS-INVALID: config.ui.visual_signals debe ser una lista de patrones de ruta");
+  }
+  return [...VISUAL_SIGNALS, ...signals];
+}
+
 /**
- * Por qué una unit no puede escribir donde declara, o null: escribe rutas de
- * interfaz y no es del agente UI/UX. Se pregunta al crearla y al cambiarla.
+ * Por qué una unit no puede escribir donde declara ({ code, message }), o null.
+ * La clasificación y el motivo pertenecen a la misma decisión, también en el gate.
  */
 export async function uiPathsProblem(root, item, writePaths) {
+  if (item.visual === false) {
+    const signals = await visualSignals(root);
+    const visual = writePaths.filter((path) => signals.some((pattern) => /[*?]/.test(path)
+      ? patternsIntersect(path, pattern) : pathMatchesPattern(path, pattern)));
+    if (visual.length) return { code: "UI-VISUAL-MISMATCH",
+      message: `UI-VISUAL-MISMATCH: visual: false contradice las señales visuales de ${visual.join(", ")}; `
+        + "separa lo visual en una unit visual: true del agente UI/UX o precisa el write-set de la lógica" };
+    if (item.assigned_role === "developer" || item.assigned_role === UI_ROLE) return null;
+  }
   if (item.assigned_role === UI_ROLE) return null;
   const uiPaths = await readUiPaths(root);
   const touched = writePaths.filter((path) => uiPaths.some((pattern) => patternsIntersect(path, pattern)));
-  if (!touched.length) return null;
-  return `UI-PATHS-RESERVED: ${touched.join(", ")} escribe rutas de interfaz (config.ui.paths: ${uiPaths.join(", ")}), `
-    + `que sólo escribe el agente UI/UX: asígnale la unit (assigned_role: ${UI_ROLE}) o saca la interfaz de su write-set en una unit suya`;
+  if (!touched.length && item.visual !== true) return null;
+  const subject = touched.length ? `${touched.join(", ")} escribe rutas de interfaz (config.ui.paths: ${uiPaths.join(", ")})` : "la unit declara visual: true";
+  return { code: "UI-PATHS-RESERVED", message: `UI-PATHS-RESERVED: ${subject}, `
+    + `que sólo escribe el agente UI/UX: asígnale la unit (assigned_role: ${UI_ROLE}) o saca la interfaz de su write-set en una unit suya` };
 }
 
 /** `nilo ui:paths [--path PATTERN ...]`: sin --path las lee; con --path las fija, deduplicadas y ordenadas. */

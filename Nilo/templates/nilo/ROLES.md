@@ -16,6 +16,9 @@ Roles 20.0: orchestrator, explorer, ui-ux, developer, auditor, debugger y hack. 
 orchestrator en su sesión, que ya tiene la conversación. El explorer explora de sólo lectura. Las skills son del proveedor.
 El agente UI/UX sustituye al product-designer: es dueño de todo lo que ve el usuario, lo diseña y lo implementa
 (`kind: code`), con el mismo ciclo de código que el developer.
+La unit declara `visual: true|false`: lo visual es del UI/UX; la lógica y las pruebas con `visual: false`
+pueden ser del developer dentro de `ui.paths` si su write-set no tiene señales visuales. Las señales del proyecto
+se amplían en `config.ui.visual_signals`. Sin declarar `visual`, se mantiene la reserva por rutas.
 El agente hack sustituye al security-adversary: el mismo contrato L5, y su prueba activa la autoriza el propietario
 en el Human-Gate, sin recibo.
 

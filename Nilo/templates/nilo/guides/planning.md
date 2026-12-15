@@ -51,9 +51,16 @@ Una unit del orchestrator la trabajas tú, sin delegarla.
 
 ## Units de código
 
-Una unit de código cuyo resultado es lo que ve el usuario (pantallas, componentes, estilos) se asigna a `ui-ux` al
-crearla; el resto, a `developer`. Si el proyecto no tiene `ui.paths`, decláralas (`nilo ui:paths --path PATRÓN`):
-son lo que Nilo hace cumplir. Una unit ya creada se reasigna con `nilo work:update` (`assigned_role`).
+Una unit de código declara `visual: true|false`: si cambia lo que ve el usuario (pantallas, componentes, estilos,
+textos), `true` y `assigned_role: "ui-ux"`; si sólo cambia lógica o pruebas, `false` y `developer`, aunque esté
+en `config.ui.paths`. Sin `visual` se conserva la reserva por rutas. Declara esas rutas con `nilo ui:paths --path
+PATRÓN`. Una unit ya creada cambia su clasificación con `nilo work:update` (`visual`, `assigned_role`).
+
+`visual: false` exige un write-set sin señales visuales: estilos css/scss/sass/less, componentes jsx/tsx/vue/svelte,
+html, imágenes svg/png/jpg/jpeg/webp/gif/avif/ico y textos en locales/i18n. `config.ui.visual_signals` amplía esas señales con patrones del proyecto (p. ej.
+`["**/render/*.ts", "**/copy/*.json"]`). Un patrón de escritura que intersecta una señal también se rechaza
+(`UI-VISUAL-MISMATCH`): precisa los archivos de lógica. El gate aplica la misma regla, incluidas las extensiones.
+El auditor sigue juzgando si la clasificación corresponde al cambio real.
 
 `kind: "code"` con el `code_unit` completo, sin `id`: `title`, `objective { outcome, non_goals[] }`,
 `scope { read_paths[], write_paths[], forbidden_paths[], max_files_changed }`, `contract { inputs[], outputs[],
