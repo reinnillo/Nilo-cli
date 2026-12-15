@@ -1,4 +1,4 @@
-import { isClaimLive } from "#work/claims";
+import { isClaimLive } from "#work/claim-liveness";
 import { mkdir, readFile, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";

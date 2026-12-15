@@ -1,4 +1,4 @@
-import { isClaimLive } from "#work/claims";
+import { isClaimLive } from "#work/claim-liveness";
 import { UNIT_REF, assertString, canonicalJson, readJson, sha256 } from "#core/json";
 import { withLock } from "#core/lock";
 import { exists, harnessPaths, resolveProject } from "#core/paths";

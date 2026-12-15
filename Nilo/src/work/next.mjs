@@ -12,7 +12,8 @@ import { getWorkItem, listWorkItems, outsideWriteRetention, unitWriteOutsideProb
 import { gatePhase, listHumanGates, readHumanGate, unitHolds } from "#work/human-gate";
 import { liveReservations, reservationCovers, writeDecision } from "#work/reservations";
 import { launchBatch } from "#work/launch";
-import { listClaims, readClaimState } from "#work/claims";
+import { listClaims } from "#work/claims";
+import { readClaimState } from "#work/claim-liveness";
 import { readHistory } from "#work/history-store";
 import { blockDecided, isOpenStatus } from "#work/unit-states";
 import { dependencyResolver } from "#work/dependency-graph";

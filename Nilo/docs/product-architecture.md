@@ -211,8 +211,13 @@ Claude y, desde 1.3.0, en Codex, cuyo gate de escritura exige el vínculo: la
 salida de su shell se lee como texto o como objeto con `output`), y
 SubagentStop suelta los claims ligados a quien termina: su unit vuelve a su estado
 anterior y la reserva sigue viva si la unit entregó, o se apaga si no, con sus
-extensiones. El TTL de 4 h es sólo una red para quien muere sin que el hook lo
-vea; un claim no se renueva.
+extensiones. Pasado el TTL de 4 h el claim sigue vivo mientras viva su titular
+(un subagente que no está stale, un run de rol que corre o el run de bloque que lo
+tomó; CL1, 1.5.0). La regla tiene un solo dueño, `src/work/claim-liveness.mjs`,
+por debajo de `claims`: la consultan el gate, la historia, las preguntas, los
+hallazgos, la validación y `next`. El TTL es sólo la red para quien muere sin que
+el hook lo vea, y el fin de cualquier ejecutor suelta lo suyo, también lo vencido.
+Un claim no se renueva.
 
 La liberación valida primero la unit cuando el claim la representa y sólo
 después archiva el claim en recovery. Un error de validación no puede revocar

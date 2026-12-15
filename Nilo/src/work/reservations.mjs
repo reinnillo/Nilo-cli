@@ -1,4 +1,4 @@
-import { readLiveClaims } from "#work/claims";
+import { readLiveClaims } from "#work/claim-liveness";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { scmFor } from "#core/scm";

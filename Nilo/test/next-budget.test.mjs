@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { NEXT_TIME_BUDGET_MS } from "#agents/hooks";
 import { PER_BLOCK, UNITS, proyectoGrande } from "./support/large-project.mjs";
 import { REPORTED_SIZE, proyectoDelReporte } from "./support/reported-large-project.mjs";
-import { readLiveClaims } from "#work/claims";
+import { readLiveClaims } from "#work/claim-liveness";
 import { nextDecision } from "#work/next";
 import { recordStage } from "#runtime/timing-ledger";
 import { openBlockFollowUps } from "#work/block-follow-ups";

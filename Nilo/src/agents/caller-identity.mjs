@@ -1,4 +1,4 @@
-import { readLiveClaims } from "#work/claims";
+import { readLiveClaims } from "#work/claim-liveness";
 import { join } from "node:path";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { listDelegations } from "#agents/delegation-store";

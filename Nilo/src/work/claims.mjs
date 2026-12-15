@@ -1,5 +1,4 @@
 import { mkdir, readdir, rename } from "node:fs/promises";
-import { liveBlockRunClaims } from "#work/block-runs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { assertString, readJson, writeJsonAtomic } from "#core/json";
@@ -22,10 +21,9 @@ import { blockAuditState, blockAwaitsDiagnosis } from "#work/block-state";
 import { hookAgentId } from "#agents/roles";
 import { phaseGate, phaseNotOpenError } from "#work/work-plan";
 import { recordStage } from "#runtime/timing-ledger";
-import { allLiveSubagents } from "#runtime/live-subagents";
-import { listExternalRuns } from "#agents/external-runs";
 import { markHolderDelegationsEnded } from "#agents/delegation-store";
-import { scopedText } from "#core/read-scope";
+import { isClaimLive, readClaimState } from "#work/claim-liveness";
+import { liveBlockRunClaims } from "#work/block-runs";
 
 async function recordClaimTiming(root, claim, endedAt = null, outcome = "ACTIVE") {
   if (!claim.timing_started_at) return;
@@ -46,41 +44,6 @@ const KNOWN_ROLES = new Set(ROLE_IDS);
  * reserva si no la renovaba, y `next` le pedía renovarla a mitad del trabajo.
  */
 export const DEFAULT_CLAIM_TTL_SECONDS = 4 * 60 * 60;
-
-/** La vida del titular prevalece sobre el reloj; stale nunca mantiene autoridad. */
-async function liveHolders(root, at) {
-  const [subagents, runs, blocks] = await Promise.all([allLiveSubagents(root),
-    listExternalRuns(root, {}, { now: at, includeArchived: false }), liveBlockRunClaims(root, { now: at })]);
-  return { agents: new Set(subagents.agents.filter((agent) => !agent.stale).map((agent) => agent.agent_id)),
-    owners: new Set(runs.filter((run) => run.status === "RUNNING").map((run) => run.role_run?.agent_id).filter(Boolean)), blocks };
-}
-
-export async function isClaimLive(root, claim, at = Date.now(), holders = null) {
-  if (!claim || !Number.isFinite(Date.parse(claim.expires_at))) return false;
-  if (Date.parse(claim.expires_at) > at) return true;
-  holders ??= await liveHolders(root, at);
-  return holders.blocks.has(claim.claim_id) || holders.agents.has(claim.agent_id) || holders.owners.has(claim.owner);
-}
-
-/** Foto sin escrituras: una decisión anuncia los vencidos y luego los recupera. */
-export async function readClaimState(root, at = Date.now()) {
-  const paths = harnessPaths(root);
-  const active = [], expired = [], expiredFiles = [];
-  if (!(await exists(paths.claims))) return { active, expired, expiredFiles };
-  let holders = null;
-  const names = (await readdir(paths.claims)).filter((entry) => entry.endsWith(".json"));
-  const documents = [];
-  for (let offset = 0; offset < names.length; offset += 32) {
-    documents.push(...await Promise.all(names.slice(offset, offset + 32).map(async (name) => ({ name,
-      claim: JSON.parse(await scopedText(join(paths.claims, name))) }))));
-  }
-  for (const { name, claim } of documents) {
-    if (Date.parse(claim.expires_at) <= at) holders ??= await liveHolders(root, at);
-    if (await isClaimLive(root, claim, at, holders)) active.push(Date.parse(claim.expires_at) <= at ? { ...claim, holder_alive: true } : claim);
-    else { expired.push(claim); expiredFiles.push({ name, claim }); }
-  }
-  return { active, expired, expiredFiles };
-}
 
 async function activeClaims(paths, at = Date.now()) {
   if (!(await exists(paths.claims))) return [];
@@ -541,14 +504,6 @@ export async function claimHook({ project = ".", input = {}, env = process.env }
   return bindClaim({ project, claimId, agentId });
 }
 
-/**
- * Los claims vigentes, leídos sin candado y sin tocar nada (N2, 22.4.1): para
- * quien decide bajo su propio candado `control` (la admisión de una delegación)
- * o sólo lee (`next`). `listClaims` además retira los vencidos.
- */
-export async function readLiveClaims(root, at = Date.now()) {
-  return (await readClaimState(root, at)).active;
-}
 
 export async function listClaims(project = ".") {
   const root = await resolveProject(project);
