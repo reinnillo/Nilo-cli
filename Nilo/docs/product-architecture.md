@@ -101,6 +101,7 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 | ¿Qué modelo y esfuerzo corre un subagente? | `src/agents/agents.mjs` (`launchSettings` contra el perfil nativo instalado, `effectiveLaunch`, `HOST_LAUNCH`) y la clase de cada modelo en `src/agents/roles.mjs` (`modelClass`) | `test/role-matrix.test.mjs` (rol × riesgo × perfil instalado × host) | — |
 | ¿Cabe otro subagente pesado? | `src/agents/opus-cap.mjs` (`admission`, la única decisión; `delegation:add` la toma bajo el candado `control`, `next` y el lote en lectura) | `test/opus-cap.test.mjs` (delegaciones a la vez desde dos sesiones) | — |
 | ¿Qué resultados tuvo el flujo? | `src/runtime/outcomes.mjs` (`readOutcomes`: rondas por run, primera auditoría por bloque del registro de bloque, auditorías con su auditor, duración activa medida), que consumen `nilo metrics` y la matriz del Observatorio | `test/view-usage.test.mjs` | — |
+| ¿Mejoró el trabajo de agentes? | `src/runtime/flow-metrics.mjs` (`flowMetrics`, `nilo metrics:flow`): cruza el registro de consumo, las sesiones desatendidas, las auditorías, las `plan_signals` de cada unit, las etapas `next`/`turno` y los claims y delegaciones; no tiene registro propio | `test/flow-metrics.test.mjs` | — |
 | ¿Hay una vista abierta de este proyecto? | `src/runtime/view-registry.mjs` (`openView`: de esta raíz y con su proceso vivo), la usan `nilo view` y `next` | `test/view-server.test.mjs` | — |
 | ¿Qué control de versiones tiene cada ruta y en qué repo se mide? | `scm.provider` de `.Nilo/config.json` para la raíz y el `.git` de cada repo bajo ella, leídos sólo por `src/core/scm.mjs` (`scmFor`, el proveedor de la instalación; `installationRepositories`, los repos); `src/core/git.mjs` (`assertRepositoryRoot`, y `gitPaths` y `porcelainEntries` para las rutas) con git; `init` y `mount` lo deciden con `resolveInstallTarget` | `test/scm.test.mjs`, `test/scm-contract.test.mjs`, `test/scm-per-path.test.mjs`, `test/scm-install.test.mjs`, `test/repository-root.test.mjs`, `test/installation-topology.test.mjs`, `test/git-paths.test.mjs` | #74, #87 |
 | ¿Qué lee una operación una sola vez? | `src/core/read-scope.mjs` (`withReadScope`, `scopedRead`, `scopedText`): lo abren la decisión de `next` y el hook de autonomía; lo consultan los lectores del árbol, las units, los runs, los runs externos, la topología y `resolveProject` | `test/read-scope.test.mjs`, `test/next-budget.test.mjs` | 1.0.24 |
@@ -915,6 +916,16 @@ Las fuentes:
 
 `nilo metrics:subagents [--since] [--role]`, `nilo metrics`, la statusline y la
 vista leen del registro. Las métricas sólo miden: no limitan ni bloquean.
+
+`nilo metrics:flow [--since] [--until] [--initiative]` (ME1, 1.5.0) compara antes y
+después: tokens por unit terminada y por subagente, units por despertar y
+despertares `EXHAUSTED`, el porcentaje de fallos de aceptación `PREEXISTENTE`
+(`audit.acceptance_comparison`), las units registradas con `acceptance-broad` o
+`acceptance-collision` y si se corrigieron (la unit guarda en `plan_signals` las
+señales de su registro), turnos del orchestrator por unit terminada, bytes y
+segundos de `next` por turno (cada `nilo next` deja una etapa `next`/`turno` en
+`stages.jsonl`, salvo `--detail`), claims vencidos y delegaciones paradas sin
+entregar. Cada medida nombra su fuente; sin datos, `value: null` con el motivo.
 
 ## Perfil del propietario
 

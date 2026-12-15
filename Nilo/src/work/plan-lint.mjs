@@ -29,6 +29,8 @@ import { resolveProject } from "#core/paths";
  */
 
 export const PLAN_LINT_BLOCKING = Object.freeze(["acceptance-broad", "acceptance-collision", "missing-dependency"]);
+/** Todas las señales: las que bloquean en riesgo alto y la que sólo avisa. Una unit guarda las de su registro (`plan_signals`). */
+export const PLAN_LINT_SIGNALS = Object.freeze([...PLAN_LINT_BLOCKING, "acceptance-template"]);
 export const PLAN_LINT_STRICT_RISKS = Object.freeze(["high", "critical", "l5"]);
 export const TEMPLATE_LIMIT = 3;
 

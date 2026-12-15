@@ -18,7 +18,7 @@ import { admitsField, needsPlanningAuthority, TREE_FIELDS, UNIT_SCHEMA_VERSION }
 import { pathMatchesPattern, patternsIntersect, reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from "#execution/code-unit";
 import { creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { assertExecutionProfile, deriveExecutionProfile, isTestPath, normalizeSemanticProfile, semanticOf } from "#work/execution-profile";
-import { assertPlanSignals, signalAdvisories, unitPlanSignals } from "#work/plan-lint";
+import { PLAN_LINT_SIGNALS, assertPlanSignals, signalAdvisories, unitPlanSignals } from "#work/plan-lint";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { writeOutsideProblem } from "#core/project-boundary";
 import { uiPathsProblem } from "#work/ui-paths";
@@ -346,6 +346,10 @@ export function validateWorkItem(value) {
   normalizePaths(item.read_set, "work-item.read_set");
   normalizePaths(item.write_set, "work-item.write_set");
   const codeContract = normalizeKindAndCodeUnit(item, { legacy: item.kind === undefined });
+  if (item.plan_signals !== undefined && (!Array.isArray(item.plan_signals) || !item.plan_signals.length
+    || item.plan_signals.some((signal) => !PLAN_LINT_SIGNALS.includes(signal)) || new Set(item.plan_signals).size !== item.plan_signals.length)) {
+    throw new Error(`work-item.plan_signals son las señales con que se registró, sin repetir: ${PLAN_LINT_SIGNALS.join(", ")}`);
+  }
   if (item.visual !== undefined && (item.kind !== "code" || typeof item.visual !== "boolean")) {
     throw new Error("work-item.visual debe ser boolean y sólo se admite con kind=code");
   }
@@ -526,10 +530,13 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
   const signals = await unitPlanSignals(root, item, initiativeId);
   assertPlanSignals(signals);
   definition.advisory.push(...signalAdvisories(signals));
+  // La unit guarda con qué señales se registró (ME1, 1.5.0): `metrics:flow` mide si se corrigieron después.
+  const registered = [...new Set(signals.map((entry) => entry.signal))].sort();
+  const stamped = (unit) => (registered.length ? { ...unit, plan_signals: registered } : unit);
   // --dry-run: todo lo anterior ya se validó, ubicación y numeración incluidas
   // (sobre una copia del árbol); lo que queda es escribir.
   if (dryRun) {
-    return { dry_run: true, written: false, ...item, definition_review: definition, placement: locateUnitInTree(preview.tree, item.id) };
+    return { dry_run: true, written: false, ...stamped(item), definition_review: definition, placement: locateUnitInTree(preview.tree, item.id) };
   }
   return withLock(paths.locks, "control", async () => {
     // Crear escribe la unit y el árbol: ninguno de la initiative puede estar cambiado por fuera.
@@ -537,7 +544,7 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
     const locked = await previewInitiativeUnit(root, initiativeId, shape, placement);
     const prepared = stream === undefined ? null : await prepareStream(root, stream, { summary: stream?.summary, sessionId: createdBy?.session_id });
     const assigned = locked.node.work_item_id;
-    const final = assigned === item.id ? item : build(assigned);
+    const final = stamped(assigned === item.id ? item : build(assigned));
     const locations = await unitLocations(root);
     if (locations.has(final.id)) throw new Error(`El work-item ya existe: ${final.id}`);
     const directory = await ensureInitiative(root, initiativeId);

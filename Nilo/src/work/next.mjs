@@ -4,6 +4,7 @@ import { settleStaleBlockRuns } from "#execution/block-run";
 import { unsettledBlockRuns } from "#work/block-runs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { recordStage } from "#runtime/timing-ledger";
 import { readJson } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { unitKey } from "#work/unit-ref";
@@ -1097,6 +1098,17 @@ export async function nextAction(options = {}) {
  * entre leer y marcar sólo vuelve a entregar el aviso. Lo desatendido sólo se
  * da por nombrado a una sesión que no es desatendida.
  */
+/**
+ * Una llamada a `next` en el registro de tiempos (ME1, 1.5.0): lo que tardó y
+ * los bytes que devolvió a quien la pidió. Se escribe después de responder;
+ * `nilo metrics:flow` lo lee como el coste de `next` por turno.
+ */
+export async function recordNextTurn(project, { startedAt, endedAt, bytes, sessionId = null }) {
+  const root = await resolveProject(project);
+  return recordStage(root, { id: `next:${randomUUID()}`, kind: "coordination", source: "next", stage: "turno",
+    started_at: startedAt.toISOString(), ended_at: endedAt.toISOString(), bytes, session_id: sessionId });
+}
+
 export async function applyNextEffects(project, effects, { unattended = false } = {}) {
   const root = await resolveProject(project);
   if (effects.claims) await listClaims(root);

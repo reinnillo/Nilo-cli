@@ -3,7 +3,7 @@ import { doctor } from "#validation/doctor";
 import { validateProject } from "#validation/validate";
 import { addWorkItem, addWorkItemFromSpec, getWorkItem, listWorkItems, reportWorkDefinition, reviewWorkItems } from "#work/work-items";
 import { showWorkItem } from "#work/work-show";
-import { applyNextEffects, nextDecision, nextDetail } from "#work/next";
+import { applyNextEffects, nextDecision, nextDetail, recordNextTurn } from "#work/next";
 import { writeDecision } from "#work/reservations";
 import { updateWorkUnit } from "#work/work-update";
 import { expandBlockScope } from "#work/block-scope";
@@ -66,6 +66,7 @@ import { readHistory } from "#work/history-store";
 import { answerHumanGate, declareQuestions, listHumanGates } from "#work/human-gate";
 import { recordDecision } from "#work/role-decision";
 import { collectMetrics } from "#runtime/metrics";
+import { flowMetrics } from "#runtime/flow-metrics";
 import { acceptFindingLimitation, createFinding, listFindings, resolveFinding, verifyFindings } from "#governance/findings";
 import { addQualityValidation, listQualityValidations, removeQualityValidation } from "#quality/quality-validations";
 import { uninstallGenerated } from "#install/uninstall";
@@ -808,6 +809,12 @@ Uso:
     Ya no hay tracker: dicen que el canal está cerrado y que lo nuevo va en otro informe con nilo harness:feedback.
   nilo filesystem:doctor [--project PATH]
   nilo metrics [--id ID] [--project PATH]
+  nilo metrics:flow [--since ISO] [--until ISO] [--initiative ID] [--project PATH]
+    Si el trabajo de agentes mejoró, para comparar antes y después: tokens por unit terminada y por subagente, units
+    por despertar y despertares EXHAUSTED, % de fallos de aceptación PREEXISTENTE, units registradas con
+    acceptance-broad o acceptance-collision y si se corrigieron, turnos del orchestrator por unit terminada, bytes y
+    segundos de next por turno, claims vencidos y delegaciones paradas sin entregar. Cada medida dice su fuente; sin
+    datos dice «sin medir», nunca cero.
   nilo metrics:subagents [--since ISO] [--role ROLE] [--project PATH]
     Resumen de las metricas de cada subagente (duracion, turnos, herramientas, tokens y contexto pico) por rol de
     Nilo y por tipo, desde el registro de consumo (.Nilo/runtime/metrics/usage.jsonl). Las registra el hook SubagentStop; no limitan nada.
@@ -1208,6 +1215,7 @@ function parseArgs(args) {
     else if (arg === "--transcript") options.transcriptPath = args[++index];
     else if (arg === "--presence-minutes") options.presenceMinutes = Number(args[++index]);
     else if (arg === "--since") options.since = args[++index];
+    else if (arg === "--until") options.until = args[++index];
     else if (arg === "--daily") options.daily = [args[++index], args[++index]];
     else if (arg === "--zone") options.zone = args[++index];
     else if (arg === "--initiatives") options.initiatives = args[++index];
@@ -1491,9 +1499,11 @@ export function reportCliError(error, args = [], { stream = process.stderr, env 
  */
 let output = { command: null, agent: false };
 
+/** Imprime la salida del comando y devuelve el texto impreso (lo que mide `next`). */
 function printJson(value) {
-  if (output.agent) console.log(JSON.stringify(projectForAgent(output.command, value)));
-  else console.log(JSON.stringify(value, null, 2));
+  const text = output.agent ? JSON.stringify(projectForAgent(output.command, value)) : JSON.stringify(value, null, 2);
+  console.log(text);
+  return text;
 }
 
 // Los ficheros de entrada son JSON dentro de la instalación, nombrados como en
@@ -1683,6 +1693,10 @@ export async function runCli(args) {
     await recordSessionUsage({ project: options.project, host: options.host, input: JSON.parse(raw || "{}") });
     // Sólo mide: la respuesta del hook nunca bloquea.
     process.stdout.write("{}");
+    return;
+  }
+  if (command === "metrics:flow") {
+    printJson(await flowMetrics({ project: options.project, since: options.since, until: options.until, initiative: options.initiativeId }));
     return;
   }
   if (command === "metrics:subagents") { printJson(await summarizeSubagentMetrics({ project: options.project, since: options.since, role: options.role })); return; }
@@ -1891,11 +1905,15 @@ export async function runCli(args) {
   // `nilo next` es quien entrega al orchestrator (también desde el hook de contexto): imprime la decisión y
   // después aplica sus efectos (V1, 22.4.1). Los demás lectores de next sólo deciden.
   if (command === "next") {
+    const startedAt = new Date();
     const { payload, effects } = await nextDecision(options);
     // La sección entera, también para un agente: es lo que la salida compacta resume (NX1, 1.5.0).
     if (options.detail !== undefined) output.command = "next:detail";
-    printJson(options.detail !== undefined ? nextDetail(payload, options.detail) : payload);
+    const text = printJson(options.detail !== undefined ? nextDetail(payload, options.detail) : payload);
+    const endedAt = new Date();
     await applyNextEffects(options.project ?? ".", effects, { unattended: Boolean(process.env[UNATTENDED_ENV]) });
+    // Lo que cuesta cada turno (ME1, 1.5.0): una sección pedida aparte no es un turno.
+    if (options.detail === undefined) await recordNextTurn(options.project ?? ".", { startedAt, endedAt, bytes: Buffer.byteLength(text, "utf8"), sessionId: options.sessionId ?? null });
     return;
   }
 

@@ -15,6 +15,7 @@
     "kind": { "enum": ["general", "code"] },
     "visual": { "type": "boolean", "description": "En kind=code: cambia lo que ve el usuario. false admite lógica en ui.paths sólo sin señales visuales; sin declarar conserva la reserva por rutas." },
     "code_unit": { "$ref": "./code-unit.schema.json" },
+    "plan_signals": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["acceptance-broad", "acceptance-collision", "missing-dependency", "acceptance-template"] }, "description": "Las señales de la revisión del plan con que se registró la unit (ME1, 1.5.0). work:update no las cambia: nilo metrics:flow las compara con las de ahora." },
     "read_set": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
     "write_set": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
     "acceptance": { "type": "array", "items": { "type": "string", "minLength": 1 } },

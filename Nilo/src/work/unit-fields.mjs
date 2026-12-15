@@ -54,6 +54,8 @@ export const UNIT_FIELDS = Object.freeze({
   created_by: field("identity"),
   // De qué unit viene la que work:split recreó en otra initiative (PL2, 1.4.1).
   moved_from: field("identity"),
+  // Las señales de la revisión del plan con que se registró (ME1, 1.5.0): constancia del registro, que metrics:flow compara con las de ahora.
+  plan_signals: field("identity"),
   goal: field("contract"),
   read_set: field("contract", { derivedInCode: true }),
   write_set: field("contract", { derivedInCode: true, tree: true }),
