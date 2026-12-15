@@ -1,5 +1,68 @@
 # Notas de release
 
+## 1.5.0
+
+El automático ya no agota la cuenta: lanza pocas units a la vez, respeta un presupuesto por ventana y te enseña antes
+qué va a lanzar. El plan se revisa al registrarlo y, si es grande o de riesgo alto, lo audita un auditor antes de
+empezar. Un fallo que ya estaba antes del cambio no cuenta contra la unit, las reservas duran lo que dura quien
+trabaja, y `next` es pequeño, rápido y sólo manda lo que cambió.
+
+- **Pocas units a la vez.** `agent_runtime.limits.<proveedor>.subagents` (4) cuenta todos los subagentes vivos, no
+  sólo los caros, y `limits.unattended_batch` (2) limita lo que una sesión desatendida lanza de una vez; el resto
+  espera con `capacity`.
+- **Presupuesto por ventana.** `agent_runtime.budget.<proveedor>` declara cuántos tokens puede gastar el automático
+  en una ventana (`window_hours`, 5) y a qué porcentaje deja de lanzar (`stop_at_pct`, 70). El despertar se salta con
+  `budget` y dice cuánto se gastó y cuándo vuelve a abrir; `nilo report` enseña el gasto por ventana. Sin
+  presupuesto, nada cambia.
+- **Antes de encender, qué va a lanzar.** `nilo autonomy:on` enseña el primer lote con su rol, modelo y esfuerzo, y
+  lo que gasta de media una unit terminada de ese rol en el proyecto. `--dry-run` lo enseña sin encender nada.
+- **Una pregunta no frena a las demás.** Con varias initiatives, el automático elige la primera que tiene algo que
+  hacer; si todas esperan por ti, el despertar lo dice con `owner-waiting`, sus initiatives y sus preguntas.
+- **El plan se revisa al registrarlo.** `work:add` y `work:update` cruzan cada unit de código con el resto de su
+  initiative: `acceptance-broad`, `acceptance-collision`, `acceptance-template` y `missing-dependency`. En riesgo
+  `high` o mayor rechazan hasta corregirlo o justificarlo en el `execution_profile` (`acceptance_isolated`,
+  `independent_of`); `nilo plan:lint [--initiative ID]` enseña la revisión entera. Dos units juzgadas por la misma
+  prueba no se lanzan a la vez: la segunda espera con `acceptance-overlap`.
+- **Un auditor revisa el plan.** Una initiative con alguna unit abierta de riesgo `high`, `critical` o `l5`, o con
+  más de 8 units abiertas (`agent_runtime.plan_audit.min_units`), no lanza nada hasta que un auditor delegado con
+  `delegation:add --plan INITIATIVE --role auditor` deja PASS con `nilo plan:audit`. `next` pide la auditoría, la
+  espera y, tras un FAIL, te devuelve sus hallazgos para corregir el plan. Una unit nueva de riesgo alto la invalida.
+- **Fallos que ya estaban.** Si la aceptación falla, Nilo la repite y la corre sobre la base en el árbol aislado:
+  `CAUSADO` reprueba como antes; `PREEXISTENTE` abre un seguimiento sin gastar ronda; `INESTABLE` deja el bloque
+  bloqueado para estabilizarlo.
+- **Reservas que duran lo que quien trabaja.** Un claim no vence mientras su subagente, su run de rol o su run de
+  bloque sigan vivos, y al terminar cualquiera de ellos se suelta lo que dejó, también lo vencido. La delegación queda
+  parada, no cerrada, para poder retomarla.
+- **`next` pequeño y por cambios.** La salida compacta lista lo de la initiative activa y cuenta el resto en
+  `elsewhere`; `nilo next --detail SECCION` da la lista entera. En cada turno el hook sólo manda las secciones que
+  cambiaron y nombra las iguales y las quitadas. En proyectos grandes responde a tiempo: los runs se indexan una vez
+  por decisión.
+- **Sesiones acotadas.** `nilo session:purpose work --session-id ID --initiatives A,B` limita la sesión a esas
+  initiatives; `next`, el fin de turno y la statusline no salen de ellas, sin pausarlas para nadie más.
+- **Encargos con la memoria justa.** `delegation:add --compact-memory`, o `profile:set --launch-memory compact`
+  para todo el proyecto, entrega sólo la memoria que toca la tarea y nombra lo que deja fuera.
+- **Roles por unit.** Una unit de código declara `visual: true` o `false`: sin nada visual puede ir al developer
+  aunque escriba en las rutas de interfaz, y las señales visuales (estilos, componentes, imágenes, textos,
+  `config.ui.visual_signals`) lo rechazan con `UI-VISUAL-MISMATCH`. Sin el campo, la reserva por rutas sigue igual.
+- **Capturas para el auditor.** Una unit `visual: true` de riesgo alto declara en `acceptance.visual_evidence` dónde
+  deja su herramienta de pruebas las capturas, la consola y las peticiones fallidas; Nilo las guarda por ejecución, la
+  aceptación falla sin ellas y el auditor las recibe en su brief.
+- **Los modelos que ves son los que se usan.** La tabla de modelos de `ROLES.md` sale del perfil efectivo del
+  proyecto, y `next` y `roles:doctor` avisan (`model_warnings`) si un agente corrió con otra familia de modelo.
+- **Sondas en vivo para el explorador.** `nilo explore:probe` admite `http` (campos de una respuesta, sólo los
+  declarados en `exploration.http_fields`), `pm2env` (qué variables de un proceso están puestas, sin su valor),
+  `db-read --query NOMBRE` (consultas de sólo lectura que declaras y autorizas por huella) y `browser --url URL`
+  (captura, consola, peticiones fallidas y accesibilidad con la herramienta de navegador de tu proyecto, en los
+  dominios que declares). El explorador y el hack saben dónde acaba cada uno.
+- **El aviso de secreto del hub** dice qué regla saltó y en qué ruta, sin enseñar el valor.
+- **La medida de la mejora.** `nilo metrics:flow [--since ISO] [--until ISO] [--initiative ID]` da tokens por unit
+  terminada y por subagente, units por despertar y despertares sin cupo, el porcentaje de fallos previos, las units
+  registradas con señales del plan y si se corrigieron, turnos del orquestador por unit terminada, bytes y segundos
+  de `next` por turno, claims vencidos y delegaciones paradas sin entregar. Lo que no se registró dice «sin medir».
+
+Ejecuta `nilo upgrade --apply` en cada proyecto después de actualizar el CLI. Cambia el flujo: una initiative grande
+o de riesgo alto espera la auditoría de su plan antes de lanzar, y una unit de riesgo alto que cruza mal con su plan
+no se registra sin corregirlo o justificarlo. Ningún comando existente se quita.
 ## 1.4.1
 
 Antes de construir, el orquestador te enseña las partes de un pedido y su orden con criterios fijos, y puede partir
