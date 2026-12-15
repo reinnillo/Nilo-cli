@@ -25,6 +25,7 @@ import { recordStage } from "#runtime/timing-ledger";
 import { allLiveSubagents } from "#runtime/live-subagents";
 import { listExternalRuns } from "#agents/external-runs";
 import { markHolderDelegationsEnded } from "#agents/delegation-store";
+import { scopedText } from "#core/read-scope";
 
 async function recordClaimTiming(root, claim, endedAt = null, outcome = "ACTIVE") {
   if (!claim.timing_started_at) return;
@@ -67,8 +68,13 @@ export async function readClaimState(root, at = Date.now()) {
   const active = [], expired = [], expiredFiles = [];
   if (!(await exists(paths.claims))) return { active, expired, expiredFiles };
   let holders = null;
-  for (const name of (await readdir(paths.claims)).filter((entry) => entry.endsWith(".json"))) {
-    const claim = await readJson(join(paths.claims, name));
+  const names = (await readdir(paths.claims)).filter((entry) => entry.endsWith(".json"));
+  const documents = [];
+  for (let offset = 0; offset < names.length; offset += 32) {
+    documents.push(...await Promise.all(names.slice(offset, offset + 32).map(async (name) => ({ name,
+      claim: JSON.parse(await scopedText(join(paths.claims, name))) }))));
+  }
+  for (const { name, claim } of documents) {
     if (Date.parse(claim.expires_at) <= at) holders ??= await liveHolders(root, at);
     if (await isClaimLive(root, claim, at, holders)) active.push(Date.parse(claim.expires_at) <= at ? { ...claim, holder_alive: true } : claim);
     else { expired.push(claim); expiredFiles.push({ name, claim }); }

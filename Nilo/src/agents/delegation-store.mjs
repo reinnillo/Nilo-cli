@@ -8,6 +8,7 @@ import { isOpenStatus } from "#work/unit-states";
 import { withLock } from "#core/lock";
 import { archivedIds, markArchived } from "#core/archive-marks";
 import { recordStage } from "#runtime/timing-ledger";
+import { scopedText } from "#core/read-scope";
 
 /** El dueño registra preparación, despacho y fallo; un registro antiguo no se retrocompleta. */
 export async function recordDelegationTiming(root, delegation) {
@@ -85,8 +86,9 @@ export async function readDirectory(path, { includeArchived = true } = {}) {
   const names = await readdir(path);
   const archived = includeArchived ? new Set() : archivedIds(names);
   const values = [];
-  for (const name of names.filter((entry) => entry.endsWith(".json") && !archived.has(entry.slice(0, -5))).sort()) {
-    values.push(await readJson(join(path, name)));
+  const pending = names.filter((entry) => entry.endsWith(".json") && !archived.has(entry.slice(0, -5))).sort();
+  for (let offset = 0; offset < pending.length; offset += 32) {
+    values.push(...await Promise.all(pending.slice(offset, offset + 32).map(async (name) => JSON.parse(await scopedText(join(path, name))))));
   }
   return values;
 }

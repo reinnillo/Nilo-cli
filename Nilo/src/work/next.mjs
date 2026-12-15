@@ -3,6 +3,7 @@ import { subagentModelWarnings } from "#runtime/subagent-metrics";
 import { settleStaleBlockRuns } from "#execution/block-run";
 import { unsettledBlockRuns } from "#work/block-runs";
 import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 import { readJson } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { unitKey } from "#work/unit-ref";
@@ -1062,10 +1063,26 @@ async function unownedChanges(root, { repositories, reservations }) {
  * la vista, `wake` o el relevo podían quedarse con un aviso que debía llegar a
  * la sesión del propietario.
  */
-export async function nextDecision(options = {}) {
+export async function nextDecision(options = {}, { onStage = null } = {}) {
   const effects = { stale: false, staleBlocks: false, proceeding: [], runs: [], unattended: [], streamNotice: false, notesImport: false };
+  const stages = [];
+  const measurement = onStage ? randomUUID() : null;
+  let started = onStage ? new Date() : null;
+  let cpu = onStage ? process.cpuUsage() : null;
+  const checkpoint = (stage) => {
+    if (!onStage) return;
+    const ended = new Date();
+    const used = process.cpuUsage(cpu);
+    stages.push({ id: `next:${measurement}:${stage}`, kind: "coordination", source: "next", stage,
+      started_at: started.toISOString(), ended_at: ended.toISOString(), cpu_ms: (used.user + used.system) / 1000 });
+    started = ended;
+    cpu = process.cpuUsage();
+  };
   // La decisión lee cada árbol, cada run y la raíz una vez (N2, 1.0.24); sus efectos se aplican fuera.
-  const payload = await withReadScope(() => decideNext(options, effects));
+  const payload = await withReadScope(() => decideNext(options, effects, checkpoint));
+  checkpoint("respuesta");
+  // El observador registra después: medir no escribe durante la decisión ni altera sus lecturas.
+  if (onStage) for (const stage of stages) await onStage(stage);
   return { payload, effects };
 }
 
@@ -1094,7 +1111,7 @@ export async function applyNextEffects(project, effects, { unattended = false } 
 }
 
 async function decideNext({ project = ".", contextTokens, contextLimit, sessionId, transcriptPath, writePath, agentId = null, maintenanceNow = Date.now(), scope = null,
-  unattended = Boolean(process.env[UNATTENDED_ENV]) } = {}, effects) {
+  unattended = Boolean(process.env[UNATTENDED_ENV]) } = {}, effects, checkpoint) {
   const root = await resolveProject(project);
   if (scope === null && process.env[UNATTENDED_ENV]) scope = (await unattendedAuthority(root))?.scope ?? [];
   // Quien pasa tokens explícitos los mide él; si no, la medida sale de los datos
@@ -1128,11 +1145,13 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   // vivo, que es lo que esta decisión lee (N1, 1.0.25): lo archivado entero no
   // entra en ninguna decisión, la puerta de escritura lo niega a Edit y Write, y
   // lo comprueban enteros la validación del plan y cada escritor de su initiative.
+  checkpoint("contexto");
   const drift = await storeDrift(root, { initiatives: await liveInitiativeIds(root) });
   if (drift.length) {
     return { ...header, active: null, next: outOfBandStep(drift), blockers: [], work_store: { out_of_band: drift },
       session: contextVerdict(context), ...await write() };
   }
+  checkpoint("integridad");
   const claimState = await readClaimState(root);
   const claims = claimState.active;
   effects.claims = claimState.expired.length > 0;
@@ -1193,6 +1212,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   // mientras la sesión trabajaba otra initiative. Dentro del foco, y después
   // fuera de él, la unit activa es la que alguien reclamó: es el único estado que
   // dice en qué se está trabajando, y sobrevive a cualquier compactación.
+  checkpoint("trabajo");
   const agents = await knownAgents(root, sessionId);
   const focus = await sessionFocus(root, agents.sessions);
   const inFocus = (item) => Boolean(focus) && initiativeOf.get(item.id) === focus.initiative_id;
@@ -1203,6 +1223,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   // Lo que una unit necesita de otro proveedor (W2, 21.3.0): el run antes de delegar su rol; su permiso
   // pendiente la retiene como una pregunta del gate, y sin quien se lo dé, sólo ella espera.
   const orchestrator = latestOrchestratorSession(agents.sessions);
+  checkpoint("agentes");
   const external = new Map();
   for (const item of startable) {
     // Primero lo que dice el registro de runs (N1, 21.5.0), con o sin needs_external; después, el run que falta.
@@ -1212,6 +1233,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     if (need?.state === "without") effects.proceeding.push({ unit: item.id, record: need.record });
     if (need) external.set(item.id, need);
   }
+  checkpoint("insumos");
   const consentHolds = new Map([...external].filter(([, need]) => need.state === "consent").map(([id, need]) => [id, need.questions]));
   const holds = await humanGateHolds(root, startable, initiativeOf, consentHolds);
   // La auditoría del plan (AU1, 1.5.0): una initiative grande o de riesgo alto sin PASS no lanza lo que no empezó.
@@ -1227,7 +1249,9 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     startable = startable.filter((item) => initiativeOf.get(item.id) === selected);
   }
   // Una unit de código entregada mientras una hermana de su bloque trabaja la espera (8.1.0; U1, 9.0.0).
+  checkpoint("preguntas");
   const blocks = await blockAuditHolds(root, startable, initiativeOf);
+  checkpoint("bloques");
   const workable = startable.filter((item) => !holds.has(item.id) && !planHeld.has(item.id) && !blocks.holds.has(item.id) && !EXTERNAL_WAITING.has(external.get(item.id)?.state));
   // Las reclamadas primero, después las que no están bloqueadas y al final las bloqueadas, cada grupo en orden del árbol.
   const claimed = (item) => claims.some((claim) => claim.work_item_id === item.id);
@@ -1241,6 +1265,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   // Las reservas vivas, una vez por decisión y con las units ya leídas: las leen el lote y lo sin dueño (1.0.24).
   let live = null;
   const reservations = () => (live ??= liveReservations(root, items));
+  checkpoint("admisión");
   const { blockers } = await blockersFor(root, { repositories });
   for (const [unit, problem] of outsideWrites) {
     blockers.push({ code: "UNIT-WRITES-OUTSIDE-PROJECT", unit, detail: outsideWriteRetention(unit, problem),
@@ -1280,6 +1305,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     return { item, run, roles, claim, initiative, step, unknown };
   };
 
+  checkpoint("bloqueos");
   // El lote es de la initiative de la primera candidata (L4): la del foco si lo hay.
   const head = candidates[0] ?? startable.find(inFocus) ?? startable[0] ?? null;
   const launch = head ? await launchPayload(root, { initiative: initiativeOf.get(head.id) ?? (await getWorkItem(root, head.id)).initiative_id,
@@ -1309,6 +1335,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   const auditing = focusGated && (!chosen || !inFocus(chosen.item)) ? focusGated : !chosen ? gated[0] ?? null : null;
   if (auditing) chosen = null;
 
+  checkpoint("elección");
   let active = null;
   let step = null;
   if (chosen) {
@@ -1399,6 +1426,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
       why: "EXPLORACION.md ya no dice lo que prueba el registro de hallazgos (cambió un hallazgo, una respuesta o se editó a mano)" };
   }
 
+  checkpoint("mantenimiento");
   const guided = withGuides(step, blockers);
   // Lo que el propietario tiene que decidir, por adelantado: el orchestrator lo
   // pregunta en lote en cuanto esté presente (H3), sin parar el resto.

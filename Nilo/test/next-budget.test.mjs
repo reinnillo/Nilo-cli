@@ -7,6 +7,11 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { NEXT_TIME_BUDGET_MS } from "#agents/hooks";
 import { PER_BLOCK, UNITS, proyectoGrande } from "./support/large-project.mjs";
+import { REPORTED_SIZE, proyectoDelReporte } from "./support/reported-large-project.mjs";
+import { readLiveClaims } from "#work/claims";
+import { nextDecision } from "#work/next";
+import { recordStage } from "#runtime/timing-ledger";
+import { openBlockFollowUps } from "#work/block-follow-ups";
 
 /**
  * Presupuesto de tiempo de `next` (S2, 9.0.0; N4, 1.0.24). El hook de contexto
@@ -54,6 +59,25 @@ const PROYECTOS = [
   { name: `una raíz sin git con ${REPOS} repos anidados`, units: 0, repos: REPOS },
   { name: `${UNITS} units y ${REPOS} repos anidados bajo una raíz sin git`, units: UNITS, repos: REPOS },
 ];
+
+test("NX2: next responde con decenas de initiatives, seguimientos, claims e historia archivada", async (t) => {
+  const root = await proyectoDelReporte(t);
+  assert.equal((await readLiveClaims(root)).length, REPORTED_SIZE.units - REPORTED_SIZE.initiatives, "el fixture tiene claims reales, además de delegaciones");
+  assert.equal((await openBlockFollowUps(root)).length, REPORTED_SIZE.followUps, "los seguimientos siguen abiertos en el caso medido");
+  const next = await medir(root, ["next", "--compact"]);
+  assert.equal(next.payload.open_units, REPORTED_SIZE.units);
+  // La compacta lista lo de la initiative activa y cuenta en elsewhere lo de las demás (NX1, 1.5.0).
+  const total = (section) => (next.payload[section]?.length ?? 0) + (next.payload.elsewhere?.[section] ?? 0);
+  assert.equal(total("in_flight"), REPORTED_SIZE.units - REPORTED_SIZE.initiatives);
+  assert.equal(total("blocks"), REPORTED_SIZE.initiatives);
+  t.diagnostic(`NX2: ${next.cpu} ms CPU; ${next.elapsed} ms reloj`);
+  const stages = [];
+  await nextDecision({ project: root }, { onStage: async (stage) => { stages.push(stage); await recordStage(root, stage); } });
+  for (const stage of stages) t.diagnostic(`${stage.stage}: ${Date.parse(stage.ended_at) - Date.parse(stage.started_at)} ms reloj, ${stage.cpu_ms} ms CPU`);
+  assert.ok(stages.some((stage) => stage.stage === "insumos"), "la medición distingue la consulta de runs por unit");
+  // El mismo indicador que los otros tamaños: la pared incluye a los demás procesos de la suite.
+  assert.ok(next.cpu < CEILING_MS, `next usó ${next.cpu} ms CPU (${next.elapsed} ms reloj); techo ${CEILING_MS} ms CPU`);
+});
 
 for (const proyecto of PROYECTOS) {
   test(`S2/N4: next y el hook Stop sobre ${proyecto.name} responden dentro de la mitad del presupuesto`, async (t) => {

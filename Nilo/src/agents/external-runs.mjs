@@ -3,7 +3,7 @@ import { readdir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
-import { scopedList, scopedText } from "#core/read-scope";
+import { forgetScopedRead, scopedList, scopedRead, scopedText } from "#core/read-scope";
 import { archivedIds, markArchived } from "#core/archive-marks";
 import { recordStage } from "#runtime/timing-ledger";
 
@@ -41,6 +41,7 @@ export async function writeExternalRun(root, record) {
   const opening = record.status === "RUNNING" && !record.timing_started_at && !(await exists(externalRunPath(root, record.run_id)));
   if (opening) record = { ...record, timing_started_at: record.started_at ?? null };
   await writeJsonAtomic(externalRunPath(root, record.run_id), record);
+  forgetRunIndex(root);
   if (ending && (!previous || previous.status === "RUNNING")) {
     const { releaseHolderClaims } = await import("#work/claims");
     await releaseHolderClaims({ project: root, owners: [record.role_run.agent_id], via: "external-run-ended" });
@@ -128,22 +129,41 @@ export async function listExternalRuns(root, filters = {}, { now = Date.now(), i
 
 /** Los registros tal como están en disco: sólo para quien los reescribe. */
 async function recordedRuns(root, { unit, provider, initiative } = {}, { includeArchived = true } = {}) {
+  const index = await scopedRead(runIndexKey(root, includeArchived), () => runIndex(root, includeArchived));
+  const filters = [["work_item_id", unit], ["provider", provider], ["initiative_id", initiative]].filter(([, value]) => value !== undefined);
+  const candidates = filters.map(([field, value]) => index.by[field].get(value) ?? []).sort((left, right) => left.length - right.length)[0] ?? index.all;
+  // El índice guarda textos: cada lector recibe objetos propios y sólo parsea sus resultados.
+  return candidates.map((text) => JSON.parse(text)).filter((run) => filters.every(([field, value]) => run[field] === value));
+}
+
+const runIndexKey = (root, includeArchived) => `external-runs:${externalRunsDirectory(root)}:${includeArchived}`;
+
+function forgetRunIndex(root) {
+  for (const archived of [true, false]) forgetScopedRead(runIndexKey(root, archived));
+  forgetScopedRead(`list:${externalRunsDirectory(root)}`);
+}
+
+/** Una sola clasificación por operación: antes cada unit recorría y parseaba todo el histórico (NX2). */
+async function runIndex(root, includeArchived) {
   const directory = externalRunsDirectory(root);
   const runs = [];
   // En un ámbito de lectura (1.0.24) el directorio se lista una vez: una decisión pregunta por los runs de cada unit.
   const entries = await scopedList(directory);
   const archived = includeArchived ? new Set() : archivedIds(entries);
-  for (const entry of entries) {
-    if (!entry.isDirectory() || !RUN_ID.test(entry.name) || archived.has(entry.name)) continue;
-    // En un ámbito de lectura (N2, 1.0.24) cada registro se lee una vez: una decisión de `next` los lista por unit.
-    const record = await scopedText(join(directory, entry.name, "run.json")).then((text) => JSON.parse(text)).catch(() => null);
-    if (!record) continue;
-    if (unit !== undefined && record.work_item_id !== unit) continue;
-    if (provider !== undefined && record.provider !== provider) continue;
-    if (initiative !== undefined && record.initiative_id !== initiative) continue;
-    runs.push(record);
+  const pending = entries.filter((entry) => entry.isDirectory() && RUN_ID.test(entry.name) && !archived.has(entry.name));
+  // Lecturas independientes, acotadas para no abrir miles de handles a la vez.
+  for (let offset = 0; offset < pending.length; offset += 32) {
+    const batch = await Promise.all(pending.slice(offset, offset + 32).map((entry) => scopedText(join(directory, entry.name, "run.json"))
+      .then((text) => ({ record: JSON.parse(text), text })).catch(() => null)));
+    runs.push(...batch.filter((entry) => entry?.record));
   }
-  return runs.sort((left, right) => String(left.started_at).localeCompare(String(right.started_at)) || left.run_id.localeCompare(right.run_id));
+  runs.sort((left, right) => String(left.record.started_at).localeCompare(String(right.record.started_at)) || left.record.run_id.localeCompare(right.record.run_id));
+  const by = Object.fromEntries(["work_item_id", "provider", "initiative_id"].map((field) => [field, new Map()]));
+  for (const { record, text } of runs) for (const [field, values] of Object.entries(by)) {
+    if (!values.has(record[field])) values.set(record[field], []);
+    values.get(record[field]).push(text);
+  }
+  return { all: runs.map(({ text }) => text), by };
 }
 
 /** Los ficheros bajo `out` (relativo a la raíz), relativos a la raíz y con `/`: lo que produjo un run. */
@@ -197,6 +217,7 @@ export async function archiveSettledRuns(root, { liveUnits, liveInitiatives }) {
     await markArchived(directory, run.run_id);
     marked.push(run.run_id);
   }
+  if (marked.length) forgetRunIndex(root);
   return marked;
 }
 

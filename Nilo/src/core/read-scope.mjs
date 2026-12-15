@@ -59,5 +59,8 @@ export function scopedList(directory) {
 
 /** Lo que se escribe en `path` deja de valer lo leído antes en el ámbito. */
 export function forgetScopedText(path) {
-  scope.getStore()?.delete(`text:${path}`);
+  forgetScopedRead(`text:${path}`);
 }
+
+/** El dueño de un índice derivado lo invalida cuando escribe sus registros. */
+export function forgetScopedRead(key) { scope.getStore()?.delete(key); }
