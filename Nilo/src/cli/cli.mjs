@@ -522,6 +522,8 @@ Uso:
     en el candidato. Una unit change que escribe un archivo con hallazgo de estructura abierto (nilo inspect) depende
     antes de una unit refactor de su initiative que lo cubra, o lleva structure_decision: por qué no se reorganiza
     ahora (WORK-HOTSPOT-UNADDRESSED). Lo decide la sesión, sin firma del propietario.
+    Una unit visual:true con riesgo high, critical o l5 declara code_unit.acceptance.visual_evidence: el directorio
+    donde test_command deja capturas, consola y peticiones fallidas. La aceptación exige archivos y el auditor los juzga.
     FILE, como todo fichero de entrada, es absoluto o relativo al directorio actual y cae dentro de la instalacion;
     la ruta del code_unit que nombra es relativa a la raiz. Sin risk, la unit toma el minimo que exige su alcance.
     definition_review.scope_notes dice que parte de cada write recorta un forbidden.

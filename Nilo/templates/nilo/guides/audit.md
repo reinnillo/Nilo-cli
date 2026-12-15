@@ -39,6 +39,15 @@ comando que da el veredicto: no hay recibo ni cierre aparte.
      y no gasta ronda; el bloque se vuelve a auditar cuando el debugger la devuelve (guía `debugging`).
 
 - La aceptación corre en el host, por el carril de la unit.
+- En una unit `visual: true` de riesgo `high`, `critical` o `l5`, el brief incluye `visual_evidence` con ámbito
+  de lectura `visual`. Abre sus capturas y contrasta criterios, estados, tamaños, legibilidad, contraste, foco y
+  desbordamientos, además de consola y peticiones fallidas. Cita archivos y observaciones en los checks: que
+  exista evidencia no equivale a PASS. El comando de aceptación del proyecto debe dejar archivos en
+  `acceptance.visual_evidence`; si falta o está vacío, la aceptación reprueba con `VISUAL-EVIDENCE-REQUIRED`,
+  incluso si el comando terminó con exit 0. Nilo conserva cada ejecución fuera del candidato para que sus rutas
+  sobrevivan al árbol aislado. En riesgo bajo no se exige esta revisión visual.
+  Verifica que las capturas corresponden al candidato y cubren sus estados y tamaños; no infieras de una
+  imagen que funcionan interacciones que no muestra. El ámbito visual sólo amplía la lectura de la evidencia.
 - Si falla en el árbol aislado, Nilo repite el comando una vez sobre el candidato y lo ejecuta una vez sobre la
   base. `acceptance_comparison` registra la atribución por comando: `CAUSADO` (base verde y candidato rojo dos
   veces) reprueba; `PREEXISTENTE` (base y candidato rojos) abre un seguimiento con las tres ejecuciones y no

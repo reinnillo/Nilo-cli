@@ -1,5 +1,5 @@
 import { UNIT_REF, UPPER_ID, describePattern } from "#core/json";
-import { scopedRelativePath } from "#core/paths";
+import { safeRelativePath, scopedRelativePath } from "#core/paths";
 
 /**
  * Unit de código: el contrato que recibe un implementador antes de tocar nada.
@@ -80,7 +80,7 @@ const SHAPE = Object.freeze({
   scope: ["read_paths", "write_paths", "forbidden_paths", "max_files_changed"],
   contract: ["inputs", "outputs", "invariants", "edge_cases"],
   implementation_guidance: ["required", "forbidden", "references"],
-  acceptance: ["checks", "test_command", "runner"],
+  acceptance: ["checks", "test_command", "runner", "visual_evidence"],
 });
 
 function objectAt(value, label, errors) {
@@ -404,11 +404,19 @@ function reviewAcceptance(acceptance, errors) {
       + "Para otro directorio, el flag del runner (npm --prefix DIR test, pnpm -C DIR test, node --test DIR/x.test.mjs); "
       + "para varios pasos, cada uno como validación del proyecto en quality.validations con su cwd");
   }
-  if (value.runner === undefined) return { checks, test_command: command };
+  let visual = {};
+  if (value.visual_evidence !== undefined) {
+    try {
+      const directory = safeRelativePath(value.visual_evidence, "acceptance.visual_evidence");
+      if (!directory || /[*?{}]/.test(directory)) throw new Error("acceptance.visual_evidence debe nombrar un directorio concreto dentro del proyecto");
+      visual = { visual_evidence: directory };
+    } catch (error) { errors.push(error.message); }
+  }
+  if (value.runner === undefined) return { checks, test_command: command, ...visual };
   // Desde 13.0.0 todo corre en el host: `runner: host`, que pedían las units que
   // necesitaban el host con Docker, se lee y no cambia nada.
   if (value.runner !== "host") errors.push("acceptance.runner sólo admite host: desde 13.0.0 la prueba corre siempre en el host y el campo no cambia nada");
-  return { checks, test_command: command, runner: "host" };
+  return { checks, test_command: command, runner: "host", ...visual };
 }
 
 /** `intent` (F1, 22.8.0): una reorganización declara que no cambia el comportamiento y no promete salidas nuevas. */

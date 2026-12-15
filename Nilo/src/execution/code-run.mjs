@@ -34,6 +34,7 @@ import { CODE_ROLES, isCodeRole } from "#agents/roles";
 import { blockOf } from "#work/blocks";
 import { SENSITIVE_NAMES } from "#core/untrusted-text";
 import { memoryReadPriority } from "#knowledge/memory";
+import { acceptanceExitCode, captureVisualEvidence } from "#execution/visual-evidence";
 
 /**
  * Ciclo developer -> auditor -> debugger sobre una unit de código.
@@ -597,17 +598,22 @@ export async function tryAcceptance({ project = ".", id, agentId, claimId, deleg
   const document = await loadRun(root, id);
   assertState(document, "DEVELOPING", "tryAcceptance");
   const command = await runAcceptanceCommand({ root, workItemId: id, unit: document.unit, runCommand, claimId, owner: agentId });
+  const exitCode = acceptanceExitCode(command);
+  const evidenceReason = command.visual_evidence?.reason;
+  const stderr = [command.stderr, evidenceReason].filter(Boolean).join("\n");
   const signature = await deliverySignature(root, document);
   await mutateRun(root, id, async ({ document: current }) => {
     // Si la ronda avanzó mientras corría, la ejecución ya no es de la ronda abierta.
     if (current.state !== "DEVELOPING" || current.round !== document.round) return current;
-    current.acceptance_try = { round: document.round, agent_id: agentId, command: redactSecrets(String(command.command ?? "")), exit_code: command.exit_code,
-      stdout: clip(redactSecrets(command.stdout ?? "")), stderr: clip(redactSecrets(command.stderr ?? "")), ran_at: new Date().toISOString(),
+    current.acceptance_try = { round: document.round, agent_id: agentId, command: redactSecrets(String(command.command ?? "")), exit_code: exitCode,
+      stdout: clip(redactSecrets(command.stdout ?? "")), stderr: clip(redactSecrets(stderr)), ran_at: new Date().toISOString(),
+      ...(command.visual_evidence ? { process_exit_code: command.exit_code, visual_evidence: command.visual_evidence } : {}),
       candidate_sha256: signature };
     return current;
   });
-  return { schema_version: "2.0.0", work_item_id: id, round: document.round, command: command.command, exit_code: command.exit_code,
-    output_tail: tailOf(command.stderr) || tailOf(command.stdout) || null, duration_ms: command.duration_ms ?? null,
+  return { schema_version: "2.0.0", work_item_id: id, round: document.round, command: command.command, exit_code: exitCode,
+    ...(command.visual_evidence ? { process_exit_code: command.exit_code, visual_evidence: command.visual_evidence } : {}),
+    output_tail: tailOf(stderr) || tailOf(command.stdout) || null, duration_ms: command.duration_ms ?? null,
     dependency_drift: command.dependency_drift ?? [],
     note: "no registra la ronda ni certifica: la auditoría vuelve a ejecutar la aceptación. Si entregas sin cambiar nada más, "
       + "esta ejecución entra en tu entrega como prueba verificada por Nilo. Sin árbol aislado no se compara el fallo con la base" };
@@ -627,6 +633,7 @@ function verifiedTry(document, candidate) {
   const attempt = document.acceptance_try;
   if (!attempt || attempt.round !== document.round || attempt.candidate_sha256 !== sha256(candidate)) return null;
   return { command: attempt.command, exit_code: attempt.exit_code, stdout: attempt.stdout, stderr: attempt.stderr,
+    ...(attempt.visual_evidence ? { process_exit_code: attempt.process_exit_code, visual_evidence: attempt.visual_evidence } : {}),
     result_status: attempt.exit_code === 0 ? "PASS" : "FAIL", source: "code:run:try", verified_by_harness: true, ran_at: attempt.ran_at };
 }
 
@@ -809,6 +816,7 @@ function renderPrompt(document, context) {
     "## Aceptación",
     ...unit.acceptance.checks.map((check) => `- ${check}`),
     `- Comando de aceptación: ${unit.acceptance.test_command}`,
+    ...(unit.acceptance.visual_evidence ? [`- Evidencia visual del comando: ${unit.acceptance.visual_evidence} (capturas, consola y peticiones fallidas para el auditor)`] : []),
     // #78: lo que vería la auditoría, antes de entregar.
     `- Antes de entregar, córrelo como lo correrá la auditoría: nilo code:run:try --id ${unit.id} --agent-id ID --claim-id UUID --delegation-id UUID`,
     // El bloque se audita entero y se commitea cuando pasa (8.1.0, #84; U1, 9.0.0).
@@ -1432,8 +1440,14 @@ export function failedCommandDrift(commands) {
   return [...new Map(drift.map((entry) => [`${entry.directory}:${entry.lockfile}`, entry])).values()];
 }
 
-function runAcceptanceCommand({ unit, ...options }) {
-  return runUnitCommand({ ...options, command: unit.acceptance.test_command });
+async function runAcceptanceCommand({ unit, ...options }) {
+  const command = await runUnitCommand({ ...options, command: unit.acceptance.test_command });
+  // La evidencia visual corresponde al candidato; una comparación con la base
+  // sigue midiendo su comando sin exigir capturas de un diseño anterior.
+  if (options.against === "base") return command;
+  const { item } = await getWorkItem(options.root, options.workItemId);
+  const visual = await captureVisualEvidence(options.root, item, unit, { tree: options.tree });
+  return visual ? { ...command, visual_evidence: visual } : command;
 }
 
 /** Escribe `bytes` en `target`, o lo quita si son null (el archivo no existía). */
@@ -1760,6 +1774,13 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
     commands = await accept();
     failures = [...baseFailures(), ...checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => rest)];
     if (commands[0].exit_code !== 0 && !preexisting() && !failures.some((entry) => !entry.check.includes("REFACTOR-BASE-RED"))) failures.push(commandFailure(commands[0], unit));
+  }
+  const visual = commands[0]?.visual_evidence;
+  if (visual?.status === "MISSING") {
+    failures.push({ check: "evidencia visual de la aceptación", expected: "capturas, consola y peticiones fallidas disponibles para el auditor",
+      observed: visual.reason, evidence: `acceptance.visual_evidence: ${visual.directory ?? "sin declarar"}`,
+      constraint: "una unit visual:true de riesgo high, critical o l5 entrega evidencia visual",
+      recommendation: "configura la herramienta de pruebas del proyecto para dejar su evidencia en acceptance.visual_evidence y vuelve a correr la aceptación" });
   }
   // Un hallazgo directo abierto reprueba la entrega hasta que el auditor lo
   // verifica corregido en esta auditoría (U3, 9.0.0): el PASS lo resuelve.

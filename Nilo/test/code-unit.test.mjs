@@ -34,6 +34,16 @@ test("una unit valida se acepta y se normaliza", () => {
   assert.deepEqual(barras.unit.scope.write_paths, ["src/parser.mjs"]);
 });
 
+test("VI1: visual_evidence es un directorio concreto dentro del proyecto y se conserva al normalizar", () => {
+  const unit = valida();
+  unit.acceptance.visual_evidence = "artifacts\\visual";
+  assert.equal(validateCodeUnit(unit).acceptance.visual_evidence, "artifacts/visual");
+  for (const directory of ["", null, 3, "../fuera", "/tmp/fuera", "C:\\tmp\\fuera", ".", "artifacts/**"]) {
+    assert.throws(() => validateCodeUnit({ ...unit, acceptance: { ...unit.acceptance, visual_evidence: directory } }),
+      /acceptance.visual_evidence/, String(directory));
+  }
+});
+
 test("los errores de una unit incompleta se acumulan, no se cortan en el primero", () => {
   const unit = valida();
   delete unit.title;

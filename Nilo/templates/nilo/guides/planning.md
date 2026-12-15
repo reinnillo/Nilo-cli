@@ -67,6 +67,13 @@ El auditor sigue juzgando si la clasificación corresponde al cambio real.
 invariants[], edge_cases[] }`, `implementation_guidance { required[], forbidden[], references[] }` y
 `acceptance { checks[], test_command }`. `test_command` prueba sólo lo que la unit cambia.
 
+Con `visual: true` y riesgo `high`, `critical` o `l5`, declara además
+`code_unit.acceptance.visual_evidence`, p. ej. `"artifacts/visual"`: el comando del proyecto deja ahí capturas,
+consola y peticiones fallidas. La aceptación falla si falta el directorio o no contiene archivos. Nilo conserva
+la evidencia y el auditor recibe sus rutas con ámbito de lectura `visual`; juzga lo que muestran contra los
+criterios. Nilo no añade un navegador al proyecto. Sin herramienta capaz de producirla, el plan debe resolver
+esa carencia antes de cerrar el trabajo visual de riesgo alto; no bajes el riesgo para evitarla.
+
 `execution_profile`: `deterministic`, `ambiguity` (low|medium|high), `architecture_dependency` y `justification`.
 Corrige errores y `warnings` de `code:unit:validate` antes de delegar.
 

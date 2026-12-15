@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, rm, stat, symlink } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, rm, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { exists } from "#core/paths";
@@ -33,6 +33,31 @@ async function blockChanges(root, units) {
 }
 
 /**
+ * La evidencia visual es salida de la aceptación, no entorno instalado. Si su
+ * carpeta ignorada se enlazara, dos árboles escribirían en las mismas capturas.
+ * Cuando comparte un padre ignorado con insumos de build se desciende sólo por
+ * ese padre: el resto del entorno conserva sus enlaces, como antes.
+ */
+async function placeEnvironment(root, tree, entry, outputs, links) {
+  const file = entry.replaceAll("\\", "/").replace(/\/+$/, "");
+  if (outputs.some((output) => file === output || file.startsWith(`${output}/`))) return;
+  const source = join(root, file);
+  const target = join(tree, file);
+  if (outputs.some((output) => output.startsWith(`${file}/`)) && (await stat(source)).isDirectory()) {
+    await mkdir(target, { recursive: true });
+    for (const name of (await readdir(source)).sort()) await placeEnvironment(root, tree, `${file}/${name}`, outputs, links);
+    return;
+  }
+  if (await exists(target)) return;
+  await mkdir(dirname(target), { recursive: true });
+  if ((await stat(source)).isDirectory()) {
+    // `junction` en Windows no pide privilegios; en el resto se ignora el tipo.
+    await symlink(source, target, "junction");
+    links.push(target);
+  } else await copyFile(source, target);
+}
+
+/**
  * Monta el árbol de `block` con sus `units` (`[{ unit, run }]`). Devuelve su
  * ruta y `release`, que quita primero cada enlace (nunca lo enlazado) y después
  * el árbol.
@@ -62,16 +87,9 @@ export async function mountBlockTree(root, { block, units }) {
         await copyFile(source, target);
       } else await rm(target, { force: true });
     }
+    const outputs = units.map(({ run }) => run?.unit?.acceptance?.visual_evidence).filter(Boolean);
     for (const entry of scm.environmentPaths().filter((file) => file.split("/")[0] !== HARNESS_STATE)) {
-      const target = join(path, entry);
-      if (await exists(target)) continue;
-      await mkdir(dirname(target), { recursive: true });
-      const source = join(root, entry);
-      if ((await stat(source)).isDirectory()) {
-        // `junction` en Windows no pide privilegios; en el resto se ignora y es un enlace simbólico.
-        await symlink(source, target, "junction");
-        links.push(target);
-      } else await copyFile(source, target);
+      await placeEnvironment(root, path, entry, outputs, links);
     }
     return { path, changes: own, release };
   } catch (error) {

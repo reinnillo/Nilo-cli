@@ -1,7 +1,8 @@
 import { resolveProject } from "#core/paths";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { readInitiativeTree, locateUnitInTree, treeBlocks } from "#work/unit-placement";
-import { developerBrief, readCodeRun } from "#execution/code-run";
+import { auditTarget, developerBrief, readCodeRun } from "#execution/code-run";
+import { needsVisualEvidence } from "#execution/visual-evidence";
 import { listFindings } from "#governance/findings";
 import { pathMatchesPattern } from "#execution/code-unit";
 import { latestProbe } from "#knowledge/probes";
@@ -22,7 +23,8 @@ import { contractBrief, listArchitectureContracts } from "#quality/architecture"
  * y cómo pedirlo. El índice de memoria llega al iniciar el agente, no se repite.
  *
  * Un brief nombra rutas y rangos de línea; nunca lleva contenido de ficheros.
- * Toda ruta que cita está dentro de lo que la unit deja leer o escribir.
+ * Las rutas de código están dentro de lo que la unit deja leer o escribir;
+ * la evidencia generada se cita aparte con ámbito de lectura `visual`.
  */
 
 export { BRIEF_ROLES };
@@ -99,6 +101,16 @@ async function auditorSections(root, item, run, scope) {
     direct_tests: (round?.developer?.response?.direct_tests ?? []).map((entry) => ({ command: entry.command, exit_code: entry.exit_code,
       verified: entry.verified_by_harness === true, ...(entry.verified_by_harness ? { source: entry.source } : {}) })),
   };
+  if (needsVisualEvidence(item)) {
+    const target = auditTarget(run);
+    const delivery = target.kind === "debug" ? target.entry : target.entry?.developer;
+    const tried = delivery?.response?.direct_tests?.find((entry) => entry.verified_by_harness && entry.source === "code:run:try");
+    const evidence = target.entry?.audit?.commands?.[0]?.visual_evidence ?? tried?.visual_evidence;
+    // Ámbito de lectura propio: la evidencia generada puede estar fuera del
+    // read/write-set del código. No se recorta ni concede permiso de escritura.
+    sections.visual_evidence = { scope: "visual", status: "MISSING", directory: run.unit.acceptance.visual_evidence ?? null, paths: [],
+      ...evidence, checks: run.unit.acceptance.checks };
+  }
   // Cada DIRECT-CANDIDATE abierto se verifica en la auditoría con un check que lo nombra (U3, 9.0.0).
   const open = (await listFindings(root, item.id)).map(({ finding }) => finding)
     .filter((finding) => finding?.body?.classification === "DIRECT-CANDIDATE" && finding.lifecycle?.status === "OPEN");
