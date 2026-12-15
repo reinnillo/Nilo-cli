@@ -75,6 +75,10 @@ En `high`, `critical` y `l5` las tres que no son `template` rechazan el registro
 el `execution_profile`: `acceptance_isolated` (por qué su aceptación no lee lo de las demás) o `independent_of`
 (`[{ unit, reason }]`). En `low` y `medium` avisan.
 
+Un plan con alguna unit de riesgo `high`, `critical` o `l5`, o con más de 8 units abiertas
+(`agent_runtime.plan_audit.min_units`), lo revisa un auditor antes de lanzar nada: `next` pide
+`delegation:add --plan INITIATIVE --role auditor`. Tras un FAIL, corrige las units con sus hallazgos y pide otra.
+
 ### Reorganizar en vez de acumular
 
 - `code_unit.intent` es `"change"` (por defecto) o `"refactor"`: una reorganización que conserva el

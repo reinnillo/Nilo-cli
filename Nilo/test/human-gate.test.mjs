@@ -13,6 +13,7 @@ import { nextAction } from "#work/next";
 import { executableStep } from "#agents/relay";
 import { claimWorkItem } from "#work/claims";
 import { fileURLToPath } from "node:url";
+import { auditarPlan } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem, declareHumanGateAsPlanner } from "./support/planning.mjs";
 
 const INITIATIVE = "fixture";
@@ -285,6 +286,8 @@ test("una pregunta de cierre deja trabajar una unit auditada y sólo retiene el 
   await addAuthorizedWorkItem({ project: data.root, id: "UNIT-INFORME", goal: "Informe auditado de la initiative", risk: "high",
     readSet: ["src/informe/**"], writeSet: ["src/informe/**"], acceptance: ["ok"], tests: ["node --version"] });
   await addQuestions(data.root, INITIATIVE, [pagos({ affects: ["UNIT-PAGOS", "UNIT-INFORME"], needed_before: "close" })], PLANNER);
+  // Con una unit high la initiative espera la auditoría de su plan (AU1, 1.5.0); aquí se prueba el gate, con el plan auditado.
+  await auditarPlan(data.root, INITIATIVE);
   const holds = async (id) => unitHolds(await readHumanGate(data.root, INITIATIVE), id, gatePhase((await getWorkItem(data.root, id)).item))
     .map((question) => question.id);
   assert.deepEqual(await holds("UNIT-PAGOS"), ["Q-001"], "sin auditoría, su entrega la lleva a DONE: no se trabaja");

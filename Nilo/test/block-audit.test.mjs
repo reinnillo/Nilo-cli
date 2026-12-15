@@ -18,7 +18,7 @@ import { auditBlock, diagnoseBlock, blockCheckTemplate } from "#execution/block-
 import { blockAuditState } from "#work/block-state";
 import { auditCategories, auditValidationPlan } from "#quality/audit-validations";
 import { createFinding, listFindings, resolveFinding, verifyFindings } from "#governance/findings";
-import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, delegar, ejecuta, gitIn } from "./support/code-cycle.mjs";
+import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, auditarPlan, delegar, ejecuta, gitIn } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem, planningSession } from "./support/planning.mjs";
 import { createBaseSnapshot } from "#core/snapshot";
 import { scmFor } from "#core/scm";
@@ -503,6 +503,8 @@ function conductor(root, units, session, { fallan = [] } = {}) {
 test("next conduce un bloque de principio a fin: lo entregado espera a la culpable, un auditor audita el bloque y las tres cierran", async (t) => {
   const { root, units } = await bloque(t, "next-bloque", { risk: "high" });
   const [, b] = units;
+  // De riesgo alto, su plan lo audita antes un auditor (AU1, 1.5.0); aquí se prueba el bloque, con el plan auditado.
+  await auditarPlan(root, units[0].split("/")[0]);
   const session = await startAgentSession({ project: root, provider: "claude", workItemId: units[0] });
   const ejecutar = conductor(root, units, session, { fallan: [b] });
   const pasos = [];

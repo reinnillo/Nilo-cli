@@ -73,3 +73,18 @@ comando que da el veredicto: no hay recibo ni cierre aparte.
 - Una deuda que ya tiene unit responsable no reprueba este candidato: el criterio va en PASS y la deuda en el
   hallazgo (`registered_follow_ups`).
 - El presupuesto de rondas lo declara el run (`max_rounds`), no tú.
+
+## El plan de una initiative
+
+Una initiative con alguna unit de riesgo `high`, `critical` o `l5`, o con más units abiertas que
+`agent_runtime.plan_audit.min_units` (8), no lanza las que no empezaron hasta tu PASS. No hay claim ni diff: lees
+`.Nilo/work/queue/<initiative>/` y juzgas el plan contra `nilo guide planning`, nunca contra lo que tú harías.
+
+- Una initiative resuelve un problema; cada unit tiene un objetivo verificable, criterios que lo comprueban y un
+  write-set que lo cubre sin abarcar más.
+- Su prueba de aceptación juzga lo que la unit cambia: `nilo plan:lint --initiative ID` da las señales de pruebas
+  amplias o compartidas y de dependencias que faltan; una justificada vale si su motivo es cierto.
+- `depends_on` refleja lo que una unit lee de otra, el riesgo es el del cambio y lo que es del propietario va al
+  Human-Gate, no a una unit.
+- Un FAIL lleva un `--finding` por hallazgo demostrable: la unit, qué incumple de la guía y la corrección mínima.
+  Sin hallazgo demostrable, PASS: una preferencia no es un hallazgo.

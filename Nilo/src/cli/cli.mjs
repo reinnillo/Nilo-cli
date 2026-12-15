@@ -56,6 +56,7 @@ import { writeExplorationReport } from "#knowledge/exploration-report";
 import { annotateExplorationFinding, listExplorationFindings, readExplorationFinding, recordExplorationFinding } from "#knowledge/findings-ledger";
 import { pauseStreams, resumeStream } from "#work/stream-pause";
 import { archiveDoneWork, assignStream, listStreams, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, setInitiativePriority, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
+import { recordPlanAudit } from "#work/plan-audit";
 import { lintPlan } from "#work/plan-lint";
 import { inspectEnvironment } from "#install/environment";
 import { bindClaim, claimBlock, claimHook, claimWorkItem, listClaims, releaseAgentClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
@@ -607,6 +608,12 @@ Uso:
   nilo work:plan:write --plan FILE --session-id ID [--project PATH]
     FILE es un manifiesto work-plan 2.0.0 completo, con initiatives[] y el árbol inline; Nilo escribe initiative.json y deja work-plan.json 3.0.0 con IDs.
     plan_lint trae la revisión del plan de las initiatives escritas, como nilo plan:lint.
+  nilo plan:audit --initiative ID --agent-id ID --delegation-id UUID --verdict PASS|FAIL [--finding TEXTO]... [--project PATH]
+    El veredicto del auditor del plan (AU1): lo deja el auditor delegado con delegation:add --plan ID --role auditor, y
+    cierra su delegación. Una initiative con alguna unit de riesgo high, critical o l5, o con más de
+    agent_runtime.plan_audit.min_units units abiertas (8), no lanza las que no empezaron hasta un PASS; un FAIL lleva un
+    --finding por hallazgo y next pide al orchestrator corregir el plan y otra auditoría. Una unit de riesgo alto que no
+    estaba en lo auditado deja el PASS sin valor.
   nilo plan:lint [--initiative ID] [--project PATH]
     La revisión del plan, sin escribir: por unit de código abierta, acceptance-broad (su aceptación corre desde la
     raíz sin nombrar el paquete de su write-set), acceptance-collision (otra unit no ordenada se juzga con el mismo
@@ -715,7 +722,7 @@ Uso:
   nilo session:capability --session-id ID --state reported_available|unavailable [--runtime collaboration|claude-code] [--evidence TEXT] [--project PATH]
     Registra lo que el llamador comprobó sobre la herramienta y las instrucciones vigentes; no es una detección automática del host.
   nilo session:list [--project PATH]
-  nilo delegation:add --session-id ID (--id WORK|--block INITIATIVE/B-000) --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
+  nilo delegation:add --session-id ID (--id WORK|--block INITIATIVE/B-000|--plan INITIATIVE) --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
     [--model ID] [--compact-memory]
     Con --compact-memory (o profile:set --launch-memory compact) el launch_prompt lleva sólo las líneas de la memoria
     que citan su write-set y lo que la memoria sabe del encargo, y nombra lo omitido (memory_delivery.omitted), que el
@@ -1157,6 +1164,7 @@ function parseArgs(args) {
     else if (arg === "--param") options.params.push(args[++index]);
     else if (arg === "--request") options.request = args[++index];
     else if (arg === "--finding") (options.findings ??= []).push(args[++index]);
+    else if (arg === "--verdict") options.verdict = args[++index];
     else if (arg === "--delegation-id") options.delegationId = args[++index];
     else if (arg === "--initiative") options.initiativeId = args[++index];
     else if (arg === "--stream") options.stream = args[++index];
@@ -2015,6 +2023,11 @@ export async function runCli(args) {
     return;
   }
 
+  if (command === "plan:audit") {
+    printJson(await recordPlanAudit({ project: options.project, initiative: options.initiativeId, agentId: options.agentId, delegationId: options.delegationId,
+      verdict: options.verdict, findings: options.findings ?? [] }));
+    return;
+  }
   if (command === "plan:lint") {
     printJson(await lintPlan({ project: options.project, initiatives: options.initiativeId ? [options.initiativeId] : null }));
     return;

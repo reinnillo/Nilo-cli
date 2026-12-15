@@ -182,6 +182,12 @@
             }
           }
         },
+        "plan_audit": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "La auditoría del plan (AU1, 1.5.0): una initiative con más de min_units units abiertas (8 por defecto), o con alguna de riesgo high, critical o l5, no lanza sus units hasta que un auditor deja PASS con nilo plan:audit.",
+          "properties": { "min_units": { "type": "integer", "minimum": 1 } }
+        },
         "budget": {
           "type": "object",
           "description": "Presupuesto de consumo del automático por proveedor (CO2, 1.5.0): tokens_per_window, los tokens que puede gastar en una ventana deslizante de window_hours (5 por defecto); al llegar a stop_at_pct (70) no lanza más hasta que lo antiguo sale de la ventana. Sin presupuesto no se corta nada. Es de Nilo, no de la cuenta: lo que se gasta fuera de Nilo no cuenta.",

@@ -18,6 +18,7 @@ import { fieldClass } from "#work/unit-fields";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { CONTRACT_AMEND_EVENT, ESCALATE_PLANNER_EVENT, readCodeRun } from "#execution/code-run";
 import { openBlockFollowUps, preexistingCitations } from "#work/block-follow-ups";
+import { planAuditGate } from "#work/plan-audit";
 import { admission, admissionCapacity, preparationLive } from "#agents/admission";
 import { decidesContract, decisionRecorded } from "#execution/failure-taxonomy";
 import { listFindings } from "#governance/findings";
@@ -955,6 +956,28 @@ function launchStep(step, unitId, launch) {
     why: `${step.why}; con ella, el resto del lote: cada una con su prepare y su command de launch.units, todas a la vez` };
 }
 
+/**
+ * El paso de la auditoría del plan de `initiative` (AU1, 1.5.0): delegar un
+ * auditor con ámbito `plan`, esperarlo si ya lo tiene, o, tras un FAIL, corregir
+ * el plan con sus hallazgos y pedir otra.
+ */
+function planAuditStep(agents, orchestrator, initiative, gate) {
+  const open = latestDelegation(agents.delegations, (entry) => entry.plan === initiative && ["PREPARED", "DISPATCHED"].includes(entry.status));
+  if (open) {
+    return { do: `Esperar la auditoría del plan de ${initiative}`, wait: true,
+      actor: { role: "auditor", agent_id: open.agent_id, delegation_id: open.delegation_id },
+      why: `su auditor deja el veredicto con nilo plan:audit; hasta un PASS no se lanza ninguna unit de ${initiative} que no haya empezado` };
+  }
+  const command = `nilo delegation:add --session-id ${orchestrator?.session_id ?? "SESSION"} --plan ${initiative} --role auditor --agent-id auditor-plan-${initiative} `
+    + `--objective "Auditar el plan de ${initiative} contra la guía de planificación antes de lanzar sus units"`;
+  if (gate.state === "failed") {
+    return { do: `Corregir el plan de ${initiative} con los hallazgos de su auditoría y pedir otra`, command, findings: gate.findings,
+      why: `su auditor dejó FAIL: corrige las units con work:update o work:add (nilo guide planning) y vuelve a delegar la auditoría; hasta un PASS no se lanza ninguna` };
+  }
+  return { do: `Delegar la auditoría del plan de ${initiative} antes de lanzar sus units`, command,
+    why: `${gate.reasons.join("; ")}: un auditor distinto de quien lo planificó revisa el plan contra la guía${gate.state === "stale" ? " (el PASS anterior no cubre una unit de riesgo alto nueva)" : ""}` };
+}
+
 /** Quién tiene el bloque: el claim vivo de su auditor o su debugger o, sin él, su delegación abierta. */
 function blockHolder(claims, delegations, ref) {
   const claim = claims.find((entry) => entry.block === ref && Date.parse(entry.expires_at) > Date.now());
@@ -1186,6 +1209,10 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   }
   const consentHolds = new Map([...external].filter(([, need]) => need.state === "consent").map(([id, need]) => [id, need.questions]));
   const holds = await humanGateHolds(root, startable, initiativeOf, consentHolds);
+  // La auditoría del plan (AU1, 1.5.0): una initiative grande o de riesgo alto sin PASS no lanza lo que no empezó.
+  const planGate = await planAuditGate(root, open, initiativeOf);
+  const planHeld = new Set(startable.filter((item) => planGate.has(initiativeOf.get(item.id)) && item.status === "READY"
+    && !claims.some((claim) => claim.work_item_id === item.id)).map((item) => item.id));
   if (scope) {
     // La primera de la lista con algo ejecutable (WK1, 1.5.0): una unit que puede empezar y que el gate no retiene.
     // Mirar las abiertas no basta: las de una fase posterior o que esperan dependencias no pueden empezar, y la
@@ -1196,7 +1223,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   }
   // Una unit de código entregada mientras una hermana de su bloque trabaja la espera (8.1.0; U1, 9.0.0).
   const blocks = await blockAuditHolds(root, startable, initiativeOf);
-  const workable = startable.filter((item) => !holds.has(item.id) && !blocks.holds.has(item.id) && !EXTERNAL_WAITING.has(external.get(item.id)?.state));
+  const workable = startable.filter((item) => !holds.has(item.id) && !planHeld.has(item.id) && !blocks.holds.has(item.id) && !EXTERNAL_WAITING.has(external.get(item.id)?.state));
   // Las reclamadas primero, después las que no están bloqueadas y al final las bloqueadas, cada grupo en orden del árbol.
   const claimed = (item) => claims.some((claim) => claim.work_item_id === item.id);
   const ordered = (pool) => [...pool.filter(claimed), ...pool.filter((item) => !claimed(item) && item.status !== "BLOCKED"),
@@ -1251,7 +1278,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   // El lote es de la initiative de la primera candidata (L4): la del foco si lo hay.
   const head = candidates[0] ?? startable.find(inFocus) ?? startable[0] ?? null;
   const launch = head ? await launchPayload(root, { initiative: initiativeOf.get(head.id) ?? (await getWorkItem(root, head.id)).initiative_id,
-    items, order, initiativeOf, claims, holds, phases, outside: outsideWrites, external, agents, capacity, reservations: await reservations(),
+    items, order, initiativeOf, claims, holds, planHeld, phases, outside: outsideWrites, external, agents, capacity, reservations: await reservations(),
     unattended }) : null;
   // El paso del orchestrator (S1, 9.0.0): el primero sin `actor` de las candidatas.
   // Lo que el lote deja esperando no da paso (su claim fallaría), y lo que está
@@ -1269,6 +1296,13 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   }
   const fallback = candidates.find((entry) => waiting.has(entry.id)) ?? head;
   chosen ??= delegated ?? (fallback ? await plan(fallback) : null);
+  // El plan se audita antes que nada de su initiative: la del foco aunque haya trabajo fuera, y sin trabajo, la primera (AU1, 1.5.0).
+  // Lo que se eligió de reserva (`head`) puede ser una unit que espera la auditoría: no es trabajo hasta el PASS.
+  if (chosen && planHeld.has(chosen.item.id)) chosen = null;
+  const gated = [...new Set(startable.filter((item) => planHeld.has(item.id)).map((item) => initiativeOf.get(item.id)))];
+  const focusGated = gated.find((initiative) => initiative === focus?.initiative_id);
+  const auditing = focusGated && (!chosen || !inFocus(chosen.item)) ? focusGated : !chosen ? gated[0] ?? null : null;
+  if (auditing) chosen = null;
 
   let active = null;
   let step = null;
@@ -1291,6 +1325,8 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
       code_run: run ? { state: run.state, round: run.round, max_rounds: run.max_rounds, ...routingBrief(run, target) } : null };
     if (chosen.unknown) blockers.push(chosen.unknown.blocker);
     step = launchStep(chosen.step, target.id, launch);
+  } else if (auditing) {
+    step = planAuditStep(agents, orchestrator, auditing, planGate.get(auditing));
   } else if (scope) {
     const waitingOwner = holds.size > 0;
     step = { do: "Esperar trabajo autorizado", wait: true, ...(waitingOwner ? { owner_decision: true } : {}),
@@ -1323,7 +1359,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     step = firstUnitStep(agents.sessions);
     if (!exploration.open && !exploration.report.exists) step = { ...step, alternatives: [...(step.alternatives ?? []), exploreStep(agents.sessions).command] };
   }
-  const idle = !chosen && !blockedDependencies.size && !waitingParts.size && !outsideWrites.size && !restructure.length && !(paused.size && !open.length);
+  const idle = !chosen && !auditing && !blockedDependencies.size && !waitingParts.size && !outsideWrites.size && !restructure.length && !(paused.size && !open.length);
 
   // Lo aprobado y commiteado se despliega antes de seguir (F3, 15.0.0): es un paso
   // del orchestrator, corto, y lo que espera la autorización o falló es un bloqueo.
@@ -1372,6 +1408,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     ...(notesImport ? { notes_import: notesImport } : {}),
     ...(streamNotice ? { stream_grouping: { message: "Propón cómo agrupar las initiatives anteriores por pedido y pide confirmación al propietario antes de usar stream:assign.", command: "nilo stream:list" } } : {}),
     open_units: open.length, blocked_dependencies: Object.fromEntries(blockedDependencies),
+    ...(planGate.size ? { plan_audit: [...planGate].map(([initiative, gate]) => ({ initiative, ...gate })) } : {}),
     ...(waitingParts.size ? { shared_parts: sharedParts(waitingParts) } : {}),
     ...await inFlight(root, open, { claims, agents, initiativeOf, blockStates: blocks.blockOfUnit }),
     ...(await unownedChanges(root, { repositories, reservations }) ?? {}),

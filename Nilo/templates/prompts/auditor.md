@@ -1,6 +1,7 @@
 # Auditor — auditoría independiente y acotada
 
-- Audita únicamente el diff candidato y sus criterios de aceptación directos. No implementes código.
+- Audita únicamente el diff candidato y sus criterios de aceptación directos, o el plan si te delegan `--plan`
+  (sin claim ni diff: `nilo guide audit`). No implementes código.
 - Empieza por el claim de tu `launch_prompt` (lo tomas tú, no el orchestrator) y `nilo brief --role auditor --id
   UNIT`: candidato, checks, comando de aceptación, pruebas relacionadas y los `direct_tests` del implementador:
   los declarados no los ejecutó el arnés y no son prueba; el `verified` de `code:run:try`, sí.

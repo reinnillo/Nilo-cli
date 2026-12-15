@@ -11,6 +11,7 @@ import { getWorkItem } from "#work/work-items";
 import { DEFAULT_MAX_ROUNDS, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { recordRoleOutcome } from "#work/history";
 import { recordDecision } from "#work/role-decision";
+import { recordPlanAudit } from "#work/plan-audit";
 import { addAuthorizedWorkItem, planningSession } from "./planning.mjs";
 import { declareSubagentCapability } from "#agents/agents";
 
@@ -86,14 +87,24 @@ export async function claimVivo(root, unit = UNIT) {
 }
 
 /** Una delegación DISPATCHED de la unit o, con `block`, del bloque entero y sus units. */
-export async function delegar(root, agentId, role, unit = UNIT, { block = null, units = [] } = {}) {
+export async function delegar(root, agentId, role, unit = UNIT, { block = null, units = [], plan = null } = {}) {
   const delegationId = `delegacion-${role}-${agentId}-${Date.now()}`;
   const directory = join(harnessPaths(root).runtime, "agents", "delegations");
   await mkdir(directory, { recursive: true });
   await writeFile(join(directory, `${delegationId}.json`), JSON.stringify({
-    delegation_id: delegationId, ...(block ? { block, work_item_ids: units } : { work_item_id: unit }), agent_id: agentId, from_role: "orchestrator", to_role: role,
+    delegation_id: delegationId, ...(plan ? { plan, work_item_id: null } : block ? { block, work_item_ids: units } : { work_item_id: unit }), agent_id: agentId, from_role: "orchestrator", to_role: role,
     status: "DISPATCHED", dispatched_at: new Date().toISOString() }), "utf8");
   return delegationId;
+}
+
+/**
+ * El auditor del plan de una initiative (AU1, 1.5.0): su delegación con `--plan`
+ * y su veredicto, PASS salvo que se diga otro. Lo que un auditor aporta: leer el
+ * plan y juzgarlo.
+ */
+export async function auditarPlan(root, initiative = "fixture", { agentId = `auditor-plan-${initiative}`, verdict = "PASS", findings = [] } = {}) {
+  const delegationId = await delegar(root, agentId, "auditor", null, { plan: initiative });
+  return recordPlanAudit({ project: root, initiative, agentId, delegationId, verdict, findings });
 }
 
 /** El auditor del bloque de la unit lo toma entero, con su delegación, y lo juzga con los mismos checks en cada unit (U1, 9.0.0). */
@@ -157,6 +168,8 @@ export async function ejecutar(root, command) {
     const role = flags.role === "ROLE" ? "developer" : flags.role;
     return claimWorkItem({ project: root, id: flags.id, owner: owner(flags.owner, role), role, ttlSeconds: 900 });
   }
+  // El auditor del plan lo lee y deja su veredicto (AU1, 1.5.0): el conductor pone el PASS.
+  if (name === "delegation:add" && typeof flags.plan === "string") return auditarPlan(root, flags.plan, { agentId: owner(flags["agent-id"], "auditor") });
   // El claim de un rol delegado lo toma su subagente (#61): next delega primero.
   if (name === "delegation:add" && typeof flags.block === "string") {
     const units = (await listClaims(root)).filter((entry) => entry.block === flags.block).map((entry) => entry.work_item_id);
