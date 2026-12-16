@@ -286,7 +286,9 @@ si sus familias difieren, `next` y `roles:doctor` muestran el aviso `model_warni
 Cada `delegation:add` devuelve `launch`, la llamada exacta: en Claude,
 `Agent` con el tipo nativo `nilo-<rol>`, cuyo frontmatter (que `init` y
 `upgrade` instalan) fija modelo y esfuerzo; en Codex, la superficie de
-colaboración recibe `task_name` y `message` y hereda el modelo de la sesión.
+colaboración recibe `task_name`, `message` y `fork_turns: "none"` —el
+subagente nace sin la conversación de la sesión, porque su encargo es
+autosuficiente (RD6, 1.6.0)— y hereda el modelo de la sesión.
 Desde 22.4.1 lo que registra la delegación se contrasta con el `nilo-<rol>.md`
 instalado, no con la matriz (`launchSettings`): sobre un perfil generado, el
 lanzamiento pasa `model` y `effort` cuando difieren de su frontmatter; un perfil

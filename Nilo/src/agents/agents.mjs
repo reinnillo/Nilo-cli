@@ -63,13 +63,16 @@ export const LAUNCH_SURFACES = Object.freeze({
  * contrastados con una versión del host, como `HOST_EVENTS` (L2, 22.4.1). Lo
  * que no está aquí no se pasa: un esfuerzo que el host no admite al lanzar no
  * se registra como aplicado. La colaboración de Codex hereda modelo y esfuerzo
- * del padre, así que no se le pasa ninguno.
+ * del padre, así que no se le pasa ninguno. `fixed` son los argumentos que toda
+ * llamada lleva con el mismo valor: el subagente de Codex nace sin la
+ * conversación de la sesión que lo lanza (`fork_turns: "none"`, RD6, 1.6.0),
+ * porque su encargo es autosuficiente; sin él, Codex la copia entera.
  */
 export const HOST_LAUNCH = Object.freeze({
   "claude-code": Object.freeze({ verified: "2.1.330", source: "esquema de la herramienta Agent de Claude Code 2.1.330",
     arguments: Object.freeze(["subagent_type", "prompt", "description", "model", "effort"]) }),
-  collaboration: Object.freeze({ verified: null, source: "contrato de collaboration.spawn_agent observado (C2, 21.0.0)",
-    arguments: Object.freeze(["task_name", "message"]) }),
+  collaboration: Object.freeze({ verified: "0.159.0", source: "esquema de spawn_agent (multi_agents_v2) de Codex 0.159.0",
+    arguments: Object.freeze(["task_name", "message", "fork_turns"]), fixed: Object.freeze({ fork_turns: "none" }) }),
 });
 
 /**
@@ -332,7 +335,7 @@ export function launchSettings(profile, { installed, expected = providerRoleProf
  * argumento obligatorio: nunca una llamada parcial. En Claude Code es el tipo
  * nativo del rol (M3), cuyo frontmatter fija modelo y esfuerzo, con su prompt y
  * descripción, y lo que `launchSettings` diga que hay que sustituir. En la
- * colaboración de Codex son nombre y mensaje: el modelo se hereda. Hasta 20.x Codex recibía `spawn_agent` con sólo modelo y esfuerzo.
+ * colaboración de Codex son nombre y mensaje, sin la conversación del padre (RD6): el modelo se hereda. Hasta 20.x Codex recibía `spawn_agent` con sólo modelo y esfuerzo.
  */
 export function delegationLaunch(profile, options = {}) {
   const surface = LAUNCH_SURFACES[profile.surface];
@@ -342,7 +345,7 @@ export function delegationLaunch(profile, options = {}) {
       ...launchSettings(profile, options).overrides } };
   }
   if (profile.surface === "collaboration" && profile.taskName && profile.message) {
-    return { tool: surface.tool, arguments: { task_name: profile.taskName, message: profile.message } };
+    return { tool: surface.tool, arguments: { task_name: profile.taskName, message: profile.message, ...HOST_LAUNCH.collaboration.fixed } };
   }
   return null;
 }

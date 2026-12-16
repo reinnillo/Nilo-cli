@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createDelegation, delegationLaunch, startAgentSession, declareSubagentCapability } from "#agents/agents";
+import { HOST_LAUNCH, createDelegation, delegationLaunch, startAgentSession, declareSubagentCapability } from "#agents/agents";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { confirmDelegationLaunch, listDelegations } from "#agents/delegation-store";
@@ -88,10 +88,14 @@ test("sin un contrato de host verificado no anuncia una llamada parcial de Codex
   assert.equal(delegationLaunch({ provider: "generic", surface: "collaboration", taskName: "t", message: "m" }), null);
 });
 
-test("la interfaz de colaboración observada recibe el nombre y el mensaje sin forzar modelo", () => {
+// RD6 (1.6.0): sin fork_turns, Codex copia al subagente toda la conversación de la sesión que lo lanza (39 000 a
+// 46 000 tokens medidos en un proyecto real). El encargo de Nilo es autosuficiente: el subagente nace sin ella.
+test("RD6: la colaboración de Codex recibe nombre, mensaje y fork_turns none, sin forzar modelo, con el contrato contrastado", () => {
   const launch = delegationLaunch({ provider: "codex", surface: "collaboration", taskName: "nilo_developer",
     message: "Trabaja la unit", model: "gpt-5.6-terra", thinking: "medium" });
-  assert.deepEqual(launch, { tool: "collaboration.spawn_agent", arguments: { task_name: "nilo_developer", message: "Trabaja la unit" } });
+  assert.deepEqual(launch, { tool: "collaboration.spawn_agent", arguments: { task_name: "nilo_developer", message: "Trabaja la unit", fork_turns: "none" } });
+  for (const argument of Object.keys(launch.arguments)) assert.ok(HOST_LAUNCH.collaboration.arguments.includes(argument), `${argument} está en el contrato`);
+  assert.match(HOST_LAUNCH.collaboration.verified, /^\d+\.\d+\.\d+$/, "el contrato se contrastó con una versión de Codex");
 });
 
 test("Claude sólo recibe una llamada completa en su superficie declarada", () => {
