@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { noteDeadline } from "#core/operation-inputs";
 import { readdir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
@@ -57,8 +58,13 @@ export async function listUnattended(root, { includeArchived = true } = {}) {
 }
 
 /** ¿Sigue viva? `RUNNING` con un latido reciente: uno sin latido perdió a su supervisor, como un run externo (K2). */
-export const isAlive = (session, now = Date.now()) => session.status === "RUNNING"
-  && now - Date.parse(session.heartbeat_at ?? session.started_at) < STALE_AFTER_MS;
+export function isAlive(session, now = Date.now()) {
+  const beat = Date.parse(session.heartbeat_at ?? session.started_at);
+  const alive = session.status === "RUNNING" && now - beat < STALE_AFTER_MS;
+  // Viva hasta que su latido caduca (RD3, 1.6.0).
+  if (alive) noteDeadline(beat + STALE_AFTER_MS);
+  return alive;
+}
 
 /** Marca como archivada cada sesión desatendida terminada y ya nombrada (N1, 1.0.25). Devuelve las marcadas. */
 export async function archiveSettledUnattended(root) {

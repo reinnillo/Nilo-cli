@@ -49,9 +49,17 @@ export async function readUnownedMeasure(root) {
   });
 }
 
-/** Guarda una medida (un efecto, nunca durante una decisión). Una medida null no borra la anterior. */
+/**
+ * Guarda una medida (un efecto, nunca durante una decisión). Una medida null no
+ * borra la anterior. Una vacía tras otra vacía no se reescribe: `next` no
+ * enseña nada de ninguna de las dos, y reescribirla en cada cierre de turno
+ * obligaba a repetir su decisión (RD3, 1.6.0).
+ */
 export async function recordUnownedMeasure(root, measure) {
-  if (measure) await writeJsonAtomic(unownedMeasurePath(root), measure);
+  if (!measure) return measure;
+  const previous = measure.total ? null : await readUnownedMeasure(root);
+  if (previous && !previous.total) return measure;
+  await writeJsonAtomic(unownedMeasurePath(root), measure);
   return measure;
 }
 

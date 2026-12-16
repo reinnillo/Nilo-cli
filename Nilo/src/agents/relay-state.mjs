@@ -1,4 +1,5 @@
 import { mkdir } from "node:fs/promises";
+import { noteDeadline } from "#core/operation-inputs";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
@@ -103,6 +104,15 @@ export async function ownerPresence(root, { now = new Date() } = {}) {
  */
 export const LEASE_MINUTES = 30;
 
+/**
+ * ¿Le queda a un lease propio menos de la mitad de su vida? Sólo entonces se
+ * renueva (RD3, 1.6.0): renovarlo en cada mensaje reescribía el fichero sin
+ * cambiar quién trabaja qué, y cada reescritura obligaba a repetir la decisión
+ * de `next`, que lo lee. Con mensajes a menos de media vida de distancia sigue
+ * sin caducar, como antes.
+ */
+const renewable = (lease, now) => Date.parse(lease.expires_at) - now.getTime() < (LEASE_MINUTES * 60_000) / 2;
+
 const leasesPath = (root) => join(relayPaths(root).directory, "leases.json");
 const withLease = (root, operation) => withLock(harnessPaths(root).locks, "lease", operation);
 
@@ -116,7 +126,12 @@ async function writeLeases(root, initiatives) {
   await writeJsonAtomic(leasesPath(root), { schema_version: "2.0.0", initiatives });
 }
 
-const alive = (lease, now) => Boolean(lease) && Date.parse(lease.expires_at) > now.getTime();
+const alive = (lease, now) => {
+  const live = Boolean(lease) && Date.parse(lease.expires_at) > now.getTime();
+  // Un lease vivo deja de serlo al vencer: la decisión que lo contó deja de valer entonces (RD3, 1.6.0).
+  if (live) noteDeadline(lease.expires_at);
+  return live;
+};
 
 /** Las initiatives con un lease vivo: `{ initiative: lease }`. */
 export async function liveLeases(root, { now = new Date() } = {}) {
@@ -138,6 +153,7 @@ export async function takeLease(root, sessionId, { initiative, unattended = null
     const leases = await readLeases(root);
     const current = alive(leases[initiative], now) ? leases[initiative] : null;
     if (current && current.holder !== sessionId) return { held: false, holder: current.holder, unattended: current.unattended ?? null };
+    if (current && (current.unattended ?? null) === unattended && !renewable(current, now)) return { held: true, holder: sessionId, initiative };
     leases[initiative] = { holder: sessionId, unattended, taken_at: current?.taken_at ?? now.toISOString(), renewed_at: now.toISOString(),
       expires_at: new Date(now.getTime() + LEASE_MINUTES * 60_000).toISOString() };
     await writeLeases(root, leases);
@@ -145,12 +161,12 @@ export async function takeLease(root, sessionId, { initiative, unattended = null
   });
 }
 
-/** Renueva los leases vivos de una sesión (cada mensaje del propietario en ella). */
+/** Renueva los leases vivos de una sesión que pasaron de media vida (cada mensaje del propietario en ella); devuelve los renovados. */
 export async function renewLeases(root, sessionId, { now = new Date() } = {}) {
   if (!sessionId) return [];
   return withLease(root, async () => {
     const leases = await readLeases(root);
-    const own = Object.keys(leases).filter((id) => leases[id].holder === sessionId && alive(leases[id], now));
+    const own = Object.keys(leases).filter((id) => leases[id].holder === sessionId && alive(leases[id], now) && renewable(leases[id], now));
     for (const id of own) leases[id] = { ...leases[id], renewed_at: now.toISOString(), expires_at: new Date(now.getTime() + LEASE_MINUTES * 60_000).toISOString() };
     if (own.length) await writeLeases(root, leases);
     return own;

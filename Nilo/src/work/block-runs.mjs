@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { noteDeadline } from "#core/operation-inputs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
@@ -38,7 +39,7 @@ export async function writeBlockRun(root, record) {
 export function withStaleCut(run, { now = Date.now() } = {}) {
   if (run.status !== "RUNNING") return run;
   const beat = Date.parse(run.heartbeat_at ?? run.started_at);
-  if (Number.isFinite(beat) && now - beat < BLOCK_RUN_STALE_AFTER_MS) return run;
+  if (Number.isFinite(beat) && now - beat < BLOCK_RUN_STALE_AFTER_MS) { noteDeadline(beat + BLOCK_RUN_STALE_AFTER_MS); return run; }
   return { ...run, status: "INTERRUPTED", finished_at: new Date(now).toISOString(), interrupted: { by: "heartbeat", last_heartbeat: run.heartbeat_at ?? null } };
 }
 

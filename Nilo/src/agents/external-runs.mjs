@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { noteDeadline } from "#core/operation-inputs";
 import { readdir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
@@ -84,7 +85,8 @@ export const STALE_AFTER_MS = 120_000;
 function withStaleCut(run, { detectedBy = null, staleAfterMs = STALE_AFTER_MS, now = Date.now() } = {}) {
   if (run.status !== "RUNNING") return run;
   const beat = Date.parse(run.heartbeat_at ?? run.started_at);
-  if (Number.isFinite(beat) && now - beat < staleAfterMs) return run;
+  // Vivo hasta que su latido caduca: lo que se decidió con él vale hasta entonces (RD3, 1.6.0).
+  if (Number.isFinite(beat) && now - beat < staleAfterMs) { noteDeadline(beat + staleAfterMs); return run; }
   return { ...run, status: "INTERRUPTED", finished_at: new Date(now).toISOString(),
     interrupted: { by: "heartbeat", detected_by: detectedBy, last_heartbeat: run.heartbeat_at ?? null,
       ...(run.child_pid ? { orphan_pid: run.child_pid, host: run.runner?.host ?? null } : {}) } };

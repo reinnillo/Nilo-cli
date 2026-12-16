@@ -3,7 +3,8 @@ import { doctor } from "#validation/doctor";
 import { validateProject } from "#validation/validate";
 import { addWorkItem, addWorkItemFromSpec, getWorkItem, listWorkItems, reportWorkDefinition, reviewWorkItems } from "#work/work-items";
 import { showWorkItem } from "#work/work-show";
-import { applyNextEffects, nextDecision, nextDetail, recordNextTurn } from "#work/next";
+import { applyNextEffects, nextDetail, recordNextTurn } from "#work/next";
+import { reusableNextDecision } from "#work/next-reuse";
 import { writeDecision } from "#work/reservations";
 import { updateWorkUnit } from "#work/work-update";
 import { expandBlockScope } from "#work/block-scope";
@@ -1907,12 +1908,14 @@ export async function runCli(args) {
   if (command === "next") {
     const startedAt = new Date();
     // Lo sin dueño se mide en vivo sólo al pedirlo (RD2, 1.6.0); si no, next enseña la última medida del cierre del turno.
-    const { payload, effects } = await nextDecision({ ...options, liveUnowned: options.detail === "unowned" });
+    // La decisión anterior de la sesión si nada de lo que lee cambió (RD3, 1.6.0); si no, una nueva, que se guarda tras aplicar sus efectos.
+    const { payload, effects, remember } = await reusableNextDecision({ ...options, liveUnowned: options.detail === "unowned" });
     // La sección entera, también para un agente: es lo que la salida compacta resume (NX1, 1.5.0).
     if (options.detail !== undefined) output.command = "next:detail";
     const text = printJson(options.detail !== undefined ? nextDetail(payload, options.detail) : payload);
     const endedAt = new Date();
     await applyNextEffects(options.project ?? ".", effects, { unattended: Boolean(process.env[UNATTENDED_ENV]) });
+    await remember();
     // Lo que cuesta cada turno (ME1, 1.5.0): una sección pedida aparte no es un turno.
     if (options.detail === undefined) await recordNextTurn(options.project ?? ".", { startedAt, endedAt, bytes: Buffer.byteLength(text, "utf8"), sessionId: options.sessionId ?? null });
     return;

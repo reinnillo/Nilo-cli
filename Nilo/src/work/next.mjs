@@ -1048,8 +1048,11 @@ async function externalRunsInFlight(root) {
  * la vista, `wake` o el relevo podían quedarse con un aviso que debía llegar a
  * la sesión del propietario.
  */
+/** Los efectos de una decisión que no dejó nada que aplicar: el punto de partida de cada una. */
+export const noNextEffects = () => ({ stale: false, staleBlocks: false, proceeding: [], runs: [], unattended: [], streamNotice: false, notesImport: false, unowned: null });
+
 export async function nextDecision(options = {}, { onStage = null } = {}) {
-  const effects = { stale: false, staleBlocks: false, proceeding: [], runs: [], unattended: [], streamNotice: false, notesImport: false, unowned: null };
+  const effects = noNextEffects();
   const stages = [];
   const measurement = onStage ? randomUUID() : null;
   let started = onStage ? new Date() : null;
@@ -1120,18 +1123,27 @@ async function unownedMeasure(root, { liveUnowned, unowned, repositories, reserv
   return effects.unowned;
 }
 
+/**
+ * La medida del contexto de la sesión que usa una decisión: la de quien pasa
+ * tokens explícitos, o la de los datos reales de la sesión del proveedor
+ * (statusline o transcript). Sólo alimenta la sección `session`: quien
+ * reutiliza una decisión (RD3, 1.6.0) la toma aparte en cada turno.
+ */
+export async function measureNextSession(root, { contextTokens, contextLimit, sessionId, transcriptPath } = {}) {
+  const measured = Number.isFinite(contextTokens) || !(sessionId || transcriptPath) ? null
+    : await measureSessionContext({ root, sessionId, transcriptPath });
+  return measured
+    ? { contextTokens: measured.tokens, contextLimit: measured.window, source: measured.source, windowSource: measured.window_source }
+    : { contextTokens, contextLimit };
+}
+
 async function decideNext({ project = ".", contextTokens, contextLimit, sessionId, transcriptPath, writePath, agentId = null, maintenanceNow = Date.now(), scope = null,
-  liveUnowned = false, unowned = undefined,
+  liveUnowned = false, unowned = undefined, sessionContext = undefined,
   unattended = Boolean(process.env[UNATTENDED_ENV]) } = {}, effects, checkpoint) {
   const root = await resolveProject(project);
   if (scope === null && process.env[UNATTENDED_ENV]) scope = (await unattendedAuthority(root))?.scope ?? [];
-  // Quien pasa tokens explícitos los mide él; si no, la medida sale de los datos
-  // reales de la sesión del proveedor (statusline o transcript).
-  const measured = Number.isFinite(contextTokens) || !(sessionId || transcriptPath) ? null
-    : await measureSessionContext({ root, sessionId, transcriptPath });
-  const context = measured
-    ? { contextTokens: measured.tokens, contextLimit: measured.window, source: measured.source, windowSource: measured.window_source }
-    : { contextTokens, contextLimit };
+  // La medida ya tomada por quien reutiliza decisiones, o la de ahora.
+  const context = sessionContext ?? await measureNextSession(root, { contextTokens, contextLimit, sessionId, transcriptPath });
   const owner = await loadOwnerProfile(root);
   const candidateAlias = owner.project.state === "confirmed" ? owner.project.frontmatter.owner ?? owner.effective.id : owner.effective.id;
   const alias = isOwnerAlias(candidateAlias) ? candidateAlias : null;

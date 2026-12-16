@@ -1,4 +1,5 @@
 import { readdir } from "node:fs/promises";
+import { noteDeadline } from "#core/operation-inputs";
 import { join } from "node:path";
 import { exists, harnessPaths } from "#core/paths";
 import { scopedText } from "#core/read-scope";
@@ -26,7 +27,8 @@ async function liveHolders(root, at) {
 
 export async function isClaimLive(root, claim, at = Date.now(), holders = null) {
   if (!claim || !Number.isFinite(Date.parse(claim.expires_at))) return false;
-  if (Date.parse(claim.expires_at) > at) return true;
+  // Vivo hasta que vence: la decisión que lo da por vivo deja de valer entonces (RD3, 1.6.0).
+  if (Date.parse(claim.expires_at) > at) { noteDeadline(claim.expires_at); return true; }
   holders ??= await liveHolders(root, at);
   return holders.blocks.has(claim.claim_id) || holders.agents.has(claim.agent_id) || holders.owners.has(claim.owner);
 }

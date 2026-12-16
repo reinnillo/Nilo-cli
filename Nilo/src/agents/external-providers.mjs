@@ -1,4 +1,5 @@
 import { readdir } from "node:fs/promises";
+import { noteDeadline } from "#core/operation-inputs";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { recordStage } from "#runtime/timing-ledger";
@@ -103,6 +104,8 @@ export async function providerPause(root, provider, { now = Date.now(), account 
   const { pause } = await readProviderState(root, provider, { account });
   if (!pause) return null;
   if (pause.until && Date.parse(pause.until) <= now) return null;
+  // Vigente hasta que vence (RD3, 1.6.0).
+  if (pause.until) noteDeadline(pause.until);
   return pause;
 }
 

@@ -73,9 +73,11 @@ function runNilo(args, cwd) {
  * Huella del estado sin lo que cambia solo con el reloj: los segundos que le
  * quedan a un claim o a una ventana, y el porcentaje estimado de contexto. Si
  * entrara, el estado "cambiaría" en cada turno y el hook volvería a reinyectar
- * lo mismo. La acción de contexto sí entra: cruzar un umbral es un cambio.
+ * lo mismo. La acción de contexto sí entra: cruzar un umbral es un cambio. Que
+ * `next` reutilizara su decisión anterior (`reused`, RD3 1.6.0) tampoco es un
+ * cambio del estado.
  */
-const VOLATILE_KEYS = new Set(["generated_at", "used_pct", "used_tokens", "expires_in_seconds", "renewed_while_waiting_for_owner"]);
+const VOLATILE_KEYS = new Set(["generated_at", "used_pct", "used_tokens", "expires_in_seconds", "renewed_while_waiting_for_owner", "reused"]);
 
 function stable(value) {
   if (Array.isArray(value)) return value.map(stable);
@@ -95,7 +97,7 @@ function fingerprint(payload) {
  * estado completo; con una por sección, el turno lleva sólo las que cambiaron.
  */
 function sectionPrints(payload) {
-  return Object.fromEntries(Object.keys(payload).map((key) => [key, fingerprint(payload[key] ?? null)]));
+  return Object.fromEntries(Object.keys(payload).filter((key) => !VOLATILE_KEYS.has(key)).map((key) => [key, fingerprint(payload[key] ?? null)]));
 }
 
 /** Un session_id es texto del proveedor: se reduce a un nombre de fichero seguro. */

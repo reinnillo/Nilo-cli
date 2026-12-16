@@ -448,7 +448,11 @@ suyo de otra matriz o de otra raíz pasaba por del propietario. Hace esto:
   compacta trae lo de la initiative de la unit activa y lo que no es de ninguna;
   de las demás, bloqueos, units en curso, bloques y dependencias van contados en
   `elsewhere`, con `nilo next --detail SECCION` para la lista: su tamaño lo marca
-  la initiative de la sesión, no el proyecto. Si `next` falla, pasa
+  la initiative de la sesión, no el proyecto. `nilo next` guarda por sesión su
+  decisión con las entradas que leyó (cada fichero y listado con su firma) y el
+  vencimiento más próximo del reloj; si ninguna cambió y no venció nada,
+  responde la guardada con `reused` y la sección `session` medida de nuevo
+  (RD3, 1.6.0). Si `next` falla, pasa
   su presupuesto o no devuelve JSON, el hook inyecta la causa y lo dice, en vez de
   callar.
 - Juzga cada escritura en el momento del edit (`nilo write:gate`) y nunca
