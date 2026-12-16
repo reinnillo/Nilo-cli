@@ -1,5 +1,41 @@
 # Notas de release
 
+## 1.6.0
+
+`next` responde a tiempo en proyectos grandes y cada agente recibe sólo lo que su tarea necesita: los mensajes
+dejan de repetir el estado de otras initiatives, los encargos dejan de copiar la memoria entera y los subagentes y
+runs de Codex arrancan sin la conversación ni las funciones que no usan.
+
+- **Un run de rol terminado ya no queda «pendiente de leer».** Su resultado llega por su delegación: `next` deja de
+  pedir que leas su informe y el archivado lo da por asentado, también los runs de rol que ya estaban así.
+- **`next` no recorre el árbol en cada mensaje.** Los cambios sin dueño se miden al terminar el turno y `next` enseña
+  la última medida con su hora; `nilo next --detail unowned` mide en el momento.
+- **`next` no repite el cálculo si nada cambió.** Guarda su decisión con lo que leyó y el vencimiento más próximo del
+  reloj; mientras nada cambie responde la misma con `reused` y la sesión medida de nuevo. En un proyecto grande, el
+  segundo `next` tarda una fracción del primero.
+- **Cada mensaje lleva sólo lo que toca tu trabajo.** Entre turnos el hook manda lo que cambió de tu unit, tu
+  initiative o tu frente, lo que no es de ninguna y lo que espera al propietario; lo de otras initiatives sigue en
+  `nilo next`. Un turno sin cambios tuyos no lleva nada.
+- **La memoria llega por lo que la tarea toca.** El encargo de cada rol lleva por defecto las entradas que citan lo
+  que va a escribir y el recuerdo de su objetivo, y nombra lo demás para pedirlo con `nilo memory:show`; la sesión
+  abre con el núcleo y sólo el nombre de las demás entradas. `nilo profile:set --launch-memory full` vuelve a la
+  vista entera en cada encargo. `ROLES.md` dice cuál usa el proyecto.
+- **Los subagentes de Codex nacen limpios.** La llamada que los lanza lleva `fork_turns: "none"`: arrancan con su
+  encargo, sin copiar la conversación de la sesión principal.
+- **Tú decides quién ejecuta cada rol.** `nilo profile:set --role ROL --executor principal|other|claude|codex`
+  manda cada rol a la sesión principal, a la otra CLI o a Codex o Claude: por ejemplo, el auditor a Codex o el developer
+  a la sesión principal. Sin ajuste, el reparto de siempre (developer y explorer a la otra CLI). `nilo profile:show` y
+  `ROLES.md` dicen quién ejecuta cada rol y si es tu ajuste o el valor por defecto.
+- **Máxima calidad con el modelo nuevo de OpenAI.** El perfil `maxima-calidad` pide en Codex `gpt-6.3-astra`, el
+  modelo de frontera que OpenAI sacó el 11 de diciembre; `equilibrado` y `economico` ya usaban el vigente de su gama.
+- **Los runs de Codex del developer y el explorer arrancan más ligeros.** Apagan al lanzarse los plugins y sus
+  skills, las apps, el navegador, el uso del ordenador y las imágenes, que esos roles no usan.
+
+Ejecuta `nilo upgrade --apply` en cada proyecto después de actualizar el CLI. Cambia un valor por defecto: sin
+`agent_runtime.launch_memory` declarado, los encargos llevan la memoria compacta en vez de la vista entera
+(`nilo profile:set --launch-memory full` la recupera), y el ajuste por rol admite `executor`. Ningún comando se
+quita.
+
 ## 1.5.0
 
 El automático ya no agota la cuenta: lanza pocas units a la vez, respeta un presupuesto por ventana y te enseña antes
