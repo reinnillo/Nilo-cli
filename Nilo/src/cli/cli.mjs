@@ -400,7 +400,7 @@ Uso:
   nilo memory:review:show --id ID [--project PATH]
     Muestra el informe de una revision, sus dudas, fusiones y medidas.
   nilo memory:reset-context --session-id ID [--project PATH]
-    Descarta la huella de memoria de una sesion; la siguiente reanudacion recibe la vista entera otra vez.
+    Descarta la huella de memoria de una sesion; la siguiente reanudacion recibe la vista de apertura otra vez.
   nilo memory:remove --name SLUG [--project PATH]
     Borra una entrada (la que se fundio en otra) y su linea de MEMORY.md.
   nilo explore --session-id ID [--project PATH]
@@ -729,9 +729,9 @@ Uso:
   nilo session:list [--project PATH]
   nilo delegation:add --session-id ID (--id WORK|--block INITIATIVE/B-000|--plan INITIATIVE) --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
     [--model ID] [--compact-memory]
-    Con --compact-memory (o profile:set --launch-memory compact) el launch_prompt lleva sólo las líneas de la memoria
-    que citan su write-set y lo que la memoria sabe del encargo, y nombra lo omitido (memory_delivery.omitted), que el
-    rol lee con memory:show. Sin ella, la vista entera.
+    Por defecto el launch_prompt lleva sólo las líneas de la memoria que citan su write-set y lo que la memoria sabe
+    del encargo, y nombra lo omitido (memory_delivery.omitted), que el rol lee con memory:show. Con
+    profile:set --launch-memory full, la vista entera; --compact-memory la deja compacta aunque el perfil diga full.
     Exige capacidad declarada para una superficie admitida. Devuelve PREPARED y la llamada completa: no afirma que
     el host ya creó el agente. Tras recibir su id, registra delegation:started. En colaboración Codex se hereda el
     modelo y --model no aplica. En Claude --model debe coincidir con el perfil. launch_prompt nombra su prompt y brief.
@@ -786,7 +786,7 @@ Uso:
     propietario o la bajada por riesgo. En Codex los subagentes heredan el modelo de la sesion.
   nilo profile:set [--profile economico|equilibrado|maxima-calidad] [--role ROL [--model M] [--effort E] [--clear]] [--launch-memory full|compact] [--project PATH]
     Cambia el perfil o el ajuste de un rol (que gana al perfil y sobrevive a un cambio de perfil; --clear lo quita).
-    --launch-memory fija la memoria del encargo de cada rol: full (la vista entera) o compact (ver delegation:add).
+    --launch-memory fija la memoria del encargo de cada rol: compact (por defecto; ver delegation:add) o full (la vista entera).
     Valida contra los modelos y esfuerzos que admite cada proveedor antes de escribir.
     Regenera .Nilo/ROLES.md con el perfil, los ajustes y las bajadas por riesgo, igual que init y upgrade.
   nilo update [--check] [--save] [--apply] [--project PATH]

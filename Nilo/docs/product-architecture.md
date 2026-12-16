@@ -882,12 +882,15 @@ Nilo gestiona la memoria común:
   índice ni espera más de un segundo a la memoria: si no puede, el mensaje
   sigue y se dice por qué. Hasta 1.3.0 la memoria sólo llegaba por la vista y
   por lo que el agente decidiera buscar.
-- **Encargo compacto.** Por defecto el `launch_prompt` de cada rol lleva la
-  vista entera (la misma memoria para todos los roles, 1.1.0). Desde 1.5.0,
-  `delegation:add --compact-memory` o `agent_runtime.launch_memory: "compact"`
-  (`profile:set --launch-memory compact`) lo dejan en las líneas de la vista que
-  citan su write-set, el recuerdo del encargo y los nombres de lo que omite, que
-  el rol lee con `memory:show` (`launchMemory`). La delegación registra
+- **Encargo compacto.** Hasta 1.5.0 el `launch_prompt` de cada rol llevaba la
+  vista entera (la misma memoria para todos los roles, 1.1.0). Desde 1.6.0 (RD5)
+  `agent_runtime.launch_memory` es `compact` por defecto: las líneas de la vista
+  que citan su write-set, el recuerdo del encargo y los nombres de lo que omite,
+  que el rol lee con `memory:show` (`launchMemory`). `profile:set
+  --launch-memory full` vuelve a la vista entera, y `delegation:add
+  --compact-memory` la acota en una delegación aunque el perfil diga `full`.
+  La sesión abre con el núcleo entero y sólo el nombre de las demás entradas
+  (`memorySnapshot` con `titles`); `MEMORY.md` sigue siendo la vista entera. La delegación registra
   `memory_delivery.mode` y `omitted`, y la huella es la de lo entregado; `doctor`
   cuenta las compactas. Con una vista de 25 KB, el encargo pasa de 25 617 a unos
   3 000 bytes.

@@ -10,7 +10,7 @@
 - **Lo que toda sesión debe recordar** (preferencias del propietario, datos persistentes y referencias a fuentes):
   la memoria del proyecto, en `.Nilo/memory/`. Apunta al código o al documento dueño sin copiar su contenido. Se escribe con
   `nilo memory:add --name SLUG --description TEXTO --body TEXTO --path RUTA`: un hecho por entrada, la descripción
-  es su línea en `MEMORY.md` (el índice que Nilo entrega al iniciar agentes) y cada `--path` es un fichero que lo
+  es su línea en `MEMORY.md` (el índice de la memoria) y cada `--path` es un fichero que lo
   respalda, guardado con su hash. Las preferencias del propietario van con `--type feedback`. Cada entrada tiene un
   tema: el repo bajo la raíz que contiene sus fuentes, o el que des con `--topic`. Escribe la memoria sólo con
   `memory:add` y bórrala con `memory:remove`: el gate te deniega Edit y Write en `.Nilo/memory/`, porque el comando
@@ -53,9 +53,11 @@
 - **Poner la memoria al día** (`nilo memory:list`): una entrada `OBSOLETA` cita un fichero que cambió desde que se
   escribió. Verifícala contra el código y reescríbela con `memory:add` y el mismo nombre, que renueva sus hashes.
   Si dos entradas tienen la misma descripción, contrasta su contenido y sus fuentes antes de considerarlas equivalentes.
-  La memoria no tiene tope. `MEMORY.md` es la vista que recibe cada sesión y cada rol, y cabe siempre en 200 líneas
-  y 25.000 bytes: el núcleo (lo fijado con `memory:add --core`, las preferencias `feedback` y lo del propietario
-  `user`), el mapa de temas y, si sobra sitio, las demás entradas; lo que no cabe se cuenta al final y se busca.
+  La memoria no tiene tope. `MEMORY.md` es su vista, y cabe siempre en 200 líneas y 25.000 bytes: el núcleo (lo
+  fijado con `memory:add --core`, las preferencias `feedback` y lo del propietario `user`), el mapa de temas y, si
+  sobra sitio, las demás entradas; lo que no cabe se cuenta al final y se busca. La sesión abre con el núcleo y sólo
+  el nombre de lo demás, y el encargo de cada rol lleva las entradas que citan lo que va a escribir y nombra las
+  demás; la vista entera en cada encargo es `nilo profile:set --launch-memory full`.
   Fija con `--core` sólo lo que toda sesión debe saber sin buscarlo. Si `next` propone consolidar el núcleo, junta
   o reescribe las preferencias que se repiten. `nilo memory:sync` rehace la vista, el catálogo y la búsqueda.
   Si `doctor` señala una huella de sesión ilegible, `nilo memory:reset-context --session-id ID` descarta sólo esa

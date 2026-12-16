@@ -14,7 +14,7 @@ sesión tras aprobarlos. Revisa conflictos con instrucciones previas o superiore
 ## Preflight y estado
 
 Ejecuta `nilo next --session-id ID` con el id del hook; manda sobre tu contexto. Lee su `guide` con `nilo guide TEMA`. Repite al retomar, tras
-`/clear` o compactar. Lee `.Nilo/memory/MEMORY.md` si no está en contexto. Lo explorado: `EXPLORACION.md`.
+`/clear` o compactar. Lo que no traiga la memoria: `nilo memory:search`. Lo explorado: `EXPLORACION.md`.
 Ofrece una vez la vista en vivo: `next.view` o `nilo view` en segundo plano.
 
 ## Fuentes de verdad

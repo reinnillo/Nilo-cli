@@ -2,7 +2,7 @@ import { readJson } from "#core/json";
 import { harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { readUsage } from "#runtime/usage-ledger";
 import { writeRolesDocument } from "#agents/roles-document";
-import { DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, MODEL_PROFILES, PROVIDER_EFFORTS, PROVIDER_IDS, ROLE_IDS, providerModels, providerRoleProfile } from "#agents/roles";
+import { DEFAULT_LAUNCH_MEMORY, DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, LAUNCH_MEMORY, MODEL_PROFILES, PROVIDER_EFFORTS, PROVIDER_IDS, ROLE_IDS, providerModels, providerRoleProfile } from "#agents/roles";
 
 /**
  * El perfil de modelos de un proyecto (P1, 22.5.0): `agent_runtime.profile`
@@ -13,13 +13,13 @@ import { DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, MODEL_PROFILES, PROVIDER_EFFO
  *
  * Un ajuste del propietario sobrevive a un cambio de perfil: son dos decisiones.
  * `agent_runtime.launch_memory` (LP1, 1.5.0) dice qué memoria lleva el encargo de
- * cada rol: `full` (por defecto, la vista entera) o `compact`.
+ * cada rol: `compact` (por defecto desde RD5, 1.6.0: lo que cita su write-set y
+ * el recuerdo del encargo) o `full` (la vista entera, el valor hasta 1.5.0).
  * Un modelo vale en el proveedor que lo tiene en su catálogo; en el otro, el rol
  * sigue su perfil.
  */
 
-/** La memoria del encargo de un rol: la vista entera (1.1.0) o la compacta (LP1, 1.5.0). */
-export const LAUNCH_MEMORY = Object.freeze(["full", "compact"]);
+export { DEFAULT_LAUNCH_MEMORY, LAUNCH_MEMORY };
 
 /** Los problemas de `profile`, `launch_memory` y `roles` en un `agent_runtime` (vacío si es válido). */
 export function modelProfileProblems(agentRuntime = {}) {
@@ -47,12 +47,12 @@ export function modelProfileProblems(agentRuntime = {}) {
   return problems;
 }
 
-/** Lo que el proyecto eligió: su perfil (`equilibrado` si no eligió), sus ajustes por rol y la memoria del encargo (`full` si no eligió). */
+/** Lo que el proyecto eligió: su perfil (`equilibrado` si no eligió), sus ajustes por rol y la memoria del encargo (`compact` si no eligió). */
 export async function projectModelProfile(root) {
   const runtime = (await readJson(harnessPaths(root).config).catch(() => null))?.agent_runtime ?? {};
   return { profile: MODEL_PROFILES.includes(runtime.profile) ? runtime.profile : DEFAULT_MODEL_PROFILE,
     overrides: runtime.roles && typeof runtime.roles === "object" && !Array.isArray(runtime.roles) ? runtime.roles : {},
-    launch_memory: LAUNCH_MEMORY.includes(runtime.launch_memory) ? runtime.launch_memory : "full", declared: runtime.profile !== undefined };
+    launch_memory: LAUNCH_MEMORY.includes(runtime.launch_memory) ? runtime.launch_memory : DEFAULT_LAUNCH_MEMORY, declared: runtime.profile !== undefined };
 }
 
 /** El perfil efectivo de un rol en el proyecto: el único camino con que lo leen el lanzamiento, los perfiles nativos y la sesión. */

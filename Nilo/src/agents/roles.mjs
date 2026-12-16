@@ -201,6 +201,10 @@ const REFERENCE_PROVIDER = "claude";
 /** El perfil de un proyecto que no eligió otro. */
 export const DEFAULT_MODEL_PROFILE = "equilibrado";
 export const MODEL_PROFILES = Object.freeze(Object.keys(MODEL_PROFILE_TABLE));
+/** La memoria del encargo de un rol: la vista entera (1.1.0) o la compacta (LP1, 1.5.0). */
+export const LAUNCH_MEMORY = Object.freeze(["full", "compact"]);
+/** La memoria del encargo si el proyecto no eligió (RD5, 1.6.0): la vista es una para todos y no depende de la tarea. */
+export const DEFAULT_LAUNCH_MEMORY = "compact";
 
 /** De menor a mayor: el tier que se deriva de un modelo y su esfuerzo. */
 export const REASONING_TIERS = Object.freeze(["basic", "standard", "max"]);

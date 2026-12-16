@@ -75,7 +75,7 @@ test("la memoria llega a los cuatro mensajes de rol, con y sin brief", async (t)
 
 test("SessionStart entrega la memoria general a ambos anfitriones", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await writeMemory({ project: data.root, name: "regla-general", description: "Una regla común sin fuentes", body: "Conocimiento general." });
+  await writeMemory({ project: data.root, name: "regla-general", description: "Una regla común sin fuentes", body: "Conocimiento general.", core: true });
   for (const host of ["claude", "codex"]) {
     const output = await sessionHook({ project: data.root, host, input: { hook_event_name: "SessionStart", session_id: `memory-${host}` }, env: {} });
     assert.match(output.hookSpecificOutput.additionalContext, /Una regla común sin fuentes/, host);
@@ -84,7 +84,7 @@ test("SessionStart entrega la memoria general a ambos anfitriones", async (t) =>
 
 test("una reanudación no repite el índice idéntico y una limpieza sí vuelve a entregarlo", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await writeMemory({ project: data.root, name: "regla-general", description: "Marca común sin duplicar", body: "Detalle." });
+  await writeMemory({ project: data.root, name: "regla-general", description: "Marca común sin duplicar", body: "Detalle.", core: true });
   for (const host of ["claude", "codex"]) {
     const run = (source) => sessionHook({ project: data.root, host, input: { hook_event_name: "SessionStart", session_id: `resume-${host}`, source }, env: {} });
     assert.match((await run("startup")).hookSpecificOutput.additionalContext, /Marca común sin duplicar/);
@@ -94,23 +94,24 @@ test("una reanudación no repite el índice idéntico y una limpieza sí vuelve 
     assert.match((await run("clear")).hookSpecificOutput.additionalContext, /Marca común sin duplicar/);
     await writeMemory({ project: data.root, name: `nueva-${host}`, description: `Nueva entrada ${host}`, body: "Detalle." });
     const changed = (await run("resume")).hookSpecificOutput.additionalContext;
-    assert.match(changed, new RegExp(`Nueva entrada ${host}`));
+    // Lo que no es del núcleo llega por su nombre al abrir (RD5, 1.6.0).
+    assert.match(changed, new RegExp(`^- nueva-${host}$`, "m"));
     assert.doesNotMatch(changed, /Marca común sin duplicar/, "una entrada sin cambios no se repite");
-    await writeMemory({ project: data.root, name: "regla-general", description: "Regla actualizada", body: "Detalle." });
+    await writeMemory({ project: data.root, name: "regla-general", description: "Regla actualizada", body: "Detalle.", core: true });
     const updated = (await run("resume")).hookSpecificOutput.additionalContext;
     assert.match(updated, /Regla actualizada/);
-    assert.doesNotMatch(updated, new RegExp(`Nueva entrada ${host}`));
+    assert.doesNotMatch(updated, new RegExp(`nueva-${host}`));
     await removeMemory({ project: data.root, name: `nueva-${host}` });
     const removed = (await run("resume")).hookSpecificOutput.additionalContext;
     assert.match(removed, new RegExp(`Entradas retiradas: nueva-${host}\\.md`));
     assert.doesNotMatch(removed, /Regla actualizada/);
-    await writeMemory({ project: data.root, name: "regla-general", description: "Marca común sin duplicar", body: "Detalle." });
+    await writeMemory({ project: data.root, name: "regla-general", description: "Marca común sin duplicar", body: "Detalle.", core: true });
   }
 });
 
 test("una huella de sesión ilegible detiene el arranque en vez de ocultar el fallo", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await writeMemory({ project: data.root, name: "regla-general", description: "Marca de prueba", body: "Detalle." });
+  await writeMemory({ project: data.root, name: "regla-general", description: "Marca de prueba", body: "Detalle.", core: true });
   const input = { hook_event_name: "SessionStart", session_id: "corrupt-context", source: "startup" };
   await sessionHook({ project: data.root, host: "codex", input, env: {} });
   const path = join(data.root, ".Nilo", "runtime", "agents", "memory-context", "corrupt-context.json");
@@ -137,7 +138,7 @@ test("una huella de sesión ilegible detiene el arranque en vez de ocultar el fa
 
 test("un arranque que falla antes de responder no hace creer que ya preparó la memoria", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await writeMemory({ project: data.root, name: "regla-general", description: "Memoria tras fallo de arranque", body: "Detalle." });
+  await writeMemory({ project: data.root, name: "regla-general", description: "Memoria tras fallo de arranque", body: "Detalle.", core: true });
   const input = { hook_event_name: "SessionStart", session_id: "failed-start", source: "startup" };
   await assert.rejects(sessionHook({ project: data.root, host: "claude", input,
     env: { CLAUDE_ENV_FILE: join(data.root, "directorio-ausente", "env") } }), /ENOENT/);
@@ -149,7 +150,7 @@ test("un arranque que falla antes de responder no hace creer que ya preparó la 
 // cuadraba detenía la sesión; ahora se rehace desde las entradas al entregarla.
 test("una vista de memoria ausente o desactualizada se rehace al entregarla, sin detener la sesión", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await writeMemory({ project: data.root, name: "regla-general", description: "Una regla general", body: "Conocimiento general." });
+  await writeMemory({ project: data.root, name: "regla-general", description: "Una regla general", body: "Conocimiento general.", core: true });
   const path = memoryPaths(data.root).index;
   await writeFile(path, "# Índice incompleto\n");
   assert.match(await memoryContext(data.root), /Una regla general/);
@@ -191,7 +192,7 @@ test("una memoria más grande que el presupuesto se entrega como vista dentro de
 test("doctor informa del tamaño de la memoria y distingue la entrega no observable", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const { doctor } = await import("#validation/doctor");
-  await writeMemory({ project: data.root, name: "regla-general", description: "Una regla general", body: "Conocimiento general." });
+  await writeMemory({ project: data.root, name: "regla-general", description: "Una regla general", body: "Conocimiento general.", core: true });
   let check = (await doctor(data.root)).checks.find((item) => item.id === "memory-delivery");
   assert.equal(check.status, "INFO");
   assert.match(check.detail, /no se puede verificar/);

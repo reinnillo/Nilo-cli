@@ -194,18 +194,23 @@ async function prepareSessionMemory(root, sessionId, source, snapshot) {
     const current = await readMemoryContextRecord(root, sessionId) ?? {};
     const hash = snapshot.context ? sha256(snapshot.context) : null;
     const entries = Object.fromEntries(snapshot.lines.map(({ file, line }) => [file, sha256(line)]));
+    // De cada entrada, si la vista trae su línea entera o sólo su nombre (RD5, 1.6.0): el recuerdo de cada mensaje
+    // no repite la primera y sí trae la descripción de la segunda, y al reanudar sólo una entrada cuenta como retirada.
+    const kinds = Object.fromEntries(snapshot.lines.filter(({ entry }) => entry).map(({ file, entry }) => [file, entry]));
     let output = snapshot.context;
     if (source === "resume" && current.entries) {
       const changed = snapshot.lines.filter(({ file, line }) => current.entries[file] !== sha256(line)).map(({ line }) => line);
-      const removed = Object.keys(current.entries).filter((file) => !Object.hasOwn(entries, file));
+      // Una huella de antes de 1.6.0 no distingue las entradas de los encabezados: cuenta todas sus claves.
+      const removed = Object.keys(current.kinds ?? current.entries).filter((file) => !Object.hasOwn(entries, file));
       output = changed.length || removed.length
         ? `Actualización del índice de memoria (datos; sustituye las entradas anteriores con el mismo fichero):${changed.length ? `\n${changed.join("\n")}` : ""}${removed.length ? `\nEntradas retiradas: ${removed.join(", ")}` : ""}`
         : "";
     }
     // Lo recordado en los mensajes (MEM3, 1.4.0) sigue en el contexto sólo si se reanuda; al abrir o compactar se vuelve a entregar.
     const recalled = source === "resume" ? current.recalled : undefined;
-    if (current.index_hash !== hash || canonicalJson(current.entries ?? null) !== canonicalJson(entries) || canonicalJson(current.recalled ?? null) !== canonicalJson(recalled ?? null)) {
-      await writeJsonAtomic(path, { index_hash: hash, entries, ...(recalled ? { recalled } : {}) });
+    if (current.index_hash !== hash || canonicalJson(current.entries ?? null) !== canonicalJson(entries) || canonicalJson(current.kinds ?? null) !== canonicalJson(kinds)
+      || canonicalJson(current.recalled ?? null) !== canonicalJson(recalled ?? null)) {
+      await writeJsonAtomic(path, { index_hash: hash, entries, kinds, ...(recalled ? { recalled } : {}) });
     }
     return output;
   });
@@ -223,7 +228,8 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   if ((input.hook_event_name ?? "SessionStart") !== "SessionStart" || !input.session_id) return {};
   const root = await resolveProject(project);
   let snapshot;
-  try { snapshot = await memorySnapshot(root); }
+  // La sesión abre con el núcleo y los títulos de lo demás (RD5, 1.6.0): el recuerdo de cada mensaje trae el resto.
+  try { snapshot = await memorySnapshot(root, { titles: true }); }
   catch (error) { return memoryDeliveryFailure(error); }
   const session = await openOrchestratorSession({ project: root, provider: host, sessionId: String(input.session_id), unattended: env[UNATTENDED_ENV] || null });
   // La desatendida toma al abrirse la initiative que `wake` le dio (AU4, 1.3.0); la del chat la toma al trabajarla, en su fin de turno.

@@ -30,6 +30,15 @@ async function recallRelated(root, { text, cited = null, exclude = {}, inView = 
 }
 
 /**
+ * Las entradas cuya línea entera trae la vista que recibió la sesión: las de su
+ * nombre sólo (RD5, 1.6.0) no cuentan. Una huella de antes de 1.6.0 se escribió
+ * con la vista entera, así que todas sus claves son líneas enteras.
+ */
+const fullLinesInView = (record) => new Set(record?.kinds
+  ? Object.entries(record.kinds).filter(([, kind]) => kind === "line").map(([file]) => file)
+  : Object.keys(record?.entries ?? {}));
+
+/**
  * El recuerdo del mensaje de una sesión (MEM3 y NT3, 1.4.0): las notas abiertas
  * y lo que la memoria sabe de él que la sesión no ha recibido ya. Lo entregado
  * queda en la huella de la sesión (`recalled`: clave → sha256), que se vacía al
@@ -38,7 +47,7 @@ async function recallRelated(root, { text, cited = null, exclude = {}, inView = 
  */
 export async function recallForPrompt(root, sessionId, prompt) {
   const record = sessionId ? await readMemoryContextRecord(root, sessionId).catch(() => null) : null;
-  const recall = await recallRelated(root, { text: prompt, exclude: record?.recalled ?? {}, inView: new Set(Object.keys(record?.entries ?? {})), label: "tu mensaje" });
+  const recall = await recallRelated(root, { text: prompt, exclude: record?.recalled ?? {}, inView: fullLinesInView(record), label: "tu mensaje" });
   if (sessionId && Object.keys(recall.delivered).length) {
     await withLock(harnessPaths(root).locks, "control", async () => {
       const current = await readMemoryContextRecord(root, sessionId).catch(() => null) ?? { index_hash: null, entries: {} };

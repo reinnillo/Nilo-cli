@@ -39,6 +39,7 @@ Un perfil nativo del propietario puede prevalecer: `nilo roles:doctor` informa s
 SubagentStop guarda el modelo observado y el esperado de la delegación; si difieren, `next` y `roles:doctor`
 muestran `model_warnings`. Los alias de Claude se comparan por familia, sin fijar una versión.
 Sin modelo observado o esperado no se afirma una divergencia.
+{{LAUNCH_MEMORY}}
 Esta vista se regenera al instalar, con `nilo profile:set` y con `nilo upgrade`.
 
 Un bloque lo juzga un auditor sólo si tiene una unit de riesgo `high`, `critical` o `l5`; si no, su aceptación con

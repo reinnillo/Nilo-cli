@@ -151,7 +151,7 @@
         },
         "launch_memory": {
           "enum": ["full", "compact"],
-          "description": "La memoria del encargo de cada rol (LP1, 1.5.0): full, la vista entera (por defecto); compact, las líneas que citan su write-set, el recuerdo del encargo y los nombres de lo omitido. nilo profile:set --launch-memory."
+          "description": "La memoria del encargo de cada rol (LP1, 1.5.0): compact, las líneas que citan su write-set, el recuerdo del encargo y los nombres de lo omitido (por defecto desde 1.6.0); full, la vista entera. nilo profile:set --launch-memory."
         },
         "roles": {
           "type": "object",

@@ -7,14 +7,19 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { LAUNCH_MEMORY, setModelProfile } from "#agents/model-profile";
 import { MEMORY_DIRECTORY, renderMemoryEntry, syncMemoryIndex, writeMemory } from "#knowledge/memory";
+import { sessionHook } from "#agents/agents";
+import { renderRolesDocument } from "#agents/roles-document";
+import { recallForPrompt } from "#agents/memory-delivery";
 import { createDelegation, startAgentSession } from "./support/simulated-delegation.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 /**
- * LP1: el encargo compacto. Por defecto el launch_prompt lleva la vista entera
- * de la memoria (1.1.0), hasta 25 000 bytes aunque el encargo toque un fichero.
- * Con --compact-memory, o launch_memory del perfil, lleva lo que cita su
- * write-set y el recuerdo del encargo, y nombra lo que deja fuera.
+ * LP1: el encargo compacto. Hasta 1.5.0 el launch_prompt llevaba por defecto la
+ * vista entera de la memoria (1.1.0), hasta 25 000 bytes aunque el encargo
+ * tocara un fichero. Compacto, lleva lo que cita su write-set y el recuerdo del
+ * encargo, y nombra lo que deja fuera. Desde RD5 (1.6.0) es el valor por
+ * defecto, y la sesión abre con el núcleo y los títulos de lo demás; la vista
+ * entera sigue con `launch_memory: full`.
  */
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-encargo-${process.pid}`);
@@ -58,15 +63,16 @@ const delegar = async (root, session, unit, options = {}) => {
 };
 const bytes = (text) => Buffer.byteLength(text, "utf8");
 
-test("LP1: sin la opción el encargo lleva la vista entera; con --compact-memory, lo que cita su write-set y lo omitido nombrado", async (t) => {
+test("LP1/RD5: por defecto el encargo lleva lo que cita su write-set y lo omitido nombrado; con launch_memory full, la vista entera", async (t) => {
   const root = await proyecto(t);
+  const compacta = await delegar(root, "S-COMPACTA", UNITS[1]);
+  await setModelProfile({ project: root, launchMemory: "full" });
   const entera = await delegar(root, "S-ENTERA", UNITS[0]);
   assert.ok(bytes(entera.launch_prompt) > 20_000, `la vista entera: ${bytes(entera.launch_prompt)} bytes`);
   assert.match(entera.launch_prompt, /relleno-000/);
-  assert.equal(entera.memory_delivery.mode, undefined, "sin la opción, como hasta 1.4.x");
+  assert.equal(entera.memory_delivery.mode, undefined, "full declarado, como hasta 1.5.0");
   assert.equal(entera.memory_delivery.omitted, undefined);
 
-  const compacta = await delegar(root, "S-COMPACTA", UNITS[1], { compactMemory: true });
   t.diagnostic(`encargo: ${bytes(entera.launch_prompt)} bytes entero, ${bytes(compacta.launch_prompt)} compacto`);
   assert.ok(bytes(compacta.launch_prompt) < COMPACT_MAX, `el encargo compacto mide ${bytes(compacta.launch_prompt)} bytes`);
   assert.equal(compacta.memory_delivery.mode, "compact");
@@ -86,14 +92,44 @@ test("LP1: sin la opción el encargo lleva la vista entera; con --compact-memory
 test("LP1: launch_memory del perfil decide por defecto, la opción de la delegación gana y un valor desconocido se rechaza", async (t) => {
   const root = await proyecto(t);
   await assert.rejects(setModelProfile({ project: root, launchMemory: "mini" }), /PROFILE-INVALID: launch_memory es uno de full, compact/);
-  const configured = await setModelProfile({ project: root, launchMemory: "compact" });
-  assert.equal(configured.launch_memory, "compact");
+  const configured = await setModelProfile({ project: root, launchMemory: "full" });
+  assert.equal(configured.launch_memory, "full");
   const porPerfil = await delegar(root, "S-PERFIL", UNITS[0]);
-  assert.equal(porPerfil.memory_delivery.mode, "compact");
-  assert.ok(bytes(porPerfil.launch_prompt) < COMPACT_MAX);
-  const entera = await delegar(root, "S-PIDE-ENTERA", UNITS[1], { compactMemory: false });
-  assert.equal(entera.memory_delivery.mode, undefined);
-  assert.match(entera.launch_prompt, /relleno-000/);
+  assert.equal(porPerfil.memory_delivery.mode, undefined);
+  assert.match(porPerfil.launch_prompt, /relleno-000/);
+  const compacta = await delegar(root, "S-PIDE-COMPACTA", UNITS[1], { compactMemory: true });
+  assert.equal(compacta.memory_delivery.mode, "compact");
+  assert.ok(bytes(compacta.launch_prompt) < COMPACT_MAX);
+});
+
+test("RD5: la sesión abre con el núcleo entero y los títulos de lo demás, no con la vista entera", async (t) => {
+  const root = await proyecto(t);
+  await writeMemory({ project: root, name: "preferencia-tono", type: "feedback", description: "el propietario quiere respuestas breves y en español", body: "Breve." });
+  const abrir = async (session, source) => (await sessionHook({ project: root, host: "claude",
+    input: { hook_event_name: "SessionStart", session_id: session, ...(source ? { source } : {}) } })).hookSpecificOutput.additionalContext;
+  const apertura = await abrir("S-APERTURA");
+  t.diagnostic(`apertura: ${bytes(apertura)} bytes`);
+  assert.match(apertura, /\[preferencia-tono\]\(preferencia-tono\.md\) — el propietario quiere respuestas breves/, "el núcleo va entero");
+  assert.match(apertura, /relleno-000/, "lo demás, por su título");
+  assert.doesNotMatch(apertura, /Hecho número 0 del proyecto/, "sin la descripción de lo que no es núcleo");
+  assert.match(apertura, /nilo memory:show NOMBRE/);
+  assert.ok(bytes(apertura) < 8_000, `la apertura mide ${bytes(apertura)} bytes; la vista entera, más de 20 000`);
+  // Lo que llegó por su nombre no cuenta como ya entregado: el recuerdo de un mensaje trae su descripción.
+  const recuerdo = await recallForPrompt(root, "S-APERTURA", "¿qué dice la guía de estilo de docs?");
+  assert.match(recuerdo, /\[guia-estilo\]\(guia-estilo\.md\) — la guía de docs usa títulos en frase/);
+  assert.doesNotMatch(recuerdo, /guia-estilo[^\n]*ya en la vista/);
+  const nucleo = await recallForPrompt(root, "S-APERTURA", "¿cómo quiere el propietario las respuestas breves?");
+  assert.doesNotMatch(nucleo, /— el propietario quiere respuestas breves/, "lo del núcleo ya llegó entero: no se repite su línea");
+  // Reanudar sin cambios no repite nada; una entrada nueva llega como actualización.
+  assert.doesNotMatch(await abrir("S-APERTURA", "resume"), /Memoria del proyecto|Actualización del índice/);
+  await writeMemory({ project: root, name: "nueva-entrada", description: "una entrada nueva que no es del núcleo", body: "Nueva." });
+  assert.match(await abrir("S-APERTURA", "resume"), /Actualización del índice de memoria[^]*nueva-entrada/);
+});
+
+test("RD5: ROLES.md dice qué memoria lleva el encargo, con el mismo valor por defecto que el lanzamiento", async () => {
+  assert.match(await renderRolesDocument(), /Memoria del encargo: `compact`/);
+  assert.match(await renderRolesDocument({ launch_memory: "full" }), /Memoria del encargo: `full`/);
+  assert.doesNotMatch(await renderRolesDocument(), /{{/, "sin marcadores sin rellenar");
 });
 
 test("LP1: el esquema de la config admite launch_memory con los mismos valores que profile:set", async () => {
