@@ -50,9 +50,14 @@ transcript, sin fijar su versión. Una divergencia no bloquea: `next` y `roles:d
 
 ## Quién ejecuta cada rol (22.5.0; EJ1, 1.6.0)
 
-Con dos o más CLIs verificadas, el developer y el explorer los ejecuta la que no es
-la principal (la del orchestrator que delega), por decisión del propietario: cuida
-el consumo de su cuenta principal. Una sola decisión (`roleExecutor`) que leen
+El propietario decide por rol quién lo ejecuta: `agent_runtime.roles.<rol>.executor`
+(`nilo profile:set --role ROL --executor principal|other|claude|codex`). `principal`
+es el subagente de la sesión que delega; `other`, la CLI que no es la principal (la
+del orchestrator que delega); un proveedor corre como subagente si es el de la sesión
+y como run de rol si no. Sin ajuste, el reparto de 22.5.0: developer y explorer a la
+otra CLI, que cuida el consumo de la cuenta principal, y el resto a la sesión.
+`profile:show` (`executors`) y `ROLES.md` dicen el de cada rol y de dónde sale. Una
+sola decisión (`roleExecutor`) que leen
 `delegation:add`, `next` y el lote, y que sólo lee lo observado: la CLI instalada y
 con sesión según su última observación (24 h; la refrescan `delegation:add` y
 `doctor`, nunca un hook), su invocación de rol y la protección de Nilo contrastadas
@@ -69,7 +74,10 @@ initiative. La delegación guarda `executor: { provider, surface, why }`.
 - El run de rol (superficie `external-cli`) lo lanza Nilo al delegar: trabaja en la
   raíz con el perfil y el `launch_prompt` del rol, sus hooks lo tratan como al
   subagente de su delegación (`NILO_ROLE_AGENT`) y su consumo queda una vez con rol,
-  unit y delegación. Uno cortado con su sesión del proveedor se reanuda.
+  unit y delegación. Uno cortado con su sesión del proveedor se reanuda. En Codex,
+  el run del developer y el del explorer apagan al lanzarse (`--disable`) las
+  funciones que no usan: plugins y sus skills, apps, navegador, uso del ordenador
+  e imágenes (RD7, 1.6.0; `roleRuns.disable`, contrastado con 0.159.0).
 - Sin la otra CLI disponible (pausa, sesión caída, desinstalada, aislamiento caído)
   el rol va al subagente de la principal con `executor.why`; la siguiente delegación
   vuelve a ella. No se pregunta por initiative: la decisión permanente cubre el

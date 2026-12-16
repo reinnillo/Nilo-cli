@@ -310,3 +310,26 @@ test("RS1: en Codex el claim del subagente se liga a su agent_id por el PostTool
     await releaseClaim({ project: root, id: UNIT, claimId: fresh.claim_id, owner: "ui-ux-codex" });
   }
 });
+
+// RD7 (1.6.0): un run de rol de Codex arrancaba con todas las funciones que Codex activa por defecto. En 0.159.0
+// `plugins` sola trae 17,7 KB de skills al primer turno (`codex debug prompt-input`: 36 099 bytes con ella, 20 161 sin
+// ella), y navegador, uso del ordenador, imágenes y apps son herramientas que el developer y el explorer no usan. Un run
+// real de 0.159.0 sin ellas bajó su primer turno de 24 312 a 13 860 tokens de entrada y siguió editando y ejecutando.
+test("RD7: el run de developer y explorer en Codex apaga las funciones declaradas, también al reanudar; los demás roles no", () => {
+  const declared = EXTERNAL_AGENTS.codex.roleRuns.disable;
+  assert.match(declared.verified, /^\d+\.\d+\.\d+$/, "contrastado con una versión de Codex");
+  assert.ok(declared.features.includes("plugins"));
+  const flags = (args) => args.flatMap((arg, index) => (arg === "--disable" ? [args[index + 1]] : []));
+  for (const role of ["developer", "explorer"]) {
+    for (const restricted of [false, true]) {
+      const args = EXTERNAL_AGENTS.codex.roleRuns.args({ restricted, role });
+      assert.deepEqual(flags(args), [...declared.features], `${role}: apaga lo declarado`);
+      assert.ok(args.indexOf("--disable") < args.indexOf("-"), `${role}: las opciones van antes de la tarea por stdin`);
+      assert.deepEqual(flags(EXTERNAL_AGENTS.codex.roleRuns.resume({ session: "s-1", restricted, role })), [...declared.features], `${role}: también al reanudar`);
+    }
+  }
+  for (const role of ["ui-ux", "debugger", "hack", "auditor", undefined]) {
+    assert.deepEqual(flags(EXTERNAL_AGENTS.codex.roleRuns.args({ restricted: false, role })), [], `${role}: sin declarar, no se apaga nada`);
+  }
+  assert.deepEqual([...declared.roles].sort(), ["developer", "explorer"]);
+});

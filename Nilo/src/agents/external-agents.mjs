@@ -54,6 +54,8 @@ import { recordUsage } from "#runtime/usage-ledger";
  * - `unconfined` (K5, 21.3.0): en la CLI que confina con su sandbox, el modo con
  *   que corre sin él cuando ese sandbox no arranca en la máquina; sólo se usa
  *   con la autorización del propietario (`ensureUnconfinedConsent`).
+ * - `roleRuns.disable` (RD7, 1.6.0): las funciones de la CLI que el run de
+ *   cada rol apaga al lanzarse, con la versión con que se contrastaron.
  * - `resume` (K4, 21.3.0): los argumentos que continúan la sesión de un run
  *   cortado, por acceso; null si la CLI no se contrastó reanudando.
  * - `auth` (K3, 21.3.0): cómo se ve que la sesión de la cuenta en esa CLI está
@@ -71,6 +73,21 @@ import { recordUsage } from "#runtime/usage-ledger";
  */
 const agentEntry = ({ vendor, capabilities, ...entry }) => Object.freeze({ ...entry, vendor, capabilities: Object.freeze(capabilities),
   strengths: `modelos de ${vendor}: ${capabilities.map((capability) => EXTERNAL_CAPABILITIES[capability].label).join("; ")}` });
+
+/**
+ * Lo que el run de un rol apaga de Codex al lanzarse (RD7, 1.6.0): funciones que
+ * Codex activa por defecto y que el developer y el explorer no usan, con la
+ * versión con que se contrastaron. En 0.159.0 `plugins` trae al primer turno la
+ * lista de skills de los plugins del usuario (17,7 KB: `codex debug
+ * prompt-input` da 36 099 bytes con ella y 20 161 sin ella); navegador, uso del
+ * ordenador, imágenes y apps son herramientas. Su método lo dan su encargo y
+ * `nilo guide`. Medido con `codex exec` 0.159.0 el 2026-12-16: el primer turno
+ * pasa de 24 312 a 13 860 tokens de entrada, y sin ellas el run sigue editando
+ * ficheros y ejecutando comandos. Un rol que no está en `roles` arranca con todo.
+ */
+const CODEX_ROLE_DISABLE = Object.freeze({ verified: "0.159.0", roles: Object.freeze(["developer", "explorer"]),
+  features: Object.freeze(["plugins", "apps", "browser_use", "computer_use", "image_generation"]) });
+const codexDisabled = (role) => (CODEX_ROLE_DISABLE.roles.includes(role) ? CODEX_ROLE_DISABLE.features.flatMap((feature) => ["--disable", feature]) : []);
 
 export const EXTERNAL_AGENTS = Object.freeze({
   claude: agentEntry({ name: "Claude", vendor: "Anthropic", command: "claude", version: Object.freeze(["--version"]), verified: "2.1.319",
@@ -126,10 +143,11 @@ export const EXTERNAL_AGENTS = Object.freeze({
     // pasa, fuera la extiende, sobre lo que sólo cambia la CLI se deniega; git add y commit se deniegan, git status no;
     // `nilo` resuelve agente, claim y delegación del entorno; un servidor en loopback responde. `-m` va tras el `-`.
     roleRuns: Object.freeze({ verified: "0.159.0", hookTrust: true, protection: Object.freeze(["write", "git", "claim", "credentials"]),
-      args: ({ restricted }) => ["exec", "--skip-git-repo-check", "--color", "never", "--json",
-        ...(restricted ? ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"] : []), "-"],
-      resume: ({ session, restricted }) => ["exec", "resume", "--skip-git-repo-check", "--json",
-        ...(restricted ? ["-c", "sandbox_mode=workspace-write", "-c", "sandbox_workspace_write.network_access=true"] : []), session, "-"] }),
+      disable: CODEX_ROLE_DISABLE,
+      args: ({ restricted, role }) => ["exec", "--skip-git-repo-check", "--color", "never", "--json",
+        ...(restricted ? ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"] : []), ...codexDisabled(role), "-"],
+      resume: ({ session, restricted, role }) => ["exec", "resume", "--skip-git-repo-check", "--json",
+        ...(restricted ? ["-c", "sandbox_mode=workspace-write", "-c", "sandbox_workspace_write.network_access=true"] : []), ...codexDisabled(role), session, "-"] }),
     // Contrastado en 0.159.0: `codex login status` sale 0 con «Logged in using ChatGPT».
     auth: Object.freeze({ args: Object.freeze(["login", "status"]), loggedIn: "exit-zero", login: "codex login", verified: "0.159.0" }),
     // Codex no da un código del error en sus eventos: sólo el mensaje. Sin una muestra real de cada final, verified es null.
@@ -948,7 +966,7 @@ export async function startRoleRun(root, delegation, { provider, roleProfile, en
   const build = previous ? agent.roleRuns.resume : agent.roleRuns.args;
   // El aislamiento del run (K3, 22.8.0): el que el propietario configuró en su CLI, o el sandbox si el proyecto lo pide.
   const { restricted, ...confinement } = await roleConfinement(root, agent.name);
-  const args = [...build({ session, settings: relativeToRoot(root, settings), restricted }), ...launch.args];
+  const args = [...build({ session, settings: relativeToRoot(root, settings), restricted, role: delegation.to_role }), ...launch.args];
   const unsafe = args.find((value) => !SAFE_ARGUMENT.test(value));
   if (unsafe !== undefined) throw new Error(`EXTERNAL-ARGUMENT-UNSAFE: ${JSON.stringify(unsafe)} no puede ir en la línea de comandos de ${agent.command}`);
   const now = new Date().toISOString();
