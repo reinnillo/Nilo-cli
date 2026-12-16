@@ -8,8 +8,8 @@ respeta en ella.
 
 ## Roles en la otra CLI (22.5.0; Codex desde 22.8.0)
 
-Con dos CLIs verificadas, el developer y el explorer los ejecuta la que no es la tuya, cuando puede: Claude si tú
-eres Codex, y Codex si tú eres Claude. No lo decides tú: `next` y `delegation:add` traen `executor`. Con `external-cli`, `delegation:add`
+Qué roles ejecuta cada CLI lo decide el propietario por rol (`ROLES.md`, `nilo profile:set --role ROL --executor`);
+por defecto, el developer y el explorer los ejecuta la que no es la tuya, cuando puede. No lo decides tú: `next` y `delegation:add` traen `executor`. Con `external-cli`, `delegation:add`
 lanza el run del rol y la delegación queda `DISPATCHED`: no llames a ninguna herramienta; el run reclama, trabaja y
 entrega como un subagente, y lo sigues con su `status_command`. Con `subagent`, lánzalo tú; `executor.why` dice por
 qué la otra CLI no puede ahora (pausa, sesión caída, sin instalar, aislamiento caído, protección sin contrastar o

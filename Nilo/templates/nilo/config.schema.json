@@ -162,7 +162,8 @@
             "additionalProperties": false,
             "properties": {
               "model": { "type": "string" },
-              "effort": { "enum": ["low", "medium", "high", "xhigh", "max"] }
+              "effort": { "enum": ["low", "medium", "high", "xhigh", "max"] },
+              "executor": { "enum": ["principal", "other", "claude", "codex"], "description": "Quién ejecuta el rol (EJ1, 1.6.0): principal, el subagente de la sesión; other, la CLI que no es la principal; o un proveedor. Sin él: other para developer y explorer, principal para el resto. No vale para orchestrator." }
             }
           }
         },

@@ -48,7 +48,7 @@ transcript, sin fijar su versión. Una divergencia no bloquea: `next` y `roles:d
 - `delegation:add` rechaza una delegación que contradiga el perfil resultante
   (`DELEGATION-MODEL-MISMATCH`).
 
-## La otra CLI ejecuta developer y explorer (22.5.0)
+## Quién ejecuta cada rol (22.5.0; EJ1, 1.6.0)
 
 Con dos o más CLIs verificadas, el developer y el explorer los ejecuta la que no es
 la principal (la del orchestrator que delega), por decisión del propietario: cuida

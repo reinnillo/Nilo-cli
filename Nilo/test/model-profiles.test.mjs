@@ -63,7 +63,7 @@ test("los valores inválidos se rechazan con la lista de los admitidos, en profi
   assert.match(modelProfileProblems({ roles: { developer: { model: "gpt-4" } } }).join(), /no es un modelo admitido \(opus, sonnet, haiku, gpt-6.3-astra/);
   assert.match(modelProfileProblems({ roles: { developer: { effort: "extremo" } } }).join(), /no es un esfuerzo admitido \(low, medium, high, max, xhigh\)/);
   assert.match(modelProfileProblems({ roles: { fantasma: {} } }).join(), /roles.fantasma: no es un rol/);
-  assert.match(modelProfileProblems({ roles: { developer: { model: "opus", temperatura: 1 } } }).join(), /sólo model y effort/);
+  assert.match(modelProfileProblems({ roles: { developer: { model: "opus", temperatura: 1 } } }).join(), /sólo model, effort y executor/);
   const root = await project(t);
   await assert.rejects(setModelProfile({ project: root, profile: "barato" }), /PROFILE-INVALID: profile es uno de/);
   await assert.rejects(setModelProfile({ project: root, role: "developer", effort: "extremo" }), /PROFILE-INVALID/);

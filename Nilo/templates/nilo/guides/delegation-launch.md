@@ -12,7 +12,8 @@ En `collaboration` el primer mensaje pide al agente esperar; tras registrar el i
 que devuelve el registro. La espera depende de que el subagente obedezca: no es un bloqueo del host. El modelo se
 hereda; no fuerces un modelo o esfuerzo. En Claude Code
 la superficie declarada es `claude-code` y la llamada usa el tipo nativo del rol, descripción y prompt.
-- developer y explorer los ejecuta la otra CLI si puede (`executor` en el paso y en la delegación): entonces
+- Quién ejecuta cada rol lo decide el propietario (`ROLES.md`; por defecto, developer y explorer la otra CLI) y lo
+  dice `executor` en el paso y en la delegación. Con `external-cli`,
   `delegation:add` lanza su run y la deja `DISPATCHED`; no llames a ninguna herramienta. Sigue su estado con su
   `status_command`. Si `executor.surface` es `subagent`, lánzalo tú como siempre: `executor.why` dice por qué.
 - La admisión es una (`agent_runtime.limits`): como mucho 4 subagentes pesados por proveedor y 2 runs externos;

@@ -229,3 +229,64 @@ test("next propone el ejecutor de lo que delega: Claude para el developer desde 
   assert.ok(delegation, JSON.stringify(payload.next));
   assert.deepEqual([delegation.role, delegation.executor.provider, delegation.executor.surface], ["developer", "claude", "external-cli"]);
 });
+
+// EJ1 (1.6.0): quién ejecuta cada rol lo decide el propietario por rol (agent_runtime.roles.<rol>.executor), con el
+// reparto de E1 como valor por defecto. Hasta 1.5.0 era una constante: developer y explorer a la otra CLI, el resto a la
+// sesión principal, sin ajuste posible.
+test("EJ1: el ejecutor de cada rol sale del ajuste del propietario: principal, other o un proveedor, desde Claude y desde Codex", async (t) => {
+  const { setModelProfile, showModelProfile } = await import("#agents/model-profile");
+  const { renderRolesDocument } = await import("#agents/roles-document");
+  const root = await project(t);
+  await observe(root, "claude");
+  await observe(root, "codex", { hooks: "trusted", hooks_trust: { hooks: "trusted", why: "de confianza" } });
+  const run = async (role, principal) => { const executor = await roleExecutor(root, { role, principal }); return [executor.provider, executor.surface]; };
+  // Sin ajuste, el reparto de E1.
+  assert.deepEqual(await run("auditor", "claude"), ["claude", "subagent"]);
+  assert.deepEqual(await run("developer", "claude"), ["codex", "external-cli"]);
+  // El auditor a Codex: desde Claude, run de Codex; desde Codex, su propio subagente.
+  await setModelProfile({ project: root, role: "auditor", executor: "codex" });
+  assert.deepEqual(await run("auditor", "claude"), ["codex", "external-cli"]);
+  assert.deepEqual(await run("auditor", "codex"), ["codex", "subagent"]);
+  assert.match((await roleExecutor(root, { role: "auditor", principal: "claude" })).why, /profile:set --role auditor --executor codex/);
+  // El developer en la sesión principal, desde las dos.
+  await setModelProfile({ project: root, role: "developer", executor: "principal" });
+  assert.deepEqual(await run("developer", "claude"), ["claude", "subagent"]);
+  assert.deepEqual(await run("developer", "codex"), ["codex", "subagent"]);
+  // other: la CLI que no es la principal, también para un rol que por defecto no la usa.
+  await setModelProfile({ project: root, role: "ui-ux", executor: "other" });
+  assert.deepEqual(await run("ui-ux", "claude"), ["codex", "external-cli"]);
+  assert.deepEqual(await run("ui-ux", "codex"), ["claude", "external-cli"]);
+  // Un proveedor que no puede correr deja el rol en el subagente con su motivo.
+  await setModelProfile({ project: root, role: "hack", executor: "codex" });
+  await observe(root, "codex", { logged_in: false });
+  const blocked = await roleExecutor(root, { role: "hack", principal: "claude" });
+  assert.deepEqual([blocked.provider, blocked.surface], ["claude", "subagent"]);
+  assert.match(blocked.why, /sesión de la cuenta de Codex no está iniciada/);
+  // Lo enseñan profile:show y ROLES.md, con su origen; el ajuste convive con modelo y esfuerzo.
+  await setModelProfile({ project: root, role: "auditor", effort: "high" });
+  const shown = await showModelProfile({ project: root });
+  assert.deepEqual(shown.executors.auditor, { executor: "codex", source: "owner" });
+  assert.deepEqual(shown.executors.explorer, { executor: "other", source: "default" });
+  assert.equal(shown.executors.orchestrator, undefined, "el orchestrator es la sesión: no tiene ejecutor");
+  assert.deepEqual(shown.overrides.auditor, { executor: "codex", effort: "high" });
+  const rolesDocument = await renderRolesDocument({ roles: shown.overrides });
+  assert.match(rolesDocument, /^\| auditor \| codex \| ajuste del propietario \|$/m);
+  assert.match(rolesDocument, /^\| developer \| la sesión principal \| ajuste del propietario \|$/m);
+  assert.match(rolesDocument, /^\| explorer \| la CLI que no es la principal \| por defecto \|$/m);
+  // --clear lo quita con el resto del ajuste; un valor desconocido y el orchestrator se rechazan.
+  await setModelProfile({ project: root, role: "auditor", clear: true });
+  assert.deepEqual(await run("auditor", "claude"), ["claude", "subagent"]);
+  await assert.rejects(setModelProfile({ project: root, role: "auditor", executor: "gemini-pro" }), /PROFILE-INVALID: roles\.auditor\.executor/);
+  await assert.rejects(setModelProfile({ project: root, role: "orchestrator", executor: "codex" }), /PROFILE-INVALID: roles\.orchestrator\.executor/);
+});
+
+test("EJ1: delegation:add observa sólo las CLIs que el rol puede usar", async (t) => {
+  const { setModelProfile } = await import("#agents/model-profile");
+  const { roleExecutorProviders } = await import("#agents/role-executor");
+  const root = await project(t);
+  assert.deepEqual(await roleExecutorProviders(root, { role: "auditor", principal: "claude" }), [], "en la sesión principal no se observa nada");
+  assert.deepEqual(await roleExecutorProviders(root, { role: "developer", principal: "claude" }), ["codex", "gemini"]);
+  await setModelProfile({ project: root, role: "auditor", executor: "codex" });
+  assert.deepEqual(await roleExecutorProviders(root, { role: "auditor", principal: "claude" }), ["codex"]);
+  assert.deepEqual(await roleExecutorProviders(root, { role: "auditor", principal: "codex" }), [], "el proveedor de la sesión corre como su subagente");
+});

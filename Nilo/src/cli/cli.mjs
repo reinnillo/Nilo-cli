@@ -91,8 +91,8 @@ import { ECOSYSTEM_LOCATOR } from "#install/release-16-migration";
 import { scmCommit, scmStatus, useScmProvider } from "#install/scm-provider";
 import { fileURLToPath } from "node:url";
 import { setModelProfile, showModelProfile } from "#agents/model-profile";
-import { refreshObservations } from "#agents/role-executor";
-import { EXTERNAL_ENV, ROLE_AGENT_ENV, ROLE_EXECUTOR_ROLES } from "#agents/roles";
+import { refreshObservations, roleExecutorProviders } from "#agents/role-executor";
+import { EXTERNAL_ENV, ROLE_AGENT_ENV } from "#agents/roles";
 import { assertWorkSession, setSessionPurpose } from "#agents/session-purpose";
 import { SESSION_ENV } from "#work/planning-authority";
 import { hostOutput, toolDecision } from "#agents/tool-policy";
@@ -784,8 +784,11 @@ Uso:
     El perfil de modelos del proyecto (economico, equilibrado o maxima-calidad; equilibrado si no eligio) y, por
     proveedor y rol, el modelo y el esfuerzo efectivos y de donde sale cada valor: el perfil, un ajuste del
     propietario o la bajada por riesgo. En Codex los subagentes heredan el modelo de la sesion.
-  nilo profile:set [--profile economico|equilibrado|maxima-calidad] [--role ROL [--model M] [--effort E] [--clear]] [--launch-memory full|compact] [--project PATH]
+  nilo profile:set [--profile economico|equilibrado|maxima-calidad] [--role ROL [--model M] [--effort E] [--executor principal|other|claude|codex] [--clear]] [--launch-memory full|compact] [--project PATH]
     Cambia el perfil o el ajuste de un rol (que gana al perfil y sobrevive a un cambio de perfil; --clear lo quita).
+    --executor dice quién ejecuta el rol: principal (el subagente de la sesión), other (la CLI que no es la principal)
+    o un proveedor (su subagente si es el de la sesión; si no, un run de rol en esa CLI). Sin él: other para developer
+    y explorer, principal para el resto. Si ese ejecutor no puede correr, el rol va al subagente con el motivo.
     --launch-memory fija la memoria del encargo de cada rol: compact (por defecto; ver delegation:add) o full (la vista entera).
     Valida contra los modelos y esfuerzos que admite cada proveedor antes de escribir.
     Regenera .Nilo/ROLES.md con el perfil, los ajustes y las bajadas por riesgo, igual que init y upgrade.
@@ -1221,6 +1224,7 @@ function parseArgs(args) {
     else if (arg === "--zone") options.zone = args[++index];
     else if (arg === "--initiatives") options.initiatives = args[++index];
     else if (arg === "--launch-memory") options.launchMemory = args[++index];
+    else if (arg === "--executor") options.executor = args[++index];
     else if (arg === "--wake-pid") options.wakePid = args[++index];
     else if (arg === "--after-ms") options.afterMs = args[++index];
     else if (arg === "--query") options.query = args[++index];
@@ -2173,11 +2177,12 @@ export async function runCli(args) {
 
   if (command === "session:list") { printJson(await listAgentSessions(options.project)); return; }
   if (command === "delegation:add") {
-    // Desde un comando, nunca desde un hook (E1, 22.5.0): la otra CLI se vuelve a observar si su observación caducó.
-    if (ROLE_EXECUTOR_ROLES.includes(options.role) && options.sessionId) {
+    // Desde un comando, nunca desde un hook (E1, 22.5.0): las CLIs que el rol puede usar (EJ1) se vuelven a observar si caducó su observación.
+    if (options.role && options.sessionId) {
       const root = await resolveProject(options.project);
       const session = await readAgentSession(root, options.sessionId);
-      if (session) await refreshObservations(root, { principal: session.provider });
+      const providers = session ? await roleExecutorProviders(root, { role: options.role, principal: session.provider }) : [];
+      if (providers.length) await refreshObservations(root, { principal: session.provider, providers });
     }
     printJson(await createDelegation(options)); return;
   }
@@ -2212,7 +2217,7 @@ export async function runCli(args) {
   if (command === "profile:show") { printJson(await showModelProfile({ project: options.project })); return; }
   if (command === "profile:set") {
     const configured = await setModelProfile({ project: options.project, profile: options.modelProfile, role: options.role, model: options.model, effort: options.effort, clear: Boolean(options.clear),
-      launchMemory: options.launchMemory });
+      executor: options.executor, launchMemory: options.launchMemory });
     // Cambiar el perfil regenera lo que lo aplica (P2, 22.5.0): los perfiles nativos generados y la sesión, si la integración está.
     const root = await resolveProject(options.project);
     const installed = (await agentIntegrationStatus(root)).status !== "missing";

@@ -1,7 +1,10 @@
 import { join } from "node:path";
 import { writeManagedFile } from "#core/paths";
 import { renderTemplate } from "#install/templates";
-import { DEFAULT_LAUNCH_MEMORY, DEFAULT_MODEL_PROFILE, LAUNCH_MEMORY, providerRoleProfile, roleModelMatrix } from "#agents/roles";
+import { DEFAULT_LAUNCH_MEMORY, DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, LAUNCH_MEMORY, defaultRoleExecutor, providerRoleProfile, roleModelMatrix } from "#agents/roles";
+
+/** Cómo se lee cada ejecutor de un rol (EJ1, 1.6.0). */
+const EXECUTOR_LABEL = Object.freeze({ principal: "la sesión principal", other: "la CLI que no es la principal", claude: "claude", codex: "codex" });
 
 /**
  * ROLES.md es una vista del perfil efectivo, no otra tabla de modelos.
@@ -22,7 +25,12 @@ export async function renderRolesDocument({ profile = DEFAULT_MODEL_PROFILE, rol
   const memory = (LAUNCH_MEMORY.includes(launchMemory) ? launchMemory : DEFAULT_LAUNCH_MEMORY) === "full"
     ? "Memoria del encargo: `full`, la vista entera de la memoria en cada encargo (`nilo profile:set --launch-memory compact` la acota)."
     : "Memoria del encargo: `compact`, las entradas que citan lo que el rol va a escribir y el recuerdo de su objetivo; lo demás va nombrado y se lee con `nilo memory:show`.";
-  return (await renderTemplate("nilo/ROLES.md", {})).replace("{{ROLE_MODELS}}", models.join("\n")).replace("{{LAUNCH_MEMORY}}", memory);
+  // Quién ejecuta cada rol delegado (EJ1, 1.6.0): el ajuste del propietario o el reparto por defecto.
+  const executors = ["", "| Rol | Lo ejecuta | Origen |", "|---|---|---|", ...DELEGATE_ROLE_IDS.map((role) => {
+    const own = overrides?.[role]?.executor;
+    return `| ${role} | ${EXECUTOR_LABEL[own ?? defaultRoleExecutor(role)]} | ${own ? "ajuste del propietario" : "por defecto"} |`;
+  }), "", "Se cambia con `nilo profile:set --role ROL --executor principal|other|claude|codex`. Un proveedor que es el de la sesión corre como su subagente; si el ejecutor no puede correr, el rol va al subagente de la sesión con el motivo."];
+  return (await renderTemplate("nilo/ROLES.md", {})).replace("{{ROLE_MODELS}}", [...models, ...executors].join("\n")).replace("{{LAUNCH_MEMORY}}", memory);
 }
 
 /** Reestampa la vista gestionada junto con el perfil que acaba de cambiar. */

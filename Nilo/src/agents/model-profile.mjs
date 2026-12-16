@@ -2,7 +2,7 @@ import { readJson } from "#core/json";
 import { harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { readUsage } from "#runtime/usage-ledger";
 import { writeRolesDocument } from "#agents/roles-document";
-import { DEFAULT_LAUNCH_MEMORY, DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, LAUNCH_MEMORY, MODEL_PROFILES, PROVIDER_EFFORTS, PROVIDER_IDS, ROLE_IDS, providerModels, providerRoleProfile } from "#agents/roles";
+import { DEFAULT_LAUNCH_MEMORY, DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, LAUNCH_MEMORY, ROLE_EXECUTOR_CHOICES, defaultRoleExecutor, MODEL_PROFILES, PROVIDER_EFFORTS, PROVIDER_IDS, ROLE_IDS, providerModels, providerRoleProfile } from "#agents/roles";
 
 /**
  * El perfil de modelos de un proyecto (P1, 22.5.0): `agent_runtime.profile`
@@ -32,13 +32,18 @@ export function modelProfileProblems(agentRuntime = {}) {
   }
   const roles = agentRuntime.roles;
   if (roles === undefined) return problems;
-  if (!roles || typeof roles !== "object" || Array.isArray(roles)) return [...problems, "roles es un objeto { <rol>: { model?, effort? } }"];
+  if (!roles || typeof roles !== "object" || Array.isArray(roles)) return [...problems, "roles es un objeto { <rol>: { model?, effort?, executor? } }"];
   const models = PROVIDER_IDS.flatMap((provider) => providerModels(provider));
   const efforts = [...new Set(PROVIDER_IDS.flatMap((provider) => PROVIDER_EFFORTS[provider]))];
   for (const [role, entry] of Object.entries(roles)) {
     if (!ROLE_IDS.includes(role)) { problems.push(`roles.${role}: no es un rol (${ROLE_IDS.join(", ")})`); continue; }
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) { problems.push(`roles.${role} es { model?, effort? }`); continue; }
-    for (const key of Object.keys(entry)) if (!["model", "effort"].includes(key)) problems.push(`roles.${role}.${key}: sólo model y effort`);
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) { problems.push(`roles.${role} es { model?, effort?, executor? }`); continue; }
+    for (const key of Object.keys(entry)) if (!["model", "effort", "executor"].includes(key)) problems.push(`roles.${role}.${key}: sólo model, effort y executor`);
+    // Quién lo ejecuta (EJ1, 1.6.0); el orchestrator es la sesión misma.
+    if (entry.executor !== undefined && role === "orchestrator") problems.push("roles.orchestrator.executor: el orchestrator es la sesión principal, no se delega");
+    else if (entry.executor !== undefined && !ROLE_EXECUTOR_CHOICES.includes(entry.executor)) {
+      problems.push(`roles.${role}.executor: ${JSON.stringify(entry.executor)} no es un ejecutor (${ROLE_EXECUTOR_CHOICES.join(", ")})`);
+    }
     if (entry.model !== undefined && !models.includes(entry.model)) problems.push(`roles.${role}.model: ${JSON.stringify(entry.model)} no es un modelo admitido (${models.join(", ")})`);
     if (entry.effort !== undefined && !efforts.includes(entry.effort)) problems.push(`roles.${role}.effort: ${JSON.stringify(entry.effort)} no es un esfuerzo admitido (${efforts.join(", ")})`);
     // El orchestrator es la sesión principal: su esfuerzo va en effortLevel de Claude Code, que no admite max.
@@ -91,21 +96,26 @@ export async function showModelProfile({ project = "." } = {}) {
     const resolved = providerRoleProfile(provider, role, { profile, overrides, risk: "low" });
     return resolved.lowered_by_risk ? [role, { up_to: "low", model: resolved.model, effort: resolved.thinking }] : null;
   }).filter(Boolean))]));
-  return { profile, ...(declared ? {} : { profile_source: "por defecto: el proyecto no eligió" }), profiles: MODEL_PROFILES, overrides, launch_memory: launchMemory, matrix, lowered_by_risk: lowered,
+  // Quién ejecuta cada rol delegado (EJ1, 1.6.0) y de dónde sale: el ajuste del propietario o el reparto por defecto.
+  const executors = Object.fromEntries(DELEGATE_ROLE_IDS.map((role) => [role, overrides[role]?.executor
+    ? { executor: overrides[role].executor, source: "owner" } : { executor: defaultRoleExecutor(role), source: "default" }]));
+  return { profile, ...(declared ? {} : { profile_source: "por defecto: el proyecto no eligió" }), profiles: MODEL_PROFILES, overrides, launch_memory: launchMemory, matrix, lowered_by_risk: lowered, executors,
     codex_session: await codexSessionAdvice(root, matrix.codex.orchestrator), notes: PROVIDER_NOTES };
 }
 
 /**
- * `nilo profile:set --profile P [--role R --model M --effort E] [--clear] [--launch-memory full|compact]`:
- * cambia el perfil, el ajuste de un rol o la memoria del encargo. Valida antes de escribir; un ajuste
+ * `nilo profile:set --profile P [--role R --model M --effort E --executor X] [--clear] [--launch-memory full|compact]`:
+ * cambia el perfil, el ajuste de un rol (con quién lo ejecuta, EJ1) o la memoria del encargo. Valida antes de escribir; un ajuste
  * de rol no se toca al cambiar el perfil.
  */
-export async function setModelProfile({ project = ".", profile, role, model, effort, clear = false, launchMemory } = {}) {
+export async function setModelProfile({ project = ".", profile, role, model, effort, executor, clear = false, launchMemory } = {}) {
   const root = await resolveProject(project);
   if (profile === undefined && role === undefined && launchMemory === undefined) {
-    throw new Error(`PROFILE-SET-EMPTY: di --profile (${MODEL_PROFILES.join(", ")}), --role ROL con --model, --effort o --clear, o --launch-memory (${LAUNCH_MEMORY.join(", ")})`);
+    throw new Error(`PROFILE-SET-EMPTY: di --profile (${MODEL_PROFILES.join(", ")}), --role ROL con --model, --effort, --executor o --clear, o --launch-memory (${LAUNCH_MEMORY.join(", ")})`);
   }
-  if (role !== undefined && !clear && model === undefined && effort === undefined) throw new Error(`PROFILE-SET-EMPTY: --role ${role} necesita --model, --effort o --clear`);
+  if (role !== undefined && !clear && model === undefined && effort === undefined && executor === undefined) {
+    throw new Error(`PROFILE-SET-EMPTY: --role ${role} necesita --model, --effort, --executor (${ROLE_EXECUTOR_CHOICES.join(", ")}) o --clear`);
+  }
   const path = harnessPaths(root).config;
   const config = await readJson(path);
   const runtime = { ...(config.agent_runtime ?? {}) };
@@ -113,7 +123,7 @@ export async function setModelProfile({ project = ".", profile, role, model, eff
   if (launchMemory !== undefined) runtime.launch_memory = launchMemory;
   if (role !== undefined) {
     const roles = { ...(runtime.roles ?? {}) };
-    const entry = clear ? {} : { ...(roles[role] ?? {}), ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) };
+    const entry = clear ? {} : { ...(roles[role] ?? {}), ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(executor !== undefined ? { executor } : {}) };
     if (Object.keys(entry).length) roles[role] = entry; else delete roles[role];
     if (Object.keys(roles).length) runtime.roles = roles; else delete runtime.roles;
   }

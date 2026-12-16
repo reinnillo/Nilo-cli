@@ -1,6 +1,7 @@
 import { EXTERNAL_AGENTS, EXTERNAL_PROVIDERS, observeProvider } from "#agents/external-agents";
 import { describePause, providerPause, readProviderState } from "#agents/external-providers";
-import { ROLE_EXECUTOR_ROLES } from "#agents/roles";
+import { DELEGATE_ROLE_IDS, defaultRoleExecutor } from "#agents/roles";
+import { projectModelProfile } from "#agents/model-profile";
 import { externalConsentVerdict, readHumanGate } from "#work/human-gate";
 import { agentIntegrationStatus } from "#agents/hooks";
 import { observeHookTrust } from "#agents/hook-trust";
@@ -9,12 +10,15 @@ import { observeHookTrust } from "#agents/hook-trust";
  * Quién ejecuta un rol (E1, 22.5.0): una sola decisión, que leen
  * `delegation:add`, `next`, el lote y `nilo explore`.
  *
- * El propietario decidió que, si la máquina tiene dos o más CLIs, el developer y
- * el explorer los ejecute siempre la que no es la principal, para cuidar el
- * consumo de su cuenta principal. La principal es el proveedor de la sesión del
- * orchestrator que delega: la regla es simétrica. Esa decisión es permanente:
- * no se pregunta por initiative (E3); un «no» que el propietario ya dio en una
- * initiative a ese proveedor se respeta en ella.
+ * Quién ejecuta cada rol lo decide el propietario por rol (EJ1, 1.6.0):
+ * `agent_runtime.roles.<rol>.executor` es `principal` (el subagente de la sesión
+ * que delega), `other` (la CLI que no es la principal) o un proveedor, que corre
+ * como subagente si es el de la sesión y como run de rol si no. Sin ajuste, el
+ * reparto de E1 (22.5.0): developer y explorer a la otra CLI, para cuidar el
+ * consumo de la cuenta principal, y el resto a la sesión. La principal es el
+ * proveedor de la sesión del orchestrator que delega: la regla es simétrica. Esa
+ * decisión es permanente: no se pregunta por initiative (E3); un «no» que el
+ * propietario ya dio en una initiative a ese proveedor se respeta en ella.
  *
  * Una CLI ejecuta un rol si, según su última observación vigente, está
  * instalada y con la sesión de la cuenta iniciada; su invocación de rol y la
@@ -70,17 +74,38 @@ async function unavailability(root, provider, { initiative, now }) {
   return warning ? { warning } : null;
 }
 
+/** Lo que el propietario eligió para `role` (EJ1, 1.6.0) y si es su ajuste o el valor por defecto. */
+async function executorChoice(root, role) {
+  const own = (await projectModelProfile(root)).overrides[role]?.executor;
+  return own ? { choice: own, owned: true } : { choice: defaultRoleExecutor(role), owned: false };
+}
+
+/** Las CLIs que pueden ejecutar `choice` desde una sesión de `principal`, en orden; vacía si corre en la sesión. */
+const providersFor = (choice, principal) => (choice === "principal" || choice === principal ? []
+  : choice === "other" ? EXTERNAL_PROVIDERS.filter((entry) => entry !== principal) : [choice]);
+
+/** Las CLIs que el ejecutor de `role` puede usar desde una sesión de `principal`: las que `delegation:add` observa. */
+export async function roleExecutorProviders(root, { role, principal }) {
+  if (!DELEGATE_ROLE_IDS.includes(role)) return [];
+  return providersFor((await executorChoice(root, role)).choice, principal);
+}
+
 /**
  * El ejecutor de `role` delegado desde una sesión de `principal`: `{ provider,
  * surface: "subagent" | "external-cli", why, ...(candidates) }`.
  */
 export async function roleExecutor(root, { role, principal, initiative = null, now = Date.now() }) {
-  if (!ROLE_EXECUTOR_ROLES.includes(role)) return { provider: principal, surface: "subagent", why: `${role} corre en la sesión principal` };
+  if (!DELEGATE_ROLE_IDS.includes(role)) return { provider: principal, surface: "subagent", why: `${role} corre en la sesión principal` };
+  const { choice, owned } = await executorChoice(root, role);
+  const reason = owned ? `ajuste del propietario (profile:set --role ${role} --executor ${choice})`
+    : "decisión del propietario para cuidar el consumo de la cuenta principal";
+  const providers = providersFor(choice, principal);
+  if (!providers.length) return { provider: principal, surface: "subagent", why: `${role} corre en la sesión principal${owned ? `: ${reason}` : ""}` };
   const candidates = [];
-  for (const provider of EXTERNAL_PROVIDERS.filter((entry) => entry !== principal)) {
+  for (const provider of providers) {
     const blocked = await unavailability(root, provider, { initiative, now });
     if (!blocked || blocked.warning) {
-      const why = `${role} va a ${EXTERNAL_AGENTS[provider].name}, la CLI que no es la principal: decisión del propietario para cuidar el consumo de la cuenta principal`;
+      const why = `${role} va a ${EXTERNAL_AGENTS[provider].name}${choice === "other" ? ", la CLI que no es la principal" : ""}: ${reason}`;
       return { provider, surface: "external-cli", why: blocked?.warning ? `${why}; ${blocked.warning.why}` : why,
         ...(blocked?.warning ? { warnings: [blocked.warning] } : {}) };
     }
@@ -93,11 +118,13 @@ export async function roleExecutor(root, { role, principal, initiative = null, n
 
 /**
  * Vuelve a observar las CLIs cuya observación caducó (E1, 22.5.0). Arranca
- * CLIs (hasta 20 s cada una): sólo desde un comando, nunca desde un hook.
+ * CLIs (hasta 20 s cada una): sólo desde un comando, nunca desde un hook. Con
+ * `providers`, sólo esas (las que el rol puede usar, EJ1).
  */
-export async function refreshObservations(root, { principal = null, now = Date.now(), env = process.env, observe = observeProvider } = {}) {
+export async function refreshObservations(root, { principal = null, providers = null, now = Date.now(), env = process.env, observe = observeProvider } = {}) {
   const refreshed = [];
-  for (const provider of EXTERNAL_PROVIDERS.filter((entry) => entry !== principal && EXTERNAL_AGENTS[entry].roleRuns?.verified)) {
+  for (const provider of EXTERNAL_PROVIDERS.filter((entry) => entry !== principal && EXTERNAL_AGENTS[entry].roleRuns?.verified
+    && (providers === null || providers.includes(entry)))) {
     const state = await readProviderState(root, provider);
     if (fresh(state, now)) {
       if (EXTERNAL_AGENTS[provider].roleRuns.hookTrust && state.hooks_trust?.config) {

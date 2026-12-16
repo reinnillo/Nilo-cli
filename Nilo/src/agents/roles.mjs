@@ -128,15 +128,26 @@ export const ASSIGNABLE_ROLE_IDS = ROLE_IDS;
 export const DELEGATE_ROLE_IDS = Object.freeze(ROLE_IDS.filter((id) => id !== "orchestrator"));
 
 /**
- * Los roles que, con dos o más CLIs verificadas en la máquina, ejecuta la que no
- * es la principal (E1, 22.5.0; decisión del propietario, 2026-11-24): cuidan el
- * consumo de la cuenta principal. El resto corre en la sesión principal.
+ * Los roles que, sin ajuste del propietario, ejecuta la CLI que no es la
+ * principal (E1, 22.5.0; decisión del propietario, 2026-11-24): cuidan el
+ * consumo de la cuenta principal. El resto corre por defecto en la sesión
+ * principal. Desde EJ1 (1.6.0) es sólo el valor por defecto: el propietario lo
+ * cambia por rol con `agent_runtime.roles.<rol>.executor`.
  */
 export const ROLE_EXECUTOR_ROLES = Object.freeze(["developer", "explorer"]);
 
 /** Roles con brief propio (`nilo brief`): lo que cada uno necesita en su momento del ciclo. */
 export const BRIEF_ROLES = Object.freeze(["developer", "ui-ux", "auditor", "debugger"]);
 export const PROVIDER_IDS = Object.freeze(["claude", "codex"]);
+
+/**
+ * Quién ejecuta un rol delegado (EJ1, 1.6.0): `principal`, el subagente de la
+ * sesión que delega; `other`, la CLI que no es la principal; o un proveedor, que
+ * corre como subagente si es el de la sesión y como run de rol si no.
+ */
+export const ROLE_EXECUTOR_CHOICES = Object.freeze(["principal", "other", ...PROVIDER_IDS]);
+/** El ejecutor de un rol sin ajuste del propietario: el reparto de E1. */
+export const defaultRoleExecutor = (role) => (ROLE_EXECUTOR_ROLES.includes(role) ? "other" : "principal");
 
 /**
  * Los perfiles de modelos (R1, 22.5.0): una sola tabla `perfil × proveedor ×
