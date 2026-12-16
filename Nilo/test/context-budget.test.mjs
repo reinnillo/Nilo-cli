@@ -39,7 +39,6 @@ const BUDGETS = Object.freeze({
   "role:ui-ux": { max: 5_800, reason: "adaptador + ui-ux.md: 5416 en 14.0.0 (R1), donde el agente UI/UX sustituye al product-designer (3705): diseña e implementa, y el ciclo de código lo remite a developer.md" },
   // Lo que el hook inyecta.
   "next:compact": { max: 1_650, reason: "next compacto con una unit de código en AUDITING (X1) y su guía (X2): 1154; el completo medía 2524. 1349 desde que sin delegación del auditor el paso es delegation:add con sus flags obligatorios y no el claim (#61, 5.20.0). 1572 desde que active lleva placement, initiative_size y actor_role, que la statusline lee de la caché del hook sin recalcular next (SL2, 7.0.0). 1324 en 9.0.0 con in_flight y blocks (S1): crecen con lo que está en curso, no con el árbol, y salen awaiting y active.block_audit" },
-  "hook:unchanged": { max: 200, reason: "la línea de un turno sin cambios de estado (X1)" },
   "next:update_available": { max: 120, reason: "el aviso de versión nueva para la sesión del propietario (U3, 1.0.22): versión y comando, ~70 bytes; sólo aparece cuando NILO_HOME/update.json trae una versión posterior" },
   // Salidas compactas de los comandos que más usa un agente (X3).
   "delegation:add:compact": { max: 1_100, reason: "X3 exige bajar al menos un 60% de los 2075 bytes medidos en 5.11.0; mide ~790 con launch_prompt (R2, 5.14.5), que absorbe brief_command, y ~1000 desde que el launch_prompt trae el claim del subagente y su identidad de registro (#61, 5.20.0); ~1060 en 1.4.1 con la precedencia del objetivo sobre el rol (DL1) y la ruta donde va la entrega (RP1)" },
@@ -126,13 +125,12 @@ async function medir(root) {
   await syncAgentIntegration({ project: root, apply: true });
   const hook = (event) => new Promise((resolve, reject) => {
     const child = execFile(process.execPath, [join(root, ".Nilo", "hooks", "claude-context-hook.mjs")], { cwd: root },
-      (error, stdout) => (error ? reject(error) : resolve(JSON.parse(stdout).hookSpecificOutput.additionalContext)));
+      (error, stdout) => (error ? reject(error) : resolve(JSON.parse(stdout).hookSpecificOutput?.additionalContext ?? "")));
     child.stdin.end(JSON.stringify({ hook_event_name: event, cwd: root, session_id: "presupuesto" }));
   });
   await hook("SessionStart");
-  const unchanged = await hook("UserPromptSubmit");
-  assert.match(unchanged, /sin cambios/);
-  measured["hook:unchanged"] = bytes(unchanged);
+  // Un turno sin cambios de estado llevaba una línea de ~100 bytes desde X1; desde RD4 (1.6.0), nada.
+  assert.equal(await hook("UserPromptSubmit"), "", "un turno sin cambios no lleva nada");
   return measured;
 }
 

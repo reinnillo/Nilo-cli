@@ -25,6 +25,8 @@ if ({{NILO_ORCHESTRATION}} && process.env["{{NILO_EXTERNAL_ENV}}"]) process.exit
 const CACHE_DIRECTORY = join(dirname(dirname(fileURLToPath(import.meta.url))), "runtime", "context");
 const CLI = String.raw`{{NILO_CLI}}`;
 const { safeSessionName } = await import(pathToFileURL(join(dirname(dirname(CLI)), "src", "core", "session-key.mjs")).href);
+// Qué del estado toca a esta sesión (RD4, 1.6.0): la regla es de Nilo, la misma con la que resume la salida compacta.
+const { sessionView } = await import(pathToFileURL(join(dirname(dirname(CLI)), "src", "work", "next-relevance.mjs")).href);
 
 function readStdin() {
   return new Promise((resolve) => {
@@ -162,7 +164,7 @@ if (!cause) {
   try { payload = JSON.parse(result.stdout); } catch { cause = `nilo next no devolvió JSON: ${firstLine(result.stdout) || "salida vacía"}`; }
 }
 if (!payload) {
-  // Sin estado no hay "sin cambios" que decir: la caché se anula para que el
+  // Sin estado no hay con qué callar: la caché se anula para que el
   // siguiente turno que lo consiga lo entregue completo.
   await writeCache(path, { hash: null, event, at: new Date().toISOString(), error: cause });
   process.stdout.write(JSON.stringify({ systemMessage: `Nilo: no se pudo recalcular el estado (${cause}).`,
@@ -177,7 +179,10 @@ if (!payload) {
 }
 const state = JSON.stringify(payload);
 const hash = fingerprint(payload);
-const sections = sectionPrints(payload);
+// En los turnos intermedios sólo cuenta lo que toca a la sesión: su unit, su paso, su initiative o
+// su frente, lo que pide su acción y lo que decide el propietario. Lo demás no interrumpe (RD4, 1.6.0).
+const view = sessionView(payload);
+const viewPrints = sectionPrints(view);
 
 // La precedencia y la política de sesión son texto fijo: van completas al abrir
 // sesión (también tras /clear) y al compactar, que es cuando el agente no las
@@ -188,8 +193,8 @@ const full = [
   "resumen de una compactacion dicen otra cosa, manda este payload. Ejecuta el",
   "comando de `next` en vez de inferir el siguiente paso de la documentacion.",
   "Politica de sesion: `session` mide tu contexto real; al compactar, este estado vuelve con `next`.",
-  "En los turnos siguientes solo recibes el estado cuando cambia, y solo las secciones que cambiaron:",
-  "las de `igual` siguen como las tienes y las de `quitado` ya no estan.",
+  "En los turnos siguientes solo recibes lo que cambia y toca a tu trabajo, y solo las secciones que cambiaron:",
+  "las de `igual` siguen como las tienes y las de `quitado` ya no estan. Lo de otras initiatives, con `nilo next`.",
   state,
   "</nilo-estado-autoritativo>",
 ].join("\n");
@@ -206,26 +211,24 @@ const summary = [
 let context = purpose ? summary : full;
 if (DELTA_EVENTS.has(event)) {
   const cached = await readCache(path);
-  if (cached?.hash === hash) {
-    const unit = payload.active?.unit_id ?? "-";
-    context = purpose ? `resumen Nilo sin cambios · sesión de ${purpose}` : `estado Nilo sin cambios · unit ${unit} · paso: ${payload.next?.do ?? "-"}`;
-  } else if (cached?.sections && typeof cached.sections === "object") {
-    // Sólo las secciones que cambiaron, enteras, y los nombres de las que siguen igual o ya no están: el resto no viaja.
-    const changed = Object.keys(sections).filter((key) => cached.sections[key] !== sections[key]);
-    const same = Object.keys(sections).filter((key) => cached.sections[key] === sections[key]);
-    const gone = Object.keys(cached.sections).filter((key) => !(key in sections));
+  if (cached?.view && typeof cached.view === "object") {
+    // Sólo las secciones de la sesión que cambiaron, enteras, y los nombres de las que siguen igual o ya no están.
+    const changed = Object.keys(viewPrints).filter((key) => cached.view[key] !== viewPrints[key]);
+    const same = Object.keys(viewPrints).filter((key) => cached.view[key] === viewPrints[key]);
+    const gone = Object.keys(cached.view).filter((key) => !(key in viewPrints));
     const attributes = `cambio="si" igual="${same.join(",")}"${gone.length ? ` quitado="${gone.join(",")}"` : ""}`;
-    const delta = JSON.stringify(Object.fromEntries(changed.map((key) => [key, payload[key]])));
-    context = purpose ? `<nilo-resumen ${attributes}>\n${delta}\n</nilo-resumen>` : `<nilo-estado-autoritativo ${attributes}>\n${delta}\n</nilo-estado-autoritativo>`;
+    const delta = JSON.stringify(Object.fromEntries(changed.map((key) => [key, view[key]])));
+    // Nada de lo suyo cambió: el mensaje no lleva nada.
+    context = !changed.length && !gone.length ? null : purpose ? `<nilo-resumen ${attributes}>\n${delta}\n</nilo-resumen>` : `<nilo-estado-autoritativo ${attributes}>\n${delta}\n</nilo-estado-autoritativo>`;
   } else if (cached) {
     context = purpose ? `<nilo-resumen cambio="si">\n${state}\n</nilo-resumen>` : `<nilo-estado-autoritativo cambio="si">\n${state}\n</nilo-estado-autoritativo>`;
   }
 }
-// Sin caché escrita, el turno siguiente no podría decir "sin cambios" con
-// fundamento: se entrega completo, nunca menos.
+// Sin caché escrita, el turno siguiente no podría callar con fundamento: se
+// entrega completo, nunca menos.
 // La unit, su posición en el árbol, el tamaño de su initiative, con quién está y
 // el paso van también a la caché: la statusline los pinta sin recalcular `next`.
-if (!(await writeCache(path, { hash, sections, event, at: new Date().toISOString(),
+if (!(await writeCache(path, { hash, view: viewPrints, event, at: new Date().toISOString(),
   unit: payload.active?.unit_id ?? null, step: payload.next?.do ?? null,
   placement: payload.active?.placement ?? null, initiative_size: payload.active?.initiative_size ?? null,
   actor_role: payload.active?.actor_role ?? null, purpose }))) context = purpose ? summary : full;
@@ -234,7 +237,7 @@ if (!(await writeCache(path, { hash, sections, event, at: new Date().toISOString
 // conservará: sin esto, la compactación se lleva el estado por delante. Desde
 // 15.0.0 compactar es el camino normal de una sesión larga, no un fallo: no hay
 // relevo que lo evite.
-const response = { hookSpecificOutput: { hookEventName: event, additionalContext: context } };
+const response = context === null ? {} : { hookSpecificOutput: { hookEventName: event, additionalContext: context } };
 
 process.stdout.write(JSON.stringify(response));
 process.exit(0);

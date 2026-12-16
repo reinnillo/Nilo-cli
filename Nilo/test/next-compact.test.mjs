@@ -76,31 +76,37 @@ async function hookRunner(root) {
   return (event) => new Promise((resolve) => {
     const child = execFile(process.execPath, [handler], { cwd: root }, (error, stdout) => {
       assert.equal(error, null, "un hook que falla bloquearía la sesión del propietario");
-      resolve(JSON.parse(stdout).hookSpecificOutput.additionalContext);
+      resolve(JSON.parse(stdout).hookSpecificOutput?.additionalContext ?? null);
     });
     child.stdin.end(JSON.stringify({ hook_event_name: event, cwd: root, session_id: "sesion-nx1" }));
   });
 }
 
-test("NX1: con un cambio en una sola sección, el turno lleva esa sección y los nombres de las demás; sin caché, el estado completo", async (t) => {
+test("NX1/RD4: un cambio ajeno no interrumpe; uno de la sesión lleva sólo su sección y los nombres de las demás; sin caché, el estado completo", async (t) => {
   const root = await proyecto(t);
   await grande(root);
   await syncAgentIntegration({ project: root, apply: true });
   const hook = await hookRunner(root);
   const inicio = await hook("SessionStart");
   assert.match(inicio, /manda este payload/);
-  assert.match(await hook("UserPromptSubmit"), /sin cambios/);
+  assert.equal(await hook("UserPromptSubmit"), null, "sin cambios, el turno no lleva nada");
 
-  // Un seguimiento más de una initiative ajena: sólo cambia el contador.
+  // Un seguimiento más de una initiative ajena sólo cambia lo que hay en otra parte: no toca a la sesión (RD4).
   await seguimiento(root, "ajena-0", 7);
+  assert.equal(await hook("UserPromptSubmit"), null, "lo de otra initiative no interrumpe a la sesión");
+  assert.match(nilo(root, ["next", "--compact"]), /"BLOCK-FOLLOW-UP":21/, "y sigue entero en nilo next");
+
+  // Uno de la initiative de la sesión sí viaja, y sólo su sección.
+  await seguimiento(root, OWN, 100);
   const turno = await hook("UserPromptSubmit");
   const [cabecera, cuerpo] = turno.split("\n");
   assert.match(cabecera, /^<nilo-estado-autoritativo cambio="si" igual="[^"]*\bactive\b[^"]*">$/);
   assert.match(cabecera, /igual="[^"]*\bnext\b/);
   const delta = JSON.parse(cuerpo);
-  assert.deepEqual(Object.keys(delta), ["elsewhere"], "sólo viaja la sección que cambió");
-  assert.deepEqual(delta.elsewhere.blockers, { "BLOCK-FOLLOW-UP": 21 });
-  assert.ok(Buffer.byteLength(turno, "utf8") < Buffer.byteLength(inicio, "utf8") / 3);
+  assert.deepEqual(Object.keys(delta), ["blockers"], "sólo viaja la sección que cambió");
+  assert.ok(delta.blockers.every((entry) => entry.block === `${OWN}/B-000`), "con sólo lo de la sesión");
+  assert.doesNotMatch(cabecera, /elsewhere/, "lo ambiental no se compara ni se nombra");
+  assert.doesNotMatch(cuerpo, /"(active|next|elsewhere)"/, "lo que sigue igual no viaja");
 
   // Sin caché (otra sesión, /clear, compactar), el estado completo como hasta ahora.
   for (const event of ["SessionStart", "PreCompact"]) assert.match(await hook(event), /manda este payload/);

@@ -313,13 +313,14 @@ async function hookRunner(root) {
   return (event, extra = {}) => new Promise((resolve) => {
     const child = execFile(process.execPath, [handler], { cwd: root }, (error, stdout) => {
       assert.equal(error, null, "un hook que falla bloquearía la sesión del propietario");
-      resolve(JSON.parse(stdout).hookSpecificOutput.additionalContext);
+      // Desde RD4 (1.6.0) un turno sin cambios que toquen a la sesión no lleva nada: null.
+      resolve(JSON.parse(stdout).hookSpecificOutput?.additionalContext ?? null);
     });
     child.stdin.end(JSON.stringify({ hook_event_name: event, cwd: root, session_id: "sesion-x1", ...extra }));
   });
 }
 
-test("sin cambios de estado, el segundo turno recibe una sola línea", async (t) => {
+test("sin cambios de estado, el segundo turno no recibe nada (RD4)", async (t) => {
   const data = await fixture("diferencia"); t.after(data.cleanup);
   await syncAgentIntegration({ project: data.root, apply: true });
   const hook = await hookRunner(data.root);
@@ -329,10 +330,7 @@ test("sin cambios de estado, el segundo turno recibe una sola línea", async (t)
   assert.match(inicio, /manda este payload/);
   assert.match(inicio, /Politica de sesion/);
 
-  const turno = await hook("UserPromptSubmit");
-  assert.equal(turno.split("\n").length, 1, "un turno sin cambios no reinyecta el payload");
-  assert.match(turno, /^estado Nilo sin cambios · unit - · paso: /);
-  assert.ok(turno.length < 200);
+  assert.equal(await hook("UserPromptSubmit"), null, "un turno sin cambios no lleva nada");
 
   // Otra sesión no hereda la caché de ésta.
   const otra = await hook("UserPromptSubmit", { session_id: "otra-sesion" });
@@ -344,7 +342,7 @@ test("un cambio de estado reinyecta el payload, y /clear y PreCompact lo dan com
   await syncAgentIntegration({ project: data.root, apply: true });
   const hook = await hookRunner(data.root);
   await hook("SessionStart");
-  assert.match(await hook("UserPromptSubmit"), /sin cambios/);
+  assert.equal(await hook("UserPromptSubmit"), null);
 
   const { addAuthorizedWorkItem } = await import("./support/planning.mjs");
   await addAuthorizedWorkItem({ project: data.root, id: "UNIT-X1", goal: "Unit que cambia el estado del proyecto",
@@ -352,7 +350,7 @@ test("un cambio de estado reinyecta el payload, y /clear y PreCompact lo dan com
   const cambio = await hook("UserPromptSubmit");
   assert.match(cambio, /cambio="si"/);
   assert.match(cambio, /"unit_id":"UNIT-X1"/);
-  assert.match(await hook("UserPromptSubmit"), /^estado Nilo sin cambios · unit UNIT-X1 · paso: /);
+  assert.equal(await hook("UserPromptSubmit"), null, "entregado el cambio, el turno siguiente no lleva nada");
 
   // Con la caché al día, /clear (SessionStart) y PreCompact siguen dando todo.
   for (const event of ["SessionStart", "PreCompact"]) {
@@ -394,7 +392,7 @@ test("cuando un subagente devuelve, el hook reinyecta lo que cambió en la sesi�
   const hook = await hookRunner(data.root);
   await hook("SessionStart");
   const devuelto = { tool_name: "Agent", tool_response: { status: "completed" } };
-  assert.match(await hook("PostToolUse", devuelto), /^estado Nilo sin cambios/);
+  assert.equal(await hook("PostToolUse", devuelto), null);
   const { addAuthorizedWorkItem } = await import("./support/planning.mjs");
   await addAuthorizedWorkItem({ project: data.root, id: "UNIT-SUB", goal: "Unit que el subagente deja cambiada",
     risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });

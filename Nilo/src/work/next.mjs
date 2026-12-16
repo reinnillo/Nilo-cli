@@ -12,6 +12,7 @@ import { getWorkItem, listWorkItems, outsideWriteRetention, unitWriteOutsideProb
 import { gatePhase, listHumanGates, readHumanGate, unitHolds } from "#work/human-gate";
 import { liveReservations, writeDecision } from "#work/reservations";
 import { measureUnownedChanges, readUnownedMeasure, recordUnownedMeasure, unownedPayload } from "#work/unowned-changes";
+import { SUMMARIZED_SECTIONS, refInitiative, sessionScope } from "#work/next-relevance";
 import { launchBatch } from "#work/launch";
 import { listClaims } from "#work/claims";
 import { readClaimState } from "#work/claim-liveness";
@@ -890,32 +891,19 @@ export function compactNext(payload) {
   return pruneEmpty({ ...state, ...ownInitiative(payload), ...(pending ? { restructure: pending } : {}), session: verdict });
 }
 
-/** La initiative de una referencia `<slug>/U-000` o `<slug>/B-000`; null en un id legado, que no la dice. */
-function refInitiative(ref) {
-  const value = String(ref ?? "");
-  const slash = value.indexOf("/");
-  return slash > 0 ? value.slice(0, slash) : null;
-}
-
-/** Las secciones de `next` que la salida compacta resume por initiative, y la referencia de cada entrada. */
-const SUMMARIZED_SECTIONS = Object.freeze({
-  blockers: (entry) => entry.block ?? entry.unit ?? entry.unit_id,
-  in_flight: (entry) => entry.unit,
-  blocks: (entry) => entry.block,
-  external_needs: (entry) => entry.unit,
-});
 
 /** Las secciones que `nilo next --detail SECCION` da enteras; `unowned` se mide en vivo al pedirla (RD2, 1.6.0). */
 export const NEXT_DETAIL_SECTIONS = Object.freeze([...Object.keys(SUMMARIZED_SECTIONS), "blocked_dependencies", "unowned"]);
 
 /**
- * De cada sección resumida, lo de la initiative de la unit activa y lo que no es
- * de ninguna; lo demás, contado en `elsewhere`. Sin unit activa, toda initiative
- * es ajena.
+ * De cada sección resumida, lo de la initiative de la unit activa (y la de su
+ * frente) y lo que no es de ninguna; lo demás, contado en `elsewhere`. Sin unit
+ * activa, toda initiative es ajena.
  */
 function ownInitiative(payload) {
-  const focus = payload.active?.initiative_id ?? null;
-  const own = (ref) => { const initiative = refInitiative(ref); return initiative === null || initiative === focus; };
+  // La misma regla con la que el hook decide qué toca a la sesión (RD4, 1.6.0).
+  const inScope = sessionScope(payload);
+  const own = (ref) => inScope(refInitiative(ref));
   const kept = {};
   const counts = {};
   for (const [section, refOf] of Object.entries(SUMMARIZED_SECTIONS)) {
