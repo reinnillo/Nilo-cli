@@ -191,7 +191,8 @@ export const MODEL_PROFILE_TABLE = freezeTable({
     claude: { roles: { orchestrator: pick("opus", "high"), developer: pick("opus", "high"), auditor: pick("opus", "medium"), debugger: pick("opus", "high"),
       "ui-ux": pick("opus", "high"), hack: pick("opus", "max"), explorer: pick("opus", "high") },
     lowered: {} },
-    codex: codexSession("gpt-6.2-astra", "xhigh"),
+    // GPT-6.3 Astra (2026-12-11), el de frontera vigente de OpenAI (MO1, 1.6.0); admite xhigh.
+    codex: codexSession("gpt-6.3-astra", "xhigh"),
   },
 });
 
@@ -215,11 +216,11 @@ export const REASONING_TIERS = Object.freeze(["basic", "standard", "max"]);
  * declarada del modelo, no «el modelo del tier standard»: esa regla deja de
  * valer en cuanto la matriz no cabe en tiers. Lleva también los ids que ya
  * están en delegaciones guardadas de matrices anteriores (`haiku`,
- * `gpt-5.6-luna`). Un modelo fuera de aquí, o heredado (`null`), es `unknown`.
+ * `gpt-5.6-luna`, `gpt-6.2-astra`). Un modelo fuera de aquí, o heredado (`null`), es `unknown`.
  */
 export const PROVIDER_MODEL_CLASSES = Object.freeze({
   claude: Object.freeze({ opus: "heavy", sonnet: "light", haiku: "light" }),
-  codex: Object.freeze({ "gpt-6.2-astra": "heavy", "gpt-6.2-sol": "heavy", "gpt-6-luna": "light", "gpt-5.6-sol": "heavy", "gpt-5.6-terra": "light", "gpt-5.6-luna": "light" }),
+  codex: Object.freeze({ "gpt-6.3-astra": "heavy", "gpt-6.2-astra": "heavy", "gpt-6.2-sol": "heavy", "gpt-6-luna": "light", "gpt-5.6-sol": "heavy", "gpt-5.6-terra": "light", "gpt-5.6-luna": "light" }),
 });
 
 /** Los esfuerzos que admite cada proveedor (P1, 22.5.0): contra ellos se valida un ajuste por rol. */

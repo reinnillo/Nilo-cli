@@ -24,7 +24,7 @@ const APPROVED = {
   equilibrado: { claude: { developer: ["sonnet", "medium"], explorer: ["sonnet", "medium"], orchestrator: ["opus", "high"], debugger: ["opus", "high"],
     "ui-ux": ["opus", "high"], auditor: ["opus", "medium"], hack: ["opus", "max"] }, codex: ["gpt-6.2-sol", "high"] },
   "maxima-calidad": { claude: { developer: ["opus", "high"], explorer: ["opus", "high"], orchestrator: ["opus", "high"], debugger: ["opus", "high"],
-    "ui-ux": ["opus", "high"], auditor: ["opus", "medium"], hack: ["opus", "max"] }, codex: ["gpt-6.2-astra", "xhigh"] },
+    "ui-ux": ["opus", "high"], auditor: ["opus", "medium"], hack: ["opus", "max"] }, codex: ["gpt-6.3-astra", "xhigh"] },
 };
 // La bajada de la UI/UX con riesgo low o menos, decidida al planificar: en maxima-calidad no baja.
 const LOWERED = { economico: ["sonnet", "medium"], equilibrado: ["sonnet", "medium"], "maxima-calidad": null };
@@ -60,7 +60,7 @@ test("los tres perfiles × proveedor × rol × riesgo dan la matriz aprobada, co
 test("los valores inválidos se rechazan con la lista de los admitidos, en profile:set y en validate (P1)", async (t) => {
   assert.deepEqual(modelProfileProblems({ profile: "equilibrado", roles: { developer: { model: "opus", effort: "high" } } }), []);
   assert.match(modelProfileProblems({ profile: "barato" }).join(), /profile es uno de economico, equilibrado, maxima-calidad/);
-  assert.match(modelProfileProblems({ roles: { developer: { model: "gpt-4" } } }).join(), /no es un modelo admitido \(opus, sonnet, haiku, gpt-6.2-astra/);
+  assert.match(modelProfileProblems({ roles: { developer: { model: "gpt-4" } } }).join(), /no es un modelo admitido \(opus, sonnet, haiku, gpt-6.3-astra/);
   assert.match(modelProfileProblems({ roles: { developer: { effort: "extremo" } } }).join(), /no es un esfuerzo admitido \(low, medium, high, max, xhigh\)/);
   assert.match(modelProfileProblems({ roles: { fantasma: {} } }).join(), /roles.fantasma: no es un rol/);
   assert.match(modelProfileProblems({ roles: { developer: { model: "opus", temperatura: 1 } } }).join(), /sólo model y effort/);

@@ -400,7 +400,7 @@ test("la sesión desatendida corre con el modelo y el esfuerzo del perfil del pr
   await setModelProfile({ project: codex.root, profile: "maxima-calidad" });
   const launched = await codex.launch({ root: codex.root, account: "codex:default", env: codex.env, machine: codex.machine });
   const command = (await readUnattended(codex.root, launched.session_id)).command;
-  assert.deepEqual(command.slice(-5), ["-m", "gpt-6.2-astra", "-c", "model_reasoning_effort=xhigh", "-"], "Codex: -m y -c model_reasoning_effort antes de la entrada");
+  assert.deepEqual(command.slice(-5), ["-m", "gpt-6.3-astra", "-c", "model_reasoning_effort=xhigh", "-"], "Codex: -m y -c model_reasoning_effort antes de la entrada");
 });
 
 test("la sesión desatendida que muere suelta los claims y las delegaciones de sus subagentes, y la siguiente retoma la misma unit (AU3, 1.3.0)", async (t) => {

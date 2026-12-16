@@ -590,7 +590,7 @@ test("L1: todo modelo de la matriz y de las delegaciones guardadas tiene clase, 
   for (const entry of launched) {
     const [provider, model] = entry.split(" ");
     assert.notEqual(modelClass(provider, model), "unknown", `${entry} necesita clase`);
-    assert.equal(heavyModel(provider, model), ["claude opus", "codex gpt-5.6-sol", "codex gpt-6.2-sol", "codex gpt-6.2-astra"].includes(entry), `${entry}: pesado es lo que era`);
+    assert.equal(heavyModel(provider, model), ["claude opus", "codex gpt-5.6-sol", "codex gpt-6.2-sol", "codex gpt-6.2-astra", "codex gpt-6.3-astra"].includes(entry), `${entry}: pesado es lo que era`);
   }
   for (const [provider, model] of [["claude", null], ["claude", "claude-opus-5-5"], ["otro", "opus"], ["claude", "constructor"]]) {
     assert.equal(modelClass(provider, model), "unknown");

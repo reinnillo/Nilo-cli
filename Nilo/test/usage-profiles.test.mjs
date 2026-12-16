@@ -66,7 +66,7 @@ test("la sesión lleva el perfil de la sesión registrada; en Codex, su modelo e
     info: { total_token_usage: { input_tokens: 100, cached_input_tokens: 0, output_tokens: 10, reasoning_output_tokens: 0, total_tokens: 110 } } } })}\n`);
   const codex = await recordSessionUsage({ project: root, host: "codex", input: { session_id: "sesion-codex", transcript_path: rollout } });
   assert.deepEqual([codex.line.profile, codex.line.effort, codex.line.executor], ["maxima-calidad", null, "codex:session"]);
-  assert.notEqual(codex.line.model, "gpt-6.2-astra", "el modelo es el que informa Codex, no el que el perfil recomienda");
+  assert.notEqual(codex.line.model, "gpt-6.3-astra", "el modelo es el que informa Codex, no el que el perfil recomienda");
   // Una sesión sin registro no inventa perfil.
   const bare = await recordSessionUsage({ project: root, host: "claude", input: { session_id: "sin-registro", transcript_path: transcript } });
   assert.equal(bare.line.profile, null);

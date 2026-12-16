@@ -31,7 +31,7 @@ transcript, sin fijar su versión. Una divergencia no bloquea: `next` y `roles:d
 |---|---|---|---|---|---|
 | `economico` | Sonnet medium | Sonnet high | Sonnet medium | Opus high | `gpt-6-luna` high |
 | `equilibrado` | Sonnet medium | Opus high | Opus medium | Opus max | `gpt-6.2-sol` high |
-| `maxima-calidad` | Opus high | Opus high | Opus medium | Opus max | `gpt-6.2-astra` xhigh |
+| `maxima-calidad` | Opus high | Opus high | Opus medium | Opus max | `gpt-6.3-astra` xhigh |
 
 - El auditor va en esfuerzo medium en los tres. La UI/UX con riesgo `low` o `docs`
   baja a Sonnet medium en `economico` y `equilibrado`; en `maxima-calidad` no baja.
