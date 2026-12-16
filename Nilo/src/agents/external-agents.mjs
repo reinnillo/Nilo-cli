@@ -959,12 +959,13 @@ export async function startRoleRun(root, delegation, { provider, roleProfile, en
     profile: { name: roleProfile.profile, model: launch.model, effort: launch.effort, applied: launch.applied },
     ...(previous ? { resumed_from: previous.run_id } : {}), out: relativeToRoot(root, join(runDirectory, "out")), ...(session ? { provider_session: session } : {}),
     command: [agent.command, ...args], cwd: ".", timeout_minutes: ROLE_RUN_MINUTES, task: delegation.launch_prompt,
-    status: "RUNNING", started_at: now, runner: null, heartbeat_at: now, delivered_at: null };
+    // Sin `delivered_at`: su resultado llega por su delegación, no por un informe que leer (RD1, 1.6.0).
+    status: "RUNNING", started_at: now, runner: null, heartbeat_at: now };
   Object.assign(record, await writeExternalRun(root, record));
   try {
     await supervise(root, runId, env);
   } catch (error) {
-    await writeExternalRun(root, { ...record, status: "FAILED", error: `no arrancó su supervisor: ${error.message}`, finished_at: new Date().toISOString(), delivered_at: new Date().toISOString() });
+    await writeExternalRun(root, { ...record, status: "FAILED", error: `no arrancó su supervisor: ${error.message}`, finished_at: new Date().toISOString() });
     throw new Error(`EXTERNAL-SUPERVISOR-FAILED: el run ${runId} del ${delegation.to_role} no arrancó su supervisor (${error.message})`);
   }
   return { run_id: runId, provider, ...confinement, ...(previous ? { resumed_from: previous.run_id } : {}), status_command: `nilo external:status --run ${runId} --wait` };
@@ -989,7 +990,7 @@ export async function waitExternalRun(root, runId, { detectedBy, intervalMs = WA
 
 /** Entrega el informe de un run terminado: lo devuelve y fija \`delivered_at\` si faltaba (B1, 21.5.0). */
 export async function deliverExternalRun(root, run) {
-  const delivered = run.delivered_at === null ? await writeExternalRun(root, { ...run, delivered_at: new Date().toISOString() }) : run;
+  const delivered = undelivered(run) ? await writeExternalRun(root, { ...run, delivered_at: new Date().toISOString() }) : run;
   return externalRunReport(root, delivered);
 }
 

@@ -183,12 +183,24 @@ export async function producedFiles(root, out) {
 }
 
 /**
- * ¿Terminó sin que su informe llegara a la sesión? (B1, 21.5.0). Un run nace
- * con `delivered_at: null` y lo fija la respuesta que lleva su informe
- * (`external:run` al esperar, `external:status --run`). Un run anterior a
- * 21.5.0 no tiene el campo: su informe viajó por el stdout de quien lo lanzó.
+ * ¿Su informe llega a la sesión por el registro? Sólo el de un run de capacidad
+ * (B1, 21.5.0). Un run de rol (`role_run`, E2 22.5.0) entrega su resultado por
+ * su delegación —fichero de entrega y ciclo de código—, nunca por
+ * `external:status`: hasta 1.6.0 nacía con `delivered_at: null` y nadie lo fijaba,
+ * así que cada uno terminado contaba para siempre como pendiente de leer (RD1).
+ * Un run anterior a 21.5.0 no tiene el campo: su informe viajó por el stdout de
+ * quien lo lanzó.
  */
-export const undelivered = (run) => run.status !== "RUNNING" && run.delivered_at === null;
+const reportsThroughRegistry = (run) => !run.role_run && run.delivered_at !== undefined;
+
+/**
+ * ¿Terminó sin que su informe llegara a la sesión? (B1, 21.5.0). Un run de
+ * capacidad nace con `delivered_at: null` y lo fija la respuesta que lleva su
+ * informe (`external:run` al esperar, `external:status --run`). Una sola regla
+ * para `next`, el aviso de terminados, el archivado, la vista y la necesidad
+ * externa.
+ */
+export const undelivered = (run) => run.status !== "RUNNING" && reportsThroughRegistry(run) && run.delivered_at === null;
 
 /**
  * Los runs terminados sin entregar que todavía no se nombraron a la sesión
@@ -202,7 +214,8 @@ export async function unannouncedFinishedRuns(root, { now = Date.now() } = {}) {
 }
 
 /**
- * Marca como archivado cada run asentado —terminado y entregado— cuya unit, o su
+ * Marca como archivado cada run asentado —terminado y entregado, o de rol, que
+ * entrega por su delegación (RD1, 1.6.0)— cuya unit, o su
  * initiative si no tiene unit, ya no está viva (N1, 1.0.25). Lo de una unit viva
  * se queda: su decisión lee sus runs terminados (lo que produjeron, si cubren su
  * necesidad). Lo llama el archivado del trabajo con lo que sigue en `queue/`.
@@ -256,6 +269,6 @@ export async function externalRunSummary(root, run, { now = Date.now() } = {}) {
     elapsed_s: seconds(run.started_at, live ? now : Date.parse(run.finished_at ?? "") || now),
     timeout_minutes: run.timeout_minutes ?? null,
     produced: live && run.out ? await producedFiles(root, run.out) : run.produced ?? [],
-    delivered: run.delivered_at === undefined ? null : run.delivered_at !== null,
+    delivered: reportsThroughRegistry(run) ? run.delivered_at !== null : null,
   }).filter(([, value]) => value !== null));
 }

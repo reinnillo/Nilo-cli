@@ -81,6 +81,44 @@ test("el supervisor corre la CLI con la identidad de la delegación y la cierra 
   assert.deepEqual([usage[0].role, usage[0].delegation_id, usage[0].unit], ["developer", delegation.delegation_id, "UNIT-ROL"]);
 });
 
+test("RD1: un run de rol terminado entrega por su delegación: ni next, ni el aviso, ni la vista, ni la unit esperan un informe; el archivado lo asienta", async (t) => {
+  const { nextAction } = await import("#work/next");
+  const { archiveSettledRuns, externalRunSummary, listExternalRuns, unannouncedFinishedRuns, undelivered } = await import("#agents/external-runs");
+  const { unitRunsStep } = await import("#agents/external-need");
+  const { projectView } = await import("#view/project-view");
+  const { getWorkItem } = await import("#work/work-items");
+  const data = await fixture(t);
+  const startRun = (root, delegation, options) => startRoleRun(root, delegation, { ...options, supervise: async () => {} });
+  const delegation = await createDelegation({ project: data.root, sessionId: data.session.session_id, id: "UNIT-ROL", role: "developer", agentId: "dev-otra-cli",
+    mode: "background", objective: "Trabajar la unit en la CLI que no es la principal.", startRun });
+  assert.equal("delivered_at" in await readExternalRun(data.root, delegation.external_run), false, "un run de rol no nace con un informe pendiente");
+  await superviseExternalRun({ project: data.root, runId: delegation.external_run, env: data.clis.env });
+  // Los registros de antes de 1.6.0 nacían con delivered_at: null; la regla los corrige sin migración, acaben como acaben.
+  const legacy = [];
+  for (const [index, status] of ["COMPLETED", "FAILED", "EXHAUSTED", "INTERRUPTED", "COMPLETED"].entries()) {
+    const run_id = `ext-rd1${index}-abcdef`;
+    legacy.push(run_id);
+    await writeExternalRun(data.root, { schema_version: "1.0.0", run_id, provider: "claude", initiative_id: "fixture", work_item_id: `UNIT-VIEJA-${index}`,
+      access: "role", role_run: { delegation_id: `DEL-VIEJA-${index}`, role: "developer", agent_id: `dev-viejo-${index}` },
+      status, started_at: "2026-12-10T10:00:00.000Z", finished_at: "2026-12-10T10:05:00.000Z", delivered_at: null });
+  }
+  const runs = await listExternalRuns(data.root);
+  assert.equal(runs.filter(undelivered).length, 0, "ningún run de rol terminado cuenta como pendiente de leer");
+  for (const run of runs) assert.equal((await externalRunSummary(data.root, run)).delivered, undefined, `${run.run_id}: entregar no aplica a un run de rol`);
+
+  const step = await nextAction({ project: data.root, sessionId: data.session.session_id });
+  assert.equal(step.external_runs, undefined, "next no lista runs de rol terminados");
+  assert.equal(step.external_finished, undefined, "ni los anuncia");
+  assert.doesNotMatch(step.next.command ?? "", /external:status/, "ni pide leer un informe que no llega por ahí");
+  assert.deepEqual(await unannouncedFinishedRuns(data.root), []);
+  assert.equal(await unitRunsStep(data.root, { item: await getWorkItem(data.root, "UNIT-ROL") }), null, "la unit sigue por su delegación");
+  const view = await projectView(data.root);
+  assert.ok(view.agents.external_runs.every((entry) => entry.status === "RUNNING" || entry.delivered === undefined), "la vista no los cuenta como pendientes");
+
+  const archived = await archiveSettledRuns(data.root, { liveUnits: new Set(["UNIT-ROL"]), liveInitiatives: new Set(["fixture"]) });
+  assert.deepEqual(archived.sort(), legacy.sort(), "se asientan los de units que ya no están vivas; el de la unit viva se queda");
+});
+
 test("su protección es la de un subagente: claim ligado a su agent_id, credenciales completadas, escribe en su reserva y no fuera (E2)", async (t) => {
   const data = await fixture(t);
   const env = { [ROLE_AGENT_ENV]: "dev-otra-cli" };
