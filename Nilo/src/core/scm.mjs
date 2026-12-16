@@ -177,7 +177,8 @@ function noneProvider(root) {
   };
   // Lo guardado se lee con el límite de ahora (#93): sólo `snapshotFiles` y `snapshotDigest` miran `files`.
   const filesAt = (revision) => (revision ? snapshotFiles(root, snapshot(revision)) : {});
-  const changedSince = (revision) => manifestChanges(filesAt(revision), workingManifest(root)).map((change) => change.path);
+  // `persist`: guardar la caché de fechas de esta medida (RD2, 1.6.0); leer, sin más, no escribe.
+  const changedSince = (revision, { persist = false } = {}) => manifestChanges(filesAt(revision), workingManifest(root, { persist })).map((change) => change.path);
   return {
     name: "none",
     root,
@@ -227,7 +228,7 @@ function noneProvider(root) {
         return ` ${path} | ${!(path in before) ? "nuevo" : now === null ? "borrado" : "cambiado"}`;
       }).join("\n");
     },
-    workingTreePaths: async () => changedSince(headId(root)),
+    workingTreePaths: async ({ persist = false } = {}) => changedSince(headId(root), { persist }),
     hashWorkingFile: (path) => workingHash(root, path),
     isAncestor: (ancestor, descendant) => {
       const older = resolveSnapshot(root, ancestor);
@@ -442,7 +443,7 @@ function workspaceProvider(root, repositories) {
       return stat && repository.prefix ? `${repository.prefix}/:\n${stat}` : stat;
     }).filter(Boolean).join("\n"),
     /** Cada repo en su proceso, varios a la vez con tope (N1, 1.0.24); en el orden de los repos. */
-    workingTreePaths: async () => (await mapLimited(repositories, (repository) => repository.provider.workingTreePaths()))
+    workingTreePaths: async (options = {}) => (await mapLimited(repositories, (repository) => repository.provider.workingTreePaths(options)))
       .flatMap((paths, index) => listed(repositories[index], paths)),
     hashWorkingFile: (path) => routed(path, (repository, local) => repository.provider.hashWorkingFile(local)),
     isAncestor: (ancestor, descendant) => {

@@ -1,4 +1,5 @@
 import { scmFor } from "#core/scm";
+import { measureUnownedChanges, recordUnownedMeasure } from "#work/unowned-changes";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, resolveProject } from "#core/paths";
 import { withReadScope } from "#core/read-scope";
@@ -102,16 +103,19 @@ async function continueSession(root, input, payload) {
  */
 export async function evaluateTurnEnd({ root, input, env = process.env }) {
   if (!input.session_id || pendingWork(input)) return {};
-  if (!(await autonomySettings(root)).enabled) return {};
   const unattended = env[UNATTENDED_ENV] || null;
   // Sólo una sesión de trabajo sigue y toma leases (SES1, 1.4.0): una consulta o una sin propósito terminan su turno.
   if (!unattended && !(await worksTheQueue(root, input.session_id))) return {};
+  // Lo que el turno dejó fuera de toda reserva (L1) se mide aquí, en vivo, y se guarda: next enseña esta medida
+  // con su hora en vez de recorrer el árbol en cada mensaje (RD2, 1.6.0).
+  const unowned = await recordUnownedMeasure(root, await measureUnownedChanges(root, { persist: true }));
+  if (!(await autonomySettings(root)).enabled) return {};
   // Una sesión desatendida sigue sólo con lo que la autoriza (la lista o la inspección encendida): si no, su supervisor la cierra.
   const authority = unattended ? await unattendedAuthority(root, { env }) : null;
   if (authority && !authority.active) return {};
   // `next` deja fuera las initiatives que trabaja otra sesión viva (AU4, 1.3.0); la que elige, esta sesión la toma o la renueva.
   // El propietario escribiendo en su chat ya no detiene a la desatendida: sólo `autonomy:off` o el relevo.
-  const payload = await nextAction({ project: root, sessionId: input.session_id, transcriptPath: input.transcript_path, ...(authority ? { scope: authority.scope } : {}) });
+  const payload = await nextAction({ project: root, sessionId: input.session_id, transcriptPath: input.transcript_path, unowned, ...(authority ? { scope: authority.scope } : {}) });
   if (!executableStep(payload).ok) return {};
   const initiative = payload.active?.initiative_id ?? null;
   if (initiative && !(await takeLease(root, input.session_id, { initiative, unattended })).held) return {};

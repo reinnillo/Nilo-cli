@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { exists, resolveProject } from "#core/paths";
 import { CODE_RUN_STATES, LEGAL_TRANSITIONS } from "#execution/code-run";
-import { snapshotPaths } from "#core/snapshot";
 import { listDelegations } from "#agents/delegation-store";
 import { writeExternalRun } from "#agents/external-runs";
 import { listHumanGates, readHumanGate } from "#work/human-gate";
@@ -50,15 +49,14 @@ async function developing(t) {
 
 /**
  * Ruta, tamaño y mtime de cada fichero de `.Nilo/`: lo que construir la vista
- * no puede cambiar. La caché de stat de las instantáneas sin git es caché, no
- * estado (la refresca medir el árbol, como `git status` su índice).
+ * no puede cambiar. Desde RD2 (1.6.0) tampoco la caché de stat de las
+ * instantáneas sin git: leer el árbol ya no la reescribe.
  */
 async function footprint(root) {
   const entries = await readdir(join(root, ".Nilo"), { recursive: true, withFileTypes: true });
   const files = {};
   for (const entry of entries.filter((file) => file.isFile())) {
     const path = join(entry.parentPath, entry.name);
-    if (path === snapshotPaths(root).index) continue;
     const info = await stat(path);
     files[path] = `${info.size}:${info.mtimeMs}`;
   }

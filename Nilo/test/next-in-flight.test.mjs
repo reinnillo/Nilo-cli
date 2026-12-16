@@ -194,8 +194,10 @@ test("S1: lo que el árbol tiene sin commitear fuera de toda reserva es del orch
   await mkdir(join(root, carpeta(units, units[0])), { recursive: true });
   await writeFile(join(root, carpeta(units, units[0]), "dentro.mjs"), "export const dentro = 1;\n", "utf8");
   await writeFile(join(root, "suelto.md"), "lo escribió el orchestrator\n", "utf8");
-  const payload = await nextAction({ project: root });
-  assert.deepEqual(payload.unowned, { total: 1, paths: ["suelto.md"] }, "lo de la reserva de la unit no es del orchestrator, y .Nilo/ tampoco");
+  // Medido en vivo, como al cerrar el turno o con next --detail unowned (RD2, 1.6.0).
+  const { unowned } = await nextAction({ project: root, liveUnowned: true });
+  assert.deepEqual({ ...unowned, measured_at: undefined }, { total: 1, paths: ["suelto.md"], measured_at: undefined }, "lo de la reserva de la unit no es del orchestrator, y .Nilo/ tampoco");
+  assert.ok(Number.isFinite(Date.parse(unowned.measured_at)), "dice cuándo se midió");
 });
 
 // RP1 (1.4.1): el fichero que un agente entrega a la CLI no tenía sitio. `next` daba el literal PATH, y la respuesta

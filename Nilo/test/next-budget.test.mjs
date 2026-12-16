@@ -10,6 +10,7 @@ import { PER_BLOCK, UNITS, proyectoGrande } from "./support/large-project.mjs";
 import { REPORTED_SIZE, proyectoDelReporte } from "./support/reported-large-project.mjs";
 import { readLiveClaims } from "#work/claim-liveness";
 import { nextDecision } from "#work/next";
+import { readUnownedMeasure } from "#work/unowned-changes";
 import { recordStage } from "#runtime/timing-ledger";
 import { openBlockFollowUps } from "#work/block-follow-ups";
 
@@ -89,8 +90,9 @@ for (const proyecto of PROYECTOS) {
       assert.ok(next.payload.in_flight.every((entry) => entry.agent && entry.block), "cada unit en curso con su agente y su bloque");
       assert.equal(next.payload.blocks.length, proyecto.units / PER_BLOCK);
     }
-    if (proyecto.repos) assert.equal(next.payload.unowned?.total, proyecto.repos, "se leyó cada repo anidado");
     const stop = await medir(root, ["autonomy:hook"], JSON.stringify({ hook_event_name: "Stop", session_id: randomUUID() }));
+    // El cierre del turno mide lo sin commitear de cada repo y lo guarda (RD2, 1.6.0); next enseña esa medida sin recorrer el árbol.
+    if (proyecto.repos) assert.equal((await readUnownedMeasure(root))?.total, proyecto.repos, "el cierre del turno leyó cada repo anidado");
     t.diagnostic(`next: ${next.cpu} ms de CPU, ${next.elapsed} ms de reloj; Stop: ${stop.cpu} ms de CPU, ${stop.elapsed} ms de reloj`);
     for (const [label, run] of [["next", next], ["el hook Stop", stop]]) {
       assert.ok(run.cpu < CEILING_MS, `${label} usó ${run.cpu} ms de CPU (${run.elapsed} ms de reloj) con ${proyecto.name}; `

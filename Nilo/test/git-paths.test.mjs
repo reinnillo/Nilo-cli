@@ -64,7 +64,8 @@ test("G1: las rutas con tildes, eñes, espacios y comillas llegan enteras a cada
     sorted([...TRACKED, RENAMED.from, RENAMED.to, CREATED]), "frente a HEAD, sin renombrados: lo que se fue y lo que llegó");
   assert.deepEqual(scm.untrackedPaths().filter((path) => !path.startsWith(".Nilo/")), [CREATED], "un repo anidado no es un fichero nuevo de la raíz");
   for (const path of TRACKED) assert.ok(scm.trackedPaths().includes(path), `${path} está versionada`);
-  const payload = await nextAction({ project: root });
+  // Lo sin dueño se mide al pedirlo (RD2, 1.6.0): next --detail unowned o el cierre del turno.
+  const payload = await nextAction({ project: root, liveUnowned: true });
   assert.equal(payload.unowned?.total, dirty.length, "lo sin dueño cuenta cada ruta una vez");
   for (const path of payload.unowned.paths) assert.ok(dirty.includes(path), `${JSON.stringify(path)} es una ruta del árbol`);
   git(root, "add", "-A"); git(root, "commit", "-q", "-m", "cambios");

@@ -6,7 +6,7 @@ import { projectRelative, writeOutsideProblem } from "#core/project-boundary";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { withLock } from "#core/lock";
-import { pathMatchesPattern, patternsIntersect } from "#execution/code-unit";
+import { compilePathPattern, pathMatchesPattern, patternsIntersect } from "#execution/code-unit";
 import { unitFile } from "#work/unit-ref";
 import { listWorkItems, unitWritePaths } from "#work/work-items";
 import { areaDecision, harnessArea } from "#work/harness-areas";
@@ -53,6 +53,16 @@ export async function unitReservation(root, unitId, writePaths = []) {
 
 export function reservationCovers(reservation, path) {
   return (reservation?.patterns ?? []).some((pattern) => pathMatchesPattern(path, pattern));
+}
+
+/**
+ * ¿Cubre alguna de `reservations` la ruta? Con la regla de `reservationCovers`,
+ * pero cada patrón se traduce una vez (RD2, 1.6.0): quien mide todo el árbol
+ * contra las reservas no repite la traducción por ruta.
+ */
+export function reservationsMatcher(reservations = []) {
+  const matchers = [...new Set(reservations.flatMap((reservation) => reservation?.patterns ?? []))].map(compilePathPattern);
+  return (path) => matchers.some((matches) => matches(path));
 }
 
 /** ¿Pisa el write-set `writeSet` alguna ruta de la reserva? */

@@ -350,7 +350,9 @@ curso, no una unit:
   cierra (un auditor o la aceptación con la sesión);
 - `launch`: el lote lanzable, cada unit con su comando de delegación, y lo que
   espera con su motivo;
-- `unowned`: rutas sin commitear fuera de toda reserva viva;
+- `unowned`: rutas sin commitear fuera de toda reserva viva, de la última medida
+  (`measured_at`): la toma el cierre del turno y `nilo next --detail unowned`, no
+  cada decisión;
 - el paso del orchestrator. Quien ejecuta un paso es parte del paso (`actor`):
   `next` recorre las units elegibles y devuelve el primer paso sin actor; una
   unit del lote lo convierte en lanzar el lote entero, y sólo cuando todo está

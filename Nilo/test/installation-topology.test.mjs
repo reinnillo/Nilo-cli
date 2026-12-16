@@ -101,10 +101,12 @@ test("N3: con 20 repos anidados, headId lee las cabezas sin bloquear y da la mis
   assert.deepEqual(rest, heads);
 });
 
-test("N1: con 20 repos anidados, una decisión de next lanza un git por repo y ninguno verifica lo que la topología sabe", async (t) => {
+test("N1: con 20 repos anidados, medir lo sin dueño lanza un git por repo y ninguno verifica lo que la topología sabe; decidir no lanza ninguno", async (t) => {
   const root = await raiz(t, 20);
   await writeFile(join(root, "app07", "src", "nuevo.mjs"), "export const nuevo = 1;\n", "utf8");
-  const { result, launched } = await gitProcessesOf(() => nextAction({ project: root }));
+  // Desde RD2 (1.6.0) la decisión enseña la última medida; la medida en vivo es la de next --detail unowned y el cierre del turno.
+  assert.deepEqual((await gitProcessesOf(() => nextAction({ project: root }))).launched.filter((args) => args.startsWith("status")), [], "decidir no lee el estado de ningún repo");
+  const { result, launched } = await gitProcessesOf(() => nextAction({ project: root, liveUnowned: true }));
   assert.deepEqual(result.unowned?.paths, ["app07/src/nuevo.mjs"]);
   assert.deepEqual(launched.filter((args) => args.startsWith("rev-parse")), [], "los repos de la topología son raíces conocidas");
   assert.equal(launched.length, 21, `una lectura del estado por repo (20 y el de dentro de app00): ${launched.join(", ")}`);
@@ -149,7 +151,7 @@ for (const count of [1, 5, 20]) {
   test(`R1: una decisión de next con ${count} repos anidados recorre el árbol una vez`, async (t) => {
     const root = await raiz(t, count);
     await writeFile(join(root, "app00", "src", "nuevo.mjs"), "export const nuevo = 1;\n", "utf8");
-    const { result, walks } = await walksOf(() => nextAction({ project: root }));
+    const { result, walks } = await walksOf(() => nextAction({ project: root, liveUnowned: true }));
     assert.deepEqual(result.unowned?.paths, ["app00/src/nuevo.mjs"], "lo sin dueño sale igual");
     assert.equal(walks, 1, `la topología se recorrió ${walks} veces`);
   });

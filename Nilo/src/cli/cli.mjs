@@ -1906,7 +1906,8 @@ export async function runCli(args) {
   // después aplica sus efectos (V1, 22.4.1). Los demás lectores de next sólo deciden.
   if (command === "next") {
     const startedAt = new Date();
-    const { payload, effects } = await nextDecision(options);
+    // Lo sin dueño se mide en vivo sólo al pedirlo (RD2, 1.6.0); si no, next enseña la última medida del cierre del turno.
+    const { payload, effects } = await nextDecision({ ...options, liveUnowned: options.detail === "unowned" });
     // La sección entera, también para un agente: es lo que la salida compacta resume (NX1, 1.5.0).
     if (options.detail !== undefined) output.command = "next:detail";
     const text = printJson(options.detail !== undefined ? nextDetail(payload, options.detail) : payload);

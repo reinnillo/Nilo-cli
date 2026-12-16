@@ -10,7 +10,8 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { unitKey } from "#work/unit-ref";
 import { getWorkItem, listWorkItems, outsideWriteRetention, unitWriteOutsideProblem } from "#work/work-items";
 import { gatePhase, listHumanGates, readHumanGate, unitHolds } from "#work/human-gate";
-import { liveReservations, reservationCovers, writeDecision } from "#work/reservations";
+import { liveReservations, writeDecision } from "#work/reservations";
+import { measureUnownedChanges, readUnownedMeasure, recordUnownedMeasure, unownedPayload } from "#work/unowned-changes";
 import { launchBatch } from "#work/launch";
 import { listClaims } from "#work/claims";
 import { readClaimState } from "#work/claim-liveness";
@@ -904,8 +905,8 @@ const SUMMARIZED_SECTIONS = Object.freeze({
   external_needs: (entry) => entry.unit,
 });
 
-/** Las secciones que `nilo next --detail SECCION` da enteras. */
-export const NEXT_DETAIL_SECTIONS = Object.freeze([...Object.keys(SUMMARIZED_SECTIONS), "blocked_dependencies"]);
+/** Las secciones que `nilo next --detail SECCION` da enteras; `unowned` se mide en vivo al pedirla (RD2, 1.6.0). */
+export const NEXT_DETAIL_SECTIONS = Object.freeze([...Object.keys(SUMMARIZED_SECTIONS), "blocked_dependencies", "unowned"]);
 
 /**
  * De cada sección resumida, lo de la initiative de la unit activa y lo que no es
@@ -941,7 +942,8 @@ export function nextDetail(payload, section) {
   if (!NEXT_DETAIL_SECTIONS.includes(section)) {
     throw Object.assign(new Error(`NEXT-DETAIL-UNKNOWN: --detail es una de ${NEXT_DETAIL_SECTIONS.join(", ")} (no ${section})`), { code: "NEXT-DETAIL-UNKNOWN" });
   }
-  return { detail: section, [section]: payload[section] ?? (section === "blocked_dependencies" ? {} : []) };
+  const empty = { blocked_dependencies: {}, unowned: null };
+  return { detail: section, [section]: payload[section] ?? (section in empty ? empty[section] : []) };
 }
 
 /** El payload de `next`: 2.0.0 trae lo que está en curso (`in_flight`, `blocks`, `unowned`) y el lote (S1, 9.0.0). */
@@ -1036,25 +1038,6 @@ async function externalRunsInFlight(root) {
   }));
 }
 
-/** Cuántas rutas sin dueño lista `next`; el total va aparte. */
-const UNOWNED_LISTED = 10;
-
-/**
- * Lo que el árbol tiene sin commitear fuera de toda reserva viva y de `.Nilo/`
- * (S1, 9.0.0): lo escribió el orchestrator (L1), no es de ninguna unit y ningún
- * commit de un bloque lo va a llevar. Las reservas sólo se miden si hay algo
- * fuera de `.Nilo/`.
- */
-async function unownedChanges(root, { repositories, reservations }) {
-  const scm = scmFor(root, { repositories });
-  if (!scm.available()) return null;
-  const paths = (await scm.workingTreePaths()).filter((path) => !path.startsWith(".Nilo/"));
-  if (!paths.length) return null;
-  const live = await reservations();
-  const free = paths.filter((path) => !live.some((reservation) => reservationCovers(reservation, path))).sort();
-  return free.length ? { unowned: { total: free.length, paths: free.slice(0, UNOWNED_LISTED) } } : null;
-}
-
 /**
  * `next` separa la decisión de sus efectos (V1, 22.4.1). La decisión sólo lee:
  * deriva el corte de un run sin latido, trata «seguir sin el insumo» como
@@ -1066,7 +1049,7 @@ async function unownedChanges(root, { repositories, reservations }) {
  * la sesión del propietario.
  */
 export async function nextDecision(options = {}, { onStage = null } = {}) {
-  const effects = { stale: false, staleBlocks: false, proceeding: [], runs: [], unattended: [], streamNotice: false, notesImport: false };
+  const effects = { stale: false, staleBlocks: false, proceeding: [], runs: [], unattended: [], streamNotice: false, notesImport: false, unowned: null };
   const stages = [];
   const measurement = onStage ? randomUUID() : null;
   let started = onStage ? new Date() : null;
@@ -1121,9 +1104,24 @@ export async function applyNextEffects(project, effects, { unattended = false } 
   if (effects.unattended.length && !unattended) await markUnattendedAnnounced(root, effects.unattended);
   if (effects.streamNotice && !unattended) await acknowledgeStreamNotice(root);
   if (effects.notesImport && !unattended) await acknowledgeImportReview(root);
+  if (effects.unowned) await recordUnownedMeasure(root, effects.unowned);
+}
+
+/**
+ * La medida de lo sin dueño que usa una decisión (RD2, 1.6.0): la que trae quien
+ * ya la tomó (`unowned`, el cierre del turno), una en vivo si se pide
+ * (`liveUnowned`, `next --detail unowned`, que se guarda como efecto) o la última
+ * guardada. Decidir no recorre el árbol salvo que se pida.
+ */
+async function unownedMeasure(root, { liveUnowned, unowned, repositories, reservations, effects }) {
+  if (unowned !== undefined) return unowned;
+  if (!liveUnowned) return readUnownedMeasure(root);
+  effects.unowned = await measureUnownedChanges(root, { repositories, reservations });
+  return effects.unowned;
 }
 
 async function decideNext({ project = ".", contextTokens, contextLimit, sessionId, transcriptPath, writePath, agentId = null, maintenanceNow = Date.now(), scope = null,
+  liveUnowned = false, unowned = undefined,
   unattended = Boolean(process.env[UNATTENDED_ENV]) } = {}, effects, checkpoint) {
   const root = await resolveProject(project);
   if (scope === null && process.env[UNATTENDED_ENV]) scope = (await unattendedAuthority(root))?.scope ?? [];
@@ -1459,7 +1457,8 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     ...await inFlight(root, open, { claims, agents, initiativeOf, blockStates: blocks.blockOfUnit }),
     ...(claimState.expired.length ? { expired_claims: claimState.expired.map((claim) => ({ unit: claim.work_item_id ?? claim.planning_context,
       owner: claim.owner, why: "el claim venció sin titular vivo; se suelta y la unit vuelve a su estado anterior" })) } : {}),
-    ...(await unownedChanges(root, { repositories, reservations }) ?? {}),
+    // Lo sin dueño es la última medida, con su hora (RD2, 1.6.0): se mide al cerrar el turno y con --detail unowned, no al decidir.
+    ...unownedPayload(await unownedMeasure(root, { liveUnowned, unowned, repositories, reservations, effects })),
     ...(gates.pending ? { human_gate: { pending: gates.pending, initiatives: gates.initiatives.map((entry) => entry.initiative_id),
       command: "nilo human-gate:list", guide: "human-gate" } } : {}),
     ...(restructure.length ? { restructure } : {}),

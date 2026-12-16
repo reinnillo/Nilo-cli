@@ -280,11 +280,25 @@ export function patternContains(envelope, pattern, { subtree = false } = {}) {
  * como coincidencia y `src2/x` no se cuela por comparación de cadenas.
  */
 export function pathMatchesPattern(path, pattern) {
-  const value = String(path ?? "").replaceAll("\\", "/");
+  return compilePathPattern(pattern)(path);
+}
+
+/**
+ * El patrón ya traducido: una función que dice si una ruta casa con él, con la
+ * regla de `pathMatchesPattern`. Quien prueba muchas rutas contra los mismos
+ * patrones (lo sin dueño contra cada reserva, RD2 1.6.0) lo traduce una vez.
+ */
+export function compilePathPattern(pattern) {
   const glob = normalizeGlob(String(pattern ?? "").replaceAll("\\", "/"));
-  if (!value || !glob) return false;
-  if (value === glob) return true;
-  if (!/[*?]/.test(glob)) return value.startsWith(`${glob.replace(/\/+$/, "")}/`);
+  if (!glob) return () => false;
+  const normalized = (path) => String(path ?? "").replaceAll("\\", "/");
+  if (!/[*?]/.test(glob)) {
+    const prefix = `${glob.replace(/\/+$/, "")}/`;
+    return (path) => {
+      const value = normalized(path);
+      return Boolean(value) && (value === glob || value.startsWith(prefix));
+    };
+  }
   // `**` entre barras absorbe CERO o mas segmentos: `src/**/*.mjs` nombra
   // tambien `src/index.mjs`, que es lo que produce cualquier glob estandar.
   // Traducirlo como `.*` deja la barra intermedia literal y exige al menos un
@@ -301,7 +315,11 @@ export function pathMatchesPattern(path, pattern) {
     .replaceAll("\u0000", ".*")
     .replaceAll("\u0001", "(?:/.*)?/")
     .replaceAll("\u0002", "(?:.*/)?");
-  return new RegExp(`^${expression}$`).test(value);
+  const matcher = new RegExp(`^${expression}$`);
+  return (path) => {
+    const value = normalized(path);
+    return Boolean(value) && (value === glob || matcher.test(value));
+  };
 }
 
 /**

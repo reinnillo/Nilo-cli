@@ -162,8 +162,13 @@ export function snapshotEnvironment(root) {
  * El sha256 de cada fichero que hay ahora. Un fichero cuyo tamaño y fecha no
  * cambiaron desde la última medida no se relee: recorrer el proyecto cuesta un
  * `stat` por fichero, como `git status` con su índice.
+ *
+ * Leer no escribe (RD2, 1.6.0): hasta 1.5.0 reescribía su caché de fechas en
+ * cada medida, también dentro de la decisión de `next`, que sólo debía leer.
+ * Guardarla es un efecto que pide quien mide para quedarse con la medida
+ * (`persist`: el cierre del turno).
  */
-export function workingManifest(root) {
+export function workingManifest(root, { persist = false } = {}) {
   const { index } = snapshotPaths(root);
   const cache = readJsonOrNull(index) ?? {};
   const next = {};
@@ -177,7 +182,7 @@ export function workingManifest(root) {
     files[path] = digest;
     if (now - stat.mtimeMs > SETTLED_MS) next[path] = [stat.size, stat.mtimeMs, digest];
   }
-  if (canonicalJson(next) !== canonicalJson(cache) && existsSync(snapshotPaths(root).directory)) writeAtomic(index, `${JSON.stringify(next)}\n`);
+  if (persist && canonicalJson(next) !== canonicalJson(cache) && existsSync(snapshotPaths(root).directory)) writeAtomic(index, `${JSON.stringify(next)}\n`);
   return files;
 }
 
