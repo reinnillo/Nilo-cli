@@ -1,7 +1,7 @@
 # Guía: auditar
 
 Un bloque lo audita un auditor sólo si tiene una unit de riesgo alto (`high`, `critical` o `l5`); si no, lo cierra
-su aceptación con la sesión del orchestrator (`nilo code:block:accept`), por el mismo camino.
+su aceptación, que Nilo lanza al llegar la última entrega (`nilo code:block:accept` la lanza a mano), por el mismo camino.
 
 El código se audita por bloque: entras cuando todas las units de código del bloque entregaron, y las juzgas
 juntas. Una unit general del bloque no te espera ni la esperas. Dentro del bloque una unit puede depender de una

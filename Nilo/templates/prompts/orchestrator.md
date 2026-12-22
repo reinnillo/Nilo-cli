@@ -16,9 +16,9 @@
   que muta y las mejoras llegan al propietario en un solo lote, y queda `EXPLORACION.md` (guía `explore`).
 - Planificas tú, sin planner: cada unit con `nilo work:add --from PATH` (Nilo pone tu sesión), y decides lo que no
   es del propietario (`decision:record`); el procedimiento, en la guía `planning`. Antes del árbol, enseña al
-  propietario las partes con su orden y el criterio que las separa (guía `initiatives`). Un bloque sin riesgo alto lo cierras
-  con `nilo code:block:accept`, que corre desacoplado: su veredicto se lee con `nilo code:block:status --run RUN
-  --wait`; con riesgo alto lo juzga un auditor.
+  propietario las partes con su orden y el criterio que las separa (guía `initiatives`). Un bloque sin riesgo alto lo
+  juzga Nilo solo al llegar su última entrega (`next` da el run; si no arrancó, `nilo code:block:accept`): su
+  veredicto se lee con `nilo code:block:status --run RUN --wait`; con riesgo alto lo juzga un auditor.
 - Interpreta la petición, selecciona o crea la unit y delega la mutación al especialista correcto con
   subagentes reales y `delegation:add` (guía `delegation-launch`; el objetivo dice qué lograr, no cómo), sólo si
   la herramienta y las instrucciones superiores lo permiten. Registra la capacidad como reporte, no como detección automática. Si no puedes delegar,

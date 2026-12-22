@@ -1,9 +1,13 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { readJson } from "#core/json";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { detachNilo } from "#agents/external-agents";
 import { acceptBlock, auditBlock, prepareAccept, prepareAudit } from "#execution/block-audit";
+import { ROLE_AGENT_ENV } from "#agents/roles";
+import { blockAuditState } from "#work/block-state";
+import { blockOf } from "#work/blocks";
 import { releaseHolderClaims } from "#work/claims";
 import { BLOCK_RUN_HEARTBEAT_MS, blockRunDirectory, liveBlockRun, newBlockRunId, readBlockRun, readBlockRunRecord, unsettledBlockRuns,
   withStaleCut, writeBlockRun } from "#work/block-runs";
@@ -76,6 +80,36 @@ export async function launchBlockRun({ project = ".", kind, block, sessionId, ag
     return summary(failed);
   }
   return summary(run);
+}
+
+/**
+ * Lanza el juicio del bloque de `unit` al llegar su última entrega (VF1, 1.6.1).
+ *
+ * Que un bloque sin riesgo alto empiece a juzgarse no lo decide nadie: su
+ * aceptación la juzga la salida de los comandos. Quien sabe que ya está listo es
+ * la entrega, así que lo lanza ella, firmado por la sesión que delegó la unit, y
+ * no espera a que esa sesión lo pida. Un bloque con riesgo alto espera a su
+ * auditor. La entrega ya está guardada: lo que impida lanzar se devuelve como
+ * `reason`, y `next` sigue dando el comando.
+ *
+ * Dentro del run de un rol en otra CLI no lanza nada: su aislamiento puede no
+ * dejar commitear. Lo lanza su supervisor, que corre fuera, al terminar.
+ */
+export async function launchDeliveredBlock({ project = ".", unit, delegationId, env = process.env, detach = detachBlockSupervisor } = {}) {
+  if (env[ROLE_AGENT_ENV]) return { launched: false, reason: "lo lanza el supervisor de este run al terminar" };
+  try {
+    const root = await resolveProject(project);
+    const block = await blockOf(root, unit);
+    if (!block) return { launched: false, reason: `${unit} no está en ningún bloque` };
+    const state = await blockAuditState(root, block.ref);
+    if (state.ready !== "audit") return { launched: false, block: block.ref, reason: state.working.length ? `faltan por entregar: ${state.working.join(", ")}` : "el bloque no espera un juicio" };
+    if (state.closer !== "acceptance") return { launched: false, block: block.ref, reason: "tiene riesgo alto: lo juzga un auditor" };
+    const { session_id: sessionId } = await readJson(join(harnessPaths(root).agents, "delegations", `${delegationId}.json`));
+    const { run_id: runId, status, error, next } = await launchBlockRun({ project: root, kind: "accept", block: block.ref, sessionId, env, detach });
+    return { launched: status === "RUNNING", block: block.ref, run_id: runId, ...(error ? { reason: error } : {}), ...(next ? { next } : {}) };
+  } catch (error) {
+    return { launched: false, reason: error.message };
+  }
 }
 
 /**

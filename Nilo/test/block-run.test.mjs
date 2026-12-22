@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { blockRunStatus, launchBlockRun, settleStaleBlockRuns, superviseBlockRun } from "#execution/block-run";
+import { harnessPaths } from "#core/paths";
+import { blockRunStatus, launchBlockRun, launchDeliveredBlock, settleStaleBlockRuns, superviseBlockRun } from "#execution/block-run";
 import { readBlockRunRecord, writeBlockRun } from "#work/block-runs";
 import { blockAuditState } from "#work/block-state";
 import { blockOf } from "#work/blocks";
@@ -123,4 +124,42 @@ test("por la CLI, el supervisor vive fuera del comando: code:block:accept --wait
   const record = await readBlockRunRecord(root, result.run_id);
   assert.notEqual(record.runner.pid, process.pid, "lo juzgó el supervisor, no quien lo pidió");
   assert.deepEqual(await blockClaims(root, block), []);
+});
+
+// VF1 (1.6.1): el juicio de un bloque sin riesgo alto lo lanza su última entrega, sin esperar a que la sesión lo pida.
+async function delegada(root) {
+  const delegationId = await delegar(root, ACTORS.developer, "developer");
+  const path = join(harnessPaths(root).agents, "delegations", `${delegationId}.json`);
+  const document = JSON.parse(await readFile(path, "utf8"));
+  await writeFile(path, JSON.stringify({ ...document, session_id: await planningSession(root) }));
+  return delegationId;
+}
+
+test("la última entrega lanza el juicio de su bloque una sola vez, firmado por la sesión que delegó, y su PASS lo cierra (VF1)", async (t) => {
+  const { root, block } = await listo(t);
+  const delegationId = await delegada(root);
+  const deliver = () => launchDeliveredBlock({ project: root, unit: UNIT, delegationId, env: {}, detach: sinSupervisor });
+  // Dos entregas que terminan a la vez ven las dos el bloque listo.
+  const [one, two] = await Promise.all([deliver(), deliver()]);
+  assert.deepEqual([one.launched, one.block, two.run_id], [true, block, one.run_id]);
+  assert.equal((await readBlockRunRecord(root, one.run_id)).requested_by.session_id, await planningSession(root));
+  assert.equal((await nextAction({ project: root })).next.command, one.next, "next lee su veredicto en vez de lanzarlo");
+  const closed = await superviseBlockRun({ project: root, runId: one.run_id, runCommand: ejecuta() });
+  assert.deepEqual([closed.status, closed.verdict], ["COMPLETED", "PASS"]);
+  assert.equal((await deliver()).launched, false, "cerrado, no se vuelve a juzgar");
+});
+
+test("no se lanza con riesgo alto, dentro de la otra CLI, ni sin una sesión que lo firme, y la entrega sigue en pie (VF1)", async (t) => {
+  const high = await listo(t, "high");
+  assert.match((await launchDeliveredBlock({ project: high.root, unit: UNIT, delegationId: await delegada(high.root), env: {}, detach: sinSupervisor })).reason, /auditor/);
+  const { root, block } = await listo(t);
+  const delegationId = await delegada(root);
+  const launch = (options) => launchDeliveredBlock({ project: root, unit: UNIT, delegationId, env: {}, detach: sinSupervisor, ...options });
+  assert.match((await launch({ env: { NILO_ROLE_AGENT: "dev-a" } })).reason, /supervisor/);
+  assert.equal((await launch({ delegationId: await delegar(root, ACTORS.developer, "developer") })).launched, false);
+  assert.equal((await launch({ delegationId: "no-existe" })).launched, false);
+  assert.equal((await blockAuditState(root, block)).run, undefined);
+  const broken = await launch({ detach: async () => { throw new Error("sin memoria"); } });
+  assert.deepEqual([broken.launched, /sin memoria/.test(broken.reason)], [false, true]);
+  assert.equal((await blockAuditState(root, block)).ready, "audit", "el bloque se puede volver a lanzar");
 });

@@ -283,9 +283,10 @@ Nilo guarda también el evento de historial y mueve la unit a
 `AWAITING_AUDIT`. Cuando todas las units de código de su bloque entregaron, el
 bloque se juzga entero. Si alguna tiene riesgo `high`, `critical` o `l5`
 (`auditedByAgent`), el orchestrator lo delega a un solo auditor independiente
-(`delegation:add --block`), que lo reclama entero (`claim --block`). Si no, la
-sesión lo cierra con `nilo code:block:accept --block REF --session-id ID`
-(20.0.0): Nilo corre la aceptación de cada unit y las validaciones por el mismo
+(`delegation:add --block`), que lo reclama entero (`claim --block`). Si no, lo
+cierra su aceptación, que lanza la última entrega (VF1, 1.6.1: `block_run` en
+`code:run:develop`; si vino de la otra CLI, su supervisor al terminar) y que
+`nilo code:block:accept --block REF --session-id ID` lanza a mano: Nilo corre la aceptación de cada unit y las validaciones por el mismo
 camino que la auditoría, y cada check lo juzga la salida real del comando, sin
 lanzar a nadie. En los dos casos el PASS del bloque hace un commit por unit y
 por repo y las lleva a `DONE`; un FAIL devuelve sólo la culpable a su developer

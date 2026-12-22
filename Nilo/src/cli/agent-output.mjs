@@ -78,6 +78,7 @@ function codeRun(value) {
     last_round: roundSummary(value.rounds?.at(-1)),
     ...(lastDebug ? { last_debug: { index: lastDebug.index, outcome: lastDebug.outcome, agent_id: lastDebug.agent_id } } : {}),
     ...(value.escalation ? { escalation: { class: value.escalation.recovery?.class ?? null, route: value.escalation.recovery?.route ?? null } } : {}),
+    ...(value.block_run ? { block_run: value.block_run } : {}),
     ref: `${RUNTIME}/code-runs/${unitKey(value.unit_id)}.json`,
   };
 }

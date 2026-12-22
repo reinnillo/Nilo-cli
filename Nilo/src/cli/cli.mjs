@@ -80,7 +80,7 @@ import { externalRunStatus, listExternalAgents, planExternalNeed, runExternalAge
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
 import { blockCheckTemplate, diagnoseBlock } from "#execution/block-audit";
-import { blockRunStatus, launchBlockRun, superviseBlockRun } from "#execution/block-run";
+import { blockRunStatus, launchBlockRun, launchDeliveredBlock, superviseBlockRun } from "#execution/block-run";
 import { blockAuditState } from "#work/block-state";
 import { developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, escalateCodeRun, startCodeRun, tryAcceptance } from "#execution/code-run";
 import { reviewCodeUnit } from "#execution/code-unit";
@@ -916,6 +916,8 @@ Uso:
     Corre desacoplado (desde 1.3.0): comprueba al momento lo que puede impedirlo, devuelve un run_id y sigue
     aunque el host corte el comando o termine el turno; el veredicto se lee con code:block:status. Con un run
     vivo del mismo bloque devuelve ese run (reused). --wait espera el veredicto, hasta 9 minutos.
+    Desde 1.6.1 lo lanza solo la última entrega del bloque (block_run en code:run:develop); este comando es para
+    cuando no arrancó o hay que repetirlo.
     La sesión del orchestrator cierra un bloque sin units de riesgo alto (high, critical, l5) con la aceptación de
     cada unit y las validaciones del proyecto, por el mismo camino que code:block:audit: cada check lo juzga la
     ejecución real de acceptance.test_command, sin auditor. Un FAIL devuelve la unit a su developer con la salida;
@@ -2240,6 +2242,8 @@ export async function runCli(args) {
   }
   if (command === "external:supervise") {
     const run = await superviseExternalRun({ project: options.project, runId: options.run });
+    // Lo que entregó un rol en la otra CLI se juzga desde aquí, fuera de su aislamiento (VF1, 1.6.1).
+    if (run.role_run && run.work_item_id) await launchDeliveredBlock({ project: options.project, unit: run.work_item_id, delegationId: run.role_run.delegation_id });
     if (run.status !== "COMPLETED") process.exitCode = 1;
     return;
   }
@@ -2359,9 +2363,10 @@ export async function runCli(args) {
 
   if (command === "code:run:develop") {
     const response = await readProjectJsonInput(options.project, options.response, "response");
-    printJson(await recordDeveloperRound({ project: options.project, id: options.id, agentId: options.agentId,
+    const delivered = await recordDeveloperRound({ project: options.project, id: options.id, agentId: options.agentId,
       claimId: options.claimId, delegationId: options.delegationId,
-      model: options.model, response: response.value, cliInputPaths: [response.relativePath] }));
+      model: options.model, response: response.value, cliInputPaths: [response.relativePath] });
+    printJson({ ...delivered, block_run: await launchDeliveredBlock({ project: options.project, unit: delivered.unit_id, delegationId: options.delegationId }) });
     return;
   }
 
@@ -2383,13 +2388,15 @@ export async function runCli(args) {
 
   if (command === "code:run:debug") {
     const diagnosis = await readProjectJsonInput(options.project, options.diagnosis, "diagnosis");
-    printJson(await recordDebuggerRound({ project: options.project, id: options.id, agentId: options.agentId,
+    const debugged = await recordDebuggerRound({ project: options.project, id: options.id, agentId: options.agentId,
       claimId: options.claimId, delegationId: options.delegationId,
       model: options.model, diagnosis: diagnosis.value, cliInputPaths: [diagnosis.relativePath],
       scopeAuthorization: options.scopeAuthorization
         ? await readProjectJson(options.project, options.scopeAuthorization, "scope-authorization")
         : null,
-      outcome: options.outcome }));
+      outcome: options.outcome });
+    printJson(debugged.state !== "AUDITING" ? debugged
+      : { ...debugged, block_run: await launchDeliveredBlock({ project: options.project, unit: debugged.unit_id, delegationId: options.delegationId }) });
     return;
   }
 
