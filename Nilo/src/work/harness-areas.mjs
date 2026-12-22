@@ -54,6 +54,8 @@ export const HARNESS_AREAS = Object.freeze([
   { id: "external-runs", writer: "cli", match: under(".Nilo/runtime/external/"), reason: cli("el registro de un run de agente externo", "nilo external:run") },
   { id: "findings", writer: "cli", match: under(".Nilo/runtime/findings/", ".Nilo/runtime/finding-evidence/"),
     reason: cli("un finding o la evidencia que fija", "nilo finding:add, finding:resolve, finding:verify o finding:accept-limitation") },
+  // Lo que reprobó un bloque (RF1, 1.6.1), con lo que se prueba una comprobación nueva.
+  { id: "failed-candidates", writer: "cli", match: under(".Nilo/runtime/failures/"), reason: cli("lo que reprobó un bloque", "code:block:audit") },
   { id: "exploration", writer: "cli", match: under(".Nilo/exploration/"), reason: cli("la exploración", "los comandos explore:*") },
   // La memoria (MEM1, 1.4.0): un agente la escribe por su comando, que rechaza secretos y repetidos y la deja buscable; el propietario puede editarla a mano.
   { id: "memory", writer: "cli", match: under(".Nilo/memory/"),

@@ -14,6 +14,7 @@ import { markStaleMemory } from "#knowledge/memory";
 import { markStaleNotes, notesToCheck } from "#knowledge/notes";
 import { deliveredPaths, uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { mountBlockTree } from "#execution/block-tree";
+import { captureCandidate, storeFailedCandidate } from "#execution/failed-candidates";
 import { preexistingCitations } from "#work/block-follow-ups";
 import { declaredFailureClass } from "#execution/failure-taxonomy";
 import { openDirectFindings } from "#governance/findings";
@@ -270,9 +271,31 @@ async function closeBlock({ root, state, runs, judge, checksOf, runCommand }) {
   // que otras units llevan a medias (S1, 20.1.0); se quita al terminar de juzgar.
   const tree = await mountBlockTree(root, { block: state.block, units: state.awaiting.map((unit) => ({ unit, run: runs.get(unit).run })) });
   let judgedBlock;
-  try { judgedBlock = await judgeBlock({ root, state, runs, judge, checksOf, runCommand, tree: tree.path }); }
-  finally { await tree.release(); }
-  return judgedBlock.result ?? recordBlock({ root, state, runs, judge, ...judgedBlock });
+  let captured;
+  try {
+    captured = await captureCandidate(tree.path, tree.changes).catch((error) => ({ error: error.message }));
+    judgedBlock = await judgeBlock({ root, state, runs, judge, checksOf, runCommand, tree: tree.path });
+  } finally { await tree.release(); }
+  if (judgedBlock.result) return judgedBlock.result;
+  const failedCandidate = await keepFailedCandidate({ root, block: state.block, base: tree.base, captured, judged: judgedBlock.judged, runs });
+  return recordBlock({ root, state, runs, judge, ...judgedBlock, failedCandidate });
+}
+
+/**
+ * Lo que reprobó, guardado antes de que el developer lo corrija (RF1, 1.6.1).
+ * Guardarlo no decide nada: si no se puede, el veredicto sale igual y el registro
+ * del bloque dice por qué falta.
+ */
+async function keepFailedCandidate({ root, block, base, captured, judged, runs }) {
+  const failed = judged.filter((entry) => entry.judgement.result === "FAIL");
+  if (!failed.length) return null;
+  if (captured.error) return { error: captured.error };
+  try {
+    const { id } = await storeFailedCandidate(root, { block, base, captured, units: failed.map(({ unit, judgement }) => ({ unit,
+      run_id: runs.get(unit).run.run_id, round: runs.get(unit).run.round, causes: judgement.classification?.causes ?? [], paths: deliveredPaths(runs.get(unit).run),
+      failures: judgement.failures.map(({ check, cause, expected, observed, evidence }) => ({ check, cause, expected, observed, evidence })) })) });
+    return { id };
+  } catch (error) { return { error: error.message }; }
 }
 
 /** Los veredictos de cada unit y la suite, en el árbol del bloque; o `result` si el bloque para antes de juzgar. */
@@ -328,7 +351,7 @@ async function judgeBlock({ root, state, runs, judge, checksOf, runCommand, tree
 }
 
 /** Con los veredictos: los commits, el registro de cada unit y del bloque, el despliegue y la memoria. */
-async function recordBlock({ root, state, runs, judge, judged, suite, followUps, diagnosis, skipped = [], architectureChecks = [] }) {
+async function recordBlock({ root, state, runs, judge, judged, suite, followUps, diagnosis, skipped = [], architectureChecks = [], failedCandidate = null }) {
   const omitted = skipped.map(({ id, scope, reason }) => ({ id, scope, reason }));
   const { agentId, claimId, delegationId, model } = judge;
   const units = state.awaiting;
@@ -393,6 +416,7 @@ async function recordBlock({ root, state, runs, judge, judged, suite, followUps,
     findings: recorded.flatMap((entry) => entry.findings), suite: suiteSummary(suite),
     ...(architectureChecks.length ? { architecture_checks: architectureChecks } : {}),
     ...(omitted.length ? { validations_skipped: omitted } : {}),
+    ...(failedCandidate ? { failed_candidate: failedCandidate } : {}),
     ...(diagnosis ? { diagnosis_applied: diagnosis.at } : {}), ...(opened.length ? { follow_ups: opened.map((entry) => entry.id) } : {}),
     ...(commits.size ? { commits: Object.fromEntries([...commits].filter(([, entry]) => entry.sha).map(([unit, entry]) => [unit, entry.sha])) } : {}) });
   // Las culpables vuelven a sus developers: el claim del auditor no las puede retener.

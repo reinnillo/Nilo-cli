@@ -1,0 +1,91 @@
+import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { readJson, sha256, writeJsonAtomic } from "#core/json";
+import { exists, harnessPaths } from "#core/paths";
+import { withLock } from "#core/lock";
+import { CREDENTIAL_NAMES } from "#core/untrusted-text";
+
+/**
+ * Lo que reprobó un bloque, guardado (RF1, 1.6.1). Una entrega reprobada se
+ * corrige en el árbol de trabajo y nunca se commitea: sólo existe entera en el
+ * árbol aislado donde se juzgó, que se borra. Sin ella no se puede demostrar que
+ * una comprobación nueva detecta ese defecto (`#quality/failure-checks`).
+ *
+ * Vive en `.Nilo/runtime/failures/`: un registro por bloque reprobado
+ * (`F-<fecha>-<huella>.json`: la base, lo que cambió el bloque y los fallos de
+ * cada unit) y el contenido por su sha256 en `objects/`, una vez aunque se
+ * repita. No guarda los ficheros de credenciales ni los que pasan de 1 MB: los
+ * nombra en `omitted`. Lo que pasa de 90 días se borra al guardar.
+ */
+
+const MAX_FILE_BYTES = 1024 * 1024;
+const RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+const RECORD_NAME = /^F-[\w-]+\.json$/;
+
+const failuresPath = (root) => harnessPaths(root).failures;
+const objectPath = (root, digest) => join(failuresPath(root), "objects", digest);
+
+/** El contenido de `paths` en el árbol del bloque antes de juzgarlo: lo que corren sus comandos puede cambiarlo. */
+export async function captureCandidate(tree, paths) {
+  const files = [];
+  const omitted = [];
+  for (const path of paths) {
+    if (path.split("/").some((segment) => CREDENTIAL_NAMES.test(segment))) { omitted.push({ path, reason: "credential" }); continue; }
+    const info = await stat(join(tree, path)).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
+    // Borrarlo es parte de lo que reprobó.
+    if (!info) { files.push({ path, sha256: null, bytes: null }); continue; }
+    if (!info.isFile()) { omitted.push({ path, reason: "not-a-file" }); continue; }
+    if (info.size > MAX_FILE_BYTES) { omitted.push({ path, reason: "too-large" }); continue; }
+    const bytes = await readFile(join(tree, path));
+    files.push({ path, sha256: sha256(bytes), bytes });
+  }
+  return { files, omitted };
+}
+
+/** Los registros guardados, del más antiguo al más nuevo. */
+export async function listFailedCandidates(root) {
+  const directory = failuresPath(root);
+  if (!(await exists(directory))) return [];
+  const names = (await readdir(directory)).filter((name) => RECORD_NAME.test(name)).sort();
+  return Promise.all(names.map((name) => readJson(join(directory, name))));
+}
+
+/** El contenido guardado de un fichero de un registro: sus bytes, o null si la entrega lo borró. Falla si ya no es el que se guardó. */
+export async function failedContent(root, { path, sha256: digest }) {
+  if (digest === null) return null;
+  const bytes = await readFile(objectPath(root, digest)).catch(() => null);
+  if (!bytes || sha256(bytes) !== digest) throw new Error(`FAILED-CANDIDATE-CORRUPT: el contenido guardado de ${path} falta o no es el que reprobó`);
+  return bytes;
+}
+
+/** Borra los registros vencidos y el contenido que ya no nombra ninguno. */
+async function prune(root, now) {
+  const records = await listFailedCandidates(root);
+  const expired = records.filter((record) => now - Date.parse(record.at) > RETENTION_MS);
+  if (!expired.length) return;
+  for (const record of expired) await rm(join(failuresPath(root), `${record.id}.json`), { force: true });
+  const used = new Set(records.filter((record) => !expired.includes(record)).flatMap((record) => record.files.map((file) => file.sha256)));
+  for (const digest of await readdir(join(failuresPath(root), "objects")).catch(() => [])) {
+    if (!used.has(digest)) await rm(objectPath(root, digest), { force: true });
+  }
+}
+
+/**
+ * Guarda lo que reprobó el bloque: `captured` (de `captureCandidate`), la
+ * revisión sobre la que se montó y, por unit reprobada, sus rutas y sus fallos.
+ * Devuelve el registro.
+ */
+export async function storeFailedCandidate(root, { block, base, captured, units, at = new Date().toISOString() }) {
+  return withLock(harnessPaths(root).runtime, "failed-candidates", async () => {
+    await mkdir(join(failuresPath(root), "objects"), { recursive: true });
+    for (const file of captured.files) {
+      if (file.bytes !== null && !(await exists(objectPath(root, file.sha256)))) await writeFile(objectPath(root, file.sha256), file.bytes);
+    }
+    const files = captured.files.map(({ path, sha256: digest }) => ({ path, sha256: digest }));
+    const body = { schema_version: "1.0.0", at, block, base, files, omitted: captured.omitted, units };
+    const record = { id: `F-${at.replace(/[^0-9]/g, "").slice(0, 17)}-${sha256(JSON.stringify(body)).slice(0, 8)}`, ...body };
+    await writeJsonAtomic(join(failuresPath(root), `${record.id}.json`), record);
+    await prune(root, Date.parse(at));
+    return record;
+  });
+}

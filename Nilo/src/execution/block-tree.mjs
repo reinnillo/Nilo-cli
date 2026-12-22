@@ -59,8 +59,8 @@ async function placeEnvironment(root, tree, entry, outputs, links) {
 
 /**
  * Monta el árbol de `block` con sus `units` (`[{ unit, run }]`). Devuelve su
- * ruta y `release`, que quita primero cada enlace (nunca lo enlazado) y después
- * el árbol.
+ * ruta, la revisión de la que parte (`base`), lo que cambió y `release`, que
+ * quita primero cada enlace (nunca lo enlazado) y después el árbol.
  */
 export async function mountBlockTree(root, { block, units }) {
   const scm = scmFor(root);
@@ -78,6 +78,7 @@ export async function mountBlockTree(root, { block, units }) {
   try {
     const own = await blockChanges(root, units);
     const replaced = new Set(own);
+    const base = await scm.headId();
     scm.materialize("HEAD", path, { skip: (file) => replaced.has(file) });
     for (const file of own) {
       const source = join(root, file);
@@ -91,7 +92,7 @@ export async function mountBlockTree(root, { block, units }) {
     for (const entry of scm.environmentPaths().filter((file) => file.split("/")[0] !== HARNESS_STATE)) {
       await placeEnvironment(root, path, entry, outputs, links);
     }
-    return { path, changes: own, release };
+    return { path, base, changes: own, release };
   } catch (error) {
     await release();
     throw new Error(`BLOCK-TREE-UNAVAILABLE: no se pudo montar el árbol aislado del bloque ${block} (HEAD más lo reservado por sus `

@@ -824,6 +824,16 @@ aprobado, ni dos clases distintas en un mismo veredicto; todo eso falla antes de
 ejecutar nada. Una clase nunca convierte un FAIL en otro resultado. Los
 documentos de run 1.1.0 se leen sin clasificación.
 
+### Lo que reprobó
+
+Al cerrarse un bloque con alguna unit en FAIL se guarda lo que se juzgó (RF1,
+1.6.1): `.Nilo/runtime/failures/F-….json` lleva la revisión de la que partía, los
+ficheros que cambió el bloque por su sha256 y los fallos de cada unit con su causa;
+el contenido va una vez en `objects/`. Los ficheros de credenciales y los de más de
+1 MB no se guardan y constan en `omitted`. Se borra a los 90 días. Guardarlo no
+decide nada: si falla, el veredicto sale igual y el registro del bloque lo dice en
+`failed_candidate`.
+
 ## Recuperación por clase de fallo
 
 La clase de la auditoría decide la transición (`audit.recovery`, y
