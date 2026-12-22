@@ -115,7 +115,7 @@ escribe lo que protege (`WORK-ARCHITECTURE-PROTECTED`). Recoloca el archivo en e
 tarea de verdad no cabe, no fuerces el contrato: el cambio lo decide el propietario (`architecture:propose --change`).
 
 El riesgo decide quién juzga el bloque: con una unit `high`, `critical` o `l5`, un auditor; si no, su aceptación,
-que Nilo lanza al llegar la última entrega. No subas el riesgo para tener auditor ni lo bajes para no tenerlo.
+que Nilo lanza al llegar la última entrega (a mano, `nilo code:block:accept`). No subas el riesgo para tener auditor ni lo bajes para no tenerlo.
 
 ## Decidir
 
