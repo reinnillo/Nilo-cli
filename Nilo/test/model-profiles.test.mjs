@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import "./support/codex-home.mjs";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -60,7 +61,7 @@ test("los tres perfiles × proveedor × rol × riesgo dan la matriz aprobada, co
 test("los valores inválidos se rechazan con la lista de los admitidos, en profile:set y en validate (P1)", async (t) => {
   assert.deepEqual(modelProfileProblems({ profile: "equilibrado", roles: { developer: { model: "opus", effort: "high" } } }), []);
   assert.match(modelProfileProblems({ profile: "barato" }).join(), /profile es uno de economico, equilibrado, maxima-calidad/);
-  assert.match(modelProfileProblems({ roles: { developer: { model: "gpt-4" } } }).join(), /no es un modelo admitido \(opus, sonnet, haiku, gpt-6.3-astra/);
+  assert.match(modelProfileProblems({ roles: { developer: { model: "gpt-4" } } }).join(), /no es un modelo admitido \(opus, sonnet, haiku, fable, astra, sol, terra, luna, o un modelo concreto de Codex/);
   assert.match(modelProfileProblems({ roles: { developer: { effort: "extremo" } } }).join(), /no es un esfuerzo admitido \(low, medium, high, max, xhigh\)/);
   assert.match(modelProfileProblems({ roles: { fantasma: {} } }).join(), /roles.fantasma: no es un rol/);
   assert.match(modelProfileProblems({ roles: { developer: { model: "opus", temperatura: 1 } } }).join(), /sólo model, effort y executor/);
@@ -181,7 +182,7 @@ test("ROLES.md refleja el perfil efectivo, los ajustes y la bajada en instalaci�
     assert.ok(text.includes(`Perfil del proyecto: \`${doctor.model_profile}\``));
     for (const [role, providers] of Object.entries(doctor.model_matrix)) {
       for (const [provider, entry] of Object.entries(providers)) {
-        assert.ok(text.includes(`| ${role} | ${provider} | ${entry.model} | ${entry.thinking} |`), `${role}/${provider}`);
+        assert.ok(text.includes(`| ${role} | ${provider} | ${entry.family ?? entry.model} | ${entry.thinking} |`), `${role}/${provider}`);
       }
     }
     const shown = await showModelProfile({ project: root });

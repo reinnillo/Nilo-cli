@@ -12,7 +12,8 @@ import { readLiveClaims } from "#work/claim-liveness";
 import { listDelegations } from "#agents/delegation-store";
 import { listExternalRuns, STALE_AFTER_MS } from "#agents/external-runs";
 import { activePauses } from "#agents/external-providers";
-import { PROVIDER_IDS, modelClass } from "#agents/roles";
+import { modelClass } from "#agents/model-catalog";
+import { PROVIDER_IDS } from "#agents/roles";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { budgetStatus, describeBudget } from "#runtime/usage-budget";
 

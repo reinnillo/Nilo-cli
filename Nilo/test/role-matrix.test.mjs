@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import "./support/codex-home.mjs";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -575,7 +576,8 @@ test("el alcance primario de cada rol en .Nilo/ son áreas que redacta un agente
  * delegación guardada tiene clase; lo de fuera es `unknown` y no cuenta.
  */
 test("L1: todo modelo de la matriz y de las delegaciones guardadas tiene clase, y pesado es lo que era", async () => {
-  const { MODEL_PROFILE_TABLE, modelClass } = await import("#agents/roles");
+  const { MODEL_PROFILE_TABLE } = await import("#agents/roles");
+  const { modelClass } = await import("#agents/model-catalog");
   const { heavyModel } = await import("#agents/admission");
   const { RISK_LEVELS } = await import("#work/unit-definition");
   const launched = new Set();
@@ -590,9 +592,9 @@ test("L1: todo modelo de la matriz y de las delegaciones guardadas tiene clase, 
   for (const entry of launched) {
     const [provider, model] = entry.split(" ");
     assert.notEqual(modelClass(provider, model), "unknown", `${entry} necesita clase`);
-    assert.equal(heavyModel(provider, model), ["claude opus", "codex gpt-5.6-sol", "codex gpt-6.2-sol", "codex gpt-6.2-astra", "codex gpt-6.3-astra"].includes(entry), `${entry}: pesado es lo que era`);
+    assert.equal(heavyModel(provider, model), ["claude opus", "codex sol", "codex astra", "codex gpt-5.6-sol", "codex gpt-6.2-sol", "codex gpt-6.2-astra", "codex gpt-6.3-astra"].includes(entry), `${entry}: pesado es lo que era`);
   }
-  for (const [provider, model] of [["claude", null], ["claude", "claude-opus-5-5"], ["otro", "opus"], ["claude", "constructor"]]) {
+  for (const [provider, model] of [["claude", null], ["claude", "claude-mythos-1"], ["otro", "opus"], ["claude", "constructor"]]) {
     assert.equal(modelClass(provider, model), "unknown");
     assert.equal(heavyModel(provider, model), false);
   }

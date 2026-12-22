@@ -29,10 +29,20 @@ transcript, sin fijar su versión. Una divergencia no bloquea: `next` y `roles:d
 
 | Perfil | Claude: developer, explorer | Claude: orchestrator, debugger, UI/UX | Claude: auditor | Claude: hack | Codex: toda la sesión |
 |---|---|---|---|---|---|
-| `economico` | Sonnet medium | Sonnet high | Sonnet medium | Opus high | `gpt-6-luna` high |
-| `equilibrado` | Sonnet medium | Opus high | Opus medium | Opus max | `gpt-6.2-sol` high |
-| `maxima-calidad` | Opus high | Opus high | Opus medium | Opus max | `gpt-6.3-astra` xhigh |
+| `economico` | Sonnet medium | Sonnet high | Sonnet medium | Opus high | `luna` high |
+| `equilibrado` | Sonnet medium | Opus high | Opus medium | Opus max | `sol` high |
+| `maxima-calidad` | Opus high | Opus high | Opus medium | Opus max | `astra` xhigh |
 
+- La tabla nombra gamas, no modelos (MD1, 1.6.1). En Claude la gama es el alias, que
+  resuelve su CLI. En Codex la resuelve `src/agents/model-catalog.mjs` con el catálogo
+  que mantiene la CLI de Codex (`models_cache.json` en su carpeta): el modelo visible de
+  mayor prioridad de esa gama. Sin catálogo, o si no se entiende, vale el que trae Nilo.
+  `profile:show` dice la gama, el modelo y de dónde sale (`resolved_from`: `catalog`,
+  `bundled` o `pinned`). La clase para los topes de admisión es la de la gama.
+- Un ajuste por rol admite una gama (`opus`, `sonnet`, `haiku`, `fable`, `astra`, `sol`,
+  `terra`, `luna`) o un modelo concreto de Codex (`gpt-6.2-sol`), que no se mueve.
+- Si el catálogo dice que el modelo no admite el esfuerzo pedido, corre con el mayor que
+  admite, y su origen es `model-limit`.
 - El auditor va en esfuerzo medium en los tres. La UI/UX con riesgo `low` o `docs`
   baja a Sonnet medium en `economico` y `equilibrado`; en `maxima-calidad` no baja.
 - `equilibrado` es la matriz de 20.0.0 con el auditor en medium: los proyectos

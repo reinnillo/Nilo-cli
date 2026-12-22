@@ -6,6 +6,9 @@ import { DEFAULT_LAUNCH_MEMORY, DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, LAUNCH
 /** Cómo se lee cada ejecutor de un rol (EJ1, 1.6.0). */
 const EXECUTOR_LABEL = Object.freeze({ principal: "la sesión principal", other: "la CLI que no es la principal", claude: "claude", codex: "codex" });
 
+/** La gama si el perfil la nombra (MD1, 1.6.1): el modelo vigente depende de la CLI de cada máquina, y este fichero no. */
+const modelName = (entry) => entry.family ?? entry.model;
+
 /**
  * ROLES.md es una vista del perfil efectivo, no otra tabla de modelos.
  * Instalación, cambio de perfil y migración comparten este render sin leer
@@ -14,10 +17,10 @@ const EXECUTOR_LABEL = Object.freeze({ principal: "la sesión principal", other:
 export async function renderRolesDocument({ profile = DEFAULT_MODEL_PROFILE, roles: overrides = {}, launch_memory: launchMemory } = {}) {
   const matrix = roleModelMatrix((provider, role, options) => providerRoleProfile(provider, role, { ...options, overrides }), { profile });
   const rows = Object.entries(matrix.roles).flatMap(([role, providers]) => Object.entries(providers)
-    .map(([provider, entry]) => `| ${role} | ${provider} | ${entry.model} | ${entry.thinking} |`));
+    .map(([provider, entry]) => `| ${role} | ${provider} | ${modelName(entry)} | ${entry.thinking} |`));
   const lowered = Object.entries(matrix.lowered_by_risk).flatMap(([role, entry]) => matrix.providers
-    .filter((provider) => entry[provider]).map((provider) => `| ${role} | ${provider} | ${entry.up_to} | ${entry[provider].model} | ${entry[provider].thinking} |`));
-  const models = [`Perfil del proyecto: \`${profile}\`. Incluye los ajustes del propietario.`,
+    .filter((provider) => entry[provider]).map((provider) => `| ${role} | ${provider} | ${entry.up_to} | ${modelName(entry[provider])} | ${entry[provider].thinking} |`));
+  const models = [`Perfil del proyecto: \`${profile}\`. Incluye los ajustes del propietario. En Codex se nombra la gama; su modelo vigente lo da \`nilo profile:show\`.`,
     "", "| Rol | Proveedor | Modelo | Esfuerzo |", "|---|---|---|---|", ...rows,
     "", "Bajada por riesgo (hasta el nivel indicado, incluido):", "",
     ...(lowered.length ? ["| Rol | Proveedor | Riesgo máximo | Modelo | Esfuerzo |", "|---|---|---|---|---|", ...lowered] : ["Sin bajadas efectivas en este perfil y sus ajustes."])];

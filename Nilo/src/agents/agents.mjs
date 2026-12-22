@@ -30,6 +30,7 @@ import { UNATTENDED_ENV } from "#autonomy/machine";
 import { takeLease } from "#agents/relay-state";
 import { readUnattended } from "#autonomy/unattended-store";
 import { INSPECTION_INITIATIVE } from "#knowledge/inspection-runs";
+import { readModelCatalog } from "#agents/model-catalog";
 import { projectModelProfile, projectRoleProfile } from "#agents/model-profile";
 import { roleExecutor } from "#agents/role-executor";
 import { profileLaunch, startRoleRun } from "#agents/external-agents";
@@ -693,7 +694,8 @@ export async function roleMatrixDoctor(project = ".", { profileFor = providerRol
   // modelo declarado para un proveedor con mapeo es un error, no un aviso.
   // La matriz efectiva: la del perfil del proyecto con los ajustes del propietario (P1, 22.5.0).
   const { profile, overrides } = await projectModelProfile(root);
-  const models = roleModelMatrix((provider, role, options) => profileFor(provider, role, { ...options, overrides }), { profile });
+  const codexCatalog = await readModelCatalog("codex");
+  const models = roleModelMatrix((provider, role, options) => profileFor(provider, role, { ...options, overrides, catalog: provider === "codex" ? codexCatalog : null }), { profile });
   errors.push(...models.errors);
   // Un perfil nativo del propietario manda en el lanzamiento (L2, 22.4.1): lo que
   // corre es su frontmatter, no la matriz. No es un error; se informa la divergencia.

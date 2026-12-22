@@ -2,7 +2,8 @@ import { readJson } from "#core/json";
 import { harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { readUsage } from "#runtime/usage-ledger";
 import { writeRolesDocument } from "#agents/roles-document";
-import { DEFAULT_LAUNCH_MEMORY, DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, LAUNCH_MEMORY, ROLE_EXECUTOR_CHOICES, defaultRoleExecutor, MODEL_PROFILES, PROVIDER_EFFORTS, PROVIDER_IDS, ROLE_IDS, providerModels, providerRoleProfile } from "#agents/roles";
+import { DEFAULT_LAUNCH_MEMORY, DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, LAUNCH_MEMORY, ROLE_EXECUTOR_CHOICES, defaultRoleExecutor, MODEL_PROFILES, PROVIDER_IDS, ROLE_IDS, providerRoleProfile } from "#agents/roles";
+import { PROVIDER_EFFORTS, acceptsModel, providerFamilies, readModelCatalog } from "#agents/model-catalog";
 
 /**
  * El perfil de modelos de un proyecto (P1, 22.5.0): `agent_runtime.profile`
@@ -15,8 +16,9 @@ import { DEFAULT_LAUNCH_MEMORY, DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, LAUNCH
  * `agent_runtime.launch_memory` (LP1, 1.5.0) dice qué memoria lleva el encargo de
  * cada rol: `compact` (por defecto desde RD5, 1.6.0: lo que cita su write-set y
  * el recuerdo del encargo) o `full` (la vista entera, el valor hasta 1.5.0).
- * Un modelo vale en el proveedor que lo tiene en su catálogo; en el otro, el rol
- * sigue su perfil.
+ * Un modelo es una gama (`opus`, `sol`) o, en Codex, uno concreto que el
+ * propietario fija (`gpt-6.2-sol`). Vale en el proveedor que tiene esa gama; en
+ * el otro, el rol sigue su perfil.
  */
 
 export { DEFAULT_LAUNCH_MEMORY, LAUNCH_MEMORY };
@@ -33,7 +35,7 @@ export function modelProfileProblems(agentRuntime = {}) {
   const roles = agentRuntime.roles;
   if (roles === undefined) return problems;
   if (!roles || typeof roles !== "object" || Array.isArray(roles)) return [...problems, "roles es un objeto { <rol>: { model?, effort?, executor? } }"];
-  const models = PROVIDER_IDS.flatMap((provider) => providerModels(provider));
+  const models = PROVIDER_IDS.flatMap((provider) => providerFamilies(provider));
   const efforts = [...new Set(PROVIDER_IDS.flatMap((provider) => PROVIDER_EFFORTS[provider]))];
   for (const [role, entry] of Object.entries(roles)) {
     if (!ROLE_IDS.includes(role)) { problems.push(`roles.${role}: no es un rol (${ROLE_IDS.join(", ")})`); continue; }
@@ -44,7 +46,7 @@ export function modelProfileProblems(agentRuntime = {}) {
     else if (entry.executor !== undefined && !ROLE_EXECUTOR_CHOICES.includes(entry.executor)) {
       problems.push(`roles.${role}.executor: ${JSON.stringify(entry.executor)} no es un ejecutor (${ROLE_EXECUTOR_CHOICES.join(", ")})`);
     }
-    if (entry.model !== undefined && !models.includes(entry.model)) problems.push(`roles.${role}.model: ${JSON.stringify(entry.model)} no es un modelo admitido (${models.join(", ")})`);
+    if (entry.model !== undefined && !PROVIDER_IDS.some((provider) => acceptsModel(provider, entry.model))) problems.push(`roles.${role}.model: ${JSON.stringify(entry.model)} no es un modelo admitido (${models.join(", ")}, o un modelo concreto de Codex de una de sus gamas, como gpt-6.2-sol)`);
     if (entry.effort !== undefined && !efforts.includes(entry.effort)) problems.push(`roles.${role}.effort: ${JSON.stringify(entry.effort)} no es un esfuerzo admitido (${efforts.join(", ")})`);
     // El orchestrator es la sesión principal: su esfuerzo va en effortLevel de Claude Code, que no admite max.
     if (role === "orchestrator" && entry.effort === "max") problems.push("roles.orchestrator.effort: max no lo admite la sesión de Claude Code (effortLevel); usa high");
@@ -63,7 +65,7 @@ export async function projectModelProfile(root) {
 /** El perfil efectivo de un rol en el proyecto: el único camino con que lo leen el lanzamiento, los perfiles nativos y la sesión. */
 export async function projectRoleProfile(root, provider, role, { risk = null } = {}) {
   const { profile, overrides } = await projectModelProfile(root);
-  return providerRoleProfile(provider, role, { risk, profile, overrides });
+  return providerRoleProfile(provider, role, { risk, profile, overrides, catalog: await readModelCatalog(provider) });
 }
 
 /** Lo que un proveedor no deja fijar al rol: en Codex los subagentes heredan el modelo de la sesión. */
@@ -88,13 +90,16 @@ async function codexSessionAdvice(root, recommended) {
 export async function showModelProfile({ project = "." } = {}) {
   const root = await resolveProject(project);
   const { profile, overrides, declared, launch_memory: launchMemory } = await projectModelProfile(root);
+  const catalogs = Object.fromEntries(await Promise.all(PROVIDER_IDS.map(async (provider) => [provider, await readModelCatalog(provider)])));
+  // La gama y de dónde sale su modelo, sólo donde lo resuelve Nilo (MD1, 1.6.1): en Claude el alias es la gama.
+  const named = ({ model, thinking, family, resolved_from: from }) => ({ model, effort: thinking, ...(family ? { family, resolved_from: from } : {}) });
   const matrix = Object.fromEntries(PROVIDER_IDS.map((provider) => [provider, Object.fromEntries(ROLE_IDS.map((role) => {
-    const resolved = providerRoleProfile(provider, role, { profile, overrides });
-    return [role, { model: resolved.model, effort: resolved.thinking, source: resolved.source }];
+    const resolved = providerRoleProfile(provider, role, { profile, overrides, catalog: catalogs[provider] });
+    return [role, { ...named(resolved), source: resolved.source }];
   }))]));
   const lowered = Object.fromEntries(PROVIDER_IDS.map((provider) => [provider, Object.fromEntries(DELEGATE_ROLE_IDS.map((role) => {
-    const resolved = providerRoleProfile(provider, role, { profile, overrides, risk: "low" });
-    return resolved.lowered_by_risk ? [role, { up_to: "low", model: resolved.model, effort: resolved.thinking }] : null;
+    const resolved = providerRoleProfile(provider, role, { profile, overrides, risk: "low", catalog: catalogs[provider] });
+    return resolved.lowered_by_risk ? [role, { up_to: "low", ...named(resolved) }] : null;
   }).filter(Boolean))]));
   // Quién ejecuta cada rol delegado (EJ1, 1.6.0) y de dónde sale: el ajuste del propietario o el reparto por defecto.
   const executors = Object.fromEntries(DELEGATE_ROLE_IDS.map((role) => [role, overrides[role]?.executor

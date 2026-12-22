@@ -1,3 +1,4 @@
+import { PROVIDER_EFFORTS, acceptsModel, modelClass, modelFamily, resolveModel, supportedEffort } from "#agents/model-catalog";
 import { RISK_LEVELS } from "#work/unit-definition";
 
 /**
@@ -160,9 +161,10 @@ export const defaultRoleExecutor = (role) => (ROLE_EXECUTOR_ROLES.includes(role)
  * que no cabe en tiers (un orchestrator en Sonnet alto) no se podía escribir. El
  * tier sigue en las salidas como dato derivado (`reasoningTierOf`).
  *
- * Claude usa los alias (`opus`, `sonnet`): son lo que acepta el lanzador
- * (`Agent`) y el frontmatter de los perfiles nativos, y hoy resuelven a Opus 5.5
- * y Sonnet 5.5. Un ID fijo envejecería con cada versión del modelo.
+ * La tabla nombra gamas (`opus`, `sol`), no modelos (MD1, 1.6.1): un ID fijo
+ * envejece con cada versión del modelo. En Claude la gama es el alias que acepta
+ * el lanzador (`Agent`) y el frontmatter de los perfiles nativos; en Codex la
+ * resuelve `#agents/model-catalog`.
  *
  * La bajada por riesgo (A1, 20.1.0; decisión del propietario, 2026-11-07): un
  * rol puede bajar cuando lo que se le delega no pasa de un riesgo. El agente
@@ -189,21 +191,21 @@ export const MODEL_PROFILE_TABLE = freezeTable({
     claude: { roles: { orchestrator: pick("sonnet", "high"), developer: pick("sonnet", "medium"), auditor: pick("sonnet", "medium"), debugger: pick("sonnet", "high"),
       "ui-ux": pick("sonnet", "high"), hack: pick("opus", "high"), explorer: pick("sonnet", "medium") },
     lowered: { "ui-ux": { up_to: "low", ...pick("sonnet", "medium") } } },
-    codex: codexSession("gpt-6-luna", "high"),
+    codex: codexSession("luna", "high"),
   },
   // La matriz de 20.0.0 (M1) con el auditor en medium.
   equilibrado: {
     claude: { roles: { orchestrator: pick("opus", "high"), developer: pick("sonnet", "medium"), auditor: pick("opus", "medium"), debugger: pick("opus", "high"),
       "ui-ux": pick("opus", "high"), hack: pick("opus", "max"), explorer: pick("sonnet", "medium") },
     lowered: { "ui-ux": { up_to: "low", ...pick("sonnet", "medium") } } },
-    codex: codexSession("gpt-6.2-sol", "high"),
+    codex: codexSession("sol", "high"),
   },
   "maxima-calidad": {
     claude: { roles: { orchestrator: pick("opus", "high"), developer: pick("opus", "high"), auditor: pick("opus", "medium"), debugger: pick("opus", "high"),
       "ui-ux": pick("opus", "high"), hack: pick("opus", "max"), explorer: pick("opus", "high") },
     lowered: {} },
-    // GPT-6.3 Astra (2026-12-11), el de frontera vigente de OpenAI (MO1, 1.6.0); admite xhigh.
-    codex: codexSession("gpt-6.3-astra", "xhigh"),
+    // La gama de frontera de OpenAI (MO1, 1.6.0).
+    codex: codexSession("astra", "xhigh"),
   },
 });
 
@@ -221,46 +223,12 @@ export const DEFAULT_LAUNCH_MEMORY = "compact";
 /** De menor a mayor: el tier que se deriva de un modelo y su esfuerzo. */
 export const REASONING_TIERS = Object.freeze(["basic", "standard", "max"]);
 
-/**
- * La clase de cada modelo de cada proveedor (L1, 22.4.1): `heavy` el que cuenta
- * para el tope de subagentes pesados vivos, `light` el que no. Es una propiedad
- * declarada del modelo, no «el modelo del tier standard»: esa regla deja de
- * valer en cuanto la matriz no cabe en tiers. Lleva también los ids que ya
- * están en delegaciones guardadas de matrices anteriores (`haiku`,
- * `gpt-5.6-luna`, `gpt-6.2-astra`). Un modelo fuera de aquí, o heredado (`null`), es `unknown`.
- */
-export const PROVIDER_MODEL_CLASSES = Object.freeze({
-  claude: Object.freeze({ opus: "heavy", sonnet: "light", haiku: "light" }),
-  codex: Object.freeze({ "gpt-6.3-astra": "heavy", "gpt-6.2-astra": "heavy", "gpt-6.2-sol": "heavy", "gpt-6-luna": "light", "gpt-5.6-sol": "heavy", "gpt-5.6-terra": "light", "gpt-5.6-luna": "light" }),
-});
-
-/** Los esfuerzos que admite cada proveedor (P1, 22.5.0): contra ellos se valida un ajuste por rol. */
-export const PROVIDER_EFFORTS = Object.freeze({
-  claude: Object.freeze(["low", "medium", "high", "max"]),
-  codex: Object.freeze(["low", "medium", "high", "xhigh"]),
-});
-
-/** Los modelos que admite un proveedor: los que tienen clase. */
-export const providerModels = (provider) => (Object.hasOwn(PROVIDER_MODEL_CLASSES, provider) ? Object.keys(PROVIDER_MODEL_CLASSES[provider]) : []);
-
-/** La clase de `model` en `provider`: `heavy`, `light` o `unknown`. */
-export function modelClass(provider, model) {
-  if (!model || !Object.hasOwn(PROVIDER_MODEL_CLASSES, provider)) return "unknown";
-  const classes = PROVIDER_MODEL_CLASSES[provider];
-  return Object.hasOwn(classes, model) ? classes[model] : "unknown";
-}
-
-/** Un alias de Claude representa su familia, no una versión concreta del transcript. */
-function modelFamily(provider, model) {
-  if (provider !== "claude") return model;
-  if (providerModels(provider).includes(model)) return model;
-  return /^claude-(?:\d+(?:-\d+)*-)?(opus|sonnet|haiku)(?:-\d+(?:-\d+)*)?$/.exec(model)?.[1] ?? model;
-}
-
 /** Sin alguno de los modelos no hay evidencia para afirmar una divergencia. */
 export function modelMismatch(provider, expected, observed) {
   if (!expected || !observed) return null;
-  return modelFamily(provider, expected) !== modelFamily(provider, observed);
+  // Un alias de Claude representa su gama, no una versión concreta del transcript.
+  const named = (model) => (provider === "claude" ? modelFamily(model) ?? model : model);
+  return named(expected) !== named(observed);
 }
 
 /** El tier, derivado: `max` por el esfuerzo, `basic` un modelo ligero, `standard` el resto. */
@@ -291,17 +259,20 @@ function profileEntry(profile, provider, roleId, risk) {
 /**
  * El perfil de un rol. Con `risk` (el más alto de lo que se le delega), el de su
  * lanzamiento: puede bajar (la bajada del perfil). Sin él, el del perfil nativo,
- * que no conoce la unit.
+ * que no conoce la unit. Con `catalog` (el de la CLI, MD1 1.6.1), `model` es el
+ * vigente de la gama en esta máquina; sin él, el que trae Nilo.
  */
-export function providerRoleProfile(provider, roleId, { risk = null, profile = DEFAULT_MODEL_PROFILE, overrides = {} } = {}) {
+export function providerRoleProfile(provider, roleId, { risk = null, profile = DEFAULT_MODEL_PROFILE, overrides = {}, catalog = null } = {}) {
   assertProviderId(provider);
   if (!ROLE_IDS.includes(roleId)) throw new Error(`Rol desconocido: ${roleId}`);
   const table = profileEntry(profile, provider, roleId, risk);
   // El ajuste del propietario para el rol (P1, 22.5.0) gana al perfil y a su bajada, en el proveedor cuyos valores admite.
   const own = Object.hasOwn(overrides ?? {}, roleId) ? overrides[roleId] : null;
-  const ownModel = own?.model && providerModels(provider).includes(own.model) ? own.model : null;
+  const ownModel = acceptsModel(provider, own?.model) ? own.model : null;
   const ownEffort = own?.effort && (PROVIDER_EFFORTS[provider] ?? []).includes(own.effort) ? own.effort : null;
-  const selected = table ? { ...table, model: ownModel ?? table.model, effort: ownEffort ?? table.effort } : null;
+  const wanted = table ? { ...table, model: ownModel ?? table.model, effort: ownEffort ?? table.effort } : null;
+  const resolved = wanted ? resolveModel(provider, wanted.model, catalog) : null;
+  const selected = wanted ? { ...wanted, model: resolved.model, effort: supportedEffort(resolved.model, wanted.effort, catalog) } : null;
   const origin = (owned) => (owned ? "owner" : table?.lowered ? "risk" : "profile");
   const base = profileEntry(profile, provider, roleId, null);
   // Un proveedor sin mapeo no recibe un modelo inventado, pero sí el nivel que el perfil declara para el rol (el de la tabla de referencia).
@@ -317,9 +288,10 @@ export function providerRoleProfile(provider, roleId, { risk = null, profile = D
     thinking: selected ? selected.effort : null,
     model_policy: selected ? "profile-binding" : "no-provider-mapping",
     profile,
-    ...(selected ? { source: { model: origin(ownModel), effort: origin(ownEffort) } } : {}),
+    ...(selected ? { ...(resolved.family ? { family: resolved.family } : {}), resolved_from: resolved.resolved_from,
+      source: { model: origin(ownModel), effort: selected.effort === wanted.effort ? origin(ownEffort) : "model-limit" } } : {}),
     // Lo que se le delega bajó el rol: el lanzamiento dice por qué.
-    ...(selected?.lowered && ((!ownModel && selected.model !== base?.model) || (!ownEffort && selected.effort !== base?.effort)) ? { lowered_by_risk: risk } : {}),
+    ...(selected?.lowered && ((!ownModel && wanted.model !== base?.model) || (!ownEffort && wanted.effort !== base?.effort)) ? { lowered_by_risk: risk } : {}),
   };
 }
 
@@ -337,6 +309,7 @@ export function roleModelMatrix(profileFor = providerRoleProfile, { profile = DE
       const resolved = profileFor(provider, roleId, { profile });
       entry[provider] = {
         model: resolved.model ?? null,
+        ...(resolved.family ? { family: resolved.family } : {}),
         thinking: resolved.thinking ?? null,
         reasoning_tier: resolved.reasoning_tier ?? null,
         model_policy: resolved.model_policy ?? "no-provider-mapping",
@@ -354,7 +327,7 @@ export function roleModelMatrix(profileFor = providerRoleProfile, { profile = DE
       const resolved = profileFor(provider, roleId, { risk: down.up_to, profile });
       if (!resolved.lowered_by_risk) continue;
       loweredByRisk[roleId] ??= { up_to: down.up_to, reasoning_tier: resolved.reasoning_tier };
-      loweredByRisk[roleId][provider] = { model: resolved.model, thinking: resolved.thinking };
+      loweredByRisk[roleId][provider] = { model: resolved.model, ...(resolved.family ? { family: resolved.family } : {}), thinking: resolved.thinking };
     }
   }
   return { profile, providers: PROVIDER_IDS, tiers: REASONING_TIERS, roles, lowered_by_risk: loweredByRisk, errors };
