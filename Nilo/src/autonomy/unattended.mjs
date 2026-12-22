@@ -14,7 +14,7 @@ import { releaseLease, transferLeases, takeLease } from "#agents/relay-state";
 import { REMOTE_SHELL_DENY, UNATTENDED_ENV, accountEnvironmentPath, assertAttended, parseAccount, readEnvironmentFile } from "#autonomy/machine";
 import { INSPECT_MOTIVE } from "#autonomy/inspection-schedule";
 import { unattendedAuthority } from "#autonomy/activation";
-import { liveUnattended, newUnattendedId, readUnattended, relativeToRoot, sessionPath, unattendedSessionDirectory, writeUnattended } from "#autonomy/unattended-store";
+import { liveUnattended, newUnattendedId, readUnattended, relativeToRoot, requestTakeover, requestedTakeover, sessionPath, unattendedSessionDirectory, writeUnattended } from "#autonomy/unattended-store";
 import { outputUsage } from "#runtime/usage-formats";
 import { recordUsage } from "#runtime/usage-ledger";
 import { agentPaths, completeDelegation, listDelegations, readDirectory } from "#agents/delegation-store";
@@ -185,8 +185,8 @@ async function interruption(root, session, env, now) {
   const authority = await unattendedAuthority(root, { env, session });
   if (!authority.active) return { by: authority.motive === INSPECT_MOTIVE ? "inspect-off" : "autonomy", why: authority.why };
   // El relevo (AU4, 1.3.0): el propietario pidió seguir él con su trabajo. Escribir en su chat ya no la interrumpe.
-  const current = await readUnattended(root, session.session_id).catch(() => null);
-  if (current?.takeover) return { by: "takeover", why: `el propietario tomó el relevo desde su sesión ${current.takeover.by}` };
+  const takeover = await requestedTakeover(root, session.session_id);
+  if (takeover) return { by: "takeover", why: `el propietario tomó el relevo desde su sesión ${takeover.by}` };
   return null;
 }
 
@@ -284,7 +284,7 @@ export async function takeoverUnattended({ project = ".", sessionId, env = proce
   const root = await resolveProject(project);
   const live = await liveUnattended(root, { now: now.getTime() });
   if (!live) throw new Error("AUTONOMY-TAKEOVER-NONE: no hay ninguna sesión desatendida trabajando en este proyecto");
-  await writeUnattended(root, { ...live, takeover: { by: sessionId, at: now.toISOString() } });
+  await requestTakeover(root, live.session_id, { by: sessionId, at: now.toISOString() });
   const released = await releaseUnattendedWork(root, live.session_id, "TAKEOVER");
   let initiatives = await transferLeases(root, { unattended: live.session_id, to: sessionId, now });
   const initiative = live.step?.initiative ?? null;

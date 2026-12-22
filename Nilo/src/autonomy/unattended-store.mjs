@@ -39,6 +39,18 @@ export async function readUnattended(root, sessionId) {
 export const writeUnattended = (root, record) => writeJsonAtomic(sessionPath(root, record.session_id), record).then(() => record);
 
 /**
+ * El relevo que pidió el propietario (AU4, 1.3.0), en su propio fichero (TK1,
+ * 1.6.1): el registro lo reescribe entero el supervisor en cada latido, y un
+ * latido en curso borraba la petición. Cada fichero tiene un solo escritor.
+ */
+const takeoverPath = (root, sessionId) => join(unattendedSessionDirectory(root, sessionId), "takeover.json");
+export const requestTakeover = (root, sessionId, request) => writeJsonAtomic(takeoverPath(root, sessionId), request);
+export async function requestedTakeover(root, sessionId) {
+  const path = takeoverPath(root, sessionId);
+  return (await exists(path)) ? readJson(path) : null;
+}
+
+/**
  * Las sesiones desatendidas del proyecto, de la más antigua a la más reciente.
  * Con `includeArchived: false` no abre las que el archivado marcó (N1, 1.0.25):
  * terminadas y ya nombradas al propietario, ninguna decisión pregunta por ellas.

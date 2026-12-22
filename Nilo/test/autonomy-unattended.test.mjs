@@ -187,6 +187,20 @@ test("escribir no interrumpe a la desatendida ni la deja de empujar; el chat no 
   await assert.rejects(takeoverUnattended({ project: data.root, sessionId: "S-owner", env: data.env }), /AUTONOMY-TAKEOVER-NONE/);
 });
 
+test("un latido que escribe después del relevo no lo borra: la sesión se detiene igual (TK1)", async (t) => {
+  const { takeoverUnattended } = await import("#autonomy/unattended");
+  const { readUnattended, writeUnattended } = await import("#autonomy/unattended-store");
+  const data = await setup(t);
+  const session = await data.launch({ root: data.root, account: "claude:cuenta-a", step: { initiative: "fixture" }, env: data.env, machine: data.machine });
+  await sessionHook({ project: data.root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "S-owner" }, env: data.env });
+  // El supervisor reescribe el registro entero desde su copia, que leyó antes del relevo.
+  const beat = await readUnattended(data.root, session.session_id);
+  await takeoverUnattended({ project: data.root, sessionId: "S-owner", env: data.env });
+  await writeUnattended(data.root, { ...beat, heartbeat_at: new Date().toISOString() });
+  const ended = await superviseUnattended({ project: data.root, sessionId: session.session_id, env: { ...data.env, FAKE_CLI_SLEEP_MS: "8000" }, beatMs: 50 });
+  assert.deepEqual([ended.status, ended.interrupted?.by], ["INTERRUPTED", "takeover"]);
+});
+
 test("la desatendida que termina suelta su initiative: el siguiente despertar no espera a que caduque (W3)", async (t) => {
   const data = await setup(t);
   const session = await data.launch({ root: data.root, account: "claude:cuenta-a", step: { initiative: "fixture" }, env: data.env, machine: data.machine });
