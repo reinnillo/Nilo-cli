@@ -39,7 +39,7 @@ function auditSummary(audit) {
     command_exit_codes: (audit.commands ?? []).map((command) => command.exit_code),
     classification: classification
       ? { class: classification.class, origin: classification.origin, basis: classification.basis,
-        evidence_refs: classification.evidence_refs, declared: classification.declared ?? null }
+        ...(classification.causes ? { causes: classification.causes } : {}), evidence_refs: classification.evidence_refs, declared: classification.declared ?? null }
       : null,
     recovery: audit.recovery
       ? { action: audit.recovery.action, route: audit.recovery.route, actor: audit.recovery.actor,
@@ -137,6 +137,7 @@ function sorted(counter) {
 
 function aggregate(traces) {
   const failures = {};
+  const causes = {};
   const escalationRoutes = {};
   let attempted = 0;
   let succeeded = 0;
@@ -147,6 +148,8 @@ function aggregate(traces) {
       const audit = round.audit;
       if (!audit?.classification) continue;
       bump(failures, audit.classification.class);
+      // Una auditoría puede tener varias causas; la de un run anterior a 1.6.1 no la guardó.
+      for (const cause of audit.classification.causes?.length ? audit.classification.causes : ["sin-causa"]) bump(causes, cause);
       if (audit.recovery?.action === "retry") attempted += 1;
     }
     if (trace.outcome.retry_succeeded) succeeded += 1;
@@ -159,6 +162,7 @@ function aggregate(traces) {
   return {
     runs: traces.length,
     failures_by_class: sorted(failures),
+    failures_by_cause: sorted(causes),
     retries: { attempted, succeeded },
     escalations: { total: escalations, by_route: sorted(escalationRoutes) },
     infrastructure_blocks: infrastructure,

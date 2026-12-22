@@ -38,7 +38,7 @@ function deliveryWeightOf(run) {
 }
 
 function checkFailure(contract, result) {
-  return { check: `arquitectura de la app ${contract.app} (ARCHITECTURE-CHECK-FAILED)`,
+  return { check: `arquitectura de la app ${contract.app} (ARCHITECTURE-CHECK-FAILED)`, cause: result.cause ?? "architecture",
     expected: `${contract.check.command} (en ${contract.check.cwd}) termina en verde: ninguna violación nueva de ${contract.architecture}`,
     observed: `exit ${result.exit_code}: ${tail(result.stderr || result.stdout) || "sin salida"}`,
     evidence: `comprobación del contrato de arquitectura ejecutada por Nilo en el árbol del bloque (${contract.check.tool})`,
@@ -48,7 +48,7 @@ function checkFailure(contract, result) {
 }
 
 function baselineGrowth(contract, file) {
-  return { check: `registro de lo existente de ${contract.app} (ARCHITECTURE-CHECK-FAILED)`,
+  return { check: `registro de lo existente de ${contract.app} (ARCHITECTURE-CHECK-FAILED)`, cause: "architecture",
     expected: `${contract.baseline} sólo encoge: lo nuevo cumple el contrato desde el primer cambio`,
     observed: `pasó de ${file.lines_before} a ${file.lines_after} líneas`,
     constraint: "el registro de violaciones conocidas es un trinquete: no se amplía",

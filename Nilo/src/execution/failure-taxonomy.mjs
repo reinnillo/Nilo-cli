@@ -18,6 +18,10 @@
  * La clase explica el resultado; nunca lo cambia. Un FAIL sigue siendo FAIL con
  * cualquier clase, y sólo la evidencia de infraestructura —que ya producía
  * BLOCKED— puede darle salida distinta.
+ *
+ * La clase responde a quién debe actuar; la causa (FC1, 1.6.1), a qué falló. La
+ * pone en cada fallo quien lo escribe, que lo sabe en ese momento, y aquí sólo se
+ * juntan: no decide ninguna transición.
  */
 
 export const FAILURE_TAXONOMY_VERSION = "1.0.0";
@@ -44,6 +48,18 @@ export const DECLARABLE_FAILURE_CLASSES = Object.freeze([
   "AMBIGUOUS_REQUIREMENT",
   "ARCHITECTURAL_CONFLICT",
 ]);
+
+/** Qué falló. Un comando es lo que comprobaba, o `command` si no se reconoce. */
+export const FAILURE_CAUSES = Object.freeze(["scope", "criterion", "finding", "test", "typecheck", "lint", "build", "command", "command-unavailable",
+  "architecture", "refactor-base", "visual-evidence", "commit-rejected", "commit-empty"]);
+
+/** Las causas de una auditoría: las de sus fallos y las de sus comandos en rojo, salvo repeticiones, la base y un rojo que ya estaba. */
+function failureCauses(failures, commands, comparison) {
+  const counted = commands.filter((command, index) => command && command.exit_code !== 0 && !command.attempt && !command.against
+    && !(index === 0 && comparison?.status === "PREEXISTENTE"));
+  const found = new Set([...failures, ...counted].map((entry) => entry.cause).filter(Boolean));
+  return FAILURE_CAUSES.filter((cause) => found.has(cause));
+}
 
 const DERIVED_ONLY = Object.freeze(["INFRASTRUCTURE", "INESTABLE"]);
 
@@ -98,7 +114,7 @@ export function declaredFailureClass(checkResults) {
  */
 export function classifyAudit({ result, blocked, failures, commands, verification, pendingScopeFailure, declared = null, dependencyDrift = [], acceptanceComparison = null }) {
   if (result === "PASS") return null;
-  const base = { schema_version: FAILURE_TAXONOMY_VERSION, declared };
+  const base = { schema_version: FAILURE_TAXONOMY_VERSION, declared, causes: failureCauses(failures, commands, acceptanceComparison) };
   if (blocked && dependencyDrift.length) {
     return { ...base, class: "INFRASTRUCTURE", origin: "derived",
       basis: `${dependencyDrift.map((entry) => entry.detail).join("; ")}; el candidato no se puede juzgar hasta instalar`,

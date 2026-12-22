@@ -29,6 +29,7 @@ import { listFindings, openDirectFindings, resolveVerifiedFinding } from "#gover
 import { DEBUG_ORIGINS, debugOpening, debugOutcomes, unitStatusForRunState } from "#execution/code-run-status";
 import { VERSION } from "#core/version";
 import { classifyAcceptance, classifyAudit, declaredFailureClass, decisionPolicy, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
+import { commandCause } from "#execution/command-kind";
 import { dependencyDrift } from "#execution/dependency-drift";
 import { delegationCovers } from "#agents/delegation-scope";
 import { CODE_ROLES, isCodeRole } from "#agents/roles";
@@ -1032,6 +1033,7 @@ function scopeFailures(verification, changes, scope, scm) {
     : `revierte ${path}`);
   return verification.violations.map((violation) => ({
     check: `alcance declarado de la unit (${violation.kind})`,
+    cause: "scope",
     expected: violation.expected,
     observed: violation.observed,
     evidence,
@@ -1310,6 +1312,7 @@ function commandFailure(command, unit) {
   const evidence = tailOf(command.stderr) || tailOf(command.stdout) || "el comando no emitió salida";
   return {
     check: `comando de aceptación ${unit.acceptance.test_command}`,
+    cause: command.cause,
     expected: `exit code 0 al ejecutar ${unit.acceptance.test_command}`,
     observed: `exit code ${command.exit_code} al ejecutar ${unit.acceptance.test_command}: ${evidence}`,
     evidence: `últimas líneas de la salida: ${evidence}`,
@@ -1392,7 +1395,7 @@ function isInfrastructureOrBindingFailure(failures, commands) {
  * sustituye la ejecución en las pruebas. `tree` es dónde corre (por defecto la
  * raíz): el árbol aislado de un bloque (S1, 20.1.0).
  */
-async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "acceptance", runCommand, claimId, owner, tree = null, against = "candidate" }) {
+async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "acceptance", runCommand, claimId, owner, tree = null, against = "candidate", category = null }) {
   const parsed = parseCommand(command);
   const argv = [parsed.executable, ...parsed.args];
   // Antes de probar: si lo instalado no es lo del lockfile, el resultado lo dice (H3, 9.0.0).
@@ -1420,11 +1423,14 @@ async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "a
   const finishedAt = result?.finished_at ?? new Date().toISOString();
   await recordStage(root, { id: `command:${executionRunId ?? randomUUID()}`, kind: "test", source: "code-command", unit: workItemId,
     started_at: startedAt, ended_at: finishedAt, outcome: result?.exit_code === 0 ? "COMPLETED" : "FAILED", label });
+  const exitCode = Number.isInteger(result?.exit_code) ? result.exit_code : -1;
   return {
     command,
     ...(cwd !== "." ? { cwd } : {}),
     argv,
-    exit_code: Number.isInteger(result?.exit_code) ? result.exit_code : -1,
+    exit_code: exitCode,
+    // Por qué falló, dicho por quien lo corrió (FC1, 1.6.1): no arrancó, o qué comprobaba.
+    ...(exitCode === 0 ? {} : { cause: await commandCause({ argv, exit_code: exitCode, started: result?.started }, { cwd: join(tree ?? root, cwd), category }) }),
     stdout: clip(redactSecrets(result?.stdout ?? "")),
     stderr: clip(redactSecrets(result?.stderr ?? "")),
     ...runtimeTiming(startedAt, finishedAt),
@@ -1498,7 +1504,7 @@ async function onBaseContent({ root, tree, base, paths, run }) {
 /** El fallo de una reorganización cuya aceptación no pasa en la base: no puede probar que conserva nada. */
 function refactorBaseFailure(command, unit) {
   const output = (command.stderr || command.stdout || "").trim().split("\n").slice(-3).join(" | ").slice(0, 400);
-  return { check: "la reorganización conserva el comportamiento (REFACTOR-BASE-RED)",
+  return { check: "la reorganización conserva el comportamiento (REFACTOR-BASE-RED)", cause: "refactor-base",
     expected: `${unit.acceptance.test_command} termina con exit 0 en la base del candidato, antes de la reorganización`,
     observed: `en la base terminó con exit ${command.exit_code}${output ? `: ${output}` : ""}`,
     evidence: "aceptación ejecutada por Nilo sobre la base del candidato, en el árbol aislado del bloque",
@@ -1515,7 +1521,7 @@ export async function runAuditSuite({ root, unitId, validations, runCommand, cla
   const results = [];
   for (const validation of validations) {
     const result = await runUnitCommand({ root, workItemId: unitId, command: validation.command, cwd: validation.cwd,
-      label: `validation:${validation.id}`, runCommand, claimId, owner, tree });
+      label: `validation:${validation.id}`, category: validation.category, runCommand, claimId, owner, tree });
     results.push({ id: validation.id, category: validation.category, units: validation.units, ...result });
   }
   return results;
@@ -1523,7 +1529,7 @@ export async function runAuditSuite({ root, unitId, validations, runCommand, cla
 
 /** El fallo de una validación del proyecto, como lo lee el developer que lo corrige. */
 function suiteFailure(result, recommendation) {
-  return { check: `validación ${result.id} (${result.category}) del proyecto`, expected: `${result.command} termina con exit 0`,
+  return { check: `validación ${result.id} (${result.category}) del proyecto`, cause: result.cause, expected: `${result.command} termina con exit 0`,
     observed: `exit ${result.exit_code}: ${(result.stderr || result.stdout || "").trim().split("\n").slice(-3).join(" | ").slice(0, 400)}`,
     recommendation };
 }
@@ -1553,7 +1559,7 @@ export function withArchitectureFailures(document, judgement, results, failures)
  */
 export function withCommitRejection(document, judgement, result) {
   const output = (result.stderr || result.stdout || "").trim();
-  return withFailedCommands(document, judgement, [result], [{ check: "commit de la unit",
+  return withFailedCommands(document, judgement, [result], [{ check: "commit de la unit", cause: result.empty ? "commit-empty" : "commit-rejected",
     expected: "el commit de lo que cubre su reserva pasa los hooks de git del proyecto",
     observed: `exit ${result.exit_code}: ${output.split("\n").slice(-12).join("\n").slice(0, 2000)}`,
     recommendation: "corrige lo que el hook rechaza dentro de tu reserva y vuelve a entregar; no lo saltes (--no-verify)" }]);
@@ -1759,13 +1765,15 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
     const base = commands.find((command) => command.against === "base");
     return refactor && base?.exit_code !== undefined && base.exit_code !== 0 ? [refactorBaseFailure(base, unit)] : [];
   };
+  // Un check reprobado: lo decidió la aceptación, con la causa de su comando, o el juicio del auditor.
+  const failedChecks = (cause) => checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => ({ ...rest, cause }));
   if (!verification.ok) {
     // El diff ya incumple el contrato: el veredicto no depende de la suite.
     failures = scopeFailures(verification, changes, scope, scmFor(root));
   } else if (byAcceptance) {
     commands = await accept();
     checks = normalizeCheckResults(acceptanceChecks(unit, commands[0], { preexisting: preexisting() }));
-    failures = [...baseFailures(), ...checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => rest)];
+    failures = [...baseFailures(), ...failedChecks(commands[0].cause)];
   } else {
     assertCheckCoverage(unit.acceptance.checks, declaredChecks);
     checks = normalizeCheckResults(declaredChecks);
@@ -1773,12 +1781,12 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
     // costar una ejecución.
     declaredClass = declaredFailureClass(declaredChecks);
     commands = await accept();
-    failures = [...baseFailures(), ...checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => rest)];
+    failures = [...baseFailures(), ...failedChecks("criterion")];
     if (commands[0].exit_code !== 0 && !preexisting() && !failures.some((entry) => !entry.check.includes("REFACTOR-BASE-RED"))) failures.push(commandFailure(commands[0], unit));
   }
   const visual = commands[0]?.visual_evidence;
   if (visual?.status === "MISSING") {
-    failures.push({ check: "evidencia visual de la aceptación", expected: "capturas, consola y peticiones fallidas disponibles para el auditor",
+    failures.push({ check: "evidencia visual de la aceptación", cause: "visual-evidence", expected: "capturas, consola y peticiones fallidas disponibles para el auditor",
       observed: visual.reason, evidence: `acceptance.visual_evidence: ${visual.directory ?? "sin declarar"}`,
       constraint: "una unit visual:true de riesgo high, critical o l5 entrega evidencia visual",
       recommendation: "configura la herramienta de pruebas del proyecto para dejar su evidencia en acceptance.visual_evidence y vuelve a correr la aceptación" });
@@ -1789,7 +1797,7 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   for (const findingId of await openDirectFindings(root, id)) {
     const verdict = findingChecks.find((entry) => entry.finding === findingId);
     if (verdict?.status === "PASS") { verifiedFindings.push({ finding: findingId, observed: verdict.observed, evidence: verdict.evidence }); continue; }
-    failures.push({ check: `hallazgo ${findingId}`, expected: "el defecto que señala, corregido y verificado en la auditoría del bloque",
+    failures.push({ check: `hallazgo ${findingId}`, cause: "finding", expected: "el defecto que señala, corregido y verificado en la auditoría del bloque",
       observed: verdict ? verdict.observed : "sin verificar en esta auditoría",
       recommendation: verdict ? `corrige lo que señala ${findingId}: ${verdict.evidence}`
         : `verifícalo con un check {"unit": "${id}", "finding": "${findingId}", "status": "PASS|FAIL", "observed": "...", "evidence": "..."}` });

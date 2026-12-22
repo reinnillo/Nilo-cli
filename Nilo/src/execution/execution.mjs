@@ -182,7 +182,7 @@ function spawnCaptured(operation, root) {
     let stderr = "";
     child.stdout?.on("data", (chunk) => { stdout = `${stdout}${chunk}`.slice(-65_536); });
     child.stderr?.on("data", (chunk) => { stderr = `${stderr}${chunk}`.slice(-65_536); });
-    child.on("error", (error) => resolvePromise({ exit_code: -1, stdout, stderr: error.message, started_at: startedAt, finished_at: new Date().toISOString(), enforcement }));
+    child.on("error", (error) => resolvePromise({ exit_code: -1, started: false, stdout, stderr: error.message, started_at: startedAt, finished_at: new Date().toISOString(), enforcement }));
     child.on("close", (code) => resolvePromise({ exit_code: code ?? -1, stdout, stderr, started_at: startedAt, finished_at: new Date().toISOString(), enforcement }));
   });
 }

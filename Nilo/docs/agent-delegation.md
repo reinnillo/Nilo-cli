@@ -890,6 +890,16 @@ reintentos intentados y exitosos, escalaciones por ruta y bloqueos de
 infraestructura, todo repetido por release en `by_release` (la versión de Nilo
 con la que se abrió el run; los runs anteriores a 5.5.0 quedan en `unknown`).
 
+La clase dice quién debe actuar; la causa (FC1, 1.6.1), qué falló. Cada fallo lleva
+`cause`, puesta por quien lo escribe: `scope`, `criterion` (lo juzgó el auditor),
+`finding`, `test`, `typecheck`, `lint`, `build`, `command` (un comando que Nilo no
+reconoce), `command-unavailable` (no llegó a correr), `architecture`, `refactor-base`,
+`visual-evidence`, `commit-rejected` y `commit-empty`. El tipo de un comando sale de su
+programa o del script de `package.json` que nombra (`#execution/command-kind`), nunca de
+su salida. La clasificación las junta en `causes` y `routing` las cuenta en
+`failures_by_cause`, también por release; un run anterior a 1.6.1 cuenta como
+`sin-causa`. No cambian el veredicto ni la recuperación.
+
 La salida es local al proyecto (`publishes_outside_project: false`) y sólo lleva
 identificadores, clases, rutas, contadores y los nombres de los checks de la
 propia unit. No incluye stdout, stderr, diffs, prompts, rutas de archivos ni

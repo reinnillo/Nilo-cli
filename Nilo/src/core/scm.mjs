@@ -130,8 +130,10 @@ function gitProvider(root, { known = false } = {}) {
       git(root, ["add", "--", ...paths]);
       const result = gitResult(root, ["commit", "--only", ...messages.flatMap((message) => ["-m", message]), "--", ...paths]);
       if (result.exit_code === 0) return { ...result, sha: git(root, ["rev-parse", "HEAD"]) };
+      // Sin nada preparado no hubo rechazo: no había qué commitear (FC1, 1.6.1). Se mira antes de vaciar el índice.
+      const empty = gitResult(root, ["diff", "--cached", "--quiet", "--", ...paths]).exit_code === 0;
       git(root, ["reset", "-q", "--", ...paths]);
-      return { ...result, sha: null, command: "git commit" };
+      return { ...result, sha: null, command: "git commit", ...(empty ? { empty: true } : {}) };
     },
     branch: () => git(root, ["rev-parse", "--abbrev-ref", "HEAD"]),
     /** Cómo se vuelve `path` a su contenido en `base` (o en HEAD). */
