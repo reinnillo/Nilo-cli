@@ -1,5 +1,32 @@
 # Notas de release
 
+## 1.6.1
+
+Nilo juzga un bloque en cuanto está listo, usa siempre los modelos vigentes y aprende de los fallos que se repiten.
+
+- **Un bloque sin riesgo alto se juzga solo.** Al llegar su última entrega, Nilo lanza la aceptación sin esperar a que
+  la sesión principal la pida: ese paso no usa ningún modelo. En un proyecto real, esperarlo costó más horas que el
+  trabajo de los developers. `code:run:develop` devuelve en `block_run` el run que lanzó o por qué no;
+  `nilo code:block:accept` sigue para lanzarlo a mano. Un bloque con riesgo alto espera a su auditor, como antes.
+- **Los modelos se ponen al día sin publicar Nilo.** Los perfiles nombran una gama y Nilo usa el modelo vigente de esa
+  gama: en Codex, el que dice el catálogo de su propia CLI. Un modelo que fijaste a mano se respeta.
+- **Nilo avisa de los cambios de modelos.** Si uno se retira, desaparece del catálogo o estrena un nombre que Nilo no
+  conoce, lo dicen `next`, `nilo profile:show` y `nilo roles:doctor`, y
+  `nilo profile:set --provider P --family GAMA --model MODELO` elige el sustituto (`--clear` lo quita).
+- **Cada entrega reprobada dice qué falló.** Prueba, tipos, lint, compilación, criterio del auditor, alcance o commit,
+  entre otras causas; `nilo metrics` las cuenta por versión en `failures_by_cause`.
+- **Un fallo que se repite se convierte en una comprobación.** Nilo guarda 90 días lo que reprobó, en el proyecto y sin
+  ficheros de credenciales. Cuando cinco units reprueban por defectos que sólo vio un auditor, `next` pide mirarlos
+  juntos con `nilo failures:list`. `nilo failures:check` registra una comprobación sólo si demuestra que falla sobre lo
+  que reprobó y pasa sobre lo que se aprobó, en al menos dos units; `nilo failures:dismiss` descarta el resto.
+- **Arreglo:** tomar el relevo de la sesión automática (`nilo autonomy:takeover`) la detiene siempre; a veces la orden se
+  perdía y seguía trabajando a la vez que tú.
+- **Arreglo:** `nilo upgrade` perdía dos ajustes del proyecto (la memoria de los encargos y la auditoría del plan) y
+  `nilo validate` los rechazaba. Ahora los dos los conservan.
+
+Ejecuta `nilo upgrade --apply` en cada proyecto después de actualizar el CLI. Ningún comando se quita ni cambia de
+nombre.
+
 ## 1.6.0
 
 `next` responde a tiempo en proyectos grandes y cada agente recibe sólo lo que su tarea necesita: los mensajes
