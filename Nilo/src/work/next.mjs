@@ -52,6 +52,7 @@ import { blockContaining } from "#work/blocks";
 import { blockAuditState } from "#work/block-state";
 import { unitLocations } from "#work/unit-storage";
 import { DELEGATE_ROLE_IDS } from "#agents/roles";
+import { modelNotices } from "#agents/model-profile";
 import { highestRisk } from "#work/unit-definition";
 import { isOwnerAlias, isOwnerName, loadOwnerProfile, ownerProfileBlockers } from "#governance/owner-profile";
 import { gitIdentityBlockers } from "#install/git-identity";
@@ -1136,9 +1137,10 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   const candidateAlias = owner.project.state === "confirmed" ? owner.project.frontmatter.owner ?? owner.effective.id : owner.effective.id;
   const alias = isOwnerAlias(candidateAlias) ? candidateAlias : null;
   const modelWarnings = await subagentModelWarnings(root);
+  const notices = await modelNotices(root, { launched: true });
   const header = { schema_version: NEXT_SCHEMA_VERSION, generated_at: new Date().toISOString(), project: root, authority: NEXT_AUTHORITY,
     owner: { name: isOwnerName(owner.effective.name) ? owner.effective.name : null, alias },
-    ...(modelWarnings.length ? { model_warnings: modelWarnings } : {}) };
+    ...(modelWarnings.length ? { model_warnings: modelWarnings } : {}), ...(notices.length ? { model_notices: notices } : {}) };
   // El veredicto del gate sin registrar nada (L1, 9.0.0): sin agent_id es el del orchestrator.
   const write = async () => (writePath === undefined ? {} : { write: { path: writePath, ...await writeDecision(root, writePath, { agentId, sessionId }) } });
   // Una sesión atendida que no trabaja la cola recibe un resumen, no un paso (SES1, 1.4.0); la de trabajo con frente, sólo su frente.

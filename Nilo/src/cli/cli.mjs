@@ -780,15 +780,20 @@ Uso:
   nilo roles:doctor [--project PATH]
     Catalogo, prompts, guias y la matriz efectiva del perfil del proyecto por rol y proveedor.
     model_warnings avisa si un subagente corrio con otro modelo que el esperado; next tambien lo muestra.
+    model_notices avisa si un modelo del perfil se retira o su gama ya no existe, con el comando que lo arregla.
   nilo profile:show [--project PATH]
     El perfil de modelos del proyecto (economico, equilibrado o maxima-calidad; equilibrado si no eligio) y, por
     proveedor y rol, el modelo y el esfuerzo efectivos y de donde sale cada valor: el perfil, un ajuste del
-    propietario o la bajada por riesgo. En Codex los subagentes heredan el modelo de la sesion.
-  nilo profile:set [--profile economico|equilibrado|maxima-calidad] [--role ROL [--model M] [--effort E] [--executor principal|other|claude|codex] [--clear]] [--launch-memory full|compact] [--project PATH]
+    propietario o la bajada por riesgo. En Codex la gama se resuelve con el catálogo de su CLI (resolved_from);
+    model_notices avisa si se retira, falta o cambió de nombre, y new_families, si hay una nueva. Los subagentes
+    de Codex heredan el modelo de la sesion.
+  nilo profile:set [--profile economico|equilibrado|maxima-calidad] [--role ROL [--model M] [--effort E] [--executor principal|other|claude|codex] [--clear]] [--provider claude|codex --family GAMA [--model M] [--clear]] [--launch-memory full|compact] [--project PATH]
     Cambia el perfil o el ajuste de un rol (que gana al perfil y sobrevive a un cambio de perfil; --clear lo quita).
     --executor dice quién ejecuta el rol: principal (el subagente de la sesión), other (la CLI que no es la principal)
     o un proveedor (su subagente si es el de la sesión; si no, un run de rol en esa CLI). Sin él: other para developer
     y explorer, principal para el resto. Si ese ejecutor no puede correr, el rol va al subagente con el motivo.
+    --family asigna una gama de modelos a otra o a un modelo concreto (--model) si el proveedor le cambió el nombre, o declara una
+    nueva; --clear la devuelve a la suya. Un modelo es una gama (opus, sol) o, en Codex, uno concreto (gpt-6.2-sol).
     --launch-memory fija la memoria del encargo de cada rol: compact (por defecto; ver delegation:add) o full (la vista entera).
     Valida contra los modelos y esfuerzos que admite cada proveedor antes de escribir.
     Regenera .Nilo/ROLES.md con el perfil, los ajustes y las bajadas por riesgo, igual que init y upgrade.
@@ -1162,6 +1167,7 @@ function parseArgs(args) {
     else if (arg === "--model") options.model = args[++index];
     else if (arg === "--effort") options.effort = args[++index];
     else if (arg === "--profile") options.modelProfile = args[++index];
+    else if (arg === "--family") options.family = args[++index];
     else if (arg === "--skill-decision" || arg === "--skill-reason" || arg === "--skill-id") throw retired(arg);
     else if (arg === "--docs-profile" || arg === "--record") throw retired(arg);
     else if (arg === "--ecosystem-id" || arg === "--governance-root") throw retired(arg);
@@ -2217,7 +2223,7 @@ export async function runCli(args) {
   if (command === "profile:show") { printJson(await showModelProfile({ project: options.project })); return; }
   if (command === "profile:set") {
     const configured = await setModelProfile({ project: options.project, profile: options.modelProfile, role: options.role, model: options.model, effort: options.effort, clear: Boolean(options.clear),
-      executor: options.executor, launchMemory: options.launchMemory });
+      executor: options.executor, launchMemory: options.launchMemory, provider: options.provider, family: options.family });
     // Cambiar el perfil regenera lo que lo aplica (P2, 22.5.0): los perfiles nativos generados y la sesión, si la integración está.
     const root = await resolveProject(options.project);
     const installed = (await agentIntegrationStatus(root)).status !== "missing";

@@ -43,6 +43,16 @@ transcript, sin fijar su versión. Una divergencia no bloquea: `next` y `roles:d
   `terra`, `luna`) o un modelo concreto de Codex (`gpt-6.2-sol`), que no se mueve.
 - Si el catálogo dice que el modelo no admite el esfuerzo pedido, corre con el mayor que
   admite, y su origen es `model-limit`.
+- El nombre de la gama también es del proveedor (MD2, 1.6.1). `model_notices`, en
+  `profile:show`, `roles:doctor` y, si puede ejecutarla un rol, `next`, avisa de una gama
+  que ya no se ofrece (`family-missing`), un modelo que se retira (`model-retiring`) o uno
+  fijado que no existe (`model-unlisted`), con el comando que lo arregla. Mientras tanto,
+  esa gama corre con el relevo que declara el proveedor (`successor`) o, sin él, con el
+  modelo por defecto de su CLI (`default`): Nilo no elige uno parecido.
+- `nilo profile:set --provider codex --family astra --model nova` asigna una gama a otra,
+  que también sigue a sus modelos nuevos, o a un modelo concreto; vale igual para declarar
+  una gama nueva (`new_families` en `profile:show`) y usarla en un rol. Queda en
+  `agent_runtime.models`, y `--clear` la quita.
 - El auditor va en esfuerzo medium en los tres. La UI/UX con riesgo `low` o `docs`
   baja a Sonnet medium en `economico` y `equilibrado`; en `maxima-calidad` no baja.
 - `equilibrado` es la matriz de 20.0.0 con el auditor en medium: los proyectos

@@ -242,8 +242,8 @@ function integrationEnv() {
  * misma fuente que el resto de roles: el perfil del proyecto (P2, 22.5.0).
  * `effortLevel` no admite `max`, y la validación del perfil no lo deja pedir.
  */
-export function sessionModelSettings({ profile: modelProfile, overrides } = {}) {
-  const profile = providerRoleProfile("claude", "orchestrator", { ...(modelProfile ? { profile: modelProfile } : {}), overrides });
+export function sessionModelSettings({ profile: modelProfile, overrides, assigned } = {}) {
+  const profile = providerRoleProfile("claude", "orchestrator", { ...(modelProfile ? { profile: modelProfile } : {}), overrides, assigned });
   return { model: profile.model, effortLevel: profile.thinking };
 }
 

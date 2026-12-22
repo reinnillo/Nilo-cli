@@ -167,6 +167,16 @@
             }
           }
         },
+        "models": {
+          "type": "object",
+          "description": "A qué otra gama o modelo concreto asignó el propietario una gama de un proveedor, conocida o nueva (MD2, 1.6.1). nilo profile:set --provider P --family G --model M.",
+          "propertyNames": { "enum": ["claude", "codex"] },
+          "additionalProperties": {
+            "type": "object",
+            "propertyNames": { "pattern": "^[a-z]+$" },
+            "additionalProperties": { "type": "string", "minLength": 1 }
+          }
+        },
         "limits": {
           "type": "object",
           "description": "Admisión (C1, 22.5.0; CO1, 1.5.0). Por proveedor: subagents, todos los subagentes vivos de cualquier modelo (4 por defecto); heavy, los de clase pesada (4); external_runs, runs externos vivos (2). unattended_batch: units que una sesión desatendida lanza a la vez (2). 0 desactiva cada límite.",

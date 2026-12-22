@@ -6,16 +6,16 @@ import { DEFAULT_LAUNCH_MEMORY, DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, LAUNCH
 /** Cómo se lee cada ejecutor de un rol (EJ1, 1.6.0). */
 const EXECUTOR_LABEL = Object.freeze({ principal: "la sesión principal", other: "la CLI que no es la principal", claude: "claude", codex: "codex" });
 
-/** La gama si el perfil la nombra (MD1, 1.6.1): el modelo vigente depende de la CLI de cada máquina, y este fichero no. */
-const modelName = (entry) => entry.family ?? entry.model;
+/** La gama si el perfil la nombra (MD1, 1.6.1): el modelo vigente depende de la CLI de cada máquina, y este fichero no. Lo que el propietario asignó está en la config y se nombra (MD2). */
+const modelName = (entry) => (entry.assigned_to ? `${entry.family} (${entry.assigned_to})` : entry.family ?? entry.model);
 
 /**
  * ROLES.md es una vista del perfil efectivo, no otra tabla de modelos.
  * Instalación, cambio de perfil y migración comparten este render sin leer
  * la config anterior cuando todavía están preparando la siguiente.
  */
-export async function renderRolesDocument({ profile = DEFAULT_MODEL_PROFILE, roles: overrides = {}, launch_memory: launchMemory } = {}) {
-  const matrix = roleModelMatrix((provider, role, options) => providerRoleProfile(provider, role, { ...options, overrides }), { profile });
+export async function renderRolesDocument({ profile = DEFAULT_MODEL_PROFILE, roles: overrides = {}, models: assigned = {}, launch_memory: launchMemory } = {}) {
+  const matrix = roleModelMatrix((provider, role, options) => providerRoleProfile(provider, role, { ...options, overrides, assigned }), { profile });
   const rows = Object.entries(matrix.roles).flatMap(([role, providers]) => Object.entries(providers)
     .map(([provider, entry]) => `| ${role} | ${provider} | ${modelName(entry)} | ${entry.thinking} |`));
   const lowered = Object.entries(matrix.lowered_by_risk).flatMap(([role, entry]) => matrix.providers

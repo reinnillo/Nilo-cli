@@ -260,18 +260,19 @@ function profileEntry(profile, provider, roleId, risk) {
  * El perfil de un rol. Con `risk` (el más alto de lo que se le delega), el de su
  * lanzamiento: puede bajar (la bajada del perfil). Sin él, el del perfil nativo,
  * que no conoce la unit. Con `catalog` (el de la CLI, MD1 1.6.1), `model` es el
- * vigente de la gama en esta máquina; sin él, el que trae Nilo.
+ * vigente de la gama en esta máquina; sin él, el que trae Nilo. `assigned` es lo
+ * que el propietario asignó a cada gama (MD2, 1.6.1).
  */
-export function providerRoleProfile(provider, roleId, { risk = null, profile = DEFAULT_MODEL_PROFILE, overrides = {}, catalog = null } = {}) {
+export function providerRoleProfile(provider, roleId, { risk = null, profile = DEFAULT_MODEL_PROFILE, overrides = {}, catalog = null, assigned = {} } = {}) {
   assertProviderId(provider);
   if (!ROLE_IDS.includes(roleId)) throw new Error(`Rol desconocido: ${roleId}`);
   const table = profileEntry(profile, provider, roleId, risk);
   // El ajuste del propietario para el rol (P1, 22.5.0) gana al perfil y a su bajada, en el proveedor cuyos valores admite.
   const own = Object.hasOwn(overrides ?? {}, roleId) ? overrides[roleId] : null;
-  const ownModel = acceptsModel(provider, own?.model) ? own.model : null;
+  const ownModel = acceptsModel(provider, own?.model, assigned) ? own.model : null;
   const ownEffort = own?.effort && (PROVIDER_EFFORTS[provider] ?? []).includes(own.effort) ? own.effort : null;
   const wanted = table ? { ...table, model: ownModel ?? table.model, effort: ownEffort ?? table.effort } : null;
-  const resolved = wanted ? resolveModel(provider, wanted.model, catalog) : null;
+  const resolved = wanted ? resolveModel(provider, wanted.model, catalog, assigned) : null;
   const selected = wanted ? { ...wanted, model: resolved.model, effort: supportedEffort(resolved.model, wanted.effort, catalog) } : null;
   const origin = (owned) => (owned ? "owner" : table?.lowered ? "risk" : "profile");
   const base = profileEntry(profile, provider, roleId, null);
@@ -288,7 +289,7 @@ export function providerRoleProfile(provider, roleId, { risk = null, profile = D
     thinking: selected ? selected.effort : null,
     model_policy: selected ? "profile-binding" : "no-provider-mapping",
     profile,
-    ...(selected ? { ...(resolved.family ? { family: resolved.family } : {}), resolved_from: resolved.resolved_from,
+    ...(selected ? { ...(resolved.family ? { family: resolved.family } : {}), ...(resolved.assigned_to ? { assigned_to: resolved.assigned_to } : {}), resolved_from: resolved.resolved_from,
       source: { model: origin(ownModel), effort: selected.effort === wanted.effort ? origin(ownEffort) : "model-limit" } } : {}),
     // Lo que se le delega bajó el rol: el lanzamiento dice por qué.
     ...(selected?.lowered && ((!ownModel && wanted.model !== base?.model) || (!ownEffort && wanted.effort !== base?.effort)) ? { lowered_by_risk: risk } : {}),
@@ -309,12 +310,13 @@ export function roleModelMatrix(profileFor = providerRoleProfile, { profile = DE
       const resolved = profileFor(provider, roleId, { profile });
       entry[provider] = {
         model: resolved.model ?? null,
-        ...(resolved.family ? { family: resolved.family } : {}),
+        ...(resolved.family ? { family: resolved.family, resolved_from: resolved.resolved_from, ...(resolved.assigned_to ? { assigned_to: resolved.assigned_to } : {}) } : {}),
         thinking: resolved.thinking ?? null,
         reasoning_tier: resolved.reasoning_tier ?? null,
         model_policy: resolved.model_policy ?? "no-provider-mapping",
       };
-      if (!entry[provider].model || !entry[provider].thinking) {
+      // Una gama que el proveedor ya no ofrece corre con el modelo por defecto de su CLI: se avisa (MD2, 1.6.1), no es un hueco de la tabla.
+      if ((!entry[provider].model && resolved.resolved_from !== "default") || !entry[provider].thinking) {
         errors.push(`model matrix ${provider}/${roleId}: el perfil no declara modelo y nivel de razonamiento`);
       }
     }
@@ -327,7 +329,7 @@ export function roleModelMatrix(profileFor = providerRoleProfile, { profile = DE
       const resolved = profileFor(provider, roleId, { risk: down.up_to, profile });
       if (!resolved.lowered_by_risk) continue;
       loweredByRisk[roleId] ??= { up_to: down.up_to, reasoning_tier: resolved.reasoning_tier };
-      loweredByRisk[roleId][provider] = { model: resolved.model, ...(resolved.family ? { family: resolved.family } : {}), thinking: resolved.thinking };
+      loweredByRisk[roleId][provider] = { model: resolved.model, ...(resolved.family ? { family: resolved.family, resolved_from: resolved.resolved_from, ...(resolved.assigned_to ? { assigned_to: resolved.assigned_to } : {}) } : {}), thinking: resolved.thinking };
     }
   }
   return { profile, providers: PROVIDER_IDS, tiers: REASONING_TIERS, roles, lowered_by_risk: loweredByRisk, errors };
