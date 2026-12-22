@@ -1,5 +1,6 @@
 import { readHarnessConfig } from "#install/install";
 import { listFindings } from "#governance/findings";
+import { unreviewedFailures } from "#execution/failed-candidates";
 import { awaitingDiagnosis, readBlockRecord, recordedBlocks } from "#work/block-record";
 
 /**
@@ -9,7 +10,10 @@ import { awaitingDiagnosis, readBlockRecord, recordedBlocks } from "#work/block-
  * - el de una categoría que faltaba, cuando el proyecto registra una validación
  *   de esa categoría;
  * - cualquiera, cuando una de sus units tiene un finding `RELATED-FOLLOW-UP` con
- *   su id, hacia la unit que creó el planner.
+ *   su id, hacia la unit que creó el planner;
+ * - el de fallos que se repiten (RF2, 1.6.1), cuando todos los que nombra están
+ *   revisados (convertidos en una comprobación o descartados con su motivo) o ya
+ *   no se guardan.
  *
  * Cada seguimiento guarda sus units: el bloque puede haber salido del árbol al
  * cerrarse, y sus findings siguen en su sitio.
@@ -26,10 +30,15 @@ export async function openBlockFollowUps(root) {
     }
     return linked.get(unit);
   };
+  let unreviewed;
   const open = [];
   for (const ref of refs) {
     for (const followUp of (await readBlockRecord(root, ref)).follow_ups) {
       if (followUp.kind === "missing-validation" && categories.has(followUp.category)) continue;
+      if (followUp.kind === "repeated-failures") {
+        unreviewed ??= new Set((await unreviewedFailures(root)).map((entry) => entry.failure));
+        if (!followUp.failures.some((failure) => unreviewed.has(failure))) continue;
+      }
       let closed = false;
       for (const unit of followUp.units ?? []) if ((await linksOf(unit)).has(followUp.id)) closed = true;
       if (!closed) open.push({ block: ref, ...followUp });

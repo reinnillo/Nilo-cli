@@ -146,7 +146,8 @@ export async function listQualityValidations(project = ".") {
   return { schema_version: "1.0.0", validations: readValidations(config), categories: [...CATEGORIES] };
 }
 
-export async function addQualityValidation({ project = ".", id, category, scope, command, apply = false }) {
+/** ¿Se puede registrar esta validación? Lanza el motivo si no: sus campos, la salud global o un id repetido. */
+export async function assertQualityValidation(root, { id, category, scope, command }) {
   assertString(id, "id", { pattern: VALIDATION_ID });
   assertString(category, "category");
   assertString(scope, "scope");
@@ -158,15 +159,21 @@ export async function addQualityValidation({ project = ".", id, category, scope,
       + "asi que no puede ser una validacion vinculante de la auditoria. La forma vinculante es "
       + "validate --scope integrity.");
   }
+  if (readValidations(await readJson(harnessPaths(root).config)).some((entry) => entry.id === id)) throw new Error(`Ya existe una validacion con id ${id}`);
+}
+
+/** Registra una validación. `provenBy`: los fallos que se demostró que detecta (RF2, 1.6.1). */
+export async function addQualityValidation({ project = ".", id, category, scope, command, provenBy = null, apply = false }) {
+  const root = await resolveProject(project);
+  await assertQualityValidation(root, { id, category, scope, command });
   if (!apply) throw new Error("quality:validation:add requiere --apply");
 
-  const root = await resolveProject(project);
   const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
     const config = await readJson(paths.config);
     const validations = readValidations(config);
     if (validations.some((entry) => entry.id === id)) throw new Error(`Ya existe una validacion con id ${id}`);
-    const validation = { id, category, scope, command };
+    const validation = { id, category, scope, command, ...(provenBy ? { proven_by: provenBy } : {}) };
     const result = await writeValidations(root, config, [...validations, validation]);
     return { schema_version: "1.0.0", added: validation, ...result };
   });

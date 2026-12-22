@@ -86,7 +86,7 @@ export function awaitingInstall(record) {
   return last && byDependencies(last) ? last : null;
 }
 
-const followUpKey = (entry) => `${entry.kind}:${entry.category ?? ""}:${entry.validation ?? ""}:${entry.finding ?? ""}`;
+const followUpKey = (entry) => `${entry.kind}:${entry.category ?? ""}:${entry.validation ?? ""}:${entry.finding ?? ""}:${entry.failures?.[0] ?? ""}`;
 
 /**
  * Abre los seguimientos que aún no están abiertos (misma clase, categoría y

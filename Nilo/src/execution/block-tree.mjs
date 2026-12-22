@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, readdir, rm, stat, symlink } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { exists } from "#core/paths";
@@ -58,14 +58,13 @@ async function placeEnvironment(root, tree, entry, outputs, links) {
 }
 
 /**
- * Monta el árbol de `block` con sus `units` (`[{ unit, run }]`). Devuelve su
- * ruta, la revisión de la que parte (`base`), lo que cambió y `release`, que
- * quita primero cada enlace (nunca lo enlazado) y después el árbol.
+ * Un árbol aislado en `revision` con lo que `fill(path)` ponga encima y el
+ * entorno instalado. `skip` dice qué ficheros de la revisión se van a
+ * reemplazar. `release` quita primero cada enlace (nunca lo enlazado) y después
+ * el árbol; si montarlo falla, se quita solo.
  */
-export async function mountBlockTree(root, { block, units }) {
+async function mountTree(root, { revision, skip = () => false, fill, outputs = [] }) {
   const scm = scmFor(root);
-  // Lo que se monta es lo que congeló la CLI (I2, 21.1.0): un almacén cambiado por fuera no llega a juzgarse.
-  await scm.verify();
   const parent = await mkdtemp(join(tmpdir(), "nilo-block-"));
   const path = join(parent, "tree");
   const links = [];
@@ -76,26 +75,65 @@ export async function mountBlockTree(root, { block, units }) {
     await rm(parent, { recursive: true, force: true });
   };
   try {
-    const own = await blockChanges(root, units);
-    const replaced = new Set(own);
-    const base = await scm.headId();
-    scm.materialize("HEAD", path, { skip: (file) => replaced.has(file) });
-    for (const file of own) {
-      const source = join(root, file);
-      const target = join(path, file);
-      if (await exists(source)) {
-        await mkdir(dirname(target), { recursive: true });
-        await copyFile(source, target);
-      } else await rm(target, { force: true });
-    }
-    const outputs = units.map(({ run }) => run?.unit?.acceptance?.visual_evidence).filter(Boolean);
+    scm.materialize(revision, path, { skip });
+    await fill(path);
     for (const entry of scm.environmentPaths().filter((file) => file.split("/")[0] !== HARNESS_STATE)) {
       await placeEnvironment(root, path, entry, outputs, links);
     }
-    return { path, base, changes: own, release };
+    return { path, release };
   } catch (error) {
     await release();
+    throw error;
+  }
+}
+
+/** Pone en `tree` lo que `root` tiene en `files`; lo que no existe, se quita. */
+async function copyFrom(root, tree, files) {
+  for (const file of files) {
+    const target = join(tree, file);
+    if (await exists(join(root, file))) {
+      await mkdir(dirname(target), { recursive: true });
+      await copyFile(join(root, file), target);
+    } else await rm(target, { force: true });
+  }
+}
+
+/**
+ * Monta el árbol de `block` con sus `units` (`[{ unit, run }]`). Devuelve su
+ * ruta, la revisión de la que parte (`base`), lo que cambió y `release`.
+ */
+export async function mountBlockTree(root, { block, units }) {
+  const scm = scmFor(root);
+  // Lo que se monta es lo que congeló la CLI (I2, 21.1.0): un almacén cambiado por fuera no llega a juzgarse.
+  await scm.verify();
+  try {
+    const own = await blockChanges(root, units);
+    const replaced = new Set(own);
+    const base = await scm.headId();
+    const outputs = units.map(({ run }) => run?.unit?.acceptance?.visual_evidence).filter(Boolean);
+    const tree = await mountTree(root, { revision: "HEAD", skip: (file) => replaced.has(file), fill: (path) => copyFrom(root, path, own), outputs });
+    return { ...tree, base, changes: own };
+  } catch (error) {
     throw new Error(`BLOCK-TREE-UNAVAILABLE: no se pudo montar el árbol aislado del bloque ${block} (HEAD más lo reservado por sus `
       + `units): ${error.message}. El bloque no se juzga sobre el árbol compartido, que mezcla el trabajo a medias de otras units`);
   }
+}
+
+/**
+ * Monta una revisión pasada con `contents` encima (`[{ path, bytes }]`; `null`
+ * lo borra) y después `current`, los ficheros que se toman del proyecto de
+ * ahora: una comprobación nueva sobre código que ya pasó (RF2, 1.6.1).
+ */
+export async function mountRevision(root, { revision, contents = [], current = [] }) {
+  await scmFor(root).verify();
+  const replaced = new Set([...contents.map((entry) => entry.path), ...current]);
+  return mountTree(root, { revision, skip: (file) => replaced.has(file), fill: async (tree) => {
+    for (const { path, bytes } of contents) {
+      const target = join(tree, path);
+      if (bytes === null) { await rm(target, { force: true }); continue; }
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, bytes);
+    }
+    await copyFrom(root, tree, current);
+  } });
 }

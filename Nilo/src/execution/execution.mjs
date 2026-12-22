@@ -188,6 +188,17 @@ function spawnCaptured(operation, root) {
 }
 
 /**
+ * Corre un comando del proyecto que no es de ninguna unit en `tree`, un árbol
+ * aislado, con la misma preparación y el mismo entorno mínimo que los de una
+ * unit. Quien lo pide ya comprobó su autoridad (RF2, 1.6.1).
+ */
+export async function runProjectCommand(root, { id, command, cwd = ".", tree }) {
+  const operation = await operationFromCommand(root, id, command, { cwd, network_policy: "deny", execution_root: tree });
+  await verifyExecutable(operation, root);
+  return spawnCaptured(operation, tree);
+}
+
+/**
  * Carril de una operación de la unit, sin propuesta ni aprobación (9.0.0): el
  * host, el único desde 13.0.0.
  *

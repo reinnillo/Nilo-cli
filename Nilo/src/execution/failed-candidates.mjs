@@ -89,3 +89,37 @@ export async function storeFailedCandidate(root, { block, base, captured, units,
     return record;
   });
 }
+
+/** Las causas que sólo vio un auditor: ningún comando las detectó. */
+const AUDITOR_CAUSES = Object.freeze(["criterion", "finding"]);
+/** Units con un fallo así, sin revisar, a partir de las que se pide buscar lo que se repite (RF2, 1.6.1). */
+export const REPEATED_FAILURE_UNITS = 5;
+
+const reviewsPath = (root) => join(failuresPath(root), "reviews.json");
+
+/** Lo que ya se revisó: `{ <fallo>: { outcome: "check" | "dismissed", … } }`. */
+export async function failureReviews(root) {
+  return (await exists(reviewsPath(root))) ? (await readJson(reviewsPath(root))).reviews : {};
+}
+
+/** Marca `failures` como revisados; olvida los de registros que ya se borraron. */
+export async function reviewFailures(root, failures, review) {
+  return withLock(harnessPaths(root).runtime, "failed-candidates", async () => {
+    const known = new Set((await auditorFailures(root)).map((entry) => entry.failure));
+    const kept = Object.entries(await failureReviews(root)).filter(([failure]) => known.has(failure));
+    await writeJsonAtomic(reviewsPath(root), { schema_version: "1.0.0", reviews: { ...Object.fromEntries(kept), ...Object.fromEntries(failures.map((failure) => [failure, review])) } });
+  });
+}
+
+/** Cada unit que reprobó sólo porque un auditor vio el defecto, con su registro. `failure` la nombra: `<registro>:<unit>`. */
+export async function auditorFailures(root) {
+  return (await listFailedCandidates(root)).flatMap((record) => record.units
+    .filter((unit) => unit.causes.length && unit.causes.every((cause) => AUDITOR_CAUSES.includes(cause)))
+    .map((unit) => ({ failure: `${record.id}:${unit.unit}`, record, unit })));
+}
+
+/** Los que nadie ha revisado. */
+export async function unreviewedFailures(root) {
+  const reviews = await failureReviews(root);
+  return (await auditorFailures(root)).filter((entry) => !Object.hasOwn(reviews, entry.failure));
+}

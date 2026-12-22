@@ -69,6 +69,7 @@ import { recordDecision } from "#work/role-decision";
 import { collectMetrics } from "#runtime/metrics";
 import { flowMetrics } from "#runtime/flow-metrics";
 import { acceptFindingLimitation, createFinding, listFindings, resolveFinding, verifyFindings } from "#governance/findings";
+import { checkFailures, dismissFailures, listFailures } from "#quality/failure-checks";
 import { addQualityValidation, listQualityValidations, removeQualityValidation } from "#quality/quality-validations";
 import { uninstallGenerated } from "#install/uninstall";
 import { VERSION } from "#core/version";
@@ -681,6 +682,14 @@ Uso:
     La auditoria corre una vez por bloque las validaciones de las categorias que pide el riesgo de sus units
     (unit desde low, integration desde high).
   nilo quality:validation:remove --id ID --apply
+  nilo failures:list [--all] [--project PATH]
+    Los defectos que reprobaron una unit y solo vio un auditor, sin revisar (--all: tambien los revisados).
+  nilo failures:check --failures F-…:UNIT,F-…:UNIT --id ID --category CATEGORY --scope SCOPE --command COMMAND
+    [--files PATH,PATH] --session-id SESSION
+    Prueba la comprobacion contra lo que reprobo (tiene que fallar) y contra lo que se aprobo (tiene que pasar) en
+    al menos dos units, y solo entonces la registra; corre en todo bloque que toque su scope.
+  nilo failures:dismiss --failures F-…:UNIT,… --reason TEXT --session-id SESSION
+    Da por revisados los que no comparten nada que un comando pueda comprobar.
   nilo quality:doctor [--project PATH]
   nilo structure:check [--base REF] [--project PATH]
     Limite de tamano con trinquete, sin modelo: falla (exit 1) si un archivo por encima de quality.structure.max_file_lines
@@ -958,6 +967,9 @@ Reglas de instalacion:
   - Git no es obligatorio para bootstrap;
   - el modo inicial es observe, sin gates sobre deuda preexistente.
 `;
+
+/** Una lista separada por comas. */
+const listOption = (value) => String(value ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
 
 /** Flags sin valor: parseArgs las fija a true y checkCliCommand no les busca valor. */
 const BOOLEAN_FLAGS = Object.freeze({
@@ -1293,6 +1305,8 @@ function parseArgs(args) {
     else if (arg === "--run-id") options.runId = args[++index];
     else if (arg === "--run") options.run = args[++index];
     else if (arg === "--reason") options.reason = args[++index];
+    else if (arg === "--failures") options.failures = args[++index];
+    else if (arg === "--files") options.files = args[++index];
     else if (arg === "--evidence") options.evidence.push(args[++index]);
     else if (arg === "--head") options.head = args[++index];
     else if (arg === "--diff-project") throw retired("--diff-project");
@@ -2169,6 +2183,17 @@ export async function runCli(args) {
   if (command === "quality:validation:add") {
     printJson(await addQualityValidation({ project: options.project, id: options.id, category: options.category, scope: options.scope,
       command: options.command, apply: options.apply }));
+    return;
+  }
+
+  if (command === "failures:list") { printJson(await listFailures({ project: options.project, all: Boolean(options.all) })); return; }
+  if (command === "failures:dismiss") {
+    printJson(await dismissFailures({ project: options.project, sessionId: options.sessionId, failures: listOption(options.failures), reason: options.reason }));
+    return;
+  }
+  if (command === "failures:check") {
+    printJson(await checkFailures({ project: options.project, sessionId: options.sessionId, id: options.id, category: options.category, scope: options.scope,
+      command: options.command, failures: listOption(options.failures), files: listOption(options.files) }));
     return;
   }
 

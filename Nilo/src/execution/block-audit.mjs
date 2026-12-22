@@ -14,8 +14,8 @@ import { markStaleMemory } from "#knowledge/memory";
 import { markStaleNotes, notesToCheck } from "#knowledge/notes";
 import { deliveredPaths, uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { mountBlockTree } from "#execution/block-tree";
-import { captureCandidate, storeFailedCandidate } from "#execution/failed-candidates";
-import { preexistingCitations } from "#work/block-follow-ups";
+import { REPEATED_FAILURE_UNITS, captureCandidate, storeFailedCandidate, unreviewedFailures } from "#execution/failed-candidates";
+import { openBlockFollowUps, preexistingCitations } from "#work/block-follow-ups";
 import { declaredFailureClass } from "#execution/failure-taxonomy";
 import { openDirectFindings } from "#governance/findings";
 import { withArchitectureVerdicts } from "#execution/architecture-check";
@@ -350,6 +350,19 @@ async function judgeBlock({ root, state, runs, judge, checksOf, runCommand, tree
   return { judged, suite, followUps, diagnosis, skipped: plan.skipped, architectureChecks: architectural.checks };
 }
 
+/**
+ * El seguimiento que pide mirar si los defectos que sólo ve el auditor se
+ * repiten (RF2, 1.6.1): uno en el proyecto, cuando se juntan suficientes units
+ * sin revisar. Va aparte del bloque: no retiene ninguna unit.
+ */
+async function repeatedFailures(root) {
+  const pending = await unreviewedFailures(root);
+  const units = [...new Set(pending.map((entry) => entry.unit.unit))];
+  if (units.length < REPEATED_FAILURE_UNITS || (await openBlockFollowUps(root)).some((entry) => entry.kind === "repeated-failures")) return [];
+  return [{ kind: "repeated-failures", units, failures: pending.map((entry) => entry.failure),
+    detail: `${units.length} units reprobaron por defectos que ningún comando detectó: puede haber uno que se repite` }];
+}
+
 /** Con los veredictos: los commits, el registro de cada unit y del bloque, el despliegue y la memoria. */
 async function recordBlock({ root, state, runs, judge, judged, suite, followUps, diagnosis, skipped = [], architectureChecks = [], failedCandidate = null }) {
   const omitted = skipped.map(({ id, scope, reason }) => ({ id, scope, reason }));
@@ -394,7 +407,7 @@ async function recordBlock({ root, state, runs, judge, judged, suite, followUps,
       findings: judgement.failures.map((failure) => findingOf(unit, failure)) });
   }
   const at = new Date().toISOString();
-  const opened = await openFollowUps(root, state.block, followUps);
+  const opened = await openFollowUps(root, state.block, [...followUps, ...(failedCandidate?.id ? await repeatedFailures(root) : [])]);
   // Lo commiteado con el PASS queda pendiente de desplegar, si el proyecto despliega (F3, 15.0.0).
   const shas = [...commits.values()].map((entry) => entry.sha).filter(Boolean);
   const deploy = verdict === "PASS" ? await deployAfterPass(root, state.block, shas) : null;

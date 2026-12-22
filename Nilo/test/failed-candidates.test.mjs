@@ -7,6 +7,7 @@ import { harnessPaths } from "#core/paths";
 import { captureCandidate, failedContent, listFailedCandidates, storeFailedCandidate } from "#execution/failed-candidates";
 import { readBlockRecord } from "#work/block-record";
 import { blockOf } from "#work/blocks";
+import { listFailures } from "#quality/failure-checks";
 import { FAIL_CHECK, UNIT, auditarBloque, entregar, gitIn, proyecto } from "./support/code-cycle.mjs";
 
 /** RF1, 1.6.1: lo que reprobó un bloque se puede recuperar tal cual después de corregirlo. */
@@ -42,8 +43,10 @@ test("lo reprobado se recupera byte a byte tras corregirlo, con su base, sus fal
   const blocks = await readBlockRecord(root, (await blockOf(root, UNIT)).ref);
   assert.equal(blocks.entries.at(-1).failed_candidate.id, record.id);
 
+  assert.deepEqual((await listFailures({ project: root })).failures.map((entry) => [entry.unit, entry.provable]), [[UNIT, false]], "sin una entrega aprobada no hay con qué comparar");
   await entregar(root);
   await auditarBloque(root);
+  assert.equal((await listFailures({ project: root })).failures[0].provable, true);
   assert.equal((await listFailedCandidates(root)).length, 1, "el PASS no guarda nada");
 });
 

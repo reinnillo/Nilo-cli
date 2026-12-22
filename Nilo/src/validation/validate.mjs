@@ -92,7 +92,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
   for (const problem of budgetProblems(config.agent_runtime?.budget)) errors.push(`config-agent-budget: ${problem}`);
     check(config.agent_runtime?.default_role === "orchestrator", "agent-default-role", config.agent_runtime?.default_role, errors);
     for (const validation of config.quality?.validations ?? []) {
-      allowedKeys(validation, ["id", "category", "scope", "command"], ["id", "category", "scope", "command", "cwd"], `quality-validation ${validation?.id}`, errors);
+      allowedKeys(validation, ["id", "category", "scope", "command"], ["id", "category", "scope", "command", "cwd", "proven_by"], `quality-validation ${validation?.id}`, errors);
     }
     // Los umbrales de estructura (22.8.0), si el proyecto los declara.
     for (const problem of structureConfigProblems(config.quality?.structure)) errors.push(`config-structure: ${problem}`);

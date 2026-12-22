@@ -834,6 +834,23 @@ el contenido va una vez en `objects/`. Los ficheros de credenciales y los de má
 decide nada: si falla, el veredicto sale igual y el registro del bloque lo dice en
 `failed_candidate`.
 
+### Un fallo que se repite
+
+Cuando cinco units han reprobado sólo por defectos que vio un auditor (causas
+`criterion` o `finding`) y nadie los ha revisado, el bloque que se cierra abre el
+seguimiento `repeated-failures` y `next` lo da como `REPEATED-FAILURES` con la guía
+`repeated-failures` (RF2, 1.6.1). No retiene ninguna unit. La sesión decide cuáles
+son el mismo defecto y:
+
+- `nilo failures:check` prueba una comprobación contra cada uno, en un árbol
+  aislado: tiene que fallar sobre lo que reprobó y pasar sobre el commit con que la
+  unit se aprobó, en al menos dos units. Sólo entonces la registra como validación,
+  con `proven_by`, y corre en todo bloque que toque su `scope`, sea cual sea el
+  riesgo. Si no, no escribe nada y dice qué pasó con cada fallo.
+- `nilo failures:dismiss` descarta los demás con su motivo.
+
+`nilo failures:list` los enseña; con `--all`, también los revisados.
+
 ## Recuperación por clase de fallo
 
 La clase de la auditoría decide la transición (`audit.recovery`, y

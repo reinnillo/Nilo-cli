@@ -9,6 +9,8 @@ import { resolveOperationCwd } from "#execution/operation-cwd";
  * - `unit` para todo riesgo salvo `docs`: la suite del proyecto.
  * - `integration` desde `high`.
  * - `l5` añade el hack, que no es una categoría sino un rol.
+ * - la que se probó contra fallos reales (`proven_by`, RF2 1.6.1), en cualquier
+ *   riesgo: existe porque ese defecto ya se repitió y sólo lo veía un auditor.
  *
  * Una categoría exigida sin validación registrada no detiene nada: es un
  * seguimiento del bloque que encauza la sesión del orchestrator. Nilo no inventa comandos.
@@ -43,23 +45,26 @@ export async function auditValidationPlan(root, config, items, { paths = null } 
     for (const category of auditCategories(item.risk)) required.set(category, [...(required.get(category) ?? []), item.id]);
   }
   const registered = config?.quality?.validations ?? [];
-  const graph = registered.length && required.size ? await buildWorkspaceGraph(root) : null;
+  const proven = registered.filter((entry) => entry.proven_by?.length);
+  const graph = registered.length && (required.size || proven.length) ? await buildWorkspaceGraph(root) : null;
   const affected = affectedBy(graph, paths);
   const validations = [];
   const skipped = [];
   const missing = [];
+  const consider = async (entry, units) => {
+    if (validations.some((value) => value.id === entry.id) || skipped.some((value) => value.id === entry.id)) return;
+    const scope = scopeAffected(graph, affected, entry.scope);
+    if (!scope.applies) { skipped.push({ id: entry.id, category: entry.category, scope: entry.scope, reason: scope.reason, units }); return; }
+    const cwd = await resolveOperationCwd(root, graph, { id: `validación ${entry.id}`, scope: entry.scope ?? ".", cwd: entry.cwd, command: entry.command });
+    validations.push({ id: entry.id, category: entry.category, command: entry.command, cwd, units });
+  };
   for (const category of [...required.keys()].sort()) {
     const units = [...new Set(required.get(category))].sort();
     const own = registered.filter((entry) => entry.category === category);
     if (!own.length) { missing.push({ category, units }); continue; }
-    for (const entry of own) {
-      if (validations.some((value) => value.id === entry.id) || skipped.some((value) => value.id === entry.id)) continue;
-      const scope = scopeAffected(graph, affected, entry.scope);
-      if (!scope.applies) { skipped.push({ id: entry.id, category, scope: entry.scope, reason: scope.reason, units }); continue; }
-      const cwd = await resolveOperationCwd(root, graph, { id: `validación ${entry.id}`, scope: entry.scope ?? ".", cwd: entry.cwd, command: entry.command });
-      validations.push({ id: entry.id, category, command: entry.command, cwd, units });
-    }
+    for (const entry of own) await consider(entry, units);
   }
+  for (const entry of proven) await consider(entry, items.map((item) => item.id).sort());
   return { categories: [...required.keys()].sort(), validations, skipped, missing };
 }
 

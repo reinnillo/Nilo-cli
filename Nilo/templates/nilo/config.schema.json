@@ -396,6 +396,21 @@
               "cwd": {
                 "type": "string",
                 "minLength": 1
+              },
+              "proven_by": {
+                "description": "Los fallos reales que se demostró que esta validación detecta (1.6.1): lo escribe nilo failures:check, y con él corre en todo bloque que toque su scope, sea cual sea el riesgo.",
+                "type": "array",
+                "minItems": 2,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["failure", "detected_exit", "approved"],
+                  "properties": {
+                    "failure": { "type": "string", "minLength": 1 },
+                    "detected_exit": { "type": "integer" },
+                    "approved": { "type": "string", "minLength": 1 }
+                  }
+                }
               }
             }
           }

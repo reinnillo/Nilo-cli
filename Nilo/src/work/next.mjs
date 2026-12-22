@@ -748,6 +748,11 @@ async function blockersFor(root, { repositories }) {
   }
   // Los seguimientos que abrieron las auditorías (H2, 9.0.0): no detienen nada, los encauza la sesión (P1, 20.0.0).
   for (const followUp of await openBlockFollowUps(root)) {
+    if (followUp.kind === "repeated-failures") {
+      blockers.push({ code: "REPEATED-FAILURES", block: followUp.block, follow_up: followUp.id, detail: followUp.detail, command: "nilo failures:list",
+        why: "míralos juntos: el que se repite se convierte en una comprobación con nilo failures:check, que la prueba contra lo que reprobó, y los demás se descartan con nilo failures:dismiss" });
+      continue;
+    }
     blockers.push({ code: "BLOCK-FOLLOW-UP", block: followUp.block, follow_up: followUp.id, detail: followUp.detail,
       command: "nilo work:add --from PATH --session-id SESSION",
       why: `encauza ${followUp.id}: registra la validación o crea la unit de seguimiento y enlázala `
@@ -802,6 +807,7 @@ const BLOCKER_GUIDES = Object.freeze({ "NO-PATH-TO-DONE": "harness-feedback" });
 const COMMAND_GUIDES = Object.freeze([
   [/^nilo code:run:debug\b/, "debugging"],
   [/^nilo code:block:(?:audit|show)\b/, "audit"],
+  [/^nilo failures:/, "repeated-failures"],
   [/^nilo human-gate:/, "human-gate"],
   // Planificar es de la sesión desde 20.0.0 (I1): lo que sabía el prompt del planner llega cuando toca.
   [/^nilo (?:work:(?:add|update|remove|plan:write)|decision:record)\b/, "planning"],
