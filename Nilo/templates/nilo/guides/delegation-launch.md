@@ -15,11 +15,11 @@ que devuelve el registro. La espera depende de que el subagente obedezca: no es 
 hereda; no fuerces un modelo o esfuerzo. En Claude Code
 la superficie declarada es `claude-code` y la llamada usa el tipo nativo del rol, descripción y prompt.
 - Quién ejecuta cada rol lo decide el propietario (`ROLES.md`; por defecto, developer y explorer la otra CLI) y lo
-  dice `executor` en el paso y en la delegación. Con `external-cli`,
+  dice `executor` en el paso y en la delegación, con su cuenta. Con `external-cli`,
   `delegation:add` lanza su run y la deja `DISPATCHED`; no llames a ninguna herramienta. Sigue su estado con su
   `status_command`. Si `executor.surface` es `subagent`, lánzalo tú como siempre: `executor.why` dice por qué.
-- La admisión es una (`agent_runtime.limits`): como mucho 4 subagentes pesados por proveedor y 2 runs externos;
-  llena, `delegation:add` responde `DELEGATION-OPUS-CAP` o `DELEGATION-ADMISSION` con el motivo y `next` te deja
+- La admisión es una (`agent_runtime.limits`): como mucho 4 subagentes pesados por proveedor y 2 runs externos por
+  cuenta; llena, o con la cuenta elegida agotada y en espera, `delegation:add` responde `DELEGATION-OPUS-CAP` o `DELEGATION-ADMISSION` con el motivo y `next` te deja
   esperar; sigue con lo que no espera a eso.
 - Con lo de tu initiative ya en marcha, `next` trae `parallel`: units listas de otras initiatives de tu sesión que no
   comparten ficheros ni aceptación con lo que corre. Lánzalas a la vez, cada una con su `command`; si no trae la

@@ -16,6 +16,13 @@ entrega como un subagente, y lo sigues con su `status_command`. Con `subagent`, 
 qué la otra CLI no puede ahora (pausa, sesión caída, sin instalar, aislamiento caído, protección sin contrastar o
 hooks sin confianza).
 
+- **Se reparte entre cuentas, no sólo entre CLIs (1.7.3).** El ejecutor de un rol puede ser una cuenta del
+  propietario (`claude:trabajo`) o una lista por orden de preferencia (`claude:trabajo,codex,principal`): se usa la
+  primera que pueda, y `executor.account` dice cuál. Otra cuenta de tu mismo proveedor corre como run aparte, sin tu
+  conversación. Cada cuenta tiene sus propios huecos (`external_runs`).
+- **Si la elegida agota su cupo, decide el propietario** (`nilo profile:set --on-exhausted`): `wait` la espera, y
+  `next` dice hasta cuándo; `other-provider` sigue con otro proveedor; `any-account`, sólo en Claude, con otra cuenta
+  suya. No cambies tú de cuenta ni de ajuste para seguir.
 - **El auditor de riesgo alto lo lanza Nilo (1.7.0).** Al llegar la entrega, lo corre como proceso de la CLI que el
   propietario eligió para auditar; si es la principal, la tuya, con tu misma cuenta. Respeta `external_runs`, la pausa
   y `agent_runtime.budget`, también con la sesión atendida. No lo relances: espera su run.

@@ -76,6 +76,10 @@ Close it with `nilo view --stop`.
 `nilo account:list` shows which one is the main one, which projects use it and when it expires. Nilo never displays your
 credentials.
 
+Your session can also send agents to your other accounts:
+`nilo profile:set --role developer --executor claude:work,codex` tells it who writes the code, in order of preference.
+If the chosen account runs out, Nilo waits for it unless you say otherwise with `--on-exhausted`.
+
 ## Requirements
 
 - **Node.js 20.19.0 or later** and npm.

@@ -75,6 +75,10 @@ Para cerrarla, `nilo view --stop`.
 iniciar sesión, y `nilo account:list` dice cuál es la principal, qué proyectos la usan y cuándo caduca. Nilo nunca
 enseña tus credenciales.
 
+Tu sesión también puede mandar agentes a tus otras cuentas:
+`nilo profile:set --role developer --executor claude:trabajo,codex` dice quién escribe el código, por orden de
+preferencia. Si la elegida se agota, Nilo la espera, salvo que digas otra cosa con `--on-exhausted`.
+
 ## Lo que necesitas
 
 - **Node.js 20.19.0 o posterior** y npm (el instalador de Windows te guía para conseguirlo).

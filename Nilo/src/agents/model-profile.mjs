@@ -2,7 +2,8 @@ import { readJson } from "#core/json";
 import { harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { readUsage } from "#runtime/usage-ledger";
 import { writeRolesDocument } from "#agents/roles-document";
-import { DEFAULT_LAUNCH_MEMORY, DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, LAUNCH_MEMORY, ROLE_EXECUTOR_CHOICES, defaultRoleExecutor, MODEL_PROFILES, PROVIDER_IDS, ROLE_IDS, providerRoleProfile } from "#agents/roles";
+import { DEFAULT_LAUNCH_MEMORY, DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, LAUNCH_MEMORY, ON_EXHAUSTED, ROLE_EXECUTOR_CHOICES, defaultRoleExecutor, parseExecutor, MODEL_PROFILES, PROVIDER_IDS, ROLE_IDS, providerRoleProfile } from "#agents/roles";
+import { DEFAULT_ACCOUNT, namedAccounts } from "#autonomy/machine";
 import { PROVIDER_EFFORTS, acceptsModel, assignedModelProblems, modelNotice, newFamilies, providerFamilies, readModelCatalog, visibleModels } from "#agents/model-catalog";
 
 /**
@@ -33,6 +34,7 @@ export function modelProfileProblems(agentRuntime = {}) {
   if (agentRuntime.launch_memory !== undefined && !LAUNCH_MEMORY.includes(agentRuntime.launch_memory)) {
     problems.push(`launch_memory es uno de ${LAUNCH_MEMORY.join(", ")} (no ${JSON.stringify(agentRuntime.launch_memory)})`);
   }
+  problems.push(...onExhaustedProblems(agentRuntime.on_exhausted));
   const assignedProblems = assignedModelProblems(agentRuntime.models);
   problems.push(...assignedProblems);
   const assigned = assignedProblems.length ? {} : agentRuntime.models ?? {};
@@ -47,8 +49,8 @@ export function modelProfileProblems(agentRuntime = {}) {
     for (const key of Object.keys(entry)) if (!["model", "effort", "executor"].includes(key)) problems.push(`roles.${role}.${key}: sólo model, effort y executor`);
     // Quién lo ejecuta (EJ1, 1.6.0); el orchestrator es la sesión misma.
     if (entry.executor !== undefined && role === "orchestrator") problems.push("roles.orchestrator.executor: el orchestrator es la sesión principal, no se delega");
-    else if (entry.executor !== undefined && !ROLE_EXECUTOR_CHOICES.includes(entry.executor)) {
-      problems.push(`roles.${role}.executor: ${JSON.stringify(entry.executor)} no es un ejecutor (${ROLE_EXECUTOR_CHOICES.join(", ")})`);
+    else if (entry.executor !== undefined && !parseExecutor(entry.executor)) {
+      problems.push(`roles.${role}.executor: ${JSON.stringify(entry.executor)} no es un ejecutor (${ROLE_EXECUTOR_CHOICES.join(", ")}, una cuenta como claude:trabajo, o una lista por orden de preferencia separada por comas)`);
     }
     if (entry.model !== undefined && !PROVIDER_IDS.some((provider) => acceptsModel(provider, entry.model, assigned))) problems.push(`roles.${role}.model: ${JSON.stringify(entry.model)} no es un modelo admitido (${models.join(", ")}, o un modelo concreto de Codex de una de sus gamas, como gpt-6.2-sol); una gama nueva se declara antes con nilo profile:set --provider P --family G --model M`);
     if (entry.effort !== undefined && !efforts.includes(entry.effort)) problems.push(`roles.${role}.effort: ${JSON.stringify(entry.effort)} no es un esfuerzo admitido (${efforts.join(", ")})`);
@@ -58,12 +60,32 @@ export function modelProfileProblems(agentRuntime = {}) {
   return problems;
 }
 
+/** Los problemas de `agent_runtime.on_exhausted` (MC6, 1.7.3); vacío si es válido. */
+function onExhaustedProblems(value) {
+  if (value === undefined) return [];
+  if (!value || typeof value !== "object" || Array.isArray(value)) return ["on_exhausted es un objeto { claude?, codex? }"];
+  return Object.entries(value).flatMap(([provider, choice]) => (!ON_EXHAUSTED[provider] ? [`on_exhausted.${provider}: no es un proveedor (${PROVIDER_IDS.join(", ")})`]
+    : ON_EXHAUSTED[provider].includes(choice) ? []
+      : choice === "any-account" ? [`on_exhausted.${provider}: any-account no se ofrece, porque las condiciones de OpenAI prohíben eludir sus límites de uso y saltar a otra cuenta tuya al agotar una lo haría; usa wait u other-provider, y any-account sólo con --provider claude`]
+        : [`on_exhausted.${provider} es uno de ${ON_EXHAUSTED[provider].join(", ")} (no ${JSON.stringify(choice)})`]));
+}
+
+const ANY_ACCOUNT_NOTICE = "any-account sigue con otra cuenta tuya de Claude cuando la elegida se agota. Anthropic prohíbe eludir sus medidas de protección y no aclara si un límite de uso lo es: lo activas tú, bajo tu criterio, y sólo con cuentas tuyas. Se quita con nilo profile:set --on-exhausted wait --provider claude";
+
+/** Las cuentas de un ejecutor que esta máquina no tiene conectadas: el ajuste vale, pero aquí no correrán. */
+async function unknownAccounts(executor) {
+  const known = new Set((await namedAccounts()).map((account) => account.key));
+  return parseExecutor(executor).filter((entry) => entry.account && entry.account !== DEFAULT_ACCOUNT && !known.has(`${entry.provider}:${entry.account}`))
+    .map((entry) => `${entry.provider}:${entry.account} no está conectada en esta máquina: hasta que lo esté se usa la siguiente (nilo account:connect ${entry.account}${entry.provider === "claude" ? "" : ` --provider ${entry.provider}`})`);
+}
+
 /** Lo que el proyecto eligió: su perfil (`equilibrado` si no eligió), sus ajustes por rol, sus gamas asignadas y la memoria del encargo (`compact` si no eligió). */
 export async function projectModelProfile(root) {
   const runtime = (await readJson(harnessPaths(root).config).catch(() => null))?.agent_runtime ?? {};
   return { profile: MODEL_PROFILES.includes(runtime.profile) ? runtime.profile : DEFAULT_MODEL_PROFILE,
     overrides: runtime.roles && typeof runtime.roles === "object" && !Array.isArray(runtime.roles) ? runtime.roles : {},
     assigned: runtime.models && assignedModelProblems(runtime.models).length === 0 ? runtime.models : {},
+    on_exhausted: onExhaustedProblems(runtime.on_exhausted).length === 0 ? runtime.on_exhausted ?? {} : {},
     launch_memory: LAUNCH_MEMORY.includes(runtime.launch_memory) ? runtime.launch_memory : DEFAULT_LAUNCH_MEMORY, declared: runtime.profile !== undefined };
 }
 
@@ -109,7 +131,7 @@ export async function modelNotices(root, { launched = false } = {}) {
   for (const provider of PROVIDER_IDS) {
     const catalog = await readModelCatalog(provider);
     if (!catalog) continue;
-    const roles = launched ? DELEGATE_ROLE_IDS.filter((role) => ["other", provider].includes(overrides[role]?.executor ?? defaultRoleExecutor(role))) : ROLE_IDS;
+    const roles = launched ? DELEGATE_ROLE_IDS.filter((role) => (parseExecutor(overrides[role]?.executor ?? defaultRoleExecutor(role)) ?? []).some((entry) => entry.choice === "other" || entry.provider === provider)) : ROLE_IDS;
     for (const role of roles) {
       const resolved = providerRoleProfile(provider, role, { profile, overrides, assigned, catalog });
       const found = modelNotice(resolved, catalog);
@@ -137,7 +159,7 @@ async function offeredFamilies(assigned) {
 /** `nilo profile:show`: el perfil efectivo por proveedor y rol, y de dónde sale cada valor. */
 export async function showModelProfile({ project = "." } = {}) {
   const root = await resolveProject(project);
-  const { profile, overrides, assigned, declared, launch_memory: launchMemory } = await projectModelProfile(root);
+  const { profile, overrides, assigned, declared, launch_memory: launchMemory, on_exhausted: onExhausted } = await projectModelProfile(root);
   const catalogs = Object.fromEntries(await Promise.all(PROVIDER_IDS.map(async (provider) => [provider, await readModelCatalog(provider)])));
   // La gama y de dónde sale su modelo, sólo donde lo resuelve Nilo (MD1, 1.6.1): en Claude el alias es la gama.
   const named = ({ model, thinking, family, resolved_from: from }) => ({ model, effort: thinking, ...(family ? { family, resolved_from: from } : {}) });
@@ -155,22 +177,23 @@ export async function showModelProfile({ project = "." } = {}) {
   const notices = await modelNotices(root);
   const families = await offeredFamilies(assigned);
   return { profile, ...(declared ? {} : { profile_source: "por defecto: el proyecto no eligió" }), profiles: MODEL_PROFILES, overrides, ...(Object.keys(assigned).length ? { models: assigned } : {}),
-    ...(notices.length ? { model_notices: notices } : {}), ...(families.length ? { new_families: families } : {}), launch_memory: launchMemory, matrix, lowered_by_risk: lowered, executors,
+    ...(notices.length ? { model_notices: notices } : {}), ...(families.length ? { new_families: families } : {}), launch_memory: launchMemory, ...(Object.keys(onExhausted).length ? { on_exhausted: onExhausted } : {}), matrix, lowered_by_risk: lowered, executors,
     codex_session: await codexSessionAdvice(root, matrix.codex.orchestrator), notes: PROVIDER_NOTES };
 }
 
 /**
  * `nilo profile:set --profile P [--role R --model M --effort E --executor X] [--clear] [--launch-memory full|compact]`:
  * cambia el perfil, el ajuste de un rol (con quién lo ejecuta, EJ1) o la memoria del encargo. Valida antes de escribir; un ajuste
- * de rol no se toca al cambiar el perfil. Con `--provider P --family G`, `--model` asigna la gama y `--clear` la devuelve a la suya (MD2).
+ * de rol no se toca al cambiar el perfil. `--on-exhausted` dice qué hacer al agotarse la cuenta elegida, en los dos
+ * proveedores o en el de `--provider` (MC6, 1.7.3). Con `--provider P --family G`, `--model` asigna la gama y `--clear` la devuelve a la suya (MD2).
  */
-export async function setModelProfile({ project = ".", profile, role, model, effort, executor, clear = false, launchMemory, provider, family } = {}) {
+export async function setModelProfile({ project = ".", profile, role, model, effort, executor, clear = false, launchMemory, provider, family, onExhausted } = {}) {
   const root = await resolveProject(project);
-  if (family !== undefined || provider !== undefined) {
+  if (family !== undefined || (provider !== undefined && onExhausted === undefined)) {
     if (!family || !provider || role !== undefined || (!clear && !model)) throw new Error("PROFILE-SET-FAMILY: una gama se asigna con --provider P --family G y --model M o --clear, sin --role");
   }
-  if (profile === undefined && role === undefined && launchMemory === undefined && family === undefined) {
-    throw new Error(`PROFILE-SET-EMPTY: di --profile (${MODEL_PROFILES.join(", ")}), --role ROL con --model, --effort, --executor o --clear, --provider P --family G con --model o --clear, o --launch-memory (${LAUNCH_MEMORY.join(", ")})`);
+  if (profile === undefined && role === undefined && launchMemory === undefined && family === undefined && onExhausted === undefined) {
+    throw new Error(`PROFILE-SET-EMPTY: di --profile (${MODEL_PROFILES.join(", ")}), --role ROL con --model, --effort, --executor o --clear, --provider P --family G con --model o --clear, --on-exhausted (${ON_EXHAUSTED.claude.join(", ")}), o --launch-memory (${LAUNCH_MEMORY.join(", ")})`);
   }
   if (role !== undefined && !clear && model === undefined && effort === undefined && executor === undefined) {
     throw new Error(`PROFILE-SET-EMPTY: --role ${role} necesita --model, --effort, --executor (${ROLE_EXECUTOR_CHOICES.join(", ")}) o --clear`);
@@ -180,6 +203,7 @@ export async function setModelProfile({ project = ".", profile, role, model, eff
   const runtime = { ...(config.agent_runtime ?? {}) };
   if (profile !== undefined) runtime.profile = profile;
   if (launchMemory !== undefined) runtime.launch_memory = launchMemory;
+  if (onExhausted !== undefined) runtime.on_exhausted = { ...(runtime.on_exhausted ?? {}), ...Object.fromEntries((provider ? [provider] : PROVIDER_IDS).map((entry) => [entry, onExhausted])) };
   if (family !== undefined) {
     const own = { ...(runtime.models?.[provider] ?? {}) };
     if (clear) delete own[family]; else own[family] = model;
@@ -198,5 +222,6 @@ export async function setModelProfile({ project = ".", profile, role, model, eff
   // Un cambio gobernado de la config no es deriva: la vía común lo reestampa en el manifest.
   await writeManagedJson(path, { ...config, agent_runtime: runtime });
   await writeRolesDocument(root, runtime);
-  return { status: "configured", ...await showModelProfile({ project: root }) };
+  const warnings = [...(onExhausted === "any-account" ? [ANY_ACCOUNT_NOTICE] : []), ...(executor === undefined || clear ? [] : await unknownAccounts(executor))];
+  return { status: "configured", ...(warnings.length ? { warnings } : {}), ...await showModelProfile({ project: root }) };
 }

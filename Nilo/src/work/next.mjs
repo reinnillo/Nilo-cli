@@ -679,7 +679,7 @@ function delegatedClaim(fullStep, { delegations, sessions, initiative = null }, 
 async function intentAdmission(root, intent, sessions, capacity, reserved = 0) {
   if (!intent) return null;
   // Un rol que ejecuta la otra CLI es un run externo (E1, C1, 22.5.0): cuenta contra los runs de su proveedor, su pausa y la máquina.
-  if (intent.executor?.surface === "external-cli") return admission(await capacity(), { kind: "external-run", provider: intent.executor.provider, reserved });
+  if (intent.executor?.surface === "external-cli") return admission(await capacity(), { kind: "external-run", provider: intent.executor.provider, account: intent.executor.account, waiting: intent.executor.waiting, reserved });
   const surface = sessions.find((session) => session.session_id === intent.session_id)?.subagent_capability?.runtime ?? null;
   const { settings } = await effectiveLaunch(root, { provider: intent.provider, surface, role: intent.role, risk: intent.risk });
   return admission(await capacity(), { provider: intent.provider, model: settings.model, reserved });
@@ -699,14 +699,15 @@ async function withExecutor(root, step, initiative = null) {
   const executor = await roleExecutor(root, { role: step.delegation.role, principal: step.delegation.provider, initiative });
   const unlaunched = step.delegation.role === "auditor" && step.delegation.block ? await undetachable(root, step.delegation, initiative) : null;
   return { ...step, ...(unlaunched ? { why: `${step.why} Nilo no lo lanza solo: ${unlaunched}.` } : {}),
-    delegation: { ...step.delegation, executor: { provider: executor.provider, surface: executor.surface, why: executor.why } } };
+    delegation: { ...step.delegation, executor: { provider: executor.provider, ...(executor.account ? { account: executor.account } : {}), surface: executor.surface, why: executor.why,
+      ...(executor.waiting ? { waiting: executor.waiting } : {}) } } };
 }
 
 /** Por qué Nilo no puede lanzar ahora al auditor sin la sesión (VF5, 1.7.0): la misma decisión que `launchAuditor`, en lectura; o null. */
 async function undetachable(root, { role, provider }, initiative) {
   const executor = await detachedExecutor(root, { role, principal: provider, initiative });
   if (!executor.provider) return executor.why;
-  const verdict = admission(await admissionCapacity(root, Date.now(), { unattended: true }), { kind: "external-run", provider: executor.provider });
+  const verdict = admission(await admissionCapacity(root, Date.now(), { unattended: true }), { kind: "external-run", provider: executor.provider, account: executor.account, waiting: executor.waiting });
   return verdict.admitted ? null : verdict.why;
 }
 
@@ -718,6 +719,11 @@ async function cappedDelegation(root, step, item, sessions, capacity, initiative
     return { do: `Esperar a que el presupuesto de ${verdict.budget.provider} deje sitio antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true,
       ...(verdict.until ? { until: verdict.until } : {}),
       why: `${verdict.why}. Mientras, sigue lo que no lanza otro agente (agent_runtime.budget lo cambia)` };
+  }
+  if (verdict.pause) {
+    return { do: `Esperar a que vuelva ${step.delegation.executor.provider}:${step.delegation.executor.account} antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true,
+      ...(verdict.until ? { until: verdict.until } : {}),
+      why: `${verdict.why}. ${step.delegation.executor.why}. Mientras, sigue lo que no espera a esto` };
   }
   const what = verdict.kind === "external-run" ? `un run de ${step.delegation.executor.provider}` : verdict.cap === "heavy" ? "un subagente pesado" : "un subagente";
   return { do: `Esperar a que termine ${what} antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true,
@@ -735,7 +741,7 @@ async function cappedDelegation(root, step, item, sessions, capacity, initiative
  * `agent_runtime.limits.unattended_batch` units nuevas (CO1, 1.5.0): el resto
  * espera con motivo `capacity`, en orden del árbol.
  */
-async function launchPayload(root, { agents, capacity, unattended = false, reserved = { subagents: 0, heavy: 0, external: 0 }, ...context }) {
+async function launchPayload(root, { agents, capacity, unattended = false, reserved = { subagents: 0, heavy: 0, external: 0, accounts: {} }, ...context }) {
   const batch = await launchBatch(root, context);
   if (!batch || (!batch.units.length && !batch.waiting.length)) return null;
   const waiting = [...batch.waiting];
@@ -765,7 +771,11 @@ async function launchPayload(root, { agents, capacity, unattended = false, reser
 
 /** Descuenta de cada tope lo que un agente admitido ya va a ocupar. */
 function reserve(reserved, verdict) {
-  if (verdict?.kind === "external-run") reserved.external += 1;
+  if (verdict?.kind === "external-run") {
+    const key = `${verdict.provider}:${verdict.account}`;
+    reserved.external += 1;
+    reserved.accounts[key] = (reserved.accounts[key] ?? 0) + 1;
+  }
   else if (verdict) { reserved.subagents += 1; if (verdict.heavy) reserved.heavy += 1; }
 }
 
@@ -787,7 +797,7 @@ async function parallelPayload(root, { candidates, chosen, launch, agents, capac
   const byId = new Map(items.map((item) => [item.id, item]));
   const taken = (id) => ({ unit: id, item: byId.get(id), write_set: byId.get(id)?.write_set ?? [] });
   const beside = (launch?.units ?? []).map((entry) => taken(entry.unit));
-  const reserved = { subagents: 0, heavy: 0, external: 0 };
+  const reserved = { subagents: 0, heavy: 0, external: 0, accounts: {} };
   if (chosen?.step?.delegation) {
     if (!beside.some((entry) => entry.unit === chosen.item.id)) beside.push(taken(chosen.item.id));
     reserve(reserved, await intentAdmission(root, chosen.step.delegation, agents.sessions, capacity));

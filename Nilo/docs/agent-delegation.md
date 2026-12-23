@@ -82,7 +82,18 @@ sola decisión (`roleExecutor`) que leen
 con sesión según su última observación (24 h; la refrescan `delegation:add` y
 `doctor`, nunca un hook), su invocación de rol y la protección de Nilo contrastadas
 (`roleRuns`) e instaladas, sin pausa y sin un «no» previo del propietario en esa
-initiative. La delegación guarda `executor: { provider, surface, why }`.
+initiative. La delegación guarda `executor: { provider, account, surface, why }`.
+
+Lo que se reparte son cuentas (MC6, 1.7.3). `executor` admite también una cuenta
+(`claude:trabajo`) y una lista por orden de preferencia separada por comas, de la que
+se usa la primera que pueda. Otra cuenta del proveedor de la sesión corre como run de
+rol: el host ejecuta sus subagentes siempre con la suya. Cuando la elegida agota su
+cupo manda `agent_runtime.on_exhausted.<proveedor>`
+(`nilo profile:set --on-exhausted`): `wait` la espera, y es el valor por defecto de una
+cuenta concreta o una lista; `other-provider` sigue con otro proveedor; `any-account`,
+con otra cuenta del propietario, sólo en Claude y con un aviso. En Codex se rechaza:
+las condiciones de OpenAI prohíben eludir sus límites de uso. Un ejecutor sin cuenta ni
+lista y sin ese ajuste vuelve a la sesión, como hasta 1.7.2.
 
 - Claude y Codex pueden ejecutar roles externos. Codex requiere un proyecto de
   confianza y los hooks de protección aprobados. Si la revocación está confirmada,
@@ -114,7 +125,7 @@ Una sola admisión (`src/agents/admission.mjs`), atómica bajo `control` en
   4; un modelo sin clase cuenta como pesado y se dice). Una delegación pesada está
   viva con el claim vigente de su subagente o, preparada, mientras no pase el plazo
   de un claim; volver a delegar al mismo agente vivo no suma;
-- runs externos vivos por proveedor (`limits.<p>.external_runs`, 2), de rol desde
+- runs externos vivos por cuenta (`limits.<p>.external_runs`, 2), de rol desde
   que su delegación se escribe y de capacidad; una pausa del proveedor cierra su
   admisión con su hora de vuelta;
 - los procesos de CLI de Nilo, hasta la mitad de los núcleos de la máquina.

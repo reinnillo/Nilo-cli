@@ -1,10 +1,11 @@
 import { EXTERNAL_AGENTS, EXTERNAL_PROVIDERS, observeProvider } from "#agents/external-agents";
-import { describePause, providerEnvironment, providerPause, readProviderState, roleConfinement } from "#agents/external-providers";
-import { DELEGATE_ROLE_IDS, defaultRoleExecutor } from "#agents/roles";
+import { accountKey, describePause, providerAccount, providerEnvironment, providerPause, readProviderState, roleConfinement } from "#agents/external-providers";
+import { DELEGATE_ROLE_IDS, defaultRoleExecutor, parseExecutor } from "#agents/roles";
 import { projectModelProfile } from "#agents/model-profile";
 import { externalConsentVerdict, readHumanGate } from "#work/human-gate";
 import { agentIntegrationStatus } from "#agents/hooks";
 import { observeHookTrust } from "#agents/hook-trust";
+import { DEFAULT_ACCOUNT, namedAccounts, sessionAccount } from "#autonomy/machine";
 
 /**
  * Quién ejecuta un rol (E1, 22.5.0): una sola decisión, que leen
@@ -29,6 +30,15 @@ import { observeHookTrust } from "#agents/hook-trust";
  * su ejecutor no puede correr, y se ve. La delegación siguiente vuelve a la otra
  * CLI en cuanto pueda.
  *
+ * Lo que se reparte son cuentas, no proveedores (MC6, 1.7.3): el ejecutor puede
+ * nombrar una (`claude:trabajo`) y ser una lista por orden de preferencia, de la
+ * que se usa la primera que pueda. Otra cuenta del proveedor de la sesión exige
+ * otro proceso, porque el host ejecuta sus subagentes siempre con la suya: corre
+ * como run de rol. Si la elegida agotó su cupo manda `agent_runtime.on_exhausted`
+ * de su proveedor: esperarla (`wait`, por defecto), otro proveedor
+ * (`other-provider`) o, sólo en Claude, otra cuenta suya (`any-account`). Un
+ * ejecutor de los de antes sin ese ajuste sigue volviendo a la sesión.
+ *
  * Decidir no arranca ninguna CLI (lo llama `next`, que corre en un hook): sólo
  * lee lo observado. Observar lo hacen los comandos (`refreshObservations`).
  */
@@ -38,19 +48,20 @@ export const OBSERVATION_TTL_MS = 24 * 60 * 60_000;
 
 const fresh = (state, now) => Number.isFinite(Date.parse(state?.observed_at)) && now - Date.parse(state.observed_at) < OBSERVATION_TTL_MS;
 
-/** Por qué una CLI no puede ejecutar el rol ahora, o null si puede. */
-async function unavailability(root, provider, { initiative, now }) {
+/** Por qué una cuenta no puede ejecutar el rol ahora, o null si puede. */
+async function unavailability(root, { provider, account }, { initiative, now, env }) {
   const agent = EXTERNAL_AGENTS[provider];
   let warning = null;
   if (!agent.roleRuns?.verified) return { code: "not-verified", why: `${agent.name} no ejecuta roles: ${agent.roleRuns?.why ?? "su invocación de rol no está contrastada"}` };
-  const state = await readProviderState(root, provider);
+  if (!(await connected(provider, account, env))) return { code: "account-missing", why: `la cuenta ${accountKey(provider, account)} no está conectada en esta máquina` };
+  const state = await readProviderState(root, provider, { account });
   if (!fresh(state, now)) return { code: "observation-stale", why: `${agent.name} no tiene una observación vigente (de menos de 24 h): se observa al delegar o con nilo doctor` };
   if (!state.installed) return { code: "not-installed", why: `${agent.name} no está instalada: ${state.missing?.reason ?? "no respondió"}` };
   if (state.logged_in === false) return { code: "logged-out", why: `la sesión de la cuenta de ${agent.name} no está iniciada (${agent.auth?.login ?? "inicia sesión"})` };
   // La confianza se vuelve a leer sin arrancar la CLI. Un desconocido conserva
   // sólo una confianza previa; una revocación explícita la invalida.
   if (agent.roleRuns.hookTrust) {
-    const current = state.hooks_trust?.config ? await observeHookTrust(root, provider, { env: (await providerEnvironment(root, provider)).env }) : { hooks: "unknown", why: "la observación anterior no identifica su configuración" };
+    const current = state.hooks_trust?.config ? await observeHookTrust(root, provider, { env: (await providerEnvironment(root, provider, { env, account })).env }) : { hooks: "unknown", why: "la observación anterior no identifica su configuración" };
     const previouslyTrusted = state.hooks === "trusted" || state.hooks_last_confirmed === "trusted";
     if (current.hooks === "untrusted" || (current.hooks === "unknown" && (state.hooks === "untrusted" || !previouslyTrusted))) {
       const reason = current.hooks === "untrusted" ? current.why : state.hooks_trust?.why ?? "su confianza no está observada";
@@ -62,8 +73,8 @@ async function unavailability(root, provider, { initiative, now }) {
       : `${agent.name}: la aprobación está registrada, pero no se puede comprobar que la firma siga vigente ni que el host ejecute el hook` };
   }
   if (state.confinement?.write === "unavailable") return { code: "confinement-down", why: `el aislamiento de ${agent.name} no arrancó en esta máquina` };
-  const pause = await providerPause(root, provider, { now });
-  if (pause) return { code: "paused", until: pause.until ?? null, why: `${agent.name} está en pausa: ${describePause(agent, pause)}` };
+  const pause = await providerPause(root, provider, { now, account, env });
+  if (pause) return { code: "paused", pause: { ...pause, account }, until: pause.until ?? null, why: `${agent.name} está en pausa: ${describePause(agent, pause)}` };
   if (agent.roleRuns.protection.length && (await agentIntegrationStatus(root)).status !== "current") {
     return { code: "protection-missing", why: `los hooks de protección de Nilo para ${agent.name} no están al día en este proyecto (nilo agents:integration --apply)` };
   }
@@ -74,107 +85,187 @@ async function unavailability(root, provider, { initiative, now }) {
   return warning ? { warning } : null;
 }
 
+/** ¿Tiene esta máquina la cuenta? La de su CLI, siempre: si no ha iniciado sesión, lo dice su observación. */
+const connected = async (provider, account, env) => !account || account === DEFAULT_ACCOUNT
+  || (await namedAccounts(env)).some((entry) => entry.provider === provider && entry.name === account);
+
 /** Lo que el propietario eligió para `role` (EJ1, 1.6.0) y si es su ajuste o el valor por defecto. */
 async function executorChoice(root, role) {
-  const own = (await projectModelProfile(root)).overrides[role]?.executor;
-  return own ? { choice: own, owned: true } : { choice: defaultRoleExecutor(role), owned: false };
-}
-
-/** Las CLIs que pueden ejecutar `choice` desde una sesión de `principal`, en orden; vacía si corre en la sesión. */
-const providersFor = (choice, principal) => (choice === "principal" || choice === principal ? []
-  : choice === "other" ? EXTERNAL_PROVIDERS.filter((entry) => entry !== principal) : [choice]);
-
-/** Las CLIs que el ejecutor de `role` puede usar desde una sesión de `principal`: las que `delegation:add` observa. */
-export async function roleExecutorProviders(root, { role, principal }) {
-  if (!DELEGATE_ROLE_IDS.includes(role)) return [];
-  return providersFor((await executorChoice(root, role)).choice, principal);
+  const { overrides, on_exhausted: onExhausted } = await projectModelProfile(root);
+  const own = overrides[role]?.executor;
+  const choice = own ?? defaultRoleExecutor(role);
+  const entries = parseExecutor(choice) ?? parseExecutor(defaultRoleExecutor(role));
+  return { choice, owned: Boolean(own), entries, onExhausted, simple: entries.length === 1 && !entries[0].account };
 }
 
 /**
- * El ejecutor de `role` delegado desde una sesión de `principal`: `{ provider,
- * surface: "subagent" | "external-cli", why, ...(candidates) }`.
+ * Las cuentas de un ejecutor, en orden: `{ provider, account, session }`, con
+ * `account` null si vale la del proyecto y `session` si es la propia sesión, que
+ * lo corre como subagente. Quien no tiene sesión (`detached`) lanza la de su
+ * proveedor como cualquier otra.
  */
-export async function roleExecutor(root, { role, principal, initiative = null, now = Date.now() }) {
-  if (!DELEGATE_ROLE_IDS.includes(role)) return { provider: principal, surface: "subagent", why: `${role} corre en la sesión principal` };
-  const { choice, owned } = await executorChoice(root, role);
-  const reason = owned ? `ajuste del propietario (profile:set --role ${role} --executor ${choice})`
-    : "decisión del propietario para cuidar el consumo de la cuenta principal";
-  const providers = providersFor(choice, principal);
-  if (!providers.length) return { provider: principal, surface: "subagent", why: `${role} corre en la sesión principal${owned ? `: ${reason}` : ""}` };
-  const candidates = [];
-  for (const provider of providers) {
-    const blocked = await unavailability(root, provider, { initiative, now });
-    if (!blocked || blocked.warning) {
-      const why = `${role} va a ${EXTERNAL_AGENTS[provider].name}${choice === "other" ? ", la CLI que no es la principal" : ""}: ${reason}`;
-      return { provider, surface: "external-cli", why: blocked?.warning ? `${why}; ${blocked.warning.why}` : why,
-        ...(blocked?.warning ? { warnings: [blocked.warning] } : {}) };
-    }
-    candidates.push({ provider, ...blocked });
-  }
-  return { provider: principal, surface: "subagent", candidates,
-    why: candidates.length ? `${role} va al subagente de la sesión principal porque ninguna otra CLI puede ejecutarlo ahora: ${candidates.map((entry) => entry.why).join("; ")}`
-      : `${role} va al subagente de la sesión principal: no hay otra CLI` };
+async function targetsOf(entries, { principal, detached = false, env }) {
+  const own = { provider: principal, account: null, session: !detached };
+  const mine = detached ? null : await sessionAccount(principal, env);
+  return entries.flatMap((entry) => {
+    if (entry.choice === "principal") return [own];
+    if (entry.choice === "other") return EXTERNAL_PROVIDERS.filter((provider) => provider !== principal).map((provider) => ({ provider, account: null }));
+    if (entry.provider === principal && (entry.account === null || entry.account === mine)) return [own];
+    return [{ provider: entry.provider, account: entry.account }];
+  });
 }
 
-/** Las CLIs que pueden correr `role` sin su sesión: las que eligió el propietario o, si corre en la principal, la de ese proveedor. */
-async function detachedProviders(root, { role, principal }) {
-  const { choice } = await executorChoice(root, role);
-  const chosen = providersFor(choice, principal);
-  return chosen.length ? chosen : [principal];
+/**
+ * ¿Se puede seguir con `target` si ya se agotó `spent`? Lo dice el ajuste del
+ * proveedor agotado (MC6, 1.7.3). Sin ajuste, un ejecutor de los de antes sigue
+ * como hasta 1.7.2, que sólo podía volver a la sesión de otro proveedor.
+ */
+function follows(target, spent, { onExhausted, simple }) {
+  const policy = onExhausted[spent.provider] ?? (simple ? "other-provider" : "wait");
+  return policy === "any-account" && spent.provider === "claude" ? true : policy === "wait" ? false : target.provider !== spent.provider;
+}
+
+/** Las cuentas que el ajuste añade al agotarse una: las demás de Claude, u otro proveedor. */
+async function substitutes(spent, { onExhausted }, { principal, env }) {
+  const policy = onExhausted[spent.provider];
+  if (policy === "any-account") return (await namedAccounts(env)).filter((entry) => entry.provider === spent.provider).map((entry) => ({ provider: entry.provider, account: entry.name }));
+  if (policy === "other-provider") return EXTERNAL_PROVIDERS.filter((provider) => provider !== spent.provider && provider !== principal).map((provider) => ({ provider, account: null }));
+  return [];
+}
+
+const where = ({ provider, account }) => `${EXTERNAL_AGENTS[provider]?.name ?? provider}${account && account !== DEFAULT_ACCOUNT ? ` con la cuenta ${account}` : ""}`;
+
+/**
+ * El recorrido de los candidatos, el mismo para lo que delega la sesión y lo que
+ * lanza Nilo: la primera cuenta que pueda (`chosen`), la sesión (`session`), o la
+ * agotada que se espera (`waiting`), con lo que se descartó y por qué.
+ */
+async function walk(root, targets, choice, { principal, initiative, now, env, veto = () => null }) {
+  const candidates = [];
+  const spent = [];
+  const seen = new Set();
+  const queue = [...targets];
+  for (let index = 0; index < queue.length; index += 1) {
+    const target = queue[index];
+    if (spent.some((entry) => !follows(target, entry, choice))) continue;
+    if (target.session) return { session: true, candidates };
+    const account = target.account ?? (EXTERNAL_AGENTS[target.provider]?.roleRuns?.verified ? await providerAccount(root, target.provider, { env }) : null);
+    const candidate = { provider: target.provider, account };
+    const key = `${target.provider}:${account}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const blocked = veto(candidate) ?? await unavailability(root, candidate, { initiative, now, env });
+    if (!blocked || blocked.warning) return { chosen: candidate, warning: blocked?.warning ?? null, candidates };
+    const { pause, ...reason } = blocked;
+    candidates.push({ provider: target.provider, ...(account && account !== DEFAULT_ACCOUNT ? { account } : {}), ...reason });
+    if (pause?.reason === "EXHAUSTED") {
+      spent.push({ ...candidate, pause });
+      // Lo que añade el ajuste va detrás de lo que el propietario puso en la lista, y antes de volver a la sesión.
+      if (choice.onExhausted[target.provider]) queue.push(...await substitutes(candidate, choice, { principal, env }));
+    }
+  }
+  const home = { provider: principal };
+  const stuck = spent.find((entry) => !follows(home, entry, choice)) ?? null;
+  return { candidates, waiting: stuck };
+}
+
+/** Las cuentas que el ejecutor de `role` puede usar desde una sesión de `principal` (`codex`, `claude:trabajo`): las que `delegation:add` observa. */
+export async function roleExecutorProviders(root, { role, principal, env = process.env }) {
+  if (!DELEGATE_ROLE_IDS.includes(role)) return [];
+  return observable(await executorChoice(root, role), { principal, env });
+}
+
+/** Las de la lista y las que añadiría el ajuste si se agotan. */
+async function observable(choice, { principal, detached = false, env }) {
+  const targets = (await targetsOf(choice.entries, { principal, detached, env })).filter((target) => !target.session);
+  const extra = [];
+  for (const target of targets) if (choice.onExhausted[target.provider]) extra.push(...await substitutes(target, choice, { principal, env }));
+  return [...new Set([...targets, ...extra].map(({ provider, account }) => (account ? accountKey(provider, account) : provider)))];
+}
+
+/** A quién se espera y con qué se cambia: lo que dicen `next` y el rechazo de `delegation:add`. */
+const waitingWhy = (role, { provider, account, pause }) => `${role} va a ${where({ provider, account })}, que agotó su cupo${pause.until ? ` hasta ${pause.until}` : ""}: se espera a que vuelva, según agent_runtime.on_exhausted (nilo profile:set --on-exhausted lo cambia)`;
+
+/**
+ * El ejecutor de `role` delegado desde una sesión de `principal`: `{ provider,
+ * account, surface: "subagent" | "external-cli", why, ...(candidates, waiting) }`.
+ */
+export async function roleExecutor(root, { role, principal, initiative = null, now = Date.now(), env = process.env }) {
+  if (!DELEGATE_ROLE_IDS.includes(role)) return { provider: principal, surface: "subagent", why: `${role} corre en la sesión principal` };
+  const choice = await executorChoice(root, role);
+  const reason = choice.owned ? `ajuste del propietario (profile:set --role ${role} --executor ${choice.choice})`
+    : "decisión del propietario para cuidar el consumo de la cuenta principal";
+  const targets = await targetsOf(choice.entries, { principal, env });
+  const found = await walk(root, targets, choice, { principal, initiative, now, env });
+  const { candidates } = found;
+  const skipped = candidates.map((entry) => entry.why).join("; ");
+  if (found.chosen) {
+    const why = `${role} va a ${where(found.chosen)}${choice.choice === "other" ? ", la CLI que no es la principal" : ""}: ${reason}${!choice.simple && skipped ? `. Antes: ${skipped}` : ""}`;
+    return { ...found.chosen, surface: "external-cli", why: found.warning ? `${why}; ${found.warning.why}` : why,
+      ...(found.warning ? { warnings: [found.warning] } : {}) };
+  }
+  if (found.waiting) {
+    const { provider, account, pause } = found.waiting;
+    return { provider, account, surface: "external-cli", waiting: pause, candidates, why: waitingWhy(role, found.waiting) };
+  }
+  if (found.session && !candidates.length) return { provider: principal, surface: "subagent", why: `${role} corre en la sesión principal${choice.owned ? `: ${reason}` : ""}` };
+  return { provider: principal, surface: "subagent", candidates,
+    why: candidates.length ? `${role} va al subagente de la sesión principal porque ninguna otra CLI puede ejecutarlo ahora: ${skipped}`
+      : `${role} va al subagente de la sesión principal: no hay otra CLI` };
 }
 
 /**
  * El ejecutor de `role` cuando lo lanza Nilo y no la sesión (VF5, 1.7.0): un
- * subagente sólo lo arranca su sesión, así que corre como run de rol de la CLI
+ * subagente sólo lo arranca su sesión, así que corre como run de rol de la cuenta
  * que el propietario eligió para el rol; si eligió la principal, la del mismo
  * proveedor, con su cuenta y su modelo. Sin ninguna que pueda, `provider` es
  * null y `why` dice por qué: no cae a otra que el propietario no eligió.
  */
-export async function detachedExecutor(root, { role, principal, initiative = null, now = Date.now() }) {
-  const candidates = [];
-  for (const provider of await detachedProviders(root, { role, principal })) {
-    const agent = EXTERNAL_AGENTS[provider];
-    // Quien juzga commitea lo que aprueba, y un sandbox de la CLI protege .git.
-    const boxed = agent?.access.write.sandbox && (await roleConfinement(root)).restricted
-      ? { code: "confinement-restricted", why: `external.confinement restricted deja a ${agent.name} en su sandbox, que no puede commitear el veredicto` } : null;
-    const blocked = !agent ? { code: "unknown", why: `${provider} no tiene una CLI que corra roles` } : boxed ?? await unavailability(root, provider, { initiative, now });
-    if (!blocked || blocked.warning) {
-      return { provider, surface: "external-cli", why: `lo lanza Nilo al llegar la entrega, sin esperar a la sesión, como run de ${agent.name}${blocked?.warning ? `; ${blocked.warning.why}` : ""}`,
-        ...(blocked?.warning ? { warnings: [blocked.warning] } : {}) };
-    }
-    candidates.push({ provider, ...blocked });
+export async function detachedExecutor(root, { role, principal, initiative = null, now = Date.now(), env = process.env }) {
+  const choice = await executorChoice(root, role);
+  const { restricted } = await roleConfinement(root);
+  // Quien juzga commitea lo que aprueba, y un sandbox de la CLI protege .git.
+  const veto = ({ provider }) => (!EXTERNAL_AGENTS[provider] ? { code: "unknown", why: `${provider} no tiene una CLI que corra roles` }
+    : EXTERNAL_AGENTS[provider].access.write.sandbox && restricted
+      ? { code: "confinement-restricted", why: `external.confinement restricted deja a ${EXTERNAL_AGENTS[provider].name} en su sandbox, que no puede commitear el veredicto` } : null);
+  const found = await walk(root, await targetsOf(choice.entries, { principal, detached: true, env }), choice, { principal, initiative, now, env, veto });
+  if (found.chosen) {
+    return { ...found.chosen, surface: "external-cli", why: `lo lanza Nilo al llegar la entrega, sin esperar a la sesión, como run de ${where(found.chosen)}${found.warning ? `; ${found.warning.why}` : ""}`,
+      ...(found.warning ? { warnings: [found.warning] } : {}) };
   }
-  return { provider: null, surface: null, candidates, why: candidates.map((entry) => entry.why).join("; ") };
+  return { provider: null, surface: null, candidates: found.candidates, why: found.candidates.map((entry) => entry.why).join("; ") };
 }
 
-/** Observa las CLIs con que Nilo lanzaría `role`, si su observación caducó y la protección del proyecto deja lanzarlo. */
+/** Observa las cuentas con que Nilo lanzaría `role`, si su observación caducó y la protección del proyecto deja lanzarlo. */
 export async function observeDetached(root, { role, principal, env = process.env, observe = observeProvider }) {
   if ((await agentIntegrationStatus(root)).status !== "current") return [];
-  return refreshObservations(root, { providers: await detachedProviders(root, { role, principal }), env, observe });
+  return refreshObservations(root, { providers: await observable(await executorChoice(root, role), { principal, detached: true, env }), env, observe });
 }
 
 /**
- * Vuelve a observar las CLIs cuya observación caducó (E1, 22.5.0). Arranca
+ * Vuelve a observar las cuentas cuya observación caducó (E1, 22.5.0). Arranca
  * CLIs (hasta 20 s cada una): sólo desde un comando, nunca desde un hook. Con
- * `providers`, sólo esas (las que el rol puede usar, EJ1).
+ * `providers`, sólo esas (las que el rol puede usar, EJ1): `codex`, con la cuenta
+ * del proyecto, o `claude:trabajo`.
  */
 export async function refreshObservations(root, { principal = null, providers = null, now = Date.now(), env = process.env, observe = observeProvider } = {}) {
   const refreshed = [];
-  for (const provider of EXTERNAL_PROVIDERS.filter((entry) => entry !== principal && EXTERNAL_AGENTS[entry].roleRuns?.verified
-    && (providers === null || providers.includes(entry)))) {
-    const state = await readProviderState(root, provider);
+  for (const entry of providers ?? EXTERNAL_PROVIDERS.filter((provider) => provider !== principal)) {
+    const [provider, account] = entry.split(":");
+    if (!EXTERNAL_AGENTS[provider]?.roleRuns?.verified || !(await connected(provider, account, env))) continue;
+    const state = await readProviderState(root, provider, { account });
     if (fresh(state, now)) {
       if (EXTERNAL_AGENTS[provider].roleRuns.hookTrust && state.hooks_trust?.config) {
-        const trust = await observeHookTrust(root, provider, { env: (await providerEnvironment(root, provider, { env })).env });
+        const trust = await observeHookTrust(root, provider, { env: (await providerEnvironment(root, provider, { env, account })).env });
         if (trust.hooks !== "unknown" && trust.hooks !== state.hooks) {
-          await observe(root, provider, { env });
-          refreshed.push(provider);
+          await observe(root, provider, { env, account });
+          refreshed.push(entry);
         }
       }
       continue;
     }
-    await observe(root, provider, { env });
-    refreshed.push(provider);
+    await observe(root, provider, { env, account });
+    refreshed.push(entry);
   }
   return refreshed;
 }

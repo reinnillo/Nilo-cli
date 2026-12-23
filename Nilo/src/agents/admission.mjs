@@ -11,7 +11,7 @@ import { DEFAULT_CLAIM_TTL_SECONDS } from "#work/claims";
 import { readLiveClaims } from "#work/claim-liveness";
 import { listDelegations } from "#agents/delegation-store";
 import { listExternalRuns, STALE_AFTER_MS } from "#agents/external-runs";
-import { activePauses } from "#agents/external-providers";
+import { activePauses, providerAccount } from "#agents/external-providers";
 import { modelClass } from "#agents/model-catalog";
 import { PROVIDER_IDS } from "#agents/roles";
 import { UNATTENDED_ENV } from "#autonomy/machine";
@@ -32,8 +32,9 @@ import { budgetStatus, describeBudget } from "#runtime/usage-budget";
  *   modelo sin clase (`unknown`, L1) cuenta como pesado: sin saberlo, se cuida
  *   la cuenta. Los vivos son los `DISPATCHED` con su claim vigente y los
  *   `PREPARED` cuya preparación no venció;
- * - los runs externos vivos por proveedor, de rol (E2) y de capacidad, con
- *   latido reciente; una pausa del proveedor cierra su admisión hasta su vuelta;
+ * - los runs externos vivos de cada cuenta (MC6, 1.7.3; hasta 1.7.2, de cada
+ *   proveedor: dos cuentas compartían los huecos de una), de rol (E2) y de
+ *   capacidad, con latido reciente; una pausa del proveedor cierra su admisión hasta su vuelta;
  * - los procesos de CLI que Nilo arranca en la máquina, que no pasan de lo que
  *   ésta expone (`os.availableParallelism()`), con margen;
  * - en una sesión desatendida, el presupuesto de consumo del proveedor
@@ -137,7 +138,7 @@ export async function admissionCapacity(root, at = Date.now(), { parallelism = a
   const withRun = new Set(running.map((run) => run.role_run?.delegation_id).filter(Boolean));
   const preparedRoleRuns = (await listDelegations(root, { includeArchived: false })).filter((delegation) => delegation.executor?.surface === "external-cli" && preparationLive(delegation, at)
     && !withRun.has(delegation.delegation_id))
-    .map((delegation) => ({ run_id: `(preparada ${delegation.delegation_id})`, provider: delegation.executor.provider, role_run: { role: delegation.to_role }, work_item_id: delegation.work_item_id }));
+    .map((delegation) => ({ run_id: `(preparada ${delegation.delegation_id})`, provider: delegation.executor.provider, account: delegation.executor.account ?? null, role_run: { role: delegation.to_role }, work_item_id: delegation.work_item_id }));
   const runs = [...running, ...preparedRoleRuns];
   const pauses = await activePauses(root, { now: at });
   const bucketsOf = (map, key) => Object.fromEntries([...map.entries()].map(([provider, live]) => {
@@ -147,9 +148,11 @@ export async function admissionCapacity(root, at = Date.now(), { parallelism = a
   }));
   const heavy = bucketsOf(heavyLive, "heavy");
   const subagents = bucketsOf(allLive, "subagents");
+  // Un run sin cuenta apuntada es de la que usa el proyecto.
+  const own = Object.fromEntries(await Promise.all(PROVIDER_IDS.map(async (provider) => [provider, await providerAccount(root, provider)])));
   const external = Object.fromEntries([...new Set([...PROVIDER_IDS, ...runs.map((run) => run.provider)])].map((provider) => {
     const limit = limits.of(provider, "external_runs");
-    const live = runs.filter((run) => run.provider === provider).map((run) => ({ run_id: run.run_id, account: run.account ?? null, role: run.role_run?.role ?? null, unit: run.work_item_id ?? null }));
+    const live = runs.filter((run) => run.provider === provider).map((run) => ({ run_id: run.run_id, account: run.account ?? own[provider] ?? null, role: run.role_run?.role ?? null, unit: run.work_item_id ?? null }));
     return [provider, { limit, live, free: limit === 0 ? Infinity : Math.max(0, limit - live.length), pauses: pauses.filter((pause) => pause.provider === provider) }];
   }));
   const local = { limit: localProcessLimit(parallelism), live: runs.length };
@@ -178,9 +181,9 @@ export function describeLive(verdict) {
  * vivo no suma otro; `reserved` descuenta lo que quien pregunta ya propone en
  * el mismo paso: un número, o `{ subagents, heavy, external }` por tope. Un
  * rechazo dice por qué y qué tope lo llenó (`cap`); una espera por pausa,
- * hasta cuándo.
+ * hasta cuándo. `waiting` es la pausa que el reparto decidió esperar (MC6).
  */
-export function admission(capacity, { kind = "subagent", provider, model = null, account = null, agentId = null, reserved = 0 }) {
+export function admission(capacity, { kind = "subagent", provider, model = null, account = null, agentId = null, reserved = 0, waiting = null }) {
   const fallback = capacity.fallback ? { fallback: capacity.fallback } : {};
   const budget = capacity.budget?.[provider];
   const alreadyLive = agentId && (capacity.subagents?.[provider]?.live ?? []).some((entry) => entry.agent_id === agentId);
@@ -189,12 +192,14 @@ export function admission(capacity, { kind = "subagent", provider, model = null,
   }
   if (kind === "external-run") {
     const bucket = capacity.external[provider] ?? { limit: DEFAULT_LIMITS.external_runs, live: [], free: DEFAULT_LIMITS.external_runs, pauses: [] };
-    const base = { kind, heavy: false, limit: bucket.limit, live: bucket.live, ...fallback };
-    const pause = bucket.pauses.find((entry) => !account || entry.account === account) ?? null;
-    if (pause) return { ...base, admitted: false, free: 0, pause, until: pause.until ?? null, why: `${provider} (${pause.account}) está en pausa por ${pause.reason}${pause.until ? ` hasta ${pause.until}` : ""}` };
+    const live = account ? bucket.live.filter((entry) => entry.account === account) : bucket.live;
+    const base = { kind, heavy: false, provider, account, limit: bucket.limit, live, ...fallback };
+    const pause = waiting ?? bucket.pauses.find((entry) => !account || entry.account === account) ?? null;
+    if (pause) return { ...base, admitted: false, free: 0, pause, until: pause.until ?? null, why: `${provider} (${pause.account ?? account}) está en pausa por ${pause.reason}${pause.until ? ` hasta ${pause.until}` : ""}` };
     const reservedRuns = typeof reserved === "number" ? reserved : reserved.external ?? 0;
-    const free = Math.max(0, bucket.free - reservedRuns);
-    if (free <= 0) return { ...base, admitted: false, free, why: `hay ${bucket.live.length} runs de ${provider} vivos y el límite es ${bucket.limit} (agent_runtime.limits.${provider}.external_runs): ${describeLive(base)}` };
+    const ownReserved = typeof reserved === "number" || !reserved.accounts ? reservedRuns : reserved.accounts[`${provider}:${account}`] ?? 0;
+    const free = bucket.limit === 0 ? Infinity : Math.max(0, bucket.limit - live.length - ownReserved);
+    if (free <= 0) return { ...base, admitted: false, free, why: `hay ${live.length} runs de ${provider} vivos y el límite es ${bucket.limit}${account ? ` por cuenta, en ${account}` : ""} (agent_runtime.limits.${provider}.external_runs): ${describeLive(base)}` };
     if (capacity.local.live + reservedRuns >= capacity.local.limit) {
       return { ...base, admitted: false, free: 0, why: `la máquina ya corre ${capacity.local.live} procesos de CLI de Nilo y deja ${capacity.local.limit} (la mitad de sus núcleos)` };
     }

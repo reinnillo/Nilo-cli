@@ -465,10 +465,11 @@ export async function observeSession(provider, { env = process.env, timeoutMs = 
  * detección con proyecto, para que `next`, que no arranca CLIs, lea lo último
  * que se observó venga de `external:run`, `external:list` o la planificación.
  * Se observa con la cuenta del proyecto, que es con la que se lanzará (MC2,
- * 1.7.3): su sesión y, en Codex, su configuración son las de su carpeta.
+ * 1.7.3), o con `account` si el reparto pide otra (MC6): su sesión y, en Codex,
+ * su configuración son las de su carpeta.
  */
-export async function observeProvider(root, provider, { env: callerEnv = process.env, host = SYSTEM_HOST } = {}) {
-  const { env, account } = await providerEnvironment(root, provider, { env: callerEnv });
+export async function observeProvider(root, provider, { env: callerEnv = process.env, host = SYSTEM_HOST, account: wanted } = {}) {
+  const { env, account } = await providerEnvironment(root, provider, { env: callerEnv, account: wanted });
   const observed = await detectExternalAgent(provider, { env, host, root });
   // La sesión de la cuenta, sólo de una CLI instalada (E1, 22.5.0): con ella decide el ejecutor de un rol.
   const loggedIn = observed.installed ? await observeSession(provider, { env }) : null;
@@ -972,7 +973,10 @@ const ROLE_RUN_MINUTES = 120;
 export async function startRoleRun(root, delegation, { provider, roleProfile, env = process.env, supervise = detachSupervisor } = {}) {
   const agent = externalAgent(provider);
   if (!agent.roleRuns?.verified) throw new Error(`ROLE-RUN-UNSUPPORTED: ${agent.name} no ejecuta roles: ${agent.roleRuns?.why ?? "su invocación de rol no está contrastada"}`);
+  // La cuenta que eligió el reparto (MC6, 1.7.3). La conversación cortada es de su cuenta: otra no la puede reanudar.
+  const account = delegation.executor?.account ?? await providerAccount(root, provider, { env });
   const previous = (await listExternalRuns(root)).filter((run) => run.role_run?.delegation_id === delegation.delegation_id && run.provider === provider
+    && (run.account ?? account) === account
     && run.status === "INTERRUPTED" && run.provider_session).at(-1) ?? null;
   const runId = newExternalRunId();
   const runDirectory = externalRunDirectory(root, runId);
@@ -989,7 +993,7 @@ export async function startRoleRun(root, delegation, { provider, roleProfile, en
   if (unsafe !== undefined) throw new Error(`EXTERNAL-ARGUMENT-UNSAFE: ${JSON.stringify(unsafe)} no puede ir en la línea de comandos de ${agent.command}`);
   const now = new Date().toISOString();
   const record = { schema_version: "1.0.0", run_id: runId, session_id: delegation.session_id, initiative_id: delegation.initiative_id ?? null,
-    ...(delegation.work_item_id ? { work_item_id: delegation.work_item_id } : {}), provider, account: await providerAccount(root, provider, { env }),
+    ...(delegation.work_item_id ? { work_item_id: delegation.work_item_id } : {}), provider, account,
     verified_with: agent.roleRuns.verified, access: "role", ...confinement,
     role_run: { delegation_id: delegation.delegation_id, role: delegation.to_role, agent_id: delegation.agent_id },
     profile: { name: roleProfile.profile, model: launch.model, effort: launch.effort, applied: launch.applied },

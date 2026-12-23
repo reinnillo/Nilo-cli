@@ -1270,7 +1270,7 @@ export async function runCli(args) {
     const { agentIntegrationStatus, syncAgentIntegration } = await import("#agents/hooks");
     const { setModelProfile } = await import("#agents/model-profile");
     const configured = await setModelProfile({ project: options.project, profile: options.modelProfile, role: options.role, model: options.model, effort: options.effort, clear: Boolean(options.clear),
-      executor: options.executor, launchMemory: options.launchMemory, provider: options.provider, family: options.family });
+      executor: options.executor, launchMemory: options.launchMemory, provider: options.provider, family: options.family, onExhausted: options.onExhausted });
     // Cambiar el perfil regenera lo que lo aplica (P2, 22.5.0): los perfiles nativos generados y la sesión, si la integración está.
     const root = await resolveProject(options.project);
     const installed = (await agentIntegrationStatus(root)).status !== "missing";

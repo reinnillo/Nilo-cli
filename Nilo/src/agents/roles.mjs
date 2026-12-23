@@ -147,6 +147,31 @@ export const PROVIDER_IDS = Object.freeze(["claude", "codex"]);
  * corre como subagente si es el de la sesión y como run de rol si no.
  */
 export const ROLE_EXECUTOR_CHOICES = Object.freeze(["principal", "other", ...PROVIDER_IDS]);
+const EXECUTOR_ACCOUNT = /^([a-z]+):([A-Za-z0-9._-]+)$/;
+/**
+ * Lo que dice un ejecutor (MC6, 1.7.3), en orden de preferencia: `principal`,
+ * `other`, un proveedor o una cuenta concreta (`claude:trabajo`), sola o en una
+ * lista separada por comas. Cada uno es `{ choice }` o `{ provider, account }`,
+ * con `account` null si vale la del proyecto. Null si algo no es un ejecutor.
+ */
+export function parseExecutor(value) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  const parsed = value.split(",").map((entry) => entry.trim()).map((entry) => {
+    if (PROVIDER_IDS.includes(entry)) return { provider: entry, account: null };
+    if (ROLE_EXECUTOR_CHOICES.includes(entry)) return { choice: entry };
+    const [, provider, account] = EXECUTOR_ACCOUNT.exec(entry) ?? [];
+    return PROVIDER_IDS.includes(provider) ? { provider, account } : null;
+  });
+  return parsed.includes(null) ? null : parsed;
+}
+
+/**
+ * Qué se hace al agotarse la cuenta elegida, por proveedor (MC6, 1.7.3):
+ * esperarla, seguir con otro proveedor o, sólo en Claude, con otra cuenta suya.
+ * OpenAI prohíbe eludir sus límites de uso, así que en Codex no se ofrece.
+ */
+export const ON_EXHAUSTED = Object.freeze({ claude: ["wait", "other-provider", "any-account"], codex: ["wait", "other-provider"] });
+
 /** El ejecutor de un rol sin ajuste del propietario: el reparto de E1. */
 export const defaultRoleExecutor = (role) => (ROLE_EXECUTOR_ROLES.includes(role) ? "other" : "principal");
 

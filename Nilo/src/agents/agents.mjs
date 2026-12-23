@@ -475,7 +475,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   const risk = highestRisk(delegated.map((entry) => entry.risk));
   // Quién lo ejecuta (E1, 22.5.0): la otra CLI para developer y explorer si puede; si no, el subagente, con el motivo.
   const who = { role, principal: session.provider, initiative: unitInitiative ?? scope ?? null };
-  const executor = detached ? await detachedExecutor(root, who) : await roleExecutor(root, who);
+  const executor = detached ? await detachedExecutor(root, { ...who, env }) : await roleExecutor(root, { ...who, env });
   if (!executor.provider) throw new Error(`DELEGATION-NOT-DETACHABLE: ${executor.why}`);
   const external = executor.surface === "external-cli";
   if (external && model !== undefined) throw new Error("DELEGATION-MODEL-UNSUPPORTED: el modelo de un rol en la otra CLI es el de su perfil");
@@ -533,7 +533,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     launch_prompt: launchPrompt,
     memory_delivery: memory.delivery,
     launch,
-    executor: { provider: executor.provider, surface: executor.surface, why: executor.why },
+    executor: { provider: executor.provider, ...(executor.account ? { account: executor.account } : {}), surface: executor.surface, why: executor.why },
     ...(executor.warnings?.length ? { warnings: executor.warnings } : {}),
     ...(routing ? { routing } : {}),
     status: "PREPARED",
@@ -554,9 +554,10 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     // candado (N2, 22.4.1): dos delegaciones a la vez no pasan las dos. Volver a delegar a uno vivo no suma otro.
     // La admisión única (C1, 22.5.0): un subagente pesado contra su límite por proveedor; un run de rol contra el de runs externos, su pausa y la máquina.
     const timingScope = { unit: delegation.work_item_id, block: delegation.block ?? null, initiative: delegation.initiative_id };
-    const verdict = external ? await admitDelegation(root, { kind: "external-run", provider: executor.provider, agentId, unattended: detached, ...timingScope })
+    const verdict = external ? await admitDelegation(root, { kind: "external-run", provider: executor.provider, account: executor.account, waiting: executor.waiting, agentId, unattended: detached, ...timingScope })
       : await admitDelegation(root, { provider: session.provider, model: effective.model, agentId, ...timingScope });
     if (!verdict.admitted) {
+      if (verdict.pause) throw new Error(`DELEGATION-ADMISSION: ${verdict.why}. ${executor.why}`);
       throw new Error(external && verdict.cap !== "budget" ? `DELEGATION-ADMISSION: ${verdict.why}. Delega cuando uno termine`
         : verdict.cap === "budget" ? `DELEGATION-BUDGET: ${verdict.why}. No se lanza otro agente desatendido hasta entonces`
         : verdict.cap === "subagents"

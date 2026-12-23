@@ -99,8 +99,8 @@ export async function providerAccount(root, provider, { env = process.env } = {}
 }
 
 /** La cuenta de un proveedor en este proyecto con el entorno que la abre: lo que necesita quien vaya a arrancar su CLI. */
-export async function providerEnvironment(root, provider, { env = process.env } = {}) {
-  return accountEnvironment(provider, await providerAccount(root, provider, { env }), env);
+export async function providerEnvironment(root, provider, { env = process.env, account } = {}) {
+  return accountEnvironment(provider, account ?? await providerAccount(root, provider, { env }), env);
 }
 
 const accountOf = async (root, provider, account) => account ?? await providerAccount(root, provider);

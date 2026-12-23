@@ -163,8 +163,17 @@
             "properties": {
               "model": { "type": "string" },
               "effort": { "enum": ["low", "medium", "high", "xhigh", "max"] },
-              "executor": { "enum": ["principal", "other", "claude", "codex"], "description": "Quién ejecuta el rol (EJ1, 1.6.0): principal, el subagente de la sesión; other, la CLI que no es la principal; o un proveedor. Sin él: other para developer y explorer, principal para el resto. No vale para orchestrator." }
+              "executor": { "type": "string", "pattern": "^ *(principal|other|(claude|codex)(:[A-Za-z0-9._-]+)?)( *, *(principal|other|(claude|codex)(:[A-Za-z0-9._-]+)?))* *$", "description": "Quién ejecuta el rol (EJ1, 1.6.0): principal, el subagente de la sesión; other, la CLI que no es la principal; un proveedor; una cuenta concreta, claude:trabajo (MC6, 1.7.3); o una lista por orden de preferencia separada por comas, de la que se usa la primera que pueda. Sin él: other para developer y explorer, principal para el resto. No vale para orchestrator." }
             }
+          }
+        },
+        "on_exhausted": {
+          "type": "object",
+          "description": "Qué hacer al agotarse la cuenta elegida para un rol, por proveedor (MC6, 1.7.3): wait, esperarla (por defecto con una cuenta concreta o una lista); other-provider, seguir con otro proveedor; any-account, seguir con otra cuenta tuya, sólo en Claude. nilo profile:set --on-exhausted.",
+          "additionalProperties": false,
+          "properties": {
+            "claude": { "enum": ["wait", "other-provider", "any-account"] },
+            "codex": { "enum": ["wait", "other-provider"] }
           }
         },
         "models": {

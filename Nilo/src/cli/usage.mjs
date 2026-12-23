@@ -727,13 +727,15 @@ Uso:
     propietario o la bajada por riesgo. En Codex la gama se resuelve con el catálogo de su CLI (resolved_from);
     model_notices avisa si se retira, falta o cambió de nombre, y new_families, si hay una nueva. Los subagentes
     de Codex heredan el modelo de la sesion.
-  nilo profile:set [--profile economico|equilibrado|maxima-calidad] [--role ROL [--model M] [--effort E] [--executor principal|other|claude|codex] [--clear]] [--provider claude|codex --family GAMA [--model M] [--clear]] [--launch-memory full|compact] [--project PATH]
+  nilo profile:set [--profile economico|equilibrado|maxima-calidad] [--role ROL [--model M] [--effort E] [--executor principal|other|claude|codex|PROVEEDOR:CUENTA|LISTA] [--clear]] [--provider claude|codex --family GAMA [--model M] [--clear]] [--on-exhausted wait|other-provider|any-account [--provider claude|codex]] [--launch-memory full|compact] [--project PATH]
     Cambia el perfil o el ajuste de un rol (que gana al perfil y sobrevive a un cambio de perfil; --clear lo quita).
     --executor dice quién ejecuta el rol: principal (el subagente de la sesión), other (la CLI que no es la principal)
     o un proveedor (su subagente si es el de la sesión; si no, un run de rol en esa CLI). Sin él: other para developer
     y explorer, principal para el resto. Si ese ejecutor no puede correr, el rol va al subagente con el motivo.
     --family asigna una gama de modelos a otra o a un modelo concreto (--model) si el proveedor le cambió el nombre, o declara una
     nueva; --clear la devuelve a la suya. Un modelo es una gama (opus, sol) o, en Codex, uno concreto (gpt-6.2-sol).
+    --executor acepta también una cuenta (claude:trabajo) y una lista por orden de preferencia separada por comas (claude:trabajo,codex,principal): se usa la primera que pueda.
+    --on-exhausted wait|other-provider|any-account dice qué hacer al agotarse la cuenta elegida, con --provider en uno solo: esperar a que vuelva (por defecto), seguir con otro proveedor o, sólo en Claude, con otra cuenta tuya.
     --launch-memory fija la memoria del encargo de cada rol: compact (por defecto; ver delegation:add) o full (la vista entera).
     Valida contra los modelos y esfuerzos que admite cada proveedor antes de escribir.
     Regenera .Nilo/ROLES.md con el perfil, los ajustes y las bajadas por riesgo, igual que init y upgrade.
