@@ -147,6 +147,16 @@ export async function liveLeases(root, { now = new Date() } = {}) {
   return Object.fromEntries(Object.entries(await readLeases(root)).filter(([, lease]) => alive(lease, now)));
 }
 
+/**
+ * La initiative que trabajaba una sesión que se acaba de cortar (MC7, 1.7.3), o
+ * null. Vale aunque su lease haya vencido, porque un turno puede durar más que él
+ * sin renovarlo, pero no si la sesión lo soltó.
+ */
+export async function heldInitiative(root, sessionId) {
+  return Object.entries(await readLeases(root)).filter(([, lease]) => lease.holder === sessionId && !lease.released)
+    .sort(([, left], [, right]) => Date.parse(right.renewed_at) - Date.parse(left.renewed_at))[0]?.[0] ?? null;
+}
+
 /** Las initiatives que trabaja otra sesión viva que no es `sessionId`: las que `next` le deja fuera. */
 export async function initiativesHeldByOthers(root, sessionId, { now = new Date() } = {}) {
   return Object.fromEntries(Object.entries(await liveLeases(root, { now })).filter(([, lease]) => lease.holder !== sessionId));

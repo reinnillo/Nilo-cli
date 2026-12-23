@@ -112,6 +112,15 @@ Uso:
     esto o autonomy:off. Se niega en una sesion desatendida y sin una desatendida viva.
   nilo autonomy:off [--project PATH]
     Apaga la autonomia del proyecto; la sesion en curso termina en el siguiente latido. Solo lo hace el propietario.
+  nilo resume:on [--project PATH]
+    Al agotarse el cupo de una conversacion tuya que trabaja una initiative, Nilo espera a la hora en que vuelve y
+    sigue esa misma conversacion, solo con esa initiative, en su rama y sin publicar, desplegar ni borrar nada. Si
+    vuelves antes no hace nada, y sobrevive a un reinicio. Apagado por defecto. Se niega en una sesion desatendida.
+  nilo resume:off [--project PATH]
+    Lo apaga, anula lo que estuviera esperando y detiene lo que se hubiera reanudado. Las citas y su hora se ven en
+    autonomy:status. Se niega en una sesion desatendida.
+  nilo resume:run
+    Uso interno: lo corre el temporizador del sistema a la hora en que vuelve el cupo.
   nilo initiative:priority --initiative ID --priority N|none [--project PATH]
     La prioridad de una initiative, la fija el propietario: del 1 (lo primero) al 9, o none para quitarla. Una
     initiative sin prioridad va detras de las que la tienen; a igual prioridad, por id. next trabaja en ese orden y

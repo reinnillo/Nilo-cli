@@ -96,6 +96,19 @@ nada ejecutable, la inspección diaria (abajo). Cada tick queda registrado con s
 - Quien tiene una initiative la suelta al cerrar su sesión (SessionEnd, en Claude y en Codex): el siguiente tick no
   espera a que caduque. Los 30 minutos del lease quedan para la sesión que muere sin cerrarse.
 
+## Seguir cuando vuelve el cupo
+
+Sin instalar la autonomía, el propietario puede pedir que lo que se corte por el cupo siga solo (1.7.3):
+
+- `nilo resume:on` lo enciende en un proyecto y `nilo resume:off` lo apaga; viene apagado. Es decisión del
+  propietario: ofréceselo cuando una sesión suya se corte, y no lo enciendas sin su sí.
+- Al cortarse una conversación que trabaja una initiative, queda una cita a la hora que dio el proveedor. A esa hora,
+  o al encender el equipo si estaba apagado, Nilo reanuda esa misma conversación, sólo con esa initiative y con los
+  límites de una sesión desatendida.
+- No reanuda si el propietario ya volvió a esa conversación, si otra sesión trabaja la initiative, si no queda trabajo
+  abierto o si lo apagó. Si el cupo se vuelve a agotar, deja otra cita, hasta cinco seguidas.
+- La sesión siguiente y `nilo autonomy:status` dicen qué se reanudará y a qué hora.
+
 ## La inspección diaria
 
 La inspección es un vigilante aparte del trabajo de initiatives: una vez al día revisa el proyecto (bugs, errores

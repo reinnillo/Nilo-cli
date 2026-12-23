@@ -179,7 +179,14 @@ export async function openOrchestratorSession({ project = ".", provider, session
   const root = await resolveProject(project);
   assertString(sessionId, "session-id");
   const existing = await readJson(join(agentPaths(root).sessions, `${sessionId}.json`)).catch(() => null);
-  if (existing) return { ...existing, reused: true };
+  if (existing) {
+    // Una conversación del propietario puede seguir sola y volver a él (MC7, 1.7.3): quién la lleva es de cada apertura.
+    if ((existing.unattended ?? null) === (unattended ?? null)) return { ...existing, reused: true };
+    const { unattended: _previous, ...session } = existing;
+    const updated = { ...session, ...(unattended ? { unattended, purpose: "work" } : {}) };
+    await writeJsonAtomic(join(agentPaths(root).sessions, `${sessionId}.json`), updated);
+    return { ...updated, reused: true };
+  }
   // Una sesión atendida nueva empieza sin propósito (SES1, 1.4.0): lo fija session:purpose.
   return startAgentSession({ project: root, provider, sessionId, unattended, purpose: unattended ? "work" : null });
 }

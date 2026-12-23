@@ -26,6 +26,9 @@ const LAUNCHD_LABEL = "dev.nilo.wake";
 export const PROBE_NAME = `${TIMER_NAME}-probe`;
 const WINDOWS_PROBE = "Nilo\\wake-probe";
 const LAUNCHD_PROBE = "dev.nilo.wake-probe";
+const RESUME_NAME = "nilo-resume";
+const WINDOWS_RESUME = "Nilo\\resume";
+const LAUNCHD_RESUME = "dev.nilo.resume";
 const GENERATED = "# Generado por nilo autonomy:install. No editar: se reescribe al reinstalar.";
 
 export const NILO_CLI = fileURLToPath(new URL("../../bin/nilo.mjs", import.meta.url));
@@ -96,11 +99,58 @@ export function autonomyTimer({ platform = process.platform, home = homedir(), n
   throw new Error(`AUTONOMY-PLATFORM-UNSUPPORTED: no hay timer de Nilo para ${platform} (systemd en Linux, launchd en macOS, Programador de tareas en Windows)`);
 }
 
+/**
+ * El temporizador de una sola cita (MC7, 1.7.3): corre `nilo resume:run` a la
+ * hora `at` y, si el equipo estaba apagado, al encenderlo. Tiene la misma forma
+ * que `autonomyTimer`, y poner otra hora reescribe el mismo.
+ *
+ * En macOS launchd termina un trabajo al volver a cargarlo, y esto se reprograma
+ * desde dentro: ahí el agente mira cada cuarto de hora, sin modelo, si hay algo
+ * vencido. En Windows la tarea va en XML: `schtasks` no sabe de otra forma
+ * recuperar una hora perdida, y su `/SD` depende del idioma del sistema.
+ */
+export function resumeTimer({ platform = process.platform, home = homedir(), niloHome, path = null, node = process.execPath, cli = NILO_CLI, at } = {}) {
+  if (platform === "linux") {
+    const directory = join(home, ".config", "systemd", "user");
+    const when = `${at.toISOString().slice(0, 19).replace("T", " ")} UTC`;
+    return { kind: "systemd", files: [
+      { path: join(directory, `${RESUME_NAME}.service`), content: [GENERATED, "[Unit]", "Description=Nilo sigue una conversación al volver su cupo", "", "[Service]", "Type=oneshot",
+        `Environment=${systemdQuote(`NILO_HOME=${niloHome}`)}`, ...(path ? [`Environment=${systemdQuote(`PATH=${path}`)}`] : []),
+        `ExecStart=${[node, cli].map(systemdQuote).join(" ")} resume:run`, ""].join("\n") },
+      { path: join(directory, `${RESUME_NAME}.timer`), content: [GENERATED, "[Unit]", "Description=La hora en que vuelve el cupo", "", "[Timer]", `OnCalendar=${when}`, "Persistent=true",
+        `Unit=${RESUME_NAME}.service`, "", "[Install]", "WantedBy=timers.target", ""].join("\n") }],
+      // `restart` y no `enable --now`: uno que ya está activo no relee su hora.
+      enable: [["systemctl", ["--user", "daemon-reload"]], ["systemctl", ["--user", "enable", `${RESUME_NAME}.timer`]], ["systemctl", ["--user", "restart", `${RESUME_NAME}.timer`]]],
+      disable: [["systemctl", ["--user", "disable", "--now", `${RESUME_NAME}.timer`]]], after_remove: [["systemctl", ["--user", "daemon-reload"]]] };
+  }
+  if (platform === "darwin") {
+    const file = { path: join(home, "Library", "LaunchAgents", `${LAUNCHD_RESUME}.plist`), keep: true, content: ['<?xml version="1.0" encoding="UTF-8"?>',
+      '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">', `<!-- ${GENERATED.slice(2)} -->`, '<plist version="1.0">', "<dict>",
+      `  <key>Label</key><string>${LAUNCHD_RESUME}</string>`, "  <key>ProgramArguments</key>", "  <array>", ...[node, cli, "resume:run"].map((value) => `    <string>${xml(value)}</string>`), "  </array>",
+      "  <key>EnvironmentVariables</key>", "  <dict>", `    <key>NILO_HOME</key><string>${xml(niloHome)}</string>`, ...(path ? [`    <key>PATH</key><string>${xml(path)}</string>`] : []), "  </dict>",
+      "  <key>StartInterval</key><integer>900</integer>", "  <key>RunAtLoad</key><false/>", "</dict>", "</plist>", ""].join("\n") };
+    return { kind: "launchd", files: [file], enable: [["launchctl", ["load", "-w", file.path]]], disable: [["launchctl", ["unload", "-w", file.path]]], after_remove: [] };
+  }
+  if (platform === "win32") {
+    const file = { path: join(niloHome, "resume-task.xml"), encoding: "utf16le", content: `\ufeff${['<?xml version="1.0" encoding="UTF-16"?>',
+      '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">', "  <RegistrationInfo><Description>Nilo sigue una conversación al volver su cupo</Description></RegistrationInfo>",
+      `  <Triggers><TimeTrigger><StartBoundary>${at.toISOString().slice(0, 19)}Z</StartBoundary><Enabled>true</Enabled></TimeTrigger></Triggers>`,
+      "  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
+      "    <StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT15M</ExecutionTimeLimit></Settings>",
+      `  <Actions><Exec><Command>${xml(node)}</Command><Arguments>${xml(`"${cli}" resume:run`)}</Arguments></Exec></Actions>`, "</Task>", ""].join("\r\n")}` };
+    return { kind: "schtasks", files: [file], enable: [["schtasks", ["/Create", "/TN", WINDOWS_RESUME, "/XML", file.path, "/F"]]],
+      disable: [["schtasks", ["/Delete", "/TN", WINDOWS_RESUME, "/F"]]], after_remove: [] };
+  }
+  throw new Error(`AUTONOMY-PLATFORM-UNSUPPORTED: no hay temporizador de Nilo para ${platform} (systemd en Linux, launchd en macOS, Programador de tareas en Windows)`);
+}
+
 /** Escribe el timer y lo activa. Reinstalar reescribe los mismos ficheros y la misma tarea: no duplica. */
 export async function installTimer(timer, { run = systemRun } = {}) {
+  // El que se reprograma desde dentro de su propio trabajo se deja como está si ya existe (macOS, MC7).
+  if (timer.files.some((file) => file.keep) && (await Promise.all(timer.files.map((file) => exists(file.path)))).every(Boolean)) return [];
   for (const file of timer.files) {
     await mkdir(dirname(file.path), { recursive: true });
-    await writeFile(file.path, file.content, "utf8");
+    await writeFile(file.path, file.content, file.encoding ?? "utf8");
   }
   const commands = [];
   for (const [command, args] of timer.enable) {

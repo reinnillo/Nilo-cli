@@ -33,6 +33,8 @@ const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "owner:show", 
   "hub:init", "hub:join", "hub:sync", "hub:show", "hub:report",
   // Las cuentas son de la máquina (MC4, 1.7.3).
   "account:connect", "account:use", "account:list", "account:remove",
+  // Lo corre el temporizador del sistema, sin proyecto (MC7, 1.7.3).
+  "resume:run",
   // Corre como validación en el árbol aislado de un bloque, que no es una instalación (E1, 22.8.0).
   "structure:check"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
@@ -408,6 +410,15 @@ export async function runCli(args) {
   if (command === "autonomy:inspect:on" || command === "autonomy:inspect:off") {
     const { setInspection } = await import("#autonomy/autonomy");
     printJson(await setInspection({ project: options.project, enabled: command === "autonomy:inspect:on" })); return;
+  }
+  if (command === "resume:on" || command === "resume:off") {
+    const { setResume } = await import("#autonomy/resume-store");
+    printJson(await setResume({ project: options.project, enabled: command === "resume:on" })); return;
+  }
+  if (command === "resume:run") {
+    const { runResume } = await import("#autonomy/resume");
+    const { launchUnattended } = await import("#autonomy/unattended");
+    printJson(await runResume({ launch: launchUnattended })); return;
   }
   if (command === "autonomy:status") {
     const { autonomyStatus } = await import("#autonomy/autonomy");

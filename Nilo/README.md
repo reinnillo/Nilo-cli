@@ -80,6 +80,9 @@ Your session can also send agents to your other accounts:
 `nilo profile:set --role developer --executor claude:work,codex` tells it who writes the code, in order of preference.
 If the chosen account runs out, Nilo waits for it unless you say otherwise with `--on-exhausted`.
 
+With a single account, `nilo resume:on` makes Nilo wait until your quota is back and continue the same conversation by
+itself, without publishing or deleting anything. `nilo resume:off` turns it off.
+
 ## Requirements
 
 - **Node.js 20.19.0 or later** and npm.

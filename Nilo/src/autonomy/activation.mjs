@@ -7,9 +7,13 @@ import { readUnattended } from "#autonomy/unattended-store";
 import { INSPECTION_INITIATIVE } from "#knowledge/inspection-runs";
 import { INSPECT_MOTIVE } from "#autonomy/inspection-schedule";
 import { unitLocations } from "#work/unit-storage";
+import { resumeEnabled } from "#autonomy/resume-store";
 import { isOpenStatus } from "#work/unit-states";
 import { declaredBudget } from "#runtime/usage-budget";
 import { parseAccount } from "#autonomy/machine";
+
+/** El motivo de la sesión que sigue una conversación cortada por el cupo (MC7, 1.7.3). */
+export const QUOTA_MOTIVE = "quota-reset";
 
 async function registry(env) {
   const path = machinePaths(env).autonomy;
@@ -43,7 +47,8 @@ export async function projectAutonomy(root, { env = process.env } = {}) {
  * trabajo, la lista que autorizó el propietario mientras la autonomía siga
  * encendida (AU1); la de inspección, sólo su pasada (`inspeccion-proyecto`)
  * mientras la inspección del proyecto siga encendida, con la autonomía
- * encendida o no (AU2, 1.3.0). Una sola respuesta: la leen `next`, el Stop de
+ * encendida o no (AU2, 1.3.0); la que sigue una conversación cortada por el cupo,
+ * sólo la initiative que se cortó mientras `resume:on` siga puesto (MC7, 1.7.3). Una sola respuesta: la leen `next`, el Stop de
  * la sesión y su supervisor. Sin sesión desatendida, null.
  */
 export async function unattendedAuthority(root, { env = process.env, session = null } = {}) {
@@ -54,6 +59,10 @@ export async function unattendedAuthority(root, { env = process.env, session = n
     const inspection = await projectInspection(root, env);
     return { motive: INSPECT_MOTIVE, active: inspection.enabled, scope: [INSPECTION_INITIATIVE],
       why: inspection.enabled ? "inspección encendida" : "el propietario apagó la inspección de este proyecto" };
+  }
+  if (record?.motive === QUOTA_MOTIVE) {
+    const enabled = await resumeEnabled(root, env);
+    return { motive: QUOTA_MOTIVE, active: enabled, scope: [record.step.initiative], why: enabled ? "el propietario pidió seguir al volver el cupo" : "el propietario apagó la reanudación en este proyecto" };
   }
   const autonomy = await projectAutonomy(root, { env });
   return { motive: "work", active: autonomy.active, scope: autonomy.active ? autonomy.initiatives : [], why: autonomy.why };

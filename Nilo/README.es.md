@@ -79,6 +79,9 @@ Tu sesión también puede mandar agentes a tus otras cuentas:
 `nilo profile:set --role developer --executor claude:trabajo,codex` dice quién escribe el código, por orden de
 preferencia. Si la elegida se agota, Nilo la espera, salvo que digas otra cosa con `--on-exhausted`.
 
+Con una sola cuenta, `nilo resume:on` hace que Nilo espere a que vuelva tu cupo y continúe solo esa misma conversación,
+sin publicar ni borrar nada. `nilo resume:off` lo apaga.
+
 ## Lo que necesitas
 
 - **Node.js 20.19.0 o posterior** y npm (el instalador de Windows te guía para conseguirlo).

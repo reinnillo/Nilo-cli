@@ -3,6 +3,7 @@ import { MACHINE_DEFAULTS, MACHINE_TYPES, accountEnvironmentPath, assertAttended
 import { systemRun } from "#core/system";
 import { autonomyTimer, ensureLinger, installTimer, lingerState, timerInstalled, uninstallTimer } from "#autonomy/timer";
 import { activateAutonomy, projectAutonomy } from "#autonomy/activation";
+import { readResume } from "#autonomy/resume-store";
 import { observeMachineType } from "#autonomy/probe";
 import { exists } from "#core/paths";
 import { resolveExecutable } from "#core/system";
@@ -106,9 +107,13 @@ export async function uninstallAutonomy({ project = ".", env = process.env, plat
 export async function autonomyStatus({ env = process.env, platform = process.platform, home, run = systemRun, now = new Date() } = {}) {
   const machine = await readMachine(env);
   const switched = await wakeSwitch(env);
+  // Lo que sigue solo al volver el cupo (MC7, 1.7.3): no depende de tener instalada la autonomía.
+  const store = await readResume(env);
+  const resume = store.projects.length || store.appointments.length ? { resume: { projects: store.projects.map((project) => project.root), appointments: store.appointments, last: store.history.at(-1) ?? null,
+    ...(store.timer_error ? { timer_error: store.timer_error } : {}), off: "nilo resume:off" } } : {};
   if (!machine) {
     const state = await projectAutonomy(".", { env });
-    return { installed: false, autonomy: state, ...(switched.disabled ? { disabled: switched } : {}),
+    return { installed: false, autonomy: state, ...resume, ...(switched.disabled ? { disabled: switched } : {}),
       install: "nilo autonomy:install --type server|pc --account PROVEEDOR:CUENTA --project PATH" };
   }
   const timer = timerFor(machine, { env, platform, home });
@@ -122,7 +127,7 @@ export async function autonomyStatus({ env = process.env, platform = process.pla
     projects.push({ root, account, autonomy: await projectAutonomy(root, { env }), inspection: await inspectionStatus(project, { env, now }), ...(token ? { token } : {}), ...(live ? { unattended: { session_id: live.session_id, started_at: live.started_at, heartbeat_at: live.heartbeat_at, ...(live.runner?.unit ? { unit: live.runner.unit } : {}) } } : {}),
       ...(last ? { last_unattended: sessionEnding(last, now.getTime()) } : {}) });
   }
-  return { installed: true, type: machine.type, projects, probe: machine.probe ?? null,
+  return { installed: true, type: machine.type, projects, ...resume, probe: machine.probe ?? null,
     timer: { kind: timer.kind, installed: await timerInstalled(timer, { run }), interval_minutes: machine.interval_minutes,
       ...(platform === "linux" ? { linger: lingerState({ env, run }).linger } : {}) },
     limits: { max_session_minutes: machine.max_session_minutes, ...(machine.type === "pc" ? { idle_minutes: machine.idle_minutes } : {}) },

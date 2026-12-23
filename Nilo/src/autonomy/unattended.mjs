@@ -13,10 +13,12 @@ import { recordProviderEnding } from "#agents/external-providers";
 import { releaseLease, transferLeases, takeLease } from "#agents/relay-state";
 import { REMOTE_SHELL_DENY, UNATTENDED_ENV, accountEnvironment, assertAttended, parseAccount, usableAccount } from "#autonomy/machine";
 import { INSPECT_MOTIVE } from "#autonomy/inspection-schedule";
-import { unattendedAuthority } from "#autonomy/activation";
+import { QUOTA_MOTIVE, unattendedAuthority } from "#autonomy/activation";
+import { resumePrompt } from "#autonomy/resume";
+import { scheduleResume } from "#autonomy/resume-store";
 import { liveUnattended, newUnattendedId, readUnattended, relativeToRoot, requestTakeover, requestedTakeover, sessionPath, unattendedSessionDirectory, writeUnattended } from "#autonomy/unattended-store";
 import { outputUsage } from "#runtime/usage-formats";
-import { recordUsage } from "#runtime/usage-ledger";
+import { readUsage, recordUsage } from "#runtime/usage-ledger";
 import { agentPaths, completeDelegation, listDelegations, readDirectory } from "#agents/delegation-store";
 import { releaseHolderClaims } from "#work/claims";
 import { nextAction } from "#work/next";
@@ -79,7 +81,7 @@ export const UNATTENDED_DENY = Object.freeze([
   // Publicar
   ...shellRules("git push", "nilo deploy"),
   // Lo que es del propietario: su autonomía, su timer y sus prioridades
-  ...shellRules("nilo autonomy", "nilo initiative:priority"),
+  ...shellRules("nilo autonomy", "nilo resume", "nilo initiative:priority"),
   // Servicios
   ...shellRules("systemctl", "service", "docker", "docker-compose", "kubectl", "pm2"),
   // Migraciones y datos
@@ -101,10 +103,15 @@ export const INSPECT_DENY = Object.freeze(["Edit", "Write", "MultiEdit", "Notebo
 
 /** La línea del host sin interfaz por proveedor: la de la CLI de su catálogo, con la cuenta que trae el entorno. */
 const HEADLESS = Object.freeze({
-  claude: ({ hostSession, budget, settings, model }) => ["-p", "--output-format", "json", "--permission-mode", "acceptEdits", "--session-id", hostSession,
+  claude: ({ hostSession, budget, settings, model, resume }) => ["-p", "--output-format", "json", "--permission-mode", "acceptEdits", resume ? "--resume" : "--session-id", hostSession,
     "--settings", settings, ...model, ...(budget ? ["--max-budget-usd", String(budget)] : [])],
-  codex: ({ model }) => ["exec", "--skip-git-repo-check", "--color", "never", "--json", "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=false", ...model, "-"],
+  // Con `resume` sigue la misma conversación (MC7, 1.7.3). `exec resume` no admite --sandbox ni --color: van por -c.
+  codex: ({ model, resume }) => resume ? ["exec", "resume", "--skip-git-repo-check", "--json", "-c", "sandbox_mode=workspace-write", "-c", "sandbox_workspace_write.network_access=false", ...model, resume, "-"]
+    : ["exec", "--skip-git-repo-check", "--color", "never", "--json", "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=false", ...model, "-"],
 });
+
+/** El id de una conversación va en la línea de comandos: sólo lo que es un id. */
+const SAFE_SESSION = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 
 /** La rama de lo desatendido: `nilo/auto/<initiative>`, o `nilo/auto/general` si el paso no es de una initiative. */
 export const unattendedBranch = (initiative) => `nilo/auto/${/^[A-Za-z0-9._-]+$/.test(String(initiative ?? "")) ? initiative : "general"}`;
@@ -130,19 +137,21 @@ function switchToUnattendedBranch(root, initiative) {
 
 /**
  * Abre la sesión desatendida de un proyecto: escribe su registro y deja su
- * supervisor corriendo, desacoplado. Es el `launch` de `wake`.
+ * supervisor corriendo, desacoplado. Es el `launch` de `wake` y, con `resume`, el
+ * de `resume:run`: sigue la conversación que se cortó en vez de abrir otra.
  */
-export async function launchUnattended({ root, account: wanted, step = null, motive = "work", wakeId = null, env = process.env, machine, now = new Date(), detach = detachNilo }) {
+export async function launchUnattended({ root, account: wanted, step = null, motive = "work", wakeId = null, env = process.env, machine, now = new Date(), detach = detachNilo, resume = null }) {
   const { provider, name, key: account } = await usableAccount(wanted, env);
   const agent = EXTERNAL_AGENTS[provider];
-  const authority = await unattendedAuthority(root, { env, session: { session_id: "launch", motive } });
+  const authority = await unattendedAuthority(root, { env, session: { session_id: "launch", motive, step } });
   if (!authority.active) throw new Error(`UNATTENDED-NOT-AUTHORIZED: ${authority.why}: no se abre ninguna sesión`);
   const inspecting = motive === INSPECT_MOTIVE;
   const limitMs = machine.max_session_minutes * 60_000;
   const sessionId = newUnattendedId();
   const directory = unattendedSessionDirectory(root, sessionId);
   await mkdir(directory, { recursive: true });
-  const hostSession = provider === "claude" ? randomUUID() : null;
+  if (resume && !SAFE_SESSION.test(resume.session_id)) throw new Error(`UNATTENDED-RESUME-SESSION: ${JSON.stringify(resume.session_id)} no es una conversación que se pueda reanudar`);
+  const hostSession = resume?.session_id ?? (provider === "claude" ? randomUUID() : null);
   const settings = join(directory, "settings.json");
   // Es el orchestrator: corre con el modelo y el esfuerzo del perfil del proyecto (P2, 22.5.0).
   const role = await projectRoleProfile(root, provider, "orchestrator");
@@ -154,10 +163,11 @@ export async function launchUnattended({ root, account: wanted, step = null, mot
   const budget = provider === "claude" && machine.max_budget_usd && (await accountEnvironment(provider, name, env)).env.ANTHROPIC_API_KEY ? machine.max_budget_usd : null;
   const at = now.toISOString();
   const record = { schema_version: "1.0.0", session_id: sessionId, wake_id: wakeId, project: root, account, provider, host_session: hostSession,
-    command: [agent.command, ...HEADLESS[provider]({ hostSession, budget, settings: relativeToRoot(root, settings), model: launchModel.args })], timeout_ms: limitMs,
+    command: [agent.command, ...HEADLESS[provider]({ hostSession, budget, settings: relativeToRoot(root, settings), model: launchModel.args, resume: resume?.session_id ?? null })], timeout_ms: limitMs,
     profile: { name: role.profile, model: launchModel.model, effort: launchModel.effort, applied: launchModel.applied },
     ...(budget ? { max_budget_usd: budget } : {}), branch,
-    step, motive, prompt: inspecting ? INSPECT_PROMPT : WAKE_PROMPT, status: "RUNNING", started_at: at, heartbeat_at: at, runner: null };
+    ...(resume ? { resumed: { session_id: resume.session_id, attempts: resume.attempts + 1 } } : {}),
+    step, motive, prompt: inspecting ? INSPECT_PROMPT : resume ? resumePrompt(step.initiative) : WAKE_PROMPT, status: "RUNNING", started_at: at, heartbeat_at: at, runner: null };
   await writeUnattended(root, record);
   try {
     await detach(["unattended:supervise", "--run", sessionId, "--project", root], join(directory, "supervisor.log"), env, { unit: `nilo-unattended-${sessionId}` });
@@ -177,7 +187,7 @@ export async function launchUnattended({ root, account: wanted, step = null, mot
  */
 async function interruption(root, session, env, now) {
   const authority = await unattendedAuthority(root, { env, session });
-  if (!authority.active) return { by: authority.motive === INSPECT_MOTIVE ? "inspect-off" : "autonomy", why: authority.why };
+  if (!authority.active) return { by: authority.motive === INSPECT_MOTIVE ? "inspect-off" : authority.motive === QUOTA_MOTIVE ? "resume-off" : "autonomy", why: authority.why };
   // El relevo (AU4, 1.3.0): el propietario pidió seguir él con su trabajo. Escribir en su chat ya no la interrumpe.
   const takeover = await requestedTakeover(root, session.session_id);
   if (takeover) return { by: "takeover", why: `el propietario tomó el relevo desde su sesión ${takeover.by}` };
@@ -190,7 +200,7 @@ async function interruption(root, session, env, now) {
  * y su tope, la termina si se apaga la autonomía o el propietario toma el relevo, y la
  * cierra con su final.
  */
-export async function superviseUnattended({ project = ".", sessionId, env = process.env, now = () => new Date(), beatMs = HEARTBEAT_MS } = {}) {
+export async function superviseUnattended({ project = ".", sessionId, env = process.env, now = () => new Date(), beatMs = HEARTBEAT_MS, system = {} } = {}) {
   const root = await resolveProject(project);
   const session = await readUnattended(root, sessionId);
   if (session.status !== "RUNNING" || session.runner) {
@@ -202,7 +212,7 @@ export async function superviseUnattended({ project = ".", sessionId, env = proc
   const { provider, name } = parseAccount(session.account);
   const childEnv = { ...(await accountEnvironment(provider, name, env)).env, [UNATTENDED_ENV]: sessionId };
   const result = await runCli(command, args, { cwd: root, env: childEnv, input: session.prompt, timeoutMs: session.timeout_ms, onSpawn: (child) => supervisor.attach(child) });
-  return closeUnattended(root, await supervisor.stop(), result, { env: childEnv });
+  return closeUnattended(root, await supervisor.stop(), result, { env: childEnv, system });
 }
 
 /**
@@ -210,7 +220,7 @@ export async function superviseUnattended({ project = ".", sessionId, env = proc
  * despertar que la lanzó lee de ahí su final (U5, 22.4.1). Una interrumpida por
  * el supervisor conserva su causa (`autonomy`, `owner`, una señal).
  */
-export async function closeUnattended(root, session, result, { env = process.env } = {}) {
+export async function closeUnattended(root, session, result, { env = process.env, system = {} } = {}) {
   const directory = unattendedSessionDirectory(root, session.session_id);
   await writeFile(join(directory, "stdout.log"), result.stdout ?? "", "utf8");
   await writeFile(join(directory, "stderr.log"), result.stderr ?? "", "utf8");
@@ -225,13 +235,22 @@ export async function closeUnattended(root, session, result, { env = process.env
   const paused = await recordProviderEnding(root, { run_id: session.session_id, provider: session.provider, account: parseAccount(session.account).name,
     status: finished.status, resets_at: finished.resets_at ?? null });
   if (paused) finished.account_paused = paused;
+  // La conversación reanudada que se vuelve a agotar deja otra cita (MC7, 1.7.3), con su cuenta de intentos.
+  if (session.resumed && finished.status === "EXHAUSTED") {
+    const { provider, name } = parseAccount(session.account);
+    const appointment = await scheduleResume(root, { provider, account: name, session_id: session.resumed.session_id, resets_at: paused?.until ?? finished.resets_at ?? null,
+      initiative: session.step.initiative, attempts: session.resumed.attempts }, { env, ...system });
+    if (appointment) finished.resumes_at = appointment.due_at;
+  }
   const orphans = await releaseUnattendedWork(root, session.session_id, finished.status);
   if (orphans.units.length || orphans.delegations.length) finished.released = orphans;
   await writeUnattended(root, finished);
   // Lo que gastó va al registro de consumo (F2, 22.1.0) con la clave de la sesión del host: si su hook Stop también midió, cuenta una vez.
   const { duration_ms: reported, ...measured } = outputUsage(agent.output, agent.name, result.stdout ?? "");
   const elapsed = Date.parse(finished.finished_at) - Date.parse(session.started_at);
-  await recordUsage(root, { source: "session", provider: session.provider, account: parseAccount(session.account).name, role: "orchestrator",
+  // El consumo de una conversación es acumulado y lo mide su propio hook: lo de este tramo, que es una parte, no lo sustituye.
+  const cumulative = session.resumed && (await readUsage(root, { source: "session" })).some((entry) => entry.session_id === session.resumed.session_id && !entry.unmeasured);
+  if (!cumulative) await recordUsage(root, { source: "session", provider: session.provider, account: parseAccount(session.account).name, role: "orchestrator",
     profile: session.profile?.name ?? null, effort: session.profile?.effort ?? null, executor: `${session.provider}:unattended`,
     session_id: structured?.session_id ?? session.host_session ?? session.session_id, unattended_session: session.session_id, motive: session.motive ?? null,
     initiative: session.step?.initiative ?? null, ...measured, duration_ms: reported ?? (Number.isFinite(elapsed) ? elapsed : null), ending: finished.status,
