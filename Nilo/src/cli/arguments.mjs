@@ -246,6 +246,7 @@ export function parseArgs(args) {
     else if (arg === "--zone") options.zone = args[++index];
     else if (arg === "--initiatives") options.initiatives = args[++index];
     else if (arg === "--on-exhausted") options.onExhausted = args[++index];
+    else if (arg === "--save-at") options.saveAt = args[++index];
     else if (arg === "--launch-memory") options.launchMemory = args[++index];
     else if (arg === "--executor") options.executor = args[++index];
     else if (arg === "--wake-pid") options.wakePid = args[++index];

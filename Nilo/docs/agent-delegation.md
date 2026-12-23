@@ -148,6 +148,20 @@ pueden leer dejan los de por defecto y lo dicen. El rechazo es `DELEGATION-OPUS-
 (subagente) o `DELEGATION-ADMISSION` (run de rol), y `next` deja esperar con el
 motivo; el lote lo deja en `waiting`.
 
+## Qué configuración rinde más y ahorro de cupo (1.7.3)
+
+`nilo profile:advice` (`src/runtime/profile-advice.mjs`) convierte esas medidas en una propuesta, con el comando para
+aceptarla; no cambia nada. Compara units terminadas del mismo rol, riesgo y proveedor en 90 días por la mediana de lo que
+gastaron hasta terminar: todas las vueltas y también lo de los demás roles, con lo de un bloque repartido entre sus units.
+Hacen falta 5 de cada configuración y un ahorro del 15 %. Quedan fuera las units hechas con dos configuraciones o con algo
+sin medir, y el auditor: uno que deja pasar más parecería más barato. A un modelo más pesado sólo invita si el proveedor
+informó el coste, porque sus tokens gastan más cupo.
+
+`nilo profile:set --save-at 80` (`agent_runtime.save_at`, apagado por defecto) baja un nivel el perfil en las tareas de
+riesgo bajo y medio cuando la cuenta que las va a correr pasa de ese porcentaje en alguna de sus ventanas de cupo, y vuelve
+al renovarse. El riesgo alto y lo que el propietario fijó por rol no bajan; sin dato de cupo no actúa. El `role_profile` de
+la delegación lo dice en `saving` y `saved_from`.
+
 ## Resultados por perfil y ejecutor (22.5.0)
 
 Cada medición del registro de consumo lleva `profile`, `effort` y `executor` de su

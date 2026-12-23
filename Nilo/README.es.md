@@ -86,6 +86,10 @@ sin publicar ni borrar nada. `nilo resume:off` lo apaga.
 puedes crear tu propio perfil, con el modelo, el esfuerzo y la cuenta de cada agente, y usarlo en todos tus proyectos:
 `nilo profile:create --name mio --from economico`.
 
+`nilo profile:advice` compara lo que cada modelo ha costado de verdad en tu proyecto, con lo que hubo que repetir, y
+propone el cambio que más ahorra. `nilo profile:set --save-at 80` usa modelos más ligeros en las tareas sencillas cuando ya
+has gastado el 80 % de tu cupo.
+
 ## Lo que necesitas
 
 - **Node.js 20.19.0 o posterior** y npm (el instalador de Windows te guía para conseguirlo).

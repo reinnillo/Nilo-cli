@@ -31,6 +31,12 @@ export async function recordAccountLimits({ provider, account, windows }, { env 
   return reading;
 }
 
+/** Lo más gastado de las ventanas vigentes de una cuenta, en tanto por ciento, o null sin lectura: lo que decide si se ahorra (PF2, 1.7.3). */
+export async function accountUsedPercent(provider, account, options = {}) {
+  const used = ((await readAccountLimits(options)).get(`${provider}:${account}`)?.windows ?? []).map((window) => window.used_percent).filter(Number.isFinite);
+  return used.length ? Math.max(...used) : null;
+}
+
 /** La última lectura de cada cuenta de la máquina: `proveedor:nombre` → `{ at, windows }`. Una ventana ya renovada no lleva porcentaje. */
 export async function readAccountLimits({ env = process.env, now = new Date() } = {}) {
   const limits = new Map();

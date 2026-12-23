@@ -83,6 +83,7 @@ const autonomyLine = (autonomy) => ({ status: autonomy?.active ? "ok" : "info", 
   ? `Autonomía encendida: ${autonomy.initiatives.join(", ")}` : autonomy?.why ?? "Autonomía apagada" });
 
 /** Un bloqueo de `next`: su detalle entero y la orden que lo quita. */
+const upper = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const blockerLine = (blocker) => ({ status: "warn", text: sentence(blocker), command: blocker.command });
 
 const nextStep = (step) => (step ? [{ title: "Lo siguiente" }, step.do, step.why ? { text: step.why, color: "dim" } : null, step.command ? { next: step.command } : null] : []);
@@ -154,6 +155,15 @@ const FORMS = Object.freeze({
   // Tras cambiarlo se enseña cómo queda (PF1, 1.7.3).
   "profile:set": (value) => [{ status: "ok", text: value.changed ? `Perfil ${value.changed} cambiado` : "Perfil del proyecto cambiado" }, ...(value.warnings ?? []).map((text) => ({ status: "warn", text })),
     value.note ?? null, ...FORMS["profile:show"](value)],
+  "profile:advice": (value) => {
+    const RISKS = { low: "bajo", medium: "medio", high: "alto" };
+    const compared = value.compared ?? [];
+    const rows = compared.flatMap((row) => row.configurations.map((entry) => [row.role, row.provider, RISKS[row.risk], `${entry.model} · ${entry.effort ?? "—"}${entry.current ? " (ahora)" : ""}`, entry.units, entry.tokens.toLocaleString("es"), entry.returns.toFixed(1).replace(".", ",")]));
+    return [{ status: value.status === "proposals" ? "info" : "ok", text: upper(value.why ?? "") },
+      ...compared.filter((row) => ["propose", "heavier-model"].includes(row.verdict)).flatMap((row) => [{ title: `${row.role}, riesgo ${RISKS[row.risk]}` }, upper(row.why), row.verdict === "propose" ? { next: row.command, text: "Para aceptarlo:" } : null]),
+      rows.length ? { title: `Lo medido en ${value.days} días` } : null,
+      rows.length ? { table: { columns: ["agente", "proveedor", "riesgo", "modelo", "tareas", "tokens por tarea", "vueltas"], rows } } : null];
+  },
   "profile:create": (value) => [{ status: "ok", text: `Perfil ${value.name} creado a partir de ${value.base}` }, value.where === "machine" ? "Sirve en todos tus proyectos de esta máquina." : "Sirve en este proyecto.",
     { next: value.next?.change, text: "Para cambiarlo, por ejemplo:" }, { next: value.next?.use, text: "Para usarlo en este proyecto:" }],
   "profile:delete": (value) => [{ status: "ok", text: `Perfil ${value.name} borrado` }, value.note ?? null],
@@ -170,6 +180,7 @@ const FORMS = Object.freeze({
       byRisk.length ? { title: "Según el riesgo de la tarea" } : null,
       byRisk.length ? { table: { columns: ["agente", "proveedor", ...Object.values(RISKS)], rows: byRisk } } : null,
       ...(value.model_notices ?? []).map((notice) => ({ status: "warn", text: sentence(notice) })),
+      value.save_at ? { status: "info", text: `Ahorro desde el ${value.save_at} % del cupo: ${some(value.saving) ? `activo, ${value.saving.map((entry) => `${entry.account} lleva el ${entry.used_percent} %`).join(" y ")}` : "ahora no actúa"}.` } : null,
       { next: `nilo profile:set --profile ${(value.profiles ?? []).filter((name) => name !== value.profile).join("|")}`, text: "Para cambiarlo:" }];
   },
   next: (value) => [value.active ? { pairs: [["trabajo en curso", [value.active.unit_id, value.active.goal ?? value.active.status].filter(Boolean).join(" · ")], ["initiative", value.active.initiative_id]] } : null,

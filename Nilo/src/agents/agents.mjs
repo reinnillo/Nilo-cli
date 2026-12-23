@@ -381,8 +381,8 @@ export async function effectiveLaunch(root, { provider, surface, role, risk = nu
 }
 
 /** El perfil de un rol que ejecuta la otra CLI: el del proyecto para ese proveedor, aplicado por argumentos (P2). */
-async function externalLaunch(root, { provider, role, risk }) {
-  const roleProfile = await projectRoleProfile(root, provider, role, { risk });
+async function externalLaunch(root, { provider, account, role, risk }) {
+  const roleProfile = await projectRoleProfile(root, provider, role, { risk, account });
   const launch = profileLaunch(provider, { model: roleProfile.model, effort: roleProfile.thinking });
   return { roleProfile, inherited: false, installed: null, launchProfile: { ...roleProfile, surface: "external-cli" },
     settings: { model: launch.model, effort: launch.effort, model_source: "profile", effort_source: launch.effort ? "profile" : "inherited",
@@ -487,7 +487,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   const external = executor.surface === "external-cli";
   if (external && model !== undefined) throw new Error("DELEGATION-MODEL-UNSUPPORTED: el modelo de un rol en la otra CLI es el de su perfil");
   const { roleProfile, inherited, installed, launchProfile, settings: effective } = external
-    ? await externalLaunch(root, { provider: executor.provider, role, risk })
+    ? await externalLaunch(root, { provider: executor.provider, account: executor.account, role, risk })
     : await effectiveLaunch(root, { provider: session.provider, surface: capability.runtime, role, risk, model });
   const routing = executionRoute ? {
     route: executionRoute.route, source: executionRoute.source, reasons: executionRoute.reasons,

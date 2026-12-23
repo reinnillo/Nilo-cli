@@ -196,6 +196,14 @@ function heatStep(value, [low, high]) {
   return Math.min(HEAT_STEPS, 1 + Math.floor(((value - low) / (high - low)) * (HEAT_STEPS - 1) + 0.5));
 }
 
+/** Qué configuración rinde más con lo medido aquí (PF2, 1.7.3): la propuesta y su comando, o por qué no hay ninguna. */
+function adviceView(advice) {
+  if (!advice) return "";
+  const proposals = advice.proposals.map((entry) => `<li><b>${esc(entry.role)}</b> <span class="muted small">${esc({ low: "riesgo bajo", medium: "riesgo medio", high: "riesgo alto" }[entry.risk])}</span>
+    <p>${esc(entry.why)}.</p><p class="small">Para aceptarlo: <code>${esc(entry.command)}</code></p></li>`).join("");
+  return `<h3 class="small">Qué te rinde más</h3>${proposals ? `<ul class="plain accounts">${proposals}</ul>` : ""}<p class="muted small">${esc(advice.why.charAt(0).toUpperCase() + advice.why.slice(1))}.</p>`;
+}
+
 /**
  * Perfiles y ejecutores comparados por unit (M1, 22.5.0): con su muestra y su
  * periodo; las medias son de las units terminadas, y mixto y sin-medir van aparte.
@@ -360,7 +368,7 @@ const ObservatoryView = {
         <section class="card" data-section="usage"><div class="card-head"><h2>Pausas activas</h2></div>${pausesList(usage)}</section>
       </div>
       <section class="card section" data-section="usage"><div class="card-head"><h2>Rol × modelo</h2><span class="muted small">cada celda dice cuántas ejecuciones la sostienen${live ? "; una celda filtra sus ejecuciones" : ""}</span></div>${matrixView(usage, params.get("metrica"), cellHref)}</section>
-      <section class="card section" data-section="usage"><div class="card-head"><h2>Perfiles y ejecutores</h2><span class="muted small">por unit; una trabajada con dos va en mixto</span></div>${comparisonView(usage)}</section>
+      <section class="card section" data-section="usage"><div class="card-head"><h2>Perfiles y ejecutores</h2><span class="muted small">por unit; una trabajada con dos va en mixto</span></div>${adviceView(model.advice)}${comparisonView(usage)}</section>
       ${live ? `<section class="card section" data-section="usage" id="ejecuciones"><div class="card-head"><h2>Ejecuciones</h2><span class="muted small">cada una lleva a su delegación, su run y el fichero que guarda su medición</span></div>${executionsList(found, params)}</section>` : ""}
       ${unmeasuredList(usage)}
       <p class="muted small section">Fuente: ${sourceLink(model.source, model.source)}. Se mide lo que informa cada proveedor y nunca se estima.</p>`;

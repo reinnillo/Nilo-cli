@@ -1277,6 +1277,11 @@ export async function runCli(args) {
     printJson(await showModelProfile({ project: options.project }));
     return;
   }
+  if (command === "profile:advice") {
+    const { profileAdvice } = await import("#runtime/profile-advice");
+    printJson(await profileAdvice({ project: options.project }));
+    return;
+  }
   if (command === "profile:create" || command === "profile:delete") {
     const { createModelProfile, deleteModelProfile } = await import("#agents/model-profile");
     printJson(command === "profile:create" ? await createModelProfile({ project: options.project, name: options.name, from: options.from, local: Boolean(options.local) })
@@ -1287,7 +1292,7 @@ export async function runCli(args) {
     const { agentIntegrationStatus, syncAgentIntegration } = await import("#agents/hooks");
     const { setModelProfile } = await import("#agents/model-profile");
     const configured = await setModelProfile({ project: options.project, profile: options.modelProfile, role: options.role, model: options.model, effort: options.effort, clear: Boolean(options.clear),
-      executor: options.executor, launchMemory: options.launchMemory, provider: options.provider, family: options.family, onExhausted: options.onExhausted, risk: options.risk, name: options.name });
+      executor: options.executor, launchMemory: options.launchMemory, provider: options.provider, family: options.family, onExhausted: options.onExhausted, risk: options.risk, name: options.name, saveAt: options.saveAt });
     // Cambiar el perfil regenera lo que lo aplica (P2, 22.5.0): los perfiles nativos generados y la sesión, si la integración está.
     const root = await resolveProject(options.project);
     const installed = (await agentIntegrationStatus(root)).status !== "missing";

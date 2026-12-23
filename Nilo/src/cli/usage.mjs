@@ -736,12 +736,16 @@ Uso:
     riesgo de la tarea, y own_profiles, tus perfiles. En Codex la gama se resuelve con el catálogo de su CLI (resolved_from);
     model_notices avisa si se retira, falta o cambió de nombre, y new_families, si hay una nueva. Los subagentes
     de Codex heredan el modelo de la sesion.
+  nilo profile:advice [--project PATH]
+    Que modelo te rinde mas en este proyecto, segun lo ya medido: compara tareas terminadas del mismo rol, riesgo y
+    proveedor por lo que gastaron hasta terminar, con sus vueltas, y propone el cambio con su comando. No cambia nada,
+    y con pocas tareas lo dice.
   nilo profile:create --name NOMBRE [--from PERFIL] [--local] [--project PATH]
     Un perfil tuyo que parte de otro (equilibrado si no dices cual) y guarda solo lo que cambies. Sirve en todos tus
     proyectos de esta maquina o, con --local, solo en este y para quien lo clone. Se usa con profile:set --profile NOMBRE.
   nilo profile:delete --name NOMBRE [--project PATH]
     Borra un perfil tuyo. Si este proyecto lo usa, elige antes otro.
-  nilo profile:set [--profile economico|equilibrado|maxima-calidad|adaptativo|NOMBRE] [--name NOMBRE] [--role ROL [--risk low|medium|high] [--model M] [--effort E] [--executor principal|other|claude|codex|PROVEEDOR:CUENTA|LISTA] [--clear]] [--provider claude|codex --family GAMA [--model M] [--clear]] [--on-exhausted wait|other-provider|any-account [--provider claude|codex]] [--launch-memory full|compact] [--project PATH]
+  nilo profile:set [--profile economico|equilibrado|maxima-calidad|adaptativo|NOMBRE] [--name NOMBRE] [--role ROL [--risk low|medium|high] [--model M] [--effort E] [--executor principal|other|claude|codex|PROVEEDOR:CUENTA|LISTA] [--clear]] [--provider claude|codex --family GAMA [--model M] [--clear]] [--on-exhausted wait|other-provider|any-account [--provider claude|codex]] [--save-at PORCENTAJE|off] [--launch-memory full|compact] [--project PATH]
     Cambia el perfil o el ajuste de un rol (que gana al perfil y sobrevive a un cambio de perfil; --clear lo quita).
     adaptativo usa economico en las tareas de riesgo bajo, equilibrado en las de medio y maxima-calidad en las de alto.
     --risk hace que el ajuste valga solo para las tareas de ese riesgo (low incluye docs; high, critical y l5), y --name lo
@@ -753,6 +757,8 @@ Uso:
     nueva; --clear la devuelve a la suya. Un modelo es una gama (opus, sol) o, en Codex, uno concreto (gpt-6.2-sol).
     --executor acepta también una cuenta (claude:trabajo) y una lista por orden de preferencia separada por comas (claude:trabajo,codex,principal): se usa la primera que pueda.
     --on-exhausted wait|other-provider|any-account dice qué hacer al agotarse la cuenta elegida, con --provider en uno solo: esperar a que vuelva (por defecto), seguir con otro proveedor o, sólo en Claude, con otra cuenta tuya.
+    --save-at 80 baja un nivel las tareas de riesgo bajo y medio cuando la cuenta pasa del 80 % de su cupo, y vuelve al
+    recuperarse; las de riesgo alto y lo que fijaste por rol no bajan. Apagado por defecto (off lo apaga).
     --launch-memory fija la memoria del encargo de cada rol: compact (por defecto; ver delegation:add) o full (la vista entera).
     Valida contra los modelos y esfuerzos que admite cada proveedor antes de escribir.
     Regenera .Nilo/ROLES.md con el perfil, los ajustes y las bajadas por riesgo, igual que init y upgrade.

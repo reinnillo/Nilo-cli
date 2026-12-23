@@ -2,9 +2,10 @@ import { readJson } from "#core/json";
 import { harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { readUsage } from "#runtime/usage-ledger";
 import { writeRolesDocument } from "#agents/roles-document";
-import { DEFAULT_LAUNCH_MEMORY, DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, LAUNCH_MEMORY, ON_EXHAUSTED, ROLE_EXECUTOR_CHOICES, chosenExecutor, defaultRoleExecutor, parseExecutor, MODEL_PROFILES, PROFILE_RISKS, PROVIDER_IDS, ROLE_IDS, providerRoleProfile } from "#agents/roles";
+import { DEFAULT_LAUNCH_MEMORY, DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, LAUNCH_MEMORY, ON_EXHAUSTED, ROLE_EXECUTOR_CHOICES, chosenExecutor, defaultRoleExecutor, parseExecutor, MODEL_PROFILES, PROFILE_RISKS, PROVIDER_IDS, ROLE_IDS, providerRoleProfile, riskTier } from "#agents/roles";
 import { isOwnProfileName, listOwnProfiles, ownProfile, removeMachineProfile, resolveModelProfile, writeMachineProfile } from "#agents/profile-store";
-import { DEFAULT_ACCOUNT, namedAccounts } from "#autonomy/machine";
+import { DEFAULT_ACCOUNT, namedAccounts, sessionAccount } from "#autonomy/machine";
+import { accountUsedPercent } from "#runtime/account-limits";
 import { PROVIDER_EFFORTS, acceptsModel, assignedModelProblems, modelNotice, newFamilies, providerFamilies, readModelCatalog, visibleModels } from "#agents/model-catalog";
 
 /**
@@ -40,6 +41,7 @@ export function modelProfileProblems(agentRuntime = {}) {
     problems.push(`launch_memory es uno de ${LAUNCH_MEMORY.join(", ")} (no ${JSON.stringify(agentRuntime.launch_memory)})`);
   }
   problems.push(...onExhaustedProblems(agentRuntime.on_exhausted));
+  if (agentRuntime.save_at !== undefined && !validSaveAt(agentRuntime.save_at)) problems.push(`save_at es un porcentaje entero entre 1 y 99 (no ${JSON.stringify(agentRuntime.save_at)})`);
   const assignedProblems = assignedModelProblems(agentRuntime.models);
   problems.push(...assignedProblems);
   const assigned = assignedProblems.length ? {} : agentRuntime.models ?? {};
@@ -48,6 +50,8 @@ export function modelProfileProblems(agentRuntime = {}) {
   if (!profiles || typeof profiles !== "object" || Array.isArray(profiles)) return [...problems, "profiles es un objeto { <nombre>: { base, roles } }"];
   return [...problems, ...Object.entries(profiles).flatMap(([name, value]) => ownProfileProblems(name, value, assigned).map((problem) => `profiles.${name}: ${problem}`))];
 }
+
+const validSaveAt = (value) => Number.isInteger(value) && value >= 1 && value <= 99;
 
 const ROLE_FIELDS = Object.freeze(["model", "effort", "executor"]);
 
@@ -118,14 +122,30 @@ export async function projectModelProfile(root) {
   return { profile: definition.name, definition, own: await listOwnProfiles(runtime),
     overrides: runtime.roles && typeof runtime.roles === "object" && !Array.isArray(runtime.roles) ? runtime.roles : {},
     assigned: runtime.models && assignedModelProblems(runtime.models).length === 0 ? runtime.models : {},
+    save_at: validSaveAt(runtime.save_at) ? runtime.save_at : null,
     on_exhausted: onExhaustedProblems(runtime.on_exhausted).length === 0 ? runtime.on_exhausted ?? {} : {},
     launch_memory: LAUNCH_MEMORY.includes(runtime.launch_memory) ? runtime.launch_memory : DEFAULT_LAUNCH_MEMORY, declared: runtime.profile !== undefined };
 }
 
-/** El perfil efectivo de un rol en el proyecto: el único camino con que lo leen el lanzamiento, los perfiles nativos y la sesión. */
-export async function projectRoleProfile(root, provider, role, { risk = null } = {}) {
-  const { definition, overrides, assigned } = await projectModelProfile(root);
-  return providerRoleProfile(provider, role, { risk, profile: definition, overrides, assigned, catalog: await readModelCatalog(provider) });
+/**
+ * El perfil efectivo de un rol en el proyecto: el único camino con que lo leen el
+ * lanzamiento, los perfiles nativos y la sesión. Si el propietario pidió ahorrar
+ * (`save_at`, PF2, 1.7.3) y `account`, la que lo va a correr, pasó ese porcentaje de
+ * su cupo, las tareas de riesgo bajo y medio bajan un nivel, y `saving` lo dice.
+ * Sin dato de cupo no actúa. `account` es, por defecto, la de esta sesión.
+ */
+export async function projectRoleProfile(root, provider, role, { risk = null, account, saving = true } = {}) {
+  const { definition, overrides, assigned, save_at: saveAt } = await projectModelProfile(root);
+  const spending = saving && saveAt && ["low", "medium"].includes(riskTier(risk)) ? await overSaveAt(provider, account, saveAt) : null;
+  const profile = providerRoleProfile(provider, role, { risk, profile: definition, overrides, assigned, catalog: await readModelCatalog(provider), saving: Boolean(spending) });
+  return profile.saved_from ? { ...profile, saving: { ...spending, why: `${spending.account} lleva el ${spending.used_percent} % de su cupo y pediste ahorrar desde el ${saveAt} %` } } : profile;
+}
+
+/** La cuenta y lo que lleva gastado si pasó el umbral, o null. */
+async function overSaveAt(provider, account, saveAt) {
+  const name = account ?? await sessionAccount(provider);
+  const used = name ? await accountUsedPercent(provider, name) : null;
+  return used !== null && used >= saveAt ? { account: `${provider}:${name}`, used_percent: used, save_at: saveAt } : null;
 }
 
 /** Lo que un proveedor no deja fijar al rol: en Codex los subagentes heredan el modelo de la sesión. */
@@ -195,7 +215,7 @@ async function offeredFamilies(assigned) {
 /** `nilo profile:show`: el perfil efectivo por proveedor y rol, y de dónde sale cada valor. */
 export async function showModelProfile({ project = "." } = {}) {
   const root = await resolveProject(project);
-  const { profile, definition, own, overrides, assigned, declared, launch_memory: launchMemory, on_exhausted: onExhausted } = await projectModelProfile(root);
+  const { profile, definition, own, overrides, assigned, declared, launch_memory: launchMemory, on_exhausted: onExhausted, save_at: saveAt } = await projectModelProfile(root);
   const catalogs = Object.fromEntries(await Promise.all(PROVIDER_IDS.map(async (provider) => [provider, await readModelCatalog(provider)])));
   // La gama y de dónde sale su modelo, sólo donde lo resuelve Nilo (MD1, 1.6.1): en Claude el alias es la gama.
   const named = ({ model, thinking, family, resolved_from: from }) => ({ model, effort: thinking, ...(family ? { family, resolved_from: from } : {}) });
@@ -220,7 +240,8 @@ export async function showModelProfile({ project = "." } = {}) {
   const families = await offeredFamilies(assigned);
   return { profile, ...(declared ? {} : { profile_source: "por defecto: el proyecto no eligió" }), ...(definition.source === "nilo" ? {} : { profile_base: definition.base }), profiles: [...MODEL_PROFILES, ...own.map((entry) => entry.name)],
     ...(own.length ? { own_profiles: own.map(({ name, base, roles, source }) => ({ name, base, roles, where: source })) } : {}), overrides, ...(Object.keys(assigned).length ? { models: assigned } : {}),
-    ...(notices.length ? { model_notices: notices } : {}), ...(families.length ? { new_families: families } : {}), launch_memory: launchMemory, ...(Object.keys(onExhausted).length ? { on_exhausted: onExhausted } : {}), matrix, by_risk: byRisk, lowered_by_risk: lowered, executors,
+    ...(notices.length ? { model_notices: notices } : {}), ...(families.length ? { new_families: families } : {}), launch_memory: launchMemory, ...(Object.keys(onExhausted).length ? { on_exhausted: onExhausted } : {}),
+    ...(saveAt ? { save_at: saveAt, saving: (await Promise.all(PROVIDER_IDS.map((provider) => overSaveAt(provider, undefined, saveAt)))).filter(Boolean) } : {}), matrix, by_risk: byRisk, lowered_by_risk: lowered, executors,
     codex_session: await codexSessionAdvice(root, matrix.codex.orchestrator), notes: PROVIDER_NOTES };
 }
 
@@ -231,18 +252,18 @@ export async function showModelProfile({ project = "." } = {}) {
  * de rol no se toca al cambiar el perfil. `--on-exhausted` dice qué hacer al agotarse la cuenta elegida, en los dos
  * proveedores o en el de `--provider` (MC6, 1.7.3). Con `--provider P --family G`, `--model` asigna la gama y `--clear` la devuelve a la suya (MD2).
  */
-export async function setModelProfile({ project = ".", profile, role, model, effort, executor, clear = false, launchMemory, provider, family, onExhausted, risk, name } = {}) {
+export async function setModelProfile({ project = ".", profile, role, model, effort, executor, clear = false, launchMemory, provider, family, onExhausted, risk, name, saveAt } = {}) {
   const root = await resolveProject(project);
   if (risk !== undefined && role === undefined) throw new Error("PROFILE-SET-RISK: --risk va con --role: dice para qué tareas vale ese ajuste");
   if (risk !== undefined && !PROFILE_RISKS.includes(risk)) throw new Error(`PROFILE-SET-RISK: --risk es uno de ${PROFILE_RISKS.join(", ")} (docs cuenta como low; critical y l5, como high)`);
-  if (name !== undefined && (role === undefined || [profile, launchMemory, provider, family, onExhausted].some((value) => value !== undefined))) {
+  if (name !== undefined && (role === undefined || [profile, launchMemory, provider, family, onExhausted, saveAt].some((value) => value !== undefined))) {
     throw new Error("PROFILE-SET-NAME: --name cambia un perfil tuyo: va con --role y --model, --effort, --executor o --clear. Para usarlo en el proyecto: --profile");
   }
   if (family !== undefined || (provider !== undefined && onExhausted === undefined)) {
     if (!family || !provider || role !== undefined || (!clear && !model)) throw new Error("PROFILE-SET-FAMILY: una gama se asigna con --provider P --family G y --model M o --clear, sin --role");
   }
-  if (profile === undefined && role === undefined && launchMemory === undefined && family === undefined && onExhausted === undefined) {
-    throw new Error(`PROFILE-SET-EMPTY: di --profile (${MODEL_PROFILES.join(", ")}), --role ROL con --model, --effort, --executor o --clear, --provider P --family G con --model o --clear, --on-exhausted (${ON_EXHAUSTED.claude.join(", ")}), o --launch-memory (${LAUNCH_MEMORY.join(", ")})`);
+  if (profile === undefined && role === undefined && launchMemory === undefined && family === undefined && onExhausted === undefined && saveAt === undefined) {
+    throw new Error(`PROFILE-SET-EMPTY: di --profile (${MODEL_PROFILES.join(", ")}), --role ROL con --model, --effort, --executor o --clear, --provider P --family G con --model o --clear, --on-exhausted (${ON_EXHAUSTED.claude.join(", ")}), --save-at PORCENTAJE|off, o --launch-memory (${LAUNCH_MEMORY.join(", ")})`);
   }
   if (role !== undefined && !clear && model === undefined && effort === undefined && executor === undefined) {
     throw new Error(`PROFILE-SET-EMPTY: --role ${role} necesita --model, --effort, --executor (${ROLE_EXECUTOR_CHOICES.join(", ")}) o --clear`);
@@ -258,6 +279,7 @@ export async function setModelProfile({ project = ".", profile, role, model, eff
     if (chosen?.source === "machine") runtime.profile_base = chosen.base; else if (MODEL_PROFILES.includes(profile) || chosen) delete runtime.profile_base;
   }
   if (launchMemory !== undefined) runtime.launch_memory = launchMemory;
+  if (saveAt === "off") delete runtime.save_at; else if (saveAt !== undefined) runtime.save_at = /^\d+$/.test(String(saveAt)) ? Number(saveAt) : saveAt;
   if (onExhausted !== undefined) runtime.on_exhausted = { ...(runtime.on_exhausted ?? {}), ...Object.fromEntries((provider ? [provider] : PROVIDER_IDS).map((entry) => [entry, onExhausted])) };
   if (family !== undefined) {
     const own = { ...(runtime.models?.[provider] ?? {}) };

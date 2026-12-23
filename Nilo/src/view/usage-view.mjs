@@ -8,6 +8,7 @@ import { usageAccount, usageLedgerPath, readUsage, usageTotals } from "#runtime/
 import { readAccountLimits } from "#runtime/account-limits";
 import { addTokens, emptyTokens, totalTokens } from "#runtime/usage-formats";
 import { auditsBy, compareMeasures, firstPassOf, readOutcomes, roundsOf, unitMeasures } from "#runtime/outcomes";
+import { adviceFrom } from "#runtime/profile-advice";
 import { listDelegations } from "#agents/delegation-store";
 import { isCodeRole } from "#agents/roles";
 
@@ -227,7 +228,9 @@ function aggregate(entries, { filters, pauses, crossed, limits }) {
 
 /** Los agregados del consumo con los filtros dados: la sección `usage` del modelo, sin filtros. */
 export async function usageView(root, filters = {}, { now = new Date(), context = null, env = process.env } = {}) {
-  return (await collect(root, filters, { now, context, env })).view;
+  const { view, entries, crossed } = await collect(root, filters, { now, context, env });
+  // Qué configuración rinde más (PF2, 1.7.3), del proyecto entero: con un filtro se compararía otra cosa.
+  return Object.keys(view.filters).length ? view : { ...view, advice: await adviceFrom(root, { entries, outcomes: crossed, delegations: crossed.delegations ?? [], now }) };
 }
 
 /** De dónde sale una ejecución: la línea del registro, y su delegación, su run externo y el run de código de su unit si los tiene. */

@@ -176,6 +176,10 @@
             }
           }
         },
+        "save_at": {
+          "type": "integer", "minimum": 1, "maximum": 99,
+          "description": "Desde qué porcentaje de cupo gastado las tareas de riesgo bajo y medio bajan un nivel (PF2, 1.7.3); apagado si falta. Las de riesgo alto no bajan. nilo profile:set --save-at."
+        },
         "on_exhausted": {
           "type": "object",
           "description": "Qué hacer al agotarse la cuenta elegida para un rol, por proveedor (MC6, 1.7.3): wait, esperarla (por defecto con una cuenta concreta o una lista); other-provider, seguir con otro proveedor; any-account, seguir con otra cuenta tuya, sólo en Claude. nilo profile:set --on-exhausted.",

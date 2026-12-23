@@ -87,6 +87,10 @@ itself, without publishing or deleting anything. `nilo resume:off` turns it off.
 also create your own profile, with the model, effort and account of each agent, and use it in all your projects:
 `nilo profile:create --name mine --from economico`.
 
+`nilo profile:advice` compares what each model has really cost in your project, with its repeated work, and proposes the
+change that saves the most. `nilo profile:set --save-at 80` uses lighter models for simple tasks once 80 % of your quota is
+gone.
+
 ## Requirements
 
 - **Node.js 20.19.0 or later** and npm.

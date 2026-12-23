@@ -296,6 +296,11 @@ function tableEntry(base, provider, roleId, tier) {
   return { ...atRisk(entry, tier), source: entry.risk?.[tier] ? "risk" : "profile" };
 }
 
+const LEVELS = Object.freeze(["economico", "equilibrado", "maxima-calidad"]);
+const ADAPTIVE_LEVEL = Object.freeze({ low: "economico", medium: "equilibrado" });
+/** El perfil de Nilo un nivel por debajo, para ahorrar cupo (PF2, 1.7.3): sólo con riesgo bajo o medio, y `economico` no baja más. */
+const savingBase = (base, tier) => (Object.hasOwn(ADAPTIVE_LEVEL, tier ?? "") ? LEVELS[Math.max(0, LEVELS.indexOf(base === "adaptativo" ? ADAPTIVE_LEVEL[tier] : base) - 1)] : base);
+
 /**
  * Lo que el propietario fijó para un rol, de lo que más manda a lo que menos: el
  * ajuste del proyecto y después su perfil propio, y en cada uno el del tramo de
@@ -320,14 +325,16 @@ export function chosenExecutor(roleId, { profile = DEFAULT_MODEL_PROFILE, overri
  * lanzamiento, que puede variar con él. Sin él, el del perfil nativo, que no
  * conoce la unit. `profile` es el nombre de uno de Nilo o uno propio resuelto. Con `catalog` (el de la CLI, MD1 1.6.1), `model` es el
  * vigente de la gama en esta máquina; sin él, el que trae Nilo. `assigned` es lo
- * que el propietario asignó a cada gama (MD2, 1.6.1).
+ * que el propietario asignó a cada gama (MD2, 1.6.1). `saving` baja un nivel lo
+ * que sale de la tabla con riesgo bajo o medio (PF2, 1.7.3); lo que el propietario
+ * fijó para un rol no lo mueve, y `saved_from` dice lo que habría corrido.
  */
-export function providerRoleProfile(provider, roleId, { risk = null, profile = DEFAULT_MODEL_PROFILE, overrides = {}, catalog = null, assigned = {} } = {}) {
+export function providerRoleProfile(provider, roleId, { risk = null, profile = DEFAULT_MODEL_PROFILE, overrides = {}, catalog = null, assigned = {}, saving = false } = {}) {
   assertProviderId(provider);
   if (!ROLE_IDS.includes(roleId)) throw new Error(`Rol desconocido: ${roleId}`);
   const definition = profileDefinition(profile);
-  const choose = (tier) => {
-    const table = tableEntry(definition.base, provider, roleId, tier);
+  const choose = (tier, base = definition.base) => {
+    const table = tableEntry(base, provider, roleId, tier);
     if (!table) return null;
     // Cada valor del propietario vale en el proveedor que lo admite; en el otro, el rol sigue el perfil.
     const own = ownerChoices(roleId, { definition, overrides, tier });
@@ -336,11 +343,14 @@ export function providerRoleProfile(provider, roleId, { risk = null, profile = D
     return { model: model.model, effort: effort.effort, source: { model: model.source, effort: effort.source } };
   };
   const tier = riskTier(risk);
-  const wanted = choose(tier);
-  const always = tier ? choose(null) : wanted;
+  const normal = choose(tier);
+  const saved = saving && normal ? choose(tier, savingBase(definition.base, tier)) : null;
+  const cheaper = saved && (saved.model !== normal.model || saved.effort !== normal.effort) ? saved : null;
+  const wanted = cheaper ?? normal;
+  const always = tier ? choose(null) : normal;
   const resolved = wanted ? resolveModel(provider, wanted.model, catalog, assigned) : null;
   const selected = wanted ? { model: resolved.model, effort: supportedEffort(resolved.model, wanted.effort, catalog) } : null;
-  const varied = Boolean(wanted) && (wanted.model !== always.model || wanted.effort !== always.effort);
+  const varied = Boolean(normal) && (normal.model !== always.model || normal.effort !== always.effort);
   // Un proveedor sin mapeo no recibe un modelo inventado, pero sí el nivel que el perfil declara para el rol (el de la tabla de referencia).
   const reference = selected ? null : tableEntry(definition.base, REFERENCE_PROVIDER, roleId, tier);
   return {
@@ -358,6 +368,7 @@ export function providerRoleProfile(provider, roleId, { risk = null, profile = D
       source: { model: wanted.source.model, effort: selected.effort === wanted.effort ? wanted.source.effort : "model-limit" } } : {}),
     // El riesgo de lo que se le delega cambió el rol: el lanzamiento dice por qué.
     ...(varied ? { risk_tier: tier, ...(tier === "low" ? { lowered_by_risk: risk } : {}) } : {}),
+    ...(cheaper ? { saved_from: { model: resolveModel(provider, normal.model, catalog, assigned).model, effort: normal.effort } } : {}),
   };
 }
 

@@ -16,7 +16,7 @@ import { totalTokens } from "#runtime/usage-formats";
  * bloque, y `metrics:subagents` la suya; con el mismo filtro daban cifras
  * distintas, y `metrics` daba duración 0 sin datos.
  *
- * - `units`: el estado y el bloque de cada unit (el árbol de su initiative).
+ * - `units`: el estado, el riesgo y el bloque de cada unit (el árbol de su initiative).
  * - `rounds`: las rondas de cada run de código de cada unit.
  * - `firstAudit`: el veredicto del primer juicio de cada bloque, del
  *   registro de bloque (su dueño desde 9.0.0). Una unit anterior a 9.0.0 sin
@@ -34,7 +34,7 @@ export async function readOutcomes(root, { id = null } = {}) {
   for (const tree of trees) {
     for (const phase of tree.phases ?? []) {
       for (const block of phase.blocks ?? []) {
-        for (const node of block.units ?? []) units.set(node.work_item_id, { status: items.get(node.work_item_id)?.status ?? node.status, block: `${tree.id}/${block.id}` });
+        for (const node of block.units ?? []) units.set(node.work_item_id, { status: items.get(node.work_item_id)?.status ?? node.status, risk: items.get(node.work_item_id)?.risk ?? null, block: `${tree.id}/${block.id}` });
       }
     }
   }
