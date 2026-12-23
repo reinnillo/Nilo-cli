@@ -53,6 +53,8 @@ export const RUN_TITLES = Object.freeze({
 });
 
 const VERDICTS = Object.freeze({ PASS: "dio PASS a", FAIL: "dio FAIL a", BLOCKED: "no pudo juzgar" });
+/** Qué juzgó: parte de un bloque que sigue en marcha (VF2, 1.7.0) o el bloque. */
+const judgedPart = (entry) => (entry.joint === false && entry.units?.length ? `${entry.units.map((unit) => unit.unit).join(", ")} del bloque` : "el bloque");
 
 /** Los campos que cambia cada fuente, para quien reproduce los efectos. */
 export const EFFECT_FIELDS = Object.freeze({
@@ -155,7 +157,7 @@ async function blockEvents(root) {
     const last = { audit: null, diagnosis: null, deploy: null };
     for (const entry of (await readBlockRecord(root, ref)).entries) {
       if (entry.kind === "audit") {
-        events.push(event(entry.at, "audit", entry.auditor, ref, `El auditor ${VERDICTS[entry.verdict] ?? entry.verdict} el bloque ${ref}`, source,
+        events.push(event(entry.at, "audit", entry.auditor, ref, `${entry.judged_by === "acceptance" ? "La aceptación" : "El auditor"} ${VERDICTS[entry.verdict] ?? entry.verdict} ${judgedPart(entry)} ${ref}`, source,
           effectOf(ref, "audit.verdict", last.audit, entry.verdict)));
         last.audit = entry.verdict;
       } else if (entry.kind === "diagnosis") {

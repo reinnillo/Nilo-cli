@@ -1,10 +1,11 @@
 # Guía: depurar un ciclo escalado
 
-- Un bloque cuya suite del proyecto falló con todas sus units en PASS queda `BLOCKED` (`code:block:show` da
+- Un bloque que falló en la comprobación conjunta (la suite del proyecto o la aceptación de una unit ya cerrada, con
+  la última entrega) queda `BLOCKED` (`code:block:show` da
   `ready: debug` y `suite_failures`). Ninguna unit gastó ronda. Toma el bloque con
   `nilo claim --block BLOQUE --owner TU-ID --role debugger`, reproduce el fallo y registra
   `nilo code:block:diagnose --block BLOQUE --agent-id TU-ID --claim-id UUID --delegation-id UUID --diagnosis PATH
-  --culprit UNIT|preexisting`. Con una unit, la siguiente auditoría le da el FAIL con tu diagnóstico. Con
+  --culprit UNIT|preexisting`. Con una unit sin cerrar, el siguiente juicio le da el FAIL con tu diagnóstico. Con
   `preexisting` (la suite ya fallaba sin el bloque), el fallo pasa a seguimiento de la sesión del orchestrator.
 - Mientras ese seguimiento siga abierto, otro bloque que falle en las mismas validaciones no necesita debugger:
   `next` le da a la sesión `nilo code:block:diagnose --block BLOQUE --cite BLOQUE-CITADO --session-id ID` con las
@@ -17,7 +18,7 @@
 - A demanda: el developer, el auditor o el orchestrator abren la depuración sobre una unit en desarrollo o
   esperando auditoría, en cualquier fase, riesgo o bloque, con `nilo code:run:debug:open --id UNIT
   --claim-id UUID --reason TEXT`. Quien tiene el claim pasa su `--claim-id` y se suelta al abrir (el del
-  bloque entero si es del auditor). No gasta ronda. Cada run tiene 2 sesiones; con ellas gastadas, abrir otra
+  bloque si es del auditor). No gasta ronda. Cada run tiene 2 sesiones; con ellas gastadas, abrir otra
   termina el run en `FAILED` y lo decide la sesión del orchestrator.
 - `nilo code:run:debug --id UNIT --agent-id AGENT_ID --claim-id UUID --delegation-id UUID --diagnosis PATH
   --outcome DEVELOPING|AUDITING|FAILED`. El diagnóstico nombra causa, reproducción mínima y cambio propuesto. Su

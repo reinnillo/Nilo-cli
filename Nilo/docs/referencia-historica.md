@@ -157,13 +157,13 @@ más lo tiene reservado: la ruta se suma a su reserva y su entrega dice por qué
 gate deniega y nombra la unit y su agente, así que dos developers en paralelo no se pisan. Lo que cambió una unit
 es lo que cubre su reserva. Un claim vive lo que vive su subagente.
 
-Todo bloque se juzga entero cuando todas sus units de código entregaron. Si alguna tiene riesgo alto (`high`,
-`critical` o `l5`), un solo auditor lo toma (`claim --block`) y lo juzga con `nilo code:block:audit`, con hallazgos
-que nombran la unit culpable. Si no, la sesión lo cierra con `nilo code:block:accept --block REF`: Nilo corre la
-aceptación de cada unit y las validaciones del proyecto, y la salida real de cada comando decide, sin lanzar un
-auditor. Un FAIL devuelve al developer sólo esa unit; cada una tiene 3, después entra el debugger y, si sigue, la
-sesión decide. Dentro del bloque, una unit de código construye sobre la entrega de su hermana también en el fichero que las dos
-escriben: la reserva de la entregada no la retiene, porque el bloque juzga las dos juntas. Con el bloque en PASS, Nilo hace un commit por unit y por repo con lo de su reserva, y las units quedan en `DONE`. El debugger se
+Cada entrega de código se juzga en cuanto llega, sin esperar a las demás de su bloque. Si es de riesgo alto (`high`,
+`critical` o `l5`), un auditor la toma (`claim --block`) y la juzga con `nilo code:block:audit`, con hallazgos
+que nombran la unit culpable. Si no, Nilo corre su aceptación (a mano, `nilo code:block:accept --block REF`) y la salida
+real de cada comando decide, sin lanzar un auditor. Con la última, el bloque se comprueba junto: la aceptación de las ya
+cerradas y las validaciones del proyecto. Un FAIL devuelve al developer sólo esa unit; cada una tiene 3, después entra el debugger y, si sigue, la
+sesión decide. Dentro del bloque, una unit de código empieza con la entrega de la hermana de la que depende; si escriben el mismo
+fichero, espera a que se cierre. Con cada PASS, Nilo hace un commit por unit y por repo con lo de su reserva, y la unit queda en `DONE`. El debugger se
 pide cuando hace falta, desde desarrollo o auditoría, sin gastar ronda. El bloque se juzga en un árbol aparte con HEAD y
 lo de sus units, sin lo que otras llevan a medias; una falla de la suite que ya estaba (`preexisting`) se cita desde
 otro bloque mientras su seguimiento siga abierto, sin otro debugger. Ampliar el alcance de una unit con `work:update`
@@ -600,7 +600,7 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
 ## Capacidades actuales
 
 - `validate --scope integrity` verifica el candidato atribuible; `--scope global-health` es diagnóstico global.
-- El juicio de un bloque (auditoría o aceptación) corre la aceptación de cada unit y, una vez por bloque, las
+- El juicio (auditoría o aceptación) corre la aceptación de cada unit al entregarse y, una vez por bloque, las
   validaciones del proyecto que pide el riesgo (`unit` salvo en `docs`, `integration` desde `high`). Una categoría
   sin validación registrada no detiene nada: abre un seguimiento del bloque para la sesión. Si la suite falla con
   todas las units en PASS,
@@ -612,10 +612,10 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
   rondas persistidas. Lo que entrega una unit es lo que cubre su reserva y difiere de su base, commiteado o no, y
   devolver una ruta a la base deja de contar. Cada unit tiene 3 FAIL; después, el debugger (2 sesiones por run)
   y, si sigue, la sesión del orchestrator.
-- `code:block:audit`, `code:block:accept` y `code:block:show`: un auditor por bloque con riesgo alto, o la
-  aceptación con la sesión si no lo hay (con riesgo alto, `code:block:accept` responde `BLOCK-NEEDS-AUDITOR`);
-  la culpable sola de vuelta al developer, las demás esperando sin gastar ronda y, con el PASS, un commit por unit
-  y por repo.
+- `code:block:audit`, `code:block:accept` y `code:block:show`: un auditor para lo entregado de riesgo alto y la
+  aceptación para lo demás (si sólo hay riesgo alto, `code:block:accept` responde `BLOCK-NEEDS-AUDITOR`);
+  la culpable sola de vuelta al developer, las que dependen de ella esperando sin gastar ronda y, con cada PASS, un
+  commit por unit y por repo.
 - La evidencia que fijó un finding y ya no se puede recuperar (fijada antes de 5.20.1, sin copia) se restaura con
   el contenido que se fijó; una pérdida que un auditor atestó hasta 12.x queda como aviso que lo nombra, nunca como
   verificada.

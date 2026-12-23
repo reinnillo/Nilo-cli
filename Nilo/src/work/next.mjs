@@ -187,16 +187,18 @@ function noPathToDone(item, run, claim) {
 }
 
 /**
- * Units de código de un bloque (8.1.0, #84; todos desde U1, 9.0.0) que no tienen nada que
- * hacer hasta que el bloque esté completo: entregadas mientras otra sigue
- * trabajando, o aprobadas con el bloque mientras otra (una añadida después)
- * espera. Como las del Human-Gate, no se eligen: `next` sigue con la hermana
- * que falta. Devuelve también el estado de cada bloque, que es su paso.
+ * Units de código entregadas que no se pueden juzgar todavía (8.1.0, #84; por
+ * entrega desde VF2, 1.7.0): les falta una hermana del bloque de la que dependen
+ * o con la que comparten ficheros. Como las del Human-Gate, no se eligen: `next`
+ * sigue con la que falta. Devuelve también el estado de cada bloque, que es su
+ * paso, y las que ya juzga un run (`running`): no piden nada a nadie, así que
+ * van detrás de lo que sí se puede hacer.
  */
 async function blockAuditHolds(root, items, initiativeOf) {
   const states = new Map();
   const blockOfUnit = new Map();
   const holds = new Map();
+  const running = new Set();
   for (const item of items.filter((entry) => entry.kind === "code")) {
     const block = await blockContaining(root, initiativeOf.get(item.id), item.id);
     if (!block) continue;
@@ -207,21 +209,29 @@ async function blockAuditHolds(root, items, initiativeOf) {
     }
     const state = states.get(block.ref);
     blockOfUnit.set(item.id, state);
-    const phase = state.units.find((entry) => entry.unit === item.id)?.phase;
-    // Un bloque listo para auditar o para diagnosticar su suite tiene paso; el que espera entregas, no.
-    if (phase === "awaiting" && !state.ready) holds.set(item.id, state);
+    const entry = state.units.find((candidate) => candidate.unit === item.id);
+    if (entry?.phase === "awaiting" && entry.waits_for && state.ready !== "debug") holds.set(item.id, state);
+    else if (entry && judgingRun(state, entry)) running.add(item.id);
   }
-  return { holds, blockOfUnit };
+  return { holds, blockOfUnit, running };
+}
+
+/** El run vivo que juzga la entrega o que, al cerrarse, lanzará su aceptación; o null. */
+function judgingRun(state, entry) {
+  if (entry.phase !== "awaiting" || state.ready === "debug") return null;
+  const runs = state.runs ?? [];
+  return runs.find((run) => run.units.includes(entry.unit)) ?? (entry.closer === "acceptance" ? runs[0] : null) ?? null;
 }
 
 /**
- * El paso de una unit de código de su bloque, o `null` si es el de siempre (la
- * unit está trabajando). El bloque se audita con un solo auditor: se
- * le delega el bloque, lo reclama entero y ejecuta `code:block:audit`.
+ * El paso de una unit de código entregada, o `null` si es el de siempre (la
+ * unit está trabajando). La juzga su aceptación o, si es de riesgo alto, un
+ * auditor: se le delega lo que el bloque tiene de riesgo alto por juzgar, lo
+ * reclama (`claim --block`) y ejecuta `code:block:audit`.
  */
 function blockStep(item, claim, state, { delegations = [], sessions = [], initiative = null, expired = null } = {}) {
-  const phase = state.units.find((entry) => entry.unit === item.id)?.phase;
-  if (phase !== "awaiting") return null;
+  const own = state.units.find((entry) => entry.unit === item.id);
+  if (own?.phase !== "awaiting") return null;
   if (state.ready === "debug") return blockDebugStep(item, claim, state, { delegations, sessions, initiative });
   // Lo instalado no es lo del lockfile: instalar es del orchestrator, no de un subagente,
   // porque reinstala bajo los pies de quien esté probando en el árbol (H3, 9.0.0).
@@ -229,63 +239,68 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
     const [first] = state.dependency_drift;
     return { do: `Instalar las dependencias antes de volver a auditar el bloque ${state.block}`, command: first.command,
       why: `${state.dependency_drift.map((entry) => entry.detail).join("; ")}. La última auditoría paró sin juzgar: ninguna unit gastó ronda. `
-        + "Con lo instalado igual al lockfile el bloque vuelve a estar listo para auditar" };
+        + "Con lo instalado igual al lockfile lo entregado se puede volver a juzgar" };
   }
-  if (state.ready !== "audit") {
-    return { do: `Esperar al bloque ${state.block}: se audita entero cuando entreguen las units que faltan`,
+  if (own.waits_for) {
+    return { do: `Esperar a ${own.waits_for.join(", ")}: ${item.id} se juzga después`,
       command: `nilo code:block:show --block ${state.block}`,
-      why: `${item.id} ya entregó y el bloque ${state.block} se audita entero; faltan ${state.working.join(", ") || "units por entregar"}` };
+      why: `${item.id} ya entregó, pero depende de ${own.waits_for.join(", ")} o comparte sus ficheros; se juzga cuando se cierren` };
   }
   // Lo juzga un run desacoplado (BL2, 1.3.0): se lee su veredicto, que sigue aunque quien lo lanzó ya no esté.
-  if (state.run) {
-    return { do: `Esperar el veredicto del bloque ${state.block}: lo está juzgando el run ${state.run.run_id}`,
-      command: `nilo code:block:status --run ${state.run.run_id} --wait`,
-      why: `la ${state.run.kind === "accept" ? "aceptación" : "auditoría"} del bloque corre desacoplada desde ${state.run.started_at} y tiene el claim del bloque; `
-        + "relanzarla devolvería el mismo run. Con --wait el comando espera hasta 9 minutos; si sigue corriendo, vuelve a pedirlo" };
+  const run = judgingRun(state, own);
+  if (run) {
+    const mine = run.units.includes(item.id);
+    return { do: mine ? `Esperar el veredicto de ${item.id}: lo está juzgando el run ${run.run_id}`
+      : `Esperar al run ${run.run_id} del bloque ${state.block}: al cerrarse lanza el juicio de ${item.id}`,
+      command: `nilo code:block:status --run ${run.run_id} --wait`,
+      why: `la ${run.kind === "accept" ? "aceptación" : "auditoría"} de ${run.units.join(", ") || state.block} corre desacoplada desde ${run.started_at} con su claim, y las de un bloque van `
+        + "de una en una; relanzarla devolvería el mismo run. Con --wait el comando espera hasta 9 minutos; si sigue corriendo, vuelve a pedirlo" };
   }
   const live = claim && !claim.expired;
-  if (state.instability?.length) {
-    return { do: `Estabilizar la aceptación del bloque ${state.block} antes de volver a juzgarlo`,
+  if (state.instability?.some((entry) => entry.unit === item.id)) {
+    return { do: `Estabilizar la aceptación de ${item.id} antes de volver a juzgarla`,
       command: `nilo code:block:show --block ${state.block}`,
       why: `INESTABLE: ${state.instability.map((entry) => entry.unit).join(", ")} dio resultados distintos al repetir el candidato. `
         + "El run de cada unit conserva candidato, repetición y base; ninguna de esas units gastó ronda. Corrige la prueba o su entorno y "
-        + `vuelve a ejecutar nilo code:block:${state.closer === "acceptance" ? "accept" : "audit"} --block ${state.block}; `
+        + `vuelve a ejecutar nilo code:block:${own.closer === "acceptance" ? "accept" : "audit"} --block ${state.block}; `
         + "no necesita un debugger que vuelva a atribuir un fallo ya clasificado" };
   }
-  // Sin units de riesgo alto el bloque lo cierra su aceptación con la sesión (A1, 20.0.0): no se lanza auditor.
-  if (state.closer === "acceptance") {
+  const last = state.units.every((entry) => state.judgeable[own.closer].includes(entry.unit));
+  const together = last ? " Con esta entrega el bloque queda completo: también corren la aceptación de las ya cerradas y las validaciones del proyecto." : "";
+  // Sin riesgo alto la cierra su aceptación con la sesión (A1, 20.0.0), salvo que un auditor ya la haya tomado: no se lanza auditor.
+  if (own.closer === "acceptance" && !(live && claim.role === "auditor" && claim.block === state.block)) {
     if (live && claim.role !== "orchestrator") {
-      return releaseFor(item.id, claim, `la sesión que cierra el bloque ${state.block}`, `toca cerrar el bloque entero y el claim vivo de ${claim.role} lo bloquea`);
+      return releaseFor(item.id, claim, `la sesión que cierra lo entregado de ${state.block}`, `toca juzgar la entrega y el claim vivo de ${claim.role} lo bloquea`);
     }
     const { identity, prerequisites } = sessionRoute(sessions);
-    return { do: `Cerrar el bloque ${state.block} con su aceptación`,
+    return { do: `Cerrar lo entregado del bloque ${state.block} con su aceptación`,
       command: `nilo code:block:accept --block ${state.block} ${identity}`,
       ...(prerequisites.length ? { prerequisites } : {}),
-      why: `todas las units del bloque entregaron (${state.awaiting.join(", ")}) y ninguna es de riesgo alto: Nilo corre la aceptación de `
-        + "cada una y las validaciones del proyecto, sin auditor; un FAIL devuelve sólo la culpable a su developer y, con todas en PASS, "
-        + "hace un commit por unit y las cierra; la aceptación corre en el host" };
+      why: `${state.judgeable.acceptance.join(", ")} ya entregó y no es de riesgo alto: Nilo corre su aceptación, sin auditor; un FAIL la devuelve a su `
+        + `developer y un PASS la commitea y la cierra; la aceptación corre en el host.${together}` };
   }
-  const pending = preparedDelegationStep(delegations, sessions, (entry) => entry.block === state.block && entry.to_role === "auditor");
+  const audits = (entry) => entry.block === state.block && entry.to_role === "auditor" && delegationCovers(entry, item.id);
+  const pending = preparedDelegationStep(delegations, sessions, audits);
   if (pending) return pending;
   if (live && (claim.role !== "auditor" || claim.block !== state.block)) {
-    return releaseFor(item.id, claim, `el auditor del bloque ${state.block}`, `toca auditar el bloque entero y el claim vivo de ${claim.role} lo bloquea`);
+    return releaseFor(item.id, claim, `el auditor de ${state.block}`, `toca auditar la entrega y el claim vivo de ${claim.role} lo bloquea`);
   }
-  const delegation = delegations.filter((entry) => entry.status === "DISPATCHED" && entry.block === state.block && entry.to_role === "auditor")
+  const delegation = delegations.filter((entry) => entry.status === "DISPATCHED" && audits(entry))
     .sort((left, right) => Date.parse(left.dispatched_at ?? 0) - Date.parse(right.dispatched_at ?? 0)).at(-1) ?? null;
-  const units = state.awaiting.join(", ");
+  const units = state.judgeable.auditor.join(", ");
   // La aceptación corre por el carril de la unit, sin propuesta ni aprobación (9.0.0): el host.
   const where = "la aceptación corre en el host";
   if (live) {
-    return { do: `Auditar el bloque ${state.block} entero: ${where}`,
+    return { do: `Auditar lo entregado de riesgo alto del bloque ${state.block}: ${where}`,
       command: `nilo code:block:audit --block ${state.block} --agent-id ${claim.owner} --claim-id ${claim.claim_id} `
         + `--delegation-id ${delegation?.delegation_id ?? "UUID"} --check-results ${blockDeliveryPath(state.block, "check-results")}`, ...claimActor(claim),
-      why: `todas las units del bloque entregaron (${units}): un auditor las juzga juntas, con los checks de cada una etiquetados con su unit; `
-        + `un FAIL devuelve sólo la culpable y, con todas en PASS, Nilo hace un commit por unit y las cierra; ${where}` };
+      why: `el auditor juzga las que tomó, con los checks de cada una etiquetados con su unit; `
+        + `un FAIL devuelve sólo la culpable y cada PASS se commitea y se cierra; ${where}.${together}` };
   }
   if (delegation) {
-    return { do: `Reclamar el bloque ${state.block} como su auditor`, command: `nilo claim --block ${state.block} --owner ${delegation.agent_id} --role auditor`,
+    return { do: `Reclamar lo entregado del bloque ${state.block} como su auditor`, command: `nilo claim --block ${state.block} --owner ${delegation.agent_id} --role auditor`,
       actor: { role: "auditor", agent_id: delegation.agent_id, delegation_id: delegation.delegation_id },
-      why: `para auditar el bloque entero; lo ejecuta el subagente ${delegation.agent_id}, no el orchestrator; si no está en marcha, relánzalo con su launch_prompt` };
+      why: `para auditar ${(delegation.work_item_ids ?? []).join(", ") || units}; lo ejecuta el subagente ${delegation.agent_id}, no el orchestrator; si no está en marcha, relánzalo con su launch_prompt` };
   }
   const session = orchestratorSession(sessions, item.id, initiative);
   const capability = capabilityStep(session);
@@ -293,16 +308,16 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
   // Un claim vencido y uno que nunca existió piden lo mismo, pero no dicen lo
   // mismo: el vencido nombra al auditor que lo tenía, y se le vuelve a delegar.
   const vencido = expired?.role === "auditor" ? expired.owner : null;
-  return { do: `Delegar a un auditor el bloque ${state.block} entero`, delegation: delegationIntent(session, "auditor", { block: state.block, risk: blockRisk(state) }),
+  return { do: `Delegar a un auditor lo entregado de riesgo alto del bloque ${state.block}`, delegation: delegationIntent(session, "auditor", { block: state.block, risk: blockRisk(state) }),
     command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --block ${state.block} --role auditor --agent-id ${vencido ?? "ID"} `
       + "--objective TEXT",
     why: vencido
-      ? `el claim del auditor ${vencido} venció: se le vuelve a delegar el bloque entero (${units}) y lo reclama con su launch_prompt`
-      : `para auditar el bloque entero (${units}); un solo auditor, que no entregó ninguna de sus units, lo reclama entero con su launch_prompt` };
+      ? `el claim del auditor ${vencido} venció: se le vuelve a delegar (${units}) y lo reclama con su launch_prompt`
+      : `${units} ya entregó y es de riesgo alto: la juzga un auditor que no entregó ninguna parte; sus hermanas siguen su camino.${together}` };
 }
 
 /**
- * La suite del proyecto falló con el bloque entero (H2, 9.0.0): ninguna unit ha
+ * La comprobación conjunta del bloque falló (H2, 9.0.0): ninguna unit ha
  * fallado todavía. El debugger toma el bloque y nombra al culpable; el
  * veredicto lo aplica la siguiente auditoría.
  */
@@ -320,7 +335,7 @@ function blockDebugStep(item, claim, state, { delegations = [], sessions = [], i
     return { do: `Diagnosticar la suite del bloque ${state.block} y nombrar al culpable`,
       command: `nilo code:block:diagnose --block ${state.block} --agent-id ${claim.owner} --claim-id ${claim.claim_id} `
         + `--delegation-id ${delegation?.delegation_id ?? "UUID"} --diagnosis ${blockDeliveryPath(state.block, "diagnosis")} --culprit ${state.awaiting.join("|")}|preexisting`, ...claimActor(claim),
-      why: `la suite del proyecto falló con el bloque entero (${failures}); ninguna unit gastó ronda: el culpable recibe el FAIL en la `
+      why: `la comprobación conjunta del bloque falló (${failures}); ninguna unit gastó ronda: el culpable recibe el FAIL en la `
         + "siguiente auditoría, y preexisting lo pasa a seguimiento si ya fallaba sin el bloque" };
   }
   if (delegation) {
@@ -337,7 +352,7 @@ function blockDebugStep(item, claim, state, { delegations = [], sessions = [], i
     const outputs = (failures) => failures.map((entry) => `${entry.id}: ${entry.output || "(sin salida)"}`).join(" | ");
     return { do: `Citar el diagnóstico preexisting de ${citable.block} si la suite de ${state.block} falla por lo mismo`,
       command: `nilo code:block:diagnose --block ${state.block} --cite ${citable.block} --session-id ${session?.session_id ?? "SESSION"}`,
-      why: `la suite del proyecto falló con el bloque entero (${failures}). ${citable.block} la diagnosticó preexisting `
+      why: `la comprobación conjunta del bloque falló (${failures}). ${citable.block} la diagnosticó preexisting `
         + `(${citable.diagnosis?.cause ?? "sin causa"}) y su seguimiento ${citable.follow_ups.join(", ")} sigue abierto. `
         + `Ahora: ${outputs(state.citations.failures)}. Entonces: ${outputs(citable.failures)}. Si es la misma falla, cítala: no se lanza `
         + `otro debugger ni se abre otro seguimiento; si no, el debugger la diagnostica: ${delegate}` };
@@ -347,7 +362,7 @@ function blockDebugStep(item, claim, state, { delegations = [], sessions = [], i
   return { do: `Delegar al debugger la suite del bloque ${state.block}`, delegation: delegationIntent(session, "debugger", { block: state.block, risk: blockRisk(state) }),
     command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --block ${state.block} --role debugger --agent-id ID `
       + "--objective TEXT",
-    why: `la suite del proyecto falló con el bloque entero (${failures}) y no se sabe de qué unit es: el debugger lo diagnostica antes de otra auditoría` };
+    why: `la comprobación conjunta del bloque falló (${failures}) y no se sabe de qué unit es: el debugger lo diagnostica antes de otra auditoría` };
 }
 
 /**
@@ -991,8 +1006,8 @@ function blockHolder(claims, delegations, ref) {
  * la unit que elegía y lo que avanzaban las demás no aparecía. Aquí está cada
  * unit abierta que alguien tiene o que pasó de READY, con su estado, quién la
  * tiene (claim vivo o delegación abierta), su bloque y su run; y cada bloque
- * con alguna de código en curso, con lo entregado, lo que trabaja, si está
- * listo (`ready`) y quién lo tiene. Las READY sin nadie no están en curso:
+ * con alguna de código en curso, con lo entregado, lo que trabaja, cuántas se
+ * cerraron, si tiene algo que juzgar (`ready`) y quién lo tiene. Las READY sin nadie no están en curso:
  * salen en el lote, así que el tamaño lo marca el paralelo y no el árbol.
  */
 async function inFlight(root, open, { claims, agents, initiativeOf, blockStates }) {
@@ -1013,7 +1028,7 @@ async function inFlight(root, open, { claims, agents, initiativeOf, blockStates 
   const blocks = [];
   for (const ref of refs) {
     const state = known.get(ref) ?? await blockAuditState(root, ref);
-    blocks.push(pruneEmpty({ block: ref, delivered: state.awaiting, working: state.working, ready: state.ready,
+    blocks.push(pruneEmpty({ block: ref, delivered: state.awaiting, working: state.working, closed: state.judged.length || null, ready: state.ready,
       holder: blockHolder(claims, agents.delegations, ref) }));
   }
   return pruneEmpty({ in_flight: units, blocks, external_runs: await externalRunsInFlight(root) });
@@ -1267,15 +1282,16 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     const selected = scope.find((id) => startable.some((item) => initiativeOf.get(item.id) === id && !holds.has(item.id)));
     startable = startable.filter((item) => initiativeOf.get(item.id) === selected);
   }
-  // Una unit de código entregada mientras una hermana de su bloque trabaja la espera (8.1.0; U1, 9.0.0).
+  // Una unit de código entregada a la que le falta una hermana la espera; la que ya juzga un run va al final (VF2, 1.7.0).
   checkpoint("preguntas");
   const blocks = await blockAuditHolds(root, startable, initiativeOf);
   checkpoint("bloques");
   const workable = startable.filter((item) => !holds.has(item.id) && !planHeld.has(item.id) && !blocks.holds.has(item.id) && !EXTERNAL_WAITING.has(external.get(item.id)?.state));
   // Las reclamadas primero, después las que no están bloqueadas y al final las bloqueadas, cada grupo en orden del árbol.
   const claimed = (item) => claims.some((claim) => claim.work_item_id === item.id);
-  const ordered = (pool) => [...pool.filter(claimed), ...pool.filter((item) => !claimed(item) && item.status !== "BLOCKED"),
-    ...pool.filter((item) => !claimed(item) && item.status === "BLOCKED")];
+  const judging = (item) => blocks.running.has(item.id);
+  const ordered = (pool) => [...pool.filter((item) => claimed(item) && !judging(item)), ...pool.filter((item) => !claimed(item) && !judging(item) && item.status !== "BLOCKED"),
+    ...pool.filter((item) => !claimed(item) && !judging(item) && item.status === "BLOCKED"), ...pool.filter(judging)];
   // Fuera del foco sólo se busca si el foco no tiene nada elegible (#79).
   const candidates = ordered(workable.some(inFocus) ? workable.filter(inFocus) : workable);
 

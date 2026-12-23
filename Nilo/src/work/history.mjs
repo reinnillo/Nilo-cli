@@ -71,7 +71,7 @@ function destination(item, role, outcome, counters) {
   return outcome === "BLOCKED" ? "BLOCKED" : "AWAITING_AUDIT";
 }
 
-/** Comando que registra el resultado de cada rol que el run gobierna; el auditor juzga el bloque entero (U1, 9.0.0). */
+/** Comando que registra el resultado de cada rol que el run gobierna; el auditor juzga lo entregado del bloque (U1, 9.0.0). */
 const RUN_COMMAND = Object.freeze({ developer: (id) => `nilo code:run:develop --id ${id}`,
   auditor: (id, block) => `nilo code:block:audit --block ${block?.ref ?? "INITIATIVE/B-000"}`,
   debugger: (id) => `nilo code:run:debug --id ${id}` });

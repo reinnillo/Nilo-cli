@@ -80,7 +80,8 @@ import { externalRunStatus, listExternalAgents, planExternalNeed, runExternalAge
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
 import { blockCheckTemplate, diagnoseBlock } from "#execution/block-audit";
-import { blockRunStatus, launchBlockRun, launchDeliveredBlock, superviseBlockRun } from "#execution/block-run";
+import { blockRunStatus, launchBlockRun, launchDeliveredBlock, launchReadyUnits, superviseBlockRun } from "#execution/block-run";
+import { blockOf } from "#work/blocks";
 import { blockAuditState } from "#work/block-state";
 import { developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, escalateCodeRun, startCodeRun, tryAcceptance } from "#execution/code-run";
 import { reviewCodeUnit } from "#execution/code-unit";
@@ -544,8 +545,8 @@ Uso:
     suya escribe dentro (WORK-TREE-SCOPE). Sin topes ni minimo: un bloque de una sola unit se lanza y se audita. El arbol es
     initiative, fase, bloque y unit: --session y su declaracion se rechazan (UNIT-PLACEMENT-SESSION-RETIRED).
     Una unit general declara --assigned-role con un rol que su fase admita.
-    Todo bloque se juzga entero cuando entregan sus units de código: con una unit de riesgo alto, un auditor
-    (code:block:audit); si no, su aceptación con la sesión (code:block:accept).
+    Cada entrega de código se juzga en cuanto llega: la de riesgo alto, un auditor (code:block:audit); las demás,
+    su aceptación (code:block:accept). Con la última, el bloque se comprueba junto.
     Nilo numera los nodos nuevos y asigna la referencia de la
     unit (<initiative>/U-000); no hay --id. Omitir la ubicacion se rechaza con UNIT-PLACEMENT-REQUIRED. Una
     initiative nueva se nombra con un slug que dice que es (creacion-componente-btnSubmint).
@@ -640,8 +641,8 @@ Uso:
   nilo work:search --query TEXT [--project PATH]
   nilo claim --id ID --owner OWNER --role ROLE [--ttl SECONDS]
   nilo claim --block INITIATIVE/B-000 --owner OWNER --role auditor [--ttl SECONDS]
-    Toma entero un bloque que se audita por bloque: un claim de auditor con el mismo claim_id en cada unit sin
-    cerrar, o ninguno (BLOCK-CLAIM-REFUSED nombra la unit y el motivo). Quien entregó parte de una no lo toma.
+    Toma lo que el auditor puede juzgar ya del bloque (lo entregado de riesgo alto): un claim con el mismo claim_id en
+    cada unit, o ninguno (BLOCK-CLAIM-REFUSED nombra la unit y el motivo). Quien entregó parte de una no la toma.
   nilo release --id ID --claim-id UUID --owner OWNER
   nilo release --block INITIATIVE/B-000 --claim-id UUID --owner OWNER
     ID es work-item id.
@@ -899,8 +900,8 @@ Uso:
     El debugger no cierra el run y vuelve a quien lo pidio: al developer en su misma ronda (DEVELOPING, si se
     abrio en desarrollo) o a quien juzga el bloque (AUDITING); lo que no tiene arreglo, FAILED, lo decide la sesion. Suelta su claim.
   nilo code:run:log --id ID [--project PATH]
-  nilo code:block:checks --block INITIATIVE/B-000 [--out PATH] [--project PATH]
-    La plantilla de --check-results del bloque: cada check de cada unit que espera auditoría, escrito como la
+  nilo code:block:checks --block INITIATIVE/B-000 [--claim-id ID] [--out PATH] [--project PATH]
+    La plantilla de --check-results del bloque: cada check de cada unit que juzga el auditor, escrito como la
     auditoría lo exige, y cada DIRECT-CANDIDATE abierto que verificar; status y evidencia van vacíos para
     rellenar. --out la escribe en PATH (dentro del proyecto) como la lista que lee code:block:audit.
   nilo code:block:status --run RUN [--wait] [--project PATH]
@@ -910,36 +911,40 @@ Uso:
   nilo code:block:supervise --run RUN [--project PATH]
     Uso interno: el supervisor desacoplado de un run de bloque.
   nilo code:block:show --block INITIATIVE/B-000 [--project PATH]
-    En qué está cada unit de código sin cerrar del bloque (awaiting, working) y si toca
-    auditarlo (ready: audit) o diagnosticar la suite que falló (ready: debug, con suite_failures).
+    En qué está cada unit de código sin cerrar del bloque (awaiting, working), las que ya se cerraron (judged), las
+    entregas que se pueden juzgar ya y quién las juzga (judgeable: acceptance, auditor), lo que espera cada una
+    (waits_for), los runs que juzgan ahora (runs) y si toca juzgar (ready: audit) o diagnosticar la suite que falló
+    (ready: debug, con suite_failures).
   nilo code:block:accept --block INITIATIVE/B-000 --session-id ID [--wait] [--project PATH]
     Corre desacoplado (desde 1.3.0): comprueba al momento lo que puede impedirlo, devuelve un run_id y sigue
-    aunque el host corte el comando o termine el turno; el veredicto se lee con code:block:status. Con un run
-    vivo del mismo bloque devuelve ese run (reused). --wait espera el veredicto, hasta 9 minutos.
-    Desde 1.6.1 lo lanza solo la última entrega del bloque (block_run en code:run:develop); este comando es para
-    cuando no arrancó o hay que repetirlo.
-    La sesión del orchestrator cierra un bloque sin units de riesgo alto (high, critical, l5) con la aceptación de
-    cada unit y las validaciones del proyecto, por el mismo camino que code:block:audit: cada check lo juzga la
+    aunque el host corte el comando o termine el turno; el veredicto se lee con code:block:status. Con una
+    aceptación viva del mismo bloque devuelve ese run (reused); al cerrarse, lanza lo que llegó mientras tanto. --wait espera el veredicto, hasta 9 minutos.
+    Lo lanza solo cada entrega (block_run en code:run:develop); este comando es para cuando no arrancó o hay que
+    repetirlo.
+    La sesión del orchestrator cierra las entregas que no son de riesgo alto (high, critical, l5) y a las que no les
+    falta nada, sin esperar a sus hermanas, por el mismo camino que code:block:audit: cada check lo juzga la
     ejecución real de acceptance.test_command, sin auditor. Un FAIL devuelve la unit a su developer con la salida;
-    con todas en PASS, Nilo commitea, cierra y despliega igual. Con una unit de riesgo alto: BLOCK-NEEDS-AUDITOR.
+    la que pasa se commitea y se cierra. Con la última del bloque corre la comprobación conjunta: la aceptación de
+    las ya cerradas y las validaciones del proyecto; con ella en PASS, Nilo despliega. Si lo único entregado es de
+    riesgo alto: BLOCK-NEEDS-AUDITOR.
     Una aceptación roja se repite una vez en el candidato y se compara con la base en el árbol aislado:
     CAUSADO reprueba; PREEXISTENTE abre seguimiento sin gastar ronda si nada más falla; INESTABLE deja el
     bloque BLOCKED para estabilizar la prueba o su entorno, con las tres ejecuciones como evidencia.
   nilo code:block:audit --block INITIATIVE/B-000 --agent-id ID --claim-id ID --delegation-id ID [--model ID] [--check-results PATH] [--wait]
     Corre desacoplado como code:block:accept: devuelve un run_id y el claim del bloque es del run hasta que se
     cierra (SubagentStop no lo suelta mientras late). El veredicto se lee con code:block:status.
-    La auditoría de un bloque con alguna unit de riesgo alto. El auditor del bloque (claim --block y delegation:add --block) lo juzga entero
-    cuando todas sus units de código han entregado; una unit general no lo retiene. --check-results es una lista
+    El auditor (claim --block y delegation:add --block) juzga las entregas de riesgo alto que tomó, sin esperar a sus
+    hermanas; una que depende de otra se juzga con ella o cuando se cierra. --check-results es una lista
     de checks, cada uno con la unit que juzga ({"unit", "check", "status", ...}). Un DIRECT-CANDIDATE abierto de
     una unit se verifica con un check {"unit", "finding", "status", "observed", "evidence"}: sin él, o con FAIL, la
-    unit reprueba; con el bloque en PASS queda resuelto sobre su commit. Cada unit se juzga con su
+    unit reprueba; con su PASS queda resuelto sobre su commit. Cada unit se juzga con su
     write-set, sus checks y su aceptación, que corre por su carril: el host. Un FAIL
-    devuelve al developer sólo la unit culpable; las que pasan esperan en AUDITING sin gastar ronda, y la
-    siguiente auditoría del bloque las vuelve a juzgar. Con todas en PASS, Nilo hace un commit por unit con lo
-    de su reserva y su objetivo, y las units quedan en DONE. Si un hook de git rechaza el commit de una unit, esa
+    devuelve al developer sólo la unit culpable; las que dependen de ella esperan en AUDITING sin gastar ronda, y
+    las demás se prueban sin ella y se cierran. Nilo hace un commit por unit que pasa con lo
+    de su reserva y su objetivo, y la unit queda en DONE. Si un hook de git rechaza el commit de una unit, esa
     vuelve a su developer como un FAIL con la salida del hook y las demás se cierran; sin identidad de git no se
-    registra nada (BLOCK-COMMIT-FAILED) y se repite. Con todas en PASS corren una vez las validaciones del proyecto que pide el riesgo (unit;
-    integration desde high). Si fallan, nada se escribe en las units: el bloque queda BLOCKED hasta el diagnostico.
+    registra nada (BLOCK-COMMIT-FAILED) y se repite. Con la última entrega corren una vez la aceptación de las ya cerradas y las
+    validaciones del proyecto que pide el riesgo (unit; integration desde high). Si fallan, nada se escribe en las units: el bloque queda BLOCKED hasta el diagnostico.
     Una categoria sin validacion registrada no detiene nada: abre un seguimiento del bloque para la sesion.
   nilo code:block:diagnose --block INITIATIVE/B-000 --agent-id ID --claim-id ID --delegation-id ID [--model ID] --diagnosis PATH --culprit UNIT|preexisting
     El debugger de un bloque BLOCKED por la suite (claim --block y delegation:add --block con rol debugger)
@@ -1070,7 +1075,7 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "quality:waive": CATEGORY_GAP,
   heartbeat: "un claim no se renueva: vive mientras su titular siga vivo en el registro o en un run con latido, incluso pasado el TTL de 4 h; el fin del titular lo suelta, y next avisa del vencido sin titular vivo antes de recuperarlo",
   "code:run:audit": "una unit de código se audita con su bloque: nilo code:block:audit --block INITIATIVE/B-000 --agent-id ID --claim-id UUID --delegation-id UUID --check-results PATH",
-  "--block-audit": "todo bloque se audita entero: no hay nada que declarar al crearlo",
+  "--block-audit": "cada entrega se juzga al llegar y el bloque junto con la última: no hay nada que declarar al crearlo",
   "code:run:reopen": "no hay rondas que devolver: lo que entrega una unit es lo que cubre su reserva, así que ninguna reprueba por lo que escribe otra",
 }, "10.0.0": {
   "work:amend": `${WORK_UPDATE}; FILE trae el contrato nuevo ({"code_unit": ...} o, en kind=general, goal, read_set, write_set, acceptance o tests)`,
@@ -2038,10 +2043,15 @@ export async function runCli(args) {
   }
 
   if (command === "work:remove") {
+    const root = await resolveProject(options.project);
+    const block = await blockOf(root, options.id).catch(() => null);
     const result = await removeWorkUnit({ project: options.project, id: options.id, reason: options.reason,
       agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, sessionId: options.sessionId });
     await generateCurrent(options.project);
-    printJson(result);
+    // Era la última abierta de su bloque: las demás se cerraron por separado y nadie las comprobó juntas (VF2, 1.7.0).
+    const joint = block && options.sessionId && (await blockAuditState(root, block.ref).catch(() => null))?.ready === "joint"
+      ? await launchReadyUnits({ root, block: block.ref, sessionId: options.sessionId }) : null;
+    printJson({ ...result, ...(joint ? { block_run: joint } : {}) });
     return;
   }
 
@@ -2420,7 +2430,7 @@ export async function runCli(args) {
   }
 
   if (command === "code:block:checks") {
-    const template = await blockCheckTemplate({ project: options.project, block: options.block });
+    const template = await blockCheckTemplate({ project: options.project, block: options.block, claimId: options.claimId });
     if (options.out !== undefined) {
       const root = await resolveProject(options.project);
       const target = resolve(root, String(options.out));

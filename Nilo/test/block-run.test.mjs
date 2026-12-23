@@ -56,7 +56,7 @@ test("el agente cortado a mitad no cambia nada: el run sigue con el claim del bl
   await releaseHolderClaims({ project: root, owners: [ACTORS.auditor], via: "subagent-stop" });
   assert.equal((await blockClaims(root, block)).length, claim.work_item_ids.length, "el claim sigue vivo mientras el run late");
   // next espera el veredicto en vez de relanzar.
-  assert.equal((await blockAuditState(root, block)).run.run_id, launched.run_id);
+  assert.equal((await blockAuditState(root, block)).runs[0].run_id, launched.run_id);
   const payload = await nextAction({ project: root });
   assert.equal(payload.next.command, `nilo code:block:status --run ${launched.run_id} --wait`);
   const closed = await superviseBlockRun({ project: root, runId: launched.run_id, runCommand: ejecuta() });
@@ -75,7 +75,7 @@ test("dos lanzamientos del mismo bloque devuelven el mismo run; lo que lo impide
   const audited = await listo(t, "high");
   await assert.rejects(launchBlockRun({ project: audited.root, kind: "accept", block: audited.block, sessionId: await planningSession(audited.root), detach: sinSupervisor }),
     /BLOCK-NEEDS-AUDITOR/);
-  assert.equal((await blockAuditState(audited.root, audited.block)).run, undefined);
+  assert.equal((await blockAuditState(audited.root, audited.block)).runs, undefined);
 });
 
 test("con el supervisor muerto el run se lee INTERRUPTED, su claim se suelta y el bloque se puede volver a juzgar", async (t) => {
@@ -87,7 +87,7 @@ test("con el supervisor muerto el run se lee INTERRUPTED, su claim se suelta y e
   const record = await readBlockRunRecord(root, launched.run_id);
   const old = new Date(Date.now() - 10 * 60_000).toISOString();
   await writeBlockRun(root, { ...record, claim_id: claim.claim_id, started_at: old, heartbeat_at: old });
-  assert.equal((await blockAuditState(root, block)).run, undefined, "un run sin latido no retiene el bloque");
+  assert.equal((await blockAuditState(root, block)).runs, undefined, "un run sin latido no retiene el bloque");
   const status = await blockRunStatus({ project: root, runId: launched.run_id });
   assert.equal(status.status, "INTERRUPTED");
   assert.equal(status.interrupted.by, "heartbeat");
@@ -105,7 +105,7 @@ test("un supervisor que no arranca cierra el run con su motivo y no deja nada to
   assert.equal(failed.status, "FAILED");
   assert.match(failed.error, /el supervisor no arrancó: systemd-run no está/);
   assert.deepEqual(await blockClaims(root, block), []);
-  assert.equal((await blockAuditState(root, block)).run, undefined);
+  assert.equal((await blockAuditState(root, block)).runs, undefined);
 });
 
 test("por la CLI, el supervisor vive fuera del comando: code:block:accept --wait devuelve el veredicto del proceso desacoplado", async (t) => {
@@ -158,7 +158,7 @@ test("no se lanza con riesgo alto, dentro de la otra CLI, ni sin una sesión que
   assert.match((await launch({ env: { NILO_ROLE_AGENT: "dev-a" } })).reason, /supervisor/);
   assert.equal((await launch({ delegationId: await delegar(root, ACTORS.developer, "developer") })).launched, false);
   assert.equal((await launch({ delegationId: "no-existe" })).launched, false);
-  assert.equal((await blockAuditState(root, block)).run, undefined);
+  assert.equal((await blockAuditState(root, block)).runs, undefined);
   const broken = await launch({ detach: async () => { throw new Error("sin memoria"); } });
   assert.deepEqual([broken.launched, /sin memoria/.test(broken.reason)], [false, true]);
   assert.equal((await blockAuditState(root, block)).ready, "audit", "el bloque se puede volver a lanzar");

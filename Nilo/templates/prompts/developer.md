@@ -40,7 +40,7 @@ Tu entrega es lo que cubre tu reserva (write-set y extensiones) frente a la base
 
 ## Commit del candidato
 
-No commitees tu entrega: déjala en el árbol, dentro de tu reserva. Tu unit es de un bloque, que se audita entero, y con el PASS del bloque Nilo hace el commit de tu unit con lo de tu reserva. Si un hook de git lo rechaza, vuelve a ti como un FAIL con su salida. El índice de git es compartido: un `git add` tuyo arrastraría lo que otra unit tiene a medio escribir.
+No commitees tu entrega: déjala en el árbol, dentro de tu reserva. Se juzga al llegar, sin esperar al resto de su bloque, y con su PASS Nilo hace el commit con lo de tu reserva. Si un hook de git lo rechaza, vuelve a ti como un FAIL con su salida. El índice de git es compartido: un `git add` tuyo arrastraría lo que otra unit tiene a medio escribir.
 
 ## Claim y debugger
 

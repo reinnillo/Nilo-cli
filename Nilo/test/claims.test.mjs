@@ -255,8 +255,8 @@ test("CL1: la negativa a reclamar nombra el estado del run, quién lo continúa 
   await startCodeRun({ project: developing, workItemId: UNIT });
   const block = (await blockOf(developing, UNIT)).ref;
   await assert.rejects(claimBlock({ project: developing, block, owner: "aud-1", role: "auditor", ttlSeconds: 60 }), (error) => {
-    assert.match(error.message, /BLOCK-CLAIM-REFUSED/);
-    assert.match(error.message, /recibió auditor; su ciclo de código está en DEVELOPING \(ronda 1\/\d+\) y lo continúa el developer/);
+    assert.match(error.message, /BLOCK-CLAIM-EMPTY/);
+    assert.match(error.message, /sin entregar; su ciclo de código está en DEVELOPING \(ronda 1\/\d+\) y lo continúa el developer/);
     assert.match(error.message, new RegExp(`nilo claim --id ${UNIT} --owner OWNER --role developer`));
     assert.match(error.message, /no hay claim vivo de developer/);
     return true;

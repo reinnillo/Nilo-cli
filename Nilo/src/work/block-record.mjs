@@ -13,7 +13,7 @@ import { parseBlockRef } from "#work/blocks";
  * Una entrada sin `kind` es una auditoría escrita antes de 9.0.0.
  */
 
-export const BLOCK_RECORD_SCHEMA_VERSION = "2.1.0";
+export const BLOCK_RECORD_SCHEMA_VERSION = "2.2.0";
 
 export function blockRecordPath(root, ref) {
   const { initiative_id: initiative, block_id: block } = parseBlockRef(ref);
@@ -76,8 +76,22 @@ export function awaitingDiagnosis(record) {
  */
 const byDependencies = (entry) => entry.kind === "audit" && entry.blocked_by === "dependencies";
 
+/**
+ * Un juicio de parte del bloque (VF2, 1.7.0): alguna hermana seguía abierta, así
+ * que no corrió la comprobación conjunta. Tampoco dice nada de ella: ni gasta su
+ * diagnóstico ni levanta el que se espera.
+ */
+const apartFromBlock = (entry) => entry.kind === "audit" && entry.joint === false;
+
 function lastJudging(record) {
-  return record.entries.filter((entry) => !byDependencies(entry)).at(-1) ?? null;
+  return record.entries.filter((entry) => !byDependencies(entry) && !apartFromBlock(entry)).at(-1) ?? null;
+}
+
+/** Los commits de las units que se cerraron después de la última comprobación conjunta en PASS: se despliegan con la siguiente, no antes. */
+export function commitsApart(record) {
+  const audits = record.entries.filter((entry) => entry.kind === "audit");
+  const joint = audits.findLastIndex((entry) => entry.verdict === "PASS" && !apartFromBlock(entry));
+  return audits.slice(joint + 1).flatMap((entry) => Object.values(entry.commits ?? {}));
 }
 
 /** La auditoría que paró por la deriva de dependencias, si es la última entrada: el bloque espera la instalación. */

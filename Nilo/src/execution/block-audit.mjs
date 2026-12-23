@@ -1,12 +1,11 @@
 import { harnessPaths, resolveProject } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
 import { readHarnessConfig } from "#install/install";
-import { appendBlockEntry, openFollowUps, pendingDiagnosis, readBlockRecord } from "#work/block-record";
-import { BLOCK_AUDIT_SCHEMA_VERSION, blockAuditState, blockAwaitsDiagnosis } from "#work/block-state";
+import { appendBlockEntry, commitsApart, openFollowUps, pendingDiagnosis, readBlockRecord } from "#work/block-record";
+import { BLOCK_AUDIT_SCHEMA_VERSION, blockAuditState, blockAwaitsDiagnosis, separableUnits, unitsJudgedBy } from "#work/block-state";
 import { auditValidationPlan, missingValidationFollowUp, preexistingFailureFollowUp } from "#quality/audit-validations";
 import { readUnitCodeRun } from "#work/candidate";
-import { claimBlock, releaseBlockClaim } from "#work/claims";
-import { auditedByAgent } from "#work/unit-states";
+import { blockClaimUnits, claimBlock, releaseBlockClaim } from "#work/claims";
 import { ORCHESTRATOR_ACTOR, requirePlanningAuthority } from "#work/planning-authority";
 import { scmFor } from "#core/scm";
 import { deployAfterPass } from "#execution/deploy";
@@ -23,25 +22,25 @@ import { annotatePass, assertCheckCoverage, assertFindingChecks, passBlockers, s
   normalizeCheckResults, recordJudgement, requireRoundActor, runAuditSuite, withSuiteFailures } from "#execution/code-run";
 
 /**
- * Auditoría por bloque (8.1.0, #84), la única auditoría de código desde 9.0.0 (U1).
+ * El juicio de las entregas de un bloque (8.1.0, #84; por entrega desde VF2, 1.7.0).
  *
  * Un bloque agrupa units de código que sus developers trabajan en paralelo.
- * Cuando todas entregan, un solo auditor lo juzga entero: los
- * checks de cada unit, su alcance (cada una con su write-set, sin cargar lo de
- * sus hermanas) y la aceptación de cada una, sobre el árbol que tiene el trabajo
- * de todas. El veredicto es por unit y el del bloque es PASS sólo si todas
- * pasan. Un FAIL devuelve al developer sólo la unit culpable, con su presupuesto
- * y su clase de fallo de siempre; las que pasan esperan en AUDITING, sin gastar
- * ronda, a que la siguiente auditoría del bloque las vuelva a juzgar junto a la
- * culpable corregida: una corrección puede romper la aceptación de otra.
+ * Cada entrega se juzga en cuanto está lo que ella usa (`blockAuditState`,
+ * `judgeable`), sin esperar a sus hermanas: sus checks, su alcance y su
+ * aceptación, en un árbol con lo suyo y sin lo que otras llevan a medias. La que
+ * pasa se commitea y se cierra; la que falla vuelve a su developer, con su
+ * presupuesto y su clase de fallo de siempre. Las que se juzgan a la vez van en
+ * un solo árbol y, si alguna falla, las que no dependen de ella se vuelven a
+ * probar sin ella: lo que se commitea es lo que se probó.
  *
- * Cada unit se juzga y se registra con `judgeDelivery` y `recordJudgement`: el
- * bloque decide cuándo se audita, quién y qué se escribe en cada una.
+ * Con la última entrega del bloque va la comprobación conjunta (`joint`): la
+ * aceptación de las que ya se cerraron y las validaciones del proyecto que pide
+ * el riesgo, una vez. Si algo de eso falla, ninguna unit recibe un FAIL ni gasta
+ * ronda: el juicio queda BLOCKED con el bloque abierto y el debugger nombra al
+ * culpable (`code:block:diagnose`), que se aplica en el siguiente juicio.
  *
- * Las validaciones del proyecto que pide el riesgo corren una vez por bloque,
- * con todas sus units en PASS (H2, 9.0.0). Si fallan, ninguna unit recibe un FAIL
- * ni gasta ronda: el bloque queda BLOCKED y el debugger nombra al culpable
- * (`code:block:diagnose`). La siguiente auditoría aplica ese diagnóstico.
+ * Cada unit se juzga y se registra con `judgeDelivery` y `recordJudgement`:
+ * aquí se decide cuáles van juntas, quién las juzga y qué se escribe en cada una.
  */
 
 /** Un bloque cuya auditoría paró por la deriva de dependencias espera la instalación: auditarlo antes repetiría el bloqueo. */
@@ -62,7 +61,7 @@ function checksByUnit(checkResults, units) {
     else groups.get(entry.unit).push(entry);
   }
   if (unknown.length) {
-    throw new Error(`CODE-AUDIT-CHECKS-UNKNOWN-UNIT: ${[...new Set(unknown)].join(", ")} no es una unit que espere esta auditoría del bloque `
+    throw new Error(`CODE-AUDIT-CHECKS-UNKNOWN-UNIT: ${[...new Set(unknown)].join(", ")} no es una unit que juzgue esta auditoría del bloque `
       + `(${units.join(", ")}); cada check lleva la unit que juzga`);
   }
   return groups;
@@ -125,7 +124,7 @@ async function commitUnits(root, block, units, items, agentId, pending) {
     if (!paths.length) { commits.set(unit, { sha: null, paths: [] }); continue; }
     const { goal } = (await getWorkItem(root, unit)).item;
     const { sha, command, commits: repositories, repository, ...result } = await scmFor(root).commitPaths(paths,
-      [`feat: ${goal}`, `Unit ${unit} del bloque ${block}, auditado entero por ${agentId}.`]);
+      [`feat: ${goal}`, `Unit ${unit} del bloque ${block}, aprobada por ${agentId}.`]);
     // Con varios repos, el commit de cada uno; si uno rechaza, lo de los anteriores ya está en su historia.
     if (result.exit_code === 0) commits.set(unit, { sha, paths, ...(repositories ? { commits: repositories } : {}) });
     else commits.set(unit, { rejected: { id: "commit", category: "git", command, ...(repository ? { repository } : {}), ...result }, paths });
@@ -133,53 +132,59 @@ async function commitUnits(root, block, units, items, agentId, pending) {
   return commits;
 }
 
-/** El bloque listo para juzgarse: todas sus units de código entregaron y nada lo retiene. */
+/** El bloque con algo que juzgar: al menos una entrega a la que no le falta nada, y nada lo retiene. */
 async function readyBlock(root, ref) {
   const state = await blockAuditState(root, ref);
   if (state.ready === "debug") throw blockAwaitsDiagnosis(state.block);
   if (state.ready === "install") throw blockAwaitsInstall(state.block, state.dependency_drift);
-  if (state.ready !== "audit") {
-    const waiting = state.units.filter((entry) => entry.phase === "working").map((entry) => `${entry.unit} (${entry.run_state ?? "sin run"})`);
-    throw new Error(`BLOCK-NOT-READY: ${state.block} se audita cuando todas sus units han entregado; `
-      + (waiting.length ? `falta: ${waiting.join(", ")}` : "no hay entregas que auditar"));
+  if (!state.ready) {
+    const waiting = state.units.map((entry) => (entry.phase === "working" ? `${entry.unit} (${entry.run_state ?? "sin run"})`
+      : `${entry.unit} (entregada, espera a ${(entry.waits_for ?? []).join(", ")})`));
+    throw new Error(`BLOCK-NOT-READY: ${state.block} no tiene ninguna entrega que juzgar todavía; ${waiting.length ? `falta: ${waiting.join(", ")}` : "todo está juzgado"}`);
   }
   return state;
 }
 
+/** Las units que juzga un auditor: las que tomó con su claim o, sin él, las que tomaría. */
+async function auditedUnits(root, state, claimId = null) {
+  const claimed = await blockClaimUnits(root, state.block, { claimId, role: "auditor" });
+  return claimed.length ? claimed : unitsJudgedBy(state, "auditor");
+}
+
 /**
  * La plantilla de `--check-results` del bloque (EF2, 1.3.0): cada check de la
- * aceptación de cada unit que espera auditoría, escrito exactamente como la
+ * aceptación de cada unit que juzga el auditor, escrito exactamente como la
  * auditoría lo exige (`assertCheckCoverage`), y cada DIRECT-CANDIDATE abierto
  * que hay que verificar (`assertFindingChecks`). La lista sale de los mismos
  * datos que valida `auditBlock`, no de una copia. El veredicto y la evidencia
  * van vacíos: una plantilla sin rellenar se rechaza como vaga, nunca pasa.
  */
-export async function blockCheckTemplate({ project = ".", block: ref } = {}) {
+export async function blockCheckTemplate({ project = ".", block: ref, claimId = null } = {}) {
   const root = await resolveProject(project);
   const state = await readyBlock(root, ref);
+  const units = await auditedUnits(root, state, claimId);
   const checkResults = [];
-  for (const unit of state.awaiting) {
+  for (const unit of units) {
     const run = await readUnitCodeRun(root, unit);
     for (const check of run.unit.acceptance.checks) {
       checkResults.push({ unit, check, status: "", expected: "", observed: "", evidence: "", constraint: "", recommendation: "" });
     }
     for (const finding of await openDirectFindings(root, unit)) checkResults.push({ unit, finding, status: "", observed: "", evidence: "" });
   }
-  return { schema_version: "1.0.0", block: state.block, units: state.awaiting, check_results: checkResults,
+  return { schema_version: "1.0.0", block: state.block, units, check_results: checkResults,
     fill: "status es PASS o FAIL; un PASS se sostiene con observed y evidence reales; un FAIL, además, con expected, constraint y recommendation. "
       + "No cambies unit, check ni finding: la auditoría los compara por igualdad exacta. Pasa la lista (check_results) con --check-results" };
 }
 
 /**
- * `nilo code:block:audit`: el auditor que tomó el bloque (`claim --block`, con
- * la delegación del bloque) lo juzga entero. Nada se escribe hasta tener el
- * veredicto de todas sus units. Con todas en PASS, primero lo commitea y después
- * registra los PASS, que llevan cada unit a DONE: un commit que falla no deja
- * units cerradas sin su commit.
+ * `nilo code:block:audit`: el auditor juzga las entregas que tomó (`claim
+ * --block`, con su delegación). Nada se escribe hasta tener el veredicto de
+ * todas ellas. Primero commitea las que pasan y después registra su PASS, que
+ * las lleva a DONE: un commit que falla no deja units cerradas sin su commit.
  */
 export async function auditBlock({ project = ".", block: ref, agentId, claimId, delegationId, model = null, checkResults, runCommand } = {}) {
-  const { root, state, runs, groups } = await prepareAudit({ project, block: ref, agentId, claimId, delegationId, checkResults });
-  return closeBlock({ root, state, runs, runCommand, checksOf: (unit) => groups.get(unit),
+  const { root, state, units, runs, groups } = await prepareAudit({ project, block: ref, agentId, claimId, delegationId, checkResults });
+  return closeUnits({ root, state, units, runs, runCommand, checksOf: (unit) => groups.get(unit),
     judge: { agentId, claimId, delegationId, model, role: "auditor", sessionId: null } });
 }
 
@@ -193,7 +198,10 @@ export async function prepareAudit({ project = ".", block: ref, agentId, claimId
   if (typeof agentId !== "string" || !agentId.trim()) throw new Error("CODE-AUDIT-CHECKS-INCOMPLETE: falta agent_id del auditor");
   const root = await resolveProject(project);
   const state = await readyBlock(root, ref);
-  const units = state.awaiting;
+  // Las que tomó: una entrega que llegó después de su claim es otro encargo.
+  const units = await auditedUnits(root, state, claimId);
+  const moved = units.filter((unit) => !state.awaiting.includes(unit));
+  if (moved.length) throw new Error(`BLOCK-NOT-READY: ${moved.join(", ")} ya no espera juicio en ${state.block}; suelta el claim y vuelve a tomar lo que espera`);
   const paths = harnessPaths(root);
   const runs = new Map();
   for (const unit of units) {
@@ -216,31 +224,34 @@ export async function prepareAudit({ project = ".", block: ref, agentId, claimId
     } catch (error) { problems.push(`${unit}: ${error.message}`); }
   }
   if (problems.length) throw new Error(`CODE-AUDIT-CHECKS-INCOMPLETE: los checks del bloque ${state.block} no se sostienen; no se ejecutó nada:\n${problems.map((entry) => `  - ${entry}`).join("\n")}`);
-  return { root, state, runs, groups };
+  return { root, state, units, runs, groups };
 }
 
 /**
- * `nilo code:block:accept` (A1, 20.0.0): la sesión del orchestrator cierra un
- * bloque que no exige auditor (ninguna unit de riesgo alto) con la aceptación de
- * cada unit y las validaciones del proyecto, por el mismo camino que la
- * auditoría: el veredicto, los commits, el cierre y el despliegue son los
- * mismos; cambia que cada check lo juzga la ejecución real y no un agente
- * aparte. Toma el bloque como orchestrator para correr la aceptación con su
- * claim, y lo suelta si algo para antes del cierre.
+ * `nilo code:block:accept` (A1, 20.0.0): la sesión del orchestrator cierra las
+ * entregas del bloque que no exigen auditor con su aceptación, por el mismo
+ * camino que la auditoría: el veredicto, los commits, el cierre y el despliegue
+ * son los mismos; cambia que cada check lo juzga la ejecución real y no un
+ * agente aparte. Las toma como orchestrator para correr la aceptación con su
+ * claim, y las suelta si algo para antes del cierre.
  */
 export async function acceptBlock({ project = ".", block: ref, sessionId, runCommand, onClaimed = null } = {}) {
   const { root, session, state } = await prepareAccept({ project, block: ref, sessionId });
+  const judge = { agentId: ORCHESTRATOR_ACTOR, claimId: null, delegationId: null, model: null, role: "orchestrator", sessionId: session.session_id };
+  // Todo se cerró por separado y falta comprobarlo junto: no hay unit que tomar.
+  if (state.ready === "joint") return closeUnits({ root, state, units: [], runs: new Map(), runCommand, checksOf: () => null, judge });
   const claim = await claimBlock({ project: root, block: state.block, owner: ORCHESTRATOR_ACTOR, role: "orchestrator" });
   // El run que la corre desacoplada (BL2, 1.3.0) guarda el claim: si muere, quien lo detecta lo suelta.
   if (onClaimed) await onClaimed(claim);
-  const runs = new Map();
-  for (const unit of state.awaiting) {
-    const { item } = await getWorkItem(root, unit);
-    runs.set(unit, { item, run: await readUnitCodeRun(root, unit) });
-  }
   try {
-    return await closeBlock({ root, state, runs, runCommand, checksOf: () => null,
-      judge: { agentId: ORCHESTRATOR_ACTOR, claimId: claim.claim_id, delegationId: null, model: null, role: "orchestrator", sessionId: session.session_id } });
+    // El estado, con lo tomado: entre la comprobación y el claim pudo llegar otra entrega.
+    const current = await blockAuditState(root, state.block);
+    const runs = new Map();
+    for (const unit of claim.work_item_ids) {
+      const { item } = await getWorkItem(root, unit);
+      runs.set(unit, { item, run: await readUnitCodeRun(root, unit) });
+    }
+    return await closeUnits({ root, state: current, units: claim.work_item_ids, runs, runCommand, checksOf: () => null, judge: { ...judge, claimId: claim.claim_id } });
   } catch (error) {
     // Lo que para el cierre antes de escribir nada (p. ej. sin identidad de git) no deja el bloque tomado.
     await releaseBlockClaim({ project: root, block: state.block, claimId: claim.claim_id, owner: ORCHESTRATOR_ACTOR, via: "code:block:accept" });
@@ -248,37 +259,71 @@ export async function acceptBlock({ project = ".", block: ref, sessionId, runCom
   }
 }
 
-/** Lo que la aceptación comprueba antes de tomar el bloque, sin escribir (BL2, 1.3.0): la sesión, el bloque listo y que no exige auditor. */
+/** Lo que la aceptación comprueba antes de tomar nada, sin escribir (BL2, 1.3.0): la sesión y que haya entregas que no exigen auditor. */
 export async function prepareAccept({ project = ".", block: ref, sessionId } = {}) {
   const root = await resolveProject(project);
   const { session } = await requirePlanningAuthority(root, { sessionId });
   const state = await readyBlock(root, ref);
-  if (state.closer !== "acceptance") {
-    const audited = state.units.filter((entry) => auditedByAgent(entry)).map((entry) => `${entry.unit} (${entry.risk})`);
-    throw new Error(`BLOCK-NEEDS-AUDITOR: ${state.block} tiene units de riesgo alto (${audited.join(", ")}) y lo juzga un auditor: `
+  if (state.ready !== "joint" && !state.judgeable.acceptance.length) {
+    const audited = state.judgeable.auditor.map((unit) => `${unit} (${state.units.find((entry) => entry.unit === unit).risk})`);
+    throw new Error(`BLOCK-NEEDS-AUDITOR: lo entregado de ${state.block} es de riesgo alto (${audited.join(", ")}) y lo juzga un auditor: `
       + `nilo delegation:add --session-id ${session.session_id} --block ${state.block} --role auditor --agent-id ID --objective TEXT`);
   }
   return { root, session, state };
 }
 
 /**
- * Juzga y cierra el bloque: lo común de la auditoría y de la aceptación.
- * `judge` es quien firma (el auditor o la sesión) y `checksOf(unit)` los checks
- * que declaró el auditor, o `null` si los juzga la aceptación.
+ * ¿Va con este juicio la comprobación conjunta? Sí con la última entrega del
+ * bloque, y cuando se aplica el diagnóstico de una que falló, si señala a una de
+ * estas units o a ninguna del bloque.
  */
-async function closeBlock({ root, state, runs, judge, checksOf, runCommand }) {
-  // La aceptación de cada unit y la suite corren en el árbol del bloque, sin lo
-  // que otras units llevan a medias (S1, 20.1.0); se quita al terminar de juzgar.
-  const tree = await mountBlockTree(root, { block: state.block, units: state.awaiting.map((unit) => ({ unit, run: runs.get(unit).run })) });
-  let judgedBlock;
-  let captured;
-  try {
-    captured = await captureCandidate(tree.path, tree.changes).catch((error) => ({ error: error.message }));
-    judgedBlock = await judgeBlock({ root, state, runs, judge, checksOf, runCommand, tree: tree.path });
-  } finally { await tree.release(); }
-  if (judgedBlock.result) return judgedBlock.result;
-  const failedCandidate = await keepFailedCandidate({ root, block: state.block, base: tree.base, captured, judged: judgedBlock.judged, runs });
-  return recordBlock({ root, state, runs, judge, ...judgedBlock, failedCandidate });
+function closesTogether(state, units, diagnosis) {
+  if (state.units.every((entry) => units.includes(entry.unit))) return true;
+  return Boolean(diagnosis) && (diagnosis.culprit === "preexisting" || units.includes(diagnosis.culprit));
+}
+
+/** Las de `units` atadas a una que no pasó: dependen de ella o comparten sus ficheros, aunque sea a través de otra. */
+function tiedTo(state, units, failed) {
+  const free = new Set(separableUnits(state, units.filter((unit) => !failed.includes(unit))));
+  return units.filter((unit) => !failed.includes(unit) && !free.has(unit));
+}
+
+/**
+ * Juzga y cierra `units`: lo común de la auditoría y de la aceptación. `judge`
+ * es quien firma (el auditor o la sesión) y `checksOf(unit)` los checks que
+ * declaró el auditor, o `null` si los juzga la aceptación.
+ *
+ * Una que no pasa aparta a las que están atadas a ella, y las demás se vuelven a
+ * probar sin ninguna de ellas: su veredicto vale para lo que se va a commitear.
+ */
+async function closeUnits({ root, state, units, runs, judge, checksOf, runCommand }) {
+  const settled = [];
+  const passes = [];
+  let failedCandidate = null;
+  for (let pending = units; ;) {
+    // La aceptación y la suite corren en el árbol del bloque, sin lo que otras
+    // units llevan a medias (S1, 20.1.0); se quita al terminar de juzgar.
+    const tree = await mountBlockTree(root, { block: state.block, units: pending.map((unit) => ({ unit, run: runs.get(unit).run })) });
+    let captured;
+    let pass;
+    try {
+      captured = await captureCandidate(tree.path, tree.changes).catch((error) => ({ error: error.message }));
+      pass = await judgeUnits({ root, state, units: pending, runs, judge, checksOf, runCommand, tree: tree.path });
+    } finally { await tree.release(); }
+    if (pass.result) return pass.result;
+    passes.push(pass);
+    const failed = pass.judged.filter((entry) => entry.judgement.result !== "PASS").map((entry) => entry.unit);
+    if (!failed.length) { settled.push(...pass.judged.map((entry) => ({ ...entry, closing: true }))); break; }
+    failedCandidate ??= await keepFailedCandidate({ root, block: state.block, base: tree.base, captured, judged: pass.judged, runs });
+    const tied = tiedTo(state, pending, failed);
+    settled.push(...pass.judged.filter((entry) => failed.includes(entry.unit) || tied.includes(entry.unit)));
+    pending = pending.filter((unit) => !failed.includes(unit) && !tied.includes(unit));
+    if (!pending.length) break;
+  }
+  const judged = units.map((unit) => settled.find((entry) => entry.unit === unit));
+  const every = (field) => passes.flatMap((pass) => pass[field]);
+  return recordUnits({ root, state, units, runs, judge, judged, joint: passes.some((pass) => pass.joint), suite: every("suite"), followUps: every("followUps"),
+    diagnosis: passes.find((pass) => pass.diagnosis)?.diagnosis ?? null, skipped: every("skipped"), architectureChecks: every("architectureChecks"), failedCandidate });
 }
 
 /**
@@ -298,10 +343,30 @@ async function keepFailedCandidate({ root, block, base, captured, judged, runs }
   } catch (error) { return { error: error.message }; }
 }
 
-/** Los veredictos de cada unit y la suite, en el árbol del bloque; o `result` si el bloque para antes de juzgar. */
-async function judgeBlock({ root, state, runs, judge, checksOf, runCommand, tree }) {
+/** La aceptación de cada unit que ya se cerró en el bloque, como una validación más, salvo la que este juicio ya corrió. */
+async function closedAcceptances(root, state, judged) {
+  const ran = new Set(judged.map((entry) => entry.judgement.commands[0]?.command).filter(Boolean));
+  const validations = [];
+  for (const unit of state.judged) {
+    const { item } = await getWorkItem(root, unit);
+    const command = item.code_unit?.acceptance?.test_command;
+    if (!command || ran.has(command)) continue;
+    // La que se cerró con un fallo previo del proyecto ya tiene su seguimiento: volver a verlo no dice nada del bloque.
+    if (auditTarget(await readUnitCodeRun(root, unit)).entry?.audit?.acceptance_comparison?.status === "PREEXISTENTE") continue;
+    ran.add(command);
+    validations.push({ id: `acceptance:${unit}`, category: "acceptance", command, cwd: ".", units: [unit] });
+  }
+  return validations;
+}
+
+/** Lo que entregó cada unit cerrada del bloque: decide qué validaciones comprueban algo que el bloque cambió. */
+async function closedDeliveries(root, state) {
+  return (await Promise.all(state.judged.map((unit) => readUnitCodeRun(root, unit)))).flatMap(deliveredPaths);
+}
+
+/** Los veredictos de cada unit y la comprobación conjunta, en el árbol del bloque; o `result` si para antes de juzgar. */
+async function judgeUnits({ root, state, units, runs, judge, checksOf, runCommand, tree }) {
   const { agentId, claimId, model } = judge;
-  const units = state.awaiting;
   const judged = [];
   for (const unit of units) {
     const { run } = runs.get(unit);
@@ -311,17 +376,20 @@ async function judgeBlock({ root, state, runs, judge, checksOf, runCommand, tree
   // Lo instalado no es lo del lockfile y una aceptación falló: el árbol no es
   // reproducible y ninguna unit es culpable hasta instalar (H3, 9.0.0).
   const acceptanceDrift = failedCommandDrift(judged.flatMap((entry) => entry.judgement.commands));
-  if (acceptanceDrift.length) return { result: await blockedByDependencies({ root, state, agentId, claimId, model, drift: acceptanceDrift, suite: [] }) };
+  if (acceptanceDrift.length) return { result: await blockedByDependencies({ root, state, units, judge, drift: acceptanceDrift, suite: [] }) };
   // La arquitectura que eligió el propietario, en cada bloque que toca su app (A4, 22.8.0): una violación nueva reprueba sea cual sea el riesgo.
   const architectural = await withArchitectureVerdicts({ root, units, runs, judged, tree, runCommand, claimId, owner: agentId });
   judged.splice(0, judged.length, ...architectural.judged);
-  // La suite del proyecto, una vez por bloque y sólo con todas en PASS: una entrega
-  // que ya falla no la gasta, y su culpable no es ambiguo.
-  const record = await readBlockRecord(root, state.block);
-  const diagnosis = pendingDiagnosis(record);
+  // La comprobación conjunta, una vez por bloque y sólo con todas en PASS: una
+  // entrega que ya falla no la gasta, y su culpable no es ambiguo.
+  const pending = pendingDiagnosis(await readBlockRecord(root, state.block));
+  const joint = closesTogether(state, units, pending);
+  const diagnosis = joint ? pending : null;
   // Sólo lo que comprueba algo que el bloque cambió (BL1, 1.3.0); lo omitido queda en el registro del bloque con su motivo.
-  const plan = await auditValidationPlan(root, await readHarnessConfig(root), units.map((unit) => runs.get(unit).item),
-    { paths: units.flatMap((unit) => deliveredPaths(runs.get(unit).run)) });
+  const items = [...units.map((unit) => runs.get(unit).item), ...await Promise.all(state.judged.map(async (unit) => (await getWorkItem(root, unit)).item))];
+  const plan = joint ? await auditValidationPlan(root, await readHarnessConfig(root), items,
+    { paths: [...units.flatMap((unit) => deliveredPaths(runs.get(unit).run)), ...await closedDeliveries(root, state)] })
+    : { validations: [], skipped: [], missing: [] };
   const followUps = plan.missing.map(missingValidationFollowUp);
   for (const { unit, judgement } of judged) {
     if (judgement.acceptanceComparison?.status !== "PREEXISTENTE" || runs.get(unit).run.unit.intent === "refactor") continue;
@@ -331,12 +399,15 @@ async function judgeBlock({ root, state, runs, judge, checksOf, runCommand, tree
     { cause: "Nilo ejecutó el comando dos veces en el candidato y una en la base: las tres fallaron" }));
   }
   let suite = [];
-  if (judged.every((entry) => entry.judgement.result === "PASS") && plan.validations.length) {
-    suite = await runAuditSuite({ root, unitId: units[0], validations: plan.validations, runCommand, claimId, owner: agentId, tree });
+  const validations = joint ? [...await closedAcceptances(root, state, judged), ...plan.validations] : [];
+  if (judged.every((entry) => entry.judgement.result === "PASS") && validations.length) {
+    suite = await runAuditSuite({ root, unitId: units[0] ?? state.judged[0], validations, runCommand, claimId, owner: agentId, tree });
     const failed = suite.filter((entry) => entry.exit_code !== 0);
     const suiteDrift = failedCommandDrift(failed);
-    if (suiteDrift.length) return { result: await blockedByDependencies({ root, state, agentId, claimId, model, drift: suiteDrift, suite, architectureChecks: architectural.checks }) };
-    if (failed.length && !diagnosis) return { result: await blockedBySuite({ root, state, agentId, claimId, model, suite, followUps, architectureChecks: architectural.checks }) };
+    if (suiteDrift.length) return { result: await blockedByDependencies({ root, state, units, judge, drift: suiteDrift, suite, architectureChecks: architectural.checks }) };
+    // Sin ninguna abierta no hay culpable que nombrar ni a quién devolverlo: lo encauza la sesión en otra unit.
+    if (failed.length && !units.length) return { result: await jointFailure({ root, state, judge, suite, failed }) };
+    if (failed.length && !diagnosis) return { result: await blockedBySuite({ root, state, units, judge, suite, followUps, architectureChecks: architectural.checks }) };
     if (failed.length && diagnosis.culprit === "preexisting") {
       // Un diagnóstico citado (S2, 20.1.0) ya tiene su seguimiento abierto en el bloque citado: no se abre otro.
       const cited = new Set(diagnosis.cited?.validations ?? []);
@@ -347,7 +418,7 @@ async function judgeBlock({ root, state, runs, judge, checksOf, runCommand, tree
         `diagnóstico del debugger ${diagnosis.agent_id}: ${diagnosis.diagnosis.proposed_change}`);
     }
   }
-  return { judged, suite, followUps, diagnosis, skipped: plan.skipped, architectureChecks: architectural.checks };
+  return { judged, joint, suite, followUps, diagnosis, skipped: plan.skipped, architectureChecks: architectural.checks };
 }
 
 /**
@@ -364,24 +435,23 @@ async function repeatedFailures(root) {
 }
 
 /** Con los veredictos: los commits, el registro de cada unit y del bloque, el despliegue y la memoria. */
-async function recordBlock({ root, state, runs, judge, judged, suite, followUps, diagnosis, skipped = [], architectureChecks = [], failedCandidate = null }) {
+async function recordUnits({ root, state, units, runs, judge, judged, joint, suite, followUps, diagnosis, skipped = [], architectureChecks = [], failedCandidate = null }) {
   const omitted = skipped.map(({ id, scope, reason }) => ({ id, scope, reason }));
   const { agentId, claimId, delegationId, model } = judge;
-  const units = state.awaiting;
-  // Las units juzgadas en PASS sólo se retienen si alguna hermana reprobó (su commit espera a la del bloque entero)
-  // o si se rechaza el commit de una dependencia suya del bloque (`commitUnits`).
-  const passed = judged.every((entry) => entry.judgement.result === "PASS");
-  // Lo que impida cerrar una unit se sabe antes de commitear: el bloque se cierra entero o no se escribe nada.
-  if (passed) {
-    const blockers = [];
-    for (const { unit, judgement } of judged) blockers.push(...await passBlockers(root, runs.get(unit).item, judgement.verifiedFindings.map((entry) => entry.finding)));
-    if (blockers.length) throw new Error(`BLOCK-NOT-CLOSABLE: ${blockers.map((entry) => entry.message).join(" ")} No se commiteó ni se escribió nada.`);
+  // Un PASS se retiene sólo si está atado a una hermana que no pasó (`tiedTo`) o si se rechaza el commit
+  // de una dependencia suya del bloque (`commitUnits`).
+  const closing = judged.filter((entry) => entry.closing).map((entry) => entry.unit);
+  // Lo que impida cerrar una unit se sabe antes de commitear: o se cierran todas las que pasan o no se escribe nada.
+  const blockers = [];
+  for (const { unit, judgement } of judged.filter((entry) => entry.closing)) {
+    blockers.push(...await passBlockers(root, runs.get(unit).item, judgement.verifiedFindings.map((entry) => entry.finding)));
   }
+  if (blockers.length) throw new Error(`BLOCK-NOT-CLOSABLE: ${blockers.map((entry) => entry.message).join(" ")} No se commiteó ni se escribió nada.`);
   // Lo de cada unit que sigue sin commitear, medido una vez: dice en qué repos se commitea.
   const pending = new Map();
-  if (passed) for (const unit of units) pending.set(unit, await uncommittedCandidatePaths(root, unit, runs.get(unit).run));
-  if (passed) assertCanCommit(root, state.block, [...pending.values()].flat());
-  const commits = passed ? await commitUnits(root, state.block, units, new Map(units.map((unit) => [unit, runs.get(unit).item])), agentId, pending) : new Map();
+  for (const unit of closing) pending.set(unit, await uncommittedCandidatePaths(root, unit, runs.get(unit).run));
+  if (closing.length) assertCanCommit(root, state.block, [...pending.values()].flat());
+  const commits = await commitUnits(root, state.block, closing, new Map(closing.map((unit) => [unit, runs.get(unit).item])), agentId, pending);
   // Un hook que rechaza el commit de una unit la reprueba a ella (U2, 9.0.0), y
   // retiene sin ronda lo que se construyó sobre ella en el bloque (12.3.0).
   for (const entry of judged) {
@@ -392,7 +462,7 @@ async function recordBlock({ root, state, runs, judge, judged, suite, followUps,
     && entry.judgement.classification?.class !== "INESTABLE")).map((entry) => entry.unit);
   const unstable = judged.some((entry) => entry.judgement.classification?.class === "INESTABLE");
   const verdict = culprits.length ? "FAIL" : unstable ? "BLOCKED" : "PASS";
-  const held = (unit) => !passed || Boolean(commits.get(unit)?.behind);
+  const held = (unit) => !closing.includes(unit) || Boolean(commits.get(unit)?.behind);
   const recorded = [];
   for (const { unit, judgement } of judged) {
     const document = await recordJudgement({ project: root, id: unit, agentId, claimId, delegationId, model, judgement,
@@ -408,9 +478,10 @@ async function recordBlock({ root, state, runs, judge, judged, suite, followUps,
   }
   const at = new Date().toISOString();
   const opened = await openFollowUps(root, state.block, [...followUps, ...(failedCandidate?.id ? await repeatedFailures(root) : [])]);
-  // Lo commiteado con el PASS queda pendiente de desplegar, si el proyecto despliega (F3, 15.0.0).
+  // Con la comprobación conjunta en PASS, todo lo commiteado del bloque queda pendiente de desplegar, si el proyecto despliega (F3, 15.0.0).
   const shas = [...commits.values()].map((entry) => entry.sha).filter(Boolean);
-  const deploy = verdict === "PASS" ? await deployAfterPass(root, state.block, shas) : null;
+  const deploy = verdict === "PASS" && joint
+    ? await deployAfterPass(root, state.block, [...commitsApart(await readBlockRecord(root, state.block)), ...shas]) : null;
   // La memoria que cita lo commiteado y ya no dice lo que hay queda obsoleta (M3, 17.0.0).
   const committedPaths = [...commits.values()].filter((entry) => entry.sha).flatMap((entry) => entry.paths);
   const memoryStale = await markStaleMemory(root, committedPaths, at);
@@ -420,7 +491,7 @@ async function recordBlock({ root, state, runs, judge, judged, suite, followUps,
   const toCheck = verdict === "PASS" && committedPaths.length
     ? await notesToCheck(root, { paths: committedPaths, units: units.map((unit) => ({ id: unit, goal: runs.get(unit).item.goal })) })
     : { notes: [] };
-  const recordPath = await appendBlockEntry(root, state.block, { kind: "audit", at, auditor: agentId, model, verdict, culprits, ...(deploy ? { deploy } : {}),
+  const recordPath = await appendBlockEntry(root, state.block, { kind: "audit", at, auditor: agentId, model, verdict, culprits, joint, ...(deploy ? { deploy } : {}),
     ...(unstable ? { blocked_by: "instability" } : {}),
     ...(judge.role === "orchestrator" ? { judged_by: "acceptance", session_id: judge.sessionId } : {}),
     ...(memoryStale.length ? { memory_stale: memoryStale } : {}),
@@ -432,11 +503,11 @@ async function recordBlock({ root, state, runs, judge, judged, suite, followUps,
     ...(failedCandidate ? { failed_candidate: failedCandidate } : {}),
     ...(diagnosis ? { diagnosis_applied: diagnosis.at } : {}), ...(opened.length ? { follow_ups: opened.map((entry) => entry.id) } : {}),
     ...(commits.size ? { commits: Object.fromEntries([...commits].filter(([, entry]) => entry.sha).map(([unit, entry]) => [unit, entry.sha])) } : {}) });
-  // Las culpables vuelven a sus developers: el claim del auditor no las puede retener.
-  // Las retenidas se vuelven a reclamar con el bloque en la siguiente auditoría. Con
-  // el PASS cada unit llegó a DONE y `history` ya soltó su claim.
+  // Las culpables vuelven a sus developers: el claim de quien juzga no las puede retener.
+  // Las retenidas se vuelven a reclamar en el siguiente juicio. Las que pasaron llegaron
+  // a DONE y `history` ya soltó su claim.
   if (verdict !== "PASS") await releaseBlockClaim({ project: root, block: state.block, claimId, owner: agentId, via: judge.role === "orchestrator" ? "code:block:accept" : "code:block:audit" });
-  return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict, culprits, units: recorded,
+  return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict, culprits, joint, units: recorded,
     ...(unstable ? { blocked_by: "instability" } : {}),
     findings: recorded.flatMap((entry) => entry.findings), suite: suiteSummary(suite), follow_ups: opened, ...(deploy ? { deploy } : {}),
     ...(omitted.length ? { validations_skipped: omitted } : {}),
@@ -453,23 +524,41 @@ function suiteSummary(suite) {
   return suite.map(({ id, category, command, exit_code: exitCode }) => ({ id, category, command, exit_code: exitCode }));
 }
 
+/** La suite, con la salida de lo que falló. */
+const failedOutput = (suite) => suite.map(({ id, category, command, exit_code: exitCode, stdout, stderr }) => ({ id, category, command, exit_code: exitCode,
+  ...(exitCode !== 0 ? { stdout, stderr } : {}) }));
+
+/**
+ * El bloque ya está cerrado entero y, junto, algo falla: no queda ninguna unit a
+ * la que devolvérselo. Queda un seguimiento abierto por cada validación, que la
+ * sesión encauza en una unit nueva; nada se despliega.
+ */
+async function jointFailure({ root, state, judge, suite, failed }) {
+  const at = new Date().toISOString();
+  const opened = await openFollowUps(root, state.block, failed.map((entry) => ({ kind: "joint-failure", category: entry.category, validation: entry.id,
+    units: state.judged, detail: `la validación ${entry.id} (${entry.command}) falla con las units del bloque juntas, ya cerradas por separado` })));
+  const record = await appendBlockEntry(root, state.block, { kind: "audit", at, auditor: judge.agentId, model: judge.model, verdict: "FAIL", culprits: [], joint: true,
+    judged_by: "acceptance", session_id: judge.sessionId, units: [], findings: [], suite: failedOutput(suite), follow_ups: opened.map((entry) => entry.id) });
+  return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict: "FAIL", culprits: [], joint: true, units: [], findings: [],
+    suite: suiteSummary(suite), follow_ups: opened, record, audited_at: at };
+}
+
 /**
  * La suite del proyecto falla con el bloque entero y nadie la ha diagnosticado:
  * nada se escribe en las units ni se gasta ronda. El registro guarda la salida,
  * el auditor suelta el bloque y `next` delega el debugger (H2, 9.0.0).
  */
-async function blockedBySuite({ root, state, agentId, claimId, model, suite, followUps, architectureChecks = [] }) {
+async function blockedBySuite({ root, state, units, judge, suite, followUps, architectureChecks = [] }) {
+  const { agentId, claimId, model } = judge;
   const at = new Date().toISOString();
   const opened = await openFollowUps(root, state.block, followUps);
-  const output = suite.map(({ id, category, command, exit_code: exitCode, stdout, stderr }) => ({ id, category, command, exit_code: exitCode,
-    ...(exitCode !== 0 ? { stdout, stderr } : {}) }));
-  const recordPath = await appendBlockEntry(root, state.block, { kind: "audit", at, auditor: agentId, model, verdict: "BLOCKED", culprits: [],
-    units: state.awaiting.map((unit) => ({ unit, result: "PASS", held: true })), findings: [], suite: output,
+  const recordPath = await appendBlockEntry(root, state.block, { kind: "audit", at, auditor: agentId, model, verdict: "BLOCKED", culprits: [], joint: true,
+    units: units.map((unit) => ({ unit, result: "PASS", held: true })), findings: [], suite: failedOutput(suite),
     ...(architectureChecks.length ? { architecture_checks: architectureChecks } : {}),
     ...(opened.length ? { follow_ups: opened.map((entry) => entry.id) } : {}) });
   await releaseBlockClaim({ project: root, block: state.block, claimId, owner: agentId, via: "code:block:audit" });
-  return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict: "BLOCKED", culprits: [],
-    units: state.awaiting.map((unit) => ({ unit, result: "PASS", held: true })), findings: [], suite: suiteSummary(suite), follow_ups: opened,
+  return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict: "BLOCKED", culprits: [], joint: true,
+    units: units.map((unit) => ({ unit, result: "PASS", held: true })), findings: [], suite: suiteSummary(suite), follow_ups: opened,
     next: `el debugger nombra al culpable: nilo code:block:diagnose --block ${state.block}`, record: recordPath, audited_at: at };
 }
 
@@ -478,9 +567,10 @@ async function blockedBySuite({ root, state, agentId, claimId, model, suite, fol
  * escribe en las units, no se gasta ronda ni se llama al debugger. El registro
  * guarda la deriva, el auditor suelta el bloque y `next` da la instalación.
  */
-async function blockedByDependencies({ root, state, agentId, claimId, model, drift, suite, architectureChecks = [] }) {
+async function blockedByDependencies({ root, state, units: held, judge, drift, suite, architectureChecks = [] }) {
+  const { agentId, claimId, model } = judge;
   const at = new Date().toISOString();
-  const units = state.awaiting.map((unit) => ({ unit, held: true }));
+  const units = held.map((unit) => ({ unit, held: true }));
   const recordPath = await appendBlockEntry(root, state.block, { kind: "audit", at, auditor: agentId, model, verdict: "BLOCKED",
     blocked_by: "dependencies", culprits: [], units, findings: [], suite: suiteSummary(suite), dependency_drift: drift,
     ...(architectureChecks.length ? { architecture_checks: architectureChecks } : {}) });
@@ -552,6 +642,6 @@ async function citePreexisting({ root, ref, cite, sessionId, agentId, diagnosis,
     cited: { block: citation.block, follow_ups: citation.follow_ups, validations: failures.map((entry) => entry.id) } });
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, culprit: "preexisting", diagnosis: citation.diagnosis,
     cited: { block: citation.block, follow_ups: citation.follow_ups }, record: recordPath, diagnosed_at: at,
-    next: `el bloque se vuelve a juzgar: ${state.closer === "acceptance" ? `nilo code:block:accept --block ${state.block} --session-id ${session.session_id}`
+    next: `el bloque se vuelve a juzgar: ${state.units.every((entry) => entry.phase !== "awaiting" || entry.closer === "acceptance") ? `nilo code:block:accept --block ${state.block} --session-id ${session.session_id}`
       : `nilo code:block:audit --block ${state.block}`}` };
 }

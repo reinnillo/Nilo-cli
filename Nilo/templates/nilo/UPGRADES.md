@@ -1,5 +1,15 @@
 # {{PROJECT_NAME}} — upgrades del Harness
 
+## Nilo 1.7.0
+
+- **Cada entrega se juzga al llegar.** `nilo code:block:accept` y `nilo code:block:audit` juzgan las entregas que ya
+  se pueden juzgar, no el bloque entero, así que un bloque puede tener units cerradas y abiertas a la vez. El auditor
+  toma sólo las de riesgo alto. Con la última corre la comprobación conjunta (la aceptación de las ya cerradas y las
+  validaciones del proyecto), y sólo su PASS deja el bloque pendiente de desplegar.
+- En `nilo code:block:show`, `closer` está ahora en cada unit y `run` es `runs`; `judgeable` dice qué se puede juzgar
+  ya y quién lo juzga.
+- Una unit que escribe los mismos ficheros que una hermana ya entregada espera a que se cierre.
+
 ## Nilo 1.3.0
 
 - `nilo code:block:accept` y `nilo code:block:audit` corren desacoplados: comprueban al momento lo que los

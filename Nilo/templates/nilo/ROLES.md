@@ -42,7 +42,7 @@ Sin modelo observado o esperado no se afirma una divergencia.
 {{LAUNCH_MEMORY}}
 Esta vista se regenera al instalar, con `nilo profile:set` y con `nilo upgrade`.
 
-Un bloque lo juzga un auditor sólo si tiene una unit de riesgo `high`, `critical` o `l5`; si no, su aceptación,
-que Nilo lanza al llegar la última entrega.
+Una unit de código la juzga un auditor sólo si es de riesgo `high`, `critical` o `l5`; si no, su aceptación, que Nilo
+lanza al entregarse.
 
 `debugger` sólo diagnostica units bloqueadas, no implementa fixes y permite como máximo una escalación.

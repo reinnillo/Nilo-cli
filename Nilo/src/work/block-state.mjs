@@ -1,10 +1,11 @@
 import { getWorkItem } from "#work/work-items";
-import { awaitingDiagnosis, awaitingInstall, readBlockRecord } from "#work/block-record";
+import { awaitingDiagnosis, awaitingInstall, commitsApart, readBlockRecord } from "#work/block-record";
 import { dependencyDrift } from "#execution/dependency-drift";
 import { readBlock } from "#work/blocks";
-import { liveBlockRun } from "#work/block-runs";
-import { readUnitCodeRun } from "#work/candidate";
-import { auditedByAgent, isClosed } from "#work/unit-states";
+import { liveBlockRuns } from "#work/block-runs";
+import { codeRunDeliveries, readUnitCodeRun } from "#work/candidate";
+import { candidateWritePaths, reservationOverlaps, unitReservation } from "#work/reservations";
+import { auditedByAgent } from "#work/unit-states";
 
 /**
  * El estado de un bloque frente a su auditoría, sin la auditoría.
@@ -16,7 +17,7 @@ import { auditedByAgent, isClosed } from "#work/unit-states";
  * (9.0.0, H2).
  */
 
-export const BLOCK_AUDIT_SCHEMA_VERSION = "2.1.0";
+export const BLOCK_AUDIT_SCHEMA_VERSION = "3.0.0";
 
 /** Un bloque cuya suite falló espera al debugger: ni se audita ni lo toma un auditor hasta el diagnóstico. */
 export function blockAwaitsDiagnosis(ref) {
@@ -25,49 +26,158 @@ export function blockAwaitsDiagnosis(ref) {
 }
 
 /**
- * Dónde está cada unit de código sin cerrar del bloque frente a su auditoría:
+ * Dónde está cada unit de código sin cerrar del bloque frente a su juicio:
  *
- *   - `awaiting`: su run espera auditoría (una entrega sin juzgar o un PASS
- *     retenido por el bloque).
+ *   - `awaiting`: su run espera el juicio (una entrega sin juzgar o un PASS
+ *     retenido por lo que le falta).
  *   - `working`: sin run, o con su run en otro estado (desarrollo, escalado,
  *     depuración o terminado sin PASS).
  *
- * Con el PASS del bloque cada unit llega a DONE y deja de contarse. Una unit
- * general no entrega un candidato que juzgar: sigue su vía y no retiene la
- * auditoría de sus hermanas de código.
+ * Lo que ya se juzgó (`judged`: DONE, o una L5 que sólo espera el retest del
+ * hack) deja de contarse. Una unit general no entrega un candidato que juzgar:
+ * sigue su vía y no retiene a sus hermanas de código.
  */
 function phaseOf(run) {
   return run?.state === "AUDITING" ? "awaiting" : "working";
 }
 
+const alreadyJudged = (item, run) => item.status === "DONE" || (item.status === "AWAITING_SECURITY_RETEST" && run?.state === "COMPLETED");
+
+/** ¿Tiene la unit algo suyo en el árbol de trabajo? Una entrega, o quien la está escribiendo. */
+const started = ({ item, run }) => item.status !== "READY" || codeRunDeliveries(run).length > 0;
+
+/**
+ * Las units abiertas cuyo trabajo está en los mismos ficheros, cada una con las
+ * que comparte. Lo de una no se puede montar ni commitear sin lo de la otra. Una
+ * unit nueva no llega aquí (`retainingReservation` la hace esperar); sí un
+ * almacén anterior a 1.7.0 o una reserva que se amplió.
+ */
+async function sharedWrites(root, members) {
+  const shared = new Map(members.map(({ item }) => [item.id, new Set()]));
+  const written = members.filter(started);
+  if (written.length < 2) return shared;
+  const patterns = new Map();
+  for (const { item, run } of written) {
+    patterns.set(item.id, (await unitReservation(root, item.id, run ? candidateWritePaths(run) : item.write_set ?? [])).patterns);
+  }
+  for (const [index, { item: left }] of written.entries()) {
+    for (const { item: right } of written.slice(index + 1)) {
+      if (!reservationOverlaps({ patterns: patterns.get(left.id) }, patterns.get(right.id))) continue;
+      shared.get(left.id).add(right.id);
+      shared.get(right.id).add(left.id);
+    }
+  }
+  return shared;
+}
+
+/** Todo lo que arrastra `id` por compartir ficheros, con ella. */
+function sharedGroup(shared, id) {
+  const group = new Set([id]);
+  for (const member of group) for (const other of shared.get(member) ?? []) group.add(other);
+  return group;
+}
+
+/**
+ * Qué entregas se pueden juzgar ya y quién las juzga (VF2, 1.7.0). La unidad de
+ * juicio es la entrega: basta con que esté lo que ella usa, no el bloque entero.
+ * Una entrega espera (`waits_for`) mientras:
+ *
+ *   - depende de una hermana del bloque que no se cerró ni se juzga con ella;
+ *   - comparte ficheros con una hermana que aún los está escribiendo.
+ *
+ * La juzga un auditor sólo si es de riesgo alto (`auditedByAgent`) o si no se
+ * puede separar de una que lo es; las demás, su aceptación.
+ */
+async function judgements(root, members) {
+  const shared = await sharedWrites(root, members);
+  const byId = new Map(members.map((member) => [member.item.id, member]));
+  const closer = new Map(members.map(({ item }) => [item.id,
+    [...sharedGroup(shared, item.id)].some((id) => auditedByAgent(byId.get(id).item)) ? "auditor" : "acceptance"]));
+  // Las hermanas abiertas sin las que no se juzga: de las que depende y con las que comparte ficheros.
+  const needs = new Map(members.map(({ item }) => [item.id,
+    [...new Set([...(item.depends_on ?? []).filter((ref) => byId.has(ref)), ...shared.get(item.id)])]]));
+  const ready = new Set(members.filter((member) => member.phase === "awaiting").map(({ item }) => item.id));
+  const waits = settle(ready, (id) => needs.get(id).filter((ref) => !ready.has(ref) || closer.get(ref) !== closer.get(id)));
+  return { closer, needs, ready, waits };
+}
+
+/** Quita de `units` cada una a la que le falta algo (`missingOf`), hasta que no falte nada. Devuelve qué le faltó a cada una. */
+function settle(units, missingOf) {
+  const waits = new Map();
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const id of units) {
+      const missing = missingOf(id);
+      if (!missing.length) continue;
+      waits.set(id, missing);
+      units.delete(id);
+      changed = true;
+    }
+  }
+  return waits;
+}
+
+/** Las de `units` que se pueden juzgar sin ninguna otra hermana abierta: las que necesitan a una que no está se quedan fuera. */
+export function separableUnits(state, units) {
+  const chosen = new Set(units);
+  const needs = new Map(state.units.map((entry) => [entry.unit, entry.needs ?? []]));
+  settle(chosen, (id) => (needs.get(id) ?? []).filter((ref) => !chosen.has(ref)));
+  return units.filter((unit) => chosen.has(unit));
+}
+
+/** La última auditoría de la unit no pudo atribuir el fallo: dio resultados distintos con el mismo candidato. */
+function unstableUnits(record, units) {
+  return units.map((unit) => record.entries.filter((entry) => entry.kind === "audit").flatMap((entry) => entry.units ?? [])
+    .filter((entry) => entry.unit === unit).at(-1)).filter((entry) => entry?.class === "INESTABLE");
+}
+
+/**
+ * Las units que toma quien juzga con `role`: la sesión, las que cierra su
+ * aceptación; el auditor, las que lo exigen y, si no hay ninguna, las que
+ * esperan (la sesión puede pedir un auditor donde no hace falta); el debugger,
+ * todas las entregadas del bloque cuya suite falló.
+ */
+export function unitsJudgedBy(state, role) {
+  if (role === "debugger") return state.ready === "debug" ? state.awaiting : [];
+  if (role === "orchestrator") return state.judgeable.acceptance;
+  return state.judgeable.auditor.length ? state.judgeable.auditor : state.judgeable.acceptance;
+}
+
 export async function blockAuditState(root, ref) {
   const block = await readBlock(root, ref);
-  const units = [];
+  const members = [];
+  const judged = [];
   for (const id of block.units) {
     const { item } = await getWorkItem(root, id);
-    if (item.kind !== "code" || isClosed(item.status)) continue;
-    const run = await readUnitCodeRun(root, id);
-    units.push({ unit: id, status: item.status, risk: item.risk, run_state: run?.state ?? null, phase: phaseOf(run) });
+    if (item.kind !== "code" || item.status === "REMOVED") continue;
+    const run = item.status === "DONE" ? null : await readUnitCodeRun(root, id);
+    if (alreadyJudged(item, run)) judged.push(id);
+    else members.push({ item, run, phase: phaseOf(run) });
   }
-  // Quién cierra el bloque (A1, 20.0.0): un auditor si alguna unit es de riesgo alto; si no, su aceptación con la sesión.
-  const closer = units.some((entry) => auditedByAgent(entry)) ? "auditor" : "acceptance";
-  const of = (phase) => units.filter((entry) => entry.phase === phase).map((entry) => entry.unit);
-  const working = of("working");
+  const of = (phase) => members.filter((entry) => entry.phase === phase).map((entry) => entry.item.id);
+  const awaiting = of("awaiting");
+  const { closer, needs, ready: free, waits } = await judgements(root, members);
   const record = await readBlockRecord(root, block.ref);
-  const complete = !working.length && of("awaiting").length > 0;
-  // Una suite que falló con el bloque entero espera al debugger antes de otra auditoría (H2, 9.0.0).
-  const blocked = complete ? awaitingDiagnosis(record) : null;
+  // Una suite que falló con el bloque junto espera al debugger antes de otro juicio en ese bloque (H2, 9.0.0).
+  const blocked = awaiting.length ? awaitingDiagnosis(record) : null;
+  const judgeable = (by) => (blocked ? [] : awaiting.filter((id) => free.has(id) && closer.get(id) === by));
+  const pending = { acceptance: judgeable("acceptance"), auditor: judgeable("auditor") };
+  const any = pending.acceptance.length + pending.auditor.length > 0;
   // Una auditoría que paró por la deriva de dependencias espera la instalación: se
-  // vuelve a medir, así que instalar basta para auditar de nuevo (H3, 9.0.0).
-  const drift = complete && !blocked ? await remainingDrift(root, awaitingInstall(record)) : [];
-  const ready = complete ? (blocked ? "debug" : (drift.length ? "install" : "audit")) : null;
-  // Un run vivo lo está juzgando (BL2, 1.3.0): se espera su veredicto, no se lanza otro.
-  const run = await liveBlockRun(root, block.ref);
-  return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: block.ref, title: block.title, units,
-    awaiting: of("awaiting"), working, ready, closer,
-    ...(complete && record.entries.at(-1)?.blocked_by === "instability" ? { instability: record.entries.at(-1).units
-      .filter((entry) => entry.class === "INESTABLE") } : {}),
-    ...(run ? { run: { run_id: run.run_id, kind: run.kind, started_at: run.started_at, heartbeat_at: run.heartbeat_at } } : {}),
+  // vuelve a medir, así que instalar basta para juzgar de nuevo (H3, 9.0.0).
+  const drift = any ? await remainingDrift(root, awaitingInstall(record)) : [];
+  // Todo se juzgó por separado y nadie lo comprobó junto: la última que faltaba se retiró (`work:remove`).
+  const apart = !members.length && judged.length > 0 && commitsApart(record).length > 0;
+  const ready = blocked ? "debug" : drift.length ? "install" : any ? "audit" : apart ? "joint" : null;
+  const instability = unstableUnits(record, [...pending.acceptance, ...pending.auditor]);
+  // Lo que juzgan los runs vivos (BL2, 1.3.0): se espera su veredicto, no se lanza otro.
+  const runs = (await liveBlockRuns(root)).filter((run) => run.block === block.ref);
+  return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: block.ref, title: block.title,
+    units: members.map(({ item, run, phase }) => ({ unit: item.id, status: item.status, risk: item.risk, run_state: run?.state ?? null, phase,
+      closer: closer.get(item.id), ...(needs.get(item.id).length ? { needs: needs.get(item.id) } : {}), ...(waits.has(item.id) ? { waits_for: waits.get(item.id) } : {}) })),
+    awaiting, working: of("working"), judged, judgeable: pending, ready,
+    ...(instability.length ? { instability } : {}),
+    ...(runs.length ? { runs: runs.map((run) => ({ run_id: run.run_id, kind: run.kind, units: run.units ?? [], started_at: run.started_at, heartbeat_at: run.heartbeat_at })) } : {}),
     ...(blocked ? { suite_failures: blocked.suite.filter((entry) => entry.exit_code !== 0).map(({ id, category, command, exit_code }) => ({ id, category, command, exit_code })) } : {}),
     ...(drift.length ? { dependency_drift: drift } : {}) };
 }

@@ -73,9 +73,19 @@ export async function liveBlockRuns(root, { now = Date.now() } = {}) {
   return (await blockRunRecords(root)).filter((run) => withStaleCut(run, { now }).status === "RUNNING");
 }
 
-/** El run vivo del bloque, si lo hay: el que lo está juzgando ahora. */
+/** Un run vivo del bloque, si lo hay: algo suyo se está juzgando ahora. */
 export async function liveBlockRun(root, block, { now = Date.now() } = {}) {
   return (await liveBlockRuns(root, { now })).find((run) => run.block === block) ?? null;
+}
+
+/**
+ * El run vivo del bloque que va antes que `run`, o null si es su turno. Los de un
+ * bloque juzgan de uno en uno (VF2, 1.7.0): el último en cerrar es quien hace la
+ * comprobación conjunta, y dos a la vez se darían por no ser el último.
+ */
+export async function blockRunAhead(root, run, { now = Date.now() } = {}) {
+  const order = (entry) => `${entry.started_at} ${entry.run_id}`;
+  return (await liveBlockRuns(root, { now })).find((entry) => entry.block === run.block && entry.run_id !== run.run_id && order(entry) < order(run)) ?? null;
 }
 
 /** Los claims que son de un run vivo: nadie más los suelta mientras late. */

@@ -20,14 +20,12 @@ import { addAuthorizedWorkItem, updateAuthorizedUnit } from "./support/planning.
 /**
  * Dependencias dentro de un bloque (12.3.0).
  *
- * Una unit de código sólo llega a DONE con el PASS de su bloque, y el bloque no
- * se audita mientras una de sus units de código no haya entregado. Si una unit
- * dependía de una hermana del bloque y la dependencia sólo se cumplía en DONE,
- * cada una esperaba a la otra y nada lo destrababa. Dentro del bloque, una
- * dependencia de código se cumple con su entrega; entre bloques, o con una unit
- * general de por medio, sigue exigiendo DONE. El bloque se audita una sola vez,
- * se commitea en orden de dependencias y lo construido sobre una dependencia que
- * vuelve a desarrollo se juzga de nuevo con ella.
+ * Dentro del bloque, una dependencia de código se cumple con su entrega: la
+ * hermana empieza sin esperar el veredicto. Entre bloques, o con una unit
+ * general de por medio, sigue exigiendo DONE. Cada entrega se juzga cuando lo que
+ * usa está cerrado o se juzga con ella (VF2, 1.7.0), se commitea en orden de
+ * dependencias y lo construido sobre una dependencia que vuelve a desarrollo se
+ * juzga de nuevo con ella.
  */
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-block-deps-${process.pid}`);
@@ -301,12 +299,11 @@ test("un ciclo dentro del bloque se rechaza sin escribir", async (t) => {
 
 
 /**
- * Hermanas del bloque que se pisan (21.1.0, #90). La reserva de una unit que
- * entregó la protege de otro trabajo hasta que se cierra, y una unit de código
- * sólo se cierra con el PASS de su bloque, que espera a que entreguen todas: si
- * la reserva retuviera a una hermana del bloque, cada una esperaría a la otra.
- * Dentro del bloque, la reserva sin titular de una hermana entregada no retiene;
- * con titular, dos escritores no comparten fichero; entre bloques, sí retiene.
+ * Hermanas del bloque que se pisan (21.1.0, #90; VF2, 1.7.0). La reserva de una
+ * unit que entregó la protege hasta que se cierra, también de su hermana: se
+ * juzga sola, así que se cierra sin esperarla, y la hermana parte de lo ya
+ * commiteado. Sólo si las dos entregaron ya sobre los mismos ficheros se juzgan
+ * juntas y la reserva sin titular de una no retiene a la otra.
  */
 const pisaRunner = (letras, patron = RUNNER) => Object.fromEntries(letras.map((letra) => [letra, [patron]]));
 const lanzadas = async (root) => (await lanzables(root)).units.map((entry) => entry.unit);
@@ -320,40 +317,54 @@ async function cerrarBloque(root, block, ids) {
   return auditado;
 }
 
+/** El auditor cierra lo entregado (`ids`) con el resto del bloque aún abierto. */
+async function cerrarEntrega(root, block, ids) {
+  const auditado = await auditar(root, block);
+  assert.deepEqual([auditado.verdict, auditado.units.map((entry) => entry.unit)], ["PASS", ids]);
+  for (const id of ids) assert.equal(await estado(root, id), "DONE");
+}
+
 for (const [caso, comparten] of [["la misma ruta", pisaRunner(["a", "b"])],
   ["un patrón que cubre la ruta de la otra", { a: ["src/comun/**"], b: [RUNNER] }]]) {
-  test(`una hermana que depende de otra y pisa su write-set (${caso}) construye sobre su entrega: claim, lote y next la admiten y el bloque juzga las dos`, async (t) => {
+  test(`una hermana que depende de otra y pisa su write-set (${caso}) espera a que se cierre y parte de lo commiteado`, async (t) => {
     const { root, unit, blocks: [block] } = await proyecto(t, `pisa-${comparten.a[0].length}`, { bloques: [["a", "b"]], depende: { b: ["a"] }, comparten });
     const { a, b } = unit;
+    const base = gitIn(root, ["rev-parse", "HEAD"]);
     await startAgentSession({ project: root, provider: "claude", workItemId: a });
     await entregar(root, unit, a, { comun: true });
     assert.equal(await estado(root, a), "AWAITING_AUDIT");
-    assert.deepEqual(await lanzadas(root), [b], "next lanza a la hermana que construye sobre la entrega");
-    await assert.rejects(claimBlock({ project: root, block, owner: AUDITOR, role: "auditor" }), /BLOCK-CLAIM-REFUSED/, "el bloque aún no está completo");
+    assert.deepEqual(await esperando(root, b), { unit: b, reason: "reservation", with: a });
+    await cerrarEntrega(root, block, [a]);
+    assert.deepEqual(await lanzadas(root), [b], "cerrada a, b se lanza");
     await entregar(root, unit, b, { comun: true });
     await cerrarBloque(root, block, [a, b]);
-    const runner = await readFile(join(root, RUNNER), "utf8");
-    assert.ok(runner.indexOf(`${a}-1`) >= 0 && runner.indexOf(`${b}-1`) > runner.indexOf(`${a}-1`), `el árbol del bloque lleva las dos entregas: ${runner}`);
+    assert.deepEqual(commitsDesde(root, base).map((paths) => [...paths].sort()), [[RUNNER, "src/a/helper.mjs"].sort(), [RUNNER, "src/b/helper.mjs"].sort()],
+      "cada commit lleva sólo lo de su unit");
   });
 }
 
-test("una cadena a → b → c que pisa la misma ruta avanza entrega a entrega hasta la auditoría del bloque", async (t) => {
+test("una cadena a → b → c que pisa la misma ruta avanza cierre a cierre", async (t) => {
   const { root, unit, blocks: [block] } = await proyecto(t, "pisa-cadena", { depende: { b: ["a"], c: ["b"] }, comparten: pisaRunner(["a", "b", "c"]) });
   const { a, b, c } = unit;
   await startAgentSession({ project: root, provider: "claude", workItemId: a });
   await entregar(root, unit, a, { comun: true });
+  await cerrarEntrega(root, block, [a]);
   assert.deepEqual(await lanzadas(root), [b]);
   await entregar(root, unit, b, { comun: true });
-  assert.deepEqual(await lanzadas(root), [c], "c construye sobre b y, a través de ella, sobre a");
+  await cerrarEntrega(root, block, [b]);
+  assert.deepEqual(await lanzadas(root), [c]);
   await entregar(root, unit, c, { comun: true });
   await cerrarBloque(root, block, [a, b, c]);
 });
 
-test("tras un FAIL, la culpable vuelve a escribir la ruta que comparte con la hermana que ya construyó sobre ella", async (t) => {
+test("dos hermanas que ya entregaron sobre la misma ruta (un almacén anterior a 1.7.0) se juzgan juntas, y la culpable puede corregirla", async (t) => {
   const { root, unit, blocks: [block] } = await proyecto(t, "pisa-fail", { bloques: [["a", "b"]], depende: { b: ["a"] }, comparten: pisaRunner(["a", "b"]) });
   const { a, b } = unit;
   await entregar(root, unit, a, { comun: true });
+  // Hasta 1.6.x b escribía sobre la entrega de a sin que se hubiera cerrado.
+  await updateWorkItem(root, a, { status: "DONE" });
   await entregar(root, unit, b, { comun: true });
+  await updateWorkItem(root, a, { status: "AWAITING_AUDIT" });
   const primera = await auditar(root, block, { fallan: [a] });
   assert.deepEqual([primera.verdict, primera.culprits], ["FAIL", [a]]);
   assert.equal((await readCodeRun(root, b)).state, "AUDITING", "b espera a juzgarse con la corrección de a");
@@ -362,7 +373,7 @@ test("tras un FAIL, la culpable vuelve a escribir la ruta que comparte con la he
   await cerrarBloque(root, block, [a, b]);
 });
 
-test("hermanas del bloque sin dependencia que se pisan no escriben a la vez, y la segunda construye sobre la entrega de la primera", async (t) => {
+test("hermanas del bloque sin dependencia que se pisan no escriben a la vez, y la segunda parte de lo que se cerró de la primera", async (t) => {
   const { root, unit, blocks: [block] } = await proyecto(t, "pisa-hermanas", { bloques: [["a", "b"]], comparten: pisaRunner(["a", "b"]) });
   const { a, b } = unit;
   await startAgentSession({ project: root, provider: "claude", workItemId: a });
@@ -376,6 +387,8 @@ test("hermanas del bloque sin dependencia que se pisan no escriben a la vez, y l
   assert.deepEqual(await esperando(root, b), { unit: b, reason: "reservation", with: a });
   await rm(unitFile(harnessPaths(root).claims, a));
   await entregar(root, unit, a, { comun: true });
+  assert.deepEqual(await esperando(root, b), { unit: b, reason: "reservation", with: a });
+  await cerrarEntrega(root, block, [a]);
   assert.deepEqual(await lanzadas(root), [b]);
   await entregar(root, unit, b, { comun: true });
   await cerrarBloque(root, block, [a, b]);

@@ -116,7 +116,7 @@ function claimFor(claims, { id = null, block = null } = {}) {
 
 function delegationFor(delegations, claim) {
   return delegations.filter((entry) => entry.status === "DISPATCHED" && entry.agent_id === claim.owner
-    && (claim.block ? entry.block === claim.block : delegationCovers(entry, claim.work_item_id)))
+    && (!claim.block || entry.block === claim.block) && delegationCovers(entry, claim.work_item_id))
     .sort((left, right) => Date.parse(left.dispatched_at ?? 0) - Date.parse(right.dispatched_at ?? 0)).at(-1) ?? null;
 }
 

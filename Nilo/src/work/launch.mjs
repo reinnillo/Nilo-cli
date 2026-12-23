@@ -20,7 +20,7 @@ import { sharesAcceptance } from "#work/plan-lint";
  * retiene y cuyo write-set no pisa ninguna reserva viva que la retenga
  * (`retainingReservation`) ni la de otra unit ya elegida. La elección es voraz
  * en orden del árbol: dos units que se pisan nunca salen juntas, y la segunda
- * espera a que la primera se cierre o, si es su hermana del bloque, entregue.
+ * espera a que la primera se cierre.
  * Tampoco salen juntas, ni con una ya en curso, dos units que se juzgan con el
  * mismo comando de aceptación (`sharesAcceptance`, PL1 1.5.0): cada una fallaría
  * por lo que la otra cambia a la vez. La segunda espera con `acceptance-overlap`,
@@ -50,8 +50,7 @@ export async function launchBatch(root, { initiative, items, order, initiativeOf
   // Las reservas vivas, si quien llama ya las leyó (la decisión de `next`).
   const reservations = known ?? await liveReservations(root);
   const siblings = blockSiblings(root);
-  // Las que trabajan ahora, con su claim vivo. Una ya entregada no cambia nada más, y esperar a que cierre
-  // dejaría a su hermana del bloque esperando a una auditoría que la necesita entregada.
+  // Las que trabajan ahora, con su claim vivo. Una ya entregada no cambia nada más.
   const inFlight = items.filter((item) => claimed.has(item.id) && isOpenStatus(item.status));
   const units = [];
   const waiting = [];

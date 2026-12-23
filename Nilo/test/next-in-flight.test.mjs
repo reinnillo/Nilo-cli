@@ -141,11 +141,19 @@ test("S1: con units en paralelo en estados distintos, todas aparecen en in_fligh
   await ESTADOS.entregada(root, b, units);
   await ESTADOS.delegada(root, c, units);
 
-  // El primer bloque está entero con subagentes; el segundo, por lanzar: el paso es lanzarlo.
+  // Lo entregado se cierra sin esperar a sus hermanas (VF2, 1.7.0), y el segundo bloque se puede lanzar a la vez.
+  const cerrar = await nextAction({ project: root });
+  await comprobar(root, units, cerrar, "cerrar");
+  assert.deepEqual(cerrar.in_flight.map((entry) => entry.unit), [a, b, c]);
+  assert.deepEqual(cerrar.blocks, [{ block: (await blockOf(root, a)).ref, delivered: [b], working: [a, c], ready: "audit" }]);
+  assert.equal(cerrar.active.unit_id, b);
+  assert.match(cerrar.next.command, /^nilo code:block:accept /);
+  assert.equal(cerrar.launch.units.find((entry) => !entry.actor).unit, d);
+
+  // Cerrada, el primer bloque está entero con subagentes y el paso es lanzar el segundo.
+  await updateWorkItem(root, b, { status: "DONE" });
   const lanzar = await nextAction({ project: root });
   await comprobar(root, units, lanzar, "lanzar");
-  assert.deepEqual(lanzar.in_flight.map((entry) => entry.unit), [a, b, c]);
-  assert.deepEqual(lanzar.blocks, [{ block: (await blockOf(root, a)).ref, delivered: [b], working: [a, c] }]);
   assert.equal(lanzar.active.unit_id, d);
   assert.match(lanzar.next.do, /^Lanzar el lote de 3 units/);
   assert.equal(lanzar.next.command, `nilo code:run:start --id ${d}`);

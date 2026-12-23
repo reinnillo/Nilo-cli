@@ -280,16 +280,17 @@ Mientras una pregunta espera, el trabajo que no depende de ella sigue.
 Nilo no deja que un agente deduzca el flujo de auditoría a partir de
 `required_roles`. En una code unit, cuando el developer registra una entrega,
 Nilo guarda también el evento de historial y mueve la unit a
-`AWAITING_AUDIT`. Cuando todas las units de código de su bloque entregaron, el
-bloque se juzga entero. Si alguna tiene riesgo `high`, `critical` o `l5`
-(`auditedByAgent`), el orchestrator lo delega a un solo auditor independiente
-(`delegation:add --block`), que lo reclama entero (`claim --block`). Si no, lo
-cierra su aceptación, que lanza la última entrega (VF1, 1.6.1: `block_run` en
+`AWAITING_AUDIT`. La entrega se juzga en cuanto llega, aunque las demás de su
+bloque sigan trabajando (VF2, 1.7.0). Si es de riesgo `high`, `critical` o `l5`
+(`auditedByAgent`), el orchestrator la delega a un auditor independiente
+(`delegation:add --block`), que la reclama (`claim --block`). Si no, la
+cierra su aceptación, que lanza la propia entrega (VF1, 1.6.1: `block_run` en
 `code:run:develop`; si vino de la otra CLI, su supervisor al terminar) y que
-`nilo code:block:accept --block REF --session-id ID` lanza a mano: Nilo corre la aceptación de cada unit y las validaciones por el mismo
+`nilo code:block:accept --block REF --session-id ID` lanza a mano: Nilo corre su aceptación por el mismo
 camino que la auditoría, y cada check lo juzga la salida real del comando, sin
-lanzar a nadie. En los dos casos el PASS del bloque hace un commit por unit y
-por repo y las lleva a `DONE`; un FAIL devuelve sólo la culpable a su developer
+lanzar a nadie. Con la última del bloque corren además la aceptación de las ya
+cerradas y las validaciones del proyecto. En los dos casos el PASS hace un commit
+por unit y por repo y la lleva a `DONE`; un FAIL devuelve sólo la culpable a su developer
 y, al agotar sus 3 FAIL, entra el debugger. El estado de
 la unit lo escribe el run mientras el ciclo esté abierto, así que los dos no
 pueden contradecirse.

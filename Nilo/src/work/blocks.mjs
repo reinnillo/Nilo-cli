@@ -1,13 +1,13 @@
 import { INITIATIVE_ID } from "#core/json";
 import { getWorkItem } from "#work/work-items";
-import { isNodeNumber, readInitiativeTree, treeBlocks } from "#work/unit-placement";
+import { isNodeNumber, readArchivedTree, readInitiativeTree, treeBlocks } from "#work/unit-placement";
 
 /**
  * Un bloque del árbol (8.1.0, #84).
  *
  * El bloque agrupa units que `next`, los claims y el write-gate reparten en
- * paralelo, y es la unidad de auditoría: desde 9.0.0 todo bloque se audita
- * entero (U1), sin declaración que lo elija. Quién está en un bloque se
+ * paralelo. Cada entrega se juzga por separado (VF2, 1.7.0) y, con la última, el
+ * bloque se comprueba junto. Quién está en un bloque se
  * responde aquí, leyendo el árbol: la regresión del bloque, la auditoría por
  * bloque y `next` preguntan a este módulo, no recorren el árbol cada uno.
  *
@@ -30,22 +30,26 @@ export function parseBlockRef(ref) {
   return { initiative_id: initiativeId, block_id: blockId };
 }
 
-function describe(initiativeId, phase, block) {
-  return { ref: blockRef(initiativeId, block.id), initiative_id: initiativeId, path: `${phase.id}/${block.id}`,
-    title: block.title,
-    units: (block.units ?? []).map((unit) => unit.work_item_id).filter((unit) => typeof unit === "string") };
-}
+const unitIds = (block) => (block?.units ?? []).map((unit) => unit.work_item_id).filter((unit) => typeof unit === "string");
 
-function find(tree, initiativeId, matches) {
-  const found = treeBlocks(tree).find(({ block }) => matches(block));
-  return found ? describe(initiativeId, found.phase, found.block) : null;
+/**
+ * El bloque que cumple `matches`, o `null`. Una unit que se cierra pasa al árbol
+ * archivado sin esperar a sus hermanas (VF2, 1.7.0), así que el bloque son las
+ * dos partes: primero lo cerrado y después lo que sigue en la cola.
+ */
+async function findBlock(root, initiativeId, matches) {
+  const trees = [(await readInitiativeTree(root, initiativeId))?.tree, await readArchivedTree(root, initiativeId)].filter(Boolean);
+  const found = trees.flatMap((tree) => treeBlocks(tree)).find(({ block }) => matches(block));
+  if (!found) return null;
+  const id = found.block.id;
+  const parts = trees.toReversed().map((tree) => treeBlocks(tree).find(({ block }) => block.id === id)?.block);
+  return { ref: blockRef(initiativeId, id), initiative_id: initiativeId, path: `${found.phase.id}/${id}`, title: found.block.title,
+    units: [...new Set(parts.flatMap(unitIds))] };
 }
 
 /** El bloque de la initiative que contiene la unit, o `null` si no está en ningún bloque de su árbol. */
 export async function blockContaining(root, initiativeId, unitId) {
-  if (!initiativeId) return null;
-  const found = await readInitiativeTree(root, initiativeId);
-  return find(found?.tree, initiativeId, (block) => (block.units ?? []).some((unit) => unit.work_item_id === unitId));
+  return initiativeId ? findBlock(root, initiativeId, (block) => unitIds(block).includes(unitId)) : null;
 }
 
 /** El bloque de una unit, o `null` si no vive en un árbol. */
@@ -56,13 +60,9 @@ export async function blockOf(root, unitId) {
 
 /**
  * ¿Construye una unit sobre la entrega de la otra? Sí, si las dos son de código
- * y del mismo bloque (21.1.0, #90): una unit de código sólo se cierra con el
- * PASS de su bloque, y el bloque no se audita hasta que entregan todas, así que
- * lo que una entregó es la base de sus hermanas y el bloque las juzga juntas.
- * Es la única fuente de la regla: la dependencia se cumple con la entrega
- * (`dependencyResolver`) y la reserva sin titular no retiene
- * (`retainingReservation`). Hasta 21.1.0 sólo la conocía la dependencia, y la
- * reserva de la entregada retenía a la hermana que debía entregar para cerrarla.
+ * y del mismo bloque (12.3.0; #90 en 21.1.0): la que depende empieza con la
+ * entrega de la otra, sin esperar su veredicto (`dependencyResolver`), y se juzga
+ * detrás de ella (`blockAuditState`). Es la única fuente de la regla.
  *
  * Devuelve el predicado `(left, right)`, sobre units `{ id, kind }`, que
  * recuerda el bloque de cada unit que lee.
@@ -83,8 +83,7 @@ export function blockSiblings(root) {
 /** El bloque de una referencia; `BLOCK-UNKNOWN` si su initiative no lo tiene. */
 export async function readBlock(root, ref) {
   const { initiative_id: initiativeId, block_id: blockId } = parseBlockRef(ref);
-  const found = await readInitiativeTree(root, initiativeId);
-  const block = find(found?.tree, initiativeId, (entry) => entry.id === blockId);
+  const block = await findBlock(root, initiativeId, (entry) => entry.id === blockId);
   if (!block) throw new Error(`BLOCK-UNKNOWN: ${ref} no es un bloque del árbol de ${initiativeId}`);
   return block;
 }

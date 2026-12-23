@@ -17,8 +17,9 @@ import { isClosed } from "#work/unit-states";
  * (`WORK-TREE-SCOPE`), pero ningún comando lo cambiaba: si el plan crecía, sólo
  * quedaba abrir otro bloque y mover la unit. El ámbito no es inmutable por
  * ninguna decisión; lo que no puede cambiar es lo ya juzgado. Por eso se niega
- * con un run de bloque vivo (su auditoría está en curso) o con units cerradas
- * (lo aprobado se juzgó con el ámbito de entonces), y cuando lo añadido pisa la
+ * con un run de bloque vivo (su auditoría está en curso) o con todas sus units
+ * cerradas; con alguna abierta sí (VF2, 1.7.0: se cierran una a una), porque lo
+ * que se añade sólo lo puede usar ella. También cuando lo añadido pisa la
  * reserva viva de una unit de otro bloque, como cualquier escritura.
  *
  * Pasa por el validador único del árbol y deja constancia en el bloque
@@ -43,8 +44,8 @@ export async function expandBlockScope({ project = ".", block: ref, add, reason,
     const run = await liveBlockRun(root, ref);
     if (run) throw new Error(`BLOCK-SCOPE-AUDITING: ${ref} tiene su auditoría en curso (run ${run.run_id}); se juzga con el ámbito con que empezó. Amplíalo cuando termine`);
     const closed = units.filter((id) => isClosed(items.get(id)?.status));
-    if (closed.length) {
-      throw new Error(`BLOCK-SCOPE-CLOSED: ${ref} ya tiene units cerradas (${closed.join(", ")}), juzgadas con su ámbito; lo nuevo va en otro bloque `
+    if (closed.length && closed.length === units.length) {
+      throw new Error(`BLOCK-SCOPE-CLOSED: ${ref} ya tiene todas sus units cerradas (${closed.join(", ")}), juzgadas con su ámbito; lo nuevo va en otro bloque `
         + "(nilo work:add con --block-title y --block-scope)");
     }
     if (!Array.isArray(block.scope)) {

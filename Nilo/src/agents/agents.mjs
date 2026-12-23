@@ -13,7 +13,7 @@ import { resolveExecutionRoute } from "#work/execution-profile";
 import { listClaims } from "#work/claims";
 import { blockOf, readBlock } from "#work/blocks";
 import { placeCommand } from "#work/unit-placement";
-import { blockAuditState, blockAwaitsDiagnosis } from "#work/block-state";
+import { blockAuditState, blockAwaitsDiagnosis, separableUnits, unitsJudgedBy } from "#work/block-state";
 import { isOpenStatus } from "#work/unit-states";
 import { unitLocations } from "#work/unit-storage";
 import { agentPaths, listDelegations, memoryContextPath, readDirectory, readMemoryContextRecord, sessionInitiative, recordDelegationTiming } from "#agents/delegation-store";
@@ -422,7 +422,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   if (session.default_role !== "orchestrator") throw new Error("Sólo orchestrator puede delegar");
   const capability = session.subagent_capability;
   if (capability?.state !== "reported_available" || !capability.runtime) throw delegationBlocked(session);
-  const block = blockRef === undefined ? null : await blockDelegationTarget(root, blockRef, role);
+  const block = blockRef === undefined ? null : await blockDelegationTarget(root, blockRef, role, agentId);
   const item = id !== undefined ? (await getWorkItem(root, id)).item : block?.representative ?? null;
   // Lo que audita un auditor del plan (AU1, 1.5.0): las units abiertas de la initiative, que dan su riesgo.
   const planned = plan === undefined ? null : [...(await unitLocations(root)).values()]
@@ -526,7 +526,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     // Una preparación sin resolver bloquea otra; volver a delegar al mismo subagente vivo no crea un segundo agente (A3, 20.1.0).
     const duplicate = (await listDelegations(root, { includeArchived: false })).find((entry) => entry.to_role === role
       && (entry.status === "PREPARED" || (entry.status === "DISPATCHED" && entry.agent_id !== agentId))
-      && (planned ? entry.plan === plan : block ? entry.block === block.ref : delegationCovers(entry, id)));
+      && (planned ? entry.plan === plan : block ? entry.block === block.ref && block.units.some((unit) => delegationCovers(entry, unit)) : delegationCovers(entry, id)));
     if (duplicate) throw new Error(`${duplicate.status === "PREPARED" ? "DELEGATION-PREPARED" : "DELEGATION-OPEN"}: la delegación ${duplicate.delegation_id} sigue abierta; resuélvela antes de crear otra`);
     // Un subagente Opus más sólo si cabe en el tope (A3, 20.1.0), con lo que corre de verdad (L2) y bajo el
     // candado (N2, 22.4.1): dos delegaciones a la vez no pasan las dos. Volver a delegar a uno vivo no suma otro.
@@ -551,12 +551,12 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
 }
 
 /**
- * Lo que se delega de un bloque (8.1.0, #84): sus units de código
- * sin cerrar (`items`), la
+ * Lo que se delega de un bloque (8.1.0, #84): las entregas que juzgaría ese rol
+ * ahora y que no tiene encargadas otro (`items`; VF2, 1.7.0), la
  * unión de lo que leen y escriben, y la unit que lo representa (la de ruta
  * `control` si la hay).
  */
-async function blockDelegationTarget(root, ref, role) {
+async function blockDelegationTarget(root, ref, role, agentId) {
   if (!["auditor", "debugger"].includes(role)) {
     throw new Error(`DELEGATION-BLOCK-ROLE: un bloque se delega a su auditor o, si la suite falló, a su debugger; ${role} se delega unit a unit (--id UNIT)`);
   }
@@ -567,10 +567,14 @@ async function blockDelegationTarget(root, ref, role) {
   }
   if (role === "auditor" && awaitsDiagnosis) throw blockAwaitsDiagnosis(ref);
   const block = await readBlock(root, ref);
-  // Lo que se delega es lo que juzga la auditoría del bloque: sus units de código sin cerrar (U1, 9.0.0).
+  const elsewhere = (await listDelegations(root, { includeArchived: false })).filter((entry) => entry.block === block.ref && entry.to_role === role
+    && entry.agent_id !== agentId && ["PREPARED", "DISPATCHED"].includes(entry.status));
+  const candidates = unitsJudgedBy(state, role);
+  const free = candidates.filter((unit) => !elsewhere.some((entry) => delegationCovers(entry, unit)));
+  // Si todas las tiene ya otro, el duplicado se rechaza con su delegación (`DELEGATION-OPEN`).
   const items = [];
-  for (const { unit } of state.units) items.push((await getWorkItem(root, unit)).item);
-  if (!items.length) throw new Error(`BLOCK-CLAIM-EMPTY: ${block.ref} no tiene units de código sin cerrar`);
+  for (const unit of free.length ? separableUnits(state, free) : candidates) items.push((await getWorkItem(root, unit)).item);
+  if (!items.length) throw new Error(`BLOCK-CLAIM-EMPTY: ${block.ref} no tiene ninguna entrega que juzgar ahora; mira nilo code:block:show --block ${block.ref}`);
   const union = (field) => [...new Set(items.flatMap((item) => item[field] ?? []))].sort();
   return { ...block, units: items.map((item) => item.id), items, read_set: union("read_set"), write_set: union("write_set"),
     representative: items.find((item) => resolveExecutionRoute(item)?.route === "control") ?? items[0] };

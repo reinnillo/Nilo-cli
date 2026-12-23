@@ -220,10 +220,9 @@ test("history:record conserva la ventana de auditoría para code low/medium", as
     runId: "generic-history-delivery", agentId: "developer-1", evidence: ["quality PASS"] });
   assert.equal((await getWorkItem(data.root, unidad().id)).item.status, "AWAITING_AUDIT");
   await releaseClaim({ project: data.root, id: unidad().id, claimId: developer.claim_id, owner: "developer-1" });
-  // El auditor de código toma el bloque de la unit (U1, 9.0.0).
-  const auditor = await claimBlock({ project: data.root, block: (await blockOf(data.root, unidad().id)).ref, owner: "auditor-1", role: "auditor", ttlSeconds: 60 });
-  assert.equal(auditor.role, "auditor");
-  assert.deepEqual(auditor.work_item_ids, [unidad().id]);
+  // Sin un run con su entrega no hay candidato que juzgar: nadie la toma, y la negativa lo dice.
+  await assert.rejects(claimBlock({ project: data.root, block: (await blockOf(data.root, unidad().id)).ref, owner: "auditor-1", role: "auditor", ttlSeconds: 60 }),
+    new RegExp(`BLOCK-CLAIM-EMPTY: [\\s\\S]*${unidad().id}: sin entregar \\(sin run\\)`));
 });
 
 async function startPersistedCodeRun({ project, unit = unidad(), maxRounds, runId } = {}) {
@@ -1451,7 +1450,7 @@ test("next lleva al auditor del bloque, sin aprovisionar nada", async (t) => {
   // como traspaso.
   await actorBinding(data.root, documento.unit_id, "dev-1", "developer");
   const traspaso = await nextAction({ project: data.root });
-  assert.match(traspaso.next.do, /Soltar el claim de dev-1 \(developer\) para que el auditor del bloque/);
+  assert.match(traspaso.next.do, /Soltar el claim de dev-1 \(developer\) para que el auditor de /);
   assert.match(traspaso.next.command, /^nilo release --id CODE-UNIT-DEMO --claim-id claim-developer --owner dev-1$/);
   await releaseClaim({ project: data.root, id: documento.unit_id, claimId: "claim-developer", owner: "dev-1" });
   await claimBlock({ project: data.root, block, owner: "aud-1", role: "auditor", ttlSeconds: 900 });

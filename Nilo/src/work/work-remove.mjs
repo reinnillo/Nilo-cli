@@ -27,7 +27,7 @@ import { delegationCovers } from "#agents/delegation-scope";
  * depende de ella— con la constancia `removal`, sale del árbol vivo y se conserva
  * en el historial con su run, sus hallazgos y su historia, y la sigue encontrando
  * quien la busca por id. Lo entregado (`AWAITING_AUDIT` en adelante) ya está en el
- * árbol de trabajo y el bloque lo audita entero: lo que sobre va en otra unit.
+ * árbol de trabajo y se juzga con su bloque: lo que sobre va en otra unit.
  */
 
 const TERMINAL_RUN_STATES = new Set(["COMPLETED", "FAILED"]);
@@ -116,7 +116,7 @@ export async function removeWorkUnit({ project = ".", id, reason, agentId, claim
     // Retirar escribe varios ficheros de la initiative: ninguno puede estar cambiado por fuera.
     await assertStoreIntegrity(root, { initiatives: [initiativeId] });
     if (DELIVERED_STATUSES.includes(item.status)) {
-      throw new Error(`WORK-REMOVE-DELIVERED: ${id} está en ${item.status} y ya entregó su trabajo, que el bloque audita entero; `
+      throw new Error(`WORK-REMOVE-DELIVERED: ${id} está en ${item.status} y ya entregó su trabajo, que se juzga con su bloque; `
         + "no se retira. Lo que sobre va en otra unit (nilo work:add --from FILE)");
     }
     if (isClosed(item.status)) throw new Error(`WORK-REMOVE-CLOSED: ${id} ya está ${item.status}; no hay nada que retirar`);

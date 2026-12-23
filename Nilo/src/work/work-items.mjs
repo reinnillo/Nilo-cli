@@ -720,7 +720,7 @@ const EXAMPLES = Object.freeze({
   id: null, goal: '"Normalizar las rutas del proyecto en el helper compartido"', kind: '"code" o "general"',
   risk: '"low", "medium" o "high"', deliverable: '"code" o "report"', initiative: '"normalizacion-rutas"',
   phase: '"P-000" (una fase que ya existe) o {"title":"Implementación","kind":"desarrollo","deliverable":"...","exit_criteria":"..."} (una nueva)',
-  block: '"B-000" (un bloque que ya existe) o {"title":"Normalizar","scope":["src/paths.mjs"]} (uno nuevo; "audit":"block" lo audita entero)', title: '"Normalización de rutas"',
+  block: '"B-000" (un bloque que ya existe) o {"title":"Normalizar","scope":["src/paths.mjs"]} (uno nuevo)', title: '"Normalización de rutas"',
   execution_profile: '{"deterministic":true,"ambiguity":"low","architecture_dependency":false,"justification":"Cambio acotado con aceptación por comando"}',
   depends_on: '["normalizacion-rutas/U-000"]', notes: '["N-001"]', code_unit: '{"title":"...","scope":{...},"acceptance":{"checks":[...],"test_command":"npm test"}, ...} o "ruta/a/code-unit.json"',
 });

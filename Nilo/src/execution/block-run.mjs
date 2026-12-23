@@ -9,7 +9,7 @@ import { ROLE_AGENT_ENV } from "#agents/roles";
 import { blockAuditState } from "#work/block-state";
 import { blockOf } from "#work/blocks";
 import { releaseHolderClaims } from "#work/claims";
-import { BLOCK_RUN_HEARTBEAT_MS, blockRunDirectory, liveBlockRun, newBlockRunId, readBlockRun, readBlockRunRecord, unsettledBlockRuns,
+import { BLOCK_RUN_HEARTBEAT_MS, blockRunAhead, blockRunDirectory, liveBlockRuns, newBlockRunId, readBlockRun, readBlockRunRecord, unsettledBlockRuns,
   withStaleCut, writeBlockRun } from "#work/block-runs";
 
 /**
@@ -24,10 +24,14 @@ import { BLOCK_RUN_HEARTBEAT_MS, blockRunDirectory, liveBlockRun, newBlockRunId,
  * terminar el turno no cambia nada: el claim del bloque es del run mientras
  * late (`releaseHolderClaims` no lo suelta) y lo suelta su cierre. Si el
  * supervisor muere, el primero que lo lee sin latido lo asienta y suelta el
- * claim. Pedir otra vez el mismo bloque con un run vivo devuelve ese run.
+ * claim. Pedir otra vez lo mismo con un run vivo devuelve ese run.
+ *
+ * Los runs de un bloque juzgan de uno en uno (`blockRunAhead`), y cada uno, al
+ * cerrarse, lanza el de las entregas que llegaron o quedaron libres mientras
+ * tanto (VF2, 1.7.0): ninguna espera a que alguien lo pida.
  */
 
-const summary = (run) => ({ schema_version: "1.0.0", run_id: run.run_id, kind: run.kind, block: run.block, status: run.status,
+const summary = (run) => ({ schema_version: "1.0.0", run_id: run.run_id, kind: run.kind, block: run.block, ...(run.units ? { units: run.units } : {}), status: run.status,
   started_at: run.started_at, ...(run.finished_at ? { finished_at: run.finished_at } : {}),
   ...(run.result ? { verdict: run.result.verdict ?? null, result: run.result } : {}), ...(run.error ? { error: run.error } : {}),
   ...(run.interrupted ? { interrupted: run.interrupted } : {}),
@@ -63,10 +67,12 @@ export async function launchBlockRun({ project = ".", kind, block, sessionId, ag
     : await prepareAudit({ project: root, block, agentId, claimId, delegationId, checkResults });
   const ref = prepared.state.block;
   const { run, launched } = await withLock(harnessPaths(root).runtime, `block-run-${ref.replaceAll("/", "-")}`, async () => {
-    const live = await liveBlockRun(root, ref, { now });
+    // La aceptación toma todo lo que esté listo: una basta. Cada auditor juzga lo suyo.
+    const live = (await liveBlockRuns(root, { now })).find((run) => run.block === ref && run.kind === kind && (kind === "accept" || run.claim_id === claimId));
     if (live) return { run: live, launched: false };
     const at = new Date(now).toISOString();
-    const record = { schema_version: "1.0.0", run_id: newBlockRunId(), kind, block: ref, status: "RUNNING", started_at: at, heartbeat_at: at,
+    const record = { schema_version: "1.0.0", run_id: newBlockRunId(), kind, block: ref,
+      units: kind === "audit" ? prepared.units : prepared.state.judgeable.acceptance, status: "RUNNING", started_at: at, heartbeat_at: at,
       requested_by: kind === "accept" ? { session_id: prepared.session.session_id } : { agent_id: agentId, claim_id: claimId, delegation_id: delegationId, model },
       claim_id: kind === "audit" ? claimId : null, ...(kind === "audit" ? { check_results: checkResults } : {}) };
     return { run: await writeBlockRun(root, record), launched: true };
@@ -83,14 +89,29 @@ export async function launchBlockRun({ project = ".", kind, block, sessionId, ag
 }
 
 /**
- * Lanza el juicio del bloque de `unit` al llegar su última entrega (VF1, 1.6.1).
+ * Lanza la aceptación de lo que el bloque tenga listo, firmada por `sessionId`:
+ * las entregas que no exigen auditor o, si todo se cerró por separado, su
+ * comprobación conjunta. Lo que lo impida se devuelve como `reason`, y `next`
+ * sigue dando el comando.
+ */
+export async function launchReadyUnits({ root, block, sessionId, env = process.env, detach = detachBlockSupervisor }) {
+  try {
+    const { run_id: runId, status, error, next } = await launchBlockRun({ project: root, kind: "accept", block, sessionId, env, detach });
+    return { launched: status === "RUNNING", block, run_id: runId, ...(error ? { reason: error } : {}), ...(next ? { next } : {}) };
+  } catch (error) {
+    return { launched: false, block, reason: error.message };
+  }
+}
+
+/**
+ * Lanza el juicio de `unit` al entregarse (VF1, 1.6.1; por entrega desde VF2,
+ * 1.7.0).
  *
- * Que un bloque sin riesgo alto empiece a juzgarse no lo decide nadie: su
- * aceptación la juzga la salida de los comandos. Quien sabe que ya está listo es
- * la entrega, así que lo lanza ella, firmado por la sesión que delegó la unit, y
- * no espera a que esa sesión lo pida. Un bloque con riesgo alto espera a su
- * auditor. La entrega ya está guardada: lo que impida lanzar se devuelve como
- * `reason`, y `next` sigue dando el comando.
+ * Que una entrega sin riesgo alto empiece a juzgarse no lo decide nadie: la
+ * juzga la salida de sus comandos. Quien sabe que ya está lista es la entrega,
+ * así que lo lanza ella, firmado por la sesión que delegó la unit. La de riesgo
+ * alto espera a su auditor. La entrega ya está guardada: lo que impida lanzar
+ * se devuelve como `reason`, y `next` sigue dando el comando.
  *
  * Dentro del run de un rol en otra CLI no lanza nada: su aislamiento puede no
  * dejar commitear. Lo lanza su supervisor, que corre fuera, al terminar.
@@ -102,22 +123,39 @@ export async function launchDeliveredBlock({ project = ".", unit, delegationId, 
     const block = await blockOf(root, unit);
     if (!block) return { launched: false, reason: `${unit} no está en ningún bloque` };
     const state = await blockAuditState(root, block.ref);
-    if (state.ready !== "audit") return { launched: false, block: block.ref, reason: state.working.length ? `faltan por entregar: ${state.working.join(", ")}` : "el bloque no espera un juicio" };
-    if (state.closer !== "acceptance") return { launched: false, block: block.ref, reason: "tiene riesgo alto: lo juzga un auditor" };
-    const { session_id: sessionId } = await readJson(join(harnessPaths(root).agents, "delegations", `${delegationId}.json`));
-    const { run_id: runId, status, error, next } = await launchBlockRun({ project: root, kind: "accept", block: block.ref, sessionId, env, detach });
-    return { launched: status === "RUNNING", block: block.ref, run_id: runId, ...(error ? { reason: error } : {}), ...(next ? { next } : {}) };
+    if (!state.judgeable.acceptance.length) return { launched: false, block: block.ref, reason: heldReason(state, unit) };
+    const { session_id: sessionId } = await readJson(delegationFile(root, delegationId));
+    return await launchReadyUnits({ root, block: block.ref, sessionId, env, detach });
   } catch (error) {
     return { launched: false, reason: error.message };
   }
 }
 
+const delegationFile = (root, delegationId) => join(harnessPaths(root).agents, "delegations", `${delegationId}.json`);
+
+/** Por qué no se juzga sola la entrega de `unit`. */
+function heldReason(state, unit) {
+  const entry = state.units.find((candidate) => candidate.unit === unit);
+  if (state.ready === "debug") return "la comprobación conjunta del bloque falló y espera el diagnóstico del debugger";
+  if (entry?.waits_for) return `espera a ${entry.waits_for.join(", ")}`;
+  return entry?.closer === "auditor" && entry.phase === "awaiting" ? "tiene riesgo alto: lo juzga un auditor" : "no espera un juicio";
+}
+
+/** Al cerrarse un run, la aceptación de lo que quedó listo mientras juzgaba y él no juzgó. */
+async function launchFollowing(root, run, { env, detach }) {
+  const state = await blockAuditState(root, run.block).catch(() => null);
+  if (!state?.judgeable.acceptance.some((unit) => !(run.units ?? []).includes(unit))) return null;
+  const sessionId = run.requested_by.session_id ?? (await readJson(delegationFile(root, run.requested_by.delegation_id)).catch(() => null))?.session_id;
+  return sessionId ? launchReadyUnits({ root, block: run.block, sessionId, env, detach }) : null;
+}
+
 /**
  * `nilo code:block:supervise --run ID` (interno): el dueño de la vida del run.
- * Late, juzga el bloque y deja el veredicto o el error en el registro; al
- * cerrarse suelta el claim del bloque que siga vivo a su nombre.
+ * Late, espera su turno en el bloque, juzga y deja el veredicto o el error en el
+ * registro; al cerrarse suelta el claim del bloque que siga vivo a su nombre y
+ * lanza lo que quedó listo.
  */
-export async function superviseBlockRun({ project = ".", runId, runCommand, beatMs = BLOCK_RUN_HEARTBEAT_MS } = {}) {
+export async function superviseBlockRun({ project = ".", runId, runCommand, beatMs = BLOCK_RUN_HEARTBEAT_MS, turnMs = 1_000, env = process.env, detach = detachBlockSupervisor } = {}) {
   const root = await resolveProject(project);
   let current = await readBlockRunRecord(root, runId);
   if (!current) throw new Error(`BLOCK-RUN-UNKNOWN: no hay un run de bloque ${runId} en este proyecto`);
@@ -133,9 +171,10 @@ export async function superviseBlockRun({ project = ".", runId, runCommand, beat
   const timer = setInterval(() => { write({ heartbeat_at: new Date().toISOString() }); }, beatMs);
   let ending;
   try {
+    while (await blockRunAhead(root, current)) await new Promise((resolve) => { setTimeout(resolve, turnMs); });
     const result = current.kind === "accept"
       ? await acceptBlock({ project: root, block: current.block, sessionId: current.requested_by.session_id, runCommand,
-        onClaimed: (claim) => write({ claim_id: claim.claim_id }) })
+        onClaimed: (claim) => write({ claim_id: claim.claim_id, units: claim.work_item_ids }) })
       : await auditBlock({ project: root, block: current.block, agentId: current.requested_by.agent_id, claimId: current.requested_by.claim_id,
         delegationId: current.requested_by.delegation_id, model: current.requested_by.model, checkResults: current.check_results, runCommand });
     ending = { status: "COMPLETED", result };
@@ -147,7 +186,8 @@ export async function superviseBlockRun({ project = ".", runId, runCommand, beat
   await write({ ...ending, finished_at: new Date().toISOString() });
   // Cerrado el run, su claim deja de estar protegido: lo que el cierre no soltó (un FAIL de auditoría ya lo soltó; un error, no) se suelta aquí.
   if (current.claim_id) await releaseHolderClaims({ project: root, claimIds: [current.claim_id], via: "block-run-closed" });
-  return summary(current);
+  const following = await launchFollowing(root, current, { env, detach });
+  return { ...summary(current), ...(following ? { following } : {}) };
 }
 
 /** `nilo code:block:status --run ID [--wait]`: el estado y, terminado, el veredicto. Con `wait`, espera hasta `timeoutMs`. */

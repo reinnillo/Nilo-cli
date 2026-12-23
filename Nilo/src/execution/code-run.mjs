@@ -821,9 +821,9 @@ function renderPrompt(document, context) {
     ...(unit.acceptance.visual_evidence ? [`- Evidencia visual del comando: ${unit.acceptance.visual_evidence} (capturas, consola y peticiones fallidas para el auditor)`] : []),
     // #78: lo que vería la auditoría, antes de entregar.
     `- Antes de entregar, córrelo como lo correrá la auditoría: nilo code:run:try --id ${unit.id} --agent-id ID --claim-id UUID --delegation-id UUID`,
-    // El bloque se audita entero y se commitea cuando pasa (8.1.0, #84; U1, 9.0.0).
+    // Se juzga al entregarse y se commitea cuando pasa (8.1.0, #84; VF2, 1.7.0).
     ...(context.block ? ["", "## Bloque",
-      `- Del bloque ${context.block.ref}: se audita entero y Nilo commitea tu entrega con su PASS.`,
+      `- Del bloque ${context.block.ref}: tu entrega se juzga al llegar y Nilo la commitea con su PASS.`,
       "- No commitees: deja tus cambios en el árbol, dentro de write_paths."] : []),
     "",
     "## Salida requerida",

@@ -18,7 +18,7 @@ import { totalTokens } from "#runtime/usage-formats";
  *
  * - `units`: el estado y el bloque de cada unit (el árbol de su initiative).
  * - `rounds`: las rondas de cada run de código de cada unit.
- * - `firstAudit`: el veredicto de la primera auditoría de cada bloque, del
+ * - `firstAudit`: el veredicto del primer juicio de cada bloque, del
  *   registro de bloque (su dueño desde 9.0.0). Una unit anterior a 9.0.0 sin
  *   registro queda sin auditoría de bloque: no se infiere de su historia.
  * - `audits`: cada auditoría de cada bloque, con quién la hizo.
@@ -47,7 +47,15 @@ export async function readOutcomes(root, { id = null } = {}) {
   for (const ref of blocks) {
     const done = (await readBlockRecord(root, ref)).entries.filter((entry) => entry.kind === "audit" && entry.verdict);
     if (!done.length) continue;
-    firstAudit.set(ref, done[0].verdict);
+    // Un bloque se juzga por partes (VF2, 1.7.0): pasó a la primera si pasó la primera vez de cada una de sus units.
+    const seen = new Set();
+    let first = null;
+    for (const entry of done) {
+      const units = (entry.units ?? []).map((unit) => unit.unit);
+      if (first === null || (first === "PASS" && units.some((unit) => !seen.has(unit)))) first = entry.verdict;
+      for (const unit of units) seen.add(unit);
+    }
+    firstAudit.set(ref, first);
     audits.set(ref, done.map((entry) => ({ verdict: entry.verdict, auditor: entry.auditor ?? null })));
   }
   const durations = new Map(histories.map((history) => {

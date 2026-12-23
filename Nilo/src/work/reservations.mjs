@@ -159,17 +159,23 @@ export async function liveReservation(root, item, claims = null) {
 
 /**
  * La reserva viva que retiene a `item` si escribe `writeSet`, o `null` (L1,
- * 9.0.0): la de otra unit que su write-set pisa. No retiene la de una hermana
- * del bloque (`blockSiblings`) que entregó y nadie trabaja ahora (21.1.0, #90):
- * `item` construye sobre esa entrega, que sólo se cierra con el PASS del bloque
- * que las juzga juntas. Con titular sí retiene: dos escritores no comparten
- * fichero. `claim` y el lote la preguntan aquí; `reservations` son las vivas, si
+ * 9.0.0): la de otra unit que su write-set pisa, también si ya entregó. Se
+ * juzga y se commitea en cuanto llega (VF2, 1.7.0), así que `item` espera ese
+ * cierre y parte de lo commiteado: escribir encima mezclaría las dos entregas.
+ *
+ * Sólo si `item` ya entregó lo suyo sobre los mismos ficheros no lo retiene una
+ * hermana de su bloque (`blockSiblings`) que nadie trabaja ahora: sus entregas
+ * ya están mezcladas y se juzgan juntas, así que la que reprueba tiene que poder
+ * corregirse. Con titular sí retiene: dos escritores no comparten fichero.
+ * `claim` y el lote la preguntan aquí; `reservations` son las vivas, si
  * ya se leyeron, y `siblings` el predicado del bloque, si ya se tiene.
  */
 export async function retainingReservation(root, item, writeSet, { reservations = null, siblings = blockSiblings(root) } = {}) {
+  let mixed = null;
   for (const entry of reservations ?? await liveReservations(root)) {
     if (entry.unit_id === item.id || !reservationOverlaps(entry, writeSet)) continue;
-    if (entry.holder === null && await siblings({ id: entry.unit_id, kind: entry.kind }, item)) continue;
+    mixed ??= item.kind === "code" && delivered(item, await readRun(root, item.id));
+    if (mixed && entry.holder === null && await siblings({ id: entry.unit_id, kind: entry.kind }, item)) continue;
     return entry;
   }
   return null;

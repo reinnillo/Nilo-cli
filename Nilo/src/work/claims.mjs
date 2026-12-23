@@ -17,12 +17,13 @@ import { ROLE_IDS, retiredRoleError } from "#agents/roles";
 import { claimWrites, retainingReservation, settleReservation } from "#work/reservations";
 import { blockOf, readBlock } from "#work/blocks";
 import { placeCommand } from "#work/unit-placement";
-import { blockAuditState, blockAwaitsDiagnosis } from "#work/block-state";
+import { blockAuditState, blockAwaitsDiagnosis, separableUnits, unitsJudgedBy } from "#work/block-state";
 import { hookAgentId } from "#agents/roles";
 import { phaseGate, phaseNotOpenError } from "#work/work-plan";
 import { recordStage } from "#runtime/timing-ledger";
-import { markHolderDelegationsEnded } from "#agents/delegation-store";
-import { isClaimLive, readClaimState } from "#work/claim-liveness";
+import { listDelegations, markHolderDelegationsEnded } from "#agents/delegation-store";
+import { delegationCovers } from "#agents/delegation-scope";
+import { isClaimLive, readClaimState, readLiveClaims } from "#work/claim-liveness";
 import { liveBlockRunClaims } from "#work/block-runs";
 
 async function recordClaimTiming(root, claim, endedAt = null, outcome = "ACTIVE") {
@@ -32,7 +33,7 @@ async function recordClaimTiming(root, claim, endedAt = null, outcome = "ACTIVE"
     started_at: claim.timing_started_at, ended_at: endedAt, outcome });
 }
 
-/** Quién toma un bloque entero: su auditor y, cuando la suite falló, su debugger (H2, 9.0.0). */
+/** Quién toma lo entregado de un bloque: su auditor, la sesión que lo acepta y, cuando la suite falló, su debugger (H2, 9.0.0). */
 const BLOCK_ROLES = new Set(["auditor", "debugger", "orchestrator"]);
 
 const KNOWN_ROLES = new Set(ROLE_IDS);
@@ -161,8 +162,8 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
 }
 
 /**
- * Una unit de código se audita con su bloque (U1, 9.0.0): su auditor toma el
- * bloque entero con `claim --block`, no la unit sola.
+ * Una unit de código se audita desde su bloque (U1, 9.0.0): su auditor toma lo
+ * entregado con `claim --block`, no la unit sola.
  */
 async function assertAuditedByBlock(root, id, owner) {
   if ((await getWorkItem(root, id)).item.kind !== "code") return;
@@ -172,35 +173,48 @@ async function assertAuditedByBlock(root, id, owner) {
     : `, y no está en ninguno: ubícala con ${placeCommand(id)}`}`);
 }
 
+/** Si `owner` tiene encargadas en el bloque sólo algunas units (sus delegaciones abiertas), cuáles; o null si nada las limita. */
+async function delegatedUnits(root, ref, owner, role) {
+  const open = (await listDelegations(root, { includeArchived: false })).filter((entry) => entry.block === ref && entry.agent_id === owner && entry.to_role === role
+    && ["PREPARED", "DISPATCHED"].includes(entry.status));
+  return open.length ? (unit) => open.some((entry) => delegationCovers(entry, unit)) : null;
+}
+
 /**
- * Un auditor toma un bloque entero (8.1.0, #84): un claim de auditor en cada
- * unit de código del bloque sin cerrar, con el mismo `claim_id`, o
- * ninguno. Cada unit pasa la misma admisión que `claim --id`, incluida la
- * independencia: quien entregó parte de una no audita el bloque. Un claim por
- * unit con su propia credencial dejaría que dos auditores se repartieran el
- * bloque, y el comando del bloque tendría que llevar una por unit.
+ * Quien juzga un bloque toma las entregas que se pueden juzgar ya (8.1.0, #84;
+ * VF2, 1.7.0): un claim en cada una, con el mismo `claim_id`, o ninguno. Son las
+ * de su rol (`unitsJudgedBy`), menos las que ya juzga otro y, si tiene una
+ * delegación del bloque, sólo las que nombra. Cada una pasa la misma admisión
+ * que `claim --id`, incluida la independencia: quien entregó parte de una no la
+ * audita.
  */
 export async function claimBlock({ project = ".", block: ref, owner, role = "auditor", ttlSeconds = DEFAULT_CLAIM_TTL_SECONDS }) {
   assertClaimRequest({ owner, role, ttlSeconds });
   if (!BLOCK_ROLES.has(role)) {
-    throw new Error(`BLOCK-CLAIM-ROLE: un bloque entero lo toman su auditor, la sesión que lo cierra por su aceptación o, si la suite falló, su debugger; ${role} reclama unit a unit (nilo claim --id UNIT --owner ${owner} --role ${role})`);
+    throw new Error(`BLOCK-CLAIM-ROLE: lo entregado de un bloque lo toman su auditor, la sesión que lo cierra por su aceptación o, si la suite falló, su debugger; ${role} reclama unit a unit (nilo claim --id UNIT --owner ${owner} --role ${role})`);
   }
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
     const block = await readBlock(root, ref);
-    // Las units que juzga la auditoría del bloque: las de código sin cerrar (U1, 9.0.0).
     const state = await blockAuditState(root, block.ref);
-    const units = state.units.map((entry) => entry.unit);
-    if (!units.length) throw new Error(`BLOCK-CLAIM-EMPTY: ${block.ref} no tiene units de código sin cerrar`);
     // El debugger entra al bloque sólo cuando su suite falló y espera diagnóstico (H2, 9.0.0).
     const debugging = role === "debugger";
     const awaitsDiagnosis = state.ready === "debug";
     if (debugging && !awaitsDiagnosis) {
-      throw new Error(`BLOCK-CLAIM-ROLE: el debugger toma ${block.ref} entero sólo cuando su suite falló y espera diagnóstico`);
+      throw new Error(`BLOCK-CLAIM-ROLE: el debugger toma ${block.ref} sólo cuando su comprobación conjunta falló y espera diagnóstico`);
     }
     if (!debugging && awaitsDiagnosis) throw blockAwaitsDiagnosis(block.ref);
     const active = await activeClaims(paths);
+    const candidates = unitsJudgedBy(state, role);
+    const judging = new Set(active.filter((claim) => claim.block === block.ref).map((claim) => claim.work_item_id));
+    const delegated = debugging ? null : await delegatedUnits(root, block.ref, owner, role);
+    const free = candidates.filter((unit) => !judging.has(unit) && (!delegated || delegated(unit)));
+    // Si todas las tiene ya otro, la admisión dice quién.
+    const units = free.length ? separableUnits(state, free) : candidates.filter((unit) => judging.has(unit));
+    if (!units.length) {
+      throw new Error(`BLOCK-CLAIM-EMPTY: ${block.ref} no tiene ninguna entrega que ${owner} (${role}) pueda juzgar ahora${await missingWork(root, paths, active, state)}`);
+    }
     const admitted = [];
     const refused = [];
     for (const id of units) {
@@ -208,13 +222,27 @@ export async function claimBlock({ project = ".", block: ref, owner, role = "aud
       catch (error) { refused.push(`${id}: ${error.message}`); }
     }
     if (refused.length) {
-      throw new Error(`BLOCK-CLAIM-REFUSED: ${owner} no puede tomar ${block.ref} entero; no se reclamó ninguna unit:\n${refused.map((entry) => `  - ${entry}`).join("\n")}`);
+      throw new Error(`BLOCK-CLAIM-REFUSED: ${owner} no puede tomar lo entregado de ${block.ref}; no se reclamó ninguna unit:\n${refused.map((entry) => `  - ${entry}`).join("\n")}`);
     }
     const claimId = randomUUID();
     const claims = admitted.map(({ id, ...entry }) => claimDocument({ claimId, id, owner, role, ttlSeconds, block: block.ref, ...entry }));
     for (const [index, claim] of claims.entries()) await writeClaim(root, paths, claim, admitted[index].item);
     return { schema_version: "1.0.0", block: block.ref, claim_id: claimId, owner, role, work_item_ids: units, expires_at: claims[0].expires_at };
   });
+}
+
+/** Qué le falta a cada unit abierta del bloque para poder juzgarla, y quién la continúa. */
+async function missingWork(root, paths, active, state) {
+  const lines = [];
+  for (const entry of state.units) {
+    if (entry.phase === "working") {
+      const { item } = await getWorkItem(root, entry.unit);
+      lines.push(`${entry.unit}: sin entregar${await openCycleStep(paths, item, active) ?? ` (${entry.run_state ?? "sin run"})`}`);
+    } else {
+      lines.push(`${entry.unit}: entregada; ${entry.waits_for ? `espera a ${entry.waits_for.join(", ")}` : `la juzga ${entry.closer === "auditor" ? "un auditor" : "su aceptación"}`}`);
+    }
+  }
+  return lines.length ? `:\n${lines.map((line) => `  - ${line}`).join("\n")}` : "";
 }
 
 /**
@@ -294,8 +322,7 @@ async function admitClaim(root, paths, active, { id, owner, role, activeTest = n
   }
   // Quien va a escribir no puede pisar la reserva viva de otra unit (L1, 9.0.0):
   // su write-set y sus extensiones, también la de una unit que ya entregó y
-  // espera auditoría sin claim, salvo la de una hermana de su bloque
-  // (`retainingReservation`). El debugger de un bloque sólo diagnostica su suite.
+  // espera su juicio sin claim (`retainingReservation`). El debugger de un bloque sólo diagnostica su suite.
   if (!blockDiagnosis && claimWrites({ role, write_set: effectiveWriteSet }, item)) {
     const reserved = await retainingReservation(root, item, effectiveWriteSet);
     if (reserved) {
@@ -344,6 +371,12 @@ async function blockClaims(root, ref, claimId) {
   }
   if (!claims.length) throw new Error(`No hay claim de bloque activo para ${block.ref} con ese claim_id`);
   return { block, claims };
+}
+
+/** Las units del bloque que juzga ahora mismo un claim vivo de ese rol: el de `claimId` o, sin él, cualquiera. */
+export async function blockClaimUnits(root, ref, { claimId = null, role }) {
+  const held = new Set((await readLiveClaims(root)).filter((claim) => claim.block === ref && claim.role === role && (!claimId || claim.claim_id === claimId)).map((claim) => claim.work_item_id));
+  return (await readBlock(root, ref)).units.filter((unit) => held.has(unit));
 }
 
 /** Suelta el claim de cada unit del bloque. */

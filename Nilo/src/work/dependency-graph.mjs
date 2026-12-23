@@ -48,14 +48,12 @@ function unitVerdict(ref, status) {
  *
  * `dependent` es la unit que declara la referencia. Dentro de un bloque (12.3.0)
  * una dependencia de código se cumple para su hermana de código con la entrega
- * (`satisfied: "delivered"`): una unit de código sólo llega a DONE con el PASS
- * del bloque, y el bloque no se audita hasta que todas entregan, así que exigir
- * DONE dejaba a cada una esperando a la otra. Una dependencia que vuelve a
- * desarrollo (un FAIL del bloque) deja de cumplir para la hermana que aún no
- * entregó nada; la que ya entregó construyó sobre ella y sigue, y la siguiente
- * auditoría del bloque juzga las dos. Entre bloques, sin `dependent` o con una
- * unit general de por medio, que cierra sin la auditoría del bloque, sigue
- * exigiendo DONE.
+ * (`satisfied: "delivered"`): empieza sin esperar el veredicto, que en riesgo
+ * alto depende de un auditor, y no se juzga hasta que la dependencia se cierra o
+ * con ella. Una dependencia que vuelve a desarrollo (un FAIL) deja de cumplir
+ * para la hermana que aún no entregó nada; la que ya entregó construyó sobre
+ * ella y sigue, y espera a juzgarse con su corrección. Entre bloques, sin
+ * `dependent` o con una unit general de por medio, sigue exigiendo DONE.
  */
 export function dependencyResolver(root, { units = [], env = process.env } = {}) {
   const known = new Map(units.map((unit) => [unit.id, unit]));

@@ -36,7 +36,7 @@ async function bloque(t, risk) {
 for (const risk of ["docs", "low", "medium"]) {
   test(`un bloque de riesgo ${risk} se cierra con su aceptación: next lo propone, la sesión lo cierra y nadie delega un auditor`, async (t) => {
     const { root, block, sessionId } = await bloque(t, risk);
-    assert.equal((await blockAuditState(root, block)).closer, "acceptance");
+    assert.equal((await blockAuditState(root, block)).units[0].closer, "acceptance");
     const step = (await nextAction({ project: root, sessionId })).next;
     assert.equal(step.command, `nilo code:block:accept --block ${block} --session-id ${sessionId}`);
     const head = gitIn(root, ["rev-parse", "HEAD"]);
@@ -67,10 +67,10 @@ test("una aceptación que falla devuelve la unit a su developer con la salida, s
 for (const risk of ["high", "critical"]) {
   test(`un bloque con una unit de riesgo ${risk} lo juzga un auditor: la aceptación sola lo rechaza y la sesión no lo toma`, async (t) => {
     const { root, block, sessionId } = await bloque(t, risk);
-    assert.equal((await blockAuditState(root, block)).closer, "auditor");
+    assert.equal((await blockAuditState(root, block)).units[0].closer, "auditor");
     await assert.rejects(acceptBlock({ project: root, block, sessionId, runCommand: ejecuta() }),
-      new RegExp(`BLOCK-NEEDS-AUDITOR: ${block.replace("/", "\\/")} tiene units de riesgo alto \\(${UNIT} \\(${risk}\\)\\)`));
-    await assert.rejects(claimBlock({ project: root, block, owner: "orchestrator", role: "orchestrator" }), /BLOCK-CLAIM-REFUSED/);
+      new RegExp(`BLOCK-NEEDS-AUDITOR: lo entregado de ${block.replace("/", "\\/")} es de riesgo alto \\(${UNIT} \\(${risk}\\)\\)`));
+    await assert.rejects(claimBlock({ project: root, block, owner: "orchestrator", role: "orchestrator" }), /BLOCK-CLAIM-EMPTY: [\s\S]*la juzga un auditor/);
     assert.match((await nextAction({ project: root, sessionId })).next.command, new RegExp(`^nilo delegation:add --session-id \\S+ --block ${block.replace("/", "\\/")} --role auditor `));
     assert.equal((await readCodeRun(root, UNIT)).state, "AUDITING", "el rechazo no toca el run");
   });
@@ -78,9 +78,9 @@ for (const risk of ["high", "critical"]) {
 
 test("subir el riesgo de una unit de su bloque lleva el cierre al auditor", async (t) => {
   const { root, block } = await bloque(t, "medium");
-  assert.equal((await blockAuditState(root, block)).closer, "acceptance");
+  assert.equal((await blockAuditState(root, block)).units[0].closer, "acceptance");
   await updateAuthorizedUnit({ project: root, id: UNIT, spec: { risk: "high" }, reason: "La unit toca cobros y el propietario sube su riesgo" });
-  assert.equal((await blockAuditState(root, block)).closer, "auditor");
+  assert.equal((await blockAuditState(root, block)).units[0].closer, "auditor");
 });
 
 test("S1 (20.1.0): la aceptación y la suite del bloque corren sin el trabajo a medias de otras units y con lo que entregaron las suyas", async (t) => {

@@ -137,7 +137,7 @@ test("el debugger se pide desde cada estado activo, en cada riesgo y dentro de u
         if (caso.bloque) {
           assert.deepEqual((await listClaims(data.root)).filter((claim) => claim.block === BLOCK), [], "el auditor soltó el bloque entero");
           const estado = await blockAuditState(data.root, BLOCK);
-          assert.deepEqual([estado.ready, estado.working], [null, [target]], "el bloque espera a la unit que se depura");
+          assert.deepEqual([estado.ready, estado.working, estado.awaiting.includes(target)], ["audit", [target], false], "sólo espera la unit que se depura");
         }
 
         const debuggerClaim = await claimWorkItem({ project: data.root, id: target, owner: "dbg-b", role: "debugger", ttlSeconds: 900 });

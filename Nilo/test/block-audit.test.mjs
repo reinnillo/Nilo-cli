@@ -14,22 +14,26 @@ import { developerBrief, openDebuggingTask, readCodeRun, recordDebuggerRound, re
 import { nextAction } from "#work/next";
 import { roleBrief } from "#agents/briefs";
 import { checkCliCommand } from "#cli/cli";
-import { auditBlock, diagnoseBlock, blockCheckTemplate } from "#execution/block-audit";
-import { blockAuditState } from "#work/block-state";
+import { acceptBlock, auditBlock, diagnoseBlock, blockCheckTemplate } from "#execution/block-audit";
+import { launchBlockRun, superviseBlockRun } from "#execution/block-run";
+import { commitsApart, readBlockRecord } from "#work/block-record";
+import { blockAuditState, unitsJudgedBy } from "#work/block-state";
+import { removeWorkUnit } from "#work/work-remove";
 import { auditCategories, auditValidationPlan } from "#quality/audit-validations";
 import { createFinding, listFindings, resolveFinding, verifyFindings } from "#governance/findings";
 import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, auditarPlan, delegar, ejecuta, gitIn } from "./support/code-cycle.mjs";
-import { addAuthorizedWorkItem, planningSession } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, planningSession, updateAuthorizedUnit } from "./support/planning.mjs";
 import { createBaseSnapshot } from "#core/snapshot";
 import { scmFor } from "#core/scm";
 
 /**
- * Auditoría por bloque (8.1.0, #84), la única de código desde 9.0.0 (U1).
+ * La auditoría de lo que entrega un bloque (8.1.0, #84), la única de código
+ * desde 9.0.0 (U1).
  *
- * Los developers de un bloque trabajan en paralelo; cuando todas sus units de
- * código entregan, un solo auditor juzga el bloque entero, un FAIL devuelve al
- * developer sólo la unit culpable, y con todo el bloque en PASS Nilo lo
- * hace un commit por unit y sus units llegan a DONE. No hay modo que declarar ni vía por unit.
+ * Los developers de un bloque trabajan en paralelo; cada entrega se juzga en
+ * cuanto está lista (VF2, 1.7.0) y su PASS la commitea y la cierra, un FAIL
+ * devuelve al developer sólo la unit culpable, y con la última el bloque se
+ * comprueba junto. No hay modo que declarar ni vía por unit.
  */
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-block-audit-${process.pid}`);
@@ -50,7 +54,7 @@ function codeUnit(letra) {
 }
 
 /** Un proyecto con un bloque de tres units de código con write-sets disjuntos. */
-async function bloque(t, name, { risk = "medium", archivos = {}, scm = "git" } = {}) {
+async function bloque(t, name, { risk = "medium", archivos = {}, scm = "git", aceptacion = null } = {}) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-block-audit-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, name);
@@ -67,6 +71,7 @@ async function bloque(t, name, { risk = "medium", archivos = {}, scm = "git" } =
     const placement = index === 0 ? { ...DESARROLLO, blockTitle: "Helpers del bloque", blockScope: ["src/**"] }
       : { phase: "P-000", block: "B-000" };
     const unit = codeUnit(letra);
+    if (aceptacion) unit.acceptance = { ...unit.acceptance, test_command: aceptacion(letra) };
     const item = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, goal: `Construir el helper ${letra} de forma verificable`,
       kind: "code", risk, readSet: unit.scope.read_paths, writeSet: unit.scope.write_paths, acceptance: unit.acceptance.checks,
       tests: [unit.acceptance.test_command], codeUnit: unit, assignedRole: "developer", ...placement });
@@ -117,41 +122,39 @@ test("claim --block da un solo claim_id de auditor a todas las units del bloque,
   assert.deepEqual(await claimsDelBloque(root), []);
 });
 
-test("claim --block es todo o nada: una unit sin entregar o un auditor que entregó parte no toman ninguna", async (t) => {
+test("claim --block toma sólo lo entregado, y es todo o nada: un auditor que entregó parte no toma ninguna", async (t) => {
   const { root, units } = await bloque(t, "claim-todo-o-nada");
+  await assert.rejects(claimBlock({ project: root, block: BLOCK, owner: AUDITOR, role: "auditor" }), /BLOCK-CLAIM-EMPTY/);
   await entregar(root, units[0], units);
   await entregar(root, units[1], units);
-  await assert.rejects(claimBlock({ project: root, block: BLOCK, owner: AUDITOR, role: "auditor" }),
-    new RegExp(`BLOCK-CLAIM-REFUSED: ${AUDITOR} no puede tomar ${BLOCK} entero; no se reclamó ninguna unit:\\n  - ${units[2]}: `));
-  assert.deepEqual(await listClaims(root), []);
+  const parte = await claimBlock({ project: root, block: BLOCK, owner: AUDITOR, role: "auditor" });
+  assert.deepEqual(parte.work_item_ids, units.slice(0, 2), "la que sigue en desarrollo no entra");
+  await releaseBlockClaim({ project: root, block: BLOCK, claimId: parte.claim_id, owner: AUDITOR });
   await entregar(root, units[2], units, { developer: AUDITOR });
   await assert.rejects(claimBlock({ project: root, block: BLOCK, owner: AUDITOR, role: "auditor" }),
-    new RegExp(`${units[2].replace("/", "\\/")}: AUDITOR-NOT-INDEPENDENT`));
+    new RegExp(`BLOCK-CLAIM-REFUSED: ${AUDITOR} no puede tomar lo entregado de ${BLOCK}[\\s\\S]*${units[2].replace("/", "\\/")}: AUDITOR-NOT-INDEPENDENT`));
   assert.deepEqual(await listClaims(root), []);
   await assert.rejects(claimBlock({ project: root, block: BLOCK, owner: "dev-x", role: "developer" }), /BLOCK-CLAIM-ROLE/);
 });
 
-// U1 (9.0.0): una entrega espera a sus hermanas de código, sea cual sea su estado, y nada de una unit general la retiene.
-test("una unit entregada espera a cada hermana de código en cualquier estado, y una unit general del bloque no la retiene", async (t) => {
-  const { root, units } = await bloque(t, "espera-hermanas");
+// VF2 (1.7.0): una entrega se juzga sin esperar a sus hermanas, sea cual sea su estado; una unit general no cuenta.
+test("una unit entregada se puede juzgar con su hermana de código en cualquier estado, y una unit general del bloque no cuenta", async (t) => {
+  const { root, units } = await bloque(t, "sin-esperar-hermanas");
   const [a, b, c] = units;
   await entregar(root, a, units);
   await entregar(root, c, units);
-  const espera = async (estado) => {
+  const lista = async (estado) => {
     const state = await blockAuditState(root, BLOCK);
-    assert.equal(state.ready, null, `con ${b} ${estado} el bloque no se audita`);
-    assert.deepEqual(state.working, [b], estado);
-    await assert.rejects(auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, claimId: "x", delegationId: "y", checkResults: [] }),
-      new RegExp(`BLOCK-NOT-READY: .*falta: ${b.replace("/", "\\/")}`), estado);
+    assert.deepEqual([state.ready, state.judgeable.acceptance, state.working], ["audit", [a, c], [b]], `con ${b} ${estado}`);
   };
-  await espera("sin run");
+  await lista("sin run");
   await startCodeRun({ project: root, workItemId: b });
-  await espera("con el run abierto, sin claim");
+  await lista("con el run abierto, sin claim");
   const claim = await claimWorkItem({ project: root, id: b, owner: "dev-b", role: "developer", ttlSeconds: 900 });
-  await espera("en desarrollo");
+  await lista("en desarrollo");
   await releaseClaim({ project: root, id: b, claimId: claim.claim_id, owner: "dev-b" });
   await entregar(root, b, units);
-  assert.equal((await blockAuditState(root, BLOCK)).ready, "audit", "con todas entregadas el bloque se audita");
+  assert.deepEqual((await blockAuditState(root, BLOCK)).judgeable, { acceptance: units, auditor: [] });
 
   // Un árbol anterior al estándar de fases puede tener una unit general en un bloque de código: no es del juicio del bloque.
   const general = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, goal: "Anotar lo que aprendió el bloque",
@@ -191,6 +194,9 @@ test("la delegación del bloque cubre sus units, pide reclamar el bloque y se co
   const { root, units } = await bloque(t, "delegacion-bloque");
   const session = await startAgentSession({ project: root, provider: "claude", workItemId: units[0] });
   const objective = "Auditar el bloque entero contra la unión de write-sets";
+  await assert.rejects(createDelegation({ project: root, sessionId: session.session_id, block: BLOCK, role: "auditor", agentId: AUDITOR, objective }),
+    /BLOCK-CLAIM-EMPTY/, "sin nada entregado no hay qué auditar");
+  for (const unit of units) await entregar(root, unit, units);
   await assert.rejects(createDelegation({ project: root, sessionId: session.session_id, block: BLOCK, role: "developer", agentId: "dev-a",
     objective }), /DELEGATION-BLOCK-ROLE/);
   const delegacion = await createDelegation({ project: root, sessionId: session.session_id, block: BLOCK, role: "auditor", agentId: AUDITOR,
@@ -204,13 +210,14 @@ test("la delegación del bloque cubre sus units, pide reclamar el bloque y se co
 
   const path = join(harnessPaths(root).runtime, "agents", "delegations", `${delegacion.delegation_id}.json`);
   const estado = async () => JSON.parse(await readFile(path, "utf8")).status;
-  assert.deepEqual(await completeUnitDelegations({ project: root, id: units[0] }), [], "quedan units del bloque sin cerrar");
+  const cerradas = async () => (await completeUnitDelegations({ project: root, id: units[0] })).filter((entry) => entry.delegation_id === delegacion.delegation_id);
+  assert.deepEqual(await cerradas(), [], "quedan units del bloque sin cerrar");
   assert.equal(await estado(), "DISPATCHED");
   for (const unit of units.slice(1)) {
     const { path: unitPath, item } = await getWorkItem(root, unit);
     await writeFile(unitPath, `${JSON.stringify({ ...item, status: "DONE" }, null, 2)}\n`, "utf8");
   }
-  assert.equal((await completeUnitDelegations({ project: root, id: units[0] })).length, 1, "la última unit del bloque la cierra");
+  assert.equal((await cerradas()).length, 1, "la última unit del bloque la cierra");
   assert.equal(await estado(), "COMPLETED");
 });
 
@@ -218,16 +225,16 @@ test("la delegación del bloque cubre sus units, pide reclamar el bloque y se co
 
 /** La delegación del bloque y su claim, como los tomaría el subagente auditor. */
 async function auditorDelBloque(root, units, auditor = AUDITOR) {
-  const session = await startAgentSession({ project: root, provider: "claude", workItemId: units[0] });
+  const session = await startAgentSession({ project: root, provider: "claude" });
   const delegacion = await createDelegation({ project: root, sessionId: session.session_id, block: BLOCK, role: "auditor", agentId: auditor,
     objective: "Auditar el bloque entero contra la unión de write-sets" });
   const claim = await claimBlock({ project: root, block: BLOCK, owner: auditor, role: "auditor" });
   return { delegationId: delegacion.delegation_id, claimId: claim.claim_id };
 }
 
-/** Los checks de cada unit que espera auditoría, en PASS salvo las que se nombran. */
+/** Los checks de cada unit que juzga el auditor, en PASS salvo las que se nombran. */
 async function checksDelBloque(root, fallan = []) {
-  return (await blockAuditState(root, BLOCK)).awaiting.map((unit) => ({ unit, ...(fallan.includes(unit) ? FAIL_CHECK : PASS_CHECK) }));
+  return unitsJudgedBy(await blockAuditState(root, BLOCK), "auditor").map((unit) => ({ unit, ...(fallan.includes(unit) ? FAIL_CHECK : PASS_CHECK) }));
 }
 
 async function auditarBloque(root, units, { fallan = [], auditor = AUDITOR } = {}) {
@@ -235,13 +242,11 @@ async function auditarBloque(root, units, { fallan = [], auditor = AUDITOR } = {
   return auditBlock({ project: root, block: BLOCK, agentId: auditor, ...actor, checkResults: await checksDelBloque(root, fallan), runCommand: ejecuta() });
 }
 
-test("code:block:audit no audita un bloque con units sin entregar, y valida los checks de todas antes de ejecutar nada", async (t) => {
+test("code:block:audit no audita un bloque sin entregas, y valida los checks de todas antes de ejecutar nada", async (t) => {
   const { root, units } = await bloque(t, "auditoria-incompleta");
-  await entregar(root, units[0], units);
-  await entregar(root, units[1], units);
   await assert.rejects(auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, claimId: "x", delegationId: "y", checkResults: [] }),
-    new RegExp(`BLOCK-NOT-READY: ${BLOCK} se audita cuando todas sus units han entregado; falta: ${units[2]} \\(sin run\\)`));
-  await entregar(root, units[2], units);
+    new RegExp(`BLOCK-NOT-READY: ${BLOCK} no tiene ninguna entrega que juzgar todavía; falta: ${units[0]} \\(sin run\\)`));
+  for (const unit of units) await entregar(root, unit, units);
   const actor = await auditorDelBloque(root, units);
   let ejecutadas = 0;
   const cuenta = async () => { ejecutadas += 1; return ejecuta()(); };
@@ -254,7 +259,7 @@ test("code:block:audit no audita un bloque con units sin entregar, y valida los 
   for (const unit of units) assert.equal((await readCodeRun(root, unit)).rounds[0].audit, null, "no se escribió nada");
 });
 
-test("un FAIL del bloque devuelve sólo la unit culpable, nombrada en sus hallazgos, y las demás esperan en auditoría", async (t) => {
+test("un FAIL devuelve sólo la unit culpable, nombrada en sus hallazgos, y las demás se cierran sin esperarla", async (t) => {
   const { root, units } = await bloque(t, "auditoria-culpable");
   for (const unit of units) await entregar(root, unit, units);
   const [a, b, c] = units;
@@ -268,28 +273,20 @@ test("un FAIL del bloque devuelve sólo la unit culpable, nombrada en sus hallaz
   assert.equal(culpable.rounds[0].audit.block.verdict, "FAIL");
   for (const unit of [a, c]) {
     const run = await readCodeRun(root, unit);
-    assert.equal(run.state, "AUDITING", `${unit} espera en auditoría`);
-    assert.equal(run.round, 1, `${unit} no gasta ronda`);
-    assert.equal(run.rounds[0].audit.result, "PASS");
-    assert.equal(run.rounds[0].audit.block.held, true);
-    assert.equal((await getWorkItem(root, unit)).item.status, "AWAITING_AUDIT", `${unit}: un PASS retenido no la cierra`);
+    assert.deepEqual([run.state, run.round, run.rounds[0].audit.result], ["COMPLETED", 1, "PASS"], `${unit} se cierra`);
+    assert.equal((await getWorkItem(root, unit)).item.status, "DONE");
   }
   assert.deepEqual(await listClaims(root), [], "el auditor suelta el bloque: la culpable es del developer");
-  const registro = JSON.parse(await readFile(join(root, primera.record), "utf8"));
-  assert.deepEqual(registro.entries.map((audit) => [audit.kind, audit.verdict, audit.culprits]), [["audit", "FAIL", [b]]]);
+  const registro = async (resultado) => JSON.parse(await readFile(join(root, resultado.record), "utf8")).entries.map((audit) => [audit.kind, audit.verdict, audit.culprits, audit.joint ?? null]);
+  assert.deepEqual((await registro(primera)).map((entry) => entry.slice(0, 3)), [["audit", "FAIL", [b]]]);
   await assert.rejects(auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, claimId: "x", delegationId: "y", checkResults: [] }),
     new RegExp(`BLOCK-NOT-READY: .*falta: ${b} \\(DEVELOPING\\)`));
 
   await entregar(root, b, units, { contenido: 2 });
   const segunda = await auditarBloque(root, units);
   assert.equal(segunda.verdict, "PASS");
-  for (const unit of units) {
-    assert.equal((await readCodeRun(root, unit)).state, "COMPLETED", `${unit} pasa con el bloque`);
-    assert.equal((await getWorkItem(root, unit)).item.status, "DONE", `${unit} se cierra con el bloque`);
-  }
-  const retenida = (await readCodeRun(root, a)).rounds[0];
-  assert.equal(retenida.held_audits.length, 1, "el PASS retenido queda junto a la entrega que se volvió a juzgar");
-  assert.equal(retenida.audit.block.verdict, "PASS");
+  assert.equal((await registro(segunda)).at(-1)[3], true, "la última lleva la comprobación conjunta");
+  for (const unit of units) assert.equal((await getWorkItem(root, unit)).item.status, "DONE", `${unit} está cerrada`);
 });
 
 test("una unit de código no se audita sola, ni cuando el debugger la devuelve a auditoría", async (t) => {
@@ -316,7 +313,7 @@ test("una unit de código no se audita sola, ni cuando el debugger la devuelve a
   assert.notEqual((await getWorkItem(root, b)).item.status, "DONE", "la vuelta del debugger no cierra la unit");
   const estado = await blockAuditState(root, BLOCK);
   assert.equal(estado.ready, "audit", "la vuelta del debugger espera la auditoría del bloque");
-  assert.deepEqual([...estado.awaiting].sort(), [...units].sort());
+  assert.deepEqual([estado.awaiting, [...estado.judged].sort()], [[b], units.filter((unit) => unit !== b).sort()]);
   await releaseClaim({ project: root, id: b, claimId: debugger_.claim_id, owner: debugger_.owner });
   await auditarSola(b);
 });
@@ -345,7 +342,7 @@ test("con el bloque en PASS, Nilo hace un commit por unit con lo de su reserva y
   for (const [index, unit] of units.entries()) {
     const { item } = await getWorkItem(root, unit);
     assert.equal(commits[index].subject, `feat: ${item.goal}`);
-    assert.match(commits[index].body, new RegExp(`^Unit ${unit.replace("/", ".")} del bloque ${BLOCK.replace("/", ".")}, auditado entero por ${AUDITOR}\\.`));
+    assert.match(commits[index].body, new RegExp(`^Unit ${unit.replace("/", ".")} del bloque ${BLOCK.replace("/", ".")}, aprobada por ${AUDITOR}\\.`));
     assert.deepEqual(auditado.commits[unit], { sha: commits[index].sha, paths: [RUTAS[index]] });
     const run = await readCodeRun(root, unit);
     assert.equal(run.state, "COMPLETED");
@@ -431,11 +428,11 @@ test("sin identidad de git no se registra ningún veredicto y, configurada, repe
 
 // B5 — next conduce el bloque: retiene lo entregado, delega, reclama, audita y cierra.
 
-test("el brief del developer de una unit de bloque le dice que no commitee: el commit es del bloque", async (t) => {
+test("el brief del developer de una unit de bloque le dice que no commitee: el commit lo hace Nilo con su PASS", async (t) => {
   const { root, units } = await bloque(t, "brief-bloque");
   await startCodeRun({ project: root, workItemId: units[0] });
   const { prompt } = await developerBrief({ project: root, id: units[0] });
-  assert.match(prompt, new RegExp(`## Bloque\\n- Del bloque ${BLOCK}: se audita entero y Nilo commitea tu entrega con su PASS\\.`));
+  assert.match(prompt, new RegExp(`## Bloque\\n- Del bloque ${BLOCK}: tu entrega se juzga al llegar y Nilo la commitea con su PASS\\.`));
   assert.match(prompt, /- No commitees: deja tus cambios en el árbol/);
 });
 
@@ -488,10 +485,9 @@ function conductor(root, units, session, { fallan = [] } = {}) {
           direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
     }
     if (name === "code:block:audit") {
-      const primera = !veces.has("bloque");
-      veces.set("bloque", true);
-      const state = await blockAuditState(root, flags.block);
-      const checks = flags["check-results"] ? state.awaiting.map((unit) => ({ unit, ...(primera && fallan.includes(unit) ? FAIL_CHECK : PASS_CHECK) })) : undefined;
+      const juzgadas = (await listClaims(root)).filter((claim) => claim.claim_id === flags["claim-id"]).map((claim) => claim.work_item_id);
+      const checks = flags["check-results"] ? juzgadas.map((unit) => ({ unit, ...(fallan.includes(unit) && !veces.has(`juicio:${unit}`) ? FAIL_CHECK : PASS_CHECK) })) : undefined;
+      for (const unit of juzgadas) veces.set(`juicio:${unit}`, true);
       return auditBlock({ project: root, block: flags.block, agentId: flags["agent-id"], claimId: flags["claim-id"], delegationId: flags["delegation-id"],
         checkResults: checks, runCommand: ejecuta() });
     }
@@ -500,7 +496,7 @@ function conductor(root, units, session, { fallan = [] } = {}) {
 }
 
 // Un bloque de riesgo alto lo audita un auditor (A1, 20.0.0); uno por debajo lo cierra su aceptación.
-test("next conduce un bloque de principio a fin: lo entregado espera a la culpable, un auditor audita el bloque y las tres cierran", async (t) => {
+test("next conduce un bloque de principio a fin: cada entrega de riesgo alto pasa por su auditor en cuanto llega, y las tres cierran", async (t) => {
   const { root, units } = await bloque(t, "next-bloque", { risk: "high" });
   const [, b] = units;
   // De riesgo alto, su plan lo audita antes un auditor (AU1, 1.5.0); aquí se prueba el bloque, con el plan auditado.
@@ -519,10 +515,7 @@ test("next conduce un bloque de principio a fin: lo entregado espera a la culpab
   }
   for (const unit of units) assert.equal((await getWorkItem(root, unit)).item.status, "DONE", `${unit}: ${JSON.stringify(pasos.slice(-5))}`);
   const auditorias = pasos.filter((entry) => entry.command.startsWith("nilo code:block:audit"));
-  assert.equal(auditorias.length, 2, "una auditoría que reprueba a la culpable y otra que aprueba el bloque");
-  // Tras el FAIL, lo que sigue es la culpable: las demás esperan sin que next las elija.
-  const trasFail = pasos.slice(pasos.indexOf(auditorias[0]) + 1, pasos.indexOf(auditorias[1]));
-  assert.ok(trasFail.length && trasFail.every((entry) => entry.unit === b || entry.command.includes(`--block ${BLOCK}`)), JSON.stringify(trasFail));
+  assert.deepEqual(auditorias.map((entry) => entry.unit), [units[0], b, b, units[2]], "cada una se audita al llegar; la culpable, otra vez");
   assert.ok(pasos.some((entry) => entry.command.startsWith(`nilo delegation:add --session-id ${session.session_id} --block ${BLOCK} --role auditor`)));
   assert.ok(pasos.some((entry) => entry.command === `nilo claim --block ${BLOCK} --owner ${AUDITOR} --role auditor`));
   const commits = gitIn(root, ["log", "--format=%s", "-n", String(units.length)]).split("\n").reverse();
@@ -531,16 +524,16 @@ test("next conduce un bloque de principio a fin: lo entregado espera a la culpab
   assert.deepEqual(commits, goals, "un commit por unit, en el orden del bloque");
 });
 
-test("con una unit del bloque entregada y otra trabajando, next sigue con la que trabaja y la entregada espera", async (t) => {
-  const { root, units } = await bloque(t, "next-retencion");
+test("con dos units entregadas y otra sin empezar, next propone cerrar las entregadas y el bloque dice lo que falta", async (t) => {
+  const { root, units } = await bloque(t, "next-entregadas");
   const [a, b, c] = units;
   await entregar(root, a, units);
   await entregar(root, c, units);
   const payload = await nextAction({ project: root });
-  assert.equal(payload.active.unit_id, b, "la unit sin entregar es el trabajo");
-  assert.equal(payload.next.command, `nilo code:run:start --id ${b}`);
+  assert.equal(payload.active.unit_id, a);
+  assert.match(payload.next.command, new RegExp(`^nilo code:block:accept --block ${BLOCK} `));
   // El bloque en curso dice lo entregado y lo que falta (S1, 9.0.0).
-  assert.deepEqual(payload.blocks, [{ block: BLOCK, delivered: [a, c], working: [b] }]);
+  assert.deepEqual(payload.blocks, [{ block: BLOCK, delivered: [a, c], working: [b], ready: "audit" }]);
 });
 
 // --- H2 (9.0.0): las validaciones del proyecto que pide el riesgo corren una vez por bloque ---
@@ -571,7 +564,7 @@ async function auditarConSuite(root, units, ejecutor) {
 }
 
 async function debuggerDelBloque(root, units, agent = "dbg-bloque") {
-  const session = await startAgentSession({ project: root, provider: "claude", workItemId: units[0] });
+  const session = await startAgentSession({ project: root, provider: "claude" });
   const delegacion = await createDelegation({ project: root, sessionId: session.session_id, block: BLOCK, role: "debugger", agentId: agent,
     objective: "Diagnosticar la suite del bloque" });
   const claim = await claimBlock({ project: root, block: BLOCK, owner: agent, role: "debugger" });
@@ -635,7 +628,7 @@ test("si la suite falla con el bloque entero, queda BLOCKED sin gastar ronda y e
   assert.equal(culpable.result, "FAIL");
   const fallo = culpable.failures.find((failure) => failure.check === "validación suite (unit) del proyecto");
   assert.match(fallo.recommendation, /diagnóstico del debugger dbg-bloque: exportar normalizar/);
-  for (const unit of [a, c]) assert.equal((await readCodeRun(root, unit)).rounds[0].audit.block.held, true, `${unit} queda retenida`);
+  for (const unit of [a, c]) assert.equal((await getWorkItem(root, unit)).item.status, "DONE", `${unit} no era la culpable: se cierra`);
 });
 
 test("con preexisting la suite no es del bloque: pasa a seguimiento, el bloque pasa y el finding enlazado lo cierra", async (t) => {
@@ -757,7 +750,7 @@ async function auditarConHallazgo(root, units, { fallan = [], hallazgo = [] } = 
 
 const estadoDe = async (root, unit) => (await listFindings(root, unit)).find(({ finding }) => finding.body.finding_id === DIRECTO.findingId).finding.lifecycle;
 
-test("un DIRECT-CANDIDATE abierto reprueba su unit hasta que la auditoría del bloque lo verifica, y sólo el PASS del bloque lo resuelve", async (t) => {
+test("un DIRECT-CANDIDATE abierto reprueba su unit hasta que la auditoría lo verifica, y sólo el PASS que la cierra lo resuelve", async (t) => {
   const { root, units } = await bloque(t, "hallazgo-directo");
   const [a, b] = units;
   for (const unit of units) await entregar(root, unit, units);
@@ -776,18 +769,19 @@ test("un DIRECT-CANDIDATE abierto reprueba su unit hasta que la auditoría del b
   await assert.rejects(resolveFinding({ project: root, id: b, findingId: DIRECTO.findingId, claimId: "x", owner: AUDITOR, evidence: ["src/b/helper.mjs"] }),
     /FINDING-RESOLVE-BY-BLOCK-AUDIT: .*"finding": "DIRECT-B"/);
 
+  // Verificado, pero lo que b usa no pasa: su PASS queda retenido y no lo resuelve.
+  await updateAuthorizedUnit({ project: root, id: b, spec: { depends_on: [a] }, reason: "El helper b se construye sobre el helper a" });
+  const retenido = await auditarConHallazgo(root, units, { fallan: [a], hallazgo: [verificacion(b, "PASS")] });
+  assert.deepEqual([retenido.verdict, retenido.culprits], ["FAIL", [a]]);
+  assert.equal((await estadoDe(root, b)).status, "OPEN");
+  await entregar(root, a, units, { contenido: 2 });
+
   // Sin verificarlo, la unit reprueba.
   const sinVerificar = await auditarConHallazgo(root, units);
   assert.deepEqual([sinVerificar.verdict, sinVerificar.culprits], ["FAIL", [b]]);
   assert.ok(sinVerificar.findings.some((finding) => finding.unit === b && finding.check === "hallazgo DIRECT-B"
     && finding.observed === "sin verificar en esta auditoría"), JSON.stringify(sinVerificar.findings));
   await entregar(root, b, units, { contenido: 2 });
-
-  // Verificado, pero el bloque no pasa entero: un PASS retenido no lo resuelve.
-  const retenido = await auditarConHallazgo(root, units, { fallan: [a], hallazgo: [verificacion(b, "PASS")] });
-  assert.deepEqual([retenido.verdict, retenido.culprits], ["FAIL", [a]]);
-  assert.equal((await estadoDe(root, b)).status, "OPEN");
-  await entregar(root, a, units, { contenido: 2 });
 
   // Verificado con el bloque en PASS: queda resuelto sobre el commit de la unit, y la unit se cierra.
   const aprobado = await auditarConHallazgo(root, units, { hallazgo: [verificacion(b, "PASS")] });
@@ -972,10 +966,9 @@ const rellenar = (plantilla) => plantilla.check_results.map((entry) => (entry.fi
 
 test("la plantilla del bloque, rellenada sin tocar sus claves, es justo lo que la auditoría exige; sin rellenar no pasa", async (t) => {
   const { root, units } = await bloque(t, "plantilla-checks");
-  await entregar(root, units[0], units);
-  // Con el bloque no listo, el mismo error que la auditoría.
+  // Sin nada que juzgar, el mismo error que la auditoría.
   await assert.rejects(blockCheckTemplate({ project: root, block: BLOCK }), /BLOCK-NOT-READY/);
-  for (const unit of units.slice(1)) await entregar(root, unit, units);
+  for (const unit of units) await entregar(root, unit, units);
   await createFinding({ project: root, id: units[1], ...DIRECTO });
   const plantilla = await blockCheckTemplate({ project: root, block: BLOCK });
   assert.deepEqual(plantilla.units, units);
@@ -996,4 +989,123 @@ test("la plantilla del bloque, rellenada sin tocar sus claves, es justo lo que l
   const resultado = await auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, ...actor, runCommand: ejecuta(), checkResults: rellenar(plantilla) });
   assert.equal(resultado.verdict, "PASS");
   assert.equal((await estadoDe(root, units[1])).status, "RESOLVED");
+});
+
+// --- VF2 (1.7.0): cada entrega se juzga en cuanto está lista; con la última, el bloque junto ---
+
+const ACEPTACION = (letra) => `node --version ${letra}`;
+
+/** La sesión acepta lo entregado; `fallan` son los comandos que salen en rojo, y `corridos`, todos los que corrieron. */
+async function aceptar(root, { fallan = [] } = {}) {
+  const corridos = [];
+  const runCommand = async ({ command, against }) => {
+    corridos.push(command);
+    return ejecuta({ exitCode: fallan.includes(command) ? 1 : 0, stderr: fallan.includes(command) ? "AssertionError: falla" : "" })({ against });
+  };
+  const resultado = await acceptBlock({ project: root, block: BLOCK, sessionId: await planningSession(root), runCommand });
+  return { ...resultado, corridos };
+}
+
+test("la primera entrega se cierra con las otras dos en marcha, y la última comprueba el bloque junto (VF2)", async (t) => {
+  const { root, units } = await bloque(t, "entrega-a-entrega", { aceptacion: ACEPTACION });
+  const [a, b, c] = units;
+  await conValidaciones(root, [{ id: "suite", category: "unit", scope: ".", command: SUITE }]);
+  await startCodeRun({ project: root, workItemId: b });
+  const enMarcha = await claimWorkItem({ project: root, id: b, owner: "dev-b", role: "developer", ttlSeconds: 900 });
+  await entregar(root, a, units);
+  const primera = await aceptar(root);
+  assert.deepEqual([primera.verdict, primera.joint, primera.units.map((entry) => entry.unit), primera.corridos], ["PASS", false, [a], [ACEPTACION("a")]],
+    "sólo su aceptación: la suite espera a la última");
+  assert.equal((await getWorkItem(root, a)).item.status, "DONE");
+  assert.equal((await listClaims(root)).find((claim) => claim.work_item_id === b).claim_id, enMarcha.claim_id, "quien trabaja sigue trabajando");
+  await releaseClaim({ project: root, id: b, claimId: enMarcha.claim_id, owner: "dev-b" });
+
+  await entregar(root, c, units);
+  assert.equal((await aceptar(root)).joint, false);
+  assert.equal(commitsApart(await readBlockRecord(root, BLOCK)).length, 2, "dos commits por comprobar juntos");
+  const estado = await blockAuditState(root, BLOCK);
+  assert.deepEqual([estado.judged, estado.working, estado.ready], [[a, c], [b], null]);
+
+  await entregar(root, b, units);
+  const ultima = await aceptar(root);
+  assert.deepEqual([ultima.verdict, ultima.joint], ["PASS", true]);
+  assert.deepEqual([...ultima.corridos].sort(), [ACEPTACION("a"), ACEPTACION("b"), ACEPTACION("c"), SUITE].sort(), "la suya, la de las ya cerradas y la suite");
+  assert.deepEqual(commitsApart(await readBlockRecord(root, BLOCK)), []);
+});
+
+test("con una unit de riesgo alto, las demás no pasan por el auditor, y la que depende de ella espera a que cierre (VF2)", async (t) => {
+  const { root, units } = await bloque(t, "riesgo-por-unit");
+  const [a, b, c] = units;
+  await updateAuthorizedUnit({ project: root, id: b, spec: { risk: "high" }, reason: "El helper b toca los cobros del proyecto" });
+  await updateAuthorizedUnit({ project: root, id: c, spec: { depends_on: [b] }, reason: "El helper c se construye sobre el helper b" });
+  for (const unit of [a, b, c]) await entregar(root, unit, units);
+  const estado = await blockAuditState(root, BLOCK);
+  assert.deepEqual(estado.judgeable, { acceptance: [a], auditor: [b] });
+  assert.deepEqual(estado.units.find((entry) => entry.unit === c).waits_for, [b]);
+  assert.deepEqual((await aceptar(root)).units.map((entry) => entry.unit), [a]);
+  await assert.rejects(aceptar(root), new RegExp(`BLOCK-NEEDS-AUDITOR: .*${b.replace("/", ".")} \\(high\\)`));
+  const auditada = await auditarBloque(root, [b]);
+  assert.deepEqual([auditada.verdict, auditada.units.map((entry) => entry.unit), auditada.joint], ["PASS", [b], false], "el auditor sólo ve la de riesgo alto");
+  assert.deepEqual((await blockAuditState(root, BLOCK)).judgeable, { acceptance: [c], auditor: [] });
+  assert.deepEqual([(await aceptar(root)).joint, (await getWorkItem(root, c)).item.status], [true, "DONE"]);
+});
+
+for (const [caso, rojo] of [["la aceptación de una ya cerrada", ACEPTACION("a")], ["la suite del proyecto", SUITE]]) {
+  test(`un fallo que sólo aparece juntas (${caso}) sale con la última entrega, y el bloque sigue abierto hasta corregirlo (VF2)`, async (t) => {
+    const { root, units } = await bloque(t, `juntas-${rojo.length}`, { aceptacion: ACEPTACION });
+    const [a, b, c] = units;
+    await conValidaciones(root, [{ id: "suite", category: "unit", scope: ".", command: SUITE }]);
+    for (const unit of [a, b]) await entregar(root, unit, units);
+    assert.equal((await aceptar(root)).verdict, "PASS");
+    await entregar(root, c, units);
+    const junta = await aceptar(root, { fallan: [rojo] });
+    assert.deepEqual([junta.verdict, junta.joint], ["BLOCKED", true]);
+    assert.equal((await getWorkItem(root, c)).item.status, "AWAITING_AUDIT", "la última no se cierra");
+    const estado = await blockAuditState(root, BLOCK);
+    assert.deepEqual([estado.ready, estado.suite_failures.map((entry) => entry.command)], ["debug", [rojo]]);
+    await diagnoseBlock({ project: root, block: BLOCK, ...await debuggerDelBloque(root, units), diagnosis: DIAGNOSIS, culprit: c });
+    assert.deepEqual((await aceptar(root, { fallan: [rojo] })).culprits, [c], "vuelve a su developer");
+    await entregar(root, c, units, { contenido: 2 });
+    assert.deepEqual([(await aceptar(root)).verdict, (await getWorkItem(root, c)).item.status], ["PASS", "DONE"]);
+  });
+}
+
+test("los juicios de un bloque van de uno en uno, y cada uno lanza el de lo que llegó mientras tanto (VF2)", async (t) => {
+  const { root, units } = await bloque(t, "juicios-en-cola");
+  const [a, b, c] = units;
+  const sessionId = await planningSession(root);
+  const lanzados = [];
+  const detach = async (_root, runId) => { lanzados.push(runId); };
+  const juzgar = (runId, options = {}) => superviseBlockRun({ project: root, runId, runCommand: ejecuta(), turnMs: 20, detach, ...options });
+  await entregar(root, a, units);
+  const primero = await launchBlockRun({ project: root, kind: "accept", block: BLOCK, sessionId, detach });
+  let llego = false;
+  const durante = async (options) => {
+    if (!llego) { llego = true; await entregar(root, b, units); }
+    return ejecuta()(options);
+  };
+  const cerrado = await juzgar(primero.run_id, { runCommand: durante });
+  assert.deepEqual([cerrado.verdict, cerrado.units], ["PASS", [a]]);
+  assert.deepEqual([cerrado.following.launched, lanzados], [true, [primero.run_id, cerrado.following.run_id]], "nadie tiene que pedir el juicio de b");
+  // Un auditor que tomó c espera a que cierre el de b.
+  await updateAuthorizedUnit({ project: root, id: c, spec: { risk: "high" }, reason: "El helper c toca los cobros del proyecto" });
+  await entregar(root, c, units);
+  const actor = await auditorDelBloque(root, units);
+  const auditoria = await launchBlockRun({ project: root, kind: "audit", block: BLOCK, agentId: AUDITOR, ...actor, checkResults: [{ unit: c, ...PASS_CHECK }], detach });
+  const orden = [];
+  await Promise.all([juzgar(auditoria.run_id).then(() => orden.push("c")), juzgar(cerrado.following.run_id).then(() => orden.push("b"))]);
+  assert.deepEqual(orden, ["b", "c"]);
+  assert.equal((await readBlockRecord(root, BLOCK)).entries.at(-1).joint, true, "la que cierra la última hace la comprobación conjunta");
+});
+
+test("retirar la última abierta deja el bloque por comprobar junto, y un fallo ahí queda como seguimiento (VF2)", async (t) => {
+  const { root, units } = await bloque(t, "retirada-ultima", { aceptacion: ACEPTACION });
+  const [a, b, c] = units;
+  await conValidaciones(root, [{ id: "suite", category: "unit", scope: ".", command: SUITE }]);
+  for (const unit of [a, b]) await entregar(root, unit, units);
+  await aceptar(root);
+  await removeWorkUnit({ project: root, id: c, reason: "El helper c ya no hace falta en el proyecto", sessionId: await planningSession(root) });
+  assert.equal((await blockAuditState(root, BLOCK)).ready, "joint");
+  const roja = await aceptar(root, { fallan: [SUITE] });
+  assert.deepEqual([roja.verdict, roja.follow_ups.map((entry) => entry.kind)], ["FAIL", ["joint-failure"]]);
 });

@@ -63,7 +63,7 @@ test("una unit de código sola en su bloque se juzga en cuanto entrega, y su PAS
   assert.equal(block.units.length, 1, "el fixture deja la unit sola en su bloque");
   await entregar(root);
   const step = (await nextAction({ project: root })).next;
-  assert.equal(step.do, `Cerrar el bloque ${block.ref} con su aceptación`);
+  assert.equal(step.do, `Cerrar lo entregado del bloque ${block.ref} con su aceptación`);
   await ejecutar(root, step.command);
   const run = await readCodeRun(root, UNIT);
   assert.equal(run.state, "COMPLETED");

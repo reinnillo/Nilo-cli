@@ -14,6 +14,6 @@
 - `visual_evidence` tiene ámbito de lectura `visual`: abre sus capturas y contrasta criterios, estados, tamaños,
   legibilidad, contraste, foco y desbordamientos; revisa consola y peticiones fallidas. Cita rutas y observaciones
   en los checks. Sin evidencia suficiente, no hay PASS. Método: `nilo guide audit`.
-- Toma el bloque (`claim --block`) y juzga todas sus units con `code:block:audit` y los checks de
+- Toma lo entregado de riesgo alto (`claim --block`) y júzgalo con `code:block:audit` y los checks de
   `code:block:checks`. Es desacoplado: lee `code:block:status --run RUN --wait`. Flujo hasta DONE,
   findings y debugger: `nilo guide audit`.
