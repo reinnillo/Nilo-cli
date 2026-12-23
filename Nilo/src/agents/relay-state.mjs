@@ -114,7 +114,16 @@ export const LEASE_MINUTES = 30;
 const renewable = (lease, now) => Date.parse(lease.expires_at) - now.getTime() < (LEASE_MINUTES * 60_000) / 2;
 
 const leasesPath = (root) => join(relayPaths(root).directory, "leases.json");
-const withLease = (root, operation) => withLock(harnessPaths(root).locks, "lease", operation);
+const withLease = (root, operation, options) => withLock(harnessPaths(root).locks, "lease", operation, options);
+
+/**
+ * Lo que un cierre de sesión espera por el candado (CX1, 1.7.1). Codex mata un
+ * SessionEnd a los 3 s, y arrancar el hook y la CLI gasta cerca de uno, o dos con la
+ * máquina cargada: con la espera de los demás comandos (5 s) moriría esperando, sin
+ * dejar constancia. El candado se tiene milisegundos; si no se consigue, el lease
+ * caduca solo.
+ */
+export const SESSION_END_LOCK_MS = 500;
 
 async function readLeases(root) {
   const path = leasesPath(root);
@@ -176,9 +185,9 @@ export async function renewLeases(root, sessionId, { now = new Date() } = {}) {
 /**
  * Suelta los leases de quien termina: la sesión del host por su `session_id`
  * (`holder`), o la desatendida por su id (`unattended`). A nadie más. Devuelve
- * las initiatives que soltó.
+ * las initiatives que soltó. `lockMs` acota la espera por el candado de quien tiene plazo.
  */
-export async function releaseLease(root, { holder = null, unattended = null, now = new Date() } = {}) {
+export async function releaseLease(root, { holder = null, unattended = null, now = new Date(), lockMs } = {}) {
   if (!holder && !unattended) return [];
   return withLease(root, async () => {
     const leases = await readLeases(root);
@@ -187,7 +196,7 @@ export async function releaseLease(root, { holder = null, unattended = null, now
     for (const id of owned) leases[id] = { ...leases[id], expires_at: now.toISOString(), released: true, released_at: now.toISOString() };
     if (owned.length) await writeLeases(root, leases);
     return owned;
-  });
+  }, { timeoutMs: lockMs });
 }
 
 /** El relevo (AU4): los leases de la sesión desatendida pasan a `to`. Devuelve las initiatives que pasaron. */

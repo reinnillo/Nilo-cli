@@ -6,7 +6,7 @@ import { withReadScope } from "#core/read-scope";
 import { nextAction } from "#work/next";
 import { listWorkItems } from "#work/work-items";
 import { listHumanGates } from "#work/human-gate";
-import { autonomySettings, lastPresence, readPresence, recordPresence, relayPaths, releaseLease, renewLeases, takeLease } from "#agents/relay-state";
+import { autonomySettings, lastPresence, readPresence, recordPresence, relayPaths, releaseLease, renewLeases, SESSION_END_LOCK_MS, takeLease } from "#agents/relay-state";
 import { UNATTENDED_ENV, tokenWarnings } from "#autonomy/machine";
 import { autonomyReport } from "#autonomy/report";
 import { unattendedAuthority } from "#autonomy/activation";
@@ -178,7 +178,7 @@ async function runAutonomyHook({ project = ".", input = {}, env = process.env } 
     return {};
   }
   if (event === "Stop") return evaluateTurnEnd({ root, input, env });
-  // La sesión que termina suelta el mando si lo tiene (U4, 22.4.1).
-  if (event === "SessionEnd") { await releaseLease(root, { holder: input.session_id ?? null }); return {}; }
+  // La sesión que termina suelta el mando si lo tiene (U4, 22.4.1), dentro del plazo de su host (CX1, 1.7.1).
+  if (event === "SessionEnd") { await releaseLease(root, { holder: input.session_id ?? null, lockMs: SESSION_END_LOCK_MS }); return {}; }
   return {};
 }

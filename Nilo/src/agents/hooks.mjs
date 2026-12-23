@@ -106,6 +106,10 @@ export const hooksFor = (provider) => HOOKS.filter((entry) => entry.providers.in
  * conoce ni suponer que Codex tiene los de Claude. Los de Codex se contrastaron
  * con el binario de Codex CLI `verified`; otra versión puede diferir. Que el host
  * defina un evento no dice que Nilo lo use: lo que no instala no es garantía.
+ *
+ * `max_timeout` (CX1, 1.7.1) es lo máximo, en segundos, que el host deja a los hooks
+ * de un evento: por encima lo recorta y avisa al abrir. Un evento que no está no
+ * tiene máximo conocido.
  */
 export const HOST_EVENTS = Object.freeze({
   claude: Object.freeze({ verified: null, source: "documentación de hooks de Claude Code",
@@ -113,7 +117,9 @@ export const HOST_EVENTS = Object.freeze({
       "SubagentStart", "SubagentStop", "Stop", "SessionEnd", "Notification"]) }),
   codex: Object.freeze({ verified: "0.159.0", source: "eventos y validaciones del binario de Codex CLI 0.159.0 (Windows)",
     events: Object.freeze(["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PreCompact", "PostCompact",
-      "SubagentStart", "SubagentStop", "Stop", "SessionEnd", "Interrupt"]) }),
+      "SubagentStart", "SubagentStop", "Stop", "SessionEnd", "Interrupt"]),
+    max_timeout: Object.freeze({ verified: "0.180.0", source: "SESSION_END_MAX_TIMEOUT_SEC del código de Codex CLI 0.180.0",
+      seconds: Object.freeze({ SessionEnd: 3, Interrupt: 3 }) }) }),
 });
 
 /**
@@ -361,17 +367,30 @@ export function seededIntegrationRecord(record, { local, codexConfig, root, mode
   return { ...record, written: { claude: kept(claude, current.claude), codex: kept(codex, current.codex) } };
 }
 
+/** El plazo de un handler que no declara el suyo, en segundos. */
+const DEFAULT_HOOK_TIMEOUT = 15;
+
+/**
+ * El plazo de un hook: el de su handler, sin pasar del máximo que su host deja a ese
+ * evento (CX1, 1.7.1). Es justo el máximo y no menos: Codex calcula con el plazo ya
+ * recortado la huella que se aprueba en /hooks, y así esa aprobación sigue valiendo.
+ */
+const hookTimeout = (provider, event, handler) =>
+  Math.min(HANDLERS[handler].timeout ?? DEFAULT_HOOK_TIMEOUT, HOST_EVENTS[provider].max_timeout?.seconds[event] ?? Infinity);
+
 const powershellLiteral = (value) => `'${value.replaceAll("'", "''")}'`;
 const posixLiteral = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 
 /**
- * Un hook en la forma de su proveedor. Claude Code (1.3.0): exec form, el Node y el
+ * Un hook del modelo (`HOOKS`) en la forma de su proveedor: lo que escribe el sync y lo
+ * que el estado de la integración espera encontrar. Claude Code (1.3.0): exec form, el Node y el
  * handler como argumentos sin shell de por medio. En Windows sin Git Bash, Claude Code
  * corre los hooks en PowerShell, que no acepta `"node.exe" "hook.mjs"`; sin shell no
  * hay sintaxis que dependa de cuál haya. Codex no tiene exec form: una línea POSIX y su
  * variante de PowerShell.
  */
-function hookEntry(handlerPath, matcher, timeout = 15, provider = "claude", runtime = process.execPath) {
+function hookEntry(provider, { event, handler, matcher }, handlerPath, runtime = process.execPath) {
+  const timeout = hookTimeout(provider, event, handler);
   const hook = provider === "codex"
     ? { type: "command", command: `${posixLiteral(runtime)} ${posixLiteral(handlerPath)}`, commandWindows: `& ${powershellLiteral(runtime)} ${powershellLiteral(handlerPath)}`, timeout }
     : { type: "command", command: runtime, args: [handlerPath], timeout };
@@ -509,7 +528,7 @@ function hookDocument(base, provider, handlers) {
   const events = hooksFor(provider);
   for (const event of new Set(events.map((entry) => entry.event))) {
     hooks[event] = [...(hooks[event] ?? []), ...events.filter((entry) => entry.event === event)
-      .map(({ handler, matcher }) => hookEntry(handlers[handler].path, matcher, HANDLERS[handler].timeout, provider))];
+      .map((entry) => hookEntry(provider, entry, handlers[entry.handler].path))];
   }
   return hooks;
 }
@@ -556,7 +575,7 @@ export async function codexProtectionSlots(root) {
   catch (error) { return { status: "unknown", slots: [], why: error.message }; }
   if (typeof record.runtime !== "string" || !record.runtime) return { status: "unknown", slots: [], why: "falta el Node registrado para los hooks" };
   const definition = hooksFor("codex").find((entry) => entry.handler === "codexTool");
-  const expected = hookEntry(join(paths.hooks, HANDLERS[definition.handler].file), definition.matcher, HANDLERS[definition.handler].timeout, "codex", record.runtime);
+  const expected = hookEntry("codex", definition, join(paths.hooks, HANDLERS[definition.handler].file), record.runtime);
   const slots = matchingHookSlots(document, definition.event, expected);
   return { status: slots.length ? "present" : "missing", slots };
 }
@@ -606,15 +625,15 @@ export async function agentIntegrationStatus(project = ".") {
   if (typeof record.runtime !== "string" || !record.runtime || !(await exists(record.runtime))) {
     return { status: "stale", detail: "no está registrado o ya no existe el Node con el que se instalaron los hooks", command: fix };
   }
-  for (const { event, handler, matcher } of hooksFor("codex")) {
-    const expected = hookEntry(join(paths.hooks, HANDLERS[handler].file), matcher, HANDLERS[handler].timeout, "codex", record.runtime);
-    const present = matchingHookSlots(codexHooks, event, expected).length > 0;
-    if (!present) return { status: "stale", detail: `el hook ${event} de Codex falta o tiene un comando desactualizado`, command: fix };
+  for (const entry of hooksFor("codex")) {
+    const expected = hookEntry("codex", entry, join(paths.hooks, HANDLERS[entry.handler].file), record.runtime);
+    const present = matchingHookSlots(codexHooks, entry.event, expected).length > 0;
+    if (!present) return { status: "stale", detail: `el hook ${entry.event} de Codex falta o tiene un comando o un plazo desactualizado`, command: fix };
   }
   // Los de Claude Code igual (1.3.0): uno escrito como línea de shell no corre en PowerShell.
-  for (const { event, handler, matcher } of hooksFor("claude")) {
-    const expected = hookEntry(join(paths.hooks, HANDLERS[handler].file), matcher, HANDLERS[handler].timeout, "claude", record.runtime);
-    if (!matchingHookSlots(local, event, expected).length) return { status: "stale", detail: `el hook ${event} de Claude Code falta o tiene un comando desactualizado`, command: fix };
+  for (const entry of hooksFor("claude")) {
+    const expected = hookEntry("claude", entry, join(paths.hooks, HANDLERS[entry.handler].file), record.runtime);
+    if (!matchingHookSlots(local, entry.event, expected).length) return { status: "stale", detail: `el hook ${entry.event} de Claude Code falta o tiene un comando o un plazo desactualizado`, command: fix };
   }
   if (record.version !== VERSION) {
     return { status: "stale", detail: `la integración la escribió Nilo ${record.version}; el CLI es ${VERSION}`, command: fix };

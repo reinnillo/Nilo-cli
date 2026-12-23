@@ -602,6 +602,15 @@ que toma un subagente nativo de Codex a su `agent_id`, como en Claude: el gate
 lo exige. Las credenciales del run no son un hook en Codex: salen de su entorno
 (`NILO_EXTERNAL_RUN`, `NILO_ROLE_AGENT`).
 
+Cada host limita además lo que puede durar un hook. Codex recorta `SessionEnd` e
+`Interrupt` a 3 segundos y avisa al abrir si la configuración pide más
+(contrastado en el código de Codex CLI 0.180.0). Desde 1.7.1 ese máximo está en
+`HOST_EVENTS`, y ni el generador ni el estado de la integración pasan de él:
+`SessionEnd` de Codex se instala con 3 s y los demás conservan su plazo. El
+cierre espera por el candado de los leases 0,5 s como mucho, para acabar dentro.
+Codex calcula con el plazo recortado la huella que se aprueba en `/hooks`, así
+que actualizar no pide aprobar de nuevo.
+
 ### Evidencia
 
 | Host y versión | Qué se comprobó | Cómo | Estado |
