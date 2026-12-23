@@ -5,8 +5,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { exists } from "#core/paths";
 import { resolveExecutable, systemRun } from "#core/system";
 import { DETACHED_UNIT_ENV, EXTERNAL_AGENTS, detachNilo } from "#agents/external-agents";
-import { machineEnvironment, machinePaths, parseAccount, readMachine } from "#autonomy/machine";
-import { accountEnvironment } from "#autonomy/unattended";
+import { accountEnvironment, machineEnvironment, machinePaths, parseAccount, readMachine } from "#autonomy/machine";
 
 /**
  * La prueba de instalación de la autonomía (U3, 22.4.1).
@@ -60,9 +59,9 @@ export async function runWakeProbe({ env: timerEnv = process.env, detach = detac
   const machine = await readMachine(env).catch(() => null);
   const checks = [];
   for (const account of [...new Set((machine?.projects ?? []).map((project) => project.account))]) {
-    const { provider } = parseAccount(account);
+    const { provider, name } = parseAccount(account);
     // La sesión de la cuenta corre con su fichero de entorno por encima: si cambia el PATH, es ese el que cuenta.
-    const accountEnv = { ...env, ...await accountEnvironment(account, env) };
+    const accountEnv = (await accountEnvironment(provider, name, env)).env;
     checks.push(await locate(`cli:${account}`, EXTERNAL_AGENTS[provider].command, accountEnv));
   }
   checks.push(await locate("nilo", "nilo", env));

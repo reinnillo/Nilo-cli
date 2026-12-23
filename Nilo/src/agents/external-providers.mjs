@@ -6,7 +6,7 @@ import { recordStage } from "#runtime/timing-ledger";
 import { exists } from "#core/paths";
 import { readHarnessConfig } from "#install/install";
 import { externalRunsDirectory } from "#agents/external-runs";
-import { machineProject, parseAccount } from "#autonomy/machine";
+import { DEFAULT_ACCOUNT, accountEnvironment, machineProject, markedAccount, parseAccount, usableAccount } from "#autonomy/machine";
 
 /**
  * El estado de cada cuenta de un proveedor externo (K3, 21.3.0; R1, 21.6.0):
@@ -71,7 +71,7 @@ export const providersDirectory = (root) => join(externalRunsDirectory(root), "p
  * la cuenta `default`, la que la CLI tenga iniciada. En disco el nombre es
  * `<proveedor>@<cuenta>.json`: `:` no vale en un nombre de fichero de Windows.
  */
-export const DEFAULT_ACCOUNT = "default";
+export { DEFAULT_ACCOUNT };
 export const ACCOUNT_NAME = /^[A-Za-z0-9._-]+$/;
 export const accountKey = (provider, account = DEFAULT_ACCOUNT) => `${provider}:${account}`;
 
@@ -82,13 +82,20 @@ export function providerStatePath(root, provider, account = DEFAULT_ACCOUNT) {
 
 /**
  * La cuenta con que trabaja un proveedor en este proyecto: la que el registro
- * de la máquina le asigna (M1, 21.6.0) si es de ese proveedor; si no, `default`.
+ * de la máquina le asigna (M1, 21.6.0) si es de ese proveedor; si no, la que
+ * nombra la terminal o la sesión desde la que se lanza (MC2, 1.7.3), y sin
+ * ninguna, `default`. Una sin credenciales en su fichero no es ninguna cuenta.
  */
 export async function providerAccount(root, provider, { env = process.env } = {}) {
   const registered = await machineProject(root, env);
-  if (!registered) return DEFAULT_ACCOUNT;
-  const { provider: owner, name } = parseAccount(registered.account);
-  return owner === provider ? name : DEFAULT_ACCOUNT;
+  const own = registered ? parseAccount(registered.account) : null;
+  const name = own?.provider === provider ? own.name : markedAccount(provider, env);
+  return name ? (await usableAccount(`${provider}:${name}`, env)).name : DEFAULT_ACCOUNT;
+}
+
+/** La cuenta de un proveedor en este proyecto con el entorno que la abre: lo que necesita quien vaya a arrancar su CLI. */
+export async function providerEnvironment(root, provider, { env = process.env } = {}) {
+  return accountEnvironment(provider, await providerAccount(root, provider, { env }), env);
 }
 
 const accountOf = async (root, provider, account) => account ?? await providerAccount(root, provider);

@@ -225,6 +225,7 @@ test("una sesión desatendida que agota el cupo pausa su cuenta hasta el reinici
   await addAuthorizedWorkItem({ project: otherRoot, id: "UNIT-B", goal: "Documentar el despliegue del servicio", risk: "low",
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
   await installAutonomy({ prove: provenInstall, project: otherRoot, type: "server", account: "claude:cuenta-b", env: data.env, platform: "linux", home: join(data.directory, "home"), run: () => ({ code: 0, stdout: "", stderr: "" }) });
+  await writeFile(join(machinePaths(data.env).accounts, "claude@cuenta-b.env"), "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-otro\n");
   const machine = await readMachine(data.env);
   await activateAutonomy({ project: otherRoot, initiatives: ["fixture"], env: data.env });
   const session = await data.launch({ root: data.root, account: "claude:cuenta-a", env: data.env, machine });

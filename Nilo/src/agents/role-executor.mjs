@@ -1,5 +1,5 @@
 import { EXTERNAL_AGENTS, EXTERNAL_PROVIDERS, observeProvider } from "#agents/external-agents";
-import { describePause, providerPause, readProviderState, roleConfinement } from "#agents/external-providers";
+import { describePause, providerEnvironment, providerPause, readProviderState, roleConfinement } from "#agents/external-providers";
 import { DELEGATE_ROLE_IDS, defaultRoleExecutor } from "#agents/roles";
 import { projectModelProfile } from "#agents/model-profile";
 import { externalConsentVerdict, readHumanGate } from "#work/human-gate";
@@ -50,7 +50,7 @@ async function unavailability(root, provider, { initiative, now }) {
   // La confianza se vuelve a leer sin arrancar la CLI. Un desconocido conserva
   // sólo una confianza previa; una revocación explícita la invalida.
   if (agent.roleRuns.hookTrust) {
-    const current = state.hooks_trust?.config ? await observeHookTrust(root, provider) : { hooks: "unknown", why: "la observación anterior no identifica su configuración" };
+    const current = state.hooks_trust?.config ? await observeHookTrust(root, provider, { env: (await providerEnvironment(root, provider)).env }) : { hooks: "unknown", why: "la observación anterior no identifica su configuración" };
     const previouslyTrusted = state.hooks === "trusted" || state.hooks_last_confirmed === "trusted";
     if (current.hooks === "untrusted" || (current.hooks === "unknown" && (state.hooks === "untrusted" || !previouslyTrusted))) {
       const reason = current.hooks === "untrusted" ? current.why : state.hooks_trust?.why ?? "su confianza no está observada";
@@ -165,7 +165,7 @@ export async function refreshObservations(root, { principal = null, providers = 
     const state = await readProviderState(root, provider);
     if (fresh(state, now)) {
       if (EXTERNAL_AGENTS[provider].roleRuns.hookTrust && state.hooks_trust?.config) {
-        const trust = await observeHookTrust(root, provider, { env });
+        const trust = await observeHookTrust(root, provider, { env: (await providerEnvironment(root, provider, { env })).env });
         if (trust.hooks !== "unknown" && trust.hooks !== state.hooks) {
           await observe(root, provider, { env });
           refreshed.push(provider);

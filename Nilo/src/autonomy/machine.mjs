@@ -17,10 +17,11 @@ import { shellRules } from "#agents/shell-tools";
  * registro es de la máquina y del propietario, no de un proyecto: vive en
  * `NILO_HOME` (`machine.json`), que el write gate ya niega al agente.
  *
- * Nilo no guarda tokens. Una cuenta es un nombre (`claude:cuenta-a`); su token
- * lo pone el propietario en `NILO_HOME/accounts/<proveedor>@<cuenta>.env`, que
- * Nilo sólo lee al lanzar la sesión de esa cuenta. La cuenta `default` es la
- * que la CLI tenga iniciada en la máquina y no necesita fichero.
+ * Nilo no guarda tokens. Una cuenta es un nombre (`claude:cuenta-a`); su token,
+ * o la carpeta donde inició sesión, lo pone el propietario en
+ * `NILO_HOME/accounts/<proveedor>@<cuenta>.env`, que Nilo sólo lee al arrancar
+ * la CLI con esa cuenta (`accountEnvironment`). La cuenta `default` es la que la
+ * CLI tenga iniciada en la máquina y no necesita fichero.
  */
 
 export const MACHINE_TYPES = Object.freeze(["server", "pc"]);
@@ -106,6 +107,71 @@ const comparable = (path) => {
 };
 
 export const sameRoot = (left, right) => comparable(left) === comparable(right);
+
+/** La cuenta que la CLI tenga iniciada en la máquina: no necesita fichero. */
+export const DEFAULT_ACCOUNT = "default";
+
+/**
+ * Lo que dice a cada CLI con qué cuenta trabaja (MC2, 1.7.3): sus credenciales
+ * y la carpeta donde guarda su inicio de sesión. Aplicar una cuenta quita antes
+ * todas las de su proveedor: una que quedara mandaría sobre la elegida.
+ */
+const ACCOUNT_CREDENTIALS = Object.freeze({
+  claude: Object.freeze({ tokens: Object.freeze(["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]), folder: "CLAUDE_CONFIG_DIR" }),
+  codex: Object.freeze({ tokens: Object.freeze(["CODEX_API_KEY", "OPENAI_API_KEY"]), folder: "CODEX_HOME" }),
+});
+
+/**
+ * La marca que nombra la cuenta de un entorno, sin ningún secreto. Claude Code
+ * no pasa `CLAUDE_CODE_OAUTH_TOKEN` a sus hooks ni a sus comandos (contrastado
+ * con 2.1.355), pero sí una variable cualquiera: es lo que deja saber, desde
+ * dentro de una sesión, con qué cuenta se abrió.
+ */
+export const ACCOUNT_MARKS = Object.freeze({ claude: "NILO_ACCOUNT_CLAUDE", codex: "NILO_ACCOUNT_CODEX" });
+
+/** La cuenta de un proveedor que nombra este entorno, o null si no lleva marca: entonces no se sabe cuál es. */
+export function markedAccount(provider, env = process.env) {
+  const name = env?.[ACCOUNT_MARKS[provider]];
+  return typeof name === "string" && /^[A-Za-z0-9._-]+$/.test(name) ? name : null;
+}
+
+/** Lo que el fichero de una cuenta aporta: sus variables y qué clase de credencial trae (`token`, `folder` o ninguna). */
+export async function accountFile(provider, name, env = process.env) {
+  if (name === DEFAULT_ACCOUNT || !ACCOUNT_CREDENTIALS[provider]) return { path: null, values: {}, credential: null };
+  const path = accountEnvironmentPath(`${provider}:${name}`, env);
+  const values = await readEnvironmentFile(path);
+  const { tokens, folder } = ACCOUNT_CREDENTIALS[provider];
+  return { path, values, credential: tokens.some((key) => values[key]) ? "token" : values[folder] ? "folder" : null };
+}
+
+/**
+ * La cuenta con que se trabaja de verdad: la pedida si su fichero trae con qué
+ * entrar, y si no `default`, que es la que la CLI usaría igualmente. Así una
+ * pausa o un consumo no se apuntan a una cuenta que no los tuvo (MC2, 1.7.3).
+ */
+export async function usableAccount(account, env = process.env) {
+  const wanted = parseAccount(account);
+  const usable = wanted.name === DEFAULT_ACCOUNT || Boolean((await accountFile(wanted.provider, wanted.name, env)).credential);
+  return usable ? wanted : parseAccount(`${wanted.provider}:${DEFAULT_ACCOUNT}`);
+}
+
+/**
+ * El entorno con que se arranca la CLI de una cuenta (MC2, 1.7.3), y la cuenta
+ * que ese entorno es: el único dueño de cómo se cambia de cuenta. Lo aplica
+ * quien arranca la CLI, al arrancarla, así que el token no pasa por un registro
+ * ni por una línea de comandos. `default` conserva lo que el propietario puso en
+ * su terminal, salvo que sea de otra cuenta que cargó Nilo (lo dice su marca).
+ */
+export async function accountEnvironment(provider, name = DEFAULT_ACCOUNT, env = process.env) {
+  const credentials = ACCOUNT_CREDENTIALS[provider];
+  if (!credentials) return { env: { ...env }, account: DEFAULT_ACCOUNT, credential: null, path: null };
+  const { path, values, credential } = await accountFile(provider, name, env);
+  const account = credential ? name : DEFAULT_ACCOUNT;
+  const inherited = markedAccount(provider, env);
+  const next = { ...env };
+  if (credential || (inherited !== null && inherited !== DEFAULT_ACCOUNT)) for (const key of [...credentials.tokens, credentials.folder]) delete next[key];
+  return { env: { ...next, ...values, [ACCOUNT_MARKS[provider]]: account }, account, credential, path };
+}
 
 /** El registro de la máquina, o null si no hay ninguno; uno inválido es un error que dice qué falla. */
 export async function readMachine(env = process.env) {

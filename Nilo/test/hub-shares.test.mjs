@@ -16,7 +16,8 @@ import { installAutonomy } from "#autonomy/autonomy";
 import { activateAutonomy } from "#autonomy/activation";
 import { runWake } from "#autonomy/wake";
 import { listWorkItems } from "#work/work-items";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
+import { accountEnvironmentPath, machinePaths } from "#autonomy/machine";
 import { join } from "node:path";
 import { initRepository } from "./support/git-repo.mjs";
 import { addAuthorizedWorkItem, asExistingInstallation, planningSession } from "./support/planning.mjs";
@@ -70,6 +71,9 @@ async function awake(data, env, root, account) {
   await asExistingInstallation(root);
   initRepository(root);
   await installAutonomy({ prove: provenInstall, project: root, type: "server", account, env: { ...env, USER: "nilo-test" }, platform: "linux", home: join(data.directory, "home"), run: () => ({ code: 0, stdout: "", stderr: "" }) });
+  // Una cuenta con nombre trabaja con lo que trae su fichero (MC2, 1.7.3).
+  await mkdir(machinePaths(env).accounts, { recursive: true });
+  await writeFile(accountEnvironmentPath(account, env), "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-falso\n");
   const launches = [];
   const wake = () => runWake({ env, now: () => new Date("2026-11-22T12:00:00.000Z"), probe: () => ({ idle_minutes: 60, on_ac: true }),
     launch: async (request) => { launches.push(request); return { session_id: `unattended-${launches.length}` }; } });

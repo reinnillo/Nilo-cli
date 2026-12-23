@@ -7,6 +7,7 @@ import { addTokens, contextTokens, emptyTokens, totalTokens } from "#runtime/usa
 import { readUsage, recordUsage } from "#runtime/usage-ledger";
 import { getWorkItem } from "#work/work-items";
 import { recordTranscriptTiming } from "#runtime/transcript-timing";
+import { markedAccount } from "#autonomy/machine";
 
 /**
  * Métricas de cada subagente (S1, 6.0.0).
@@ -71,7 +72,7 @@ export function transcriptMetrics(text) {
 }
 
 /** `nilo metrics:subagent:hook`: registra el subagente que terminó. La respuesta del hook es siempre vacía. */
-export async function recordSubagentMetrics({ project = ".", input = {} } = {}) {
+export async function recordSubagentMetrics({ project = ".", input = {}, env = process.env } = {}) {
   const root = await resolveProject(project);
   if (!input.agent_transcript_path) return { recorded: false, reason: "sin agent_transcript_path" };
   const transcript = await readFile(input.agent_transcript_path, "utf8");
@@ -85,7 +86,7 @@ export async function recordSubagentMetrics({ project = ".", input = {} } = {}) 
   // Una delegación de bloque no tiene `work_item_id`: lleva su bloque y las units que cubre.
   const units = delegation?.work_item_id ? [delegation.work_item_id] : delegation?.work_item_ids ?? [];
   const initiative = units.length ? (await getWorkItem(root, units[0]).catch(() => null))?.initiative_id ?? null : null;
-  const line = await recordUsage(root, { source: "subagent", provider: "claude", agent_id: agentId, agent_type: input.agent_type ?? null,
+  const line = await recordUsage(root, { source: "subagent", provider: "claude", account: markedAccount("claude", env), agent_id: agentId, agent_type: input.agent_type ?? null,
     session_id: input.session_id ?? null, delegation_id: delegation?.delegation_id ?? null, role: delegation?.to_role ?? null, initiative,
     unit: delegation?.work_item_id ?? null, ...(delegation?.block ? { block: delegation.block, units: delegation.work_item_ids ?? [] } : {}),
     // Perfil, esfuerzo y ejecutor de su delegación (M0, 22.5.0): sin delegación, sin ellos.

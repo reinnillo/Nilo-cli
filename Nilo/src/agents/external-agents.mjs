@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +14,8 @@ import { EXTERNAL_ENV, EXTERNAL_MARKER, ROLE_AGENT_ENV } from "#agents/roles";
 import { observeHookTrust } from "#agents/hook-trust";
 import { EXTERNAL_CAPABILITIES, capabilityAccess } from "#agents/external-capabilities";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
-import { describePause, liftAuthPause, roleConfinement, providerAccount, providerPause, recordProviderEnding, recordProviderPresence } from "#agents/external-providers";
+import { accountEnvironment } from "#autonomy/machine";
+import { describePause, liftAuthPause, roleConfinement, providerAccount, providerEnvironment, providerPause, recordProviderEnding, recordProviderPresence } from "#agents/external-providers";
 import { ensureExternalConsent, ensureUnconfinedConsent, externalConsentVerdict, readHumanGate, requireExternalConsent } from "#work/human-gate";
 import { getWorkItem } from "#work/work-items";
 import { codexRateLimits, exhaustedUntil, outputUsage } from "#runtime/usage-formats";
@@ -462,28 +463,35 @@ export async function observeSession(provider, { env = process.env, timeoutMs = 
  * proveedor (K4/K5, 21.3.0): si está y si su aislamiento arranca. Es la única
  * detección con proyecto, para que `next`, que no arranca CLIs, lea lo último
  * que se observó venga de `external:run`, `external:list` o la planificación.
+ * Se observa con la cuenta del proyecto, que es con la que se lanzará (MC2,
+ * 1.7.3): su sesión y, en Codex, su configuración son las de su carpeta.
  */
-export async function observeProvider(root, provider, { env = process.env, host = SYSTEM_HOST } = {}) {
+export async function observeProvider(root, provider, { env: callerEnv = process.env, host = SYSTEM_HOST } = {}) {
+  const { env, account } = await providerEnvironment(root, provider, { env: callerEnv });
   const observed = await detectExternalAgent(provider, { env, host, root });
   // La sesión de la cuenta, sólo de una CLI instalada (E1, 22.5.0): con ella decide el ejecutor de un rol.
   const loggedIn = observed.installed ? await observeSession(provider, { env }) : null;
   // Si correrá los hooks de Nilo en este proyecto (K1, 22.8.0): se lee de su configuración, nunca se escribe.
   const hooks = observed.installed && root ? await observeHookTrust(root, provider, { env }) : null;
-  await recordProviderPresence(root, provider, { ...observed, logged_in: loggedIn, ...(hooks ? { hooks } : {}) });
+  await recordProviderPresence(root, provider, { ...observed, logged_in: loggedIn, ...(hooks ? { hooks } : {}) }, { account });
   return { ...observed, logged_in: loggedIn, ...(hooks ? { hooks } : {}) };
 }
 
 /**
  * La pausa vigente del proveedor (K3, 21.3.0), salvo la de una sesión que el
- * propietario ya volvió a iniciar: esa se levanta aquí, al observarla.
+ * propietario ya volvió a iniciar: esa se levanta aquí, al observarla. Con un
+ * token no basta con preguntar a la CLI, que da por iniciada cualquiera
+ * (`claude auth status` 2.1.355 con uno falso): cuenta que el propietario lo haya
+ * cambiado después de la pausa (MC2, 1.7.3).
  */
-async function currentPause(root, provider, { env }) {
-  const pause = await providerPause(root, provider);
-  if (pause?.reason === "AUTH" && await observeSession(provider, { env }) === true) {
-    await liftAuthPause(root, provider);
-    return null;
-  }
-  return pause;
+async function currentPause(root, provider, { env: callerEnv }) {
+  const { env, account, credential, path } = await providerEnvironment(root, provider, { env: callerEnv });
+  const pause = await providerPause(root, provider, { account });
+  if (pause?.reason !== "AUTH") return pause;
+  const renewed = credential === "token" ? (await stat(path)).mtimeMs > Date.parse(pause.since) : await observeSession(provider, { env }) === true;
+  if (!renewed) return pause;
+  await liftAuthPause(root, provider, { account });
+  return null;
 }
 
 /** El límite de cada acceso: el declarado, salvo el `enforced` de un sandbox comprobable, que es lo observado (sin observar, `unverified`). */
@@ -520,7 +528,7 @@ export async function listExternalAgents({ project = ".", sessionId, initiative,
   const interrupted = await markStaleRuns(root, { detectedBy: "external:list" });
   const detected = await Promise.all(EXTERNAL_PROVIDERS.map((provider) => observeProvider(root, provider, { env, host })));
   const pauses = new Map();
-  for (const observed of detected) pauses.set(observed.provider, observed.installed ? await currentPause(root, observed.provider, { env }) : await providerPause(root, observed.provider));
+  for (const observed of detected) pauses.set(observed.provider, observed.installed ? await currentPause(root, observed.provider, { env }) : await providerPause(root, observed.provider, { account: await providerAccount(root, observed.provider, { env }) }));
   const agents = detected.map((observed) => {
     const agent = EXTERNAL_AGENTS[observed.provider];
     const own = session?.provider === observed.provider;
@@ -816,7 +824,7 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
   const record = {
     schema_version: "1.0.0", run_id: runId, session_id: session.session_id, session_provider: session.provider,
     initiative_id: initiative, ...(unit ? { work_item_id: unit.id, ...(unit.need ? { capability: unit.need.capability } : {}) } : {}), provider,
-    account: await providerAccount(root, provider), cli_version: observed.version, verified_with: agent.verified,
+    account: await providerAccount(root, provider, { env }), cli_version: observed.version, verified_with: agent.verified,
     access, confinement: invocation.confinement, consent: { question_id: consent.question_id, answered_at: consent.answered_at, ...(consent.decision ? { decision: consent.decision } : {}) }, ...(unconfined ? { unconfined } : {}),
     ...(previous ? { resumed_from: previous.run_id } : {}), out: relativeToRoot(root, invocation.output), ...(invocation.providerSession ? { provider_session: invocation.providerSession } : {}),
     command: [invocation.command, ...invocation.args], cwd: relativeToRoot(root, invocation.cwd) || ".", timeout_minutes: limit,
@@ -933,17 +941,19 @@ export async function superviseExternalRun({ project = ".", runId, env = process
   const root = await resolveProject(project);
   const run = await readExternalRun(root, runId);
   if (run.status !== "RUNNING" || run.runner) throw new Error(`EXTERNAL-RUN-SUPERVISED: el run ${runId} ${run.runner ? `ya tiene supervisor (pid ${run.runner.pid})` : `terminó ${run.status}`}`);
-  const record = { ...run, runner: runnerOf(env), heartbeat_at: new Date().toISOString() };
+  // La cuenta se aplica aquí, al arrancar la CLI (MC2, 1.7.3), y el run queda con la que de verdad abrió.
+  const own = await accountEnvironment(run.provider, run.account ?? undefined, env);
+  const record = { ...run, account: own.account, runner: runnerOf(env), heartbeat_at: new Date().toISOString() };
   await writeExternalRun(root, record);
   const supervisor = superviseProcess(record, { persist: (snapshot) => writeExternalRun(root, snapshot) });
   const [command, ...args] = run.command;
   const output = join(root, run.out);
   // Un run de rol (E2, 22.5.0) trabaja la unit como su subagente: su tarea es el launch_prompt y sus hooks lo reconocen por su agent_id.
   const roleEnv = run.role_run ? { [ROLE_AGENT_ENV]: run.role_run.agent_id } : {};
-  const result = await runCli(command, args, { cwd: join(root, run.cwd), env: { ...env, [EXTERNAL_ENV]: runId, ...roleEnv },
+  const result = await runCli(command, args, { cwd: join(root, run.cwd), env: { ...own.env, [EXTERNAL_ENV]: runId, ...roleEnv },
     input: run.role_run ? run.task : externalPrompt({ provider: run.provider, initiative: run.initiative_id, root, access: run.access, output, task: run.task, unconfined: Boolean(run.unconfined) }),
     timeoutMs: run.timeout_minutes * 60_000, onSpawn: (child) => supervisor.attach(child) });
-  return closeExternalRun(root, await supervisor.stop(), result, { env });
+  return closeExternalRun(root, await supervisor.stop(), result, { env: own.env });
 }
 
 /** El tope de tiempo de un run de rol: lo que una unit puede tardar sin que nadie la vigile. */
@@ -978,7 +988,7 @@ export async function startRoleRun(root, delegation, { provider, roleProfile, en
   if (unsafe !== undefined) throw new Error(`EXTERNAL-ARGUMENT-UNSAFE: ${JSON.stringify(unsafe)} no puede ir en la línea de comandos de ${agent.command}`);
   const now = new Date().toISOString();
   const record = { schema_version: "1.0.0", run_id: runId, session_id: delegation.session_id, initiative_id: delegation.initiative_id ?? null,
-    ...(delegation.work_item_id ? { work_item_id: delegation.work_item_id } : {}), provider, account: await providerAccount(root, provider),
+    ...(delegation.work_item_id ? { work_item_id: delegation.work_item_id } : {}), provider, account: await providerAccount(root, provider, { env }),
     verified_with: agent.roleRuns.verified, access: "role", ...confinement,
     role_run: { delegation_id: delegation.delegation_id, role: delegation.to_role, agent_id: delegation.agent_id },
     profile: { name: roleProfile.profile, model: launch.model, effort: launch.effort, applied: launch.applied },

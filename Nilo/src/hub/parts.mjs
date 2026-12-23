@@ -2,7 +2,7 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { containingProject, exists, harnessPaths } from "#core/paths";
-import { machineProject, parseAccount, sameRoot } from "#autonomy/machine";
+import { machineProject, sameRoot, usableAccount } from "#autonomy/machine";
 import { machineIdentity } from "#autonomy/identity";
 import { wakeRuns } from "#autonomy/wake-records";
 import { liveUnattended } from "#autonomy/unattended-store";
@@ -55,7 +55,7 @@ export async function partState(root, record, { env = process.env, now = new Dat
   if (record.delivered) return { state: "delivered", delivered_at: record.delivered.at, ...(record.delivered.contract ? { contract: record.delivered.contract } : {}) };
   const project = await machineProject(root, env);
   if (project?.account) {
-    const { provider, name } = parseAccount(project.account);
+    const { provider, name } = await usableAccount(project.account, env);
     const pause = await providerPause(root, provider, { now: now.getTime(), account: name });
     if (pause) return { state: "paused", until: pause.until ?? null, reason: pause.reason ?? null };
   }

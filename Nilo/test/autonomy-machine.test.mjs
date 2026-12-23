@@ -68,9 +68,15 @@ test("instalar registra el proyecto con su cuenta y deja la autonomía apagada; 
   assert.deepEqual(registered.projects.map((entry) => [entry.root, entry.account]), [[data.projects[0], "claude:cuenta-b"], [data.projects[1], "codex:default"]]);
   assert.equal(data.calls.filter((call) => call === "systemctl --user enable --now nilo-wake.timer").length, 3);
   assert.equal((await readFile(join(data.env.NILO_HOME, "machine.json"), "utf8")).includes("TOKEN"), false);
+  // Con nombre y sin nada en su fichero, la que se usa de verdad es la que la CLI tenga (MC2, 1.7.3).
+  assert.equal(await providerAccount(data.projects[0], "claude", { env: data.env }), "default");
+  await mkdir(machinePaths(data.env).accounts, { recursive: true });
+  await writeFile(join(machinePaths(data.env).accounts, "claude@cuenta-b.env"), "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-falso\n");
   // La cuenta del proyecto es la del proveedor que la tiene; otro proveedor usa default.
   assert.equal(await providerAccount(data.projects[0], "claude", { env: data.env }), "cuenta-b");
   assert.equal(await providerAccount(data.projects[0], "codex", { env: data.env }), "default");
+
+  await rm(machinePaths(data.env).accounts, { recursive: true });
 
   const status = await autonomyStatus({ env: data.env, platform: "linux", home: data.home, run: data.run });
   assert.equal(status.installed, true);

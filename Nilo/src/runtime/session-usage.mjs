@@ -5,6 +5,7 @@ import { updateSessionUsage } from "#runtime/transcript-usage";
 import { codexRolloutUsage } from "#runtime/usage-formats";
 import { recordUsage } from "#runtime/usage-ledger";
 import { recordTranscriptTiming } from "#runtime/transcript-timing";
+import { markedAccount } from "#autonomy/machine";
 
 /**
  * El consumo de la sesión principal en el registro (F1, 22.1.0).
@@ -45,7 +46,7 @@ const HOST_SESSION_USAGE = Object.freeze({
 export const SESSION_USAGE_HOSTS = Object.freeze(Object.keys(HOST_SESSION_USAGE));
 
 /** `nilo metrics:session:hook --host H`: la medición de la sesión que acaba de terminar un turno. La respuesta del hook es siempre vacía. */
-export async function recordSessionUsage({ project = ".", host, input = {} } = {}) {
+export async function recordSessionUsage({ project = ".", host, input = {}, env = process.env } = {}) {
   const measure = HOST_SESSION_USAGE[host];
   if (!measure) throw new Error(`USAGE-HOST: ${JSON.stringify(host)} no es un anfitrión con medición de sesión (${SESSION_USAGE_HOSTS.join(", ")})`);
   if (typeof input.session_id !== "string" || !input.session_id) return { recorded: false, reason: "sin session_id" };
@@ -54,7 +55,7 @@ export async function recordSessionUsage({ project = ".", host, input = {} } = {
   // El perfil y el esfuerzo de la sesión del orchestrator registrada (M0, 22.5.0). En Codex el modelo es el que informa
   // su transcript, y el esfuerzo de su sesión interactiva no lo fija Nilo: no se declara.
   const registered = await readAgentSession(root, input.session_id).catch(() => null);
-  const line = await recordUsage(root, { source: "session", provider: host, session_id: input.session_id, role: "orchestrator",
+  const line = await recordUsage(root, { source: "session", provider: host, account: markedAccount(host, env), session_id: input.session_id, role: "orchestrator",
     profile: registered?.role_profile?.profile ?? null, effort: host === "claude" ? registered?.role_profile?.thinking ?? null : null, executor: `${host}:session`,
     model: measured.model ?? input.model ?? null, tokens: measured.tokens ?? null, unmeasured: measured.unmeasured ?? null,
     turns: measured.turns ?? null, started_at: measured.started_at ?? null });

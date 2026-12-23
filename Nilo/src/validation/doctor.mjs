@@ -9,7 +9,7 @@ import { observeHookTrust } from "#agents/hook-trust";
 import { indexBudget, memoryEntries } from "#knowledge/memory";
 import { memoryDeliveryEvidence } from "#agents/memory-delivery";
 import { roleConfinement } from "#agents/external-providers";
-import { machineProject, readMachine, tokenExpiry } from "#autonomy/machine";
+import { accountFile, machineProject, parseAccount, readMachine, tokenExpiry } from "#autonomy/machine";
 import { reproveAutonomy } from "#autonomy/autonomy";
 import { probeFailures } from "#autonomy/install-probe";
 
@@ -155,6 +155,15 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
   // El token de la cuenta con que despierta el proyecto (Q2, 21.6.0): avisa desde 30 días antes de su año.
   const registered = await machineProject(root);
   const machine = registered ? await readMachine() : null;
+  // Una cuenta con nombre sin credenciales en su fichero no se usa: lo lanzado trabaja con la que la CLI tenga (MC2, 1.7.3).
+  if (registered) {
+    const { provider, name, key } = parseAccount(registered.account);
+    const file = await accountFile(provider, name);
+    if (file.path && !file.credential) {
+      checks.push({ id: "account-file", status: "WARN", detail: `el proyecto trabaja con la cuenta ${key}, pero ${file.path} no existe o no trae con qué entrar: `
+        + "lo que lanza Nilo usa la cuenta que la CLI tenga iniciada en esta máquina" });
+    }
+  }
   const token = registered ? tokenExpiry(machine, registered.account) : null;
   if (token) {
     checks.push({ id: "autonomy-token", status: token.warn ? "WARN" : "PASS", detail: token.why,

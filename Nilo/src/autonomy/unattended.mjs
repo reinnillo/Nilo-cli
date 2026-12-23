@@ -11,7 +11,7 @@ import { shellRules } from "#agents/shell-tools";
 import { parseStructured } from "#agents/external-failures";
 import { recordProviderEnding } from "#agents/external-providers";
 import { releaseLease, transferLeases, takeLease } from "#agents/relay-state";
-import { REMOTE_SHELL_DENY, UNATTENDED_ENV, accountEnvironmentPath, assertAttended, parseAccount, readEnvironmentFile } from "#autonomy/machine";
+import { REMOTE_SHELL_DENY, UNATTENDED_ENV, accountEnvironment, assertAttended, parseAccount, usableAccount } from "#autonomy/machine";
 import { INSPECT_MOTIVE } from "#autonomy/inspection-schedule";
 import { unattendedAuthority } from "#autonomy/activation";
 import { liveUnattended, newUnattendedId, readUnattended, relativeToRoot, requestTakeover, requestedTakeover, sessionPath, unattendedSessionDirectory, writeUnattended } from "#autonomy/unattended-store";
@@ -128,18 +128,12 @@ function switchToUnattendedBranch(root, initiative) {
   return { name, from: current };
 }
 
-/** El entorno de una cuenta: lo que el propietario dejó en su fichero. `default` no lo necesita. */
-export async function accountEnvironment(account, env = process.env) {
-  const { name } = parseAccount(account);
-  return name === "default" ? {} : readEnvironmentFile(accountEnvironmentPath(account, env));
-}
-
 /**
  * Abre la sesión desatendida de un proyecto: escribe su registro y deja su
  * supervisor corriendo, desacoplado. Es el `launch` de `wake`.
  */
-export async function launchUnattended({ root, account, step = null, motive = "work", wakeId = null, env = process.env, machine, now = new Date(), detach = detachNilo }) {
-  const { provider } = parseAccount(account);
+export async function launchUnattended({ root, account: wanted, step = null, motive = "work", wakeId = null, env = process.env, machine, now = new Date(), detach = detachNilo }) {
+  const { provider, name, key: account } = await usableAccount(wanted, env);
   const agent = EXTERNAL_AGENTS[provider];
   const authority = await unattendedAuthority(root, { env, session: { session_id: "launch", motive } });
   if (!authority.active) throw new Error(`UNATTENDED-NOT-AUTHORIZED: ${authority.why}: no se abre ninguna sesión`);
@@ -157,7 +151,7 @@ export async function launchUnattended({ root, account, step = null, motive = "w
   // La inspección no escribe código: no necesita rama propia y no cambia la del propietario.
   const branch = inspecting ? null : switchToUnattendedBranch(root, step?.initiative ?? null);
   // Con API key hay gasto en dinero que acotar; con suscripción, el tope es el tiempo.
-  const budget = provider === "claude" && machine.max_budget_usd && (await accountEnvironment(account, env)).ANTHROPIC_API_KEY ? machine.max_budget_usd : null;
+  const budget = provider === "claude" && machine.max_budget_usd && (await accountEnvironment(provider, name, env)).env.ANTHROPIC_API_KEY ? machine.max_budget_usd : null;
   const at = now.toISOString();
   const record = { schema_version: "1.0.0", session_id: sessionId, wake_id: wakeId, project: root, account, provider, host_session: hostSession,
     command: [agent.command, ...HEADLESS[provider]({ hostSession, budget, settings: relativeToRoot(root, settings), model: launchModel.args })], timeout_ms: limitMs,
@@ -205,7 +199,8 @@ export async function superviseUnattended({ project = ".", sessionId, env = proc
   const record = await writeUnattended(root, { ...session, runner: runnerOf(env), heartbeat_at: now().toISOString() });
   const supervisor = superviseProcess(record, { persist: (snapshot) => writeUnattended(root, snapshot), beatMs, onBeat: () => interruption(root, record, env, now()) });
   const [command, ...args] = session.command;
-  const childEnv = { ...env, ...await accountEnvironment(session.account, env), [UNATTENDED_ENV]: sessionId };
+  const { provider, name } = parseAccount(session.account);
+  const childEnv = { ...(await accountEnvironment(provider, name, env)).env, [UNATTENDED_ENV]: sessionId };
   const result = await runCli(command, args, { cwd: root, env: childEnv, input: session.prompt, timeoutMs: session.timeout_ms, onSpawn: (child) => supervisor.attach(child) });
   return closeUnattended(root, await supervisor.stop(), result, { env: childEnv });
 }

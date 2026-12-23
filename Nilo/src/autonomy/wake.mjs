@@ -1,6 +1,6 @@
 import { containingProject } from "#core/paths";
 import { withLock } from "#core/lock";
-import { inspectionOf, machineEnvironment, machinePaths, parseAccount, readMachine, sameRoot, wakeSwitch } from "#autonomy/machine";
+import { inspectionOf, machineEnvironment, machinePaths, parseAccount, readMachine, sameRoot, usableAccount, wakeSwitch } from "#autonomy/machine";
 import { INSPECT_MOTIVE, inspectionDue } from "#autonomy/inspection-schedule";
 import { completeIfFinished, projectAutonomy } from "#autonomy/activation";
 import { probeMachine } from "#autonomy/probe";
@@ -41,8 +41,8 @@ const outcomeOf = (projects) => (projects.some((entry) => entry.outcome === "lau
   : projects.some((entry) => entry.outcome === "failed") ? "failed" : "skipped");
 
 /** La pausa de una cuenta vista desde todos los proyectos de la máquina que la usan: una cuenta agotada lo está en todos. */
-async function accountPause(machine, account, now) {
-  const { provider, name } = parseAccount(account);
+async function accountPause(machine, account, now, env) {
+  const { provider, name } = await usableAccount(account, env);
   for (const project of machine.projects.filter((entry) => entry.account === account)) {
     const pause = await providerPause(project.root, provider, { now: now.getTime(), account: name }).catch(() => null);
     if (pause) return { ...pause, project: project.root, why: describePause(EXTERNAL_AGENTS[provider], pause) };
@@ -53,12 +53,12 @@ async function accountPause(machine, account, now) {
 const skip = (reason, why, extra = {}) => ({ outcome: "skipped", reason, why, ...extra });
 
 /** Lo que decide un proyecto en este tick, sin lanzar nada todavía. */
-async function decideProject(machine, project, { now, scope, off = null }) {
+async function decideProject(machine, project, { now, scope, env, off = null }) {
   const base = { root: project.root, account: project.account };
   const root = await containingProject(project.root).catch(() => null);
   if (!root || !sameRoot(root, project.root)) return { ...base, ...skip("missing", `${project.root} ya no es un proyecto de Nilo: quítalo con nilo autonomy:uninstall --project ${project.root}`) };
   // Un chat del propietario abierto no detiene la autonomía (AU4, 1.3.0): `next` deja fuera las initiatives que trabaja otra sesión viva.
-  const pause = await accountPause(machine, project.account, now);
+  const pause = await accountPause(machine, project.account, now, env);
   if (pause) return { ...base, ...skip("account-paused", `la cuenta ${project.account} está en pausa: ${pause.why}`, { pause: { reason: pause.reason, until: pause.until } }) };
   // Sin la autonomía de initiatives no se consulta el trabajo: sólo puede tocar la inspección, que tiene su interruptor (AU2, 1.3.0).
   if (off) return { ...base, ...skip(off.reason, off.why) };
@@ -181,7 +181,7 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
           ? await completeIfFinished(project.root, { env, now: at }) : null;
         const off = !state.active ? { reason: "autonomy-off", why: state.why }
           : finished?.completed ? { reason: "autonomy-completed", why: finished.autonomy.why } : null;
-        const decision = await decideProject(machine, project, { now: at, scope: state.initiatives, off });
+        const decision = await decideProject(machine, project, { now: at, scope: state.initiatives, env, off });
         const idle = ["nothing-executable", "owner-waiting"].includes(decision.reason) || (off && decision.reason === off.reason && inspectionOf(project).enabled);
         projects.push(idle ? await inspectionDecision(project, decision, { env, now: at }) : decision);
       }
