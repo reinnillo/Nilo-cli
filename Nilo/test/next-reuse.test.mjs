@@ -17,6 +17,8 @@ import { releaseClaim } from "#work/claims";
 import { updateAuthorizedWorkItem } from "./support/planning.mjs";
 import { unitFile } from "#work/unit-ref";
 import { proyectoGrande } from "./support/large-project.mjs";
+// El catálogo de Codex de esta máquina cambia solo y la decisión lo lee: aquí, uno propio.
+import "./support/codex-home.mjs";
 
 /**
  * RD3 (1.6.0): `next` reutiliza su decisión si nada de lo que lee cambió. Hasta
