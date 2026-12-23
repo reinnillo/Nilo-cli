@@ -216,6 +216,9 @@ test("RP1: los comandos de entrega traen su ruta en .Nilo/runtime, el launch_pro
   const { codeRunStep } = await import("#work/code-run-step");
   const { blockDeliveryPath, unitDeliveryPath } = await import("#execution/delivery-input");
   const { readCodeRun } = await import("#execution/code-run");
+  const { listExternalRuns } = await import("#agents/external-runs");
+  const { providerStatePath } = await import("#agents/external-providers");
+  const { writeJsonAtomic } = await import("#core/json");
   const { createDelegation, startAgentSession } = await import("./support/simulated-delegation.mjs");
   const parent = await mkdtemp(join(tmpdir(), "nilo-entrega-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
@@ -223,6 +226,11 @@ test("RP1: los comandos de entrega traen su ruta en .Nilo/runtime, el launch_pro
   const root = await cycle.proyecto(parent, "entrega", { risk: "high" });
   const { UNIT } = cycle;
   await startCodeRun({ project: root, workItemId: UNIT });
+  // Ninguna CLI tiene sesión: la entrega no lanza a su auditor (VF5, 1.7.0) y la prueba no arranca una de verdad.
+  for (const provider of ["claude", "codex"]) {
+    await writeJsonAtomic(providerStatePath(root, provider), { provider, account: "default", pause: null, installed: true, version: "9.9.9", logged_in: false,
+      observed_at: new Date().toISOString() });
+  }
   const session = await startAgentSession({ project: root, provider: "claude", workItemId: UNIT });
   const claim = await claimWorkItem({ project: root, id: UNIT, owner: "dev-rp1", role: "developer", ttlSeconds: 900 });
   const delegation = await createDelegation({ project: root, sessionId: session.session_id, id: UNIT, role: "developer", agentId: "dev-rp1",
@@ -246,6 +254,7 @@ test("RP1: los comandos de entrega traen su ruta en .Nilo/runtime, el launch_pro
   assert.doesNotMatch(status, /code-runs/);
   assert.match(status, /src\/entrega\.mjs/);
   assert.equal((await readCodeRun(root, UNIT)).state, "AUDITING");
+  assert.deepEqual(await listExternalRuns(root), [], "no arrancó ninguna CLI");
 
   // El debugger de la unit, en la ronda de su run; el auditor y el debugger del bloque, junto a su registro.
   const debug = codeRunStep({ state: "DEBUGGING", round: 2, max_rounds: 2, transitions: [{ event: "open-debug", from: "ESCALATED" }] }, UNIT,

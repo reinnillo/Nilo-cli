@@ -225,7 +225,8 @@ export function admission(capacity, { kind = "subagent", provider, model = null,
 
 /** Intento real de admisión. Las decisiones de next siguen usando admission (sólo lectura). */
 export async function admitDelegation(root, options) {
-  const verdict = admission(await admissionCapacity(root), options);
+  // Lo que lanza Nilo sin que nadie lo pida cuenta contra el presupuesto aunque la sesión sea atendida (VF5, 1.7.0).
+  const verdict = admission(await admissionCapacity(root, Date.now(), options.unattended ? { unattended: true } : {}), options);
   const { provider, account = null, kind = "subagent", agentId = null, unit = null, block = null, initiative = null } = options;
   const key = sha256({ provider, account, kind, agentId, unit, block, initiative });
   const path = join(harnessPaths(root).runtime, "metrics", "admission", `${key}.json`);

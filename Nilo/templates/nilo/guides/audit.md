@@ -4,6 +4,11 @@ Cada entrega de código se juzga en cuanto llega, aunque sus hermanas de bloque 
 sólo las de riesgo alto (`high`, `critical` o `l5`); las demás las cierra su aceptación, que Nilo lanza con cada
 entrega (`nilo code:block:accept` la lanza a mano), por el mismo camino.
 
+A lo de riesgo alto Nilo le lanza su auditor en cuanto llega la entrega, como proceso de la CLI y sin esperar a la
+sesión: `next` da su run (`nilo external:status --run RUN --wait`) y no hay que delegar otro. Si no puede (cuenta en
+pausa, tope o presupuesto llenos, CLI sin sesión), `next` propone delegarlo y dice por qué. Si su run termina sin
+veredicto, `next` lo vuelve a encargar.
+
 Una unit que depende de una hermana se juzga con ella o cuando se cierra (`waits_for`), y las que comparten ficheros,
 juntas. Con la última del bloque corre además la comprobación conjunta: la aceptación de las ya cerradas y las
 validaciones del proyecto. El PASS lleva la unit a `DONE` en el mismo comando que da el veredicto: no hay recibo ni

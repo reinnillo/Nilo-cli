@@ -44,13 +44,14 @@ import { notesReviewStatus } from "#knowledge/notes";
 import { memoryTransactionPending } from "#knowledge/memory-transaction";
 import { EXPLORATION_INITIATIVE, explorationGate } from "#knowledge/explore";
 import { effectiveLaunch } from "#agents/agents";
-import { roleExecutor } from "#agents/role-executor";
+import { detachedExecutor, roleExecutor } from "#agents/role-executor";
 import { listDelegations, readAgentSession, sessionInitiative } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
 import { blockContaining } from "#work/blocks";
+import { auditorRuns } from "#work/auditor-runs";
 import { blockAuditState } from "#work/block-state";
 import { unitLocations } from "#work/unit-storage";
-import { DELEGATE_ROLE_IDS } from "#agents/roles";
+import { DELEGATE_ROLE_IDS, ROLE_AGENT_ENV } from "#agents/roles";
 import { modelNotices } from "#agents/model-profile";
 import { highestRisk } from "#work/unit-definition";
 import { isOwnerAlias, isOwnerName, loadOwnerProfile, ownerProfileBlockers } from "#governance/owner-profile";
@@ -200,7 +201,10 @@ async function blockAuditHolds(root, items, initiativeOf) {
     const block = await blockContaining(root, initiativeOf.get(item.id), item.id);
     if (!block) continue;
     if (!states.has(block.ref)) {
-      const state = await blockAuditState(root, block.ref);
+      const read = await blockAuditState(root, block.ref);
+      // Los auditores que lanzó Nilo como run de una CLI (VF5, 1.7.0): se les espera como a un run del bloque.
+      const auditors = read.judgeable.auditor.length ? await auditorRuns(root, block.ref) : [];
+      const state = auditors.length ? { ...read, auditors } : read;
       // Un bloque BLOCKED por la suite puede citar un preexisting abierto de otro (S2, 20.1.0).
       states.set(block.ref, state.ready === "debug" ? { ...state, citations: await preexistingCitations(root, block.ref) } : state);
     }
@@ -208,7 +212,7 @@ async function blockAuditHolds(root, items, initiativeOf) {
     blockOfUnit.set(item.id, state);
     const entry = state.units.find((candidate) => candidate.unit === item.id);
     if (entry?.phase === "awaiting" && entry.waits_for && state.ready !== "debug") holds.set(item.id, state);
-    else if (entry && judgingRun(state, entry)) running.add(item.id);
+    else if (entry && (judgingRun(state, entry) || auditingRun(state, entry)?.status === "RUNNING")) running.add(item.id);
   }
   return { holds, blockOfUnit, running };
 }
@@ -218,6 +222,13 @@ function judgingRun(state, entry) {
   if (entry.phase !== "awaiting" || state.ready === "debug") return null;
   const runs = state.runs ?? [];
   return runs.find((run) => run.units.includes(entry.unit)) ?? (entry.closer === "acceptance" ? runs[0] : null) ?? null;
+}
+
+/** El run del auditor que lanzó Nilo para la entrega (VF5, 1.7.0), vivo o ya terminado sin veredicto; o null. */
+function auditingRun(state, entry) {
+  if (entry.phase !== "awaiting" || state.ready === "debug") return null;
+  const mine = (state.auditors ?? []).filter((run) => run.units.includes(entry.unit));
+  return mine.find((run) => run.status === "RUNNING") ?? mine.at(-1) ?? null;
 }
 
 /**
@@ -254,6 +265,13 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
         + "de una en una; relanzarla devolvería el mismo run. Con --wait el comando espera hasta 9 minutos; si sigue corriendo, vuelve a pedirlo" };
   }
   const live = claim && !claim.expired;
+  const auditing = auditingRun(state, own);
+  // Al propio auditor, si pregunta, le toca su paso y no esperarse a sí mismo.
+  if (auditing?.status === "RUNNING" && process.env[ROLE_AGENT_ENV] !== auditing.agent_id) {
+    return { do: `Esperar el veredicto de ${item.id}: lo juzga el auditor ${auditing.agent_id}, que lanzó Nilo`,
+      command: `nilo external:status --run ${auditing.run_id} --wait`,
+      why: `es de riesgo alto y su auditor corre en su propio proceso desde ${auditing.dispatched_at}, sin la sesión: reclama, juzga y cierra él; no delegues otro` };
+  }
   if (state.instability?.some((entry) => entry.unit === item.id)) {
     return { do: `Estabilizar la aceptación de ${item.id} antes de volver a juzgarla`,
       command: `nilo code:block:show --block ${state.block}`,
@@ -276,11 +294,17 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
       why: `${state.judgeable.acceptance.join(", ")} ya entregó y no es de riesgo alto: Nilo corre su aceptación, sin auditor; un FAIL la devuelve a su `
         + `developer y un PASS la commitea y la cierra; la aceptación corre en el host.${together}` };
   }
-  const audits = (entry) => entry.block === state.block && entry.to_role === "auditor" && delegationCovers(entry, item.id);
+  const ended = auditing && auditing.status !== "RUNNING" ? auditing : null;
+  // Un auditor cuyo run terminó sin veredicto ya no va a darlo: su delegación no se espera, se encarga otra vez.
+  const audits = (entry) => entry.block === state.block && entry.to_role === "auditor" && delegationCovers(entry, item.id)
+    && !(ended && entry.external_run === ended.run_id);
   const pending = preparedDelegationStep(delegations, sessions, audits);
   if (pending) return pending;
   if (live && (claim.role !== "auditor" || claim.block !== state.block)) {
     return releaseFor(item.id, claim, `el auditor de ${state.block}`, `toca auditar la entrega y el claim vivo de ${claim.role} lo bloquea`);
+  }
+  if (live && ended && claim.owner === ended.agent_id) {
+    return releaseFor(item.id, claim, `otro auditor de ${state.block}`, `el run ${ended.run_id} de su auditor terminó ${ended.status} sin veredicto`);
   }
   const delegation = delegations.filter((entry) => entry.status === "DISPATCHED" && audits(entry))
     .sort((left, right) => Date.parse(left.dispatched_at ?? 0) - Date.parse(right.dispatched_at ?? 0)).at(-1) ?? null;
@@ -304,11 +328,12 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
   if (capability) return capability;
   // Un claim vencido y uno que nunca existió piden lo mismo, pero no dicen lo
   // mismo: el vencido nombra al auditor que lo tenía, y se le vuelve a delegar.
-  const vencido = expired?.role === "auditor" ? expired.owner : null;
+  const vencido = ended?.agent_id ?? (expired?.role === "auditor" ? expired.owner : null);
   return { do: `Delegar a un auditor lo entregado de riesgo alto del bloque ${state.block}`, delegation: delegationIntent(session, "auditor", { block: state.block, risk: blockRisk(state) }),
     command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --block ${state.block} --role auditor --agent-id ${vencido ?? "ID"} `
       + "--objective TEXT",
-    why: vencido
+    why: ended ? `el run ${ended.run_id} del auditor ${vencido} terminó ${ended.status} sin veredicto: se le vuelve a delegar (${units})`
+      : vencido
       ? `el claim del auditor ${vencido} venció: se le vuelve a delegar (${units}) y lo reclama con su launch_prompt`
       : `${units} ya entregó y es de riesgo alto: la juzga un auditor que no entregó ninguna parte; sus hermanas siguen su camino.${together}` };
 }
@@ -672,7 +697,17 @@ async function intentAdmission(root, intent, sessions, capacity, reserved = 0) {
 async function withExecutor(root, step, initiative = null) {
   if (!step?.delegation) return step;
   const executor = await roleExecutor(root, { role: step.delegation.role, principal: step.delegation.provider, initiative });
-  return { ...step, delegation: { ...step.delegation, executor: { provider: executor.provider, surface: executor.surface, why: executor.why } } };
+  const unlaunched = step.delegation.role === "auditor" && step.delegation.block ? await undetachable(root, step.delegation, initiative) : null;
+  return { ...step, ...(unlaunched ? { why: `${step.why} Nilo no lo lanza solo: ${unlaunched}.` } : {}),
+    delegation: { ...step.delegation, executor: { provider: executor.provider, surface: executor.surface, why: executor.why } } };
+}
+
+/** Por qué Nilo no puede lanzar ahora al auditor sin la sesión (VF5, 1.7.0): la misma decisión que `launchAuditor`, en lectura; o null. */
+async function undetachable(root, { role, provider }, initiative) {
+  const executor = await detachedExecutor(root, { role, principal: provider, initiative });
+  if (!executor.provider) return executor.why;
+  const verdict = admission(await admissionCapacity(root, Date.now(), { unattended: true }), { kind: "external-run", provider: executor.provider });
+  return verdict.admitted ? null : verdict.why;
 }
 
 async function cappedDelegation(root, step, item, sessions, capacity, initiative = null) {

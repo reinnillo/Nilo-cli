@@ -32,7 +32,7 @@ import { readUnattended } from "#autonomy/unattended-store";
 import { INSPECTION_INITIATIVE } from "#knowledge/inspection-runs";
 import { readModelCatalog } from "#agents/model-catalog";
 import { modelNotices, projectModelProfile, projectRoleProfile } from "#agents/model-profile";
-import { roleExecutor } from "#agents/role-executor";
+import { detachedExecutor, roleExecutor } from "#agents/role-executor";
 import { profileLaunch, startRoleRun } from "#agents/external-agents";
 import { hubIndex } from "#hub/hub-index";
 import { memorySnapshot } from "#knowledge/memory";
@@ -408,7 +408,13 @@ async function dispatchRoleRun(root, delegation, { provider, roleProfile, env, s
   return updated;
 }
 
-export async function createDelegation({ project = ".", sessionId, id, block: blockRef, plan, role, agentId, mode = "background", objective = "", model, compactMemory, env = process.env, startRun = startRoleRun } = {}) {
+/**
+ * Prepara la delegación y, si su ejecutor es una CLI, la lanza. `detached` (VF5,
+ * 1.7.0) es la que lanza Nilo sin la sesión: corre siempre como run de rol, no
+ * necesita que la sesión pueda crear subagentes y cuenta contra el presupuesto.
+ */
+export async function createDelegation({ project = ".", sessionId, id, block: blockRef, plan, role, agentId, mode = "background", objective = "", model, compactMemory, detached = false,
+  env = process.env, startRun = startRoleRun } = {}) {
   assertString(sessionId, "session-id");
   const targets = [id, blockRef, plan].filter((value) => value !== undefined);
   if (!targets.length) throw new Error("delegation requiere id, block o plan");
@@ -428,7 +434,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   const session = await readJson(sessionPath);
   if (session.default_role !== "orchestrator") throw new Error("Sólo orchestrator puede delegar");
   const capability = session.subagent_capability;
-  if (capability?.state !== "reported_available" || !capability.runtime) throw delegationBlocked(session);
+  if (!detached && (capability?.state !== "reported_available" || !capability.runtime)) throw delegationBlocked(session);
   const block = blockRef === undefined ? null : await blockDelegationTarget(root, blockRef, role, agentId);
   const item = id !== undefined ? (await getWorkItem(root, id)).item : block?.representative ?? null;
   // Lo que audita un auditor del plan (AU1, 1.5.0): las units abiertas de la initiative, que dan su riesgo.
@@ -466,7 +472,9 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   const delegated = planned ?? (block ? block.items : item ? [item] : []);
   const risk = highestRisk(delegated.map((entry) => entry.risk));
   // Quién lo ejecuta (E1, 22.5.0): la otra CLI para developer y explorer si puede; si no, el subagente, con el motivo.
-  const executor = await roleExecutor(root, { role, principal: session.provider, initiative: unitInitiative ?? scope ?? null });
+  const who = { role, principal: session.provider, initiative: unitInitiative ?? scope ?? null };
+  const executor = detached ? await detachedExecutor(root, who) : await roleExecutor(root, who);
+  if (!executor.provider) throw new Error(`DELEGATION-NOT-DETACHABLE: ${executor.why}`);
   const external = executor.surface === "external-cli";
   if (external && model !== undefined) throw new Error("DELEGATION-MODEL-UNSUPPORTED: el modelo de un rol en la otra CLI es el de su perfil");
   const { roleProfile, inherited, installed, launchProfile, settings: effective } = external
@@ -532,7 +540,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   delegation.timing_started_at = delegation.prepared_at;
   await withLock(harnessPaths(root).locks, "control", async () => {
     const latestSession = await readJson(sessionPath);
-    if (latestSession.subagent_capability?.state !== "reported_available" || latestSession.subagent_capability.runtime !== capability.runtime) {
+    if (!detached && (latestSession.subagent_capability?.state !== "reported_available" || latestSession.subagent_capability.runtime !== capability.runtime)) {
       throw delegationBlocked(latestSession);
     }
     // Una preparación sin resolver bloquea otra; volver a delegar al mismo subagente vivo no crea un segundo agente (A3, 20.1.0).
@@ -544,7 +552,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     // candado (N2, 22.4.1): dos delegaciones a la vez no pasan las dos. Volver a delegar a uno vivo no suma otro.
     // La admisión única (C1, 22.5.0): un subagente pesado contra su límite por proveedor; un run de rol contra el de runs externos, su pausa y la máquina.
     const timingScope = { unit: delegation.work_item_id, block: delegation.block ?? null, initiative: delegation.initiative_id };
-    const verdict = external ? await admitDelegation(root, { kind: "external-run", provider: executor.provider, agentId, ...timingScope })
+    const verdict = external ? await admitDelegation(root, { kind: "external-run", provider: executor.provider, agentId, unattended: detached, ...timingScope })
       : await admitDelegation(root, { provider: session.provider, model: effective.model, agentId, ...timingScope });
     if (!verdict.admitted) {
       throw new Error(external && verdict.cap !== "budget" ? `DELEGATION-ADMISSION: ${verdict.why}. Delega cuando uno termine`

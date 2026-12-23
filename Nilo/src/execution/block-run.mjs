@@ -4,6 +4,7 @@ import { readJson } from "#core/json";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { detachNilo } from "#agents/external-agents";
+import { launchAuditor } from "#execution/auditor-launch";
 import { acceptBlock, auditBlock, prepareAccept, prepareAudit } from "#execution/block-audit";
 import { ROLE_AGENT_ENV } from "#agents/roles";
 import { blockAuditState } from "#work/block-state";
@@ -107,25 +108,29 @@ export async function launchReadyUnits({ root, block, sessionId, env = process.e
  * Lanza el juicio de `unit` al entregarse (VF1, 1.6.1; por entrega desde VF2,
  * 1.7.0).
  *
- * Que una entrega sin riesgo alto empiece a juzgarse no lo decide nadie: la
- * juzga la salida de sus comandos. Quien sabe que ya está lista es la entrega,
- * así que lo lanza ella, firmado por la sesión que delegó la unit. La de riesgo
- * alto espera a su auditor. La entrega ya está guardada: lo que impida lanzar
- * se devuelve como `reason`, y `next` sigue dando el comando.
+ * Que una entrega empiece a juzgarse no lo decide nadie: sin riesgo alto la
+ * juzga la salida de sus comandos y, con él, un auditor que lanza Nilo (VF5,
+ * `auditor`). Quien sabe que ya está lista es la entrega, así que lo lanza ella,
+ * firmado por la sesión que delegó la unit. La entrega ya está guardada: lo que
+ * impida lanzar se devuelve como `reason`, y `next` sigue dando el comando.
  *
  * Dentro del run de un rol en otra CLI no lanza nada: su aislamiento puede no
  * dejar commitear. Lo lanza su supervisor, que corre fuera, al terminar.
  */
-export async function launchDeliveredBlock({ project = ".", unit, delegationId, env = process.env, detach = detachBlockSupervisor } = {}) {
+export async function launchDeliveredBlock({ project = ".", unit, delegationId, env = process.env, detach = detachBlockSupervisor, auditor = launchAuditor } = {}) {
   if (env[ROLE_AGENT_ENV]) return { launched: false, reason: "lo lanza el supervisor de este run al terminar" };
   try {
     const root = await resolveProject(project);
     const block = await blockOf(root, unit);
     if (!block) return { launched: false, reason: `${unit} no está en ningún bloque` };
     const state = await blockAuditState(root, block.ref);
-    if (!state.judgeable.acceptance.length) return { launched: false, block: block.ref, reason: heldReason(state, unit) };
+    const { acceptance, auditor: risky } = state.judgeable;
+    if (!acceptance.length && !risky.length) return { launched: false, block: block.ref, reason: heldReason(state, unit) };
     const { session_id: sessionId } = await readJson(delegationFile(root, delegationId));
-    return await launchReadyUnits({ root, block: block.ref, sessionId, env, detach });
+    const accepted = acceptance.length ? await launchReadyUnits({ root, block: block.ref, sessionId, env, detach })
+      : { launched: false, block: block.ref, reason: heldReason(state, unit) };
+    const audited = risky.length ? await auditor({ root, block: block.ref, sessionId, env }) : null;
+    return { ...accepted, ...(audited ? { auditor: audited } : {}) };
   } catch (error) {
     return { launched: false, reason: error.message };
   }
@@ -141,12 +146,16 @@ function heldReason(state, unit) {
   return entry?.closer === "auditor" && entry.phase === "awaiting" ? "tiene riesgo alto: lo juzga un auditor" : "no espera un juicio";
 }
 
-/** Al cerrarse un run, la aceptación de lo que quedó listo mientras juzgaba y él no juzgó. */
-async function launchFollowing(root, run, { env, detach }) {
+/** Al cerrarse un run, el juicio de lo que quedó listo mientras juzgaba y él no juzgó: su aceptación y, si es de riesgo alto, su auditor. */
+async function launchFollowing(root, run, { env, detach, auditor }) {
   const state = await blockAuditState(root, run.block).catch(() => null);
-  if (!state?.judgeable.acceptance.some((unit) => !(run.units ?? []).includes(unit))) return null;
+  const left = (units) => units?.some((unit) => !(run.units ?? []).includes(unit));
+  if (!left(state?.judgeable.acceptance) && !left(state?.judgeable.auditor)) return null;
   const sessionId = run.requested_by.session_id ?? (await readJson(delegationFile(root, run.requested_by.delegation_id)).catch(() => null))?.session_id;
-  return sessionId ? launchReadyUnits({ root, block: run.block, sessionId, env, detach }) : null;
+  if (!sessionId) return null;
+  const accepted = left(state.judgeable.acceptance) ? await launchReadyUnits({ root, block: run.block, sessionId, env, detach }) : null;
+  const audited = left(state.judgeable.auditor) ? await auditor({ root, block: run.block, sessionId, env }) : null;
+  return accepted || audited ? { ...accepted, ...(audited ? { auditor: audited } : {}) } : null;
 }
 
 /**
@@ -155,7 +164,7 @@ async function launchFollowing(root, run, { env, detach }) {
  * registro; al cerrarse suelta el claim del bloque que siga vivo a su nombre y
  * lanza lo que quedó listo.
  */
-export async function superviseBlockRun({ project = ".", runId, runCommand, beatMs = BLOCK_RUN_HEARTBEAT_MS, turnMs = 1_000, env = process.env, detach = detachBlockSupervisor } = {}) {
+export async function superviseBlockRun({ project = ".", runId, runCommand, beatMs = BLOCK_RUN_HEARTBEAT_MS, turnMs = 1_000, env = process.env, detach = detachBlockSupervisor, auditor = launchAuditor } = {}) {
   const root = await resolveProject(project);
   let current = await readBlockRunRecord(root, runId);
   if (!current) throw new Error(`BLOCK-RUN-UNKNOWN: no hay un run de bloque ${runId} en este proyecto`);
@@ -186,7 +195,7 @@ export async function superviseBlockRun({ project = ".", runId, runCommand, beat
   await write({ ...ending, finished_at: new Date().toISOString() });
   // Cerrado el run, su claim deja de estar protegido: lo que el cierre no soltó (un FAIL de auditoría ya lo soltó; un error, no) se suelta aquí.
   if (current.claim_id) await releaseHolderClaims({ project: root, claimIds: [current.claim_id], via: "block-run-closed" });
-  const following = await launchFollowing(root, current, { env, detach });
+  const following = await launchFollowing(root, current, { env, detach, auditor });
   return { ...summary(current), ...(following ? { following } : {}) };
 }
 

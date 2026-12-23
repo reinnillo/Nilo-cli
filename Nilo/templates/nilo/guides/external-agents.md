@@ -15,6 +15,9 @@ entrega como un subagente, y lo sigues con su `status_command`. Con `subagent`, 
 qué la otra CLI no puede ahora (pausa, sesión caída, sin instalar, aislamiento caído, protección sin contrastar o
 hooks sin confianza).
 
+- **El auditor de riesgo alto lo lanza Nilo (1.7.0).** Al llegar la entrega, lo corre como proceso de la CLI que el
+  propietario eligió para auditar; si es la principal, la tuya, con tu misma cuenta. Respeta `external_runs`, la pausa
+  y `agent_runtime.budget`, también con la sesión atendida. No lo relances: espera su run.
 - **La misma protección que un subagente.** El run del rol tiene el gate de escritura (su reserva, la de otra unit,
   lo que sólo cambia la CLI) y la guarda de Git (en un run de rol, `git add`, `commit`, `push` y lo que muta se
   deniegan: el commit es del bloque) con una sola política para todos los proveedores. En Codex va en su

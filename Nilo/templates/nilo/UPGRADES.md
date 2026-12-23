@@ -9,6 +9,9 @@
 - En `nilo code:block:show`, `closer` está ahora en cada unit y `run` es `runs`; `judgeable` dice qué se puede juzgar
   ya y quién lo juzga.
 - Una unit que escribe los mismos ficheros que una hermana ya entregada espera a que se cierre.
+- **Nilo lanza al auditor de lo de riesgo alto.** En cuanto llega la entrega, sin esperar a la sesión y como proceso
+  de su CLI, con el tope, la pausa y el presupuesto de siempre. Si no puede, `next` lo propone como hasta ahora y dice
+  por qué.
 - **Un pedido pequeño es una orden.** `nilo work:quick` crea la unit de un cambio de hasta 3 ficheros sin riesgo alto y
   devuelve la llamada que la lanza; lo que no es pequeño se rechaza y se planifica con `work:add`.
 - **Lanzar una unit es una orden.** `nilo delegation:add` abre su ciclo de código si falta: `next` y `launch.units` ya no

@@ -1,5 +1,5 @@
 import { EXTERNAL_AGENTS, EXTERNAL_PROVIDERS, observeProvider } from "#agents/external-agents";
-import { describePause, providerPause, readProviderState } from "#agents/external-providers";
+import { describePause, providerPause, readProviderState, roleConfinement } from "#agents/external-providers";
 import { DELEGATE_ROLE_IDS, defaultRoleExecutor } from "#agents/roles";
 import { projectModelProfile } from "#agents/model-profile";
 import { externalConsentVerdict, readHumanGate } from "#work/human-gate";
@@ -114,6 +114,43 @@ export async function roleExecutor(root, { role, principal, initiative = null, n
   return { provider: principal, surface: "subagent", candidates,
     why: candidates.length ? `${role} va al subagente de la sesión principal porque ninguna otra CLI puede ejecutarlo ahora: ${candidates.map((entry) => entry.why).join("; ")}`
       : `${role} va al subagente de la sesión principal: no hay otra CLI` };
+}
+
+/** Las CLIs que pueden correr `role` sin su sesión: las que eligió el propietario o, si corre en la principal, la de ese proveedor. */
+async function detachedProviders(root, { role, principal }) {
+  const { choice } = await executorChoice(root, role);
+  const chosen = providersFor(choice, principal);
+  return chosen.length ? chosen : [principal];
+}
+
+/**
+ * El ejecutor de `role` cuando lo lanza Nilo y no la sesión (VF5, 1.7.0): un
+ * subagente sólo lo arranca su sesión, así que corre como run de rol de la CLI
+ * que el propietario eligió para el rol; si eligió la principal, la del mismo
+ * proveedor, con su cuenta y su modelo. Sin ninguna que pueda, `provider` es
+ * null y `why` dice por qué: no cae a otra que el propietario no eligió.
+ */
+export async function detachedExecutor(root, { role, principal, initiative = null, now = Date.now() }) {
+  const candidates = [];
+  for (const provider of await detachedProviders(root, { role, principal })) {
+    const agent = EXTERNAL_AGENTS[provider];
+    // Quien juzga commitea lo que aprueba, y un sandbox de la CLI protege .git.
+    const boxed = agent?.access.write.sandbox && (await roleConfinement(root)).restricted
+      ? { code: "confinement-restricted", why: `external.confinement restricted deja a ${agent.name} en su sandbox, que no puede commitear el veredicto` } : null;
+    const blocked = !agent ? { code: "unknown", why: `${provider} no tiene una CLI que corra roles` } : boxed ?? await unavailability(root, provider, { initiative, now });
+    if (!blocked || blocked.warning) {
+      return { provider, surface: "external-cli", why: `lo lanza Nilo al llegar la entrega, sin esperar a la sesión, como run de ${agent.name}${blocked?.warning ? `; ${blocked.warning.why}` : ""}`,
+        ...(blocked?.warning ? { warnings: [blocked.warning] } : {}) };
+    }
+    candidates.push({ provider, ...blocked });
+  }
+  return { provider: null, surface: null, candidates, why: candidates.map((entry) => entry.why).join("; ") };
+}
+
+/** Observa las CLIs con que Nilo lanzaría `role`, si su observación caducó y la protección del proyecto deja lanzarlo. */
+export async function observeDetached(root, { role, principal, env = process.env, observe = observeProvider }) {
+  if ((await agentIntegrationStatus(root)).status !== "current") return [];
+  return refreshObservations(root, { providers: await detachedProviders(root, { role, principal }), env, observe });
 }
 
 /**

@@ -31,8 +31,8 @@ la superficie declarada es `claude-code` y la llamada usa el tipo nativo del rol
 - La sesión que abre el hook de SessionStart delega cualquier unit. En Claude Code no copies credenciales: el
   hook completa el `--session-id` de `delegation:add`, y en el subagente su `--agent-id`, `--claim-id` y
   `--delegation-id`.
-- Lo entregado de riesgo alto se delega a un auditor en cuanto llega, sin esperar al bloque (lo demás lo juzga
-  Nilo solo con cada entrega): `nilo delegation:add --session-id ID --block INITIATIVE/B-000 --role auditor ...`. La
+- Lo entregado de riesgo alto lo juzga un auditor que Nilo lanza al llegar, sin esperar al bloque (lo demás lo juzga
+  Nilo solo con cada entrega). Lo delegas tú sólo si `next` lo pide, con el motivo por el que Nilo no pudo: `nilo delegation:add --session-id ID --block INITIATIVE/B-000 --role auditor ...`. La
   delegación cubre las units que se pueden juzgar ya, su `launch_prompt` las reclama (`claim --block`) y trae el brief
   de cada una, y se completa con su veredicto.
 - Las delegaciones se cierran solas: la de una unit cuando llega a `DONE` o su ciclo termina sin arreglo, la del

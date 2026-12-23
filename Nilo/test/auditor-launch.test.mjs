@@ -1,0 +1,163 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { harnessPaths } from "#core/paths";
+import { writeJsonAtomic } from "#core/json";
+import { declareSubagentCapability, startAgentSession } from "#agents/agents";
+import { listDelegations } from "#agents/delegation-store";
+import { providerStatePath } from "#agents/external-providers";
+import { startRoleRun, superviseExternalRun } from "#agents/external-agents";
+import { readExternalRun, writeExternalRun } from "#agents/external-runs";
+import { syncAgentIntegration } from "#agents/hooks";
+import { detachedExecutor } from "#agents/role-executor";
+import { launchAuditor } from "#execution/auditor-launch";
+import { auditBlock } from "#execution/block-audit";
+import { launchDeliveredBlock, superviseBlockRun } from "#execution/block-run";
+import { newBlockRunId, writeBlockRun } from "#work/block-runs";
+import { blockOf } from "#work/blocks";
+import { claimBlock } from "#work/claims";
+import { recordUsage } from "#runtime/usage-ledger";
+import { nextAction } from "#work/next";
+import { getWorkItem } from "#work/work-items";
+import { ACTORS, PASS_CHECK, UNIT, delegar, ejecuta, entregar, gitIn, proyecto } from "./support/code-cycle.mjs";
+import { fakeClis } from "./support/fake-cli.mjs";
+
+/**
+ * El auditor de lo de riesgo alto lo lanza Nilo (VF5, 1.7.0): a un subagente sólo
+ * lo arranca su sesión, y con ella ocupada o cerrada la entrega esperaba horas.
+ * Corre como run de una CLI, firmado por la sesión que delegó la unit.
+ */
+
+const CERRADA = "sesion-cerrada";
+
+/** Una entrega de riesgo alto cuya sesión ya no está: nunca declaró que pueda crear subagentes. */
+async function entregada(t, { config = null } = {}) {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-auditor-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "riesgo", { risk: "high" });
+  if (config) await configurar(root, config);
+  await syncAgentIntegration({ project: root, apply: true });
+  await writeJsonAtomic(providerStatePath(root, "claude"), { provider: "claude", account: "default", pause: null, installed: true, version: "9.9.9",
+    logged_in: true, confinement: { read: "enforced", write: "instructed" }, observed_at: new Date().toISOString() });
+  await startAgentSession({ project: root, provider: "claude", sessionId: CERRADA });
+  await entregar(root);
+  const delegationId = await delegar(root, ACTORS.developer, "developer");
+  const path = join(harnessPaths(root).agents, "delegations", `${delegationId}.json`);
+  await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, "utf8")), session_id: CERRADA }));
+  const { env } = await fakeClis(parent, ["claude"]);
+  const startRun = (where, delegation, options) => startRoleRun(where, delegation, { ...options, supervise: async () => {} });
+  const auditor = (options) => launchAuditor({ ...options, startRun });
+  return { root, env, auditor, block: (await blockOf(root, UNIT)).ref,
+    lanzar: () => launchDeliveredBlock({ project: root, unit: UNIT, delegationId, env, detach: async () => {}, auditor }) };
+}
+
+async function configurar(root, change) {
+  const path = join(root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(path, "utf8"));
+  await writeFile(path, `${JSON.stringify({ ...config, ...change, agent_runtime: { ...config.agent_runtime, ...change.agent_runtime } }, null, 2)}\n`, "utf8");
+}
+
+/** Lo que `next` propone a una sesión abierta que sí puede delegar. */
+async function siguiente(root) {
+  await startAgentSession({ project: root, provider: "claude", sessionId: "sesion-abierta" });
+  await declareSubagentCapability({ project: root, sessionId: "sesion-abierta", state: "reported_available", runtime: "claude-code", evidence: ["Superficie simulada en la prueba"] });
+  return (await nextAction({ project: root, sessionId: "sesion-abierta" })).next;
+}
+
+const auditores = async (root) => (await listDelegations(root)).filter((entry) => entry.to_role === "auditor");
+
+test("VF5: con la sesión cerrada, una entrega de riesgo alto llega a su veredicto", async (t) => {
+  const { root, block, lanzar } = await entregada(t);
+  const { launched, auditor } = await lanzar();
+  assert.equal(launched, false, "la aceptación no cierra lo de riesgo alto");
+  assert.equal(auditor.launched, true, auditor.reason);
+  const [delegation] = await auditores(root);
+  assert.deepEqual([delegation.session_id, delegation.status, delegation.executor.surface, delegation.work_item_ids], [CERRADA, "DISPATCHED", "external-cli", [UNIT]]);
+  const run = await readExternalRun(root, auditor.run_id);
+  assert.deepEqual([run.provider, run.role_run.role, run.task], ["claude", "auditor", delegation.launch_prompt]);
+  // Mientras vive, nadie propone otro.
+  const { next } = await nextAction({ project: root });
+  assert.equal(next.command, `nilo external:status --run ${run.run_id} --wait`);
+  assert.doesNotMatch(JSON.stringify(next), /delegation:add/);
+  // Lo que hace el auditor en su proceso.
+  const claim = await claimBlock({ project: root, block, owner: delegation.agent_id, role: "auditor", ttlSeconds: 900 });
+  const verdict = await auditBlock({ project: root, block, agentId: delegation.agent_id, claimId: claim.claim_id, delegationId: delegation.delegation_id,
+    checkResults: [{ unit: UNIT, ...PASS_CHECK }], runCommand: ejecuta() });
+  assert.equal(verdict.verdict, "PASS");
+  assert.equal((await getWorkItem(root, UNIT)).item.status, "DONE");
+  assert.match(gitIn(root, ["log", "--format=%B", "-1"]), new RegExp(UNIT));
+  assert.equal((await auditores(root))[0].status, "COMPLETED");
+});
+
+test("VF5: dos entregas a la vez no lanzan dos auditores para la misma unit, ni otra después", async (t) => {
+  const { root, lanzar } = await entregada(t);
+  const results = await Promise.all([lanzar(), lanzar()]);
+  assert.equal(results.filter((entry) => entry.auditor?.launched).length, 1);
+  assert.equal((await lanzar()).auditor, undefined);
+  assert.equal((await auditores(root)).length, 1);
+});
+
+test("VF5: con el tope lleno, sin presupuesto o con la cuenta en pausa no se lanza, y next lo propone con el motivo", async (t) => {
+  const vivo = { schema_version: "1.0.0", run_id: "ext-vivo-abcdef", provider: "claude", account: "default", initiative_id: "otra", access: "read", status: "RUNNING" };
+  const casos = [
+    [{ agent_runtime: { limits: { claude: { external_runs: 1 } } } }, /runs de claude vivos y el límite es 1/, async (root) => {
+      const now = new Date().toISOString();
+      await writeExternalRun(root, { ...vivo, started_at: now, heartbeat_at: now });
+    }],
+    // El presupuesto cuenta aunque la sesión sea atendida: a este auditor nadie lo pidió.
+    [{ agent_runtime: { budget: { claude: { tokens_per_window: 1000 } } } }, /presupuesto|tokens/, async (root) => recordUsage(root, { source: "external-run", provider: "claude", account: "default",
+      run_id: "ext-gasto-abcdef", tokens: { input: 5000 }, ending: "COMPLETED", started_at: new Date().toISOString() })],
+    [null, /en pausa/, async (root) => writeJsonAtomic(providerStatePath(root, "claude"), { provider: "claude", account: "default", installed: true, version: "9.9.9", logged_in: true,
+      confinement: { read: "enforced", write: "instructed" }, observed_at: new Date().toISOString(),
+      pause: { reason: "EXHAUSTED", since: new Date().toISOString(), until: new Date(Date.now() + 3_600_000).toISOString() } })],
+  ];
+  for (const [config, motivo, preparar] of casos) {
+    const { root, lanzar } = await entregada(t, { config });
+    await preparar(root);
+    const { auditor } = await lanzar();
+    assert.equal(auditor.launched, false);
+    assert.match(auditor.reason, motivo);
+    assert.deepEqual(await auditores(root), [], "un rechazo no deja una delegación");
+    // La sesión que sí puede delegar lo hace como siempre, y sabe por qué Nilo no.
+    const next = await siguiente(root);
+    assert.match(next.command, /delegation:add .*--role auditor/);
+    assert.match(next.why, /Nilo no lo lanza solo/);
+    assert.match(next.why, motivo);
+  }
+});
+
+test("VF5: un auditor cuyo run termina sin veredicto no se espera: next lo vuelve a encargar", async (t) => {
+  const { root, env, lanzar } = await entregada(t);
+  const { auditor } = await lanzar();
+  const run = await superviseExternalRun({ project: root, runId: auditor.run_id, env });
+  assert.equal(run.status, "COMPLETED");
+  assert.equal((await lanzar()).auditor, undefined, "una entrega no reintenta sola un auditor caído");
+  const next = await siguiente(root);
+  assert.match(next.command, new RegExp(`delegation:add .*--role auditor --agent-id ${auditor.agent_id}`));
+  assert.match(next.why, new RegExp(`${auditor.run_id}.* terminó COMPLETED sin veredicto`));
+});
+
+test("VF5: al cerrarse un run del bloque se lanza el auditor de lo que quedó listo mientras juzgaba", async (t) => {
+  const { root, block, auditor } = await entregada(t);
+  const runId = newBlockRunId();
+  const at = new Date().toISOString();
+  await writeBlockRun(root, { schema_version: "1.0.0", run_id: runId, kind: "accept", block, units: ["UNIT-HERMANA"], status: "RUNNING", started_at: at, heartbeat_at: at,
+    requested_by: { session_id: CERRADA }, claim_id: null });
+  const closed = await superviseBlockRun({ project: root, runId, runCommand: ejecuta(), env: {}, detach: async () => {}, auditor });
+  assert.equal(closed.following?.auditor?.launched, true, JSON.stringify(closed));
+  assert.equal((await auditores(root)).length, 1);
+});
+
+test("VF5: corre en la CLI que eligió el propietario, sin caer a otra, y no en un sandbox que no deja commitear", async (t) => {
+  const { root } = await entregada(t);
+  const quien = (principal) => detachedExecutor(root, { role: "auditor", principal });
+  assert.equal((await quien("claude")).provider, "claude", "la principal, como proceso");
+  const codex = await quien("codex");
+  assert.equal(codex.provider, null, "no cae a Claude: el propietario no lo eligió para auditar");
+  assert.match(codex.why, /Codex/);
+  await configurar(root, { external: { confinement: "restricted" } });
+  assert.match((await quien("codex")).why, /no puede commitear/);
+  assert.equal((await quien("claude")).provider, "claude", "Claude no corre en un sandbox");
+});
