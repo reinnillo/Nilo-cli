@@ -1,7 +1,33 @@
 {
   "name": "nilo-cli",
   "version": "1.7.1",
-  "description": "Coordina agentes de IA, comprueba sus entregas y sigue el trabajo desde una vista local.",
+  "description": "Runs Claude Code and Codex agents as a team: plans your requests, splits the work, checks every delivery and shows progress in a local view.",
+  "keywords": [
+    "claude-code",
+    "claude",
+    "codex",
+    "codex-cli",
+    "ai-agents",
+    "coding-agents",
+    "multi-agent",
+    "agent-orchestration",
+    "agentic-coding",
+    "ai-coding",
+    "code-review",
+    "project-memory",
+    "task-management",
+    "developer-tools",
+    "cli"
+  ],
+  "homepage": "https://github.com/reinnillo/Nilo-cli#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/reinnillo/Nilo-cli.git",
+    "directory": "Nilo"
+  },
+  "bugs": {
+    "url": "https://github.com/reinnillo/Nilo-cli/issues"
+  },
   "type": "module",
   "imports": {
     "#*": "./src/*.mjs"

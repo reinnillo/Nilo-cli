@@ -87,3 +87,13 @@ test("la portada identifica las bibliotecas de terceros que viajan dentro del pa
     assert.match(readme, /assets\/view\/vendor\/LICENSES\.md/, file);
   }
 });
+
+// PD2 (1.7.2): npm busca por estos campos y enlaza al código con ellos.
+test("la ficha de npm dice qué es, cómo buscarlo y dónde está su código", () => {
+  assert.match(packageJson.description, /Claude Code and Codex/);
+  for (const word of ["claude-code", "codex", "ai-agents", "agent-orchestration"]) assert.ok(packageJson.keywords.includes(word), word);
+  assert.equal(new Set(packageJson.keywords).size, packageJson.keywords.length);
+  assert.deepEqual(packageJson.repository, { type: "git", url: "git+https://github.com/reinnillo/Nilo-cli.git", directory: "Nilo" });
+  assert.match(packageJson.homepage, /^https:\/\/github\.com\/reinnillo\/Nilo-cli/);
+  assert.equal(packageJson.bugs.url, "https://github.com/reinnillo/Nilo-cli/issues");
+});
