@@ -33,8 +33,11 @@ import { sharesAcceptance } from "#work/plan-lint";
  * que retiene el orden de las fases (`phaseGate`) y `outside` las que escriben
  * fuera de su repo (`id → problema`, G1 11.0.0), que esperan al planner, y `external`
  * las que esperan lo que necesitan de otro proveedor (`externalNeedStep`, W2 21.3.0).
+ * `beside` son las units (`{ unit, item, write_set }`) que `next` ya propone o que
+ * están delegadas sin claim todavía, de cualquier initiative (VF6, 1.7.0): cuentan
+ * como ya elegidas.
  */
-export async function launchBatch(root, { initiative, items, order, initiativeOf, claims = [], holds = new Map(), planHeld = new Set(), phases, outside = new Map(), external = new Map(), reservations: known = null }) {
+export async function launchBatch(root, { initiative, items, order, initiativeOf, claims = [], holds = new Map(), planHeld = new Set(), phases, outside = new Map(), external = new Map(), reservations: known = null, beside = [] }) {
   if (!initiative) return null;
   const rank = (item) => order.get(item.id) ?? Infinity;
   const own = items.filter((item) => initiativeOf.get(item.id) === initiative && isOpenStatus(item.status) && order.has(item.id))
@@ -54,7 +57,8 @@ export async function launchBatch(root, { initiative, items, order, initiativeOf
   const inFlight = items.filter((item) => claimed.has(item.id) && isOpenStatus(item.status));
   const units = [];
   const waiting = [];
-  for (const item of own.filter((entry) => !phases.has(entry.id) && entry.status === "READY" && !claimed.has(entry.id))) {
+  const proposed = new Set(beside.map((entry) => entry.unit));
+  for (const item of own.filter((entry) => !phases.has(entry.id) && entry.status === "READY" && !claimed.has(entry.id) && !proposed.has(entry.id))) {
     const run = item.kind === "code" ? await readUnitCodeRun(root, item.id).catch(() => null) : null;
     // Una unit de código con su run en otro estado va por su propio camino (debugger, decisión, enmienda).
     if (run && run.state !== "DEVELOPING") continue;
@@ -69,9 +73,10 @@ export async function launchBatch(root, { initiative, items, order, initiativeOf
     const writeSet = item.write_set ?? [];
     const reserved = await retainingReservation(root, item, writeSet, { reservations, siblings });
     if (reserved) { waiting.push({ unit: item.id, reason: "reservation", with: reserved.unit_id }); continue; }
-    const sibling = units.find((entry) => reservationOverlaps({ patterns: entry.write_set }, writeSet));
+    const chosen = [...beside, ...units];
+    const sibling = chosen.find((entry) => reservationOverlaps({ patterns: entry.write_set }, writeSet));
     if (sibling) { waiting.push({ unit: item.id, reason: "reservation", with: sibling.unit }); continue; }
-    const sharing = units.find((entry) => sharesAcceptance(entry.item, item)) ?? inFlight.find((other) => sharesAcceptance(other, item));
+    const sharing = chosen.find((entry) => sharesAcceptance(entry.item, item)) ?? inFlight.find((other) => sharesAcceptance(other, item));
     if (sharing) { waiting.push({ unit: item.id, reason: "acceptance-overlap", with: sharing.unit ?? sharing.id }); continue; }
     units.push({ unit: item.id, item, role: item.assigned_role ?? null, block: placements.get(item.id).block, write_set: writeSet,
       ...(item.kind === "code" && !run ? { opens: true } : {}) });

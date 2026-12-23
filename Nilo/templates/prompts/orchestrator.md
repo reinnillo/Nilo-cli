@@ -24,6 +24,7 @@
   subagentes reales y `delegation:add` (guía `delegation-launch`; el objetivo dice qué lograr, no cómo), sólo si
   la herramienta y las instrucciones superiores lo permiten. Si no puedes delegar,
   informa `DELEGATION-BLOCKED`; no simules independencia ni solicites eludir restricciones del host.
+- Lo que `next` traiga en `parallel` lánzalo a la vez, cada unit con su `command`.
 - Lo que una unit necesita de otro proveedor lo declara al planificarla (`needs_external`); `next` propone el run y
   cómo seguirlo (guía `external-agents`).
 - Al propietario le informas en pocas líneas y en lenguaje del proyecto qué unit, a quién delegaste y el

@@ -735,11 +735,10 @@ async function cappedDelegation(root, step, item, sessions, capacity, initiative
  * `agent_runtime.limits.unattended_batch` units nuevas (CO1, 1.5.0): el resto
  * espera con motivo `capacity`, en orden del árbol.
  */
-async function launchPayload(root, { agents, capacity, unattended = false, ...context }) {
+async function launchPayload(root, { agents, capacity, unattended = false, reserved = { subagents: 0, heavy: 0, external: 0 }, ...context }) {
   const batch = await launchBatch(root, context);
   if (!batch || (!batch.units.length && !batch.waiting.length)) return null;
   const waiting = [...batch.waiting];
-  const reserved = { subagents: 0, heavy: 0, external: 0 };
   const batchLimit = unattended ? (await capacity()).unattended_batch : 0;
   let launched = 0;
   const units = [];
@@ -757,13 +756,62 @@ async function launchPayload(root, { agents, capacity, unattended = false, ...co
         detail: verdict.why, ...(verdict.until ? { until: verdict.until } : {}) });
       continue;
     }
-    if (verdict?.kind === "external-run") reserved.external += 1;
-    else if (verdict) { reserved.subagents += 1; if (verdict.heavy) reserved.heavy += 1; }
+    reserve(reserved, verdict);
     if (!step.actor) launched += 1;
     units.push({ ...entry, command: step.command, ...(step.actor ? { actor: step.actor } : {}), ...(step.delegation ? { delegation: step.delegation } : {}) });
   }
   return { initiative: batch.initiative, phase: batch.phase, units, ...(waiting.length ? { waiting } : {}) };
 }
+
+/** Descuenta de cada tope lo que un agente admitido ya va a ocupar. */
+function reserve(reserved, verdict) {
+  if (verdict?.kind === "external-run") reserved.external += 1;
+  else if (verdict) { reserved.subagents += 1; if (verdict.heavy) reserved.heavy += 1; }
+}
+
+/**
+ * Lo que puede ir a la vez de otras initiatives (VF6, 1.7.0).
+ *
+ * El lote es de una initiative, así que con su última unit en marcha la sesión
+ * esperaba aunque hubiera otra lista que no se pisaba con ella. Aquí van las de
+ * las demás que la sesión puede trabajar (`candidates`: sin pausar, sin otra
+ * sesión y dentro de lo que se le fijó), con las comprobaciones del lote —las
+ * reservas, la escritura y la aceptación, también contra lo que `next` ya
+ * propone— y hasta llenar la admisión, que no sube. Es una oferta: ni es el paso
+ * ni hace seguir el turno.
+ */
+async function parallelPayload(root, { candidates, chosen, launch, agents, capacity, unattended, items, initiativeOf, ...context }) {
+  // Primero lo de su initiative: mientras quede algo que lanzar, no se ofrece lo de otra.
+  if ((launch?.units ?? []).some((entry) => !entry.actor)) return null;
+  const current = launch?.initiative ?? context.initiative;
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const taken = (id) => ({ unit: id, item: byId.get(id), write_set: byId.get(id)?.write_set ?? [] });
+  const beside = (launch?.units ?? []).map((entry) => taken(entry.unit));
+  const reserved = { subagents: 0, heavy: 0, external: 0 };
+  if (chosen?.step?.delegation) {
+    if (!beside.some((entry) => entry.unit === chosen.item.id)) beside.push(taken(chosen.item.id));
+    reserve(reserved, await intentAdmission(root, chosen.step.delegation, agents.sessions, capacity));
+  }
+  // El tope de lanzamientos de una desatendida (CO1, 1.5.0) cuenta también el paso que ya se propone.
+  const limit = unattended ? ((await capacity()).unattended_batch || Infinity) - (chosen?.step?.delegation ? 1 : 0) : Infinity;
+  if (limit <= 0) return null;
+  const units = [];
+  for (const initiative of new Set(candidates.map((item) => initiativeOf.get(item.id)))) {
+    if (!initiative || initiative === current) continue;
+    const batch = await launchPayload(root, { ...context, initiative, items, initiativeOf, agents, capacity, unattended: false, reserved, beside });
+    for (const { delegation, ...entry } of batch?.units ?? []) {
+      beside.push(taken(entry.unit));
+      // La que ya tiene a quien la trabaje no se ofrece; la que no se puede delegar desde esta sesión, tampoco.
+      if (!delegation || units.length >= limit) continue;
+      units.push({ initiative, ...entry, executor: delegation.executor?.surface });
+    }
+    if (units.length >= limit || (batch?.waiting ?? []).some((entry) => ADMISSION_WAITS.has(entry.reason))) break;
+  }
+  return units.length ? { units, why: "listas en otras initiatives y sin escritura ni aceptación en común con lo que está en marcha: puedes lanzarlas a la vez, cada una con su command; no son tu paso ni alargan el turno" } : null;
+}
+
+/** Los motivos de espera del lote que dicen que no cabe otro agente. */
+const ADMISSION_WAITS = new Set(["budget", "admission", "opus-cap", "capacity"]);
 
 /**
  * Sustituye los marcadores por lo que el estado ya sabe: el claim vivo cuando
@@ -1308,6 +1356,9 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   const planGate = await planAuditGate(root, open, initiativeOf);
   const planHeld = new Set(startable.filter((item) => planGate.has(initiativeOf.get(item.id)) && item.status === "READY"
     && !claims.some((claim) => claim.work_item_id === item.id)).map((item) => item.id));
+  // Lo listo que la sesión puede trabajar, antes de ceñirse a una initiative: de ahí sale lo que puede ir a la vez (VF6, 1.7.0).
+  const ready = startable.filter((item) => item.status === "READY" && !holds.has(item.id) && !planHeld.has(item.id)
+    && !claims.some((claim) => claim.work_item_id === item.id));
   if (scope) {
     // La primera de la lista con algo ejecutable (WK1, 1.5.0): una unit que puede empezar y que el gate no retiene.
     // Mirar las abiertas no basta: las de una fase posterior o que esperan dependencias no pueden empezar, y la
@@ -1403,6 +1454,11 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   const focusGated = gated.find((initiative) => initiative === focus?.initiative_id);
   const auditing = focusGated && (!chosen || !inFocus(chosen.item)) ? focusGated : !chosen ? gated[0] ?? null : null;
   if (auditing) chosen = null;
+
+  // Sólo a la sesión que coordina, y no a la que se ligó a una initiative: no podría delegar lo de otra.
+  const parallel = chosen && head && !focus && !agentId && !exploring && orchestrator ? await parallelPayload(root, { candidates: ready, chosen, launch,
+    initiative: initiativeOf.get(head.id), items, order, initiativeOf, claims, holds, planHeld, phases, outside: outsideWrites, external, agents, capacity,
+    reservations: await reservations(), unattended }) : null;
 
   checkpoint("elección");
   let active = null;
@@ -1544,6 +1600,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     ...(memoryMaintenance ? { memory_maintenance: (({ step: _step, ...proposal }) => proposal)(memoryMaintenance) } : {}),
     ...(notesMaintenance ? { notes_maintenance: (({ step: _step, ...proposal }) => proposal)(notesMaintenance) } : {}),
     ...(launch ? { launch } : {}),
+    ...(parallel ? { parallel } : {}),
     ...await openViewUrl(root),
     session: contextVerdict(context),
     ...await write() };

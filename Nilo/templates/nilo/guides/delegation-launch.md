@@ -21,6 +21,9 @@ la superficie declarada es `claude-code` y la llamada usa el tipo nativo del rol
 - La admisión es una (`agent_runtime.limits`): como mucho 4 subagentes pesados por proveedor y 2 runs externos;
   llena, `delegation:add` responde `DELEGATION-OPUS-CAP` o `DELEGATION-ADMISSION` con el motivo y `next` te deja
   esperar; sigue con lo que no espera a eso.
+- Con lo de tu initiative ya en marcha, `next` trae `parallel`: units listas de otras initiatives de tu sesión que no
+  comparten ficheros ni aceptación con lo que corre. Lánzalas a la vez, cada una con su `command`; si no trae la
+  sección, no hay nada compatible o no cabe otro agente. No es tu paso: no alargues el turno por ellas.
 - `launch_prompt` es la instrucción del subagente, sin añadirle tu contexto. Empieza con
   `Eres el <rol> de la unit`, que le dice que no es el orchestrator, y nombra su prompt, el claim que toma él con
   su `agent_id`, la identidad con la que registra, su `brief_command` (`nilo brief --role ROL --id UNIT`) y el

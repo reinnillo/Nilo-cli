@@ -355,6 +355,12 @@ curso, no una unit:
   cierra (un auditor o la aceptación con la sesión);
 - `launch`: el lote lanzable, cada unit con su comando de delegación, y lo que
   espera con su motivo;
+- `parallel` (VF6, 1.7.0): sin nada más que lanzar en la initiative de la sesión,
+  las units listas de las otras que puede trabajar (sin pausar, sin otra sesión y
+  dentro de lo que se le fijó) que no comparten escritura ni aceptación con lo
+  que está en marcha, hasta llenar la admisión (`parallelPayload`, con las
+  comprobaciones de `launchBatch`). Es una oferta: no es el paso ni alarga el
+  turno;
 - `unowned`: rutas sin commitear fuera de toda reserva viva, de la última medida
   (`measured_at`): la toma el cierre del turno y `nilo next --detail unowned`, no
   cada decisión;

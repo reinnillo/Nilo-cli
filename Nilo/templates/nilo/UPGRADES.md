@@ -12,6 +12,8 @@
 - **Nilo lanza al auditor de lo de riesgo alto.** En cuanto llega la entrega, sin esperar a la sesión y como proceso
   de su CLI, con el tope, la pausa y el presupuesto de siempre. Si no puede, `next` lo propone como hasta ahora y dice
   por qué.
+- **`next` ofrece lo que puede ir a la vez.** `parallel` trae las units listas de las otras initiatives de tu sesión que
+  no se pisan con lo que está en marcha. Los topes no cambian.
 - **Un pedido pequeño es una orden.** `nilo work:quick` crea la unit de un cambio de hasta 3 ficheros sin riesgo alto y
   devuelve la llamada que la lanza; lo que no es pequeño se rechaza y se planifica con `work:add`.
 - **Lanzar una unit es una orden.** `nilo delegation:add` abre su ciclo de código si falta: `next` y `launch.units` ya no
