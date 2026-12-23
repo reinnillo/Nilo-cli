@@ -43,9 +43,11 @@ function ignored(root) {
 
 /**
  * Llama a `onChange(paths)` tras cada ráfaga de cambios del estado. Devuelve la
- * función que deja de observar. Un error del observador se entrega a `onError`.
+ * función que deja de observar. Un error del observador se entrega a `onError`,
+ * salvo que algo desaparezca mientras lo mira (en Linux, una carpeta de bloqueo
+ * que otro proceso ya soltó): eso es un cambio más, y sigue observando.
  */
-export function watchState(root, { onChange, onError = () => {}, debounceMs = 250 }) {
+export function watchState(root, { onChange, onError = () => {}, debounceMs = 250, observe = watch }) {
   const skip = ignored(root);
   const pending = new Set();
   let timer = null;
@@ -55,9 +57,9 @@ export function watchState(root, { onChange, onError = () => {}, debounceMs = 25
     clearTimeout(timer);
     timer = setTimeout(() => { const paths = [...pending]; pending.clear(); onChange(paths); }, debounceMs);
   };
-  const state = watch(join(root, ".Nilo"), { recursive: true }, (_, name) => { if (name) queue(join(root, ".Nilo", name.toString())); });
-  const report = watch(root, (_, name) => { if (name?.toString() === REPORT_FILE) queue(join(root, REPORT_FILE)); });
-  for (const watcher of [state, report]) watcher.on("error", onError);
+  const state = observe(join(root, ".Nilo"), { recursive: true }, (_, name) => { if (name) queue(join(root, ".Nilo", name.toString())); });
+  const report = observe(root, (_, name) => { if (name?.toString() === REPORT_FILE) queue(join(root, REPORT_FILE)); });
+  for (const watcher of [state, report]) watcher.on("error", (error) => (error?.code === "ENOENT" ? queue(error.path ?? join(root, ".Nilo")) : onError(error)));
   return () => { clearTimeout(timer); state.close(); report.close(); };
 }
 

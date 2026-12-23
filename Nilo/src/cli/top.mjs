@@ -233,7 +233,7 @@ const ENTER = "\x1b[?1049h\x1b[?25l\x1b[?7l";
 const LEAVE = "\x1b[?7h\x1b[?25h\x1b[?1049l";
 
 /** `nilo top`: hasta que el propietario sale. Pase lo que pase, la terminal queda como estaba. */
-export function runTop(root, { ui, input = process.stdin, output = process.stdout, env = process.env, host = process, tickMs = TICK_MS } = {}) {
+export function runTop(root, { ui, input = process.stdin, output = process.stdout, env = process.env, host = process, tickMs = TICK_MS, observe } = {}) {
   return new Promise((resolve, reject) => {
     let model = null; let state = INITIAL; let painted = null; let closed = false; let ticks = 0;
     let saving = false;
@@ -299,7 +299,9 @@ export function runTop(root, { ui, input = process.stdin, output = process.stdou
       input.setEncoding?.("utf8");
       input.on("data", onData); input.once("end", onEnd); input.resume?.();
       output.on("resize", onResize);
-      stopWatching = watchState(root, { onChange: () => { read().catch(finish); }, onError: finish, debounceMs: DEBOUNCE_MS });
+      stopWatching = watchState(root, { onChange: () => { read().catch(finish); }, debounceMs: DEBOUNCE_MS, ...(observe ? { observe } : {}),
+        // Sin observador se sigue releyendo cada minuto: se dice, y no se cierra la pantalla por eso.
+        onError: (error) => { state = { ...state, notice: { ok: false, text: `No me entero de los cambios al momento, sólo cada minuto: ${error.message}` } }; paint(); } });
       timer = setInterval(guarded(() => { ticks += 1; if (ticks % REREAD_TICKS === 0) read().catch(finish); else paint(); }), tickMs);
       read().catch(finish);
     } catch (error) { finish(error); }

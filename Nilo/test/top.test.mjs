@@ -105,7 +105,8 @@ test("en vivo: una pregunta nueva aparece en menos de un segundo, contestarla de
   const { root, env } = await fixture(t);
   const fake = fakeTerminal();
   const running = runTop(root, { ui: ui(), env, ...fake, tickMs: 60_000 });
-  await until(() => /Ninguna pregunta espera/.test(fake.screen()));
+  // El plan llega detrás de lo demás: hasta entonces la pantalla no está quieta.
+  await until(() => /Ninguna pregunta espera/.test(fake.screen()) && /Lo siguiente/.test(fake.screen()));
   assert.equal(fake.input.raw, true);
   // Sin cambios no se escribe nada.
   const quiet = fake.output.written.length;
@@ -151,6 +152,14 @@ test("la terminal queda como estaba también con Ctrl+C, con una señal, si se c
     assert.equal(fake.output.written.filter((text) => text.includes("\x1b[?1049l")).length, 1, name);
     assert.ok(fake.output.written.at(-1).endsWith("\x1b[?1049l"), name);
   }));
+  // Un fallo del observador se dice y no cierra la pantalla.
+  const watched = fakeTerminal(); const watchers = [];
+  const observe = () => { const watcher = Object.assign(new EventEmitter(), { close() {} }); watchers.push(watcher); return watcher; };
+  const open = runTop(root, { ui: ui(), env, ...watched, tickMs: 60_000, observe });
+  await until(() => /Lo siguiente/.test(watched.screen()));
+  watchers[0].emit("error", Object.assign(new Error("ENOSPC: sin vigilantes"), { code: "ENOSPC" }));
+  await until(() => /No me entero de los cambios al momento/.test(watched.screen()));
+  watched.input.emit("data", "q"); await open;
   // Un proyecto que no se puede leer dice por qué, en la terminal de siempre.
   const fake = fakeTerminal();
   await assert.rejects(runTop(join(root, "no-esta"), { ui: ui(), env, ...fake }));

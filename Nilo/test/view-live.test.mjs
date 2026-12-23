@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { harnessPaths } from "#core/paths";
 import { recordUsage } from "#runtime/usage-ledger";
 import { startViewServer } from "#view/server";
+import { watchState } from "#view/live";
 import { withClosedSibling } from "./support/planning.mjs";
 import { UNIT, auditar, entregar, proyecto } from "./support/code-cycle.mjs";
 
@@ -41,6 +42,19 @@ function subscribe(url) {
     request.on("error", reject);
   });
 }
+
+test("lo que desaparece mientras se observa es un cambio, no un error, y un bloqueo ni eso", async () => {
+  const watchers = []; const changes = []; const errors = [];
+  const observe = () => { const watcher = { on: (_, listener) => { watcher.fail = listener; }, close() {} }; watchers.push(watcher); return watcher; };
+  const root = join(tmpdir(), "nilo-observado");
+  const stop = watchState(root, { onChange: (paths) => changes.push(...paths), onError: (error) => errors.push(error.code), debounceMs: 5, observe });
+  const gone = (...path) => Object.assign(new Error("ENOENT: scandir"), { code: "ENOENT", path: join(root, ".Nilo", ...path) });
+  watchers[0].fail(gone("runtime", "locks", "control.lock"));
+  watchers[0].fail(gone("work", "queue", "vieja"));
+  watchers[0].fail(Object.assign(new Error("sin permiso"), { code: "EACCES" }));
+  await settle(40); stop();
+  assert.deepEqual([changes, errors], [[join(root, ".Nilo", "work", "queue", "vieja")], ["EACCES"]]);
+});
 
 test("el contexto de sesión no avisa; entregar una unit avisa de work y de la actividad, una vez por ráfaga", async (t) => {
   // Se limpia de lo último abierto a lo primero: en Windows un directorio observado no se borra.
