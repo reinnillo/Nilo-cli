@@ -67,6 +67,9 @@ If you live in the terminal, `nilo top` shows it live there, also over SSH: who 
 each account's limit is used, and the questions waiting for you, which you can answer right there. `nilo` alone gives a
 summary of the project, and `nilo help`, the commands you will use; `nilo help COMMAND` explains one.
 
+To complete commands, options and the names of your accounts, profiles and initiatives with Tab, `nilo completion` tells
+you the line to add once to your bash, zsh, fish or PowerShell profile.
+
 ## Updating
 
 `nilo update` tells you whether there is a new version and `nilo update --apply` installs it. Then run

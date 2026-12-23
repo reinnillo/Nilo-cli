@@ -66,6 +66,9 @@ Si vives en la terminal, `nilo top` te lo enseña en vivo ahí mismo, también p
 has gastado del límite de cada cuenta y las preguntas que te esperan, que puedes contestar sin salir. `nilo` a solas da un
 resumen del proyecto, y `nilo help`, las órdenes que vas a usar; `nilo help ORDEN` explica una.
 
+Para completar con el tabulador las órdenes, sus opciones y los nombres de tus cuentas, perfiles e initiatives,
+`nilo completion` te dice la línea que hay que poner una vez en el perfil de bash, zsh, fish o PowerShell.
+
 ## Ya usas Nilo
 
 `nilo update` te dice si hay una versión nueva y `nilo update --apply` la instala. Después, en cada proyecto,

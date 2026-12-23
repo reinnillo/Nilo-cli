@@ -34,6 +34,7 @@ const SETUP = Object.freeze({
   doctor: "Comprobar que todo está bien, y qué hacer si no",
   update: "Buscar e instalar una versión nueva",
   upgrade: "Poner el proyecto al día con la versión instalada",
+  completion: "Que el tabulador complete los comandos y tus nombres",
   uninstall: "Quitar Nilo de un proyecto",
 });
 
@@ -72,6 +73,11 @@ function sections() {
 }
 
 const summary = (entry) => entry.lines.slice(1).map((line) => line.trim()).find((line) => !/^[[(]?--/.test(line)) ?? "";
+/** Qué hace un comando, en una línea; con `featured`, sólo si es de los de la ayuda corta. */
+export function commandSummary(name, { featured = false } = {}) {
+  return DAILY[name] ?? SETUP[name] ?? (featured ? "" : summary(sections().find((entry) => entry.name === name && summary(entry)) ?? { lines: [] }));
+}
+
 const table = (rows) => rows.map(([name, text]) => `  ${name.padEnd(17)}  ${text}`);
 
 /** `nilo help`: una pantalla. */
@@ -83,10 +89,9 @@ export function shortHelp() {
 
 /** Los comandos de un grupo o de una familia (`profile`, `code:run`), cada uno con el principio de lo que hace. */
 function listing(title, commands) {
-  const entries = sections();
   const width = Math.max(...commands.map((name) => name.length));
   return [title, "", ...commands.map((name) => {
-    const text = DAILY[name] ?? SETUP[name] ?? summary(entries.find((entry) => entry.name === name && summary(entry)) ?? { lines: [] });
+    const text = commandSummary(name);
     const room = 78 - width - 4;
     return `  ${name.padEnd(width)}  ${text.length > room ? `${text.slice(0, room - 1).replace(/\s+\S*$/, "")}…` : text}`.trimEnd();
   }), "", "Lo de uno: nilo help COMANDO", ""].join("\n");

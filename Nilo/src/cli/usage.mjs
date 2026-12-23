@@ -951,6 +951,10 @@ Uso:
   nilo code:block:diagnose --block INITIATIVE/B-000 --cite INITIATIVE/B-000 --session-id ID
     La sesion cita el diagnostico preexisting de otro bloque cuyo seguimiento sigue abierto y cubre cada
     validacion que fallo: no lanza otro debugger ni abre otro seguimiento. next lo propone con las dos salidas.
+  nilo completion [bash|zsh|fish|powershell]
+    El tabulador completa los comandos de Nilo, sus opciones y los nombres de tus cuentas, perfiles, initiatives y guias.
+    Imprime el guion de ese interprete, que pregunta a la propia nilo; sin el, la linea que hay que poner una vez en el
+    perfil de cada terminal. Nilo no toca tu perfil.
   nilo uninstall --project PATH [--apply]
     Quita los ficheros que genero Nilo y conserva los que cambiaste. Sin --apply enseña que haria.
 

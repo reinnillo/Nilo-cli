@@ -29,7 +29,7 @@ const listOption = (value) => String(value ?? "").split(",").map((entry) => entr
  * escribir nada: hasta 12.1.0 dejaba un `.Nilo/runtime/` en la carpeta.
  */
 const INSTALLING = new Set(["init", "mount"]);
-const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "owner:show", "owner:set", "git:credential",
+const INSTALLATION_OPTIONAL = new Set(["help", "completion", "guide", "doctor", "owner:show", "owner:set", "git:credential",
   "git:identity:guard", "upgrade:verify", "update", "autonomy:status", "wake:runs", "wake", "wake:probe-beat",
   "hub:init", "hub:join", "hub:sync", "hub:show", "hub:report",
   // Las cuentas son de la máquina (MC4, 1.7.3).
@@ -169,6 +169,13 @@ export async function runCli(args) {
     const { OUTSIDE, homeBlocks, readTop } = await import("#cli/top");
     const root = await containingProject(".");
     console.log(render(root ? homeBlocks(await readTop(root)) : OUTSIDE, terminal(process.stdout)));
+    return;
+  }
+  // Lo que pregunta el guion del tabulador es lo que se está tecleando, a medias: no pasa por el análisis de argumentos (TR5, 1.7.3).
+  if (args[0] === "completion" && args[1] === "words") {
+    const { completionLines } = await import("#cli/completion");
+    const lines = await completionLines(args.slice(2));
+    if (lines) console.log(lines);
     return;
   }
   const { command, options } = parseArgs(args);
@@ -383,6 +390,11 @@ export async function runCli(args) {
     if (options.stop) { printJson(await stopView(root)); return; }
     if (options.foreground) { await foregroundView(root, { port, open, report: printJson }); return; }
     printJson(await launchView(root, { port, open }));
+    return;
+  }
+  if (command === "completion") {
+    const { completionScript } = await import("#cli/completion");
+    console.log(completionScript(options.positional));
     return;
   }
   if (command === "top") {
