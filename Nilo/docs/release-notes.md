@@ -1,5 +1,22 @@
 # Notas de release
 
+## 1.7.2
+
+Nilo se presenta también a quien no habla español. El programa no cambia: es la misma 1.7.1 con otra portada.
+
+- **La página de npm está en inglés,** con su portada, y la versión en español queda enlazada arriba. Avisa de que los
+  mensajes de Nilo siguen en español.
+- **Se encuentra buscando por lo que hace:** el paquete lleva descripción en inglés, palabras clave y enlaces al código y
+  a dónde avisar de un fallo.
+- **El repositorio tiene portada y licencia** en su raíz.
+- La portada en español ya no dice que un auditor revisa todas las entregas: desde 1.7.0 revisa las de riesgo alto, y
+  las demás se cierran con sus comprobaciones de aceptación.
+
+**In English:** Nilo's npm page and repository now have an English introduction. The program itself still speaks Spanish.
+
+Si vienes de 1.7.1 no hay prisa por actualizar. Si lo haces, ejecuta `nilo upgrade --apply` en cada proyecto. Esta
+versión no trae instalador nuevo: si empiezas de cero en Windows, usa el de 1.3.0 y después `nilo update --apply`.
+
 ## 1.7.1
 
 Nilo encaja con el límite que Codex pone al cierre de una sesión, y un bloqueo abandonado ya no para el trabajo.
