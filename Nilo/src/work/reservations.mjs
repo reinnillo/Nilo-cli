@@ -6,6 +6,7 @@ import { projectRelative, writeOutsideProblem } from "#core/project-boundary";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { withLock } from "#core/lock";
+import { forgetScopedText, scopedText } from "#core/read-scope";
 import { compilePathPattern, pathMatchesPattern, patternsIntersect } from "#execution/code-unit";
 import { unitFile } from "#work/unit-ref";
 import { listWorkItems, unitWritePaths } from "#work/work-items";
@@ -35,9 +36,14 @@ function reservationFile(root, unitId) {
   return unitFile(harnessPaths(root).reservations, unitId);
 }
 
-/** Las extensiones registradas de la unit: `[{ path, at, ... }]`. */
+/**
+ * Las extensiones registradas de la unit: `[{ path, at, ... }]`. En una decisión
+ * las piden las reservas vivas y el estado de cada bloque: se leen una vez.
+ */
 export async function readExtensions(root, unitId) {
-  const document = await readJson(reservationFile(root, unitId)).catch(() => null);
+  const text = await scopedText(reservationFile(root, unitId)).catch(() => null);
+  let document = null;
+  try { document = text === null ? null : JSON.parse(text); } catch { /* ilegible: como sin extensiones, igual que hasta ahora */ }
   return Array.isArray(document?.extensions) ? document.extensions : [];
 }
 
@@ -262,6 +268,7 @@ export async function dropReservation(root, unitId) {
     const file = reservationFile(root, unitId);
     if (!(await exists(file))) return false;
     await rm(file, { force: true });
+    forgetScopedText(file);
     return true;
   });
 }
