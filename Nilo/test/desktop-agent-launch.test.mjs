@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { agentLaunchCommand, launchAgent } from "../desktop/agent-launch.mjs";
+import { accountConnectCommand, agentLaunchCommand, launchAccountConnect, launchAgent } from "../desktop/agent-launch.mjs";
 import { AGENT_PROVIDERS, FIRST_REQUEST } from "#install/agent-providers";
 
 test("en Windows abre una consola propia en la carpeta, con el CLI del proveedor y la petición como argumentos", () => {
@@ -24,6 +24,18 @@ test("en Linux usa la primera terminal conocida y una shell interactiva, para qu
   assert.deepEqual([fallback.command, fallback.args[0]], ["x-terminal-emulator", "-e"]);
   assert.equal(agentLaunchCommand({ provider: "claude", project: "/p", platform: "linux", exists: () => false }), null);
   assert.equal(agentLaunchCommand({ provider: "claude", project: "/p", platform: "darwin" }), null);
+});
+
+test("conectar otra cuenta abre una terminal con la orden, y el nombre no puede llevar otra cosa (MC4, 1.7.3)", async () => {
+  const windows = accountConnectCommand({ provider: "claude", name: "trabajo", project: "C:\\p", platform: "win32", comSpec: "cmd.exe" });
+  assert.deepEqual(windows.args, ["/d", "/k", "nilo", "account:connect", "trabajo", "--provider", "claude"]);
+  const linux = accountConnectCommand({ provider: "codex", name: "trabajo", project: "/p", platform: "linux", exists: (name) => name === "konsole" });
+  assert.deepEqual(linux.args, ["-e", "bash", "-ic", 'nilo "$1" "$2" "$3" "$4"; exec bash', "nilo", "account:connect", "trabajo", "--provider", "codex"]);
+  let spawned = false;
+  for (const name of ["", undefined, "a b", "x&calc", "\"", "--folder", "default", "ñ", "a".repeat(41)]) {
+    await assert.rejects(launchAccountConnect({ provider: "claude", name, project: "/p", spawnProcess: () => { spawned = true; } }), /nombre corto/);
+  }
+  assert.equal(spawned, false);
 });
 
 test("un proveedor desconocido o un proyecto sin preparar no abren nada", async () => {

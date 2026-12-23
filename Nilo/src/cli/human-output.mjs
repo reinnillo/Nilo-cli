@@ -110,6 +110,23 @@ const FORMS = Object.freeze({
     return value.update_available ? [{ status: "warn", text: `Hay una versión nueva: ${value.latest} (tienes ${value.current})` }, { next: "nilo update --apply" }]
       : [{ status: "ok", text: value.detail ?? `Nilo ${value.current ?? value.latest} es la última versión` }];
   },
+  "account:list": ({ accounts }) => {
+    const shown = accounts.filter((account) => account.credential !== "session" || account.principal || account.this_terminal || account.projects.length);
+    return [{ title: "Tus cuentas en esta máquina" },
+      { table: { columns: ["cuenta", "", "entra con", "caduca", "proyectos"], rows: shown.map((account) => [account.account, [account.principal && "principal", account.this_terminal && "esta terminal"].filter(Boolean).join(", "),
+        { token: "token de un año", folder: "su carpeta", session: "la sesión de su CLI" }[account.credential] ?? "sin conectar", account.expires_at ? `${account.expires_at} (${account.days_left} días)` : account.credential === "token" ? "sin fecha" : "", account.projects.length || ""]) } },
+      accounts.some((account) => account.credential === "token" || account.credential === "folder") ? { next: "nilo account:use NOMBRE", text: "Para cambiar de cuenta:" } : { next: "nilo account:connect NOMBRE", text: "Si tienes otra cuenta, conéctala con el nombre corto que quieras:" }];
+  },
+  "account:connect": (value) => [{ status: value.checked === false ? "warn" : "ok", text: { connected: `${value.account} está conectada`, renewed: `${value.account} está renovada`, dated: `Fecha de ${value.account} anotada` }[value.status] },
+    { pairs: [["caduca", value.expires_at], ["carpeta", value.folder]] }, value.note ?? null, value.next ? { next: value.next, text: "Para trabajar con ella:" } : null],
+  "account:use": (value) => [{ status: value.applied ? "ok" : "info", text: `${value.applied ? "Ahora" : "Con esto,"} ${value.account} ${value.project ? `${value.applied ? "es" : "sería"} la cuenta de ${value.project}` : `${value.applied ? "es" : "sería"} tu cuenta principal`}` },
+    value.changed.length && !value.project ? { title: `${plural(value.changed.length, "proyecto")} ${value.applied ? "cambiados" : "por cambiar"}`.replace(/^1 proyecto cambiados/, "1 proyecto cambiado") } : null,
+    value.changed.length && !value.project ? { list: value.changed.map((entry) => entry.root) } : null,
+    value.kept ? { title: "Siguen con otra cuenta" } : null, value.kept ? { list: value.kept.map((entry) => `${entry.root} (${entry.account})`) } : null,
+    value.terminal && !value.terminal.loads ? { title: "Para que tus terminales la usen siempre" } : null,
+    ...(value.terminal && !value.terminal.loads ? [`Añade esta línea, una sola vez, a tu perfil (${value.terminal.where}):`, { next: value.terminal.line }] : []),
+    value.applied ? value.note : { next: `nilo account:use ${value.account}${value.project ? ` --project ${JSON.stringify(value.project)}` : ""}`, text: "Nada ha cambiado todavía. Para hacerlo:" }],
+  "account:remove": (value) => [{ status: value.removed ? "ok" : "info", text: `${value.account} ${value.removed ? "ya no está en Nilo" : "se quitaría de Nilo"}` }, { pairs: [["carpeta", value.folder]] }, value.note],
   "human-gate:list": (value) => [value.pending ? { title: `${plural(value.pending, "pregunta")} esperan tu respuesta`.replace(/^1 pregunta esperan/, "1 pregunta espera") } : { status: "ok", text: "Ninguna pregunta espera tu respuesta" },
     ...(value.initiatives ?? []).flatMap((initiative) => [{ title: initiative.initiative_id },
       ...initiative.questions.flatMap((question) => [`${question.id} · ${question.question}`,

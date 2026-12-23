@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld("nilo", Object.freeze({
   copyRequest: () => invoke("copy-request"),
   copyText: (text) => invoke("copy-text", text),
   launchAgent: (provider) => invoke("launch-agent", provider),
+  connectAccount: (provider, name) => invoke("connect-account", provider, name),
   openApp: (provider) => invoke("open-app", provider),
   openView: () => invoke("open-view"),
   finish: () => invoke("finish"),

@@ -143,7 +143,7 @@ export async function absenceReport({ project = ".", since = null } = {}) {
   return { since: presence?.last_prompt_at ?? null, units: work.units, commits: work.commits, human_gate: await pendingHumanGate(root),
     // Lo que hizo la autonomía mientras no estaba: la lista, los despertares y cada sesión desatendida.
     autonomy: await autonomyReport(root, presence?.last_prompt_at ?? null),
-    ...(tokens.length ? { token_warnings: tokens.map(({ account, expires_at: expires, days_left: days, why }) => ({ account, expires_at: expires, days_left: days, why })) } : {}),
+    ...(tokens.length ? { token_warnings: tokens.map(({ account, expires_at: expires, days_left: days, why, command }) => ({ account, expires_at: expires, days_left: days, why, command })) } : {}),
     active: payload.active ? { unit_id: payload.active.unit_id, initiative_id: payload.active.initiative_id, stream: payload.active.stream } : null,
     // Lo que el propietario pausó, para que no se olvide (FRE2, 1.4.0).
     ...(payload.paused_streams ? { paused_streams: payload.paused_streams } : {}),

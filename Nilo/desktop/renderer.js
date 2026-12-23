@@ -146,6 +146,15 @@ function render() {
           : `No encontramos una terminal en este equipo. Copia la petición y pégala en ${label} dentro de la carpeta del proyecto.`);
       }), button("Copiar petición", async () => { await api.copyRequest(); say("Petición copiada."); }));
     }
+    if (!isApp()) {
+      paragraph(`¿Tienes más de una cuenta de ${label}? Puedes conectar las demás y cambiar de una a otra sin volver a iniciar sesión. Si sólo tienes una, no hagas nada.`);
+      const name = document.createElement("input");
+      name.type = "text"; name.maxLength = 40; name.placeholder = "Un nombre corto, como trabajo"; name.setAttribute("aria-label", "Nombre corto de la otra cuenta");
+      actions().append(name, button("Conectar otra cuenta", async () => {
+        const opened = await api.connectAccount(provider, name.value.trim());
+        say(opened ? "Se abrió una ventana que te guía. Para conectar otra más, escribe otro nombre." : "No encontramos una terminal en este equipo. Abre una y escribe: nilo account:connect NOMBRE");
+      }));
+    }
     paragraph("El panel de Nilo muestra las tareas de tu proyecto, su estado y su avance. Solo muestra información y se abre en tu navegador.");
     actions().append(button("Ver el panel de Nilo", async () => { await api.openView(); say("El panel de Nilo se abrió en tu navegador."); }));
     paragraph("Al finalizar se cierra el instalador y también el panel de Nilo que hayas abierto desde aquí. La ventana del agente sigue abierta.", "notice");

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, resolveProject } from "#core/paths";
-import { UNATTENDED_ENV, assertAttended, machinePaths, machineProject } from "#autonomy/machine";
+import { UNATTENDED_ENV, assertAttended, machinePaths, machineProject, principalAccount, readRegistry } from "#autonomy/machine";
 import { observeMachineType } from "#autonomy/probe";
 import { PROVIDER_IDS } from "#agents/roles";
 
@@ -44,7 +44,7 @@ export async function autonomyOffer(root, { openUnits, provider = null, env = pr
   if (await machineProject(root, env)) return null;
   if (await standingAnswer(root, env, now)) return null;
   const type = await observeType({ platform, env });
-  const account = PROVIDER_IDS.includes(provider) ? `${provider}:default` : null;
+  const account = PROVIDER_IDS.includes(provider) ? `${provider}:${principalAccount(await readRegistry(env).catch(() => null), provider) ?? "default"}` : null;
   const flags = `--project ${JSON.stringify(root)}`;
   return {
     machine_type: type, account,

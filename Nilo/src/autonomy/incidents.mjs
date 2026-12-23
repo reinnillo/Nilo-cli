@@ -8,6 +8,7 @@ import { activePauses } from "#agents/external-providers";
 import { relayPaths } from "#agents/relay-state";
 import { listExplorationFindings } from "#knowledge/findings-ledger";
 import { awaitsDecision } from "#knowledge/inspection-triage";
+import { DEFAULT_ACCOUNT } from "#autonomy/machine";
 
 /**
  * Lo urgente no espera al parte (A2, 21.6.0): mientras trabaja lo desatendido,
@@ -50,8 +51,8 @@ export async function projectIncidents(root, { ownerWaiting = null } = {}) {
   }
   for (const pause of (await activePauses(root)).filter((entry) => entry.reason === "AUTH")) {
     incidents.push({ key: `account-auth:${pause.key}`, title: `Nilo: la cuenta ${pause.key} no tiene sesión`,
-      body: `La sesión de ${pause.key} en esta máquina no está iniciada o caducó (${pause.run_id}). Nada desatendido trabaja con ella hasta que el propietario `
-        + "la inicie o ponga un token nuevo (`claude setup-token`) en su fichero de cuenta." });
+      body: `La sesión de ${pause.key} en esta máquina no está iniciada o caducó (${pause.run_id ?? pause.session_id}). Nada desatendido trabaja con ella hasta que el propietario `
+        + `la vuelva a iniciar${pause.account === DEFAULT_ACCOUNT ? "" : `: \`nilo account:connect ${pause.account}\``}.` });
   }
   // Lo crítico que encontró la inspección y espera su decisión (T1, 21.7.0; AU2, 1.3.0): una fuga no espera al parte.
   for (const finding of (await listExplorationFindings(root)).filter((entry) => awaitsDecision(entry) && entry.severity === "critica")) {

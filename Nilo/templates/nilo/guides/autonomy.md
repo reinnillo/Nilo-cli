@@ -35,7 +35,7 @@ escribe comandos: Nilo se la propone, él responde, y después sólo mira el est
   de la máquina en un paso, idempotente:
   - el tipo, el dado o el detectado (Windows y macOS son `pc`; un Linux con batería o sesión gráfica es `pc`, si no
     `server`). Una `pc` sólo trabaja inactiva (15 minutos sin uso, `idle_minutes`) y enchufada;
-  - la cuenta, la dada o `<proveedor de la sesión>:default` (la sesión ya iniciada de su CLI). Antes de instalar
+  - la cuenta: la dada, la principal que eligió el propietario o `<proveedor de la sesión>:default` (la sesión ya iniciada de su CLI). Antes de instalar
     nada comprueba que su CLI se encuentra con el PATH de la terminal y, si la CLI lo dice sin gastar modelo, que
     tiene sesión; si no, se detiene;
   - el registro y el timer (`autonomy:install`), con su PATH, su linger y su prueba; si la prueba falla, se detiene
@@ -60,9 +60,15 @@ escribe comandos: Nilo se la propone, él responde, y después sólo mira el est
 
 ## Cuentas y tokens
 
-- Nilo no guarda tokens. El de una cuenta va en `NILO_HOME/accounts/PROVEEDOR@CUENTA.env`, que escribe el propietario:
-  para una suscripción de Claude, `CLAUDE_CODE_OAUTH_TOKEN=…` con el token de `claude setup-token` (dura un año). Nilo
-  sólo lo lee al abrir la sesión de esa cuenta.
+- **Conectar una cuenta es del propietario, en su terminal:** `nilo account:connect NOMBRE`. En Claude abre el inicio de
+  sesión que dura un año (`claude setup-token`) y un fichero para que pegue el token; Nilo comprueba que funciona, anota
+  cuándo caduca y nunca lo enseña. Con `--folder`, y en Codex siempre (`--provider codex`), la cuenta tiene su propia
+  carpeta e inicio de sesión. Tú no lo corres por él: dale la orden. Repetirla renueva la cuenta.
+- `nilo account:use NOMBRE` cambia la principal y los proyectos que usaban la anterior, sin iniciar sesión otra vez; con
+  `--project`, sólo ese. No toca el timer, y lo que está abierto termina con su cuenta. `nilo account:list` dice cuál es
+  la principal, quién usa cada una y cuándo caduca. `nilo account:remove NOMBRE` olvida una que nadie usa.
+- El token vive en `NILO_HOME/accounts/PROVEEDOR@CUENTA.env`, sólo legible por su dueño. Uno escrito a mano
+  (`CLAUDE_CODE_OAUTH_TOKEN=…`) vale igual; su fecha se anota con `nilo account:connect NOMBRE --token-created AAAA-MM-DD`.
 - Con una API key (`ANTHROPIC_API_KEY` en ese fichero), `max_budget_usd` en el registro de la máquina pone un tope de
   gasto por sesión. Con suscripción el tope es el tiempo: Claude Code no expone el uso del plan a un proceso, así que
   el límite es el tiempo de cada sesión y puede agotarse el cupo disponible.

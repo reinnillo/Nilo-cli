@@ -72,6 +72,20 @@ Uso:
     o en NILO_HOME/autonomy.env la apaga por encima de todo. --token-created AAAA-MM-DD registra cuando generaste el
     token de la cuenta (claude setup-token dura un ano): doctor y el parte avisan desde 30 dias antes. No hay umbral de
     uso del plan: Claude Code no lo expone a un proceso; la autonomia puede consumir el cupo disponible.
+  nilo account:connect NOMBRE [--provider claude|codex] [--folder] [--token-created FECHA]
+    Conecta una cuenta tuya con un nombre corto, una sola vez. En Claude abre su inicio de sesion que dura un ano y un
+    fichero para que pegues el token: Nilo comprueba que funciona, anota cuando caduca y no lo ensena. Repetirlo lo
+    renueva, y el anterior solo se sustituye si el nuevo funciona. --folder (en Codex, siempre) le da su propia carpeta
+    e inicio de sesion. --token-created AAAA-MM-DD solo anota la fecha de un token que ya esta guardado. Lo hace el
+    propietario en su terminal.
+  nilo account:use NOMBRE [--provider claude|codex] [--project PATH] [--dry-run]
+    Cambia la cuenta principal y los proyectos que usaban la anterior, sin volver a iniciar sesion; con --project, solo
+    ese. Vale un nombre corto si no es ambiguo. Escribe el fichero que la carga al abrir una terminal (sin secretos) y
+    dice la linea que hay que poner una vez en tu perfil. Lo que ya esta abierto termina con su cuenta.
+  nilo account:list
+    Tus cuentas en esta maquina: cual es la principal, que proyectos la usan, cual usa esta terminal y cuando caduca.
+  nilo account:remove NOMBRE [--provider claude|codex] [--dry-run]
+    Olvida una cuenta que nadie usa. Su carpeta, si la tiene, no se borra.
   nilo autonomy:uninstall [--project PATH]
     Quita el proyecto del registro; sin proyectos, quita tambien el timer y el registro.
   nilo autonomy:inspect:on [--project PATH]

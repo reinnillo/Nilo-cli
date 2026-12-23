@@ -148,7 +148,7 @@ test("el token de una cuenta avisa desde 30 días antes de su año y no antes, e
   t.after(() => { if (previous === undefined) delete process.env.NILO_HOME; else process.env.NILO_HOME = previous; });
   const check = (await doctor(data.projects[0])).checks.find((entry) => entry.id === "autonomy-token");
   assert.equal(check.status, "WARN");
-  assert.match(check.detail, /caduca el .* \(en \d+ días\): genera otro con claude setup-token/);
+  assert.match(check.detail, /caduca el .* \(en \d+ días\): renuévalo antes de esa fecha/);
   const report = await absenceReport({ project: data.projects[0] });
   assert.equal(report.token_warnings[0].account, "claude:cuenta-a");
 });
@@ -305,7 +305,7 @@ test("I1: cuenta sin CLI, prueba en rojo, linger denegado y sesión desatendida 
   assert.equal((await checkAccount("codex:default", { env: clis.env })).ok, false);
   assert.match((await checkAccount("claude:default", { env: { ...clis.env, FAKE_CLI_LOGGED_OUT: "1" } })).why, /no está iniciada/);
   assert.equal((await checkAccount("claude:default", { env: clis.env })).checked, true);
-  assert.match((await checkAccount("claude:cuenta-b", { env: { ...clis.env, NILO_HOME: data.env.NILO_HOME } })).why, /necesita su token/);
+  assert.match((await checkAccount("claude:cuenta-b", { env: { ...clis.env, NILO_HOME: data.env.NILO_HOME } })).why, /no está conectada .*nilo account:connect cuenta-b/);
 });
 
 test("I1: el tipo de máquina se detecta en las tres plataformas, con y sin batería ni sesión gráfica", async () => {

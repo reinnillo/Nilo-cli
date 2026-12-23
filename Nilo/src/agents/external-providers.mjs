@@ -7,7 +7,7 @@ import { exists } from "#core/paths";
 import { readHarnessConfig } from "#install/install";
 import { externalRunsDirectory } from "#agents/external-runs";
 import { PROVIDER_IDS } from "#agents/roles";
-import { DEFAULT_ACCOUNT, accountEnvironment, machineProject, markedAccount, namedAccounts, parseAccount, readMachine, sameRoot, usableAccount } from "#autonomy/machine";
+import { DEFAULT_ACCOUNT, accountEnvironment, accountProjects, assignedAccount, markedAccount, namedAccounts, principalAccount, readRegistry, sameRoot, usableAccount } from "#autonomy/machine";
 
 /**
  * El estado de cada cuenta de un proveedor externo (K3, 21.3.0; R1, 21.6.0):
@@ -89,13 +89,12 @@ export function providerStatePath(root, provider, account = DEFAULT_ACCOUNT) {
 /**
  * La cuenta con que trabaja un proveedor en este proyecto: la que el registro
  * de la máquina le asigna (M1, 21.6.0) si es de ese proveedor; si no, la que
- * nombra la terminal o la sesión desde la que se lanza (MC2, 1.7.3), y sin
- * ninguna, `default`. Una sin credenciales en su fichero no es ninguna cuenta.
+ * nombra la terminal o la sesión desde la que se lanza (MC2, 1.7.3); después, la
+ * principal que eligió el propietario (MC4, 1.7.3), y sin ninguna, `default`. Una sin credenciales en su fichero no es ninguna cuenta.
  */
 export async function providerAccount(root, provider, { env = process.env } = {}) {
-  const registered = await machineProject(root, env);
-  const own = registered ? parseAccount(registered.account) : null;
-  const name = own?.provider === provider ? own.name : markedAccount(provider, env);
+  const name = await assignedAccount(root, provider, env) ?? markedAccount(provider, env)
+    ?? principalAccount(await readRegistry(env).catch(() => null), provider);
   return name ? (await usableAccount(`${provider}:${name}`, env)).name : DEFAULT_ACCOUNT;
 }
 
@@ -114,8 +113,8 @@ export async function readProviderState(root, provider, { account } = {}) {
 
 /** Los demás proyectos que esta máquina tiene registrados: donde también se usa la misma cuenta. */
 async function otherProjects(root, env) {
-  const machine = await readMachine(env).catch(() => null);
-  return (machine?.projects ?? []).map((project) => project.root).filter((other) => !sameRoot(other, root));
+  const roots = [...new Set(accountProjects(await readRegistry(env).catch(() => null)).map((project) => project.root))];
+  return roots.filter((other) => !sameRoot(other, root));
 }
 
 /**

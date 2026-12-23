@@ -92,7 +92,7 @@ test("NO_COLOR y TERM=dumb quitan todo el color, y el estado se sigue distinguie
 test("ninguna forma pierde un error ni un aviso: salen enteros, estén donde estén", () => {
   const long = `el aviso ${"muy largo ".repeat(30)}termina aquí`;
   for (const command of [...HUMAN_FORMS.filter((name) => !["init", "mount", "doctor"].includes(name)), "roles:list"]) {
-    const value = { ok: false, errors: ["falla uno"], warnings: [long], nested: { deep: { warnings: [{ code: "DEEP-CODE", message: "aviso hondo" }] } }, wakes: [], initiatives: [], projects: [], matrix: {}, entries: [], actions: [] };
+    const value = { ok: false, errors: ["falla uno"], warnings: [long], nested: { deep: { warnings: [{ code: "DEEP-CODE", message: "aviso hondo" }] } }, wakes: [], initiatives: [], projects: [], matrix: {}, entries: [], actions: [], accounts: [], changed: [] };
     const text = plain(humanOutput(command, value, wide)).replace(/\s+/g, " ");
     for (const expected of ["falla uno", long, "DEEP-CODE: aviso hondo"]) assert.ok(text.includes(expected), `${command} pierde: ${expected.slice(0, 40)}`);
   }

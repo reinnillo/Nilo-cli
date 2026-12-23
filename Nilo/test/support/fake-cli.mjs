@@ -11,7 +11,8 @@ import { dirname, join } from "node:path";
  * y `FAKE_CLI_WRITE` (un fichero que crea en su cwd). `sandbox -- …` es la
  * comprobación del aislamiento: sale con `FAKE_CLI_SANDBOX_EXIT` (0 por defecto)
  * y, si falla, con el error de bubblewrap de #97. `login status` y `auth status`
- * dicen la sesión (`FAKE_CLI_LOGGED_OUT` la cierra).
+ * dicen la sesión (`FAKE_CLI_LOGGED_OUT` la cierra). `FAKE_CLI_BAD_TOKEN` es un trozo de un token de Claude que la petición
+ * rechaza aunque `auth status` lo dé por bueno, como hace 2.1.355 (MC4, 1.7.3).
  *
  * La salida imita la estructurada de cada CLI, contrastada en Codex 0.159.0 y
  * Claude 2.1.322 (K1, 21.3.0): con `--json`, los eventos JSONL de Codex (su
@@ -35,7 +36,7 @@ if (args[0] === "sandbox") {
 if (args.includes("--version")) { console.log(name + "-fake 9.9.9"); process.exit(0); }
 const loggedOut = process.env.FAKE_CLI_LOGGED_OUT === "1";
 if (args[0] === "login" && args[1] === "status") { console.log(loggedOut ? "Not logged in" : "Logged in using ChatGPT"); process.exit(loggedOut ? 1 : 0); }
-if (args[0] === "auth" && args[1] === "status") { console.log(JSON.stringify({ loggedIn: !loggedOut, authMethod: "claude.ai" })); process.exit(0); }
+if (args[0] === "auth" && args[1] === "status") { console.log(JSON.stringify({ loggedIn: !loggedOut, authMethod: "claude.ai", orgId: process.env.FAKE_CLI_ORG ?? process.env.CLAUDE_CONFIG_DIR ?? "org-default" })); process.exit(0); }
 const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null);
 const resumed = args[0] === "exec" && args[1] === "resume" ? args[2] : after("--resume");
 let stdin = "";
@@ -49,7 +50,8 @@ process.stdin.on("end", async () => {
   const sleep = Number(process.env.FAKE_CLI_SLEEP_MS ?? 0);
   if (sleep) await new Promise((done) => setTimeout(done, sleep));
   if (process.env.FAKE_CLI_WRITE) writeFileSync(resolve(process.env.FAKE_CLI_WRITE), "producido por " + name);
-  const failure = process.env.FAKE_CLI_ERROR ?? null;
+  const badToken = process.env.FAKE_CLI_BAD_TOKEN && (process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "").includes(process.env.FAKE_CLI_BAD_TOKEN);
+  const failure = badToken ? "auth" : process.env.FAKE_CLI_ERROR ?? null;
   const reset = Number(process.env.FAKE_CLI_RESET_EPOCH ?? Math.floor(Date.now() / 1000) + 3600);
   const output = args.indexOf("-o");
   if (output >= 0 && !failure) writeFileSync(resolve(args[output + 1]), "mensaje final de " + name);

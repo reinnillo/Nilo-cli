@@ -1,3 +1,5 @@
+import { createInterface } from "node:readline";
+
 /**
  * La terminal de quien lee a Nilo (TR3, 1.7.3): si hay una persona delante, y
  * con qué color, ancho y símbolos se le escribe. Es el único dueño de todo eso;
@@ -77,6 +79,16 @@ export function terminal(stream = process.stdout, { env = process.env, platform 
   const columns = Number(stream?.columns);
   return { width: Math.max(40, Math.min(100, Number.isInteger(columns) && columns > 0 ? columns : 80)),
     paint: painter(colorAllowed(env)), symbols: drawsSymbols(env, platform) ? UNICODE : ASCII };
+}
+
+/** Pregunta en la terminal y espera la línea. Con Ctrl+C, o sin nada más que leer, es que el propietario lo dejó. */
+export function ask(question, { input = process.stdin, output = process.stdout } = {}) {
+  return new Promise((resolve, reject) => {
+    const lines = createInterface({ input, output });
+    let answered = false;
+    lines.once("close", () => { if (!answered) reject(Object.assign(new Error("CANCELLED: lo dejaste sin terminar; no se ha cambiado nada"), { code: "CANCELLED" })); });
+    lines.question(question, (answer) => { answered = true; lines.close(); resolve(answer.trim()); });
+  });
 }
 
 const STATUS_COLOR = Object.freeze({ ok: "green", warn: "yellow", fail: "red", info: "dim" });

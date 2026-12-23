@@ -69,6 +69,13 @@ Close it with `nilo view --stop`.
 `nilo upgrade --apply` in each project: `init` does not replace that migration. More in the
 [installation and update guide](https://unpkg.com/nilo-cli@latest/docs/private-organization-updates.md) (Spanish).
 
+## If you have more than one account
+
+`nilo account:connect work` guides you through connecting each Claude account once, under any name you like (add
+`--provider codex` for Codex). Then `nilo account:use work` switches between them without signing in again, and
+`nilo account:list` shows which one is the main one, which projects use it and when it expires. Nilo never displays your
+credentials.
+
 ## Requirements
 
 - **Node.js 20.19.0 or later** and npm.

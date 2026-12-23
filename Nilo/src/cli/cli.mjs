@@ -7,7 +7,7 @@ import { cliInputPath, containingProject, exists, resolveInstallTarget, resolveP
 import { agentMode, parseArgs } from "#cli/arguments";
 import { EXIT_CODES, reportCliError } from "#cli/errors";
 import { acceptedFlags, help, usageEntries } from "#cli/usage";
-import { humanReads, terminal } from "#core/terminal";
+import { ask, humanReads, render, terminal } from "#core/terminal";
 
 /**
  * La CLI de Nilo: resuelve el proyecto y despacha cada comando. Cada uno importa
@@ -31,6 +31,8 @@ const INSTALLING = new Set(["init", "mount"]);
 const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "owner:show", "owner:set", "git:credential",
   "git:identity:guard", "upgrade:verify", "update", "autonomy:status", "wake:runs", "wake", "wake:probe-beat",
   "hub:init", "hub:join", "hub:sync", "hub:show", "hub:report",
+  // Las cuentas son de la máquina (MC4, 1.7.3).
+  "account:connect", "account:use", "account:list", "account:remove",
   // Corre como validación en el árbol aislado de un bloque, que no es una instalación (E1, 22.8.0).
   "structure:check"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
@@ -69,6 +71,13 @@ async function personFor(command, options) {
   const { humanOutput } = await import("#cli/human-output");
   const ui = terminal(process.stdout);
   return (value, extra) => humanOutput(command, value, ui, extra);
+}
+
+/** Cómo se habla con el propietario mientras un comando trabaja, o null si no está delante para contestar. */
+function dialog() {
+  if (!output.human || !process.stdin.isTTY) return null;
+  const ui = terminal(process.stdout);
+  return { say: (blocks) => console.log(render(blocks, ui)), ask };
 }
 
 /** Imprime la salida del comando y devuelve el texto impreso (lo que mide `next`). */
@@ -161,6 +170,8 @@ export async function runCli(args) {
   // Un comando desconocido o retirado responde por su nombre, no por la carpeta.
   if (command === "git:identity:guard" && options.repository === undefined && options.project !== undefined) options.repository = options.project;
   if (!INSTALLING.has(command) && usageEntries().some((entry) => entry.name === command)) {
+    // Sin --project, `account:use` cambia la principal aunque se escriba dentro de un proyecto (MC4, 1.7.3).
+    options.givenProject = options.project;
     options.project = await commandProject(command, options.project);
     const { EXTERNAL_ENV } = await import("#agents/roles");
     // En el run de un rol (K2, 22.8.0), las credenciales que faltan salen de su entorno, sea cual sea el proveedor.
@@ -362,6 +373,22 @@ export async function runCli(args) {
   if (command === "autonomy:offer") {
     const { answerAutonomyOffer } = await import("#autonomy/offer");
     printJson(await answerAutonomyOffer({ project: options.project, answer: options.decline ? "declined" : options.later ? "later" : null })); return;
+  }
+  if (command === "account:list") {
+    const { listAccounts } = await import("#autonomy/accounts");
+    printJson(await listAccounts()); return;
+  }
+  if (command === "account:connect") {
+    const { connectAccount } = await import("#autonomy/accounts");
+    printJson(await connectAccount({ name: options.positional, provider: options.provider, folder: options.folder === true, tokenCreated: options.tokenCreated, ui: dialog() })); return;
+  }
+  if (command === "account:use") {
+    const { useAccount } = await import("#autonomy/accounts");
+    printJson(await useAccount({ name: options.positional, provider: options.provider, project: options.givenProject, dryRun: options.dryRun === true })); return;
+  }
+  if (command === "account:remove") {
+    const { removeAccount } = await import("#autonomy/accounts");
+    printJson(await removeAccount({ name: options.positional, provider: options.provider, dryRun: options.dryRun === true })); return;
   }
   if (command === "autonomy:setup") {
     const { setupAutonomy } = await import("#autonomy/autonomy");

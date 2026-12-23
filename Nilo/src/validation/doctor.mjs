@@ -9,7 +9,8 @@ import { observeHookTrust } from "#agents/hook-trust";
 import { indexBudget, memoryEntries } from "#knowledge/memory";
 import { memoryDeliveryEvidence } from "#agents/memory-delivery";
 import { roleConfinement } from "#agents/external-providers";
-import { accountFile, machineProject, parseAccount, readMachine, tokenExpiry } from "#autonomy/machine";
+import { accountFile, machineProject, parseAccount, projectAccounts, readMachine, readRegistry, tokenExpiry } from "#autonomy/machine";
+import { overridingCredentials } from "#autonomy/accounts";
 import { reproveAutonomy } from "#autonomy/autonomy";
 import { probeFailures } from "#autonomy/install-probe";
 
@@ -156,18 +157,17 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
   const registered = await machineProject(root);
   const machine = registered ? await readMachine() : null;
   // Una cuenta con nombre sin credenciales en su fichero no se usa: lo lanzado trabaja con la que la CLI tenga (MC2, 1.7.3).
-  if (registered) {
-    const { provider, name, key } = parseAccount(registered.account);
+  const accounts = await projectAccounts(root);
+  for (const { provider, name, key } of accounts.map(parseAccount)) {
     const file = await accountFile(provider, name);
     if (file.path && !file.credential) {
       checks.push({ id: "account-file", status: "WARN", detail: `el proyecto trabaja con la cuenta ${key}, pero ${file.path} no existe o no trae con qué entrar: `
-        + "lo que lanza Nilo usa la cuenta que la CLI tenga iniciada en esta máquina" });
+        + "lo que lanza Nilo usa la cuenta que la CLI tenga iniciada en esta máquina", command: `nilo account:connect ${name}${provider === "claude" ? "" : ` --provider ${provider}`}` });
     }
-  }
-  const token = registered ? tokenExpiry(machine, registered.account) : null;
-  if (token) {
-    checks.push({ id: "autonomy-token", status: token.warn ? "WARN" : "PASS", detail: token.why,
-      ...(token.warn ? { command: `nilo autonomy:install --account ${registered.account} --token-created AAAA-MM-DD` } : {}) });
+    const token = tokenExpiry(await readRegistry(), key);
+    if (token) checks.push({ id: "autonomy-token", status: token.warn ? "WARN" : "PASS", detail: token.why, ...(token.command ? { command: token.command } : {}) });
+    // Otra credencial que manda sobre la cuenta elegida (MC4, 1.7.3).
+    if (provider === "claude" && file.credential) for (const detail of await overridingCredentials(root)) checks.push({ id: "account-override", status: "WARN", detail });
   }
   // La prueba de instalación (U3, 22.4.1): la última, o una nueva con --probe.
   if (registered) {

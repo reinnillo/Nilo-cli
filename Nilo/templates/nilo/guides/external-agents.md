@@ -4,7 +4,8 @@ Tus subagentes son de tu proveedor (`delegation:add`). Si en la máquina hay ins
 Codex, Gemini), puede hacer para una unit lo que tu proveedor no hace: imágenes y trabajo visual (Codex), contexto
 muy largo para leer muchos documentos a la vez (Gemini). Usa la cuenta del propietario en ese proveedor: desde 22.5.0
 lo cubre su decisión permanente, así que no se pregunta por initiative; un «no» que ya dio en una initiative se
-respeta en ella.
+respeta en ella. Con varias cuentas, es la de este proyecto o la principal (`nilo account:list`); conectarlas y cambiar de
+una a otra es del propietario (guía `autonomy`).
 
 ## Roles en la otra CLI (22.5.0; Codex desde 22.8.0)
 

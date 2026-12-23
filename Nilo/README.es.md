@@ -68,6 +68,13 @@ Para cerrarla, `nilo view --stop`.
 `nilo upgrade --apply` lo pone al día: `init` no sustituye esa migración. Más detalle en la
 [guía de instalación y actualización](https://unpkg.com/nilo-cli@latest/docs/private-organization-updates.md).
 
+## Si tienes más de una cuenta
+
+`nilo account:connect trabajo` te guía para conectar cada cuenta de Claude una sola vez, con el nombre que quieras
+(para Codex, añade `--provider codex`). Después, `nilo account:use trabajo` cambia de una a otra sin volver a
+iniciar sesión, y `nilo account:list` dice cuál es la principal, qué proyectos la usan y cuándo caduca. Nilo nunca
+enseña tus credenciales.
+
 ## Lo que necesitas
 
 - **Node.js 20.19.0 o posterior** y npm (el instalador de Windows te guía para conseguirlo).

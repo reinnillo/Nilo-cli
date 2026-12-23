@@ -9,7 +9,7 @@ import { startViewServer } from "../src/view/server.mjs";
 import { createInstallWorker, globalNiloRoot } from "./worker-client.mjs";
 import { installerWindowSize } from "./window-size.mjs";
 import { desktopPath, loginShellPath } from "./system-path.mjs";
-import { launchAgent } from "./agent-launch.mjs";
+import { launchAccountConnect, launchAgent } from "./agent-launch.mjs";
 
 async function preparePath() {
   process.env.PATH = desktopPath({ platform: process.platform, path: process.env.PATH, home: homedir(),
@@ -120,6 +120,10 @@ function registerActions(window) {
   handle("launch-agent", async (provider) => {
     if (!installedProject) throw new Error("Primero prepara el proyecto");
     return launchAgent({ provider, project: installedProject });
+  });
+  handle("connect-account", async (provider, name) => {
+    if (!installedProject) throw new Error("Primero prepara el proyecto");
+    return launchAccountConnect({ provider, name, project: installedProject });
   });
   handle("finish", () => { setImmediate(() => window.close()); });
   handle("open-view", async () => {

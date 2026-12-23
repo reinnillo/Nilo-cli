@@ -76,7 +76,8 @@ export const accountEnvironmentPath = (account, env = process.env) => {
 export function machineProblems(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return ["machine.json es un objeto"];
   const problems = [];
-  if (!MACHINE_TYPES.includes(value.type)) problems.push(`type es ${MACHINE_TYPES.join(" o ")}`);
+  // Sin tipo no hay autonomía instalada: el registro sólo guarda cuentas (MC4, 1.7.3).
+  if ((value.type !== undefined || value.projects?.length) && !MACHINE_TYPES.includes(value.type)) problems.push(`type es ${MACHINE_TYPES.join(" o ")}`);
   for (const key of Object.keys(MACHINE_DEFAULTS)) {
     if (value[key] !== undefined && !(Number.isInteger(value[key]) && value[key] > 0)) problems.push(`${key} es un entero mayor que 0`);
   }
@@ -93,6 +94,14 @@ export function machineProblems(value) {
   }
   const roots = (value.projects ?? []).map((project) => comparable(project?.root ?? ""));
   if (new Set(roots).size !== roots.length) problems.push("projects repite un proyecto");
+  for (const [provider, name] of Object.entries(value.principal ?? {})) {
+    try { parseAccount(`${provider}:${name}`); } catch (error) { problems.push(`principal.${provider}: ${error.message}`); }
+  }
+  if (value.project_accounts !== undefined && !Array.isArray(value.project_accounts)) problems.push("project_accounts es una lista");
+  for (const [index, entry] of (Array.isArray(value.project_accounts) ? value.project_accounts : []).entries()) {
+    if (typeof entry?.root !== "string" || !entry.root) problems.push(`project_accounts[${index}].root es la ruta del proyecto`);
+    try { parseAccount(entry?.account); } catch (error) { problems.push(`project_accounts[${index}].account: ${error.message}`); }
+  }
   if (value.accounts !== undefined && (!value.accounts || typeof value.accounts !== "object" || Array.isArray(value.accounts))) problems.push("accounts es un objeto");
   for (const [account, entry] of Object.entries(value.accounts && typeof value.accounts === "object" ? value.accounts : {})) {
     try { parseAccount(account); } catch (error) { problems.push(`accounts.${account}: ${error.message}`); }
@@ -116,7 +125,7 @@ export const DEFAULT_ACCOUNT = "default";
  * y la carpeta donde guarda su inicio de sesión. Aplicar una cuenta quita antes
  * todas las de su proveedor: una que quedara mandaría sobre la elegida.
  */
-const ACCOUNT_CREDENTIALS = Object.freeze({
+export const ACCOUNT_CREDENTIALS = Object.freeze({
   claude: Object.freeze({ tokens: Object.freeze(["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]), folder: "CLAUDE_CONFIG_DIR" }),
   codex: Object.freeze({ tokens: Object.freeze(["CODEX_API_KEY", "OPENAI_API_KEY"]), folder: "CODEX_HOME" }),
 });
@@ -140,9 +149,14 @@ export async function accountFile(provider, name, env = process.env) {
   if (name === DEFAULT_ACCOUNT || !ACCOUNT_CREDENTIALS[provider]) return { path: null, values: {}, credential: null };
   const path = accountEnvironmentPath(`${provider}:${name}`, env);
   const values = await readEnvironmentFile(path);
-  const { tokens, folder } = ACCOUNT_CREDENTIALS[provider];
-  return { path, values, credential: tokens.some((key) => values[key]) ? "token" : values[folder] ? "folder" : null };
+  return { path, values, credential: credentialOf(provider, values) };
 }
+
+/** Con qué entra una cuenta que trae estas variables: `token`, `folder` o nada. */
+const credentialOf = (provider, values) => {
+  const { tokens, folder } = ACCOUNT_CREDENTIALS[provider];
+  return tokens.some((key) => values[key]) ? "token" : values[folder] ? "folder" : null;
+};
 
 /** Las cuentas con nombre de la máquina que tienen con qué entrar (MC3, 1.7.3): un fichero de cuenta con sus credenciales. */
 export async function namedAccounts(env = process.env) {
@@ -177,18 +191,27 @@ export async function usableAccount(account, env = process.env) {
  * su terminal, salvo que sea de otra cuenta que cargó Nilo (lo dice su marca).
  */
 export async function accountEnvironment(provider, name = DEFAULT_ACCOUNT, env = process.env) {
-  const credentials = ACCOUNT_CREDENTIALS[provider];
-  if (!credentials) return { env: { ...env }, account: DEFAULT_ACCOUNT, credential: null, path: null };
+  if (!ACCOUNT_CREDENTIALS[provider]) return { env: { ...env }, account: DEFAULT_ACCOUNT, credential: null, path: null };
   const { path, values, credential } = await accountFile(provider, name, env);
   const account = credential ? name : DEFAULT_ACCOUNT;
-  const inherited = markedAccount(provider, env);
-  const next = { ...env };
-  if (credential || (inherited !== null && inherited !== DEFAULT_ACCOUNT)) for (const key of [...credentials.tokens, credentials.folder]) delete next[key];
-  return { env: { ...next, ...values, [ACCOUNT_MARKS[provider]]: account }, account, credential, path };
+  return { env: environmentWith(provider, account, values, env), account, credential, path };
 }
 
-/** El registro de la máquina, o null si no hay ninguno; uno inválido es un error que dice qué falla. */
-export async function readMachine(env = process.env) {
+/** El entorno de una cuenta a partir de sus variables, también las que aún no están en su fichero (al conectarla, MC4). */
+export function environmentWith(provider, account, values, env = process.env) {
+  const credentials = ACCOUNT_CREDENTIALS[provider];
+  const inherited = markedAccount(provider, env);
+  const next = { ...env };
+  if (credentialOf(provider, values) || (inherited !== null && inherited !== DEFAULT_ACCOUNT)) for (const key of [...credentials.tokens, credentials.folder]) delete next[key];
+  return { ...next, ...values, [ACCOUNT_MARKS[provider]]: account };
+}
+
+/**
+ * El registro de la máquina entero, o null si no hay ninguno; uno inválido es un
+ * error que dice qué falla. Desde 1.7.3 (MC4) puede existir sin autonomía: con
+ * las cuentas, cuál es la principal y los proyectos que usan otra.
+ */
+export async function readRegistry(env = process.env) {
   const path = machinePaths(env).machine;
   if (!(await exists(path))) return null;
   const machine = await readJson(path);
@@ -197,14 +220,38 @@ export async function readMachine(env = process.env) {
   return { ...MACHINE_DEFAULTS, accounts: {}, ...machine };
 }
 
+/** El registro de la autonomía de la máquina, o null si no está instalada: tener cuentas conectadas no la instala. */
+export async function readMachine(env = process.env) {
+  const registry = await readRegistry(env);
+  return registry?.type ? registry : null;
+}
+
+/** La cuenta principal de un proveedor que eligió el propietario (MC4, 1.7.3), o null si no eligió ninguna. */
+export const principalAccount = (registry, provider) => registry?.principal?.[provider] ?? null;
+
+/** Los proyectos con una cuenta propia: los de la autonomía y los que el propietario separó con `account:use --project`. */
+export const accountProjects = (registry) => [...(registry?.projects ?? []), ...(registry?.project_accounts ?? [])]
+  .map(({ root, account }) => ({ root, account, provider: parseAccount(account).provider }));
+
+/** La cuenta de un proveedor asignada a este proyecto en la máquina, o null si no tiene una suya. */
+export async function assignedAccount(root, provider, env = process.env) {
+  const registry = await readRegistry(env).catch(() => null);
+  const own = accountProjects(registry).find((entry) => entry.provider === provider && sameRoot(entry.root, root));
+  return own ? parseAccount(own.account).name : null;
+}
+
 export async function writeMachine(machine, env = process.env) {
   const problems = machineProblems(machine);
   if (problems.length) throw new Error(`AUTONOMY-MACHINE-INVALID: ${problems.join("; ")}`);
   await writeJsonAtomic(machinePaths(env).machine, { schema_version: "1.0.0", ...machine, updated_at: new Date().toISOString() });
 }
 
+/** Quita la autonomía del registro. Lo que es de las cuentas se queda; sin nada de ellas, no queda registro. */
 export async function removeMachine(env = process.env) {
-  await rm(machinePaths(env).machine, { force: true });
+  const { accounts, principal, project_accounts: projectAccounts } = (await readRegistry(env)) ?? {};
+  if (Object.keys(principal ?? {}).length || projectAccounts?.length) {
+    await writeMachine({ projects: [], accounts, ...(principal ? { principal } : {}), ...(projectAccounts ? { project_accounts: projectAccounts } : {}) }, env);
+  } else await rm(machinePaths(env).machine, { force: true });
 }
 
 /** El proyecto registrado en la máquina, o null. */
@@ -317,14 +364,26 @@ export function tokenExpiry(machine, account, now = new Date()) {
   const daysLeft = Math.ceil((expires - now.getTime()) / DAY_MS);
   const warn = daysLeft <= TOKEN_WARN_DAYS;
   return { account, token_created_at: created, expires_at: day, days_left: daysLeft, warn,
-    why: daysLeft <= 0 ? `el token de ${account} caducó el ${day}: genera otro con claude setup-token y ponlo en su fichero de cuenta`
-      : `el token de ${account} caduca el ${day} (en ${daysLeft} días)${warn ? ": genera otro con claude setup-token antes de esa fecha" : ""}` };
+    why: daysLeft <= 0 ? `el token de ${account} caducó el ${day}: renuévalo`
+      : `el token de ${account} caduca el ${day} (en ${daysLeft} días)${warn ? `: renuévalo antes de esa fecha` : ""}`,
+    ...(warn ? { command: `nilo account:connect ${parseAccount(account).name}` } : {}) };
+}
+
+/** Las cuentas con que trabaja un proyecto, de cada proveedor: la suya o, sin ella, la principal que haya elegida. */
+export async function projectAccounts(root, env = process.env) {
+  const registry = await readRegistry(env).catch(() => null);
+  const accounts = [];
+  for (const provider of PROVIDER_IDS) {
+    const name = await assignedAccount(root, provider, env) ?? principalAccount(registry, provider);
+    if (name) accounts.push(`${provider}:${name}`);
+  }
+  return accounts;
 }
 
 /** Los avisos de token de las cuentas de la máquina (o sólo la de un proyecto): los que ya están en sus 30 días. */
 export async function tokenWarnings({ env = process.env, now = new Date(), root = null } = {}) {
-  const machine = await readMachine(env).catch(() => null);
+  const machine = await readRegistry(env).catch(() => null);
   if (!machine) return [];
-  const accounts = root ? machine.projects.filter((project) => sameRoot(project.root, root)).map((project) => project.account) : Object.keys(machine.accounts ?? {});
+  const accounts = root ? await projectAccounts(root, env) : Object.keys(machine.accounts ?? {});
   return [...new Set(accounts)].map((account) => tokenExpiry(machine, account, now)).filter((entry) => entry?.warn);
 }

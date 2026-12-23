@@ -1,5 +1,5 @@
 import { resolveProject } from "#core/paths";
-import { MACHINE_DEFAULTS, MACHINE_TYPES, accountEnvironmentPath, assertAttended, assertTokenDate, inspectionOf, machinePaths, parseAccount, readMachine, removeMachine, sameRoot, tokenExpiry, wakeSwitch, writeMachine } from "#autonomy/machine";
+import { MACHINE_DEFAULTS, MACHINE_TYPES, accountEnvironmentPath, assertAttended, assertTokenDate, inspectionOf, machinePaths, parseAccount, principalAccount, readMachine, readRegistry, removeMachine, sameRoot, tokenExpiry, wakeSwitch, writeMachine } from "#autonomy/machine";
 import { systemRun } from "#core/system";
 import { autonomyTimer, ensureLinger, installTimer, lingerState, timerInstalled, uninstallTimer } from "#autonomy/timer";
 import { activateAutonomy, projectAutonomy } from "#autonomy/activation";
@@ -31,7 +31,7 @@ const timerFor = (machine, { env, platform, home }) => autonomyTimer({ platform,
 export async function installAutonomy({ project = ".", type, account, tokenCreated, env = process.env, platform = process.platform, home, run = systemRun, prove = proveInstallation, now = new Date() } = {}) {
   assertAttended(env, "instalar la autonomía");
   const root = await resolveProject(project);
-  const current = await readMachine(env);
+  const current = await readRegistry(env);
   const machineType = type ?? current?.type;
   if (!MACHINE_TYPES.includes(machineType)) throw new Error(`AUTONOMY-TYPE-REQUIRED: --type ${MACHINE_TYPES.join("|")}: un servidor siempre encendido o una PC, que sólo trabaja inactiva y enchufada`);
   const { key } = parseAccount(account ?? current?.projects.find((entry) => sameRoot(entry.root, root))?.account);
@@ -43,7 +43,9 @@ export async function installAutonomy({ project = ".", type, account, tokenCreat
   const accounts = { ...(current?.accounts ?? {}), ...(tokenCreated === undefined ? {} : { [key]: { ...(current?.accounts?.[key] ?? {}), token_created_at: assertTokenDate(tokenCreated) } }) };
   const machine = { ...(current ?? {}), type: machineType, accounts, projects: [...projects, { root, account: key, registered_at: previous?.registered_at ?? now.toISOString(),
     // Reinstalar conserva la inspección que eligió el propietario; instalar no la enciende (E1, 21.7.0).
-    ...(previous?.inspect ? { inspect: previous.inspect } : {}) }] };
+    ...(previous?.inspect ? { inspect: previous.inspect } : {}) }],
+    // La cuenta que tenía sin autonomía la sustituye la que se registra ahora.
+    ...(current?.project_accounts ? { project_accounts: current.project_accounts.filter((entry) => !(sameRoot(entry.root, root) && parseAccount(entry.account).provider === parseAccount(key).provider)) } : {}) };
   delete machine.updated_at;
   await writeMachine(machine, env);
   const timer = timerFor(machine, { env, platform, home });
@@ -160,7 +162,7 @@ export async function setInspection({ project = ".", enabled, env = process.env,
 /**
  * ¿Puede trabajar la cuenta? (I1, 22.7.0): su CLI se encuentra con el PATH que
  * llevará el timer y, si la CLI lo dice sin gastar modelo, tiene la sesión
- * iniciada. Una cuenta con nombre necesita su fichero de entorno. Devuelve
+ * iniciada. Una cuenta con nombre necesita su fichero de entorno, que hace `account:connect`. Devuelve
  * `{ ok, why, checked }`; `checked: false` es que no se pudo saber.
  */
 export async function checkAccount(account, { env = process.env } = {}) {
@@ -171,7 +173,7 @@ export async function checkAccount(account, { env = process.env } = {}) {
   }
   if (name !== "default") {
     const path = accountEnvironmentPath(key, env);
-    if (!(await exists(path))) return { ok: false, why: `la cuenta ${key} necesita su token en ${path} (Nilo no guarda tokens); o usa ${provider}:default, la sesión ya iniciada de la CLI` };
+    if (!(await exists(path))) return { ok: false, why: `la cuenta ${key} no está conectada (falta ${path}): conéctala con nilo account:connect ${name}, o usa ${provider}:default, la sesión ya iniciada de la CLI` };
     return { ok: true, checked: false, why: `el token de ${key} está en su fichero; el primer despertar comprobará que vale` };
   }
   const loggedIn = await observeSession(provider, { env });
@@ -185,7 +187,7 @@ export async function checkAccount(account, { env = process.env } = {}) {
  * [--account P:N]`: todo lo de la
  * máquina en un paso (I1, 22.7.0), idempotente y negado a una sesión
  * desatendida. Compone sin duplicar: el tipo (el dado o el detectado), la
- * cuenta (la dada o `<proveedor de la sesión>:default`, comprobada antes de
+ * cuenta (la dada, la principal o `<proveedor de la sesión>:default`, comprobada antes de
  * instalar nada), `installAutonomy` con su PATH, su linger y su prueba (una
  * prueba que falla detiene el setup) y la lista de initiatives autorizadas.
  * Responde con lo que la sesión le cuenta al propietario.
@@ -198,7 +200,7 @@ export async function setupAutonomy({ project = ".", initiatives, daily = null, 
   const detected = type ? { type, why: "lo dijo el propietario" } : await observeType({ platform, env });
   const provider = account ? parseAccount(account).provider : env.NILO_PROVIDER;
   if (!account && !PROVIDER_IDS.includes(provider)) throw new Error("AUTONOMY-SETUP-ACCOUNT: no sé con qué CLI corre esta sesión: di la cuenta con --account claude:default o codex:default");
-  const key = account ?? `${provider}:default`;
+  const key = account ?? `${provider}:${principalAccount(await readRegistry(env), provider) ?? "default"}`;
   const verified = await verifyAccount(key, { env });
   if (!verified.ok) throw new Error(`AUTONOMY-SETUP-ACCOUNT: ${verified.why}; no se instaló nada`);
   const installed = await installAutonomy({ project, type: detected.type, account: key, env, platform, home, run, prove, now });
