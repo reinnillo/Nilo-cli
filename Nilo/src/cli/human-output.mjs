@@ -1,0 +1,200 @@
+import { render } from "#core/terminal";
+
+/**
+ * Salida de la CLI para personas (TR3, 1.7.3): la equivalente de
+ * `agent-output.mjs` para quien escribe en su terminal.
+ *
+ * Hasta 1.7.2 una orden escrita a mano contestaba el mismo JSON que lee un
+ * script. Aquí cada comando que más se usa a mano tiene su forma —qué pasó, lo
+ * importante y la orden que sigue— y los demás, una vista general de clave y
+ * valor. Los errores y los avisos no dependen de la forma: se recogen del valor
+ * y salen siempre enteros. Todo lo demás sigue en `--json`, y la última línea
+ * lo dice.
+ */
+
+const DAY_MS = 86_400_000;
+
+/** Un instante en palabras y en la hora de la máquina: `hoy 15:00`, `mañana 09:10`, `23 dic 15:00`. */
+export function when(iso, now = new Date()) {
+  const date = new Date(iso ?? "");
+  if (Number.isNaN(date.getTime())) return String(iso ?? "");
+  const time = date.toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const midnight = (value) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+  const days = Math.round((midnight(date) - midnight(now)) / DAY_MS);
+  const day = { "-1": "ayer", 0: "hoy", 1: "mañana" }[days]
+    ?? date.toLocaleDateString("es", { day: "numeric", month: "short", ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+  return `${day} ${time}`;
+}
+
+const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+const some = (list) => (Array.isArray(list) && list.length ? list : null);
+/** Los primeros de una lista, y cuántos quedan sin enseñar. */
+const first = (list, count = 10) => [...list.slice(0, count), ...(list.length > count ? [`y ${list.length - count} más`] : [])];
+
+const scalar = (value) => value === null || ["string", "number", "boolean"].includes(typeof value);
+const label = (key) => key.replaceAll("_", " ");
+const said = (value) => (value === true ? "sí" : value === false ? "no" : /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(String(value)) ? when(value) : String(value));
+
+/** Un error o un aviso en una frase, venga como texto o como objeto. */
+const sentence = (entry) => (scalar(entry) ? String(entry) : [entry.code, entry.message ?? entry.detail ?? entry.why ?? entry.reason ?? JSON.stringify(entry)].filter(Boolean).join(": "));
+
+const PROBLEM_KEYS = Object.freeze({ errors: "fail", error: "fail", problems: "fail", warnings: "warn", warning: "warn", model_warnings: "warn", token_warnings: "warn", workspace_drift: "warn" });
+
+/** Todos los errores y avisos del valor, a cualquier altura y enteros: ninguna forma puede perder uno. */
+function problems(value, depth = 0) {
+  if (!value || typeof value !== "object" || depth > 5) return [];
+  if (Array.isArray(value)) return value.flatMap((entry) => problems(entry, depth + 1));
+  return Object.entries(value).flatMap(([key, entry]) => {
+    const status = PROBLEM_KEYS[key];
+    if (!status) return problems(entry, depth + 1);
+    const list = Array.isArray(entry) ? entry : entry === null || entry === false || entry === "" ? [] : [entry];
+    return list.map((problem) => ({ status, text: sentence(problem), ...(problem?.command ? { command: problem.command } : {}) }));
+  });
+}
+
+/** El mismo aviso puede estar en el valor y en su recibo: se dice una vez. */
+const unique = (list) => [...new Map(list.map((entry) => [entry.text, entry])).values()];
+
+/** Lo que vale la pena de una lista de objetos: hasta cuatro columnas de valores sueltos, con el id y el título delante. */
+function objectsTable(list) {
+  const keys = [...new Set(list.flatMap((entry) => Object.keys(entry).filter((key) => scalar(entry[key]) && entry[key] !== null && !PROBLEM_KEYS[key])))];
+  const rank = (key) => { const at = ["id", "name", "title", "status", "state", "do", "why"].indexOf(key); return at < 0 ? 50 : at; };
+  const columns = keys.sort((left, right) => rank(left) - rank(right)).slice(0, 4);
+  return { table: { columns: columns.map(label), rows: list.slice(0, 20).map((entry) => columns.map((key) => said(entry[key] ?? ""))) } };
+}
+
+/** La vista general: los valores sueltos, y de lo que tiene dentro, su contenido hasta dos niveles. */
+function general(value, depth = 0) {
+  if (scalar(value)) return [said(value)];
+  if (Array.isArray(value)) return !value.length ? ["(nada)"] : value.every(scalar) ? [{ list: first(value.map(said), 20) }] : [objectsTable(value), value.length > 20 ? `y ${value.length - 20} más` : null];
+  const entries = Object.entries(value).filter(([key, entry]) => !PROBLEM_KEYS[key] && entry !== null && entry !== undefined);
+  const simple = entries.filter(([, entry]) => scalar(entry) || (Array.isArray(entry) && entry.every(scalar)));
+  const nested = entries.filter((entry) => !simple.includes(entry));
+  const brief = (entry) => (Array.isArray(entry) ? plural(entry.length, "elemento") : plural(Object.keys(entry).length, "campo"));
+  return [{ pairs: [...simple.map(([key, entry]) => [label(key), Array.isArray(entry) ? entry.map(said).join(", ") || "ninguno" : said(entry)]),
+    ...(depth >= 2 ? nested.map(([key, entry]) => [label(key), brief(entry)]) : [])] },
+  ...(depth >= 2 ? [] : nested.flatMap(([key, entry]) => (Object.keys(entry).length ? [{ title: label(key) }, ...general(entry, depth + 1)] : [])))];
+}
+
+/** Quién ejecuta un rol, en palabras; una CLI o una cuenta concretas ya se dicen solas. */
+const EXECUTOR = Object.freeze({ principal: "la sesión", other: "la otra IA" });
+
+const autonomyLine = (autonomy) => ({ status: autonomy?.active ? "ok" : "info", text: autonomy?.active
+  ? `Autonomía encendida: ${autonomy.initiatives.join(", ")}` : autonomy?.why ?? "Autonomía apagada" });
+
+/** Un bloqueo de `next`: su detalle entero y la orden que lo quita. */
+const blockerLine = (blocker) => ({ status: "warn", text: sentence(blocker), command: blocker.command });
+
+const nextStep = (step) => (step ? [{ title: "Lo siguiente" }, step.do, step.why ? { text: step.why, color: "dim" } : null, step.command ? { next: step.command } : null] : []);
+
+/** Los titulares de unas notas de versión en Markdown: la negrita que abre cada punto. */
+const headlines = (notes) => [...String(notes).matchAll(/^- \*\*(.+?)\*\*/gm)].map((match) => match[1].replace(/[.:]$/, ""));
+
+const FORMS = Object.freeze({
+  upgrade: (value) => {
+    const changes = (value.actions ?? []).filter((action) => action.action !== "noop");
+    const files = changes.length ? [{ list: first(changes.map((action) => `${action.action === "create" ? "nuevo" : action.action === "delete" ? "se quita" : "cambia"} ${action.path}`)) }] : [];
+    if (!value.applied) {
+      return [{ title: `Poner al día ${value.project}` }, changes.length ? `${plural(changes.length, "fichero")} por escribir; ${(value.actions?.length ?? 0) - changes.length} ya están al día.` : "Los ficheros ya están al día.",
+        ...files, { next: "nilo upgrade --apply", text: "Nada se ha escrito todavía. Para aplicarlo, con copia de seguridad:" }];
+    }
+    return [{ status: "ok", text: value.idempotent ? `${value.project} ya estaba al día` : `${value.project} está al día: ${plural(changes.length, "fichero escrito", "ficheros escritos")}` },
+      ...files, { pairs: [["copia de seguridad", value.backup], ["agente", value.agent_integration?.status]] }, { next: "nilo validate", text: "Para comprobarlo:" }];
+  },
+  update: (value) => {
+    if (value.applied) {
+      return [{ status: "ok", text: `Nilo ${value.installed} instalado` }, ...(value.notes ? [{ title: "Qué trae" }, { list: first(headlines(value.notes)) }] : []),
+        ...(some(value.projects) ? [{ title: "Proyectos por poner al día" }, ...value.projects.map((project) => ({ status: "warn",
+          text: `${project.root} (Nilo ${project.version})`, command: project.apply }))] : [])];
+    }
+    return value.update_available ? [{ status: "warn", text: `Hay una versión nueva: ${value.latest} (tienes ${value.current})` }, { next: "nilo update --apply" }]
+      : [{ status: "ok", text: value.detail ?? `Nilo ${value.current ?? value.latest} es la última versión` }];
+  },
+  "human-gate:list": (value) => [value.pending ? { title: `${plural(value.pending, "pregunta")} esperan tu respuesta`.replace(/^1 pregunta esperan/, "1 pregunta espera") } : { status: "ok", text: "Ninguna pregunta espera tu respuesta" },
+    ...(value.initiatives ?? []).flatMap((initiative) => [{ title: initiative.initiative_id },
+      ...initiative.questions.flatMap((question) => [`${question.id} · ${question.question}`,
+        { pairs: [["hace falta antes de", question.needed_before], ["afecta a", (question.affects ?? []).join?.(", ")]] }]),
+      { next: `nilo human-gate:answer --initiative ${initiative.initiative_id} --question ${initiative.questions[0]?.id} --choice OPCION` }])],
+  "wake:runs": (value) => (some(value.wakes) ? [{ title: "Últimos despertares" }, { table: { columns: ["cuándo", "resultado", "motivo"],
+    rows: value.wakes.map((wake) => [when(wake.at), { launched: "lanzó", failed: "falló", skipped: "nada" }[wake.outcome] ?? wake.outcome, wake.why ?? wake.reason]) } }]
+    : ["Nilo no ha despertado todavía en esta máquina."]),
+  "autonomy:status": (value) => (value.installed ? [{ title: `Autonomía en esta máquina (${value.type === "pc" ? "PC" : "servidor"})` },
+    { status: value.timer?.installed ? "ok" : "warn", text: value.timer?.installed ? `El temporizador despierta a Nilo cada ${value.timer.interval_minutes} min` : "El temporizador no está instalado" },
+    value.disabled ? { status: "warn", text: value.disabled.why } : null,
+    ...value.projects.flatMap((project) => [{ title: project.root }, autonomyLine(project.autonomy), { pairs: [["cuenta", project.account], ["inspección diaria", said(Boolean(project.inspection?.enabled))],
+      ["trabajando ahora", project.unattended?.session_id], ["última sesión", project.last_unattended ? [project.last_unattended.status, project.last_unattended.finished_at && when(project.last_unattended.finished_at)].filter(Boolean).join(", ") : null]] },
+    project.token?.warn ? { status: "warn", text: project.token.why } : null])]
+    : [autonomyLine(value.autonomy), { text: "Esta máquina no tiene proyectos registrados." }, { next: value.install, text: "Para que Nilo trabaje solo:" }]),
+  "profile:show": (value) => {
+    const providers = Object.keys(value.matrix ?? {});
+    const cell = (role, provider) => { const own = value.matrix[provider][role]; return own ? `${own.model ?? "el de la sesión"} · ${own.effort ?? "—"}${own.source?.model === "owner" || own.source?.effort === "owner" ? " *" : ""}` : ""; };
+    const roles = [...new Set(providers.flatMap((provider) => Object.keys(value.matrix[provider])))];
+    const adjusted = Object.keys(value.overrides ?? {});
+    return [{ title: `Perfil ${value.profile}` }, value.profile_source ?? null,
+      { table: { columns: ["agente", ...providers, "lo ejecuta"], rows: roles.map((role) => [role, ...providers.map((provider) => cell(role, provider)), EXECUTOR[value.executors?.[role]?.executor ?? "principal"] ?? value.executors[role].executor]) } },
+      adjusted.length ? `Ajustado por ti: ${adjusted.join(", ")}.` : null,
+      ...Object.entries(value.lowered_by_risk ?? {}).flatMap(([provider, lowered]) => Object.entries(lowered).map(([role, entry]) => `Con riesgo bajo, ${role} de ${provider} usa ${entry.model} · ${entry.effort}.`)),
+      ...(value.model_notices ?? []).map((notice) => ({ status: "warn", text: sentence(notice) })),
+      { next: `nilo profile:set --profile ${(value.profiles ?? []).filter((name) => name !== value.profile).join("|")}`, text: "Para cambiarlo:" }];
+  },
+  next: (value) => [value.active ? { pairs: [["trabajo en curso", [value.active.unit_id, value.active.goal ?? value.active.status].filter(Boolean).join(" · ")], ["initiative", value.active.initiative_id]] } : null,
+    ...nextStep(value.next), some(value.blockers) ? { title: "Lo que bloquea" } : null, ...(value.blockers ?? []).map(blockerLine),
+    ...(value.external_paused ?? []).map((pause) => ({ status: "warn", text: pause.why })),
+    value.human_gate?.pending ? { status: "warn", text: `${plural(value.human_gate.pending, "pregunta")} para ti`, command: "nilo human-gate:list" } : null,
+    value.update_available ? { status: "info", text: `Hay una versión nueva de Nilo: ${value.update_available.latest ?? ""}`.trim(), command: "nilo update --apply" } : null,
+    { pairs: [["units abiertas", value.open_units], ["en marcha", some(value.in_flight)?.length], ["frentes en pausa", some(value.paused_streams)?.length]] }],
+  report: (value) => [{ title: value.since ? `Desde ${when(value.since)}` : "Lo último" },
+    { pairs: [["units", plural(value.units?.length ?? 0, "cambio")], ["commits", value.commits?.length ?? 0], ["preguntas para ti", value.human_gate?.length ?? 0]] },
+    some(value.units) ? objectsTable(value.units) : null, some(value.commits) ? { list: first(value.commits.map((commit) => (scalar(commit) ? commit : [commit.hash?.slice(0, 8) ?? commit.sha?.slice(0, 8), commit.subject ?? commit.message].filter(Boolean).join(" ")))) } : null,
+    ...(some(value.human_gate) ? [{ status: "warn", text: `${plural(value.human_gate.length, "pregunta")} por contestar`, command: "nilo human-gate:list" }] : []),
+    { title: "Trabajo sin ti" }, autonomyLine(value.autonomy?.autonomy),
+    { pairs: [["despertares", value.autonomy?.wakes?.total], ["sesiones", value.autonomy?.unattended?.length]] },
+    ...(value.autonomy?.wakes?.failed ?? []).map((wake) => ({ status: "fail", text: `${when(wake.at)}: ${wake.why}` })), ...nextStep(value.next)],
+  status: (value) => {
+    const states = new Map();
+    for (const item of value.work_items ?? []) states.set(item.status, (states.get(item.status) ?? 0) + 1);
+    const open = (value.work_items ?? []).filter((item) => !["DONE", "CANCELLED"].includes(item.status));
+    return [{ status: value.ok ? "ok" : "fail", text: value.ok ? "El proyecto está sano" : "El proyecto tiene errores" },
+      { pairs: [["units", [...states].map(([state, count]) => `${count} ${state}`).join(", ") || "ninguna"], ["reservas vivas", value.claims?.length ?? 0]] },
+      open.length ? { title: "Abiertas" } : null, open.length ? { table: { columns: ["unit", "estado", "objetivo"], rows: open.slice(0, 20).map((item) => [item.id, item.status, item.goal]) } } : null,
+      open.length > 20 ? `y ${open.length - 20} más` : null];
+  },
+  "note:list": (value) => {
+    const notes = Object.entries(value.notes ?? {}).flatMap(([topic, list]) => list.map((note) => [note.id, topic, note.state ?? note.status, note.title]));
+    return [notes.length ? { title: plural(notes.length, `nota ${value.status === "todas" ? "en total" : value.status}`, `notas ${value.status === "todas" ? "en total" : `${value.status}s`}`) } : { status: "info", text: "Ninguna nota" },
+      { table: { columns: ["nota", "tema", "estado", "título"], rows: notes } }, value.repeated_hint ? { status: "warn", text: `${value.repeated_hint}: ${value.repeated_ids.map((entry) => entry.id).join(", ")}` } : null,
+      notes.length ? { next: `nilo note:show ${notes[0][0]}`, text: "Para leer una entera:" } : null];
+  },
+  "memory:list": (value) => [some(value.entries) ? { title: plural(value.entries.length, "entrada") + " en la memoria" } : { status: "info", text: "La memoria del proyecto está vacía" },
+    { table: { columns: ["nombre", "tema", "qué dice"], rows: (value.entries ?? []).map((entry) => [entry.name, entry.topic, entry.description]) } },
+    ...(value.entries ?? []).filter((entry) => entry.stale || entry.changed).map((entry) => ({ status: "warn", text: `${entry.name}: ${entry.stale ? "obsoleta" : `cambió lo que cita (${entry.changed.map((source) => source.path ?? source).join(", ")})`}` })),
+    some(value.duplicates) ? { status: "warn", text: `Entradas que se repiten: ${value.duplicates.map((group) => (Array.isArray(group) ? group.join(" y ") : sentence(group))).join("; ")}` } : null],
+  validate: (value) => [{ status: value.ok ? "ok" : "fail", text: value.ok ? `El proyecto es válido${value.counts?.work_items ? `: ${plural(value.counts.work_items, "unit")}` : ""}` : `El proyecto tiene ${plural(value.errors?.length ?? 0, "error", "errores")}` }],
+  // Sus fallos y avisos están en los propios checks.
+  doctor: (value) => {
+    const by = (...states) => value.checks.filter((check) => states.includes(check.status));
+    const line = (status) => (check) => ({ status, text: `${check.id}: ${check.detail}`, command: check.command });
+    const failed = by("FAIL"), warned = by("WARN"), well = by("PASS");
+    return [{ status: value.ok ? "ok" : "fail", text: `${plural(well.length, "comprobación", "comprobaciones")} bien, ${plural(warned.length, "aviso")} y ${plural(failed.length, "fallo")}` },
+      ...failed.map(line("fail")), ...warned.map(line("warn")),
+      ...by("INFO").map(line("info")), ...value.checks.filter((check) => !["FAIL", "WARN", "PASS", "INFO"].includes(check.status)).map(line("info")),
+      well.length ? { text: `Bien: ${well.map((check) => check.id).join(", ")}`, color: "dim" } : null];
+  },
+  init: ({ plan, result, environment }) => [{ status: result.dryRun ? "info" : "ok", text: result.dryRun ? `Nilo escribiría ${plural(result.created.length, "fichero")} en ${plan.root}` : `Nilo está instalado en ${plan.root}` },
+    { pairs: [["ficheros", result.dryRun ? null : plural(result.created.length, "nuevo")], ["sin tocar", result.preserved.length || null], ["reemplazados", some(result.replaced)?.join(", ")], ["actualizados", some(result.updated)?.join(", ")],
+      ["control de versiones", plan.scm === "none" ? "ninguno: Nilo guarda sus propias instantáneas" : null]] },
+    ...(result.preservedInstructions ?? []).map((entry) => ({ status: "info", text: `Tus instrucciones de ${entry.path} se conservan${entry.preserved_at ? ` en ${entry.preserved_at}` : ""}` })),
+    ...(environment?.missing ?? []).map((entry) => ({ status: "warn", text: `${entry.tool} ${entry.state === "unsupported" ? "tiene una versión no soportada" : "no está"}: ${entry.why}. ${entry.remedy}` })),
+    result.dryRun ? { next: "nilo init", text: "Nada se ha escrito. Para instalarlo:" } : "Abre Claude Code o Codex en esa carpeta y pídele lo que quieras hacer. Lo primero que hará es explorar el proyecto."],
+});
+const SAME_FORM = Object.freeze({ mount: "init" });
+
+/** Los comandos con forma propia; los demás usan la general. */
+export const HUMAN_FORMS = Object.freeze([...Object.keys(FORMS), ...Object.keys(SAME_FORM)]);
+
+/** Lo que contesta un comando a una persona. La última línea dice cómo verlo todo, si `--json` lo da. */
+export function humanOutput(command, value, ui, { detail = true } = {}) {
+  const form = FORMS[SAME_FORM[command] ?? command];
+  const body = render([...(form ? form(value) : [{ title: command }, ...general(value)]), ...unique(problems(value))], ui);
+  return detail ? `${body}\n\n${ui.paint("dim", "Todo el detalle: la misma orden con --json")}` : body;
+}

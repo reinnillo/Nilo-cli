@@ -876,6 +876,8 @@ Uso:
   nilo uninstall --project PATH [--apply]
 
 Salida para agentes:
+  En una terminal, cada comando contesta un resumen para leer, con color y el paso siguiente; NO_COLOR quita el color.
+  Con --json, o si la salida va a una tuberia, a un fichero o a un agente, contesta el JSON completo.
   Con --compact o NILO_AGENT=1 (lo fijan los hooks de agents:hooks:sync) la salida JSON va en una linea.
   delegation:add, claim y code:run:*
   devuelven solo identificadores, rutas y resultado, mas ref: la ruta del documento completo.

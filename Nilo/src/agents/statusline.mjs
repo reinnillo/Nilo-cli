@@ -5,6 +5,7 @@ import { occupiedTokens, safeSessionName, sessionContextPath } from "#agents/ses
 import { liveSubagents } from "#runtime/live-subagents";
 import { updateSessionUsage } from "#runtime/transcript-usage";
 import { subagentSessionTokens } from "#runtime/subagent-metrics";
+import { clip, clipLength, colorAllowed, painter, visible } from "#core/terminal";
 
 /**
  * La statusline de Nilo (SL4, 7.0.0). Este módulo es dueño de la traducción de
@@ -35,9 +36,6 @@ const percent = (value) => (Number.isFinite(value) ? Math.round(value) : null);
 /** `prompt_cache.hit_ratio` llega como fracción; uno mayor que 1 ya es un porcentaje. */
 const ratioPercent = (value) => (Number.isFinite(value) ? Math.round(value <= 1 ? value * 100 : value) : null);
 
-// Colores ANSI con significado. NO_COLOR los apaga todos.
-const ANSI = Object.freeze({ reset: "\x1b[0m", bold: "\x1b[1m", dim: "\x1b[2m", brand: "\x1b[1;36m",
-  green: "\x1b[32m", yellow: "\x1b[33m", red: "\x1b[31m" });
 const ROLE_COLORS = Object.freeze(["\x1b[35m", "\x1b[34m", "\x1b[33m", "\x1b[32m", "\x1b[36m", "\x1b[31m", "\x1b[95m", "\x1b[94m"]);
 
 /** El color de un rol es estable: sale de su nombre, no del orden en que aparece. */
@@ -45,23 +43,6 @@ function roleColor(role) {
   let hash = 0;
   for (const char of String(role)) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
   return ROLE_COLORS[hash % ROLE_COLORS.length];
-}
-
-const visible = (text) => text.replace(/\x1b\[[0-9;]*m/g, "").length;
-
-/** Cuántos caracteres de `text` caben en `width` cortando en frontera de palabra, dejando sitio para `…`. */
-function clipLength(text, width) {
-  const cut = text.slice(0, width - 1);
-  // Si el corte ya cae entre dos palabras, la última entra entera.
-  const boundary = text[width - 1] === " " ? cut.length : cut.lastIndexOf(" ");
-  return (boundary > 0 ? cut.slice(0, boundary) : cut).trimEnd().length;
-}
-
-/** Recorta en frontera de palabra y marca el corte con `…`. */
-export function clip(text, width) {
-  if (text.length <= width) return text;
-  if (width <= 1) return "…".slice(0, Math.max(width, 0));
-  return `${text.slice(0, clipLength(text, width))}…`;
 }
 
 /**
@@ -111,10 +92,7 @@ function barFor(pct) {
  * five_hour_pct, seven_day_pct }`. `columns` limita el ancho visible (sin él, no se recorta).
  */
 export function renderStatusline(state = {}, { columns = Infinity, color = true } = {}) {
-  const paint = (name, text) => {
-    const code = ANSI[name] ?? (name.startsWith("\x1b") ? name : null);
-    return color && code ? `${code}${text}${ANSI.reset}` : text;
-  };
+  const paint = painter(color);
   const roles = state.roles?.length ? state.roles : ["orchestrator"];
   const head = (compact) => {
     const labels = rolesLabel(roles, compact);
@@ -197,5 +175,5 @@ export async function paintStatusline({ root, input = {}, env = {}, now = new Da
   };
   const columns = Number.parseInt(env.COLUMNS, 10);
   return renderStatusline(state, { columns: Number.isFinite(columns) && columns > 0 ? columns : Infinity,
-    color: env.NO_COLOR === undefined || env.NO_COLOR === "" });
+    color: colorAllowed(env) });
 }

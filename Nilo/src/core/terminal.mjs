@@ -1,0 +1,128 @@
+/**
+ * La terminal de quien lee a Nilo (TR3, 1.7.3): si hay una persona delante, y
+ * con qué color, ancho y símbolos se le escribe. Es el único dueño de todo eso;
+ * hasta 1.7.2 el color y el recorte sólo existían dentro de la barra de estado.
+ *
+ * Aquí no se sabe nada de los comandos: quien enseña algo lo describe en bloques
+ * (`render`), y el ancho, el recorte y el color salen de aquí.
+ */
+
+// Colores ANSI con significado: nunca son lo único que distingue un estado, que lleva además su símbolo o su palabra.
+export const ANSI = Object.freeze({ reset: "\x1b[0m", bold: "\x1b[1m", dim: "\x1b[2m", brand: "\x1b[1;36m",
+  green: "\x1b[32m", yellow: "\x1b[33m", red: "\x1b[31m", cyan: "\x1b[36m" });
+
+export const visible = (text) => text.replace(/\x1b\[[0-9;]*m/g, "").length;
+
+/** `NO_COLOR` con valor o una terminal sin capacidades lo apagan. */
+export const colorAllowed = (env = process.env) => !env.NO_COLOR && env.TERM !== "dumb";
+
+/** Pinta `text` con un color de `ANSI` o con su código; sin color, el texto tal cual. */
+export const painter = (color) => (name, text) => {
+  const code = ANSI[name] ?? (String(name).startsWith("\x1b") ? name : null);
+  return color && code ? `${code}${text}${ANSI.reset}` : text;
+};
+
+/** Cuántos caracteres de `text` caben en `width` cortando en frontera de palabra, dejando sitio para la marca del corte. */
+export function clipLength(text, width, mark = "…") {
+  const cut = text.slice(0, width - mark.length);
+  // Si el corte ya cae entre dos palabras, la última entra entera.
+  const boundary = text[width - mark.length] === " " ? cut.length : cut.lastIndexOf(" ");
+  return (boundary > 0 ? cut.slice(0, boundary) : cut).trimEnd().length;
+}
+
+/** Recorta en frontera de palabra y marca el corte con `…` (o `mark`). */
+export function clip(text, width, mark = "…") {
+  if (text.length <= width) return text;
+  if (width <= mark.length) return mark.slice(0, Math.max(width, 0));
+  return `${text.slice(0, clipLength(text, width, mark))}${mark}`;
+}
+
+/** Un texto que no puede manejar la terminal: sin códigos de escape ni otros caracteres de control. */
+export const printable = (value) => String(value ?? "").replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/[\t\r\n]+/g, " ").replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
+
+/** El texto en líneas de `width`, partido entre palabras; una palabra que no cabe entera se parte. */
+export function wrap(text, width) {
+  const lines = [];
+  let line = "";
+  for (let word of printable(text).split(" ").filter(Boolean)) {
+    if (line && line.length + 1 + word.length > width) { lines.push(line); line = ""; }
+    while (word.length > width) { lines.push(word.slice(0, width)); word = word.slice(width); }
+    line = line ? `${line} ${word}` : word;
+  }
+  if (line || !lines.length) lines.push(line);
+  return lines;
+}
+
+/**
+ * Las marcas de que quien lee es un agente aunque haya una terminal: Codex puede
+ * ejecutar órdenes en una pseudoterminal. Las de Nilo, la de Claude Code y las
+ * que Codex pone a sus comandos (contrastadas en el binario de 0.178.0).
+ */
+const AGENT_MARKS = Object.freeze(["NILO_AGENT", "NILO_PROVIDER", "NILO_EXTERNAL_RUN", "NILO_UNATTENDED", "CLAUDECODE", "CODEX_THREAD_ID", "CODEX_CI", "CODEX_SANDBOX"]);
+
+/** ¿Lee una persona? Sólo con una terminal en la salida y sin ninguna marca de agente. */
+export const humanReads = (stream, env = process.env) => Boolean(stream?.isTTY) && !AGENT_MARKS.some((mark) => env[mark]);
+
+const UNICODE = Object.freeze({ ok: "✓", warn: "!", fail: "✗", info: "·", next: "→", bullet: "•", clip: "…", rule: "─" });
+const ASCII = Object.freeze({ ok: "+", warn: "!", fail: "x", info: "-", next: ">", bullet: "*", clip: "...", rule: "-" });
+
+/** ¿Dibuja la consola los símbolos? Las de Windows anteriores a Windows Terminal y la consola de Linux, no todas. */
+function drawsSymbols(env, platform) {
+  if (platform === "win32") return Boolean(env.WT_SESSION || env.TERM_PROGRAM || env.ConEmuTask || /^xterm/.test(env.TERM ?? ""));
+  return env.TERM !== "linux" && env.TERM !== "dumb";
+}
+
+/** La terminal de `stream`: su ancho (nunca más de 100, que ya no se lee bien), su color y sus símbolos. */
+export function terminal(stream = process.stdout, { env = process.env, platform = process.platform } = {}) {
+  const columns = Number(stream?.columns);
+  return { width: Math.max(40, Math.min(100, Number.isInteger(columns) && columns > 0 ? columns : 80)),
+    paint: painter(colorAllowed(env)), symbols: drawsSymbols(env, platform) ? UNICODE : ASCII };
+}
+
+const STATUS_COLOR = Object.freeze({ ok: "green", warn: "yellow", fail: "red", info: "dim" });
+
+/** Las filas en columnas que caben en `width`: se estrecha la más ancha, y lo que no cabe se recorta con su marca. */
+function tableLines({ columns, rows }, width, { paint, symbols }) {
+  const cells = rows.map((row) => row.map((cell) => printable(cell)));
+  const widths = columns.map((name, index) => Math.max(name.length, ...cells.map((row) => row[index]?.length ?? 0)));
+  const total = () => widths.reduce((sum, value) => sum + value, 0) + 2 * (widths.length - 1);
+  while (total() > width && Math.max(...widths) > 6) widths[widths.indexOf(Math.max(...widths))] -= 1;
+  const line = (row) => row.map((cell, index) => clip(cell ?? "", widths[index], symbols.clip).padEnd(widths[index])).join("  ").trimEnd();
+  return [paint("dim", line(columns)), ...cells.map(line)];
+}
+
+/**
+ * Los bloques que describe quien enseña algo, en líneas de la terminal:
+ * - un texto, o `{ text, color }`: un párrafo;
+ * - `{ title }`: un encabezado, con una línea en blanco delante;
+ * - `{ status, text, command }`: un estado (`ok`, `warn`, `fail`, `info`), entero;
+ * - `{ pairs: [[clave, valor]] }`: clave y valor, con las claves alineadas;
+ * - `{ table: { columns, rows } }`;
+ * - `{ list: [texto] }`;
+ * - `{ next, text }`: la orden que sigue. No se parte: se copia entera.
+ */
+export function render(blocks, ui) {
+  const { width, paint, symbols } = ui;
+  const lines = [];
+  const hang = (mark, text, color) => wrap(text, width - mark.length - 1)
+    .forEach((line, index) => lines.push(`${index ? " ".repeat(mark.length) : color ? paint(color, mark) : mark} ${line}`));
+  for (const block of blocks.flat().filter(Boolean)) {
+    if (typeof block === "string") lines.push(...wrap(block, width));
+    else if (block.title) lines.push(...(lines.length ? [""] : []), ...wrap(block.title, width).map((line) => paint("bold", line)));
+    else if (block.status) {
+      hang(symbols[block.status], block.text, STATUS_COLOR[block.status]);
+      if (block.command) lines.push(`  ${paint("cyan", printable(block.command))}`);
+    } else if (block.pairs) {
+      const pairs = block.pairs.filter(([, value]) => value !== null && value !== undefined && value !== "");
+      const label = Math.min(28, Math.max(0, ...pairs.map(([key]) => key.length)));
+      for (const [key, value] of pairs) wrap(value, width - label - 2)
+        .forEach((line, index) => lines.push(`${index ? " ".repeat(label) : paint("dim", clip(key, label, symbols.clip).padEnd(label))}  ${line}`));
+    } else if (block.table) { if (block.table.rows.length) lines.push(...tableLines(block.table, width, ui)); }
+    else if (block.list) for (const entry of block.list) hang(` ${symbols.bullet}`, entry);
+    else if (block.next) {
+      if (block.text) lines.push(...wrap(block.text, width));
+      lines.push(`${symbols.next} ${paint("cyan", printable(block.next))}`);
+    } else if (block.text) lines.push(...wrap(block.text, width).map((line) => paint(block.color, line)));
+  }
+  return lines.join("\n");
+}

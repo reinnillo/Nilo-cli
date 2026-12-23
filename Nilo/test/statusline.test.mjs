@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { STATUSLINE_REFRESH_SECONDS } from "#agents/hooks";
-import { clip, paintStatusline, renderStatusline } from "#agents/statusline";
+import { paintStatusline, renderStatusline } from "#agents/statusline";
+import { clip } from "#core/terminal";
 import { trackSubagent } from "#runtime/live-subagents";
 import { safeSessionName } from "#core/session-key";
 

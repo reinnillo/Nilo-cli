@@ -7,6 +7,7 @@ import { cliInputPath, containingProject, exists, resolveInstallTarget, resolveP
 import { agentMode, parseArgs } from "#cli/arguments";
 import { EXIT_CODES, reportCliError } from "#cli/errors";
 import { acceptedFlags, help, usageEntries } from "#cli/usage";
+import { humanReads, terminal } from "#core/terminal";
 
 /**
  * La CLI de Nilo: resuelve el proyecto y despacha cada comando. Cada uno importa
@@ -51,9 +52,10 @@ async function commandProject(command, project) {
 /**
  * Comando en curso y si su salida es para un agente (X3). Se fija una vez al
  * entrar en runCli para que cada `printJson` proyecte sin que cada comando
- * tenga que saberlo. `project` es su proyección para un agente, o null.
+ * tenga que saberlo. `project` es su proyección para un agente, y `human`, la
+ * terminal de una persona (TR3, 1.7.3); sin ninguno de los dos, JSON.
  */
-let output = { command: null, project: null };
+let output = { command: null, project: null, human: null };
 
 /** La de `next --detail` no se resume, tampoco para un agente: es lo que la salida compacta resume (NX1, 1.5.0). */
 async function projectionFor(command) {
@@ -61,9 +63,17 @@ async function projectionFor(command) {
   return agentProjection(command);
 }
 
+/** Cómo se le contesta a una persona, o null si quien lee es un agente, un script o alguien que pidió el JSON. */
+async function personFor(command, options) {
+  if (options.json || options.full || options.compact || !humanReads(process.stdout)) return null;
+  const { humanOutput } = await import("#cli/human-output");
+  const ui = terminal(process.stdout);
+  return (value, extra) => humanOutput(command, value, ui, extra);
+}
+
 /** Imprime la salida del comando y devuelve el texto impreso (lo que mide `next`). */
 function printJson(value) {
-  const text = output.project ? JSON.stringify(output.project(value)) : JSON.stringify(value, null, 2);
+  const text = output.human ? output.human(value) : output.project ? JSON.stringify(output.project(value)) : JSON.stringify(value, null, 2);
   console.log(text);
   return text;
 }
@@ -108,6 +118,7 @@ async function readProjectJsonInput(project, path, label, { fromRoot = false } =
 }
 
 function printInstall(plan, result, environment) {
+  if (output.human) { console.log(output.human({ plan, result, environment }, { detail: false })); return; }
   const verb = result.dryRun ? "CREARIA" : "CREADO";
   console.log(`${verb}: ${result.created.length}`);
   for (const path of result.created) console.log(`  + ${path}`);
@@ -146,7 +157,7 @@ export async function runCli(args) {
     console.log(help);
     return;
   }
-  output = { command, project: agentMode(options) ? await projectionFor(options.detail !== undefined && command === "next" ? "next:detail" : command) : null };
+  output = { command, human: await personFor(command, options), project: agentMode(options) ? await projectionFor(options.detail !== undefined && command === "next" ? "next:detail" : command) : null };
   // Un comando desconocido o retirado responde por su nombre, no por la carpeta.
   if (command === "git:identity:guard" && options.repository === undefined && options.project !== undefined) options.repository = options.project;
   if (!INSTALLING.has(command) && usageEntries().some((entry) => entry.name === command)) {
@@ -180,7 +191,8 @@ export async function runCli(args) {
     const installed = await containingProject(options.project ?? ".").catch(() => null);
     if (installed) await refreshObservations(installed);
     const report = await doctor(options.project, { probe: Boolean(options.probe) });
-    for (const check of report.checks) console.log(`${check.status.padEnd(4)} ${check.id}: ${check.detail}`);
+    if (output.human) console.log(output.human(report, { detail: false }));
+    else for (const check of report.checks) console.log(`${check.status.padEnd(4)} ${check.id}: ${check.detail}`);
     if (!report.ok) process.exitCode = 1;
     return;
   }
@@ -188,10 +200,13 @@ export async function runCli(args) {
   if (command === "validate") {
     const { validateProject } = await import("#validation/validate");
     const report = await validateProject(options.project, { scope: options.scope ?? "global-health" });
-    for (const error of report.errors) console.log(`FAIL ${error}`);
-    for (const warning of report.warnings) console.log(`WARN ${warning}`);
-    if (report.ok) console.log(`PASS ${report.scope} candidate_effect=${report.candidate_effect}: ${report.counts.documents} docs, ${report.counts.work_items} work-items`);
-    else process.exitCode = 1;
+    if (output.human) console.log(output.human(report, { detail: false }));
+    else {
+      for (const error of report.errors) console.log(`FAIL ${error}`);
+      for (const warning of report.warnings) console.log(`WARN ${warning}`);
+    }
+    if (report.ok && !output.human) console.log(`PASS ${report.scope} candidate_effect=${report.candidate_effect}: ${report.counts.documents} docs, ${report.counts.work_items} work-items`);
+    if (!report.ok) process.exitCode = 1;
     return;
   }
 
