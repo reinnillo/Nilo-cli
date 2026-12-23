@@ -56,7 +56,7 @@ export async function partState(root, record, { env = process.env, now = new Dat
   const project = await machineProject(root, env);
   if (project?.account) {
     const { provider, name } = await usableAccount(project.account, env);
-    const pause = await providerPause(root, provider, { now: now.getTime(), account: name });
+    const pause = await providerPause(root, provider, { now: now.getTime(), account: name, env });
     if (pause) return { state: "paused", until: pause.until ?? null, reason: pause.reason ?? null };
   }
   // El propietario pausó su frente (FRE2, 1.4.0): la parte no avanza hasta que lo retome.

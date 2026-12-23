@@ -61,7 +61,7 @@ import { agentIntegrationStatus } from "#agents/hooks";
 import { openView } from "#runtime/view-registry";
 import { externalInput, externalNeedStep, recordProceedingWithout, unitRunsStep } from "#agents/external-need";
 import { externalRunSummary, listExternalRuns, markRunsAnnounced, markStaleRuns, staleRuns, unannouncedFinishedRuns, undelivered } from "#agents/external-runs";
-import { activePauses, describePause } from "#agents/external-providers";
+import { activePauses, describePause, freeAccounts } from "#agents/external-providers";
 import { markUnattendedAnnounced, unannouncedFinishedUnattended, unattendedSummary } from "#autonomy/report";
 import { projectAutonomy, unattendedAuthority } from "#autonomy/activation";
 import { initiativesHeldByOthers } from "#agents/relay-state";
@@ -1681,12 +1681,14 @@ async function autonomyOfferPayload(root, openUnits, provider) {
 /**
  * Los proveedores externos en pausa (K3, 21.3.0), en palabras corrientes: nadie
  * los lanza mientras dura, y si es la sesión cerrada, lo que hace el propietario.
+ * Con una cuenta sin cupo, las que quedan (MC3, 1.7.3).
  */
 async function externalPausesPayload(root) {
   const pauses = await activePauses(root);
   if (!pauses.length) return {};
   return { external_paused: pauses.map((pause) => ({ provider: pause.provider, account: pause.account, reason: pause.reason, until: pause.until,
-    why: describePause(EXTERNAL_AGENTS[pause.provider], pause) })) };
+    why: describePause(EXTERNAL_AGENTS[pause.provider], pause) })),
+  ...(pauses.some((pause) => pause.reason === "EXHAUSTED") ? { accounts_free: await freeAccounts(root) } : {}) };
 }
 
 /**

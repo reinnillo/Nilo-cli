@@ -765,6 +765,9 @@ Uso:
   nilo metrics:session:hook --host claude|codex [--project PATH]
     Uso interno del hook Stop: al terminar cada turno deja en el registro de consumo lo que lleva gastado la sesion
     principal, sacado de lo que entrega su anfitrion. Sin un formato contrastado queda sin medir, con su motivo.
+  nilo session:failure:hook --host claude [--project PATH]
+    Uso interno del hook StopFailure: si el turno termino porque la cuenta agoto su cupo, lo anota en ella con la hora a
+    la que vuelve. Un error pasajero no pausa nada; sin la cuenta de la sesion (su marca), solo queda el aviso.
   nilo finding:add --id ID --finding-id ID --classification CLASS --summary TEXT [--causality TEXT] [--path PATH] [--evidence PATH] [--target-id ID]
     Un RELATED-FOLLOW-UP sin --target-id abre un seguimiento del bloque de la unit: next lo da a la sesion, que crea
     la unit que lo asume y lo enlaza con finding:add --finding-id FU-... --target-id UNIT.

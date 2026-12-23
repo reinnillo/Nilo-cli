@@ -318,7 +318,7 @@ test("lo urgente abre un issue con gh: uno por incidente, su repetición el mism
   assert.equal(calls.length, 4);
   // Resuelto (la sesión vuelve a estar iniciada), sale del registro; si vuelve, es otro incidente.
   const { liftAuthPause } = await import("#agents/external-providers");
-  await liftAuthPause(root, "claude", { account: "cuenta-a" });
+  await liftAuthPause(root, "claude", { account: "cuenta-a", now: at("2026-11-23T12:45:00.000Z").getTime() });
   await wake("2026-11-23T13:00:00.000Z");
   await recordProviderEnding(root, { run_id: "una-abc123-0a1b2d", provider: "claude", account: "cuenta-a", status: "AUTH" }, { now: at("2026-11-23T13:10:00.000Z").getTime() });
   const back = await wake("2026-11-23T13:30:00.000Z");

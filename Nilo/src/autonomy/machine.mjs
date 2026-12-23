@@ -1,4 +1,4 @@
-import { readFile, rm } from "node:fs/promises";
+import { readFile, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists } from "#core/paths";
@@ -142,6 +142,20 @@ export async function accountFile(provider, name, env = process.env) {
   const values = await readEnvironmentFile(path);
   const { tokens, folder } = ACCOUNT_CREDENTIALS[provider];
   return { path, values, credential: tokens.some((key) => values[key]) ? "token" : values[folder] ? "folder" : null };
+}
+
+/** Las cuentas con nombre de la máquina que tienen con qué entrar (MC3, 1.7.3): un fichero de cuenta con sus credenciales. */
+export async function namedAccounts(env = process.env) {
+  const directory = machinePaths(env).accounts;
+  const names = (await exists(directory)) ? await readdir(directory) : [];
+  const accounts = [];
+  for (const file of names.sort()) {
+    const [, provider, name] = /^([a-z]+)@([A-Za-z0-9._-]+)\.env$/.exec(file) ?? [];
+    if (!PROVIDER_IDS.includes(provider) || name === DEFAULT_ACCOUNT) continue;
+    const { credential } = await accountFile(provider, name, env);
+    if (credential) accounts.push({ provider, name, key: `${provider}:${name}`, credential });
+  }
+  return accounts;
 }
 
 /**

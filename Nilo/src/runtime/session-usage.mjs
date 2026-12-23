@@ -2,10 +2,11 @@ import { readFile } from "node:fs/promises";
 import { readAgentSession } from "#agents/delegation-store";
 import { resolveProject } from "#core/paths";
 import { updateSessionUsage } from "#runtime/transcript-usage";
-import { codexRolloutUsage } from "#runtime/usage-formats";
+import { codexRateLimits, codexRolloutUsage, exhaustedUntil } from "#runtime/usage-formats";
 import { recordUsage } from "#runtime/usage-ledger";
 import { recordTranscriptTiming } from "#runtime/transcript-timing";
 import { markedAccount } from "#autonomy/machine";
+import { recordSessionLimit } from "#agents/session-limit";
 
 /**
  * El consumo de la sesión principal en el registro (F1, 22.1.0).
@@ -34,11 +35,14 @@ const HOST_SESSION_USAGE = Object.freeze({
    * (`transcript_path`, contrastado en 0.159.0), cuyo último `token_count` lleva
    * lo acumulado. Es el fichero que el host entrega al hook: sólo se lee esa sesión.
    */
-  codex: async (root, input) => {
+  codex: async (root, input, env) => {
     if (!input.transcript_path) return { unmeasured: "el hook Stop de Codex no dio transcript_path: sin él no hay de dónde leer su uso" };
     const text = await readFile(input.transcript_path, "utf8").catch(() => null);
     if (text === null) return { unmeasured: `no se pudo leer el transcript de Codex ${input.transcript_path}` };
     await recordTranscriptTiming(root, text, { provider: "codex", identity: input.session_id, path: input.transcript_path, session_id: input.session_id });
+    // Codex no avisa de que el turno se cortó por el cupo: lo dicen las ventanas de su registro (MC3, 1.7.3).
+    const spent = exhaustedUntil(codexRateLimits(text));
+    if (spent) await recordSessionLimit(root, { provider: "codex", session_id: input.session_id, resets_at: spent }, { env });
     return codexRolloutUsage(text) ?? { unmeasured: "el transcript de Codex no trae ningún token_count: su formato no es el contrastado (0.159.0)" };
   },
 });
@@ -51,7 +55,7 @@ export async function recordSessionUsage({ project = ".", host, input = {}, env 
   if (!measure) throw new Error(`USAGE-HOST: ${JSON.stringify(host)} no es un anfitrión con medición de sesión (${SESSION_USAGE_HOSTS.join(", ")})`);
   if (typeof input.session_id !== "string" || !input.session_id) return { recorded: false, reason: "sin session_id" };
   const root = await resolveProject(project);
-  const measured = await measure(root, input);
+  const measured = await measure(root, input, env);
   // El perfil y el esfuerzo de la sesión del orchestrator registrada (M0, 22.5.0). En Codex el modelo es el que informa
   // su transcript, y el esfuerzo de su sesión interactiva no lo fija Nilo: no se declara.
   const registered = await readAgentSession(root, input.session_id).catch(() => null);

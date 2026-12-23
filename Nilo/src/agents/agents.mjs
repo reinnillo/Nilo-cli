@@ -35,6 +35,7 @@ import { modelNotices, projectModelProfile, projectRoleProfile } from "#agents/m
 import { detachedExecutor, roleExecutor } from "#agents/role-executor";
 import { profileLaunch, startRoleRun } from "#agents/external-agents";
 import { hubIndex } from "#hub/hub-index";
+import { sessionLimitNotice } from "#agents/session-limit";
 import { memorySnapshot } from "#knowledge/memory";
 import { launchMemory } from "#agents/memory-delivery";
 import { purposeOf } from "#agents/session-purpose";
@@ -248,6 +249,7 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   }
   // Lo que la sesión sabe de las demás máquinas sin que nadie lo explique (H4, 22.0.0): el índice del hub, dentro de su presupuesto.
   const hub = await hubIndex({ env });
+  const limit = await sessionLimitNotice(root, { env });
   let memory;
   try { memory = await prepareSessionMemory(root, session.session_id, input.source, snapshot); }
   catch (error) { return memoryDeliveryFailure(error); }
@@ -258,7 +260,7 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
       : `Nilo abrió tu sesión: --session-id ${session.session_id}. Aún no dice a qué viene: con el primer mensaje del propietario fija si trabaja la cola `
         + `(nilo session:purpose work --session-id ${session.session_id} [--stream FRENTE]) o consulta (consult); si dudas, pregúntale. Hasta entonces no recibe trabajo.`;
   return { hookSpecificOutput: { hookEventName: "SessionStart",
-    additionalContext: `${opening}${hub ? `\n\n${hub}` : ""}${memory ? `\n\n${memory}` : ""}` } };
+    additionalContext: `${opening}${limit ? `\n\n${limit}` : ""}${hub ? `\n\n${hub}` : ""}${memory ? `\n\n${memory}` : ""}` } };
 }
 
 export async function listAgentSessions(project = ".") {

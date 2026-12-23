@@ -289,6 +289,15 @@ export async function runCli(args) {
     process.stdout.write("{}");
     return;
   }
+  if (command === "session:failure:hook") {
+    const { sessionFailureHook } = await import("#agents/session-limit");
+    let raw = "";
+    for await (const chunk of process.stdin) raw += chunk;
+    await sessionFailureHook({ project: options.project, host: options.host, input: JSON.parse(raw || "{}") });
+    // Sólo anota: Claude ignora la salida de este evento.
+    process.stdout.write("{}");
+    return;
+  }
   if (command === "metrics:flow") {
     const { flowMetrics } = await import("#runtime/flow-metrics");
     printJson(await flowMetrics({ project: options.project, since: options.since, until: options.until, initiative: options.initiativeId }));

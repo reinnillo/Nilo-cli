@@ -118,7 +118,8 @@ export const EXTERNAL_AGENTS = Object.freeze({
     // Contrastado en 2.1.322: `claude auth status` imprime un JSON con loggedIn.
     auth: Object.freeze({ args: Object.freeze(["auth", "status"]), loggedIn: "json-logged-in", login: "claude auth login", verified: "2.1.322" }),
     endings: Object.freeze({ verified: null, patterns: Object.freeze({
-      EXHAUSTED: /usage limit reached|hit your (?:[\w-]+ )?limit|rate limit|out of (?:extra )?usage/i,
+      // Los mensajes reales del cupo («You've hit your weekly limit · resets Dec 23, 3pm (UTC)»). Un exceso pasajero dice «rate limited» y no lo es (MC3, 1.7.3).
+      EXHAUSTED: /usage limit reached|hit your (?:[\w-]+ )?limit|out of (?:extra )?usage/i,
       AUTH: /invalid api key|please run \/login|oauth token (?:has )?expired|not logged in|authentication_error/i,
       UNAVAILABLE: /overloaded|service unavailable|internal server error/i }) }) }),
   codex: agentEntry({ name: "Codex", vendor: "OpenAI", command: "codex", version: Object.freeze(["--version"]), verified: "0.159.0",
@@ -486,11 +487,11 @@ export async function observeProvider(root, provider, { env: callerEnv = process
  */
 async function currentPause(root, provider, { env: callerEnv }) {
   const { env, account, credential, path } = await providerEnvironment(root, provider, { env: callerEnv });
-  const pause = await providerPause(root, provider, { account });
+  const pause = await providerPause(root, provider, { account, env: callerEnv });
   if (pause?.reason !== "AUTH") return pause;
   const renewed = credential === "token" ? (await stat(path)).mtimeMs > Date.parse(pause.since) : await observeSession(provider, { env }) === true;
   if (!renewed) return pause;
-  await liftAuthPause(root, provider, { account });
+  await liftAuthPause(root, provider, { account, env: callerEnv });
   return null;
 }
 

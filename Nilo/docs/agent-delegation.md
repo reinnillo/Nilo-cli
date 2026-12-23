@@ -583,6 +583,7 @@ versión. «no soportado» dice que la garantía no existe en ese proveedor.
 | `context` | hook | no soportado |
 | `autonomy` | hook | hook |
 | `subagent` | hook | no soportado |
+| `limit` | hook | hook |
 | `usage` | hook | hook |
 | `claim` | hook | hook |
 | `credentials` | hook | no soportado |

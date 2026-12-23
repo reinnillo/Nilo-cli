@@ -36,7 +36,7 @@ import { SHELL_MATCHER, shellRules } from "#agents/shell-tools";
 // El marcador tiene que reconocer la ruta tal como quedó escrita, y en Windows
 // eso lleva `\`. Compararla con `/` hacía que un segundo sync no reconociera su
 // propio hook y acumulara una copia por ejecución.
-const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|autonomy-hook|subagent-hook|claim-hook|request-hook|session-hook|credential-hook|usage-hook)|codex-(?:relay|autonomy|session|usage)-hook|codex-tool-gate|context-gate)\.mjs/i;
+const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|autonomy-hook|subagent-hook|claim-hook|request-hook|session-hook|credential-hook|usage-hook|failure-hook)|codex-(?:relay|autonomy|session|usage)-hook|codex-tool-gate|context-gate)\.mjs/i;
 
 /**
  * Qué se reancla y qué se vigila.
@@ -89,6 +89,8 @@ const HOOKS = Object.freeze([
   // Consumo de la sesión principal (F1, 22.1.0): al terminar cada turno, su medición va al registro de consumo.
   { event: "Stop", handler: "usage", providers: CLAUDE },
   { event: "Stop", handler: "codexUsage", providers: CODEX },
+  // El turno que termina en error (MC3, 1.7.3): si es el cupo, se anota en su cuenta. Codex no tiene este evento: lo dice su registro al terminar el turno (usage).
+  { event: "StopFailure", handler: "failure", providers: CLAUDE },
   // Subagentes (S1, SL1): cada uno se registra vivo al arrancar, deja sus métricas
   // al terminar y sale del registro. Abrir, reanudar o compactar la sesión conserva
   // el registro (C3, 21.0.0): la falta de un evento no prueba que un agente terminó.
@@ -114,7 +116,7 @@ export const hooksFor = (provider) => HOOKS.filter((entry) => entry.providers.in
 export const HOST_EVENTS = Object.freeze({
   claude: Object.freeze({ verified: null, source: "documentación de hooks de Claude Code",
     events: Object.freeze(["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PreCompact",
-      "SubagentStart", "SubagentStop", "Stop", "SessionEnd", "Notification"]) }),
+      "SubagentStart", "SubagentStop", "Stop", "StopFailure", "SessionEnd", "Notification"]) }),
   codex: Object.freeze({ verified: "0.159.0", source: "eventos y validaciones del binario de Codex CLI 0.159.0 (Windows)",
     events: Object.freeze(["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PreCompact", "PostCompact",
       "SubagentStart", "SubagentStop", "Stop", "SessionEnd", "Interrupt"]),
@@ -134,6 +136,7 @@ const HOOK_GUARANTEES = Object.freeze({
   autonomy: { handlers: ["autonomy", "codexAutonomy"], description: "presencia del propietario, decisión de seguir al terminar el turno y el mando que se suelta al cerrar la sesión" },
   subagent: { handlers: ["subagent"], description: "registro de subagentes vivos y sus métricas" },
   usage: { handlers: ["usage", "codexUsage"], description: "consumo de la sesión principal en el registro de consumo, al terminar cada turno" },
+  limit: { handlers: ["failure", "codexUsage"], description: "cupo agotado de la sesión anotado en su cuenta, con la hora a la que vuelve" },
   claim: { handlers: ["claim"], description: "claim ligado al agent_id del subagente que lo toma" },
   credentials: { handlers: ["credentials"], description: "credenciales completadas desde el claim de quien llama" },
   write: { handlers: ["write", "codexTool"], description: "write gate de reservas (sólo deniega; permitir lo decide el host)" },
@@ -184,6 +187,7 @@ export const HANDLERS = Object.freeze({
   subagent: { file: "claude-subagent-hook.mjs", template: "claude-cli-hook.mjs", command: "metrics:subagent:hook", timeout: 30, orchestration: true },
   usage: { file: "claude-usage-hook.mjs", template: "claude-cli-hook.mjs", command: "metrics:session:hook", args: ["--host", "claude"], timeout: 30, orchestration: true },
   codexUsage: { file: "codex-usage-hook.mjs", template: "claude-cli-hook.mjs", command: "metrics:session:hook", args: ["--host", "codex"], timeout: 30, orchestration: true },
+  failure: { file: "claude-failure-hook.mjs", template: "claude-cli-hook.mjs", command: "session:failure:hook", args: ["--host", "claude"], timeout: 30, orchestration: true },
   // Protección (K2, 22.8.0): actúa también, y sobre todo, en el run de un rol.
   codexTool: { file: "codex-tool-gate.mjs", template: "claude-cli-hook.mjs", command: "tool:gate", args: ["--host", "codex"], timeout: 30 },
   // No es un hook: la statusline recibe la ventana y el uso reales del modelo,
