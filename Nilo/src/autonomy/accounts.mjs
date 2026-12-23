@@ -9,6 +9,7 @@ import { PROVIDER_IDS } from "#agents/roles";
 import { EXTERNAL_AGENTS, observeSession, runCli } from "#agents/external-agents";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
 import { recordProviderEnding } from "#agents/external-providers";
+import { readAccountLimits } from "#runtime/account-limits";
 import { ACCOUNT_CREDENTIALS, ACCOUNT_MARKS, DEFAULT_ACCOUNT, TOKEN_LIFETIME_DAYS, UNATTENDED_ENV, accountEnvironment, accountEnvironmentPath, accountFile, accountProjects,
   assertTokenDate, environmentWith, machinePaths, markedAccount, namedAccounts, parseAccount, principalAccount, readRegistry, sameRoot, tokenExpiry, writeMachine } from "#autonomy/machine";
 
@@ -76,6 +77,7 @@ export async function listAccounts({ env = process.env, now = new Date() } = {})
   const projects = accountProjects(registry);
   const accounts = [];
   const named = await namedAccounts(env);
+  const limits = await readAccountLimits({ env, now });
   for (const provider of PROVIDER_IDS) {
     const principal = principalOf(registry, provider);
     const here = markedAccount(provider, env);
@@ -88,7 +90,7 @@ export async function listAccounts({ env = process.env, now = new Date() } = {})
       const expiry = credential === "token" ? tokenExpiry(registry, key, now) : null;
       accounts.push({ account: key, credential, principal: name === principal, this_terminal: here === name,
         projects: projects.filter((project) => project.account === key).map((project) => project.root),
-        ...(expiry ? { expires_at: expiry.expires_at, days_left: expiry.days_left } : {}),
+        limits: limits.get(key) ?? null, ...(expiry ? { expires_at: expiry.expires_at, days_left: expiry.days_left } : {}),
         ...(expiry?.warn ? { warning: { message: expiry.why, command: expiry.command } } : {}),
         ...(credential === null ? { warning: { message: `${key} no está conectada: quien la usa trabaja con la sesión de su CLI`, command: `nilo account:connect ${name}${provider === "claude" ? "" : ` --provider ${provider}`}` } } : {}) });
     }

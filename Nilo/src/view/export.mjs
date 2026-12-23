@@ -27,6 +27,9 @@ function redactValues(value) {
   return value;
 }
 
+/** La copia se envía a otros: de las cuentas lleva lo que gastaron en este proyecto, no el cupo ni las demás de la máquina (MC5, 1.7.3). */
+const shareable = (view) => ({ ...view, usage: { ...view.usage, accounts: view.usage.accounts.filter((account) => account.executions).map((account) => ({ ...account, limits: null })) } });
+
 export async function exportView({ project = ".", out, now = new Date() } = {}) {
   if (typeof out !== "string" || !out.trim()) throw new Error("VIEW-EXPORT-OUT-REQUIRED: --export necesita el fichero de salida");
   const root = await resolveProject(project);
@@ -39,7 +42,7 @@ export async function exportView({ project = ".", out, now = new Date() } = {}) 
     contents[file.path] = await readNiloFile(root, file.path);
     total += file.size;
   }
-  const data = { exported_at: now.toISOString(), view: redactValues(view), activity: redactValues(activity), files, contents };
+  const data = { exported_at: now.toISOString(), view: redactValues(shareable(view)), activity: redactValues(activity), files, contents };
   const html = renderShell({ title: `Nilo · ${view.project.name}`, inline: { ...bundle, data } });
   const file = resolve(out);
   await mkdir(dirname(file), { recursive: true });

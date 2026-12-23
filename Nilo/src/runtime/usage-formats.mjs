@@ -153,6 +153,18 @@ export function codexRateLimits(text) {
   return last;
 }
 
+/**
+ * El cupo que Claude Code da a la barra de estado (MC5, 1.7.3): `rate_limits` con
+ * `five_hour` y `seven_day`, cada una con `used_percentage` y `resets_at` en
+ * segundos. No llega con todos los planes ni antes de la primera respuesta: sin
+ * ninguna ventana, null. Las mismas ventanas que `codexRateLimits`.
+ */
+export function claudeRateLimits(limits) {
+  const windows = [[300, limits?.five_hour], [10_080, limits?.seven_day]].filter(([, window]) => Number.isFinite(window?.used_percentage))
+    .map(([minutes, window]) => ({ minutes, used_percent: window.used_percentage, resets_at: Number.isFinite(window.resets_at) ? new Date(window.resets_at * 1000).toISOString() : null }));
+  return windows.length ? { windows } : null;
+}
+
 /** Hasta cuándo no hay cupo según sus ventanas: la agotada que vuelve más tarde, o null si ninguna lo está. */
 export function exhaustedUntil(limits, now = Date.now()) {
   const spent = (limits?.windows ?? []).filter((window) => window.used_percent >= 100 && Date.parse(window.resets_at) > now).map((window) => Date.parse(window.resets_at));

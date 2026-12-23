@@ -5,7 +5,8 @@ import { updateSessionUsage } from "#runtime/transcript-usage";
 import { codexRateLimits, codexRolloutUsage, exhaustedUntil } from "#runtime/usage-formats";
 import { recordUsage } from "#runtime/usage-ledger";
 import { recordTranscriptTiming } from "#runtime/transcript-timing";
-import { markedAccount } from "#autonomy/machine";
+import { recordAccountLimits } from "#runtime/account-limits";
+import { sessionAccount } from "#autonomy/machine";
 import { recordSessionLimit } from "#agents/session-limit";
 
 /**
@@ -41,7 +42,10 @@ const HOST_SESSION_USAGE = Object.freeze({
     if (text === null) return { unmeasured: `no se pudo leer el transcript de Codex ${input.transcript_path}` };
     await recordTranscriptTiming(root, text, { provider: "codex", identity: input.session_id, path: input.transcript_path, session_id: input.session_id });
     // Codex no avisa de que el turno se cortó por el cupo: lo dicen las ventanas de su registro (MC3, 1.7.3).
-    const spent = exhaustedUntil(codexRateLimits(text));
+    const limits = codexRateLimits(text);
+    // Lo que queda de cupo (MC5, 1.7.3): no poder guardarlo no estropea la medición del turno.
+    if (limits) await recordAccountLimits({ provider: "codex", account: await sessionAccount("codex", env), windows: limits.windows }, { env }).catch(() => null);
+    const spent = exhaustedUntil(limits);
     if (spent) await recordSessionLimit(root, { provider: "codex", session_id: input.session_id, resets_at: spent }, { env });
     return codexRolloutUsage(text) ?? { unmeasured: "el transcript de Codex no trae ningún token_count: su formato no es el contrastado (0.159.0)" };
   },
@@ -59,7 +63,7 @@ export async function recordSessionUsage({ project = ".", host, input = {}, env 
   // El perfil y el esfuerzo de la sesión del orchestrator registrada (M0, 22.5.0). En Codex el modelo es el que informa
   // su transcript, y el esfuerzo de su sesión interactiva no lo fija Nilo: no se declara.
   const registered = await readAgentSession(root, input.session_id).catch(() => null);
-  const line = await recordUsage(root, { source: "session", provider: host, account: markedAccount(host, env), session_id: input.session_id, role: "orchestrator",
+  const line = await recordUsage(root, { source: "session", provider: host, account: await sessionAccount(host, env), session_id: input.session_id, role: "orchestrator",
     profile: registered?.role_profile?.profile ?? null, effort: host === "claude" ? registered?.role_profile?.thinking ?? null : null, executor: `${host}:session`,
     model: measured.model ?? input.model ?? null, tokens: measured.tokens ?? null, unmeasured: measured.unmeasured ?? null,
     turns: measured.turns ?? null, started_at: measured.started_at ?? null });

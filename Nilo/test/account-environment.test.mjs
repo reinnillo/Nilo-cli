@@ -136,8 +136,8 @@ test("la pausa de una sesión rechazada con token no la levanta la CLI, que da p
 test("el consumo de una sesión lleva la cuenta de su marca; sin marca, sin identificar", async (t) => {
   const data = await project(t);
   const record = (sessionId, env) => recordSessionUsage({ project: data.root, host: "claude", input: { session_id: sessionId }, env });
-  await record("S-1", { NILO_ACCOUNT_CLAUDE: "b" });
-  await record("S-2", {});
+  await record("S-1", { NILO_HOME: data.env.NILO_HOME, NILO_ACCOUNT_CLAUDE: "b" });
+  await record("S-2", { NILO_HOME: data.env.NILO_HOME });
   const accounts = Object.fromEntries((await readUsage(data.root, { source: "session" })).map((entry) => [entry.session_id, entry.account]));
   assert.deepEqual(accounts, { "S-1": "b", "S-2": null });
   assert.equal(markedAccount("codex", { NILO_ACCOUNT_CLAUDE: "b" }), null);

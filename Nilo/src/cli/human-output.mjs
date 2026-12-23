@@ -90,6 +90,13 @@ const nextStep = (step) => (step ? [{ title: "Lo siguiente" }, step.do, step.why
 /** Los titulares de unas notas de versión en Markdown: la negrita que abre cada punto. */
 const headlines = (notes) => [...String(notes).matchAll(/^- \*\*(.+?)\*\*/gm)].map((match) => match[1].replace(/[.:]$/, ""));
 
+/** Lo gastado de una ventana del cupo y cuándo vuelve; sin lectura, se dice. */
+function spent(limits, minutes) {
+  const window = limits.windows.find((entry) => entry.minutes === minutes);
+  if (!window) return "sin dato";
+  return window.renewed ? "ya se renovó" : `${Math.round(window.used_percent)} %${window.resets_at ? `, vuelve ${when(window.resets_at)}` : ""}`;
+}
+
 const FORMS = Object.freeze({
   upgrade: (value) => {
     const changes = (value.actions ?? []).filter((action) => action.action !== "noop");
@@ -115,6 +122,8 @@ const FORMS = Object.freeze({
     return [{ title: "Tus cuentas en esta máquina" },
       { table: { columns: ["cuenta", "", "entra con", "caduca", "proyectos"], rows: shown.map((account) => [account.account, [account.principal && "principal", account.this_terminal && "esta terminal"].filter(Boolean).join(", "),
         { token: "token de un año", folder: "su carpeta", session: "la sesión de su CLI" }[account.credential] ?? "sin conectar", account.expires_at ? `${account.expires_at} (${account.days_left} días)` : account.credential === "token" ? "sin fecha" : "", account.projects.length || ""]) } },
+      shown.some((account) => account.limits) ? { title: "Lo que llevan gastado de su cupo" } : null,
+      { table: { columns: ["cuenta", "5 horas", "semana", "leído"], rows: shown.filter((account) => account.limits).map((account) => [account.account, spent(account.limits, 300), spent(account.limits, 10_080), when(account.limits.at)]) } },
       accounts.some((account) => account.credential === "token" || account.credential === "folder") ? { next: "nilo account:use NOMBRE", text: "Para cambiar de cuenta:" } : { next: "nilo account:connect NOMBRE", text: "Si tienes otra cuenta, conéctala con el nombre corto que quieras:" }];
   },
   "account:connect": (value) => [{ status: value.checked === false ? "warn" : "ok", text: { connected: `${value.account} está conectada`, renewed: `${value.account} está renovada`, dated: `Fecha de ${value.account} anotada` }[value.status] },

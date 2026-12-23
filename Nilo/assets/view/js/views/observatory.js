@@ -115,6 +115,33 @@ function cacheBar(usage) {
     ${asTable(["Parte", "Tokens", "%"], shown.map((part) => [esc(part.label), esc(compact(part.value)), `${percent(part.value, total)} %`]), "usage:cache")}`;
 }
 
+/** Una ventana del cupo de una cuenta: lo gastado y cuándo vuelve. Sin lectura no es un cero, y se dice. */
+function quotaWindow(limits, minutes, label) {
+  const window = limits?.windows.find((entry) => entry.minutes === minutes);
+  if (!window || window.renewed) return `<li><span class="hbar-name">${esc(label)}</span><span class="muted small">${window ? "se renovó después de la última lectura" : "sin dato"}</span></li>`;
+  const used = Math.round(window.used_percent);
+  const tone = used >= 90 ? "quota-high" : used >= 70 ? "quota-mid" : "quota-low";
+  return `<li><span class="hbar-name">${esc(label)}</span>
+      <span class="hbar-track" role="img" aria-label="${esc(`${label}: ${used} % gastado`)}"><span class="${tone}" data-w="${Math.min(100, used)}"></span></span>
+      <span class="hbar-value"><b>${used} %</b>${window.resets_at ? ` · <span class="muted">vuelve ${esc(fullDate(window.resets_at))}</span>` : ""}</span></li>`;
+}
+
+/** Cada cuenta con lo que gastó en este proyecto y lo que le queda (MC5, 1.7.3). */
+function accountsList(usage, accountHref) {
+  const accounts = usage.accounts ?? [];
+  if (!accounts.length) return '<div class="empty">Sin ejecuciones registradas</div>';
+  return `<ul class="plain accounts">${accounts.map((entry) => {
+    const [provider, ...rest] = entry.account.split(":");
+    const name = `<b>${esc(!entry.known ? "Sin cuenta conocida" : rest.join(":") === "default" ? "La sesión de su CLI" : rest.join(":"))}</b> <span class="muted small">${esc(provider)}</span>`;
+    const href = entry.executions ? accountHref(entry.account) : null;
+    return `<li data-key="account:${esc(entry.account)}"><div class="card-head"><span>${href ? `<a href="${esc(href)}">${name}</a>` : name}</span>
+      <span>${entry.executions ? `${esc(compact(entry.total))} tok <span class="muted small">en este proyecto${entry.unmeasured ? ` · ${entry.unmeasured} sin medir` : ""}</span>` : '<span class="muted small">sin usar en este proyecto</span>'}</span></div>
+      ${entry.limits ? `<ul class="hbars">${quotaWindow(entry.limits, 300, "Límite de 5 horas")}${quotaWindow(entry.limits, 10080, "Límite semanal")}</ul>
+        <p class="muted small">Leído ${esc(ago(entry.limits.at))}.</p>` : entry.known ? '<p class="muted small">Cupo sin dato: su proveedor aún no lo ha dicho en esta máquina.</p>'
+        : '<p class="muted small">La terminal no decía con qué cuenta se abrió.</p>'}</li>`;
+  }).join("")}</ul>`;
+}
+
 /** Duración y turnos por proveedor y modelo: sólo de las ejecuciones que los informaron. */
 function rowsTable(usage, order) {
   if (!usage.rows.length) return '<div class="empty">Sin ejecuciones registradas</div>';
@@ -227,7 +254,7 @@ function matrixHref(metric) {
 
 // Filtros y detalle (V3, 22.2.0): los filtros viven en el hash para compartir el enlace; el detalle lo da
 // /api/usage con el mismo lector que la sección `usage`. La copia exportada no tiene servidor: muestra lo agregado.
-const FILTER_PARAMS = { desde: "since", hasta: "until", proveedor: "provider", modelo: "model", rol: "role", initiative: "initiative", perfil: "profile", ejecutor: "executor" };
+const FILTER_PARAMS = { desde: "since", hasta: "until", proveedor: "provider", modelo: "model", rol: "role", initiative: "initiative", perfil: "profile", ejecutor: "executor", cuenta: "account" };
 const BUCKET_MS = { hour: 3_600_000, day: 86_400_000 };
 const SHOWN_EXECUTIONS = 50;
 
@@ -278,6 +305,7 @@ function filtersBar(model, params, filters, live) {
   const role = params.get("rol");
   return `<div class="filters" role="search" aria-label="Filtros del consumo">${day("desde", "Desde")}${day("hasta", "Hasta")}
     ${select("proveedor", "Proveedor", model.providers)}${select("modelo", "Modelo", model.models)}${select("initiative", "Initiative", model.initiatives)}${select("perfil", "Perfil", model.profiles ?? [])}${select("ejecutor", "Ejecutor", model.executors ?? [])}
+    ${params.get("cuenta") ? `<a class="chip tone-accent" href="${esc(withParams(params, { cuenta: null }))}" title="Quitar el filtro de cuenta">cuenta: ${esc(params.get("cuenta"))} ${icon("close")}</a>` : ""}
     ${role ? `<a class="chip tone-accent" href="${esc(withParams(params, { rol: null }))}" title="Quitar el filtro de rol">rol: ${esc(roleLabel(role))} ${icon("close")}</a>` : ""}
     ${Object.keys(filters).length ? '<a class="button" href="#/observatorio">Quitar filtros</a>' : ""}</div>`;
 }
@@ -314,11 +342,13 @@ const ObservatoryView = {
     const range = usage.range ? `del ${fullDate(usage.range.from)} al ${fullDate(usage.range.to)}` : "sin mediciones todavía";
     const barHref = live ? (bucket, size) => withParams(params, { desde: bucket, hasta: new Date(Date.parse(bucket) + BUCKET_MS[size] - 1).toISOString() }) : () => null;
     const cellHref = live ? (cell) => withParams(params, { rol: cell.role === "sin-rol" ? null : cell.role, modelo: cell.model === "sin-modelo" ? null : cell.model }) : () => null;
+    const accountHref = live ? (account) => withParams(params, { cuenta: account }) : () => null;
     const note = query && !filtered ? `<p class="muted small">${state?.error ? `${icon("alert")} No se pudo filtrar: ${esc(state.error)}` : "Aplicando los filtros… mientras tanto se ve todo el consumo."}</p>` : "";
     const found = state?.data?.query === query ? state.data : null;
     return `<div class="view-title"><h1>Observatorio</h1><p>${plural(usage.totals.executions, "ejecución", "ejecuciones")} · ${plural(Object.keys(usage.totals.by_provider).length, "proveedor", "proveedores")} · ${esc(range)}${filtered ? " · filtrado" : ""}</p></div>
       ${filtersBar(model, params, filters, live)}${note}
       ${kpis(usage)}
+      <section class="card section" data-section="usage"><div class="card-head"><h2>Cuentas</h2><span class="muted small">lo que gasta cada una y lo que lleva de su cupo${live ? "; una cuenta filtra su consumo" : ""}</span></div>${accountsList(usage, accountHref)}</section>
       <section class="card section" data-section="usage"><div class="card-head"><h2>Tokens por proveedor en el tiempo</h2><span class="muted small">${usage.series.bucket === "day" ? "por día" : "por hora"} · ${live ? "una barra filtra ese tramo" : "pasa el cursor por una barra"}</span></div>${timeChart(usage, order, barHref)}</section>
       <div class="grid grid-2 section">
         <section class="card" data-section="usage"><div class="card-head"><h2>Tokens por modelo</h2><span class="muted small">el modelo tal como lo informa su proveedor</span></div>${modelBars(usage)}</section>

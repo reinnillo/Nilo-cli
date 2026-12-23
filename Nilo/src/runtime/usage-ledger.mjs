@@ -88,8 +88,10 @@ const matches = (value, wanted) => wanted === undefined || wanted === null || va
 /** El perfil de una medición: el suyo, o `sin-perfil` si no lo trae (las de antes de 22.5.0 no se deducen del modelo). */
 export const usageProfile = (entry) => entry.profile ?? "sin-perfil";
 export const usageExecutor = (entry) => entry.executor ?? "sin-ejecutor";
+/** La cuenta de una medición, `claude:trabajo`; `claude:sin-cuenta` si no se supo cuál era (MC5, 1.7.3). */
+export const usageAccount = (entry) => `${entry.provider ?? "sin-proveedor"}:${entry.account ?? "sin-cuenta"}`;
 
-export async function readUsage(root, { source, since, until, provider, model, role, initiative, session, profile, executor } = {}) {
+export async function readUsage(root, { source, since, until, provider, model, role, initiative, session, profile, executor, account } = {}) {
   for (const [name, value] of [["since", since], ["until", until]]) {
     if (value !== undefined && value !== null && Number.isNaN(Date.parse(value))) throw new Error(`--${name} debe ser una fecha ISO`);
   }
@@ -101,7 +103,7 @@ export async function readUsage(root, { source, since, until, provider, model, r
   }
   return [...executions.values()].filter((entry) => matches(entry.source, source) && matches(entry.provider, provider)
     && matches(entry.model, model) && matches(entry.role, role) && matches(entry.initiative, initiative) && matches(entry.session_id, session)
-    && matches(usageProfile(entry), profile) && (executor === undefined || executor === null || usageExecutor(entry) === executor || usageExecutor(entry).split(":")[0] === executor)
+    && matches(usageAccount(entry), account) && matches(usageProfile(entry), profile) && (executor === undefined || executor === null || usageExecutor(entry) === executor || usageExecutor(entry).split(":")[0] === executor)
     && (since === undefined || since === null || Date.parse(entry.recorded_at) >= Date.parse(since))
     && (until === undefined || until === null || Date.parse(entry.recorded_at) <= Date.parse(until)));
 }

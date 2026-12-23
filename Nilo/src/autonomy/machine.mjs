@@ -144,6 +144,15 @@ export function markedAccount(provider, env = process.env) {
   return typeof name === "string" && /^[A-Za-z0-9._-]+$/.test(name) ? name : null;
 }
 
+/**
+ * La cuenta de una sesión que no abrió Nilo, para apuntar lo que gasta (MC5,
+ * 1.7.3): la de su marca. Sin marca sólo se sabe si el proveedor no tiene cuentas
+ * conectadas en la máquina: entonces no puede ser otra que la de su CLI.
+ */
+export async function sessionAccount(provider, env = process.env) {
+  return markedAccount(provider, env) ?? ((await namedAccounts(env)).some((account) => account.provider === provider) ? null : DEFAULT_ACCOUNT);
+}
+
 /** Lo que el fichero de una cuenta aporta: sus variables y qué clase de credencial trae (`token`, `folder` o ninguna). */
 export async function accountFile(provider, name, env = process.env) {
   if (name === DEFAULT_ACCOUNT || !ACCOUNT_CREDENTIALS[provider]) return { path: null, values: {}, credential: null };

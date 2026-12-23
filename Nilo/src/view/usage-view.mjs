@@ -4,7 +4,8 @@ import { agentPaths } from "#agents/delegation-store";
 import { activePauses } from "#agents/external-providers";
 import { externalRunPath, listExternalRuns } from "#agents/external-runs";
 import { codeRunPath } from "#execution/code-run";
-import { usageLedgerPath, readUsage, usageTotals } from "#runtime/usage-ledger";
+import { usageAccount, usageLedgerPath, readUsage, usageTotals } from "#runtime/usage-ledger";
+import { readAccountLimits } from "#runtime/account-limits";
 import { addTokens, emptyTokens, totalTokens } from "#runtime/usage-formats";
 import { auditsBy, compareMeasures, firstPassOf, readOutcomes, roundsOf, unitMeasures } from "#runtime/outcomes";
 import { listDelegations } from "#agents/delegation-store";
@@ -27,7 +28,7 @@ import { isCodeRole } from "#agents/roles";
  * tokens: los totales, las series y la matriz sólo suman lo medido.
  */
 
-export const USAGE_FILTERS = Object.freeze(["since", "until", "provider", "model", "role", "initiative", "profile", "executor"]);
+export const USAGE_FILTERS = Object.freeze(["since", "until", "provider", "model", "role", "initiative", "profile", "executor", "account"]);
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -129,6 +130,19 @@ function rows(entries) {
     .sort((left, right) => right.total - left.total || left.provider.localeCompare(right.provider) || left.model.localeCompare(right.model));
 }
 
+/**
+ * Una fila por cuenta (MC5, 1.7.3): lo que gastó en este proyecto y lo que le
+ * queda, según la última lectura de su proveedor en esta máquina. También salen
+ * las que aún no han trabajado aquí, para poder elegir una antes de agotar otra.
+ */
+function accounts(entries, limits) {
+  const groups = groupBy(entries, usageAccount);
+  return [...new Set([...groups.keys(), ...limits.keys()])].map((account) => {
+    const { executions, measured, unmeasured, total, cost_usd: cost } = measuredTotals(groups.get(account) ?? []);
+    return { account, provider: account.split(":")[0], known: !account.endsWith(":sin-cuenta"), executions, measured, unmeasured, total, cost_usd: cost, limits: limits.get(account) ?? null };
+  }).sort((left, right) => right.total - left.total || left.account.localeCompare(right.account));
+}
+
 /** Cómo terminó cada ejecución que informa su final (los runs externos); las que no lo informan van en `sin-final`. */
 function endings(entries) {
   return Object.fromEntries([...groupBy(entries, (entry) => entry.ending ?? "sin-final").entries()].map(([name, group]) => [name, group.length])
@@ -187,13 +201,13 @@ function matrix(entries, outcomes) {
 }
 
 /** Las mediciones filtradas y sus agregados, de una sola lectura del registro. */
-async function collect(root, filters, { now, context }) {
+async function collect(root, filters, { now, context, env }) {
   const valid = usageFilters(filters);
-  const [entries, pauses, crossed] = await Promise.all([readUsage(root, valid), activePauses(root, { now: now.getTime() }), context ?? usageContext(root)]);
-  return { entries, crossed, view: aggregate(entries, { filters: valid, pauses, crossed }) };
+  const [entries, pauses, crossed, limits] = await Promise.all([readUsage(root, valid), activePauses(root, { now: now.getTime(), env }), context ?? usageContext(root), readAccountLimits({ env, now })]);
+  return { entries, crossed, view: aggregate(entries, { filters: valid, pauses, crossed, limits }) };
 }
 
-function aggregate(entries, { filters, pauses, crossed }) {
+function aggregate(entries, { filters, pauses, crossed, limits }) {
   const times = entries.map(timeOf).filter(Number.isFinite);
   const totals = usageTotals(entries);
   return { source: LEDGER, filters,
@@ -204,6 +218,7 @@ function aggregate(entries, { filters, pauses, crossed }) {
     unmeasured_reasons: unmeasuredReasons(entries),
     providers: Object.keys(totals.by_provider), models: Object.keys(totals.by_model), initiatives: [...new Set(entries.map((entry) => entry.initiative).filter(Boolean))].sort(),
     profiles: Object.keys(totals.by_profile), executors: Object.keys(totals.by_executor),
+    accounts: accounts(entries, limits),
     series: series(entries), rows: rows(entries), endings: endings(entries), pauses, matrix: matrix(entries, crossed),
     // Perfiles y ejecutores comparados por unit (M1, 22.5.0): el mismo lector que nilo metrics.
     comparison: (() => { const measures = unitMeasures(crossed, entries, { delegations: crossed.delegations ?? [], externalRuns: crossed.externalRuns ?? [] });
@@ -211,8 +226,8 @@ function aggregate(entries, { filters, pauses, crossed }) {
 }
 
 /** Los agregados del consumo con los filtros dados: la sección `usage` del modelo, sin filtros. */
-export async function usageView(root, filters = {}, { now = new Date(), context = null } = {}) {
-  return (await collect(root, filters, { now, context })).view;
+export async function usageView(root, filters = {}, { now = new Date(), context = null, env = process.env } = {}) {
+  return (await collect(root, filters, { now, context, env })).view;
 }
 
 /** De dónde sale una ejecución: la línea del registro, y su delegación, su run externo y el run de código de su unit si los tiene. */
@@ -228,13 +243,13 @@ function sources(root, entry, { runFiles, externalFiles }) {
  * `/api/usage`: los agregados con los filtros y las ejecuciones que los
  * sostienen, las más recientes primero, hasta `limit`.
  */
-export async function usageDetail(root, params = {}, { now = new Date() } = {}) {
+export async function usageDetail(root, params = {}, { now = new Date(), env = process.env } = {}) {
   const limitRaw = params instanceof URLSearchParams ? params.get("limit") : params.limit;
   const limit = limitRaw === undefined || limitRaw === null || limitRaw === "" ? DETAIL_LIMIT : Number.parseInt(limitRaw, 10);
   if (!Number.isInteger(limit) || limit < 1) throw filterError(`limit debe ser un entero positivo, no ${JSON.stringify(limitRaw)}`);
-  const { entries: found, crossed, view } = await collect(root, params, { now, context: null });
+  const { entries: found, crossed, view } = await collect(root, params, { now, context: null, env });
   const entries = [...found].sort((left, right) => String(right.recorded_at).localeCompare(String(left.recorded_at)));
-  const executions = entries.slice(0, limit).map((entry) => ({ key: entry.key ?? null, source: entry.source, provider: entry.provider, model: entry.model ?? null,
+  const executions = entries.slice(0, limit).map((entry) => ({ key: entry.key ?? null, source: entry.source, provider: entry.provider, account: usageAccount(entry), model: entry.model ?? null,
     role: entry.role ?? null, initiative: entry.initiative ?? null, unit: entry.unit ?? null, block: entry.block ?? null, delegation_id: entry.delegation_id ?? null,
     run_id: entry.run_id ?? null, session_id: entry.session_id ?? null, tokens: entry.tokens ?? null, total: entry.tokens ? totalTokens(entry.tokens) : null,
     unmeasured: entry.tokens ? null : entry.unmeasured ?? null, cost_usd: entry.cost_usd ?? null, duration_ms: entry.duration_ms ?? null, turns: entry.turns ?? null,

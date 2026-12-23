@@ -334,3 +334,13 @@ ul.plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; fon
 .parts-table { width: 100%; border-collapse: collapse; text-align: left; }
 .parts-table th, .parts-table td { padding: .75rem; border-bottom: 1px solid var(--border); vertical-align: top; }
 .parts-table p { margin: 0 0 .5rem; }
+
+/* Cuentas (MC5, 1.7.3): lo que gasta cada una y lo que lleva de su cupo. El color acompaña al número, que siempre se lee. */
+.accounts > li { padding: 10px 0; border-top: 1px solid var(--border); }
+.accounts > li:first-child { border-top: 0; padding-top: 0; }
+.accounts .card-head { margin-bottom: 6px; flex-wrap: wrap; }
+.accounts p { margin: 6px 0 0; }
+.quota-low { background: var(--done); } .quota-mid { background: var(--waiting); } .quota-high { background: var(--blocked); }
+@media (max-width: 640px) {
+  .accounts .hbars li { grid-template-columns: 1fr; gap: 4px; }
+}
