@@ -98,6 +98,9 @@ const PROJECTIONS = Object.freeze({
   // Tras registrar el id del host sólo falta, en colaboración, enviar el trabajo con `followup`.
   "delegation:started": (value) => essentials(value, ["to_role", "agent_id", "followup"]),
   "delegation:complete": (value) => essentials(value, ["to_role", "agent_id"]),
+  // El pedido pequeño (VF4, 1.7.0): qué unit nació y, sobre todo, la llamada con que se lanza.
+  "work:quick": (value) => ({ ...value, unit: pick(value.unit, ["id", "assigned_role", "risk", "write_set", "tests", "warnings", "advisory"]),
+    ...(value.delegation ? { delegation: delegation(value.delegation) } : {}) }),
   claim,
   "code:run:start": codeRun, "code:run:show": codeRun, "code:run:develop": codeRun,
   "code:run:debug": codeRun, "code:run:debug:open": codeRun, "code:run:recover": codeRun, "code:run:escalate": codeRun,

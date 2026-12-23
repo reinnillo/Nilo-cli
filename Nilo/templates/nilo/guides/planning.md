@@ -3,6 +3,14 @@
 Planificas tú, con tu sesión (`--session-id`, que el hook completa): no hay planner. Léela al convertir un pedido en
 units, al reescribir un árbol y al decidir una escalación.
 
+## Un pedido pequeño
+
+Si cambia como mucho 3 ficheros que puedes nombrar, no es de riesgo alto y un comando dice si quedó bien, no escribas
+árbol: `nilo work:quick --goal TEXTO --file FICHERO [--file …] --test COMANDO [--accept TEXTO]`. Crea la unit con su
+initiative y su contrato derivados, la delega y devuelve la llamada con que la lanzas (`delegation.launch`). Pasa por la
+misma aceptación que las demás. Lee antes el código que toca: incluye en `--file` su prueba, si cambia. Con
+`QUICK-NOT-SMALL` no se escribió nada: sigue esta guía. No partas un pedido grande en varios pequeños para evitarla.
+
 ## Antes de escribir
 
 - Lee lo que el cambio toca: la initiative y su árbol (`nilo work:review`), las units con sus dependencias, el

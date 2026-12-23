@@ -9,6 +9,7 @@ import { writeDecision } from "#work/reservations";
 import { updateWorkUnit } from "#work/work-update";
 import { expandBlockScope } from "#work/block-scope";
 import { splitInitiative } from "#work/work-split";
+import { quickRequest } from "#work/quick-request";
 import { removeWorkUnit } from "#work/work-remove";
 import { agentMode, projectForAgent } from "#cli/agent-output";
 import { buildRunTrace } from "#execution/routing-trace";
@@ -569,6 +570,13 @@ Uso:
     [--accept TEXT] [--test COMMAND]
     [--security-mode passive|active] [--security-phase discovery|mitigation-retest]
     [--surface NAME] [--rollback TEXT] [--safe-test COMMAND]
+  nilo work:quick --session-id ID --goal TEXT --file FILE [--file FILE...] --test COMMAND [--accept TEXT...] [--read PATH...]
+    [--risk low|medium] [--role developer|ui-ux] [--stream ID] [--model ID] [--dry-run] [--project PATH]
+    El pedido pequeño, en una orden: crea la unit de código con su initiative, su bloque y su contrato derivados de lo que
+    dices, la delega y devuelve la llamada que la lanza (delegation.launch). La entrega se juzga con --test al llegar, como
+    cualquier otra. Se niega sin escribir nada (QUICK-NOT-SMALL) con más de 3 ficheros o un patrón, con riesgo alto o si
+    toca lo que protege la arquitectura: eso se planifica con work:add. Si ahora no se puede lanzar, la unit queda
+    registrada y not_launched dice por qué.
   nilo work:list [--project PATH]
   nilo work:show --id ID [--project PATH]
     Una unit entera, viva o archivada, sin escribir nada: contrato, created_by y constancias, ubicación,
@@ -1303,7 +1311,7 @@ function parseArgs(args) {
     else if (arg === "--timeout-min") options.timeoutMin = args[++index];
     else if (arg === "--risk") options.risk = args[++index];
     else if (arg === "--read") options.readSet.push(args[++index]);
-    else if (arg === "--write") options.writeSet.push(args[++index]);
+    else if (arg === "--file") options.writeSet.push(args[++index]);
     else if (arg === "--accept") options.acceptance.push(args[++index]);
     else if (arg === "--test") options.tests.push(args[++index]);
     else if (arg === "--human-gate") throw retired("--human-gate");
@@ -2005,6 +2013,13 @@ export async function runCli(args) {
     const item = await addWorkItem({ ...options, executionProfile: options.profile });
     await generateCurrent(options.project);
     printJson(await withRelatedNotes(options.project, [item], await withExternalNeed(options, item.id, item)));
+    return;
+  }
+
+  if (command === "work:quick") {
+    const result = await quickRequest(options);
+    if (!options.dryRun) await generateCurrent(options.project);
+    printJson(options.dryRun ? result : await withRelatedNotes(options.project, [result.unit], result));
     return;
   }
 

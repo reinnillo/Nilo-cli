@@ -443,7 +443,8 @@ function firstUnitStep(sessions) {
   return { do: "Planificar el pedido: escribir sus units",
     command: `nilo work:add --from PATH ${identity}`,
     ...(prerequisites.length ? { prerequisites } : {}),
-    why: "no hay units abiertas. Las units del pedido las escribes tú con tu sesión, una por work:add: PATH es un JSON (goal, kind, "
+    alternatives: [`nilo work:quick ${identity} --goal TEXT --file FILE --test COMMAND`],
+    why: "no hay units abiertas. Un pedido pequeño (hasta 3 ficheros con nombre, sin riesgo alto) se crea y se lanza con work:quick, en una orden. Las units de los demás las escribes tú con tu sesión, una por work:add: PATH es un JSON (goal, kind, "
       + "placement y, con kind=code, code_unit y execution_profile; el resto se deriva), en una initiative existente o nueva "
       + "(placement.initiative, un slug; una nueva declara el frente de su pedido, placement.stream { id, title }). --dry-run valida sin escribir y work:add devuelve todos los errores juntos; Nilo asigna la "
       + "referencia de la unit (<initiative>/U-000)" };

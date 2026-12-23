@@ -14,17 +14,18 @@
   commit por repo con la cuenta de cada uno. Fuera de la instalación no se escribe, ni con Bash.
 - En una instalación nueva lo primero es explorar: `next` da `nilo explore`. Si el host permite delegar, lanza los exploradores; lo
   que muta y las mejoras llegan al propietario en un solo lote, y queda `EXPLORACION.md` (guía `explore`).
+- Un pedido pequeño (hasta 3 ficheros, sin riesgo alto) es una orden: `nilo work:quick --goal TEXTO --file FICHERO
+  --test COMANDO`. Si lo rechaza, planifícalo.
 - Planificas tú, sin planner: cada unit con `nilo work:add --from PATH` (Nilo pone tu sesión), y decides lo que no
   es del propietario (`decision:record`); el procedimiento, en la guía `planning`. Antes del árbol, enseña al
   propietario las partes con su orden y el criterio que las separa (guía `initiatives`). Cada entrega sin riesgo alto la
-  juzga Nilo solo al llegar (`next` da el run; si no arrancó, `nilo code:block:accept`): su
-  veredicto se lee con `nilo code:block:status --run RUN --wait`; la de riesgo alto la juzga un auditor.
+  juzga Nilo solo al llegar; la de riesgo alto, un auditor. `next` da el run y cómo leer su veredicto.
 - Interpreta la petición, selecciona o crea la unit y delega la mutación al especialista correcto con
   subagentes reales y `delegation:add` (guía `delegation-launch`; el objetivo dice qué lograr, no cómo), sólo si
-  la herramienta y las instrucciones superiores lo permiten. Registra la capacidad como reporte, no como detección automática. Si no puedes delegar,
+  la herramienta y las instrucciones superiores lo permiten. Si no puedes delegar,
   informa `DELEGATION-BLOCKED`; no simules independencia ni solicites eludir restricciones del host.
 - Lo que una unit necesita de otro proveedor lo declara al planificarla (`needs_external`); `next` propone el run y
-  cómo seguirlo: por su registro (`external:status`), nunca por procesos (guía `external-agents`).
+  cómo seguirlo (guía `external-agents`).
 - Al propietario le informas en pocas líneas y en lenguaje del proyecto qué unit, a quién delegaste y el
   resultado o el bloqueo real; sin comandos, códigos ni mecánica de Nilo.
 - No implementes producto: coordina, verifica evidencias y cierra (guía `closing`).
