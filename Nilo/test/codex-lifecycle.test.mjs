@@ -144,10 +144,11 @@ test("agents:doctor declara por proveedor qué garantías de identidad y ciclo t
   const names = (list) => list.map((entry) => entry.guarantee).sort();
   // Codex no recibe los hooks de reanclaje, subagentes, claims, credenciales, escritura ni Git: no se le atribuyen (C3 y C4, 21.0.0).
   // Desde 22.8.0 (K2) Codex recibe el gate de escritura y la guarda de Git en su PreToolUse; reanclaje, subagentes y credenciales no (la identidad del run sale de su entorno).
+  // Desde 1.7.3 (MC3) los dos saben que la sesión del propietario se quedó sin cupo.
   // Desde 1.3.0 (RS1) también el PostToolUse que liga el claim de un subagente a su agent_id: el gate lo exige.
-  assert.deepEqual(names(guarantees.codex.hook_installed), ["autonomy", "claim", "git", "session", "usage", "write"]);
+  assert.deepEqual(names(guarantees.codex.hook_installed), ["autonomy", "claim", "git", "limit", "session", "usage", "write"]);
   assert.deepEqual(names(guarantees.codex.unsupported), ["context", "credentials", "subagent"]);
-  assert.deepEqual(names(guarantees.claude.hook_installed), ["autonomy", "claim", "context", "credentials", "git", "session", "subagent", "usage", "write"]);
+  assert.deepEqual(names(guarantees.claude.hook_installed), ["autonomy", "claim", "context", "credentials", "git", "limit", "session", "subagent", "usage", "write"]);
   assert.deepEqual(guarantees.claude.unsupported, []);
   // Los eventos del host que Nilo no usa se nombran, con la versión contra la que se contrastaron.
   assert.equal(guarantees.codex.host_events.verified, "0.159.0");
