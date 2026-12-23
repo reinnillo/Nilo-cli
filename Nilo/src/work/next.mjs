@@ -696,7 +696,7 @@ async function intentAdmission(root, intent, sessions, capacity, reserved = 0) {
  */
 async function withExecutor(root, step, initiative = null) {
   if (!step?.delegation) return step;
-  const executor = await roleExecutor(root, { role: step.delegation.role, principal: step.delegation.provider, initiative });
+  const executor = await roleExecutor(root, { role: step.delegation.role, principal: step.delegation.provider, initiative, risk: step.delegation.risk ?? null });
   const unlaunched = step.delegation.role === "auditor" && step.delegation.block ? await undetachable(root, step.delegation, initiative) : null;
   return { ...step, ...(unlaunched ? { why: `${step.why} Nilo no lo lanza solo: ${unlaunched}.` } : {}),
     delegation: { ...step.delegation, executor: { provider: executor.provider, ...(executor.account ? { account: executor.account } : {}), surface: executor.surface, why: executor.why,
@@ -704,8 +704,8 @@ async function withExecutor(root, step, initiative = null) {
 }
 
 /** Por qué Nilo no puede lanzar ahora al auditor sin la sesión (VF5, 1.7.0): la misma decisión que `launchAuditor`, en lectura; o null. */
-async function undetachable(root, { role, provider }, initiative) {
-  const executor = await detachedExecutor(root, { role, principal: provider, initiative });
+async function undetachable(root, { role, provider, risk = null }, initiative) {
+  const executor = await detachedExecutor(root, { role, principal: provider, initiative, risk });
   if (!executor.provider) return executor.why;
   const verdict = admission(await admissionCapacity(root, Date.now(), { unattended: true }), { kind: "external-run", provider: executor.provider, account: executor.account, waiting: executor.waiting });
   return verdict.admitted ? null : verdict.why;

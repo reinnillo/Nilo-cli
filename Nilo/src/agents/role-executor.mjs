@@ -1,6 +1,6 @@
 import { EXTERNAL_AGENTS, EXTERNAL_PROVIDERS, observeProvider } from "#agents/external-agents";
 import { accountKey, describePause, providerAccount, providerEnvironment, providerPause, readProviderState, roleConfinement } from "#agents/external-providers";
-import { DELEGATE_ROLE_IDS, defaultRoleExecutor, parseExecutor } from "#agents/roles";
+import { DELEGATE_ROLE_IDS, PROFILE_RISKS, chosenExecutor, defaultRoleExecutor, parseExecutor } from "#agents/roles";
 import { projectModelProfile } from "#agents/model-profile";
 import { externalConsentVerdict, readHumanGate } from "#work/human-gate";
 import { agentIntegrationStatus } from "#agents/hooks";
@@ -89,13 +89,14 @@ async function unavailability(root, { provider, account }, { initiative, now, en
 const connected = async (provider, account, env) => !account || account === DEFAULT_ACCOUNT
   || (await namedAccounts(env)).some((entry) => entry.provider === provider && entry.name === account);
 
-/** Lo que el propietario eligió para `role` (EJ1, 1.6.0) y si es su ajuste o el valor por defecto. */
-async function executorChoice(root, role) {
-  const { overrides, on_exhausted: onExhausted } = await projectModelProfile(root);
-  const own = overrides[role]?.executor;
+/** Lo que el propietario eligió para `role` (EJ1, 1.6.0), en su ajuste o en su perfil y para el riesgo de la tarea (PF1, 1.7.3), o el valor por defecto. */
+async function executorChoice(root, role, risk = null) {
+  const { profile, definition, overrides, on_exhausted: onExhausted } = await projectModelProfile(root);
+  const chosen = chosenExecutor(role, { profile: definition, overrides, risk });
+  const own = chosen?.executor;
   const choice = own ?? defaultRoleExecutor(role);
   const entries = parseExecutor(choice) ?? parseExecutor(defaultRoleExecutor(role));
-  return { choice, owned: Boolean(own), entries, onExhausted, simple: entries.length === 1 && !entries[0].account };
+  return { choice, owned: Boolean(own), ...(chosen?.source === "profile" ? { profile } : {}), entries, onExhausted, simple: entries.length === 1 && !entries[0].account };
 }
 
 /**
@@ -172,7 +173,13 @@ async function walk(root, targets, choice, { principal, initiative, now, env, ve
 /** Las cuentas que el ejecutor de `role` puede usar desde una sesión de `principal` (`codex`, `claude:trabajo`): las que `delegation:add` observa. */
 export async function roleExecutorProviders(root, { role, principal, env = process.env }) {
   if (!DELEGATE_ROLE_IDS.includes(role)) return [];
-  return observable(await executorChoice(root, role), { principal, env });
+  return observableAtAnyRisk(root, role, { principal, env });
+}
+
+/** Las de cualquier riesgo: se observan antes de saber el de la tarea. */
+async function observableAtAnyRisk(root, role, options) {
+  const all = await Promise.all([null, ...PROFILE_RISKS].map(async (risk) => observable(await executorChoice(root, role, risk), options)));
+  return [...new Set(all.flat())];
 }
 
 /** Las de la lista y las que añadiría el ajuste si se agotan. */
@@ -190,10 +197,10 @@ const waitingWhy = (role, { provider, account, pause }) => `${role} va a ${where
  * El ejecutor de `role` delegado desde una sesión de `principal`: `{ provider,
  * account, surface: "subagent" | "external-cli", why, ...(candidates, waiting) }`.
  */
-export async function roleExecutor(root, { role, principal, initiative = null, now = Date.now(), env = process.env }) {
+export async function roleExecutor(root, { role, principal, initiative = null, risk = null, now = Date.now(), env = process.env }) {
   if (!DELEGATE_ROLE_IDS.includes(role)) return { provider: principal, surface: "subagent", why: `${role} corre en la sesión principal` };
-  const choice = await executorChoice(root, role);
-  const reason = choice.owned ? `ajuste del propietario (profile:set --role ${role} --executor ${choice.choice})`
+  const choice = await executorChoice(root, role, risk);
+  const reason = choice.profile ? `lo dice tu perfil ${choice.profile}` : choice.owned ? `ajuste del propietario (profile:set --role ${role} --executor ${choice.choice})`
     : "decisión del propietario para cuidar el consumo de la cuenta principal";
   const targets = await targetsOf(choice.entries, { principal, env });
   const found = await walk(root, targets, choice, { principal, initiative, now, env });
@@ -221,8 +228,8 @@ export async function roleExecutor(root, { role, principal, initiative = null, n
  * proveedor, con su cuenta y su modelo. Sin ninguna que pueda, `provider` es
  * null y `why` dice por qué: no cae a otra que el propietario no eligió.
  */
-export async function detachedExecutor(root, { role, principal, initiative = null, now = Date.now(), env = process.env }) {
-  const choice = await executorChoice(root, role);
+export async function detachedExecutor(root, { role, principal, initiative = null, risk = null, now = Date.now(), env = process.env }) {
+  const choice = await executorChoice(root, role, risk);
   const { restricted } = await roleConfinement(root);
   // Quien juzga commitea lo que aprueba, y un sandbox de la CLI protege .git.
   const veto = ({ provider }) => (!EXTERNAL_AGENTS[provider] ? { code: "unknown", why: `${provider} no tiene una CLI que corra roles` }
@@ -239,7 +246,7 @@ export async function detachedExecutor(root, { role, principal, initiative = nul
 /** Observa las cuentas con que Nilo lanzaría `role`, si su observación caducó y la protección del proyecto deja lanzarlo. */
 export async function observeDetached(root, { role, principal, env = process.env, observe = observeProvider }) {
   if ((await agentIntegrationStatus(root)).status !== "current") return [];
-  return refreshObservations(root, { providers: await observable(await executorChoice(root, role), { principal, detached: true, env }), env, observe });
+  return refreshObservations(root, { providers: await observableAtAnyRisk(root, role, { principal, detached: true, env }), env, observe });
 }
 
 /**

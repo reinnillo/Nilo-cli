@@ -2,14 +2,16 @@ import { readJson } from "#core/json";
 import { harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { readUsage } from "#runtime/usage-ledger";
 import { writeRolesDocument } from "#agents/roles-document";
-import { DEFAULT_LAUNCH_MEMORY, DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, LAUNCH_MEMORY, ON_EXHAUSTED, ROLE_EXECUTOR_CHOICES, defaultRoleExecutor, parseExecutor, MODEL_PROFILES, PROVIDER_IDS, ROLE_IDS, providerRoleProfile } from "#agents/roles";
+import { DEFAULT_LAUNCH_MEMORY, DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, LAUNCH_MEMORY, ON_EXHAUSTED, ROLE_EXECUTOR_CHOICES, chosenExecutor, defaultRoleExecutor, parseExecutor, MODEL_PROFILES, PROFILE_RISKS, PROVIDER_IDS, ROLE_IDS, providerRoleProfile } from "#agents/roles";
+import { isOwnProfileName, listOwnProfiles, ownProfile, removeMachineProfile, resolveModelProfile, writeMachineProfile } from "#agents/profile-store";
 import { DEFAULT_ACCOUNT, namedAccounts } from "#autonomy/machine";
 import { PROVIDER_EFFORTS, acceptsModel, assignedModelProblems, modelNotice, newFamilies, providerFamilies, readModelCatalog, visibleModels } from "#agents/model-catalog";
 
 /**
  * El perfil de modelos de un proyecto (P1, 22.5.0): `agent_runtime.profile`
- * (`economico`, `equilibrado`, `maxima-calidad`) y los ajustes del propietario
- * por rol (`agent_runtime.roles.<rol>.model` y `.effort`). La tabla de los
+ * (`economico`, `equilibrado`, `maxima-calidad`, `adaptativo` o uno propio, PF1,
+ * 1.7.3: `#agents/profile-store`) y los ajustes del propietario por rol
+ * (`agent_runtime.roles.<rol>.model` y `.effort`, y `.risk.<tramo>` para uno). La tabla de los
  * perfiles es de `#agents/roles`; aquí está lo que el proyecto eligió, su
  * validación y los comandos que lo muestran y lo cambian.
  *
@@ -28,8 +30,11 @@ export { DEFAULT_LAUNCH_MEMORY, LAUNCH_MEMORY };
 /** Los problemas de `profile`, `launch_memory`, `models` y `roles` en un `agent_runtime` (vacío si es válido). */
 export function modelProfileProblems(agentRuntime = {}) {
   const problems = [];
-  if (agentRuntime.profile !== undefined && !MODEL_PROFILES.includes(agentRuntime.profile)) {
-    problems.push(`profile es uno de ${MODEL_PROFILES.join(", ")} (no ${JSON.stringify(agentRuntime.profile)})`);
+  const { profile, profiles, profile_base: base } = agentRuntime;
+  if (base !== undefined && !MODEL_PROFILES.includes(base)) problems.push(`profile_base es uno de ${MODEL_PROFILES.join(", ")} (no ${JSON.stringify(base)})`);
+  // Uno propio está en el proyecto o, si es de la máquina, trae su base: es lo que rige donde falte (PF1, 1.7.3).
+  if (profile !== undefined && !MODEL_PROFILES.includes(profile) && !(isOwnProfileName(profile) && (profiles?.[profile] || MODEL_PROFILES.includes(base)))) {
+    problems.push(`profile es uno de ${MODEL_PROFILES.join(", ")}, o uno tuyo (nilo profile:create) (no ${JSON.stringify(profile)})`);
   }
   if (agentRuntime.launch_memory !== undefined && !LAUNCH_MEMORY.includes(agentRuntime.launch_memory)) {
     problems.push(`launch_memory es uno de ${LAUNCH_MEMORY.join(", ")} (no ${JSON.stringify(agentRuntime.launch_memory)})`);
@@ -38,25 +43,52 @@ export function modelProfileProblems(agentRuntime = {}) {
   const assignedProblems = assignedModelProblems(agentRuntime.models);
   problems.push(...assignedProblems);
   const assigned = assignedProblems.length ? {} : agentRuntime.models ?? {};
-  const roles = agentRuntime.roles;
-  if (roles === undefined) return problems;
-  if (!roles || typeof roles !== "object" || Array.isArray(roles)) return [...problems, "roles es un objeto { <rol>: { model?, effort?, executor? } }"];
+  problems.push(...rolesProblems(agentRuntime.roles, assigned));
+  if (profiles === undefined) return problems;
+  if (!profiles || typeof profiles !== "object" || Array.isArray(profiles)) return [...problems, "profiles es un objeto { <nombre>: { base, roles } }"];
+  return [...problems, ...Object.entries(profiles).flatMap(([name, value]) => ownProfileProblems(name, value, assigned).map((problem) => `profiles.${name}: ${problem}`))];
+}
+
+const ROLE_FIELDS = Object.freeze(["model", "effort", "executor"]);
+
+/** Los problemas de un perfil propio: su nombre, su base y lo que cambia por rol. */
+function ownProfileProblems(name, value, assigned = {}) {
+  return [...(isOwnProfileName(name) ? [] : [`${JSON.stringify(name)} no sirve de nombre: minúsculas, números y guiones, hasta 40, y ninguno de los de Nilo (${MODEL_PROFILES.join(", ")})`]),
+    ...(MODEL_PROFILES.includes(value?.base) ? [] : [`base es uno de ${MODEL_PROFILES.join(", ")} (no ${JSON.stringify(value?.base ?? null)})`]), ...rolesProblems(value?.roles, assigned)];
+}
+
+/** Los problemas de unos ajustes por rol, los del proyecto o los de un perfil propio: tienen la misma forma. */
+function rolesProblems(roles, assigned) {
+  if (roles === undefined) return [];
+  if (!roles || typeof roles !== "object" || Array.isArray(roles)) return ["roles es un objeto { <rol>: { model?, effort?, executor?, risk? } }"];
+  return Object.entries(roles).flatMap(([role, entry]) => {
+    if (!ROLE_IDS.includes(role)) return [`roles.${role}: no es un rol (${ROLE_IDS.join(", ")})`];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [`roles.${role} es { model?, effort?, executor?, risk? }`];
+    const { risk, ...always } = entry;
+    const problems = roleEntryProblems(`roles.${role}`, role, always, assigned);
+    if (risk === undefined) return problems;
+    if (role === "orchestrator") return [...problems, "roles.orchestrator.risk: la sesión principal no tiene un riesgo; varía el de los agentes que lanza"];
+    if (!risk || typeof risk !== "object" || Array.isArray(risk)) return [...problems, `roles.${role}.risk es un objeto { ${PROFILE_RISKS.join("?, ")}? }`];
+    return [...problems, ...Object.entries(risk).flatMap(([tier, value]) => (!PROFILE_RISKS.includes(tier) ? [`roles.${role}.risk.${tier}: el riesgo es uno de ${PROFILE_RISKS.join(", ")}`]
+      : !value || typeof value !== "object" || Array.isArray(value) ? [`roles.${role}.risk.${tier} es { model?, effort?, executor? }`] : roleEntryProblems(`roles.${role}.risk.${tier}`, role, value, assigned)))];
+  });
+}
+
+/** Los de unos valores de un rol, para siempre o para un tramo de riesgo. */
+function roleEntryProblems(at, role, entry, assigned) {
+  const problems = [];
   const models = PROVIDER_IDS.flatMap((provider) => [...new Set([...providerFamilies(provider), ...Object.keys(assigned[provider] ?? {})])]);
   const efforts = [...new Set(PROVIDER_IDS.flatMap((provider) => PROVIDER_EFFORTS[provider]))];
-  for (const [role, entry] of Object.entries(roles)) {
-    if (!ROLE_IDS.includes(role)) { problems.push(`roles.${role}: no es un rol (${ROLE_IDS.join(", ")})`); continue; }
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) { problems.push(`roles.${role} es { model?, effort?, executor? }`); continue; }
-    for (const key of Object.keys(entry)) if (!["model", "effort", "executor"].includes(key)) problems.push(`roles.${role}.${key}: sólo model, effort y executor`);
-    // Quién lo ejecuta (EJ1, 1.6.0); el orchestrator es la sesión misma.
-    if (entry.executor !== undefined && role === "orchestrator") problems.push("roles.orchestrator.executor: el orchestrator es la sesión principal, no se delega");
-    else if (entry.executor !== undefined && !parseExecutor(entry.executor)) {
-      problems.push(`roles.${role}.executor: ${JSON.stringify(entry.executor)} no es un ejecutor (${ROLE_EXECUTOR_CHOICES.join(", ")}, una cuenta como claude:trabajo, o una lista por orden de preferencia separada por comas)`);
-    }
-    if (entry.model !== undefined && !PROVIDER_IDS.some((provider) => acceptsModel(provider, entry.model, assigned))) problems.push(`roles.${role}.model: ${JSON.stringify(entry.model)} no es un modelo admitido (${models.join(", ")}, o un modelo concreto de Codex de una de sus gamas, como gpt-6.2-sol); una gama nueva se declara antes con nilo profile:set --provider P --family G --model M`);
-    if (entry.effort !== undefined && !efforts.includes(entry.effort)) problems.push(`roles.${role}.effort: ${JSON.stringify(entry.effort)} no es un esfuerzo admitido (${efforts.join(", ")})`);
-    // El orchestrator es la sesión principal: su esfuerzo va en effortLevel de Claude Code, que no admite max.
-    if (role === "orchestrator" && entry.effort === "max") problems.push("roles.orchestrator.effort: max no lo admite la sesión de Claude Code (effortLevel); usa high");
+  for (const key of Object.keys(entry)) if (!ROLE_FIELDS.includes(key)) problems.push(`${at}.${key}: sólo model, effort y executor, y risk para variarlos`);
+  // Quién lo ejecuta (EJ1, 1.6.0); el orchestrator es la sesión misma.
+  if (entry.executor !== undefined && role === "orchestrator") problems.push(`${at}.executor: el orchestrator es la sesión principal, no se delega`);
+  else if (entry.executor !== undefined && !parseExecutor(entry.executor)) {
+    problems.push(`${at}.executor: ${JSON.stringify(entry.executor)} no es un ejecutor (${ROLE_EXECUTOR_CHOICES.join(", ")}, una cuenta como claude:trabajo, o una lista por orden de preferencia separada por comas)`);
   }
+  if (entry.model !== undefined && !PROVIDER_IDS.some((provider) => acceptsModel(provider, entry.model, assigned))) problems.push(`${at}.model: ${JSON.stringify(entry.model)} no es un modelo admitido (${models.join(", ")}, o un modelo concreto de Codex de una de sus gamas, como gpt-6.2-sol); una gama nueva se declara antes con nilo profile:set --provider P --family G --model M`);
+  if (entry.effort !== undefined && !efforts.includes(entry.effort)) problems.push(`${at}.effort: ${JSON.stringify(entry.effort)} no es un esfuerzo admitido (${efforts.join(", ")})`);
+  // El orchestrator es la sesión principal: su esfuerzo va en effortLevel de Claude Code, que no admite max.
+  if (role === "orchestrator" && entry.effort === "max") problems.push(`${at}.effort: max no lo admite la sesión de Claude Code (effortLevel); usa high`);
   return problems;
 }
 
@@ -79,10 +111,11 @@ async function unknownAccounts(executor) {
     .map((entry) => `${entry.provider}:${entry.account} no está conectada en esta máquina: hasta que lo esté se usa la siguiente (nilo account:connect ${entry.account}${entry.provider === "claude" ? "" : ` --provider ${entry.provider}`})`);
 }
 
-/** Lo que el proyecto eligió: su perfil (`equilibrado` si no eligió), sus ajustes por rol, sus gamas asignadas y la memoria del encargo (`compact` si no eligió). */
+/** Lo que el proyecto eligió: su perfil (`equilibrado` si no eligió) por su nombre y resuelto (`definition`), sus ajustes por rol, sus gamas asignadas y la memoria del encargo (`compact` si no eligió). */
 export async function projectModelProfile(root) {
   const runtime = (await readJson(harnessPaths(root).config).catch(() => null))?.agent_runtime ?? {};
-  return { profile: MODEL_PROFILES.includes(runtime.profile) ? runtime.profile : DEFAULT_MODEL_PROFILE,
+  const definition = await resolveModelProfile(runtime);
+  return { profile: definition.name, definition, own: await listOwnProfiles(runtime),
     overrides: runtime.roles && typeof runtime.roles === "object" && !Array.isArray(runtime.roles) ? runtime.roles : {},
     assigned: runtime.models && assignedModelProblems(runtime.models).length === 0 ? runtime.models : {},
     on_exhausted: onExhaustedProblems(runtime.on_exhausted).length === 0 ? runtime.on_exhausted ?? {} : {},
@@ -91,13 +124,13 @@ export async function projectModelProfile(root) {
 
 /** El perfil efectivo de un rol en el proyecto: el único camino con que lo leen el lanzamiento, los perfiles nativos y la sesión. */
 export async function projectRoleProfile(root, provider, role, { risk = null } = {}) {
-  const { profile, overrides, assigned } = await projectModelProfile(root);
-  return providerRoleProfile(provider, role, { risk, profile, overrides, assigned, catalog: await readModelCatalog(provider) });
+  const { definition, overrides, assigned } = await projectModelProfile(root);
+  return providerRoleProfile(provider, role, { risk, profile: definition, overrides, assigned, catalog: await readModelCatalog(provider) });
 }
 
 /** Lo que un proveedor no deja fijar al rol: en Codex los subagentes heredan el modelo de la sesión. */
 const PROVIDER_NOTES = Object.freeze({
-  codex: "los subagentes de Codex heredan el modelo de la sesión: en la sesión interactiva es una recomendación; en los runs que lanza Nilo se fija por argumentos",
+  codex: "los subagentes de Codex heredan el modelo de la sesión: en la sesión interactiva es una recomendación, y el riesgo de la tarea no lo cambia; en los runs que lanza Nilo se fija por argumentos",
 });
 
 /**
@@ -126,14 +159,17 @@ const NOTICE_TEXT = Object.freeze({
  * `launched`, sólo los de roles que puede ejecutar esa CLI.
  */
 export async function modelNotices(root, { launched = false } = {}) {
-  const { profile, overrides, assigned } = await projectModelProfile(root);
+  const { definition, overrides, assigned } = await projectModelProfile(root);
   const notices = new Map();
+  // El perfil propio de otra máquina (PF1, 1.7.3): se trabaja con su base, y se dice.
+  if (definition.source === "missing") notices.set("profile", { kind: "profile-missing", profile: definition.name, base: definition.base,
+    detail: `el proyecto usa el perfil ${definition.name}, que no está en esta máquina: mientras tanto se usa ${definition.base}, del que parte`, command: `nilo profile:create --name ${definition.name} --from ${definition.base}` });
   for (const provider of PROVIDER_IDS) {
     const catalog = await readModelCatalog(provider);
     if (!catalog) continue;
-    const roles = launched ? DELEGATE_ROLE_IDS.filter((role) => (parseExecutor(overrides[role]?.executor ?? defaultRoleExecutor(role)) ?? []).some((entry) => entry.choice === "other" || entry.provider === provider)) : ROLE_IDS;
+    const roles = launched ? DELEGATE_ROLE_IDS.filter((role) => (parseExecutor(chosenExecutor(role, { profile: definition, overrides })?.executor ?? defaultRoleExecutor(role)) ?? []).some((entry) => entry.choice === "other" || entry.provider === provider)) : ROLE_IDS;
     for (const role of roles) {
-      const resolved = providerRoleProfile(provider, role, { profile, overrides, assigned, catalog });
+      const resolved = providerRoleProfile(provider, role, { profile: definition, overrides, assigned, catalog });
       const found = modelNotice(resolved, catalog);
       if (!found) continue;
       const { suggestion, ...rest } = found;
@@ -159,36 +195,49 @@ async function offeredFamilies(assigned) {
 /** `nilo profile:show`: el perfil efectivo por proveedor y rol, y de dónde sale cada valor. */
 export async function showModelProfile({ project = "." } = {}) {
   const root = await resolveProject(project);
-  const { profile, overrides, assigned, declared, launch_memory: launchMemory, on_exhausted: onExhausted } = await projectModelProfile(root);
+  const { profile, definition, own, overrides, assigned, declared, launch_memory: launchMemory, on_exhausted: onExhausted } = await projectModelProfile(root);
   const catalogs = Object.fromEntries(await Promise.all(PROVIDER_IDS.map(async (provider) => [provider, await readModelCatalog(provider)])));
   // La gama y de dónde sale su modelo, sólo donde lo resuelve Nilo (MD1, 1.6.1): en Claude el alias es la gama.
   const named = ({ model, thinking, family, resolved_from: from }) => ({ model, effort: thinking, ...(family ? { family, resolved_from: from } : {}) });
   const matrix = Object.fromEntries(PROVIDER_IDS.map((provider) => [provider, Object.fromEntries(ROLE_IDS.map((role) => {
-    const resolved = providerRoleProfile(provider, role, { profile, overrides, assigned, catalog: catalogs[provider] });
+    const resolved = providerRoleProfile(provider, role, { profile: definition, overrides, assigned, catalog: catalogs[provider] });
     return [role, { ...named(resolved), source: resolved.source }];
   }))]));
-  const lowered = Object.fromEntries(PROVIDER_IDS.map((provider) => [provider, Object.fromEntries(DELEGATE_ROLE_IDS.map((role) => {
-    const resolved = providerRoleProfile(provider, role, { profile, overrides, assigned, risk: "low", catalog: catalogs[provider] });
-    return resolved.lowered_by_risk ? [role, { up_to: "low", ...named(resolved) }] : null;
-  }).filter(Boolean))]));
+  // Lo que cambia con el riesgo (PF1, 1.7.3), sólo donde cambia; `lowered_by_risk` es su tramo bajo, con la forma de 22.5.0.
+  const byRisk = Object.fromEntries(PROVIDER_IDS.map((provider) => [provider, Object.fromEntries(DELEGATE_ROLE_IDS.map((role) => [role, Object.fromEntries(PROFILE_RISKS.map((tier) => {
+    const resolved = providerRoleProfile(provider, role, { profile: definition, overrides, assigned, risk: tier, catalog: catalogs[provider] });
+    return resolved.risk_tier ? [tier, named(resolved)] : null;
+  }).filter(Boolean))]).filter(([, tiers]) => Object.keys(tiers).length))]));
+  const lowered = Object.fromEntries(PROVIDER_IDS.map((provider) => [provider, Object.fromEntries(Object.entries(byRisk[provider]).filter(([, tiers]) => tiers.low).map(([role, tiers]) => [role, { up_to: "low", ...tiers.low }]))]));
   // Quién ejecuta cada rol delegado (EJ1, 1.6.0) y de dónde sale: el ajuste del propietario o el reparto por defecto.
-  const executors = Object.fromEntries(DELEGATE_ROLE_IDS.map((role) => [role, overrides[role]?.executor
-    ? { executor: overrides[role].executor, source: "owner" } : { executor: defaultRoleExecutor(role), source: "default" }]));
+  const executors = Object.fromEntries(DELEGATE_ROLE_IDS.map((role) => {
+    const chosen = (risk) => chosenExecutor(role, { profile: definition, overrides, risk }) ?? { executor: defaultRoleExecutor(role), source: "default" };
+    const always = chosen(null);
+    const tiers = PROFILE_RISKS.map((tier) => [tier, chosen(tier).executor]).filter(([, executor]) => executor !== always.executor);
+    return [role, { ...always, ...(tiers.length ? { by_risk: Object.fromEntries(tiers) } : {}) }];
+  }));
   const notices = await modelNotices(root);
   const families = await offeredFamilies(assigned);
-  return { profile, ...(declared ? {} : { profile_source: "por defecto: el proyecto no eligió" }), profiles: MODEL_PROFILES, overrides, ...(Object.keys(assigned).length ? { models: assigned } : {}),
-    ...(notices.length ? { model_notices: notices } : {}), ...(families.length ? { new_families: families } : {}), launch_memory: launchMemory, ...(Object.keys(onExhausted).length ? { on_exhausted: onExhausted } : {}), matrix, lowered_by_risk: lowered, executors,
+  return { profile, ...(declared ? {} : { profile_source: "por defecto: el proyecto no eligió" }), ...(definition.source === "nilo" ? {} : { profile_base: definition.base }), profiles: [...MODEL_PROFILES, ...own.map((entry) => entry.name)],
+    ...(own.length ? { own_profiles: own.map(({ name, base, roles, source }) => ({ name, base, roles, where: source })) } : {}), overrides, ...(Object.keys(assigned).length ? { models: assigned } : {}),
+    ...(notices.length ? { model_notices: notices } : {}), ...(families.length ? { new_families: families } : {}), launch_memory: launchMemory, ...(Object.keys(onExhausted).length ? { on_exhausted: onExhausted } : {}), matrix, by_risk: byRisk, lowered_by_risk: lowered, executors,
     codex_session: await codexSessionAdvice(root, matrix.codex.orchestrator), notes: PROVIDER_NOTES };
 }
 
 /**
  * `nilo profile:set --profile P [--role R --model M --effort E --executor X] [--clear] [--launch-memory full|compact]`:
- * cambia el perfil, el ajuste de un rol (con quién lo ejecuta, EJ1) o la memoria del encargo. Valida antes de escribir; un ajuste
+ * cambia el perfil, el ajuste de un rol (con quién lo ejecuta, EJ1) o la memoria del encargo. Con `--risk`, el ajuste sólo vale
+ * para las tareas de ese riesgo, y con `--name` cambia un perfil propio en vez del proyecto (PF1, 1.7.3). Valida antes de escribir; un ajuste
  * de rol no se toca al cambiar el perfil. `--on-exhausted` dice qué hacer al agotarse la cuenta elegida, en los dos
  * proveedores o en el de `--provider` (MC6, 1.7.3). Con `--provider P --family G`, `--model` asigna la gama y `--clear` la devuelve a la suya (MD2).
  */
-export async function setModelProfile({ project = ".", profile, role, model, effort, executor, clear = false, launchMemory, provider, family, onExhausted } = {}) {
+export async function setModelProfile({ project = ".", profile, role, model, effort, executor, clear = false, launchMemory, provider, family, onExhausted, risk, name } = {}) {
   const root = await resolveProject(project);
+  if (risk !== undefined && role === undefined) throw new Error("PROFILE-SET-RISK: --risk va con --role: dice para qué tareas vale ese ajuste");
+  if (risk !== undefined && !PROFILE_RISKS.includes(risk)) throw new Error(`PROFILE-SET-RISK: --risk es uno de ${PROFILE_RISKS.join(", ")} (docs cuenta como low; critical y l5, como high)`);
+  if (name !== undefined && (role === undefined || [profile, launchMemory, provider, family, onExhausted].some((value) => value !== undefined))) {
+    throw new Error("PROFILE-SET-NAME: --name cambia un perfil tuyo: va con --role y --model, --effort, --executor o --clear. Para usarlo en el proyecto: --profile");
+  }
   if (family !== undefined || (provider !== undefined && onExhausted === undefined)) {
     if (!family || !provider || role !== undefined || (!clear && !model)) throw new Error("PROFILE-SET-FAMILY: una gama se asigna con --provider P --family G y --model M o --clear, sin --role");
   }
@@ -201,7 +250,13 @@ export async function setModelProfile({ project = ".", profile, role, model, eff
   const path = harnessPaths(root).config;
   const config = await readJson(path);
   const runtime = { ...(config.agent_runtime ?? {}) };
-  if (profile !== undefined) runtime.profile = profile;
+  if (profile !== undefined) {
+    const chosen = await ownProfile(runtime, profile);
+    // El de otra máquina no se elige a ciegas; el que el proyecto ya usa se puede volver a pedir.
+    if (isOwnProfileName(profile) && !chosen && profile !== runtime.profile) throw new Error(`PROFILE-INVALID: profile es uno de ${MODEL_PROFILES.join(", ")}, o uno tuyo; ${profile} no existe: créalo con nilo profile:create --name ${profile}`);
+    runtime.profile = profile;
+    if (chosen?.source === "machine") runtime.profile_base = chosen.base; else if (MODEL_PROFILES.includes(profile) || chosen) delete runtime.profile_base;
+  }
   if (launchMemory !== undefined) runtime.launch_memory = launchMemory;
   if (onExhausted !== undefined) runtime.on_exhausted = { ...(runtime.on_exhausted ?? {}), ...Object.fromEntries((provider ? [provider] : PROVIDER_IDS).map((entry) => [entry, onExhausted])) };
   if (family !== undefined) {
@@ -212,16 +267,91 @@ export async function setModelProfile({ project = ".", profile, role, model, eff
     if (Object.keys(models).length) runtime.models = models; else delete runtime.models;
   }
   if (role !== undefined) {
-    const roles = { ...(runtime.roles ?? {}) };
-    const entry = clear ? {} : { ...(roles[role] ?? {}), ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(executor !== undefined ? { executor } : {}) };
-    if (Object.keys(entry).length) roles[role] = entry; else delete roles[role];
+    const change = { clear, risk, values: { ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(executor !== undefined ? { executor } : {}) } };
+    if (name !== undefined) return setOwnProfile(root, { path, config, runtime, name, role, change });
+    const roles = changedRoles(runtime.roles, role, change);
     if (Object.keys(roles).length) runtime.roles = roles; else delete runtime.roles;
   }
+  await writeRuntime(root, path, config, runtime);
+  const warnings = [...(onExhausted === "any-account" ? [ANY_ACCOUNT_NOTICE] : []), ...(executor === undefined || clear ? [] : await unknownAccounts(executor))];
+  return { status: "configured", ...(warnings.length ? { warnings } : {}), ...await showModelProfile({ project: root }) };
+}
+
+/** Unos ajustes por rol con el de `role` cambiado: para siempre o, con `risk`, para ese tramo. Un rol o un tramo que se queda sin nada, sale. */
+function changedRoles(current, role, { clear, risk, values }) {
+  const roles = structuredClone(current ?? {});
+  const entry = roles[role] ?? {};
+  if (risk) {
+    const tiers = { ...(entry.risk ?? {}), [risk]: clear ? {} : { ...(entry.risk?.[risk] ?? {}), ...values } };
+    if (!Object.keys(tiers[risk]).length) delete tiers[risk];
+    if (Object.keys(tiers).length) entry.risk = tiers; else delete entry.risk;
+    roles[role] = entry;
+  } else roles[role] = clear ? {} : { ...entry, ...values };
+  if (!Object.keys(roles[role]).length) delete roles[role];
+  return roles;
+}
+
+/** Valida y escribe `agent_runtime`, y con él ROLES.md. */
+async function writeRuntime(root, path, config, runtime) {
   const problems = modelProfileProblems(runtime);
   if (problems.length) throw new Error(`PROFILE-INVALID: ${problems.join("; ")}`);
   // Un cambio gobernado de la config no es deriva: la vía común lo reestampa en el manifest.
   await writeManagedJson(path, { ...config, agent_runtime: runtime });
   await writeRolesDocument(root, runtime);
-  const warnings = [...(onExhausted === "any-account" ? [ANY_ACCOUNT_NOTICE] : []), ...(executor === undefined || clear ? [] : await unknownAccounts(executor))];
-  return { status: "configured", ...(warnings.length ? { warnings } : {}), ...await showModelProfile({ project: root }) };
+}
+
+/** Guarda un perfil propio donde vive: en la config del proyecto o en la máquina. */
+async function saveOwnProfile(root, { path, config, runtime }, { name, base, roles, source }) {
+  const problems = ownProfileProblems(name, { base, roles }, runtime.models ?? {});
+  if (problems.length) throw new Error(`PROFILE-INVALID: ${problems.join("; ")}`);
+  if (source === "project") return writeRuntime(root, path, config, { ...runtime, profiles: { ...(runtime.profiles ?? {}), [name]: { base, roles } } });
+  await writeMachineProfile({ name, base, roles });
+  // ROLES.md cuenta el perfil efectivo: si es el de este proyecto, ha cambiado.
+  if (runtime.profile === name) await writeRolesDocument(root, runtime);
+}
+
+const ELSEWHERE = "Los demás proyectos que lo usan lo aplican desde el próximo agente que lancen; el modelo de su sesión principal, con nilo agents:integration --apply";
+
+async function setOwnProfile(root, { path, config, runtime, name, role, change }) {
+  const found = await ownProfile(runtime, name);
+  if (!found) throw new Error(`PROFILE-UNKNOWN: ${name} no es un perfil tuyo${MODEL_PROFILES.includes(name) ? ": es de Nilo y no cambia; parte de él con nilo profile:create --name NOMBRE --from " + name : `; créalo con nilo profile:create --name ${name}`}`);
+  await saveOwnProfile(root, { path, config, runtime }, { ...found, roles: changedRoles(found.roles, role, change) });
+  const warnings = change.values.executor === undefined || change.clear ? [] : await unknownAccounts(change.values.executor);
+  return { status: "configured", changed: name, ...(warnings.length ? { warnings } : {}), ...(found.source === "machine" ? { note: ELSEWHERE } : {}), ...await showModelProfile({ project: root }) };
+}
+
+/**
+ * `nilo profile:create --name N [--from P] [--local]` (PF1, 1.7.3): un perfil del
+ * propietario que parte de otro. Partir de uno propio copia sus cambios: la base
+ * siempre es uno de Nilo, así que ninguno depende de que otro siga existiendo.
+ */
+export async function createModelProfile({ project = ".", name, from = DEFAULT_MODEL_PROFILE, local = false } = {}) {
+  const root = await resolveProject(project);
+  const path = harnessPaths(root).config;
+  const config = await readJson(path);
+  const runtime = config.agent_runtime ?? {};
+  if (!name) throw new Error("PROFILE-NAME-REQUIRED: di --name NOMBRE");
+  if (await ownProfile(runtime, name)) throw new Error(`PROFILE-EXISTS: ya tienes un perfil ${name}; cámbialo con nilo profile:set --name ${name} --role ROL …`);
+  const origin = MODEL_PROFILES.includes(from) ? { base: from, roles: {} } : await ownProfile(runtime, from);
+  if (!origin) throw new Error(`PROFILE-UNKNOWN: no hay un perfil ${from} del que partir (${[...MODEL_PROFILES, ...(await listOwnProfiles(runtime)).map((entry) => entry.name)].join(", ")})`);
+  await saveOwnProfile(root, { path, config, runtime }, { name, base: origin.base, roles: structuredClone(origin.roles), source: local ? "project" : "machine" });
+  return { status: "created", name, base: origin.base, where: local ? "project" : "machine", roles: origin.roles,
+    next: { change: `nilo profile:set --name ${name} --role developer --risk high --model opus`, use: `nilo profile:set --profile ${name}` } };
+}
+
+/** `nilo profile:delete --name N`: lo borra. El que este proyecto usa no se borra sin elegir antes otro. */
+export async function deleteModelProfile({ project = ".", name } = {}) {
+  const root = await resolveProject(project);
+  const path = harnessPaths(root).config;
+  const config = await readJson(path);
+  const runtime = config.agent_runtime ?? {};
+  const found = await ownProfile(runtime, name);
+  if (!found) throw new Error(`PROFILE-UNKNOWN: ${name ?? "sin --name"} no es un perfil tuyo`);
+  if (runtime.profile === name) throw new Error(`PROFILE-IN-USE: este proyecto usa ${name}; elige antes otro con nilo profile:set --profile ${found.base}`);
+  if (found.source === "project") {
+    const { [name]: _removed, ...profiles } = runtime.profiles;
+    const { profiles: _all, ...rest } = runtime;
+    await writeRuntime(root, path, config, Object.keys(profiles).length ? { ...rest, profiles } : rest);
+  } else await removeMachineProfile(name);
+  return { status: "deleted", name, base: found.base, where: found.source, ...(found.source === "machine" ? { note: `si otro proyecto lo usa, sigue con ${found.base} y lo avisa` } : {}) };
 }

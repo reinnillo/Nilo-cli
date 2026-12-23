@@ -584,7 +584,7 @@ test("L1: todo modelo de la matriz y de las delegaciones guardadas tiene clase, 
   for (const provider of PROVIDER_IDS) {
     for (const role of ROLE_IDS) for (const risk of [null, ...RISK_LEVELS]) launched.add(`${provider} ${providerRoleProfile(provider, role, { risk }).model}`);
     for (const providers of Object.values(MODEL_PROFILE_TABLE)) {
-      for (const { model } of [...Object.values(providers[provider].roles), ...Object.values(providers[provider].lowered)]) launched.add(`${provider} ${model}`);
+      for (const { model } of Object.values(providers[provider]).flatMap((entry) => [entry, ...Object.values(entry.risk ?? {})])) launched.add(`${provider} ${model}`);
     }
   }
   // Los ids que ya están en delegaciones guardadas, de esta matriz y de las anteriores.

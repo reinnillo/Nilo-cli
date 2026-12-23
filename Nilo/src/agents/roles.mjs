@@ -1,5 +1,4 @@
 import { PROVIDER_EFFORTS, acceptsModel, modelClass, modelFamily, resolveModel, supportedEffort } from "#agents/model-catalog";
-import { RISK_LEVELS } from "#work/unit-definition";
 
 /**
  * El alcance primario de cada rol en `.Nilo/` son áreas que redacta un agente
@@ -191,16 +190,21 @@ export const defaultRoleExecutor = (role) => (ROLE_EXECUTOR_ROLES.includes(role)
  * el lanzador (`Agent`) y el frontmatter de los perfiles nativos; en Codex la
  * resuelve `#agents/model-catalog`.
  *
- * La bajada por riesgo (A1, 20.1.0; decisión del propietario, 2026-11-07): un
- * rol puede bajar cuando lo que se le delega no pasa de un riesgo. El agente
- * UI/UX sigue en Opus alto porque Sonnet «no es lo bastante creativo para
- * interfaces competitivas», pero una unit de riesgo `low` (estilos localizados,
- * ajustes de presentación) no pide eso. El riesgo lo dice la unit.
+ * Un rol puede variar con el riesgo de lo que se le delega (PF1, 1.7.3): su valor
+ * vale siempre, y `risk` dice el de un tramo. Hasta 1.7.2 la única variación era
+ * una bajada del UI/UX (A1, 20.1.0; decisión del propietario, 2026-11-07): sigue en
+ * Opus alto porque Sonnet «no es lo bastante creativo para interfaces
+ * competitivas», pero una unit de riesgo `low` (estilos localizados, ajustes de
+ * presentación) no pide eso. Ahora es un valor más de la tabla.
  */
-const pick = (model, effort) => Object.freeze({ model, effort });
+const pick = (model, effort, risk = null) => Object.freeze({ model, effort, ...(risk ? { risk: Object.freeze(risk) } : {}) });
 const freezeTable = (table) => Object.freeze(Object.fromEntries(Object.entries(table).map(([profile, providers]) => [profile,
-  Object.freeze(Object.fromEntries(Object.entries(providers).map(([provider, { roles, lowered }]) => [provider,
-    Object.freeze({ roles: Object.freeze(roles), lowered: Object.freeze(lowered) })])))])));
+  Object.freeze(Object.fromEntries(Object.entries(providers).map(([provider, roles]) => [provider, Object.freeze(roles)])))])));
+
+/** Los tramos de riesgo en que puede variar un perfil, y el de cada riesgo de una unit. */
+export const PROFILE_RISKS = Object.freeze(["low", "medium", "high"]);
+const RISK_TIER = Object.freeze({ docs: "low", low: "low", medium: "medium", high: "high", critical: "high", l5: "high" });
+export const riskTier = (risk) => (Object.hasOwn(RISK_TIER, risk ?? "") ? RISK_TIER[risk] : null);
 
 /**
  * Los tres perfiles aprobados por el propietario (22.5.0): el auditor en
@@ -208,31 +212,42 @@ const freezeTable = (table) => Object.freeze(Object.fromEntries(Object.entries(t
  * (sus subagentes lo heredan): la columna es una, con el auditor en medium donde
  * el host lo admite (los runs que lanza Nilo).
  */
-const codexSession = (model, effort) => ({ roles: { orchestrator: pick(model, effort), developer: pick(model, effort), auditor: pick(model, "medium"),
-  debugger: pick(model, effort), "ui-ux": pick(model, effort), hack: pick(model, effort), explorer: pick(model, effort) }, lowered: {} });
+const codexSession = (model, effort) => ({ orchestrator: pick(model, effort), developer: pick(model, effort), auditor: pick(model, "medium"),
+  debugger: pick(model, effort), "ui-ux": pick(model, effort), hack: pick(model, effort), explorer: pick(model, effort) });
 
-export const MODEL_PROFILE_TABLE = freezeTable({
+const FIXED_PROFILES = {
   economico: {
-    claude: { roles: { orchestrator: pick("sonnet", "high"), developer: pick("sonnet", "medium"), auditor: pick("sonnet", "medium"), debugger: pick("sonnet", "high"),
-      "ui-ux": pick("sonnet", "high"), hack: pick("opus", "high"), explorer: pick("sonnet", "medium") },
-    lowered: { "ui-ux": { up_to: "low", ...pick("sonnet", "medium") } } },
+    claude: { orchestrator: pick("sonnet", "high"), developer: pick("sonnet", "medium"), auditor: pick("sonnet", "medium"), debugger: pick("sonnet", "high"),
+      "ui-ux": pick("sonnet", "high", { low: pick("sonnet", "medium") }), hack: pick("opus", "high"), explorer: pick("sonnet", "medium") },
     codex: codexSession("luna", "high"),
   },
   // La matriz de 20.0.0 (M1) con el auditor en medium.
   equilibrado: {
-    claude: { roles: { orchestrator: pick("opus", "high"), developer: pick("sonnet", "medium"), auditor: pick("opus", "medium"), debugger: pick("opus", "high"),
-      "ui-ux": pick("opus", "high"), hack: pick("opus", "max"), explorer: pick("sonnet", "medium") },
-    lowered: { "ui-ux": { up_to: "low", ...pick("sonnet", "medium") } } },
+    claude: { orchestrator: pick("opus", "high"), developer: pick("sonnet", "medium"), auditor: pick("opus", "medium"), debugger: pick("opus", "high"),
+      "ui-ux": pick("opus", "high", { low: pick("sonnet", "medium") }), hack: pick("opus", "max"), explorer: pick("sonnet", "medium") },
     codex: codexSession("sol", "high"),
   },
   "maxima-calidad": {
-    claude: { roles: { orchestrator: pick("opus", "high"), developer: pick("opus", "high"), auditor: pick("opus", "medium"), debugger: pick("opus", "high"),
+    claude: { orchestrator: pick("opus", "high"), developer: pick("opus", "high"), auditor: pick("opus", "medium"), debugger: pick("opus", "high"),
       "ui-ux": pick("opus", "high"), hack: pick("opus", "max"), explorer: pick("opus", "high") },
-    lowered: {} },
     // La gama de frontera de OpenAI (MO1, 1.6.0).
     codex: codexSession("astra", "xhigh"),
   },
-});
+};
+
+/** El valor de una entrada para un tramo de riesgo: el suyo, o el que vale siempre. */
+const atRisk = ({ risk, ...always }, tier) => risk?.[tier] ?? always;
+
+/**
+ * `adaptativo` (PF1, 1.7.3) no es otra tabla: con riesgo bajo es `economico`,
+ * con medio `equilibrado` y con alto `maxima-calidad`. La sesión principal no
+ * tiene riesgo, y es la de `equilibrado`.
+ */
+const adaptive = (provider) => Object.fromEntries(Object.entries(FIXED_PROFILES.equilibrado[provider]).map(([role, entry]) => [role,
+  pick(entry.model, entry.effort, role === "orchestrator" ? null : { low: atRisk(FIXED_PROFILES.economico[provider][role], "low"),
+    medium: atRisk(entry, "medium"), high: atRisk(FIXED_PROFILES["maxima-calidad"][provider][role], "high") })]));
+
+export const MODEL_PROFILE_TABLE = freezeTable({ ...FIXED_PROFILES, adaptativo: { claude: adaptive("claude"), codex: adaptive("codex") } });
 
 /** El proveedor cuya tabla declara el nivel de un rol para un proveedor sin mapeo. */
 const REFERENCE_PROVIDER = "claude";
@@ -267,42 +282,67 @@ export function assertProviderId(provider) {
   return provider;
 }
 
-/** La entrada de la tabla para el perfil, el proveedor y el rol, con la bajada por riesgo si aplica; null sin mapeo del proveedor. */
-function profileEntry(profile, provider, roleId, risk) {
+/** Un perfil de Nilo por su nombre, o uno del propietario ya resuelto (`{ name, base, roles }`, `#agents/profile-store`). */
+const profileDefinition = (profile) => (typeof profile === "string" ? { name: profile, base: profile, roles: {} } : profile);
+
+/** Lo que la tabla dice para el perfil, el proveedor, el rol y el tramo, o null sin mapeo del proveedor. */
+function tableEntry(base, provider, roleId, tier) {
   // `assertProviderId` acepta cualquier identificador seguro, así que el acceso
   // se hace por propiedad propia: `constructor` o `toString` no pueden pasar
   // por un mapeo de proveedor.
-  const table = Object.hasOwn(MODEL_PROFILE_TABLE, profile) ? MODEL_PROFILE_TABLE[profile] : null;
-  if (!table || !Object.hasOwn(table, provider)) return null;
-  const { roles, lowered } = table[provider];
-  const down = Object.hasOwn(lowered, roleId) ? lowered[roleId] : null;
-  const level = RISK_LEVELS.indexOf(risk);
-  if (down && level !== -1 && level <= RISK_LEVELS.indexOf(down.up_to)) return { model: down.model, effort: down.effort, lowered: true };
-  return Object.hasOwn(roles, roleId) ? { ...roles[roleId], lowered: false } : null;
+  const table = Object.hasOwn(MODEL_PROFILE_TABLE, base) ? MODEL_PROFILE_TABLE[base] : null;
+  if (!table || !Object.hasOwn(table, provider) || !Object.hasOwn(table[provider], roleId)) return null;
+  const entry = table[provider][roleId];
+  return { ...atRisk(entry, tier), source: entry.risk?.[tier] ? "risk" : "profile" };
+}
+
+/**
+ * Lo que el propietario fijó para un rol, de lo que más manda a lo que menos: el
+ * ajuste del proyecto y después su perfil propio, y en cada uno el del tramo de
+ * riesgo antes que el que vale siempre. Es el único orden: lo siguen el modelo, el
+ * esfuerzo y quién ejecuta.
+ */
+function ownerChoices(roleId, { definition, overrides, tier }) {
+  return [[overrides, "owner", "owner"], [definition.roles, "risk", "profile"]].flatMap(([roles, atTier, always]) => {
+    const entry = roles && Object.hasOwn(roles, roleId) ? roles[roleId] : null;
+    return entry ? [...(tier && entry.risk?.[tier] ? [{ ...entry.risk[tier], source: atTier }] : []), { ...entry, source: always }] : [];
+  });
+}
+
+/** Quién ejecuta un rol, si el propietario lo dijo: `{ executor, source: "owner" | "profile" }`, o null. Con `risk`, para una tarea de ese riesgo. */
+export function chosenExecutor(roleId, { profile = DEFAULT_MODEL_PROFILE, overrides = {}, risk = null } = {}) {
+  const found = ownerChoices(roleId, { definition: profileDefinition(profile), overrides, tier: riskTier(risk) }).find((entry) => entry.executor);
+  return found ? { executor: found.executor, source: found.source === "owner" ? "owner" : "profile" } : null;
 }
 
 /**
  * El perfil de un rol. Con `risk` (el más alto de lo que se le delega), el de su
- * lanzamiento: puede bajar (la bajada del perfil). Sin él, el del perfil nativo,
- * que no conoce la unit. Con `catalog` (el de la CLI, MD1 1.6.1), `model` es el
+ * lanzamiento, que puede variar con él. Sin él, el del perfil nativo, que no
+ * conoce la unit. `profile` es el nombre de uno de Nilo o uno propio resuelto. Con `catalog` (el de la CLI, MD1 1.6.1), `model` es el
  * vigente de la gama en esta máquina; sin él, el que trae Nilo. `assigned` es lo
  * que el propietario asignó a cada gama (MD2, 1.6.1).
  */
 export function providerRoleProfile(provider, roleId, { risk = null, profile = DEFAULT_MODEL_PROFILE, overrides = {}, catalog = null, assigned = {} } = {}) {
   assertProviderId(provider);
   if (!ROLE_IDS.includes(roleId)) throw new Error(`Rol desconocido: ${roleId}`);
-  const table = profileEntry(profile, provider, roleId, risk);
-  // El ajuste del propietario para el rol (P1, 22.5.0) gana al perfil y a su bajada, en el proveedor cuyos valores admite.
-  const own = Object.hasOwn(overrides ?? {}, roleId) ? overrides[roleId] : null;
-  const ownModel = acceptsModel(provider, own?.model, assigned) ? own.model : null;
-  const ownEffort = own?.effort && (PROVIDER_EFFORTS[provider] ?? []).includes(own.effort) ? own.effort : null;
-  const wanted = table ? { ...table, model: ownModel ?? table.model, effort: ownEffort ?? table.effort } : null;
+  const definition = profileDefinition(profile);
+  const choose = (tier) => {
+    const table = tableEntry(definition.base, provider, roleId, tier);
+    if (!table) return null;
+    // Cada valor del propietario vale en el proveedor que lo admite; en el otro, el rol sigue el perfil.
+    const own = ownerChoices(roleId, { definition, overrides, tier });
+    const model = own.find((entry) => acceptsModel(provider, entry.model, assigned)) ?? table;
+    const effort = own.find((entry) => entry.effort && (PROVIDER_EFFORTS[provider] ?? []).includes(entry.effort)) ?? table;
+    return { model: model.model, effort: effort.effort, source: { model: model.source, effort: effort.source } };
+  };
+  const tier = riskTier(risk);
+  const wanted = choose(tier);
+  const always = tier ? choose(null) : wanted;
   const resolved = wanted ? resolveModel(provider, wanted.model, catalog, assigned) : null;
-  const selected = wanted ? { ...wanted, model: resolved.model, effort: supportedEffort(resolved.model, wanted.effort, catalog) } : null;
-  const origin = (owned) => (owned ? "owner" : table?.lowered ? "risk" : "profile");
-  const base = profileEntry(profile, provider, roleId, null);
+  const selected = wanted ? { model: resolved.model, effort: supportedEffort(resolved.model, wanted.effort, catalog) } : null;
+  const varied = Boolean(wanted) && (wanted.model !== always.model || wanted.effort !== always.effort);
   // Un proveedor sin mapeo no recibe un modelo inventado, pero sí el nivel que el perfil declara para el rol (el de la tabla de referencia).
-  const reference = selected ? null : profileEntry(profile, REFERENCE_PROVIDER, roleId, risk);
+  const reference = selected ? null : tableEntry(definition.base, REFERENCE_PROVIDER, roleId, tier);
   return {
     provider,
     role: roleId,
@@ -313,11 +353,11 @@ export function providerRoleProfile(provider, roleId, { risk = null, profile = D
     model: selected ? selected.model : null,
     thinking: selected ? selected.effort : null,
     model_policy: selected ? "profile-binding" : "no-provider-mapping",
-    profile,
+    profile: definition.name,
     ...(selected ? { ...(resolved.family ? { family: resolved.family } : {}), ...(resolved.assigned_to ? { assigned_to: resolved.assigned_to } : {}), resolved_from: resolved.resolved_from,
-      source: { model: origin(ownModel), effort: selected.effort === wanted.effort ? origin(ownEffort) : "model-limit" } } : {}),
-    // Lo que se le delega bajó el rol: el lanzamiento dice por qué.
-    ...(selected?.lowered && ((!ownModel && wanted.model !== base?.model) || (!ownEffort && wanted.effort !== base?.effort)) ? { lowered_by_risk: risk } : {}),
+      source: { model: wanted.source.model, effort: selected.effort === wanted.effort ? wanted.source.effort : "model-limit" } } : {}),
+    // El riesgo de lo que se le delega cambió el rol: el lanzamiento dice por qué.
+    ...(varied ? { risk_tier: tier, ...(tier === "low" ? { lowered_by_risk: risk } : {}) } : {}),
   };
 }
 
@@ -347,17 +387,18 @@ export function roleModelMatrix(profileFor = providerRoleProfile, { profile = DE
     }
     roles[roleId] = entry;
   }
-  // Las bajadas por riesgo, con el modelo que dan en cada proveedor (A1, 20.1.0).
+  // Lo que cambia con el riesgo, con el modelo que da en cada proveedor (A1, 20.1.0; en los tres tramos desde PF1, 1.7.3).
+  const byRisk = {};
   const loweredByRisk = {};
-  for (const provider of PROVIDER_IDS) {
-    for (const [roleId, down] of Object.entries(MODEL_PROFILE_TABLE[profile]?.[provider]?.lowered ?? {})) {
-      const resolved = profileFor(provider, roleId, { risk: down.up_to, profile });
-      if (!resolved.lowered_by_risk) continue;
-      loweredByRisk[roleId] ??= { up_to: down.up_to, reasoning_tier: resolved.reasoning_tier };
-      loweredByRisk[roleId][provider] = { model: resolved.model, ...(resolved.family ? { family: resolved.family, resolved_from: resolved.resolved_from, ...(resolved.assigned_to ? { assigned_to: resolved.assigned_to } : {}) } : {}), thinking: resolved.thinking };
-    }
+  for (const provider of PROVIDER_IDS) for (const roleId of ROLE_IDS) for (const tier of PROFILE_RISKS) {
+    const resolved = profileFor(provider, roleId, { risk: tier, profile });
+    if (resolved.risk_tier !== tier) continue;
+    const value = { model: resolved.model, ...(resolved.family ? { family: resolved.family, resolved_from: resolved.resolved_from, ...(resolved.assigned_to ? { assigned_to: resolved.assigned_to } : {}) } : {}), thinking: resolved.thinking };
+    byRisk[roleId] ??= {};
+    byRisk[roleId][tier] = { ...byRisk[roleId][tier], [provider]: value };
+    if (tier === "low") loweredByRisk[roleId] = { up_to: "low", reasoning_tier: resolved.reasoning_tier, ...loweredByRisk[roleId], [provider]: value };
   }
-  return { profile, providers: PROVIDER_IDS, tiers: REASONING_TIERS, roles, lowered_by_risk: loweredByRisk, errors };
+  return { profile: profileDefinition(profile).name, providers: PROVIDER_IDS, tiers: REASONING_TIERS, roles, by_risk: byRisk, lowered_by_risk: loweredByRisk, errors };
 }
 
 export function roleCatalogDocument() {

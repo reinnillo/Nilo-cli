@@ -146,24 +146,33 @@
           "const": true
         },
         "profile": {
-          "enum": ["economico", "equilibrado", "maxima-calidad"],
-          "description": "Perfil de modelos del proyecto (P1, 22.5.0): el modelo y el esfuerzo de cada rol en cada proveedor. nilo profile:show y nilo profile:set."
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+          "description": "Perfil de modelos del proyecto (P1, 22.5.0): economico, equilibrado, maxima-calidad, adaptativo (según el riesgo de cada tarea) o uno propio (nilo profile:create, 1.7.3). nilo profile:show y nilo profile:set."
         },
         "launch_memory": {
           "enum": ["full", "compact"],
           "description": "La memoria del encargo de cada rol (LP1, 1.5.0): compact, las líneas que citan su write-set, el recuerdo del encargo y los nombres de lo omitido (por defecto desde 1.6.0); full, la vista entera. nilo profile:set --launch-memory."
         },
         "roles": {
+          "$ref": "#/$defs/roleSettings",
+          "description": "Ajustes del propietario por rol, que ganan al perfil y sobreviven a un cambio de perfil (P1, 22.5.0)."
+        },
+        "profile_base": {
+          "enum": ["economico", "equilibrado", "maxima-calidad", "adaptativo"],
+          "description": "El perfil de Nilo del que parte el elegido, si es uno propio guardado en la máquina (PF1, 1.7.3): rige donde ese perfil no esté."
+        },
+        "profiles": {
           "type": "object",
-          "description": "Ajustes del propietario por rol, que ganan al perfil y sobreviven a un cambio de perfil (P1, 22.5.0).",
-          "propertyNames": { "enum": ["orchestrator", "developer", "auditor", "debugger", "ui-ux", "hack", "explorer"] },
+          "description": "Perfiles propios de este proyecto (PF1, 1.7.3): lo que cambian respecto de uno de Nilo. nilo profile:create --local.",
+          "propertyNames": { "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
           "additionalProperties": {
             "type": "object",
             "additionalProperties": false,
+            "required": ["base"],
             "properties": {
-              "model": { "type": "string" },
-              "effort": { "enum": ["low", "medium", "high", "xhigh", "max"] },
-              "executor": { "type": "string", "pattern": "^ *(principal|other|(claude|codex)(:[A-Za-z0-9._-]+)?)( *, *(principal|other|(claude|codex)(:[A-Za-z0-9._-]+)?))* *$", "description": "Quién ejecuta el rol (EJ1, 1.6.0): principal, el subagente de la sesión; other, la CLI que no es la principal; un proveedor; una cuenta concreta, claude:trabajo (MC6, 1.7.3); o una lista por orden de preferencia separada por comas, de la que se usa la primera que pueda. Sin él: other para developer y explorer, principal para el resto. No vale para orchestrator." }
+              "base": { "enum": ["economico", "equilibrado", "maxima-calidad", "adaptativo"] },
+              "roles": { "$ref": "#/$defs/roleSettings" }
             }
           }
         },
@@ -576,6 +585,34 @@
     }
   },
   "$defs": {
+    "roleValues": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "model": { "type": "string" },
+        "effort": { "enum": ["low", "medium", "high", "xhigh", "max"] },
+        "executor": { "type": "string", "pattern": "^ *(principal|other|(claude|codex)(:[A-Za-z0-9._-]+)?)( *, *(principal|other|(claude|codex)(:[A-Za-z0-9._-]+)?))* *$", "description": "Quién ejecuta el rol (EJ1, 1.6.0): principal, el subagente de la sesión; other, la CLI que no es la principal; un proveedor; una cuenta concreta, claude:trabajo (MC6, 1.7.3); o una lista por orden de preferencia separada por comas, de la que se usa la primera que pueda. Sin él: other para developer y explorer, principal para el resto. No vale para orchestrator." }
+      }
+    },
+    "roleSettings": {
+      "type": "object",
+      "propertyNames": { "enum": ["orchestrator", "developer", "auditor", "debugger", "ui-ux", "hack", "explorer"] },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "model": { "type": "string" },
+          "effort": { "enum": ["low", "medium", "high", "xhigh", "max"] },
+          "executor": { "type": "string", "pattern": "^ *(principal|other|(claude|codex)(:[A-Za-z0-9._-]+)?)( *, *(principal|other|(claude|codex)(:[A-Za-z0-9._-]+)?))* *$", "description": "Quién ejecuta el rol (EJ1, 1.6.0): principal, el subagente de la sesión; other, la CLI que no es la principal; un proveedor; una cuenta concreta, claude:trabajo (MC6, 1.7.3); o una lista por orden de preferencia separada por comas, de la que se usa la primera que pueda. Sin él: other para developer y explorer, principal para el resto. No vale para orchestrator." },
+          "risk": {
+            "type": "object",
+            "description": "Los mismos valores para las tareas de un riesgo (PF1, 1.7.3): low incluye docs, y high, critical y l5.",
+            "additionalProperties": false,
+            "properties": { "low": { "$ref": "#/$defs/roleValues" }, "medium": { "$ref": "#/$defs/roleValues" }, "high": { "$ref": "#/$defs/roleValues" } }
+          }
+        }
+      }
+    },
     "probeAuthorization": {
       "type": ["object", "null"], "additionalProperties": false,
       "required": ["command_sha256", "question_id", "answered_at"],

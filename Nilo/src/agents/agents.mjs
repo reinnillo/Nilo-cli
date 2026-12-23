@@ -482,7 +482,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   const risk = highestRisk(delegated.map((entry) => entry.risk));
   // Quién lo ejecuta (E1, 22.5.0): la otra CLI para developer y explorer si puede; si no, el subagente, con el motivo.
   const who = { role, principal: session.provider, initiative: unitInitiative ?? scope ?? null };
-  const executor = detached ? await detachedExecutor(root, { ...who, env }) : await roleExecutor(root, { ...who, env });
+  const executor = detached ? await detachedExecutor(root, { ...who, risk, env }) : await roleExecutor(root, { ...who, risk, env });
   if (!executor.provider) throw new Error(`DELEGATION-NOT-DETACHABLE: ${executor.why}`);
   const external = executor.surface === "external-cli";
   if (external && model !== undefined) throw new Error("DELEGATION-MODEL-UNSUPPORTED: el modelo de un rol en la otra CLI es el de su perfil");
@@ -737,9 +737,9 @@ export async function roleMatrixDoctor(project = ".", { profileFor = providerRol
   // modelo se lanza el subagente. La matriz se informa siempre y un rol sin
   // modelo declarado para un proveedor con mapeo es un error, no un aviso.
   // La matriz efectiva: la del perfil del proyecto con los ajustes del propietario (P1, 22.5.0).
-  const { profile, overrides, assigned } = await projectModelProfile(root);
+  const { profile, definition, overrides, assigned } = await projectModelProfile(root);
   const codexCatalog = await readModelCatalog("codex");
-  const models = roleModelMatrix((provider, role, options) => profileFor(provider, role, { ...options, overrides, assigned, catalog: provider === "codex" ? codexCatalog : null }), { profile });
+  const models = roleModelMatrix((provider, role, options) => profileFor(provider, role, { ...options, overrides, assigned, catalog: provider === "codex" ? codexCatalog : null }), { profile: definition });
   errors.push(...models.errors);
   // Un perfil nativo del propietario manda en el lanzamiento (L2, 22.4.1): lo que
   // corre es su frontmatter, no la matriz. No es un error; se informa la divergencia.
@@ -747,13 +747,13 @@ export async function roleMatrixDoctor(project = ".", { profileFor = providerRol
   for (const role of DELEGATE_ROLE_IDS) {
     const installed = await installedNativeProfile(root, role);
     if (installed?.owner !== "owner") continue;
-    const matrix = providerRoleProfile("claude", role, { profile, overrides, assigned });
+    const matrix = providerRoleProfile("claude", role, { profile: definition, overrides, assigned });
     ownerProfiles.push({ role, path: `.claude/agents/${nativeProfileName(role)}.md`, model: installed.model, effort: installed.effort,
       matrix: { model: matrix.model, effort: matrix.thinking }, diverges: installed.model !== matrix.model || installed.effort !== matrix.thinking });
   }
   return { ok: errors.length === 0, roles: ROLE_IDS.length, prompts: promptFiles.length,
     profiles: 0, providers: PROVIDER_IDS,
-    model_profile: profile, reasoning_tiers: models.tiers, model_matrix: models.roles, lowered_by_risk: models.lowered_by_risk, owner_profiles: ownerProfiles,
+    model_profile: profile, reasoning_tiers: models.tiers, model_matrix: models.roles, by_risk: models.by_risk, lowered_by_risk: models.lowered_by_risk, owner_profiles: ownerProfiles,
     model_warnings: await subagentModelWarnings(root), model_notices: await modelNotices(root), errors };
 }
 

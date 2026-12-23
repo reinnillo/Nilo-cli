@@ -10,7 +10,7 @@ import { nextAction } from "#work/next";
 import { validateProject } from "#validation/validate";
 import { checkCliCommand } from "#cli/arguments";
 import { modelClass } from "#agents/model-catalog";
-import { MODEL_PROFILES, ROLE_IDS } from "#agents/roles";
+import { DELEGATE_ROLE_IDS, ROLE_IDS } from "#agents/roles";
 import { modelProfileProblems, projectRoleProfile, setModelProfile, showModelProfile } from "#agents/model-profile";
 
 /**
@@ -40,7 +40,12 @@ test("cada perfil pide el modelo vigente de su gama según el catálogo de Codex
     { slug: "gpt-9-sol-mini", priority: 0 },
   ]);
   const current = { economico: "gpt-7-luna", equilibrado: "gpt-7-sol", "maxima-calidad": "gpt-7-astra" };
-  for (const profile of MODEL_PROFILES) {
+  // El que varía con el riesgo pide el de la gama de cada tramo (PF1, 1.7.3).
+  await setModelProfile({ project: root, profile: "adaptativo" });
+  for (const [risk, profile] of [["low", "economico"], [null, "equilibrado"], ["high", "maxima-calidad"]]) {
+    for (const role of DELEGATE_ROLE_IDS) assert.equal((await projectRoleProfile(root, "codex", role, { risk })).model, current[profile], `adaptativo/${role}/${risk}`);
+  }
+  for (const profile of Object.keys(current)) {
     await setModelProfile({ project: root, profile });
     for (const role of ROLE_IDS) assert.equal((await projectRoleProfile(root, "codex", role)).model, current[profile], `${profile}/${role}`);
   }
@@ -62,7 +67,7 @@ test("sin catálogo, ilegible, vacío o con otra forma, vale el modelo que trae 
   const cases = { ausente: null, ilegible: "{", vacío: [], "otra forma": JSON.stringify({ models: { sol: "gpt-7-sol" } }), "sin nombres": JSON.stringify({ models: [null, 3, { slug: 7 }] }) };
   for (const [name, catalog] of Object.entries(cases)) {
     codexCatalog(catalog);
-    for (const profile of MODEL_PROFILES) {
+    for (const profile of Object.keys(BUNDLED)) {
       await setModelProfile({ project: root, profile });
       const resolved = await projectRoleProfile(root, "codex", "developer");
       assert.deepEqual([resolved.model, resolved.resolved_from], [BUNDLED[profile], "bundled"], `${name}/${profile}`);

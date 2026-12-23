@@ -13,9 +13,10 @@ el modelo de la conversación padre: lo fija el rol.
 ## Perfiles de modelos (22.5.0)
 
 Una sola tabla `perfil × proveedor × rol → { model, effort }` (`MODEL_PROFILE_TABLE`,
-`src/agents/roles.mjs`) con la bajada por riesgo declarada por perfil. El proyecto
+`src/agents/roles.mjs`), con un valor por rol y, si cambia, el de cada tramo de riesgo
+(`low` incluye `docs`; `high`, `critical` y `l5`). El proyecto
 elige `agent_runtime.profile` (`equilibrado` si no eligió) y puede ajustar un rol
-(`agent_runtime.roles.<rol>.model`/`.effort`), que gana al perfil y a su bajada y
+(`agent_runtime.roles.<rol>.model`/`.effort`), que gana al perfil y
 sobrevive a un cambio de perfil. `nilo profile:show` da la matriz efectiva y de dónde
 sale cada valor (`profile`, `owner`, `risk`); `nilo profile:set` la cambia, valida
 contra los modelos y esfuerzos de cada proveedor y regenera lo que la aplica.
@@ -32,6 +33,18 @@ transcript, sin fijar su versión. Una divergencia no bloquea: `next` y `roles:d
 | `economico` | Sonnet medium | Sonnet high | Sonnet medium | Opus high | `luna` high |
 | `equilibrado` | Sonnet medium | Opus high | Opus medium | Opus max | `sol` high |
 | `maxima-calidad` | Opus high | Opus high | Opus medium | Opus max | `astra` xhigh |
+| `adaptativo` | con riesgo bajo, como `economico`; con medio, como `equilibrado`; con alto, como `maxima-calidad` | igual; la sesión, como `equilibrado` | igual | igual | igual, en los runs que lanza Nilo |
+
+- Un perfil propio (PF1, 1.7.3) parte de uno de esos y guarda sólo lo que cambia, por rol y por riesgo:
+  `nilo profile:create --name mi-perfil --from economico`,
+  `nilo profile:set --name mi-perfil --role developer --risk high --model opus` y
+  `nilo profile:set --profile mi-perfil` para usarlo. Vive en `NILO_HOME/profiles/`, para todos los
+  proyectos de la máquina, o en `agent_runtime.profiles` con `--local`. Lo resuelve
+  `src/agents/profile-store.mjs`.
+- El de la máquina no existe para otra persona del repositorio: el proyecto guarda su base
+  (`agent_runtime.profile_base`), se trabaja con ella y `model_notices` lo dice.
+- Manda, en este orden: el ajuste del proyecto para ese riesgo, el ajuste del proyecto, el perfil propio para ese
+  riesgo, el perfil propio y la tabla. Vale para el modelo, el esfuerzo y quién ejecuta (`--executor`).
 
 - La tabla nombra gamas, no modelos (MD1, 1.6.1). En Claude la gama es el alias, que
   resuelve su CLI. En Codex la resuelve `src/agents/model-catalog.mjs` con el catálogo

@@ -151,15 +151,24 @@ const FORMS = Object.freeze({
       ["trabajando ahora", project.unattended?.session_id], ["última sesión", project.last_unattended ? [project.last_unattended.status, project.last_unattended.finished_at && when(project.last_unattended.finished_at)].filter(Boolean).join(", ") : null]] },
     project.token?.warn ? { status: "warn", text: project.token.why } : null])]
     : [autonomyLine(value.autonomy), { text: "Esta máquina no tiene proyectos registrados." }, { next: value.install, text: "Para que Nilo trabaje solo:" }]),
+  // Tras cambiarlo se enseña cómo queda (PF1, 1.7.3).
+  "profile:set": (value) => [{ status: "ok", text: value.changed ? `Perfil ${value.changed} cambiado` : "Perfil del proyecto cambiado" }, ...(value.warnings ?? []).map((text) => ({ status: "warn", text })),
+    value.note ?? null, ...FORMS["profile:show"](value)],
+  "profile:create": (value) => [{ status: "ok", text: `Perfil ${value.name} creado a partir de ${value.base}` }, value.where === "machine" ? "Sirve en todos tus proyectos de esta máquina." : "Sirve en este proyecto.",
+    { next: value.next?.change, text: "Para cambiarlo, por ejemplo:" }, { next: value.next?.use, text: "Para usarlo en este proyecto:" }],
+  "profile:delete": (value) => [{ status: "ok", text: `Perfil ${value.name} borrado` }, value.note ?? null],
   "profile:show": (value) => {
     const providers = Object.keys(value.matrix ?? {});
     const cell = (role, provider) => { const own = value.matrix[provider][role]; return own ? `${own.model ?? "el de la sesión"} · ${own.effort ?? "—"}${own.source?.model === "owner" || own.source?.effort === "owner" ? " *" : ""}` : ""; };
     const roles = [...new Set(providers.flatMap((provider) => Object.keys(value.matrix[provider])))];
     const adjusted = Object.keys(value.overrides ?? {});
-    return [{ title: `Perfil ${value.profile}` }, value.profile_source ?? null,
+    const RISKS = { low: "bajo", medium: "medio", high: "alto" };
+    const byRisk = Object.entries(value.by_risk ?? {}).flatMap(([provider, changes]) => Object.entries(changes).map(([role, tiers]) => [role, provider, ...Object.keys(RISKS).map((tier) => (tiers[tier] ? `${tiers[tier].model ?? "el de la sesión"} · ${tiers[tier].effort ?? "—"}` : cell(role, provider)))]));
+    return [{ title: `Perfil ${value.profile}${value.profile_base ? `, que parte de ${value.profile_base}` : ""}` }, value.profile_source ?? null,
       { table: { columns: ["agente", ...providers, "lo ejecuta"], rows: roles.map((role) => [role, ...providers.map((provider) => cell(role, provider)), EXECUTOR[value.executors?.[role]?.executor ?? "principal"] ?? value.executors[role].executor]) } },
       adjusted.length ? `Ajustado por ti: ${adjusted.join(", ")}.` : null,
-      ...Object.entries(value.lowered_by_risk ?? {}).flatMap(([provider, lowered]) => Object.entries(lowered).map(([role, entry]) => `Con riesgo bajo, ${role} de ${provider} usa ${entry.model} · ${entry.effort}.`)),
+      byRisk.length ? { title: "Según el riesgo de la tarea" } : null,
+      byRisk.length ? { table: { columns: ["agente", "proveedor", ...Object.values(RISKS)], rows: byRisk } } : null,
       ...(value.model_notices ?? []).map((notice) => ({ status: "warn", text: sentence(notice) })),
       { next: `nilo profile:set --profile ${(value.profiles ?? []).filter((name) => name !== value.profile).join("|")}`, text: "Para cambiarlo:" }];
   },

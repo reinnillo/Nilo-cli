@@ -83,6 +83,10 @@ If the chosen account runs out, Nilo waits for it unless you say otherwise with 
 With a single account, `nilo resume:on` makes Nilo wait until your quota is back and continue the same conversation by
 itself, without publishing or deleting anything. `nilo resume:off` turns it off.
 
+`nilo profile:set --profile adaptativo` uses lighter models for simple tasks and the best ones for delicate tasks. You can
+also create your own profile, with the model, effort and account of each agent, and use it in all your projects:
+`nilo profile:create --name mine --from economico`.
+
 ## Requirements
 
 - **Node.js 20.19.0 or later** and npm.

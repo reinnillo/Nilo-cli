@@ -40,8 +40,8 @@ async function project(t) {
 }
 
 test("los tres perfiles × proveedor × rol × riesgo dan la matriz aprobada, con el auditor en medium en todos (P1)", () => {
-  assert.deepEqual(MODEL_PROFILES, ["economico", "equilibrado", "maxima-calidad"]);
-  for (const profile of MODEL_PROFILES) {
+  assert.deepEqual(MODEL_PROFILES, ["economico", "equilibrado", "maxima-calidad", "adaptativo"]);
+  for (const profile of Object.keys(APPROVED)) {
     for (const role of ROLE_IDS) {
       for (const risk of [null, ...RISK_LEVELS]) {
         const lowered = role === "ui-ux" && LOWERED[profile] && ["docs", "low"].includes(risk);
@@ -186,10 +186,12 @@ test("ROLES.md refleja el perfil efectivo, los ajustes y la bajada en instalaci�
       }
     }
     const shown = await showModelProfile({ project: root });
-    for (const [provider, roles] of Object.entries(shown.lowered_by_risk)) {
-      for (const [role, down] of Object.entries(roles)) {
-        assert.ok(text.includes(`| ${role} | ${provider} | ${down.up_to} | ${down.model} | ${down.effort} |`));
-        assert.deepEqual(doctor.lowered_by_risk[role][provider], { model: down.model, thinking: down.effort });
+    for (const [provider, roles] of Object.entries(shown.by_risk)) {
+      for (const [role, tiers] of Object.entries(roles)) for (const [tier, { model, effort, family }] of Object.entries(tiers)) {
+        assert.ok(text.includes(`| ${role} | ${provider} | ${tier} | ${family ?? model} | ${effort} |`), `${role}/${provider}/${tier}`);
+        const matrix = doctor.by_risk[role][tier][provider];
+        assert.deepEqual([matrix.model, matrix.thinking], [model, effort]);
+        if (tier === "low") assert.deepEqual([doctor.lowered_by_risk[role][provider], shown.lowered_by_risk[provider][role].model], [matrix, model]);
       }
     }
     return text;

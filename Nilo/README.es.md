@@ -82,6 +82,10 @@ preferencia. Si la elegida se agota, Nilo la espera, salvo que digas otra cosa c
 Con una sola cuenta, `nilo resume:on` hace que Nilo espere a que vuelva tu cupo y continúe solo esa misma conversación,
 sin publicar ni borrar nada. `nilo resume:off` lo apaga.
 
+`nilo profile:set --profile adaptativo` usa modelos ligeros en las tareas sencillas y los mejores en las delicadas. También
+puedes crear tu propio perfil, con el modelo, el esfuerzo y la cuenta de cada agente, y usarlo en todos tus proyectos:
+`nilo profile:create --name mio --from economico`.
+
 ## Lo que necesitas
 
 - **Node.js 20.19.0 o posterior** y npm (el instalador de Windows te guía para conseguirlo).
