@@ -1,5 +1,23 @@
 # Notas de release
 
+## 1.7.1
+
+Nilo encaja con el límite que Codex pone al cierre de una sesión, y un bloqueo abandonado ya no para el trabajo.
+
+- **Codex abre sin el aviso de `SessionEnd`.** Codex deja 3 segundos a los hooks de cierre y Nilo instalaba 15, así que
+  avisaba en cada arranque de que lo recortaba. Ahora Nilo conoce el máximo de cada evento y no lo pasa. Los demás plazos
+  y los de Claude Code no cambian.
+- **El cierre termina dentro de esos 3 segundos.** Soltar la sesión espera como mucho medio segundo si otro proceso tiene
+  ocupado el registro. Antes esperaba 5, y Codex lo cortaba sin que quedara constancia. Si no lo consigue, lo anota en
+  `.Nilo/runtime/hooks/errors.log` y la sesión se libera sola al caducar, a los 30 minutos como mucho.
+- **Un bloqueo abandonado caduca siempre.** Si un proceso moría justo al crear un bloqueo, los comandos que lo
+  necesitaban fallaban con `LOCK-BUSY` hasta que alguien lo borraba a mano. Ahora caduca a los 30 segundos, como
+  cualquier otro, también si lo dejó una versión anterior.
+
+Ejecuta `nilo upgrade --apply` en cada proyecto después de actualizar el CLI: corrige `.codex/hooks.json` sin tocar tus
+hooks. Codex identifica el hook por el plazo ya recortado, así que no debería pedirte que lo apruebes de nuevo. Esta
+versión no trae instalador nuevo: si empiezas de cero en Windows, usa el de 1.3.0 y después `nilo update --apply`.
+
 ## 1.7.0
 
 Nilo deja de esperar: cada entrega avanza en cuanto está lista, lanzar un trabajo es una sola orden y un cambio pequeño
