@@ -166,7 +166,7 @@ test("una pregunta que un rol escribió en 8.x se sigue leyendo, reteniendo y re
 
 test("la CLI declara el gate desde un fichero", () => {
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
-  const help = execFileSync(process.execPath, [cli, "--help"], { encoding: "utf8" });
+  const help = execFileSync(process.execPath, [cli, "help", "--all"], { encoding: "utf8" });
   assert.match(help, /^\s{2}nilo human-gate:add --initiative ID --from FILE /m);
 });
 

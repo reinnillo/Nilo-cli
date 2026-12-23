@@ -4,9 +4,10 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { VERSION } from "#core/version";
 import { readJson } from "#core/json";
 import { cliInputPath, containingProject, exists, resolveInstallTarget, resolveProject } from "#core/paths";
-import { agentMode, parseArgs } from "#cli/arguments";
+import { agentMode, isRetired, parseArgs, retired } from "#cli/arguments";
 import { EXIT_CODES, reportCliError } from "#cli/errors";
 import { acceptedFlags, help, usageEntries } from "#cli/usage";
+import { helpFor, shortHelp, unknownCommand } from "#cli/help";
 import { ask, humanReads, render, terminal } from "#core/terminal";
 
 /**
@@ -165,7 +166,12 @@ export async function runCli(args) {
 
   const { command, options } = parseArgs(args);
   if (options.help || command === "help") {
-    console.log(help);
+    // `nilo help next`, `nilo next --help` y, sin comando, la corta (TR2, 1.7.3).
+    const topic = command === "help" ? options.positional : command;
+    if (topic && isRetired(topic)) throw retired(topic);
+    const text = command === "help" && options.all ? help : topic ? helpFor(topic) : shortHelp();
+    if (text === null) throw unknownCommand(topic);
+    console.log(text);
     return;
   }
   output = { command, human: await personFor(command, options), project: agentMode(options) ? await projectionFor(options.detail !== undefined && command === "next" ? "next:detail" : command) : null };
@@ -1591,7 +1597,7 @@ export async function runCli(args) {
     return;
   }
 
-  throw new Error(`Comando desconocido: ${command}`);
+  throw unknownCommand(command);
 }
 
 export async function main(args = process.argv.slice(2)) {

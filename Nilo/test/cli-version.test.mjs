@@ -21,7 +21,7 @@ test("--version imprime únicamente la versión del Harness", () => {
 // La ayuda decía que omitir la ubicación "se admite con advertencia"; desde 5.0.0
 // `work:add` la rechaza, y los IDs en minúscula o cortos fallan sin explicación.
 test("la ayuda de work:add describe la ubicación como obligatoria y que Nilo asigna los números", () => {
-  const result = spawnSync(process.execPath, [join(root, "bin", "nilo.mjs"), "--help"], { cwd: root, encoding: "utf8" });
+  const result = spawnSync(process.execPath, [join(root, "bin", "nilo.mjs"), "help", "--all"], { cwd: root, encoding: "utf8" });
   assert.equal(result.status, 0);
   assert.doesNotMatch(result.stdout, /se admite con advertencia UNIT-PLACEMENT-REQUIRED/);
   assert.match(result.stdout, /se rechaza con UNIT-PLACEMENT-REQUIRED/);
@@ -29,7 +29,7 @@ test("la ayuda de work:add describe la ubicación como obligatoria y que Nilo as
 });
 
 test("help ya no expone lo retirado en 13.0.0 ni las clases de ejecución", () => {
-  const result = spawnSync(process.execPath, [join(root, "bin", "nilo.mjs"), "--help"], { cwd: root, encoding: "utf8" });
+  const result = spawnSync(process.execPath, [join(root, "bin", "nilo.mjs"), "help", "--all"], { cwd: root, encoding: "utf8" });
   assert.equal(result.status, 0);
   assert.doesNotMatch(result.stdout, /--skill-decision|skills:|storage:|logs:|usage:|knowledge:fact|context:build|memory:audit|memory:purge/);
   // Las clases de ejecución se retiraron con las propuestas (E1, 9.0.0): los comandos de una unit corren por su carril.
@@ -37,7 +37,7 @@ test("help ya no expone lo retirado en 13.0.0 ni las clases de ejecución", () =
 });
 
 test("help exposes verifiable reconciliation without manual maintenance", () => {
-  const result = spawnSync(process.execPath, [join(root, "bin", "nilo.mjs"), "--help"], { cwd: root, encoding: "utf8" });
+  const result = spawnSync(process.execPath, [join(root, "bin", "nilo.mjs"), "help", "--all"], { cwd: root, encoding: "utf8" });
   assert.equal(result.status, 0);
   for (const command of ["work:reconcile", "work:verify", "work:archive", "work:index:rebuild"]) assert.match(result.stdout, new RegExp(command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   assert.match(result.stdout, /Nilo hace la sincronizaci.n de plan, propagaci.n, archivo y regeneraci.n de vistas autom.ticamente/);

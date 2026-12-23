@@ -1,0 +1,139 @@
+import { VERSION } from "#core/version";
+import { acceptedFlags, usageEntries, help } from "#cli/usage";
+
+/**
+ * La ayuda que se lee (TR2, 1.7.3). `nilo --help` imprimía el texto entero, 885
+ * líneas, dijera lo que dijera el comando que lo acompañaba. Ahora `nilo help`
+ * cabe en una pantalla con lo que usa una persona, `nilo COMANDO --help` da sólo
+ * lo suyo y `nilo help --all`, el texto completo.
+ *
+ * Todo sale del texto de `#cli/usage`, que además es el que valida los
+ * argumentos: aquí sólo está el grupo de cada comando, y una prueba exige que
+ * ninguno se quede sin él.
+ */
+
+/** Los que usa una persona, con lo que hacen en una línea: son la ayuda corta. */
+const DAILY = Object.freeze({
+  next: "Qué toca ahora en este proyecto",
+  view: "Verlo todo en el navegador: trabajo, agentes y consumo",
+  report: "Qué ha pasado desde la última vez que escribiste",
+  "human-gate:list": "Las preguntas que esperan tu respuesta",
+  "note:add": "Apuntar una idea o un pendiente",
+  "profile:show": "Qué modelo usa cada agente, y cómo cambiarlo",
+  "profile:advice": "Qué modelo te rinde más en este proyecto",
+  "account:list": "Tus cuentas y cuánto cupo les queda",
+  "account:use": "Cambiar de cuenta",
+  "resume:on": "Seguir solo cuando vuelva tu cupo",
+  "autonomy:status": "Qué hace Nilo sin ti, y cuándo",
+});
+const SETUP = Object.freeze({
+  init: "Poner Nilo en un proyecto",
+  "account:connect": "Conectar otra de tus cuentas",
+  "autonomy:setup": "Dejar que Nilo trabaje solo en lo que elijas",
+  doctor: "Comprobar que todo está bien, y qué hacer si no",
+  update: "Buscar e instalar una versión nueva",
+  upgrade: "Poner el proyecto al día con la versión instalada",
+  uninstall: "Quitar Nilo de un proyecto",
+});
+
+const names = (text) => Object.freeze(text.trim().split(/\s+/));
+
+/** Cada comando de la ayuda, en un solo grupo. */
+export const COMMAND_GROUPS = Object.freeze({
+  diario: Object.freeze([...Object.keys(DAILY), ...names(`help status note:search note:list note:show note:close note:reopen resume:off autonomy:on autonomy:off profile:set
+    profile:create profile:delete human-gate:answer initiative:priority stream:list stream:pause stream:resume stream:assign metrics metrics:flow metrics:subagents owner:show owner:set`)]),
+  instalacion: Object.freeze([...Object.keys(SETUP), ...names(`mount scm:use scm:status validate agents:integration agents:hooks:sync agents:autonomy account:remove autonomy:install autonomy:uninstall
+    autonomy:offer autonomy:takeover autonomy:inspect:on autonomy:inspect:off wake:runs hub:init hub:join hub:sync hub:show hub:report hub:part:deliver hub:contract:publish hub:contract:read initiative:share
+    git:identity:show git:identity:apply git:identity:check git:hooks:install note:import note:import:list note:import:restore upgrade:verify upgrade:rollback harness:feedback harness:feedback:list harness:feedback:show
+    harness:feedback:comment filesystem:doctor agents:doctor roles:doctor quality:doctor`)]),
+  trabajo: names(`scm:commit context generate deploy deploy:config ui:paths work:add work:quick work:list work:show work:review work:definition-report work:update work:block:scope work:split work:remove work:plan
+    work:plan:write work:reconcile work:verify work:archive work:index:rebuild work:search plan:audit plan:lint claim release claims human-gate:add decision:record history history:record
+    quality:validation:list quality:validation:add quality:validation:remove failures:list failures:check failures:dismiss structure:check architecture:show architecture:propose architecture:apply
+    explore explore:classify explore:apply explore:verify explore:report explore:probe explore:finding explore:findings inspect inspect:explore inspect:triage inspect:decide
+    finding:add finding:list finding:verify finding:resolve finding:accept-limitation code:unit:validate external:contract:record external:contract:show`),
+  agentes: names(`guide brief memory:add memory:list memory:search memory:show memory:sync memory:recover memory:remove memory:review memory:review:check memory:review:finish memory:review:restore memory:review:cancel
+    memory:review:history memory:review:show memory:reset-context note:review session:list session:purpose session:capability delegation:add delegation:complete delegation:started delegation:list external:list external:run
+    external:status roles:list code:run:start code:run:show code:run:brief code:run:try code:run:develop code:run:recover code:run:escalate code:run:debug:open code:run:debug code:run:log
+    code:block:checks code:block:status code:block:show code:block:accept code:block:audit code:block:diagnose`),
+  interno: names(`autonomy:hook session:hook delegation:hook claim:hook credentials:hook session:failure:hook metrics:subagent:hook metrics:session:hook tool:gate write:gate git:credential git:identity:guard wake wake:probe-beat
+    resume:run unattended:supervise external:supervise code:block:supervise`),
+});
+
+/** El uso y el texto de cada comando, tal como están en la ayuda completa. */
+function sections() {
+  const found = [];
+  for (const line of help.split("\n")) {
+    if (/^ {2}nilo [a-z]/.test(line)) found.push({ name: line.trim().split(/\s+/)[1], lines: [line.slice(2)] });
+    else if (found.length && /^ {4}/.test(line)) found.at(-1).lines.push(line.slice(2));
+    else if (/^\S/.test(line) && found.length) break;
+  }
+  return found;
+}
+
+const summary = (entry) => entry.lines.slice(1).map((line) => line.trim()).find((line) => !/^[[(]?--/.test(line)) ?? "";
+const table = (rows) => rows.map(([name, text]) => `  ${name.padEnd(17)}  ${text}`);
+
+/** `nilo help`: una pantalla. */
+export function shortHelp() {
+  return [`Nilo ${VERSION}`, "", "Uso: nilo COMANDO [opciones]", "", "A diario", ...table(Object.entries(DAILY)), "", "Instalar y mantener", ...table(Object.entries(SETUP)), "",
+    "Más ayuda", ...table([["help COMANDO", "Todo lo de un comando: nilo help account:use"], ["help GRUPO", `Por grupo: ${Object.keys(COMMAND_GROUPS).join(", ")}`], ["help --all", "La ayuda completa"]]), "",
+    "El trabajo lo hacen Claude Code o Codex: ábrelos en tu proyecto y pídelo.", ""].join("\n");
+}
+
+/** Los comandos de un grupo o de una familia (`profile`, `code:run`), cada uno con el principio de lo que hace. */
+function listing(title, commands) {
+  const entries = sections();
+  const width = Math.max(...commands.map((name) => name.length));
+  return [title, "", ...commands.map((name) => {
+    const text = DAILY[name] ?? SETUP[name] ?? summary(entries.find((entry) => entry.name === name && summary(entry)) ?? { lines: [] });
+    const room = 78 - width - 4;
+    return `  ${name.padEnd(width)}  ${text.length > room ? `${text.slice(0, room - 1).replace(/\s+\S*$/, "")}…` : text}`.trimEnd();
+  }), "", "Lo de uno: nilo help COMANDO", ""].join("\n");
+}
+
+/** La ayuda de un comando, y nada más. Un grupo o una familia da su lista; null si no es nada. */
+export function helpFor(topic) {
+  const own = sections().filter((entry) => entry.name === topic);
+  if (own.length) return `${own.map((entry) => entry.lines.join("\n")).join("\n\n")}\n`;
+  if (Object.hasOwn(COMMAND_GROUPS, topic)) return listing(`Comandos de ${topic === "instalacion" ? "instalación" : topic}`, COMMAND_GROUPS[topic]);
+  const family = [...new Set(usageEntries().map((entry) => entry.name).filter((name) => name.startsWith(`${topic}:`)))];
+  return family.length ? listing(`Comandos de ${topic}`, family) : null;
+}
+
+/** Cuántas letras hay que cambiar, quitar, poner o intercambiar con la de al lado para pasar de una palabra a otra. */
+function distance(left, right) {
+  const rows = Array.from({ length: left.length + 1 }, (_, row) => [row, ...Array(right.length).fill(0)]);
+  for (let column = 1; column <= right.length; column += 1) rows[0][column] = column;
+  for (let row = 1; row <= left.length; row += 1) for (let column = 1; column <= right.length; column += 1) {
+    rows[row][column] = Math.min(rows[row - 1][column] + 1, rows[row][column - 1] + 1, rows[row - 1][column - 1] + (left[row - 1] === right[column - 1] ? 0 : 1));
+    if (row > 1 && column > 1 && left[row - 1] === right[column - 2] && left[row - 2] === right[column - 1]) rows[row][column] = Math.min(rows[row][column], rows[row - 2][column - 2] + 1);
+  }
+  return rows[left.length][right.length];
+}
+
+/** La palabra conocida a una o dos letras de la escrita, o null: con palabras muy cortas, a una. */
+function closest(word, known) {
+  const [best] = known.map((name) => [name, distance(word, name)]).sort((left, right) => left[1] - right[1]);
+  return best && best[1] <= (word.replace(/^--/, "").length < 5 ? 1 : 2) ? best[0] : null;
+}
+
+/** El error de un comando que no existe, con el que quizá se quería o con los de su familia (`code:run:status` → `code:run`). */
+export function unknownCommand(command) {
+  const commands = [...new Set(usageEntries().map((entry) => entry.name))];
+  const near = closest(command, commands);
+  if (near) return new Error(`Comando desconocido: ${command}; quizá es \`nilo ${near}\``);
+  let family = command;
+  while (family.includes(":")) {
+    family = family.slice(0, family.lastIndexOf(":"));
+    const siblings = commands.filter((name) => name.startsWith(`${family}:`));
+    if (siblings.length) return new Error(`Comando desconocido: ${command}; los de ${family} son ${siblings.join(", ")}: \`nilo help ${family}\``);
+  }
+  return new Error(`Comando desconocido: ${command}; los que hay los da \`nilo help\``);
+}
+
+/** El de un argumento que el comando no conoce: la flag suya que más se le parece, o dónde ver las que admite. */
+export function unknownArgument(command, arg) {
+  if (!usageEntries().some((entry) => entry.name === command)) return unknownCommand(command);
+  const near = arg.startsWith("--") ? closest(arg, acceptedFlags(command)) : null;
+  return new Error(`Argumento desconocido: ${arg}; ${near ? `quizá es ${near}` : `los de ${command} los da \`nilo help ${command}\``}`);
+}

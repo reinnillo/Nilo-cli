@@ -280,7 +280,7 @@ test("el sync autoriza todos los comandos de Nilo con una sola regla", async (t)
   // Ninguna sesión trabaja sobre otra máquina por ssh (X1, 22.0.0).
   assert.deepEqual((await settingsOf(data.root)).permissions.deny, [...REMOTE_SHELL_DENY]);
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
-  const help = execFileSync(process.execPath, [cli, "--help"], { encoding: "utf8" });
+  const help = execFileSync(process.execPath, [cli, "help", "--all"], { encoding: "utf8" });
   const commands = [...help.matchAll(/^\s{2}nilo ([a-z0-9:_-]+)/gm)].map((match) => match[1]);
   assert.ok(commands.length > 100, "la ayuda lista los comandos");
   // Lo que antes preguntaba siempre queda cubierto por la misma regla.

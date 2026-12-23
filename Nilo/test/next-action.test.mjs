@@ -397,7 +397,9 @@ test("un rol sin asignar no pasa por delegation:add y uno asignado sí (#61)", a
 test("la comprobación de parseo rechaza lo que la CLI no acepta, sin ejecutar nada", () => {
   assert.deepEqual(checkCliCommand("nilo claim --id UNIT --owner OWNER --role auditor"), { ok: true, errors: [] });
   assert.deepEqual(checkCliCommand("nilo claim --id UNIT --owner OWNER").errors, ["falta --role"]);
-  assert.deepEqual(checkCliCommand("nilo reclamar --id UNIT").errors, ["Comando desconocido: reclamar"]);
+  const unknown = checkCliCommand("nilo reclamar --id UNIT").errors;
+  assert.equal(unknown.length, 1);
+  assert.match(unknown[0], /^Comando desconocido: reclamar;/);
   assert.match(checkCliCommand("nilo claim --id UNIT --owner OWNER --role auditor --prisa 1").errors.join(), /Argumento desconocido: --prisa/);
   assert.match(checkCliCommand("nilo release --id UNIT --claim-id --owner dev").errors.join(), /--claim-id sin valor/);
   assert.match(checkCliCommand("nilo delegation:add --session-id S --role developer --agent-id P --objective TEXT").errors.join(),

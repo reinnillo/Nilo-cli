@@ -227,7 +227,7 @@ test("una initiative legada en MAYÚSCULAS se sigue leyendo y admite trabajo", a
 // el de los nodos del árbol se deriva.
 test("work:plan:status se retiró en 10.0.0 y dice quién mueve el estado; work:update tampoco lo escribe", async (t) => {
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
-  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  const help = spawnSync(process.execPath, [cli, "help", "--all"], { encoding: "utf8" }).stdout;
   assert.doesNotMatch(help, /work:plan:status/);
   const retired = spawnSync(process.execPath, [cli, "work:plan:status", "--id", "UNIT-ONE", "--status", "DONE"], { encoding: "utf8" });
   assert.notEqual(retired.status, 0);

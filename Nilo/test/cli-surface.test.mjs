@@ -95,7 +95,7 @@ test("la sintaxis de un comando sigue en sus líneas de continuación, y la pros
 // reemplaza en vez de "Comando desconocido".
 test("los comandos de propuestas y aprobaciones se retiraron en 9.0.0 y dicen su reemplazo", () => {
   const cli = new URL("../bin/nilo.mjs", import.meta.url);
-  const help = spawnSync(process.execPath, [fileURLToPath(cli), "--help"], { encoding: "utf8" }).stdout;
+  const help = spawnSync(process.execPath, [fileURLToPath(cli), "help", "--all"], { encoding: "utf8" }).stdout;
   const replacement = { "execution:plan": /code:block:audit.*validaciones del proyecto/, "execution:approve": /no hay aprobaciones/,
     "execution:rebind": /no hay aprobaciones/, "execution:run": /code:block:audit.*validaciones del proyecto/, "quality:approve": /no hay aprobaciones.*nilo code:block:audit/,
     "test:postgres:provision": /en su propio comando/, "test:postgres:release": /en su propio comando/,
@@ -112,7 +112,7 @@ test("los comandos de propuestas y aprobaciones se retiraron en 9.0.0 y dicen su
 // L4 (11.0.0): una unit sólo escribe en su repo, así que no hay candidato que medir en otro.
 test("--diff-project se retiró en 11.0.0 y dice que la auditoría juzga el diff de la instalación", () => {
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
-  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  const help = spawnSync(process.execPath, [cli, "help", "--all"], { encoding: "utf8" }).stdout;
   assert.doesNotMatch(help, /--diff-project/);
   const result = spawnSync(process.execPath, [cli, "next", "--diff-project", "../otro"], { encoding: "utf8" });
   assert.notEqual(result.status, 0);
@@ -122,7 +122,7 @@ test("--diff-project se retiró en 11.0.0 y dice que la auditoría juzga el diff
 // C2 (12.0.0) y 15.0.0: el relevo y sus comandos se retiraron; el parte es nilo report.
 test("relay:watch, relay:status, relay:stop, relay:hook, relay:report y agents:sessions se retiraron y dicen su vía", () => {
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
-  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  const help = spawnSync(process.execPath, [cli, "help", "--all"], { encoding: "utf8" }).stdout;
   assert.doesNotMatch(help, /relay:|agents:sessions/);
   assert.match(help, /nilo report \[--project PATH\]/);
   assert.match(help, /nilo autonomy:hook \[--project PATH\]/);
@@ -140,7 +140,7 @@ test("relay:watch, relay:status, relay:stop, relay:hook, relay:report y agents:s
 // M4 (17.0.0): el índice del proyecto y el servidor MCP salen; la memoria del proyecto los sustituye.
 test("index, find, outline, related, where, mcp y sus flags se retiraron en 17.0.0 y dicen que la memoria los sustituye", () => {
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
-  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  const help = spawnSync(process.execPath, [cli, "help", "--all"], { encoding: "utf8" }).stdout;
   assert.doesNotMatch(help, /^ {2}nilo (?:index|find|outline|related|where|mcp)\b|--rebuild|--max-files|--max-file-bytes|--limit/m);
   for (const args of [["index"], ["find", "x"], ["outline", "src/a.mjs"], ["related", "src/a.mjs"], ["where", "x"], ["mcp"],
     ["next", "--rebuild"], ["next", "--max-files", "1"], ["next", "--max-file-bytes", "1"], ["next", "--limit", "1"]]) {
@@ -153,7 +153,7 @@ test("index, find, outline, related, where, mcp y sus flags se retiraron en 17.0
 // U1 (16.0.0): hay un solo modo; no hay localizador de ecosistema ni servicios que listar.
 test("knowledge:init, ecosystem:services y sus flags se retiraron en 16.0.0 y dicen que hay una instalación por raíz", () => {
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
-  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  const help = spawnSync(process.execPath, [cli, "help", "--all"], { encoding: "utf8" }).stdout;
   assert.doesNotMatch(help, /knowledge:init|ecosystem:services|--ecosystem-id|--governance-root|standalone\|ecosystem/);
   for (const args of [["knowledge:init"], ["ecosystem:services"], ["next", "--ecosystem-id", "x"], ["next", "--governance-root", "x"]]) {
     const result = spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
@@ -165,7 +165,7 @@ test("knowledge:init, ecosystem:services y sus flags se retiraron en 16.0.0 y di
 // U4 (16.0.0): una instalación por raíz de trabajo; no hay otro servicio al que pedir.
 test("las peticiones entre servicios se retiraron en 16.0.0 y dicen que lo de otro repo es una unit de la instalación", () => {
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
-  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  const help = spawnSync(process.execPath, [cli, "help", "--all"], { encoding: "utf8" }).stdout;
   assert.doesNotMatch(help, /request:/);
   for (const command of ["request:send", "request:show", "request:list", "request:accept", "request:reject", "request:complete",
     "request:cancel", "request:wait", "request:verify", "request:hook"]) {
@@ -179,7 +179,7 @@ test("las peticiones entre servicios se retiraron en 16.0.0 y dicen que lo de ot
 // excepción que pedir; owner:waive (8.0.0) tampoco apunta ya a ella.
 test("quality:waive se retiró en 9.0.0 y owner:waive deja de apuntar a él", () => {
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
-  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  const help = spawnSync(process.execPath, [cli, "help", "--all"], { encoding: "utf8" }).stdout;
   assert.doesNotMatch(help, /quality:waive/);
   const waive = spawnSync(process.execPath, [cli, "quality:waive"], { encoding: "utf8" });
   assert.notEqual(waive.status, 0);
@@ -212,7 +212,7 @@ const RETIRED_13 = Object.freeze({
 
 test("cada comando retirado en 13.0.0 sale de la ayuda y responde con la versión y su reemplazo", () => {
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
-  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  const help = spawnSync(process.execPath, [cli, "help", "--all"], { encoding: "utf8" }).stdout;
   for (const [command, use] of Object.entries(RETIRED_13)) {
     assert.doesNotMatch(help, new RegExp(`nilo ${command}(\\s|$)`, "m"), `${command} sigue en la ayuda`);
     const result = spawnSync(process.execPath, [cli, command], { encoding: "utf8" });
@@ -225,7 +225,7 @@ test("cada comando retirado en 13.0.0 sale de la ayuda y responde con la versió
 // F2 (18.0.0): la exploración sustituye a leer manifiestos y sembrar plantillas.
 test("project:explore, docs:ensure y --docs-profile se retiraron en 18.0.0 y dicen que los sustituye la exploración", () => {
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
-  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  const help = spawnSync(process.execPath, [cli, "help", "--all"], { encoding: "utf8" }).stdout;
   for (const args of [["project:explore"], ["docs:ensure"], ["init", "--docs-profile", "minimal"], ["init", "--record"]]) {
     if (!args[0].startsWith("init")) assert.doesNotMatch(help, new RegExp(`nilo ${args[0]}\b`), `${args[0]} sigue en la ayuda`);
     const result = spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });

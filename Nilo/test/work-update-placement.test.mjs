@@ -108,7 +108,7 @@ test("la ubicación se revisa con las reglas de work:add --from y sus errores sa
 
 test("work:place se retiró en 10.0.0 y nombra work:update con placement", () => {
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
-  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  const help = spawnSync(process.execPath, [cli, "help", "--all"], { encoding: "utf8" }).stdout;
   assert.doesNotMatch(help, /nilo work:place\b(?!ment)/);
   const result = spawnSync(process.execPath, [cli, "work:place"], { encoding: "utf8" });
   assert.notEqual(result.status, 0);

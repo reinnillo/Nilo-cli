@@ -164,7 +164,7 @@ test("riesgo y perfil de seguridad cambian juntos: l5 exige el perfil y dejar l5
 
 test("work:amend, work:risk y work:profile se retiraron en 10.0.0 y nombran work:update", () => {
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
-  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  const help = spawnSync(process.execPath, [cli, "help", "--all"], { encoding: "utf8" }).stdout;
   assert.match(help, /nilo work:update --id ID --from FILE --reason TEXT/);
   for (const command of ["work:amend", "work:risk", "work:profile"]) {
     assert.doesNotMatch(help, new RegExp(`nilo ${command}\\b`), `${command} sigue en la ayuda`);

@@ -1,4 +1,5 @@
 import { contractGaps, usageContracts } from "#cli/usage";
+import { unknownArgument, unknownCommand } from "#cli/help";
 
 /**
  * Los argumentos de la CLI (TR1, 1.7.3): qué acepta, qué retiró cada versión y
@@ -23,7 +24,7 @@ export const BOOLEAN_FLAGS = Object.freeze({
  * Comandos que reciben un argumento sin flag: el tema de la guía. En el resto,
  * un argumento suelto sigue siendo un error.
  */
-const POSITIONAL_COMMANDS = new Set(["guide", "memory:search", "note:search", "note:close", "note:reopen", "session:purpose", "account:connect", "account:use", "account:remove"]);
+const POSITIONAL_COMMANDS = new Set(["help", "guide", "memory:search", "note:search", "note:close", "note:reopen", "session:purpose", "account:connect", "account:use", "account:remove"]);
 
 /** Los argumentos antiguos se conservan para informar de su retirada. */
 const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on", "autonomy:setup", "memory:show", "note:show"]);
@@ -159,7 +160,9 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
   .flatMap(([version, entries]) => Object.entries(entries).map(([name, use]) => [name, { version, use }])));
 
-function retired(name) {
+export const isRetired = (name) => RETIRED.has(name);
+
+export function retired(name) {
   const { version, use } = RETIRED.get(name);
   return new Error(`${name} se retiró en ${version}: ${use}`);
 }
@@ -168,7 +171,7 @@ export function parseArgs(args) {
   const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
   if (RETIRED.has(command)) throw retired(command);
   const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], securitySurfaces: [], dependsOn: [], params: [] };
-  for (let index = command === "help" ? 0 : 1; index < args.length; index += 1) {
+  for (let index = args[0] === command ? 1 : 0; index < args.length; index += 1) {
     const arg = args[index];
     if (Object.hasOwn(BOOLEAN_FLAGS, arg)) options[BOOLEAN_FLAGS[arg]] = true;
     else if (arg === "--project") options.project = args[++index];
@@ -352,7 +355,9 @@ export function parseArgs(args) {
     else if (arg === "--share") options.share = args[++index];
     else if (POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--") && options.positional === undefined) options.positional = arg;
     else if (MULTI_POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--")) (options.positionals ??= []).push(arg);
-    else throw new Error(`Argumento desconocido: ${arg}`);
+    // `nilo COMANDO help` pregunta lo mismo que `--help` (TR2, 1.7.3).
+    else if (arg === "help") options.help = true;
+    else throw unknownArgument(command, arg);
   }
   return { command, options };
 }
@@ -372,7 +377,7 @@ export function checkCliCommand(command) {
   const [nilo, ...args] = commandTokens(command);
   if (nilo !== "nilo") errors.push(`no empieza por nilo: ${command}`);
   const contracts = usageContracts().get(args[0]);
-  if (!contracts) errors.push(`Comando desconocido: ${args[0]}`);
+  if (!contracts) errors.push(unknownCommand(args[0]).message);
   try { parseArgs(args); } catch (error) { errors.push(error.message); }
   for (let index = 1; index < args.length; index += 1) {
     if (!args[index].startsWith("--") || Object.hasOwn(BOOLEAN_FLAGS, args[index])) continue;

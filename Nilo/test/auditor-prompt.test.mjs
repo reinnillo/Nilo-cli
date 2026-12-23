@@ -25,7 +25,7 @@ test("la guía de auditoría da el orden completo hasta DONE, y sólo cita coman
   assert.match(prompt, /"finding": "ID", "status": "PASS"/, "la guía da el check que verifica un hallazgo");
   assert.doesNotMatch(prompt, /quality:plan|quality:run|--quality-plan/, "sin Quality Plan ni Quality Run");
 
-  const help = spawnSync(process.execPath, [join(root, "bin", "nilo.mjs"), "--help"], { cwd: root, encoding: "utf8" }).stdout;
+  const help = spawnSync(process.execPath, [join(root, "bin", "nilo.mjs"), "help", "--all"], { cwd: root, encoding: "utf8" }).stdout;
   const known = new Set([...help.matchAll(/^\s{2}nilo ([a-z0-9:_-]+)/gm)].map((match) => match[1]));
   for (const [, command] of `${prompt}\n${auditor}`.matchAll(/`nilo ([a-z0-9:_-]+)/g)) assert.ok(known.has(command), `se cita nilo ${command}, que la CLI no tiene`);
 });

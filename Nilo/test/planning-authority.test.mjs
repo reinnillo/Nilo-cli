@@ -115,7 +115,7 @@ test("toda escritura de planificación rechaza las credenciales del planner y la
 
 test("la CLI retira claim:planning y --planning-context con su sustituto", () => {
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
-  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  const help = spawnSync(process.execPath, [cli, "help", "--all"], { encoding: "utf8" }).stdout;
   assert.doesNotMatch(help, /claim:planning|--planning-context CONTEXT/);
   for (const args of [["claim:planning", "--owner", "planner-1"], ["work:plan:write", "--plan", "plan.json", "--planning-context", "init-a"]]) {
     const result = spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });

@@ -70,7 +70,7 @@ test("cada guía que next puede nombrar existe, se instala y sólo cita comandos
   assert.deepEqual(plantillas, [...GUIDE_TOPICS].sort(), "toda guía declarada tiene plantilla y viceversa");
   for (const topic of NEXT_GUIDES) assert.ok(GUIDE_TOPICS.includes(topic), `next nombra ${topic}, que no es una guía`);
 
-  const help = execFileSync(process.execPath, [CLI, "--help"], { encoding: "utf8" });
+  const help = execFileSync(process.execPath, [CLI, "help", "--all"], { encoding: "utf8" });
   const known = new Set([...help.matchAll(/^\s{2}nilo ([a-z0-9:_-]+)/gm)].map((match) => match[1]));
   const data = await fixture("instaladas"); t.after(data.cleanup);
   for (const topic of GUIDE_TOPICS) {

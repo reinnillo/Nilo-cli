@@ -8,12 +8,15 @@ import { VERSION } from "#core/version";
 export const help = `Nilo ${VERSION}
 
 Uso:
+  nilo help [COMANDO|GRUPO] [--all]
+    La ayuda corta, la de un comando (tambien nilo COMANDO --help) o la de un grupo; --all, este texto.
   nilo init [--project PATH] [--name NAME] [--scm git|none] [--dry-run]
-  nilo mount [mismas opciones que init]
     Sin --scm, git si la raiz es la de un repositorio y none (instantaneas de Nilo en .Nilo/scm/) si no hay
     ninguno; dentro de un repositorio que no empieza en la raiz, se instala en su raiz o se pide --scm none.
     Al terminar dice lo que falta del entorno (Node 20, git, GitHub CLI), para que lo usa Nilo y como tenerlo;
     no instala herramientas. Una instalación nueva se explora antes de cualquier otro trabajo (nilo explore).
+  nilo mount [mismas opciones que init]
+    Es init con otro nombre.
   nilo scm:use --provider git|none [--project PATH]
     Cambia el control de versiones del proyecto. none toma la instantanea base de lo que hay, salvo lo que
     reservan las units en marcha, que cuenta como cambio suyo; git exige que la raiz sea la de un repositorio.
@@ -28,6 +31,7 @@ Uso:
   nilo doctor [--project PATH] [--probe]
     Con --probe repite la prueba de instalacion de la autonomia a traves del timer y la guarda.
   nilo validate [--project PATH] [--scope global-health|integrity]
+    Comprueba que la configuracion, el estado y los contratos del proyecto son validos; falla (exit 1) si algo no lo es.
   nilo agents:integration [--project PATH] [--apply] [--remove]
     Integracion de agente con Claude Code, activa por defecto (init la instala y upgrade la activa): hooks que
     reinyectan el estado de next al abrir sesion (incluido tras /clear), en cada turno y antes de compactar; un
@@ -422,6 +426,7 @@ Uso:
   nilo view --export FILE [--project PATH]
     La vista en un solo HTML que se abre sin servidor, con el estado de ahora dentro, para compartirla sin el repo.
   nilo status [--project PATH]
+    La version instalada, si el proyecto es valido, sus units y sus claims. Lo que toca hacer lo dice nilo next.
   nilo context [--project PATH]
     El handoff del estado actual (unit, Human-Gate, objetivo, alcance, aceptacion y pruebas), calculado al pedirlo.
   nilo generate [--handoff] [--project PATH]
@@ -502,12 +507,15 @@ Uso:
     toca lo que protege la arquitectura: eso se planifica con work:add. Si ahora no se puede lanzar, la unit queda
     registrada y not_launched dice por qué.
   nilo work:list [--project PATH]
+    Las units vivas, con su estado, su riesgo y su ubicacion.
   nilo work:show --id ID [--project PATH]
     Una unit entera, viva o archivada, sin escribir nada: contrato, created_by y constancias, ubicación,
     dependencias con su estado, dependientes, run, claim y reserva vivos.
     Lista las units que todavia no viven en una fase y un bloque reales.
   nilo work:review [--project PATH]
+    Revisa como estan definidas las units que ya existen, sin tocarlas.
   nilo work:definition-report [--project PATH]
+    Las units abiertas que no llegan a lo que hoy exige work:add. No cambia nada.
   nilo work:update --id ID --from FILE --reason TEXT --session-id ID [--project PATH]
     Cambia una unit abierta con la sesion del orchestrator. FILE trae sólo los campos que cambian, con la
     forma de work:add --from: goal; en kind=code, code_unit (objeto o ruta; alcance, aceptación y tests se derivan de él),
@@ -544,6 +552,7 @@ Uso:
     Human-Gate que la nombra en affects (o sobre toda la initiative, si es su última unit), claim vivo o delegación
     PREPARED o DISPATCHED. WORK-REMOVE-REFERENCED lista cada una con su remedio; nada se quita en cascada.
   nilo work:plan [--project PATH]
+    El arbol de initiatives, fases, bloques y units, en un solo documento.
   nilo work:plan:write --plan FILE --session-id ID [--project PATH]
     FILE es un manifiesto work-plan 2.0.0 completo, con initiatives[] y el árbol inline; Nilo escribe initiative.json y deja work-plan.json 3.0.0 con IDs.
     plan_lint trae la revisión del plan de las initiatives escritas, como nilo plan:lint.
@@ -566,19 +575,23 @@ Uso:
   nilo work:verify [--project PATH]
     Verifica igualdad exacta de la representación persistida, y que cada unit y cada árbol sean lo que escribió
     su último comando según el diario (.Nilo/work/journal); lo cambiado por fuera es WORK-STORE-OUT-OF-BAND.
-  nilo work:archive [--project PATH]
+  nilo work:archive --apply [--project PATH]
+    Saca de la cola lo que ya esta en DONE y lo guarda en el archivo, que work:show y work:search siguen leyendo.
   nilo work:index:rebuild [--project PATH]
     No regenera el índice mientras el almacén tenga algo cambiado por fuera de sus comandos (WORK-STORE-OUT-OF-BAND).
     Nilo hace la sincronización de plan, propagación, archivo y regeneración de vistas automáticamente al terminar una unit; estos comandos sólo diagnostican o recuperan excepciones.
   nilo work:search --query TEXT [--project PATH]
+    Busca units por su texto, vivas y archivadas.
   nilo claim --id ID --owner OWNER --role ROLE [--ttl SECONDS]
+    Reserva una unit para quien la va a trabajar, con el rol que le toca.
   nilo claim --block INITIATIVE/B-000 --owner OWNER --role auditor [--ttl SECONDS]
     Toma lo que el auditor puede juzgar ya del bloque (lo entregado de riesgo alto): un claim con el mismo claim_id en
     cada unit, o ninguno (BLOCK-CLAIM-REFUSED nombra la unit y el motivo). Quien entregó parte de una no la toma.
   nilo release --id ID --claim-id UUID --owner OWNER
   nilo release --block INITIATIVE/B-000 --claim-id UUID --owner OWNER
-    ID es work-item id.
+    Suelta lo que se reservo con claim: una unit o todas las de un bloque.
   nilo claims [--project PATH]
+    Quien tiene reservada cada unit, y hasta cuando.
   nilo human-gate:add --initiative ID --from FILE --session-id ID [--project PATH]
     Añade preguntas al Human-Gate de la initiative: lo unico que Nilo pregunta al propietario, en lote y
     por adelantado, con la herramienta de opcion multiple. FILE es {"questions":[...]} con, por pregunta,
@@ -610,11 +623,14 @@ Uso:
     Con el run de código de la unit abierto, un resultado que el run contradice se rechaza sin escribir
     con RUN-OWNS-UNIT-TRANSITION: va por code:run:develop, code:block:audit o code:run:debug.
   nilo history --id ID [--project PATH]
+    La historia de una unit: que rol hizo que, cuando y con que evidencia.
   nilo quality:validation:list [--project PATH]
+    Las validaciones que registro el proyecto (pruebas, lint, build), con su categoria y su alcance.
   nilo quality:validation:add --id ID --category CATEGORY --scope SCOPE --command COMMAND --apply
     La auditoria corre una vez por bloque las validaciones de las categorias que pide el riesgo de sus units
     (unit desde low, integration desde high).
   nilo quality:validation:remove --id ID --apply
+    Quita una validacion del proyecto.
   nilo failures:list [--all] [--project PATH]
     Los defectos que reprobaron una unit y solo vio un auditor, sin revisar (--all: tambien los revisados).
   nilo failures:check --failures F-…:UNIT,F-…:UNIT --id ID --category CATEGORY --scope SCOPE --command COMMAND
@@ -624,6 +640,7 @@ Uso:
   nilo failures:dismiss --failures F-…:UNIT,… --reason TEXT --session-id SESSION
     Da por revisados los que no comparten nada que un comando pueda comprobar.
   nilo quality:doctor [--project PATH]
+    Las validaciones registradas, y las units que se auditarian sin ninguna de su categoria.
   nilo structure:check [--base REF] [--project PATH]
     Limite de tamano con trinquete, sin modelo: falla (exit 1) si un archivo por encima de quality.structure.max_file_lines
     (400 por defecto) crecio respecto a --base (HEAD por defecto) o nace por encima. Con adoption.enforce_existing_debt
@@ -669,6 +686,7 @@ Uso:
   nilo session:capability --session-id ID --state reported_available|unavailable [--runtime collaboration|claude-code] [--evidence TEXT] [--project PATH]
     Registra lo que el llamador comprobó sobre la herramienta y las instrucciones vigentes; no es una detección automática del host.
   nilo session:list [--project PATH]
+    Las sesiones de agente que se han abierto en el proyecto.
   nilo delegation:add --session-id ID (--id WORK|--block INITIATIVE/B-000|--plan INITIATIVE) --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
     [--model ID] [--compact-memory]
     Por defecto el launch_prompt lleva sólo las líneas de la memoria que citan su write-set y lo que la memoria sabe
@@ -693,6 +711,7 @@ Uso:
   nilo delegation:hook [--project PATH]
     Uso interno del hook PostToolUse de Agent: confirma el arranque de la delegacion cuyo delegation_id lleva el prompt.
   nilo delegation:list [--project PATH]
+    Las delegaciones: que rol, sobre que unit y en que estado.
   nilo external:list [--session-id ID] [--initiative ID] [--project PATH]
     Los agentes de otro proveedor (Claude, Codex, Gemini) por su CLI en esta máquina: si están instalados y su
     versión (se observa, no se supone), sus capacidades, el límite de cada acceso y su pausa (cupo agotado o sesión
@@ -726,6 +745,7 @@ Uso:
     eventos del host no usa Nilo (contrastados con la versión que nombra). Un hook instalado no prueba que el host
     lo ejecute.
   nilo roles:list [--project PATH]
+    El catalogo de roles, con lo que puede y no puede hacer cada uno.
   nilo roles:doctor [--project PATH]
     Catalogo, prompts, guias y la matriz efectiva del perfil del proyecto por rol y proveedor.
     model_warnings avisa si un subagente corrio con otro modelo que el esperado; next tambien lo muestra.
@@ -769,8 +789,11 @@ Uso:
     --save (lo lanza el hook al abrir sesión) guarda la consulta en NILO_HOME/update.json, como mucho una vez al día,
     y next avisa a la sesión del propietario con update_available si hay una versión nueva.
   nilo upgrade [--project PATH] [--apply]
+    Lleva .Nilo a la version instalada de Nilo. Sin --apply enseña que cambiaria; con el, guarda antes una copia.
   nilo upgrade:verify --backup ABSOLUTE
+    Comprueba que la copia que dejo un upgrade esta entera.
   nilo upgrade:rollback --backup ABSOLUTE [--apply]
+    Vuelve al estado de esa copia. Sin --apply enseña que cambiaria.
   nilo harness:feedback --title TEXT --detail TEXT [--kind bug|regression|proposal|question]
     [--command TEXT] [--output-file PATH] [--unit ID] [--project PATH]
     Compone el informe (secretos redactados, versiones del launcher y del .Nilo, cabecera de contenido no confiable)
@@ -779,10 +802,13 @@ Uso:
   nilo harness:feedback:list [--project PATH]
     Los informes guardados en esta máquina. Míralos antes de reportar otro.
   nilo harness:feedback:show --issue N [--project PATH]
+    Ya no hay tracker: dice que el canal esta cerrado; los informes de esta maquina los da harness:feedback:list.
   nilo harness:feedback:comment --issue N --body TEXT [--output-file PATH] [--project PATH]
     Ya no hay tracker: dicen que el canal está cerrado y que lo nuevo va en otro informe con nilo harness:feedback.
   nilo filesystem:doctor [--project PATH]
+    Prueba en el disco del proyecto lo que Nilo necesita para no corromper su estado (renombrar de una vez, bloqueos), y avisa si esta en una carpeta sincronizada.
   nilo metrics [--id ID] [--project PATH]
+    Duracion, rondas, auditorias y consumo de las units, y la comparacion por perfil y por ejecutor. Con --id, una.
   nilo metrics:flow [--since ISO] [--until ISO] [--initiative ID] [--project PATH]
     Si el trabajo de agentes mejoró, para comparar antes y después: tokens por unit terminada y por subagente, units
     por despertar y despertares EXHAUSTED, % de fallos de aceptación PREEXISTENTE, units registradas con
@@ -811,7 +837,9 @@ Uso:
     Un RELATED-FOLLOW-UP sin --target-id abre un seguimiento del bloque de la unit: next lo da a la sesion, que crea
     la unit que lo asume y lo enlaza con finding:add --finding-id FU-... --target-id UNIT.
   nilo finding:list --id ID [--project PATH]
+    Los hallazgos de una unit, con su clasificacion y su estado.
   nilo finding:verify --id ID [--project PATH]
+    Comprueba que la evidencia de los hallazgos sigue siendo la que se registro; falla (exit 1) si no.
   nilo finding:resolve --id ID --finding-id ID --claim-id UUID --owner OWNER --evidence PATH [--head SHA]
     El auditor independiente de una unit que juzga sola (general) da por corregido un DIRECT-CANDIDATE con evidencia
     nueva sobre un candidato nuevo. Una unit de código lo verifica en code:block:audit con un check {"unit",
@@ -819,13 +847,18 @@ Uso:
     Lo usa un auditor independiente con su claim vivo de la unit: retest auditor PASS del candidato corregido
     y evidencia nueva. Mientras un DIRECT-CANDIDATE siga abierto, la auditoría no da PASS y la unit no llega a DONE.
   nilo finding:accept-limitation --id ID --finding-id ID [--approved-by OWNER] --reason TEXT --evidence PATH --apply
+    Registra que el propietario acepta un hallazgo como limitacion conocida. El hallazgo no se cierra ni se borra.
   nilo code:unit:validate --unit PATH [--project PATH]
+    Valida el fichero de una unit de codigo, con los contratos externos que nombra, sin registrarla.
   nilo external:contract:record --contract PATH [--project PATH]
+    Guarda lo observado de un servicio externo (rutas y huellas) para que una unit de codigo lo cite.
   nilo external:contract:show --id ID [--project PATH]
+    Un contrato externo guardado.
   nilo code:run:start --id WORK-ITEM-ID [--max-rounds N] [--project PATH]
     N son los FAIL de auditoria que admite el developer (1 a 3, por defecto 3). Agotados, entra el debugger;
     si tampoco lo resuelve, el run termina FAILED y lo decide la sesion con los hallazgos y el diagnostico.
   nilo code:run:show --id ID [--project PATH]
+    El ciclo de codigo de una unit: sus rondas, quien las hizo y como acabaron.
   nilo guide [TEMA] [--project PATH]
     Imprime el procedimiento de un momento del ciclo (.Nilo/guides/TEMA.md, o la del paquete si falta).
     next lo nombra en guide cuando el estado lo pide. Sin TEMA, lista las guias.
@@ -842,6 +875,7 @@ Uso:
     abierta: exit code, cola de la salida y deriva de dependencias. No registra la ronda: deja la ejecución en ella,
     y si code:run:develop entrega sin cambios desde entonces, entra como direct_test verificado por Nilo.
   nilo code:run:develop --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --response PATH
+    Entrega la ronda del developer. PATH es su respuesta en JSON: que cambio, la evidencia de cada comprobacion y sus riesgos.
   nilo code:run:recover --id ID --agent-id ID --claim-id ID --delegation-id ID --reason TEXT
     Ata la ronda DEVELOPING abierta al claim y la delegación vivos de un developer sustituto.
   nilo code:run:escalate --id ID --agent-id ID --claim-id ID --delegation-id ID --reason TEXT [--project PATH]
@@ -858,6 +892,7 @@ Uso:
     El debugger no cierra el run y vuelve a quien lo pidio: al developer en su misma ronda (DEVELOPING, si se
     abrio en desarrollo) o a quien juzga el bloque (AUDITING); lo que no tiene arreglo, FAILED, lo decide la sesion. Suelta su claim.
   nilo code:run:log --id ID [--project PATH]
+    El registro, paso a paso, del ciclo de codigo de una unit.
   nilo code:block:checks --block INITIATIVE/B-000 [--claim-id ID] [--out PATH] [--project PATH]
     La plantilla de --check-results del bloque: cada check de cada unit que juzga el auditor, escrito como la
     auditoría lo exige, y cada DIRECT-CANDIDATE abierto que verificar; status y evidencia van vacíos para
@@ -913,6 +948,7 @@ Uso:
     La sesion cita el diagnostico preexisting de otro bloque cuyo seguimiento sigue abierto y cubre cada
     validacion que fallo: no lanza otro debugger ni abre otro seguimiento. next lo propone con las dos salidas.
   nilo uninstall --project PATH [--apply]
+    Quita los ficheros que genero Nilo y conserva los que cambiaste. Sin --apply enseña que haria.
 
 Salida para agentes:
   En una terminal, cada comando contesta un resumen para leer, con color y el paso siguiente; NO_COLOR quita el color.

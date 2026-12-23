@@ -906,7 +906,7 @@ test("code:run:debug expone en la CLI la autorizacion de alcance del orquestador
   const cli = (args) => spawnSync(process.execPath, [BINARIO, ...args], { cwd: data.root, encoding: "utf8" });
   const binding = await actorBinding(data.root, id, "dbg-1", "debugger");
 
-  const ayuda = cli(["--help"]);
+  const ayuda = cli(["help", "--all"]);
   assert.equal(ayuda.status, 0);
   assert.match(ayuda.stdout, /code:run:debug .*--scope-authorization PATH/);
 
