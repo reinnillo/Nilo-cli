@@ -48,12 +48,13 @@ test("el triage clasifica feedback y la arquitectura queda enlazada desde el REA
 });
 
 test("el paquete no conserva el catálogo obsoleto .Nilo/upgrades", async () => {
-  const [workItems, cli, upgrades] = await Promise.all([
+  const [workItems, cli, usage, upgrades] = await Promise.all([
     read("src/work/work-items.mjs"),
     read("src/cli/cli.mjs"),
+    read("src/cli/usage.mjs"),
     read("templates/nilo/UPGRADES.md"),
   ]);
-  for (const source of [workItems, cli, upgrades]) assert.doesNotMatch(source, /\.Nilo\/upgrades/);
+  for (const source of [workItems, cli, usage, upgrades]) assert.doesNotMatch(source, /\.Nilo\/upgrades/);
 });
 
 // PD1 (1.7.2): npm sólo enseña README.md, en inglés; el español viaja al lado y dicen lo mismo.

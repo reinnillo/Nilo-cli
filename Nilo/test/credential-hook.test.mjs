@@ -9,7 +9,7 @@ import { declareSubagentCapability, sessionHook } from "#agents/agents";
 import { createDelegation } from "./support/simulated-delegation.mjs";
 import { completeCredentials, credentialsHook } from "#agents/caller-identity";
 import { bindClaim, claimWorkItem } from "#work/claims";
-import { acceptedFlags, usageEntries } from "#cli/cli";
+import { acceptedFlags, usageEntries } from "#cli/usage";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { handlerOf } from "./support/hook-entry.mjs";
 

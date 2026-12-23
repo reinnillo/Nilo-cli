@@ -7,7 +7,7 @@ import { confirmDelegationLaunch, listDelegations } from "#agents/delegation-sto
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkCliCommand } from "#cli/cli";
+import { checkCliCommand } from "#cli/arguments";
 import { nextAction } from "#work/next";
 import { removeWorkUnit } from "#work/work-remove";
 import { execFileSync } from "node:child_process";

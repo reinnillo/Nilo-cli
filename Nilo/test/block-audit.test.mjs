@@ -13,7 +13,7 @@ import { completeUnitDelegations } from "#agents/delegation-store";
 import { developerBrief, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { nextAction } from "#work/next";
 import { roleBrief } from "#agents/briefs";
-import { checkCliCommand } from "#cli/cli";
+import { checkCliCommand } from "#cli/arguments";
 import { acceptBlock, auditBlock, diagnoseBlock, blockCheckTemplate } from "#execution/block-audit";
 import { launchBlockRun, superviseBlockRun } from "#execution/block-run";
 import { commitsApart, readBlockRecord } from "#work/block-record";

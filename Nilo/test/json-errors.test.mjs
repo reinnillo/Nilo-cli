@@ -10,7 +10,7 @@ import { resolveProject } from "#core/paths";
 import { claimWorkItem } from "#work/claims";
 import { syncAgentIntegration } from "#agents/hooks";
 import { startAgentSession } from "#agents/agents";
-import { describeCliError, EXIT_CODES } from "#cli/cli";
+import { describeCliError, EXIT_CODES } from "#cli/errors";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));

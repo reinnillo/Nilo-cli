@@ -14,7 +14,7 @@ import { createDelegation } from "./support/simulated-delegation.mjs";
 import { acceptBlock, auditBlock } from "#execution/block-audit";
 import { claimBlock } from "#work/claims";
 import { developerBrief, readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
-import { projectForAgent } from "#cli/agent-output";
+import { agentProjection } from "#cli/agent-output";
 import { readGuide } from "#agents/guides";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { addAuthorizedWorkItem, withClosedSibling } from "./support/planning.mjs";
@@ -152,7 +152,9 @@ test("delegation:add y code:run:show adelgazan en modo agente lo que la prueba e
 test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t) => {
   const data = await proyecto("ciclo"); t.after(data.cleanup);
   const root = data.root;
-  const compact = (command, value) => projectForAgent(command, value);
+  const commands = ["delegation:add", "next", "claim", "code:run:start", "code:run:brief", "code:run:develop", "code:block:audit", "code:block:accept"];
+  const projections = new Map(await Promise.all(commands.map(async (command) => [command, await agentProjection(command)])));
+  const compact = (command, value) => projections.get(command)(value);
   const session = await startAgentSession({ project: root, provider: "claude", sessionId: "S-CICLO", workItemId: UNIT });
   assert.ok(session.session_id);
   const seen = {};

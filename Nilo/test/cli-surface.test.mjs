@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { checkCliCommand, usageEntries } from "#cli/cli";
+import { checkCliCommand } from "#cli/arguments";
+import { usageEntries } from "#cli/usage";
 
 /**
  * La ayuda y el parser son dos listas de flags (5.18.0, L1).
@@ -48,8 +49,8 @@ const NOT_IN_USAGE = Object.freeze({
 });
 
 async function parserFlags() {
-  const source = await readFile(new URL("../src/cli/cli.mjs", import.meta.url), "utf8");
-  const body = source.slice(source.indexOf("function parseArgs("), source.indexOf("function usageEntries("));
+  const source = await readFile(new URL("../src/cli/arguments.mjs", import.meta.url), "utf8");
+  const body = source.slice(source.indexOf("function parseArgs("), source.indexOf("export function checkCliCommand("));
   const booleans = source.slice(source.indexOf("const BOOLEAN_FLAGS"), source.indexOf("});", source.indexOf("const BOOLEAN_FLAGS")));
   return new Set([...[...body.matchAll(/arg === "(--[a-z0-9-]+)"/g)].map((match) => match[1]),
     ...[...booleans.matchAll(/"(--[a-z0-9-]+)"/g)].map((match) => match[1])]);

@@ -5,7 +5,8 @@ import { mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { PROJECT_RESOLUTION, runCli, usageEntries } from "#cli/cli";
+import { PROJECT_RESOLUTION, runCli } from "#cli/cli";
+import { usageEntries } from "#cli/usage";
 import { containingProject, exists } from "#core/paths";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 

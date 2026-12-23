@@ -13,7 +13,7 @@ import { DELEGATE_ROLE_IDS, ROLE_EXECUTOR_ROLES } from "#agents/roles";
 import { DENY, addQuestions, answerQuestions, externalConsentKey } from "#work/human-gate";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { createDelegation, declareSubagentCapability, startAgentSession } from "#agents/agents";
-import { projectForAgent } from "#cli/agent-output";
+import { agentProjection } from "#cli/agent-output";
 import { codexHookTrust } from "#agents/hook-trust";
 
 /**
@@ -167,7 +167,7 @@ test("la advertencia de confianza desconocida llega a la delegación y a su sali
   const delegation = await createDelegation({ project: root, sessionId: session.session_id, id: "TRUST-001", role: "developer",
     agentId: "trust-agent", objective: "Verificar que el aviso llega a la sesión.", startRun: async () => ({ run_id: "simulado", status_command: "estado" }) });
   assert.equal(delegation.warnings[0].code, "hooks-unverified");
-  assert.equal(projectForAgent("delegation:add", delegation).warnings[0].code, "hooks-unverified");
+  assert.equal((await agentProjection("delegation:add"))(delegation).warnings[0].code, "hooks-unverified");
 });
 
 test("la otra CLI no instalada, sin sesión, con el aislamiento caído, en pausa, sin la protección al día, con un «no» en la initiative o con la observación caducada: subagente con el motivo (E1)", async (t) => {

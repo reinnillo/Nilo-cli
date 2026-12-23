@@ -1,6 +1,4 @@
-import { compactNext } from "#work/next";
 import { unitKey } from "#work/unit-ref";
-import { deliveredPathsOf } from "#quality/candidate-plan";
 
 /**
  * Salida de la CLI para agentes (X3, 5.13.0).
@@ -13,13 +11,8 @@ import { deliveredPathsOf } from "#quality/candidate-plan";
  *
  * Se activa con `--compact` o con `NILO_AGENT=1` (lo fijan los hooks y el
  * launcher de subagentes) y `--full` lo anula. Sin eso, la salida es la de
- * siempre, byte a byte.
+ * siempre, byte a byte (`agentMode`, en #cli/arguments).
  */
-
-export function agentMode(options = {}, env = process.env) {
-  if (options.full) return false;
-  return Boolean(options.compact) || env.NILO_AGENT === "1";
-}
 
 /** Lo que identifica un documento o su resultado: se conserva en toda proyección. */
 const IDENTITY_KEY = /(?:^|_)(?:id|path)$/;
@@ -56,7 +49,7 @@ function claim(value) {
 }
 
 /** Lo que el paso siguiente usa de una ronda: qué cambió y qué dijo la auditoría. */
-function roundSummary(round) {
+function roundSummary(round, deliveredPathsOf) {
   if (!round) return undefined;
   const developer = round.developer;
   const audit = round.audit;
@@ -70,18 +63,18 @@ function roundSummary(round) {
   };
 }
 
-function codeRun(value) {
+const codeRun = (deliveredPathsOf) => (value) => {
   if (!value || typeof value !== "object" || !value.unit_id) return essentials(value);
   const lastDebug = value.debug_rounds?.at(-1);
   return {
     ...essentials(value, ["unit_id", "work_item_id"]),
-    last_round: roundSummary(value.rounds?.at(-1)),
+    last_round: roundSummary(value.rounds?.at(-1), deliveredPathsOf),
     ...(lastDebug ? { last_debug: { index: lastDebug.index, outcome: lastDebug.outcome, agent_id: lastDebug.agent_id } } : {}),
     ...(value.escalation ? { escalation: { class: value.escalation.recovery?.class ?? null, route: value.escalation.recovery?.route ?? null } } : {}),
     ...(value.block_run ? { block_run: value.block_run } : {}),
     ref: `${RUNTIME}/code-runs/${unitKey(value.unit_id)}.json`,
   };
-}
+};
 
 /**
  * El brief ya está acotado para quien lo lee. Del de developer sobra el
@@ -93,6 +86,10 @@ function brief(value) {
   return { ...rest, ...pick(context, ["allowed_read_files_total", "allowed_read_files_omitted", "allowed_read_files_truncated"]) };
 }
 
+/** Las de una ronda de código, con el dueño de qué entregó, que sólo se carga con esos comandos. */
+const CODE_RUN = async () => codeRun((await import("#quality/candidate-plan")).deliveredPathsOf);
+
+/** Las proyecciones que no necesitan ningún módulo de trabajo. */
 const PROJECTIONS = Object.freeze({
   "delegation:add": delegation,
   // Tras registrar el id del host sólo falta, en colaboración, enviar el trabajo con `followup`.
@@ -102,10 +99,14 @@ const PROJECTIONS = Object.freeze({
   "work:quick": (value) => ({ ...value, unit: pick(value.unit, ["id", "assigned_role", "risk", "write_set", "tests", "warnings", "advisory"]),
     ...(value.delegation ? { delegation: delegation(value.delegation) } : {}) }),
   claim,
-  "code:run:start": codeRun, "code:run:show": codeRun, "code:run:develop": codeRun,
-  "code:run:debug": codeRun, "code:run:debug:open": codeRun, "code:run:recover": codeRun, "code:run:escalate": codeRun,
   "code:run:brief": brief, brief,
-  next: compactNext,
+});
+
+/** Las que usan uno: se importa al pedirlas, con el comando que ya lo necesita (TR1, 1.7.3). */
+const LOADED_PROJECTIONS = Object.freeze({
+  "code:run:start": CODE_RUN, "code:run:show": CODE_RUN, "code:run:develop": CODE_RUN,
+  "code:run:debug": CODE_RUN, "code:run:debug:open": CODE_RUN, "code:run:recover": CODE_RUN, "code:run:escalate": CODE_RUN,
+  next: async () => (await import("#work/next")).compactNext,
 });
 
 /** Quita los campos sin valor que dejan las proyecciones. */
@@ -114,9 +115,7 @@ function withoutUndefined(value) {
 }
 
 /** La proyección del comando, o el mismo valor si no tiene una: en los dos casos, JSON de una línea. */
-export function projectForAgent(command, value) {
-  const projection = PROJECTIONS[command];
-  return withoutUndefined(projection && value && typeof value === "object" && !Array.isArray(value) ? projection(value) : value);
+export async function agentProjection(command) {
+  const projection = PROJECTIONS[command] ?? await LOADED_PROJECTIONS[command]?.();
+  return (value) => withoutUndefined(projection && value && typeof value === "object" && !Array.isArray(value) ? projection(value) : value);
 }
-
-export const AGENT_PROJECTED_COMMANDS = Object.freeze(Object.keys(PROJECTIONS));

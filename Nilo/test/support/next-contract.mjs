@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { checkCliCommand } from "#cli/cli";
+import { checkCliCommand } from "#cli/arguments";
 import { nextAction } from "#work/next";
 
 /** Todo comando que emite `next`: el paso, sus prerrequisitos, sus variantes, los de los bloqueos y los del lote lanzable. */

@@ -8,7 +8,7 @@ import { CANONICAL_CONFIG, applyInstallPlan, buildInstallPlan } from "#install/i
 import { roleMatrixDoctor } from "#agents/agents";
 import { nextAction } from "#work/next";
 import { validateProject } from "#validation/validate";
-import { checkCliCommand } from "#cli/cli";
+import { checkCliCommand } from "#cli/arguments";
 import { modelClass } from "#agents/model-catalog";
 import { MODEL_PROFILES, ROLE_IDS } from "#agents/roles";
 import { modelProfileProblems, projectRoleProfile, setModelProfile, showModelProfile } from "#agents/model-profile";
