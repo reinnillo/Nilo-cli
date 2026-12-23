@@ -32,15 +32,20 @@ Para cambiar un `.Nilo/` ya montado, usa `upgrade`; no esperes que `init` haga e
 ## Actualizar
 
 Al abrir sesión, el hook de Nilo consulta el registro como mucho una vez al día, y `next` avisa a la sesión del
-propietario con `update_available` cuando hay una versión nueva. También se puede preguntar a mano:
+propietario con `update_available` cuando hay una versión nueva. En tu terminal,
+`nilo update` lo hace todo seguido, preguntando antes de cada cosa: instala la versión nueva, pone al día con ella los
+proyectos de la máquina, con copia de seguridad, y los comprueba. Con `--yes` no pregunta. Un proyecto con agentes
+trabajando o en una versión posterior se salta, y si uno falla los demás siguen y el resumen lo dice.
+
+Para un programa o un agente no hay preguntas, y cada paso va por separado:
 
 ```powershell
-nilo update            # dice la versión instalada y la del registro
+nilo update --check    # dice la versión instalada y la del registro
 nilo update --apply    # instala la nueva en el mismo prefijo que este CLI
 ```
 
 `update --apply` comprueba el `--version` nuevo, enseña las notas desde tu versión y dice qué proyectos necesitan
-`upgrade`: el actual y los del hub. Nunca corre `upgrade` por su cuenta. Sin red, o si npm falla, lo dice y no
+`upgrade`: el actual y los del hub. Así, sin una persona delante y sin `--yes`, nunca corre `upgrade` por su cuenta. Sin red, o si npm falla, lo dice y no
 cambia nada de Nilo. Una sesión desatendida no instala: instalar es del propietario. Si usas `npx`, no hay nada
 que instalar: `npx nilo-cli@latest` ya trae la última.
 

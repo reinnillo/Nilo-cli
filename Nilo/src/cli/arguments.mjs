@@ -8,7 +8,7 @@ import { unknownArgument, unknownCommand } from "#cli/help";
 
 /** Flags sin valor: parseArgs las fija a true y checkCliCommand no les busca valor. */
 export const BOOLEAN_FLAGS = Object.freeze({
-  "--dry-run": "dryRun", "--apply": "apply", "--handoff": "handoff", "--core": "core",
+  "--dry-run": "dryRun", "--apply": "apply", "--yes": "yes", "--handoff": "handoff", "--core": "core",
   // `--renew-claim` no hace nada desde 8.0.0 (esperar al propietario ya no
   // retiene claims), pero el hook de contexto que instaló 7.x lo pasa en cada
   // turno hasta que `upgrade` lo resincroniza: rechazarlo dejaría al agente sin
@@ -108,7 +108,7 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "work:migrate": "el almacén de trabajo lo sube nilo upgrade --apply, con su copia y su rollback",
   "history:migrate": "la historia la sube nilo upgrade --apply, con su copia y su rollback",
   "work:placement": "la ubicación de cada unit la dicen nilo work:review y nilo work:show --id ID; una unit sin ubicar se ubica con nilo work:update",
-  ...Object.fromEntries(["setup", "setup:plan", "setup:apply"].map((command) => [command,
+  ...Object.fromEntries(["setup:plan", "setup:apply"].map((command) => [command,
     "nilo init instala el proyecto y dice lo que falta del entorno (Node, git, GitHub CLI) con cómo tenerlo; Nilo no instala herramientas"])),
   dashboard: "el estado del proyecto se ve en vivo con nilo view",
   "status:consumer": "el estado del proyecto lo dan nilo next y la statusline de Claude Code",

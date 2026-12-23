@@ -10,6 +10,10 @@ export const help = `Nilo ${VERSION}
 Uso:
   nilo help [COMANDO|GRUPO] [--all]
     La ayuda corta, la de un comando (tambien nilo COMANDO --help) o la de un grupo; --all, este texto.
+  nilo setup [--project PATH]
+    Instala Nilo paso a paso delante de su propietario: mira que falta, enseña lo que va a hacer, lo hace tras un si
+    (la orden nilo si se abrio con npx, un agente si no hay ninguno y Nilo en la carpeta), lo comprueba, conecta otras
+    cuentas y dice como empezar. Dejarlo antes del si no escribe nada. npx nilo-cli lleva aqui en una carpeta sin Nilo.
   nilo init [--project PATH] [--name NAME] [--scm git|none] [--dry-run]
     Sin --scm, git si la raiz es la de un repositorio y none (instantaneas de Nilo en .Nilo/scm/) si no hay
     ninguno; dentro de un repositorio que no empieza en la raiz, se instala en su raiz o se pide --scm none.
@@ -786,7 +790,11 @@ Uso:
     --launch-memory fija la memoria del encargo de cada rol: compact (por defecto; ver delegation:add) o full (la vista entera).
     Valida contra los modelos y esfuerzos que admite cada proveedor antes de escribir.
     Regenera .Nilo/ROLES.md con el perfil, los ajustes y las bajadas por riesgo, igual que init y upgrade.
-  nilo update [--check] [--save] [--apply] [--project PATH]
+  nilo update [--check] [--save] [--apply] [--yes] [--project PATH]
+    En la terminal de una persona lo hace todo seguido: instala la version nueva, pone al dia los proyectos de la maquina
+    con ella y los comprueba, preguntando antes de cada cosa; con --yes, sin preguntar (tambien fuera de una terminal). Un
+    proyecto con agentes trabajando o con una version posterior se salta, y el fallo de uno no detiene a los demas.
+    Para un programa o un agente, y sin --yes:
     Consulta en npm la última versión de nilo-cli (--check, lo que hace sin flags) y, con --apply, la instala en el
     mismo prefijo que este CLI y dice qué proyectos necesitan nilo upgrade (el actual y los del hub). No corre upgrade.
     Desde npx dice npx nilo-cli@latest; en una sesión desatendida --apply se niega: instalar es del propietario.

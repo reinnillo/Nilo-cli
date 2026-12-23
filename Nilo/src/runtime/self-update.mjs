@@ -81,19 +81,47 @@ async function notesSince(packageRoot, previous) {
   return start < 0 ? null : text.slice(start, end > start ? end : undefined).trim();
 }
 
-/** Los proyectos de esta máquina (el actual y los del hub) que siguen en una versión anterior a `version`. */
-async function projectsBehind(version, { project, env }) {
+/** Los proyectos de esta máquina (el actual y los del hub) que siguen en una versión anterior a `version`, y los que ya van por una posterior. */
+export async function projectsAround(version, { project = null, env = process.env } = {}) {
   const current = project ? await containingProject(project).catch(() => null) : null;
   const roots = [...(current ? [current] : []), ...await hubProjects(env).catch(() => [])];
-  const behind = [];
+  const behind = [], ahead = [];
   for (const root of roots.filter((root, index) => roots.indexOf(root) === index)) {
     const manifest = await readJson(harnessPaths(root).manifest).catch(() => null);
     if (!manifest) continue;
     const installed = releaseOfProduct(manifest.product);
-    if (compareReleases(installed, { version, line: RELEASE_LINE }) >= 0) continue;
+    const order = compareReleases(installed, { version, line: RELEASE_LINE });
+    if (order > 0) ahead.push({ root, version: installed.version });
+    if (order >= 0) continue;
     behind.push({ root, version: installed.version, preview: `nilo upgrade --project ${root}`, apply: `nilo upgrade --project ${root} --apply` });
   }
-  return behind;
+  return { behind, ahead };
+}
+
+/** Instalar es del propietario: una sesión desatendida se niega antes de mirar nada. */
+export function assertOwnerUpdates(env = process.env) {
+  if (!env[UNATTENDED_ENV]) return;
+  throw Object.assign(new Error("UPDATE-UNATTENDED: una sesión desatendida no instala versiones de Nilo; instalar es del propietario. "
+    + "nilo update --check dice si hay una nueva"), { code: "UPDATE-UNATTENDED" });
+}
+
+/** La última línea con algo de lo que dijo un proceso, sin el prefijo de error. */
+const lastWord = (result) => String(result.stderr || result.stdout).trim().split(/\r?\n/).at(-1)?.replace(/^ERROR: /, "") ?? "";
+
+/**
+ * Pone al día un proyecto y lo comprueba (TR6, 1.7.3). Lo hace otro proceso, que ya
+ * es la versión recién instalada: npm la deja en el sitio de ésta, y la que está
+ * corriendo no sabe migrar a ella. Un fallo
+ * se devuelve, con la orden que lo repite, para que los demás proyectos sigan.
+ */
+export async function upgradeProject(root, { entry = CLI_ENTRY, env = process.env, node = defaults.node } = {}) {
+  const upgraded = await node([entry, "upgrade", "--project", root, "--apply"], { env });
+  if (upgraded.code !== 0) return { status: "failed", step: "upgrade", detail: lastWord(upgraded), command: `nilo upgrade --project ${root} --apply` };
+  const checked = await node([entry, "validate", "--project", root], { env });
+  if (checked.code === 0) return { status: "updated" };
+  let errors = [];
+  try { errors = JSON.parse(checked.stdout).errors ?? []; } catch { /* no es un informe: vale su última línea */ }
+  return { status: "failed", step: "validate", detail: `está al día, pero la comprobación falla: ${errors.map((error) => error.message ?? error).join("; ") || lastWord(checked)}`, command: `nilo validate --project ${root}` };
 }
 
 /**
@@ -103,10 +131,7 @@ async function projectsBehind(version, { project, env }) {
  */
 export async function applyUpdate({ env = process.env, project = null, entry = CLI_ENTRY, platform = process.platform,
   npm = defaults.npm, node = defaults.node } = {}) {
-  if (env[UNATTENDED_ENV]) {
-    throw Object.assign(new Error("UPDATE-UNATTENDED: una sesión desatendida no instala versiones de Nilo; instalar es del propietario. "
-      + "nilo update --check dice si hay una nueva"), { code: "UPDATE-UNATTENDED" });
-  }
+  assertOwnerUpdates(env);
   const check = await checkUpdate({ env, npm });
   if (!check.update_available) return { ...check, applied: false, detail: `Nilo ${VERSION} es la última versión publicada` };
   const location = installLocation(entry, platform);
@@ -131,7 +156,7 @@ export async function applyUpdate({ env = process.env, project = null, entry = C
   }
   return { ...check, applied: true, prefix: location.prefix, installed: check.latest,
     notes: await notesSince(location.package_root, VERSION),
-    projects: await projectsBehind(check.latest, { project, env }) };
+    projects: (await projectsAround(check.latest, { project, env })).behind };
 }
 
 /** Lo que espera `--save` al registro: corre separado del hook y no puede quedarse colgado. */

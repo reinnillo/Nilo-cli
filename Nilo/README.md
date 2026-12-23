@@ -15,10 +15,13 @@ instead of chasing conversations and files.
 **With npm, on Windows, macOS or Linux:**
 
 ```sh
-npm install -g nilo-cli
-nilo init --project ./my-project --name MyProject --dry-run   # see what will change
-nilo init --project ./my-project --name MyProject
+cd my-project
+npx nilo-cli
 ```
+
+It checks what you have, shows what it is going to do and, once you say yes, installs it, connects your accounts if you
+have several and gives you the line to start. With Nilo already installed it is `nilo setup`; for a script,
+`npm install -g nilo-cli` and `nilo init`, which asks nothing (`--dry-run` shows what would change).
 
 Then open Claude Code or Codex in that folder and talk to it. In Codex, approve Nilo's hooks in `/hooks`.
 
@@ -72,8 +75,9 @@ you the line to add once to your bash, zsh, fish or PowerShell profile.
 
 ## Updating
 
-`nilo update` tells you whether there is a new version and `nilo update --apply` installs it. Then run
-`nilo upgrade --apply` in each project: `init` does not replace that migration. More in the
+In your terminal, `nilo update` does it all in one go: it installs the new version, brings your projects up to date with a
+backup and checks them, asking before each thing (`--yes` skips the questions). A project with agents working is left for
+later. For a single project there is `nilo upgrade --apply`; `init` does not replace that migration. More in the
 [installation and update guide](https://unpkg.com/nilo-cli@latest/docs/private-organization-updates.md) (Spanish).
 
 ## If you have more than one account
@@ -102,7 +106,7 @@ gone.
 
 - **Node.js 20.19.0 or later** and npm.
 - A supported agent CLI (Claude Code or Codex) and its account.
-- Git and GitHub CLI, depending on the project: `nilo init` tells you what is missing and installs nothing on its own.
+- Git and GitHub CLI, depending on the project: `nilo setup` and `nilo init` tell you what is missing.
 
 ## Good to know
 

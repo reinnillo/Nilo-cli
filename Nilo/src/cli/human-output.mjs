@@ -89,7 +89,7 @@ const blockerLine = (blocker) => ({ status: "warn", text: sentence(blocker), com
 const nextStep = (step) => (step ? [{ title: "Lo siguiente" }, step.do, step.why ? { text: step.why, color: "dim" } : null, step.command ? { next: step.command } : null] : []);
 
 /** Los titulares de unas notas de versión en Markdown: la negrita que abre cada punto. */
-const headlines = (notes) => [...String(notes).matchAll(/^- \*\*(.+?)\*\*/gm)].map((match) => match[1].replace(/[.:]$/, ""));
+export const headlines = (notes) => [...String(notes).matchAll(/^- \*\*(.+?)\*\*/gm)].map((match) => match[1].replace(/[.:]$/, ""));
 
 /** Lo gastado de una ventana del cupo y cuándo vuelve; sin lectura, se dice. */
 function spent(limits, minutes) {

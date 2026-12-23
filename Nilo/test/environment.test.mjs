@@ -40,14 +40,15 @@ test("sin git en un proyecto con --scm none, que falte git no es una carencia", 
   assert.deepEqual(report.missing.map((entry) => entry.tool), ["gh"]);
 });
 
-test("init informa el entorno al terminar, y setup responde que se fundió en init", async (t) => {
+test("init informa el entorno al terminar, y setup:plan y setup:apply responden que se fundieron en init", async (t) => {
   const project = await mkdtemp(join(tmpdir(), "nilo-entorno-"));
   t.after(() => rm(project, { recursive: true, force: true }));
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
   const init = spawnSync(process.execPath, [cli, "init", "--project", project, "--scm", "none"], { encoding: "utf8" });
   assert.equal(init.status, 0, init.stderr);
   assert.match(init.stdout, /^ENTORNO: (?:completo|falta \d+)$/m);
-  for (const command of ["setup", "setup:plan", "setup:apply"]) {
+  // `setup` volvió en 1.7.3 con otro trabajo: el recorrido guiado en la terminal.
+  for (const command of ["setup:plan", "setup:apply"]) {
     const result = spawnSync(process.execPath, [cli, command], { encoding: "utf8" });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, new RegExp(`${command} se retiró en 13\.0\.0: nilo init .*no instala herramientas`));

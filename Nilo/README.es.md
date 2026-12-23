@@ -21,10 +21,13 @@ una página, sin perseguir conversaciones ni archivos.
 **Con npm, en Windows, macOS o Linux:**
 
 ```sh
-npm install -g nilo-cli
-nilo init --project ./mi-proyecto --name MiProyecto --dry-run   # mira qué va a cambiar
-nilo init --project ./mi-proyecto --name MiProyecto
+cd mi-proyecto
+npx nilo-cli
 ```
+
+Mira qué tienes, te enseña lo que va a hacer y, cuando dices que sí, lo instala, conecta tus cuentas si tienes varias y
+te da la línea para empezar. Con Nilo ya instalado es `nilo setup`; para un script, `npm install -g nilo-cli` y
+`nilo init`, que no pregunta nada (`--dry-run` enseña qué cambiaría).
 
 Después abre Claude Code o Codex en la carpeta y habla con él. En Codex, aprueba los hooks de Nilo en `/hooks`.
 
@@ -71,8 +74,9 @@ Para completar con el tabulador las órdenes, sus opciones y los nombres de tus 
 
 ## Ya usas Nilo
 
-`nilo update` te dice si hay una versión nueva y `nilo update --apply` la instala. Después, en cada proyecto,
-`nilo upgrade --apply` lo pone al día: `init` no sustituye esa migración. Más detalle en la
+En tu terminal, `nilo update` lo hace todo de una vez: instala la versión nueva, pone al día tus proyectos con copia de
+seguridad y los comprueba, preguntando antes de cada cosa (`--yes` se salta las preguntas). Un proyecto con agentes
+trabajando se deja para después. Para un solo proyecto está `nilo upgrade --apply`; `init` no sustituye esa migración. Más detalle en la
 [guía de instalación y actualización](https://unpkg.com/nilo-cli@latest/docs/private-organization-updates.md).
 
 ## Si tienes más de una cuenta
@@ -101,7 +105,7 @@ has gastado el 80 % de tu cupo.
 
 - **Node.js 20.19.0 o posterior** y npm (el instalador de Windows te guía para conseguirlo).
 - Una CLI de agente compatible (Claude Code o Codex) y su cuenta.
-- Git y GitHub CLI, según el proyecto: `nilo init` te dice qué falta y no instala nada por su cuenta.
+- Git y GitHub CLI, según el proyecto: `nilo setup` y `nilo init` te dicen qué falta.
 
 ## Bueno saberlo
 

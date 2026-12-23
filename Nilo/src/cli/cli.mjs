@@ -28,7 +28,7 @@ const listOption = (value) => String(value ?? "").split(",").map((entry) => entr
  * de una instalación reciben la ruta tal cual. El resto, fuera de una, falla sin
  * escribir nada: hasta 12.1.0 dejaba un `.Nilo/runtime/` en la carpeta.
  */
-const INSTALLING = new Set(["init", "mount"]);
+const INSTALLING = new Set(["init", "mount", "setup"]);
 const INSTALLATION_OPTIONAL = new Set(["help", "completion", "guide", "doctor", "owner:show", "owner:set", "git:credential",
   "git:identity:guard", "upgrade:verify", "update", "autonomy:status", "wake:runs", "wake", "wake:probe-beat",
   "hub:init", "hub:join", "hub:sync", "hub:show", "hub:report",
@@ -80,7 +80,7 @@ async function personFor(command, options) {
 function dialog() {
   if (!output.human || !process.stdin.isTTY) return null;
   const ui = terminal(process.stdout);
-  return { say: (blocks) => console.log(render(blocks, ui)), ask };
+  return { say: (blocks) => console.log(render(blocks, ui)), print: (text) => console.log(text), ask, terminal: ui };
 }
 
 /** Imprime la salida del comando y devuelve el texto impreso (lo que mide `next`). */
@@ -166,8 +166,10 @@ export async function runCli(args) {
 
   // `nilo` a solas, delante de una persona, enseña su proyecto o cómo empezar (TR4, 1.7.3); sin ella, la ayuda corta.
   if (!args.length && humanReads(process.stdout)) {
-    const { OUTSIDE, homeBlocks, readTop } = await import("#cli/top");
     const root = await containingProject(".");
+    // `npx nilo-cli` en una carpeta sin Nilo es alguien que empieza: se le guía (TR6, 1.7.3).
+    if (!root && process.stdin.isTTY && (await import("#runtime/self-update")).installLocation().kind === "npx") return runCli(["setup"]);
+    const { OUTSIDE, homeBlocks, readTop } = await import("#cli/top");
     console.log(render(root ? homeBlocks(await readTop(root)) : OUTSIDE, terminal(process.stdout)));
     return;
   }
@@ -205,6 +207,15 @@ export async function runCli(args) {
         if (accepted.includes(flag) && options[key] === undefined && known[key]) options[key] = known[key];
       }
     }
+  }
+
+  if (command === "setup") {
+    const ui = dialog();
+    if (!ui) throw new Error("SETUP-NEEDS-TERMINAL: nilo setup pregunta a una persona en su terminal; desde un programa o un agente, nilo init instala sin preguntar");
+    const { guidedSetup } = await import("#cli/setup");
+    const result = await guidedSetup({ project: options.project, ui });
+    if (result.ok === false) process.exitCode = 1;
+    return;
   }
 
   if (command === "init" || command === "mount") {
@@ -1355,6 +1366,15 @@ export async function runCli(args) {
     return;
   }
   if (command === "update") {
+    // Delante de una persona, todo seguido: la versión y sus proyectos (TR6, 1.7.3). Sin ella, lo de siempre.
+    const ui = dialog();
+    if (options.yes || (ui && !options.check && !options.save)) {
+      const { guidedUpdate } = await import("#cli/setup");
+      const result = await guidedUpdate({ ui, yes: options.yes === true, apply: options.apply === true, project: options.project });
+      if (!ui) printJson(result);
+      if (result.failed) process.exitCode = 1;
+      return;
+    }
     const { runUpdate } = await import("#runtime/self-update");
     printJson(await runUpdate({ apply: options.apply, save: options.save, project: options.project }));
     return;
