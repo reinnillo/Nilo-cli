@@ -425,6 +425,10 @@ Uso:
     agentes, auditorias, Human-Gate, exploracion, despliegue y memoria. No escribe nada.
   nilo view --export FILE [--project PATH]
     La vista en un solo HTML que se abre sin servidor, con el estado de ahora dentro, para compartirla sin el repo.
+  nilo top [--project PATH]
+    El proyecto en vivo dentro de la terminal: las preguntas que te esperan, que se contestan ahi mismo, que agentes
+    trabajan y cuanto llevan, lo gastado de cada cuenta y lo siguiente. Se sale con q. Solo para una persona delante
+    de su terminal; nilo, sin nada mas, da el resumen en unas lineas.
   nilo status [--project PATH]
     La version instalada, si el proyecto es valido, sus units y sus claims. Lo que toca hacer lo dice nilo next.
   nilo context [--project PATH]

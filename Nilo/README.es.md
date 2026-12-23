@@ -62,6 +62,10 @@ nilo view
 
 Para cerrarla, `nilo view --stop`.
 
+Si vives en la terminal, `nilo top` te lo enseña en vivo ahí mismo, también por SSH: quién trabaja y cuánto lleva, cuánto
+has gastado del límite de cada cuenta y las preguntas que te esperan, que puedes contestar sin salir. `nilo` a solas da un
+resumen del proyecto, y `nilo help`, las órdenes que vas a usar; `nilo help ORDEN` explica una.
+
 ## Ya usas Nilo
 
 `nilo update` te dice si hay una versión nueva y `nilo update --apply` la instala. Después, en cada proyecto,

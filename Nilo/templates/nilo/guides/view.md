@@ -7,6 +7,9 @@ flujo está, qué pasó y qué espera de él, sin leer ficheros. Tú sigues trab
   quiere verla, ejecuta `nilo view`: la deja sirviendo en su propio proceso, imprime la URL y termina. El
   propietario puede lanzarla igual desde su terminal. Un segundo `nilo view` reutiliza la que hay; `nilo view --stop`
   la cierra y `--foreground` la sirve en la terminal hasta Ctrl+C.
+- `nilo top` es lo mismo dentro de su terminal, para quien no quiere abrir el navegador o está por SSH: quién trabaja, sus
+  cupos, lo siguiente y las preguntas del Human-Gate, que contesta ahí. Es sólo para el propietario: a ti te lo niega
+  (`TOP-NEEDS-TERMINAL`). Ofrécesela; no la ejecutes.
 - `--no-open` no abre el navegador (un servidor sin escritorio) y `--port N` fija el puerto. Sólo escucha en
   127.0.0.1 y sólo sirve lecturas: la página no cambia nada del proyecto.
 - Las secciones: «Ahora» (el paso actual, el siguiente y lo que bloquea), «Trabajo» (el árbol con su avance y el

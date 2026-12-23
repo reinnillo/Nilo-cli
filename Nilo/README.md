@@ -63,6 +63,10 @@ nilo view
 
 Close it with `nilo view --stop`.
 
+If you live in the terminal, `nilo top` shows it live there, also over SSH: who is working and for how long, how much of
+each account's limit is used, and the questions waiting for you, which you can answer right there. `nilo` alone gives a
+summary of the project, and `nilo help`, the commands you will use; `nilo help COMMAND` explains one.
+
 ## Updating
 
 `nilo update` tells you whether there is a new version and `nilo update --apply` installs it. Then run

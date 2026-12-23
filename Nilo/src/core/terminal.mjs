@@ -65,8 +65,8 @@ const AGENT_MARKS = Object.freeze(["NILO_AGENT", "NILO_PROVIDER", "NILO_EXTERNAL
 /** ¿Lee una persona? Sólo con una terminal en la salida y sin ninguna marca de agente. */
 export const humanReads = (stream, env = process.env) => Boolean(stream?.isTTY) && !AGENT_MARKS.some((mark) => env[mark]);
 
-const UNICODE = Object.freeze({ ok: "✓", warn: "!", fail: "✗", info: "·", next: "→", bullet: "•", clip: "…", rule: "─" });
-const ASCII = Object.freeze({ ok: "+", warn: "!", fail: "x", info: "-", next: ">", bullet: "*", clip: "...", rule: "-" });
+const UNICODE = Object.freeze({ ok: "✓", warn: "!", fail: "✗", info: "·", next: "→", bullet: "•", clip: "…", rule: "─", select: "›", updown: "↑↓", full: "█", empty: "░" });
+const ASCII = Object.freeze({ ok: "+", warn: "!", fail: "x", info: "-", next: ">", bullet: "*", clip: "...", rule: "-", select: ">", updown: "Flechas", full: "#", empty: "." });
 
 /** ¿Dibuja la consola los símbolos? Las de Windows anteriores a Windows Terminal y la consola de Linux, no todas. */
 function drawsSymbols(env, platform) {

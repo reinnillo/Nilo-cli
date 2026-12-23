@@ -15,6 +15,7 @@ import { acceptedFlags, usageEntries, help } from "#cli/usage";
 /** Los que usa una persona, con lo que hacen en una línea: son la ayuda corta. */
 const DAILY = Object.freeze({
   next: "Qué toca ahora en este proyecto",
+  top: "Verlo en vivo en la terminal, y contestar lo que te espera",
   view: "Verlo todo en el navegador: trabajo, agentes y consumo",
   report: "Qué ha pasado desde la última vez que escribiste",
   "human-gate:list": "Las preguntas que esperan tu respuesta",

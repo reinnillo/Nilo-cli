@@ -201,9 +201,24 @@ function agents(delegations, registry, external = []) {
 }
 
 /** Las preguntas pendientes con sus opciones y la fecha en que se abrieron, por initiative, con el comando que responde cada opción. */
-async function gate(root) {
+async function pendingGate(root) {
   const listed = await listHumanGates({ project: root });
   const initiatives = [];
+  for (const entry of listed.initiatives) {
+    const stored = new Map(((await readHumanGate(root, entry.initiative_id))?.questions ?? []).map((question) => [question.id, question]));
+    initiatives.push({ initiative_id: entry.initiative_id, project_gate: entry.initiative_id === PROJECT_GATE, answer: entry.answer, source: shown(root, humanGatePath(root, entry.initiative_id)), questions: entry.questions.map((question) => {
+      const full = stored.get(question.id) ?? {};
+      return { ...question, answer: answerCommand(entry.initiative_id, question.id),
+        options: (full.options ?? []).map((option) => ({ label: option.label, description: option.description ?? null,
+          answer: answerCommand(entry.initiative_id, question.id, option.label) })),
+        recommended: full.recommended ?? null, multi_select: full.multi_select === true, opened_at: full.opened_at ?? null };
+    }) });
+  }
+  return { pending: listed.pending, initiatives };
+}
+
+/** Las pendientes y, de todo el proyecto, las que ya se contestaron. */
+async function gate(root) {
   // Las ya respondidas (T2, 22.3.0): la máquina del tiempo las pinta como estaban antes de responderse.
   const answered = [];
   for (const id of [PROJECT_GATE, ...(await initiativeTrees(root)).trees.map((tree) => tree.id)]) {
@@ -216,17 +231,7 @@ async function gate(root) {
         answered_at: question.answer.answered_at });
     }
   }
-  for (const entry of listed.initiatives) {
-    const stored = new Map(((await readHumanGate(root, entry.initiative_id))?.questions ?? []).map((question) => [question.id, question]));
-    initiatives.push({ initiative_id: entry.initiative_id, project_gate: entry.initiative_id === PROJECT_GATE, answer: entry.answer, source: shown(root, humanGatePath(root, entry.initiative_id)), questions: entry.questions.map((question) => {
-      const full = stored.get(question.id) ?? {};
-      return { ...question, answer: answerCommand(entry.initiative_id, question.id),
-        options: (full.options ?? []).map((option) => ({ label: option.label, description: option.description ?? null,
-          answer: answerCommand(entry.initiative_id, question.id, option.label) })),
-        recommended: full.recommended ?? null, multi_select: full.multi_select === true, opened_at: full.opened_at ?? null };
-    }) });
-  }
-  return { pending: listed.pending, initiatives, answered };
+  return { ...await pendingGate(root), answered };
 }
 
 async function exploration(root) {
@@ -237,6 +242,42 @@ async function exploration(root) {
     source: `${FINDINGS_DIRECTORY}/${finding.id}.json` }));
   const bySeverity = Object.fromEntries(FINDING_SEVERITIES.map((severity) => [severity, shown.filter((finding) => finding.severity === severity).length]));
   return { state, runs, findings: shown, by_severity: bySeverity, report: state.report.exists ? REPORT_FILE : null };
+}
+
+/** Quién trabaja ahora: las delegaciones lanzadas que no han terminado, los runs vivos sin delegación y los subagentes que Nilo no delegó. */
+function workers(delegations, registry, runs) {
+  const open = delegations.filter((delegation) => delegation.status === "DISPATCHED" && !delegation.agent_ended_at);
+  const live = runs.filter((run) => run.status === "RUNNING");
+  const runOf = new Map(live.map((run) => [run.run_id, run]));
+  const known = new Set(open.flatMap((delegation) => [delegation.runtime_agent_id, delegation.external_run]));
+  return [...open.map((delegation) => ({ role: delegation.to_role, target: delegation.work_item_id ?? delegation.block ?? delegation.planning_context ?? null, objective: delegation.objective ?? null,
+    provider: runOf.get(delegation.external_run)?.provider ?? null, model: delegation.model ?? null, since: delegation.dispatched_at ?? null, stale: false })),
+  ...live.filter((run) => !known.has(run.run_id)).map((run) => ({ role: run.role_run?.role ?? null, target: run.work_item_id ?? run.initiative_id ?? null, objective: null, provider: run.provider,
+    model: run.model ?? null, since: run.started_at ?? null, stale: false })),
+  ...registry.agents.filter((agent) => !known.has(agent.agent_id)).map((agent) => ({ role: agent.role ?? null, target: null, objective: null, provider: null, model: null,
+    since: agent.started_at ?? null, stale: agent.stale === true }))].sort((left, right) => String(left.since).localeCompare(String(right.since)));
+}
+
+/**
+ * Lo que se mira de un vistazo (TR4, 1.7.3): `nilo top` y `nilo` a solas. Los
+ * mismos lectores que `projectView` y sólo los de estas secciones, en dos partes
+ * porque no cuestan lo mismo: quién trabaja y qué te espera se lee en décimas;
+ * el avance y lo siguiente miran el plan entero, que en un proyecto grande son segundos.
+ */
+export async function liveNow(project = ".") {
+  const root = await resolveProject(project);
+  const [name, delegations, registry, runs, gateView] = await Promise.all([projectName(root), listDelegations(root, { includeArchived: false }), allLiveSubagents(root),
+    listExternalRuns(root, {}, { includeArchived: false }), pendingGate(root)]);
+  return { project: name, root, agents: workers(delegations, registry, runs), gate: gateView };
+}
+
+export async function livePlan(project = ".") {
+  const root = await resolveProject(project);
+  const [next, { trees, items }] = await Promise.all([nextAction({ project: root }), initiativeTrees(root)]);
+  const units = trees.flatMap((tree) => (tree.phases ?? []).flatMap((phase) => (phase.blocks ?? []).flatMap((block) => (block.units ?? [])
+    .map((node) => ({ status: items.get(node.work_item_id)?.status ?? node.status })))));
+  return { progress: progressOf(units), next: next.next ?? null,
+    blockers: (next.blockers ?? []).map((blocker) => blocker.message ?? blocker.detail ?? blocker.why ?? blocker.reason ?? blocker.code) };
 }
 
 /** El modelo entero. Cada lector es el del comando que muestra ese dato; nada se escribe: de next, sólo la decisión (V1, 22.4.1). */

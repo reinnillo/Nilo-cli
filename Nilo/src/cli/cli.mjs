@@ -164,6 +164,13 @@ export async function runCli(args) {
     return;
   }
 
+  // `nilo` a solas, delante de una persona, enseña su proyecto o cómo empezar (TR4, 1.7.3); sin ella, la ayuda corta.
+  if (!args.length && humanReads(process.stdout)) {
+    const { OUTSIDE, homeBlocks, readTop } = await import("#cli/top");
+    const root = await containingProject(".");
+    console.log(render(root ? homeBlocks(await readTop(root)) : OUTSIDE, terminal(process.stdout)));
+    return;
+  }
   const { command, options } = parseArgs(args);
   if (options.help || command === "help") {
     // `nilo help next`, `nilo next --help` y, sin comando, la corta (TR2, 1.7.3).
@@ -376,6 +383,13 @@ export async function runCli(args) {
     if (options.stop) { printJson(await stopView(root)); return; }
     if (options.foreground) { await foregroundView(root, { port, open, report: printJson }); return; }
     printJson(await launchView(root, { port, open }));
+    return;
+  }
+  if (command === "top") {
+    // Lo usa el propietario delante de su terminal: contestar es decisión suya, no de un run ni de una sesión sin él (TR4, 1.7.3).
+    if (!humanReads(process.stdout) || !process.stdin.isTTY) throw new Error("TOP-NEEDS-TERMINAL: nilo top es una pantalla para una persona delante de su terminal; para leer lo mismo desde un programa, nilo view --json");
+    const { runTop } = await import("#cli/top");
+    await runTop(await resolveProject(options.project ?? "."), { ui: terminal(process.stdout) });
     return;
   }
   if (command === "autonomy:offer") {
