@@ -1,5 +1,36 @@
 # Notas de release
 
+## 1.7.0
+
+Nilo deja de esperar: cada entrega avanza en cuanto está lista, lanzar un trabajo es una sola orden y un cambio pequeño
+ya no paga el plan entero.
+
+- **Cada entrega se juzga al llegar.** Lo que termina un developer se comprueba, se commitea y se cierra en ese momento,
+  aunque el resto de su bloque siga trabajando. Una entrega que usa lo de otra espera a que ésa se cierre. Con la última
+  corre la comprobación conjunta del bloque: la aceptación de todas y las validaciones del proyecto.
+- **El auditor sólo mira lo de riesgo alto.** Una unit de riesgo alto ya no arrastra al auditor a las demás de su bloque.
+- **Nilo lanza al auditor.** En cuanto llega una entrega de riesgo alto arranca su auditor como proceso de su CLI, sin
+  esperar a la sesión principal, con los topes, la pausa y el presupuesto de siempre. Si no puede, `next` lo propone
+  y dice por qué. El auditor arranca también con la sesión ocupada o cerrada, y consume de la cuenta de esa CLI.
+- **Lanzar una unit es una orden.** `nilo delegation:add` abre su ciclo de código. En Claude Code el arranque del agente
+  se anota solo, y el veredicto, el diagnóstico o el fin del ciclo cierran su delegación. En Codex,
+  `nilo delegation:started` sigue haciendo falta.
+- **Un pedido pequeño es una orden.** `nilo work:quick --goal TEXTO --file FICHERO --test COMANDO` crea la unit de un
+  cambio de hasta 3 ficheros sin riesgo alto y devuelve la llamada que la lanza, con el mismo juicio que cualquier otra.
+  Lo que no es pequeño se rechaza con el motivo y se planifica como siempre.
+- **`next` ofrece lo que puede ir a la vez.** Cuando la initiative de la sesión no tiene nada más que lanzar,
+  `parallel` trae las units listas de las otras que puede trabajar y que no comparten ficheros ni aceptación con lo que
+  está en marcha. Los topes no cambian.
+
+Cambian contratos que un proyecto puede notar: `nilo code:block:accept` y `nilo code:block:audit` juzgan las entregas
+listas y no el bloque entero, así que un bloque puede tener units cerradas y abiertas a la vez; en
+`nilo code:block:show`, `closer` está en cada unit, `run` pasa a `runs` y `judgeable` dice qué se puede juzgar ya; y
+`launch.units` ya no trae `prepare`. Ningún comando se quita: `code:run:start`, `delegation:started` y
+`delegation:complete` siguen valiendo a mano.
+
+Ejecuta `nilo upgrade --apply` en cada proyecto después de actualizar el CLI. Esta versión no trae instalador nuevo: si
+empiezas de cero en Windows, usa el de 1.3.0 y después `nilo update --apply`.
+
 ## 1.6.1
 
 Nilo juzga un bloque en cuanto está listo, usa siempre los modelos vigentes y aprende de los fallos que se repiten.
