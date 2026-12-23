@@ -17,7 +17,8 @@
     "templates/nilo",
     "templates/root",
     "templates/prompts",
-    "README.md"
+    "README.md",
+    "README.es.md"
   ],
   "scripts": {
     "desktop": "electron desktop/main.mjs",

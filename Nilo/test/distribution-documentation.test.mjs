@@ -31,7 +31,8 @@ test("la documentación separa instalación, setup interactivo y montaje del pro
     assert.match(source, /npm install/);
   }
   assert.match(readme, /npm install/);
-  assert.match(readme, /`init` no sustituye esa migración/);
+  assert.match(readme, /`init` does not replace that migration/);
+  assert.match(await read("README.es.md"), /`init` no sustituye esa migración/);
   assert.match(architecture, /No es un wizard ni una migración/);
 });
 
@@ -55,18 +56,34 @@ test("el paquete no conserva el catálogo obsoleto .Nilo/upgrades", async () => 
   for (const source of [workItems, cli, upgrades]) assert.doesNotMatch(source, /\.Nilo\/upgrades/);
 });
 
-test("la portada permite instalar y comenzar antes de los detalles históricos", async () => {
-  const readme = await read("README.md");
-  assert.ok(readme.indexOf("npm install -g nilo-cli") > 0);
-  assert.ok(readme.indexOf("npm install -g nilo-cli") < 2000);
-  assert.match(readme, /nilo init[^\n]*--dry-run/);
-  assert.doesNotMatch(readme, /La calidad la garantizan/);
-  assert.ok(readme.length < 12000);
+// PD1 (1.7.2): npm sólo enseña README.md, en inglés; el español viaja al lado y dicen lo mismo.
+const PORTADAS = ["README.md", "README.es.md"];
+
+test("cada portada permite instalar y comenzar antes de los detalles históricos", async () => {
+  for (const file of PORTADAS) {
+    const readme = await read(file);
+    assert.ok(readme.indexOf("npm install -g nilo-cli") > 0, file);
+    assert.ok(readme.indexOf("npm install -g nilo-cli") < 2000, file);
+    assert.match(readme, /nilo init[^\n]*--dry-run/, file);
+    assert.doesNotMatch(readme, /La calidad la garantizan/, file);
+    assert.ok(readme.length < 12000, file);
+    assert.ok(packageJson.files.includes(file), `${file} viaja en el paquete`);
+    for (const other of PORTADAS.filter((name) => name !== file)) assert.ok(readme.includes(`/Nilo/${other})`), `${file} enlaza a ${other}`);
+  }
+});
+
+test("la portada en inglés avisa de que el programa habla español, y las dos enseñan los mismos comandos", async () => {
+  const [english, spanish] = await Promise.all(PORTADAS.map(read));
+  assert.match(english, /Nilo itself still speaks Spanish/);
+  const commands = (text) => [...new Set(text.match(/\bnilo (?:init|view|update|upgrade|agents:doctor)(?: --(?:apply|stop))?/g))].sort();
+  assert.deepEqual(commands(english), commands(spanish));
 });
 
 test("la portada identifica las bibliotecas de terceros que viajan dentro del paquete", async () => {
-  const [readme, manifest] = await Promise.all([read("README.md"), read("assets/view/vendor/manifest.json")]);
-  const libraries = new Set(JSON.parse(manifest).libraries.map((entry) => entry.name.split("/")[0]));
-  for (const library of libraries) assert.match(readme.toLowerCase(), new RegExp(library.toLowerCase()));
-  assert.match(readme, /assets\/view\/vendor\/LICENSES\.md/);
+  const libraries = new Set(JSON.parse(await read("assets/view/vendor/manifest.json")).libraries.map((entry) => entry.name.split("/")[0]));
+  for (const file of PORTADAS) {
+    const readme = await read(file);
+    for (const library of libraries) assert.match(readme.toLowerCase(), new RegExp(library.toLowerCase()), file);
+    assert.match(readme, /assets\/view\/vendor\/LICENSES\.md/, file);
+  }
 });

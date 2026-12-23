@@ -30,9 +30,11 @@ test("el paquete mayor sólo distribuye nilo-cli y el bin nilo", async () => {
 test("la imagen de Nilo es el ajolote elegido y está distribuida", async () => {
   const png = await readFile(join(root, "assets", "nilo-ajolote.png"));
   assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
-  const banner = await readFile(join(root, "assets", "nilo-portada.png"));
-  assert.deepEqual([...banner.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
-  assert.match(await readFile(join(root, "README.md"), "utf8"), /assets\/nilo-portada\.png/);
+  for (const [readme, image] of [["README.md", "nilo-portada-en.png"], ["README.es.md", "nilo-portada.png"]]) {
+    const banner = await readFile(join(root, "assets", image));
+    assert.deepEqual([...banner.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    assert.ok((await readFile(join(root, readme), "utf8")).includes(`assets/${image})`), readme);
+  }
 });
 
 test("las superficies activas no conservan la identidad heredada", async () => {
