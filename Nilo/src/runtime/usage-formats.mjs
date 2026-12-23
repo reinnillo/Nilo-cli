@@ -132,3 +132,29 @@ export function codexRolloutUsage(text) {
   }
   return total ? { tokens: codexTokens(total), model, turns: turns || null } : null;
 }
+
+/**
+ * El cupo que Codex anota en su registro de sesión (MC1, 1.7.3; contrastado con
+ * 0.178.0): cada `token_count` lleva en `rate_limits` sus ventanas (la de 5
+ * horas y la semanal) con lo usado y el instante exacto en que vuelven. Gana la
+ * última que trae alguna: al agotarse, Codex añade detrás la de otro límite con
+ * las dos a null. Devuelve null si el registro no trae ninguna.
+ */
+export function codexRateLimits(text) {
+  let last = null;
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    if (!line.startsWith("{") || !line.includes('"rate_limits"')) continue;
+    const entry = parseJson(line);
+    const windows = [entry?.payload?.rate_limits?.primary, entry?.payload?.rate_limits?.secondary]
+      .filter((window) => window && Number.isFinite(window.used_percent) && Number.isFinite(window.resets_at))
+      .map((window) => ({ minutes: finite(window.window_minutes), used_percent: window.used_percent, resets_at: new Date(window.resets_at * 1000).toISOString() }));
+    if (windows.length) last = { windows, observed_at: entry.timestamp ?? null };
+  }
+  return last;
+}
+
+/** Hasta cuándo no hay cupo según sus ventanas: la agotada que vuelve más tarde, o null si ninguna lo está. */
+export function exhaustedUntil(limits, now = Date.now()) {
+  const spent = (limits?.windows ?? []).filter((window) => window.used_percent >= 100 && Date.parse(window.resets_at) > now).map((window) => Date.parse(window.resets_at));
+  return spent.length ? new Date(Math.max(...spent)).toISOString() : null;
+}

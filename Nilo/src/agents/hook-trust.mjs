@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { codexHome } from "#agents/codex-rollout";
 import { join, resolve, sep } from "node:path";
 import { codexProtectionSlots } from "#agents/hooks";
 
@@ -68,7 +68,7 @@ const comparable = (path, platform) => (platform === "win32" ? resolve(path).rep
  * una de las dos, con el remedio) o `unknown` (sin configuración que leer).
  */
 export async function codexHookTrust(root, { env = process.env, platform = process.platform, inspectProtection = codexProtectionSlots } = {}) {
-  const config = join(env?.CODEX_HOME || join(homedir(), ".codex"), "config.toml");
+  const config = join(codexHome(env), "config.toml");
   const text = await readFile(config, "utf8").catch(() => null);
   if (text === null) return { hooks: "unknown", config, why: `no hay configuración de Codex que leer en ${config}`, remedy: REMEDY };
   const tables = tomlTables(text);

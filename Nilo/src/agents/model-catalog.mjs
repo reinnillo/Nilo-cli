@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { codexHome } from "#agents/codex-rollout";
 import { join } from "node:path";
 import { scopedRead } from "#core/read-scope";
 
@@ -117,7 +117,7 @@ function catalogEntry(entry) {
  */
 export async function readModelCatalog(provider, { env = process.env } = {}) {
   if (provider !== "codex") return null;
-  const path = join(env.CODEX_HOME || join(homedir(), ".codex"), "models_cache.json");
+  const path = join(codexHome(env), "models_cache.json");
   return scopedRead(`model-catalog:${path}`, async () => {
     let models;
     try { models = JSON.parse(await readFile(path, "utf8"))?.models; } catch { return null; }

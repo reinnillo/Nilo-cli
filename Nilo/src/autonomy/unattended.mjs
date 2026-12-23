@@ -4,11 +4,11 @@ import { join } from "node:path";
 import { gitResult } from "#core/git";
 import { resolveProject } from "#core/paths";
 import { scmProviderName } from "#core/scm";
-import { EXTERNAL_AGENTS, detachNilo, profileLaunch, runCli, runnerOf, superviseProcess } from "#agents/external-agents";
+import { EXTERNAL_AGENTS, detachNilo, profileLaunch, runCli, runEnding, runnerOf, superviseProcess } from "#agents/external-agents";
 import { projectRoleProfile } from "#agents/model-profile";
 import { HEARTBEAT_MS } from "#agents/external-runs";
 import { shellRules } from "#agents/shell-tools";
-import { classifyEnding, parseStructured } from "#agents/external-failures";
+import { parseStructured } from "#agents/external-failures";
 import { recordProviderEnding } from "#agents/external-providers";
 import { releaseLease, transferLeases, takeLease } from "#agents/relay-state";
 import { REMOTE_SHELL_DENY, UNATTENDED_ENV, accountEnvironmentPath, assertAttended, parseAccount, readEnvironmentFile } from "#autonomy/machine";
@@ -207,7 +207,7 @@ export async function superviseUnattended({ project = ".", sessionId, env = proc
   const [command, ...args] = session.command;
   const childEnv = { ...env, ...await accountEnvironment(session.account, env), [UNATTENDED_ENV]: sessionId };
   const result = await runCli(command, args, { cwd: root, env: childEnv, input: session.prompt, timeoutMs: session.timeout_ms, onSpawn: (child) => supervisor.attach(child) });
-  return closeUnattended(root, await supervisor.stop(), result);
+  return closeUnattended(root, await supervisor.stop(), result, { env: childEnv });
 }
 
 /**
@@ -215,14 +215,14 @@ export async function superviseUnattended({ project = ".", sessionId, env = proc
  * despertar que la lanzó lee de ahí su final (U5, 22.4.1). Una interrumpida por
  * el supervisor conserva su causa (`autonomy`, `owner`, una señal).
  */
-export async function closeUnattended(root, session, result) {
+export async function closeUnattended(root, session, result, { env = process.env } = {}) {
   const directory = unattendedSessionDirectory(root, session.session_id);
   await writeFile(join(directory, "stdout.log"), result.stdout ?? "", "utf8");
   await writeFile(join(directory, "stderr.log"), result.stderr ?? "", "utf8");
   const agent = EXTERNAL_AGENTS[session.provider];
   const structured = parseStructured(agent.output?.format ?? null, result.stdout ?? "");
   const ending = session.status === "INTERRUPTED" ? { status: "INTERRUPTED" }
-    : classifyEnding({ access: "read", result, structured, patterns: agent.endings?.patterns });
+    : await runEnding(agent, { access: "read", result, structured, env });
   const finished = { ...session, status: ending.status, exit_code: result.code, error: result.error ?? null, finished_at: session.finished_at ?? new Date().toISOString(),
     ...(ending.message ? { ending_message: ending.message } : {}), ...(ending.resets_at !== undefined ? { resets_at: ending.resets_at } : {}),
     ...(structured?.last_message ? { last_message: structured.last_message.slice(0, 4_000) } : {}) };

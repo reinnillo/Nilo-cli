@@ -72,28 +72,37 @@ function patternClass(patterns, text) {
   return null;
 }
 
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+/** «resets Dec 23, 3pm (UTC)», «try again at Dec 5th, 2026 3:36 PM», «resets 11:40am (UTC)»: fecha opcional, hora y zona opcional. */
+const RESET_CLOCK = new RegExp(String.raw`\b(?:resets?|try again)\s+(?:(?:at|on)\s+)?`
+  + String.raw`(?:(?<month>${MONTHS.join("|")})[a-z]*\.?\s+(?<day>\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(?<year>\d{4})\b)?(?:\s*,|\s+at)?\s+)?`
+  + String.raw`(?<hour>\d{1,2})(?::(?<minute>\d{2}))?\s*(?<meridiem>am|pm)?\b(?:\s*\((?<zone>[A-Za-z_]+(?:\/[A-Za-z_+-]+)*)\))?`, "i");
+
 /**
  * Cuándo vuelve el cupo, si el mensaje lo dice de una forma que no es ambigua:
- * un instante Unix tras `|` (Claude), «in N days/hours/minutes» (Codex) o una
- * hora de reloj con su zona entre paréntesis («resets 11:40am (UTC)», «resets
- * 3pm (Europe/Madrid)», como la da Claude hoy): la próxima vez que esa hora
- * llega en esa zona (AU3, 1.3.0). Una hora sin zona, o con una abreviatura que
- * no es una zona IANA, UTC o GMT, depende de dónde esté el proveedor: no se
+ * un instante Unix tras `|` (Claude), «in N days/hours/minutes» o una hora de
+ * reloj, con su fecha si es otro día (AU3, 1.3.0; MC1, 1.7.3). La zona es la que
+ * el mensaje lleva entre paréntesis (Claude) o `zone`, la que el proveedor
+ * declara que usa cuando no la escribe (Codex: la de la máquina). Sin ninguna de
+ * las dos, o con una abreviatura que no es una zona IANA, UTC o GMT, no se
  * adivina, y la pausa cae a la de por defecto.
  */
-export function resetsAt(text, now = Date.now()) {
+export function resetsAt(text, now = Date.now(), { zone = null } = {}) {
   const value = String(text ?? "");
   const epoch = value.match(/\|(\d{10})\b/);
   if (epoch) return new Date(Number(epoch[1]) * 1000).toISOString();
-  const clock = value.match(/\bresets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*\(([A-Za-z_]+(?:\/[A-Za-z_+-]+)*)\)/i);
-  if (clock) return clockReset(clock, now);
+  const clock = value.match(RESET_CLOCK);
+  if (clock) return clockReset(clock.groups, zone, now);
   const relative = value.match(/\bin\s+((?:\d+\s*(?:days?|hours?|hrs?|minutes?|mins?)[\s,]*(?:and\s+)?)+)/i);
   if (!relative) return null;
-  const units = { d: 86_400_000, h: 3_600_000, m: 60_000 };
+  const units = { d: DAY_MS, h: 3_600_000, m: MINUTE_MS };
   let total = 0;
   for (const [, amount, unit] of relative[1].matchAll(/(\d+)\s*(d|h|m)/gi)) total += Number(amount) * units[unit.toLowerCase()];
   return total ? new Date(now + total).toISOString() : null;
 }
+
+const DAY_MS = 86_400_000;
+const MINUTE_MS = 60_000;
 
 /** Las partes de un instante en el reloj de `zone`. */
 function wallClock(instant, zone) {
@@ -113,29 +122,56 @@ function zonedInstant({ year, month, day, hour, minute }, zone) {
   return instant;
 }
 
-/** La próxima vez que llega la hora del mensaje en su zona, o null si la zona no se puede leer sin adivinar. */
-function clockReset([, hours, minutes = "0", meridiem, zoneName], now) {
-  const zone = /^(?:utc|gmt|z)$/i.test(zoneName) ? "UTC" : zoneName;
-  if (zone !== "UTC" && !zone.includes("/")) return null;
-  try { new Intl.DateTimeFormat("en-US", { timeZone: zone }); } catch { return null; }
+/** El nombre de zona que se puede leer sin adivinar, o null. */
+function readableZone(name) {
+  if (/^(?:utc|gmt|z)$/i.test(name ?? "")) return "UTC";
+  if (!name?.includes("/")) return null;
+  try { new Intl.DateTimeFormat("en-US", { timeZone: name }); return name; } catch { return null; }
+}
+
+/** La hora que nombra el mensaje, en 24 horas, o null si no es una hora. Un número suelto sólo lo es con su zona al lado. */
+function clockTime({ hour: hours, minute: minutes, meridiem, zone }) {
+  if (!minutes && !meridiem && !zone) return null;
   let hour = Number(hours);
-  const minute = Number(minutes);
+  const minute = Number(minutes ?? 0);
   if (meridiem) {
     if (hour < 1 || hour > 12) return null;
     hour = (hour % 12) + (meridiem.toLowerCase() === "pm" ? 12 : 0);
   }
-  if (hour > 23 || minute > 59) return null;
-  let instant = zonedInstant({ ...wallClock(now, zone), hour, minute }, zone);
-  if (instant <= now) instant = zonedInstant({ ...wallClock(now + 86_400_000, zone), hour, minute }, zone);
-  return new Date(instant).toISOString();
+  return hour > 23 || minute > 59 ? null : { hour, minute };
+}
+
+/**
+ * La próxima vez que llega el momento del mensaje en su zona, o null si no se
+ * puede leer sin adivinar. Sin fecha, es hoy o mañana; con fecha y sin año, el
+ * año que la deja más cerca de ahora, y si ya pasó no dice cuándo vuelve. El
+ * mensaje da el minuto y no el segundo: dentro de ese minuto aún no ha llegado.
+ */
+function clockReset(said, declaredZone, now) {
+  const zone = readableZone(said.zone ?? declaredZone);
+  const time = clockTime(said);
+  if (!zone || !time) return null;
+  const upcoming = (instant) => (instant + MINUTE_MS > now ? new Date(instant > now ? instant : instant + MINUTE_MS).toISOString() : null);
+  const today = wallClock(now, zone);
+  if (!said.month) {
+    return upcoming(zonedInstant({ ...today, ...time }, zone)) ?? upcoming(zonedInstant({ ...wallClock(now + DAY_MS, zone), ...time }, zone));
+  }
+  const month = MONTHS.indexOf(said.month.toLowerCase()) + 1;
+  const day = Number(said.day);
+  const instants = (said.year ? [Number(said.year)] : [today.year - 1, today.year, today.year + 1])
+    .filter((year) => day >= 1 && new Date(Date.UTC(year, month - 1, day)).getUTCDate() === day)
+    .map((year) => zonedInstant({ year, month, day, ...time }, zone));
+  if (!instants.length) return null;
+  return upcoming(instants.reduce((best, instant) => (Math.abs(instant - now) < Math.abs(best - now) ? instant : best)));
 }
 
 /**
  * La clase de un run terminado. `result` es lo que devolvió `runCli`,
  * `structured` lo que `parseStructured` sacó de su salida, `patterns` los del
- * catálogo para ese proveedor y `produced` lo que dejó en `out/`.
+ * catálogo para ese proveedor, `produced` lo que dejó en `out/` y `zone` la de
+ * las horas de sus mensajes cuando no la escribe.
  */
-export function classifyEnding({ access, result, structured = null, patterns = {}, produced = [], now = Date.now() }) {
+export function classifyEnding({ access, result, structured = null, patterns = {}, produced = [], zone = null, now = Date.now() }) {
   if (result.timedOut) return { status: "TIMED_OUT" };
   if (result.error) return { status: "UNAVAILABLE", message: result.error };
   const failed = result.code !== 0 || Boolean(structured?.error);
@@ -143,5 +179,5 @@ export function classifyEnding({ access, result, structured = null, patterns = {
   const message = structured?.error?.message ?? null;
   const text = message ?? String(result.stderr ?? "");
   const status = statusClass(structured?.error?.status ?? null) ?? patternClass(patterns, text) ?? "FAILED";
-  return { status, ...(message ? { message } : {}), ...(status === "EXHAUSTED" ? { resets_at: resetsAt(text, now) } : {}) };
+  return { status, ...(message ? { message } : {}), ...(status === "EXHAUSTED" ? { resets_at: resetsAt(text, now, { zone }) } : {}) };
 }

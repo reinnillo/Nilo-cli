@@ -17,7 +17,8 @@ import { classifyEnding, parseStructured } from "#agents/external-failures";
 import { describePause, liftAuthPause, roleConfinement, providerAccount, providerPause, recordProviderEnding, recordProviderPresence } from "#agents/external-providers";
 import { ensureExternalConsent, ensureUnconfinedConsent, externalConsentVerdict, readHumanGate, requireExternalConsent } from "#work/human-gate";
 import { getWorkItem } from "#work/work-items";
-import { outputUsage } from "#runtime/usage-formats";
+import { codexRateLimits, exhaustedUntil, outputUsage } from "#runtime/usage-formats";
+import { readCodexRollout } from "#agents/codex-rollout";
 import { withLock } from "#core/lock";
 import { admitDelegation } from "#agents/admission";
 import { recordUsage } from "#runtime/usage-ledger";
@@ -61,6 +62,9 @@ import { recordUsage } from "#runtime/usage-ledger";
  * - `auth` (K3, 21.3.0): cómo se ve que la sesión de la cuenta en esa CLI está
  *   iniciada (lo que levanta una pausa `AUTH`) y con qué comando la inicia el
  *   propietario. null si la CLI no lo dice sin interacción.
+ * - `limits` (MC1, 1.7.3): dónde deja la CLI su cupo (`log`) y de qué zona son las
+ *   horas de sus mensajes cuando no la escriben (`clock`). Sin él, sólo cuenta lo
+ *   que el mensaje dice sin ambigüedad.
  * - `endings`: los patrones de texto con que se reconoce un final cuando la
  *   salida estructurada no da su clase (`classifyEnding`), con la versión con que
  *   se contrastaron; `null` mientras no haya una muestra real.
@@ -131,6 +135,9 @@ export const EXTERNAL_AGENTS = Object.freeze({
     unconfined: Object.freeze({ sandbox: "danger-full-access", verified: "0.159.0" }),
     // Contrastado en 0.159.0: eventos JSONL (thread.started con thread_id, item.completed, turn.completed; error y turn.failed con su mensaje).
     output: Object.freeze({ format: "codex-jsonl", session: "reported", verified: "0.159.0" }),
+    // El cupo (MC1, 1.7.3): su registro de sesión trae las ventanas con su hora exacta, y las horas de sus mensajes van sin
+    // zona porque son las de la máquina. Contrastado el 2026-12-23 con sesiones agotadas en una máquina a UTC-5 y otra en UTC.
+    limits: Object.freeze({ log: "codex-rollout", clock: "local", verified: "0.178.0" }),
     // El modelo de un run que lanza Nilo (P2, 22.5.0): `-m` y `-c model_reasoning_effort=…`, contrastados con `codex exec --help` de 0.159.0.
     model: Object.freeze({ args: ({ model, effort }) => ["-m", model, ...(effort ? ["-c", `model_reasoning_effort=${effort}`] : [])], effort: "args", verified: "0.159.0" }),
     // El run de un rol (K2/K3, 22.8.0): la protección es la de todos los proveedores. El gate de escritura y la guarda de
@@ -936,7 +943,7 @@ export async function superviseExternalRun({ project = ".", runId, env = process
   const result = await runCli(command, args, { cwd: join(root, run.cwd), env: { ...env, [EXTERNAL_ENV]: runId, ...roleEnv },
     input: run.role_run ? run.task : externalPrompt({ provider: run.provider, initiative: run.initiative_id, root, access: run.access, output, task: run.task, unconfined: Boolean(run.unconfined) }),
     timeoutMs: run.timeout_minutes * 60_000, onSpawn: (child) => supervisor.attach(child) });
-  return closeExternalRun(root, await supervisor.stop(), result);
+  return closeExternalRun(root, await supervisor.stop(), result, { env });
 }
 
 /** El tope de tiempo de un run de rol: lo que una unit puede tardar sin que nadie la vigile. */
@@ -1043,6 +1050,19 @@ export async function externalRunStatus({ project = ".", run: runId, id, initiat
   }
 }
 
+/**
+ * Por qué terminó una CLI que lanzó Nilo, y hasta cuándo si agotó el cupo (MC1,
+ * 1.7.3): el dato que deja en su registro manda sobre la hora de su mensaje. Es
+ * la misma lectura para un run y para una sesión desatendida.
+ */
+export async function runEnding(agent, { access, result, structured, produced = [], env = process.env, now = Date.now() }) {
+  const zone = agent.limits?.clock === "local" ? Intl.DateTimeFormat().resolvedOptions().timeZone : null;
+  const ending = classifyEnding({ access, result, structured, patterns: agent.endings?.patterns, produced, zone, now });
+  if (ending.status !== "EXHAUSTED" || agent.limits?.log !== "codex-rollout" || !structured?.session_id) return ending;
+  const until = exhaustedUntil(codexRateLimits(await readCodexRollout(structured.session_id, env)), now);
+  return until ? { ...ending, resets_at: until } : ending;
+}
+
 /** Donde una CLI deja su último mensaje en un fichero (`-o`); null si lo da de otra forma. */
 const lastMessagePath = (root, run) => (externalAgent(run.provider).lastMessage === "file" ? join(externalRunDirectory(root, run.run_id), "last-message.md") : null);
 
@@ -1053,7 +1073,7 @@ const lastMessagePath = (root, run) => (externalAgent(run.provider).lastMessage 
  * en el registro y en su directorio: lo lee `externalRunReport`, en el proceso
  * que sea.
  */
-export async function closeExternalRun(root, run, result) {
+export async function closeExternalRun(root, run, result, { env = process.env } = {}) {
   const agent = externalAgent(run.provider);
   const runDirectory = externalRunDirectory(root, run.run_id);
   await writeFile(join(runDirectory, "stdout.log"), result.stdout, "utf8");
@@ -1064,7 +1084,7 @@ export async function closeExternalRun(root, run, result) {
   const fromFile = ownFile ? await readFile(ownFile, "utf8").catch(() => null) : null;
   const lastMessage = (fromFile ?? structured?.last_message ?? (agent.output ? "" : result.stdout)).trim();
   const produced = await producedFiles(root, run.out);
-  const ending = classifyEnding({ access: run.access, result, structured, patterns: agent.endings?.patterns, produced });
+  const ending = await runEnding(agent, { access: run.access, result, structured, produced, env });
   const completed = ending.status === "COMPLETED";
   // El mensaje entero queda en su fichero: last-message.md con -o, o el que Nilo escribe del resultado estructurado.
   const messageFile = ownFile ?? (structured ? join(runDirectory, "last-message.md") : null);
