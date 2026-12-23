@@ -111,6 +111,7 @@ test("delegation:add y code:run:show adelgazan en modo agente lo que la prueba e
   assert.ok(proyectada.delegation_id);
   // La llamada completa de la superficie declarada (C2, 21.0.0), el modelo y el esfuerzo; sin contrato que interpretar.
   const entera = JSON.parse(completa);
+  assert.ok(entera.code_run, "delegarla abrió su ciclo (VF3, 1.7.0)");
   const propia = (text) => text.replaceAll("dev-completo", "dev-compacto").replace(entera.delegation_id, proyectada.delegation_id);
   assert.equal(proyectada.status, "PREPARED", "preparada: aún no prueba que el host creó el agente");
   assert.deepEqual(proyectada.launch, { ...entera.launch, arguments: { ...entera.launch.arguments, prompt: propia(entera.launch.arguments.prompt) } });
@@ -129,7 +130,6 @@ test("delegation:add y code:run:show adelgazan en modo agente lo que la prueba e
     "--runtime-agent-id", "agente-host-1"], { NILO_AGENT: "1" }));
   assert.deepEqual([iniciada.status, iniciada.runtime_agent_id, iniciada.launch_prompt], ["DISPATCHED", "agente-host-1", undefined]);
   const claim =await claimWorkItem({ project: data.root, id: UNIT, owner: "dev-compacto", role: "developer", ttlSeconds: 900 });
-  await startCodeRun({ project: data.root, workItemId: UNIT });
   await writeFile(join(data.root, "src", "feature.mjs"), "export const feature = 1;\n", "utf8");
   await recordDeveloperRound({ project: data.root, id: UNIT, agentId: "dev-compacto", claimId: claim.claim_id,
     delegationId: proyectada.delegation_id, response: { summary: "Implementado el helper en src/feature.mjs",

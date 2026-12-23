@@ -441,7 +441,7 @@ y feedback protege los valores conocidos del perfil al publicar informes y comen
 
 21.0.0 hace verificable la integración con Codex y cambia el contrato de sesión y delegación. La capacidad de
 delegar empieza desconocida y se declara con `nilo session:capability`; `delegation:add` devuelve una delegación
-`PREPARED` con la llamada completa de su superficie y pasa a `DISPATCHED` con `delegation:started`. `AGENTS.md`
+`PREPARED` con la llamada completa de su superficie y pasa a `DISPATCHED` con `delegation:started` (desde 1.7.0, en Claude Code lo anota el hook de `Agent`). `AGENTS.md`
 lleva un bloque gestionado que conserva las instrucciones ajenas, los hooks de Codex funcionan en Windows y piden
 otra aprobación en `/hooks`, y la identidad de cada sesión es un hash de su `session_id`. El write gate y el hook de
 credenciales dejan de autoaprobar herramientas. La [matriz de compatibilidad](agent-delegation.md#compatibilidad-por-host)

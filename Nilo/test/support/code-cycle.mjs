@@ -8,7 +8,8 @@ import { claimBlock, claimWorkItem, listClaims, releaseBlockClaim, releaseClaim 
 import { acceptBlock, auditBlock } from "#execution/block-audit";
 import { blockOf } from "#work/blocks";
 import { getWorkItem } from "#work/work-items";
-import { DEFAULT_MAX_ROUNDS, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
+import { opensCycle } from "#work/code-run-step";
+import { DEFAULT_MAX_ROUNDS, findCodeRun, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { recordRoleOutcome } from "#work/history";
 import { recordDecision } from "#work/role-decision";
 import { recordPlanAudit } from "#work/plan-audit";
@@ -175,7 +176,12 @@ export async function ejecutar(root, command) {
     const units = (await listClaims(root)).filter((entry) => entry.block === flags.block).map((entry) => entry.work_item_id);
     return delegar(root, owner(flags["agent-id"], flags.role), flags.role, unit, { block: flags.block, units: units.length ? units : [unit] });
   }
-  if (name === "delegation:add") return delegar(root, owner(flags["agent-id"], flags.role), flags.role, unit);
+  if (name === "delegation:add") {
+    // Delegar la unit a su rol abre su ciclo si falta, como `createDelegation` (VF3, 1.7.0).
+    const { item } = await getWorkItem(root, unit);
+    if (item.kind === "code" && flags.role === item.assigned_role && opensCycle(item, await findCodeRun(root, unit))) await startCodeRun({ project: root, workItemId: unit });
+    return delegar(root, owner(flags["agent-id"], flags.role), flags.role, unit);
+  }
   if (name === "release") {
     assert.equal(claim?.owner, flags.owner, "next manda soltar un claim que no es el vivo");
     return releaseClaim({ project: root, id: flags.id, claimId: claim.claim_id, owner: claim.owner });

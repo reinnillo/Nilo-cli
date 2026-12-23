@@ -19,7 +19,6 @@ import { readClaimState } from "#work/claim-liveness";
 import { readHistory } from "#work/history-store";
 import { blockDecided, isOpenStatus } from "#work/unit-states";
 import { dependencyResolver } from "#work/dependency-graph";
-import { fieldClass } from "#work/unit-fields";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { CONTRACT_AMEND_EVENT, ESCALATE_PLANNER_EVENT, readCodeRun } from "#execution/code-run";
 import { openBlockFollowUps, preexistingCitations } from "#work/block-follow-ups";
@@ -72,7 +71,7 @@ import { updateNotice } from "#runtime/update-record";
 import { architectureQuestionDue } from "#work/architecture-gate";
 import { EXTERNAL_AGENTS } from "#agents/external-agents";
 import { blockDeliveryPath } from "#execution/delivery-input";
-import { amendStep, claimActor, claimOf, codeRoleOf, codeRunStep, decisionStep, latestOrchestratorSession, OPEN_SESSION, releaseFor, sessionRoute } from "#work/code-run-step";
+import { amendStep, claimActor, claimOf, codeRoleOf, codeRunStep, contractAmended, cycleClaim, decisionStep, latestOrchestratorSession, OPEN_SESSION, releaseFor, sessionRoute } from "#work/code-run-step";
 
 /**
  * La única respuesta a "¿qué toca ahora?", en un payload que cabe en un turno.
@@ -125,8 +124,7 @@ async function amendmentContext(root, item, run, sessions) {
     .filter((finding) => finding.body?.classification === "DIRECT-CANDIDATE" && finding.lifecycle?.status === "ACCEPTED_LIMITATION"
       && Date.parse(finding.lifecycle.acceptance?.accepted_at) >= since)
     .map((finding) => finding.body.finding_id);
-  const amended = (item.changes ?? []).some((entry) => entry.run?.run_id === run.run_id && entry.fields.some((name) => fieldClass(name) === "contract"));
-  return { amended, accepted, route: sessionRoute(sessions) };
+  return { amended: contractAmended(item, run), accepted, route: sessionRoute(sessions) };
 }
 
 /**
@@ -139,11 +137,10 @@ async function amendmentContext(root, item, run, sessions) {
  */
 function failedRunStep(item, run, amendment, sessions = []) {
   const recovery = run.escalation?.recovery;
-  const start = `nilo code:run:start --id ${item.id}`;
   if (amendment?.amended) {
     const how = run.transitions?.at(-1)?.event === CONTRACT_AMEND_EVENT ? "terminó al enmendarse el contrato" : "terminó FAILED y el contrato ya se enmendó";
-    return { do: "Abrir el ciclo nuevo con el contrato enmendado", command: start,
-      why: `el run ${run.run_id} ${how}; code:run:start congela el contrato enmendado y hereda la base del run anterior` };
+    return { do: "Abrir el ciclo nuevo con el contrato enmendado", ...cycleClaim(item),
+      why: `el run ${run.run_id} ${how}; al delegarla se abre un ciclo nuevo con el contrato enmendado, que hereda la base del anterior` };
   }
   const last = run.transitions?.at(-1);
   // El developer escaló (P2, 9.0.0): su motivo es lo que hay que decidir.
@@ -152,16 +149,16 @@ function failedRunStep(item, run, amendment, sessions = []) {
   const because = `el run ${run.run_id} terminó FAILED${recovery ? ` tras escalar por ${recovery.class} (${recovery.route})` : ""}`
     + (escalated ? `; ${escalated}` : cause ? `; el debugger concluyó: ${cause}` : "");
   if (decisionRecorded(item, run.transitions?.at(-1)?.at ?? run.updated_at)) {
-    return { do: "Abrir el ciclo nuevo con el contrato que se mantuvo", command: start,
-      why: `${because}; la decisión registrada después mantiene el contrato: ${start} abre otro ciclo con él y hereda la base` };
+    return { do: "Abrir el ciclo nuevo con el contrato que se mantuvo", ...cycleClaim(item),
+      why: `${because}; la decisión registrada después mantiene el contrato: al delegarla se abre otro ciclo con él, que hereda la base` };
   }
   const { identity } = sessionRoute(sessions);
-  const keep = `Si lo mantienes, registra la decisión (nilo decision:record --id ${item.id} ${identity} --decision TEXT) y ${start} abre otro ciclo`;
+  const keep = `Si lo mantienes, registra la decisión (nilo decision:record --id ${item.id} ${identity} --decision TEXT) y al volver a delegarla se abre otro ciclo`;
   if (amendment && (decidesContract(recovery) || amendment.accepted.length)) return amendStep(item.id, amendment, because, keep);
   return decisionStep(item.id, sessions, { subject: "la unit sin arreglo",
     because: `${because}; ${escalated ? "el developer no puede seguir sin esa decisión" : "el developer agotó sus intentos y el debugger no lo resolvió"}`,
     then: `Con el dossier (nilo code:run:show --id ${item.id}): si cambia el contrato, enmiéndalo con nilo work:update --id ${item.id} `
-      + `--from PATH --reason TEXT ${identity}; si lo mantienes, registra la decisión y ${start} abre otro ciclo; si sólo lo decide el `
+      + `--from PATH --reason TEXT ${identity}; si lo mantienes, registra la decisión y al volver a delegarla se abre otro ciclo; si sólo lo decide el `
       + "propietario, pregúntalo reteniendo sólo esta unit (human-gate:add)" });
 }
 
@@ -423,8 +420,7 @@ function unitStep(item, roles, run, claim, context = {}) {
     return { do: "Reclamar la unit como hack para el retest", ...claimOf(item.id, "hack"), why: "la unit espera el retest de la mitigación" };
   }
   if (item.kind === "code" && (item.status === "READY" || item.status === "IN_PROGRESS")) {
-    return { do: "Abrir el ciclo developer → auditor de esta unit",
-      command: `nilo code:run:start --id ${item.id}`, why: `unit kind=code en ${item.status} sin ciclo abierto` };
+    return { do: `Delegar la unit a ${codeRoleOf(item)}, que abre su ciclo`, ...cycleClaim(item), why: `unit kind=code en ${item.status} sin ciclo abierto: delegarla lo abre` };
   }
   if (item.status === "READY" || item.status === "IN_PROGRESS") {
     if (live) {
@@ -598,7 +594,7 @@ function preparedDelegationStep(delegations, sessions, matches) {
     why: !preparationLive(pending)
       ? `la preparación de ${pending.delegation_id} venció sin confirmarse y ya no retiene el tope de subagentes Opus; confirma la respuesta del host si el subagente arrancó, o ciérrala como bloqueada`
       : ids.has(pending.session_id)
-      ? `la delegación ${pending.delegation_id} está preparada, no confirmada; revisa launch y confirma la respuesta del host o ciérrala como bloqueada`
+      ? `la delegación ${pending.delegation_id} está preparada y no consta que su agente arrancara: lánzalo con la llamada de su launch (en Claude Code el arranque se anota solo; en otro host, delegation:started) o ciérrala como bloqueada`
       : `la delegación ${pending.delegation_id} de otra sesión sigue preparada; no crees otra hasta resolverla` };
 }
 
@@ -627,12 +623,14 @@ function delegationIntent(session, role, { unit = null, block = null, risk = nul
 const blockRisk = (state) => highestRisk(state.units.map((entry) => entry.risk));
 
 function delegatedClaim(fullStep, { delegations, sessions, initiative = null }, unitId, risk = null) {
-  const { claim: { role, owner } = {}, ...step } = fullStep;
+  const { claim: { role, owner, opens } = {}, ...step } = fullStep;
   if (!DELEGATE_ROLE_IDS.includes(role)) return step;
   const named = owner === "OWNER" ? null : owner;
   const pending = preparedDelegationStep(delegations, sessions, (entry) => delegationCovers(entry, unitId) && entry.to_role === role && (!named || entry.agent_id === named));
   if (pending) return pending;
   const delegation = openDelegation(delegations, unitId, role, named);
+  // Ya la tiene delegada, pero su ciclo no está abierto: sólo falta abrirlo.
+  if (delegation && opens) return { do: "Abrir el ciclo de la unit para quien ya la tiene delegada", command: opens, why: `${step.why}; la tiene ${delegation.agent_id}` };
   if (delegation) {
     return { ...step, command: step.command.replace(`--owner ${owner}`, `--owner ${delegation.agent_id}`),
       actor: { role, agent_id: delegation.agent_id, delegation_id: delegation.delegation_id },
@@ -709,8 +707,8 @@ async function launchPayload(root, { agents, capacity, unattended = false, ...co
   const batchLimit = unattended ? (await capacity()).unattended_batch : 0;
   let launched = 0;
   const units = [];
-  for (const { write_set: _writeSet, ...entry } of batch.units) {
-    const step = await withExecutor(root, delegatedClaim({ do: `Lanzar ${entry.unit}`, ...claimOf(entry.unit, entry.role),
+  for (const { write_set: _writeSet, opens, ...entry } of batch.units) {
+    const step = await withExecutor(root, delegatedClaim({ do: `Lanzar ${entry.unit}`, ...(opens ? cycleClaim({ id: entry.unit, assigned_role: entry.role }) : claimOf(entry.unit, entry.role)),
       why: `lista en la fase ${batch.phase}, sin dependencias abiertas y con su write-set libre` }, { ...agents, initiative: batch.initiative }, entry.unit,
       entry.risk ?? (await getWorkItem(root, entry.unit)).item.risk), batch.initiative);
     if (!step.actor && batchLimit > 0 && launched >= batchLimit) {
@@ -968,7 +966,7 @@ function launchStep(step, unitId, launch) {
   const pending = (launch?.units ?? []).filter((entry) => !entry.actor);
   if (step.actor || pending.length < 2 || !pending.some((entry) => entry.unit === unitId)) return step;
   return { ...step, do: `Lanzar el lote de ${pending.length} units en paralelo: ${pending.map((entry) => entry.unit).join(", ")}`,
-    why: `${step.why}; con ella, el resto del lote: cada una con su prepare y su command de launch.units, todas a la vez` };
+    why: `${step.why}; con ella, el resto del lote: cada una con su command de launch.units, todas a la vez` };
 }
 
 /**

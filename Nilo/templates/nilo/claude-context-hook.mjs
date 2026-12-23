@@ -42,6 +42,9 @@ function readStdin() {
 // Lo que se espera a `next`; la fuente es NEXT_TIME_BUDGET_MS de Nilo, fijada en el sync.
 const NEXT_TIME_BUDGET_MS = Number("{{NEXT_TIME_BUDGET_MS}}");
 
+// Lo que se espera a anotar un arranque: cabe en el margen que el hook tiene sobre `next`.
+const LAUNCH_TIME_BUDGET_MS = 4_000;
+
 /** La primera línea con algo de un texto, acotada. */
 const firstLine = (text) => String(text ?? "").split(/\r?\n/).map((line) => line.trim()).find(Boolean)?.slice(0, 300) ?? "";
 
@@ -50,7 +53,7 @@ const firstLine = (text) => String(text ?? "").split(/\r?\n/).map((line) => line
  * se dicen, porque callar dejaba al agente trabajando con el estado viejo sin
  * saberlo.
  */
-function runNilo(args, cwd) {
+function runNilo(args, cwd, { input = null, budget = NEXT_TIME_BUDGET_MS } = {}) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, args, { cwd, shell: false, windowsHide: true,
       env: { ...process.env, NILO_AGENT: "1" } });
@@ -60,13 +63,14 @@ function runNilo(args, cwd) {
     child.stderr?.on("data", (chunk) => { stderr += chunk; });
     const timer = setTimeout(() => {
       child.kill();
-      resolve({ cause: `nilo next no respondió en ${NEXT_TIME_BUDGET_MS / 1000} s, su presupuesto` });
-    }, NEXT_TIME_BUDGET_MS);
+      resolve({ cause: `nilo ${args[1]} no respondió en ${budget / 1000} s, su presupuesto` });
+    }, budget);
     timer.unref();
-    child.on("error", (error) => { clearTimeout(timer); resolve({ cause: `nilo next no arrancó: ${error.message}` }); });
+    child.on("error", (error) => { clearTimeout(timer); resolve({ cause: `nilo ${args[1]} no arrancó: ${error.message}` }); });
+    if (input !== null) child.stdin.on("error", () => {}).end(input);
     child.on("close", (code) => {
       clearTimeout(timer);
-      resolve(code === 0 ? { stdout } : { cause: `nilo next terminó con código ${code}${firstLine(stderr) ? `: ${firstLine(stderr)}` : ""}` });
+      resolve(code === 0 ? { stdout } : { cause: `nilo ${args[1]} terminó con código ${code}${firstLine(stderr) ? `: ${firstLine(stderr)}` : ""}` });
     });
   });
 }
@@ -122,7 +126,8 @@ async function writeCache(path, entry) {
   } catch { return false; }
 }
 
-const input = JSON.parse((await readStdin()) || "{}");
+const raw = await readStdin();
+const input = JSON.parse(raw || "{}");
 // Este fichero vive en <proyecto>/.Nilo/hooks: trabaja sobre esa instalación, la
 // de la sesión, y no sobre su cwd, que sigue a cada `cd` del agente (P2, 12.2.0).
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -154,6 +159,13 @@ if (event === "SessionStart" && await updateCheckDue()) {
     spawn(process.execPath, [CLI, "update", "--check", "--save"], { cwd: ROOT, shell: false, windowsHide: true, detached: true,
       stdio: "ignore", env: { ...process.env, NILO_AGENT: "1" } }).on("error", () => {}).unref();
   } catch {}
+}
+
+// Un subagente recién lanzado con una delegación (VF3, 1.7.0): su arranque consta antes de calcular
+// `next`, que si no pediría resolver una delegación que ya corre. Cualquier otro agente no arranca nada.
+// Si no se pudo registrar, el paso de `next` lo dice y el comando de siempre sigue valiendo.
+if (event === "PostToolUse" && /--delegation-id\s+\S/.test(String(input.tool_input?.prompt ?? ""))) {
+  await runNilo([CLI, "delegation:hook", "--project", ROOT], ROOT, { input: raw, budget: LAUNCH_TIME_BUDGET_MS });
 }
 
 const result = await runNilo(args, ROOT);

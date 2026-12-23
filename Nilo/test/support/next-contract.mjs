@@ -6,7 +6,7 @@ import { nextAction } from "#work/next";
 export function emittedCommands(payload) {
   return [payload.next?.command, ...(payload.next?.prerequisites ?? []).map((entry) => entry.command),
     ...(payload.next?.alternatives ?? []), ...(payload.blockers ?? []).map((entry) => entry.command),
-    ...(payload.launch?.units ?? []).flatMap((entry) => [entry.prepare, entry.command])].filter(Boolean);
+    ...(payload.launch?.units ?? []).map((entry) => entry.command)].filter(Boolean);
 }
 
 export function assertNextParses(payload) {

@@ -9,7 +9,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { claimWorkItem } from "#work/claims";
 import { syncAgentIntegration } from "#agents/hooks";
-import { recordDeveloperRound, startCodeRun } from "#execution/code-run";
+import { recordDeveloperRound } from "#execution/code-run";
 import { DELEGATE_ROLE_IDS } from "#agents/roles";
 import { roleBrief } from "#agents/briefs";
 import { writeMemory } from "#knowledge/memory";
@@ -104,7 +104,6 @@ async function medir(root) {
   await writeMemory({ project: root, name: "base", description: "base exporta la constante del helper de rutas", body: "src/base.mjs exporta base = 1.", paths: ["src/base.mjs"] });
   const brief = async (role) => (await roleBrief({ project: root, role, id: UNIT })).budget.bytes;
   const claim = await claimWorkItem({ project: root, id: UNIT, owner: "dev-budget", role: "developer", ttlSeconds: 900 });
-  await startCodeRun({ project: root, workItemId: UNIT });
   measured["brief:developer"] = await brief("developer");
   await writeFile(join(root, "src", "feature.mjs"), "export const feature = 1;\n", "utf8");
   await recordDeveloperRound({ project: root, id: UNIT, agentId: "dev-budget", claimId: claim.claim_id,

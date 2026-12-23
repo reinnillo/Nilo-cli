@@ -9,6 +9,10 @@
 - En `nilo code:block:show`, `closer` está ahora en cada unit y `run` es `runs`; `judgeable` dice qué se puede juzgar
   ya y quién lo juzga.
 - Una unit que escribe los mismos ficheros que una hermana ya entregada espera a que se cierre.
+- **Lanzar una unit es una orden.** `nilo delegation:add` abre su ciclo de código si falta: `next` y `launch.units` ya no
+  piden antes `code:run:start` (`prepare` desaparece del lote). En Claude Code el arranque se anota solo, y el veredicto
+  del auditor, el diagnóstico del debugger o el fin del ciclo cierran su delegación. `code:run:start`,
+  `delegation:started` y `delegation:complete` siguen valiendo a mano; en Codex, `delegation:started` sigue haciendo falta.
 
 ## Nilo 1.3.0
 

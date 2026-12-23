@@ -2,6 +2,7 @@ import { DEFAULT_CODE_ROLE, DELEGATE_ROLE_IDS, isCodeRole } from "#agents/roles"
 import { debugOpening, debugOutcomes } from "#execution/code-run-status";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
 import { placementFile } from "#work/unit-placement";
+import { fieldClass } from "#work/unit-fields";
 import { unitDeliveryPath } from "#execution/delivery-input";
 
 /**
@@ -48,6 +49,32 @@ function debuggerAlternative(unitId) {
   return `Si la decisión mantiene el contrato, sigue la vía del debugger: nilo claim --id ${unitId} --owner OWNER --role debugger`;
 }
 
+/** ¿Se enmendó el contrato de la unit con este run? */
+export const contractAmended = (item, run) => (item.changes ?? []).some((entry) => entry.run?.run_id === run.run_id && entry.fields.some((name) => fieldClass(name) === "contract"));
+
+/**
+ * ¿Toca abrir un ciclo de código de la unit? Sin ninguno, o con el anterior
+ * terminado sin arreglo y resuelto: su contrato enmendado o su decisión
+ * registrada. Es la única fuente de la regla: `next` lo propone y
+ * `delegation:add` lo abre con ella (VF3, 1.7.0).
+ */
+export function opensCycle(item, run) {
+  if (run?.state === "FAILED") {
+    return ["BLOCKED", "READY", "IN_PROGRESS"].includes(item.status)
+      && (contractAmended(item, run) || decisionRecorded(item, run.transitions?.at(-1)?.at ?? run.updated_at));
+  }
+  return (!run || run.state === "COMPLETED") && ["READY", "IN_PROGRESS"].includes(item.status);
+}
+
+/**
+ * El claim del rol de código cuando su ciclo aún no está abierto: lo abre la
+ * delegación, y `opens` es el comando que lo abre para quien ya la tiene.
+ */
+export function cycleClaim(item) {
+  const step = claimOf(item.id, codeRoleOf(item));
+  return { ...step, claim: { ...step.claim, opens: `nilo code:run:start --id ${item.id}` } };
+}
+
 /** La sesión aplica la decisión al contrato; el run abierto se cierra con el cambio y el ciclo vuelve a empezar. */
 export function amendStep(unitId, amendment, because, otherwise) {
   const accepted = amendment.accepted.length
@@ -57,7 +84,7 @@ export function amendStep(unitId, amendment, because, otherwise) {
     ...(amendment.route.prerequisites.length ? { prerequisites: amendment.route.prerequisites } : {}),
     why: `${because}${accepted}. El run audita el contrato con que se abrió y otra vuelta lo repetiría: work:update lo sustituye `
       + `(PATH trae {"code_unit": ...}). Si sólo amplía el alcance, el run sigue con su ronda y la entrega reprobada por el alcance `
-      + `vuelve a juzgarse con su bloque; cualquier otro cambio cierra el run y nilo code:run:start abre el ciclo con el contrato `
+      + `vuelve a juzgarse con su bloque; cualquier otro cambio cierra el run y, al volver a delegarla, se abre el ciclo con el contrato `
       + `enmendado. ${otherwise}` };
 }
 

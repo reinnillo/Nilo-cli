@@ -112,7 +112,6 @@ test("cada rol recibe lo suyo, dentro de su techo y sin salirse del alcance", as
 
   const actor = await actuar(data, "developer", "dev-brief");
   assert.equal(actor.delegation.brief_command, `nilo brief --role developer --id ${UNIT}`, "el subagente pide su propio contexto");
-  await startCodeRun({ project: data.root, workItemId: UNIT });
   const developer = await roleBrief({ project: data.root, role: "developer", id: UNIT });
   assert.match(developer.prompt, /## Salida requerida/);
   assert.equal(developer.role_prompt, ".Nilo/prompts/developer.md");
@@ -167,7 +166,6 @@ test("el brief no repite la memoria entregada al inicio aunque no se pida modo c
 test("code:run:brief sigue siendo el brief de developer, y el modo agente quita el contexto repetido", async (t) => {
   const data = await proyecto(); t.after(data.cleanup);
   await actuar(data, "developer", "dev-brief");
-  await startCodeRun({ project: data.root, workItemId: UNIT });
   const nilo = (args, env = {}) => JSON.parse(execFileSync(process.execPath, [CLI, ...args, "--project", data.root],
     { encoding: "utf8", env: { ...process.env, NILO_AGENT: "", ...env } }));
   const alias = nilo(["code:run:brief", "--id", UNIT]);

@@ -66,7 +66,9 @@
     "prepared_at": { "type": "string", "format": "date-time" },
     "runtime_agent_id": { "type": "string", "minLength": 1 },
     "agent_ended_at": { "type": "string", "format": "date-time", "description": "El titular terminó sin cerrar su encargo; DISPATCHED se conserva para las rondas siguientes y next lo muestra parado." },
-    "launch_evidence": { "type": "object" },
+    "relaunched_at": { "type": "string", "format": "date-time", "description": "desde 1.7.0: cuándo arrancó el agente que relevó a uno que terminó sin entregar." },
+    "code_run": { "type": "string", "minLength": 1, "description": "desde 1.7.0: el ciclo de código que abrió esta delegación." },
+    "launch_evidence": { "type": "object", "description": "source: host_hook (el hook del host), caller_report (delegation:started) o nilo-run (un run de Nilo)." },
     "evidence": { "type": "array", "items": { "type": "string" } },
     "dispatched_at": { "type": "string", "format": "date-time" },
     "completed_at": { "type": "string", "format": "date-time" }

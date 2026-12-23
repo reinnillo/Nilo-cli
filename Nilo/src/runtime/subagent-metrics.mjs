@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolveProject } from "#core/paths";
-import { listDelegations } from "#agents/delegation-store";
+import { delegationOfPrompt, listDelegations } from "#agents/delegation-store";
 import { modelMismatch } from "#agents/roles";
 import { lastModel, responseUsage } from "#runtime/transcript-usage";
 import { addTokens, contextTokens, emptyTokens, totalTokens } from "#runtime/usage-formats";
@@ -70,24 +70,13 @@ export function transcriptMetrics(text) {
     tokens: totals, peak_context: peak, model: lastModel(lines) };
 }
 
-/**
- * La delegación de Nilo que lanzó al subagente: el `launch_prompt` lleva su
- * `delegation_id`, así que se busca ese identificador en el prompt, no se
- * deduce el rol del texto.
- */
-async function delegationFor(root, prompt) {
-  if (!prompt) return null;
-  const delegations = await listDelegations(root);
-  return delegations.find((delegation) => delegation.delegation_id && prompt.includes(delegation.delegation_id)) ?? null;
-}
-
 /** `nilo metrics:subagent:hook`: registra el subagente que terminó. La respuesta del hook es siempre vacía. */
 export async function recordSubagentMetrics({ project = ".", input = {} } = {}) {
   const root = await resolveProject(project);
   if (!input.agent_transcript_path) return { recorded: false, reason: "sin agent_transcript_path" };
   const transcript = await readFile(input.agent_transcript_path, "utf8");
   const metrics = transcriptMetrics(transcript);
-  const delegation = await delegationFor(root, metrics.prompt);
+  const delegation = metrics.prompt ? delegationOfPrompt(await listDelegations(root), metrics.prompt) : null;
   const { prompt: _prompt, ...measured } = metrics;
   const agentId = input.agent_id ?? null;
   await recordTranscriptTiming(root, transcript, { provider: "claude", identity: agentId, path: input.agent_transcript_path,

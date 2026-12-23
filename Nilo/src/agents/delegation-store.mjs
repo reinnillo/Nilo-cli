@@ -159,8 +159,44 @@ export async function archiveSettledDelegations(root) {
   return marked;
 }
 
-/** Registra la respuesta comunicada por quien llamó al host; no pretende verificarla por sí misma. */
-export async function confirmDelegationLaunch({ project = ".", delegationId, sessionId, runtimeAgentId } = {}) {
+/**
+ * La delegación que lanza un prompt: el `launch_prompt` lleva su
+ * `delegation_id`, así que se busca ese identificador y no se deduce del rol ni
+ * del orden, que con varios agentes a la vez no dicen cuál es cuál.
+ */
+export function delegationOfPrompt(delegations, prompt) {
+  if (typeof prompt !== "string" || !prompt) return null;
+  return delegations.find((delegation) => delegation.delegation_id && prompt.includes(delegation.delegation_id)) ?? null;
+}
+
+const LAUNCH_TOOLS = new Set(["Agent", "Task"]);
+
+/**
+ * `nilo delegation:hook` (VF3, 1.7.0): el PostToolUse de `Agent` trae el prompt
+ * que se lanzó y el id real del agente (`tool_response.agentId`, contrastado con
+ * Claude Code 2.1.355), que es lo que la sesión copiaba a `delegation:started`.
+ * Un prompt sin delegación de este proyecto o un host que no da el id no
+ * registran nada: el comando sigue valiendo.
+ */
+export async function launchHook({ project = ".", input = {} } = {}) {
+  if (input.hook_event_name !== "PostToolUse" || !LAUNCH_TOOLS.has(input.tool_name)) return { confirmed: null };
+  const runtimeAgentId = input.tool_response?.agentId;
+  if (typeof runtimeAgentId !== "string" || !runtimeAgentId || typeof input.session_id !== "string") return { confirmed: null };
+  const root = await resolveProject(project);
+  const delegation = delegationOfPrompt(await listDelegations(root, { includeArchived: false }), input.tool_input?.prompt);
+  if (!delegation || delegation.session_id !== input.session_id) return { confirmed: null };
+  const confirmed = await confirmDelegationLaunch({ project: root, delegationId: delegation.delegation_id, sessionId: input.session_id, runtimeAgentId, source: "host_hook",
+    // En primer plano la herramienta vuelve cuando el agente ya terminó: su SubagentStop pasó antes de que constara.
+    ended: input.tool_response.status === "completed" });
+  return { confirmed: confirmed.delegation_id };
+}
+
+/**
+ * Registra el arranque de una delegación: lo dice el hook del host o, donde no lo
+ * hay, quien lanzó al agente. No lo verifica por sí misma. Una delegación cuyo
+ * agente terminó sin entregar admite el que la relanza; con uno trabajando, no.
+ */
+export async function confirmDelegationLaunch({ project = ".", delegationId, sessionId, runtimeAgentId, source = "caller_report", ended = false } = {}) {
   assertString(delegationId, "delegation-id");
   assertString(sessionId, "session-id");
   assertString(runtimeAgentId, "runtime-agent-id");
@@ -175,15 +211,20 @@ export async function confirmDelegationLaunch({ project = ".", delegationId, ses
     const current = await readJson(path);
     if (current.session_id !== sessionId) throw new Error("session no corresponde a la delegación");
     if (current.status === "DISPATCHED" && current.runtime_agent_id === runtimeAgentId) return withFollowup(current);
-    if (current.status !== "PREPARED") throw new Error("la delegación no está preparada");
+    const relaunched = current.status === "DISPATCHED" && Boolean(current.agent_ended_at);
+    if (current.status !== "PREPARED" && !relaunched) {
+      throw new Error(current.status === "DISPATCHED" ? `la delegación no está preparada: ya consta lanzada con ${current.runtime_agent_id}` : "la delegación no está preparada");
+    }
     const collision = (await readDirectory(directory, { includeArchived: false })).some((entry) => entry.delegation_id !== delegationId
       && entry.session_id === sessionId && entry.status === "DISPATCHED" && entry.runtime_agent_id === runtimeAgentId);
     if (collision) throw new Error("runtime-agent-id ya pertenece a otra delegación activa");
     const now = new Date().toISOString();
-    const updated = { ...current, status: "DISPATCHED", runtime_agent_id: runtimeAgentId, dispatched_at: now,
-      launch_evidence: { source: "caller_report", reported_at: now } };
+    const { agent_ended_at: _ended, ...open } = current;
+    const updated = { ...open, status: "DISPATCHED", runtime_agent_id: runtimeAgentId, dispatched_at: current.dispatched_at ?? now,
+      ...(relaunched ? { relaunched_at: now } : {}), ...(ended ? { agent_ended_at: now } : {}),
+      launch_evidence: { source, reported_at: now } };
     await writeJsonAtomic(path, updated);
-    await recordDelegationTiming(root, updated);
+    if (!relaunched) await recordDelegationTiming(root, updated);
     return withFollowup(updated);
   });
 }
@@ -199,21 +240,52 @@ export async function completeDelegation({ project = ".", delegationId, outcome,
     if (!(await exists(path))) throw new Error(`Delegación inexistente: ${delegationId}`);
     const current = await readJson(path);
     if (current.status !== "DISPATCHED" && !(current.status === "PREPARED" && outcome !== "COMPLETED")) throw new Error("La delegación ya fue completada o no fue lanzada");
-    const next = { ...current, status: outcome, evidence, completed_at: new Date().toISOString() };
-    await writeJsonAtomic(path, next);
-    if (current.status === "PREPARED") await recordDelegationTiming(root, next);
-    return next;
+    return writeCompletion(root, current, { outcome, evidence });
   });
 }
 
+/** Escribe el cierre de una delegación, con el candado `control` tomado por quien llama. */
+async function writeCompletion(root, current, { outcome, evidence }) {
+  const next = { ...current, status: outcome, evidence, completed_at: new Date().toISOString() };
+  await writeJsonAtomic(join(agentPaths(root).delegations, `${current.delegation_id}.json`), next);
+  if (current.status === "PREPARED") await recordDelegationTiming(root, next);
+  return next;
+}
+
 /**
- * Cierra las delegaciones que una unit dejó abiertas.
+ * El juicio de un auditor o el diagnóstico de un debugger termina su encargo
+ * (VF3, 1.7.0): soltó el claim al darlo y el siguiente juicio es otro encargo,
+ * sobre otras entregas. Hasta 1.6.1 quedaba abierta y la sesión la cerraba a mano.
+ * Una que ya cerró la unit al llegar a `DONE` se queda como está.
+ */
+export async function settleDelegation(root, delegationId, { outcome = "COMPLETED", evidence = [] } = {}) {
+  const current = await readJson(join(agentPaths(root).delegations, `${delegationId}.json`));
+  return current.status === "DISPATCHED" ? completeDelegation({ project: root, delegationId, outcome, evidence }) : current;
+}
+
+/**
+ * Un ciclo de código que termina sin arreglo termina el encargo de quienes lo
+ * trabajaban (VF3, 1.7.0): el siguiente es otro ciclo, con otro contrato o con su
+ * decisión, y se delega de nuevo. Las de un bloque cubren otras units y no se tocan.
+ * `controlHeld`: quien planifica termina el ciclo con el candado `control` ya
+ * tomado, y pedirlo otra vez lo esperaría hasta agotar el plazo.
+ */
+export async function settleCycleDelegations(root, unitId, { evidence = [], controlHeld = false } = {}) {
+  const settle = async () => {
+    for (const delegation of await listDelegations(root, { includeArchived: false })) {
+      if (delegation.work_item_id === unitId && delegation.status === "DISPATCHED") await writeCompletion(root, delegation, { outcome: "BLOCKED", evidence });
+    }
+  };
+  return controlHeld ? settle() : withLock(harnessPaths(root).locks, "control", settle);
+}
+
+/**
+ * Cierra las delegaciones que una unit dejó abiertas al llegar a `DONE`.
  *
- * Nada las completaba: tras `DONE` seguían DISPATCHED para siempre. No pueden
- * cerrarse antes, porque `requireRoundActor` exige DISPATCHED en cada ronda
- * (reintento tras FAIL, debugger); el cierre de la unit es el primer momento en
- * que ninguna ronda posterior puede necesitarlas. Las del planner no se barren
- * aquí: cuelgan de un `planning_context`, no de una unit.
+ * La del rol que implementa no puede cerrarse antes, porque `requireRoundActor`
+ * exige DISPATCHED en cada ronda y un FAIL se la devuelve; el cierre de la unit
+ * es el primer momento en que ninguna ronda posterior puede necesitarla. Las del
+ * planner no se barren aquí: cuelgan de un `planning_context`, no de una unit.
  */
 export async function completeUnitDelegations({ project = ".", id, evidence = [] } = {}) {
   assertString(id, "id");

@@ -397,7 +397,7 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
     return { status: "updated", work_item_id: id, change, item: written, scope_notes: reviewDefinition(written).scope_notes,
       ...(advisory.length ? { advisory } : {}),
       ...(move?.moved ? { placement: move.after } : {}),
-      next: contract && run && !widened ? `nilo code:run:start --id ${id}` : null };
+      next: contract && run && !widened ? `nilo next --session-id ${sessionId}` : null };
   });
 }
 

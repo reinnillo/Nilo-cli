@@ -8,6 +8,7 @@ import { readUnitCodeRun } from "#work/candidate";
 import { blockClaimUnits, claimBlock, releaseBlockClaim } from "#work/claims";
 import { ORCHESTRATOR_ACTOR, requirePlanningAuthority } from "#work/planning-authority";
 import { scmFor } from "#core/scm";
+import { settleDelegation } from "#agents/delegation-store";
 import { deployAfterPass } from "#execution/deploy";
 import { markStaleMemory } from "#knowledge/memory";
 import { markStaleNotes, notesToCheck } from "#knowledge/notes";
@@ -184,8 +185,11 @@ export async function blockCheckTemplate({ project = ".", block: ref, claimId = 
  */
 export async function auditBlock({ project = ".", block: ref, agentId, claimId, delegationId, model = null, checkResults, runCommand } = {}) {
   const { root, state, units, runs, groups } = await prepareAudit({ project, block: ref, agentId, claimId, delegationId, checkResults });
-  return closeUnits({ root, state, units, runs, runCommand, checksOf: (unit) => groups.get(unit),
+  const result = await closeUnits({ root, state, units, runs, runCommand, checksOf: (unit) => groups.get(unit),
     judge: { agentId, claimId, delegationId, model, role: "auditor", sessionId: null } });
+  // Un BLOCKED no juzgó nada: el mismo auditor repite cuando se resuelva lo que lo impidió.
+  if (result.verdict !== "BLOCKED") await settleDelegation(root, delegationId, { evidence: [`code:block:audit ${state.block} ${result.verdict}`] });
+  return result;
 }
 
 /**
@@ -607,6 +611,7 @@ export async function diagnoseBlock({ project = ".", block: ref, agentId, claimI
   const at = new Date().toISOString();
   const recordPath = await appendBlockEntry(root, state.block, { kind: "diagnosis", at, agent_id: agentId, model, culprit, diagnosis: value });
   await releaseBlockClaim({ project: root, block: state.block, claimId, owner: agentId, via: "code:block:diagnose" });
+  await settleDelegation(root, delegationId, { evidence: [`code:block:diagnose ${state.block} ${culprit}`] });
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, culprit, diagnosis: value, record: recordPath, diagnosed_at: at,
     next: `el auditor vuelve a auditar el bloque: nilo code:block:audit --block ${state.block}` };
 }

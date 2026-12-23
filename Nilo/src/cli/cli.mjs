@@ -75,7 +75,7 @@ import { uninstallGenerated } from "#install/uninstall";
 import { VERSION } from "#core/version";
 import { qualityDoctor } from "#quality/quality-doctor";
 import { agentRuntimeDoctor, createDelegation, declareSubagentCapability, listAgentSessions, listRoles, roleMatrixDoctor, sessionHook } from "#agents/agents";
-import { completeDelegation, confirmDelegationLaunch, listDelegations, readAgentSession, resetMemoryContext } from "#agents/delegation-store";
+import { completeDelegation, confirmDelegationLaunch, launchHook, listDelegations, readAgentSession, resetMemoryContext } from "#agents/delegation-store";
 import { externalRunStatus, listExternalAgents, planExternalNeed, runExternalAgent, superviseExternalRun } from "#agents/external-agents";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
@@ -588,7 +588,7 @@ Uso:
     declara; se validan el árbol de destino y el de origen, y la unit conserva su número).
     Identidad (id, kind, created_*) y lo que escribe Nilo (status, relations, decisions, changes) se rechazan con
     WORK-UPDATE-FIELD. Cada cambio deja una entrada en changes[]: campos, valores anteriores, razón, agente y run. Si
-    cambia el contrato con el run abierto, lo cierra FAILED (contract-amend): audita el contrato anterior. Después: nilo code:run:start.
+    cambia el contrato con el run abierto, lo cierra FAILED (contract-amend): audita el contrato anterior. Al volver a delegarla se abre el nuevo.
     Si sólo amplía el alcance del code_unit (más write_paths o read_paths, menos forbidden_paths, max_files_changed
     mayor), el run sigue con su ronda (contract-widen) y la entrega reprobada por el alcance vuelve a juzgarse.
   nilo work:block:scope --block INITIATIVE/B-000 --add PATH [--add PATH...] --reason TEXT --session-id ID [--project PATH]
@@ -742,17 +742,24 @@ Uso:
     Por defecto el launch_prompt lleva sólo las líneas de la memoria que citan su write-set y lo que la memoria sabe
     del encargo, y nombra lo omitido (memory_delivery.omitted), que el rol lee con memory:show. Con
     profile:set --launch-memory full, la vista entera; --compact-memory la deja compacta aunque el perfil diga full.
+    Una unit de código delegada a su rol sin ciclo abierto lo abre aquí (code_run): no hace falta code:run:start.
     Exige capacidad declarada para una superficie admitida. Devuelve PREPARED y la llamada completa: no afirma que
-    el host ya creó el agente. Tras recibir su id, registra delegation:started. En colaboración Codex se hereda el
-    modelo y --model no aplica. En Claude --model debe coincidir con el perfil. launch_prompt nombra su prompt y brief.
+    el host ya creó el agente. En Claude Code su arranque se anota solo al lanzarlo; en otro host, o si no consta,
+    registra su id con delegation:started. En colaboración Codex se hereda el modelo y --model no aplica. En Claude --model debe coincidir con el perfil. launch_prompt nombra su prompt y brief.
     El perfil sale del perfil del proyecto, el rol y el riesgo mas alto de lo delegado. developer y explorer van a la
     otra CLI si puede ejecutarlos (executor). Con agent_runtime.limits.<proveedor>.subagents (4) subagentes vivos de
     cualquier modelo se rechaza otro (DELEGATION-CAPACITY), y con .heavy (4) pesados vivos, otro pesado (DELEGATION-OPUS-CAP);
     un run de rol pasa por external_runs (2), su pausa y la maquina (DELEGATION-ADMISSION). Desatendido, el lote de next
     no pasa de agent_runtime.limits.unattended_batch (2) units.
   nilo delegation:complete --delegation-id ID --outcome COMPLETED|BLOCKED|FAILED [--evidence TEXT]
+    A mano, para una preparación que no se lanzó o un encargo que se abandona. Lo demás se cierra solo: la delegación
+    de una unit al llegar a DONE o al terminar su ciclo sin arreglo, la del auditor con su veredicto y la del debugger
+    con su diagnóstico.
   nilo delegation:started --delegation-id ID --session-id ID --runtime-agent-id ID [--project PATH]
-    Registra el identificador comunicado por el llamador tras recibir la respuesta del host.
+    Registra el identificador comunicado por el llamador tras recibir la respuesta del host. En Claude Code lo hace el
+    hook de Agent (delegation:hook); con el agente anterior ya parado, registra el que lo releva.
+  nilo delegation:hook [--project PATH]
+    Uso interno del hook PostToolUse de Agent: confirma el arranque de la delegacion cuyo delegation_id lleva el prompt.
   nilo delegation:list [--project PATH]
   nilo external:list [--session-id ID] [--initiative ID] [--project PATH]
     Los agentes de otro proveedor (Claude, Codex, Gemini) por su CLI en esta máquina: si están instalados y su
@@ -1700,6 +1707,14 @@ export async function runCli(args) {
     for await (const chunk of process.stdin) raw += chunk;
     await claimHook({ project: options.project, input: JSON.parse(raw || "{}") });
     // Sólo liga: la respuesta del hook nunca bloquea.
+    process.stdout.write("{}");
+    return;
+  }
+  if (command === "delegation:hook") {
+    let raw = "";
+    for await (const chunk of process.stdin) raw += chunk;
+    await launchHook({ project: options.project, input: JSON.parse(raw || "{}") });
+    // Sólo registra: la respuesta del hook nunca bloquea.
     process.stdout.write("{}");
     return;
   }

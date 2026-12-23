@@ -402,9 +402,9 @@ test("una unit de código del agente UI/UX se delega, se reclama y abre su ciclo
   assert.equal(delegation.launch.arguments.prompt, delegation.launch_prompt);
   await confirmDelegationLaunch({ project: data.root, delegationId: delegation.delegation_id, sessionId: session.session_id, runtimeAgentId: "simulated-ui-agent" });
   assert.match(delegation.launch_prompt, /^Eres el ui-ux de la unit UI-UNIT\. Prompt: `\.Nilo\/prompts\/ui-ux\.md`\..*--role ui-ux/);
-  const { startCodeRun } = await import("#execution/code-run");
+  const { readCodeRun } = await import("#execution/code-run");
   const { claimWorkItem } = await import("#work/claims");
-  assert.equal((await startCodeRun({ project: data.root, workItemId: "UI-UNIT" })).state, "DEVELOPING");
+  assert.equal((await readCodeRun(data.root, "UI-UNIT")).state, "DEVELOPING");
   const { nextAction } = await import("#work/next");
   assert.match((await nextAction({ project: data.root })).next.command, /^nilo claim --id UI-UNIT --owner ui-1 --role ui-ux/);
   await assert.rejects(() => claimWorkItem({ project: data.root, id: "UI-UNIT", owner: "dev-1", role: "developer", ttlSeconds: 60 }), /requiere rol ui-ux/);

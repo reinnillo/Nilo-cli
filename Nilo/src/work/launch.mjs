@@ -74,7 +74,7 @@ export async function launchBatch(root, { initiative, items, order, initiativeOf
     const sharing = units.find((entry) => sharesAcceptance(entry.item, item)) ?? inFlight.find((other) => sharesAcceptance(other, item));
     if (sharing) { waiting.push({ unit: item.id, reason: "acceptance-overlap", with: sharing.unit ?? sharing.id }); continue; }
     units.push({ unit: item.id, item, role: item.assigned_role ?? null, block: placements.get(item.id).block, write_set: writeSet,
-      ...(item.kind === "code" && !run ? { prepare: `nilo code:run:start --id ${item.id}` } : {}) });
+      ...(item.kind === "code" && !run ? { opens: true } : {}) });
   }
   return { initiative, phase, units: units.map(({ item, ...entry }) => entry), waiting };
 }

@@ -210,10 +210,17 @@ las instrucciones superiores, y lo registra:
   `DELEGATION-BLOCKED` y el motivo, y el orchestrator lo informa en vez de
   simular una delegación.
 
-Una delegación empieza `PREPARED` y sólo pasa a `DISPATCHED` cuando se
-registra el identificador que devolvió el host (`nilo delegation:started
---session-id ID --delegation-id ID --runtime-agent-id ID`). Una preparación que
-falla se cierra con `delegation:complete --outcome BLOCKED`. En colaboración
+Delegar una unit de código a su rol abre su ciclo si falta (`code_run`, 1.7.0):
+`code:run:start` sigue valiendo, pero no hace falta. Una delegación empieza
+`PREPARED` y sólo pasa a `DISPATCHED` cuando consta el identificador que
+devolvió el host. En Claude Code lo anota el hook PostToolUse de `Agent`
+(`delegation:hook`), que une el agente a su delegación por el `delegation_id`
+de su `launch_prompt`, nunca por el rol ni por el orden; en Codex no hay ese hook
+y se registra con `nilo delegation:started --session-id ID --delegation-id ID
+--runtime-agent-id ID`. Una preparación que falla se cierra con
+`delegation:complete --outcome BLOCKED`. Lo demás se cierra solo: la de una
+unit al llegar a `DONE` o al terminar su ciclo sin arreglo, la del auditor con
+su veredicto y la del debugger con su diagnóstico. En colaboración
 el primer mensaje pide al subagente esperar y el trabajo va en el `followup`
 que devuelve el registro; la espera depende de que el subagente obedezca, no
 es un bloqueo del host. Se rechaza otra preparación pendiente y un agente
@@ -886,8 +893,8 @@ contrato y deja constancia en `changes[]`. Si sólo amplía el alcance (más
 mayor; 20.1.0), el run sigue con su ronda y su presupuesto y, si su última
 entrega se reprobó por el alcance y con el nuevo cabe, vuelve a `AUDITING`
 (evento `contract-widen`) y el bloque la juzga otra vez. Cualquier otro cambio
-cierra el run abierto (`FAILED`, evento `contract-amend`) y `code:run:start`
-abre el ciclo con el contrato enmendado. Una limitación aceptada durante el run
+cierra el run abierto (`FAILED`, evento `contract-amend`) y, al volver a
+delegar la unit, se abre el ciclo con el contrato enmendado. Una limitación aceptada durante el run
 (`finding:accept-limitation`) cuenta como esa decisión. Si la decisión mantiene el
 contrato, sigue la vía del debugger.
 
@@ -897,8 +904,8 @@ desarrollo, en auditoría o escalada. La sesión no gasta ronda y vuelve a quien
 la pidió: al developer en la misma ronda, con el diagnóstico en su brief, o al
 auditor. Cada run tiene 2 sesiones; con ellas gastadas, el run termina `FAILED`
 con un dossier de las auditorías y los diagnósticos, y `next` lo lleva a la
-sesión del orchestrator: `work:update` si cambia el contrato, o `decision:record` y
-`code:run:start` si lo mantiene. La política no cambia write-set, riesgo ni
+sesión del orchestrator: `work:update` si cambia el contrato, o `decision:record`
+si lo mantiene; volver a delegarla abre el ciclo siguiente. La política no cambia write-set, riesgo ni
 aceptación: sólo elige el siguiente estado y quién actúa; los runs anteriores a
 5.5.0 no llevan política y siguen el camino de siempre.
 

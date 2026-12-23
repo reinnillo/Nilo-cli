@@ -33,6 +33,9 @@ const AMENDED = Object.freeze({
   acceptance: { ...CODE_UNIT.acceptance, checks: ["La suite del helper termina en verde"] },
 });
 
+/** Delegar la unit abre su ciclo nuevo (VF3, 1.7.0): `next` da esa única orden. */
+const ABRE_CICLO = new RegExp(`^nilo delegation:add --session-id \\S+ --id ${UNIT} --role developer `);
+
 async function fixture(t, name, options) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-contract-amendment-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
@@ -210,7 +213,7 @@ for (const [failureClass, route] of [["AMBIGUOUS_REQUIREMENT", "planner-decision
 
     await updateAuthorizedUnit({ project: root, id: UNIT, spec: { code_unit: AMENDED }, reason: REASON });
     const after = (await nextAction({ project: root, sessionId: await planningSession(root) })).next;
-    assert.equal(after.command, `nilo code:run:start --id ${UNIT}`);
+    assert.match(after.command, ABRE_CICLO);
     assert.match(after.why, /enmendado/);
   });
 }
@@ -238,7 +241,7 @@ test("next: un run FAILED por el debugger lo decide la sesión con la causa, y s
   assert.ok(!payload.next.owner_decision, "enmendar o mantener el contrato lo decide la sesión, no el propietario");
   // Una decisión anterior al fallo responde a otra pregunta; la de después mantiene el contrato y reabre el ciclo.
   await decidir(root);
-  assert.equal((await nextAction({ project: root, sessionId: await planningSession(root) })).next.command, `nilo code:run:start --id ${UNIT}`);
+  assert.match((await nextAction({ project: root, sessionId: await planningSession(root) })).next.command, ABRE_CICLO);
 });
 
 test("next: la limitación aceptada de un run FAILED se nombra", async (t) => {
@@ -323,7 +326,7 @@ test("#70: una reducción de alcance decidida a mitad de ciclo llega al contrato
   assert.match(step.why, /VISTAS-ROUTER-SCOPE-01/);
 
   await updateAuthorizedUnit({ project: root, id: UNIT, spec: { code_unit: AMENDED }, reason: REASON });
-  assert.equal((await nextAction({ project: root, sessionId: await planningSession(root) })).next.command, `nilo code:run:start --id ${UNIT}`);
+  assert.match((await nextAction({ project: root, sessionId: await planningSession(root) })).next.command, ABRE_CICLO);
   const fresh = await startCodeRun({ project: root, workItemId: UNIT });
   assert.deepEqual(fresh.unit.acceptance.checks, AMENDED.acceptance.checks);
   await entregar(root);
@@ -371,7 +374,7 @@ for (const [label, cambio, amplia] of CAMBIOS_DE_ALCANCE) {
     } else {
       assert.equal(after.state, "FAILED");
       assert.equal(after.transitions.at(-1).event, "contract-amend");
-      assert.equal(result.next, `nilo code:run:start --id ${UNIT}`);
+      assert.match(result.next, /^nilo next --session-id /);
     }
   });
 }

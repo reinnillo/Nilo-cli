@@ -55,10 +55,18 @@ test("N1: las lecturas de next no crecen con la historia asentada del proyecto",
   const historico = await proyectoGrande(t, { units: UNITS, history: HISTORY });
   // El archivado marca lo asentado: corre al cerrar cada unit y en `upgrade`.
   await archiveDoneWork({ project: historico });
+  // La misma sesión en los dos, y puede delegar: el paso de la unit libre es delegarla (VF3, 1.7.0).
+  for (const root of [vivo, historico]) {
+    const sessions = join(harnessPaths(root).runtime, "agents", "sessions");
+    await mkdir(sessions, { recursive: true });
+    await writeFile(join(sessions, `${SESION_HISTORICA}.json`), JSON.stringify({ session_id: SESION_HISTORICA, default_role: "orchestrator", provider: "claude",
+      started_at: new Date().toISOString(), purpose: "work", subagent_capability: { state: "reported_available", runtime: "claude-code" } }));
+  }
   const args = ["next", "--compact", "--session-id", SESION_HISTORICA];
   const base = await lecturas(vivo, args);
   const conHistoria = await lecturas(historico, args);
   t.diagnostic(`next: ${base.reads} lecturas sin historia, ${conHistoria.reads} con ${HISTORY} registros por almacén`);
+  assert.match(decision(base.payload).next, /^Delegar /);
   assert.deepEqual(decision(conHistoria.payload), decision(base.payload), "la historia no cambia la decisión");
   assert.ok(conHistoria.reads - base.reads <= 10,
     `next hizo ${conHistoria.reads} lecturas con historia y ${base.reads} sin ella: lo asentado no debe leerse en cada decisión`);

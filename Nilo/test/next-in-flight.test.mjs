@@ -156,7 +156,7 @@ test("S1: con units en paralelo en estados distintos, todas aparecen en in_fligh
   await comprobar(root, units, lanzar, "lanzar");
   assert.equal(lanzar.active.unit_id, d);
   assert.match(lanzar.next.do, /^Lanzar el lote de 3 units/);
-  assert.equal(lanzar.next.command, `nilo code:run:start --id ${d}`);
+  assert.equal(lanzar.next.command, "nilo next --session-id SESSION", "delegar abre el ciclo, y sin sesión no se delega");
   assert.equal(lanzar.awaiting, undefined, "awaiting sale del payload: lo dice in_flight");
 
   // Un bloqueo es del orchestrator aunque llegue el último en el árbol y lo demás esté con subagentes.

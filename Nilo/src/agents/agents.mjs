@@ -38,6 +38,8 @@ import { hubIndex } from "#hub/hub-index";
 import { memorySnapshot } from "#knowledge/memory";
 import { launchMemory } from "#agents/memory-delivery";
 import { purposeOf } from "#agents/session-purpose";
+import { findCodeRun, requireCycleUnit, startCodeRun } from "#execution/code-run";
+import { opensCycle } from "#work/code-run-step";
 
 export const AGENT_ROLES = ROLE_IDS;
 
@@ -378,6 +380,13 @@ async function externalLaunch(root, { provider, role, risk }) {
       effort_applied: launch.applied.effort !== "inherited" } };
 }
 
+/** Una delegación que no llegó a lanzarse: FAILED con el motivo, para que otra pueda ocupar su sitio. */
+async function writeFailedDelegation(root, delegation, error) {
+  const failed = { ...delegation, status: "FAILED", evidence: [error.message], completed_at: new Date().toISOString() };
+  await writeJsonAtomic(join(agentPaths(root).delegations, `${delegation.delegation_id}.json`), failed);
+  await recordDelegationTiming(root, failed);
+}
+
 /** Lanza el run de la delegación y la deja DISPATCHED con él; si no arranca, FAILED con el motivo. */
 async function dispatchRoleRun(root, delegation, { provider, roleProfile, env, startRun }) {
   const path = join(agentPaths(root).delegations, `${delegation.delegation_id}.json`);
@@ -385,9 +394,7 @@ async function dispatchRoleRun(root, delegation, { provider, roleProfile, env, s
   try {
     run = await startRun(root, delegation, { provider, roleProfile, env });
   } catch (error) {
-    const failed = { ...delegation, status: "FAILED", evidence: [error.message], completed_at: new Date().toISOString() };
-    await writeJsonAtomic(path, failed);
-    await recordDelegationTiming(root, failed);
+    await writeFailedDelegation(root, delegation, error);
     throw error;
   }
   const now = new Date().toISOString();
@@ -435,6 +442,11 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     throw new Error(`DELEGATION-AUDIT-BY-BLOCK: ${id} es de código y se audita con su bloque; `
       + (own ? `delega el bloque: nilo delegation:add --session-id ${sessionId} --block ${own.ref} --role auditor ...` : `ubícala antes con ${placeCommand(id)}`));
   }
+  // Delegar una unit de código a su rol abre su ciclo si falta (VF3, 1.7.0): `code:run:start` no decidía nada que
+  // esto no supiera. Lo que impediría abrirlo se sabe antes de preparar nada.
+  const opensRun = id !== undefined && item.kind === "code" && isCodeRole(role) && role === item.assigned_role
+    && opensCycle(item, await findCodeRun(root, id));
+  if (opensRun) await requireCycleUnit(root, id);
   // La initiative de la sesión acota qué unit se delega (#79): el propietario
   // pide una initiative, no una unit, y atar la sesión a una sola obligaba a abrir
   // otra por cada unit.
@@ -476,7 +488,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   const memory = await launchMemory(root, { compact: compactMemory ?? (await projectModelProfile(root)).launch_memory === "compact",
     objective, titles: delegated.map((entry) => entry.title).filter(Boolean), writePaths: block ? block.write_set : item?.write_set ?? [] });
   const launchPrompt = subagentLaunchPrompt({ role, id, block, plan: plan ?? null, briefCommand, objective, agentId, delegationId,
-    delivery: await deliveryPath(root, role, { id, block, item }), memory: memory.context });
+    delivery: await deliveryPath(root, role, { id, block, item, opensRun }), memory: memory.context });
   const initialMessage = inherited
     ? `${SUBAGENT_MARKER.replace("<rol>", role)}. No ejecutes comandos ni cambies archivos; espera el mensaje de inicio del coordinador.`
     : launchPrompt;
@@ -545,6 +557,16 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     await writeJsonAtomic(join(paths.delegations, `${delegation.delegation_id}.json`), delegation);
     await recordDelegationTiming(root, delegation);
   });
+  // Admitida, y no antes: una delegación rechazada no deja un ciclo abierto ni congela su base.
+  if (opensRun) {
+    try {
+      delegation.code_run = (await startCodeRun({ project: root, workItemId: id })).run_id;
+    } catch (error) {
+      await writeFailedDelegation(root, delegation, error);
+      throw error;
+    }
+    await writeJsonAtomic(join(paths.delegations, `${delegation.delegation_id}.json`), delegation);
+  }
   // La otra CLI la lanza Nilo (E2, 22.5.0): queda DISPATCHED con su run, como un subagente que el host lanzó.
   const dispatched = external ? await dispatchRoleRun(root, delegation, { provider: executor.provider, roleProfile, env, startRun }) : delegation;
   return briefCommand ? { ...dispatched, brief_command: briefCommand } : dispatched;
@@ -633,11 +655,11 @@ function subagentLaunchPrompt({ role, id, block = null, plan = null, briefComman
  * una unit de código, en la ronda de su run; los checks del auditor y el
  * diagnóstico del debugger de un bloque. Los demás roles no entregan fichero.
  */
-async function deliveryPath(root, role, { id, block, item }) {
+async function deliveryPath(root, role, { id, block, item, opensRun = false }) {
   if (block) return blockDeliveryPath(block.ref, role === "auditor" ? "check-results" : "diagnosis");
   const kind = item?.kind !== "code" ? null : isCodeRole(role) ? "response" : role === "debugger" ? "diagnosis" : null;
   if (!kind) return null;
-  const run = await readJson(unitFile(harnessPaths(root).codeRuns, id)).catch(() => null);
+  const run = opensRun ? null : await readJson(unitFile(harnessPaths(root).codeRuns, id)).catch(() => null);
   return unitDeliveryPath(id, kind, run?.unit_id === id ? run.round : 1);
 }
 

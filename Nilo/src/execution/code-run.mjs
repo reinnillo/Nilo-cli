@@ -32,6 +32,7 @@ import { classifyAcceptance, classifyAudit, declaredFailureClass, decisionPolicy
 import { commandCause } from "#execution/command-kind";
 import { dependencyDrift } from "#execution/dependency-drift";
 import { delegationCovers } from "#agents/delegation-scope";
+import { settleCycleDelegations, settleDelegation } from "#agents/delegation-store";
 import { CODE_ROLES, isCodeRole } from "#agents/roles";
 import { blockOf } from "#work/blocks";
 import { SENSITIVE_NAMES } from "#core/untrusted-text";
@@ -454,12 +455,15 @@ async function recordDeveloperHistory(root, document, actor, claimRole, evidence
     claimId: actor.claim_id, claimRole, evidence });
 }
 
-/** Deja la unit en el estado que el run acaba de decidir. */
-async function synchronizeUnitToRun(root, document) {
+/** Deja la unit en el estado que el run acaba de decidir, y cierra los encargos de un ciclo terminado sin arreglo. */
+async function synchronizeUnitToRun(root, document, { controlHeld = false } = {}) {
   const { item } = await getWorkItem(root, document.unit_id);
   const status = unitStatusForRunState(document.state, item.status);
   if (status && item.status !== status) {
     await updateWorkItem(root, document.unit_id, { status }, null, { event: "code-run", actor: document.transitions?.at(-1)?.actor ?? null });
+  }
+  if (document.state === "FAILED") {
+    await settleCycleDelegations(root, document.unit_id, { evidence: [`code:run ${document.run_id} FAILED (${document.transitions?.at(-1)?.event})`], controlHeld });
   }
 }
 
@@ -471,12 +475,12 @@ function normalizeMaxRounds(value) {
   return value;
 }
 
-export async function startCodeRun({ project = ".", workItemId, unit, unitPath, maxRounds, runId } = {}) {
-  const root = await resolveProject(project);
-  const paths = harnessPaths(root);
-  if (unit !== undefined || unitPath !== undefined) {
-    throw new Error("CODE-RUN-EXTERNAL-UNIT-FORBIDDEN: code:run:start solo acepta --id de un work-item persistido");
-  }
+/**
+ * La unit cuyo ciclo se puede abrir, validada y en su fase, sin escribir nada:
+ * lo comprueba `code:run:start` y, antes de preparar la delegación que lo abre,
+ * `delegation:add` (VF3, 1.7.0).
+ */
+export async function requireCycleUnit(root, workItemId) {
   if (!workItemId) throw new Error("CODE-RUN-WORK-ITEM-REQUIRED: entrega --id de un work-item kind=code persistido");
   const { item } = await getWorkItem(root, workItemId);
   if (item.kind === undefined) {
@@ -497,6 +501,16 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
   // Abrir el ciclo de código es abrir la unit: una fase no se abre hasta cerrar la anterior (A2, 9.0.0).
   const gate = (await phaseGate(root)).get(workItemId);
   if (gate) throw phaseNotOpenError(workItemId, gate);
+  return validated;
+}
+
+export async function startCodeRun({ project = ".", workItemId, unit, unitPath, maxRounds, runId } = {}) {
+  const root = await resolveProject(project);
+  const paths = harnessPaths(root);
+  if (unit !== undefined || unitPath !== undefined) {
+    throw new Error("CODE-RUN-EXTERNAL-UNIT-FORBIDDEN: code:run:start solo acepta --id de un work-item persistido");
+  }
+  const validated = await requireCycleUnit(root, workItemId);
   const rounds = normalizeMaxRounds(maxRounds);
   return withLock(paths.locks, "code-run", async () => {
     const path = runPath(paths, validated.id);
@@ -2095,7 +2109,7 @@ function assertScopeAuthorization(authorization) {
  * éste (#65). `runId` es el run que vio quien enmienda: si otro lo cambió
  * entretanto, no se cierra uno que no se evaluó.
  */
-/** Quien planifica (la sesión del orchestrator) termina un run abierto (FAILED) con `event`: el contrato cambió (`contractSha256`, el nuevo) o la unit se retiró. */
+/** Quien planifica (la sesión del orchestrator) termina un run abierto (FAILED) con `event`: el contrato cambió (`contractSha256`, el nuevo) o la unit se retiró. Corre con el candado `control` de quien planifica. */
 export async function endRunByPlanning({ project = ".", id, runId, actor, reason, event, contractSha256 = null } = {}) {
   if (!PLANNING_END_EVENTS.has(event)) throw new Error(`CODE-RUN-EVENT-INVALID: la planificación no termina un run con ${event}`);
   const document = await mutateRun(project, id, async ({ document, log }) => {
@@ -2109,7 +2123,7 @@ export async function endRunByPlanning({ project = ".", id, runId, actor, reason
     log({ event, agent: "orchestrator", agentId: actor, result: "FAILED" });
     return document;
   });
-  await synchronizeUnitToRun(await resolveProject(project), document);
+  await synchronizeUnitToRun(await resolveProject(project), document, { controlHeld: true });
   return document;
 }
 
@@ -2243,5 +2257,6 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
   const holder = await readJson(unitFile(harnessPaths(root).claims, document.unit_id)).catch(() => null);
   if (holder?.claim_id === claimId) await releaseClaim({ project: root, id: document.unit_id, claimId, owner: holder.owner, via: "code:run:debug" });
   await synchronizeUnitToRun(root, document);
+  await settleDelegation(root, delegationId, { evidence: [`code:run:debug ${outcome}`] });
   return document;
 }

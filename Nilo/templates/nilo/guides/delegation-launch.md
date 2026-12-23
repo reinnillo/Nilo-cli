@@ -5,8 +5,10 @@ instrucciones superiores. Si no puedes delegar, informa `DELEGATION-BLOCKED`; no
 Si puedes, registra tu declaración y su evidencia con `nilo session:capability --session-id ID --state
 reported_available --runtime RUNTIME --evidence TEXTO`. Es un reporte tuyo, no una detección del host.
 
-`delegation:add` devuelve `PREPARED` y `launch`: aún no demuestra que haya nacido un agente. Llama la herramienta
-de esa superficie con sus argumentos y, al recibir el id real, registra `nilo delegation:started --session-id ID
+Lanzar una unit es un comando y una llamada. `delegation:add` abre su ciclo de código si falta (`code_run`) y devuelve
+`PREPARED` y `launch`: aún no demuestra que haya nacido un agente. Llama la herramienta de esa superficie con sus
+argumentos, sin cambiar el prompt: en Claude Code, Nilo anota solo el arranque por el `delegation_id` que lleva. En otro
+host, o si `next` pide resolver la preparación, registra el id real con `nilo delegation:started --session-id ID
 --delegation-id ID --runtime-agent-id ID`. Si falla, cierra la preparación con `delegation:complete --outcome BLOCKED`.
 En `collaboration` el primer mensaje pide al agente esperar; tras registrar el id, envía la llamada `followup`
 que devuelve el registro. La espera depende de que el subagente obedezca: no es un bloqueo del host. El modelo se
@@ -32,6 +34,7 @@ la superficie declarada es `claude-code` y la llamada usa el tipo nativo del rol
 - Lo entregado de riesgo alto se delega a un auditor en cuanto llega, sin esperar al bloque (lo demás lo juzga
   Nilo solo con cada entrega): `nilo delegation:add --session-id ID --block INITIATIVE/B-000 --role auditor ...`. La
   delegación cubre las units que se pueden juzgar ya, su `launch_prompt` las reclama (`claim --block`) y trae el brief
-  de cada una, y se completa al cerrar la última.
-- Las delegaciones de una unit se completan solas cuando llega a `DONE`. Las units del orchestrator no se
+  de cada una, y se completa con su veredicto.
+- Las delegaciones se cierran solas: la de una unit cuando llega a `DONE` o su ciclo termina sin arreglo, la del
+  auditor con su veredicto y la del debugger con su diagnóstico. No las cierres a mano. Las units del orchestrator no se
   delegan: las trabajas tú.
