@@ -49,8 +49,8 @@
   "scripts": {
     "desktop": "electron desktop/main.mjs",
     "desktop:package": "electron-builder --publish never",
-    "test": "npm run -s test:time && node --test --test-concurrency=4 \"test/!(hook-timeouts|next-budget|next-history|next-reuse|view-scenes).test.mjs\"",
-    "test:time": "node --test --test-concurrency=1 test/hook-timeouts.test.mjs test/next-budget.test.mjs test/next-history.test.mjs test/next-reuse.test.mjs test/view-scenes.test.mjs",
+    "test": "npm run -s test:time && node --import ./test/support/no-real-agents.mjs --test --test-concurrency=4 \"test/!(hook-timeouts|next-budget|next-history|next-reuse|view-scenes).test.mjs\"",
+    "test:time": "node --import ./test/support/no-real-agents.mjs --test --test-concurrency=1 test/hook-timeouts.test.mjs test/next-budget.test.mjs test/next-history.test.mjs test/next-reuse.test.mjs test/view-scenes.test.mjs",
     "check": "npm run -s test && node ./bin/nilo.mjs --help",
     "verify:package": "node ./src/validation/package-verify.mjs",
     "verify:release-docs": "node ./src/validation/release-documentation.mjs",

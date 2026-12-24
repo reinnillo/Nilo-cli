@@ -18,6 +18,7 @@ import { agentProjection } from "#cli/agent-output";
 import { readGuide } from "#agents/guides";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { addAuthorizedWorkItem, withClosedSibling } from "./support/planning.mjs";
+import "./support/without-agents.mjs";
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-agent-output-${process.pid}`);
 

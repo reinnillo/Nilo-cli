@@ -12,6 +12,7 @@ import { claimBlock, listClaims, releaseAgentClaims, releaseHolderClaims } from 
 import { nextAction } from "#work/next";
 import { ACTORS, PASS_CHECK, UNIT, delegar, ejecuta, entregar, proyecto } from "./support/code-cycle.mjs";
 import { planningSession } from "./support/planning.mjs";
+import "./support/without-agents.mjs";
 
 // BL2 (1.3.0): la aceptación y la auditoría de un bloque corren desacopladas del
 // agente que las pide. Su vida no es la del comando: el run late, tiene el claim

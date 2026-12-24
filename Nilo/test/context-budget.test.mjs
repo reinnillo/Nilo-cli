@@ -14,6 +14,7 @@ import { DELEGATE_ROLE_IDS } from "#agents/roles";
 import { roleBrief } from "#agents/briefs";
 import { writeMemory } from "#knowledge/memory";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import "./support/without-agents.mjs";
 
 /**
  * Presupuestos de contexto (X5, 5.13.0).

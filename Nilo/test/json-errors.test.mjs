@@ -12,6 +12,7 @@ import { syncAgentIntegration } from "#agents/hooks";
 import { startAgentSession } from "#agents/agents";
 import { describeCliError, EXIT_CODES } from "#cli/errors";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import "./support/without-agents.mjs";
 
 const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
 

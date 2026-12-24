@@ -15,7 +15,7 @@ test("npm test corre cada fichero una sola vez, y los de techo de tiempo de uno 
   const filesOf = (script) => [...script.matchAll(/(?:^|[\s"])(test\/[^\s"]+)/g)].flatMap(([, pattern]) => globSync(pattern, { cwd: root })).map((path) => path.replaceAll("\\", "/"));
   const timed = filesOf(scripts["test:time"]);
   assert.match(scripts["test:time"], /--test-concurrency=1\b/);
-  assert.match(scripts.test, /npm run -s test:time && node --test --test-concurrency=4 /);
+  assert.match(scripts.test, /npm run -s test:time && node --import \S+ --test --test-concurrency=4 /);
   assert.match(scripts.check, /npm run -s test /);
   assert.deepEqual([...timed, ...filesOf(scripts.test)].sort(), globSync("test/**/*.test.mjs", { cwd: root }).map((path) => path.replaceAll("\\", "/")).sort());
   // Quien compara contra el presupuesto de `next` mide tiempo: entra en la tanda que corre sola.

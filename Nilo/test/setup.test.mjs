@@ -11,6 +11,7 @@ import { render, terminal } from "#core/terminal";
 import { VERSION } from "#core/version";
 import { guidedSetup, guidedUpdate } from "#cli/setup";
 import { projectsAround, upgradeProject } from "#runtime/self-update";
+import "./support/without-agents.mjs";
 
 /** TR6 (1.7.3): instalar y actualizar de una vez; dejarlo antes de confirmar no escribe nada, y un fallo no arrastra a los demás. */
 const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));

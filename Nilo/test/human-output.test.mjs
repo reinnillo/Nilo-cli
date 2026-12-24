@@ -9,6 +9,7 @@ import { runCli } from "#cli/cli";
 import { reportCliError } from "#cli/errors";
 import { HUMAN_FORMS, humanOutput, when } from "#cli/human-output";
 import { clip, humanReads, render, terminal, visible } from "#core/terminal";
+import "./support/without-agents.mjs";
 
 /** TR3 (1.7.3): en una terminal contesta a una persona; a un agente, un script o `--json`, lo de siempre. */
 const MARKS = ["NILO_AGENT", "NILO_PROVIDER", "NILO_EXTERNAL_RUN", "NILO_UNATTENDED", "CLAUDECODE", "CODEX_THREAD_ID", "CODEX_CI", "CODEX_SANDBOX"];
