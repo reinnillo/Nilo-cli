@@ -126,11 +126,13 @@ const FORMS = Object.freeze({
   },
   "account:list": ({ accounts }) => {
     const shown = accounts.filter((account) => account.credential !== "session" || account.principal || account.this_terminal || account.projects.length);
+    const unread = shown.filter((account) => !account.limits && !account.limits_problem).map((account) => account.account);
     return [{ title: "Tus cuentas en esta máquina" },
       { table: { columns: ["cuenta", "", "entra con", "caduca", "proyectos"], rows: shown.map((account) => [account.account, [account.principal && "principal", account.this_terminal && "esta terminal"].filter(Boolean).join(", "),
         { token: "token de un año", folder: "su carpeta", session: "la sesión de su CLI" }[account.credential] ?? "sin conectar", account.expires_at ? `${account.expires_at} (${account.days_left} días)` : account.credential === "token" ? "sin fecha" : "", account.projects.length || ""]) } },
       shown.some((account) => account.limits) ? { title: "Lo que llevan gastado de su cupo" } : null,
       { table: { columns: ["cuenta", "5 horas", "semana", "leído"], rows: shown.filter((account) => account.limits).map((account) => [account.account, spent(account.limits, 300), spent(account.limits, 10_080), `${when(account.limits.at)}${LIMIT_SOURCES[account.limits.source] ? `, ${LIMIT_SOURCES[account.limits.source]}` : ""}`]) } },
+      unread.length ? { status: "info", text: `Aún sin lectura de su cupo: ${unread.join(", ")}` } : null,
       ...shown.filter((account) => account.limits_problem).map((account) => ({ status: "info", text: `${account.account}: ${account.limits ? "no se pudo volver a leer su cupo" : "no se sabe su cupo"} (${when(account.limits_problem.at)}): ${account.limits_problem.why}` })),
       accounts.some((account) => account.credential === "token" || account.credential === "folder") ? { next: "nilo account:use NOMBRE", text: "Para cambiar de cuenta:" } : { next: "nilo account:connect", text: "Si tienes otra cuenta, conéctala con el nombre corto que quieras:" }];
   },
@@ -255,5 +257,5 @@ export const HUMAN_FORMS = Object.freeze([...Object.keys(FORMS), ...Object.keys(
 export function humanOutput(command, value, ui, { detail = true } = {}) {
   const form = FORMS[SAME_FORM[command] ?? command];
   const body = render([...(form ? form(value) : [{ title: command }, ...general(value)]), ...unique(problems(value))], ui);
-  return detail ? `${body}\n\n${ui.paint("dim", "Todo el detalle: la misma orden con --json")}` : body;
+  return detail ? `${body}\n\n${render([{ text: "Todo el detalle: la misma orden con --json", color: "dim" }], ui)}` : body;
 }

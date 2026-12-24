@@ -129,6 +129,32 @@ test("un texto del proyecto no maneja la terminal, y sin UTF-8 los símbolos son
   assert.equal(clip("uno dos tres", 8, "..."), "uno...");
 });
 
+test("a cualquier ancho, una tabla enseña entero lo que identifica cada fila, y ninguna línea se sale (TM1, 1.7.4)", () => {
+  const account = (name, more = {}) => ({ account: name, credential: "token", principal: false, this_terminal: false, projects: [{}, {}], expires_at: "2027-12-23", days_left: 365, ...more });
+  const limits = { at: "2026-12-23T10:00:00Z", source: "asked", windows: [{ minutes: 300, used_percent: 12, resets_at: "2099-01-01T00:00:00Z" }, { minutes: 10_080, used_percent: 40, resets_at: "2099-01-01T00:00:00Z" }] };
+  const long = "Un texto que explica con calma lo que pasa y no cabe en ninguna columna";
+  const samples = {
+    "account:list": [{ accounts: [account("claude:alexander-trabajo", { principal: true, this_terminal: true, limits }), account("claude:remasterholdings", { limits }), account("codex:reinnillo-personal")] }, ["claude:alexander-trabajo", "claude:remasterholdings", "codex:reinnillo-personal"]],
+    status: [{ ok: true, errors: [], warnings: [], claims: [], work_items: [{ id: "PAGOS-UNIT-000123", status: "IN_PROGRESS", goal: long }, { id: "U-2", status: "READY", goal: long }] }, ["PAGOS-UNIT-000123", "U-2"]],
+    "note:list": [{ status: "abierta", notes: { arquitectura: [{ id: "N-20261223-abcdef", state: "abierta", title: long }] } }, ["N-20261223-abcdef"]],
+    "memory:list": [{ entries: [{ name: "decision-sobre-los-pagos", topic: "arquitectura", description: long }] }, ["decision-sobre-los-pagos"]],
+  };
+  for (const columns of [40, 60, 80, 120]) {
+    const ui = terminal({ columns }, { env: { WT_SESSION: "x" }, platform: "win32" });
+    for (const [command, [value, ids]] of Object.entries(samples)) {
+      const text = plain(humanOutput(command, value, ui));
+      for (const id of ids) assert.ok(text.split("\n").some((line) => line.trim().split(/ {2,}/).includes(id)), `${command} a ${columns}: ${id}\n${text}`);
+      assert.deepEqual(fits(text, columns), [], `${command} a ${columns}`);
+    }
+    // La columna que identifica puede no ser la primera, y un nombre que no cabe se parte sin perder nada.
+    const name = "claude:un-nombre-muy-largo-de-una-cuenta-que-no-cabe-en-la-ventana";
+    const other = plain(render([{ table: { columns: ["qué", "cuenta", "dónde"], id: 1, rows: [[long, name, long]] } }], ui));
+    assert.ok(other.replace(/\s+/g, "").includes(name), other);
+    for (const line of other.split("\n")) assert.ok(line.length <= columns || line.includes(name), line);
+  }
+  assert.match(plain(humanOutput("account:list", samples["account:list"][0], wide)), /Aún sin lectura de su cupo: codex:reinnillo-personal/);
+});
+
 test("quién lee y cuándo se dice", () => {
   assert.equal(humanReads({ isTTY: true }, {}), true);
   assert.equal(humanReads({}, {}), false);

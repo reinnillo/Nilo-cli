@@ -93,14 +93,35 @@ export function ask(question, { input = process.stdin, output = process.stdout }
 
 const STATUS_COLOR = Object.freeze({ ok: "green", warn: "yellow", fail: "red", info: "dim" });
 
-/** Las filas en columnas que caben en `width`: se estrecha la más ancha, y lo que no cabe se recorta con su marca. */
-function tableLines({ columns, rows }, width, { paint, symbols }) {
-  const cells = rows.map((row) => row.map((cell) => printable(cell)));
-  const widths = columns.map((name, index) => Math.max(name.length, ...cells.map((row) => row[index]?.length ?? 0)));
-  const total = () => widths.reduce((sum, value) => sum + value, 0) + 2 * (widths.length - 1);
-  while (total() > width && Math.max(...widths) > 6) widths[widths.indexOf(Math.max(...widths))] -= 1;
-  const line = (row) => row.map((cell, index) => clip(cell ?? "", widths[index], symbols.clip).padEnd(widths[index])).join("  ").trimEnd();
+/** Lo más estrecha que queda una columna que se recorta: con menos no se entiende. */
+const NARROWEST = 6;
+
+/**
+ * Las filas en columnas que caben en `width`. La columna que identifica la fila
+ * (`id`, la primera si no se dice otra) es lo que se copia: no se recorta nunca
+ * (TM1, 1.7.4). Se estrechan las demás, la más ancha antes; si ni así caben, cada
+ * fila va en clave y valor, una debajo de otra.
+ */
+function tableLines({ columns, rows, id = 0 }, width, { paint, symbols }) {
+  const cells = rows.map((row) => columns.map((_, index) => printable(row[index])));
+  const widths = columns.map((name, index) => Math.max(name.length, ...cells.map((row) => row[index].length)));
+  const excess = () => widths.reduce((sum, value) => sum + value, 0) + 2 * (widths.length - 1) - width;
+  while (excess() > 0) {
+    const widest = Math.max(...widths.filter((_, index) => index !== id));
+    if (!(widest > NARROWEST)) return cells.flatMap((row) => stackedRow(columns, row, id, width, paint));
+    widths[widths.findIndex((value, index) => index !== id && value === widest)] -= 1;
+  }
+  const line = (row) => row.map((cell, index) => clip(cell, widths[index], symbols.clip).padEnd(widths[index])).join("  ").trimEnd();
   return [paint("dim", line(columns)), ...cells.map(line)];
+}
+
+/** Una fila que no cabe en columnas: lo que la identifica y, debajo, lo demás con su nombre. */
+function stackedRow(columns, row, id, width, paint) {
+  const rest = columns.map((name, index) => [name, row[index], index]).filter(([, value, index]) => index !== id && value);
+  const label = Math.max(0, ...rest.map(([name]) => name.length));
+  return [...wrap(row[id], width).map((line) => paint("bold", line)),
+    ...rest.flatMap(([name, value]) => wrap(value, Math.max(10, width - label - 4))
+      .map((line, index) => `  ${index ? " ".repeat(label) : paint("dim", name.padEnd(label))}  ${line}`))];
 }
 
 /**
@@ -109,7 +130,7 @@ function tableLines({ columns, rows }, width, { paint, symbols }) {
  * - `{ title }`: un encabezado, con una línea en blanco delante;
  * - `{ status, text, command }`: un estado (`ok`, `warn`, `fail`, `info`), entero;
  * - `{ pairs: [[clave, valor]] }`: clave y valor, con las claves alineadas;
- * - `{ table: { columns, rows } }`;
+ * - `{ table: { columns, rows, id } }`: `id`, la columna que no se recorta;
  * - `{ list: [texto] }`;
  * - `{ next, text }`: la orden que sigue. No se parte: se copia entera.
  */
