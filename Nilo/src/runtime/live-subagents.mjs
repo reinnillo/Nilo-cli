@@ -4,6 +4,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { safeSessionName } from "#agents/session-context";
 import { legacySessionName } from "#core/session-key";
+import { sessionAccount } from "#autonomy/machine";
 
 /**
  * Subagentes vivos de cada sesión (SL1, 7.0.0).
@@ -15,6 +16,9 @@ import { legacySessionName } from "#core/session-key";
  * retira y `SessionStart` conserva el registro de su sesión, en
  * `.Nilo/runtime/context/agents-<session>.json`.
  */
+
+/** El único host que anuncia sus subagentes con hooks. */
+const HOST = "claude";
 
 export function liveSubagentsPath(root, sessionId) {
   const safe = safeSessionName(sessionId);
@@ -73,14 +77,17 @@ async function writeRegistry(path, sessionId, agents) {
  * arrancar o terminar a la vez, cada uno en su proceso de hook: la lectura y la
  * escritura van bajo un lock por sesión para que ninguno pise al otro.
  * `seen` dice si el registro ya tenía a ese agente (MS1, 1.7.4): el host termina
- * también agentes propios que nunca anunció.
+ * también agentes propios que nunca anunció. Un subagente gasta de la cuenta de su
+ * sesión, y sólo el entorno del hook sabe cuál es: se guarda al arrancar (CU3, 1.7.4).
  */
-export async function trackSubagent({ project = ".", input = {}, now = new Date() } = {}) {
+export async function trackSubagent({ project = ".", input = {}, now = new Date(), env = process.env } = {}) {
   const root = await resolveProject(project);
   const path = liveSubagentsPath(root, input.session_id);
   if (!path) return { tracked: false, reason: "sin session_id" };
   const event = input.hook_event_name;
   if (!["SessionStart", "SubagentStart", "SubagentStop"].includes(event)) return { tracked: false, reason: `evento ${event ?? "ausente"}` };
+  // Sólo Claude Code anuncia sus subagentes. Una máquina cuyas cuentas no se pueden leer no deja al agente sin registrar.
+  const account = event === "SubagentStart" ? await sessionAccount(HOST, env).catch(() => null) : null;
   const lock = `subagents-${safeSessionName(input.session_id)}`;
   return withLock(harnessPaths(root).locks, lock, async () => {
     // Escribir el registro nuevo junto a uno antiguo partiría el estado de la sesión en dos.
@@ -89,6 +96,7 @@ export async function trackSubagent({ project = ".", input = {}, now = new Date(
     const others = agents.filter((agent) => agent.agent_id !== (input.agent_id ?? null));
     const next = event === "SubagentStart" && input.agent_id
       ? [...others, { agent_id: input.agent_id, agent_type: input.agent_type ?? null, role: subagentRole(input.agent_type),
+        provider: HOST, account,
         background: typeof input.background === "boolean" ? input.background : null,
         transcript: input.agent_transcript_path ?? null, started_at: now.toISOString() }]
       : event === "SubagentStop" ? others : agents;

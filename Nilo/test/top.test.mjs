@@ -25,7 +25,7 @@ const option = (label) => ({ label, description: `Lo que pasa si eliges ${label}
 const question = (id, extra = {}) => ({ id, header: `Tema ${id}`, question: `¿Qué hacemos con ${id}?`, options: [option("Stripe"), option("PayPal, y tarjeta")], recommended: "Stripe", multi_select: false, affects: ["pagos/U-001"], needed_before: "work", ...extra });
 const modelOf = (questions = [question("Q-001"), question("Q-002")], extra = {}) => ({ project: "Tienda", root: "/x", progress: { done: 3, closed: 3, total: 9 }, active: null, blockers: [],
   next: { do: "Implementar el checkout", command: "nilo guide delegation-launch" }, gate: { pending: questions.length, initiatives: questions.length ? [{ initiative_id: "pagos", questions }] : [] },
-  agents: [{ role: "developer", target: "pagos/U-003", objective: "El formulario de pago", provider: "claude", model: "sonnet", since: ago(125), stale: false }],
+  agents: [{ role: "developer", target: "pagos/U-003", objective: "El formulario de pago", provider: "claude", account: "claude:trabajo", model: "sonnet", since: ago(125), stale: false }],
   accounts: [{ account: "claude:personal", principal: true, credential: "token", limits: { at: ago(1), windows: [{ minutes: 300, used_percent: 92, resets_at: ago(-60), renewed: false }, { minutes: 10_080, used_percent: 20, resets_at: ago(-6000), renewed: false }] } }], ...extra });
 const type = (state, text, model) => keysOf(text).reduce((step, key) => (step.quit || step.answer ? step : press(step.state, key, model)), { state });
 
@@ -42,7 +42,13 @@ test("la pantalla cabe en cualquier tamaño, sin color si no se quiere, y ningú
   const text = frame(modelOf(), INITIAL, ui(), { now: NOW }).join("\n");
   assert.match(text, /Tienda .*3\/9 units · 14:32/);
   assert.match(text, /Te esperan 2 preguntas\n› Tema Q-001 +¿Qué hacemos con Q-001\?/);
-  assert.match(text, /developer +pagos\/U-003 · El formulario de pago +2 h 05/);
+  assert.match(text, /developer +claude:trabajo +pagos\/U-003 · El formulario de pago +2 h 05/);
+  // De qué cuenta gasta cada agente no se recorta en ningún ancho; si no se sabe, se dice (CU3, 1.7.4).
+  const three = ["claude:trabajo", "claude:una-cuenta-larga", null].map((account) => ({ role: "developer", target: "pagos/U-003", objective: "El formulario de pago", provider: "claude", account, model: null, since: ago(5), stale: false }));
+  for (const columns of [40, 60, 80, 120]) {
+    const shown = frame(modelOf([], { agents: three }), INITIAL, ui(), { columns, now: NOW }).join("\n");
+    for (const account of ["claude:trabajo", "claude:una-cuenta-larga", "sin identificar"]) assert.ok(shown.includes(account), `${columns}: ${account}`);
+  }
   assert.match(text, /claude:personal +5 h ███████░ +92 % +semana ██░{6} +20 % +vuelve 15:32/);
   // La elegida se ve siempre, y lo que no cabe se cuenta.
   const last = frame(modelOf(many), { ...INITIAL, selected: "pagos#Q-029" }, ui(), { rows: 12, now: NOW }).join("\n");
@@ -168,15 +174,23 @@ test("la terminal queda como estaba también con Ctrl+C, con una señal, si se c
 
 test("quién trabaja sale de los registros, sin contar dos veces a nadie y sin escribir nada; sin terminal, top no arranca", async (t) => {
   const { root, env } = await fixture(t);
-  await trackSubagent({ project: root, input: { hook_event_name: "SubagentStart", session_id: "s-1", agent_id: "a-1", agent_type: "nilo-explore" } });
+  await trackSubagent({ project: root, input: { hook_event_name: "SubagentStart", session_id: "s-1", agent_id: "a-1", agent_type: "nilo-explore" }, env: { ...env, NILO_ACCOUNT_CLAUDE: "trabajo" } });
   await mkdir(agentPaths(root).delegations, { recursive: true });
   const delegation = (id, extra) => writeFile(join(agentPaths(root).delegations, `${id}.json`), JSON.stringify({ delegation_id: id, to_role: "developer", work_item_id: "fixture/U-000", objective: "El pago", status: "DISPATCHED", dispatched_at: ago(5), ...extra }));
   await delegation("d-1", { runtime_agent_id: "a-9" });
   await delegation("d-2", { status: "PREPARED" });
   await delegation("d-3", { agent_ended_at: ago(1) });
-  await trackSubagent({ project: root, input: { hook_event_name: "SubagentStart", session_id: "s-1", agent_id: "a-9", agent_type: "nilo-developer" } });
+  await trackSubagent({ project: root, input: { hook_event_name: "SubagentStart", session_id: "s-1", agent_id: "a-9", agent_type: "nilo-developer" }, env });
   const view = { ...await liveNow(root), ...await livePlan(root) };
   assert.deepEqual(view.agents.map((agent) => agent.role).sort(), ["developer", "explore"]);
+  // Cada uno con la cuenta de la que gasta; sin cuentas conectadas ni marca no puede ser otra que la de su CLI (CU3, 1.7.4).
+  assert.deepEqual(view.agents.map((agent) => [agent.role, agent.account]).sort(), [["developer", "claude:default"], ["explore", "claude:trabajo"]]);
+  await delegation("d-4", { to_role: "auditor", executor: { provider: "claude", account: "personal", surface: "external-cli" } });
+  await delegation("d-5", { to_role: "architect", executor: { provider: "codex", surface: "subagent" }, runtime_agent_id: "c-1" });
+  const accounts = Object.fromEntries((await liveNow(root)).agents.map((agent) => [agent.role, agent.account]));
+  assert.equal(accounts.auditor, "claude:personal", "la de la delegación");
+  assert.equal(accounts.architect, null, "un subagente que nadie anunció no se da por la principal");
+  for (const id of ["d-4", "d-5"]) await delegation(id, { status: "FAILED" });
   assert.equal(view.progress.total, 1);
   const home = homeBlocks(await readTop(root, { env }));
   assert.match(JSON.stringify(home), /0 de 1 units/);

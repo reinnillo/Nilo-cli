@@ -26,7 +26,7 @@ import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, isCodeRole, PROVIDER_
 import { highestRisk } from "#work/unit-definition";
 import { executionRulesLine } from "#agents/briefs";
 import { admitDelegation } from "#agents/admission";
-import { UNATTENDED_ENV } from "#autonomy/machine";
+import { UNATTENDED_ENV, sessionAccount } from "#autonomy/machine";
 import { takeLease } from "#agents/relay-state";
 import { readUnattended } from "#autonomy/unattended-store";
 import { INSPECTION_INITIATIVE } from "#knowledge/inspection-runs";
@@ -486,6 +486,8 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   if (!executor.provider) throw new Error(`DELEGATION-NOT-DETACHABLE: ${executor.why}`);
   const external = executor.surface === "external-cli";
   if (external && model !== undefined) throw new Error("DELEGATION-MODEL-UNSUPPORTED: el modelo de un rol en la otra CLI es el de su perfil");
+  // Un subagente gasta de la cuenta de la sesión que lo lanza; si no consta cuál es, no se dice ninguna (CU3, 1.7.4).
+  const account = external ? executor.account : await sessionAccount(executor.provider, env).catch(() => null);
   const { roleProfile, inherited, installed, launchProfile, settings: effective } = external
     ? await externalLaunch(root, { provider: executor.provider, account: executor.account, role, risk })
     : await effectiveLaunch(root, { provider: session.provider, surface: capability.runtime, role, risk, model });
@@ -540,7 +542,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     launch_prompt: launchPrompt,
     memory_delivery: memory.delivery,
     launch,
-    executor: { provider: executor.provider, ...(executor.account ? { account: executor.account } : {}), surface: executor.surface, why: executor.why },
+    executor: { provider: executor.provider, ...(account ? { account } : {}), surface: executor.surface, why: executor.why },
     ...(executor.warnings?.length ? { warnings: executor.warnings } : {}),
     ...(routing ? { routing } : {}),
     status: "PREPARED",

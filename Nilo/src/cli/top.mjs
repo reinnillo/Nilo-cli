@@ -139,6 +139,10 @@ function sections(model, state, ui, width, now) {
   const wide = width >= 100;
   // Tan ancha como el nombre más largo, para que quepa cuándo vuelve cada cupo.
   const names = Math.min(wide ? 28 : 20, Math.max(0, ...model.accounts.map((account) => printable(account.account).length)));
+  // De qué cuenta gasta cada agente no se recorta: cede sitio el objetivo y, en una terminal estrecha, el tiempo (CU3, 1.7.4).
+  const spends = (agent) => agent.account ?? "sin identificar";
+  const accountWidth = Math.max(0, ...model.agents.map((agent) => printable(spends(agent)).length));
+  const roomy = width >= 60;
   const list = [
     { title: questions.length ? waiting(questions.length) : "Ninguna pregunta espera tu respuesta", focus: selected,
       rows: questions.map((question, index) => {
@@ -146,8 +150,8 @@ function sections(model, state, ui, width, now) {
         return index === selected ? `${symbols.select} ${paint("bold", text)}` : `  ${text}`;
       }) },
     { title: model.agents.length ? `${plural(model.agents.length, "agente")} ${model.agents.length === 1 ? "trabaja" : "trabajan"} ahora` : "Ningún agente trabaja ahora",
-      rows: model.agents.map((agent) => line([[agent.role ?? "agente", 12], [[agent.target, agent.objective].filter(Boolean).join(" · "), null],
-        ...(wide ? [[[agent.provider, agent.model].filter(Boolean).join(" "), 26]] : []), [agent.stale ? "sin señal" : lasting(agent.since, now), 9]])) },
+      rows: model.agents.map((agent) => line([[agent.role ?? "agente", roomy ? 12 : 9], [spends(agent), accountWidth], [[agent.target, agent.objective].filter(Boolean).join(" · "), null],
+        ...(wide ? [[[agent.provider, agent.model].filter(Boolean).join(" "), 26]] : []), ...(roomy ? [[agent.stale ? "sin señal" : lasting(agent.since, now), 9]] : [])])) },
   ];
   if (model.accounts.length) list.push({ title: "Lo gastado de tu cupo", rows: model.accounts.map((account) => {
     const window = (minutes) => account.limits?.windows.find((entry) => entry.minutes === minutes) ?? null;

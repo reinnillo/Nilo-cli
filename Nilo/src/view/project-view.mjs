@@ -17,6 +17,7 @@ import { notesView } from "#knowledge/notes";
 import { loadOwnerProfile } from "#governance/owner-profile";
 import { allLiveSubagents } from "#runtime/live-subagents";
 import { EXTERNAL_PROVIDERS } from "#agents/external-agents";
+import { accountKey } from "#agents/external-providers";
 import { externalRunSummary, listExternalRuns, undelivered } from "#agents/external-runs";
 import { readBlockRecord, recordedBlocks } from "#work/block-record";
 import { PROJECT_GATE, answerCommand, humanGatePath, listHumanGates, readHumanGate } from "#work/human-gate";
@@ -244,17 +245,28 @@ async function exploration(root) {
   return { state, runs, findings: shown, by_severity: bySeverity, report: state.report.exists ? REPORT_FILE : null };
 }
 
-/** Quién trabaja ahora: las delegaciones lanzadas que no han terminado, los runs vivos sin delegación y los subagentes que Nilo no delegó. */
+/** La cuenta de un run, una delegación o un subagente (`claude:trabajo`), o null si no consta: no se supone la principal. */
+const accountOf = (provider, account) => (provider && account ? accountKey(provider, account) : null);
+
+/**
+ * Quién trabaja ahora: las delegaciones lanzadas que no han terminado, los runs vivos sin delegación y los subagentes que
+ * Nilo no delegó. Cada uno con la cuenta de la que gasta (CU3, 1.7.4): la de su run, la de su delegación o la de su sesión.
+ */
 function workers(delegations, registry, runs) {
   const open = delegations.filter((delegation) => delegation.status === "DISPATCHED" && !delegation.agent_ended_at);
   const live = runs.filter((run) => run.status === "RUNNING");
   const runOf = new Map(live.map((run) => [run.run_id, run]));
+  const agentOf = new Map(registry.agents.map((agent) => [agent.agent_id, agent]));
+  const spends = (delegation) => {
+    const run = runOf.get(delegation.external_run); const agent = agentOf.get(delegation.runtime_agent_id);
+    return run ? accountOf(run.provider, run.account) : agent ? accountOf(agent.provider, agent.account) : accountOf(delegation.executor?.provider, delegation.executor?.account);
+  };
   const known = new Set(open.flatMap((delegation) => [delegation.runtime_agent_id, delegation.external_run]));
   return [...open.map((delegation) => ({ role: delegation.to_role, target: delegation.work_item_id ?? delegation.block ?? delegation.planning_context ?? null, objective: delegation.objective ?? null,
-    provider: runOf.get(delegation.external_run)?.provider ?? null, model: delegation.model ?? null, since: delegation.dispatched_at ?? null, stale: false })),
-  ...live.filter((run) => !known.has(run.run_id)).map((run) => ({ role: run.role_run?.role ?? null, target: run.work_item_id ?? run.initiative_id ?? null, objective: null, provider: run.provider,
+    provider: runOf.get(delegation.external_run)?.provider ?? delegation.executor?.provider ?? null, account: spends(delegation), model: delegation.model ?? null, since: delegation.dispatched_at ?? null, stale: false })),
+  ...live.filter((run) => !known.has(run.run_id)).map((run) => ({ role: run.role_run?.role ?? null, target: run.work_item_id ?? run.initiative_id ?? null, objective: null, provider: run.provider, account: accountOf(run.provider, run.account),
     model: run.model ?? null, since: run.started_at ?? null, stale: false })),
-  ...registry.agents.filter((agent) => !known.has(agent.agent_id)).map((agent) => ({ role: agent.role ?? null, target: null, objective: null, provider: null, model: null,
+  ...registry.agents.filter((agent) => !known.has(agent.agent_id)).map((agent) => ({ role: agent.role ?? null, target: null, objective: null, provider: agent.provider ?? null, account: accountOf(agent.provider, agent.account), model: null,
     since: agent.started_at ?? null, stale: agent.stale === true }))].sort((left, right) => String(left.since).localeCompare(String(right.since)));
 }
 
@@ -293,7 +305,8 @@ export async function projectView(project = ".", { now = new Date() } = {}) {
   const workView = await work(root, tree, audits);
   const sections = {
     now: { owner: (({ name, email, phone, organization, role, location, timezone, links }) => ({ name, email, phone, organization, role, location, timezone, links }))(owner.effective), next: next.next ?? null, active: next.active ?? null, in_flight: next.in_flight ?? [], blockers: next.blockers ?? [],
-      blocks: next.blocks ?? [], live: registry.agents, live_pending_review: registry.pending_review, signals: { blockers: (next.blockers ?? []).length, human_gate: gateView.pending,
+      blocks: next.blocks ?? [], live: registry.agents, live_pending_review: registry.pending_review,
+      workers: workers(delegations, registry, await listExternalRuns(root, {}, { includeArchived: false })), signals: { blockers: (next.blockers ?? []).length, human_gate: gateView.pending,
         deploy: deploy.last?.status ?? (deploy.pending.length ? "PENDING" : null) } },
     flow: flow(workView, next.active),
     work: workView,

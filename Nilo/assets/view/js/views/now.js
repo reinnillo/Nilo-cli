@@ -125,15 +125,19 @@ function overall(work) {
   </section>`;
 }
 
+/** De qué cuenta gasta un agente vivo (CU3, 1.7.4); si no consta, se dice: no se supone la principal. */
+const spendsFrom = (worker) => ` <span class="muted">· ${esc(worker?.account ?? "cuenta sin identificar")}</span>`;
+
 function inFlight(view) {
+  const workerOf = (entry) => (view.now.workers ?? []).find((worker) => worker.target === entry.unit && worker.role === entry.role);
   const rows = view.now.in_flight.map((entry) => `<li class="flight">
       <span class="flight-role tone-active">${icon(meta(ROLE, entry.role).icon)}</span>
-      <span class="ellipsis"><a href="#/trabajo?unit=${encodeURIComponent(entry.unit)}">${esc(entry.unit)}</a> <span class="muted">· ${esc(roleLabel(entry.role))}${entry.agent ? ` ${esc(entry.agent)}` : ""}</span></span>
+      <span class="ellipsis"><a href="#/trabajo?unit=${encodeURIComponent(entry.unit)}">${esc(entry.unit)}</a> <span class="muted">· ${esc(roleLabel(entry.role))}${entry.agent ? ` ${esc(entry.agent)}` : ""}</span>${workerOf(entry) ? spendsFrom(workerOf(entry)) : ""}</span>
       ${entry.run ? chip(RUN_STATE, entry.run, { spin: true, stateKey: `run:${entry.unit}` }) : chip(UNIT_STATUS, entry.status, { stateKey: `unit:${entry.unit}` })}
     </li>`);
   const live = view.now.live.map((agent) => `<li class="flight">
       <span class="flight-role ${agent.stale ? "tone-muted" : "tone-active"}">${icon(meta(ROLE, agent.role).icon)}</span>
-      <span class="ellipsis">${esc(agent.role ?? agent.agent_type ?? "subagente")} <span class="muted">· desde ${timeTag(agent.started_at)}</span></span>
+      <span class="ellipsis">${esc(agent.role ?? agent.agent_type ?? "subagente")} <span class="muted">· desde ${timeTag(agent.started_at)}</span>${spendsFrom({ account: agent.account ? `${agent.provider}:${agent.account}` : null })}</span>
       ${agent.stale ? '<span class="chip tone-muted">Caído</span>' : '<span class="chip tone-active">Vivo</span>'}
     </li>`);
   return `<section class="card" data-section="now agents">
