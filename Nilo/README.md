@@ -75,12 +75,13 @@ you the line to add once to your bash, zsh, fish or PowerShell profile.
 
 ## Talk to it from your phone
 
-`nilo chat:connect telegram` walks you through creating your own Telegram bot and connecting it. Then, in the folder of each
+`nilo chat:connect` walks you through connecting Telegram, with a bot of your own, or your Nextcloud, where Nilo joins Talk
+as one more user. Then, in the folder of each
 project you want to reach from there, `nilo chat:project --allow`. Each conversation gets its own topic, you see what the
 agent is doing while it works, and you can stop it, switch accounts or ask how things are going.
 
 - Everything runs on your machine, with your own Claude or Codex account. Nilo opens no ports, and only listens while a
-  channel is connected. Messages go through Telegram's servers.
+  channel is connected. With Telegram, messages go through its servers; with Nextcloud, they stay on yours.
 - Nilo only obeys the account you pair with a one-time code.
 - On Linux the agent works locked inside the project folder, and shows you the exact command before anything goes out to
   GitHub. On Windows and macOS it can look and answer, but not change code, for now.

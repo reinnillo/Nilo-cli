@@ -1,3 +1,4 @@
+import { nextcloud } from "#chat/channel-nextcloud";
 import { telegram } from "#chat/channel-telegram";
 import { cleanError, listConnections, readChannelState, readConnection, saveChannelState } from "#chat/connection";
 import { Desk } from "#chat/commands";
@@ -18,14 +19,14 @@ import { Outbox } from "#chat/outbox";
  * - `check({ data })` prueba la conexión: `{ identity, data, secret, capabilities, link(código), notes }`.
  * - `receive({ data, cursor, signal })` espera y devuelve `{ events, cursor }`; con `push`, `receive({ data, request })`.
  *   Un evento: `{ key, at, sender: { id, name }, chat, direct, thread, text, images, foreign, unsupported, pressed, reaction }`.
- * - `send({ data, to: { chat, thread }, text })` → `{ id }`, con el texto en Markdown, y `revoke({ data })`.
- * - `ready({ data, commands })`, si hay que preparar algo una vez emparejado: `{ capabilities, notes }`.
+ * - `send({ data, to: { chat, thread }, text, quiet })` → `{ id }`, con el texto en Markdown (`quiet`, sin avisar en el celular), y `revoke({ data })`.
+ * - `ready({ data, owner, commands })`, si hay que preparar algo una vez emparejado: `{ data, capabilities, notes }`.
  * - Si sabe: `edit`, `ask` (con botones), `draft`, `thread` y `image`. Lo que falte lo suple la capa común.
  *
  * Un fallo pasajero se reintenta (`retryAfterMs`, si el canal dice cuánto); con `permanent` no, con
  * `gone` es que el hilo ya no existe y con `taken`, que otro programa lee ese mismo canal.
  */
-export const CHANNELS = Object.freeze([telegram]);
+export const CHANNELS = Object.freeze([telegram, nextcloud]);
 
 const INBOUND = Object.freeze(["poll", "push"]);
 

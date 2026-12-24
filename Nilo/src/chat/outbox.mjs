@@ -241,7 +241,7 @@ export class Outbox {
     if (text === progress.text && !(capabilities.refresh_ms && now - progress.at >= capabilities.refresh_ms)) return;
     if (adapter.draft) await this.transmit(seen.thread, (to) => adapter.draft({ data, to, id: turn.id, text }));
     else if (progress.message) await this.transmit(seen.thread, (to) => adapter.edit({ data, to, id: progress.message, text }));
-    else progress.message = (await this.transmit(seen.thread, (to) => adapter.send({ data, to, text })))?.id ?? null;
+    else progress.message = (await this.transmit(seen.thread, (to) => adapter.send({ data, to, text, quiet: true })))?.id ?? null;
     Object.assign(progress, { text, at: Date.now() });
     await this.save();
   }

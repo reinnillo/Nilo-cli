@@ -7,16 +7,17 @@ import { writeJsonAtomic } from "#core/json";
 import { redactUntrustedText } from "#core/untrusted-text";
 import { CHANNELS, channelProblems, connectedChannels, serveChannel } from "#chat/channels";
 import { connectChannel, disconnectChannel } from "#chat/connect";
-import { readChannelState, readConnection, saveConnection } from "#chat/connection";
+import { readChannelState, readConnection, saveChannelState, saveConnection } from "#chat/connection";
 import { appendMessage, conversationDirectory, listConversations, readConversation, updateConversation } from "#chat/conversation";
 import { splitMessage } from "#chat/outbox";
 import { createCode, ownerFrom, waitForOwner } from "#chat/pairing";
 import { configureChatProject, openChatProjects } from "#chat/projects";
 import { OWNER, bareChannel, fullChannel, pushChannel } from "./support/fake-channels.mjs";
+import { nextcloudChannel } from "./support/fake-nextcloud.mjs";
 import { telegramChannel } from "./support/fake-telegram.mjs";
 
 /** CH4 (1.7.5): la misma prueba para todos los canales, sepan hacer mucho o poco. */
-const KINDS = { completo: fullChannel, "sin botones ni hilos": bareChannel, "que avisa él": pushChannel, telegram: telegramChannel };
+const KINDS = { completo: fullChannel, "sin botones ni hilos": bareChannel, "que avisa él": pushChannel, telegram: telegramChannel, nextcloud: nextcloudChannel };
 const HOUR = 3_600_000;
 
 async function scene(t, make = fullChannel, { projects = ["tienda"] } = {}) {
@@ -30,8 +31,10 @@ async function scene(t, make = fullChannel, { projects = ["tienda"] } = {}) {
     await writeJsonAtomic(join(root, ".Nilo", "config.json"), { schema_version: "1.0.0" });
     roots.push((await configureChatProject({ project: root, open: true, env })).project);
   }
-  const { channel, phone } = await make(t);
-  const connection = await saveConnection({ id: channel.id, identity: "@bot", data: { token: "clave-secreta-123" }, secret: ["token"], owner: { ...OWNER }, connected_at: new Date().toISOString() }, env);
+  const { channel, phone, data = { token: "clave-secreta-123" }, secret = ["token"], cursor = null } = await make(t);
+  const connection = await saveConnection({ id: channel.id, identity: "@bot", data, secret, owner: { ...OWNER }, connected_at: new Date().toISOString() }, env);
+  // Lo que se habló al emparejar ya está leído.
+  await saveChannelState(channel.id, { ...(await readChannelState(channel.id, env)), cursor }, env);
   const launched = [];
   let clock = 0;
   const now = () => Date.now() + clock;

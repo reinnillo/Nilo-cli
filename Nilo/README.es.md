@@ -75,12 +75,13 @@ Para completar con el tabulador las órdenes, sus opciones y los nombres de tus 
 
 ## Háblale desde el celular
 
-`nilo chat:connect telegram` te guía para crear un bot tuyo de Telegram y conectarlo. Después, en la carpeta de cada
+`nilo chat:connect` te guía para conectar Telegram, con un bot tuyo, o tu Nextcloud, donde Nilo entra en Talk como un
+usuario más. Después, en la carpeta de cada
 proyecto que quieras alcanzar desde ahí, `nilo chat:project --allow`. Cada conversación va en su propio tema, ves lo que
 hace el agente mientras trabaja, y puedes pararlo, cambiar de cuenta o preguntar cómo va todo.
 
 - Todo ocurre en tu equipo, con tu cuenta de Claude o Codex. Nilo no abre puertos, y sólo escucha mientras haya un canal
-  conectado. Los mensajes pasan por los servidores de Telegram.
+  conectado. Con Telegram los mensajes pasan por sus servidores; con Nextcloud se quedan en el tuyo.
 - Nilo sólo obedece a la cuenta que emparejas con un código de un solo uso.
 - En Linux el agente trabaja encerrado en la carpeta del proyecto, y te enseña la orden exacta antes de que algo salga a
   GitHub. En Windows y macOS, por ahora, puede mirar y contestar, pero no cambiar código.

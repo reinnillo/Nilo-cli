@@ -1,0 +1,18 @@
+/** Un certificado que nadie avala, para comprobar que un canal lo rechaza (NC1, 1.7.5). La clave se creó sólo para esto y no abre nada. */
+export const SELF_SIGNED = Object.freeze({
+  key: `-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgbgeRJ/fIbu6mtgoh
+ZyWxtw9fAGWGnNeMUh8+OTTceYGhRANCAAQkxt6aZvW+cWe+9QPjqoE22VsGu7W9
+IOXi7q120JpMOo9j3mbmReIGeacTtOQkf91SKYytj8jn6HafcibM15ZY
+-----END PRIVATE KEY-----`,
+  cert: `-----BEGIN CERTIFICATE-----
+MIIBeTCCAR+gAwIBAgIUR57jNU/kWJwpBjBjOKi5rBDU0HUwCgYIKoZIzj0EAwIw
+ETEPMA0GA1UEAwwGcHJ1ZWJhMCAXDTI2MTIyNDA4NDAzMloYDzIxMjYxMTMwMDg0
+MDMyWjARMQ8wDQYDVQQDDAZwcnVlYmEwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC
+AAQkxt6aZvW+cWe+9QPjqoE22VsGu7W9IOXi7q120JpMOo9j3mbmReIGeacTtOQk
+f91SKYytj8jn6HafcibM15ZYo1MwUTAdBgNVHQ4EFgQUSZAOu7hNWUE6VYkxvtjM
+jAGJJ/wwHwYDVR0jBBgwFoAUSZAOu7hNWUE6VYkxvtjMjAGJJ/wwDwYDVR0TAQH/
+BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiA/apsSkUjDDGNkp5PIi1XxiPcFkrRa
+mES3wLJH7qPa4gIhAMv7H+DnhmoTv213/IHvE5twB7tQTtbVEgZl+eqNFqxM
+-----END CERTIFICATE-----`,
+});

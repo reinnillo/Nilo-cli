@@ -41,6 +41,17 @@ Un agente no puede conectar, desconectar ni abrir proyectos: es del propietario.
   los guarda 24 horas.
 - Imágenes de hasta 20 MB. Las notas de voz y los vídeos no se leen.
 
+## Nextcloud
+
+- Nilo entra en Talk como un usuario más, creado para él: con el del propietario no habría quién le escribiera. Nunca pide
+  su contraseña; Nextcloud crea una sólo para Nilo, y `nilo chat:disconnect` la anula. Sólo con `https` y un certificado válido.
+- Se le escribe en la conversación directa con ese usuario. Cada conversación va en su hilo; con un Talk anterior a los
+  hilos hay una activa y `/nueva`.
+- Talk no tiene botones: un permiso se contesta reaccionando a su mensaje con 👍 o 👎, o escribiendo `sí 12` o `no 12`.
+- Mientras escucha, ocupa un proceso del servidor: en un Nextcloud muy pequeño se puede notar.
+- Talk no dice si un mensaje es reenviado: el agente lo recibe como escrito por el propietario.
+- Imágenes de hasta 20 MB. Las notas de voz y otros archivos no se leen.
+
 ## Si pierde el celular
 
 `nilo chat:disconnect`, en el equipo: Nilo deja de obedecer a ese chat en el acto, aunque no haya red, y anula su

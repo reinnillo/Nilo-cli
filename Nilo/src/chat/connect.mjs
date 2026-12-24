@@ -42,15 +42,17 @@ async function askField(field, ui) {
 async function credentials(channel, ui) {
   for (;;) {
     let data = {};
+    let entered = false;
     for (const field of channel.fields) data[field.key] = await askField(field, ui);
     const connection = { data, secret: channel.fields.filter((field) => field.secret).map((field) => field.key) };
     try {
-      if (channel.connect) data = await channel.connect({ data, ui });
+      if (channel.connect) { data = await channel.connect({ data, ui }); entered = true; }
       ui.say(["Comprobando la conexión…"]);
       const checked = await channel.check({ data });
       return { checked, data: { ...data, ...checked.data }, secret: [...new Set([...connection.secret, ...(checked.secret ?? [])])] };
     } catch (error) {
       const clean = cleanError(error, { data, secret: [...connection.secret, ...Object.keys(data)] });
+      if (entered) await channel.revoke({ data }).catch(() => {});
       if (!error.again) throw clean;
       ui.say([{ status: "fail", text: clean.message }]);
     }
@@ -74,9 +76,10 @@ export async function connectChannel({ channel: id, project = ".", ui = null, en
     let cursor = checked.cursor ?? null;
     const next = async ({ signal }) => { const batch = await channel.receive({ data, cursor, signal }); cursor = batch.cursor ?? cursor; return batch; };
     const { owner } = await waitForOwner({ next, code, expiresAt: now() + pairingMs, now });
-    const prepared = await channel.ready?.({ data, commands: Object.entries(ORDERS).map(([name, text]) => ({ name, text })) }) ?? {};
+    const prepared = await channel.ready?.({ data, owner, commands: Object.entries(ORDERS).map(([name, text]) => ({ name, text })) }) ?? {};
     if (prepared.notes?.length) ui.say(prepared.notes);
     if (prepared.capabilities) base.capabilities = { ...base.capabilities, ...prepared.capabilities };
+    base.data = { ...base.data, ...prepared.data };
     await saveConnection({ ...base, owner, connected_at: new Date(now()).toISOString() }, env);
     saved = true;
     const state = await readChannelState(channel.id, env);
