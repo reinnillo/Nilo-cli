@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { recordStage } from "#runtime/timing-ledger";
 import { exists } from "#core/paths";
+import { insideWall } from "#core/wall";
+import { CHAT_WALL } from "#agents/external-confinement";
 import { readHarnessConfig } from "#install/install";
 import { externalRunsDirectory } from "#agents/external-runs";
 import { PROVIDER_IDS } from "#agents/roles";
@@ -41,7 +43,8 @@ export const EXTERNAL_DEFAULTS = Object.freeze({ pause_minutes: 60, max_attempts
 export const ROLE_CONFINEMENTS = Object.freeze(["owner", "restricted"]);
 
 /** Qué aislamiento tiene el run de un rol y de dónde sale: lo registra el run y lo dicen la delegación y `doctor`. */
-export async function roleConfinement(root, cliName = "la CLI") {
+export async function roleConfinement(root, cliName = "la CLI", { walled = insideWall() } = {}) {
+  if (walled) return { restricted: false, confinement: CHAT_WALL, confinement_source: "el encierro del turno de chat, donde el sandbox de la CLI no arranca" };
   return (await externalSettings(root)).confinement === "restricted"
     ? { restricted: true, confinement: "cli-sandbox", confinement_source: "el proyecto pide external.confinement restricted: el sandbox de la CLI, con red local" }
     : { restricted: false, confinement: "nilo-hooks", confinement_source: `el aislamiento que el propietario configuró en ${cliName}; el límite son los hooks de Nilo` };

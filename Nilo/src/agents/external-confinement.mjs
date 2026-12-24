@@ -2,6 +2,7 @@ import { access, readFile, realpath } from "node:fs/promises";
 import { constants } from "node:fs";
 import { delimiter, join } from "node:path";
 import { exists } from "#core/paths";
+import { insideWall } from "#core/wall";
 
 /**
  * Por qué no arranca el sandbox de una CLI externa y cómo se arregla (#98, 21.4.0).
@@ -17,6 +18,9 @@ import { exists } from "#core/paths";
 /** Donde el administrador instala el perfil de AppArmor del ayudante: el patrón de `/etc/apparmor.d/code` en Ubuntu. */
 export const APPARMOR_PROFILE_TARGET = "/etc/apparmor.d/bwrap";
 
+/** El límite de lo que Nilo lanza desde un turno de chat: el encierro en el que ya está (CH2, 1.7.5). */
+export const CHAT_WALL = "chat-wall";
+
 const SYSCTL = Object.freeze({
   restrict: "/proc/sys/kernel/apparmor_restrict_unprivileged_userns",
   clone: "/proc/sys/kernel/unprivileged_userns_clone",
@@ -30,6 +34,7 @@ const SYSCTL = Object.freeze({
 export function systemHost({ run }) {
   return Object.freeze({
     platform: process.platform,
+    walled: insideWall,
     read: async (file) => ((await exists(file)) ? readFile(file, "utf8") : null),
     exists,
     /** El ejecutable en el PATH, con su ruta real: un enlace simbólico se resuelve, que es a lo que se ata un perfil. */

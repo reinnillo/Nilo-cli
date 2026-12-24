@@ -2,6 +2,7 @@ import { readFile, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists } from "#core/paths";
+import { insideWall } from "#core/wall";
 import { ownerHome } from "#governance/owner-profile";
 import { PROVIDER_IDS } from "#agents/roles";
 import { shellRules } from "#agents/shell-tools";
@@ -380,6 +381,20 @@ export async function wakeSwitch(env = process.env) {
 export function assertAttended(env, action) {
   if (env?.[UNATTENDED_ENV]) {
     throw new Error(`AUTONOMY-UNATTENDED-FORBIDDEN: ${action} es del propietario y esta es una sesión desatendida (${env[UNATTENDED_ENV]}); lo hace él cuando entre`);
+  }
+}
+
+/** Lo que decide el propietario, de lo que un agente sólo mira: cuentas y autonomía. Los hooks no son órdenes suyas. */
+const OWNER_COMMAND = /^(?:human-gate:answer|deploy|account(?!:list$)|autonomy(?!:(?:status|hook)$)|chat)(?:$|:)/;
+
+/**
+ * Un agente que trabaja para un turno de chat no contesta por el propietario ni toca
+ * sus cuentas, su autonomía o el propio chat (CH2, 1.7.5). Lo dice el encierro; donde
+ * no lo hay, la marca del turno.
+ */
+export function assertOwnerCommand(command, { env = process.env, walled = insideWall() } = {}) {
+  if ((walled || env?.[CHAT_ENV]) && OWNER_COMMAND.test(command)) {
+    throw new Error(`CHAT-OWNER-ONLY: nilo ${command} es del propietario, y lo está pidiendo un agente desde el chat; pregúntaselo en tu respuesta`);
   }
 }
 

@@ -6,10 +6,11 @@ import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJson } from "#core/json";
 import { systemRun } from "#core/system";
+import { insideWall } from "#core/wall";
 import { cliInputPath, exists, harnessPaths, resolveProject } from "#core/paths";
 import { agentPaths, sessionInitiative } from "#agents/delegation-store";
 import { HEARTBEAT_MS, externalRunDirectory, externalRunPath, externalRunsDirectory, externalRunSummary, listExternalRuns, markStaleRuns, newExternalRunId, producedFiles, readExternalRun, undelivered, writeExternalRun } from "#agents/external-runs";
-import { awaitingFix, confinementRemedy, diagnoseConfinement, systemHost } from "#agents/external-confinement";
+import { CHAT_WALL, awaitingFix, confinementRemedy, diagnoseConfinement, systemHost } from "#agents/external-confinement";
 import { EXTERNAL_ENV, EXTERNAL_MARKER, ROLE_AGENT_ENV } from "#agents/roles";
 import { observeHookTrust } from "#agents/hook-trust";
 import { EXTERNAL_CAPABILITIES, capabilityAccess } from "#agents/external-capabilities";
@@ -157,9 +158,9 @@ export const EXTERNAL_AGENTS = Object.freeze({
     // `nilo` resuelve agente, claim y delegación del entorno; un servidor en loopback responde. `-m` va tras el `-`.
     roleRuns: Object.freeze({ verified: "0.159.0", hookTrust: true, protection: Object.freeze(["write", "git", "claim", "credentials"]),
       disable: CODEX_ROLE_DISABLE,
-      args: ({ restricted, role }) => ["exec", "--skip-git-repo-check", "--color", "never", "--json",
+      args: ({ restricted, walled, role }) => ["exec", "--skip-git-repo-check", "--color", "never", "--json", ...(walled ? ["--sandbox", "danger-full-access"] : []),
         ...(restricted ? ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"] : []), ...codexDisabled(role), "-"],
-      resume: ({ session, restricted, role }) => ["exec", "resume", "--skip-git-repo-check", "--json",
+      resume: ({ session, restricted, walled, role }) => ["exec", "resume", "--skip-git-repo-check", "--json", ...(walled ? ["-c", "sandbox_mode=danger-full-access"] : []),
         ...(restricted ? ["-c", "sandbox_mode=workspace-write", "-c", "sandbox_workspace_write.network_access=true"] : []), ...codexDisabled(role), session, "-"] }),
     // Contrastado en 0.159.0: `codex login status` sale 0 con «Logged in using ChatGPT».
     auth: Object.freeze({ args: Object.freeze(["login", "status"]), loggedIn: "exit-zero", login: "codex login", verified: "0.159.0" }),
@@ -221,7 +222,7 @@ const relativePath = (from, to) => relative(from, to).split(sep).join("/") || ".
  * cwd de `write`. Las rutas que van en argumentos son relativas al cwd, así que
  * ni un proyecto con espacios en su ruta llega a la línea de comandos.
  */
-export function externalInvocation(provider, access, { root, runDirectory, providerSession = null, outputDirectory = null, resume = false, unconfined = false }) {
+export function externalInvocation(provider, access, { root, runDirectory, providerSession = null, outputDirectory = null, resume = false, unconfined = false, walled = insideWall() }) {
   const agent = externalAgent(provider);
   if (!EXTERNAL_ACCESS.includes(access)) throw new Error(`EXTERNAL-ACCESS: el acceso es ${EXTERNAL_ACCESS.join(" o ")}`);
   // Una reanudación escribe en el out/ del run que continúa (K4, 21.3.0).
@@ -232,13 +233,15 @@ export function externalInvocation(provider, access, { root, runDirectory, provi
   // La sesión del proveedor que Nilo fija de antemano (Claude): así un run cortado se puede reanudar (K1, 21.3.0).
   const session = resume ? providerSession : agent.output?.session === "assigned" ? providerSession ?? randomUUID() : null;
   if (unconfined && !agent.unconfined) throw new Error(`EXTERNAL-UNCONFINED-UNSUPPORTED: ${agent.name} no tiene un modo sin aislamiento que Nilo conozca`);
-  const sandbox = unconfined ? agent.unconfined.sandbox : agent.access[access].sandbox ?? null;
+  // Dentro del encierro del chat (CH2, 1.7.5) el sandbox de la CLI no arranca, y el límite ya está puesto.
+  const enclosed = walled && Boolean(agent.unconfined);
+  const sandbox = unconfined || enclosed ? agent.unconfined.sandbox : agent.access[access].sandbox ?? null;
   const build = resume ? agent.resume[access] : agent.access[access].args;
   const args = build({ root: relativePath(cwd, root), lastMessage: relativePath(cwd, lastMessageFile), session, sandbox });
   const unsafe = args.find((value) => !SAFE_ARGUMENT.test(value));
   if (unsafe !== undefined) throw new Error(`EXTERNAL-ARGUMENT-UNSAFE: ${JSON.stringify(unsafe)} no puede ir en la línea de comandos de ${agent.command}`);
   return { command: agent.command, args, cwd, output, lastMessage: agent.lastMessage === "file" ? lastMessageFile : null,
-    confinement: unconfined ? "none" : agent.access[access].confinement, providerSession: session };
+    confinement: enclosed ? CHAT_WALL : unconfined ? "none" : agent.access[access].confinement, providerSession: session };
 }
 
 /**
@@ -252,16 +255,17 @@ export function externalInvocation(provider, access, { root, runDirectory, provi
  * Con `onLine` (CH1, 1.7.5) cada línea de su salida se entrega en cuanto llega y no
  * se acumula: `stdout` vuelve vacío, y guardar lo que haga falta es de quien escucha.
  */
-export function runCli(command, args, { cwd, env = process.env, input = "", timeoutMs, onSpawn, onLine = null } = {}) {
+export function runCli(command, args, { cwd, env = process.env, input = "", timeoutMs, onSpawn, onLine = null, prefix = null } = {}) {
   const windows = process.platform === "win32";
   const unsafe = [command, ...args].find((value) => !SAFE_ARGUMENT.test(value));
   if (unsafe !== undefined) throw new Error(`EXTERNAL-ARGUMENT-UNSAFE: ${JSON.stringify(unsafe)} no puede ir en una línea de comandos`);
+  if (prefix && windows) throw new Error("EXTERNAL-PREFIX-UNSUPPORTED: en Windows Nilo no encierra a un agente");
   return new Promise((resolve) => {
     let child;
     try {
       // Con shell, Node concatena los argumentos sin escaparlos (DEP0190): la línea la arma Nilo con los que ya comprobó.
       child = windows ? spawn([command, ...args].join(" "), { cwd, env, shell: true, windowsHide: true })
-        : spawn(command, args, { cwd, env, shell: false, windowsHide: true, detached: true });
+        : spawn(prefix?.command ?? command, prefix ? [...prefix.args, command, ...args] : args, { cwd, env, shell: false, windowsHide: true, detached: true });
     } catch (error) {
       resolve({ code: null, stdout: "", stderr: "", error: error.message, timedOut: false });
       return;
@@ -438,6 +442,7 @@ export async function detectExternalAgent(provider, { env = process.env, timeout
  */
 async function observeConfinement(agent, { env, timeoutMs, host, root }) {
   if (!agent.confinementCheck) return null;
+  if (host.walled?.()) return { status: "enforced", by: CHAT_WALL };
   const { args } = agent.confinementCheck;
   const command = [agent.command, ...args].join(" ");
   const result = await runCli(agent.command, args, { env, timeoutMs });
@@ -995,7 +1000,7 @@ async function deliveryReminder(root, run, result) {
   if (!pending) return null;
   const launch = profileLaunch(run.provider, { model: run.profile?.model, effort: run.profile?.effort });
   return { message: pending.message, args: [...agent.roleRuns.resume({ session, settings: relativeToRoot(root, join(externalRunDirectory(root, run.run_id), "settings.json")),
-    restricted: run.confinement === "cli-sandbox", role: run.role_run.role }), ...launch.args] };
+    restricted: run.confinement === "cli-sandbox", walled: run.confinement === CHAT_WALL, role: run.role_run.role }), ...launch.args] };
 }
 
 /** El tope de tiempo de un run de rol: lo que una unit puede tardar sin que nadie la vigile. */
@@ -1028,7 +1033,7 @@ export async function startRoleRun(root, delegation, { provider, roleProfile, en
   const build = previous ? agent.roleRuns.resume : agent.roleRuns.args;
   // El aislamiento del run (K3, 22.8.0): el que el propietario configuró en su CLI, o el sandbox si el proyecto lo pide.
   const { restricted, ...confinement } = await roleConfinement(root, agent.name);
-  const args = [...build({ session, settings: relativeToRoot(root, settings), restricted, role: delegation.to_role }), ...launch.args];
+  const args = [...build({ session, settings: relativeToRoot(root, settings), restricted, walled: confinement.confinement === CHAT_WALL, role: delegation.to_role }), ...launch.args];
   const unsafe = args.find((value) => !SAFE_ARGUMENT.test(value));
   if (unsafe !== undefined) throw new Error(`EXTERNAL-ARGUMENT-UNSAFE: ${JSON.stringify(unsafe)} no puede ir en la línea de comandos de ${agent.command}`);
   const now = new Date().toISOString();

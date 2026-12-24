@@ -13,9 +13,12 @@ import { recordPresence } from "#agents/relay-state";
 import { stateSnapshot } from "#agents/relay";
 import { CHAT_ENV, accountEnvironment, findAccount, parseAccount, ACCOUNT_CREDENTIALS } from "#autonomy/machine";
 import { liveUnattended } from "#autonomy/unattended-store";
-import { INSPECT_DENY } from "#autonomy/unattended";
 import { appendMessage, chatPaths, conversationDirectory, createConversation, listConversations, pendingMessages, readConversation, receiveMessage, updateConversation } from "#chat/conversation";
-import { CHAT_LINES, CHAT_PROVIDERS, parseLine } from "#chat/provider-lines";
+import { CHAT_LINES, CHAT_PROVIDERS, chatPermissions, parseLine } from "#chat/provider-lines";
+import { gatekeeper, grantedPrompt, pendingApprovals, pinRepository, runOrder, withdrawApprovals } from "#chat/approvals";
+import { openGate } from "#chat/gate";
+import { readChatProject } from "#chat/projects";
+import { openWall, wallEnvironment } from "#chat/wall";
 import { joinUsage, outputUsage } from "#runtime/usage-formats";
 import { readUsage, recordUsage } from "#runtime/usage-ledger";
 
@@ -35,6 +38,9 @@ import { readUsage, recordUsage } from "#runtime/usage-ledger";
  * `conversation.json` lo cambia cualquiera con su candado. El latido va aparte, en un
  * fichero por turno que sólo escribe su proceso y que quita al terminar: así uno que
  * acaba no pisa el del que empieza.
+ *
+ * En Linux trabaja encerrado en su proyecto (`#chat/wall`), y lo que sale de él pasa
+ * por el propietario (`#chat/approvals`). Donde el encierro no arranca, sólo consulta.
  */
 
 const BEAT_MS = 1_000;
@@ -132,14 +138,44 @@ export async function recoverTurns(env = process.env, { graceMs = PERSIST_MS * 1
  * Recibe un mensaje del propietario. Se guarda antes de nada y una sola vez; si la
  * conversación no tiene un turno vivo, abre uno. Devuelve qué pasó con él:
  * `duplicate`, `queued` (lo recibirá el turno en marcha al terminar) o `started`.
+ * Escribir otra cosa en vez de contestar un permiso lo retira.
  */
-export async function sendMessage(id, { text, key = null, images = [], ...extra }, { env = process.env, detach = detachNilo, now = new Date() } = {}) {
+export async function sendMessage(id, { text, key = null, images = [], ...extra }, options = {}) {
   const prompt = String(text ?? "").trim() || (images.length ? "Mira la imagen." : "");
   if (!prompt) throw new Error("CHAT-MESSAGE-EMPTY: el mensaje está vacío");
-  const turnId = `${id}-${randomBytes(3).toString("hex")}`;
-  const outcome = await updateConversation(id, async (conversation) => {
+  return deliver(id, (conversation, now) => {
     const received = receiveMessage(conversation, { text: prompt, key, ...(images.length ? { images } : {}), ...extra }, now);
     if (!received) return { status: "duplicate" };
+    withdrawApprovals(conversation);
+    return { received };
+  }, options);
+}
+
+/**
+ * Lo que el propietario contesta a un permiso. Si el agente aún espera, sigue ahí
+ * mismo (`answered`). Si ya terminó, un «sí» abre el turno que corre la orden y le da
+ * el resultado. `gone`: ya no estaba pendiente.
+ */
+export function answerApproval(id, approvalId, allow, options = {}) {
+  const { env = process.env } = options;
+  return deliver(id, async (conversation, now) => {
+    const approval = pendingApprovals(conversation).find((entry) => entry.id === approvalId);
+    if (!approval) return { status: "gone" };
+    const waiting = approval.waiting && approval.waiting === conversation.turn?.id && await turnAlive(conversation, { env });
+    approval.status = allow ? "allowed" : "denied";
+    approval.answered_at = now.toISOString();
+    appendMessage(conversation, { role: "notice", kind: "approval", approval: approval.id, text: `${allow ? "Permitiste" : "No permitiste"}: ${approval.command}` });
+    if (waiting || !allow) return { status: "answered" };
+    return { received: receiveMessage(conversation, { text: `Permitido: ${approval.command}`, granted: approval.id }, now) };
+  }, options);
+}
+
+/** Guarda lo que `accept` recibe y abre el turno que lo atiende, si no hay uno vivo. */
+async function deliver(id, accept, { env = process.env, detach = detachNilo, now = new Date() } = {}) {
+  const turnId = `${id}-${randomBytes(3).toString("hex")}`;
+  const outcome = await updateConversation(id, async (conversation) => {
+    const { received, ...answered } = await accept(conversation, now);
+    if (!received) return answered;
     if (await turnAlive(conversation, { env })) return { status: "queued", seq: received.seq, turn_id: conversation.turn.id };
     if (conversation.turn) closeLostTurn(conversation);
     const at = new Date().toISOString();
@@ -208,11 +244,15 @@ async function whenFree(root, { id, env, pollMs, onWait, stopped }, operation) {
   }
 }
 
-/** Lo que el agente tiene que saber de este turno y no puede ver: que le leen en un chat. */
-const chatGuide = () => [
+/** Lo que el agente tiene que saber de este turno y no puede ver: que le leen en un chat, y hasta dónde llega. */
+const chatGuide = (walled) => [
   "[Nilo: este mensaje llega de un chat. El propietario te lee en el celular, sin terminal: contéstale corto y en palabras simples, y no le pidas que ejecute algo que puedas hacer tú.",
   "Nadie puede contestar a mitad del turno: si necesitas una decisión suya, termina preguntándosela.",
-  "En este turno sólo puedes consultar: no cambies archivos ni hagas commits. Si te pide un cambio, dile qué harías.]",
+  ...(walled ? [
+    "Trabajas encerrado en la carpeta de este proyecto: dentro ejecuta lo que haga falta (pruebas, instalaciones, commits) sin pedir permiso. El resto del equipo, Docker y otros proyectos no se alcanzan; si algo los necesita, dilo y no busques otra vía.",
+    "`git push`, `git fetch`, `git pull` y `gh` le enseñan la orden exacta y esperan su «sí». No se lo preguntes tú aparte: di en una frase qué vas a hacer y lanza la orden una vez, sola y en primer plano.",
+    "No leas ni enseñes los ficheros .env: los programas del proyecto sí los usan.]",
+  ] : ["En este turno sólo puedes consultar: no cambies archivos ni hagas commits. Si te pide un cambio, dile qué harías.]"]),
 ].join("\n");
 
 const relativeTo = (root, path) => relative(root, path).split(sep).join("/");
@@ -222,12 +262,12 @@ const relativeTo = (root, path) => relative(root, path).split(sep).join("/");
  * sitio en el proyecto, le da al agente lo que el propietario escribió, cuenta lo
  * que hace y sigue mientras queden mensajes sin recibir.
  */
-export async function runTurn({ conversationId: id, env = process.env, beatMs = BEAT_MS, pollMs = POLL_MS, limitMs = TURN_LIMIT_MS } = {}) {
+export async function runTurn({ conversationId: id, env = process.env, beatMs = BEAT_MS, pollMs = POLL_MS, limitMs = TURN_LIMIT_MS, waitMs = undefined, enclose = openWall } = {}) {
   const opened = await readConversation(id, env);
   const queued = opened.turn ? await readTurn(id, opened.turn.id, env) : null;
   if (!queued || queued.runner) throw new Error(`CHAT-TURN-TAKEN: el turno de ${id} ya tiene quien lo lleve o ya terminó`);
   const root = opened.project;
-  const turn = { id, turnId: opened.turn.id, root, env, beatMs, limitMs, record: { ...queued, runner: runnerOf(env), heartbeat_at: new Date().toISOString() }, written: 0 };
+  const turn = { id, turnId: opened.turn.id, root, env, beatMs, limitMs, record: { ...queued, runner: runnerOf(env), heartbeat_at: new Date().toISOString() }, written: 0, waitMs, enclose };
   await persistTurn(turn, turn.record, { force: true });
   const beating = setInterval(() => { persistTurn(turn, { ...turn.record, heartbeat_at: new Date().toISOString() }).catch(() => {}); }, PERSIST_MS);
   const stopped = () => exists(stopPath(id, turn.turnId, env));
@@ -239,7 +279,7 @@ export async function runTurn({ conversationId: id, env = process.env, beatMs = 
       if (told.has(key)) return;
       told.add(key);
       await updateConversation(id, (conversation) => { if (conversation.turn) conversation.turn.status = "WAITING"; appendMessage(conversation, { role: "notice", kind: "waiting", text }); }, env);
-    } }, async () => { while (await converse(turn)) { /* queda algo que escribió mientras trabajaba */ } });
+    } }, () => enclosed(turn, async () => { while (await converse(turn)) { /* queda algo que escribió mientras trabajaba */ } }));
     if (!ran) await updateConversation(id, (conversation) => stopConversation(conversation, turn.turnId), env);
   } catch (error) {
     await updateConversation(id, (conversation) => { finish(conversation, turn.turnId, "FAILED", `No pude terminar este turno: ${error.message.slice(0, ERROR_CHARS)}`); }, env);
@@ -262,9 +302,32 @@ async function persistTurn(turn, snapshot, { force = false } = {}) {
   await writeJsonAtomic(turnPath(turn.id, turn.turnId, turn.env), snapshot);
 }
 
+/** Corre el turno con su encierro y su puerta. Donde no arranca sólo se consulta, y se dice una vez por conversación con lo que lo arregla. */
+async function enclosed(turn, operation) {
+  const { id, turnId, root, env, waitMs } = turn;
+  const { show } = await readChatProject(root, env);
+  const gate = process.platform === "linux" ? await openGate({ root, handle: gatekeeper({ id, turnId, root, env, wall: () => turn.wall, ...(waitMs ? { waitMs } : {}) }) }) : null;
+  try {
+    turn.wall = await turn.enclose({ root, env, door: gate?.directory ?? null, shown: show });
+    if (turn.wall.available) await pinRepository({ root, wall: turn.wall, env });
+    else {
+      await updateConversation(id, (conversation) => {
+        if (conversation.consults === turn.wall.cause) return;
+        conversation.consults = turn.wall.cause;
+        appendMessage(conversation, { role: "notice", kind: "consult", text: [`Aquí puedo mirar y contestarte, pero no cambiar código: ${turn.wall.why}.`, ...(turn.wall.steps.length ? ["Para que pueda, en ese equipo:", ...turn.wall.steps] : [])].join("\n") });
+      }, env);
+    }
+    return await operation();
+  } finally {
+    await turn.wall?.close?.();
+    await gate?.close();
+  }
+}
+
 /** Lo paró él: también lo que había escrito y ningún agente recibió. */
 function stopConversation(conversation, turnId) {
   if (conversation.turn?.id !== turnId) return;
+  withdrawApprovals(conversation);
   const waiting = pendingMessages(conversation);
   for (const message of waiting) message.withdrawn = true;
   finish(conversation, turnId, "STOPPED", waiting.length ? "Lo paraste. Lo que habías escrito y aún esperaba no se ha enviado." : "Lo paraste.");
@@ -283,9 +346,16 @@ async function converse(turn) {
     conversation.turn = { id: turn.turnId, status: "RUNNING", started_at: conversation.turn?.started_at ?? new Date().toISOString() };
     return { provider: conversation.provider, account: conversation.account, session: conversation.provider_session, started: conversation.session_started,
       spoken: conversation.messages.some((message) => message.role === "agent"),
-      text: waiting.map((message) => message.text).join("\n\n"), images: waiting.flatMap((message) => message.images ?? []) };
+      // Lo permitido corre una vez: queda dicho antes de correrlo.
+      parts: waiting.map((message) => ({ text: message.text, granted: message.granted ? conversation.approvals.find((approval) => approval.id === message.granted) : null })), images: waiting.flatMap((message) => message.images ?? []) };
   }, env);
   if (!batch) return false;
+  const texts = [];
+  for (const { text, granted } of batch.parts) {
+    texts.push(!granted ? text : grantedPrompt(granted, turn.wall.available ? await runOrder({ order: granted.order, wall: turn.wall, env })
+      : { code: 1, stdout: "", stderr: "Nilo no pudo ejecutarla: el encierro no arranca en este equipo." }));
+  }
+  batch.text = texts.join("\n\n");
   const lines = CHAT_LINES[batch.provider];
   let run = await launch(turn, batch);
   const said = `${run.structured?.error?.message ?? ""}\n${run.result.stderr}`;
@@ -309,7 +379,8 @@ async function launch(turn, batch) {
   const directory = join(harnessPaths(root).runtime, "chat", turn.turnId);
   await mkdir(directory, { recursive: true });
   const settings = join(directory, "settings.json");
-  await writeJsonAtomic(settings, { permissions: { deny: INSPECT_DENY } });
+  const walled = turn.wall.available;
+  await writeJsonAtomic(settings, { permissions: chatPermissions(walled) });
   const images = [];
   for (const image of batch.images) { await copyFile(image, join(directory, basename(image))); images.push(relativeTo(root, join(directory, basename(image)))); }
   const own = await accountEnvironment(batch.provider, parseAccount(batch.account).name, env);
@@ -335,8 +406,9 @@ async function launch(turn, batch) {
   let result;
   let record;
   try {
-    result = await runCli(agent.command, lines.args({ session, started: batch.started, settings: relativeTo(root, settings), images, walled: false }), {
-      cwd: root, env: { ...own.env, [CHAT_ENV]: id }, input: lines.input(`${chatGuide()}\n\n${batch.text}`, images), timeoutMs: turn.limitMs, onSpawn: (child) => supervisor.attach(child), onLine });
+    result = await runCli(agent.command, lines.args({ session, started: batch.started, settings: relativeTo(root, settings), images, walled }), {
+      cwd: root, env: { ...(walled ? { ...wallEnvironment(own.env), ...turn.wall.environment } : own.env), [CHAT_ENV]: id }, ...(walled ? { prefix: turn.wall.agent() } : {}),
+      input: lines.input(`${chatGuide(walled)}\n\n${batch.text}`, images), timeoutMs: turn.limitMs, onSpawn: (child) => supervisor.attach(child), onLine });
   } finally {
     record = await supervisor.stop();
     await rm(directory, { recursive: true, force: true });

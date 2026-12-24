@@ -1,3 +1,5 @@
+import { INSPECT_DENY } from "#autonomy/unattended";
+
 /**
  * Cómo se le habla a cada CLI en un turno de chat y cómo se lee lo que va
  * contando (CH1, 1.7.5). Es lo único que sabe de sus líneas y de sus eventos.
@@ -33,6 +35,19 @@ function unwrap(command) {
 
 const text = (value) => (typeof value === "string" && value.trim() ? [{ kind: "text", text: value }] : []);
 const attached = (prompt, images) => (images.length ? `${prompt}\n\nImágenes que manda el propietario, para que las abras: ${images.join(", ")}` : prompt);
+
+/** Los ficheros con claves de un proyecto. `.env.example` no está: se escribe para leerse. */
+const SECRET_FILES = [".env", ".env.local", ".env.*.local", ".env.production", ".env.development", ".env.staging", ".env.test", "*.pem"];
+
+/**
+ * Las reglas de Claude en un turno. Encerrado, no se le pregunta nada: el límite es el
+ * encierro. Los `.env` se niegan a sus herramientas de lectura, que es una regla y no un
+ * muro: los programas del proyecto los leen. Sin encierro, sólo consulta.
+ */
+export const chatPermissions = (walled) => (walled ? {
+  allow: ["Bash", "Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep", "WebFetch", "WebSearch", "Agent", "Skill", "TodoWrite"],
+  deny: SECRET_FILES.flatMap((name) => [`Read(**/${name})`, `Edit(**/${name})`]),
+} : { deny: [...INSPECT_DENY] });
 
 export const CHAT_LINES = Object.freeze({
   claude: Object.freeze({

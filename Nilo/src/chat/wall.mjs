@@ -1,0 +1,255 @@
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, delimiter, dirname, join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { sha256 } from "#core/json";
+import { WALL_FACT } from "#core/wall";
+import { EXTERNAL_AGENTS, runCli } from "#agents/external-agents";
+import { confinementRemedy, diagnoseConfinement, systemHost } from "#agents/external-confinement";
+import { ACCOUNT_CREDENTIALS, accountFile, machinePaths, namedAccounts } from "#autonomy/machine";
+import { chatPaths } from "#chat/conversation";
+
+/**
+ * El encierro de un turno de chat (CH2, 1.7.5): dentro, el agente ve y cambia su
+ * proyecto y nada más, así que no se le pregunta orden por orden.
+ *
+ * Se monta lo necesario, no se tapa lo conocido: en el equipo de otra persona hay
+ * carpetas que Nilo no conoce. Entran los programas del sistema, el proyecto, las
+ * CLIs con su sesión, el estado de Nilo sin sus conversaciones y las cachés de npm y
+ * pnpm. No entran la carpeta personal, otros proyectos, `/run` (Docker, systemd) ni la
+ * cuenta de GitHub, que sólo tiene la orden que el propietario permite (`#chat/gate`).
+ *
+ * Lo que una sesión sin encierro ejecutaría después (ajustes, hooks, skills, plugins)
+ * entra de sólo lectura: si no, lo escrito aquí saldría de aquí.
+ *
+ * Hoy sólo en Linux, con bubblewrap. Donde no arranca, el turno sólo consulta.
+ */
+
+/** Lo del sistema que se enseña. `/var`, `/srv`, `/mnt` y los demás no: ahí también viven proyectos. */
+const SYSTEM = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/sys", "/nix", "/snap", "/var/lib/ca-certificates"];
+/** Donde quedan, dentro, el git de verdad y la puerta. */
+export const WALL_REAL = "/run/nilo/real";
+export const WALL_DOOR = "/run/nilo/door";
+
+/** Las cachés que se comparten. Lo que `npx` guarda para ejecutar después no: lo correría otra sesión sin encierro. */
+const CACHES = [".npm", ".local/share/pnpm/store", ".cache/pnpm"];
+
+/**
+ * La carpeta de cada CLI. `fixed`: lo que ejecutaría o leería otra sesión, de sólo lectura, y se crea vacío si no
+ * está para que tampoco se pueda estrenar. `writable`: su sesión y lo que renueva. Lo demás son conversaciones y
+ * ficheros de otros proyectos, y se ve vacío; salvo lo que nombran sus propios ajustes, como el programa de un hook.
+ */
+const CLI_FOLDERS = Object.freeze({
+  claude: { name: ".claude", files: { "settings.json": "{}\n", "CLAUDE.md": "" }, settings: ["settings.json"],
+    folders: ["agents", "commands", "hooks", "output-styles", "plugins", "rules", "skills"],
+    writable: /^(\.credentials|\.last-|projects$|cache$|state$|statsig$|policy-limits|remote-settings|mcp-needs-auth-cache|stats-cache|.*\.lock$)/ },
+  codex: { name: ".codex", files: { "config.toml": "", "AGENTS.md": "" }, settings: ["config.toml", "hooks.json"], folders: ["hooks", "packages", "plugins", "prompts", "rules", "skills"],
+    writable: /^(auth\.|cache$|\.?tmp$|log$|models_cache|installation_id$|version\.json$|.*\.?locks?$)/ },
+});
+
+/** Lo de Nilo que un turno lee, y lo que además escribe. Las conversaciones y cualquier otra cosa que haya ahí no se ven. */
+const NILO_READ = ["OWNER.md", "accounts", "account-offers.json", "autonomy-offers.json", "autonomy.json", "canal", "hub", "hub.json", "identity.json", "machine.json", "profiles", "resume.json", "runtime", "update.json", "wake"];
+const NILO_WRITE = ["feedback", "limits", "locks"];
+
+const bind = (path, at = path) => ["--bind", path, at];
+const show = (path, at = path) => ["--ro-bind", path, at];
+const inside = (path, folder) => path === folder || path.startsWith(folder === "/" ? "/" : `${folder}/`);
+const real = (path) => { try { return realpathSync(path); } catch { return null; } };
+const entries = (path) => { try { return readdirSync(path, { withFileTypes: true }); } catch { return []; } };
+
+/** Lo que hace falta de un programa instalado fuera del sistema: su paquete entero si es de npm; si no, su fichero. */
+const programRoot = (path) => (path.includes("/node_modules/") ? path.slice(0, path.indexOf("/node_modules/") + "/node_modules".length) : path);
+
+/** Los programas del PATH que no están en el sistema (nvm, `~/.local/bin`): sus carpetas y aquello a lo que apuntan. */
+function programs(path, root, home) {
+  const mounts = [];
+  const seen = new Set();
+  const add = (target) => { if (!seen.has(target) && !SYSTEM.some((folder) => inside(target, folder))) { seen.add(target); mounts.push(...show(target)); } };
+  for (const directory of [...String(path ?? "").split(delimiter), dirname(process.execPath)]) {
+    const actual = directory.startsWith("/") ? real(directory) : null;
+    if (!actual || inside(actual, root)) continue;
+    // Una carpeta del PATH que contiene la personal la enseñaría entera: de ella, sólo sus programas.
+    const wide = inside(home, actual);
+    if (!wide) add(actual);
+    if (!wide && actual !== directory && !seen.has(directory) && !SYSTEM.some((folder) => inside(directory, folder))) { seen.add(directory); mounts.push("--symlink", actual, directory); }
+    for (const entry of entries(actual)) {
+      if (wide && entry.isFile() && !entry.name.startsWith(".")) add(join(actual, entry.name));
+      const target = entry.isSymbolicLink() ? real(join(actual, entry.name)) : null;
+      if (target && inside(home, target)) continue;
+      // Una CLI de agente trae ficheros a su lado; de lo demás basta el programa.
+      if (target && !inside(target, actual) && !inside(target, root)) add(["claude", "codex"].includes(entry.name) && !target.includes("/node_modules/") ? dirname(target) : programRoot(target));
+    }
+  }
+  add(programRoot(fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "")));
+  return mounts;
+}
+
+/** Dónde guarda Claude lo hablado en una carpeta. */
+const claudeProject = (root) => root.replace(/[^a-zA-Z0-9]/g, "-");
+
+/** La carpeta de una CLI dentro del encierro (ver `CLI_FOLDERS`). `blank(isDirectory)` da los montajes que vacían una ruta. */
+async function cliFolder(provider, folder, { root, home, own, scratch, blank }) {
+  const policy = CLI_FOLDERS[provider];
+  for (const [name, content] of Object.entries(policy.files)) await writeFile(join(folder, name), content, { flag: "wx" }).catch((error) => { if (error.code !== "EEXIST") throw error; });
+  for (const name of policy.folders) await mkdir(join(folder, name), { recursive: true });
+  const settings = policy.settings.map((name) => { try { return readFileSync(join(folder, name), "utf8"); } catch { return ""; } }).join("\n");
+  const mounts = bind(folder);
+  for (const entry of entries(folder)) {
+    const path = join(folder, entry.name);
+    const fixed = Object.hasOwn(policy.files, entry.name) || policy.settings.includes(entry.name) || policy.folders.includes(entry.name) || settings.includes(`${policy.name}/${entry.name}`);
+    if (fixed) mounts.push("--ro-bind-try", path, path);
+    else if (!policy.writable.test(entry.name)) mounts.push(...await blank(path, entry.isDirectory()));
+  }
+  if (provider === "codex") {
+    // Codex guarda juntas las conversaciones de todos los proyectos: aquí, las de éste aparte.
+    await mkdir(join(own, "sessions"), { recursive: true });
+    await mkdir(join(folder, "sessions"), { recursive: true });
+    mounts.push(...bind(join(own, "sessions"), join(folder, "sessions")));
+    return mounts;
+  }
+  const mine = claudeProject(root);
+  await mkdir(join(folder, "projects", mine), { recursive: true });
+  for (const { name } of entries(join(folder, "projects"))) {
+    if (name !== mine && !name.startsWith(`${mine}--Nilo-`)) mounts.push("--tmpfs", join(folder, "projects", name));
+  }
+  // Su configuración nombra los demás proyectos y puede declarar servidores que otra sesión ejecutaría: una copia, con lo de éste.
+  const config = folder === join(home, policy.name) ? join(home, ".claude.json") : join(folder, ".claude.json");
+  if (existsSync(config)) {
+    const { projects = {}, mcpServers: _, ...rest } = JSON.parse(readFileSync(config, "utf8"));
+    const copy = join(scratch, `claude-${sha256(folder).slice(0, 8)}.json`);
+    await writeFile(copy, JSON.stringify({ ...rest, projects: Object.hasOwn(projects, root) ? { [root]: projects[root] } : {} }), { mode: 0o600 });
+    mounts.push(...bind(copy, config));
+  }
+  return mounts;
+}
+
+/** La configuración de git del usuario sin lo que lleva cuentas, llaves o desvíos: quién firma los commits y sus gustos. */
+async function gitSettings(scratch, env) {
+  const { code, stdout } = await runCli("git", ["config", "--global", "--includes", "--list", "-z"], { env, timeoutMs: 10_000 });
+  const file = join(scratch, "gitconfig");
+  const lines = [];
+  for (const entry of code === 0 ? stdout.split("\0").filter(Boolean) : []) {
+    const cut = entry.indexOf("\n");
+    const key = cut < 0 ? entry : entry.slice(0, cut);
+    const [, section, sub, name] = /^([^.]+)(?:\.(.*))?\.([^.]+)$/s.exec(key) ?? [];
+    if (!section || /^(credential|url|http|https|include|includeif|gpg|ssh)$/i.test(section) || /^(gpgsign|signingkey|sshcommand|askpass|hookspath|fsmonitor)$/i.test(name)) continue;
+    lines.push(`[${section}${sub ? ` ${JSON.stringify(sub)}` : ""}]\n\t${name} = ${cut < 0 ? "true" : JSON.stringify(entry.slice(cut + 1))}`);
+  }
+  await writeFile(file, `${lines.join("\n")}\n`);
+  return file;
+}
+
+/** Lo que el agente recibe del entorno: lo suyo y su cuenta, nada de lo que lleve a otra sesión de este equipo. */
+const PASSED = /^(HOME|USER|LOGNAME|LANG|LANGUAGE|LC_.*|TZ|PATH|NILO_HOME|NILO_CHAT|NILO_ACCOUNT_.*|NILO_WAKE_DISABLED|(?:https?|no|all)_proxy|NODE_EXTRA_CA_CERTS|SSL_CERT_(?:FILE|DIR))$/i;
+const ACCOUNT_VARIABLES = Object.values(ACCOUNT_CREDENTIALS).flatMap(({ tokens, folder }) => [...tokens, folder]);
+
+export function wallEnvironment(env, { account = true } = {}) {
+  const kept = Object.entries(env).filter(([key, value]) => value !== undefined && (PASSED.test(key) || (account && ACCOUNT_VARIABLES.includes(key))));
+  return { ...Object.fromEntries(kept), SHELL: "/bin/bash", TERM: "dumb",
+    // Una orden que espera un permiso espera a una persona: no la corta el tope de la herramienta.
+    ...(account ? { BASH_DEFAULT_TIMEOUT_MS: "1200000", BASH_MAX_TIMEOUT_MS: "3600000" } : {}) };
+}
+
+/** Los programas a los que la puerta ocupa el sitio: todas las rutas por las que se llega a ellos desde el PATH. */
+const placesOf = (name, path) => [...new Set(String(path ?? "").split(delimiter).filter((directory) => directory.startsWith("/")).map((directory) => real(join(directory, name))).filter(Boolean))];
+
+const unavailable = (cause, why, steps = []) => ({ available: false, cause, why, steps });
+
+/** Por qué no arranca bubblewrap aquí, y lo que hace quien administra el equipo para arreglarlo. */
+async function explainFailure(env, output) {
+  const host = systemHost({ run: runCli });
+  if (!(await host.resolve("bwrap", env))) return unavailable("bwrap-missing", "falta bubblewrap, el programa con que Nilo encierra al agente", ["sudo apt install bubblewrap"]);
+  const diagnosis = await diagnoseConfinement(EXTERNAL_AGENTS.codex, { status: "unavailable" }, host, { env });
+  if (!diagnosis) return unavailable("bwrap-failed", `bubblewrap no arranca (${String(output).trim().split("\n").at(-1).slice(0, 200)})`);
+  let profileFile = null;
+  if (diagnosis.profile) {
+    profileFile = join(chatPaths(env).home, "apparmor-bwrap");
+    await mkdir(dirname(profileFile), { recursive: true });
+    await writeFile(profileFile, diagnosis.profile.text);
+  }
+  return unavailable(diagnosis.cause, diagnosis.why, confinementRemedy(diagnosis, { profileFile }).steps.filter((step) => step.startsWith("sudo") || step.includes("revísalo")));
+}
+
+/**
+ * Prepara el encierro de un turno y comprueba que arranca. Devuelve `available: false` con la causa, o:
+ * - `agent(cwd)`: lo que va delante de la CLI (`runCli`, `prefix`), con la puerta puesta;
+ * - `order(cwd)`: lo que va delante de una orden que el propietario permitió: el proyecto, sin las CLIs ni la puerta;
+ * - `environment`, lo que el entorno del agente lleva de más, y `close()`.
+ */
+export async function openWall({ root, env = process.env, door = null, shown = [], platform = process.platform } = {}) {
+  if (platform !== "linux") return unavailable("platform", `desde el chat, en ${platform === "win32" ? "Windows" : platform === "darwin" ? "Mac" : "este sistema"} Nilo sólo puede consultar`);
+  const home = real(env.HOME || homedir()) ?? homedir();
+  const nilo = machinePaths(env).home;
+  if ([home, nilo].some((folder) => inside(folder, root)) || inside(root, nilo)) return unavailable("project-too-wide", "la carpeta del proyecto contiene tu carpeta personal, y encerrar al agente en ella no protegería nada");
+  const chat = chatPaths(env).home;
+  const scratch = join(chat, "walls", randomBytes(6).toString("hex"));
+  await mkdir(join(scratch, "blank"), { recursive: true, mode: 0o700 });
+  const close = () => rm(scratch, { recursive: true, force: true });
+  try {
+    let blanks = 0;
+    const blank = async (path, isDirectory) => {
+      if (isDirectory) return ["--tmpfs", path];
+      const file = join(scratch, "blank", String(blanks += 1));
+      await writeFile(file, "");
+      return bind(file, path);
+    };
+    const system = SYSTEM.filter((path) => existsSync(path)).flatMap((path) => { const at = real(path); return at !== path ? ["--symlink", at, path] : show(path); });
+    const resolver = real("/etc/resolv.conf");
+    const fact = join(scratch, "wall");
+    await writeFile(fact, "nilo\n");
+    await chmod(fact, 0o444);
+    const git = await gitSettings(scratch, env);
+    // La base: los programas, y vacíos `/run`, `/tmp` y la carpeta personal.
+    const base = [...system, "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/var/tmp", "--tmpfs", "/run",
+      ...(resolver && !SYSTEM.some((folder) => inside(resolver, folder)) ? show(resolver) : []),
+      "--tmpfs", home, ...programs(env.PATH, root, home), ...shown.filter((path) => existsSync(path)).flatMap((path) => show(path)), ...show(git, join(home, ".gitconfig"))];
+    const last = ["--ro-bind", fact, WALL_FACT, "--unshare-pid", "--unshare-ipc", "--die-with-parent", "--new-session"];
+
+    // Las CLIs: la de siempre y las cuentas de la máquina con carpeta propia, que también usa Nilo al repartir el trabajo.
+    const own = join(chat, "codex", sha256(root).slice(0, 16));
+    const folders = new Map(Object.entries(CLI_FOLDERS).map(([provider, { name }]) => [join(home, name), provider]));
+    for (const { provider, name } of await namedAccounts(env)) {
+      const folder = real((await accountFile(provider, name, env)).values[ACCOUNT_CREDENTIALS[provider].folder] ?? "");
+      if (folder && CLI_FOLDERS[provider]) folders.set(folder, provider);
+    }
+    const clis = [];
+    for (const [folder, provider] of folders) if (existsSync(folder)) clis.push(...await cliFolder(provider, folder, { root, home, own, scratch, blank }));
+    for (const name of NILO_WRITE) await mkdir(join(nilo, name), { recursive: true });
+    await mkdir(join(own, "sqlite"), { recursive: true });
+    const state = ["--tmpfs", nilo, ...NILO_READ.flatMap((name) => ["--ro-bind-try", join(nilo, name), join(nilo, name)]), ...NILO_WRITE.flatMap((name) => bind(join(nilo, name))),
+      ...bind(join(own, "sqlite"), "/run/nilo/codex")];
+    const caches = [...CACHES.filter((name) => existsSync(join(home, name))).flatMap((name) => bind(join(home, name))), ...(existsSync(join(home, ".npm")) ? ["--tmpfs", join(home, ".npm/_npx")] : [])];
+    const gate = [];
+    if (door) {
+      gate.push(...show(door, WALL_DOOR));
+      for (const name of ["git", "gh"]) {
+        const [first, ...others] = placesOf(name, env.PATH);
+        if (first) gate.push(...show(first, `${WALL_REAL}/${name}`), ...[first, ...others].flatMap((place) => show(join(door, name), place)));
+      }
+    }
+    const agent = [...base, ...caches, ...clis, ...state, ...bind(root), ...gate, ...last];
+    const order = [...base, ...bind(root), ...last];
+    const prefix = (mounts) => (cwd = root) => ({ command: "bwrap", args: [...mounts, "--chdir", cwd] });
+    const probe = await runCli("true", [], { cwd: root, env: wallEnvironment(env), timeoutMs: 20_000, prefix: prefix(agent)() });
+    if (probe.code !== 0) { await close(); return await explainFailure(env, probe.stderr || probe.error); }
+    return { available: true, agent: prefix(agent), order: prefix(order), environment: { CODEX_SQLITE_HOME: "/run/nilo/codex" }, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+/** Una ruta que el propietario quiere enseñar dentro del encierro (`chat:project --show`), o por qué no se puede. */
+export function shownPath(value, { env = process.env } = {}) {
+  const home = real(env.HOME || homedir()) ?? homedir();
+  const path = real(value.replace(/^~(?=$|[\\/])/, home));
+  if (!path) throw new Error(`CHAT-SHOW-MISSING: ${value} no existe en este equipo`);
+  const closed = [machinePaths(env).home, ...[".ssh", ".gnupg", ".config/gh", ".docker", ".netrc", ".git-credentials"].map((name) => join(home, name))].map((folder) => folder.replaceAll(sep, "/"));
+  const asked = path.replaceAll(sep, "/");
+  if ([...closed, home.replaceAll(sep, "/")].some((folder) => inside(folder, asked)) || closed.some((folder) => inside(asked, folder))) {
+    throw new Error(`CHAT-SHOW-REFUSED: ${basename(path) || path} guarda llaves o cuentas, o contiene la carpeta que las guarda: enséñale sólo la carpeta que le hace falta`);
+  }
+  return path;
+}

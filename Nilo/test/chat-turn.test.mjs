@@ -33,6 +33,13 @@ async function scene(t, extra = {}) {
     return resolveProject(join(directory, name));
   };
   const clis = await fakeClis(directory, ["claude", "codex"]);
+  // Lo que se prueba aquí es el turno: el encierro (CH2) no arranca en ningún sistema, y se consulta.
+  if (process.platform !== "win32") {
+    const broken = await mkdtemp(join(tmpdir(), "nilo-bwrap-"));
+    t.after(() => rm(broken, { recursive: true, force: true }));
+    await writeFile(join(broken, "bwrap"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    clis.env.PATH = `${broken}:${clis.env.PATH}`;
+  }
   const env = { ...clis.env, NILO_HOME: join(directory, "nilo-home"), ...extra };
   for (const key of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "CODEX_API_KEY", "OPENAI_API_KEY", "NILO_ACCOUNT_CLAUDE", "NILO_ACCOUNT_CODEX"]) delete env[key];
   const accounts = machinePaths(env).accounts;
@@ -129,7 +136,7 @@ test("con una sesión desatendida viva el chat espera, lo dice y se puede dejar"
   await writeUnattended(data.root, { ...session, status: "COMPLETED" });
   await data.settle();
   assert.equal((await data.calls()).length, 1, "sólo corre la que seguía esperando");
-  assert.equal(said(await data.read(waits.id), "notice").length, 1, "la espera se dice una vez");
+  assert.equal(said(await data.read(waits.id), "notice").filter((text) => /trabajando solo/.test(text)).length, 1, "la espera se dice una vez");
 });
 
 test("parar mata a la CLI y a sus hijos, y lo que esperaba no se envía", async (t) => {
