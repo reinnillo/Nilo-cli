@@ -97,6 +97,8 @@ export function machineProblems(value) {
   for (const [provider, name] of Object.entries(value.principal ?? {})) {
     try { parseAccount(`${provider}:${name}`); } catch (error) { problems.push(`principal.${provider}: ${error.message}`); }
   }
+  if (value.share !== undefined && !Array.isArray(value.share?.accounts)) problems.push("share.accounts es una lista de cuentas");
+  for (const account of Array.isArray(value.share?.accounts) ? value.share.accounts : []) { try { parseAccount(account); } catch (error) { problems.push(`share.accounts: ${error.message}`); } }
   if (value.project_accounts !== undefined && !Array.isArray(value.project_accounts)) problems.push("project_accounts es una lista");
   for (const [index, entry] of (Array.isArray(value.project_accounts) ? value.project_accounts : []).entries()) {
     if (typeof entry?.root !== "string" || !entry.root) problems.push(`project_accounts[${index}].root es la ruta del proyecto`);
@@ -238,6 +240,23 @@ export async function readMachine(env = process.env) {
 /** La cuenta principal de un proveedor que eligió el propietario (MC4, 1.7.3), o null si no eligió ninguna. */
 export const principalAccount = (registry, provider) => registry?.principal?.[provider] ?? null;
 
+/**
+ * La cuenta que de verdad es `key`: la sesión de la CLI (`claude:default`) y una
+ * con nombre pueden ser la misma, si el propietario le dio su token de un año
+ * (`cli_session`, CU6, 1.7.4). Sin esto se contaría dos veces al repartir.
+ */
+export function canonicalAccount(registry, key) {
+  const { provider, name } = parseAccount(key);
+  if (name !== DEFAULT_ACCOUNT) return key;
+  return Object.entries(registry?.accounts ?? {}).find(([other, entry]) => entry?.cli_session === true && parseAccount(other).provider === provider)?.[0] ?? key;
+}
+
+/** Lo que el propietario tiene que saber antes de que Nilo siga en otra cuenta suya de Claude (condiciones leídas para MC6, 1.7.3). */
+export const CLAUDE_LIMITS_NOTICE = "Anthropic prohíbe eludir sus medidas de protección y no aclara si un límite de uso lo es: lo activas tú, bajo tu criterio, y sólo con cuentas tuyas.";
+
+/** Las cuentas que el propietario ofrece para repartir los agentes (CU2, 1.7.4), sin repetir ninguna; vacío si no lo activó. */
+export const sharedAccounts = (registry) => [...new Set((registry?.share?.accounts ?? []).map((key) => canonicalAccount(registry, key)))];
+
 /** Los proyectos con una cuenta propia: los de la autonomía y los que el propietario separó con `account:use --project`. */
 export const accountProjects = (registry) => [...(registry?.projects ?? []), ...(registry?.project_accounts ?? [])]
   .map(({ root, account }) => ({ root, account, provider: parseAccount(account).provider }));
@@ -257,9 +276,9 @@ export async function writeMachine(machine, env = process.env) {
 
 /** Quita la autonomía del registro. Lo que es de las cuentas se queda; sin nada de ellas, no queda registro. */
 export async function removeMachine(env = process.env) {
-  const { accounts, principal, project_accounts: projectAccounts } = (await readRegistry(env)) ?? {};
-  if (Object.keys(principal ?? {}).length || projectAccounts?.length) {
-    await writeMachine({ projects: [], accounts, ...(principal ? { principal } : {}), ...(projectAccounts ? { project_accounts: projectAccounts } : {}) }, env);
+  const { accounts, principal, share, project_accounts: projectAccounts } = (await readRegistry(env)) ?? {};
+  if (Object.keys(principal ?? {}).length || share || projectAccounts?.length) {
+    await writeMachine({ projects: [], accounts, ...(principal ? { principal } : {}), ...(share ? { share } : {}), ...(projectAccounts ? { project_accounts: projectAccounts } : {}) }, env);
   } else await rm(machinePaths(env).machine, { force: true });
 }
 

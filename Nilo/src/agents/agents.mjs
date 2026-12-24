@@ -481,7 +481,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   const delegated = planned ?? (block ? block.items : item ? [item] : []);
   const risk = highestRisk(delegated.map((entry) => entry.risk));
   // Quién lo ejecuta (E1, 22.5.0): la otra CLI para developer y explorer si puede; si no, el subagente, con el motivo.
-  const who = { role, principal: session.provider, initiative: unitInitiative ?? scope ?? null };
+  const who = { role, principal: session.provider, initiative: unitInitiative ?? scope ?? null, unit: id ?? null, block: block?.ref ?? null };
   const executor = detached ? await detachedExecutor(root, { ...who, risk, env }) : await roleExecutor(root, { ...who, risk, env });
   if (!executor.provider) throw new Error(`DELEGATION-NOT-DETACHABLE: ${executor.why}`);
   const external = executor.surface === "external-cli";

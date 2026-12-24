@@ -5,7 +5,8 @@ import { projectModelProfile } from "#agents/model-profile";
 import { externalConsentVerdict, readHumanGate } from "#work/human-gate";
 import { agentIntegrationStatus } from "#agents/hooks";
 import { observeHookTrust } from "#agents/hook-trust";
-import { DEFAULT_ACCOUNT, namedAccounts, sessionAccount } from "#autonomy/machine";
+import { accountShare } from "#agents/account-share";
+import { DEFAULT_ACCOUNT, namedAccounts, parseAccount, sessionAccount } from "#autonomy/machine";
 
 /**
  * Quién ejecuta un rol (E1, 22.5.0): una sola decisión, que leen
@@ -38,6 +39,10 @@ import { DEFAULT_ACCOUNT, namedAccounts, sessionAccount } from "#autonomy/machin
  * de su proveedor: esperarla (`wait`, por defecto), otro proveedor
  * (`other-provider`) o, sólo en Claude, otra cuenta suya (`any-account`). Un
  * ejecutor de los de antes sin ese ajuste sigue volviendo a la sesión.
+ *
+ * Un rol al que el propietario no fijó ejecutor entra en el reparto entre sus
+ * cuentas si lo activó (`nilo account:share`, CU2, 1.7.4): los candidatos son las
+ * que ofreció, en el orden de `#agents/account-share`, y se recorren igual.
  *
  * Decidir no arranca ninguna CLI (lo llama `next`, que corre en un hook): sólo
  * lee lo observado. Observar lo hacen los comandos (`refreshObservations`).
@@ -97,6 +102,18 @@ async function executorChoice(root, role, risk = null) {
   const choice = own ?? defaultRoleExecutor(role);
   const entries = parseExecutor(choice) ?? parseExecutor(defaultRoleExecutor(role));
   return { choice, owned: Boolean(own), ...(chosen?.source === "profile" ? { profile } : {}), entries, onExhausted, simple: entries.length === 1 && !entries[0].account };
+}
+
+/** Qué hacer al agotarse una de las que se reparten: seguir con las demás ofrecidas, y en Codex sólo con otro proveedor. */
+const SHARED_ON_EXHAUSTED = Object.freeze({ claude: "any-account", codex: "other-provider" });
+
+/** Quién corre `role` y a quién se puede acudir: lo que fijó el propietario, el reparto entre sus cuentas o el valor por defecto. */
+async function planned(root, { role, principal, risk, detached = false, now, env, ...context }) {
+  const choice = await executorChoice(root, role, risk);
+  const share = choice.owned ? null : await accountShare(root, { role, principal, detached, now, env, ...context });
+  if (!share) return { choice, targets: await targetsOf(choice.entries, { principal, detached, env }) };
+  return { choice: { ...choice, onExhausted: SHARED_ON_EXHAUSTED, simple: false, shared: share.why },
+    targets: share.accounts.map((key) => (key === share.mine ? { provider: principal, account: null, session: true } : { provider: parseAccount(key).provider, account: parseAccount(key).name })) };
 }
 
 /**
@@ -162,9 +179,11 @@ async function walk(root, targets, choice, { principal, initiative, now, env, ve
     if (pause?.reason === "EXHAUSTED") {
       spent.push({ ...candidate, pause });
       // Lo que añade el ajuste va detrás de lo que el propietario puso en la lista, y antes de volver a la sesión.
-      if (choice.onExhausted[target.provider]) queue.push(...await substitutes(candidate, choice, { principal, env }));
+      if (choice.onExhausted[target.provider] && !choice.shared) queue.push(...await substitutes(candidate, choice, { principal, env }));
     }
   }
+  // De lo repartido se espera a la que vuelva antes: a la sesión sólo se acude si también entra en el reparto.
+  if (choice.shared && spent.length) return { candidates, waiting: spent.sort((left, right) => String(left.pause.until ?? "9").localeCompare(String(right.pause.until ?? "9")))[0] };
   const home = { provider: principal };
   const stuck = spent.find((entry) => !follows(home, entry, choice)) ?? null;
   return { candidates, waiting: stuck };
@@ -178,44 +197,48 @@ export async function roleExecutorProviders(root, { role, principal, env = proce
 
 /** Las de cualquier riesgo: se observan antes de saber el de la tarea. */
 async function observableAtAnyRisk(root, role, options) {
-  const all = await Promise.all([null, ...PROFILE_RISKS].map(async (risk) => observable(await executorChoice(root, role, risk), options)));
+  const all = await Promise.all([null, ...PROFILE_RISKS].map(async (risk) => {
+    const { choice, targets } = await planned(root, { role, risk, now: Date.now(), ...options });
+    return observable(choice, targets, options);
+  }));
   return [...new Set(all.flat())];
 }
 
 /** Las de la lista y las que añadiría el ajuste si se agotan. */
-async function observable(choice, { principal, detached = false, env }) {
-  const targets = (await targetsOf(choice.entries, { principal, detached, env })).filter((target) => !target.session);
+async function observable(choice, all, { principal, env }) {
+  const targets = all.filter((target) => !target.session);
   const extra = [];
-  for (const target of targets) if (choice.onExhausted[target.provider]) extra.push(...await substitutes(target, choice, { principal, env }));
+  for (const target of targets) if (choice.onExhausted[target.provider] && !choice.shared) extra.push(...await substitutes(target, choice, { principal, env }));
   return [...new Set([...targets, ...extra].map(({ provider, account }) => (account ? accountKey(provider, account) : provider)))];
 }
 
 /** A quién se espera y con qué se cambia: lo que dicen `next` y el rechazo de `delegation:add`. */
-const waitingWhy = (role, { provider, account, pause }) => `${role} va a ${where({ provider, account })}, que agotó su cupo${pause.until ? ` hasta ${pause.until}` : ""}: se espera a que vuelva, según agent_runtime.on_exhausted (nilo profile:set --on-exhausted lo cambia)`;
+const waitingWhy = (role, { provider, account, pause }, shared) => `${role} va a ${where({ provider, account })}, que agotó su cupo${pause.until ? ` hasta ${pause.until}` : ""}: se espera a que vuelva, ${shared ? "porque ninguna otra de las que repartes puede ahora (nilo account:share las cambia)" : "según agent_runtime.on_exhausted (nilo profile:set --on-exhausted lo cambia)"}`;
 
 /**
  * El ejecutor de `role` delegado desde una sesión de `principal`: `{ provider,
  * account, surface: "subagent" | "external-cli", why, ...(candidates, waiting) }`.
+ * `unit` o `block`, `capacity` y `reserved` sólo sirven al reparto entre cuentas.
  */
-export async function roleExecutor(root, { role, principal, initiative = null, risk = null, now = Date.now(), env = process.env }) {
+export async function roleExecutor(root, { role, principal, initiative = null, risk = null, now = Date.now(), env = process.env, ...context }) {
   if (!DELEGATE_ROLE_IDS.includes(role)) return { provider: principal, surface: "subagent", why: `${role} corre en la sesión principal` };
-  const choice = await executorChoice(root, role, risk);
-  const reason = choice.profile ? `lo dice tu perfil ${choice.profile}` : choice.owned ? `ajuste del propietario (profile:set --role ${role} --executor ${choice.choice})`
+  const { choice, targets } = await planned(root, { role, principal, risk, now, env, ...context });
+  const reason = choice.shared ? `reparto entre tus cuentas (account:share): ${choice.shared}` : choice.profile ? `lo dice tu perfil ${choice.profile}` : choice.owned ? `ajuste del propietario (profile:set --role ${role} --executor ${choice.choice})`
     : "decisión del propietario para cuidar el consumo de la cuenta principal";
-  const targets = await targetsOf(choice.entries, { principal, env });
   const found = await walk(root, targets, choice, { principal, initiative, now, env });
   const { candidates } = found;
   const skipped = candidates.map((entry) => entry.why).join("; ");
   if (found.chosen) {
-    const why = `${role} va a ${where(found.chosen)}${choice.choice === "other" ? ", la CLI que no es la principal" : ""}: ${reason}${!choice.simple && skipped ? `. Antes: ${skipped}` : ""}`;
+    const why = `${role} va a ${where(found.chosen)}${choice.choice === "other" && !choice.shared ? ", la CLI que no es la principal" : ""}: ${reason}${!choice.simple && skipped ? `. Antes: ${skipped}` : ""}`;
     return { ...found.chosen, surface: "external-cli", why: found.warning ? `${why}; ${found.warning.why}` : why,
       ...(found.warning ? { warnings: [found.warning] } : {}) };
   }
   if (found.waiting) {
     const { provider, account, pause } = found.waiting;
-    return { provider, account, surface: "external-cli", waiting: pause, candidates, why: waitingWhy(role, found.waiting) };
+    return { provider, account, surface: "external-cli", waiting: pause, candidates, why: waitingWhy(role, found.waiting, choice.shared) };
   }
-  if (found.session && !candidates.length) return { provider: principal, surface: "subagent", why: `${role} corre en la sesión principal${choice.owned ? `: ${reason}` : ""}` };
+  if (found.session && !candidates.length) return { provider: principal, surface: "subagent", why: `${role} corre en la sesión principal${choice.owned || choice.shared ? `: ${reason}` : ""}` };
+  if (found.session && choice.shared) return { provider: principal, surface: "subagent", candidates, why: `${role} corre en la sesión principal: ${reason}. Antes: ${skipped}` };
   return { provider: principal, surface: "subagent", candidates,
     why: candidates.length ? `${role} va al subagente de la sesión principal porque ninguna otra CLI puede ejecutarlo ahora: ${skipped}`
       : `${role} va al subagente de la sesión principal: no hay otra CLI` };
@@ -228,16 +251,16 @@ export async function roleExecutor(root, { role, principal, initiative = null, r
  * proveedor, con su cuenta y su modelo. Sin ninguna que pueda, `provider` es
  * null y `why` dice por qué: no cae a otra que el propietario no eligió.
  */
-export async function detachedExecutor(root, { role, principal, initiative = null, risk = null, now = Date.now(), env = process.env }) {
-  const choice = await executorChoice(root, role, risk);
+export async function detachedExecutor(root, { role, principal, initiative = null, risk = null, now = Date.now(), env = process.env, ...context }) {
+  const { choice, targets } = await planned(root, { role, principal, risk, detached: true, now, env, ...context });
   const { restricted } = await roleConfinement(root);
   // Quien juzga commitea lo que aprueba, y un sandbox de la CLI protege .git.
   const veto = ({ provider }) => (!EXTERNAL_AGENTS[provider] ? { code: "unknown", why: `${provider} no tiene una CLI que corra roles` }
     : EXTERNAL_AGENTS[provider].access.write.sandbox && restricted
       ? { code: "confinement-restricted", why: `external.confinement restricted deja a ${EXTERNAL_AGENTS[provider].name} en su sandbox, que no puede commitear el veredicto` } : null);
-  const found = await walk(root, await targetsOf(choice.entries, { principal, detached: true, env }), choice, { principal, initiative, now, env, veto });
+  const found = await walk(root, targets, choice, { principal, initiative, now, env, veto });
   if (found.chosen) {
-    return { ...found.chosen, surface: "external-cli", why: `lo lanza Nilo al llegar la entrega, sin esperar a la sesión, como run de ${where(found.chosen)}${found.warning ? `; ${found.warning.why}` : ""}`,
+    return { ...found.chosen, surface: "external-cli", why: `lo lanza Nilo al llegar la entrega, sin esperar a la sesión, como run de ${where(found.chosen)}${choice.shared ? `; reparto entre tus cuentas: ${choice.shared}` : ""}${found.warning ? `; ${found.warning.why}` : ""}`,
       ...(found.warning ? { warnings: [found.warning] } : {}) };
   }
   return { provider: null, surface: null, candidates: found.candidates, why: found.candidates.map((entry) => entry.why).join("; ") };

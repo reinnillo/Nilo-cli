@@ -4,7 +4,7 @@ import { readUsage } from "#runtime/usage-ledger";
 import { writeRolesDocument } from "#agents/roles-document";
 import { DEFAULT_LAUNCH_MEMORY, DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, LAUNCH_MEMORY, ON_EXHAUSTED, ROLE_EXECUTOR_CHOICES, chosenExecutor, defaultRoleExecutor, parseExecutor, MODEL_PROFILES, PROFILE_RISKS, PROVIDER_IDS, ROLE_IDS, providerRoleProfile, riskTier } from "#agents/roles";
 import { isOwnProfileName, listOwnProfiles, ownProfile, removeMachineProfile, resolveModelProfile, writeMachineProfile } from "#agents/profile-store";
-import { DEFAULT_ACCOUNT, namedAccounts, sessionAccount } from "#autonomy/machine";
+import { CLAUDE_LIMITS_NOTICE, DEFAULT_ACCOUNT, namedAccounts, readRegistry, sessionAccount, sharedAccounts } from "#autonomy/machine";
 import { accountUsedPercent } from "#runtime/account-limits";
 import { PROVIDER_EFFORTS, acceptsModel, assignedModelProblems, modelNotice, newFamilies, providerFamilies, readModelCatalog, visibleModels } from "#agents/model-catalog";
 
@@ -106,7 +106,7 @@ function onExhaustedProblems(value) {
         : [`on_exhausted.${provider} es uno de ${ON_EXHAUSTED[provider].join(", ")} (no ${JSON.stringify(choice)})`]));
 }
 
-const ANY_ACCOUNT_NOTICE = "any-account sigue con otra cuenta tuya de Claude cuando la elegida se agota. Anthropic prohíbe eludir sus medidas de protección y no aclara si un límite de uso lo es: lo activas tú, bajo tu criterio, y sólo con cuentas tuyas. Se quita con nilo profile:set --on-exhausted wait --provider claude";
+const ANY_ACCOUNT_NOTICE = `any-account sigue con otra cuenta tuya de Claude cuando la elegida se agota. ${CLAUDE_LIMITS_NOTICE} Se quita con nilo profile:set --on-exhausted wait --provider claude`;
 
 /** Las cuentas de un ejecutor que esta máquina no tiene conectadas: el ajuste vale, pero aquí no correrán. */
 async function unknownAccounts(executor) {
@@ -212,6 +212,22 @@ async function offeredFamilies(assigned) {
   return found.flat();
 }
 
+/**
+ * Los roles a los que el proyecto fijó quién los ejecuta: no entran en el reparto entre cuentas (CU2, 1.7.4).
+ * Cada uno con las órdenes que lo sueltan: `--clear` quita el ajuste entero, así que su modelo y su esfuerzo se vuelven a poner.
+ */
+export async function fixedExecutors(project) {
+  const { definition, overrides } = await projectModelProfile(project);
+  return DELEGATE_ROLE_IDS.flatMap((role) => [null, ...PROFILE_RISKS].flatMap((risk) => [[overrides[role], ""], [definition.source === "nilo" ? null : definition.roles?.[role], ` --name ${definition.name}`]]
+    .flatMap(([entry, own]) => {
+      const { executor, model, effort } = (risk ? entry?.risk?.[risk] : entry) ?? {};
+      if (!executor) return [];
+      const target = `nilo profile:set${own} --role ${role}${risk ? ` --risk ${risk}` : ""}`;
+      const kept = [["--model", model], ["--effort", effort]].filter(([, value]) => value).map(([flag, value]) => ` ${flag} ${value}`).join("");
+      return [{ role, ...(risk ? { risk } : {}), executor, commands: [`${target} --clear`, ...(kept ? [`${target}${kept}`] : [])] }];
+    })));
+}
+
 /** `nilo profile:show`: el perfil efectivo por proveedor y rol, y de dónde sale cada valor. */
 export async function showModelProfile({ project = "." } = {}) {
   const root = await resolveProject(project);
@@ -236,12 +252,15 @@ export async function showModelProfile({ project = "." } = {}) {
     const tiers = PROFILE_RISKS.map((tier) => [tier, chosen(tier).executor]).filter(([, executor]) => executor !== always.executor);
     return [role, { ...always, ...(tiers.length ? { by_risk: Object.fromEntries(tiers) } : {}) }];
   }));
+  // Los que no están fijados los reparte Nilo entre las cuentas que ofreció el propietario (CU2, 1.7.4).
+  const shared = sharedAccounts(await readRegistry().catch(() => null));
+  if (shared.length) for (const [role, entry] of Object.entries(executors)) if (entry.source === "default") executors[role] = { executor: "shared", source: "share" };
   const notices = await modelNotices(root);
   const families = await offeredFamilies(assigned);
   return { profile, ...(declared ? {} : { profile_source: "por defecto: el proyecto no eligió" }), ...(definition.source === "nilo" ? {} : { profile_base: definition.base }), profiles: [...MODEL_PROFILES, ...own.map((entry) => entry.name)],
     ...(own.length ? { own_profiles: own.map(({ name, base, roles, source }) => ({ name, base, roles, where: source })) } : {}), overrides, ...(Object.keys(assigned).length ? { models: assigned } : {}),
     ...(notices.length ? { model_notices: notices } : {}), ...(families.length ? { new_families: families } : {}), launch_memory: launchMemory, ...(Object.keys(onExhausted).length ? { on_exhausted: onExhausted } : {}),
-    ...(saveAt ? { save_at: saveAt, saving: (await Promise.all(PROVIDER_IDS.map((provider) => overSaveAt(provider, undefined, saveAt)))).filter(Boolean) } : {}), matrix, by_risk: byRisk, lowered_by_risk: lowered, executors,
+    ...(saveAt ? { save_at: saveAt, saving: (await Promise.all(PROVIDER_IDS.map((provider) => overSaveAt(provider, undefined, saveAt)))).filter(Boolean) } : {}), matrix, by_risk: byRisk, lowered_by_risk: lowered, executors, ...(shared.length ? { shared_accounts: shared } : {}),
     codex_session: await codexSessionAdvice(root, matrix.codex.orchestrator), notes: PROVIDER_NOTES };
 }
 

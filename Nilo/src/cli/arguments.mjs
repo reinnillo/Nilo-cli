@@ -27,7 +27,7 @@ export const BOOLEAN_FLAGS = Object.freeze({
 const POSITIONAL_COMMANDS = new Set(["help", "guide", "memory:search", "note:search", "note:close", "note:reopen", "session:purpose", "account:connect", "account:use", "account:remove", "completion"]);
 
 /** Los argumentos antiguos se conservan para informar de su retirada. */
-const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on", "autonomy:setup", "memory:show", "note:show"]);
+const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on", "autonomy:setup", "memory:show", "note:show", "account:share"]);
 
 /**
  * Lo que cada versión retiró y su sustituto. Un script o un prompt viejo recibe la vía

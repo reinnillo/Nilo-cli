@@ -24,6 +24,7 @@ const DAILY = Object.freeze({
   "profile:advice": "Qué modelo te rinde más en este proyecto",
   "account:list": "Tus cuentas y cuánto cupo les queda",
   "account:use": "Cambiar de cuenta",
+  "account:share": "Repartir los agentes entre tus cuentas",
   "resume:on": "Seguir solo cuando vuelva tu cupo",
   "autonomy:status": "Qué hace Nilo sin ti, y cuándo",
 });

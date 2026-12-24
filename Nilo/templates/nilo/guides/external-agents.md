@@ -20,6 +20,9 @@ hooks sin confianza).
   propietario (`claude:trabajo`) o una lista por orden de preferencia (`claude:trabajo,codex,principal`): se usa la
   primera que pueda, y `executor.account` dice cuál. Otra cuenta de tu mismo proveedor corre como run aparte, sin tu
   conversación. Cada cuenta tiene sus propios huecos (`external_runs`).
+- **Nilo puede repartirlos solo (1.7.4).** Si el propietario dijo qué cuentas entran (`nilo account:share`), cada rol que
+  no fijó va a la que tiene más margen: lo que le queda de cupo, cuánto falta para que vuelva y los agentes que ya
+  tiene. Una unit sigue en su cuenta mientras pueda. `executor.why` da los números. No fijes tú un rol para cambiarlo.
 - **Si la elegida agota su cupo, decide el propietario** (`nilo profile:set --on-exhausted`): `wait` la espera, y
   `next` dice hasta cuándo; `other-provider` sigue con otro proveedor; `any-account`, sólo en Claude, con otra cuenta
   suya. No cambies tú de cuenta ni de ajuste para seguir.

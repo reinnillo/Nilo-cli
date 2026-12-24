@@ -1,51 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { resolveProject } from "#core/paths";
 import { readJson, writeJsonAtomic } from "#core/json";
-import { syncAgentIntegration } from "#agents/hooks";
 import { admission, admissionCapacity } from "#agents/admission";
 import { createDelegation, declareSubagentCapability, startAgentSession } from "#agents/agents";
 import { startRoleRun, superviseExternalRun } from "#agents/external-agents";
-import { providerStatePath } from "#agents/external-providers";
 import { readExternalRun, writeExternalRun } from "#agents/external-runs";
 import { setModelProfile } from "#agents/model-profile";
 import { detachedExecutor, refreshObservations, roleExecutor, roleExecutorProviders } from "#agents/role-executor";
 import { parseExecutor } from "#agents/roles";
-import { accountEnvironmentPath, machinePaths } from "#autonomy/machine";
+import { accountEnvironmentPath } from "#autonomy/machine";
 import { readUsage } from "#runtime/usage-ledger";
 import { nextAction } from "#work/next";
+import { accountsMachine, seen, spend } from "./support/accounts-machine.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { fakeClis } from "./support/fake-cli.mjs";
 
 /** MC6 (1.7.3): se reparte entre cuentas, no entre proveedores, y lo que pasa al agotarse una lo decide el propietario. */
-const UNTIL = "2099-01-01T00:00:00.000Z";
-const seen = (root, provider, account, state = {}) => writeJsonAtomic(providerStatePath(root, provider, account), { provider, account, pause: null, installed: true, version: "9.9.9",
-  logged_in: true, confinement: { read: "enforced", write: "instructed" }, hooks: "trusted", hooks_last_confirmed: "trusted", observed_at: new Date().toISOString(), ...state });
-const spend = (root, provider, account) => seen(root, provider, account, { pause: { reason: "EXHAUSTED", since: new Date().toISOString(), until: UNTIL } });
-
-/** Una máquina con dos cuentas de Claude (`a`, la de la sesión, y `b`) y una de Codex, todas observadas. */
-async function machine(t) {
-  const parent = await mkdtemp(join(tmpdir(), "nilo reparto "));
-  t.after(() => rm(parent, { recursive: true, force: true, maxRetries: 5 }));
-  await mkdir(join(parent, "proyecto"));
-  const root = await resolveProject(join(parent, "proyecto"));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Reparto" }));
-  await syncAgentIntegration({ project: root, apply: true });
-  const previous = Object.fromEntries(["NILO_HOME", "NILO_ACCOUNT_CLAUDE", "NILO_ACCOUNT_CODEX"].map((key) => [key, process.env[key]]));
-  t.after(() => { for (const [key, value] of Object.entries(previous)) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
-  Object.assign(process.env, { NILO_HOME: join(parent, "home"), NILO_ACCOUNT_CLAUDE: "a" });
-  delete process.env.NILO_ACCOUNT_CODEX;
-  await mkdir(machinePaths().accounts, { recursive: true });
-  for (const name of ["a", "b"]) await writeFile(accountEnvironmentPath(`claude:${name}`), `CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-${name}\n`);
-  await seen(root, "claude", "a"); await seen(root, "claude", "b"); await seen(root, "codex", "default");
+const machine = async (t) => {
+  const { parent, root } = await accountsMachine(t);
   const set = (role, executor) => setModelProfile({ project: root, role, executor });
   const who = async (role, principal = "claude") => { const found = await roleExecutor(root, { role, principal }); return [found.provider, found.account ?? null, found.surface, Boolean(found.waiting)]; };
   return { parent, root, set, who };
-}
+};
 
 test("cada rol va a la cuenta que eligió el propietario; la de la sesión corre como su subagente", async (t) => {
   const { root, set, who } = await machine(t);

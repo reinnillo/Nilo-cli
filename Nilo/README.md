@@ -87,9 +87,13 @@ later. For a single project there is `nilo upgrade --apply`; `init` does not rep
 `nilo account:list` shows which one is the main one, which projects use it and when it expires. Nilo never displays your
 credentials.
 
-Your session can also send agents to your other accounts:
-`nilo profile:set --role developer --executor claude:work,codex` tells it who writes the code, in order of preference.
-If the chosen account runs out, Nilo waits for it unless you say otherwise with `--on-exhausted`.
+Nilo can spread agents across your accounts: with `nilo account:share work personal`, or `--all` for every account, each
+agent goes to the one with the most quota left at that moment. `nilo top` shows which account each agent is using, and
+`--off` turns it off.
+
+If you would rather decide yourself, `nilo profile:set --role developer --executor claude:work,codex` says who writes the
+code, in order of preference. If the chosen account runs out, Nilo waits for it unless you say otherwise with
+`--on-exhausted`.
 
 With a single account, `nilo resume:on` makes Nilo wait until your quota is back and continue the same conversation by
 itself, without publishing or deleting anything. `nilo resume:off` turns it off.

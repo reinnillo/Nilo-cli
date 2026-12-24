@@ -78,7 +78,7 @@ function general(value, depth = 0) {
 }
 
 /** Quién ejecuta un rol, en palabras; una CLI o una cuenta concretas ya se dicen solas. */
-const EXECUTOR = Object.freeze({ principal: "la sesión", other: "la otra IA" });
+const EXECUTOR = Object.freeze({ principal: "la sesión", other: "la otra IA", shared: "la que más cupo tenga" });
 
 const autonomyLine = (autonomy) => ({ status: autonomy?.active ? "ok" : "info", text: autonomy?.active
   ? `Autonomía encendida: ${autonomy.initiatives.join(", ")}` : autonomy?.why ?? "Autonomía apagada" });
@@ -138,6 +138,11 @@ const FORMS = Object.freeze({
     value.terminal && !value.terminal.loads ? { title: "Para que tus terminales la usen siempre" } : null,
     ...(value.terminal && !value.terminal.loads ? [`Añade esta línea, una sola vez, a tu perfil (${value.terminal.where}):`, { next: value.terminal.line }] : []),
     value.applied ? value.note : { next: `nilo account:use ${value.account}${value.project ? ` --project ${JSON.stringify(value.project)}` : ""}`, text: "Nada ha cambiado todavía. Para hacerlo:" }],
+  "account:share": (value) => (value.accounts.length ? [{ status: "ok", text: `Nilo reparte los agentes entre ${plural(value.accounts.length, "cuenta")}` }, { list: value.accounts },
+    "Cada agente va a la que tiene más margen en ese momento, y cada encargo guarda por qué.",
+    value.fixed ? { title: "Estos agentes los tienes fijados y no entran" } : null, ...(value.fixed ?? []).flatMap(({ role, risk, executor, commands }) => [`${role}${risk ? `, riesgo ${{ low: "bajo", medium: "medio", high: "alto" }[risk]}` : ""}: va a ${executor}. Para soltarlo:`,
+      ...commands.map((command) => ({ next: command }))])]
+    : [{ status: "info", text: "Nilo no reparte los agentes entre tus cuentas" }, { next: "nilo account:share --all", text: "Para que lo haga, con todas o con las que nombres:" }]),
   "account:remove": (value) => [{ status: value.removed ? "ok" : "info", text: `${value.account} ${value.removed ? "ya no está en Nilo" : "se quitaría de Nilo"}` }, { pairs: [["carpeta", value.folder]] }, value.note],
   "human-gate:list": (value) => [value.pending ? { title: `${plural(value.pending, "pregunta")} esperan tu respuesta`.replace(/^1 pregunta esperan/, "1 pregunta espera") } : { status: "ok", text: "Ninguna pregunta espera tu respuesta" },
     ...(value.initiatives ?? []).flatMap((initiative) => [{ title: initiative.initiative_id },

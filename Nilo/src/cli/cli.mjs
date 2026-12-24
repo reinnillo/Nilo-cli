@@ -33,7 +33,7 @@ const INSTALLATION_OPTIONAL = new Set(["help", "completion", "guide", "doctor", 
   "git:identity:guard", "upgrade:verify", "update", "autonomy:status", "wake:runs", "wake", "wake:probe-beat",
   "hub:init", "hub:join", "hub:sync", "hub:show", "hub:report",
   // Las cuentas son de la máquina (MC4, 1.7.3).
-  "account:connect", "account:use", "account:list", "account:remove",
+  "account:connect", "account:use", "account:list", "account:share", "account:remove",
   // Lo corre el temporizador del sistema, sin proyecto (MC7, 1.7.3).
   "resume:run",
   // Corre como validación en el árbol aislado de un bloque, que no es una instalación (E1, 22.8.0).
@@ -439,6 +439,10 @@ export async function runCli(args) {
   if (command === "account:use") {
     const { useAccount } = await import("#autonomy/accounts");
     printJson(await useAccount({ name: options.positional, provider: options.provider, project: options.givenProject, dryRun: options.dryRun === true })); return;
+  }
+  if (command === "account:share") {
+    const { shareAccounts } = await import("#autonomy/accounts");
+    printJson(await shareAccounts({ names: options.positionals ?? [], all: options.all === true, off: options.off === true, project: options.project })); return;
   }
   if (command === "account:remove") {
     const { removeAccount } = await import("#autonomy/accounts");

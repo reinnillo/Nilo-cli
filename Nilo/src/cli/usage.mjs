@@ -93,6 +93,11 @@ Uso:
   nilo account:list
     Tus cuentas en esta maquina: cual es la principal, que proyectos la usan, cual usa esta terminal, cuando caduca y
     cuanto cupo lleva gastado. A las de Claude se lo pregunta, sin gastar, si su lectura tiene mas de diez minutos.
+  nilo account:share [NOMBRE...] [--all] [--off] [--project PATH]
+    Entre que cuentas reparte Nilo los agentes: las que nombres, o todas con --all. Cada agente va a la que tiene mas
+    margen: lo que le queda de cupo, lo que falta para que se renueve y los agentes que ya tiene. Una unit sigue en su
+    cuenta mientras pueda. Vale en todos tus proyectos de esta maquina. Lo que fijaste con profile:set --executor manda:
+    dice que agentes son y la orden para soltarlos. --off deja todo como antes; sin nada, dice como esta.
   nilo account:remove NOMBRE [--provider claude|codex] [--dry-run]
     Olvida una cuenta que nadie usa. Su carpeta, si la tiene, no se borra.
   nilo autonomy:uninstall [--project PATH]

@@ -5,13 +5,14 @@ import { join } from "node:path";
 import { containingProject, exists } from "#core/paths";
 import { readJson } from "#core/json";
 import { resolveExecutable } from "#core/system";
+import { fixedExecutors } from "#agents/model-profile";
 import { PROVIDER_IDS } from "#agents/roles";
 import { EXTERNAL_AGENTS, observeSession, runCli } from "#agents/external-agents";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
 import { recordProviderEnding } from "#agents/external-providers";
 import { readAccountLimits } from "#runtime/account-limits";
-import { ACCOUNT_CREDENTIALS, ACCOUNT_MARKS, DEFAULT_ACCOUNT, TOKEN_LIFETIME_DAYS, UNATTENDED_ENV, accountEnvironment, accountEnvironmentPath, accountFile, accountProjects,
-  assertTokenDate, environmentWith, machinePaths, markedAccount, namedAccounts, parseAccount, principalAccount, readRegistry, sameRoot, tokenExpiry, writeMachine } from "#autonomy/machine";
+import { ACCOUNT_CREDENTIALS, ACCOUNT_MARKS, CLAUDE_LIMITS_NOTICE, DEFAULT_ACCOUNT, TOKEN_LIFETIME_DAYS, UNATTENDED_ENV, accountEnvironment, accountEnvironmentPath, accountFile, accountProjects,
+  assertTokenDate, canonicalAccount, environmentWith, machinePaths, markedAccount, namedAccounts, parseAccount, principalAccount, readRegistry, sameRoot, sharedAccounts, tokenExpiry, writeMachine } from "#autonomy/machine";
 
 /**
  * Las cuentas del propietario en esta máquina (MC4, 1.7.3): conectarlas una vez,
@@ -385,6 +386,44 @@ export async function connectAccount({ name, provider = "claude", folder = false
   return { ...connected, principal, ...(principal ? {} : { next: `nilo account:use ${given.name}${given.provider === "claude" ? "" : ` --provider ${given.provider}`}` }) };
 }
 
+/** Las cuentas con las que se puede trabajar ahora en esta máquina: las conectadas y la sesión de cada CLI que esté iniciada. */
+async function workingAccounts(env) {
+  const sessions = await Promise.all(PROVIDER_IDS.map(async (provider) => {
+    const { env: session } = await accountEnvironment(provider, DEFAULT_ACCOUNT, env);
+    return (await observeSession(provider, { env: session }).catch(() => null)) === true ? `${provider}:${DEFAULT_ACCOUNT}` : null;
+  }));
+  return [...(await namedAccounts(env)).map((account) => account.key), ...sessions.filter(Boolean)];
+}
+
+/**
+ * `nilo account:share NOMBRE… | --all | --off`: las cuentas entre las que Nilo
+ * reparte los agentes (CU2, 1.7.4). Son de la máquina, no del proyecto, que se
+ * comparte. Sin nada, dice cómo está. Los roles que el proyecto dejó fijados no
+ * se mueven: los nombra, con la orden que los suelta.
+ */
+export async function shareAccounts({ names = [], all = false, off = false, project = null, env = process.env } = {}) {
+  if ([names.length > 0, all, off].filter(Boolean).length > 1) throw failure("ACCOUNT-SHARE-OPTIONS", "di los nombres de las cuentas, --all o --off, sólo uno de los tres");
+  const changes = names.length > 0 || all || off;
+  if (changes) assertOwner(env, "repartir los agentes entre tus cuentas");
+  let registry = await readRegistry(env);
+  if (changes) {
+    const chosen = off ? [] : all ? await workingAccounts(env) : (await Promise.all(names.map((name) => findAccount(name, { env })))).map((account) => account.key);
+    if (!off && !chosen.length) throw failure("ACCOUNT-SHARE-EMPTY", "no hay ninguna cuenta con la que trabajar en esta máquina: conecta una con nilo account:connect");
+    const accounts = [...new Set(chosen.map((key) => canonicalAccount(registry, key)))];
+    registry = await changeRegistry(env, ({ share: _, ...current }) => (accounts.length ? { ...current, share: { accounts } } : current));
+  }
+  const accounts = sharedAccounts(registry);
+  const root = accounts.length ? await containingProject(project ?? ".").catch(() => null) : null;
+  const fixed = root ? await fixedExecutors(root) : [];
+  const several = (provider) => accounts.filter((key) => parseAccount(key).provider === provider).length > 1;
+  // La sesión de la CLI y una cuenta conectada pueden ser la misma, y un token no dice de quién es: lo sabe el propietario.
+  const doubtful = accounts.find((key) => parseAccount(key).name === DEFAULT_ACCOUNT && several(parseAccount(key).provider));
+  const warnings = [...(several("claude") ? [`Si una de tus cuentas de Claude se agota, Nilo sigue en las demás. ${CLAUDE_LIMITS_NOTICE} Se quita con nilo account:share --off`] : []),
+    ...(several("codex") ? ["Si una de tus cuentas de Codex se agota, Nilo no sigue en otra de Codex, porque las condiciones de OpenAI prohíben eludir sus límites: espera, o sigue en Claude si está en el reparto"] : []),
+    ...(doubtful ? [`${doubtful} es la sesión que tu CLI tiene iniciada. Si es la misma cuenta que otra de la lista, repite la orden nombrando sólo las demás: contaría dos veces`] : [])];
+  return { status: accounts.length ? "shared" : "off", accounts, ...(changes ? { changed: true } : {}), ...(root ? { project: root } : {}), ...(fixed.length ? { fixed } : {}), ...(changes && warnings.length ? { warnings } : {}) };
+}
+
 /** `nilo account:remove NOMBRE [--dry-run]`: olvida una cuenta que nadie usa. Su carpeta, con sus conversaciones, no se borra. */
 export async function removeAccount({ name, provider = null, dryRun = false, env = process.env } = {}) {
   assertOwner(env, "quitar una cuenta");
@@ -399,7 +438,10 @@ export async function removeAccount({ name, provider = null, dryRun = false, env
   const folder = values[ACCOUNT_CREDENTIALS[target.provider].folder] ?? null;
   if (!dryRun) {
     await rm(path, { force: true });
-    if (registry?.accounts?.[target.key]) await changeRegistry(env, (current) => ({ ...current, accounts: Object.fromEntries(Object.entries(current.accounts).filter(([key]) => key !== target.key)) }));
+    if (registry?.accounts?.[target.key] || registry?.share) await changeRegistry(env, ({ share, ...current }) => {
+      const left = (share?.accounts ?? []).filter((key) => key !== target.key);
+      return { ...current, accounts: Object.fromEntries(Object.entries(current.accounts ?? {}).filter(([key]) => key !== target.key)), ...(left.length ? { share: { accounts: left } } : {}) };
+    });
   }
   return { account: target.key, removed: !dryRun, file: path, ...(folder ? { folder, note: "Su carpeta se queda: tiene su inicio de sesión y sus conversaciones. Bórrala tú si ya no la quieres." }
     : { note: `Nilo olvida el token, pero no lo anula: sigue valiendo hasta que cumpla sus ${TOKEN_LIFETIME_DAYS} días o lo revoques en tu cuenta de Claude.` }) };

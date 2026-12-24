@@ -693,10 +693,13 @@ async function intentAdmission(root, intent, sessions, capacity, reserved = 0) {
 /**
  * Quién ejecuta lo que el paso delega (E1, 22.5.0): la decisión única de
  * `roleExecutor`, que sólo lee lo observado. Va en la intención del paso.
+ * `capacity` y `reserved` son lo que el lote ya midió y propone: con eso se
+ * reparte entre cuentas también dentro de un mismo `next` (CU2, 1.7.4).
  */
-async function withExecutor(root, step, initiative = null) {
+async function withExecutor(root, step, initiative = null, { capacity = null, reserved = null } = {}) {
   if (!step?.delegation) return step;
-  const executor = await roleExecutor(root, { role: step.delegation.role, principal: step.delegation.provider, initiative, risk: step.delegation.risk ?? null });
+  const executor = await roleExecutor(root, { role: step.delegation.role, principal: step.delegation.provider, initiative, risk: step.delegation.risk ?? null,
+    unit: step.delegation.unit ?? null, block: step.delegation.block ?? null, capacity, reserved });
   const unlaunched = step.delegation.role === "auditor" && step.delegation.block ? await undetachable(root, step.delegation, initiative) : null;
   return { ...step, ...(unlaunched ? { why: `${step.why} Nilo no lo lanza solo: ${unlaunched}.` } : {}),
     delegation: { ...step.delegation, executor: { provider: executor.provider, ...(executor.account ? { account: executor.account } : {}), surface: executor.surface, why: executor.why,
@@ -704,15 +707,15 @@ async function withExecutor(root, step, initiative = null) {
 }
 
 /** Por qué Nilo no puede lanzar ahora al auditor sin la sesión (VF5, 1.7.0): la misma decisión que `launchAuditor`, en lectura; o null. */
-async function undetachable(root, { role, provider, risk = null }, initiative) {
-  const executor = await detachedExecutor(root, { role, principal: provider, initiative, risk });
+async function undetachable(root, { role, provider, risk = null, block = null }, initiative) {
+  const executor = await detachedExecutor(root, { role, principal: provider, initiative, risk, block });
   if (!executor.provider) return executor.why;
   const verdict = admission(await admissionCapacity(root, Date.now(), { unattended: true }), { kind: "external-run", provider: executor.provider, account: executor.account, waiting: executor.waiting });
   return verdict.admitted ? null : verdict.why;
 }
 
 async function cappedDelegation(root, step, item, sessions, capacity, initiative = null) {
-  step = await withExecutor(root, step, initiative);
+  step = await withExecutor(root, step, initiative, { capacity });
   const verdict = await intentAdmission(root, step?.delegation, sessions, capacity);
   if (!verdict || verdict.admitted) return step;
   if (verdict.cap === "budget") {
@@ -751,7 +754,7 @@ async function launchPayload(root, { agents, capacity, unattended = false, reser
   for (const { write_set: _writeSet, opens, ...entry } of batch.units) {
     const step = await withExecutor(root, delegatedClaim({ do: `Lanzar ${entry.unit}`, ...(opens ? cycleClaim({ id: entry.unit, assigned_role: entry.role }) : claimOf(entry.unit, entry.role)),
       why: `lista en la fase ${batch.phase}, sin dependencias abiertas y con su write-set libre` }, { ...agents, initiative: batch.initiative }, entry.unit,
-      entry.risk ?? (await getWorkItem(root, entry.unit)).item.risk), batch.initiative);
+      entry.risk ?? (await getWorkItem(root, entry.unit)).item.risk), batch.initiative, { capacity, reserved });
     if (!step.actor && batchLimit > 0 && launched >= batchLimit) {
       waiting.push({ unit: entry.unit, reason: "capacity", detail: `la sesión desatendida lanza ${batchLimit} units a la vez (agent_runtime.limits.unattended_batch)` });
       continue;

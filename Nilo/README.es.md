@@ -87,9 +87,11 @@ trabajando se deja para después. Para un solo proyecto está `nilo upgrade --ap
 iniciar sesión, y `nilo account:list` dice cuál es la principal, qué proyectos la usan y cuándo caduca. Nilo nunca
 enseña tus credenciales.
 
-Tu sesión también puede mandar agentes a tus otras cuentas:
-`nilo profile:set --role developer --executor claude:trabajo,codex` dice quién escribe el código, por orden de
-preferencia. Si la elegida se agota, Nilo la espera, salvo que digas otra cosa con `--on-exhausted`.
+Nilo puede repartir los agentes entre tus cuentas: con `nilo account:share trabajo personal`, o `--all` para todas, cada
+uno va a la que tiene más cupo libre en ese momento. `nilo top` enseña qué cuenta usa cada agente, y `--off` lo apaga.
+
+Si prefieres decidirlo tú, `nilo profile:set --role developer --executor claude:trabajo,codex` dice quién escribe el
+código, por orden de preferencia. Si la elegida se agota, Nilo la espera, salvo que digas otra cosa con `--on-exhausted`.
 
 Con una sola cuenta, `nilo resume:on` hace que Nilo espere a que vuelva tu cupo y continúe solo esa misma conversación,
 sin publicar ni borrar nada. `nilo resume:off` lo apaga.

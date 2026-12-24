@@ -137,7 +137,7 @@ const NAMES = Object.freeze({
 });
 
 /** Los argumentos sin flag que son un nombre conocido. */
-const POSITIONAL = Object.freeze({ help: "commands", guide: "guides", completion: "shells", "account:use": "shortAccounts", "account:remove": "shortAccounts", "account:connect": "shortAccounts" });
+const POSITIONAL = Object.freeze({ help: "commands", guide: "guides", completion: "shells", "account:use": "shortAccounts", "account:share": "shortAccounts", "account:remove": "shortAccounts", "account:connect": "shortAccounts" });
 const VALUES = Object.freeze({ "--account": "accounts", "--initiative": "initiatives", "--initiatives": "initiatives", "--profile": "profiles", "--from": { "profile:create": "profiles" }, "--name": { "profile:set": "ownProfiles", "profile:delete": "ownProfiles" } });
 
 /** Los valores de una flag: los nombres que lleva o los que enumera la ayuda (`--scope global-health|integrity`). */
