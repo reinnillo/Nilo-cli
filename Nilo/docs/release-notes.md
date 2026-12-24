@@ -1,5 +1,51 @@
 # Notas de release
 
+## 1.7.4
+
+Nilo te ayuda a conectar todas tus cuentas, reparte el trabajo entre ellas y deja de tropezar cuando hay varios agentes.
+
+**Tus cuentas**
+
+- **Nilo te guía para conectarlas por un año.** Si tienes una cuenta de Claude iniciada y otra sin iniciar, `nilo
+  account:connect` te lleva paso a paso, desde la terminal, para iniciar la otra y para dar ese mismo año a la que ya
+  tienes. También te lo pregunta al instalar y al actualizar, y puedes dejarlo para dentro de una semana, de un mes o para
+  nunca.
+- **Reparte los agentes por ti.** Con `nilo account:share trabajo personal`, o `--all` para todas, cada agente va a la cuenta
+  con más cupo libre. Una tarea sigue en su cuenta mientras puede, y lo que tú fijaste no se mueve. Se apaga con `--off`.
+- **Sabe cuánto cupo lleva cada cuenta de Claude,** también si trabajas en VS Code. Lo pregunta a la propia cuenta, sin gastar.
+  Si una no contesta, dice por qué.
+- **Ves con qué cuenta trabaja cada agente** en `nilo top` y en la vista. Si no se sabe, lo dice.
+- **Comprueba al momento la cuenta que eliges** para un agente. Si no existe o no puede trabajar, lo sabes antes de la primera
+  tarea, con la forma de arreglarlo.
+- **Te avisa si tienes cuentas sin usar,** una vez, y si le dices que no, no insiste.
+
+**Varios agentes a la vez**
+
+- **Un agente ya no se va sin entregar lo que hizo.** Si dejó su respuesta escrita y no la registró, Nilo le para una vez y
+  le da la orden exacta. En otra cuenta, reanuda su sesión con el mismo aviso. Antes se mandaba repetir el trabajo.
+- **Los agentes pueden escribir su respuesta donde Nilo les dice.** La protección de Nilo les negaba esa misma ruta y tenían
+  que buscarse otra.
+- **Dos procesos nunca entran a la vez donde sólo cabe uno.** Pasaba cuando quien ocupaba el turno se cortaba a medias.
+- **El trabajo que ya estaba en la carpeta** al empezar una tarea se distingue del de la tarea: el agente lo ve en su encargo
+  y el veredicto dice qué quedó fuera.
+- **En Windows, un agente que cortas queda como interrumpido,** no como fallido.
+
+**Avisos que sobraban**
+
+- `nilo validate` ya no se queja de tener varias tareas en marcha ni de un proyecto recién creado.
+- Un archivo que Nilo retiró deja de salir como perdido, y si falta uno de verdad te dice cómo recuperarlo.
+- El registro de errores ya no se llena con agentes de Claude Code que no son de Nilo.
+- En una terminal estrecha, las tablas no cortan el nombre que tienes que copiar.
+
+**In English:** a guided way to connect your Claude accounts for a year, agents spread across your accounts by free quota,
+live quota per account, and agents that no longer stop with their work written but not delivered.
+
+Lo que no está comprobado con el servicio real: el reparto entre dos cuentas distintas y el cupo de una cuenta conectada por
+un año se han probado con cuentas simuladas.
+
+Actualiza con `nilo update`, que pone al día tus proyectos. Esta versión no trae instalador nuevo: si empiezas de cero en
+Windows sin terminal, usa el de 1.3.0 y después `nilo update --apply`.
+
 ## 1.7.3
 
 Nilo trabaja con todas tus cuentas, aprovecha mejor tu cupo y se usa a gusto desde la terminal.

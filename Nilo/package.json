@@ -1,6 +1,6 @@
 {
   "name": "nilo-cli",
-  "version": "1.7.3",
+  "version": "1.7.4",
   "description": "Runs Claude Code and Codex agents as a team: plans your requests, splits the work, checks every delivery and shows progress in a local view.",
   "keywords": [
     "claude-code",
