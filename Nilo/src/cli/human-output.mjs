@@ -152,6 +152,15 @@ const FORMS = Object.freeze({
       ...commands.map((command) => ({ next: command }))])]
     : [{ status: "info", text: "Nilo no reparte los agentes entre tus cuentas" }, { next: "nilo account:share --all", text: "Para que lo haga, con todas o con las que nombres:" }]),
   "account:remove": (value) => [{ status: value.removed ? "ok" : "info", text: `${value.account} ${value.removed ? "ya no está en Nilo" : "se quitaría de Nilo"}` }, { pairs: [["carpeta", value.folder]] }, value.note],
+  "chat:connect": (value) => [{ status: "ok", text: `${value.name} está conectado: ya puedes escribirle a Nilo` }, { pairs: [["te escribe", value.account], ["obedece a", value.owner], ["proyectos", value.projects.join(", ")]] },
+    value.next ? { next: value.next, text: "Falta abrir un proyecto. En su carpeta:" } : null],
+  "chat:project": (value) => [value.open ? { status: "ok", text: `${value.project} está abierto al chat` } : { status: "info", text: `${value.project} no se alcanza desde el chat` },
+    some(value.show) ? { title: "Además del proyecto, el agente ve" } : null, some(value.show) ? { list: value.show } : null, value.open ? null : { next: "nilo chat:project --allow", text: "Para abrirlo:" }],
+  "chat:status": (value) => (!value.connected ? [{ status: "info", text: "No hay ningún canal conectado" }, { next: value.next, text: "Para hablar con Nilo desde tu celular:" }]
+    : [value.listening ? { status: "ok", text: `Nilo escucha desde ${when(value.since)}` } : { status: "warn", text: `Nilo no escucha: ${value.why}` },
+      ...value.channels.flatMap((channel) => [{ title: channel.name }, channel.problem ? { status: "warn", text: `No contesta desde ${when(channel.problem.since)}: ${channel.problem.why}` } : null,
+        { pairs: [["te escribe", channel.account], ["obedece a", channel.owner], ["último contacto", channel.last_contact_at && when(channel.last_contact_at)], ["mensajes de otros, ignorados", channel.ignored || null], ["por enviar", channel.waiting || null], ["no se pudo enviar", channel.undelivered?.why]] }]),
+      { title: "Proyectos abiertos al chat" }, some(value.projects) ? { list: value.projects } : { next: "nilo chat:project --allow", text: "Ninguno. En la carpeta de uno:" }]),
   "human-gate:list": (value) => [value.pending ? { title: `${plural(value.pending, "pregunta")} esperan tu respuesta`.replace(/^1 pregunta esperan/, "1 pregunta espera") } : { status: "ok", text: "Ninguna pregunta espera tu respuesta" },
     ...(value.initiatives ?? []).flatMap((initiative) => [{ title: initiative.initiative_id },
       ...initiative.questions.flatMap((question) => [`${question.id} · ${question.question}`,

@@ -17,14 +17,14 @@ export const BOOLEAN_FLAGS = Object.freeze({
   "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen", "--stop": "stop", "--foreground": "foreground",
   "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--compact-memory": "compactMemory", "--pin": "pin", "--probe": "probe", "--clear": "clear", "--local": "local", "--decline": "decline", "--later": "later", "--authorize": "authorize",
-  "--change": "change", "--check": "check", "--save": "save", "--resolved": "resolved", "--discarded": "discarded", "--all": "all", "--folder": "folder",
+  "--change": "change", "--check": "check", "--save": "save", "--resolved": "resolved", "--discarded": "discarded", "--all": "all", "--folder": "folder", "--allow": "allow", "--deny": "deny",
 });
 
 /**
  * Comandos que reciben un argumento sin flag: el tema de la guía. En el resto,
  * un argumento suelto sigue siendo un error.
  */
-const POSITIONAL_COMMANDS = new Set(["help", "guide", "memory:search", "note:search", "note:close", "note:reopen", "session:purpose", "account:connect", "account:offer", "account:use", "account:remove", "completion"]);
+const POSITIONAL_COMMANDS = new Set(["help", "guide", "memory:search", "note:search", "note:close", "note:reopen", "session:purpose", "account:connect", "account:offer", "account:use", "account:remove", "chat:connect", "chat:disconnect", "completion"]);
 
 /** Los argumentos antiguos se conservan para informar de su retirada. */
 const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on", "autonomy:setup", "memory:show", "note:show", "account:share"]);

@@ -33,6 +33,7 @@ const SETUP = Object.freeze({
   init: "Lo mismo sin preguntas, para un script o un agente",
   "account:connect": "Conectar tus cuentas, con una guía paso a paso",
   "autonomy:setup": "Dejar que Nilo trabaje solo en lo que elijas",
+  "chat:connect": "Hablar con Nilo desde tu celular",
   doctor: "Comprobar que todo está bien, y qué hacer si no",
   update: "Actualizar Nilo y tus proyectos",
   upgrade: "Poner al día sólo este proyecto",
@@ -48,7 +49,7 @@ export const COMMAND_GROUPS = Object.freeze({
     profile:create profile:delete human-gate:answer initiative:priority stream:list stream:pause stream:resume stream:assign metrics metrics:flow metrics:subagents owner:show owner:set`)]),
   instalacion: Object.freeze([...Object.keys(SETUP), ...names(`mount scm:use scm:status validate agents:integration agents:hooks:sync agents:autonomy account:offer account:remove autonomy:install autonomy:uninstall
     autonomy:offer autonomy:takeover autonomy:inspect:on autonomy:inspect:off wake:runs hub:init hub:join hub:sync hub:show hub:report hub:part:deliver hub:contract:publish hub:contract:read initiative:share
-    chat:project chat:status git:identity:show git:identity:apply git:identity:check git:hooks:install note:import note:import:list note:import:restore upgrade:verify upgrade:rollback harness:feedback harness:feedback:list harness:feedback:show
+    chat:project chat:status chat:disconnect git:identity:show git:identity:apply git:identity:check git:hooks:install note:import note:import:list note:import:restore upgrade:verify upgrade:rollback harness:feedback harness:feedback:list harness:feedback:show
     harness:feedback:comment filesystem:doctor agents:doctor roles:doctor quality:doctor`)]),
   trabajo: names(`scm:commit context generate deploy deploy:config ui:paths work:add work:quick work:list work:show work:review work:definition-report work:update work:block:scope work:split work:remove work:plan
     work:plan:write work:reconcile work:verify work:archive work:index:rebuild work:search plan:audit plan:lint claim release claims human-gate:add decision:record history history:record

@@ -1,4 +1,5 @@
 import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
 
 /**
  * La terminal de quien lee a Nilo (TR3, 1.7.3): si hay una persona delante, y
@@ -82,13 +83,20 @@ export function terminal(stream = process.stdout, { env = process.env, platform 
 }
 
 /** Pregunta en la terminal y espera la línea. Con Ctrl+C, o sin nada más que leer, es que el propietario lo dejó. */
-export function ask(question, { input = process.stdin, output = process.stdout } = {}) {
+export function ask(question, { input = process.stdin, output = process.stdout, terminal: raw = undefined } = {}) {
   return new Promise((resolve, reject) => {
-    const lines = createInterface({ input, output });
+    const lines = createInterface({ input, output, ...(raw === undefined ? {} : { terminal: raw }) });
     let answered = false;
     lines.once("close", () => { if (!answered) reject(Object.assign(new Error("CANCELLED: lo dejaste sin terminar; no se ha cambiado nada"), { code: "CANCELLED" })); });
     lines.question(question, (answer) => { answered = true; lines.close(); resolve(answer.trim()); });
   });
+}
+
+/** Como `ask`, sin enseñar lo que se escribe o se pega: se dice, para que no parezca que no llega. */
+export async function askSecret(question, { input = process.stdin, output = process.stdout } = {}) {
+  output.write(`${question}(no se verá lo que pegues) `);
+  const silent = Object.assign(new Writable({ write: (chunk, encoding, done) => done() }), { columns: output.columns, isTTY: output.isTTY });
+  try { return await ask("", { input, output: silent, terminal: input.isTTY === true }); } finally { output.write("\n"); }
 }
 
 const STATUS_COLOR = Object.freeze({ ok: "green", warn: "yellow", fail: "red", info: "dim" });

@@ -1,0 +1,70 @@
+# Guía: hablar con Nilo desde el celular
+
+El propietario le escribe a Nilo desde un chat y un agente (Claude o Codex) trabaja en su proyecto, con su cuenta.
+Todo ocurre en su equipo: Nilo sale a buscar los mensajes y no abre ningún puerto.
+
+## Ponerlo en marcha
+
+1. `nilo chat:connect`, en una terminal: enseña los canales que hay y guía paso a paso. Termina con un código de un
+   solo uso, que caduca en 10 minutos: quien lo manda por ese canal es el propietario, y nadie más.
+2. `nilo chat:project --allow`, en la carpeta de cada proyecto que quiera alcanzar desde el chat. Ninguno lo está hasta
+   que él lo abre; `nilo chat:project --deny` lo cierra.
+3. `nilo chat:status` dice si Nilo escucha, desde cuándo, cuándo contestó cada canal y qué hacer si no.
+
+Un agente no puede conectar, desconectar ni abrir proyectos: es del propietario.
+
+## Qué se puede hacer desde el chat
+
+| Orden | Qué hace |
+|---|---|
+| (un mensaje) | El agente trabaja en ello. Si ya está con algo, lo lee al terminar. |
+| `/nueva`, `/nueva PROYECTO` | Empieza otra conversación. |
+| `/proyecto` | Cambia de proyecto. |
+| `/cuenta` | Cambia la cuenta. Si no puede seguir la conversación, abre otra. |
+| `/parar` | Detiene lo que hace. |
+| `/estado` | Quién trabaja, qué espera al propietario y qué sigue. No gasta cupo. |
+
+- En Linux el agente trabaja encerrado en la carpeta del proyecto, y `git push`, `git fetch`, `git pull` y `gh` le
+  enseñan al propietario la orden exacta y esperan su «sí». Donde el encierro no arranca, sólo consulta y lo dice.
+- Un permiso se contesta con su botón o, si el canal no tiene, con el número que lleva (`sí 12`). Contestar a uno
+  viejo nunca permite otro nuevo.
+- Lo que escribió hace más de una hora con el equipo apagado no se ejecuta sin preguntarle.
+- Un mensaje reenviado es texto de otra persona: el agente lo recibe marcado como información, no como orden.
+
+## Si pierde el celular
+
+`nilo chat:disconnect`, en el equipo: Nilo deja de obedecer a ese chat en el acto, aunque no haya red, y anula su
+acceso. Después, cerrar la sesión del celular desde los ajustes de la aplicación de chat.
+
+## Añadir un canal
+
+Un canal es un fichero, `src/chat/channel-NOMBRE.mjs`, y su línea en `CHANNELS` (`src/chat/channels.mjs`, que explica
+cada campo). No se toca nada más: conectar, la ayuda, el tabulador, el estado y la prueba de contrato salen de lo que
+declara. Quién manda, las órdenes, los permisos, partir mensajes, reintentar y quitar secretos ya están hechos.
+
+```js
+export const ejemplo = Object.freeze({
+  id: "ejemplo",
+  name: "Ejemplo",
+  intro: ["Crea una clave en los ajustes de Ejemplo."],
+  fields: [{ key: "token", label: "Clave", secret: true, problem: (value) => (/^\w{20,}$/.test(value) ? null : "le falta un trozo") }],
+  capabilities: { inbound: "poll", threads: false, buttons: 0, edit: false, reactions: false, images: false, max_text: 4000, every_ms: 1000, window_hours: null },
+  check: async ({ data }) => ({ identity: (await call(data, "yo")).name }),
+  receive: async ({ data, cursor, signal }) => {
+    const { messages, last } = await call(data, "mensajes", { after: cursor, wait: 25 }, signal);
+    return { cursor: last, events: messages.map((message) => ({ key: message.id, at: message.date, chat: message.room, direct: message.members === 2,
+      sender: { id: message.from.id, name: message.from.name }, text: message.text, foreign: Boolean(message.forwarded) })) };
+  },
+  send: async ({ data, to, text }) => ({ id: (await call(data, "enviar", { room: to.chat, text })).id }),
+  revoke: async ({ data }) => { await call(data, "anular"); },
+});
+```
+
+- `receive` espera a que haya algo y respeta `signal`. El cursor se guarda después de atender lo recibido.
+- El id de `sender` es el que el servidor da a esa cuenta, nunca su nombre. `direct` es falso si alguien más lee ahí.
+- Un error lleva `retryAfterMs` si el servidor pide esperar, `permanent` si repetirlo no sirve y `gone` si el hilo ya
+  no existe. Nunca lleva la clave ni la dirección, si la clave va en ella.
+- Lo que el canal no sabe hacer no se imita: se declara `false` y la capa común lo suple.
+- Un canal que avisa en vez de esperar a que le pregunten declara `inbound: "push"`. El contrato lo admite, pero Nilo
+  todavía no ofrece la dirección pública que necesita y `nilo chat:connect` lo dice.
+- La prueba es una línea más en `test/chat-channels.test.mjs`, con un servidor falso que imita su API.

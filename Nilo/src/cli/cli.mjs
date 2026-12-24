@@ -9,7 +9,7 @@ import { insideWall } from "#core/wall";
 import { EXIT_CODES, reportCliError } from "#cli/errors";
 import { acceptedFlags, help, usageEntries } from "#cli/usage";
 import { helpFor, shortHelp, unknownCommand } from "#cli/help";
-import { ask, humanReads, render, terminal } from "#core/terminal";
+import { ask, askSecret, humanReads, render, terminal } from "#core/terminal";
 
 /**
  * La CLI de Nilo: resuelve el proyecto y despacha cada comando. Cada uno importa
@@ -38,7 +38,7 @@ const INSTALLATION_OPTIONAL = new Set(["help", "completion", "guide", "doctor", 
   // Lo corre el temporizador del sistema, sin proyecto (MC7, 1.7.3).
   "resume:run",
   // Una conversación es de la máquina y ya lleva su proyecto (CH1, 1.7.5).
-  "chat:turn", "chat:project", "chat:listen", "chat:status",
+  "chat:connect", "chat:disconnect", "chat:turn", "chat:project", "chat:listen", "chat:status",
   // Corre como validación en el árbol aislado de un bloque, que no es una instalación (E1, 22.8.0).
   "structure:check"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
@@ -83,7 +83,7 @@ async function personFor(command, options) {
 function dialog() {
   if (!output.human || !process.stdin.isTTY) return null;
   const ui = terminal(process.stdout);
-  return { say: (blocks) => console.log(render(blocks, ui)), print: (text) => console.log(text), ask, terminal: ui };
+  return { say: (blocks) => console.log(render(blocks, ui)), print: (text) => console.log(text), ask, secret: askSecret, terminal: ui };
 }
 
 /** Imprime la salida del comando y devuelve el texto impreso (lo que mide `next`). */
@@ -561,9 +561,20 @@ export async function runCli(args) {
     await probeBeat({ wakePid: Number(options.wakePid), afterMs: Number(options.afterMs) });
     return;
   }
+  if (command === "chat:connect") {
+    const { connectChannel } = await import("#chat/connect");
+    printJson(await connectChannel({ channel: options.positional, project: options.project, ui: dialog() }));
+    return;
+  }
+  if (command === "chat:disconnect") {
+    const { disconnectChannel } = await import("#chat/connect");
+    printJson(await disconnectChannel({ channel: options.positional }));
+    return;
+  }
   if (command === "chat:project") {
     const { configureChatProject } = await import("#chat/projects");
-    printJson(await configureChatProject({ project: options.project, show: options.show ?? null, hide: options.hide ?? null }));
+    if (options.allow && options.deny) throw new Error("CHAT-PROJECT: elige --allow o --deny");
+    printJson(await configureChatProject({ project: options.project, open: options.allow ? true : options.deny ? false : null, show: options.show ?? null, hide: options.hide ?? null }));
     return;
   }
   if (command === "chat:listen") {

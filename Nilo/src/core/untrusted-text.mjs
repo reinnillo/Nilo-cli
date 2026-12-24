@@ -14,6 +14,8 @@ export function redactUntrustedText(value) {
     // Tokens con formato conocido aunque vayan sueltos, sin "token:" delante: el
     // feedback se publica tal cual en un tracker público.
     .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|sk-(?:ant-)?[A-Za-z0-9_-]{20,})\b/g, "[REDACTED_TOKEN]")
+    // El de un bot de chat va en la dirección a la que se llama: un error de red lo enseñaría.
+    .replace(/(?<!\d)\d{6,12}:[A-Za-z0-9_-]{30,}/g, "[REDACTED_TOKEN]")
     .replace(/(https?:\/\/|postgres(?:ql)?:\/\/|mysql:\/\/|mongodb(?:\+srv)?:\/\/)[^\s/@]+:[^\s/@]+@/gi, "$1[REDACTED]@");
 }
 

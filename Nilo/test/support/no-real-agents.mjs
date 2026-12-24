@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, delimiter, join } from "node:path";
+import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 
 /**
@@ -7,6 +8,9 @@ import { tmpdir } from "node:os";
  * (`node --import ./test/support/no-real-agents.mjs --test …`) y pone delante en el PATH unas CLI de agente que salen
  * con error y dejan escrito quién las llamó; si hay algo escrito al terminar, el fichero falla. La CLI falsa que pide
  * una prueba (`fake-cli.mjs`) va delante de éstas. `node --test` a secas se salta la barrera.
+ *
+ * Tampoco sale a la red (CH4, 1.7.5): un canal de chat probado contra su servidor de verdad le escribiría a alguien.
+ * Sólo se llega a esta máquina, que es donde están los servidores falsos.
  */
 const AGENTS = ["claude", "codex"];
 const HOME = join(tmpdir(), "nilo-sin-agentes");
@@ -35,6 +39,15 @@ for (const name of AGENTS) {
 // Sin shell, Windows sólo busca `.exe` y no vería los de arriba: las carpetas que traen uno real salen del PATH.
 const real = (path) => windows && AGENTS.some((name) => existsSync(join(path, `${name}.exe`)));
 process.env.PATH = [directory, ...(process.env.PATH ?? "").split(delimiter).filter((path) => path && !real(path))].join(delimiter);
+
+const LOCAL = /^(?:localhost|127(?:\.\d{1,3}){3}|::1|::ffff:127\.0\.0\.1|0\.0\.0\.0|::)$/i;
+const connect = Socket.prototype.connect;
+Socket.prototype.connect = function guarded(...args) {
+  const [first, second] = Array.isArray(args[0]) ? args[0] : args;
+  const target = first !== null && typeof first === "object" ? first : typeof first === "number" || /^\d+$/.test(String(first)) ? { host: typeof second === "string" ? second : undefined } : { path: first };
+  if (!target.path && !LOCAL.test(target.host ?? "localhost")) throw new Error(`NILO-TEST-NETWORK: ${file} intenta salir a la red (${target.host}): usa un servidor falso en 127.0.0.1`);
+  return connect.apply(this, args);
+};
 
 // Lo que Nilo sabe de las cuentas y de la máquina vive en NILO_HOME: una prueba que no pone la suya escribía en la del propietario.
 process.env.NILO_HOME = join(directory, "home");

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
-import { exists, resolveProject } from "#core/paths";
+import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { chatPaths } from "#chat/conversation";
 import { shownPath } from "#chat/wall";
 
@@ -10,7 +10,7 @@ import { shownPath } from "#chat/wall";
  * `NILO_HOME/chat/projects.json`, donde el agente no llega: las rutas de más que
  * enseña el encierro (`show`) y el repositorio de GitHub que se vio la primera vez
  * (`repository`, `login`): consultar ése no pregunta, y otro sí, aunque el agente
- * cambie el remoto.
+ * cambie el remoto. `open` dice si se alcanza desde el chat (CH4): ninguno, hasta que él lo abre.
  */
 const projectsPath = (env) => join(chatPaths(env).home, "projects.json");
 
@@ -30,14 +30,22 @@ export function updateChatProject(root, change, env = process.env) {
   });
 }
 
-/** `nilo chat:project [--show RUTA] [--hide RUTA]`: lo que el agente ve, además del proyecto, cuando trabaja desde el chat. */
-export async function configureChatProject({ project = ".", show = null, hide = null, env = process.env } = {}) {
+/** Los proyectos que el propietario abrió al chat y siguen en su sitio. */
+export async function openChatProjects(env = process.env) {
+  const open = Object.entries(await readAll(env)).filter(([, project]) => project.open === true).map(([root]) => root);
+  const present = await Promise.all(open.map((root) => exists(harnessPaths(root).config)));
+  return open.filter((_, index) => present[index]).sort();
+}
+
+/** `nilo chat:project [--allow|--deny] [--show RUTA] [--hide RUTA]`: si se alcanza desde el chat y lo que el agente ve, además del proyecto, cuando trabaja desde ahí. */
+export async function configureChatProject({ project = ".", open = null, show = null, hide = null, env = process.env } = {}) {
   const root = await resolveProject(project);
-  if (show === null && hide === null) return { project: root, ...(await readChatProject(root, env)) };
+  if (open === null && show === null && hide === null) return { project: root, open: false, ...(await readChatProject(root, env)) };
   const path = show === null ? null : shownPath(show, { env });
   const kept = await updateChatProject(root, (current) => {
+    if (open !== null) current.open = open;
     if (hide !== null && !current.show.includes(hide)) throw new Error(`CHAT-HIDE-UNKNOWN: ${hide} no es una ruta que se enseñe; hay: ${current.show.join(", ") || "ninguna"}`);
     current.show = [...new Set([...current.show.filter((entry) => entry !== hide), ...(path ? [path] : [])])];
   }, env);
-  return { project: root, ...kept };
+  return { project: root, open: false, ...kept };
 }
