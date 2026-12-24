@@ -5,7 +5,7 @@ import { exists, harnessPaths, writeManagedJson } from "#core/paths";
 import { scopedText } from "#core/read-scope";
 import { assertInitiativeTree, initiativeTreeFor, placeUnitInTree, readArchivedTree, requiredPlacementError } from "#work/unit-placement";
 import { isClosed } from "#work/unit-states";
-import { STORE_FILE, assertUnchanged, journalRecord, recordStoreWrite } from "#work/store-journal";
+import { STORE_FILE, journalRecord, storeWrite } from "#work/store-journal";
 
 /**
  * Almacenamiento de units.
@@ -58,11 +58,8 @@ export function treeDocument(tree) {
 /** Escribe un documento del almacén y lo registra en el diario. */
 async function writeDocument(root, path, document, record) {
   const relativePath = storePath(root, path);
-  journalRecord(relativePath, record);
-  await assertUnchanged(root, relativePath);
   const content = storeContent(document);
-  await writeTextAtomic(path, content);
-  await recordStoreWrite(root, relativePath, sha256(content), record);
+  await storeWrite(root, [relativePath], record, async () => { await writeTextAtomic(path, content); return { [relativePath]: sha256(content) }; });
 }
 
 /** Escribe el fichero de una unit, viva (`queue/`) o archivada (`history/`). */
@@ -78,22 +75,18 @@ export async function writeTree(root, path, tree, { event, actor = null } = {}) 
 /** Mueve el fichero de una unit tal cual, sin reescribirlo (el archivado). */
 export async function moveUnit(root, from, to, { event, actor = null } = {}) {
   const source = storePath(root, from); const destination = storePath(root, to);
-  journalRecord(source, { event, actor });
-  await assertUnchanged(root, source); await assertUnchanged(root, destination);
-  const digest = sha256(await readFile(from));
-  await mkdir(dirname(to), { recursive: true });
-  await rename(from, to);
-  await recordStoreWrite(root, source, null, { event, actor });
-  await recordStoreWrite(root, destination, digest, { event, actor });
+  await storeWrite(root, [source, destination], { event, actor }, async () => {
+    const digest = sha256(await readFile(from));
+    await mkdir(dirname(to), { recursive: true });
+    await rename(from, to);
+    return { [source]: null, [destination]: digest };
+  });
 }
 
 /** Quita el fichero de una unit. */
 export async function removeUnitFile(root, path, { event, actor = null } = {}) {
   const relativePath = storePath(root, path);
-  journalRecord(relativePath, { event, actor });
-  await assertUnchanged(root, relativePath);
-  await rm(path, { force: true });
-  await recordStoreWrite(root, relativePath, null, { event, actor });
+  await storeWrite(root, [relativePath], { event, actor }, async () => { await rm(path, { force: true }); return { [relativePath]: null }; });
 }
 
 /**
@@ -109,9 +102,10 @@ export async function removeQueueInitiative(root, initiativeId, { event, actor =
   if (await exists(join(path, "initiative.json"))) files.push(`${relativePath}/initiative.json`);
   if (await exists(join(path, "units"))) files.push(...(await readdir(join(path, "units"))).map((file) => `${relativePath}/units/${file}`));
   const stored = files.filter((file) => STORE_FILE.test(file));
-  for (const file of stored) await assertUnchanged(root, file);
-  await rm(path, { recursive: true, force: !mustExist });
-  for (const file of stored) await recordStoreWrite(root, file, null, { event, actor });
+  await storeWrite(root, stored, { event, actor }, async () => {
+    await rm(path, { recursive: true, force: !mustExist });
+    return Object.fromEntries(stored.map((file) => [file, null]));
+  });
 }
 
 const MAX_SLUG = 40;

@@ -466,7 +466,7 @@ export async function reconcileWorkTree({ project = ".", apply = false } = {}) {
   const root = await resolveProject(project); const paths = harnessPaths(root); const diagnostics = [];
   // Reconciliar no adopta lo que cambió por fuera: el índice y los árboles se
   // reescribirían sobre ello y la edición quedaría sin rastro (I1, 10.0.0).
-  diagnostics.push(...(await storeDrift(root)).map((entry) => `WORK-STORE-OUT-OF-BAND: ${driftRemedy(entry)}`));
+  diagnostics.push(...(await storeDrift(root)).map((entry) => `${entry.problem === "unverified" ? "WORK-STORE-BUSY" : "WORK-STORE-OUT-OF-BAND"}: ${driftRemedy(entry)}`));
   const directories = await queueDirectories(paths); const scan = await readableQueueUnits(root); diagnostics.push(...scan.diagnostics);
   for (const id of directories) if (!INITIATIVE_ID.test(id)) diagnostics.push(`WORK-QUEUE-INVALID-INITIATIVE-ID: ${id}`);
   const byInitiative = new Map(directories.map((id) => [id, []]));

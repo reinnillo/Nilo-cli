@@ -6,7 +6,7 @@ import { canonicalJson, sha256 } from "#core/json";
 import { withLock } from "#core/lock";
 import { REPO_MARKERS, SKIP_DIRECTORIES, projectTree } from "#core/project-boundary";
 import { CREDENTIAL_NAMES } from "#core/untrusted-text";
-import { assertStoreIntegrity, recordStoreWrite } from "#core/store-journal";
+import { assertStoreIntegrity, storeWrite } from "#core/store-journal";
 
 /**
  * Instantáneas de Nilo (S2, 12.1.0): el control de versiones de un proyecto sin
@@ -252,8 +252,9 @@ export function snapshotRecords(snapshot) {
 async function writeSnapshot(root, snapshot, event) {
   const prefix = `.Nilo/${SCM_STORE.directory}/`;
   for (const record of snapshotRecords(snapshot)) {
-    writeAtomic(join(root, record.path), record.content);
-    await recordStoreWrite(root, record.path.slice(prefix.length), sha256(record.content), { event }, SCM_STORE);
+    const path = record.path.slice(prefix.length);
+    // Quien congela ya comprobó el almacén entero bajo su candado.
+    await storeWrite(root, [path], { event }, () => { writeAtomic(join(root, record.path), record.content); return { [path]: sha256(record.content) }; }, SCM_STORE, { checked: false });
   }
   return snapshot;
 }

@@ -70,9 +70,8 @@ export const storeDrift = (root, { store = WORK_STORE, ...options } = {}) => jou
 export const driftRemedy = (entry, { store = WORK_STORE } = {}) => journal.driftRemedy(entry, { store });
 export const outOfBandError = (drift, { store = WORK_STORE } = {}) => journal.outOfBandError(drift, { store });
 export const assertStoreIntegrity = (root, { store = WORK_STORE, ...options } = {}) => journal.assertStoreIntegrity(root, { ...options, store });
-export const assertUnchanged = (root, relativePath, store = WORK_STORE) => journal.assertUnchanged(root, relativePath, store);
 export const journalRecord = (relativePath, record = {}, store = WORK_STORE) => journal.journalRecord(relativePath, record, store);
-export const recordStoreWrite = (root, relativePath, digest, record, store = WORK_STORE) => journal.recordStoreWrite(root, relativePath, digest, record, store);
+export const storeWrite = (root, paths, record, perform, store = WORK_STORE) => journal.storeWrite(root, paths, record, perform, store);
 export const hasJournal = (root, store = WORK_STORE) => journal.hasJournal(root, store);
 export const upgradeJournal = (root, writes, store = WORK_STORE) => journal.upgradeJournal(root, writes, store);
 /** Adopta el almacén tal como está; es lo que hace `upgrade` con un proyecto sin diario, no una vía para un proyecto vivo. */

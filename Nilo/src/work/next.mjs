@@ -510,6 +510,10 @@ function restructureStep(sessions, pending) {
  * todo. Lo resuelve el orchestrator, que es quien tiene el árbol de trabajo.
  */
 function outOfBandStep(drift) {
+  // Otro comando está escribiendo y no soltó el almacén a tiempo (AL2, 1.8.0): no hay nada que restaurar.
+  if (drift.every((entry) => entry.problem === "unverified")) {
+    return { do: "Volver a pedir el siguiente paso: otro comando de Nilo está escribiendo", command: "nilo next", why: drift.map((entry) => driftRemedy(entry)).join("; ") };
+  }
   return { do: "Restaurar el almacén de trabajo cambiado por fuera de sus comandos",
     command: "nilo work:verify",
     why: `${drift.length} fichero(s) de .Nilo/work no son lo que escribió su último comando según el diario: ${drift.map(driftRemedy).join("; ")}. `

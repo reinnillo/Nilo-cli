@@ -1,7 +1,8 @@
 import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256 } from "#core/json";
-import { exists } from "#core/paths";
+import { withLock } from "#core/lock";
+import { exists, harnessPaths } from "#core/paths";
 
 /**
  * El diario de un almacén que sólo cambia por sus comandos (I1 y R2 de 10.0.0–10.1.0;
@@ -10,6 +11,11 @@ import { exists } from "#core/paths";
  * `{ path, sha256, event, actor, at }`, y la última entrada de cada fichero es lo que
  * el almacén debe tener: lo que difiere, lo que no tiene entrada y lo que falta se
  * cambió por fuera de los comandos (`store.errorCode`).
+ *
+ * El fichero y su línea sólo valen juntos (AL2, 1.8.0): `storeWrite` es la única
+ * vía que cambia un almacén, y escribe el par bajo un candado propio y breve. Quien
+ * lee no lo toma: sólo si ve una diferencia la vuelve a mirar con él, porque entre
+ * el fichero y su línea toda escritura legítima parece ajena.
  *
  * No se firma: el objetivo es que el atajo no pase inadvertido, no resistir a quien
  * falsifica el diario a propósito. Lo propio de cada almacén es su descriptor:
@@ -109,6 +115,28 @@ function divergence(path, recorded, actual) {
  * fichero, para que `next` no pague el historial entero.
  */
 export async function storeDrift(root, { initiatives = null, store } = {}) {
+  const seen = await measureDrift(root, { initiatives, store });
+  return seen.length ? confirmDrift(root, seen, store) : seen;
+}
+
+/**
+ * Una diferencia vista sin candado puede ser una escritura a medias: se vuelve a medir con él, sólo en los diarios donde
+ * salió. Si no se puede tomar no se acusa a nadie: `unverified`. Donde no se puede escribir (un encierro de sólo
+ * lectura) no hay candado que tomar, y es de verdad lo que sigue igual tras una pausa.
+ */
+async function confirmDrift(root, seen, store) {
+  const initiatives = [...new Set(seen.map((entry) => (entry.problem === "unreadable" ? entry.path.slice("journal/".length, -".jsonl".length) : store.journalOf(entry.path))))];
+  const measure = () => measureDrift(root, { initiatives, store });
+  try { return await locked(root, store, measure, { timeoutMs: READER_WAIT_MS }); } catch (error) {
+    if (error.code === "LOCK-BUSY") return seen.map(({ path }) => ({ path, problem: "unverified", restore: null }));
+    if (!["EROFS", "EACCES", "EPERM"].includes(error.code)) throw error;
+    await new Promise((resolve) => { setTimeout(resolve, SETTLE_MS); });
+    const before = new Set(seen.map((entry) => JSON.stringify(entry)));
+    return (await measure()).filter((entry) => before.has(JSON.stringify(entry)));
+  }
+}
+
+async function measureDrift(root, { initiatives, store }) {
   const scope = initiatives ? new Set(initiatives) : null;
   const states = scope ? await Promise.all([...scope].map((key) => journalState(root, store, key))) : [await journalState(root, store)];
   const last = new Map(states.flatMap((state) => [...state.last]));
@@ -129,6 +157,28 @@ export async function storeDrift(root, { initiatives = null, store } = {}) {
   return restorable(root, store, found).sort((left, right) => left.path.localeCompare(right.path));
 }
 
+/** Lo que se tarda en escribir un par son milisegundos: quien lo tiene más de `staleMs` murió con él. */
+const LOCK_STALE_MS = 5_000;
+const WRITER_WAIT_MS = 15_000;
+const READER_WAIT_MS = 7_000;
+const SETTLE_MS = 150;
+const locked = (root, store, operation, { timeoutMs = WRITER_WAIT_MS } = {}) =>
+  withLock(harnessPaths(root).locks, `store-${store.directory}`, operation, { timeoutMs, staleMs: LOCK_STALE_MS });
+
+/**
+ * La única escritura de un almacén (AL2, 1.8.0): comprueba que `paths` son lo que escribió su último comando, corre
+ * `perform` —que cambia los ficheros y nada más: ni toma otro candado ni espera a nadie— y anota lo que dejó. `perform`
+ * devuelve el sha256 de cada ruta, o null si la quitó. `checked: false` es para quien ya comprobó el almacén entero.
+ */
+export async function storeWrite(root, paths, record, perform, store, { checked = true } = {}) {
+  for (const path of paths) journalRecord(path, record, store);
+  return locked(root, store, async () => {
+    if (checked) for (const path of paths) await assertUnchanged(root, path, store);
+    const digests = await perform();
+    for (const path of paths) await appendRecord(root, path, digests[path], record, store);
+  });
+}
+
 /** Cómo se recupera cada fichero lo dice su almacén (`store.restore`): el de trabajo, su control de versiones. */
 function restorable(root, store, drift) {
   return drift.map((entry) => ({ ...entry, restore: store.restore(root, shown(store, entry.path)) }));
@@ -138,14 +188,15 @@ function restorable(root, store, drift) {
 export function driftRemedy(entry, { store } = {}) {
   const path = shown(store, entry.path);
   if (entry.problem === "unreadable") return `${path} tiene la línea ${entry.line} ilegible; restáuralo (${entry.restore})`;
+  if (entry.problem === "unverified") return `${path} no se pudo comprobar: otro comando de Nilo está escribiendo; repite la orden`;
   if (entry.problem === "unjournaled") {
     return `${path} no tiene diario (el almacén es de antes de él, o el diario se borró): nilo upgrade --apply adopta ${store.label} `
       + "tal como está; si no reconoces lo que hay, restáuralo antes";
   }
   if (entry.problem === "missing") return `${path} falta y su última escritura fue ${entry.event}; restáuralo (${entry.restore})`;
   if (entry.problem === "changed") {
-    return `${path} no es lo que escribió ${entry.event} (diario ${short(entry.recorded)}, en disco ${short(entry.actual)}); `
-      + `restáuralo (${entry.restore}) y repite el cambio con el comando que lo hace (${store.commands})`;
+    return `${path} no es lo que escribió ${entry.event} (diario ${short(entry.recorded)}, en disco ${short(entry.actual)}): lo cambió algo que no es Nilo, o un comando suyo se cortó a medias; `
+      + `mira la diferencia, restáuralo (${entry.restore}) y repite el cambio con el comando que lo hace (${store.commands})`;
   }
   return `${path} no lo escribió ningún comando de Nilo (${entry.problem === "removed" ? "el diario lo da por quitado" : "sin entrada en el diario"}); `
     + `quítalo o restáuralo (${entry.restore}), y ${store.create}`;
@@ -153,6 +204,9 @@ export function driftRemedy(entry, { store } = {}) {
 
 /** El error de un almacén cambiado por fuera, con cada fichero y su remedio. */
 export function outOfBandError(drift, { store } = {}) {
+  if (drift.every((entry) => entry.problem === "unverified")) {
+    return Object.assign(new Error(drift.map((entry) => driftRemedy(entry, { store })).join("; ")), { code: "LOCK-BUSY" });
+  }
   const error = new Error(`${store.errorCode}: ${store.label} cambió fuera de sus comandos: ${drift.map((entry) => driftRemedy(entry, { store })).join("; ")}`);
   error.out_of_band = drift;
   return error;
@@ -173,7 +227,7 @@ export async function assertStoreIntegrity(root, options = {}) {
  * escribió el último comando. Si no, el comando adoptaría como suya una edición
  * a mano, y la escritura siguiente la dejaría sin rastro.
  */
-export async function assertUnchanged(root, relativePath, store) {
+async function assertUnchanged(root, relativePath, store) {
   const { last } = await journalState(root, store, store.journalOf(relativePath));
   const found = divergence(relativePath, last.get(relativePath), await diskDigest(root, store, relativePath));
   if (found) throw outOfBandError(restorable(root, store, [found]), { store });
@@ -187,7 +241,7 @@ export function journalRecord(relativePath, { event, actor = null } = {}, store)
 }
 
 /** Añade la escritura (o la retirada, con `sha256: null`) de un fichero del almacén a su diario. */
-export async function recordStoreWrite(root, relativePath, digest, record, store) {
+async function appendRecord(root, relativePath, digest, record, store) {
   const { event, actor } = journalRecord(relativePath, record, store);
   await mkdir(journalDirectory(root, store), { recursive: true });
   const entry = { path: relativePath, sha256: digest, event, actor, at: new Date().toISOString() };
@@ -237,11 +291,13 @@ export async function upgradeJournal(root, writes, store) {
  * no es una vía para un proyecto vivo, porque deja sin rastro lo que adopta.
  */
 export async function adoptStore(root, { event = "adopt", actor = null, store } = {}) {
-  const adopted = [];
-  for (const entry of await storeDrift(root, { store })) {
-    if (entry.problem === "unreadable") continue;
-    await recordStoreWrite(root, entry.path, entry.actual ?? null, { event, actor }, store);
-    adopted.push(entry.path);
-  }
-  return adopted;
+  return locked(root, store, async () => {
+    const adopted = [];
+    for (const entry of await measureDrift(root, { initiatives: null, store })) {
+      if (entry.problem === "unreadable") continue;
+      await appendRecord(root, entry.path, entry.actual ?? null, { event, actor }, store);
+      adopted.push(entry.path);
+    }
+    return adopted;
+  });
 }
