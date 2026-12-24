@@ -2,15 +2,15 @@ import { cancelled, choose, confirm } from "#core/dialog";
 import { resolveExecutable } from "#core/system";
 import { EXTERNAL_AGENTS, observeSession } from "#agents/external-agents";
 import { PROVIDER_IDS } from "#agents/roles";
-import { claudeIdentity, connectAccount, linkCliSession, useAccount } from "#autonomy/accounts";
+import { claudeIdentity, connectAccount, linkCliSession, shareAccounts, useAccount, workingAccounts } from "#autonomy/accounts";
 import { answerAccountOffer, offerDue } from "#autonomy/account-offer";
-import { DEFAULT_ACCOUNT, accountEnvironment, canonicalAccount, namedAccounts, parseAccount, readRegistry } from "#autonomy/machine";
+import { CLAUDE_LIMITS_NOTICE, DEFAULT_ACCOUNT, accountEnvironment, canonicalAccount, namedAccounts, parseAccount, readRegistry } from "#autonomy/machine";
 
 /**
  * La guía para conectar cuentas (CU6, 1.7.4): una sola, con tres entradas, `nilo
  * account:connect` sin nombre, `nilo setup` y `nilo update`. El propietario sólo elige; la
  * conexión de cada cuenta es la de siempre (`connectAccount`). Dejarla a medias
- * conserva lo que ya se conectó.
+ * conserva lo que ya se conectó. Con dos o más, pregunta también si se reparten (CU5).
  */
 
 const NAMES = Object.freeze(["personal", "trabajo"]);
@@ -88,7 +88,7 @@ export async function guideAccounts({ ui, env = process.env, connect = connectAc
         ...(claude?.open && !claude.linked ? [["open", `Dar un año de acceso a la que ya está iniciada${claude.email ? ` (${claude.email})` : ""}`]] : []),
         ...(codex ? [["codex", "Conectar otra cuenta de Codex"]] : []),
         [null, connected.length ? "Nada más" : "Nada, salir"]]);
-      if (choice === null) break;
+      if (choice === null) { if (connected.length) await offerShare({ ui, env }); break; }
       const context = { taken: named.map((account) => account.name.toLowerCase()), env, connect };
       try { connected.push(choice === "open" ? await connectOpenSession(ui, { ...context, email: claude.email }) : await connectOther(ui, { ...context, provider: choice })); } catch (error) {
         if (cancelled(error)) throw error;
@@ -102,14 +102,47 @@ export async function guideAccounts({ ui, env = process.env, connect = connectAc
   return { status: connected.length ? "connected" : "unchanged", connected };
 }
 
-/** Al instalar y al actualizar: la guía ahora, más adelante o nunca. Lo de antes ya está hecho: aquí nada lo deshace. */
+const LATER = Object.freeze([[7, "Pregúntame en una semana"], [30, "Pregúntame en un mes"]]);
+const answered = (topic, when, options) => answerAccountOffer({ topic, ...options, ...(when === "never" ? { decline: true } : { later: when }) });
+
+/**
+ * Con varias cuentas y sin repartir (CU5, 1.7.4): si Nilo reparte los agentes entre
+ * ellas. Antes pregunta si la sesión iniciada es una de las conectadas, que es lo
+ * que un token no dice y la haría contar dos veces.
+ */
+export async function offerShare({ ui, env = process.env, now = new Date() }) {
+  if (!await offerDue("share", { env, now })) return;
+  const session = `claude:${DEFAULT_ACCOUNT}`;
+  let accounts = await workingAccounts(env);
+  const named = accounts.filter((key) => key !== session && parseAccount(key).provider === "claude");
+  if (accounts.includes(session) && named.length && canonicalAccount(await readRegistry(env), session) === session) {
+    const { env: own } = await accountEnvironment("claude", DEFAULT_ACCOUNT, env);
+    const { email } = await claudeIdentity(own);
+    const same = await choose(ui, `La cuenta que Claude tiene iniciada${email ? ` (${email})` : ""}, ¿es alguna de las que has conectado?`, [...named.map((key) => [key, `Sí, es ${key}`]), [null, "No, es otra"]]);
+    if (same) { await linkCliSession(same, env); accounts = accounts.filter((key) => key !== session); }
+  }
+  if (accounts.length < 2) return;
+  ui.say([{ title: "Repartir los agentes" }, `Tienes ${accounts.length} cuentas: ${listed(accounts)}. Nilo puede mandar cada agente a la que tenga más cupo libre en ese momento.`,
+    ...(accounts.filter((key) => parseAccount(key).provider === "claude").length > 1 ? [{ text: CLAUDE_LIMITS_NOTICE, color: "dim" }] : [])]);
+  const when = await choose(ui, "¿Los reparto?", [["now", "Sí, entre todas"], ...LATER, ["never", "No"]]);
+  if (when === "now") {
+    await shareAccounts({ names: accounts, env });
+    ui.say([{ status: "ok", text: "Hecho. nilo top enseña qué cuenta usa cada agente" }, { text: "Para quitarlo: nilo account:share --off", color: "dim" }]);
+  } else {
+    await answered("share", when, { env, now });
+    ui.say([{ text: "Cuando quieras hacerlo: nilo account:share --all", color: "dim" }]);
+  }
+}
+
+/** Al instalar y al actualizar: con varias cuentas, si se reparten; con una, la guía ahora, más adelante o nunca. Lo de antes ya está hecho: aquí nada lo deshace. */
 export async function offerGuide({ ui, env = process.env, now = new Date(), guide = guideAccounts }) {
-  if (!await offerDue("connect", { env, now })) return [];
   try {
+    await offerShare({ ui, env, now });
+    if (!await offerDue("connect", { env, now })) return [];
     ui.say([{ title: "Tus cuentas" }, "Nilo trabaja con la cuenta que tu agente tiene iniciada. Si tienes otra, te guío para conectarla, y para dar a las dos un acceso que dura un año."]);
-    const later = await choose(ui, "¿Lo hacemos?", [["now", "Sí, ahora: unos minutos por cuenta"], [7, "Pregúntame en una semana"], [30, "Pregúntame en un mes"], ["never", "No me lo preguntes más"]], 2);
+    const later = await choose(ui, "¿Lo hacemos?", [["now", "Sí, ahora: unos minutos por cuenta"], ...LATER, ["never", "No me lo preguntes más"]], 2);
     if (later === "now") return (await guide({ ui, env })).connected;
-    await answerAccountOffer({ topic: "connect", env, now, ...(later === "never" ? { decline: true } : { later }) });
+    await answered("connect", later, { env, now });
     ui.say([{ text: "Cuando quieras hacerlo: nilo account:connect", color: "dim" }]);
   } catch (error) { if (!cancelled(error)) ui.say([{ status: "warn", text: `${error.message}. Para intentarlo otra vez: nilo account:connect` }]); }
   return [];

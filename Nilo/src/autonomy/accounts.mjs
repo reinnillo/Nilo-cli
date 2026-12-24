@@ -381,7 +381,7 @@ export async function linkCliSession(key, env = process.env) {
 }
 
 /** Las cuentas con las que se puede trabajar ahora en esta máquina: las conectadas y la sesión de cada CLI que esté iniciada. */
-async function workingAccounts(env) {
+export async function workingAccounts(env = process.env) {
   const sessions = await Promise.all(PROVIDER_IDS.map(async (provider) => {
     const { env: session } = await accountEnvironment(provider, DEFAULT_ACCOUNT, env);
     return (await observeSession(provider, { env: session }).catch(() => null)) === true ? `${provider}:${DEFAULT_ACCOUNT}` : null;

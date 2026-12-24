@@ -88,8 +88,9 @@ Uso:
     e inicio de sesion. --token-created AAAA-MM-DD solo anota la fecha de un token que ya esta guardado. Lo hace el
     propietario en su terminal.
   nilo account:offer --later DIAS | --decline
-    La respuesta a la propuesta de conectar tus cuentas, que Nilo hace al instalar y al actualizar: que vuelva a
-    preguntar dentro de esos dias, o que no pregunte mas. nilo account:connect sirve siempre.
+    La respuesta a lo que Nilo propone sobre tus cuentas al instalar, al actualizar o al abrir una sesion (conectar otra
+    o repartir los agentes entre las que tienes): que vuelva a preguntar dentro de esos dias, o que no pregunte mas.
+    nilo account:connect y nilo account:share sirven siempre.
   nilo account:use NOMBRE [--provider claude|codex] [--project PATH] [--dry-run]
     Cambia la cuenta principal y los proyectos que usaban la anterior, sin volver a iniciar sesion; con --project, solo
     ese. Vale un nombre corto si no es ambiguo. Escribe el fichero que la carga al abrir una terminal (sin secretos) y

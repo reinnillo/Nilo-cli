@@ -441,7 +441,10 @@ export async function runCli(args) {
   }
   if (command === "account:connect") {
     const { connectAccount } = await import("#autonomy/accounts");
-    printJson(await connectAccount({ name: options.positional, provider: options.provider, folder: options.folder === true, tokenCreated: options.tokenCreated, ui: dialog() })); return;
+    printJson(await connectAccount({ name: options.positional, provider: options.provider, folder: options.folder === true, tokenCreated: options.tokenCreated, ui: dialog() }));
+    // Con la segunda cuenta ya se puede repartir (CU5, 1.7.4): se pregunta aquí, que es donde está el propietario.
+    if (dialog()) await (await import("#autonomy/account-guide")).offerShare({ ui: dialog() });
+    return;
   }
   if (command === "account:use") {
     const { useAccount } = await import("#autonomy/accounts");

@@ -65,6 +65,9 @@ escribe comandos: Nilo se la propone, él responde, y después sólo mira el est
   sesión que dura un año (`claude setup-token`) y un fichero para que pegue el token; Nilo comprueba que funciona, anota
   cuándo caduca y nunca lo enseña. Con `--folder`, y en Codex siempre (`--provider codex`), la cuenta tiene su propia
   carpeta e inicio de sesión. Tú no lo corres por él: dale la orden. Repetirla renueva la cuenta.
+- **Nilo lo propone una vez (1.7.4),** al abrir la sesión: conectar otra cuenta si sólo hay una, o repartir los agentes si hay
+  varias sin repartir. Díselo al propietario en una frase y registra su respuesta con `nilo account:offer --decline` o
+  `--later DIAS`; si quiere repartir, `nilo account:share --all`. No insistas.
 - `nilo account:use NOMBRE` cambia la principal y los proyectos que usaban la anterior, sin iniciar sesión otra vez; con
   `--project`, sólo ese. No toca el timer, y lo que está abierto termina con su cuenta. `nilo account:list` dice cuál es
   la principal, quién usa cada una y cuándo caduca. `nilo account:remove NOMBRE` olvida una que nadie usa.

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { exists } from "#core/paths";
 import { render, terminal } from "#core/terminal";
 import { guideAccounts, offerGuide } from "#autonomy/account-guide";
-import { answerAccountOffer, offerDue } from "#autonomy/account-offer";
+import { accountProposal, answerAccountOffer, offerDue, pendingOffer } from "#autonomy/account-offer";
 import { connectAccount } from "#autonomy/accounts";
 import { accountEnvironmentPath, canonicalAccount, machinePaths, readRegistry } from "#autonomy/machine";
 import { fakeClis } from "./support/fake-cli.mjs";
@@ -106,4 +106,58 @@ test("saltarla se recuerda en la máquina: una semana, un mes o nunca; y sin nad
   await mkdir(machinePaths(env).accounts, { recursive: true });
   await writeFile(accountEnvironmentPath("claude:otra", env), `CLAUDE_CODE_OAUTH_TOKEN=${token("otra")}\n`);
   assert.equal(await offerDue("connect", { env, now: at(3) }), false, "con una conectada ya sabe que existe");
+});
+
+/** CU5 (1.7.4): quien tiene cuentas sin aprovechar lo oye una vez, con la orden exacta; un «no» vale hasta que lo pida. */
+const store = async (env, ...names) => { await mkdir(machinePaths(env).accounts, { recursive: true }); for (const name of names) await writeFile(accountEnvironmentPath(`claude:${name}`, env), `CLAUDE_CODE_OAUTH_TOKEN=${token(name)}\n`); };
+
+test("al conectar la segunda cuenta pregunta si se reparten, y si la iniciada es una de ellas cuenta una vez", async (t) => {
+  const env = await machine(t);
+  await store(env, "uno");
+  // Conecta otra, «nada más», la iniciada es la primera y sí se reparten.
+  const me = owner(env, ["1", "dos", "3", "2", "1"], [token("dos")]);
+  assert.deepEqual((await me.guide()).connected, ["claude:dos"]);
+  assert.match(me.text(), /iniciada \(Ana\.Ruiz@example\.invalid\), ¿es alguna de las que has conectado\?/);
+  assert.match(me.text(), /Tienes 2 cuentas: claude:dos y claude:uno\..*Anthropic prohíbe eludir/);
+  assert.deepEqual((await readRegistry(env)).share.accounts, ["claude:dos", "claude:uno"]);
+  assert.equal(canonicalAccount(await readRegistry(env), "claude:default"), "claude:uno");
+  assert.deepEqual([await pendingOffer(env), await accountProposal({ env, now: NOW })], [null, null], "con el reparto activo, nada");
+  const again = owner(env, []); assert.deepEqual(await offerGuide({ ui: again.ui, env, now: NOW }), []); assert.equal(again.asked.length, 0);
+});
+
+test("al actualizar con varias sin repartir lo pregunta, y contestar que no lo apaga también en la sesión", async (t) => {
+  const env = await machine(t, ["claude"], { FAKE_CLI_LOGGED_OUT: "1" });
+  await store(env, "uno", "dos");
+  const later = owner(env, ["2"]); await offerGuide({ ui: later.ui, env, now: NOW });
+  assert.equal(await accountProposal({ env, now: NOW }), null, "pidió que se le preguntara en una semana");
+  const no = owner(env, ["4"]); await offerGuide({ ui: no.ui, env, now: new Date(NOW.getTime() + 8 * DAY) });
+  assert.equal(no.asked.length, 1);
+  assert.equal(await accountProposal({ env, now: new Date(NOW.getTime() + 400 * DAY) }), null);
+  assert.equal((await readRegistry(env))?.share, undefined);
+});
+
+test("la sesión lo propone una vez en cada caso, en tres líneas como mucho y con la orden exacta", async (t) => {
+  const env = await machine(t);
+  const say = (more = {}) => accountProposal({ env, now: NOW, ...more });
+  assert.equal(await say({ env: { ...env, NILO_UNATTENDED: "x" } }), null);
+  const first = await say();
+  assert.match(first, /nilo account:connect\./); assert.match(first, /nilo account:offer --decline; .*nilo account:offer --later 30/);
+  assert.equal(await say(), null);
+  // Quedarse sin cupo con una sola es otro caso, y también se dice una vez.
+  assert.match(await say({ exhausted: true }), /puede seguir sin esperar.*nilo account:connect/); assert.equal(await say({ exhausted: true }), null);
+  // Que la sesión lo dijera no es una respuesta: la terminal lo sigue preguntando.
+  assert.equal(await offerDue("connect", { env, now: NOW }), true);
+  await answerAccountOffer({ later: 5, env, now: NOW });
+  assert.equal(await say(), null); assert.match(await say({ now: new Date(NOW.getTime() + 5 * DAY) }), /account:connect/);
+  await store(env, "uno");
+  const share = await say();
+  assert.match(share, /claude:uno, y Nilo puede repartir.*nilo account:share --all/); assert.equal(await say(), null);
+  for (const text of [first, share]) assert.ok(text.split("\n").length <= 3, text);
+  assert.equal(await pendingOffer({ ...env, NILO_ACCOUNT_CLAUDE: "uno" }), null, "la única que hay es la de esta terminal");
+});
+
+test("con el cupo agotado y un «no» de antes, la sesión no insiste", async (t) => {
+  const env = await machine(t);
+  await answerAccountOffer({ decline: true, env, now: NOW });
+  assert.equal(await accountProposal({ env, now: NOW, exhausted: true }), null);
 });
