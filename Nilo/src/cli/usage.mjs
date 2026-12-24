@@ -624,7 +624,8 @@ Uso:
   nilo release --block INITIATIVE/B-000 --claim-id UUID --owner OWNER
     Suelta lo que se reservo con claim: una unit o todas las de un bloque.
   nilo claims [--project PATH]
-    Quien tiene reservada cada unit, y hasta cuando.
+    Quien tiene reservada cada unit, y hasta cuando. No suelta nada: una reserva vencida sale con expired, y la sueltan
+    claim y next, que dicen cual (released_claims, expired_claims).
   nilo human-gate:add --initiative ID --from FILE --session-id ID [--project PATH]
     Añade preguntas al Human-Gate de la initiative: lo unico que Nilo pregunta al propietario, en lote y
     por adelantado, con la herramienta de opcion multiple. FILE es {"questions":[...]} con, por pregunta,

@@ -56,8 +56,16 @@ export async function readClaimState(root, at = Date.now()) {
 /**
  * Los claims vigentes, leídos sin candado y sin tocar nada (N2, 22.4.1): para
  * quien decide bajo su propio candado `control` (la admisión de una delegación)
- * o sólo lee (`next`). `listClaims` además retira los vencidos.
+ * o sólo lee (`next`). Quien retira los vencidos es `recoverClaims`.
  */
 export async function readLiveClaims(root, at = Date.now()) {
   return (await readClaimState(root, at)).active;
 }
+
+/** Un claim vencido, para contarlo: qué unit deja libre, de quién era y a qué estado vuelve (AL3, 1.8.0). */
+export const expiredClaimNotice = (claim) => ({ unit: claim.work_item_id ?? claim.planning_context ?? null, role: claim.role, owner: claim.owner,
+  expires_at: claim.expires_at, returns_to: claim.previous_status ?? "READY" });
+
+/** El mismo aviso, en una frase. */
+export const describeExpiredClaim = (notice) => `la reserva de ${notice.unit} (${notice.role}, ${notice.owner}) venció el ${notice.expires_at} y su titular ya no trabaja: `
+  + `la unit vuelve a ${notice.returns_to} en cuanto alguien la reclame o se pida nilo next`;

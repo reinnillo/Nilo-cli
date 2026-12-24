@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { buildInstallPlan, applyInstallPlan } from "#install/install";
 import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
-import { claimWorkItem, listClaims, releaseClaim } from "#work/claims";
+import { claimWorkItem, listClaims, recoverClaims, releaseClaim } from "#work/claims";
 import { generateCurrent, renderCurrentHandoff, writeHandoff } from "#work/handoff";
 import { recordHistory } from "#work/history";
 import { validateProject } from "#validation/validate";
@@ -148,6 +148,7 @@ test("recovery de claim expirado restaura el estado previo antes de un nuevo cla
   const expired = JSON.parse(await readFile(claimPath, "utf8"));
   expired.expires_at = new Date(Date.now() - 1_000).toISOString();
   await writeFile(claimPath, `${JSON.stringify(expired, null, 2)}\n`, "utf8");
+  assert.deepEqual((await recoverClaims(root)).map((claim) => [claim.unit, claim.owner]), [["WORK-001", "dev-a"]]);
   assert.deepEqual(await listClaims(root), []);
   assert.equal((await getWorkItem(root, "WORK-001")).item.status, "READY");
   const second = await claimWorkItem({ project: root, id: "WORK-001", owner: "dev-b", role: "developer", ttlSeconds: 60 });

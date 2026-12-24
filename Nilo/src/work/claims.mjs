@@ -23,7 +23,7 @@ import { phaseGate, phaseNotOpenError } from "#work/work-plan";
 import { recordStage } from "#runtime/timing-ledger";
 import { listDelegations, markHolderDelegationsEnded } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
-import { isClaimLive, readClaimState, readLiveClaims } from "#work/claim-liveness";
+import { expiredClaimNotice, isClaimLive, readClaimState, readLiveClaims } from "#work/claim-liveness";
 import { liveBlockRunClaims } from "#work/block-runs";
 
 async function recordClaimTiming(root, claim, endedAt = null, outcome = "ACTIVE") {
@@ -46,10 +46,10 @@ const KNOWN_ROLES = new Set(ROLE_IDS);
  */
 export const DEFAULT_CLAIM_TTL_SECONDS = 4 * 60 * 60;
 
-async function activeClaims(paths, at = Date.now()) {
-  if (!(await exists(paths.claims))) return [];
-  await mkdir(paths.recovery, { recursive: true });
-  const { active: claims, expiredFiles } = await readClaimState(paths.root, at);
+/** Retira los claims vencidos, con el candado `control` tomado, y dice cuáles: `active` son los que quedan y `released` lo soltado (AL3, 1.8.0). */
+async function settleExpired(paths, at = Date.now()) {
+  const { active, expired, expiredFiles } = await readClaimState(paths.root, at);
+  if (expiredFiles.length) await mkdir(paths.recovery, { recursive: true });
   for (const { name, claim } of expiredFiles) {
     await rename(join(paths.claims, name), join(paths.recovery, `${Date.now()}-${name}`));
     await recordClaimTiming(paths.root, claim, claim.expires_at, "EXPIRED");
@@ -61,8 +61,11 @@ async function activeClaims(paths, at = Date.now()) {
       await settleReservation(paths.root, item);
     }
   }
-  return claims;
+  return { active, released: expired.map(expiredClaimNotice) };
 }
+
+/** Lo soltado, en la salida de la orden que lo soltó; sin nada que contar, no aparece. */
+const withReleased = (result, released) => (released.length ? { ...result, released_claims: released } : result);
 
 /**
  * El run manda sobre el estado de la unit mientras el ciclo esté abierto.
@@ -154,10 +157,11 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
     ? await activeTestAuthorization(root, id) : null;
   return withLock(paths.locks, "control", async () => {
     if (role === "auditor") await assertAuditedByBlock(root, id, owner);
-    const admitted = await admitClaim(root, paths, await activeClaims(paths), { id, owner, role, activeTest });
+    const { active, released } = await settleExpired(paths);
+    const admitted = await admitClaim(root, paths, active, { id, owner, role, activeTest });
     const claim = claimDocument({ claimId: randomUUID(), id, owner, role, ttlSeconds, ...admitted });
     await writeClaim(root, paths, claim, admitted.item);
-    return claim;
+    return withReleased(claim, released);
   });
 }
 
@@ -205,7 +209,7 @@ export async function claimBlock({ project = ".", block: ref, owner, role = "aud
       throw new Error(`BLOCK-CLAIM-ROLE: el debugger toma ${block.ref} sólo cuando su comprobación conjunta falló y espera diagnóstico`);
     }
     if (!debugging && awaitsDiagnosis) throw blockAwaitsDiagnosis(block.ref);
-    const active = await activeClaims(paths);
+    const { active, released } = await settleExpired(paths);
     const candidates = unitsJudgedBy(state, role);
     const judging = new Set(active.filter((claim) => claim.block === block.ref).map((claim) => claim.work_item_id));
     const delegated = debugging ? null : await delegatedUnits(root, block.ref, owner, role);
@@ -227,7 +231,7 @@ export async function claimBlock({ project = ".", block: ref, owner, role = "aud
     const claimId = randomUUID();
     const claims = admitted.map(({ id, ...entry }) => claimDocument({ claimId, id, owner, role, ttlSeconds, block: block.ref, ...entry }));
     for (const [index, claim] of claims.entries()) await writeClaim(root, paths, claim, admitted[index].item);
-    return { schema_version: "1.0.0", block: block.ref, claim_id: claimId, owner, role, work_item_ids: units, expires_at: claims[0].expires_at };
+    return withReleased({ schema_version: "1.0.0", block: block.ref, claim_id: claimId, owner, role, work_item_ids: units, expires_at: claims[0].expires_at }, released);
   });
 }
 
@@ -538,10 +542,16 @@ export async function claimHook({ project = ".", input = {}, env = process.env }
 }
 
 
+/** Los claims en disco, sin tocar nada: consultar no suelta (AL3, 1.8.0). Los vencidos salen con `expired: true`. */
 export async function listClaims(project = ".") {
+  const { active, expired } = await readClaimState(await resolveProject(project));
+  return [...active, ...expired.map((claim) => ({ ...claim, expired: true }))].map((claim) => ({ ...claim, release_id: claim.work_item_id ?? claim.planning_context }));
+}
+
+/** Suelta los claims vencidos y dice cuáles eran. */
+export async function recoverClaims(project = ".") {
   const root = await resolveProject(project);
-  return withLock(harnessPaths(root).locks, "control", async () => (await activeClaims(harnessPaths(root))).map((claim) => ({ ...claim,
-    release_id: claim.work_item_id ?? claim.planning_context })));
+  return withLock(harnessPaths(root).locks, "control", async () => (await settleExpired(harnessPaths(root))).released);
 }
 
 export async function requireExecutionClaim(project, id, { claimId, owner, role } = {}) {

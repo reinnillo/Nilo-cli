@@ -10,7 +10,7 @@ import { unitFile } from "#work/unit-ref";
 import { withLock } from "#core/lock";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { resolveExecutionRoute } from "#work/execution-profile";
-import { listClaims } from "#work/claims";
+import { readLiveClaims } from "#work/claim-liveness";
 import { blockOf, readBlock } from "#work/blocks";
 import { placeCommand } from "#work/unit-placement";
 import { blockAuditState, blockAwaitsDiagnosis, separableUnits, unitsJudgedBy } from "#work/block-state";
@@ -100,7 +100,7 @@ export async function startAgentSession({ project = ".", provider = "generic", s
   if (active && !candidates.some((item) => item.id === active.id)) throw new Error("La unit seleccionada no está abierta");
   // La sesión trabaja una initiative (#79): la de su unit.
   const initiativeId = active ? (await getWorkItem(root, active.id)).initiative_id : null;
-  const claims = await listClaims(root);
+  const claims = await readLiveClaims(root);
   const config = await readHarnessConfig(root);
   const roles = await roleMatrixDoctor(root);
   const enforcementReady = config.execution?.mode === "approval-required"

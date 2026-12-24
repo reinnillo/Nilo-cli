@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { harnessPaths } from "#core/paths";
 import { getWorkItem, listWorkItems, updateWorkItem } from "#work/work-items";
-import { listClaims } from "#work/claims";
+import { recoverClaims } from "#work/claims";
 import { completeUnitDelegations } from "#agents/delegation-store";
 import { blockAuditState } from "#work/block-state";
 import { blockOf } from "#work/blocks";
@@ -146,7 +146,7 @@ test("con una unit retirada, los lectores no lanzan y un dependiente no la cuent
   const block = await blockOf(root, other);
   await remove(root);
 
-  await listClaims(root);
+  await recoverClaims(root);
   assert.deepEqual(await completeUnitDelegations({ project: root, id: UNIT }), []);
   assert.ok(!(await blockAuditState(root, block.ref)).units.some((entry) => entry.unit === UNIT));
   assert.deepEqual((await listWorkItems(root)).map((item) => item.id).filter((id) => id === UNIT), [], "el plan no la lista");

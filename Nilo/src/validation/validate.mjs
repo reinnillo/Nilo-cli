@@ -3,8 +3,7 @@ import { join } from "node:path";
 import { CANONICAL_CONFIG, managedContentMatches } from "#install/install";
 import { canonicalJson } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
-import { listClaims } from "#work/claims";
-import { isClaimLive } from "#work/claim-liveness";
+import { describeExpiredClaim, expiredClaimNotice, readClaimState } from "#work/claim-liveness";
 import { listWorkItems, validateWorkItem } from "#work/work-items";
 import { readWorkPlan, reconcileWorkTree, verifyWorkTree } from "#work/work-plan";
 import { unregisteredInitiatives } from "#work/unit-storage";
@@ -143,13 +142,14 @@ export async function validateProject(project = ".", { scope = "global-health" }
   // HANDOFF.md es bajo demanda desde 15.0.0 (C3): una foto que alguien pidió, no estado que validar.
 
   try {
-    const claims = await listClaims(root);
-    for (const claim of claims) {
+    // Validar mira y avisa; soltar lo vencido es de quien reclama o de `next` (AL3, 1.8.0).
+    const { active, expired } = await readClaimState(root);
+    for (const claim of [...active, ...expired]) {
       // Un claim de planificación no apunta a una unit: su ancla es el contexto.
       const planning = claim.work_item_id === null && typeof claim.planning_context === "string";
       if (!planning) check(items.some((item) => item.id === claim.work_item_id), "claim-work-item", claim.work_item_id, errors);
-      check(await isClaimLive(root, claim), "claim-expiry", planning ? `planning:${claim.planning_context}` : claim.work_item_id, errors);
     }
+    warnings.push(...expired.map((claim) => `claim-expired: ${describeExpiredClaim(expiredClaimNotice(claim))}`));
   } catch (error) { errors.push(`claims: ${error.message}`); }
 
   try {

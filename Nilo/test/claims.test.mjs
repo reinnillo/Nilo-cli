@@ -1,12 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { access, mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths } from "#core/paths";
-import { claimWorkItem, listClaims, releaseClaim } from "#work/claims";
+import { claimWorkItem, listClaims, recoverClaims, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
+import { generateCurrent } from "#work/handoff";
 import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { bindClaim, requireExecutionClaim } from "#work/claims";
@@ -81,6 +84,7 @@ test("CL1: la vida del titular mantiene el claim después del TTL; stale deja de
   await requireExecutionClaim(data.root, "CLAIM-001", { claimId: claim.claim_id, owner: claim.owner, role: claim.role });
   await trackSubagent({ project: data.root, input: { session_id: "sesion", agent_id: "host-1", hook_event_name: "SubagentStart",
     agent_transcript_path: join(data.root, "desaparecido.jsonl") } });
+  assert.equal((await recoverClaims(data.root)).length, 1);
   assert.equal((await listClaims(data.root)).length, 0);
   assert.equal((await getWorkItem(data.root, "CLAIM-001")).item.status, "READY");
 });
@@ -102,6 +106,7 @@ test("CL1: un latido mantiene el claim vencido de rol o bloque y su cierre lo su
     }
     await write(data.root, { ...run, status: "COMPLETED", finished_at: new Date().toISOString() });
     if (kind === "bloque") await releaseHolderClaims({ project: data.root, claimIds: [claim.claim_id], via: "block-run-closed" });
+    await recoverClaims(data.root);
     assert.equal((await listClaims(data.root)).length, 0, kind);
     assert.equal((await getWorkItem(data.root, "CLAIM-001")).item.status, "READY", kind);
   }
@@ -279,4 +284,40 @@ test("CL1: la negativa a reclamar nombra el estado del run, quién lo continúa 
     assert.match(error.message, new RegExp(`nilo claim --id ${UNIT} --owner OWNER --role debugger`));
     return true;
   });
+});
+
+/** Los bytes de todo `.Nilo/`: lo que una consulta no puede tocar. */
+async function niloBytes(root) {
+  const base = join(root, ".Nilo"); const bytes = {};
+  for (const entry of (await readdir(base, { recursive: true, withFileTypes: true })).filter((file) => file.isFile())) {
+    const path = join(entry.parentPath, entry.name);
+    bytes[path] = await readFile(path, "utf8");
+  }
+  return bytes;
+}
+
+test("AL3: con un claim vencido, consultar lo nombra sin tocar nada; reclamar lo suelta y dice cuál", async (t) => {
+  const data = await fixture("vencido-a-la-vista"); t.after(data.cleanup);
+  await addDeveloperUnit(data.root, "CLAIM-001", "low");
+  await addDeveloperUnit(data.root, "CLAIM-002", "low");
+  const claim = await claimWorkItem({ project: data.root, id: "CLAIM-001", owner: "developer-1", role: "developer" });
+  const expiresAt = new Date(Date.now() - 1000).toISOString();
+  await writeJsonAtomic(unitFile(harnessPaths(data.root).claims, "CLAIM-001"), { ...claim, expires_at: expiresAt });
+  const nilo = (command) => {
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url)), command, "--project", data.root], { encoding: "utf8" });
+    return result.stdout;
+  };
+  await generateCurrent(data.root);
+  const before = await niloBytes(data.root);
+  for (const command of ["validate", "status", "claims"]) {
+    const text = nilo(command);
+    assert.deepEqual(await niloBytes(data.root), before, `${command} no cambia ningún byte`);
+    for (const part of ["CLAIM-001", "developer-1", expiresAt]) assert.ok(text.includes(part), `${command}: ${part}`);
+    if (command === "claims") assert.equal(JSON.parse(text)[0].expired, true);
+    else assert.match(text, /claim-expired: .*CLAIM-001.*vuelve a READY/, command);
+  }
+  const other = await claimWorkItem({ project: data.root, id: "CLAIM-002", owner: "developer-2", role: "developer" });
+  assert.deepEqual(other.released_claims, [{ unit: "CLAIM-001", role: "developer", owner: "developer-1", expires_at: expiresAt, returns_to: "READY" }]);
+  assert.equal((await getWorkItem(data.root, "CLAIM-001")).item.status, "READY");
+  assert.equal("released_claims" in await claimWorkItem({ project: data.root, id: "CLAIM-001", owner: "developer-1", role: "developer" }), false, "sin nada que soltar, no aparece");
 });

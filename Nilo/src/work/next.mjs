@@ -14,8 +14,8 @@ import { liveReservations, writeDecision } from "#work/reservations";
 import { measureUnownedChanges, readUnownedMeasure, recordUnownedMeasure, unownedPayload } from "#work/unowned-changes";
 import { SUMMARIZED_SECTIONS, refInitiative, sessionScope } from "#work/next-relevance";
 import { launchBatch } from "#work/launch";
-import { listClaims } from "#work/claims";
-import { readClaimState } from "#work/claim-liveness";
+import { recoverClaims } from "#work/claims";
+import { expiredClaimNotice, readClaimState } from "#work/claim-liveness";
 import { readHistory } from "#work/history-store";
 import { blockDecided, isOpenStatus } from "#work/unit-states";
 import { dependencyResolver } from "#work/dependency-graph";
@@ -1205,7 +1205,7 @@ export async function recordNextTurn(project, { startedAt, endedAt, bytes, sessi
 
 export async function applyNextEffects(project, effects, { unattended = false } = {}) {
   const root = await resolveProject(project);
-  if (effects.claims) await listClaims(root);
+  if (effects.claims) await recoverClaims(root);
   if (effects.stale) await markStaleRuns(root, { detectedBy: "next" });
   // Un run de bloque cuyo supervisor murió suelta el claim del bloque (BL2, 1.3.0).
   if (effects.staleBlocks) await settleStaleBlockRuns(root);
@@ -1584,8 +1584,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     ...(planGate.size ? { plan_audit: [...planGate].map(([initiative, gate]) => ({ initiative, ...gate })) } : {}),
     ...(waitingParts.size ? { shared_parts: sharedParts(waitingParts) } : {}),
     ...await inFlight(root, open, { claims, agents, initiativeOf, blockStates: blocks.blockOfUnit }),
-    ...(claimState.expired.length ? { expired_claims: claimState.expired.map((claim) => ({ unit: claim.work_item_id ?? claim.planning_context,
-      owner: claim.owner, why: "el claim venció sin titular vivo; se suelta y la unit vuelve a su estado anterior" })) } : {}),
+    ...(claimState.expired.length ? { expired_claims: claimState.expired.map((claim) => ({ ...expiredClaimNotice(claim), why: "el claim venció sin titular vivo; se suelta y la unit vuelve a su estado anterior" })) } : {}),
     // Lo sin dueño es la última medida, con su hora (RD2, 1.6.0): se mide al cerrar el turno y con --detail unowned, no al decidir.
     ...unownedPayload(await unownedMeasure(root, { liveUnowned, unowned, repositories, reservations, effects })),
     ...(gates.pending ? { human_gate: { pending: gates.pending, initiatives: gates.initiatives.map((entry) => entry.initiative_id),
