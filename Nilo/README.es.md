@@ -14,7 +14,8 @@ una página, sin perseguir conversaciones ni archivos.
 
 **En Windows, sin terminal:**
 
-1. Descarga el instalador `nilo-X.Y.Z-windows-x64.exe` de las [versiones en GitHub](https://github.com/reinnillo/Nilo-cli/releases).
+1. Descarga el instalador `nilo-X.Y.Z-windows-x64.exe` de las [versiones en GitHub](https://github.com/reinnillo/Nilo-cli/releases)
+   (el último está en la 1.3.0; después, `nilo update --apply` trae la versión al día).
 2. Ábrelo: comprueba lo que falta, te deja elegir la carpeta y te enseña qué va a cambiar antes de tocar nada.
 3. Abre la app de Claude, entra en **Code**, elige esa carpeta y pide lo que quieras.
 

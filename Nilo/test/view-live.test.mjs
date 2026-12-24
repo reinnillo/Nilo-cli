@@ -19,6 +19,23 @@ import { UNIT, auditar, entregar, proyecto } from "./support/code-cycle.mjs";
 
 const settle = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
+/**
+ * Espera a que llegue el aviso y a que la ráfaga acabe. Con el equipo cargado,
+ * observar, reconstruir y cruzar el socket tardan más que cualquier espera fija:
+ * mirar por reloj encontraba 0 avisos unos milisegundos antes de que llegara.
+ */
+async function announced(view, stream, arrived) {
+  const updates = () => stream.events.filter((event) => event.name === "update").map((event) => event.data);
+  const limit = Date.now() + 60_000;
+  while (!arrived(updates())) {
+    assert.ok(Date.now() < limit, `el aviso no llegó; hay ${JSON.stringify(updates().map((update) => update.sections))}`);
+    await settle(20);
+  }
+  await settle(800);
+  await view.live.idle();
+  return updates();
+}
+
 /** Los eventos SSE de `/api/events`, según llegan. */
 function subscribe(url) {
   const events = [];
@@ -108,13 +125,9 @@ test("cada aviso lleva su orden, el contenido de lo que cambió y los cambios de
 
   // Dos cambios seguidos del mismo trabajo: entregar y auditar.
   await entregar(root);
-  await settle(800);
-  await view.live.idle();
+  const delivered = await announced(view, stream, (all) => all.some((update) => update.content.work && unitIn(update.content.work).status !== before));
   await auditar(root);
-  await settle(800);
-  await view.live.idle();
-
-  const updates = stream.events.filter((event) => event.name === "update").map((event) => event.data);
+  const updates = await announced(view, stream, (all) => all.length > delivered.length);
   assert.ok(updates.length >= 2, "un aviso por cambio");
   assert.deepEqual(updates.map((update) => update.seq), updates.map((_, index) => index + 1), "el orden crece de uno en uno");
   for (const update of updates) {
@@ -143,9 +156,7 @@ test("una medición nueva del registro de consumo avisa sólo de usage (O1, 22.2
   const stream = await subscribe(view.url);
   steps.push(() => stream.close());
   await recordUsage(root, { source: "external-run", provider: "codex", model: "gpt-5.5", run_id: "ext-vivo", tokens: { input: 1, output: 2, cache_read: 0, cache_write: 0, reasoning: 0 } });
-  await settle(800);
-  await view.live.idle();
-  const updates = stream.events.filter((event) => event.name === "update").map((event) => event.data);
+  const updates = await announced(view, stream, (all) => all.length > 0);
   assert.equal(updates.length, 1);
   assert.deepEqual(updates[0].sections, ["usage"]);
   assert.equal(updates[0].content.usage.totals.executions, 1);
