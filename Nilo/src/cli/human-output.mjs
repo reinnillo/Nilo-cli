@@ -99,6 +99,11 @@ function spent(limits, minutes) {
   return window.renewed ? "ya se renovó" : `${Math.round(window.used_percent)} %${window.resets_at ? `, vuelve ${when(window.resets_at)}` : ""}`;
 }
 
+/** Lo que se vio al mirar las cuentas que reciben agentes (CU4, 1.7.4): cuál puede ya y qué le falta a la que no. */
+const checkedAccounts = (checked = []) => checked.flatMap(({ account, ready, waits, why, command }) => [
+  { status: ready ? "ok" : waits ? "info" : "warn", text: ready ? `${account} puede trabajar ya` : `${account} no puede ahora: ${why}` },
+  command ? { next: command, text: "Para arreglarlo:" } : null]);
+
 const FORMS = Object.freeze({
   upgrade: (value) => {
     const changes = (value.actions ?? []).filter((action) => action.action !== "noop");
@@ -140,6 +145,7 @@ const FORMS = Object.freeze({
     value.applied ? value.note : { next: `nilo account:use ${value.account}${value.project ? ` --project ${JSON.stringify(value.project)}` : ""}`, text: "Nada ha cambiado todavía. Para hacerlo:" }],
   "account:share": (value) => (value.accounts.length ? [{ status: "ok", text: `Nilo reparte los agentes entre ${plural(value.accounts.length, "cuenta")}` }, { list: value.accounts },
     "Cada agente va a la que tiene más margen en ese momento, y cada encargo guarda por qué.",
+    ...checkedAccounts(value.checked),
     value.fixed ? { title: "Estos agentes los tienes fijados y no entran" } : null, ...(value.fixed ?? []).flatMap(({ role, risk, executor, commands }) => [`${role}${risk ? `, riesgo ${{ low: "bajo", medium: "medio", high: "alto" }[risk]}` : ""}: va a ${executor}. Para soltarlo:`,
       ...commands.map((command) => ({ next: command }))])]
     : [{ status: "info", text: "Nilo no reparte los agentes entre tus cuentas" }, { next: "nilo account:share --all", text: "Para que lo haga, con todas o con las que nombres:" }]),
@@ -161,7 +167,7 @@ const FORMS = Object.freeze({
     : [autonomyLine(value.autonomy), { text: "Esta máquina no tiene proyectos registrados." }, { next: value.install, text: "Para que Nilo trabaje solo:" }]),
   // Tras cambiarlo se enseña cómo queda (PF1, 1.7.3).
   "profile:set": (value) => [{ status: "ok", text: value.changed ? `Perfil ${value.changed} cambiado` : "Perfil del proyecto cambiado" }, ...(value.warnings ?? []).map((text) => ({ status: "warn", text })),
-    value.note ?? null, ...FORMS["profile:show"](value)],
+    ...checkedAccounts(value.checked), value.note ?? null, ...FORMS["profile:show"](value)],
   "profile:advice": (value) => {
     const RISKS = { low: "bajo", medium: "medio", high: "alto" };
     const compared = value.compared ?? [];

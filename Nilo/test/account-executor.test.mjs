@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
+import { harnessPaths } from "#core/paths";
 import { admission, admissionCapacity } from "#agents/admission";
 import { createDelegation, declareSubagentCapability, startAgentSession } from "#agents/agents";
 import { startRoleRun, superviseExternalRun } from "#agents/external-agents";
@@ -123,8 +124,10 @@ test("el run abre la cuenta elegida, su límite no frena a otra y su consumo se 
 
 test("sólo se observan las cuentas que el rol puede usar, y una sin conectar se dice en vez de abrir otra", async (t) => {
   const { root, set, who } = await machine(t);
-  const result = await setModelProfile({ project: root, role: "developer", executor: "claude:no-existe,codex" });
-  assert.match(result.warnings[0], /claude:no-existe no está conectada en esta máquina.*nilo account:connect no-existe/);
+  // El proyecto puede venir de otra máquina, con una cuenta que ésta no tiene: lo guardado vale.
+  const config = harnessPaths(root).config;
+  const saved = await readJson(config);
+  await writeJsonAtomic(config, { ...saved, agent_runtime: { ...saved.agent_runtime, roles: { developer: { executor: "claude:no-existe,codex" } } } });
   assert.deepEqual(await who("developer"), ["codex", "default", "external-cli", false]);
   await set("developer", "claude:b");
   await seen(root, "claude", "b", { observed_at: "2020-01-01T00:00:00.000Z" });
@@ -133,5 +136,6 @@ test("sólo se observan las cuentas que el rol puede usar, y una sin conectar se
   assert.deepEqual(await refreshObservations(root, { principal: "claude", providers: ["claude:b", "claude:no-existe"], observe }), ["claude:b"]);
   assert.deepEqual(observed, ["claude:b"]);
   for (const bad of ["claude:", "gemini:x", "claude:b,,codex", "otro", ""]) assert.equal(parseExecutor(bad), null, bad);
+  await assert.rejects(set("developer", "claude:no-existe"), /ACCOUNT-UNKNOWN.*claude:no-existe|ACCOUNT-UNKNOWN: no hay ninguna cuenta no-existe/);
   await assert.rejects(set("developer", "gemini:x"), /PROFILE-INVALID: roles\.developer\.executor.*una cuenta como claude:trabajo/);
 });

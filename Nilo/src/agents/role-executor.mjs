@@ -6,7 +6,7 @@ import { externalConsentVerdict, readHumanGate } from "#work/human-gate";
 import { agentIntegrationStatus } from "#agents/hooks";
 import { observeHookTrust } from "#agents/hook-trust";
 import { accountShare } from "#agents/account-share";
-import { DEFAULT_ACCOUNT, namedAccounts, parseAccount, sessionAccount } from "#autonomy/machine";
+import { DEFAULT_ACCOUNT, namedAccounts, parseAccount, readRegistry, sessionAccount, sharedAccounts } from "#autonomy/machine";
 
 /**
  * Quién ejecuta un rol (E1, 22.5.0): una sola decisión, que leen
@@ -54,7 +54,7 @@ export const OBSERVATION_TTL_MS = 24 * 60 * 60_000;
 const fresh = (state, now) => Number.isFinite(Date.parse(state?.observed_at)) && now - Date.parse(state.observed_at) < OBSERVATION_TTL_MS;
 
 /** Por qué una cuenta no puede ejecutar el rol ahora, o null si puede. */
-async function unavailability(root, { provider, account }, { initiative, now, env }) {
+export async function accountUnavailability(root, { provider, account }, { initiative, now, env }) {
   const agent = EXTERNAL_AGENTS[provider];
   let warning = null;
   if (!agent.roleRuns?.verified) return { code: "not-verified", why: `${agent.name} no ejecuta roles: ${agent.roleRuns?.why ?? "su invocación de rol no está contrastada"}` };
@@ -172,7 +172,7 @@ async function walk(root, targets, choice, { principal, initiative, now, env, ve
     const key = `${target.provider}:${account}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const blocked = veto(candidate) ?? await unavailability(root, candidate, { initiative, now, env });
+    const blocked = veto(candidate) ?? await accountUnavailability(root, candidate, { initiative, now, env });
     if (!blocked || blocked.warning) return { chosen: candidate, warning: blocked?.warning ?? null, candidates };
     const { pause, ...reason } = blocked;
     candidates.push({ provider: target.provider, ...(account && account !== DEFAULT_ACCOUNT ? { account } : {}), ...reason });
@@ -202,6 +202,30 @@ async function observableAtAnyRisk(root, role, options) {
     return observable(choice, targets, options);
   }));
   return [...new Set(all.flat())];
+}
+
+/**
+ * Las cuentas a las que el propietario mandó agentes, desde cualquier sesión:
+ * `claude:trabajo` → los roles que puede recibir (CU4, 1.7.4). Son las que nombró
+ * para un rol, las que añade su ajuste al agotarse una y las del reparto. Las de un
+ * rol sin ajuste dependen de la sesión que delega y no están aquí.
+ */
+export async function receivingAccounts(root, { env = process.env } = {}) {
+  const offered = sharedAccounts(await readRegistry(env).catch(() => null));
+  const found = new Map();
+  for (const role of DELEGATE_ROLE_IDS) {
+    for (const risk of [null, ...PROFILE_RISKS]) {
+      const choice = await executorChoice(root, role, risk);
+      const named = choice.owned ? await observable(choice, choice.entries.filter((entry) => entry.provider), { principal: null, env }) : offered;
+      for (const entry of named) {
+        if (!EXTERNAL_AGENTS[entry.split(":")[0]]?.roleRuns?.verified) continue;
+        // Una cuenta asignada al proyecto que esta máquina no tiene la dice su propia comprobación.
+        const key = entry.includes(":") ? entry : await providerAccount(root, entry, { env }).then((account) => accountKey(entry, account), () => null);
+        if (key) found.set(key, [...new Set([...(found.get(key) ?? []), role])]);
+      }
+    }
+  }
+  return found;
 }
 
 /** Las de la lista y las que añadiría el ajuste si se agotan. */
@@ -274,28 +298,22 @@ export async function observeDetached(root, { role, principal, env = process.env
 
 /**
  * Vuelve a observar las cuentas cuya observación caducó (E1, 22.5.0). Arranca
- * CLIs (hasta 20 s cada una): sólo desde un comando, nunca desde un hook. Con
- * `providers`, sólo esas (las que el rol puede usar, EJ1): `codex`, con la cuenta
+ * CLIs (hasta 20 s cada una), a la vez: sólo desde un comando, nunca desde un hook. Con
+ * `recheck`, también las que la última vez no podían: quizá ya se arregló. Con `providers`, sólo esas (las que el rol puede usar, EJ1): `codex`, con la cuenta
  * del proyecto, o `claude:trabajo`.
  */
-export async function refreshObservations(root, { principal = null, providers = null, now = Date.now(), env = process.env, observe = observeProvider } = {}) {
-  const refreshed = [];
-  for (const entry of providers ?? EXTERNAL_PROVIDERS.filter((provider) => provider !== principal)) {
+export async function refreshObservations(root, { principal = null, providers = null, recheck = false, now = Date.now(), env = process.env, observe = observeProvider } = {}) {
+  const refresh = async (entry) => {
     const [provider, account] = entry.split(":");
-    if (!EXTERNAL_AGENTS[provider]?.roleRuns?.verified || !(await connected(provider, account, env))) continue;
+    if (!EXTERNAL_AGENTS[provider]?.roleRuns?.verified || !(await connected(provider, account, env))) return null;
     const state = await readProviderState(root, provider, { account });
-    if (fresh(state, now)) {
-      if (EXTERNAL_AGENTS[provider].roleRuns.hookTrust && state.hooks_trust?.config) {
-        const trust = await observeHookTrust(root, provider, { env: (await providerEnvironment(root, provider, { env, account })).env });
-        if (trust.hooks !== "unknown" && trust.hooks !== state.hooks) {
-          await observe(root, provider, { env, account });
-          refreshed.push(entry);
-        }
-      }
-      continue;
+    if (fresh(state, now) && !(recheck && (!state.installed || state.logged_in === false))) {
+      if (!EXTERNAL_AGENTS[provider].roleRuns.hookTrust || !state.hooks_trust?.config) return null;
+      const trust = await observeHookTrust(root, provider, { env: (await providerEnvironment(root, provider, { env, account })).env });
+      if (trust.hooks === "unknown" || trust.hooks === state.hooks) return null;
     }
     await observe(root, provider, { env, account });
-    refreshed.push(entry);
-  }
-  return refreshed;
+    return entry;
+  };
+  return (await Promise.all((providers ?? EXTERNAL_PROVIDERS.filter((provider) => provider !== principal)).map(refresh))).filter(Boolean);
 }

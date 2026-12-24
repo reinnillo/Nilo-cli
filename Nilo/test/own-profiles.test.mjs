@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "./support/codex-home.mjs";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
@@ -15,6 +15,7 @@ import { machineProfilePath } from "#agents/profile-store";
 import { nativeProfilesPlan, syncNativeProfiles } from "#agents/native-profiles";
 import { roleMatrixDoctor } from "#agents/agents";
 import { roleExecutor } from "#agents/role-executor";
+import { accountEnvironmentPath, machinePaths } from "#autonomy/machine";
 import { validateProject } from "#validation/validate";
 
 /** PF1 (1.7.3): perfiles propios, con un valor por riesgo, para todos los proyectos o para uno. */
@@ -52,6 +53,9 @@ test("adaptativo es economico, equilibrado y maxima-calidad según el riesgo de 
 test("un perfil propio se crea, se usa en dos proyectos, se cambia una vez para los dos y se borra", async (t) => {
   const [one, two] = await setup(t, 2);
   assert.equal((await createModelProfile({ project: one, name: "mi-perfil", from: "economico" })).where, "machine");
+  // Una cuenta elegida existe en la máquina (CU4, 1.7.4).
+  await mkdir(machinePaths().accounts, { recursive: true });
+  await writeFile(accountEnvironmentPath("claude:trabajo"), "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-prueba\n");
   await setModelProfile({ project: one, name: "mi-perfil", role: "developer", risk: "high", model: "opus", effort: "high", executor: "claude:trabajo" });
   assert.deepEqual((await readJson(machineProfilePath("mi-perfil"))).roles, { developer: { risk: { high: { model: "opus", effort: "high", executor: "claude:trabajo" } } } }, "guarda sólo lo que cambia");
   assert.equal((await showModelProfile({ project: one })).profile, "equilibrado", "crearlo no lo elige");

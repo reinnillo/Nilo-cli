@@ -63,8 +63,8 @@ const isAgentCli = (id) => AGENT_PROVIDERS[id]?.kind === "cli";
 
 const systemDeps = { inspect: inspectGuidedRequirements, installer: createGuidedInstall, installCli: installGuidedCli, installAgent: installAgentCli, location: installLocation,
   async doctor(root) {
-    const [{ doctor }, { refreshObservations }] = await Promise.all([import("#validation/doctor"), import("#agents/role-executor")]);
-    await refreshObservations(root);
+    const [{ doctor }, { refreshAgentAccounts }] = await Promise.all([import("#validation/doctor"), import("#agents/agent-accounts")]);
+    await refreshAgentAccounts(root);
     return doctor(root);
   },
   connect: async (options) => (await import("#autonomy/accounts")).connectAccount(options) };

@@ -194,6 +194,23 @@ export async function usableAccount(account, env = process.env) {
   return usable ? wanted : parseAccount(`${wanted.provider}:${DEFAULT_ACCOUNT}`);
 }
 
+const unnamed = (code, message) => Object.assign(new Error(`${code}: ${message}`), { code });
+
+/** La cuenta que nombra el propietario: `claude:omar`, `omar` o un comienzo que sólo pueda ser de una. */
+export async function findAccount(name, { provider = null, env = process.env } = {}) {
+  if (!name) throw unnamed("ACCOUNT-NAME-REQUIRED", "di qué cuenta: nilo account:list las enseña");
+  if (provider !== null && !PROVIDER_IDS.includes(provider)) throw unnamed("ACCOUNT-PROVIDER", `--provider es ${PROVIDER_IDS.join(" o ")}`);
+  const known = [...await namedAccounts(env), ...PROVIDER_IDS.map((id) => ({ provider: id, name: DEFAULT_ACCOUNT, key: `${id}:${DEFAULT_ACCOUNT}`, credential: "session" }))]
+    .filter((account) => !provider || account.provider === provider);
+  const wanted = String(name).toLowerCase();
+  const exact = known.filter((account) => [account.key, account.name].some((value) => value.toLowerCase() === wanted));
+  const found = exact.length ? exact : known.filter((account) => account.name !== DEFAULT_ACCOUNT && account.name.toLowerCase().startsWith(wanted));
+  if (found.length === 1) return found[0];
+  if (found.length) throw unnamed("ACCOUNT-AMBIGUOUS", `${name} puede ser ${found.map((account) => account.key).join(", ")}: escribe el nombre completo`);
+  const named = known.filter((account) => account.name !== DEFAULT_ACCOUNT).map((account) => account.key);
+  throw unnamed("ACCOUNT-UNKNOWN", `no hay ninguna cuenta ${name} en esta máquina${named.length ? ` (están ${named.join(", ")})` : ""}: conéctala con nilo account:connect ${/^[\w.-]+$/.test(name) ? name : "NOMBRE"}`);
+}
+
 /**
  * El entorno con que se arranca la CLI de una cuenta (MC2, 1.7.3), y la cuenta
  * que ese entorno es: el único dueño de cómo se cambia de cuenta. Lo aplica

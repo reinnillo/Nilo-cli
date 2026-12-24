@@ -4,7 +4,7 @@ import { readUsage } from "#runtime/usage-ledger";
 import { writeRolesDocument } from "#agents/roles-document";
 import { DEFAULT_LAUNCH_MEMORY, DEFAULT_MODEL_PROFILE, DELEGATE_ROLE_IDS, LAUNCH_MEMORY, ON_EXHAUSTED, ROLE_EXECUTOR_CHOICES, chosenExecutor, defaultRoleExecutor, parseExecutor, MODEL_PROFILES, PROFILE_RISKS, PROVIDER_IDS, ROLE_IDS, providerRoleProfile, riskTier } from "#agents/roles";
 import { isOwnProfileName, listOwnProfiles, ownProfile, removeMachineProfile, resolveModelProfile, writeMachineProfile } from "#agents/profile-store";
-import { CLAUDE_LIMITS_NOTICE, DEFAULT_ACCOUNT, namedAccounts, readRegistry, sessionAccount, sharedAccounts } from "#autonomy/machine";
+import { CLAUDE_LIMITS_NOTICE, findAccount, readRegistry, sessionAccount, sharedAccounts } from "#autonomy/machine";
 import { accountUsedPercent } from "#runtime/account-limits";
 import { PROVIDER_EFFORTS, acceptsModel, assignedModelProblems, modelNotice, newFamilies, providerFamilies, readModelCatalog, visibleModels } from "#agents/model-catalog";
 
@@ -108,13 +108,21 @@ function onExhaustedProblems(value) {
 
 const ANY_ACCOUNT_NOTICE = `any-account sigue con otra cuenta tuya de Claude cuando la elegida se agota. ${CLAUDE_LIMITS_NOTICE} Se quita con nilo profile:set --on-exhausted wait --provider claude`;
 
-/** Las cuentas de un ejecutor que esta máquina no tiene conectadas: el ajuste vale, pero aquí no correrán. */
-async function unknownAccounts(executor) {
-  const known = new Set((await namedAccounts()).map((account) => account.key));
-  return parseExecutor(executor).filter((entry) => entry.account && entry.account !== DEFAULT_ACCOUNT && !known.has(`${entry.provider}:${entry.account}`))
-    .map((entry) => `${entry.provider}:${entry.account} no está conectada en esta máquina: hasta que lo esté se usa la siguiente (nilo account:connect ${entry.account}${entry.provider === "claude" ? "" : ` --provider ${entry.provider}`})`);
+/**
+ * El ejecutor que escribió el propietario, con cada cuenta por su nombre completo
+ * (CU4, 1.7.4): vale el corto (`claude:rein`, o `rein`) si sólo puede ser de una, y uno que
+ * esta máquina no conoce se rechaza. Lo que ya estaba guardado no se toca: el
+ * proyecto puede venir de otra máquina con otras cuentas.
+ */
+async function fullExecutor(value) {
+  const entries = await Promise.all(String(value).split(",").map((entry) => entry.trim()).map(async (entry) => {
+    const [parsed] = parseExecutor(entry) ?? [];
+    if (parsed?.account) return (await findAccount(parsed.account, { provider: parsed.provider })).key;
+    if (parsed || !/^[\w.-]+$/.test(entry)) return entry;
+    return findAccount(entry).then((account) => account.key, (error) => { if (error.code === "ACCOUNT-AMBIGUOUS") throw error; return entry; });
+  }));
+  return entries.join(",");
 }
-
 /** Lo que el proyecto eligió: su perfil (`equilibrado` si no eligió) por su nombre y resuelto (`definition`), sus ajustes por rol, sus gamas asignadas y la memoria del encargo (`compact` si no eligió). */
 export async function projectModelProfile(root) {
   const runtime = (await readJson(harnessPaths(root).config).catch(() => null))?.agent_runtime ?? {};
@@ -287,6 +295,7 @@ export async function setModelProfile({ project = ".", profile, role, model, eff
   if (role !== undefined && !clear && model === undefined && effort === undefined && executor === undefined) {
     throw new Error(`PROFILE-SET-EMPTY: --role ${role} necesita --model, --effort, --executor (${ROLE_EXECUTOR_CHOICES.join(", ")}) o --clear`);
   }
+  const chosenBy = executor === undefined || clear ? undefined : await fullExecutor(executor);
   const path = harnessPaths(root).config;
   const config = await readJson(path);
   const runtime = { ...(config.agent_runtime ?? {}) };
@@ -308,13 +317,13 @@ export async function setModelProfile({ project = ".", profile, role, model, eff
     if (Object.keys(models).length) runtime.models = models; else delete runtime.models;
   }
   if (role !== undefined) {
-    const change = { clear, risk, values: { ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(executor !== undefined ? { executor } : {}) } };
+    const change = { clear, risk, values: { ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(chosenBy !== undefined ? { executor: chosenBy } : {}) } };
     if (name !== undefined) return setOwnProfile(root, { path, config, runtime, name, role, change });
     const roles = changedRoles(runtime.roles, role, change);
     if (Object.keys(roles).length) runtime.roles = roles; else delete runtime.roles;
   }
   await writeRuntime(root, path, config, runtime);
-  const warnings = [...(onExhausted === "any-account" ? [ANY_ACCOUNT_NOTICE] : []), ...(executor === undefined || clear ? [] : await unknownAccounts(executor))];
+  const warnings = onExhausted === "any-account" ? [ANY_ACCOUNT_NOTICE] : [];
   return { status: "configured", ...(warnings.length ? { warnings } : {}), ...await showModelProfile({ project: root }) };
 }
 
@@ -357,8 +366,7 @@ async function setOwnProfile(root, { path, config, runtime, name, role, change }
   const found = await ownProfile(runtime, name);
   if (!found) throw new Error(`PROFILE-UNKNOWN: ${name} no es un perfil tuyo${MODEL_PROFILES.includes(name) ? ": es de Nilo y no cambia; parte de él con nilo profile:create --name NOMBRE --from " + name : `; créalo con nilo profile:create --name ${name}`}`);
   await saveOwnProfile(root, { path, config, runtime }, { ...found, roles: changedRoles(found.roles, role, change) });
-  const warnings = change.values.executor === undefined || change.clear ? [] : await unknownAccounts(change.values.executor);
-  return { status: "configured", changed: name, ...(warnings.length ? { warnings } : {}), ...(found.source === "machine" ? { note: ELSEWHERE } : {}), ...await showModelProfile({ project: root }) };
+  return { status: "configured", changed: name, ...(found.source === "machine" ? { note: ELSEWHERE } : {}), ...await showModelProfile({ project: root }) };
 }
 
 /**

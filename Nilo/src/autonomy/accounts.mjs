@@ -12,7 +12,7 @@ import { classifyEnding, parseStructured } from "#agents/external-failures";
 import { recordProviderEnding } from "#agents/external-providers";
 import { readAccountLimits } from "#runtime/account-limits";
 import { ACCOUNT_CREDENTIALS, ACCOUNT_MARKS, CLAUDE_LIMITS_NOTICE, DEFAULT_ACCOUNT, TOKEN_LIFETIME_DAYS, UNATTENDED_ENV, accountEnvironment, accountEnvironmentPath, accountFile, accountProjects,
-  assertTokenDate, canonicalAccount, environmentWith, machinePaths, markedAccount, namedAccounts, parseAccount, principalAccount, readRegistry, sameRoot, sharedAccounts, tokenExpiry, writeMachine } from "#autonomy/machine";
+  assertTokenDate, canonicalAccount, environmentWith, findAccount, machinePaths, markedAccount, namedAccounts, parseAccount, principalAccount, readRegistry, sameRoot, sharedAccounts, tokenExpiry, writeMachine } from "#autonomy/machine";
 
 /**
  * Las cuentas del propietario en esta máquina (MC4, 1.7.3): conectarlas una vez,
@@ -46,21 +46,6 @@ async function changeRegistry(env, change) {
 function principalOf(registry, provider) {
   const used = new Set(accountProjects(registry).filter((entry) => entry.provider === provider).map((entry) => entry.account));
   return principalAccount(registry, provider) ?? (used.size === 1 ? parseAccount([...used][0]).name : DEFAULT_ACCOUNT);
-}
-
-/** La cuenta que nombra el propietario: `claude:omar`, `omar` o un comienzo que sólo pueda ser de una. */
-export async function findAccount(name, { provider = null, env = process.env } = {}) {
-  if (!name) throw failure("ACCOUNT-NAME-REQUIRED", "di qué cuenta: nilo account:list las enseña");
-  if (provider !== null && !PROVIDER_IDS.includes(provider)) throw failure("ACCOUNT-PROVIDER", `--provider es ${PROVIDER_IDS.join(" o ")}`);
-  const known = [...await namedAccounts(env), ...PROVIDER_IDS.map((id) => ({ provider: id, name: DEFAULT_ACCOUNT, key: `${id}:${DEFAULT_ACCOUNT}`, credential: "session" }))]
-    .filter((account) => !provider || account.provider === provider);
-  const wanted = String(name).toLowerCase();
-  const exact = known.filter((account) => [account.key, account.name].some((value) => value.toLowerCase() === wanted));
-  const found = exact.length ? exact : known.filter((account) => account.name !== DEFAULT_ACCOUNT && account.name.toLowerCase().startsWith(wanted));
-  if (found.length === 1) return found[0];
-  if (found.length) throw failure("ACCOUNT-AMBIGUOUS", `${name} puede ser ${found.map((account) => account.key).join(", ")}: escribe el nombre completo`);
-  const named = known.filter((account) => account.name !== DEFAULT_ACCOUNT).map((account) => account.key);
-  throw failure("ACCOUNT-UNKNOWN", `no hay ninguna cuenta ${name} en esta máquina${named.length ? ` (están ${named.join(", ")})` : ""}: conéctala con nilo account:connect ${/^[\w.-]+$/.test(name) ? name : "NOMBRE"}`);
 }
 
 /** Lo que manda sobre la cuenta elegida y puede hacer que se trabaje con otra: se dice, no se toca. */
@@ -398,7 +383,7 @@ async function workingAccounts(env) {
 /**
  * `nilo account:share NOMBRE… | --all | --off`: las cuentas entre las que Nilo
  * reparte los agentes (CU2, 1.7.4). Son de la máquina, no del proyecto, que se
- * comparte. Sin nada, dice cómo está. Los roles que el proyecto dejó fijados no
+ * comparte. `codex` o `claude` es la principal de ese proveedor. Sin nada, dice cómo está. Los roles que el proyecto dejó fijados no
  * se mueven: los nombra, con la orden que los suelta.
  */
 export async function shareAccounts({ names = [], all = false, off = false, project = null, env = process.env } = {}) {
@@ -407,7 +392,7 @@ export async function shareAccounts({ names = [], all = false, off = false, proj
   if (changes) assertOwner(env, "repartir los agentes entre tus cuentas");
   let registry = await readRegistry(env);
   if (changes) {
-    const chosen = off ? [] : all ? await workingAccounts(env) : (await Promise.all(names.map((name) => findAccount(name, { env })))).map((account) => account.key);
+    const chosen = off ? [] : all ? await workingAccounts(env) : (await Promise.all(names.map((name) => (PROVIDER_IDS.includes(name) ? { key: `${name}:${principalOf(registry, name)}` } : findAccount(name, { env }))))).map((account) => account.key);
     if (!off && !chosen.length) throw failure("ACCOUNT-SHARE-EMPTY", "no hay ninguna cuenta con la que trabajar en esta máquina: conecta una con nilo account:connect");
     const accounts = [...new Set(chosen.map((key) => canonicalAccount(registry, key)))];
     registry = await changeRegistry(env, ({ share: _, ...current }) => (accounts.length ? { ...current, share: { accounts } } : current));

@@ -230,12 +230,11 @@ export async function runCli(args) {
 
   if (command === "doctor") {
     const { doctor } = await import("#validation/doctor");
-    const { refreshObservations } = await import("#agents/role-executor");
-    // La detección de las CLIs que pueden ejecutar roles, si caducó (E1, 22.5.0): desde el comando, nunca en un hook.
+    // Las CLIs y cada cuenta que recibe agentes, si su observación caducó o no podía (E1, 22.5.0; CU4, 1.7.4): desde el comando, nunca en un hook.
     const installed = await containingProject(options.project ?? ".").catch(() => null);
     if (installed) {
-      const { refreshProjectLimits } = await import("#agents/account-quota");
-      await Promise.all([refreshObservations(installed), refreshProjectLimits(installed, ["claude"])]);
+      const { refreshAgentAccounts } = await import("#agents/agent-accounts");
+      await refreshAgentAccounts(installed);
     }
     const report = await doctor(options.project, { probe: Boolean(options.probe) });
     if (output.human) console.log(output.human(report, { detail: false }));
@@ -442,7 +441,9 @@ export async function runCli(args) {
   }
   if (command === "account:share") {
     const { shareAccounts } = await import("#autonomy/accounts");
-    printJson(await shareAccounts({ names: options.positionals ?? [], all: options.all === true, off: options.off === true, project: options.project })); return;
+    const shared = await shareAccounts({ names: options.positionals ?? [], all: options.all === true, off: options.off === true, project: options.project });
+    const checked = shared.changed && shared.project ? await (await import("#agents/agent-accounts")).checkAgentAccounts(shared.project) : null;
+    printJson({ ...shared, ...(checked ? { checked } : {}) }); return;
   }
   if (command === "account:remove") {
     const { removeAccount } = await import("#autonomy/accounts");
@@ -1356,7 +1357,9 @@ export async function runCli(args) {
     const root = await resolveProject(options.project);
     const installed = (await agentIntegrationStatus(root)).status !== "missing";
     const integration = installed ? await syncAgentIntegration({ project: root, apply: true }) : null;
-    printJson({ ...configured, integration: integration ? { native_profiles: integration.native_profiles, session: integration.session }
+    // La cuenta elegida se mira ahora, no en su primera delegación (CU4, 1.7.4).
+    const checked = options.executor !== undefined && !options.clear ? await (await import("#agents/agent-accounts")).checkAgentAccounts(root, { role: options.role }) : [];
+    printJson({ ...configured, ...(checked.length ? { checked } : {}), integration: integration ? { native_profiles: integration.native_profiles, session: integration.session }
       : "la integración de agente no está instalada: el perfil se aplicará cuando la instales (nilo agents:integration --apply)" }); return;
   }
   if (command === "roles:doctor") {

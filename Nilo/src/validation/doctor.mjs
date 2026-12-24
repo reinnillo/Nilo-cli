@@ -5,6 +5,7 @@ import { scmFor } from "#core/scm";
 import { headId as snapshotHead } from "#core/snapshot";
 import { instructionBlockRange, managedContentMatches } from "#install/install";
 import { agentIntegrationStatus } from "#agents/hooks";
+import { agentAccounts } from "#agents/agent-accounts";
 import { observeHookTrust } from "#agents/hook-trust";
 import { indexBudget, memoryEntries } from "#knowledge/memory";
 import { memoryDeliveryEvidence } from "#agents/memory-delivery";
@@ -168,6 +169,11 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
     if (token) checks.push({ id: "autonomy-token", status: token.warn ? "WARN" : "PASS", detail: token.why, ...(token.command ? { command: token.command } : {}) });
     // Otra credencial que manda sobre la cuenta elegida (MC4, 1.7.3).
     if (provider === "claude" && file.credential) for (const detail of await overridingCredentials(root)) checks.push({ id: "account-override", status: "WARN", detail });
+  }
+  // Las que reciben agentes porque lo dijo el propietario (CU4, 1.7.4): lo que se vio en su CLI, que es lo que decide el reparto.
+  if (await exists(configPath)) for (const { account, roles, ready, waits, why, command } of await agentAccounts(root)) {
+    checks.push({ id: "agent-account", status: ready ? "PASS" : waits ? "INFO" : "WARN", detail: ready ? `${account} puede recibir agentes (${roles.join(", ")})${why ? `. ${why}` : ""}`
+      : `${account} no puede recibir agentes ahora (${roles.join(", ")}): ${why}`, ...(command ? { command } : {}) });
   }
   // La prueba de instalación (U3, 22.4.1): la última, o una nueva con --probe.
   if (registered) {
