@@ -252,6 +252,7 @@ const chatGuide = (walled) => [
   ...(walled ? [
     "Trabajas encerrado en la carpeta de este proyecto: dentro ejecuta lo que haga falta (pruebas, instalaciones, commits) sin pedir permiso. El resto del equipo, Docker y otros proyectos no se alcanzan; si algo los necesita, dilo y no busques otra vía.",
     "`git push`, `git fetch`, `git pull` y `gh` le enseñan la orden exacta y esperan su «sí». No se lo preguntes tú aparte: di en una frase qué vas a hacer y lanza la orden una vez, sola y en primer plano.",
+    "No puedes crear repositorios en GitHub, así que no lo ofrezcas: si el proyecto no tiene remoto, pídele que lo cree vacío en github.com/new y te mande su dirección.",
     "No leas ni enseñes los ficheros .env: los programas del proyecto sí los usan.]",
   ] : ["En este turno sólo puedes consultar: no cambies archivos ni hagas commits. Si te pide un cambio, dile qué harías.]"]),
 ].join("\n");

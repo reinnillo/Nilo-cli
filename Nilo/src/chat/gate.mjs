@@ -43,6 +43,8 @@ export function judge({ program, args }) {
     const [group, action] = args;
     if (["auth", "config", "alias", "extension", "ssh-key", "gpg-key"].includes(group)) return refuse("Eso toca la sesión de GitHub y no se hace desde el chat.");
     if (group === "pr" && action === "checkout") return refuse("Desde el chat, trae el pull request con `git fetch origin pull/NUMERO/head` y cámbiate con `git switch --detach FETCH_HEAD`.");
+    // Sin repositorio no hay destino que enseñarle: el permiso diría a dónde va, y todavía no existe.
+    if (group === "repo" && ["create", "fork"].includes(action)) return refuse("Crear un repositorio no se hace desde el chat. Pídele al propietario que lo cree vacío en github.com/new, también desde el celular, y que te mande su dirección: la añades con `git remote add origin DIRECCIÓN` y subes con `git push`.");
     const reads = Boolean(READS[group]?.includes(action)) && !args.some((word) => /^(-R|--repo|-w|--web|--hostname)/.test(word) || word.includes("://"));
     return { title: reads ? "Consultar GitHub" : TITLES[`${group} ${action}`] ?? "Usar tu cuenta de GitHub", args, folder: ".", reads };
   }
@@ -121,7 +123,7 @@ export async function destination({ verdict, cwd, wall, env }) {
   const urls = /[:/]/.test(remote) ? [(await git("ls-remote", "--get-url", remote)).stdout.trim()]
     : (await git("remote", "get-url", ...(push ? ["--push"] : []), "--all", remote)).stdout.trim().split("\n").filter(Boolean);
   const repositories = [...new Set(urls.map(githubRepository))];
-  if (!urls.length) return refuse(`Este proyecto no tiene el remoto ${remote}.`);
+  if (!urls.length) return refuse(`Este proyecto no tiene el remoto ${remote}: no se sabe en qué repositorio de GitHub va. Pídele al propietario su dirección y añádela con \`git remote add ${remote} DIRECCIÓN\`.`);
   if (repositories.length !== 1 || !repositories[0]) return refuse(`Desde el chat sólo se usa GitHub, y ${remote} apunta a otro sitio.`);
   // El hook que correría de verdad: sin la configuración que los apaga.
   const hooks = push && (await execute(wall.order(cwd), ["sh", "-c", 'test -x "$(git rev-parse --git-path hooks/pre-push)"'], { cwd, env: orderEnvironment(env, null, { hooks: true }), timeoutMs: 20_000 })).code === 0;

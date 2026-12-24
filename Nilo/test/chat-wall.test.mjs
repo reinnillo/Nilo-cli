@@ -28,7 +28,7 @@ const verdictOf = (line) => { const [program, ...args] = line.split(" "); return
 test("una orden se juzga por lo que hace con la cuenta: nunca, la decide él o sólo lee", () => {
   for (const line of ["git push --force origin main", "git push -f origin main", "git push -uf origin x", "git push origin +main", "git push --force-with-lease origin main", "git push --mirror origin", "git push --repo=https://x/y.git",
     "git push --receive-pack=./malo origin main", "git -c core.sshCommand=./malo push", "git --git-dir=/otro push", "git --config-env=a=b push", "git --exec-path=. push", "git fetch --all", "git fetch --upload-pack=./x origin", "git clone x", "git commit",
-    "gh auth token", "gh config set x y", "gh alias set x y", "gh extension install x", "gh ssh-key add x", "gh pr checkout 3"]) assert.ok(verdictOf(line).refuse, line);
+    "gh auth token", "gh config set x y", "gh alias set x y", "gh extension install x", "gh ssh-key add x", "gh pr checkout 3", "gh repo create x --private --source=. --push", "gh repo fork a/b"]) assert.ok(verdictOf(line).refuse, line);
   for (const [line, title, remote] of [["git push origin main", "Subir cambios a GitHub", "origin"], ["git push -u origin main", "Subir cambios a GitHub", "origin"], ["git push", "Subir cambios a GitHub", null], ["git push -o ci.skip otro main", "Subir cambios a GitHub", "otro"],
     ["git push origin --delete x", "BORRAR una rama en GitHub", "origin"], ["git push origin :x", "BORRAR una rama en GitHub", "origin"], ["git fetch --depth 1 origin main", "Traer cambios de GitHub", "origin"], ["git ls-remote", "Traer cambios de GitHub", null]]) {
     assert.deepEqual([verdictOf(line).title, verdictOf(line).remote], [title, remote], line);
@@ -257,6 +257,12 @@ test("un hook del proyecto se avisa al subir y no corre en lo demás, y un remot
   await rm(join(root, ".git/hooks/pre-push"));
   const local = await sh("git init -q --bare .Nilo/runtime/r.git && git commit -q --allow-empty -m uno && git push .Nilo/runtime/r.git HEAD:main && git pull .Nilo/runtime/r.git main 2>&1");
   assert.equal(local.code, 0, local.stderr);
+  // Sin remoto no hay a dónde ir: no se le pregunta nada, y el agente lee qué pedirle.
+  for (const line of ["gh pr create --title x", "gh repo create x --private --source=. --push"]) {
+    const refused = await sh(`git remote remove origin 2>/dev/null; ${line}`);
+    assert.equal(refused.code, 1, `${line}: ${refused.stdout}${refused.stderr}`);
+    assert.match(refused.stderr, /su dirección.*git remote add origin DIRECCIÓN/, line);
+  }
   assert.deepEqual(await approvals(), []);
 });
 
