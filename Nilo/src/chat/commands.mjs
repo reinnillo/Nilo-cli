@@ -28,7 +28,7 @@ const TOGETHER_MS = 2 * 60_000;
 const HANDLED_KEPT = 300;
 const IMAGE_TYPES = Object.freeze({ "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" });
 
-const HELP = Object.freeze({ "/nueva": "empieza otra conversación; `/nueva PROYECTO`, en ese proyecto", "/proyecto": "cambia de proyecto", "/cuenta": "cambia la cuenta con que trabajo",
+export const ORDERS = Object.freeze({ "/nueva": "empieza otra conversación; `/nueva PROYECTO`, en ese proyecto", "/proyecto": "cambia de proyecto", "/cuenta": "cambia la cuenta con que trabajo",
   "/parar": "detiene lo que estoy haciendo", "/estado": "quién trabaja, qué te espera y qué sigue", "/ayuda": "esta lista" });
 
 const plain = (error) => String(error.message).replace(/^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+: /, "");
@@ -238,7 +238,7 @@ export class Desk {
     return this.outbox.say(thread, `No conozco ${name}.\n\n${this.help()}`);
   }
 
-  help() { return ["Escríbeme lo que necesitas y me pongo con ello.", "", ...Object.entries(HELP).map(([name, text]) => `${name} — ${text}`)].join("\n"); }
+  help() { return ["Escríbeme lo que necesitas y me pongo con ello.", "", ...Object.entries(ORDERS).map(([name, text]) => `${name} — ${text}`)].join("\n"); }
 
   /** Sigue con otra cuenta; si no puede seguir esta conversación, abre una con ella. */
   async useAccount(key, thread) {

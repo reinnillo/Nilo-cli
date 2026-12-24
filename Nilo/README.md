@@ -73,6 +73,19 @@ summary of the project, and `nilo help`, the commands you will use; `nilo help C
 To complete commands, options and the names of your accounts, profiles and initiatives with Tab, `nilo completion` tells
 you the line to add once to your bash, zsh, fish or PowerShell profile.
 
+## Talk to it from your phone
+
+`nilo chat:connect telegram` walks you through creating your own Telegram bot and connecting it. Then, in the folder of each
+project you want to reach from there, `nilo chat:project --allow`. Each conversation gets its own topic, you see what the
+agent is doing while it works, and you can stop it, switch accounts or ask how things are going.
+
+- Everything runs on your machine, with your own Claude or Codex account. Nilo opens no ports, and only listens while a
+  channel is connected. Messages go through Telegram's servers.
+- Nilo only obeys the account you pair with a one-time code.
+- On Linux the agent works locked inside the project folder, and shows you the exact command before anything goes out to
+  GitHub. On Windows and macOS it can look and answer, but not change code, for now.
+- `nilo chat:status` says whether it is listening; `nilo chat:disconnect` cuts it off at once.
+
 ## Updating
 
 In your terminal, `nilo update` does it all in one go: it installs the new version, brings your projects up to date with a

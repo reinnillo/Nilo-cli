@@ -31,10 +31,20 @@ Un agente no puede conectar, desconectar ni abrir proyectos: es del propietario.
 - Lo que escribió hace más de una hora con el equipo apagado no se ejecuta sin preguntarle.
 - Un mensaje reenviado es texto de otra persona: el agente lo recibe marcado como información, no como orden.
 
+## Telegram
+
+- Se conecta con un bot nuevo, creado en @BotFather. Cada equipo necesita el suyo: Telegram entrega cada mensaje a un
+  solo programa. Si el bot ya avisa a otro, Nilo lo rechaza sin tocarlo.
+- Cada conversación va en su tema del chat; un mensaje fuera de un tema abre uno nuevo. Nilo activa los temas del bot al
+  conectarlo; si no puede, hay una conversación activa y `/nueva`.
+- Los mensajes pasan por los servidores de Telegram, sin cifrado de extremo a extremo. Con el equipo apagado, Telegram
+  los guarda 24 horas.
+- Imágenes de hasta 20 MB. Las notas de voz y los vídeos no se leen.
+
 ## Si pierde el celular
 
 `nilo chat:disconnect`, en el equipo: Nilo deja de obedecer a ese chat en el acto, aunque no haya red, y anula su
-acceso. Después, cerrar la sesión del celular desde los ajustes de la aplicación de chat.
+acceso si el canal lo permite (la clave de un bot de Telegram se anula en @BotFather, con `/revoke`). Después, cerrar la sesión del celular desde los ajustes de la aplicación de chat.
 
 ## Añadir un canal
 

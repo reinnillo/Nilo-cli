@@ -30,7 +30,7 @@ export async function waitForOwner({ next, code, expiresAt, now = Date.now, retr
     let batch;
     try { batch = await next({ signal: left }); } catch (error) {
       if (left.aborted) break;
-      if (error.permanent) throw error;
+      if (error.permanent || error.taken) throw error;
       await new Promise((done) => { setTimeout(done, error.retryAfterMs ?? retryMs); });
       continue;
     }

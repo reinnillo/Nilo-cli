@@ -59,4 +59,4 @@ export function withoutSecrets(text, connection) {
 
 /** Un error del canal, sin su secreto, con lo que dice cómo seguir. */
 export const cleanError = (error, connection) => Object.assign(new Error(withoutSecrets(error?.message ?? error, connection)),
-  Object.fromEntries(["code", "retryAfterMs", "permanent", "gone"].filter((key) => error?.[key] !== undefined).map((key) => [key, error[key]])));
+  Object.fromEntries(["code", "retryAfterMs", "permanent", "gone", "taken"].filter((key) => error?.[key] !== undefined).map((key) => [key, error[key]])));

@@ -4,7 +4,7 @@
  */
 export const OWNER = Object.freeze({ id: "77", name: "Alex", chat: "500" });
 
-class Phone {
+export class Phone {
   constructor(channel) { Object.assign(this, { channel, inbox: [], seen: [], drafts: [], threads: [], revoked: 0, broken: null, count: 0 }); }
 
   event(change = {}) {

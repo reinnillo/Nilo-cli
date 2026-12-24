@@ -1,6 +1,7 @@
 import { basename } from "node:path";
 import { containingProject } from "#core/paths";
 import { CHANNELS } from "#chat/channels";
+import { ORDERS } from "#chat/commands";
 import { cleanError, listConnections, readConnection, removeConnection, saveChannelState, readChannelState, saveConnection } from "#chat/connection";
 import { startListening, stopListening } from "#chat/listen";
 import { PAIRING_MS, createCode, waitForOwner } from "#chat/pairing";
@@ -73,6 +74,9 @@ export async function connectChannel({ channel: id, project = ".", ui = null, en
     let cursor = checked.cursor ?? null;
     const next = async ({ signal }) => { const batch = await channel.receive({ data, cursor, signal }); cursor = batch.cursor ?? cursor; return batch; };
     const { owner } = await waitForOwner({ next, code, expiresAt: now() + pairingMs, now });
+    const prepared = await channel.ready?.({ data, commands: Object.entries(ORDERS).map(([name, text]) => ({ name, text })) }) ?? {};
+    if (prepared.notes?.length) ui.say(prepared.notes);
+    if (prepared.capabilities) base.capabilities = { ...base.capabilities, ...prepared.capabilities };
     await saveConnection({ ...base, owner, connected_at: new Date(now()).toISOString() }, env);
     saved = true;
     const state = await readChannelState(channel.id, env);

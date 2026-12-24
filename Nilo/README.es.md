@@ -73,6 +73,19 @@ resumen del proyecto, y `nilo help`, las órdenes que vas a usar; `nilo help ORD
 Para completar con el tabulador las órdenes, sus opciones y los nombres de tus cuentas, perfiles e initiatives,
 `nilo completion` te dice la línea que hay que poner una vez en el perfil de bash, zsh, fish o PowerShell.
 
+## Háblale desde el celular
+
+`nilo chat:connect telegram` te guía para crear un bot tuyo de Telegram y conectarlo. Después, en la carpeta de cada
+proyecto que quieras alcanzar desde ahí, `nilo chat:project --allow`. Cada conversación va en su propio tema, ves lo que
+hace el agente mientras trabaja, y puedes pararlo, cambiar de cuenta o preguntar cómo va todo.
+
+- Todo ocurre en tu equipo, con tu cuenta de Claude o Codex. Nilo no abre puertos, y sólo escucha mientras haya un canal
+  conectado. Los mensajes pasan por los servidores de Telegram.
+- Nilo sólo obedece a la cuenta que emparejas con un código de un solo uso.
+- En Linux el agente trabaja encerrado en la carpeta del proyecto, y te enseña la orden exacta antes de que algo salga a
+  GitHub. En Windows y macOS, por ahora, puede mirar y contestar, pero no cambiar código.
+- `nilo chat:status` dice si está escuchando; `nilo chat:disconnect` lo corta en el acto.
+
 ## Ya usas Nilo
 
 En tu terminal, `nilo update` lo hace todo de una vez: instala la versión nueva, pone al día tus proyectos con copia de
