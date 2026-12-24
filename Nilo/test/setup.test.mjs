@@ -38,7 +38,7 @@ const PROVIDERS = [{ id: "claude", label: "Claude Code (terminal)", kind: "cli" 
 const machine = (more = {}) => async () => ({ providers: PROVIDERS, nodeRequirement: ">=20", node: { state: "available", version: "22.1.0" }, git: { state: "available", version: "2.50" },
   nilo: { state: "available", version: VERSION }, npm: { state: "available" }, claude: { state: "available", version: "3.0.1", session: "credentials-present" }, codex: { state: "missing", session: "unknown" }, ...more });
 // El doctor de verdad corre en la primera prueba; en las demás tarda más que todo lo que comprueban.
-const deps = (more = {}) => ({ doctor: async () => ({ ok: true, checks: [{ id: "node", status: "PASS", detail: "bien" }] }), inspect: machine(), location: () => ({ kind: "global" }), connect: async () => assert.fail("no se pidió conectar"), ...more });
+const deps = (more = {}) => ({ doctor: async () => ({ ok: true, checks: [{ id: "node", status: "PASS", detail: "bien" }] }), inspect: machine(), location: () => ({ kind: "global" }), ...more });
 
 test("en una carpeta vacía y en un repositorio con sus instrucciones, acaba instalado, comprobado y con la orden para empezar", async (t) => {
   for (const kind of ["vacia", "repo"]) {
@@ -52,9 +52,9 @@ test("en una carpeta vacía y en un repositorio con sus instrucciones, acaba ins
     assert.match(ui.text(), /claude "Explora este proyecto con Nilo/);
     if (kind === "repo") assert.match(ui.text(), /CLAUDE\.md se conserva/);
     // Repetirlo no pregunta por nada que ya esté.
-    const again = owner("");
+    const again = owner();
     assert.equal((await guidedSetup({ ui: again, env, cwd: root, home: join(root, ".."), ...deps() })).status, "ready");
-    assert.match(again.text(), /ya está en/); assert.equal(again.asked.length, 1);
+    assert.match(again.text(), /ya está en/); assert.equal(again.asked.length, 0);
   }
 });
 
@@ -81,8 +81,8 @@ test("desde npx instala también la orden nilo y el agente que falte; si algo fa
   await assert.rejects(guidedSetup({ ui: failing, env, cwd: root, home: "/", ...bare({ installAgent: async () => { throw new Error("npm no pudo terminar"); } }) }),
     (error) => error.code === "SETUP-INCOMPLETE" && /Ya está hecho: Instalar la orden nilo/.test(error.message) && /npm install -g @openai\/codex/.test(error.message));
   assert.deepEqual(await readdir(root), []);
-  const ui = owner("2", "s", "trabajo", "");
-  const result = await guidedSetup({ ui, env, cwd: root, home: "/", ...bare({ connect: async ({ name }) => ({ account: `claude:${name}` }) }) });
+  const ui = owner("2", "s");
+  const result = await guidedSetup({ ui, env, cwd: root, home: "/", ...bare({ accounts: async () => async () => ["claude:trabajo"] }) });
   assert.deepEqual([installed, result.connected], [["nilo", "nilo", "codex"], ["claude:trabajo"]]);
   assert.match(ui.text(), /codex "Explora/); assert.match(ui.text(), /te pedirá entrar con tu cuenta/);
   // Con la app y la terminal, se empieza en la terminal, que es donde está.
@@ -98,13 +98,32 @@ test("desde npx instala también la orden nilo y el agente que falte; si algo fa
 /** Dos proyectos atrasados, uno con agentes trabajando y otro de una versión posterior. */
 function updates({ available = true, broken = null } = {}) {
   const calls = [];
-  return { calls, check: async () => ({ current: VERSION, latest: available ? NEWER : VERSION, update_available: available }),
+  return { calls, accounts: async () => async () => [], check: async () => ({ current: VERSION, latest: available ? NEWER : VERSION, update_available: available }),
     install: async () => { calls.push("install"); return { applied: true, installed: NEWER, notes: "## X\n- **El tabulador completa.** Sí.\n" }; },
     around: async (version) => { calls.push(`around ${version}`); return { behind: ["/a", "/b", "/ocupado"].map((root) => ({ root, version: OLDER, apply: `nilo upgrade --project ${root} --apply` })), ahead: [{ root: "/nuevo", version: "9.0.0" }] }; },
     workers: async () => async (root) => (root === "/ocupado" ? 2 : 0),
     upgrade: async (root) => { calls.push(root); return root === broken ? { status: "failed", detail: "no hay permiso", command: "nilo upgrade" } : { status: "updated" }; } };
 }
 const states = (result) => Object.fromEntries(result.projects.map((entry) => [entry.root, entry.status]));
+
+test("instalar y actualizar proponen conectar las cuentas, después de lo suyo; con --yes, no", async (t) => {
+  const { root, env } = await folder(t, "proyecto");
+  const offered = [];
+  const accounts = async () => async ({ ui }) => { offered.push(ui.text()); return ["claude:trabajo"]; };
+  const result = await guidedSetup({ ui: owner("s"), env, cwd: root, home: "/", ...deps({ accounts }) });
+  assert.deepEqual(result.connected, ["claude:trabajo"]); assert.match(offered[0], /Pongo Nilo en el proyecto/);
+  // Con la de verdad, dejarla para luego queda anotado y no se repite.
+  assert.deepEqual((await guidedSetup({ ui: owner(""), env, cwd: root, home: "/", ...deps() })).connected, []);
+  const quiet = owner(); await guidedSetup({ ui: quiet, env, cwd: root, home: "/", ...deps() }); assert.equal(quiet.asked.length, 0);
+  // El módulo se carga antes de que npm cambie esta instalación.
+  const run = updates(); const order = [];
+  const ui = owner("", "1");
+  const updated = await guidedUpdate({ ui, env, ...run, accounts: async () => { order.push(`carga ${run.calls.length}`); return async () => { order.push(`propone ${run.calls.length}`); return ["claude:otra"]; }; } });
+  assert.deepEqual([order, updated.connected], [["carga 0", "propone 4"], ["claude:otra"]]);
+  const no = updates();
+  await guidedUpdate({ ui: owner("n"), env, ...no, accounts: async () => async () => assert.fail("no ha querido actualizar") });
+  await guidedUpdate({ yes: true, env, ...updates(), accounts: async () => async () => assert.fail("--yes no pregunta") });
+});
 
 test("nilo update instala, pone al día y comprueba todos los proyectos; el fallo de uno no detiene al otro", async () => {
   const run = updates({ broken: "/a" });

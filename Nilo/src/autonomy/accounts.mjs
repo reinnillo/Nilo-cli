@@ -245,7 +245,7 @@ async function recordConnected(key, entry, { env, lift }) {
 const today = (now) => new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 
 /** Conecta una cuenta de Claude con su token de un año. */
-async function connectToken({ name, env, ui, now, interactive, editor }) {
+async function connectToken({ name, identity, env, ui, now, interactive, editor }) {
   const agent = EXTERNAL_AGENTS.claude;
   const key = `claude:${name}`;
   const path = accountEnvironmentPath(key, env);
@@ -260,7 +260,7 @@ async function connectToken({ name, env, ui, now, interactive, editor }) {
     if (waiting) ui.say([`Queda por comprobar el token que guardaste la vez anterior para ${name}.`]);
     else {
       ui.say([{ title: `${renewing ? "Renovar" : "Conectar"} la cuenta ${name} de Claude` },
-        { list: [`Abre tu navegador y comprueba que ha entrado en claude.ai con la cuenta ${name}. Si está en otra, cambia ahora: un token no dice de quién es.`,
+        { list: [`Abre tu navegador y comprueba que ha entrado en claude.ai con ${identity ?? `la cuenta ${name}`}. Si está en otra, cambia ahora: un token no dice de quién es.`,
           "Claude te dará un token que dura un año. Cópialo entero.",
           "Nilo te abrirá un fichero para que lo pegues y lo guardes."] },
         { text: "Con este token no funcionan Remote Control ni los conectores de claude.ai; si los necesitas, usa --folder.", color: "dim" }]);
@@ -297,7 +297,7 @@ async function connectToken({ name, env, ui, now, interactive, editor }) {
 }
 
 /** Quién es la sesión de una carpeta de Claude, sin nada secreto: su organización y su correo. */
-async function claudeIdentity(env) {
+export async function claudeIdentity(env) {
   const result = await runCli("claude", ["auth", "status"], { env, timeoutMs: 20_000 });
   try { const { orgId = null, email = null } = JSON.parse(result.stdout); return { organization: orgId, email }; } catch { return { organization: null, email: null }; }
 }
@@ -342,11 +342,12 @@ async function connectFolder({ provider, name, env, ui, now, interactive }) {
 
 /**
  * `nilo account:connect NOMBRE [--provider claude|codex] [--folder]`: conecta una
- * cuenta o renueva la que ya está. Necesita al propietario delante de una
+ * cuenta o renueva la que ya está. Sin nombre, la guía (`#autonomy/account-guide`).
+ * `identity` es quién tiene que estar en el navegador, si se sabe. Necesita al propietario delante de una
  * terminal, salvo `--token-created`, que sólo anota la fecha de un token que ya
  * está en su fichero.
  */
-export async function connectAccount({ name, provider = "claude", folder = false, tokenCreated, env = process.env, now = new Date(), ui = null, interactive = openInteractive, editor = openEditor } = {}) {
+export async function connectAccount({ name, provider = "claude", folder = false, tokenCreated, identity = null, env = process.env, now = new Date(), ui = null, interactive = openInteractive, editor = openEditor } = {}) {
   assertOwner(env, "conectar una cuenta");
   if (!name) throw failure("ACCOUNT-NAME-REQUIRED", "ponle a la cuenta un nombre corto, el que quieras: nilo account:connect NOMBRE");
   const given = String(name).includes(":") ? parseAccount(name) : parseAccount(`${provider}:${name}`);
@@ -366,9 +367,17 @@ export async function connectAccount({ name, provider = "claude", folder = false
   const overriding = given.provider === "claude" ? await overridingCredentials(null, env) : [];
   if (overriding.length) ui.say(overriding.map((text) => ({ status: "warn", text })));
   const connected = folder || given.provider !== "claude" ? await connectFolder({ provider: given.provider, name: given.name, env, ui, now, interactive })
-    : await connectToken({ name: given.name, env, ui, now, interactive, editor });
+    : await connectToken({ name: given.name, identity, env, ui, now, interactive, editor });
   const principal = principalOf(await readRegistry(env), given.provider) === given.name;
   return { ...connected, principal, ...(principal ? {} : { next: `nilo account:use ${given.name}${given.provider === "claude" ? "" : ` --provider ${given.provider}`}` }) };
+}
+
+/** Anota que `key` es la misma cuenta que la sesión de su CLI, y ninguna otra de ese proveedor (CU6, 1.7.4). */
+export async function linkCliSession(key, env = process.env) {
+  assertOwner(env, "decir de quién es la sesión iniciada");
+  const { provider } = parseAccount(key);
+  await changeRegistry(env, (registry) => ({ ...registry, accounts: Object.fromEntries(Object.entries({ ...(registry.accounts ?? {}), [key]: registry.accounts?.[key] ?? {} })
+    .map(([other, { cli_session: linked, ...entry }]) => [other, other === key || (linked && parseAccount(other).provider !== provider) ? { ...entry, cli_session: true } : entry])) }));
 }
 
 /** Las cuentas con las que se puede trabajar ahora en esta máquina: las conectadas y la sesión de cada CLI que esté iniciada. */

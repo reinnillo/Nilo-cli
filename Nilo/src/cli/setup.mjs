@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { choose, confirm } from "#core/dialog";
 import { exists, resolveProject } from "#core/paths";
 import { compareReleases } from "#core/release-order";
 import { RELEASE_LINE, VERSION } from "#core/version";
@@ -18,32 +19,10 @@ import { assertOwnerUpdates, applyUpdate, checkUpdate, installLocation, projects
  * deja nada escrito.
  *
  * `ui` es cómo se habla con el propietario: `say` enseña bloques, `print` un texto
- * ya hecho y `ask` espera una línea.
+ * ya hecho y `ask` espera una línea (`#core/dialog`).
  */
 
 const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
-const cancelled = (error) => error?.code === "CANCELLED";
-
-/** Sí o no; Intro es lo que va en mayúscula. */
-async function confirm(ui, question, byDefault = true) {
-  for (;;) {
-    const answer = (await ui.ask(`${question} (${byDefault ? "S/n" : "s/N"}) `)).toLowerCase();
-    if (!answer) return byDefault;
-    if (["s", "si", "sí", "y", "yes"].includes(answer)) return true;
-    if (["n", "no"].includes(answer)) return false;
-    ui.say(["Contesta s o n."]);
-  }
-}
-
-/** Una de varias, por su número. */
-async function choose(ui, question, options) {
-  ui.say([question, ...options.map(([, label], index) => `  ${index + 1}. ${label}`)]);
-  for (;;) {
-    const index = Number(await ui.ask(`Elige del 1 al ${options.length}: `)) - 1;
-    if (options[index]) return options[index][0];
-  }
-}
-
 /* ---------- Instalar ---------- */
 
 /** La carpeta: la pedida o la actual. En la personal, donde se abre una terminal nueva, casi nunca está el proyecto. */
@@ -59,6 +38,8 @@ async function projectFolder({ project, cwd, home, ui }) {
   }
 }
 
+/** La propuesta de conectar cuentas y su guía (CU6, 1.7.4). */
+const guideLoader = async () => (await import("#autonomy/account-guide")).offerGuide;
 const isAgentCli = (id) => AGENT_PROVIDERS[id]?.kind === "cli";
 
 const systemDeps = { inspect: inspectGuidedRequirements, installer: createGuidedInstall, installCli: installGuidedCli, installAgent: installAgentCli, location: installLocation,
@@ -67,7 +48,7 @@ const systemDeps = { inspect: inspectGuidedRequirements, installer: createGuided
     await refreshAgentAccounts(root);
     return doctor(root);
   },
-  connect: async (options) => (await import("#autonomy/accounts")).connectAccount(options) };
+  accounts: guideLoader };
 
 /** `nilo setup`: qué falta, qué va a hacer, y hecho. Devuelve lo que pasó. */
 export async function guidedSetup({ project, ui, env = process.env, cwd = process.cwd(), home = homedir(), ...injected }) {
@@ -122,7 +103,7 @@ export async function guidedSetup({ project, ui, env = process.env, cwd = proces
 
   const report = await deps.doctor(plan.root);
   ui.print(humanOutput("doctor", { ...report, checks: report.checks.filter((check) => check.status !== "INFO") }, ui.terminal, { detail: false }));
-  const connected = isAgentCli(agent) ? await offerAccounts(ui, deps, env) : [];
+  const connected = isAgentCli(agent) ? await (await deps.accounts())({ ui, env }) : [];
   const command = isAgentCli(agent) ? AGENT_PROVIDERS[agent].command : null;
   const elsewhere = await resolveProject(cwd) !== plan.root;
   ui.say([{ title: "Listo. Ahora, a trabajar" },
@@ -134,27 +115,9 @@ export async function guidedSetup({ project, ui, env = process.env, cwd = proces
   return { status: "ready", root: plan.root, ok: report.ok, connected };
 }
 
-/** Las cuentas que quiera añadir, de una en una. La instalación ya está hecha: dejarlo aquí no la deshace. */
-async function offerAccounts(ui, deps, env) {
-  const connected = [];
-  try {
-    ui.say([{ title: "Tus cuentas" }, "Trabajas con la que ya tiene abierta tu agente. Si tienes otra, ponle un nombre corto y la conecto (codex:NOMBRE si es de Codex)."]);
-    for (;;) {
-      const name = await ui.ask(connected.length ? "¿Otra más? (Intro para seguir) " : "Nombre de la otra cuenta (Intro para seguir): ");
-      if (!name) break;
-      try {
-        const account = await deps.connect({ name, env, ui });
-        connected.push(account.account);
-        ui.say([{ status: "ok", text: `${account.account} está conectada`, command: `nilo account:use ${name}` }]);
-      } catch (error) { if (cancelled(error)) throw error; ui.say([{ status: "warn", text: error.message }]); }
-    }
-  } catch (error) { if (!cancelled(error)) throw error; }
-  return connected;
-}
-
 /* ---------- Actualizar ---------- */
 
-const systemUpdate = { check: checkUpdate, install: applyUpdate, around: projectsAround, upgrade: upgradeProject,
+const systemUpdate = { check: checkUpdate, install: applyUpdate, around: projectsAround, upgrade: upgradeProject, accounts: guideLoader,
   /** Cuántos agentes trabajan en un proyecto. Uno que esta versión no sabe leer no lo dice: lo juzgará su `upgrade`. */
   async workers() {
     const { liveNow } = await import("#view/project-view");
@@ -171,7 +134,7 @@ export async function guidedUpdate({ ui = null, yes = false, apply = false, proj
   const say = (blocks) => ui?.say(blocks);
   assertOwnerUpdates(env);
   // Antes de instalar: npm cambia los ficheros de esta misma instalación, y lo que se cargara después sería de la otra versión.
-  const workers = await deps.workers();
+  const [workers, offerAccounts] = await Promise.all([deps.workers(), deps.accounts()]);
   const check = await deps.check({ env });
   let version = VERSION;
   const result = { ...check, applied: false, projects: [] };
@@ -211,5 +174,6 @@ export async function guidedUpdate({ ui = null, yes = false, apply = false, proj
   const count = (status) => result.projects.filter((done) => done.status === status).length;
   if (ready.length && mode !== "none") say([{ title: "Resumen" }, { pairs: [["al día", count("updated")], ["con fallos", count("failed") || null], ["sin tocar", count("declined") + count("skipped") || null]] }]);
   else if (ready.length) say([{ next: "nilo update", text: "Cuando quieras ponerlos al día:" }]);
-  return { ...result, failed: count("failed") > 0 };
+  const connected = ui && !yes ? await offerAccounts({ ui, env }) : [];
+  return { ...result, ...(connected.length ? { connected } : {}), failed: count("failed") > 0 };
 }

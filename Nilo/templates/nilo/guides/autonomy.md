@@ -60,7 +60,8 @@ escribe comandos: Nilo se la propone, él responde, y después sólo mira el est
 
 ## Cuentas y tokens
 
-- **Conectar una cuenta es del propietario, en su terminal:** `nilo account:connect NOMBRE`. En Claude abre el inicio de
+- **Conectar una cuenta es del propietario, en su terminal:** `nilo account:connect` lo guía paso a paso, también para dar
+  un año de acceso a la que ya tiene iniciada (1.7.4); `nilo account:connect NOMBRE` va directo. En Claude abre el inicio de
   sesión que dura un año (`claude setup-token`) y un fichero para que pegue el token; Nilo comprueba que funciona, anota
   cuándo caduca y nunca lo enseña. Con `--folder`, y en Codex siempre (`--provider codex`), la cuenta tiene su propia
   carpeta e inicio de sesión. Tú no lo corres por él: dale la orden. Repetirla renueva la cuenta.

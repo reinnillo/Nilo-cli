@@ -33,7 +33,7 @@ const INSTALLATION_OPTIONAL = new Set(["help", "completion", "guide", "doctor", 
   "git:identity:guard", "upgrade:verify", "update", "autonomy:status", "wake:runs", "wake", "wake:probe-beat",
   "hub:init", "hub:join", "hub:sync", "hub:show", "hub:report",
   // Las cuentas son de la máquina (MC4, 1.7.3).
-  "account:connect", "account:use", "account:list", "account:share", "account:remove",
+  "account:connect", "account:offer", "account:use", "account:list", "account:share", "account:remove",
   // Lo corre el temporizador del sistema, sin proyecto (MC7, 1.7.3).
   "resume:run",
   // Corre como validación en el árbol aislado de un bloque, que no es una instalación (E1, 22.8.0).
@@ -430,6 +430,14 @@ export async function runCli(args) {
     const { refreshAccountLimits } = await import("#agents/account-quota");
     await refreshAccountLimits();
     printJson(await listAccounts()); return;
+  }
+  if (command === "account:connect" && options.positional === undefined && options.tokenCreated === undefined && options.provider === undefined && dialog()) {
+    const { guideAccounts } = await import("#autonomy/account-guide");
+    await guideAccounts({ ui: dialog() }); return;
+  }
+  if (command === "account:offer") {
+    const { answerAccountOffer } = await import("#autonomy/account-offer");
+    printJson(await answerAccountOffer({ later: options.later ? options.positional ?? "" : null, decline: options.decline === true })); return;
   }
   if (command === "account:connect") {
     const { connectAccount } = await import("#autonomy/accounts");

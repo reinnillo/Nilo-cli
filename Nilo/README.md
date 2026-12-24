@@ -82,8 +82,9 @@ later. For a single project there is `nilo upgrade --apply`; `init` does not rep
 
 ## If you have more than one account
 
-`nilo account:connect work` guides you through connecting each Claude account once, under any name you like (add
-`--provider codex` for Codex). Then `nilo account:use work` switches between them without signing in again, and
+`nilo account:connect` guides you, from the terminal, through connecting your other account with a sign-in that lasts a
+year, and through giving that same year to the one you are already signed in to. Nilo also asks when you install and when
+you update, and you can put it off for a week or a month. Each account is connected once, under any name you like. Then `nilo account:use work` switches between them without signing in again, and
 `nilo account:list` shows which one is the main one, which projects use it and when it expires. Nilo never displays your
 credentials.
 

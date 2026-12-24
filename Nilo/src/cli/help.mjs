@@ -31,7 +31,7 @@ const DAILY = Object.freeze({
 const SETUP = Object.freeze({
   setup: "Poner Nilo en un proyecto, paso a paso",
   init: "Lo mismo sin preguntas, para un script o un agente",
-  "account:connect": "Conectar otra de tus cuentas",
+  "account:connect": "Conectar tus cuentas, con una guía paso a paso",
   "autonomy:setup": "Dejar que Nilo trabaje solo en lo que elijas",
   doctor: "Comprobar que todo está bien, y qué hacer si no",
   update: "Actualizar Nilo y tus proyectos",
@@ -46,7 +46,7 @@ const names = (text) => Object.freeze(text.trim().split(/\s+/));
 export const COMMAND_GROUPS = Object.freeze({
   diario: Object.freeze([...Object.keys(DAILY), ...names(`help status note:search note:list note:show note:close note:reopen resume:off autonomy:on autonomy:off profile:set
     profile:create profile:delete human-gate:answer initiative:priority stream:list stream:pause stream:resume stream:assign metrics metrics:flow metrics:subagents owner:show owner:set`)]),
-  instalacion: Object.freeze([...Object.keys(SETUP), ...names(`mount scm:use scm:status validate agents:integration agents:hooks:sync agents:autonomy account:remove autonomy:install autonomy:uninstall
+  instalacion: Object.freeze([...Object.keys(SETUP), ...names(`mount scm:use scm:status validate agents:integration agents:hooks:sync agents:autonomy account:offer account:remove autonomy:install autonomy:uninstall
     autonomy:offer autonomy:takeover autonomy:inspect:on autonomy:inspect:off wake:runs hub:init hub:join hub:sync hub:show hub:report hub:part:deliver hub:contract:publish hub:contract:read initiative:share
     git:identity:show git:identity:apply git:identity:check git:hooks:install note:import note:import:list note:import:restore upgrade:verify upgrade:rollback harness:feedback harness:feedback:list harness:feedback:show
     harness:feedback:comment filesystem:doctor agents:doctor roles:doctor quality:doctor`)]),

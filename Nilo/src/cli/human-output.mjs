@@ -132,7 +132,7 @@ const FORMS = Object.freeze({
       shown.some((account) => account.limits) ? { title: "Lo que llevan gastado de su cupo" } : null,
       { table: { columns: ["cuenta", "5 horas", "semana", "leído"], rows: shown.filter((account) => account.limits).map((account) => [account.account, spent(account.limits, 300), spent(account.limits, 10_080), `${when(account.limits.at)}${LIMIT_SOURCES[account.limits.source] ? `, ${LIMIT_SOURCES[account.limits.source]}` : ""}`]) } },
       ...shown.filter((account) => account.limits_problem).map((account) => ({ status: "info", text: `${account.account}: ${account.limits ? "no se pudo volver a leer su cupo" : "no se sabe su cupo"} (${when(account.limits_problem.at)}): ${account.limits_problem.why}` })),
-      accounts.some((account) => account.credential === "token" || account.credential === "folder") ? { next: "nilo account:use NOMBRE", text: "Para cambiar de cuenta:" } : { next: "nilo account:connect NOMBRE", text: "Si tienes otra cuenta, conéctala con el nombre corto que quieras:" }];
+      accounts.some((account) => account.credential === "token" || account.credential === "folder") ? { next: "nilo account:use NOMBRE", text: "Para cambiar de cuenta:" } : { next: "nilo account:connect", text: "Si tienes otra cuenta, conéctala con el nombre corto que quieras:" }];
   },
   "account:connect": (value) => [{ status: value.checked === false ? "warn" : "ok", text: { connected: `${value.account} está conectada`, renewed: `${value.account} está renovada`, dated: `Fecha de ${value.account} anotada` }[value.status] },
     { pairs: [["caduca", value.expires_at], ["carpeta", value.folder]] }, value.note ?? null, value.next ? { next: value.next, text: "Para trabajar con ella:" } : null],

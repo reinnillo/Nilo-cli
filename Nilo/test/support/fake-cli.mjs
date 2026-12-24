@@ -54,7 +54,7 @@ if (args.includes("/usage")) {
 }
 const loggedOut = process.env.FAKE_CLI_LOGGED_OUT === "1";
 if (args[0] === "login" && args[1] === "status") { console.log(loggedOut ? "Not logged in" : "Logged in using ChatGPT"); process.exit(loggedOut ? 1 : 0); }
-if (args[0] === "auth" && args[1] === "status") { console.log(JSON.stringify({ loggedIn: !loggedOut, authMethod: "claude.ai", orgId: process.env.FAKE_CLI_ORG ?? process.env.CLAUDE_CONFIG_DIR ?? "org-default" })); process.exit(0); }
+if (args[0] === "auth" && args[1] === "status") { console.log(JSON.stringify({ loggedIn: !loggedOut, authMethod: "claude.ai", orgId: process.env.FAKE_CLI_ORG ?? process.env.CLAUDE_CONFIG_DIR ?? "org-default", ...(process.env.FAKE_CLI_EMAIL ? { email: process.env.FAKE_CLI_EMAIL } : {}) })); process.exit(0); }
 const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null);
 const resumed = args[0] === "exec" && args[1] === "resume" ? args[2] : after("--resume");
 let stdin = "";

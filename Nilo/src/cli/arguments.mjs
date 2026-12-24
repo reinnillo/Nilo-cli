@@ -24,7 +24,7 @@ export const BOOLEAN_FLAGS = Object.freeze({
  * Comandos que reciben un argumento sin flag: el tema de la guía. En el resto,
  * un argumento suelto sigue siendo un error.
  */
-const POSITIONAL_COMMANDS = new Set(["help", "guide", "memory:search", "note:search", "note:close", "note:reopen", "session:purpose", "account:connect", "account:use", "account:remove", "completion"]);
+const POSITIONAL_COMMANDS = new Set(["help", "guide", "memory:search", "note:search", "note:close", "note:reopen", "session:purpose", "account:connect", "account:offer", "account:use", "account:remove", "completion"]);
 
 /** Los argumentos antiguos se conservan para informar de su retirada. */
 const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on", "autonomy:setup", "memory:show", "note:show", "account:share"]);

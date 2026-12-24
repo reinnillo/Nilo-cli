@@ -82,8 +82,9 @@ trabajando se deja para después. Para un solo proyecto está `nilo upgrade --ap
 
 ## Si tienes más de una cuenta
 
-`nilo account:connect trabajo` te guía para conectar cada cuenta de Claude una sola vez, con el nombre que quieras
-(para Codex, añade `--provider codex`). Después, `nilo account:use trabajo` cambia de una a otra sin volver a
+`nilo account:connect` te guía, desde la terminal, para conectar tu otra cuenta con un inicio de sesión que dura un año, y
+para dar ese mismo año a la que ya tienes iniciada. Nilo también te lo pregunta al instalar y al actualizar, y puedes
+dejarlo para dentro de una semana o de un mes. Cada cuenta se conecta una sola vez, con el nombre que quieras. Después, `nilo account:use trabajo` cambia de una a otra sin volver a
 iniciar sesión, y `nilo account:list` dice cuál es la principal, qué proyectos la usan y cuándo caduca. Nilo nunca
 enseña tus credenciales.
 
