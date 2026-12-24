@@ -380,10 +380,10 @@ export async function reservedChanges(root, reservation, base = null, { excluded
   // Lo que ya estaba sin trackear al abrir el run y sigue igual no es de la entrega (R3, 20.1.0).
   const current = new Map(Object.keys(untrackedBase).map((path) => [path, scm.hashWorkingFile(path)]));
   const changed = (path) => !current.has(path) || current.get(path) !== untrackedBase[path];
-  const paths = scm.changedSince(base ?? head).filter((path) => own(path) && changed(path));
+  const paths = (await scm.changedSince(base ?? head)).filter((path) => own(path) && changed(path));
   // Borrar lo que estaba es cambiarlo, aunque git no lo vea: cuenta en la medida y no hay nada que congelar.
   const removed = [...current].filter(([path, hash]) => hash === null && own(path)).map(([path]) => path);
-  const uncommitted = base === head ? [...paths].sort() : scm.changedSince(head).filter((path) => own(path) && changed(path)).sort();
+  const uncommitted = base === head ? [...paths].sort() : (await scm.changedSince(head)).filter((path) => own(path) && changed(path)).sort();
   return { base: base ?? head, head, paths: [...new Set([...paths, ...removed])].sort(), uncommitted };
 }
 
@@ -402,10 +402,10 @@ export async function reservedChanges(root, reservation, base = null, { excluded
 export async function openingBase(root, reservation) {
   const scm = scmFor(root);
   const own = (path) => !path.startsWith(".Nilo/") && reservationCovers(reservation, path);
-  const loose = scm.untrackedPaths().filter(own).sort();
+  const loose = (await scm.untrackedPaths()).filter(own).sort();
   // Sin ningún commit (o sin repositorio) no hay nada que git conozca: abrir el ciclo no lo exige, medirlo sí.
   const head = await scm.headId();
-  const known = head ? scm.changedSince(head).filter((path) => own(path) && !loose.includes(path)).sort() : [];
+  const known = head ? (await scm.changedSince(head)).filter((path) => own(path) && !loose.includes(path)).sort() : [];
   return { untracked_base: known.length ? {} : Object.fromEntries(loose.map((path) => [path, scm.hashWorkingFile(path)])),
     open_changes: [...known, ...loose].sort() };
 }
@@ -413,6 +413,6 @@ export async function openingBase(root, reservation) {
 /** Lo que cada reserva de `reservations` (por unit) sigue teniendo sin commitear: lo que un commit dejó fuera (FE1, 1.7.4). */
 export async function leftOutside(root, reservations) {
   const scm = scmFor(root);
-  const dirty = scm.changedSince(await scm.headId()).filter((path) => !path.startsWith(".Nilo/")).sort();
+  const dirty = (await scm.changedSince(await scm.headId())).filter((path) => !path.startsWith(".Nilo/")).sort();
   return new Map([...reservations].map(([unit, reservation]) => [unit, dirty.filter((path) => reservationCovers(reservation, path))]));
 }

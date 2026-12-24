@@ -57,7 +57,7 @@ export async function validateExternalServiceContract(project, value, { checkFil
   const pathHashes = {};
   if (checkFiles) {
     const scm = scmFor(sourceRoot);
-    if (!scm.hasRevision(source.revision)) fail(`source.revision no es un commit resoluble: ${source.revision}^{commit}`);
+    if (!await scm.hasRevision(source.revision)) fail(`source.revision no es un commit resoluble: ${source.revision}^{commit}`);
     for (const path of paths) {
       const target = resolve(sourceRoot, path);
       if (!childOf(sourceRoot, target)) fail(`observed_paths sale de source.root: ${path}`);

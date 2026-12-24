@@ -45,47 +45,47 @@ for (const provider of ["git", "none"]) {
     await write(root, "a.txt", "a cambiado\n");
     await write(root, "c.txt", "c\n");
     await rm(join(root, "dir", "b.txt"));
-    assert.deepEqual(scm.changedSince(base).sort(), ["a.txt", "c.txt", "dir/b.txt"]);
+    assert.deepEqual((await scm.changedSince(base)).sort(), ["a.txt", "c.txt", "dir/b.txt"]);
     assert.deepEqual((await scm.workingTreePaths()).sort(), ["a.txt", "c.txt", "dir/b.txt"]);
     assert.ok(scm.hashWorkingFile("c.txt"));
     assert.equal(scm.hashWorkingFile("dir/b.txt"), null);
-    assert.match(scm.diffStat(base, ["c.txt"]), /c\.txt/);
-    assert.equal(scm.diffStat(base, []), "");
+    assert.match(await scm.diffStat(base, ["c.txt"]), /c\.txt/);
+    assert.equal(await scm.diffStat(base, []), "");
     assert.equal(scm.isTracked("a.txt"), true);
     assert.equal(scm.isTracked("c.txt"), false);
-    assert.equal(scm.canCommit().ok, true);
+    assert.equal((await scm.canCommit()).ok, true);
 
     const first = await scm.commitPaths(["a.txt", "c.txt"], ["feat: primero", "cuerpo"]);
     assert.equal(first.exit_code, 0);
     assert.equal(await scm.headId(), first.sha);
     // Lo que no se congeló sigue sin congelar.
     assert.deepEqual(await scm.workingTreePaths(), ["dir/b.txt"]);
-    assert.deepEqual(scm.changedPaths(base, "HEAD").map(({ status, path }) => [status[0], path]), [["M", "a.txt"], ["A", "c.txt"]]);
-    assert.deepEqual(scm.changedPaths(base, first.sha), scm.changedPaths(base, "HEAD"));
+    assert.deepEqual((await scm.changedPaths(base, "HEAD")).map(({ status, path }) => [status[0], path]), [["M", "a.txt"], ["A", "c.txt"]]);
+    assert.deepEqual(await scm.changedPaths(base, first.sha), await scm.changedPaths(base, "HEAD"));
 
-    const head = scm.candidate();
+    const head = await scm.candidate();
     assert.equal(head.commit_sha, first.sha);
-    assert.deepEqual(scm.candidate(first.sha), head);
-    assert.notEqual(scm.candidate(base).tree_sha, head.tree_sha);
-    assert.equal(scm.isAncestor(base, "HEAD"), true);
-    assert.equal(scm.isAncestor(first.sha, base), false);
-    assert.equal(scm.isAncestor("0".repeat(40), "HEAD"), false);
-    assert.equal(scm.hasRevision(first.sha), true);
-    assert.equal(scm.hasRevision("0".repeat(40)), false);
-    assert.deepEqual(scm.log(base, first.sha).map((line) => line.replace(/^\S+ /, "")), ["feat: primero"]);
+    assert.deepEqual(await scm.candidate(first.sha), head);
+    assert.notEqual((await scm.candidate(base)).tree_sha, head.tree_sha);
+    assert.equal(await scm.isAncestor(base, "HEAD"), true);
+    assert.equal(await scm.isAncestor(first.sha, base), false);
+    assert.equal(await scm.isAncestor("0".repeat(40), "HEAD"), false);
+    assert.equal(await scm.hasRevision(first.sha), true);
+    assert.equal(await scm.hasRevision("0".repeat(40)), false);
+    assert.deepEqual((await scm.log(base, first.sha)).map((line) => line.replace(/^\S+ /, "")), ["feat: primero"]);
     assert.ok(scm.contentId(first.sha, "c.txt"));
     assert.equal(scm.contentId(first.sha, "nope.txt"), null);
     assert.equal(String(scm.blobAt(first.sha, "a.txt")), "a cambiado\n");
     assert.equal(scm.blobAt(first.sha, "nope.txt"), null);
-    assert.ok(Number.isFinite(Date.parse(scm.revisionDate(first.sha))));
+    assert.ok(Number.isFinite(Date.parse(await scm.revisionDate(first.sha))));
 
     // Congelar un borrado lo saca de la cabeza.
     const second = await scm.commitPaths(["dir/b.txt"], ["chore: borrado"]);
     assert.equal(second.exit_code, 0);
     assert.deepEqual(await scm.workingTreePaths(), []);
     assert.equal(scm.isTracked("dir/b.txt"), false);
-    assert.equal(scm.isAncestor(first.sha, "HEAD"), true);
-    assert.equal(scm.log(base, "HEAD").length, 2);
+    assert.equal(await scm.isAncestor(first.sha, "HEAD"), true);
+    assert.equal((await scm.log(base, "HEAD")).length, 2);
   });
 }
 
@@ -139,11 +139,11 @@ test("none: una revisión es HEAD, un id o un prefijo único; lo demás se dice"
   // Sin base todavía: como un repositorio sin historia.
   assert.equal(await scm.headId(), null);
   assert.deepEqual(await scm.workingTreePaths(), ["a.txt"]);
-  assert.throws(() => scm.candidate(), /SCM-REVISION-UNKNOWN: HEAD no es una instantánea .*nilo scm:use none la crea/);
+  await assert.rejects(scm.candidate(), /SCM-REVISION-UNKNOWN: HEAD no es una instantánea .*nilo scm:use none la crea/);
   const base = await createBaseSnapshot(root);
-  assert.equal(scm.candidate(base.id.slice(0, 8)).commit_sha, base.id);
-  assert.throws(() => scm.candidate("abc"), /SCM-REVISION-UNKNOWN: abc/);
-  assert.throws(() => scm.changedPaths("deadbeef0", "HEAD"), /SCM-REVISION-UNKNOWN: deadbeef0/);
+  assert.equal((await scm.candidate(base.id.slice(0, 8))).commit_sha, base.id);
+  await assert.rejects(scm.candidate("abc"), /SCM-REVISION-UNKNOWN: abc/);
+  await assert.rejects(scm.changedPaths("deadbeef0", "HEAD"), /SCM-REVISION-UNKNOWN: deadbeef0/);
   // Crear la base otra vez no la cambia.
   assert.equal((await createBaseSnapshot(root)).id, base.id);
 });

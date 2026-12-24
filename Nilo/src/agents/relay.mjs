@@ -42,7 +42,7 @@ export async function workSince(root, base) {
   const units = Object.entries(snapshot.units).filter(([id, status]) => base?.units?.[id] !== status)
     .map(([id, status]) => ({ id, from: base?.units?.[id] ?? null, to: status }));
   const moved = base?.head && snapshot.head && base.head !== snapshot.head;
-  const commits = moved ? scmFor(root).log(base.head, snapshot.head).slice(0, 30) : [];
+  const commits = moved ? (await scmFor(root).log(base.head, snapshot.head)).slice(0, 30) : [];
   return { units, commits, snapshot };
 }
 

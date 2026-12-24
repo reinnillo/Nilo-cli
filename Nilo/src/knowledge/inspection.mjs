@@ -132,7 +132,7 @@ function checkFinding(check, result, inspectionId) {
 /** Lo versionado que lleva material sensible: el fichero y su primera línea, nunca su valor. */
 async function sensitiveTracked(root) {
   let tracked = [];
-  try { tracked = scmFor(root).trackedPaths(); } catch { return { scanned: 0, found: [] }; }
+  try { tracked = await scmFor(root).trackedPaths(); } catch { return { scanned: 0, found: [] }; }
   const found = [];
   let scanned = 0;
   for (const path of tracked) {

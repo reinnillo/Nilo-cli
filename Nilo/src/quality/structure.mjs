@@ -93,8 +93,8 @@ export async function structureCheck(root, { base = "HEAD", scm = scmFor(root) }
   const config = (await exists(configPath)) ? await readJson(configPath) : null;
   const settings = structureSettings(config);
   const enforceExisting = config?.adoption?.enforce_existing_debt === true;
-  const revision = scm.available() && scm.hasRevision(base) ? base : null;
-  const files = versionedFiles(root, { scm, tree: () => projectTree(root).files }).filter((path) => !path.startsWith(".Nilo/") && !excludedFromStructure(path, settings));
+  const revision = scm.available() && await scm.hasRevision(base) ? base : null;
+  const files = (await versionedFiles(root, { scm, tree: () => projectTree(root).files })).filter((path) => !path.startsWith(".Nilo/") && !excludedFromStructure(path, settings));
   const weights = fileWeight(root, files, { scm, filtered: true });
   const violations = [];
   let existing = 0;

@@ -59,11 +59,11 @@ for (const provider of ["git", "none"]) {
     await write(root, "servicios/billing/app.py", "billing cambiado\n");
     await write(root, "auth/nuevo.go", "nuevo\n");
     assert.deepEqual((await scm.workingTreePaths()).sort(), ["README.md", "auth/nuevo.go", "servicios/billing/app.py"]);
-    assert.deepEqual(scm.changedSince(base).sort(), ["README.md", "auth/nuevo.go", "servicios/billing/app.py"]);
+    assert.deepEqual((await scm.changedSince(base)).sort(), ["README.md", "auth/nuevo.go", "servicios/billing/app.py"]);
     assert.equal(scm.isTracked("servicios/billing/app.py"), true);
     assert.equal(scm.isTracked("auth/nuevo.go"), false);
     assert.ok(scm.hashWorkingFile("auth/nuevo.go"));
-    assert.match(scm.diffStat(base, ["auth/nuevo.go"]), /^auth\/:\n.*nuevo\.go/);
+    assert.match(await scm.diffStat(base, ["auth/nuevo.go"]), /^auth\/:\n.*nuevo\.go/);
 
     // Congelar dos repos anidados: un commit en cada uno, y la raíz no recibe nada.
     const frozen = await scm.commitPaths(["servicios/billing/app.py", "auth/nuevo.go"], ["feat: dos repos"]);
@@ -74,19 +74,19 @@ for (const provider of ["git", "none"]) {
     assert.equal(run(join(root, "servicios", "billing"), ["log", "-1", "--format=%s"]), "feat: dos repos");
     assert.deepEqual(await scm.workingTreePaths(), ["README.md"]);
 
-    const head = scm.candidate();
+    const head = await scm.candidate();
     assert.equal(head.commit_sha, await scm.headId());
-    assert.deepEqual(scm.candidate(head.commit_sha), head);
-    assert.equal(scm.isAncestor(base, "HEAD"), true);
-    assert.equal(scm.isAncestor(head.commit_sha, base), false);
-    assert.equal(scm.hasRevision(head.commit_sha), true);
+    assert.deepEqual(await scm.candidate(head.commit_sha), head);
+    assert.equal(await scm.isAncestor(base, "HEAD"), true);
+    assert.equal(await scm.isAncestor(head.commit_sha, base), false);
+    assert.equal(await scm.hasRevision(head.commit_sha), true);
     assert.equal(String(scm.blobAt(head.commit_sha, "auth/nuevo.go")), "nuevo\n");
     assert.equal(String(scm.blobAt(base, "servicios/billing/app.py")), "billing\n");
     assert.equal(scm.blobAt(base, "auth/nuevo.go"), null);
-    assert.deepEqual(scm.log(base, "HEAD").map((line) => line.replace(/ \S+ /, " ")).sort(), ["auth: feat: dos repos", "servicios/billing: feat: dos repos"]);
+    assert.deepEqual((await scm.log(base, "HEAD")).map((line) => line.replace(/ \S+ /, " ")).sort(), ["auth: feat: dos repos", "servicios/billing: feat: dos repos"]);
     assert.match(scm.restoreHint("auth/main.go", base), /^en auth: git checkout \S+ -- main\.go$/);
     // Una revisión suelta, de cuando la raíz era el único repo medido, es la de la raíz.
-    if (provider === "git") assert.equal(scm.isAncestor(run(root, ["rev-parse", "HEAD"]), "HEAD"), true);
+    if (provider === "git") assert.equal(await scm.isAncestor(run(root, ["rev-parse", "HEAD"]), "HEAD"), true);
   });
 }
 
@@ -135,7 +135,7 @@ test("none: una carpeta que pasa a repo después de la base no es de la raíz al
   assert.equal(String(snapshotBlob(root, head, "README.md")), "raíz\n");
   assert.equal(scm.isTracked("svc/lib/b.js"), true, "lo responde su repo");
   assert.deepEqual(await scm.workingTreePaths(), []);
-  assert.equal(scm.candidate().commit_sha.includes(base.id), true, "leer no reescribe la cabeza");
+  assert.equal((await scm.candidate()).commit_sha.includes(base.id), true, "leer no reescribe la cabeza");
 });
 
 test("none: congelar una ruta de la raíz no arrastra a la cabeza nueva lo que hoy es de un repo anidado", async (t) => {
@@ -156,7 +156,7 @@ test("none: una raíz sin repos anidados lee su cabeza entera y conserva sus ids
   await write(root, "svc/a.js", "a\n");
   const base = await createBaseSnapshot(root);
   const scm = scmFor(root);
-  assert.deepEqual(scm.candidate(), { commit_sha: base.id, tree_sha: base.tree });
+  assert.deepEqual(await scm.candidate(), { commit_sha: base.id, tree_sha: base.tree });
   assert.equal(scm.contentId("HEAD", "svc/a.js"), base.files["svc/a.js"]);
   assert.equal(scm.isTracked("svc/a.js"), true);
 });

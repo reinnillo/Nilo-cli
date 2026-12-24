@@ -60,8 +60,8 @@ export function fileWeight(root, paths, { scm = scmFor(root), filtered = false }
  * ignorar (dos llamadas, no una por archivo); sin git, el árbol del proyecto
  * menos lo que la instantánea no guarda.
  */
-export function versionedFiles(root, { scm = scmFor(root), tree = () => [] } = {}) {
-  if (scm.name === "git") return scm.available() ? [...new Set([...scm.trackedPaths(), ...scm.untrackedPaths()])].sort() : tree();
+export async function versionedFiles(root, { scm = scmFor(root), tree = () => [] } = {}) {
+  if (scm.name === "git") return scm.available() ? [...new Set([...await scm.trackedPaths(), ...await scm.untrackedPaths()])].sort() : tree();
   return tree().filter((path) => !scm.isIgnored(path));
 }
 
@@ -72,7 +72,7 @@ export function versionedFiles(root, { scm = scmFor(root), tree = () => [] } = {
  * (una base sin git que sólo guarda hashes) da `lines_before: null`: no se
  * inventa. Los binarios quedan con `null` en el lado que lo es.
  */
-export function deliveryWeight(root, base, paths, { scm = scmFor(root) } = {}) {
+export async function deliveryWeight(root, base, paths, { scm = scmFor(root) } = {}) {
   const files = [...new Set(paths)].sort().map((path) => {
     const existed = Boolean(base) && scm.contentId(base, path) !== null;
     const before = existed ? countLines(scm.blobAt(base, path)) : null;
@@ -80,7 +80,7 @@ export function deliveryWeight(root, base, paths, { scm = scmFor(root) } = {}) {
     const after = present ? workingLines(root, path) : null;
     return { path, status: !existed ? "created" : present ? "changed" : "deleted", lines_before: before, lines_after: after };
   });
-  return { stat: scm.diffStat(base, paths), files };
+  return { stat: await scm.diffStat(base, paths), files };
 }
 
 /** Los runs de código guardados, el vigente de cada unit y los archivados: donde quedan los commits por unit. */

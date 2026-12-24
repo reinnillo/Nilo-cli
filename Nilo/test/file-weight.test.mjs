@@ -49,7 +49,7 @@ test("deliveryWeight da el estado y las líneas antes y después de cada ruta: n
   await rm(join(root, "src", "se-va.js"));
   git("mv", "src/viejo.js", "src/nuevo-nombre.js");
   await writeFile(join(root, "src", "nace.js"), lines(3));
-  const { stat, files } = deliveryWeight(root, base, ["src/crece.js", "src/se-va.js", "src/viejo.js", "src/nuevo-nombre.js", "src/nace.js"]);
+  const { stat, files } = await deliveryWeight(root, base, ["src/crece.js", "src/se-va.js", "src/viejo.js", "src/nuevo-nombre.js", "src/nace.js"]);
   assert.match(stat, /crece\.js/);
   assert.deepEqual(files, [
     { path: "src/crece.js", status: "changed", lines_before: 10, lines_after: 40 },
@@ -72,7 +72,7 @@ test("deliveryWeight mide en el repo anidado que contiene la ruta", async (t) =>
   const { scmFor } = await import("#core/scm");
   const base = await scmFor(root).headId();
   await writeFile(join(nested, "src", "App.jsx"), lines(26));
-  assert.deepEqual(deliveryWeight(root, base, ["web/src/App.jsx"]).files,
+  assert.deepEqual((await deliveryWeight(root, base, ["web/src/App.jsx"])).files,
     [{ path: "web/src/App.jsx", status: "changed", lines_before: 20, lines_after: 26 }]);
 });
 

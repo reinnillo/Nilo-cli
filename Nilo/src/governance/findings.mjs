@@ -127,7 +127,7 @@ export async function createFinding({
       paths: normalizedPaths,
       evidence: evidenceEntries,
       target_work_item_id: targetId,
-      candidate: scmFor(root).candidate(),
+      candidate: await scmFor(root).candidate(),
       candidate_effect: classification === "DIRECT-CANDIDATE" ? "local" : "none",
       actor_role: actorRole,
       ...(note ? { note } : {}),
@@ -180,8 +180,8 @@ function sameCandidate(left, right) {
  * Losing reachability (a rebase or a squash that rewrote the commit) is still a
  * hard error, because the recorded proof no longer exists.
  */
-function candidateStillReachable(root, resolutionCandidate, head) {
-  if (sameCandidate(resolutionCandidate, scmFor(root).candidate(head))) return true;
+async function candidateStillReachable(root, resolutionCandidate, head) {
+  if (sameCandidate(resolutionCandidate, await scmFor(root).candidate(head))) return true;
   return scmFor(root).isAncestor(resolutionCandidate?.commit_sha, head);
 }
 
@@ -287,7 +287,7 @@ export async function resolveFinding({ project = ".", id, findingId, claimId, ow
     }
     if (!await isClaimLive(root, claim)) throw new Error("El claim del auditor expiró");
     const { findingPath, finding } = await openDirectFinding(root, harness, id, findingId);
-    const currentCandidate = scmFor(root).candidate(head);
+    const currentCandidate = await scmFor(root).candidate(head);
     if (sameCandidate(currentCandidate, finding.body.candidate) || currentCandidate.tree_sha === finding.body.candidate?.tree_sha) {
       throw new Error("La resolución requiere un candidato nuevo con árbol distinto al finding");
     }
@@ -313,7 +313,7 @@ export async function resolveVerifiedFinding({ project = ".", id, findingId, aud
   const harness = harnessPaths(root);
   return withLock(harness.locks, "control", async () => {
     const { findingPath, finding } = await openDirectFinding(root, harness, id, findingId);
-    return writeResolution(root, findingPath, finding, { candidate: scmFor(root).candidate(), resolved_at: new Date().toISOString(), resolved_by: auditor,
+    return writeResolution(root, findingPath, finding, { candidate: await scmFor(root).candidate(), resolved_at: new Date().toISOString(), resolved_by: auditor,
       evidence: [], block_audit: { block, observed, evidence } });
   });
 }
@@ -497,7 +497,7 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
         if (!allowOpenDirect) errors.push(`${body.finding_id}: DIRECT-CANDIDATE permanece OPEN`);
       } else if (lifecycle.status === "RESOLVED") {
         const resolution = lifecycle.resolution;
-        if (!candidateStillReachable(root, resolution.candidate, head)) {
+        if (!await candidateStillReachable(root, resolution.candidate, head)) {
           errors.push(`${body.finding_id}: el candidato de resolución ya no es alcanzable desde ${head}`);
         }
         if (typeof resolution.resolved_by !== "string" || !resolution.resolved_by

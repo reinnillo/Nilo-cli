@@ -38,7 +38,7 @@ export async function inheritedCandidate(root, runs) {
   for (const run of runs) {
     if (run.state === "COMPLETED" && run.transitions?.at(-1)?.event === "audit-pass") break;
     const base = candidateBase(run);
-    if (!base || !scmFor(root).isAncestor(base, "HEAD")) break;
+    if (!base || !await scmFor(root).isAncestor(base, "HEAD")) break;
     chain.push({ run, base });
   }
   if (!chain.length) return null;

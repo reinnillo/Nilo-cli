@@ -39,7 +39,7 @@ export async function inspectionScope(root) {
   // Lo commiteado entre la línea base y HEAD: lo que el árbol tiene sin commitear (ficheros locales, trabajo a medias
   // del propietario) no es lo que se revisó ni lo que se entrega, y repetiría la pasada cada día.
   if (baseline && head && head !== baseline.head) {
-    try { paths = scmFor(root).changedPaths(baseline.head, head).map((change) => change.path); } catch { paths = []; }
+    try { paths = (await scmFor(root).changedPaths(baseline.head, head)).map((change) => change.path); } catch { paths = []; }
   }
   paths = [...new Set(paths.filter((path) => !NOT_CONTENT.test(path)))].sort();
   const checks = (await readInspections(root)).filter((run) => run.layer === "checks" && run.finished_at).at(-1) ?? null;

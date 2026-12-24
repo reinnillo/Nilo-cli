@@ -60,16 +60,16 @@ test("G1: las rutas con tildes, eñes, espacios y comillas llegan enteras a cada
   const scm = scmFor(root);
   const dirty = sorted([...TRACKED, RENAMED.to, CREATED, NESTED]);
   assert.deepEqual(sorted((await scm.workingTreePaths()).filter((path) => !path.startsWith(".Nilo/"))), dirty, "lo sucio, con la ruta nueva del renombrado");
-  assert.deepEqual(sorted(scm.changedSince("HEAD").filter((path) => !path.startsWith(".Nilo/") && !path.startsWith("repo-ñ/"))),
+  assert.deepEqual(sorted((await scm.changedSince("HEAD")).filter((path) => !path.startsWith(".Nilo/") && !path.startsWith("repo-ñ/"))),
     sorted([...TRACKED, RENAMED.from, RENAMED.to, CREATED]), "frente a HEAD, sin renombrados: lo que se fue y lo que llegó");
-  assert.deepEqual(scm.untrackedPaths().filter((path) => !path.startsWith(".Nilo/")), [CREATED], "un repo anidado no es un fichero nuevo de la raíz");
-  for (const path of TRACKED) assert.ok(scm.trackedPaths().includes(path), `${path} está versionada`);
+  assert.deepEqual((await scm.untrackedPaths()).filter((path) => !path.startsWith(".Nilo/")), [CREATED], "un repo anidado no es un fichero nuevo de la raíz");
+  for (const path of TRACKED) assert.ok((await scm.trackedPaths()).includes(path), `${path} está versionada`);
   // Lo sin dueño se mide al pedirlo (RD2, 1.6.0): next --detail unowned o el cierre del turno.
   const payload = await nextAction({ project: root, liveUnowned: true });
   assert.equal(payload.unowned?.total, dirty.length, "lo sin dueño cuenta cada ruta una vez");
   for (const path of payload.unowned.paths) assert.ok(dirty.includes(path), `${JSON.stringify(path)} es una ruta del árbol`);
   git(root, "add", "-A"); git(root, "commit", "-q", "-m", "cambios");
-  const changes = scm.changedPaths(base, "HEAD");
+  const changes = await scm.changedPaths(base, "HEAD");
   assert.deepEqual(sorted(changes.map((change) => change.path).filter((path) => !path.startsWith(".Nilo/"))), sorted([...TRACKED, RENAMED.to, CREATED]));
   assert.match(changes.find((change) => change.path === RENAMED.to).status, /^R/, "el renombrado se ve como tal, con su ruta nueva");
 });

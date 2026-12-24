@@ -852,7 +852,7 @@ test("sin git, con el bloque en PASS Nilo congela una instantánea por unit con 
   await writeFile(join(root, "NOTAS.md"), "apuntes del propietario\n", "utf8");
   const auditado = await auditarBloque(root, units);
   assert.equal(auditado.verdict, "PASS", JSON.stringify(auditado.findings));
-  const linaje = scm.log(base, "HEAD").reverse();
+  const linaje = (await scm.log(base, "HEAD")).reverse();
   assert.equal(linaje.length, units.length, "una instantánea por unit");
   for (const [index, unit] of units.entries()) {
     const { item } = await getWorkItem(root, unit);
@@ -860,12 +860,12 @@ test("sin git, con el bloque en PASS Nilo congela una instantánea por unit con 
     assert.deepEqual(paths, [RUTAS[index]]);
     assert.ok(linaje[index].startsWith(sha.slice(0, 12)), `${unit}: su instantánea, en el orden del bloque`);
     assert.ok(linaje[index].endsWith(`feat: ${item.goal}`));
-    assert.deepEqual(scm.changedPaths(index ? auditado.commits[units[index - 1]].sha : base, sha).map((change) => change.path), [RUTAS[index]]);
+    assert.deepEqual((await scm.changedPaths(index ? auditado.commits[units[index - 1]].sha : base, sha)).map((change) => change.path), [RUTAS[index]]);
     assert.deepEqual((await readCodeRun(root, unit)).rounds[0].audit.unit_commit, { sha, paths: [RUTAS[index]] });
     assert.equal(item.status, "DONE", `${unit} se cierra con el PASS del bloque`);
   }
   assert.deepEqual(await scm.workingTreePaths(), ["NOTAS.md"], "lo ajeno sigue sin congelar");
-  assert.deepEqual(scm.changedPaths(base, await scm.headId()).map((change) => change.path).sort(), RUTAS, "las instantáneas se miden entre sí, como los commits");
+  assert.deepEqual((await scm.changedPaths(base, await scm.headId())).map((change) => change.path).sort(), RUTAS, "las instantáneas se miden entre sí, como los commits");
 });
 
 test("sin git, un DIRECT-CANDIDATE se ancla a la instantánea, el PASS del bloque lo resuelve y su evidencia se verifica", async (t) => {
@@ -881,7 +881,7 @@ test("sin git, un DIRECT-CANDIDATE se ancla a la instantánea, el PASS del bloqu
   const resuelto = await estadoDe(root, b);
   assert.equal(resuelto.status, "RESOLVED");
   assert.equal(resuelto.resolution.candidate.commit_sha, await scmFor(root).headId());
-  assert.equal(scmFor(root).isAncestor(aprobado.commits[b].sha, "HEAD"), true);
+  assert.equal(await scmFor(root).isAncestor(aprobado.commits[b].sha, "HEAD"), true);
   assert.equal((await getWorkItem(root, b)).item.status, "DONE");
   const verificado = await verifyFindings(root, b);
   assert.equal(verificado.ok, true, verificado.errors.join("\n"));

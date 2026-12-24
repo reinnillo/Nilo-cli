@@ -1014,7 +1014,7 @@ async function measureDelivery(root, document, scope, inputPaths = []) {
   const changes = await reservedChanges(root, reservation, candidateBase(document), { excluded, untrackedBase: candidateUntrackedBase(document) });
   // Todo commiteado: la entrega es un rango y su identidad, la del commit.
   const committed = changes.paths.length > 0 && !changes.uncommitted.length && changes.head !== changes.base;
-  const measured = deliveryWeight(root, changes.base, changes.paths);
+  const measured = await deliveryWeight(root, changes.base, changes.paths);
   const diff = {
     mode: committed ? "commit-range" : "working-tree",
     base: changes.base,
@@ -1148,10 +1148,10 @@ async function developerCandidate(root, diff) {
   // El candidato se mide contra lo que congeló la CLI (I2, 21.1.0), no contra una cabeza movida por fuera.
   await scm.verify();
   if (diff.mode === "commit-range") {
-    return { mode: "git", ...scm.candidate(diff.head) };
+    return { mode: "git", ...await scm.candidate(diff.head) };
   }
   const files = await contentFingerprint(root, diff.changed_paths);
-  const base = scm.candidate();
+  const base = await scm.candidate();
   const body = { base, files };
   return { mode: "working-tree", base, files, tree_sha256: sha256(body) };
 }
@@ -1402,7 +1402,7 @@ async function registeredFollowUps(root, unitId) {
  */
 async function openDirectCandidate(root, unitId) {
   const findings = await listFindings(root, unitId).catch(() => []);
-  const head = scmFor(root).candidate();
+  const head = await scmFor(root).candidate();
   return findings.some((entry) => entry.finding?.body?.classification === "DIRECT-CANDIDATE"
     && entry.finding.lifecycle?.status === "OPEN"
     && entry.finding.body.candidate?.commit_sha === head.commit_sha);

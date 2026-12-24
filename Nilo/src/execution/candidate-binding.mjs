@@ -45,7 +45,7 @@ export async function workingTreeEntries(root, scopePaths = null) {
  * deja de valer, y eso no se negocia.
  */
 export async function gitBinding(root, { scopePaths = null } = {}) {
-  const current = scmFor(root).candidate();
+  const current = await scmFor(root).candidate();
   return { ...current, working_tree_sha256: sha256(await workingTreeEntries(root, scopePaths)),
     working_tree_scope: scopePaths ? [...scopePaths].sort() : null };
 }
@@ -64,7 +64,7 @@ export async function bindingMatches(root, recorded) {
 
 /** Qué se movió entre lo aprobado y lo que hay ahora, para que el rechazo sirva. */
 export async function bindingDrift(root, recorded) {
-  const current = scmFor(root).candidate();
+  const current = await scmFor(root).candidate();
   if (current.commit_sha !== recorded?.commit_sha || current.tree_sha !== recorded?.tree_sha) {
     return `el candidato pasó de ${recorded?.commit_sha} a ${current.commit_sha}`;
   }

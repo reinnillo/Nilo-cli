@@ -90,7 +90,7 @@ test("none: una instantánea editada sin recomputar su id se rechaza al leerla, 
   edited.files["lib.js"] = sha256("otra cosa\n");
   await writeFile(path, `${JSON.stringify(edited, null, 2)}\n`);
   assert.throws(() => resolveSnapshot(root, "HEAD"), /SCM-STORE-OUT-OF-BAND: \.Nilo\/scm\/snapshots\/[0-9a-f]{64}\.json no es la instantánea que nombra/);
-  assert.throws(() => scmFor(root).candidate(), OUT_OF_BAND);
+  await assert.rejects(scmFor(root).candidate(), OUT_OF_BAND);
   await assertRejected(root, "instantánea editada");
 });
 

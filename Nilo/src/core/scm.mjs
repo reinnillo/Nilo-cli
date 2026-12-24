@@ -15,6 +15,7 @@ import { assertSnapshotStore, commitSnapshot, excludedFromSnapshot, headId, mani
  */
 
 const repositories = new Set();
+const AsyncFunction = (async () => {}).constructor;
 
 /**
  * La configuración dice git: medir sin repositorio no es «no cambió nada». Fuera
@@ -41,7 +42,10 @@ function untrackedPaths(root) {
  */
 function gitProvider(root, { known = false } = {}) {
   if (known) { repositories.add(root); knownRepositoryRoot(root); }
-  const strict = (operation) => (...args) => { requireRepository(root); return operation(...args); };
+  // Lo que mide varios repos es una promesa (R1, 1.8.0): sin repositorio se rechaza al esperarla, como cualquier otro fallo suyo.
+  const strict = (operation) => (operation instanceof AsyncFunction
+    ? async (...args) => { requireRepository(root); return operation(...args); }
+    : (...args) => { requireRepository(root); return operation(...args); });
   return strictOperations(strict, {
     name: "git",
     root,
@@ -59,15 +63,15 @@ function gitProvider(root, { known = false } = {}) {
     unborn: () => git(root, ["rev-parse", "--is-inside-work-tree"], { optional: true }) === "true"
       && !git(root, ["rev-parse", "--verify", "--quiet", "HEAD"], { optional: true }),
     /** `{ commit_sha, tree_sha }` de una revisión; falla si no existe. */
-    candidate: (revision = "HEAD") => candidate(root, revision),
+    candidate: async (revision = "HEAD") => candidate(root, revision),
     /** `[{ status, path }]` entre dos revisiones. */
-    changedPaths: (base, head = "HEAD") => changedPaths(root, base, head),
+    changedPaths: async (base, head = "HEAD") => changedPaths(root, base, head),
     /**
      * Lo que el árbol de trabajo tiene distinto de `revision`, fichero a fichero:
      * lo trackeado que difiere (también lo borrado) y lo nuevo sin trackear. Sin
      * revisión (un repositorio sin historia) todo lo que hay es nuevo.
      */
-    changedSince: (revision) => {
+    changedSince: async (revision) => {
       const tracked = revision ? gitPaths(root, ["diff", "--name-only", "--no-renames", revision], { optional: true }) : [];
       return [...new Set([...tracked, ...untrackedPaths(root)])];
     },
@@ -76,9 +80,9 @@ function gitProvider(root, { known = false } = {}) {
      * `changedSince` lo da siempre por nuevo: quien mide una entrega lo compara
      * con lo que había al empezar (R3, 20.1.0).
      */
-    untrackedPaths: () => untrackedPaths(root),
+    untrackedPaths: async () => untrackedPaths(root),
     /** Lo versionado (I1, 21.7.0): lo que el detector de material sensible revisa. Sin repositorio, nada. */
-    trackedPaths: () => gitPaths(root, ["ls-files"], { optional: true }),
+    trackedPaths: async () => gitPaths(root, ["ls-files"], { optional: true }),
     /**
      * Monta `revision` en `directory`, fuera del árbol de trabajo (S1, 20.1.0): un
      * worktree sin rama, que comparte objetos con el repositorio y no lo toca.
@@ -91,10 +95,10 @@ function gitProvider(root, { known = false } = {}) {
       git(root, ["worktree", "prune"], { optional: true });
     },
     /** Lo instalado que la revisión no guarda: lo que git ignora (dependencias, builds, `.env`), un directorio entero en una línea. */
-    environmentPaths: () => gitPaths(root, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"], { optional: true })
+    environmentPaths: async () => gitPaths(root, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"], { optional: true })
       .map((path) => path.replace(/\/+$/, "")),
     /** El `--stat` de `paths` frente a `base`: lo trackeado y lo nuevo sin trackear. */
-    diffStat: (base, paths) => {
+    diffStat: async (base, paths) => {
       if (!paths.length) return "";
       const tracked = git(root, ["diff", "--stat", ...(base ? [base] : []), "--", ...paths], { optional: true }) ?? "";
       const created = gitPaths(root, ["ls-files", "--others", "--exclude-standard", "--", ...paths], { optional: true })
@@ -104,20 +108,20 @@ function gitProvider(root, { known = false } = {}) {
     /** Lo sucio del árbol, fichero a fichero (una promesa: varios repos se leen a la vez). */
     workingTreePaths: async () => workingTreePaths(root),
     hashWorkingFile: (path) => hashWorkingFile(root, path),
-    isAncestor: (ancestor, descendant) => isAncestor(root, ancestor, descendant),
+    isAncestor: async (ancestor, descendant) => isAncestor(root, ancestor, descendant),
     blobAt: (revision, path) => blobAt(root, revision, path),
     /** Identidad del contenido de `path` en `revision`, o null si no está. */
     contentId: (revision, path) => git(root, ["rev-parse", `${revision}:${path}`], { optional: true }),
     /** Fecha de una revisión: determinista para la misma revisión. */
-    revisionDate: (revision) => git(root, ["show", "-s", "--format=%cI", revision]),
+    revisionDate: async (revision) => git(root, ["show", "-s", "--format=%cI", revision]),
     /** ¿Existe esa revisión? Falla, como las demás, si la raíz no es la de su repositorio. */
-    hasRevision: (ref) => git(root, ["cat-file", "-e", `${ref}^{commit}`], { optional: true }) !== null,
+    hasRevision: async (ref) => git(root, ["cat-file", "-e", `${ref}^{commit}`], { optional: true }) !== null,
     /** Las revisiones de `from` (excluida) a `to`, una línea cada una. */
-    log: (from, to) => (git(root, ["log", "--oneline", "--no-decorate", `${from}..${to}`], { optional: true }) ?? "").split("\n").filter(Boolean),
+    log: async (from, to) => (git(root, ["log", "--oneline", "--no-decorate", `${from}..${to}`], { optional: true }) ?? "").split("\n").filter(Boolean),
     isIgnored: (path) => git(root, ["check-ignore", "-q", "--", path], { optional: true }) !== null,
     isTracked: (path) => git(root, ["ls-files", "--error-unmatch", "--", path], { optional: true }) !== null,
     /** ¿Se puede congelar algo? Sin identidad de git no hay commit posible. */
-    canCommit: () => {
+    canCommit: async () => {
       const identity = gitResult(root, ["var", "GIT_COMMITTER_IDENT"]);
       return identity.exit_code === 0 ? { ok: true } : { ok: false, detail: identity.stderr.trim().split("\n")[0] };
     },
@@ -180,7 +184,7 @@ function noneProvider(root) {
   // Lo guardado se lee con el límite de ahora (#93): sólo `snapshotFiles` y `snapshotDigest` miran `files`.
   const filesAt = (revision) => (revision ? snapshotFiles(root, snapshot(revision)) : {});
   // `persist`: guardar la caché de fechas de esta medida (RD2, 1.6.0); leer, sin más, no escribe.
-  const changedSince = (revision, { persist = false } = {}) => manifestChanges(filesAt(revision), workingManifest(root, { persist })).map((change) => change.path);
+  const changedSince = async (revision, { persist = false } = {}) => manifestChanges(filesAt(revision), workingManifest(root, { persist })).map((change) => change.path);
   return {
     name: "none",
     root,
@@ -190,15 +194,15 @@ function noneProvider(root) {
     headId: async () => headId(root),
     /** Sin instantánea base no hay «repo sin historia»: montar o medir falla diciendo cómo crearla. */
     unborn: () => false,
-    candidate: (revision = "HEAD") => {
+    candidate: async (revision = "HEAD") => {
       const found = snapshot(revision);
       return { commit_sha: found.id, tree_sha: found.tree };
     },
-    changedPaths: (base, head = "HEAD") => manifestChanges(filesAt(base), filesAt(head)),
+    changedPaths: async (base, head = "HEAD") => manifestChanges(filesAt(base), filesAt(head)),
     changedSince,
     // La instantánea guarda todo el árbol: nada queda fuera de su base.
-    untrackedPaths: () => [],
-    trackedPaths: () => [],
+    untrackedPaths: async () => [],
+    trackedPaths: async () => [],
     /**
      * Escribe en `directory` lo que la instantánea guarda (S1, 20.1.0). La base de
      * un proyecto guarda hashes, no contenido: un fichero cambiado desde entonces
@@ -222,8 +226,8 @@ function noneProvider(root) {
     },
     dematerialize: (directory) => rmSync(directory, { recursive: true, force: true }),
     /** Lo instalado que la instantánea no mide: dependencias, builds, cachés y credenciales. */
-    environmentPaths: () => snapshotEnvironment(root),
-    diffStat: (base, paths) => {
+    environmentPaths: async () => snapshotEnvironment(root),
+    diffStat: async (base, paths) => {
       const before = filesAt(base);
       return paths.map((path) => {
         const now = workingHash(root, path);
@@ -232,16 +236,16 @@ function noneProvider(root) {
     },
     workingTreePaths: async ({ persist = false } = {}) => changedSince(headId(root), { persist }),
     hashWorkingFile: (path) => workingHash(root, path),
-    isAncestor: (ancestor, descendant) => {
+    isAncestor: async (ancestor, descendant) => {
       const older = resolveSnapshot(root, ancestor);
       const newer = resolveSnapshot(root, descendant);
       return Boolean(older && newer) && snapshotLineage(root, newer).lineage.some((entry) => entry.id === older.id);
     },
     blobAt: (revision, path) => snapshotBlob(root, resolveSnapshot(root, revision), path),
     contentId: (revision, path) => snapshotDigest(root, resolveSnapshot(root, revision), path),
-    revisionDate: (revision) => snapshot(revision).created_at,
-    hasRevision: (ref) => resolveSnapshot(root, ref) !== null,
-    log: (from, to) => {
+    revisionDate: async (revision) => snapshot(revision).created_at,
+    hasRevision: async (ref) => resolveSnapshot(root, ref) !== null,
+    log: async (from, to) => {
       const older = resolveSnapshot(root, from);
       const newer = resolveSnapshot(root, to);
       if (!newer) return [];
@@ -250,7 +254,7 @@ function noneProvider(root) {
     },
     isIgnored: (path) => excludedFromSnapshot(root, path),
     isTracked: (path) => Boolean(snapshotDigest(root, resolveSnapshot(root, "HEAD"), path)),
-    canCommit: () => ({ ok: true }),
+    canCommit: async () => ({ ok: true }),
     commitPaths: async (paths, messages) => {
       const frozen = await commitSnapshot(root, paths, messages.join("\n\n"));
       return { exit_code: 0, stdout: "", stderr: "", sha: frozen.id, command: "nilo scm:commit" };
@@ -390,6 +394,14 @@ function workspaceProvider(root, repositories) {
     const id = revisionOf(revision, repository);
     return single || id ? operation(repository.provider, id, local) : fallback;
   });
+  /** `operation` en cada repo, uno detrás de otro y en su orden. */
+  const each = async (operation, among = repositories) => {
+    const results = [];
+    for (const repository of among) results.push(await operation(repository));
+    return results;
+  };
+  /** Las rutas que lista `operation` en cada repo, relativas a la instalación y sólo las que son suyas. */
+  const listedByEach = async (operation) => (await each(operation)).flatMap((paths, index) => listed(repositories[index], paths));
   /** `paths` por repo, en el orden de los repos y con rutas relativas a cada uno. */
   const grouped = (paths) => repositories
     .map((repository) => [repository, paths.filter((path) => repositoryOf(path) === repository).map((path) => inner(repository, path))])
@@ -405,24 +417,24 @@ function workspaceProvider(root, repositories) {
     verify: async () => { for (const { provider } of repositories) await provider.verify(); },
     /** Las cabezas de cada repo, leídas a la vez con tope (N3, 1.0.24), en el orden de los repos. */
     headId: async () => compose(await mapLimited(repositories, ({ provider }) => provider.headId())),
-    candidate: (revision = "HEAD") => {
+    candidate: async (revision = "HEAD") => {
       if (single) return own.provider.candidate(revision);
-      const parts = repositories.map((repository) => {
+      const parts = await each((repository) => {
         const id = presentRevisionOf(revision, repository);
         return id ? repository.provider.candidate(id) : null;
       });
       return { commit_sha: compose(parts.map((part) => part?.commit_sha)), tree_sha: compose(parts.map((part) => part?.tree_sha)) };
     },
-    changedPaths: (base, head = "HEAD") => repositories.flatMap((repository) => {
+    changedPaths: async (base, head = "HEAD") => (await each(async (repository) => {
       const from = revisionOf(base, repository);
       const to = revisionOf(head, repository);
       if (!single && (!from || !to)) return [];
-      return repository.provider.changedPaths(from, to).map(({ status, path }) => ({ status, path: outer(repository, path) }))
+      return (await repository.provider.changedPaths(from, to)).map(({ status, path }) => ({ status, path: outer(repository, path) }))
         .filter(({ path }) => owns(repository, path));
-    }),
-    changedSince: (revision) => repositories.flatMap((repository) => listed(repository, repository.provider.changedSince(revisionOf(revision, repository)))),
-    untrackedPaths: () => repositories.flatMap((repository) => listed(repository, repository.provider.untrackedPaths())),
-    trackedPaths: () => repositories.flatMap((repository) => listed(repository, repository.provider.trackedPaths())),
+    })).flat(),
+    changedSince: async (revision) => listedByEach((repository) => repository.provider.changedSince(revisionOf(revision, repository))),
+    untrackedPaths: async () => listedByEach(({ provider }) => provider.untrackedPaths()),
+    trackedPaths: async () => listedByEach(({ provider }) => provider.trackedPaths()),
     /**
      * Cada repo en su prefijo, la raíz primero; se quitan en orden inverso para
      * que el de fuera no borre al anidado. Un repo sin revisión que montar deja su
@@ -439,48 +451,49 @@ function workspaceProvider(root, repositories) {
     dematerialize: (directory) => {
       for (const repository of [...repositories].reverse()) repository.provider.dematerialize(repository.prefix ? join(directory, repository.prefix) : directory);
     },
-    environmentPaths: () => repositories.flatMap((repository) => listed(repository, repository.provider.environmentPaths())),
-    diffStat: (base, paths) => grouped(paths).map(([repository, local]) => {
-      const stat = repository.provider.diffStat(revisionOf(base, repository), local);
+    environmentPaths: async () => listedByEach(({ provider }) => provider.environmentPaths()),
+    diffStat: async (base, paths) => (await each(async ([repository, local]) => {
+      const stat = await repository.provider.diffStat(revisionOf(base, repository), local);
       return stat && repository.prefix ? `${repository.prefix}/:\n${stat}` : stat;
-    }).filter(Boolean).join("\n"),
+    }, grouped(paths))).filter(Boolean).join("\n"),
     /** Cada repo en su proceso, varios a la vez con tope (N1, 1.0.24); en el orden de los repos. */
     workingTreePaths: async (options = {}) => (await mapLimited(repositories, (repository) => repository.provider.workingTreePaths(options)))
       .flatMap((paths, index) => listed(repositories[index], paths)),
     hashWorkingFile: (path) => routed(path, (repository, local) => repository.provider.hashWorkingFile(local)),
-    isAncestor: (ancestor, descendant) => {
+    isAncestor: async (ancestor, descendant) => {
       if (single) return own.provider.isAncestor(ancestor, descendant);
       if (typeof ancestor !== "string" || !ancestor) return false;
-      return repositories.every((repository) => {
+      return (await each(async (repository) => {
         const older = revisionOf(ancestor, repository);
         const newer = revisionOf(descendant, repository);
-        return !older || (Boolean(newer) && repository.provider.isAncestor(older, newer));
-      });
+        return !older || (Boolean(newer) && await repository.provider.isAncestor(older, newer));
+      })).every(Boolean);
     },
     blobAt: (revision, path) => routedAt(revision, path, (provider, id, local) => provider.blobAt(id, local)),
     contentId: (revision, path) => routedAt(revision, path, (provider, id, local) => provider.contentId(id, local)),
-    revisionDate: (revision) => {
+    revisionDate: async (revision) => {
       if (single) return own.provider.revisionDate(revision);
-      const dates = repositories.map((repository) => revisionOf(revision, repository) && repository.provider.revisionDate(revisionOf(revision, repository)));
+      const dates = await each((repository) => revisionOf(revision, repository) && repository.provider.revisionDate(revisionOf(revision, repository)));
       return dates.filter(Boolean).sort().at(-1) ?? null;
     },
-    hasRevision: (ref) => {
+    hasRevision: async (ref) => {
       if (single) return own.provider.hasRevision(ref);
       const present = repositories.filter((repository) => revisionOf(ref, repository));
-      return present.length > 0 && present.every((repository) => repository.provider.hasRevision(revisionOf(ref, repository)));
+      return present.length > 0 && (await each((repository) => repository.provider.hasRevision(revisionOf(ref, repository)), present)).every(Boolean);
     },
-    log: (from, to) => repositories.flatMap((repository) => {
+    log: async (from, to) => (await each(async (repository) => {
       const newer = revisionOf(to, repository);
       if (!single && !newer) return [];
-      const lines = repository.provider.log(revisionOf(from, repository), newer);
+      const lines = await repository.provider.log(revisionOf(from, repository), newer);
       return repository.prefix ? lines.map((line) => `${repository.prefix}: ${line}`) : lines;
-    }),
+    })).flat(),
     isIgnored: (path) => routed(path, (repository, local) => repository.provider.isIgnored(local)),
     isTracked: (path) => routed(path, (repository, local) => repository.provider.isTracked(local)),
     /** ¿Se puede congelar? En cada repo de `paths`, o en todos. */
-    canCommit: (paths = null) => {
-      for (const repository of paths ? grouped(paths).map(([found]) => found) : repositories) {
-        const result = repository.provider.canCommit();
+    canCommit: async (paths = null) => {
+      const asked = paths ? grouped(paths).map(([found]) => found) : repositories;
+      for (const [index, result] of (await each(({ provider }) => provider.canCommit(), asked)).entries()) {
+        const repository = asked[index];
         if (!result.ok) return single ? result : { ...result, repository: label(repository), detail: `${label(repository)}: ${result.detail}` };
       }
       return { ok: true };

@@ -80,8 +80,8 @@ function findingOf(unit, failure) {
  * bloque va a commitear (`paths`, U3 de 16.0.0) antes de commitear nada; si
  * falla, no se registra nada y la auditoría se repite.
  */
-function assertCanCommit(root, block, paths) {
-  const identity = scmFor(root).canCommit(paths);
+async function assertCanCommit(root, block, paths) {
+  const identity = await scmFor(root).canCommit(paths);
   if (!identity.ok) {
     throw new Error(`BLOCK-COMMIT-FAILED: git no tiene identidad para commitear el bloque ${block} (${identity.detail}); `
       + `no se registró ningún veredicto. Configura user.name y user.email y repite nilo code:block:audit --block ${block}`);
@@ -455,7 +455,7 @@ async function recordUnits({ root, state, units, runs, judge, judged, joint, sui
   // Lo de cada unit que sigue sin commitear, medido una vez: dice en qué repos se commitea.
   const pending = new Map();
   for (const unit of closing) pending.set(unit, await uncommittedCandidatePaths(root, unit, runs.get(unit).run));
-  if (closing.length) assertCanCommit(root, state.block, [...pending.values()].flat());
+  if (closing.length) await assertCanCommit(root, state.block, [...pending.values()].flat());
   const commits = await commitUnits(root, state.block, closing, new Map(closing.map((unit) => [unit, runs.get(unit).item])), agentId, pending);
   // Lo que sigue sin commitear en la reserva de cada una, antes de que su cierre la suelte (FE1, 1.7.4).
   const leftOut = closing.length ? await leftOutside(root, await Promise.all(closing.map(async (unit) =>

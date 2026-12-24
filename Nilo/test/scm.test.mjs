@@ -67,14 +67,14 @@ test("con git y la raíz sin repositorio, todo lo que mide, compara o congela fa
   };
   const missing = (error) => /^SCM-REPOSITORY-MISSING: .* no es un repositorio git .*nilo scm:use none/.test(error.message)
     && !/not a git repository/.test(error.message);
-  for (const [name, operation] of Object.entries(operations)) assert.throws(operation, missing, name);
-  // Lo sucio del árbol es una promesa (R2, 1.0.24): falla igual, al esperarla.
+  // Lo que se pregunta a varios repos es una promesa (R1, 1.8.0): falla igual, al esperarla.
+  for (const [name, operation] of Object.entries(operations)) await assert.rejects(async () => operation(), missing, name);
   await assert.rejects(scm.workingTreePaths(), missing, "workingTreePaths");
   // Lo único que se pregunta sin repositorio: si lo hay, y qué hay en HEAD.
   assert.equal(scm.available(), false);
   assert.equal(await scm.headId(), null);
-  assert.deepEqual(scm.untrackedPaths(), [], "sin base no hay nada sin trackear que proteger (R3, 20.1.0)");
-  assert.deepEqual(scm.log("a", "b"), []);
+  assert.deepEqual(await scm.untrackedPaths(), [], "sin base no hay nada sin trackear que proteger (R3, 20.1.0)");
+  assert.deepEqual(await scm.log("a", "b"), []);
 });
 
 test("con git y repositorio, el proveedor mide lo de siempre", async (t) => {
@@ -86,5 +86,5 @@ test("con git y repositorio, el proveedor mide lo de siempre", async (t) => {
   assert.equal(scm.available(), true);
   assert.equal(await scm.headId(), run(root, ["rev-parse", "HEAD"]));
   await writeFile(join(root, "b.txt"), "b\n");
-  assert.deepEqual(scm.changedSince(await scm.headId()).sort(), [".Nilo/config.json", "b.txt"]);
+  assert.deepEqual((await scm.changedSince(await scm.headId())).sort(), [".Nilo/config.json", "b.txt"]);
 });

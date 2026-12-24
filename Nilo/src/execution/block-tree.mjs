@@ -77,7 +77,7 @@ async function mountTree(root, { revision, skip = () => false, fill, outputs = [
   try {
     scm.materialize(revision, path, { skip });
     await fill(path);
-    for (const entry of scm.environmentPaths().filter((file) => file.split("/")[0] !== HARNESS_STATE)) {
+    for (const entry of (await scm.environmentPaths()).filter((file) => file.split("/")[0] !== HARNESS_STATE)) {
       await placeEnvironment(root, path, entry, outputs, links);
     }
     return { path, release };
