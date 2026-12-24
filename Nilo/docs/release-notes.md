@@ -1,5 +1,46 @@
 # Notas de release
 
+## 1.7.5
+
+Habla con Nilo desde el celular, por Telegram o por tu Nextcloud, y deja que te escriba él cuando te necesita.
+
+**Desde el celular**
+
+- **Escríbele y se pone a trabajar.** Claude o Codex abre tu proyecto con tu cuenta, ves lo que hace mientras avanza y puedes
+  seguir la misma conversación después. `/parar` lo detiene, `/nueva` empieza otra, `/cuenta` cambia de cuenta y `/estado`
+  dice cómo va todo sin gastar cupo. También entiende imágenes.
+- **Por Telegram,** con un bot tuyo, y cada conversación en su tema.
+- **Por tu Nextcloud,** en Talk: Nilo entra como un usuario más, sin pedirte su contraseña, y lo que hablas se queda en tu
+  servidor.
+- **Se conecta paso a paso** con `nilo chat:connect`, y sólo obedece a la cuenta que emparejas con un código de un solo uso.
+  Eliges qué proyectos se alcanzan con `nilo chat:project --allow`. `nilo chat:disconnect` lo corta en el acto.
+- **No abre ningún puerto** y vuelve solo tras reiniciar el equipo o actualizar. `nilo chat:status` dice si escucha y, si
+  no, lo repone.
+
+**Lo que puede hacer desde ahí**
+
+- **En Linux trabaja encerrado en la carpeta del proyecto.** No ve tus otras carpetas ni tus claves, y antes de que algo
+  salga a GitHub te enseña la orden exacta y espera tu «sí».
+- **En Windows y Mac, por ahora, consulta:** mira el proyecto y te contesta, pero no cambia código. Lo dice la primera vez.
+
+**Nilo te escribe primero**
+
+- **Una pregunta que espera tu decisión** llega con sus opciones y la contestas ahí mismo. Vale la primera respuesta, la des
+  en la terminal o en el chat, y el trabajo sigue por donde pueda.
+- **Lo que termina mientras no estás** y las cuentas que se quedan sin cupo o pierden la sesión. De lo que pasa contigo en la
+  terminal no avisa.
+- `nilo chat:notify` elige qué te cuenta. Con `--brief`, el aviso no enseña el contenido en la pantalla bloqueada.
+
+**In English:** talk to Nilo from your phone, over Telegram or your own Nextcloud. Your Claude or Codex account does the work on
+your machine, locked inside the project folder on Linux and read-only on Windows and macOS for now, and Nilo writes to you when
+a question needs your decision or work finishes while you are away.
+
+Límites: los mensajes de Telegram pasan por sus servidores y no van cifrados de extremo a extremo. Las notas de voz y los
+vídeos no se leen. En macOS no se ha probado en un equipo real.
+
+Actualiza con `nilo update`, que pone al día tus proyectos. Esta versión no trae instalador nuevo: si empiezas de cero en
+Windows sin terminal, usa el de 1.3.0 y después `nilo update --apply`.
+
 ## 1.7.4
 
 Nilo te ayuda a conectar todas tus cuentas, reparte el trabajo entre ellas y deja de tropezar cuando hay varios agentes.
