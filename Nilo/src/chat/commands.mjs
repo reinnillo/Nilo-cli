@@ -3,7 +3,7 @@ import { hostname } from "node:os";
 import { basename, join } from "node:path";
 import { exists } from "#core/paths";
 import { EXTERNAL_AGENTS } from "#agents/external-agents";
-import { freeAccounts } from "#agents/external-providers";
+import { freeAccounts, providerAccount, providerPause } from "#agents/external-providers";
 import { listAccounts } from "#autonomy/accounts";
 import { parseAccount } from "#autonomy/machine";
 import { livePlan, liveNow } from "#view/project-view";
@@ -192,11 +192,14 @@ export class Desk {
     return saved;
   }
 
-  /** Con qué cuenta empieza una conversación: la última que eligió, o la del proyecto con quien tenga sesión. */
+  /** Con qué cuenta empieza una conversación: la última que eligió, o la del proyecto con quien tenga sesión. Si se sabe que ésa no puede trabajar, otra del mismo proveedor que sí. */
   async account(project) {
     if (this.state.account && (await listAccounts({ env: this.env })).accounts.some((entry) => entry.account === this.state.account && entry.credential)) return { account: this.state.account };
-    const free = (await freeAccounts(project, { env: this.env })).map((key) => parseAccount(key).provider);
-    return { provider: CHAT_PROVIDERS.find((provider) => free.includes(provider)) ?? CHAT_PROVIDERS[0] };
+    const free = await freeAccounts(project, { env: this.env });
+    const provider = CHAT_PROVIDERS.find((id) => free.some((key) => parseAccount(key).provider === id)) ?? CHAT_PROVIDERS[0];
+    const down = await providerPause(project, provider, { account: await providerAccount(project, provider, { env: this.env }), env: this.env });
+    const other = down ? free.find((key) => parseAccount(key).provider === provider) : null;
+    return other ? { account: other } : { provider };
   }
 
   /** Abre una conversación. Si hay que elegir proyecto lo pregunta, y lo escrito espera a esa respuesta: devuelve null. */

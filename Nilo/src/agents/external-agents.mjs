@@ -125,7 +125,8 @@ export const EXTERNAL_AGENTS = Object.freeze({
     endings: Object.freeze({ verified: null, patterns: Object.freeze({
       // Los mensajes reales del cupo («You've hit your weekly limit · resets Dec 23, 3pm (UTC)»). Un exceso pasajero dice «rate limited» y no lo es (MC3, 1.7.3).
       EXHAUSTED: /usage limit reached|hit your (?:[\w-]+ )?limit|out of (?:extra )?usage/i,
-      AUTH: /invalid api key|please run \/login|oauth token (?:has )?expired|not logged in|authentication_error/i,
+      // La sesión que caducó sin poder renovarse llega sin estado HTTP: contrastado con 2.1.357.
+      AUTH: /invalid api key|please run \/login|login expired|oauth (?:token|session) (?:has )?expired|not logged in|authentication_error/i,
       UNAVAILABLE: /overloaded|service unavailable|internal server error/i }) }) }),
   codex: agentEntry({ name: "Codex", vendor: "OpenAI", command: "codex", version: Object.freeze(["--version"]), verified: "0.159.0",
     capabilities: ["image-generation", "code-review"],

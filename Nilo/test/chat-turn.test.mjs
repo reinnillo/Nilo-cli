@@ -200,6 +200,20 @@ test("una cuenta sin cupo y otra sin sesión se dicen con su salida, y la cuenta
   assert.match(said(await data.read(id), "notice").at(-1), /Claude falló: algo raro/);
 });
 
+test("la sesión de la CLI caducada se dice una vez, en palabras del propietario y con las cuentas que sí tienen", async (t) => {
+  const data = await scene(t, { FAKE_CLI_ERROR: "session" });
+  await data.connect("claude@dos", "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-falso-dos");
+  const { id } = await openConversation({ project: data.root, env: data.env });
+  await data.send(id, "Hola");
+  await data.settle();
+  const conversation = await data.read(id);
+  assert.equal(conversation.last_turn.status, "AUTH");
+  assert.deepEqual(said(conversation, "agent"), [], "el error de la CLI no lo dice el agente");
+  assert.doesNotMatch(JSON.stringify(conversation.messages), /Failed to authenticate/);
+  assert.match(said(conversation, "notice").at(-1), /no tiene la sesión iniciada\. En ese equipo: claude auth login\nO sigue con otra: dos\. Se cambia con \/cuenta\.$/);
+  assert.equal((await providerPause(data.root, "claude", { account: "default", env: data.env })).reason, "AUTH");
+});
+
 test("la cuenta cambia en la conversación si guarda sus sesiones en la misma carpeta; si no, se dice", async (t) => {
   const data = await scene(t);
   await data.connect("claude@token", "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-falso");

@@ -55,6 +55,8 @@ test("sin salida estructurada, cada fuente en su orden: plazo, arranque, código
   for (const said of ["You've hit your weekly limit · resets 3pm (UTC)", "You've hit your limit", "You've hit your usage limit", "Claude AI usage limit reached|1764063600"]) {
     assert.equal(claude(said).status, "EXHAUSTED", said);
   }
+  // Y las dos con que dice que la sesión caducó, sin estado HTTP (2.1.357).
+  for (const said of ["Failed to authenticate: OAuth session expired and could not be refreshed", "Login expired · Please run /login"]) assert.equal(claude(said).status, "AUTH", said);
   // Un error estructurado manda sobre el texto: con su estado HTTP no se miran patrones.
   assert.equal(ending({}, { structured: { error: { message: "rate limit", status: 401 } } }).status, "AUTH");
   // Y, si hay mensaje estructurado, los patrones se aplican a él, no al stderr.

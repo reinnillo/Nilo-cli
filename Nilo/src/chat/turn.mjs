@@ -425,13 +425,13 @@ const clock = (iso) => new Date(iso).toLocaleString("es", { weekday: "long", hou
 async function endingNotice(turn, batch, ending, run) {
   const agent = EXTERNAL_AGENTS[batch.provider];
   const account = accountLabel(batch.account);
+  const free = (await freeAccounts(turn.root, { env: turn.env })).filter((key) => key !== batch.account && parseAccount(key).provider === batch.provider).map(accountLabel).join(", ");
   if (ending.status === "EXHAUSTED") {
-    const free = (await freeAccounts(turn.root, { env: turn.env })).filter((key) => key !== batch.account && parseAccount(key).provider === batch.provider);
-    return `La cuenta ${account} se quedó sin cupo${ending.resets_at ? `; vuelve el ${clock(ending.resets_at)}` : ""}. ${free.length ? `Con cupo: ${free.map(accountLabel).join(", ")}.` : "No hay otra cuenta tuya con cupo para esta conversación."}`;
+    return `La cuenta ${account} se quedó sin cupo${ending.resets_at ? `; vuelve el ${clock(ending.resets_at)}` : ""}. ${free ? `Con cupo: ${free}. Se cambia con /cuenta.` : "No hay otra cuenta tuya con cupo para esta conversación."}`;
   }
   if (ending.status === "AUTH") {
     const { name } = parseAccount(batch.account);
-    return `La cuenta ${account} de ${agent.name} no tiene la sesión iniciada. En ese equipo: ${name === "default" ? agent.auth.login : `nilo account:connect ${name}${batch.provider === "claude" ? "" : ` --provider ${batch.provider}`}`}`;
+    return `La cuenta ${account}${name === "default" ? "" : ` de ${agent.name}`} no tiene la sesión iniciada. En ese equipo: ${name === "default" ? agent.auth.login : `nilo account:connect ${name}${batch.provider === "claude" ? "" : ` --provider ${batch.provider}`}`}${free ? `\nO sigue con otra: ${free}. Se cambia con /cuenta.` : ""}`;
   }
   if (ending.status === "TIMED_OUT") return `Llevaba ${Math.round(turn.limitMs / 60_000)} minutos y lo paré. Escribe para continuar.`;
   const detail = String(ending.message ?? run.result.stderr ?? "").trim().split(/\r?\n/).filter(Boolean).slice(-3).join("\n").slice(-ERROR_CHARS);

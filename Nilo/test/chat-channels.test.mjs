@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { hostname, tmpdir } from "node:os";
+import { recordProviderEnding } from "#agents/external-providers";
+import { machinePaths } from "#autonomy/machine";
 import { writeJsonAtomic } from "#core/json";
 import { redactUntrustedText } from "#core/untrusted-text";
 import { CHANNELS, channelProblems, connectedChannels, serveChannel } from "#chat/channels";
@@ -188,6 +190,25 @@ test("con hilos, cada conversación en el suyo; sin ellos, una activa y /nueva",
   await bare.ends(old.id);
   await bare.turn();
   assert.match(bare.phone.last.text, /^_uno_\n\nListo lo primero\.$/);
+});
+
+test("una conversación nueva no empieza con una cuenta caída si hay otra que funciona", async (t) => {
+  const s = await scene(t);
+  const start = async () => {
+    s.phone.write("/nueva");
+    await s.turn();
+    return (await listConversations(s.env)).toSorted((left, right) => right.created_at.localeCompare(left.created_at))[0].account;
+  };
+  const accounts = machinePaths(s.env).accounts;
+  await mkdir(accounts, { recursive: true });
+  await writeFile(join(accounts, "claude@dos.env"), "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-falso-dos\n");
+  assert.equal(await start(), "claude:default", "la del proyecto, mientras no se sepa que está caída");
+  await recordProviderEnding(s.roots[0], { session_id: "x", provider: "claude", account: "default", status: "AUTH" }, { env: s.env });
+  assert.equal(await start(), "claude:dos");
+  assert.ok(s.phone.texts().some((text) => /Te contesta Claude, con la cuenta dos/.test(text)));
+  // Sin otra que valga, sigue siendo la del proyecto, y el turno dirá qué le pasa.
+  await recordProviderEnding(s.roots[0], { session_id: "y", provider: "claude", account: "dos", status: "AUTH" }, { env: s.env });
+  assert.equal(await start(), "claude:default");
 });
 
 test("con varios proyectos pregunta en cuál, guarda lo escrito y no llega a uno cerrado", async (t) => {

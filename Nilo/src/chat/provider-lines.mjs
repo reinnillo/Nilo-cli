@@ -14,7 +14,7 @@ import { INSPECT_DENY } from "#autonomy/unattended";
  *   sesión que no guardó, o crear una que ya existe. Con eso se sabe si una sesión
  *   quedó a medias, sin suponerlo.
  *
- * Contrastado el 2026-12-24 con Claude Code 2.1.355 y Codex 0.178.0.
+ * Contrastado el 2026-12-24 con Claude Code 2.1.355 y 2.1.357, y Codex 0.178.0.
  */
 
 const VERBS = Object.freeze({ Bash: "Ejecuta", PowerShell: "Ejecuta", Read: "Lee", Edit: "Cambia", MultiEdit: "Cambia", Write: "Escribe", NotebookEdit: "Cambia",
@@ -57,7 +57,8 @@ export const CHAT_LINES = Object.freeze({
     read(event) {
       if (event.type === "system" && event.subtype === "init") return [{ kind: "session", id: event.session_id }];
       // Lo de un subagente es suyo: al propietario le habla la sesión.
-      if (event.type !== "assistant" || event.parent_tool_use_id) return [];
+      // Un fallo del proveedor llega también como un mensaje con `error`: lo cuenta el final, no el agente.
+      if (event.type !== "assistant" || event.parent_tool_use_id || event.error) return [];
       return (event.message?.content ?? []).flatMap((block) => (block.type === "text" ? text(block.text)
         : block.type === "tool_use" ? [{ kind: "step", text: describe(block.name, block.input) }] : []));
     },

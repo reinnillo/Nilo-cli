@@ -108,13 +108,16 @@ process.stdin.on("end", async () => {
     }
   } else if (after("--output-format") === "json" || streams) {
     const claude = { exhausted: [429, "Claude AI usage limit reached|" + reset], auth: [401, "Invalid API key · Please run /login"],
-      unavailable: [529, "API Error: Overloaded"], unknown: [null, "algo raro que ninguna clase reconoce"] };
+      unavailable: [529, "API Error: Overloaded"],
+      // Contrastado con Claude Code 2.1.357 el 2026-12-24: sin estado HTTP, y lo dice también un mensaje suyo marcado como error.
+      session: [null, "Failed to authenticate: OAuth session expired and could not be refreshed"], unknown: [null, "algo raro que ninguna clase reconoce"] };
     const [status, text] = failure ? claude[failure] : [null, "salida de " + name];
     if (streams) {
       say({ type: "evento_que_nadie_conoce", dato: 1 });
       say({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", name: "Read", input: { file_path: join(process.cwd(), "docs", "a.md") } }] } });
       say({ type: "assistant", parent_tool_use_id: "toolu_1", message: { content: [{ type: "text", text: "lo dice un subagente" }] } });
-      if (!failure) say({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: process.env.FAKE_CLI_SAYS ?? text }] } });
+      if (failure) say({ type: "assistant", parent_tool_use_id: null, error: "authentication_failed", message: { model: "<synthetic>", content: [{ type: "text", text }] } });
+      else say({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: process.env.FAKE_CLI_SAYS ?? text }] } });
     }
     console.log(JSON.stringify({ type: "result", subtype: failure ? "error_during_execution" : "success", is_error: Boolean(failure),
       api_error_status: status, result: text, session_id: after("--session-id") ?? resumed, num_turns: 2, duration_ms: 4200, total_cost_usd: 0.05,
