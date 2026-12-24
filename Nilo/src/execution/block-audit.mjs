@@ -5,6 +5,7 @@ import { appendBlockEntry, commitsApart, openFollowUps, pendingDiagnosis, readBl
 import { BLOCK_AUDIT_SCHEMA_VERSION, blockAuditState, blockAwaitsDiagnosis, separableUnits, unitsJudgedBy } from "#work/block-state";
 import { auditValidationPlan, missingValidationFollowUp, preexistingFailureFollowUp } from "#quality/audit-validations";
 import { readUnitCodeRun } from "#work/candidate";
+import { candidateWritePaths, leftOutside, unitReservation } from "#work/reservations";
 import { blockClaimUnits, claimBlock, releaseBlockClaim } from "#work/claims";
 import { ORCHESTRATOR_ACTOR, requirePlanningAuthority } from "#work/planning-authority";
 import { scmFor } from "#core/scm";
@@ -456,6 +457,9 @@ async function recordUnits({ root, state, units, runs, judge, judged, joint, sui
   for (const unit of closing) pending.set(unit, await uncommittedCandidatePaths(root, unit, runs.get(unit).run));
   if (closing.length) assertCanCommit(root, state.block, [...pending.values()].flat());
   const commits = await commitUnits(root, state.block, closing, new Map(closing.map((unit) => [unit, runs.get(unit).item])), agentId, pending);
+  // Lo que sigue sin commitear en la reserva de cada una, antes de que su cierre la suelte (FE1, 1.7.4).
+  const leftOut = closing.length ? await leftOutside(root, await Promise.all(closing.map(async (unit) =>
+    [unit, await unitReservation(root, unit, candidateWritePaths(runs.get(unit).run))]))) : new Map();
   // Un hook que rechaza el commit de una unit la reprueba a ella (U2, 9.0.0), y
   // retiene sin ronda lo que se construyó sobre ella en el bloque (12.3.0).
   for (const entry of judged) {
@@ -478,6 +482,8 @@ async function recordUnits({ root, state, units, runs, judge, judged, joint, sui
       ...(judgement.classification ? { class: judgement.classification.class, route: judgement.recovery?.route ?? null } : {}),
       ...(held(unit) && (judgement.result === "PASS" || judgement.classification?.class === "INESTABLE") ? { held: true } : {}),
       ...(judgement.acceptanceComparison ? { acceptance_comparison: judgement.acceptanceComparison } : {}),
+      // Con su commit hecho, lo que quedó fuera de él se nombra: si falta algo que se publicó, se ve aquí.
+      ...(judgement.result === "PASS" && !held(unit) && leftOut.get(unit)?.length ? { left_out: leftOut.get(unit) } : {}),
       findings: judgement.failures.map((failure) => findingOf(unit, failure)) });
   }
   const at = new Date().toISOString();

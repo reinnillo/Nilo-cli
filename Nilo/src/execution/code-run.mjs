@@ -9,7 +9,7 @@ import { scmFor } from "#core/scm";
 import { parseCommand, runUnitLocalOperation } from "#execution/execution";
 import { deliveredPathsOf, inheritedCandidate } from "#quality/candidate-plan";
 import { candidateBase, candidateUntrackedBase } from "#work/candidate-base";
-import { explainExtensions, reservationCovers, reservedChanges, unitReservation, untrackedBaseline } from "#work/reservations";
+import { explainExtensions, reservationCovers, openingBase, reservedChanges, unitReservation } from "#work/reservations";
 import { runtimeTiming } from "#runtime/telemetry";
 import { recordStage, recordStages } from "#runtime/timing-ledger";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
@@ -561,8 +561,8 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
     // Desde dónde se mide el candidato: la entrega se mide contra base..HEAD y
     // una entrega sobre el árbol no recuerda de qué commit partió.
     document.base_commit = await scmFor(root).headId();
-    // Y lo que git no guarda: lo que la reserva ya tenía sin trackear (R3, 20.1.0).
-    document.untracked_base = untrackedBaseline(root, await unitReservation(root, validated.id, validated.scope.write_paths));
+    // Y lo que la reserva ya tenía sin commitear: qué es de la entrega y qué no (R3, 20.1.0; FE1, 1.7.4).
+    Object.assign(document, await openingBase(root, await unitReservation(root, validated.id, validated.scope.write_paths)));
     events.push(logEvent(document, { event: "start" }));
     await persistTimedRun(root, path, document);
     await appendLogEvents(paths, document.unit_id, events);
@@ -787,6 +787,21 @@ function assertBriefComplete(unit) {
  * retry la ronda anterior y, si el debugger se la devolvió, su diagnóstico.
  * Sin transcripciones ni estado global.
  */
+/**
+ * Lo que el árbol ya tenía dentro de la reserva al abrir el run (FE1, 1.7.4):
+ * qué entra en la entrega y qué se queda fuera si nadie lo toca. Quien lo
+ * hereda lo mira antes de entregar.
+ */
+function openingLines(document) {
+  const outside = Object.keys(candidateUntrackedBase(document));
+  const known = new Set([...outside, ...(document.inherited?.delivered_paths ?? [])]);
+  const inside = (document.open_changes ?? []).filter((path) => !known.has(path));
+  if (!inside.length && !outside.length) return [];
+  return ["", "## Lo que ya estaba sin commitear en tus rutas",
+    ...(inside.length ? [`- Entra en tu entrega, y se commitea con ella: ${inside.join(", ")}. Es trabajo a medias de antes: revísalo; si algo no es de esta unit, dilo antes de entregar.`] : []),
+    ...(outside.length ? [`- Se queda fuera si no lo cambias: ${outside.join(", ")}. Si tu código lo necesita, dilo antes de entregar.`] : [])];
+}
+
 function renderPrompt(document, context) {
   const { unit } = document;
   const read = context.allowed_read_files;
@@ -801,6 +816,7 @@ function renderPrompt(document, context) {
     `- Escritura permitida: ${unit.scope.write_paths.join(", ")}`,
     `- Rutas prohibidas: ${unit.scope.forbidden_paths.join(", ") || "(ninguna adicional)"}`,
     `- Máximo de archivos modificados: ${unit.scope.max_files_changed}`,
+    ...openingLines(document),
     "",
     `## Lectura relevante (${read.length}${context.allowed_read_files_omitted ? ` de ${context.allowed_read_files_total}, lista acotada` : ""})`,
     `- Lectura permitida: ${unit.scope.read_paths.join(", ")}`,

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -83,6 +83,8 @@ test("una unit escribe en dos repos bajo la instalación y el PASS hace un commi
   await addAuthorizedWorkItem({ project: root, id: UNIT, goal: "Dar de alta la nómina y su cobro en los dos servicios", kind: "code", risk: "medium",
     readSet: codeUnit.scope.read_paths, writeSet: codeUnit.scope.write_paths, acceptance: codeUnit.acceptance.checks,
     tests: [codeUnit.acceptance.test_command], codeUnit, assignedRole: "developer" });
+  // Trabajo a medias de antes del run: algo pasó de un repo al otro, y cada uno ve sólo su mitad (FE1, 1.7.4).
+  await rename(join(pagos, "src", "base.mjs"), join(rrhh, "src", "traido.mjs"));
   await startCodeRun({ project: root, workItemId: UNIT });
   const claim = await claimWorkItem({ project: root, id: UNIT, owner: "dev-a", role: "developer", ttlSeconds: 900 });
   for (const path of ["pagos/src/cobro.mjs", "rrhh/src/nomina.mjs"]) {
@@ -98,7 +100,7 @@ test("una unit escribe en dos repos bajo la instalación y el PASS hace un commi
   assert.equal(audit.verdict, "PASS");
   const { commits } = (await readCodeRun(root, UNIT)).rounds[0].audit.unit_commit;
   assert.deepEqual(commits.map(({ repository, paths }) => [repository, paths]),
-    [["pagos", ["pagos/src/cobro.mjs"]], ["rrhh", ["rrhh/src/nomina.mjs"]]]);
+    [["pagos", ["pagos/src/base.mjs", "pagos/src/cobro.mjs"]], ["rrhh", ["rrhh/src/nomina.mjs", "rrhh/src/traido.mjs"]]]);
   assert.equal(git(pagos, ["log", "-1", "--format=%an <%ae>|%s"]), "Alex Work <alex@work.invalid>|feat: Dar de alta la nómina y su cobro en los dos servicios");
   assert.equal(git(rrhh, ["log", "-1", "--format=%an <%ae>|%s"]), "Alex <alex@personal.invalid>|feat: Dar de alta la nómina y su cobro en los dos servicios");
   assert.equal(git(pagos, ["status", "--porcelain"]), "");

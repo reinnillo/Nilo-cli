@@ -388,12 +388,31 @@ export async function reservedChanges(root, reservation, base = null, { excluded
 }
 
 /**
- * Lo que la reserva cubre sin trackear al abrir el run, con el hash de cada
- * fichero: la base de lo que git no guarda. `reservedChanges` descuenta lo que
- * siga igual. Con `scm.provider: none` la instantánea ya lo trae y queda vacío.
+ * Lo que la reserva tiene sin commitear al abrir el run, decidido junto (FE1,
+ * 1.7.4). Git separa lo que conoce (cambios y borrados) de lo que no (los
+ * ficheros nuevos), y mover un fichero es una cosa de cada: con algo de lo
+ * primero hay trabajo a medias y las dos mitades son de la entrega. Si sólo hay
+ * ficheros sueltos, son la base de lo que git no guarda (`untracked_base`, con
+ * su hash) y `reservedChanges` descuenta lo que siga igual (R3, 20.1.0). Hasta
+ * 1.7.3 lo nuevo se descontaba siempre, y de lo movido se commiteaba el borrado.
+ *
+ * `open_changes` es todo ello, para que el brief lo nombre. Con
+ * `scm.provider: none` la instantánea ya trae lo nuevo y no hay base aparte.
  */
-export function untrackedBaseline(root, reservation) {
+export async function openingBase(root, reservation) {
   const scm = scmFor(root);
-  return Object.fromEntries(scm.untrackedPaths().filter((path) => !path.startsWith(".Nilo/") && reservationCovers(reservation, path)).sort()
-    .map((path) => [path, scm.hashWorkingFile(path)]));
+  const own = (path) => !path.startsWith(".Nilo/") && reservationCovers(reservation, path);
+  const loose = scm.untrackedPaths().filter(own).sort();
+  // Sin ningún commit (o sin repositorio) no hay nada que git conozca: abrir el ciclo no lo exige, medirlo sí.
+  const head = await scm.headId();
+  const known = head ? scm.changedSince(head).filter((path) => own(path) && !loose.includes(path)).sort() : [];
+  return { untracked_base: known.length ? {} : Object.fromEntries(loose.map((path) => [path, scm.hashWorkingFile(path)])),
+    open_changes: [...known, ...loose].sort() };
+}
+
+/** Lo que cada reserva de `reservations` (por unit) sigue teniendo sin commitear: lo que un commit dejó fuera (FE1, 1.7.4). */
+export async function leftOutside(root, reservations) {
+  const scm = scmFor(root);
+  const dirty = scm.changedSince(await scm.headId()).filter((path) => !path.startsWith(".Nilo/")).sort();
+  return new Map([...reservations].map(([unit, reservation]) => [unit, dirty.filter((path) => reservationCovers(reservation, path))]));
 }

@@ -1109,3 +1109,40 @@ test("retirar la última abierta deja el bloque por comprobar junto, y un fallo 
   const roja = await aceptar(root, { fallan: [SUITE] });
   assert.deepEqual([roja.verdict, roja.follow_ups.map((entry) => entry.kind)], ["FAIL", ["joint-failure"]]);
 });
+
+// FE1 (1.7.4): git ve lo movido como un borrado y un fichero nuevo. Lo nuevo de antes del run se descontaba siempre, y del movimiento se guardaba el borrado.
+for (const scm of ["git", "none"]) {
+  test(`FE1: lo movido antes de abrir el run se guarda entero, el brief lo nombra y no queda nada fuera (scm ${scm})`, async (t) => {
+    const { root, units } = await bloque(t, `movido-${scm}`, { scm });
+    const [unit, conCambios] = units;
+    // Trabajo a medias de antes: en `a` se movió tal cual; en `b`, cambiándolo.
+    await rm(join(root, "src/a/base.mjs")); await mkdir(join(root, "src/a/sub"), { recursive: true });
+    await writeFile(join(root, "src/a/sub/base.mjs"), "export const a = 0;\n", "utf8");
+    await rm(join(root, "src/b/base.mjs")); await writeFile(join(root, "src/b/otro.mjs"), "export const b = 'distinto';\n", "utf8");
+    await startCodeRun({ project: root, workItemId: unit });
+    const { prompt } = await developerBrief({ project: root, id: unit });
+    assert.match(prompt, /Entra en tu entrega.*src\/a\/base\.mjs, src\/a\/sub\/base\.mjs\. Es trabajo a medias/);
+    for (const entry of units) await entregar(root, entry, units);
+    const auditado = await auditarBloque(root, units);
+    assert.equal(auditado.verdict, "PASS", JSON.stringify(auditado.findings));
+    assert.deepEqual(auditado.commits[unit].paths, ["src/a/base.mjs", "src/a/helper.mjs", "src/a/sub/base.mjs"]);
+    assert.deepEqual(auditado.commits[conCambios].paths, ["src/b/base.mjs", "src/b/helper.mjs", "src/b/otro.mjs"]);
+    assert.deepEqual(auditado.units.filter((entry) => entry.left_out), []);
+    assert.deepEqual((await scmFor(root).workingTreePaths()).filter((path) => path.startsWith("src/")), []);
+  });
+}
+
+test("FE1: un archivo suelto sin nada más sigue fuera del commit, y lo dicen el brief y el veredicto", async (t) => {
+  const { root, units } = await bloque(t, "suelto");
+  const [unit] = units;
+  await writeFile(join(root, "src/a/apunte.txt"), "del propietario\n", "utf8");
+  await startCodeRun({ project: root, workItemId: unit });
+  assert.match((await developerBrief({ project: root, id: unit })).prompt, /Se queda fuera si no lo cambias: src\/a\/apunte\.txt/);
+  for (const entry of units) await entregar(root, entry, units);
+  const auditado = await auditarBloque(root, units);
+  assert.equal(auditado.verdict, "PASS", JSON.stringify(auditado.findings));
+  assert.deepEqual(auditado.commits[unit].paths, ["src/a/helper.mjs"]);
+  assert.deepEqual(auditado.units.map((entry) => [entry.unit, entry.left_out ?? null]), [[unit, ["src/a/apunte.txt"]], [units[1], null], [units[2], null]]);
+  const registro = JSON.parse(await readFile(join(root, auditado.record), "utf8"));
+  assert.deepEqual(registro.entries.at(-1).units[0].left_out, ["src/a/apunte.txt"]);
+});

@@ -17,7 +17,8 @@ export function candidateBase(run) {
  * La otra mitad de la base (R3, 20.1.0): lo que la reserva tenía sin trackear al
  * abrir el run, con su hash. Se hereda con la base del commit, del mismo run: la
  * del run nuevo ya contiene lo que entregaron los anteriores sin commitear, y
- * medir con ella lo borraría del candidato.
+ * medir con ella lo borraría del candidato. Vacía si al abrir había trabajo a
+ * medias: entonces todo lo que había es de la entrega (FE1, 1.7.4).
  */
 export function candidateUntrackedBase(run) {
   return (run?.inherited ? run.inherited.untracked_base : run?.untracked_base) ?? {};
