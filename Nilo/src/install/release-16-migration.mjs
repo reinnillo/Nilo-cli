@@ -6,6 +6,7 @@ import { SKIP_DIRECTORIES } from "#core/project-boundary";
 import { archiveRetired } from "#install/release-13-migration";
 import { unitLocations } from "#work/unit-storage";
 import { isOpenStatus } from "#work/unit-states";
+import { RETIRED_PATHS } from "#install/retired-paths";
 
 /**
  * Migración a 16.0.0: un solo modo. Lo que 16.0.0 retira no se borra, se
@@ -27,10 +28,7 @@ import { isOpenStatus } from "#work/unit-states";
 
 export const LEGACY_ARCHIVE_16 = ".Nilo/runtime/legacy-16";
 
-const RETIRED_DIRECTORIES = Object.freeze([".Nilo/requests"]);
-export const RETIRED_HARNESS_FILES_16 = Object.freeze([".Nilo/guides/ecosystem-requests.md", ".Nilo/hooks/claude-request-hook.mjs",
-  ".Nilo/schema/request.schema.json", ".Nilo/schema/knowledge.schema.json"]);
-const RETIRED_FILES = Object.freeze([".Nilo/knowledge/config.json"]);
+const RETIRED = RETIRED_PATHS["16.0.0"];
 
 /** Una dependencia de `depends_on` que espera una petición a otro servicio (`request:<servicio>/REQ-…`). */
 const isRequestDependency = (ref) => typeof ref === "string" && ref.startsWith("request:");
@@ -69,8 +67,8 @@ export async function openRequests(root) {
 
 export async function release16Archive(root) {
   const open = await openRequests(root);
-  const archive = await archiveRetired(root, { archiveDirectory: LEGACY_ARCHIVE_16, directories: RETIRED_DIRECTORIES, files: RETIRED_FILES,
-    harnessFiles: RETIRED_HARNESS_FILES_16 });
+  const archive = await archiveRetired(root, { archiveDirectory: LEGACY_ARCHIVE_16, directories: RETIRED.directories, files: RETIRED.files,
+    harnessFiles: RETIRED.shipped });
   const report = open.length ? { open_requests: open, archive: `${LEGACY_ARCHIVE_16}/requests`,
     next: "las peticiones entre servicios se retiraron: lo que pedía cada una abierta lo planifica el planner como units de esta instalación "
       + "(nilo work:add --from PATH), con su texto como dato no confiable" } : null;

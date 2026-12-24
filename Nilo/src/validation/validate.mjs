@@ -160,7 +160,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
   for (const entry of manifest.managed ?? []) {
     const path = underRoot(root, entry.path);
     if (!(await exists(path))) {
-      warnings.push(`managed missing: ${entry.path}`);
+      warnings.push(`managed missing: ${entry.path}; lo repone nilo upgrade --apply`);
       continue;
     }
     if (entry.kind === "documentation" || entry.kind === "runtime-state"

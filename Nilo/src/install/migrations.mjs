@@ -34,6 +34,7 @@ import { release22Migration } from "#install/release-22-migration";
 import { usageLedgerMigration } from "#install/release-22-1-migration";
 import { machineIdentity } from "#autonomy/identity";
 import { retiredWatchFiles } from "#install/release-12-migration";
+import { isRetiredPath } from "#install/retired-paths";
 import { scmMigration } from "#install/release-12-1-migration";
 import { strayHarnessDirectories } from "#install/release-12-2-migration";
 import { isOpenStatus } from "#work/unit-states";
@@ -411,13 +412,15 @@ async function buildManifest(root, targets, retirements = []) {
   manifest.schema_version = "2.0.0";
   manifest.product = installedProduct();
   const retired = new Set(retirements.filter((entry) => entry.root === root).map((entry) => entry.relative_path));
+  // Lo retirado por cualquier versión sale aunque su fichero ya no estuviera (VD2, 1.7.4): dependiendo de que
+  // este upgrade lo retire, la entrada de uno ya borrado se quedaba avisando para siempre.
   // Una vista derivada (`DERIVED_VIEW_PATHS`, la misma lista que usa `init`)
   // no esta gestionada: se regenera del arbol, asi que fijar su sha256 en el
   // manifest garantiza un `WARN managed modified` permanente. Tampoco lo esta
   // el estado de ejecucion que este upgrade reescribe (units migradas).
   const runtimeState = new Set(targets.filter((candidate) => candidate.root === root && candidate.kind === "runtime-state").map((candidate) => candidate.relative_path));
   manifest.managed = (manifest.managed ?? []).filter((entry) => !entry.path.startsWith(".Nilo/runtime/findings/")
-    && !retired.has(entry.path) && !runtimeState.has(entry.path) && !isDerivedView(entry.path));
+    && !retired.has(entry.path) && !isRetiredPath(entry.path) && !runtimeState.has(entry.path) && !isDerivedView(entry.path));
   for (const item of targets.filter((candidate) => candidate.root === root && candidate.kind !== "runtime-state")) {
     const digest = sha256(item.content);
     const entry = manifest.managed.find((candidate) => candidate.path === item.relative_path);

@@ -2,6 +2,7 @@ import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { exists } from "#core/paths";
 import { archiveRetired } from "#install/release-13-migration";
+import { RETIRED_PATHS } from "#install/retired-paths";
 
 /**
  * Migración a 17.0.0: una sola memoria (M4). El índice del proyecto y el
@@ -20,7 +21,6 @@ import { archiveRetired } from "#install/release-13-migration";
  */
 
 export const LEGACY_ARCHIVE_17 = ".Nilo/runtime/legacy-17";
-export const RETIRED_HARNESS_FILES_17 = Object.freeze([".Nilo/hooks/claude-index-hook.mjs"]);
 const DERIVED_INDEX = ".Nilo/runtime/index";
 
 async function derivedIndexFiles(root) {
@@ -40,5 +40,5 @@ async function derivedIndexFiles(root) {
 
 export async function release17Archive(root) {
   return archiveRetired(root, { archiveDirectory: LEGACY_ARCHIVE_17,
-    harnessFiles: [...RETIRED_HARNESS_FILES_17, ...await derivedIndexFiles(root)] });
+    harnessFiles: [...RETIRED_PATHS["17.0.0"].shipped, ...await derivedIndexFiles(root)] });
 }

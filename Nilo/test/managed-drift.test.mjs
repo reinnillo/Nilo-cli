@@ -4,6 +4,9 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { applyUpgrade } from "#install/migrations";
+import { RETIRED_PATHS, isRetiredPath } from "#install/retired-paths";
+import { exists } from "#core/paths";
 import { readJson, sha256 } from "#core/json";
 import { writeManagedJson } from "#core/paths";
 import { validateProject } from "#validation/validate";
@@ -99,4 +102,31 @@ test("un fichero sin entrada en el manifest, o fuera de un .Nilo, se escribe sin
   assert.equal(await writeManagedJson(join(data.parent, "outside.json"), { ok: true }), null);
   assert.deepEqual(await readJson(join(data.parent, "outside.json")), { ok: true });
   assert.equal(await readFile(join(data.root, ".Nilo", "manifest.json"), "utf8"), manifest);
+});
+
+// VD2 (1.7.4): la entrada de un fichero retirado sólo salía si ese upgrade lo borraba; si ya no estaba, avisaba para siempre.
+test("VD2: al actualizar, lo que Nilo retiró sale del manifest con el fichero y sin él; lo vigente que falta sigue avisando, y se repone", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const manifestPath = join(data.root, ".Nilo", "manifest.json");
+  const manifest = await readJson(manifestPath);
+  const retired = [...Object.values(RETIRED_PATHS).flatMap((entry) => [...entry.files, ...entry.shipped, ...entry.directories.map((path) => `${path}/x.json`)]), ".Nilo/prompts/planner.md"];
+  const present = ".Nilo/guides/flash.md";
+  await writeFile(join(data.root, present), "# retirada\n");
+  manifest.managed.push(...retired.map((path) => ({ path, sha256: "0".repeat(64), kind: "harness" })));
+  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  const current = ".Nilo/ROLES.md";
+  await rm(join(data.root, current));
+  const missing = async () => (await validateProject(data.root)).warnings.filter((warning) => warning.startsWith("managed missing"));
+  assert.ok((await missing()).includes(`managed missing: ${current}; lo repone nilo upgrade --apply`));
+  assert.equal((await missing()).length, retired.length, "todas menos la que está, y la vigente");
+
+  await applyUpgrade({ project: data.root, apply: true });
+  assert.deepEqual(await missing(), []);
+  assert.deepEqual((await readJson(manifestPath)).managed.filter((entry) => isRetiredPath(entry.path)), []);
+  assert.deepEqual([await exists(join(data.root, present)), await exists(join(data.root, current))], [false, true]);
+});
+
+test("VD2: nada de lo que Nilo instala hoy está en la lista de lo retirado", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  assert.deepEqual((await readJson(join(data.root, ".Nilo", "manifest.json"))).managed.filter((entry) => isRetiredPath(entry.path)), []);
 });

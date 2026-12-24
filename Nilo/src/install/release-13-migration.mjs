@@ -1,6 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { exists } from "#core/paths";
+import { RETIRED_PATHS } from "#install/retired-paths";
 
 /**
  * Migración a 13.0.0 (M1): lo que 13.0.0 retira no se borra, se archiva, como en
@@ -22,39 +23,7 @@ import { exists } from "#core/paths";
 
 export const LEGACY_ARCHIVE_13 = ".Nilo/runtime/legacy-13";
 
-/** Directorios cuyo contenido entero se archiva: el estado de un subsistema retirado. */
-const RETIRED_DIRECTORIES = Object.freeze([
-  ".Nilo/storage",
-  ".Nilo/connectors",
-  ".Nilo/capabilities",
-  ".Nilo/runtime/capabilities",
-  ".Nilo/runtime/telemetry",
-  ".Nilo/runtime/usage",
-  ".Nilo/runtime/context",
-  ".Nilo/runtime/knowledge-proposals",
-  ".Nilo/knowledge/project",
-  ".Nilo/knowledge/shared",
-  ".Nilo/knowledge/imports",
-  ".Nilo/knowledge/inventory",
-]);
-
-/** Ficheros sueltos de estado retirado. */
-const RETIRED_FILES = Object.freeze([
-  ".Nilo/context.lock.json",
-  ".Nilo/knowledge/facts.json",
-  ".Nilo/knowledge/README.md",
-]);
-
-/** Lo que el producto instalaba para los subsistemas retirados: se retira sin archivar. */
-export const RETIRED_HARNESS_FILES = Object.freeze([
-  ...["quality-plan", "validation-justification", "telemetry", "usage-event", "knowledge-catalog", "knowledge-facts",
-    "skill-catalog", "storage-record", "storage-config", "connector-catalog", "consumer-status"]
-    .map((name) => `.Nilo/schema/${name}.schema.json`),
-  ".Nilo/guides/certification.md",
-  ".Nilo/guides/provisioning.md",
-  // 14.0.0 (R3): la prueba activa se autoriza en el Human-Gate, sin recibo sellado.
-  ".Nilo/schema/security-authorization.schema.json",
-]);
+const RETIRED = RETIRED_PATHS["13.0.0"];
 
 const normalized = (path) => path.replaceAll("\\", "/");
 
@@ -80,9 +49,9 @@ async function filesUnder(root, relativeDirectory) {
  * cual estaba.
  */
 export async function release13Archive(root, { configBytes = null, preserveRuntimeContext = false } = {}) {
-  const directories = preserveRuntimeContext ? RETIRED_DIRECTORIES.filter((path) => path !== ".Nilo/runtime/context") : RETIRED_DIRECTORIES;
-  return archiveRetired(root, { archiveDirectory: LEGACY_ARCHIVE_13, directories, files: RETIRED_FILES,
-    harnessFiles: RETIRED_HARNESS_FILES, configBytes });
+  const directories = preserveRuntimeContext ? RETIRED.directories.filter((path) => path !== ".Nilo/runtime/context") : RETIRED.directories;
+  return archiveRetired(root, { archiveDirectory: LEGACY_ARCHIVE_13, directories, files: RETIRED.files,
+    harnessFiles: RETIRED.shipped, configBytes });
 }
 
 /**
