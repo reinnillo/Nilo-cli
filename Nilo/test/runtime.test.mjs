@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { buildInstallPlan, applyInstallPlan } from "#install/install";
 import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
 import { claimWorkItem, listClaims, releaseClaim } from "#work/claims";
@@ -51,6 +52,27 @@ test("instalacion nueva valida de extremo a extremo", async (t) => {
   const report = await validateProject(root);
   assert.equal(report.ok, true, report.errors.join("\n"));
   assert.equal(report.counts.documents, undefined, "la instalación ya no siembra documentos (F2, 18.0.0)");
+  assert.deepEqual(report.warnings, [], "un proyecto recién creado no nace con reparaciones pendientes (VD1, 1.7.4)");
+  const shown = execFileSync(process.execPath, [fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url)), "validate", "--project", root], { encoding: "utf8", env: { ...process.env, NILO_AGENT: "1" } });
+  assert.match(shown, /^PASS GLOBAL_HEALTH candidate_effect=none: 0 work-items\s*$/);
+});
+
+test("varias units activas a la vez son un proyecto válido; una unit actual que no corresponde, no (VD1, 1.7.4)", async (t) => {
+  const { root, cleanup } = await fixture("activas");
+  t.after(cleanup);
+  for (const [id, path] of [["WORK-001", "src/a/**"], ["WORK-002", "src/b/**"], ["WORK-003", "src/c/**"]]) {
+    await add(root, id, [path]);
+    await claimWorkItem({ project: root, id, owner: `dev-${id}`, role: "developer", ttlSeconds: 60 });
+  }
+  await generateCurrent(root);
+  for (const scope of ["global-health", "integrity"]) {
+    const report = await validateProject(root, { scope });
+    assert.deepEqual([report.ok, report.errors], [true, []], scope);
+    assert.doesNotMatch(report.warnings.join("\n"), /activ/, scope);
+  }
+  const path = join(root, ".Nilo", "CURRENT.json");
+  await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, "utf8")), work_item_id: "WORK-999" }));
+  assert.match((await validateProject(root)).errors.join("\n"), /current-work-item: WORK-999/);
 });
 
 // C3 (15.0.0): HANDOFF.md es bajo demanda; cada comando deja al día sólo CURRENT.json.

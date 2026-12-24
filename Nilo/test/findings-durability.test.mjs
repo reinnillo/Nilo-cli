@@ -258,22 +258,20 @@ test("la cardinalidad y un DIRECT-CANDIDATE ajeno dejan de bloquear al candidato
   git(root, ["commit", "-m", "baseline"]);
   await openDirectFinding(root);
 
-  // Salud global: dos units activas y un DIRECT-CANDIDATE abierto de otra unit
-  // hacen fallar la validación completa del arnés.
+  // Salud global: un DIRECT-CANDIDATE abierto de otra unit hace fallar la validación
+  // completa del arnés; dos units activas, no (VD1, 1.7.4).
   const global = await validateProject(root);
   assert.equal(global.ok, false);
   assert.equal(global.scope, "GLOBAL_HEALTH");
   assert.equal(global.candidate_effect, "none");
-  assert.match(global.errors.join("\n"), /current-cardinality: hay 2 work-items activos/);
+  assert.doesNotMatch([...global.errors, ...global.warnings].join("\n"), /activos/);
   assert.match(global.errors.join("\n"), /DIRECT-CANDIDATE permanece OPEN/);
 
-  // Integridad del candidato: ninguno de esos dos hechos es propiedad del diff,
-  // así que el gate deja de ser circular sin perder el dato.
+  // Integridad del candidato: ese hecho no es propiedad del diff, así que el gate deja de ser circular.
   const integrity = await validateProject(root, { scope: "integrity" });
   assert.equal(integrity.ok, true, integrity.errors.join("\n"));
   assert.equal(integrity.scope, "CANDIDATE_INTEGRITY");
   assert.equal(integrity.candidate_effect, "blocking");
-  assert.match(integrity.warnings.join("\n"), /current-cardinality: hay 2 work-items activos/);
   assert.equal(integrity.errors.join("\n").includes("DIRECT-CANDIDATE permanece OPEN"), false);
 });
 

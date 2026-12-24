@@ -252,7 +252,7 @@ export async function runCli(args) {
       for (const error of report.errors) console.log(`FAIL ${error}`);
       for (const warning of report.warnings) console.log(`WARN ${warning}`);
     }
-    if (report.ok && !output.human) console.log(`PASS ${report.scope} candidate_effect=${report.candidate_effect}: ${report.counts.documents} docs, ${report.counts.work_items} work-items`);
+    if (report.ok && !output.human) console.log(`PASS ${report.scope} candidate_effect=${report.candidate_effect}: ${report.counts.work_items} work-items`);
     if (!report.ok) process.exitCode = 1;
     return;
   }

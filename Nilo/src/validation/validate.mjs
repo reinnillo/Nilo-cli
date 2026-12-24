@@ -9,7 +9,7 @@ import { listWorkItems, validateWorkItem } from "#work/work-items";
 import { readWorkPlan, reconcileWorkTree, verifyWorkTree } from "#work/work-plan";
 import { unregisteredInitiatives } from "#work/unit-storage";
 import { CROSS_INITIATIVE_REMEDY, describeCrossing, initiativeCrossings } from "#work/initiative-dependencies";
-import { isActiveStatus, selectCurrent } from "#work/unit-states";
+import { selectCurrent } from "#work/unit-states";
 import { withoutPaused } from "#work/stream-paused";
 import { verifyFindings } from "#governance/findings";
 import { agentRuntimeDoctor } from "#agents/agents";
@@ -41,10 +41,10 @@ function allowedKeys(value, required, allowed, label, errors) {
  * Un error pertenece a `integrity` si un commit del candidato puede causarlo o
  * repararlo: esquema del config, work-items malformados, handoff desincronizado,
  * doctores, firmas y evidencia de los findings. Un error que es propiedad de la
- * cola y no del diff -cuantas units estan activas a la vez, un DIRECT-CANDIDATE
- * que todavia nadie ha resuelto- es salud global: ningun commit lo arregla, asi
- * que usarlo como gate del candidato produce un candado circular. En `integrity`
- * ese dato no desaparece, se degrada a warning.
+ * cola y no del diff -un DIRECT-CANDIDATE que todavia nadie ha resuelto- es
+ * salud global: ningun commit lo arregla, asi que usarlo como gate del candidato
+ * produce un candado circular. En `integrity` ese dato no desaparece, se degrada
+ * a warning.
  */
 export async function validateProject(project = ".", { scope = "global-health" } = {}) {
   if (scope !== "global-health" && scope !== "integrity") throw new Error("validate --scope acepta global-health o integrity");
@@ -133,9 +133,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
       warnings.push(...findings.warnings.map((warning) => `${item.id}: finding warning: ${warning}`));
     } catch (error) { errors.push(`${item.id}: findings: ${error.message}`); }
   }
-  const active = items.filter((item) => isActiveStatus(item.status));
-  if (!integrity) check(active.length <= 1, "current-cardinality", `hay ${active.length} work-items activos`, errors);
-  else check(active.length <= 1, "current-cardinality", `hay ${active.length} work-items activos`, warnings);
+  // Varias units activas a la vez son lo normal desde los lotes: lo que se comprueba es cuál es la actual (VD1, 1.7.4).
   const selected = selectCurrent(await withoutPaused(root, items));
   check(current.work_item_id === (selected?.id ?? null), "current-work-item", `${current.work_item_id} != ${selected?.id ?? null}`, errors);
   if (selected) {

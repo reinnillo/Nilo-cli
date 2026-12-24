@@ -13,6 +13,7 @@ import { runProbe } from "#knowledge/probes";
 import { projectProfileTemplate } from "#governance/owner-profile";
 import { syncAgentIntegration } from "#agents/hooks";
 import { createBaseSnapshot, snapshotFiles } from "#core/snapshot";
+import { buildInitiativesWorkspace } from "#work/work-plan";
 
 // Auto-test del propio repositorio del Harness. Categoría `harness`, no `unit` ni
 // `integration`: la auditoría corre las de las categorías que pide el riesgo, y
@@ -226,6 +227,12 @@ function initialCurrent(projectName, date) {
   };
 }
 
+/** Las vistas derivadas del trabajo que faltan. Una que ya está es del proyecto: la regenera `work:index:rebuild`. */
+async function missingWorkIndex(root) {
+  if (await exists(join(root, ".Nilo", "work", "index.json"))) return [];
+  return (await buildInitiativesWorkspace(root)).files.map(({ path, content }) => ({ path: join(root, ".Nilo", "work", path), content: String(content), kind: "harness" }));
+}
+
 export async function buildInstallPlan({
   project = ".",
   name,
@@ -277,7 +284,8 @@ export async function buildInstallPlan({
       // Los schemas del arnés, de una sola lista (templates/nilo/*.schema.json), la misma que usa upgrade.
       ...(await harnessSchemas(context)).map(({ name, content }) => ({ path: join(root, ".Nilo", "schema", name), content, kind: "harness" })),
       { path: join(root, ".Nilo", "work", "work-plan.json"), content: json({ $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: [] }), kind: "harness" },
-      { path: join(root, ".Nilo", "work", "index.json"), content: json({ schema_version: "1.0.0", initiatives: [], units: [], edges: [] }), kind: "harness" },
+      // El índice y su snapshot, con la función que los regenera (VD1, 1.7.4): un formato propio de la instalación nacía desfasado.
+      ...(await missingWorkIndex(root)),
       {
         path: join(root, ".Nilo", "ownership.json"),
         content: json(ownershipDocument()),
