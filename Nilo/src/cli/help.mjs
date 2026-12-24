@@ -48,7 +48,7 @@ export const COMMAND_GROUPS = Object.freeze({
     profile:create profile:delete human-gate:answer initiative:priority stream:list stream:pause stream:resume stream:assign metrics metrics:flow metrics:subagents owner:show owner:set`)]),
   instalacion: Object.freeze([...Object.keys(SETUP), ...names(`mount scm:use scm:status validate agents:integration agents:hooks:sync agents:autonomy account:offer account:remove autonomy:install autonomy:uninstall
     autonomy:offer autonomy:takeover autonomy:inspect:on autonomy:inspect:off wake:runs hub:init hub:join hub:sync hub:show hub:report hub:part:deliver hub:contract:publish hub:contract:read initiative:share
-    chat:project git:identity:show git:identity:apply git:identity:check git:hooks:install note:import note:import:list note:import:restore upgrade:verify upgrade:rollback harness:feedback harness:feedback:list harness:feedback:show
+    chat:project chat:status git:identity:show git:identity:apply git:identity:check git:hooks:install note:import note:import:list note:import:restore upgrade:verify upgrade:rollback harness:feedback harness:feedback:list harness:feedback:show
     harness:feedback:comment filesystem:doctor agents:doctor roles:doctor quality:doctor`)]),
   trabajo: names(`scm:commit context generate deploy deploy:config ui:paths work:add work:quick work:list work:show work:review work:definition-report work:update work:block:scope work:split work:remove work:plan
     work:plan:write work:reconcile work:verify work:archive work:index:rebuild work:search plan:audit plan:lint claim release claims human-gate:add decision:record history history:record
@@ -60,7 +60,7 @@ export const COMMAND_GROUPS = Object.freeze({
     external:status roles:list code:run:start code:run:show code:run:brief code:run:try code:run:develop code:run:recover code:run:escalate code:run:debug:open code:run:debug code:run:log
     code:block:checks code:block:status code:block:show code:block:accept code:block:audit code:block:diagnose`),
   interno: names(`autonomy:hook session:hook delegation:hook claim:hook credentials:hook session:failure:hook metrics:subagent:hook metrics:session:hook tool:gate write:gate git:credential git:identity:guard wake wake:probe-beat
-    resume:run chat:turn unattended:supervise external:supervise code:block:supervise`),
+    resume:run chat:listen chat:turn unattended:supervise external:supervise code:block:supervise`),
 });
 
 /** El uso y el texto de cada comando, tal como están en la ayuda completa. */

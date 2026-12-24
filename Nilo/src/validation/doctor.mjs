@@ -13,6 +13,7 @@ import { roleConfinement } from "#agents/external-providers";
 import { accountFile, machineProject, parseAccount, projectAccounts, readMachine, readRegistry, tokenExpiry } from "#autonomy/machine";
 import { overridingCredentials } from "#autonomy/accounts";
 import { reproveAutonomy } from "#autonomy/autonomy";
+import { chatStatus } from "#chat/listen";
 import { probeFailures } from "#autonomy/install-probe";
 
 async function exists(path) {
@@ -181,6 +182,13 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
     checks.push(!proof ? { id: "autonomy-probe", status: "WARN", detail: "la autonomía de esta máquina no tiene prueba de instalación: no se sabe si lo que lanza el timer trabajaría", command: "nilo doctor --probe" }
       : proof.ok ? { id: "autonomy-probe", status: "PASS", detail: `el ${proof.at}, a través del timer: lo lanzado sobrevive y la CLI de cada cuenta y nilo se encuentran` }
         : { id: "autonomy-probe", status: "WARN", detail: `la prueba del ${proof.at} falló: ${probeFailures(proof)}`, command: "nilo doctor --probe" });
+  }
+  // Quien escucha los chats (CH3, 1.7.5), sólo si hay alguno conectado.
+  const chat = await chatStatus({ repair: false });
+  if (chat.connected) {
+    const failing = chat.channels.filter((channel) => channel.problem);
+    checks.push(chat.disabled || chat.listening && !failing.length ? { id: "chat", status: chat.disabled ? "INFO" : "PASS", detail: chat.disabled ? chat.why : `Nilo escucha ${chat.channels.map((channel) => channel.name).join(" y ")} desde ${chat.since}` }
+      : { id: "chat", status: "WARN", detail: chat.listening ? failing.map((channel) => `${channel.name} no contesta: ${channel.problem.why}`).join("; ") : chat.why, command: "nilo chat:status" });
   }
   return { root, checks, ok: checks.every((check) => check.status !== "FAIL") };
 }

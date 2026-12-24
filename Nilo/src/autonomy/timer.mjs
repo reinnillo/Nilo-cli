@@ -29,6 +29,9 @@ const LAUNCHD_PROBE = "dev.nilo.wake-probe";
 const RESUME_NAME = "nilo-resume";
 const WINDOWS_RESUME = "Nilo\\resume";
 const LAUNCHD_RESUME = "dev.nilo.resume";
+const CHAT_NAME = "nilo-chat";
+const WINDOWS_CHAT = "Nilo\\chat";
+const LAUNCHD_CHAT = "dev.nilo.chat";
 const GENERATED = "# Generado por nilo autonomy:install. No editar: se reescribe al reinstalar.";
 
 export const NILO_CLI = fileURLToPath(new URL("../../bin/nilo.mjs", import.meta.url));
@@ -144,6 +147,52 @@ export function resumeTimer({ platform = process.platform, home = homedir(), nil
   throw new Error(`AUTONOMY-PLATFORM-UNSUPPORTED: no hay temporizador de Nilo para ${platform} (systemd en Linux, launchd en macOS, Programador de tareas en Windows)`);
 }
 
+/**
+ * El que mantiene a alguien escuchando los chats (CH3, 1.7.5): arranca cada minuto
+ * `nilo chat:listen`, que se queda. Los tres sistemas dejan en paz al que sigue vivo,
+ * así que sólo actúa cuando no hay ninguno. Existe mientras haya un canal conectado.
+ *
+ * En Windows una tarea con consola abriría una ventana: `conhost --headless` se la da
+ * sin enseñarla, y dura lo que dura quien escucha. La tarea va en XML porque sólo así
+ * no tiene tope de tiempo y corre con batería.
+ */
+export function chatTimer({ platform = process.platform, home = homedir(), niloHome, path = null, node = process.execPath, cli = NILO_CLI, uid = process.getuid?.() ?? 0, systemRoot = process.env.SystemRoot ?? "C:\\Windows" } = {}) {
+  if (platform === "linux") {
+    const directory = join(home, ".config", "systemd", "user");
+    return { kind: "systemd", files: [
+      { path: join(directory, `${CHAT_NAME}.service`), content: [GENERATED, "[Unit]", "Description=Nilo escucha tus chats", "", "[Service]", "Type=exec",
+        `Environment=${systemdQuote(`NILO_HOME=${niloHome}`)}`, ...(path ? [`Environment=${systemdQuote(`PATH=${path}`)}`] : []),
+        `ExecStart=${[node, cli].map(systemdQuote).join(" ")} chat:listen`, ""].join("\n") },
+      { path: join(directory, `${CHAT_NAME}.timer`), content: [GENERATED, "[Unit]", "Description=Que siempre haya quien escuche los chats de Nilo", "", "[Timer]", "OnCalendar=*:0/1", "AccuracySec=5s",
+        `Unit=${CHAT_NAME}.service`, "", "[Install]", "WantedBy=timers.target", ""].join("\n") }],
+      // Reponerlo no corta al que escucha: `start` sobre uno vivo no hace nada.
+      enable: [["systemctl", ["--user", "daemon-reload"]], ["systemctl", ["--user", "enable", "--now", `${CHAT_NAME}.timer`]], ["systemctl", ["--user", "start", "--no-block", `${CHAT_NAME}.service`]]],
+      disable: [["systemctl", ["--user", "disable", "--now", `${CHAT_NAME}.timer`]], ["systemctl", ["--user", "stop", `${CHAT_NAME}.service`]]], after_remove: [["systemctl", ["--user", "daemon-reload"]]] };
+  }
+  if (platform === "darwin") {
+    const file = { path: join(home, "Library", "LaunchAgents", `${LAUNCHD_CHAT}.plist`), content: ['<?xml version="1.0" encoding="UTF-8"?>',
+      '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">', `<!-- ${GENERATED.slice(2)} -->`, '<plist version="1.0">', "<dict>",
+      `  <key>Label</key><string>${LAUNCHD_CHAT}</string>`, "  <key>ProgramArguments</key>", "  <array>", ...[node, cli, "chat:listen"].map((value) => `    <string>${xml(value)}</string>`), "  </array>",
+      "  <key>EnvironmentVariables</key>", "  <dict>", `    <key>NILO_HOME</key><string>${xml(niloHome)}</string>`, ...(path ? [`    <key>PATH</key><string>${xml(path)}</string>`] : []), "  </dict>",
+      "  <key>StartInterval</key><integer>60</integer>", "  <key>RunAtLoad</key><true/>", "</dict>", "</plist>", ""].join("\n") };
+    // Uno ya cargado no relee su fichero: se descarga antes, y que no lo estuviera no es un fallo.
+    return { kind: "launchd", files: [file], prepare: [["launchctl", ["unload", file.path]]], enable: [["launchctl", ["load", "-w", file.path]], ["launchctl", ["kickstart", `gui/${uid}/${LAUNCHD_CHAT}`]]],
+      disable: [["launchctl", ["unload", "-w", file.path]]], after_remove: [] };
+  }
+  if (platform === "win32") {
+    const file = { path: join(niloHome, "chat-task.xml"), encoding: "utf16le", content: `\ufeff${['<?xml version="1.0" encoding="UTF-16"?>',
+      '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">', "  <RegistrationInfo><Description>Nilo escucha tus chats</Description></RegistrationInfo>",
+      "  <Triggers><TimeTrigger><Repetition><Interval>PT1M</Interval></Repetition><StartBoundary>2026-01-01T00:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger></Triggers>",
+      "  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
+      "    <StartWhenAvailable>true</StartWhenAvailable><Hidden>true</Hidden><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings>",
+      `  <Actions><Exec><Command>${xml(`${systemRoot}\\System32\\conhost.exe`)}</Command><Arguments>${xml(`--headless "${node}" "${cli}" chat:listen`)}</Arguments></Exec></Actions>`, "</Task>", ""].join("\r\n")}` };
+    return { kind: "schtasks", files: [file], query: ["schtasks", ["/Query", "/TN", WINDOWS_CHAT]],
+      enable: [["schtasks", ["/Create", "/TN", WINDOWS_CHAT, "/XML", file.path, "/F"]], ["schtasks", ["/Run", "/TN", WINDOWS_CHAT]]],
+      disable: [["schtasks", ["/End", "/TN", WINDOWS_CHAT]], ["schtasks", ["/Delete", "/TN", WINDOWS_CHAT, "/F"]]], after_remove: [] };
+  }
+  throw new Error(`AUTONOMY-PLATFORM-UNSUPPORTED: no hay temporizador de Nilo para ${platform} (systemd en Linux, launchd en macOS, Programador de tareas en Windows)`);
+}
+
 /** Escribe el timer y lo activa. Reinstalar reescribe los mismos ficheros y la misma tarea: no duplica. */
 export async function installTimer(timer, { run = systemRun } = {}) {
   // El que se reprograma desde dentro de su propio trabajo se deja como está si ya existe (macOS, MC7).
@@ -152,6 +201,7 @@ export async function installTimer(timer, { run = systemRun } = {}) {
     await mkdir(dirname(file.path), { recursive: true });
     await writeFile(file.path, file.content, file.encoding ?? "utf8");
   }
+  for (const [command, args] of timer.prepare ?? []) run(command, args);
   const commands = [];
   for (const [command, args] of timer.enable) {
     const result = run(command, args);

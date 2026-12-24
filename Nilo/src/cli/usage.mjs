@@ -176,6 +176,10 @@ Uso:
     Uso interno: el hijo de la prueba de instalacion. Espera a que termine wake, deja pasar MS y escribe su latido.
   nilo chat:project [--show RUTA] [--hide RUTA] [--project PATH]
     Que ve el agente cuando trabaja desde el chat: su proyecto y nada mas. --show le ensena otra carpeta de solo lectura (un gestor de paquetes en tu carpeta personal); --hide la quita.
+  nilo chat:status
+    Si Nilo escucha tus chats, desde cuando, cuando contesto cada canal y que hacer si no. Si nadie escucha, lo vuelve a poner.
+  nilo chat:listen
+    Uso interno: el proceso que escucha los canales conectados. Lo arranca cada minuto el temporizador nilo-chat y, si ya hay uno, sale.
   nilo chat:turn --conversation ID
     Uso interno: el proceso de un turno de chat. Abre la CLI de la conversacion en su proyecto y guarda lo que cuenta.
   nilo unattended:supervise --run SESION [--project PATH]
