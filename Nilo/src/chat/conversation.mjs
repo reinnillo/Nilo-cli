@@ -28,6 +28,8 @@ const CONVERSATION_ID = /^chat-[a-z0-9]+-[a-f0-9]+$/;
 /** Las claves de mensajes ya recibidos que se recuerdan: un canal repite lo último, no lo de hace un mes. */
 const SEEN_KEYS = 200;
 const TITLE_CHARS = 60;
+/** Más que los 30 segundos que tarda en caducar el candado de quien murió escribiendo: con menos, el mensaje que llega entonces se perdería. */
+const WRITE_WAIT_MS = 35_000;
 
 export const chatPaths = (env = process.env) => {
   const home = join(machinePaths(env).home, "chat");
@@ -77,7 +79,7 @@ export function updateConversation(id, change, env = process.env, now = new Date
     conversation.updated_at = now.toISOString();
     await writeJsonAtomic(conversationPath(id, env), conversation);
     return result === undefined ? conversation : result;
-  }, { timeoutMs: 15_000 });
+  }, { timeoutMs: WRITE_WAIT_MS });
 }
 
 /** Añade un mensaje a una conversación ya leída (dentro de `updateConversation`) y lo devuelve con su número. */

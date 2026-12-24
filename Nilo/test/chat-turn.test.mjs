@@ -245,6 +245,21 @@ test("el turno es un proceso suyo: sigue sin quien lo lanzó, y uno que muere se
   if (alive(cli)) process.kill(cli, "SIGKILL");
 });
 
+test("lo que se escribe tras morir quien guardaba la conversación espera a que caduque su candado: no se pierde", async (t) => {
+  const data = await scene(t);
+  const { id } = await openConversation({ project: data.root, env: data.env });
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const left = join(chatPaths(data.env).locks, `${id}.lock`);
+  await mkdir(left, { recursive: true });
+  await writeFile(join(left, "owner.json"), JSON.stringify({ owner: "muerto", pid: 1, acquired_at: new Date().toISOString() }));
+  // Medio segundo de reloj cada pocos milisegundos: la espera entera dura un instante.
+  const clock = setInterval(() => t.mock.timers.tick(500), 5);
+  t.after(() => clearInterval(clock));
+  await updateConversation(id, (conversation) => { conversation.seen.push("llegó"); }, data.env);
+  clearInterval(clock);
+  assert.deepEqual((await data.read(id)).seen, ["llegó"]);
+});
+
 test("si el proceso no arranca se dice, y una conversación ilegible no esconde a las demás", async (t) => {
   const data = await scene(t);
   const { id } = await openConversation({ project: data.root, env: data.env });
