@@ -14,6 +14,7 @@ import { addWorkItemFromSpec } from "#work/work-items";
 import { nextAction } from "#work/next";
 import { asExistingInstallation } from "./support/planning.mjs";
 import { fakeClis } from "./support/fake-cli.mjs";
+import { supervisorsGone } from "./support/supervisors.mjs";
 
 /**
  * `next` lee los runs del registro (N1, 21.5.0). En #99 el orchestrator lanzó
@@ -30,11 +31,11 @@ const spec = (goal, needs, placement = PLACEMENT) => ({ goal, kind: "general", r
 
 async function project(t, { withNeed = true } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "nilo registry "));
-  t.after(() => rm(directory, { recursive: true, force: true }));
   const created = join(directory, "proyecto");
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Registry" }));
   const root = await resolveProject(created);
+  t.after(async () => { await supervisorsGone(root); await rm(directory, { recursive: true, force: true }); });
   await asExistingInstallation(root);
   await startAgentSession({ project: root, provider: "claude", sessionId: "S-claude" });
   await declareSubagentCapability({ project: root, sessionId: "S-claude", state: "reported_available", runtime: "claude-code", evidence: ["Agent disponible"] });

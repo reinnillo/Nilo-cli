@@ -14,6 +14,7 @@ import { AUTHORIZE, answerQuestions, requireExternalConsent } from "#work/human-
 import { addWorkItemFromSpec } from "#work/work-items";
 import { asExistingInstallation } from "./support/planning.mjs";
 import { fakeClis } from "./support/fake-cli.mjs";
+import { supervisorsGone } from "./support/supervisors.mjs";
 
 /**
  * `external:status` (V1, 21.5.0): en qué está un run se lee de su registro, no
@@ -24,11 +25,11 @@ const NILO = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
 
 async function project(t) {
   const directory = await mkdtemp(join(tmpdir(), "nilo status "));
-  t.after(() => rm(directory, { recursive: true, force: true }));
   const created = join(directory, "proyecto");
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Status" }));
   const root = await resolveProject(created);
+  t.after(async () => { await supervisorsGone(root); await rm(directory, { recursive: true, force: true }); });
   await asExistingInstallation(root);
   await startAgentSession({ project: root, provider: "claude", sessionId: "S-claude" });
   const unit = (await addWorkItemFromSpec({ project: root, sessionId: "S-claude", spec: {

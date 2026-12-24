@@ -14,17 +14,18 @@ import { AUTHORIZE, answerQuestions, requireExternalConsent } from "#work/human-
 import { addWorkItemFromSpec } from "#work/work-items";
 import { asExistingInstallation } from "./support/planning.mjs";
 import { fakeClis } from "./support/fake-cli.mjs";
+import { supervisorsGone } from "./support/supervisors.mjs";
 
 const PACKAGE = fileURLToPath(new URL("..", import.meta.url));
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
 async function project(t) {
   const directory = await mkdtemp(join(tmpdir(), "nilo runner "));
-  t.after(() => rm(directory, { recursive: true, force: true }));
   const created = join(directory, "proyecto");
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Runner" }));
   const root = await resolveProject(created);
+  t.after(async () => { await supervisorsGone(root); await rm(directory, { recursive: true, force: true }); });
   await asExistingInstallation(root);
   await startAgentSession({ project: root, provider: "claude", sessionId: "S-claude" });
   const unit = (await addWorkItemFromSpec({ project: root, sessionId: "S-claude", spec: {
