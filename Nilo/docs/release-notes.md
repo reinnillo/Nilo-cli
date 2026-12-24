@@ -1,5 +1,53 @@
 # Notas de release
 
+## 1.7.3
+
+Nilo trabaja con todas tus cuentas, aprovecha mejor tu cupo y se usa a gusto desde la terminal.
+
+**Tus cuentas y tu cupo**
+
+- **Conecta cada cuenta una vez y cambia de una a otra con una orden.** `nilo account:connect NOMBRE` te guía,
+  `nilo account:use NOMBRE` cambia sin volver a iniciar sesión y `nilo account:list` dice cuál es la principal, quién la
+  usa y cuándo caduca. Nilo nunca enseña ni anota un token, y no toca el perfil de tu terminal: te da la línea.
+- **Reparte agentes entre tus cuentas,** del mismo proveedor o de otro: `nilo profile:set --role developer --executor
+  claude:trabajo`. Si no eliges nada, todo sigue como antes. Al agotarse una, Nilo espera; pasar a otra cuenta tuya de
+  Claude es opcional, avisa y se activa aparte, y con Codex no se hace.
+- **Sabe cuándo vuelve tu cupo,** también si es otro día, y se lo apunta a la cuenta que de verdad se agotó. Si tu sesión se
+  corta por el límite, te dice hasta cuándo y qué cuentas te quedan.
+- **Sigue solo cuando vuelve.** Con `nilo resume:on`, una conversación cortada por el cupo continúa donde estaba a la hora
+  en que vuelve. Se activa por proyecto y se apaga con `nilo resume:off`.
+- **La vista separa lo que gasta cada cuenta** y enseña cuánto llevas del límite de 5 horas y del semanal.
+
+**Modelos**
+
+- **Perfiles tuyos.** `nilo profile:create --name NOMBRE` parte de uno, lo cambias y lo usas en todos tus proyectos. Puede
+  variar con lo delicada que sea la tarea; `adaptativo` llega ya hecho así.
+- **Qué modelo te rinde más.** `nilo profile:advice` compara, con los datos de tu proyecto, lo que costó cada tarea hasta
+  terminarla, y propone el cambio. Con pocos casos lo dice y no propone. `nilo profile:set --save-at 80` usa modelos más
+  ligeros en lo sencillo cuando queda poco cupo; viene apagado y nunca toca lo de riesgo alto.
+
+**En la terminal**
+
+- **Te contesta con texto claro,** no con JSON. Los agentes y tus scripts reciben lo mismo que antes, y `--json` lo da entero.
+- **`nilo top` te enseña el proyecto en vivo,** también por SSH: quién trabaja, tus cupos, lo siguiente y las preguntas que te
+  esperan, que contestas ahí. `nilo` a solas da un resumen.
+- **La ayuda cabe en una pantalla.** `nilo help ORDEN` explica una, `nilo help --all` lo da todo, y un error al teclear sugiere
+  la orden buena. `nilo --help` da ahora la corta: si un script tuyo leía la larga, cámbialo por `nilo help --all`.
+- **El tabulador completa** órdenes, opciones y tus nombres en bash, zsh, fish y PowerShell: `nilo completion` te dice cómo.
+- **Instalar y actualizar, de una vez.** `npx nilo-cli` o `nilo setup` te guían paso a paso, y dejarlo antes de confirmar no
+  escribe nada. En tu terminal, `nilo update` instala la versión, pone al día tus proyectos y los comprueba.
+- **La versión y la ayuda responden al momento,** y las demás órdenes arrancan antes.
+
+**In English:** several accounts per provider, usage limits per account, resuming when your quota returns, your own model
+profiles, and a terminal interface: `nilo top`, short help, Tab completion and guided setup and update.
+
+Lo que no está comprobado con el servicio real: dos cuentas distintas trabajando a la vez y la vuelta automática tras un
+corte verdadero se han probado con cuentas y límites simulados.
+
+Ejecuta `nilo upgrade --apply` en cada proyecto después de actualizar el CLI. Desde esta versión, la próxima vez bastará
+con `nilo update`. Esta versión no trae instalador nuevo: si empiezas de cero en Windows sin terminal, usa el de 1.3.0 y
+después `nilo update --apply`.
+
 ## 1.7.2
 
 Nilo se presenta también a quien no habla español. El programa no cambia: es la misma 1.7.1 con otra portada.

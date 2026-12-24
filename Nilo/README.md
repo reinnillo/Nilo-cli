@@ -1,4 +1,4 @@
-# Nilo 1.7.2
+# Nilo 1.7.3
 
 ![Nilo: your agents, working as a team. A pink axolotl wearing a purple bandana.](https://unpkg.com/nilo-cli@latest/assets/nilo-portada-en.png)
 
