@@ -42,6 +42,9 @@ export const WAKE_SWITCH = "NILO_WAKE_DISABLED";
  */
 export const UNATTENDED_ENV = "NILO_UNATTENDED";
 
+/** Un turno que lanzó el chat (CH1, 1.7.5) lleva en su entorno el id de su conversación: así lo reconocen los comandos que son sólo del propietario. */
+export const CHAT_ENV = "NILO_CHAT";
+
 /**
  * Ningún Nilo trabaja sobre otra máquina (X1, 22.0.0): el trabajo que cruza
  * máquinas es una initiative compartida que cada una hace con su cuenta. Son

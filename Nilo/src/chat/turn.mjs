@@ -1,0 +1,400 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { copyFile, mkdir, rm } from "node:fs/promises";
+import { hostname } from "node:os";
+import { basename, join, relative, sep } from "node:path";
+import { readJson, sha256, writeJsonAtomic, writeTextAtomic } from "#core/json";
+import { withLock } from "#core/lock";
+import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { EXTERNAL_AGENTS, detachNilo, runCli, runEnding, runnerOf, superviseProcess } from "#agents/external-agents";
+import { STALE_AFTER_MS } from "#agents/external-runs";
+import { parseStructured } from "#agents/external-failures";
+import { freeAccounts, providerAccount, recordProviderEnding } from "#agents/external-providers";
+import { recordPresence } from "#agents/relay-state";
+import { stateSnapshot } from "#agents/relay";
+import { CHAT_ENV, accountEnvironment, findAccount, parseAccount, ACCOUNT_CREDENTIALS } from "#autonomy/machine";
+import { liveUnattended } from "#autonomy/unattended-store";
+import { INSPECT_DENY } from "#autonomy/unattended";
+import { appendMessage, chatPaths, conversationDirectory, createConversation, listConversations, pendingMessages, readConversation, receiveMessage, updateConversation } from "#chat/conversation";
+import { CHAT_LINES, CHAT_PROVIDERS, parseLine } from "#chat/provider-lines";
+import { joinUsage, outputUsage } from "#runtime/usage-formats";
+import { readUsage, recordUsage } from "#runtime/usage-ledger";
+
+/**
+ * Un turno de chat (CH1, 1.7.5): un mensaje del propietario abre Claude o Codex en
+ * su proyecto, con la cuenta de la conversación, y lo que va contando queda en ella.
+ *
+ * El turno es un proceso aparte (`nilo chat:turn`, con `detachNilo`), no un hijo de
+ * quien escucha: reiniciar o actualizar al que escucha no lo corta. Late con
+ * `superviseProcess`, como un run externo.
+ *
+ * En un proyecto trabaja un turno a la vez, y ninguno mientras haya una sesión
+ * desatendida viva: el turno espera su sitio y lo dice. El mensaje cuenta como
+ * presencia del propietario, así que `wake` no abre otra mientras tanto. Lo que
+ * escribe durante un turno se recibe al terminar ése, en el mismo proceso.
+ *
+ * `conversation.json` lo cambia cualquiera con su candado. El latido va aparte, en un
+ * fichero por turno que sólo escribe su proceso y que quita al terminar: así uno que
+ * acaba no pisa el del que empieza.
+ */
+
+const BEAT_MS = 1_000;
+const POLL_MS = 1_000;
+/** Cada cuánto se escribe un latido que no trae nada nuevo: se mira cada segundo si hay que parar, pero no se escribe cada segundo. */
+const PERSIST_MS = 10_000;
+/** Lo que tarda como mucho en arrancar el proceso de un turno antes de darlo por perdido. */
+const STARTING_MS = 60_000;
+export const TURN_LIMIT_MS = 3 * 60 * 60_000;
+const ERROR_CHARS = 600;
+
+const turnPath = (id, turnId, env) => join(conversationDirectory(id, env), `turn-${turnId}.json`);
+const stopPath = (id, turnId, env) => join(conversationDirectory(id, env), `stop-${turnId}`);
+const readTurn = async (id, turnId, env) => ((await exists(turnPath(id, turnId, env))) ? readJson(turnPath(id, turnId, env)).catch(() => null) : null);
+
+const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
+const processGone = (pid) => { try { process.kill(pid, 0); return false; } catch (error) { return error.code === "ESRCH"; } };
+
+/** ¿Sigue en marcha el turno de esta conversación? Lo dice su proceso; si no se puede preguntar, su latido. */
+export async function turnAlive(conversation, { env = process.env, now = Date.now() } = {}) {
+  if (!conversation.turn) return false;
+  const record = await readTurn(conversation.id, conversation.turn.id, env);
+  if (!record) return false;
+  const age = now - Date.parse(record.heartbeat_at);
+  if (!record.runner) return age < STARTING_MS;
+  if (record.runner.host === hostname() && processGone(record.runner.pid)) return false;
+  return age < STALE_AFTER_MS;
+}
+
+/** La cuenta escrita como la dice el propietario: `omar`, o `Claude` si es la de la CLI. */
+export function accountLabel(account) {
+  const { provider, name } = parseAccount(account);
+  return name === "default" ? `${EXTERNAL_AGENTS[provider].name} (la de la CLI)` : name;
+}
+
+/** La carpeta donde una cuenta guarda sus conversaciones: dos que comparten la suya pueden seguir la misma. */
+async function sessionsFolder(account, env) {
+  const { provider, name } = parseAccount(account);
+  return (await accountEnvironment(provider, name, env)).env[ACCOUNT_CREDENTIALS[provider].folder] ?? null;
+}
+
+/** Abre una conversación en un proyecto: con la cuenta dada, o la que ese proyecto usa de `provider`. */
+export async function openConversation({ project, provider = "claude", account = null, channel = null, env = process.env, now = new Date() }) {
+  const root = await resolveProject(project);
+  if (account === null && !CHAT_PROVIDERS.includes(provider)) throw new Error(`CHAT-PROVIDER: el chat habla con ${CHAT_PROVIDERS.join(" o ")}, no con ${provider}`);
+  const chosen = account === null ? `${provider}:${await providerAccount(root, provider, { env })}` : (await findAccount(account, { env })).key;
+  return createConversation({ project: root, provider: parseAccount(chosen).provider, account: chosen, channel, env, now });
+}
+
+/** Cambia la cuenta de una conversación empezada, si la nueva puede seguir su sesión. */
+export async function changeAccount(id, name, { env = process.env } = {}) {
+  const conversation = await readConversation(id, env);
+  const { provider, key } = await findAccount(name, { provider: conversation.provider, env }).catch(async (error) => {
+    // Existe, pero es del otro proveedor: decir que no hay ninguna sería falso.
+    const other = await findAccount(name, { env }).catch(() => null);
+    if (!other) throw error;
+    throw new Error(`CHAT-ACCOUNT-PROVIDER: una conversación no pasa de ${EXTERNAL_AGENTS[conversation.provider].name} a ${EXTERNAL_AGENTS[other.provider].name}: abre otra`);
+  });
+  if (conversation.session_started && await sessionsFolder(conversation.account, env) !== await sessionsFolder(key, env)) {
+    throw new Error(`CHAT-ACCOUNT-FOLDER: ${accountLabel(key)} guarda sus conversaciones aparte y no puede seguir ésta: abre otra con ella`);
+  }
+  return updateConversation(id, async (current) => {
+    if (await turnAlive(current, { env })) throw new Error("CHAT-TURN-RUNNING: está trabajando; espera a que termine o páralo antes de cambiar de cuenta");
+    current.account = key;
+    appendMessage(current, { role: "notice", kind: "account", text: `Ahora con la cuenta ${accountLabel(key)} de ${EXTERNAL_AGENTS[provider].name}.` });
+  }, env);
+}
+
+/** Lo que se dice de un turno cuyo proceso murió sin poder contarlo: nada sigue solo, y lo hablado no se pierde. */
+function closeLostTurn(conversation) {
+  appendMessage(conversation, { role: "notice", kind: "interrupted", text: "El trabajo se cortó: el equipo se apagó o se cerró su proceso. Escribe para continuar donde quedó." });
+  conversation.last_turn = { id: conversation.turn.id, status: "INTERRUPTED", finished_at: new Date().toISOString() };
+  conversation.turn = null;
+}
+
+/** Cierra los turnos que perdieron su proceso. Lo corre quien escucha: el turno que sigue vivo no se toca. */
+export async function recoverTurns(env = process.env, { graceMs = PERSIST_MS * 1.5 } = {}) {
+  const lost = [];
+  for (const { id, turn } of await listConversations(env)) {
+    if (!turn || await turnAlive({ id, turn }, { env })) continue;
+    // Un equipo que vuelve de suspenderse trae latidos viejos de procesos vivos: se les da tiempo a latir.
+    const record = await readTurn(id, turn.id, env);
+    if (record?.runner?.host === hostname() && !processGone(record.runner.pid)) await pause(graceMs);
+    const closed = await updateConversation(id, async (conversation) => {
+      if (!conversation.turn || await turnAlive(conversation, { env })) return false;
+      closeLostTurn(conversation);
+      return true;
+    }, env);
+    if (closed) lost.push(id);
+  }
+  return lost;
+}
+
+/**
+ * Recibe un mensaje del propietario. Se guarda antes de nada y una sola vez; si la
+ * conversación no tiene un turno vivo, abre uno. Devuelve qué pasó con él:
+ * `duplicate`, `queued` (lo recibirá el turno en marcha al terminar) o `started`.
+ */
+export async function sendMessage(id, { text, key = null, images = [], ...extra }, { env = process.env, detach = detachNilo, now = new Date() } = {}) {
+  const prompt = String(text ?? "").trim() || (images.length ? "Mira la imagen." : "");
+  if (!prompt) throw new Error("CHAT-MESSAGE-EMPTY: el mensaje está vacío");
+  const turnId = `${id}-${randomBytes(3).toString("hex")}`;
+  const outcome = await updateConversation(id, async (conversation) => {
+    const received = receiveMessage(conversation, { text: prompt, key, ...(images.length ? { images } : {}), ...extra }, now);
+    if (!received) return { status: "duplicate" };
+    if (await turnAlive(conversation, { env })) return { status: "queued", seq: received.seq, turn_id: conversation.turn.id };
+    if (conversation.turn) closeLostTurn(conversation);
+    const at = new Date().toISOString();
+    conversation.turn = { id: turnId, status: "QUEUED", started_at: at };
+    await writeJsonAtomic(turnPath(id, turnId, env), { turn_id: turnId, heartbeat_at: at, runner: null });
+    return { status: "started", seq: received.seq, turn_id: turnId };
+  }, env, now);
+  if (outcome.status !== "started") return outcome;
+  try {
+    await detach(["chat:turn", "--conversation", id], join(conversationDirectory(id, env), "turn.log"), env, { unit: `nilo-${turnId}` });
+  } catch (error) {
+    await updateConversation(id, (conversation) => { finish(conversation, turnId, "FAILED", `No pude empezar a trabajar: ${error.message}`); }, env);
+    await rm(turnPath(id, turnId, env), { force: true });
+    throw new Error(`CHAT-TURN-FAILED: el turno de ${id} no arrancó (${error.message})`);
+  }
+  return outcome;
+}
+
+/** Pide parar lo que hace una conversación, también si aún espera su sitio. Devuelve si había algo que parar. */
+export async function stopTurn(id, { env = process.env } = {}) {
+  const conversation = await readConversation(id, env);
+  if (!(await turnAlive(conversation, { env }))) return { stopped: false };
+  await writeTextAtomic(stopPath(id, conversation.turn.id, env), new Date().toISOString());
+  return { stopped: true };
+}
+
+/** Cierra el turno dentro de la conversación, si sigue siendo el suyo: cómo terminó y lo que hay que decirle al propietario. */
+function finish(conversation, turnId, status, notice = null, extra = {}) {
+  if (conversation.turn?.id !== turnId) return;
+  if (notice) appendMessage(conversation, { role: "notice", kind: "ending", text: notice, ...extra });
+  conversation.last_turn = { id: turnId, status, finished_at: new Date().toISOString() };
+  conversation.turn = null;
+}
+
+/** El candado de un proyecto, de la máquina entera: lo que trabaja en él desde un chat va de uno en uno. */
+const projectLock = (root) => `project-${sha256(process.platform === "win32" ? root.toLowerCase() : root).slice(0, 16)}`;
+
+/** Qué ocupa el proyecto, dicho para el propietario. */
+async function occupant(root, id, env) {
+  const other = (await listConversations(env)).find((entry) => entry.id !== id && entry.project === root && entry.turn?.status === "RUNNING");
+  return { key: other?.id ?? "chat", text: other?.title ? `Espero a que termine otra conversación de este proyecto: «${other.title}».` : "Espero a que termine otro trabajo de este proyecto." };
+}
+
+/**
+ * Corre `operation` cuando el proyecto está libre. Mientras no lo está, `onWait` lo
+ * cuenta una vez por causa y `stopped` permite dejarlo. Devuelve si llegó a correr.
+ */
+async function whenFree(root, { id, env, pollMs, onWait, stopped }, operation) {
+  for (;;) {
+    if (await stopped()) return false;
+    const unattended = await liveUnattended(root);
+    if (unattended) {
+      await onWait({ key: unattended.session_id, text: "Nilo está trabajando solo en este proyecto. Empiezo en cuanto termine; no abrirá otra sesión mientras tanto." });
+    } else {
+      let entered = false;
+      try {
+        await withLock(chatPaths(env).locks, projectLock(root), () => { entered = true; return operation(); }, { timeoutMs: 0 });
+        return true;
+      } catch (error) {
+        // Un candado ocupado es esperar; un fallo de lo que ya corría es un fallo.
+        if (entered || !["LOCK-BUSY", "EPERM", "EACCES", "EBUSY"].includes(error.code)) throw error;
+        await onWait(await occupant(root, id, env));
+      }
+    }
+    await pause(pollMs);
+  }
+}
+
+/** Lo que el agente tiene que saber de este turno y no puede ver: que le leen en un chat. */
+const chatGuide = () => [
+  "[Nilo: este mensaje llega de un chat. El propietario te lee en el celular, sin terminal: contéstale corto y en palabras simples, y no le pidas que ejecute algo que puedas hacer tú.",
+  "Nadie puede contestar a mitad del turno: si necesitas una decisión suya, termina preguntándosela.",
+  "En este turno sólo puedes consultar: no cambies archivos ni hagas commits. Si te pide un cambio, dile qué harías.]",
+].join("\n");
+
+const relativeTo = (root, path) => relative(root, path).split(sep).join("/");
+
+/**
+ * `nilo chat:turn --conversation ID` (interno): el dueño de un turno. Espera su
+ * sitio en el proyecto, le da al agente lo que el propietario escribió, cuenta lo
+ * que hace y sigue mientras queden mensajes sin recibir.
+ */
+export async function runTurn({ conversationId: id, env = process.env, beatMs = BEAT_MS, pollMs = POLL_MS, limitMs = TURN_LIMIT_MS } = {}) {
+  const opened = await readConversation(id, env);
+  const queued = opened.turn ? await readTurn(id, opened.turn.id, env) : null;
+  if (!queued || queued.runner) throw new Error(`CHAT-TURN-TAKEN: el turno de ${id} ya tiene quien lo lleve o ya terminó`);
+  const root = opened.project;
+  const turn = { id, turnId: opened.turn.id, root, env, beatMs, limitMs, record: { ...queued, runner: runnerOf(env), heartbeat_at: new Date().toISOString() }, written: 0 };
+  await persistTurn(turn, turn.record, { force: true });
+  const beating = setInterval(() => { persistTurn(turn, { ...turn.record, heartbeat_at: new Date().toISOString() }).catch(() => {}); }, PERSIST_MS);
+  const stopped = () => exists(stopPath(id, turn.turnId, env));
+  const told = new Set();
+  try {
+    // Que él escriba es estar presente, use la CLI que use: `wake` no abre nada en este proyecto mientras tanto.
+    await recordPresence(root, id, { snapshot: await stateSnapshot(root) }).catch(() => null);
+    const ran = await whenFree(root, { id, env, pollMs, stopped, onWait: async ({ key, text }) => {
+      if (told.has(key)) return;
+      told.add(key);
+      await updateConversation(id, (conversation) => { if (conversation.turn) conversation.turn.status = "WAITING"; appendMessage(conversation, { role: "notice", kind: "waiting", text }); }, env);
+    } }, async () => { while (await converse(turn)) { /* queda algo que escribió mientras trabajaba */ } });
+    if (!ran) await updateConversation(id, (conversation) => stopConversation(conversation, turn.turnId), env);
+  } catch (error) {
+    await updateConversation(id, (conversation) => { finish(conversation, turn.turnId, "FAILED", `No pude terminar este turno: ${error.message.slice(0, ERROR_CHARS)}`); }, env);
+    throw error;
+  } finally {
+    clearInterval(beating);
+    turn.ended = true;
+    for (const path of [turnPath, stopPath]) await rm(path(id, turn.turnId, env), { force: true });
+  }
+  return { conversation: id, turn: turn.turnId, ...(await readConversation(id, env)).last_turn };
+}
+
+/** El registro del proceso del turno: sólo lo escribe él. Un latido sin nada nuevo se escribe de tarde en tarde. */
+async function persistTurn(turn, snapshot, { force = false } = {}) {
+  if (turn.ended) return;
+  const changed = ["child_pid", "heartbeat_error"].some((key) => snapshot[key] !== turn.record[key]);
+  turn.record = snapshot;
+  if (!force && !changed && Date.now() - turn.written < PERSIST_MS) return;
+  turn.written = Date.now();
+  await writeJsonAtomic(turnPath(turn.id, turn.turnId, turn.env), snapshot);
+}
+
+/** Lo paró él: también lo que había escrito y ningún agente recibió. */
+function stopConversation(conversation, turnId) {
+  if (conversation.turn?.id !== turnId) return;
+  const waiting = pendingMessages(conversation);
+  for (const message of waiting) message.withdrawn = true;
+  finish(conversation, turnId, "STOPPED", waiting.length ? "Lo paraste. Lo que habías escrito y aún esperaba no se ha enviado." : "Lo paraste.");
+}
+
+/**
+ * Le da al agente lo que espera y recoge lo que cuenta. Devuelve si hay que seguir:
+ * sin nada pendiente, o tras un final que no fue bueno, cierra el turno.
+ */
+async function converse(turn) {
+  const { id, env } = turn;
+  const batch = await updateConversation(id, (conversation) => {
+    const waiting = pendingMessages(conversation);
+    if (!waiting.length) { finish(conversation, turn.turnId, "COMPLETED"); return null; }
+    for (const message of waiting) message.turn = turn.turnId;
+    conversation.turn = { id: turn.turnId, status: "RUNNING", started_at: conversation.turn?.started_at ?? new Date().toISOString() };
+    return { provider: conversation.provider, account: conversation.account, session: conversation.provider_session, started: conversation.session_started,
+      spoken: conversation.messages.some((message) => message.role === "agent"),
+      text: waiting.map((message) => message.text).join("\n\n"), images: waiting.flatMap((message) => message.images ?? []) };
+  }, env);
+  if (!batch) return false;
+  const lines = CHAT_LINES[batch.provider];
+  let run = await launch(turn, batch);
+  const said = `${run.structured?.error?.message ?? ""}\n${run.result.stderr}`;
+  if (run.record.status !== "INTERRUPTED" && run.result.code !== 0) {
+    // La CLI dice si la sesión existe: una que no guardó se abre de nuevo y una que quedó creada se retoma.
+    if (batch.started && lines.missing?.test(said)) {
+      if (batch.spoken) await updateConversation(id, (conversation) => { appendMessage(conversation, { role: "notice", kind: "session", text: "La CLI ya no guarda esta conversación: sigo en una nueva, sin lo que hablamos antes." }); }, env);
+      run = await launch(turn, { ...batch, session: null, started: false });
+    } else if (!batch.started && lines.taken?.test(said)) run = await launch(turn, { ...batch, session: run.session, started: true });
+  }
+  return closeRun(turn, batch, run);
+}
+
+/** Arranca la CLI con la cuenta de la conversación y guarda lo que va diciendo, en orden. */
+async function launch(turn, batch) {
+  const { id, root, env } = turn;
+  const agent = EXTERNAL_AGENTS[batch.provider];
+  const lines = CHAT_LINES[batch.provider];
+  const session = batch.session ?? (agent.output.session === "assigned" ? randomUUID() : null);
+  // Lo que la CLI lee por su ruta va en el proyecto: relativa, llega igual a la línea de comandos en cualquier sistema.
+  const directory = join(harnessPaths(root).runtime, "chat", turn.turnId);
+  await mkdir(directory, { recursive: true });
+  const settings = join(directory, "settings.json");
+  await writeJsonAtomic(settings, { permissions: { deny: INSPECT_DENY } });
+  const images = [];
+  for (const image of batch.images) { await copyFile(image, join(directory, basename(image))); images.push(relativeTo(root, join(directory, basename(image)))); }
+  const own = await accountEnvironment(batch.provider, parseAccount(batch.account).name, env);
+  let queue = updateConversation(id, (conversation) => { conversation.provider_session = session; conversation.session_started = batch.started; }, env);
+  const kept = [];
+  const onLine = (line) => {
+    const event = parseLine(line);
+    if (!event) return;
+    if (lines.keeps(event)) kept.push(line);
+    const heard = lines.read(event);
+    if (!heard.length) return;
+    queue = queue.then(() => updateConversation(id, (conversation) => {
+      for (const entry of heard) {
+        if (entry.kind === "session") { conversation.provider_session = entry.id; conversation.session_started = true; }
+        else appendMessage(conversation, { role: entry.kind === "text" ? "agent" : "step", text: entry.text.replaceAll(`${root}${sep}`, "").replaceAll(root, ".") });
+      }
+    }, env));
+    // Se espera al terminar; mientras, un fallo de escritura no puede quedar sin dueño.
+    queue.catch(() => {});
+  };
+  const supervisor = superviseProcess({ ...turn.record, status: "RUNNING" }, { persist: (snapshot) => persistTurn(turn, snapshot), beatMs: turn.beatMs,
+    onBeat: async () => ((await exists(stopPath(id, turn.turnId, env))) ? { by: "stop" } : null) });
+  let result;
+  let record;
+  try {
+    result = await runCli(agent.command, lines.args({ session, started: batch.started, settings: relativeTo(root, settings), images, walled: false }), {
+      cwd: root, env: { ...own.env, [CHAT_ENV]: id }, input: lines.input(`${chatGuide()}\n\n${batch.text}`, images), timeoutMs: turn.limitMs, onSpawn: (child) => supervisor.attach(child), onLine });
+  } finally {
+    record = await supervisor.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+  await queue;
+  const stdout = kept.join("\n");
+  return { session, own, record, result: { ...result, stdout }, stdout, structured: parseStructured(agent.output.format, stdout) };
+}
+
+const clock = (iso) => new Date(iso).toLocaleString("es", { weekday: "long", hour: "2-digit", minute: "2-digit" });
+
+/** Por qué no terminó, en palabras del propietario, y qué puede hacer desde el chat. */
+async function endingNotice(turn, batch, ending, run) {
+  const agent = EXTERNAL_AGENTS[batch.provider];
+  const account = accountLabel(batch.account);
+  if (ending.status === "EXHAUSTED") {
+    const free = (await freeAccounts(turn.root, { env: turn.env })).filter((key) => key !== batch.account && parseAccount(key).provider === batch.provider);
+    return `La cuenta ${account} se quedó sin cupo${ending.resets_at ? `; vuelve el ${clock(ending.resets_at)}` : ""}. ${free.length ? `Con cupo: ${free.map(accountLabel).join(", ")}.` : "No hay otra cuenta tuya con cupo para esta conversación."}`;
+  }
+  if (ending.status === "AUTH") {
+    const { name } = parseAccount(batch.account);
+    return `La cuenta ${account} de ${agent.name} no tiene la sesión iniciada. En ese equipo: ${name === "default" ? agent.auth.login : `nilo account:connect ${name}${batch.provider === "claude" ? "" : ` --provider ${batch.provider}`}`}`;
+  }
+  if (ending.status === "TIMED_OUT") return `Llevaba ${Math.round(turn.limitMs / 60_000)} minutos y lo paré. Escribe para continuar.`;
+  const detail = String(ending.message ?? run.result.stderr ?? "").trim().split(/\r?\n/).filter(Boolean).slice(-3).join("\n").slice(-ERROR_CHARS);
+  if (ending.status === "UNAVAILABLE") return `${agent.name} no respondió. Vuelve a escribir dentro de un rato.${detail ? `\n${detail}` : ""}`;
+  return `${agent.name} falló${detail ? `: ${detail}` : ` (salió con ${run.result.code})`}`;
+}
+
+/** Cómo terminó: lo que le toca a la cuenta, lo que gastó y lo que lee el propietario. Devuelve si el turno puede seguir. */
+async function closeRun(turn, batch, run) {
+  const { id, root, env } = turn;
+  const agent = EXTERNAL_AGENTS[batch.provider];
+  const session = run.structured?.session_id ?? run.session;
+  const ending = run.record.status === "INTERRUPTED" ? { status: "INTERRUPTED" } : await runEnding(agent, { access: "read", result: run.result, structured: run.structured, env: run.own.env });
+  // Un cupo agotado o una sesión caída es de la cuenta, y lo sabe todo Nilo; una que funcionó levanta su pausa.
+  await recordProviderEnding(root, { session_id: session ?? id, provider: batch.provider, account: run.own.account, status: ending.status, resets_at: ending.resets_at ?? null }, { env });
+  await recordTurnUsage(root, { session, agent, run, batch, ending });
+  if (ending.status === "COMPLETED") return true;
+  const notice = ending.status === "INTERRUPTED" ? null : await endingNotice(turn, batch, ending, run);
+  await updateConversation(id, (conversation) => {
+    if (notice === null) stopConversation(conversation, turn.turnId);
+    else finish(conversation, turn.turnId, ending.status, notice, ending.resets_at ? { resets_at: ending.resets_at } : {});
+  }, env);
+  return false;
+}
+
+/**
+ * Lo que gastó, en el registro del proyecto. Una sesión se mide por lo acumulado:
+ * si ya la midió su propio hook, manda; si no, a lo anterior se le suma este turno.
+ */
+async function recordTurnUsage(root, { session, agent, run, batch, ending }) {
+  if (!session) return;
+  const executor = `${batch.provider}:chat`;
+  const [previous] = await readUsage(root, { source: "session", session });
+  if (previous && previous.executor !== executor && !previous.unmeasured) return;
+  const spent = outputUsage(agent.output, agent.name, run.stdout);
+  const before = previous ? { tokens: previous.tokens, model: previous.model, models: previous.models, cost_usd: previous.cost_usd, duration_ms: previous.duration_ms, turns: previous.turns } : null;
+  await recordUsage(root, { source: "session", provider: batch.provider, account: run.own.account, role: "orchestrator", executor, session_id: session,
+    ...(before ? joinUsage(before, spent) : spent), ending: ending.status, started_at: previous?.started_at ?? new Date().toISOString() });
+}

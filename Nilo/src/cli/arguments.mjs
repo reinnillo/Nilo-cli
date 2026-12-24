@@ -252,6 +252,7 @@ export function parseArgs(args) {
     else if (arg === "--save-at") options.saveAt = args[++index];
     else if (arg === "--launch-memory") options.launchMemory = args[++index];
     else if (arg === "--executor") options.executor = args[++index];
+    else if (arg === "--conversation") options.conversation = args[++index];
     else if (arg === "--wake-pid") options.wakePid = args[++index];
     else if (arg === "--after-ms") options.afterMs = args[++index];
     else if (arg === "--query") options.query = args[++index];

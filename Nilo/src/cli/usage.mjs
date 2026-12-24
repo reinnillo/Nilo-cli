@@ -174,6 +174,8 @@ Uso:
     autonomy:install la arranca y guarda su resultado.
   nilo wake:probe-beat --wake-pid PID --after-ms MS
     Uso interno: el hijo de la prueba de instalacion. Espera a que termine wake, deja pasar MS y escribe su latido.
+  nilo chat:turn --conversation ID
+    Uso interno: el proceso de un turno de chat. Abre la CLI de la conversacion en su proyecto y guarda lo que cuenta.
   nilo unattended:supervise --run SESION [--project PATH]
     Uso interno: el supervisor desacoplado de una sesion desatendida (late, la termina si se apaga la autonomia o
     entra el propietario y deja su final).

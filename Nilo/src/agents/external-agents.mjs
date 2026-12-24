@@ -248,8 +248,11 @@ export function externalInvocation(provider, access, { root, runDirectory, provi
  * plazo intenta detener el árbol entero: con shell, el proceso hijo es `cmd.exe`
  * y la CLI su descendiente. Si el sistema lo rechaza, conserva el error y espera
  * el final real del proceso antes de devolverlo.
+ *
+ * Con `onLine` (CH1, 1.7.5) cada línea de su salida se entrega en cuanto llega y no
+ * se acumula: `stdout` vuelve vacío, y guardar lo que haga falta es de quien escucha.
  */
-export function runCli(command, args, { cwd, env = process.env, input = "", timeoutMs, onSpawn } = {}) {
+export function runCli(command, args, { cwd, env = process.env, input = "", timeoutMs, onSpawn, onLine = null } = {}) {
   const windows = process.platform === "win32";
   const unsafe = [command, ...args].find((value) => !SAFE_ARGUMENT.test(value));
   if (unsafe !== undefined) throw new Error(`EXTERNAL-ARGUMENT-UNSAFE: ${JSON.stringify(unsafe)} no puede ir en una línea de comandos`);
@@ -274,10 +277,18 @@ export function runCli(command, args, { cwd, env = process.env, input = "", time
       timedOut = true;
       termination = killTree(child).catch((error) => { terminationError = error.message; });
     }, timeoutMs) : null;
-    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+    child.stdout.setEncoding("utf8").on("data", (chunk) => {
+      stdout += chunk;
+      if (!onLine) return;
+      const lines = stdout.split("\n");
+      stdout = lines.pop();
+      for (const line of lines) onLine(line.replace(/\r$/, ""));
+    });
     child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
     child.on("error", (error) => finish({ code: null, stdout, stderr, error: error.message, timedOut }));
     child.on("close", async (code) => {
+      // La última línea puede no llevar salto.
+      if (onLine && stdout) { onLine(stdout); stdout = ""; }
       if (termination) await termination;
       finish({ code, stdout, stderr, error: terminationError, timedOut });
     });

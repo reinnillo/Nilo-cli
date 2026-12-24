@@ -26,9 +26,15 @@ import { dirname, join } from "node:path";
  * 0.159.0, F2, 22.1.0): `exhausted`, `auth`, `unavailable` o
  * `unknown`. `FAKE_CLI_STDERR` añade una línea a stderr, como el `AuthRequired`
  * de un MCP ajeno que Codex imprime en un run sano.
+ *
+ * Con `--output-format stream-json` va contando como un turno de chat (CH1, 1.7.5): la sesión, un paso, lo que recibió y el
+ * resultado; Codex con `FAKE_CLI_STEPS` cuenta también su orden. Cada arranque deja una línea en `calls.jsonl`. `FAKE_CLI_FACT`
+ * es lo que contestan de una sesión: `missing` (no la guardaron) o `taken` (ya existe), una sola vez. `FAKE_CLI_CHILD` arranca
+ * un hijo que dura y deja su pid en ese fichero.
  */
 const PROGRAM = String.raw`
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 const [name, ...args] = process.argv.slice(2);
 if (args[0] === "sandbox") {
@@ -56,7 +62,7 @@ const loggedOut = process.env.FAKE_CLI_LOGGED_OUT === "1";
 if (args[0] === "login" && args[1] === "status") { console.log(loggedOut ? "Not logged in" : "Logged in using ChatGPT"); process.exit(loggedOut ? 1 : 0); }
 if (args[0] === "auth" && args[1] === "status") { console.log(JSON.stringify({ loggedIn: !loggedOut, authMethod: "claude.ai", orgId: process.env.FAKE_CLI_ORG ?? process.env.CLAUDE_CONFIG_DIR ?? "org-default", ...(process.env.FAKE_CLI_EMAIL ? { email: process.env.FAKE_CLI_EMAIL } : {}) })); process.exit(0); }
 const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null);
-const resumed = args[0] === "exec" && args[1] === "resume" ? args[2] : after("--resume");
+const resumed = args[0] === "exec" && args[1] === "resume" ? args.find((value) => /^[0-9a-f]{8}-[0-9a-f-]+$/.test(value)) ?? args[2] : after("--resume");
 let stdin = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => { stdin += chunk; });
@@ -65,6 +71,19 @@ process.stdin.on("end", async () => {
   if (log) { mkdirSync(log, { recursive: true }); writeFileSync(join(log, name + ".json"), JSON.stringify({ args, cwd: process.cwd(), stdin, pid: process.pid, run: process.env.NILO_EXTERNAL_RUN ?? null, role_agent: process.env.NILO_ROLE_AGENT ?? null, unattended: process.env.NILO_UNATTENDED ?? null, token: process.env.CLAUDE_CODE_OAUTH_TOKEN ? "set" : null,
     credentials: Object.fromEntries(["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "CODEX_API_KEY", "OPENAI_API_KEY"].filter((key) => process.env[key]).map((key) => [key, process.env[key]])),
     account: { claude: process.env.NILO_ACCOUNT_CLAUDE ?? null, codex: process.env.NILO_ACCOUNT_CODEX ?? null } })); }
+  if (log) appendFileSync(join(log, "calls.jsonl"), JSON.stringify({ name, args, cwd: process.cwd(), stdin, chat: process.env.NILO_CHAT ?? null, at: Date.now() }) + "\n");
+  const streams = after("--output-format") === "stream-json";
+  const say = (event) => console.log(JSON.stringify(event));
+  const fact = process.env.FAKE_CLI_FACT;
+  if (fact && !existsSync(join(log, "fact"))) {
+    writeFileSync(join(log, "fact"), fact);
+    if (fact === "taken") console.error("Error: Session ID " + after("--session-id") + " is already in use.");
+    else if (name === "codex") console.error("Error: thread/resume: thread/resume failed: no rollout found for thread id " + resumed + " (code -32600)");
+    else { say({ type: "result", subtype: "error_during_execution", is_error: true, session_id: resumed, num_turns: 0 }); console.error("No conversation found with session ID: " + resumed); }
+    process.exit(1);
+  }
+  if (streams) say({ type: "system", subtype: "init", session_id: after("--session-id") ?? resumed });
+  if (process.env.FAKE_CLI_CHILD) writeFileSync(process.env.FAKE_CLI_CHILD, String(spawn(process.execPath, ["-e", "setTimeout(() => {}, 120000)"], { stdio: "ignore" }).pid));
   const sleep = Number(process.env.FAKE_CLI_SLEEP_MS ?? 0);
   if (sleep) await new Promise((done) => setTimeout(done, sleep));
   if (process.env.FAKE_CLI_WRITE) writeFileSync(resolve(process.env.FAKE_CLI_WRITE), "producido por " + name);
@@ -79,6 +98,7 @@ process.stdin.on("end", async () => {
       unknown: "algo raro que ninguna clase reconoce" };
     console.log(JSON.stringify({ type: "thread.started", thread_id: resumed ?? process.env.FAKE_CLI_THREAD ?? "0199aaaa-1111-7222-8333-444455556666" }));
     console.log(JSON.stringify({ type: "turn.started" }));
+    if (process.env.FAKE_CLI_STEPS) say({ type: "item.started", item: { id: "item_9", type: "command_execution", command: "/bin/bash -lc 'ls " + process.cwd() + "/docs'" } });
     if (failure) {
       console.log(JSON.stringify({ type: "error", message: codex[failure] }));
       console.log(JSON.stringify({ type: "turn.failed", error: { message: codex[failure] } }));
@@ -86,10 +106,16 @@ process.stdin.on("end", async () => {
       console.log(JSON.stringify({ type: "item.completed", item: { id: "item_0", type: "agent_message", text: "mensaje final de " + name } }));
       console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1200, cached_input_tokens: 1000, cache_write_input_tokens: 0, output_tokens: 30, reasoning_output_tokens: 10 } }));
     }
-  } else if (after("--output-format") === "json") {
+  } else if (after("--output-format") === "json" || streams) {
     const claude = { exhausted: [429, "Claude AI usage limit reached|" + reset], auth: [401, "Invalid API key · Please run /login"],
       unavailable: [529, "API Error: Overloaded"], unknown: [null, "algo raro que ninguna clase reconoce"] };
     const [status, text] = failure ? claude[failure] : [null, "salida de " + name];
+    if (streams) {
+      say({ type: "evento_que_nadie_conoce", dato: 1 });
+      say({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", name: "Read", input: { file_path: join(process.cwd(), "docs", "a.md") } }] } });
+      say({ type: "assistant", parent_tool_use_id: "toolu_1", message: { content: [{ type: "text", text: "lo dice un subagente" }] } });
+      if (!failure) say({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: process.env.FAKE_CLI_SAYS ?? text }] } });
+    }
     console.log(JSON.stringify({ type: "result", subtype: failure ? "error_during_execution" : "success", is_error: Boolean(failure),
       api_error_status: status, result: text, session_id: after("--session-id") ?? resumed, num_turns: 2, duration_ms: 4200, total_cost_usd: 0.05,
       usage: { input_tokens: 5, cache_creation_input_tokens: 300, cache_read_input_tokens: 700, output_tokens: 40 },

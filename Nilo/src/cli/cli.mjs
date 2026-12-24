@@ -36,6 +36,8 @@ const INSTALLATION_OPTIONAL = new Set(["help", "completion", "guide", "doctor", 
   "account:connect", "account:offer", "account:use", "account:list", "account:share", "account:remove",
   // Lo corre el temporizador del sistema, sin proyecto (MC7, 1.7.3).
   "resume:run",
+  // Una conversación es de la máquina y ya lleva su proyecto (CH1, 1.7.5).
+  "chat:turn",
   // Corre como validación en el árbol aislado de un bloque, que no es una instalación (E1, 22.8.0).
   "structure:check"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
@@ -555,6 +557,11 @@ export async function runCli(args) {
   if (command === "wake:probe-beat") {
     const { probeBeat } = await import("#autonomy/install-probe");
     await probeBeat({ wakePid: Number(options.wakePid), afterMs: Number(options.afterMs) });
+    return;
+  }
+  if (command === "chat:turn") {
+    const { runTurn } = await import("#chat/turn");
+    printJson(await runTurn({ conversationId: options.conversation }));
     return;
   }
   if (command === "unattended:supervise") {

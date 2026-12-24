@@ -60,7 +60,7 @@ export function wrap(text, width) {
  * ejecutar órdenes en una pseudoterminal. Las de Nilo, la de Claude Code y las
  * que Codex pone a sus comandos (contrastadas en el binario de 0.178.0).
  */
-const AGENT_MARKS = Object.freeze(["NILO_AGENT", "NILO_PROVIDER", "NILO_EXTERNAL_RUN", "NILO_UNATTENDED", "CLAUDECODE", "CODEX_THREAD_ID", "CODEX_CI", "CODEX_SANDBOX"]);
+const AGENT_MARKS = Object.freeze(["NILO_AGENT", "NILO_PROVIDER", "NILO_EXTERNAL_RUN", "NILO_UNATTENDED", "NILO_CHAT", "CLAUDECODE", "CODEX_THREAD_ID", "CODEX_CI", "CODEX_SANDBOX"]);
 
 /** ¿Lee una persona? Sólo con una terminal en la salida y sin ninguna marca de agente. */
 export const humanReads = (stream, env = process.env) => Boolean(stream?.isTTY) && !AGENT_MARKS.some((mark) => env[mark]);
