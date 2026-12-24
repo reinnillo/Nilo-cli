@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { buildInstallPlan, applyInstallPlan } from "#install/install";
 import { addWorkItem, getWorkItem, reviewWorkItems, updateWorkItem } from "#work/work-items";
-import { archiveDoneWork, generateWorkIndex, migrateWorkPlan, readWorkPlan, reconcileWorkTree, searchWork, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
+import { archiveDoneWork, generateWorkIndex, liveWorkView, readWorkPlan, reconcileWorkTree, searchWork, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { validateProject } from "#validation/validate";
 import { migrateHistoryEvents } from "#work/history";
 import { readHistory } from "#work/history-store";
@@ -26,13 +26,13 @@ async function fixture() {
 
 test("el workspace se genera del arbol y no crea copias de la unit", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  const result = await migrateWorkPlan({ project: data.root });
+  const view = await liveWorkView(data.root);
   // Desde 5.0.0 toda unit nace dentro de una initiative con arbol, asi que el
   // plan curado existe desde el principio y no hay nada que migrar a LEGACY-*.
-  assert.equal(result.plan.initiatives[0].id, "fixture");
-  assert.equal(Object.keys(result.index.units).length, 2);
-  // El indice apunta al fichero que ES la unit; no hay markdown espejo.
-  const unit = result.index.units["UNIT-ONE"];
+  assert.equal((await readWorkPlan(data.root)).initiatives[0].id, "fixture");
+  assert.equal(Object.keys(view.units).length, 2);
+  // La vista apunta al fichero que ES la unit; no hay markdown espejo.
+  const unit = view.units["UNIT-ONE"];
   assert.match(unit.path, /^queue\/[a-zA-Z-]+\/units\/unit-one\.json$/);
   const stored = JSON.parse(await readFile(join(data.root, ".Nilo", "work", unit.path), "utf8"));
   assert.equal(stored.id, "UNIT-ONE");
@@ -107,7 +107,7 @@ test("una unit huérfana bloquea work:reconcile con el comando que la ubica, sin
   await mkdir(join(work, "queue", "vacia"));
   const preview = await reconcileWorkTree({ project: data.root });
   assert.equal(preview.ok, true);
-  assert.deepEqual(preview.actions.map((action) => action.action).filter((action) => action !== "rebuild-index").sort(), ["remove-empty-directory", "remove-empty-directory", "synchronize-manifest"]);
+  assert.deepEqual(preview.actions.map((action) => action.action).sort(), ["remove-empty-directory", "remove-empty-directory", "synchronize-manifest"]);
   await reconcileWorkTree({ project: data.root, apply: true });
   assert.deepEqual(JSON.parse(await readFile(join(work, "work-plan.json"), "utf8")).initiatives, ["entrega-auth"]);
   assert.equal((await verifyWorkTree({ project: data.root })).units, 2);
@@ -140,9 +140,10 @@ test("active work may depend on a verified DONE unit in history", async (t) => {
   await updateWorkItem(data.root, "UNIT-ONE", { status: "DONE" });
   await archiveDoneWork({ project: data.root });
   await updateAuthorizedUnit({ project: data.root, id: "UNIT-TWO", spec: { depends_on: ["UNIT-ONE"] }, reason: "UNIT-TWO necesita lo que entregó UNIT-ONE" });
-  const index = await generateWorkIndex(data.root);
-  assert.deepEqual(Object.keys(index.units), ["UNIT-TWO"]);
-  assert.deepEqual(index.edges, [{ from: "UNIT-TWO", to: "UNIT-ONE", type: "DEPENDS_ON" }]);
+  const view = await liveWorkView(data.root);
+  assert.deepEqual(Object.keys(view.units), ["UNIT-TWO"]);
+  assert.deepEqual(Object.keys((await generateWorkIndex(data.root)).units), ["UNIT-ONE"], "el índice guarda sólo lo archivado");
+  assert.deepEqual(view.edges, [{ from: "UNIT-TWO", to: "UNIT-ONE", type: "DEPENDS_ON" }]);
   assert.equal((await verifyWorkTree({ project: data.root })).units, 1);
 });
 
@@ -171,9 +172,7 @@ test("dos initiatives con los mismos números de fase y bloque conviven en el í
   await addAuthorizedWorkItem({ ...base, id: "UNIT-DOS-A", goal: "Unit del primer bloque de la initiative dos", initiativeId: "init-dos", ...nuevo });
 
 
-  const index = await generateWorkIndex(data.root);
-  assert.equal(index.schema_version, "3.0.0");
-  assert.equal(Object.hasOwn(index, "sessions"), false, "el índice no tiene mapa de sesiones");
+  const index = await liveWorkView(data.root);
   assert.equal(index.blocks["init-uno/B-000"].phase_id, "P-000");
   assert.deepEqual(index.phases["init-uno/P-000"].block_ids, ["B-000", "B-001"]);
   assert.equal(index.phases["init-dos/P-000"].initiative_id, "init-dos");
@@ -237,4 +236,31 @@ test("work:plan:status se retiró en 10.0.0 y dice quién mueve el estado; work:
   await assert.rejects(updateAuthorizedUnit({ project: data.root, id: "UNIT-ONE", spec: { status: "DONE" }, reason: "Cerrar la unit desde la planificación" }),
     /WORK-UPDATE-FIELD: .*status/s);
   assert.equal(await readFile((await getWorkItem(data.root, "UNIT-ONE")).path, "utf8"), before);
+});
+
+test("buscar da el estado real en cada paso, vivo o archivado, y nada pide reparar el índice (AL4, 1.8.0)", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const found = async (id) => (await searchWork({ project: data.root, query: id })).matches.map((unit) => [unit.id, unit.status]);
+  const healthy = async (step) => {
+    assert.deepEqual((await reconcileWorkTree({ project: data.root })).actions, [], step);
+    assert.equal((await verifyWorkTree({ project: data.root })).ok, true, step);
+  };
+  assert.deepEqual(await found("UNIT-ONE"), [["UNIT-ONE", "READY"]], "recién creada");
+  await healthy("work:add");
+  for (const status of ["IN_PROGRESS", "READY", "BLOCKED", "DONE"]) {
+    await updateWorkItem(data.root, "UNIT-ONE", { status });
+    assert.deepEqual(await found("UNIT-ONE"), [["UNIT-ONE", status]]);
+    await healthy(status);
+  }
+  await archiveDoneWork({ project: data.root });
+  const { matches: [unit] } = await searchWork({ project: data.root, query: "UNIT-ONE" });
+  assert.equal(unit.status, "DONE");
+  assert.match(unit.path, /^history\/fixture\/units\//);
+  assert.equal(unit.initiative_id, "fixture");
+  await healthy("archivada");
+  // Sin índice, o con uno de antes, la búsqueda lee el historial y no escribe.
+  const index = join(data.root, ".Nilo", "work", "index.json");
+  await writeFile(index, JSON.stringify({ schema_version: "3.0.0", units: {} }));
+  assert.deepEqual(await found("UNIT-ONE"), [["UNIT-ONE", "DONE"]]);
+  assert.equal(JSON.parse(await readFile(index, "utf8")).schema_version, "3.0.0");
 });

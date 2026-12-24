@@ -44,7 +44,7 @@ const said = (value) => (value === true ? "sí" : value === false ? "no" : /^\d{
 /** Un error o un aviso en una frase, venga como texto o como objeto. */
 const sentence = (entry) => (scalar(entry) ? String(entry) : [entry.code, entry.message ?? entry.detail ?? entry.why ?? entry.reason ?? JSON.stringify(entry)].filter(Boolean).join(": "));
 
-const PROBLEM_KEYS = Object.freeze({ errors: "fail", error: "fail", problems: "fail", warnings: "warn", warning: "warn", model_warnings: "warn", token_warnings: "warn", workspace_drift: "warn" });
+const PROBLEM_KEYS = Object.freeze({ errors: "fail", error: "fail", problems: "fail", warnings: "warn", warning: "warn", model_warnings: "warn", token_warnings: "warn" });
 
 /** Todos los errores y avisos del valor, a cualquier altura y enteros: ninguna forma puede perder uno. */
 function problems(value, depth = 0) {

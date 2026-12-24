@@ -9,7 +9,7 @@ import { VERSION, installedProduct } from "#core/version";
 import { releaseAtLeast, releaseOfProduct } from "#core/release-order";
 import { NOTES_IMPORT_REVIEW_FILE, looseNotesCandidates } from "#knowledge/note-import";
 import { isGeneratedProfile, ownershipDocument, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
-import { archiveDoneWork, buildInitiativesWorkspace, inspectInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "#work/work-plan";
+import { archiveDoneWork, archiveIndexContent, buildArchiveIndex, generateWorkIndex, liveWorkView, snapshotQueue } from "#work/work-plan";
 import { migrateHistoryEvents } from "#work/history";
 import { HUMAN_GATE_FILE } from "#work/human-gate";
 import { generateCurrent } from "#work/handoff";
@@ -503,19 +503,21 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
     targets.push(...units.targets);
     unitStates.push(...units.states);
     requestDependencies.push(...units.requestDependencies);
-    // El índice se deriva de las units como quedan.
+    // Lo vivo se comprueba con las units como quedan.
     const patched = { ...queueSnapshot, entries: queueSnapshot.entries
       .map((entry) => (units.changes.has(entry.id) ? { ...entry, ...units.changes.get(entry.id) } : entry)) };
     preserved.push(...await archivePreservation(root, patched.entries));
-    // 7.0.0: los árboles se renumeran y se marcan antes de derivar el índice,
-    // que se construye con ellos, no con los de disco.
+    // 7.0.0: los árboles se renumeran y se marcan antes de comprobar el trabajo
+    // vivo, que se arma con ellos, no con los de disco.
     const standard = await treeStandardMigration(root);
     targets.push(...standard.targets);
     treeRenumbering.push(...standard.correspondences);
-    const workspace = await buildInitiativesWorkspace(root, patched, { trees: standard.trees });
-    for (const file of workspace.files) targets.push(target(root, `.Nilo/work/${file.path}`, file.content, "runtime-state"));
+    await liveWorkView(root, patched, { trees: standard.trees });
+    // El índice de lo archivado; tras aplicar se rehace con el historial como quede.
+    targets.push(target(root, ".Nilo/work/index.json", archiveIndexContent(await buildArchiveIndex(root)), "runtime-state"));
   }
-  const workspaceRegenerated = true;
+  // 1.8.0 (AL4): `snapshot.json` copiaba la lista de units vivas y nadie lo leía.
+  const workSnapshot = join(root, ".Nilo/work/snapshot.json");
   // 12.2.0 (P3): los .Nilo/ que el cwd de una sesión dejó en subcarpetas.
   const stray = await strayHarnessDirectories(root);
   // 13.0.0 (M1): el estado de lo retirado, y el config de antes, se archivan en `.Nilo/runtime/legacy-13/`.
@@ -554,7 +556,8 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
   const usageLedger = await usageLedgerMigration(root);
   for (const entry of usageLedger.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
   // 12.0.0 (G1): los ficheros del vigilante del relevo, que ya no existe.
-  const retirements = [...await retiredRoleFiles(root), ...await retiredWatchFiles(root), ...stray.retirements,
+  const retirements = [...(await exists(workSnapshot) ? [{ label: "project", root, relative_path: ".Nilo/work/snapshot.json", path: workSnapshot }] : []),
+    ...await retiredRoleFiles(root), ...await retiredWatchFiles(root), ...stray.retirements,
     ...legacy13.flatMap(({ label, root: owner, retirements: retired }) => retired.map((entry) => ({ label, root: owner, ...entry }))),
     ...legacy15.retirements.map((entry) => ({ label: "project", root: root, ...entry })),
     ...legacy16.retirements.map((entry) => ({ label: "project", root: root, ...entry })),
@@ -614,7 +617,7 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
     ...(stray.report.removed.length ? { stray_harness: stray.report } : {}),
     ...(writingOutside.length ? { units_writing_outside: { units: writingOutside,
       next: "no se reclaman ni se lanzan: el planner las replanifica con nilo work:update (write_set dentro de la instalación)" } } : {}),
-    workspace_regenerated: workspaceRegenerated, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements, _preserved: preserved,
+    queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements, _preserved: preserved,
     _directories: [...stray.directories, ...legacy13.flatMap((entry) => entry.label === "project" ? entry.directories : []), ...legacy15.directories, ...legacy16.directories, ...(ecosystem?.directories ?? [])],
     _services: ecosystem?.services ?? [], _journaled: journaled };
 }
@@ -797,11 +800,8 @@ async function applyPreparedUpgrade(plan, { publicPlan, integration, env }) {
       if ((await filesUnder(plan.project, legacy)).length) continue;
       await rm(directory, { recursive: true, force: true });
     }
-    // El espejo completo se exige sólo cuando esta migración lo regeneró. Una
-    // reasignación puntual no puede responder por deriva que ya existía en units
-    // ajenas: eso es salud del espejo, y bloquear el upgrade por ella deja al
-    // proyecto sin poder actualizarse nunca. Se informa en el recibo.
-    if (plan.workspace_regenerated) await validateInitiativesWorkspace(plan.project);
+    // El plan pudo renumerar un árbol archivado: el índice se rehace con el historial que quedó.
+    await generateWorkIndex(plan.project);
     await migrateHistoryEvents(plan.project);
     await archiveDoneWork({ project: plan.project });
     // La migración mueve estados (G1): las vistas derivadas se regeneran con
@@ -811,9 +811,8 @@ async function applyPreparedUpgrade(plan, { publicPlan, integration, env }) {
     await restoreBackup(backupRoot);
     throw new Error(`${error.message}; rollback automático verificado`);
   }
-  const workspace = await inspectInitiativesWorkspace(plan.project);
   const receipt = { schema_version: TARGET_VERSION, migration: plan.migration, plan_sha256: plan.plan_sha256,
-    backup: backupRoot, applied_at: new Date().toISOString(), workspace_drift: workspace.drift,
+    backup: backupRoot, applied_at: new Date().toISOString(),
     actions: plan.actions.filter((entry) => entry.action !== "noop") };
   await writeJsonAtomic(join(backupRoot, "apply-receipt.json"), receipt);
   // Fuera del backup: la integración vive en .claude y .mcp.json, y
@@ -821,7 +820,7 @@ async function applyPreparedUpgrade(plan, { publicPlan, integration, env }) {
   const synced = integrationSummary(await syncAgentIntegration({ project: plan.project, apply: true }));
   // La memoria no tiene tope desde 1.4.0 (MEM2): su vista, su catálogo y su índice se rehacen con la forma nueva.
   const memory = await rebuildMemoryViews(plan.project);
-  return { ...publicPlan, applied: true, idempotent: false, memory, backup: backupRoot, workspace_drift: workspace.drift, receipt, agent_integration: synced,
+  return { ...publicPlan, applied: true, idempotent: false, memory, backup: backupRoot, receipt, agent_integration: synced,
     machine: await registeredMachine(env) };
 }
 

@@ -13,7 +13,7 @@ import { runProbe } from "#knowledge/probes";
 import { projectProfileTemplate } from "#governance/owner-profile";
 import { syncAgentIntegration } from "#agents/hooks";
 import { createBaseSnapshot, snapshotFiles } from "#core/snapshot";
-import { buildInitiativesWorkspace } from "#work/work-plan";
+import { archiveIndexContent, buildArchiveIndex } from "#work/work-plan";
 
 // Auto-test del propio repositorio del Harness. Categoría `harness`, no `unit` ni
 // `integration`: la auditoría corre las de las categorías que pide el riesgo, y
@@ -227,10 +227,10 @@ function initialCurrent(projectName, date) {
   };
 }
 
-/** Las vistas derivadas del trabajo que faltan. Una que ya está es del proyecto: la regenera `work:index:rebuild`. */
+/** El índice de lo archivado, si falta. Uno que ya está es del proyecto: lo regenera `work:index:rebuild`. */
 async function missingWorkIndex(root) {
   if (await exists(join(root, ".Nilo", "work", "index.json"))) return [];
-  return (await buildInitiativesWorkspace(root)).files.map(({ path, content }) => ({ path: join(root, ".Nilo", "work", path), content: String(content), kind: "harness" }));
+  return [{ path: join(root, ".Nilo", "work", "index.json"), content: archiveIndexContent(await buildArchiveIndex(root)), kind: "harness" }];
 }
 
 export async function buildInstallPlan({

@@ -9,7 +9,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { sha256 } from "#core/json";
 import { addWorkItem, getWorkItem, listWorkItems } from "#work/work-items";
-import { inspectInitiativesWorkspace, reconcileWorkTree, validateInitiativesWorkspace, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
+import { assertArchiveIndex, reconcileWorkTree, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { validateProject } from "#validation/validate";
 import { exists, isDerivedView } from "#core/paths";
 import { roleMatrixDoctor } from "#agents/agents";
@@ -234,7 +234,7 @@ test("retirar un rol reasigna sus units alli donde viven", async (t) => {
   await applyUpgrade({ project: root, apply: true });
   // La unit se reescribe donde ya vive: no hay segunda copia que mantener.
   assert.equal((await getWorkItem(root, "UNIT-UI")).item.assigned_role, "developer");
-  assert.equal((await validateInitiativesWorkspace(root)).ok, true);
+  assert.equal((await assertArchiveIndex(root)).ok, true);
   assert.equal((await roleMatrixDoctor(root)).ok, true);
   assert.equal((await applyUpgrade({ project: root, apply: true })).idempotent, true);
 });
@@ -252,27 +252,29 @@ test("si el retiro falla a mitad, el rollback devuelve los ficheros del rol", as
   assert.equal(await readFile(prompt, "utf8"), "# frontend-developer\n");
 });
 
-test("el indice desalineado se informa y el upgrade lo reconstruye", async (t) => {
+test("un índice de antes se rehace al actualizar, y snapshot.json desaparece (AL4, 1.8.0)", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "harness-drift-")); t.after(() => rm(parent, { recursive: true, force: true }));
   const root = join(parent, "p"); await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Drift" }));
   await addAuthorizedWorkItem({ project: root, id: "UNIT-A", goal: "Implementar la primera parte del modulo",
     risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
   await applyUpgrade({ project: root, apply: true });
-  assert.equal((await inspectInitiativesWorkspace(root)).ok, true);
+  assert.equal((await assertArchiveIndex(root)).ok, true);
 
-  // Antes de 2.2.0 esto era deriva irreparable entre dos copias del dato. Ahora
-  // el indice es una vista: solo puede quedarse atras, y se reconstruye.
+  // Así lo dejaba 1.7.5: el índice con las units vivas, y su copia.
+  const work = join(root, ".Nilo", "work");
+  await writeFile(join(work, "index.json"), JSON.stringify({ schema_version: "3.0.0", units: { "UNIT-A": { status: "DONE" } } }));
+  await writeFile(join(work, "snapshot.json"), "{}");
   await addAuthorizedWorkItem({ project: root, id: "UNIT-B", goal: "Implementar la segunda parte del modulo",
     risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
-  const drifted = await inspectInitiativesWorkspace(root);
-  assert.equal(drifted.ok, false);
-  assert.ok(drifted.drift.some((entry) => entry.includes("UNIT-B")), drifted.drift.join("; "));
+  await assert.rejects(assertArchiveIndex(root), /work index 3\.0\.0 no es 4\.0\.0/);
 
   const applied = await applyUpgrade({ project: root, apply: true });
   assert.equal(applied.applied, true);
-  assert.deepEqual(applied.workspace_drift, []);
-  assert.equal((await inspectInitiativesWorkspace(root)).ok, true);
+  assert.equal((await assertArchiveIndex(root)).ok, true);
+  await assert.rejects(readFile(join(work, "snapshot.json")), { code: "ENOENT" });
+  await rollbackUpgrade({ project: root, backup: applied.backup, apply: true });
+  assert.equal(await readFile(join(work, "snapshot.json"), "utf8"), "{}");
 });
 
 test("las vistas derivadas dejan de estar gestionadas por el manifest", async (t) => {

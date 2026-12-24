@@ -825,8 +825,9 @@ ausencia, la lleva a `control` y queda nombrada en `reasons`.
 enruta a control hasta que la sesión lo declare con `nilo work:update` y
 `execution_profile`; no se migra en silencio.
 
-`index.json` y `snapshot.json` del plan son vistas derivadas, y el gate de
-escritura deniega editarlas: se regeneran desde el árbol y las units.
+`index.json` es una vista derivada de lo archivado, y el gate de escritura
+deniega editarla: se regenera desde el historial. Lo vivo no se copia en ningún
+sitio: `work:search` lo lee de las units.
 
 La autoridad de planificación es la sesión del orchestrator (20.0.0):
 `work:add`, `work:update`, `work:remove` y `work:plan:write` escriben cualquier

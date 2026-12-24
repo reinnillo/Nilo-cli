@@ -1,6 +1,6 @@
-import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
+import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { INITIATIVE_ID, UNIT_REF, assertObject, assertString, canonicalJson, sha256, writeJsonAtomic } from "#core/json";
+import { INITIATIVE_ID, UNIT_REF, assertObject, assertString, canonicalJson, sha256, writeJsonAtomic, writeTextAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { scopedText } from "#core/read-scope";
 import { listWorkItems } from "#work/work-items";
@@ -166,12 +166,11 @@ export function validateWorkPlan(value, items = []) {
 }
 
 /**
- * 2.2.0: fase y bloque se indexan por initiative (ver `nodeKey`). 3.0.0: sin
- * mapa de sesiones, y cada bloque cuelga de su fase (`phase_id`).
+ * 4.0.0 (AL4, 1.8.0): sólo lo archivado, que ya no cambia. Lo vivo lo dicen sus ficheros (`liveWorkView`).
  */
-const INDEX_VERSION = "3.0.0";
+const INDEX_VERSION = "4.0.0";
 
-/** Clave de una fase o un bloque en el índice: su id es único dentro de su initiative. */
+/** Clave de una fase o un bloque en la vista: su id es único dentro de su initiative. */
 const nodeKey = (initiativeId, id) => `${initiativeId}/${id}`;
 
 function rows(plan) { return plan.initiatives.flatMap((initiative) => treeUnits(initiative).map((row) => ({ initiative, ...row }))); }
@@ -198,7 +197,10 @@ export async function snapshotQueue(project = ".") {
  */
 function hierarchyFor(entry, planRows, streams) {
   const row = planRows.get(entry.item.id);
-  if (!row || row.initiative.id !== entry.initiative_id) return null;
+  return row && row.initiative.id === entry.initiative_id ? hierarchyOf(row, streams) : null;
+}
+
+function hierarchyOf(row, streams) {
   const streamId = row.initiative.stream ?? row.initiative.id;
   return { initiative_id: row.initiative.id, initiative_title: row.initiative.title, stream_id: streamId,
     stream_title: streams.get(streamId)?.title ?? row.initiative.title, phase_id: row.phase.id, phase_title: row.phase.title,
@@ -211,7 +213,7 @@ async function hierarchyRows(paths, items, trees = null) {
   return rows(await loadManifestPlan(paths, items, trees));
 }
 
-/** Las units archivadas (`DONE` o `REMOVED`): su id, su estado y las notas que citan. */
+/** Las units archivadas (`DONE` o `REMOVED`), en el orden de sus ids: su contenido y dónde están. */
 async function archivedUnits(paths) {
   const history = join(paths.work, "history"); const archived = [];
   if (!(await exists(history))) return archived;
@@ -221,12 +223,15 @@ async function archivedUnits(paths) {
     if (!(await exists(units))) continue;
     for (const name of (await readdir(units)).filter((entry) => entry.endsWith(".json"))) {
       try {
-        const item = JSON.parse(await readFile(join(units, name), "utf8"));
-        if (UNIT_REF.test(item?.id ?? "") && isClosed(item.status)) archived.push({ id: item.id, status: item.status, notes: Array.isArray(item.notes) ? item.notes : [] });
+        const content = await readFile(join(units, name), "utf8"); const item = JSON.parse(content);
+        if (UNIT_REF.test(item?.id ?? "") && isClosed(item.status)) {
+          archived.push({ id: item.id, status: item.status, notes: Array.isArray(item.notes) ? item.notes : [], item,
+            initiative_id: initiative.name, file: `history/${initiative.name}/units/${name}`, sha256: sha256(content) });
+        }
       } catch { /* un archivo histórico ilegible no concede una dependencia */ }
     }
   }
-  return archived;
+  return archived.sort((left, right) => left.id.localeCompare(right.id));
 }
 
 /** El estado de cada unit archivada (`DONE` o `REMOVED`), por id: lo que el grafo necesita del historial. */
@@ -234,28 +239,29 @@ export async function archivedStatuses(paths) {
   return new Map((await archivedUnits(paths)).map((unit) => [unit.id, unit.status]));
 }
 
+const streamTitles = async (root) => new Map((await readStreams(root)).streams.map((stream) => [stream.id, stream]));
 
+/** Una unit como la enseñan la búsqueda y el índice: su fichero, su estado y su sitio en el árbol. */
+function unitView(entry, hierarchy) {
+  return { id: entry.id, title: hierarchy?.unit_title ?? entry.item.goal, path: entry.file, sha256: entry.sha256,
+    status: entry.item.status, ...(hierarchy ?? { initiative_id: entry.initiative_id, orphan: true }) };
+}
+
+const edgesOf = (entries) => entries.flatMap(({ item }) => [...(item.depends_on ?? []).map((to) => ({ from: item.id, to, type: "DEPENDS_ON" })),
+  ...(item.relations ?? []).map((relation) => ({ from: item.id, to: relation.work_item_id, type: relation.type, direction: relation.direction, finding_id: relation.finding_id }))]);
 
 /**
- * Vista derivada del arbol de units: el indice y su snapshot. Ya no se genera
- * ninguna copia de la unit: la unit *es* el fichero del arbol, asi que no
- * existe espejo que pueda desincronizarse. `queue/<id>/initiative.json` ya no
- * se escribe aqui: cuando existe, es un arbol curado a mano (ver
- * `writeWorkPlan`) y esta funcion solo lo lee para derivar jerarquia, nunca
- * lo sobrescribe.
+ * El trabajo vivo tal como está ahora: cada unit con su estado y su sitio, los nodos del árbol y las dependencias. Se
+ * arma de sus ficheros cada vez que se pide y no se guarda (AL4, 1.8.0): una copia se quedaba vieja en cuanto una unit
+ * cambiaba, y Nilo pedía reparar lo que no estaba roto. Falla si las dependencias tienen un ciclo o un árbol no es válido.
+ * `trees` sustituye a los árboles de disco (el upgrade valida los que va a escribir).
  */
-export async function buildInitiativesWorkspace(project = ".", snapshot = null, { trees = null } = {}) {
+export async function liveWorkView(project = ".", snapshot = null, { trees = null, archived = null } = {}) {
   const root = await resolveProject(project); const paths = harnessPaths(root); const queue = snapshot ?? await snapshotQueue(root);
-  const archived = await archivedUnits(paths);
-  detectCycles(queue.entries, new Map(archived.map((unit) => [unit.id, unit.status])));
+  detectCycles(queue.entries, new Map((archived ?? await archivedUnits(paths)).map((unit) => [unit.id, unit.status])));
   const planRows = new Map((await hierarchyRows(paths, queue.entries.map((x) => x.item), trees)).map((row) => [row.unit.work_item_id, row]));
-  const streams = new Map((await readStreams(root)).streams.map((stream) => [stream.id, stream]));
-  const files = []; const units = [];
-  for (const entry of queue.entries) {
-    const hierarchy = hierarchyFor(entry, planRows, streams);
-    units.push({ id: entry.id, title: hierarchy?.unit_title ?? entry.item.goal, path: entry.file, sha256: entry.sha256,
-      status: entry.item.status, ...(hierarchy ?? { initiative_id: entry.initiative_id, orphan: true }) });
-  }
+  const streams = await streamTitles(root);
+  const units = queue.entries.map((entry) => unitView(entry, hierarchyFor(entry, planRows, streams)));
   const hierarchyMaps = { initiatives: {}, phases: {}, blocks: {} };
   for (const unit of units.filter((entry) => !entry.orphan)) {
     // Fase y bloque son únicos dentro de su initiative, no en el
@@ -267,93 +273,38 @@ export async function buildInitiativesWorkspace(project = ".", snapshot = null, 
     add(hierarchyMaps.phases, scoped(unit.phase_id), unit.phase_id, { title: unit.phase_title, initiative_id: unit.initiative_id }, "block_ids", unit.block_id);
     add(hierarchyMaps.blocks, scoped(unit.block_id), unit.block_id, { title: unit.block_title, initiative_id: unit.initiative_id, phase_id: unit.phase_id }, "unit_ids", unit.id);
   }
-  const index = { schema_version: INDEX_VERSION, generated: true, source: ".Nilo/work/queue",
-    snapshot: queue.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })),
-    ...hierarchyMaps, units: Object.fromEntries(units.map((unit) => [unit.id, unit])),
-    orphans: units.filter((unit) => unit.orphan).map((unit) => unit.id),
-    // Las units archivadas que citan cada nota (NT2, 1.4.0); las vivas se leen de sus ficheros (`#work/note-links`).
-    notes: archivedNoteLinks(archived),
-    edges: queue.entries.flatMap(({ item }) => [...(item.depends_on ?? []).map((to) => ({ from: item.id, to, type: "DEPENDS_ON" })), ...(item.relations ?? []).map((relation) => ({ from: item.id, to: relation.work_item_id, type: relation.type, direction: relation.direction, finding_id: relation.finding_id }))]) };
-  files.push({ path: "index.json", content: Buffer.from(`${JSON.stringify(index, null, 2)}
-`) });
-  files.push({ path: "snapshot.json", content: Buffer.from(`${JSON.stringify({ schema_version: "1.0.0", queue: index.snapshot }, null, 2)}
-`) });
-  return { snapshot: queue, files, index };
+  return { ...hierarchyMaps, units: Object.fromEntries(units.map((unit) => [unit.id, unit])),
+    orphans: units.filter((unit) => unit.orphan).map((unit) => unit.id), edges: edgesOf(queue.entries) };
 }
 
+/** Lo archivado, para no abrir el historial entero en cada búsqueda: cada unit con su sitio, sus dependencias y las notas que cita (NT2, 1.4.0). */
+export async function buildArchiveIndex(project = ".", { archived = null } = {}) {
+  const root = await resolveProject(project); const paths = harnessPaths(root);
+  const entries = archived ?? await archivedUnits(paths); const streams = await streamTitles(root); const trees = new Map();
+  for (const id of new Set(entries.map((entry) => entry.initiative_id))) {
+    const tree = await readFile(join(paths.work, "history", id, "initiative.json"), "utf8").then(JSON.parse).catch(() => null);
+    trees.set(id, new Map(tree ? treeUnits(tree).map((row) => [row.unit.work_item_id, { initiative: tree, ...row }]) : []));
+  }
+  // Una unit retirada salió del plan: se enseña con su initiative y sin sitio.
+  const units = entries.map((entry) => {
+    const row = trees.get(entry.initiative_id).get(entry.id);
+    return unitView(entry, row ? hierarchyOf(row, streams) : { initiative_id: entry.initiative_id });
+  });
+  return { schema_version: INDEX_VERSION, generated: true, source: ".Nilo/work/history",
+    units: Object.fromEntries(units.map((unit) => [unit.id, unit])), notes: archivedNoteLinks(entries), edges: edgesOf(entries) };
+}
 
-/**
- * Deriva del espejo, sin lanzar.
- *
- * `validateInitiativesWorkspace` sólo se ejecutaba al regenerar el workspace, así
- * que un espejo que se quedó atrás nunca se notaba: medido en producción, un
- * proyecto tenía el `.md` de una unit en READY con la unit ya en DONE, y otro
- * tenía 1 unit en el índice contra 7 en el queue. Esto lo hace visible en vez de
- * hacerlo bloqueante: es salud del espejo, no del candidato que se migra.
- */
-export async function inspectInitiativesWorkspace(project = ".") {
+/** Los bytes del índice. */
+export const archiveIndexContent = (index) => `${JSON.stringify(index, null, 2)}\n`;
+
+/** Falla si el índice no es lo que dice el historial. Lo vivo no está en él: un cambio de estado no lo deja atrás. */
+export async function assertArchiveIndex(project = ".") {
   const root = await resolveProject(project);
-  const paths = harnessPaths(root);
-  if (!(await exists(paths.workIndex))) return { ok: true, checked: false, drift: [] };
-  const drift = [];
-  try {
-    const expected = await snapshotQueue(root);
-    const index = JSON.parse(await readFile(paths.workIndex, "utf8"));
-    const indexed = new Set(Object.keys(index.units ?? {}));
-    for (const entry of expected.entries) if (!indexed.has(entry.id)) drift.push(`${entry.id}: en queue y ausente del índice`);
-    for (const id of indexed) if (!expected.entries.some((entry) => entry.id === id)) drift.push(`${id}: en índice y ausente del queue`);
-    for (const entry of expected.entries) {
-      const unit = index.units?.[entry.id];
-      if (!unit) continue;
-      const documentPath = join(paths.work, unit.path);
-      if (!(await exists(documentPath))) { drift.push(`${entry.id}: fichero ausente`); continue; }
-      const content = await readFile(documentPath);
-      if (sha256(content) !== unit.sha256) drift.push(`${entry.id}: modificada fuera del índice`);
-      if (unit.path !== entry.file) drift.push(`${entry.id}: ruta desactualizada en el índice`);
-      if (unit.status !== entry.item.status) drift.push(`${entry.id}: estado desactualizado en el índice`);
-    }
-  } catch (error) { drift.push(`inspección incompleta: ${error.message}`); }
-  return { ok: drift.length === 0, checked: true, drift: [...new Set(drift)].sort() };
-}
-
-export async function validateInitiativesWorkspace(project = ".", snapshot = null) {
-  const root = await resolveProject(project); const paths = harnessPaths(root); const expected = snapshot ?? await snapshotQueue(root); const index = JSON.parse(await readFile(paths.workIndex, "utf8"));
+  const index = JSON.parse(await readFile(harnessPaths(root).workIndex, "utf8"));
   if (index.schema_version !== INDEX_VERSION) throw new Error(`work index ${index.schema_version ?? "sin versión"} no es ${INDEX_VERSION}; regenéralo con work:index:rebuild --apply`);
-  const source = new Set(expected.entries.map((entry) => entry.id)); const actual = new Set(Object.keys(index.units ?? {}));
-  if (source.size !== actual.size || [...source].some((id) => !actual.has(id))) throw new Error("work index no tiene igualdad exacta con queue");
-  detectCycles(expected.entries, await archivedStatuses(paths));
-  const expectedEdges = expected.entries.flatMap(({ item }) => [...(item.depends_on ?? []).map((to) => ({ from: item.id, to, type: "DEPENDS_ON" })), ...(item.relations ?? []).map((relation) => ({ from: item.id, to: relation.work_item_id, type: relation.type, direction: relation.direction, finding_id: relation.finding_id }))]);
-  if (canonicalJson(index.edges) !== canonicalJson(expectedEdges)) throw new Error("work index tiene edges distintos a queue");
-  const maps = ["initiatives", "phases", "blocks"];
-  if (maps.some((key) => !index[key] || typeof index[key] !== "object" || Array.isArray(index[key]))) throw new Error("work index sin mapas jerárquicos v3");
-  if (!Array.isArray(index.orphans) || canonicalJson(index.orphans) !== canonicalJson(Object.values(index.units).filter((unit) => unit.orphan).map((unit) => unit.id))) {
-    throw new Error("work index con lista de huérfanas inconsistente");
-  }
-  for (const unit of Object.values(index.units)) {
-    if (unit.orphan) continue;
-    const scoped = (id) => nodeKey(unit.initiative_id, id);
-    const block = index.blocks[scoped(unit.block_id)]; const phase = index.phases[scoped(unit.phase_id)]; const initiative = index.initiatives[unit.initiative_id];
-    if (!block || !phase || !initiative) throw new Error(`work index con padre inexistente: ${unit.id}`);
-    if (!block.unit_ids.includes(unit.id) || !phase.block_ids.includes(unit.block_id) || !initiative.phase_ids.includes(unit.phase_id)) throw new Error(`work index con hijo fuera de jerarquía: ${unit.id}`);
-    if (block.phase_id !== unit.phase_id || phase.initiative_id !== unit.initiative_id) throw new Error(`work index con relación de padre inválida: ${unit.id}`);
-  }
-  const childOf = (map, parent, child) => map[nodeKey(parent.initiative_id, child)];
-  for (const [key, block] of Object.entries(index.blocks)) for (const child of block.unit_ids) if (!index.units[child] || index.units[child].block_id !== block.id || index.units[child].initiative_id !== block.initiative_id) throw new Error(`block con unit inválida: ${key}`);
-  for (const [key, phase] of Object.entries(index.phases)) for (const child of phase.block_ids) if (childOf(index.blocks, phase, child)?.phase_id !== phase.id) throw new Error(`phase con block inválido: ${key}`);
-  for (const [id, initiative] of Object.entries(index.initiatives)) for (const child of initiative.phase_ids) if (childOf(index.phases, { initiative_id: id }, child)?.initiative_id !== id) throw new Error(`initiative con phase inválida: ${id}`);
-  for (const entry of expected.entries) {
-    const unit = index.units[entry.id];
-    // La unit ya no se espeja: el indice apunta al fichero que ES la unit, y lo
-    // unico verificable es que apunte al fichero correcto y sin modificar.
-    const content = await readFile(join(paths.work, unit.path));
-    // Lo cambiado por fuera de los comandos lo dice el diario (WORK-STORE-OUT-OF-BAND);
-    // aquí sólo se ve que el índice, una vista derivada, se quedó atrás.
-    if (sha256(content) !== unit.sha256) throw new Error(`índice desactualizado: ${unit.id} cambió desde que se generó; regenéralo con work:index:rebuild --apply`);
-    if (unit.path !== entry.file) throw new Error(`ruta de unit desactualizada: ${unit.id}`);
-    if (JSON.parse(content.toString("utf8")).id !== entry.id) throw new Error(`el fichero no declara la unit ${entry.id}`);
-    if (unit.status !== entry.item.status) throw new Error(`estado desactualizado en el índice: ${entry.id}`);
-  }
-  return { ok: true, units: actual.size };
+  const expected = await buildArchiveIndex(root);
+  if (canonicalJson(index) !== canonicalJson(expected)) throw new Error("work index no es lo que hay en el historial; regenéralo con work:index:rebuild --apply");
+  return { ok: true, units: Object.keys(expected.units).length };
 }
 
 function treeReferences(tree) {
@@ -496,6 +447,8 @@ export async function reconcileWorkTree({ project = ".", apply = false } = {}) {
     const tree = trees.get(id);
     if (tree) diagnostics.push(...initiativeTreeErrors(tree, new Map((byInitiative.get(id) ?? []).map((item) => [item.id, item]))));
   }
+  try { detectCycles(scan.entries.map((entry) => ({ id: entry.item.id, item: entry.item })), await archivedStatuses(paths)); }
+  catch (error) { diagnostics.push(`WORK-DEPENDENCY-INVALID: ${error.message}`); }
   if (diagnostics.length) return { ok: false, applied: false, diagnostics: diagnostics.sort(), actions: [] };
   const actions = [];
   const empty = directories.filter((id) => !trees.get(id) && !(byInitiative.get(id) ?? []).length);
@@ -504,7 +457,7 @@ export async function reconcileWorkTree({ project = ".", apply = false } = {}) {
   for (const id of curated) normalizeTreeStatus(trees.get(id), new Map((byInitiative.get(id) ?? []).map((item) => [item.id, item])));
   const expectedManifest = { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: curated };
   if (canonicalJson(manifest) !== canonicalJson(expectedManifest)) actions.push({ action: "synchronize-manifest", initiatives: curated });
-  try { await validateInitiativesWorkspace(root); }
+  try { await assertArchiveIndex(root); }
   catch (error) { actions.push({ action: "rebuild-index", reason: error.message }); }
   if (!apply) return { ok: true, applied: false, diagnostics: [], actions };
   for (const id of empty) await removeQueueInitiative(root, id, { event: "work-reconcile" });
@@ -533,7 +486,9 @@ export async function verifyWorkTree({ project = "." } = {}) {
     const local = scan.entries.filter((entry) => entry.initiative_id === id).map((entry) => entry.item.id);
     if (refs.size !== local.length || local.some((unitId) => !refs.has(unitId))) throw new Error(`WORK-TREE-UNIT-MISMATCH: ${id}`);
   }
-  await validateInitiativesWorkspace(root);
+  // Un ciclo, una dependencia que no existe o un árbol inválido fallan al armar la vista.
+  await liveWorkView(root);
+  await assertArchiveIndex(root);
   return { ok: true, initiatives: directories.length, units: expected.size };
 }
 
@@ -896,15 +851,15 @@ export async function writeWorkPlan({ project = ".", plan, sessionId, ...credent
   });
 }
 
-async function materializeWorkspace(root, workspace) {
-  const paths = harnessPaths(root);
-  for (const file of workspace.files) { const destination = join(paths.work, file.path); await mkdir(join(destination, ".."), { recursive: true }); await writeFile(destination, file.content); }
-  await validateInitiativesWorkspace(root, workspace.snapshot);
-  return workspace.index;
-}
-
+/** Escribe el índice de lo archivado. Primero comprueba lo vivo: un árbol roto no se tapa con un índice nuevo. */
 export async function generateWorkIndex(project = ".") {
-  const root = await resolveProject(project); return materializeWorkspace(root, await buildInitiativesWorkspace(root));
+  const root = await resolveProject(project); const paths = harnessPaths(root);
+  const archived = await archivedUnits(paths);
+  await liveWorkView(root, null, { archived });
+  const index = await buildArchiveIndex(root, { archived });
+  await mkdir(paths.work, { recursive: true });
+  await writeTextAtomic(paths.workIndex, archiveIndexContent(index));
+  return index;
 }
 
 /**
@@ -918,12 +873,22 @@ export async function rebuildWorkIndex(project = ".") {
   return generateWorkIndex(root);
 }
 
-export async function migrateWorkPlan({ project = "." } = {}) {
-  const root = await resolveProject(project); const paths = harnessPaths(root); const workspace = await buildInitiativesWorkspace(root); await materializeWorkspace(root, workspace);
-  return { plan: await readWorkPlan(root), index: workspace.index, legacy_queue_preserved: true, legacy_work_plan_preserved: await exists(paths.legacyWorkPlan) };
+/** Lo archivado, del índice; si falta o es de otra versión, del historial, sin escribir: buscar es leer. */
+async function readArchiveIndex(root) {
+  const index = await readFile(harnessPaths(root).workIndex, "utf8").then(JSON.parse).catch(() => null);
+  return index?.schema_version === INDEX_VERSION ? index : buildArchiveIndex(root);
 }
 
-export async function searchWork({ project = ".", query }) { assertString(query, "query", { min: 2 }); const root = await resolveProject(project); const path = harnessPaths(root).workIndex; const index = (await exists(path)) ? JSON.parse(await readFile(path, "utf8")) : await generateWorkIndex(root); const units = Array.isArray(index.units) ? index.units : Object.values(index.units ?? {}); const q = query.toLowerCase(); const matches = units.filter((x) => `${x.id} ${x.title}`.toLowerCase().includes(q)); const selected = new Set(matches.map((x) => x.id)); const edges = index.edges.filter((x) => selected.has(x.from) || selected.has(x.to)); return { matches, connected: units.filter((x) => edges.some((e) => e.from === x.id || e.to === x.id)), edges }; }
+export async function searchWork({ project = ".", query }) {
+  assertString(query, "query", { min: 2 });
+  const root = await resolveProject(project); const q = query.toLowerCase();
+  const [live, archive] = [await liveWorkView(root), await readArchiveIndex(root)];
+  const units = Object.values({ ...archive.units, ...live.units });
+  const matches = units.filter((unit) => `${unit.id} ${unit.title}`.toLowerCase().includes(q));
+  const selected = new Set(matches.map((unit) => unit.id));
+  const edges = [...live.edges, ...archive.edges.filter((edge) => !live.units[edge.from])].filter((edge) => selected.has(edge.from) || selected.has(edge.to));
+  return { matches, connected: units.filter((unit) => edges.some((edge) => edge.from === unit.id || edge.to === unit.id)), edges };
+}
 
 /**
  * `nilo initiative:priority --initiative ID --priority N|none` (P1, 21.6.0): el

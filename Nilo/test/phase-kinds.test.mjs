@@ -10,7 +10,7 @@ import { ASSIGNABLE_ROLE_IDS } from "#agents/roles";
 import { PHASE_KINDS, PHASE_KIND_IDS, phaseKindMismatches, phaseKindsFor } from "#work/phase-kinds";
 import { reviewWorkAddSpec } from "#work/work-items";
 import { addAuthorizedWorkItem, addWorkItemAsPlanner, placeAuthorizedUnit, writeAuthorizedWorkPlan } from "./support/planning.mjs";
-import { generateWorkIndex, readWorkPlan } from "#work/work-plan";
+import { liveWorkView, readWorkPlan } from "#work/work-plan";
 import { CODE_UNIT } from "./support/code-cycle.mjs";
 
 /**
@@ -178,7 +178,7 @@ test("un árbol marcado para reestructurar se lee y se trabaja, pero no admite t
   // Así lo dejó el upgrade: el diario lo adopta, como `upgrade` con el almacén que encuentra (I1, 10.0.0).
   await adoptWorkStore(root);
   assert.equal((await readWorkPlan(root)).initiatives[0].phases[0].kind, null);
-  assert.equal((await generateWorkIndex(root)).units[created.id].phase_id, "P-000");
+  assert.equal((await liveWorkView(root)).units[created.id].phase_id, "P-000");
 
   await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("nueva", "orchestrator"), phase: "P-000", block: "B-000" }),
     /WORK-TREE-RESTRUCTURE-REQUIRED: tipos-de-fase es un árbol anterior al estándar vigente \(fases anteriores al estándar\).*nilo work:plan:write/);

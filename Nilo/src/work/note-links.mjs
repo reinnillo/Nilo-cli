@@ -7,9 +7,8 @@ import { unitLocations } from "#work/unit-storage";
  *
  * El enlace vive en la unit (`notes`) y el estado de la nota se deriva de él.
  * Las units vivas se leen de sus ficheros, que son la fuente: el índice de
- * trabajo no se regenera cuando una unit cambia de estado, y una nota se vería
- * en trabajo con su unit ya en `DONE`. Las archivadas ya no cambian: salen del
- * índice, que se regenera al archivar (`archivedNoteLinks`).
+ * trabajo no las guarda (AL4, 1.8.0). Las archivadas ya no cambian: salen de
+ * él, que se regenera al archivar (`archivedNoteLinks`).
  */
 export async function noteLinks(root) {
   const live = await unitLocations(root);

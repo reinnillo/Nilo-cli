@@ -186,7 +186,6 @@ export function harnessPaths(root) {
     legacyWorkPlan: join(harness, "work-plan.json"),
     workIndex: join(harness, "work", "index.json"),
     initiatives: join(harness, "work", "initiatives"),
-    workSnapshot: join(harness, "work", "snapshot.json"),
     sessions: join(harness, "sessions"),
     runtime: join(harness, "runtime"),
     claims: join(harness, "runtime", "claims"),
