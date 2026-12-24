@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
@@ -15,7 +15,7 @@ import { gatekeeper, pendingApprovals, pinRepository } from "#chat/approvals";
 import { execute, githubRepository, judge, openGate, shown, wellFormed } from "#chat/gate";
 import { configureChatProject, readChatProject } from "#chat/projects";
 import { answerApproval, openConversation, runTurn, sendMessage } from "#chat/turn";
-import { openWall, wallEnvironment } from "#chat/wall";
+import { openWall, shownPath, wallEnvironment } from "#chat/wall";
 import { fakeClis } from "./support/fake-cli.mjs";
 
 /** CH2 (1.7.5): dentro de su proyecto el agente trabaja sin preguntar, y sólo sale lo que el propietario permitió, palabra por palabra. */
@@ -90,6 +90,8 @@ test("las rutas de más las decide el propietario, y las que guardan llaves no s
     await assert.rejects(configureChatProject({ project: root, show: path, env }), /CHAT-SHOW-REFUSED/, path);
   }
   await assert.rejects(configureChatProject({ project: root, show: join(home, "nada"), env }), /CHAT-SHOW-MISSING/);
+  // Una ruta vacía no es la carpeta desde la que se corre.
+  assert.throws(() => shownPath("", { env }), /CHAT-SHOW-MISSING/);
   await assert.rejects(configureChatProject({ project: root, hide: "/otra", env }), /CHAT-HIDE-UNKNOWN/);
   assert.deepEqual((await configureChatProject({ project: root, hide: show[0], env })).show, []);
 });
@@ -159,6 +161,30 @@ test("dentro corre sin preguntar lo que el prototipo negaba, y se puede trabajar
   assert.equal(made.stdout.trim(), "Dueño desde dentro", made.stderr);
   assert.match(git("log", "-1", "--format=%s"), /desde dentro/);
   assert.equal(await readFile(join(root, "nuevo.txt"), "utf8"), "hola\n");
+});
+
+test("una cuenta que entra con un token no tiene carpeta: la personal ni se toca ni pierde sus programas", real, async (t) => {
+  const { root, env, home } = await project(t);
+  // Como en un servidor: el oyente corre en la carpeta personal, y la CLI está instalada en ella.
+  const cwd = process.cwd();
+  t.after(() => process.chdir(cwd));
+  process.chdir(home);
+  await mkdir(join(home, ".local/bin"), { recursive: true });
+  await mkdir(join(home, ".local/share/claude/versions"), { recursive: true });
+  await writeFile(join(home, ".local/share/claude/versions/1.0.0"), "#!/bin/sh\necho claude-de-verdad\n", { mode: 0o755 });
+  await symlink(join(home, ".local/share/claude/versions/1.0.0"), join(home, ".local/bin/claude"));
+  await mkdir(join(home, ".claude"), { recursive: true });
+  await mkdir(machinePaths(env).accounts, { recursive: true });
+  await writeFile(join(machinePaths(env).accounts, "claude@segunda.env"), "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-prueba\n", { mode: 0o600 });
+  await writeFile(join(machinePaths(env).accounts, "codex@otra.env"), "CODEX_API_KEY=prueba\n", { mode: 0o600 });
+  env.PATH = `${join(home, ".local/bin")}:${dirname(process.execPath)}:/usr/bin:/bin`;
+  const before = await readdir(home);
+  const wall = await openWall({ root, env });
+  t.after(() => wall.close?.());
+  assert.equal(wall.available, true, wall.why);
+  assert.deepEqual(await readdir(home), before, "no se crea nada en la carpeta personal");
+  const ran = await execute(wall.agent(), ["claude"], { cwd: root, env: wallEnvironment(env), timeoutMs: 60_000 });
+  assert.equal(ran.stdout.trim(), "claude-de-verdad", ran.stderr);
 });
 
 test("desde dentro no se ve otra carpeta, ni llaves, ni el chat, ni se alcanza Docker o systemd", real, async (t) => {

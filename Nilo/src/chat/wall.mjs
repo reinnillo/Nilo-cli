@@ -56,7 +56,8 @@ const NILO_WRITE = ["feedback", "limits", "locks"];
 const bind = (path, at = path) => ["--bind", path, at];
 const show = (path, at = path) => ["--ro-bind", path, at];
 const inside = (path, folder) => path === folder || path.startsWith(folder === "/" ? "/" : `${folder}/`);
-const real = (path) => { try { return realpathSync(path); } catch { return null; } };
+/** Una ruta vacía no es ninguna: `realpath` la toma por la carpeta actual. */
+const real = (path) => { try { return path ? realpathSync(path) : null; } catch { return null; } };
 const entries = (path) => { try { return readdirSync(path, { withFileTypes: true }); } catch { return []; } };
 
 /** Lo que hace falta de un programa instalado fuera del sistema: su paquete entero si es de npm; si no, su fichero. */
@@ -211,7 +212,8 @@ export async function openWall({ root, env = process.env, door = null, shown = [
     const own = join(chat, "codex", sha256(root).slice(0, 16));
     const folders = new Map(Object.entries(CLI_FOLDERS).map(([provider, { name }]) => [join(home, name), provider]));
     for (const { provider, name } of await namedAccounts(env)) {
-      const folder = real((await accountFile(provider, name, env)).values[ACCOUNT_CREDENTIALS[provider].folder] ?? "");
+      // La que entra con un token no tiene carpeta propia.
+      const folder = real((await accountFile(provider, name, env)).values[ACCOUNT_CREDENTIALS[provider].folder]);
       if (folder && CLI_FOLDERS[provider]) folders.set(folder, provider);
     }
     const clis = [];
