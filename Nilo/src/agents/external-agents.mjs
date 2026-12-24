@@ -63,6 +63,8 @@ import { recordUsage } from "#runtime/usage-ledger";
  * - `auth` (K3, 21.3.0): cómo se ve que la sesión de la cuenta en esa CLI está
  *   iniciada (lo que levanta una pausa `AUTH`) y con qué comando la inicia el
  *   propietario. null si la CLI no lo dice sin interacción.
+ * - `usage` (CU1, 1.7.4): cómo se le pregunta a la cuenta su cupo sin gastar, y desde
+ *   qué versión; una anterior podría mandar la pregunta al modelo.
  * - `limits` (MC1, 1.7.3): dónde deja la CLI su cupo (`log`) y de qué zona son las
  *   horas de sus mensajes cuando no la escriben (`clock`). Sin él, sólo cuenta lo
  *   que el mensaje dice sin ambigüedad.
@@ -115,6 +117,8 @@ export const EXTERNAL_AGENTS = Object.freeze({
     roleRuns: Object.freeze({ verified: "2.1.330", protection: Object.freeze(["write", "git", "claim", "credentials"]),
       args: ({ session, settings }) => ["-p", "--output-format", "json", "--permission-mode", "acceptEdits", "--session-id", session, "--settings", settings],
       resume: ({ session, settings }) => ["-p", "--output-format", "json", "--permission-mode", "acceptEdits", "--resume", session, "--settings", settings] }),
+    // Contrastado en 2.1.355: contesta la CLI, con 0 turnos y 0 tokens, y no guarda la sesión.
+    usage: Object.freeze({ args: Object.freeze(["-p", "/usage", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--no-session-persistence"]), since: "2.1.355" }),
     // Contrastado en 2.1.322: `claude auth status` imprime un JSON con loggedIn.
     auth: Object.freeze({ args: Object.freeze(["auth", "status"]), loggedIn: "json-logged-in", login: "claude auth login", verified: "2.1.322" }),
     endings: Object.freeze({ verified: null, patterns: Object.freeze({

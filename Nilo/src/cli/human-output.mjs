@@ -1,4 +1,5 @@
 import { render } from "#core/terminal";
+import { LIMIT_SOURCES } from "#runtime/account-limits";
 
 /**
  * Salida de la CLI para personas (TR3, 1.7.3): la equivalente de
@@ -124,7 +125,8 @@ const FORMS = Object.freeze({
       { table: { columns: ["cuenta", "", "entra con", "caduca", "proyectos"], rows: shown.map((account) => [account.account, [account.principal && "principal", account.this_terminal && "esta terminal"].filter(Boolean).join(", "),
         { token: "token de un año", folder: "su carpeta", session: "la sesión de su CLI" }[account.credential] ?? "sin conectar", account.expires_at ? `${account.expires_at} (${account.days_left} días)` : account.credential === "token" ? "sin fecha" : "", account.projects.length || ""]) } },
       shown.some((account) => account.limits) ? { title: "Lo que llevan gastado de su cupo" } : null,
-      { table: { columns: ["cuenta", "5 horas", "semana", "leído"], rows: shown.filter((account) => account.limits).map((account) => [account.account, spent(account.limits, 300), spent(account.limits, 10_080), when(account.limits.at)]) } },
+      { table: { columns: ["cuenta", "5 horas", "semana", "leído"], rows: shown.filter((account) => account.limits).map((account) => [account.account, spent(account.limits, 300), spent(account.limits, 10_080), `${when(account.limits.at)}${LIMIT_SOURCES[account.limits.source] ? `, ${LIMIT_SOURCES[account.limits.source]}` : ""}`]) } },
+      ...shown.filter((account) => account.limits_problem).map((account) => ({ status: "info", text: `${account.account}: ${account.limits ? "no se pudo volver a leer su cupo" : "no se sabe su cupo"} (${when(account.limits_problem.at)}): ${account.limits_problem.why}` })),
       accounts.some((account) => account.credential === "token" || account.credential === "folder") ? { next: "nilo account:use NOMBRE", text: "Para cambiar de cuenta:" } : { next: "nilo account:connect NOMBRE", text: "Si tienes otra cuenta, conéctala con el nombre corto que quieras:" }];
   },
   "account:connect": (value) => [{ status: value.checked === false ? "warn" : "ok", text: { connected: `${value.account} está conectada`, renewed: `${value.account} está renovada`, dated: `Fecha de ${value.account} anotada` }[value.status] },

@@ -233,7 +233,10 @@ export async function runCli(args) {
     const { refreshObservations } = await import("#agents/role-executor");
     // La detección de las CLIs que pueden ejecutar roles, si caducó (E1, 22.5.0): desde el comando, nunca en un hook.
     const installed = await containingProject(options.project ?? ".").catch(() => null);
-    if (installed) await refreshObservations(installed);
+    if (installed) {
+      const { refreshProjectLimits } = await import("#agents/account-quota");
+      await Promise.all([refreshObservations(installed), refreshProjectLimits(installed, ["claude"])]);
+    }
     const report = await doctor(options.project, { probe: Boolean(options.probe) });
     if (output.human) console.log(output.human(report, { detail: false }));
     else for (const check of report.checks) console.log(`${check.status.padEnd(4)} ${check.id}: ${check.detail}`);
@@ -421,6 +424,8 @@ export async function runCli(args) {
   }
   if (command === "account:list") {
     const { listAccounts } = await import("#autonomy/accounts");
+    const { refreshAccountLimits } = await import("#agents/account-quota");
+    await refreshAccountLimits();
     printJson(await listAccounts()); return;
   }
   if (command === "account:connect") {
@@ -1254,7 +1259,10 @@ export async function runCli(args) {
       const root = await resolveProject(options.project);
       const session = await readAgentSession(root, options.sessionId);
       const providers = session ? await roleExecutorProviders(root, { role: options.role, principal: session.provider }) : [];
-      if (providers.length) await refreshObservations(root, { principal: session.provider, providers });
+      if (providers.length) {
+        const { refreshProjectLimits } = await import("#agents/account-quota");
+        await Promise.all([refreshObservations(root, { principal: session.provider, providers }), refreshProjectLimits(root, providers)]);
+      }
     }
     printJson(await createDelegation(options)); return;
   }

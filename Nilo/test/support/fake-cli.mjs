@@ -14,6 +14,10 @@ import { dirname, join } from "node:path";
  * dicen la sesión (`FAKE_CLI_LOGGED_OUT` la cierra). `FAKE_CLI_BAD_TOKEN` es un trozo de un token de Claude que la petición
  * rechaza aunque `auth status` lo dé por bueno, como hace 2.1.355 (MC4, 1.7.3).
  *
+ * `/usage` contesta el cupo como 2.1.355 (CU1, 1.7.4), y su versión es ésa salvo `FAKE_CLI_VERSION`. `FAKE_CLI_USAGE` es un
+ * JSON de trozo de token (o `default`, sin token) a `[5 horas, semana]` en tanto por ciento, o a `"spent"`, que imita a una
+ * CLI que manda la orden al modelo; una cuenta que no está no da su cupo. Cada pregunta deja una línea en `usage.log`.
+ *
  * La salida imita la estructurada de cada CLI, contrastada en Codex 0.159.0 y
  * Claude 2.1.322 (K1, 21.3.0): con `--json`, los eventos JSONL de Codex (su
  * `thread_id`); con `--output-format json`, el resultado JSON de Claude (el
@@ -24,7 +28,7 @@ import { dirname, join } from "node:path";
  * de un MCP ajeno que Codex imprime en un run sano.
  */
 const PROGRAM = String.raw`
-import { mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 const [name, ...args] = process.argv.slice(2);
 if (args[0] === "sandbox") {
@@ -33,7 +37,21 @@ if (args[0] === "sandbox") {
   else console.log("v99.0.0");
   process.exit(code);
 }
-if (args.includes("--version")) { console.log(name + "-fake 9.9.9"); process.exit(0); }
+if (args.includes("--version")) { console.log(name + "-fake " + (process.env.FAKE_CLI_VERSION ?? "9.9.9")); process.exit(0); }
+if (args.includes("/usage")) {
+  const token = process.env.CLAUDE_CODE_OAUTH_TOKEN ?? null;
+  if (process.env.FAKE_CLI_LOG) { mkdirSync(process.env.FAKE_CLI_LOG, { recursive: true }); appendFileSync(join(process.env.FAKE_CLI_LOG, "usage.log"), (process.env.NILO_ACCOUNT_CLAUDE ?? "sin marca") + "\n"); }
+  const known = Object.entries(JSON.parse(process.env.FAKE_CLI_USAGE ?? "{}")).find(([key]) => (token === null ? key === "default" : token.includes(key)))?.[1] ?? null;
+  const zero = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+  const at = (hours) => new Date(Math.ceil(Date.now() / 3600000) * 3600000 + hours * 3600000).toISOString().replace(".000Z", "+00:00");
+  console.log(JSON.stringify({ type: "system", subtype: "init", claude_code_version: "2.1.355" }));
+  console.log(JSON.stringify({ type: "assistant", message: { model: "<synthetic>", usage: zero, content: [] }, ...(Array.isArray(known) ? { usage_report: { rate_limits: { limits: [
+    { kind: "session", group: "session", percent: known[0], resets_at: at(known[2] ?? 3) }, { kind: "weekly_all", group: "weekly", percent: known[1], resets_at: at(known[3] ?? 96) },
+    { kind: "weekly_opus", group: "weekly", percent: 99, resets_at: at(96) }] } } } : {}) }));
+  console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: known === "spent" ? 1 : 0, total_cost_usd: known === "spent" ? 0.1 : 0,
+    usage: known === "spent" ? { ...zero, input_tokens: 900, output_tokens: 30 } : zero, modelUsage: {}, result: "" }));
+  process.exit(0);
+}
 const loggedOut = process.env.FAKE_CLI_LOGGED_OUT === "1";
 if (args[0] === "login" && args[1] === "status") { console.log(loggedOut ? "Not logged in" : "Logged in using ChatGPT"); process.exit(loggedOut ? 1 : 0); }
 if (args[0] === "auth" && args[1] === "status") { console.log(JSON.stringify({ loggedIn: !loggedOut, authMethod: "claude.ai", orgId: process.env.FAKE_CLI_ORG ?? process.env.CLAUDE_CONFIG_DIR ?? "org-default" })); process.exit(0); }

@@ -28,7 +28,7 @@ function redactValues(value) {
 }
 
 /** La copia se envía a otros: de las cuentas lleva lo que gastaron en este proyecto, no el cupo ni las demás de la máquina (MC5, 1.7.3). */
-const shareable = (view) => ({ ...view, usage: { ...view.usage, accounts: view.usage.accounts.filter((account) => account.executions).map((account) => ({ ...account, limits: null })) } });
+const shareable = (view) => ({ ...view, usage: { ...view.usage, accounts: view.usage.accounts.filter((account) => account.executions).map((account) => ({ ...account, limits: null, limits_problem: undefined })) } });
 
 export async function exportView({ project = ".", out, now = new Date() } = {}) {
   if (typeof out !== "string" || !out.trim()) throw new Error("VIEW-EXPORT-OUT-REQUIRED: --export necesita el fichero de salida");

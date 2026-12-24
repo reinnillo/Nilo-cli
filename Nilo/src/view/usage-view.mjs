@@ -140,7 +140,7 @@ function accounts(entries, limits) {
   const groups = groupBy(entries, usageAccount);
   return [...new Set([...groups.keys(), ...limits.keys()])].map((account) => {
     const { executions, measured, unmeasured, total, cost_usd: cost } = measuredTotals(groups.get(account) ?? []);
-    return { account, provider: account.split(":")[0], known: !account.endsWith(":sin-cuenta"), executions, measured, unmeasured, total, cost_usd: cost, limits: limits.get(account) ?? null };
+    return { account, provider: account.split(":")[0], known: !account.endsWith(":sin-cuenta"), executions, measured, unmeasured, total, cost_usd: cost, limits: null, ...limits.get(account) };
   }).sort((left, right) => right.total - left.total || left.account.localeCompare(right.account));
 }
 

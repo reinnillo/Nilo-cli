@@ -126,6 +126,9 @@ function quotaWindow(limits, minutes, label) {
       <span class="hbar-value"><b>${used} %</b>${window.resets_at ? ` · <span class="muted">vuelve ${esc(fullDate(window.resets_at))}</span>` : ""}</span></li>`;
 }
 
+/** De dónde salió la lectura del cupo (CU1, 1.7.4). */
+const LIMIT_SOURCES = { statusline: "en la barra de estado", asked: "preguntando a la cuenta", "session-log": "en el registro de la sesión" };
+
 /** Cada cuenta con lo que gastó en este proyecto y lo que le queda (MC5, 1.7.3). */
 function accountsList(usage, accountHref) {
   const accounts = usage.accounts ?? [];
@@ -137,7 +140,8 @@ function accountsList(usage, accountHref) {
     return `<li data-key="account:${esc(entry.account)}"><div class="card-head"><span>${href ? `<a href="${esc(href)}">${name}</a>` : name}</span>
       <span>${entry.executions ? `${esc(compact(entry.total))} tok <span class="muted small">en este proyecto${entry.unmeasured ? ` · ${entry.unmeasured} sin medir` : ""}</span>` : '<span class="muted small">sin usar en este proyecto</span>'}</span></div>
       ${entry.limits ? `<ul class="hbars">${quotaWindow(entry.limits, 300, "Límite de 5 horas")}${quotaWindow(entry.limits, 10080, "Límite semanal")}</ul>
-        <p class="muted small">Leído ${esc(ago(entry.limits.at))}.</p>` : entry.known ? '<p class="muted small">Cupo sin dato: su proveedor aún no lo ha dicho en esta máquina.</p>'
+        <p class="muted small">Leído ${esc(ago(entry.limits.at))}${LIMIT_SOURCES[entry.limits.source] ? `, ${LIMIT_SOURCES[entry.limits.source]}` : ""}.</p>` : entry.limits_problem ? `<p class="muted small">Cupo sin dato: ${esc(entry.limits_problem.why)}.</p>`
+        : entry.known ? '<p class="muted small">Cupo sin dato: su proveedor aún no lo ha dicho en esta máquina. Lo pregunta <code>nilo account:list</code>.</p>'
         : '<p class="muted small">La terminal no decía con qué cuenta se abrió.</p>'}</li>`;
   }).join("")}</ul>`;
 }

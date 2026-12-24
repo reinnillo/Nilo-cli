@@ -90,7 +90,7 @@ export async function listAccounts({ env = process.env, now = new Date() } = {})
       const expiry = credential === "token" ? tokenExpiry(registry, key, now) : null;
       accounts.push({ account: key, credential, principal: name === principal, this_terminal: here === name,
         projects: projects.filter((project) => project.account === key).map((project) => project.root),
-        limits: limits.get(key) ?? null, ...(expiry ? { expires_at: expiry.expires_at, days_left: expiry.days_left } : {}),
+        limits: null, ...limits.get(key), ...(expiry ? { expires_at: expiry.expires_at, days_left: expiry.days_left } : {}),
         ...(expiry?.warn ? { warning: { message: expiry.why, command: expiry.command } } : {}),
         ...(credential === null ? { warning: { message: `${key} no está conectada: quien la usa trabaja con la sesión de su CLI`, command: `nilo account:connect ${name}${provider === "claude" ? "" : ` --provider ${provider}`}` } } : {}) });
     }

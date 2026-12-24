@@ -44,7 +44,7 @@ const HOST_SESSION_USAGE = Object.freeze({
     // Codex no avisa de que el turno se cortó por el cupo: lo dicen las ventanas de su registro (MC3, 1.7.3).
     const limits = codexRateLimits(text);
     // Lo que queda de cupo (MC5, 1.7.3): no poder guardarlo no estropea la medición del turno.
-    if (limits) await recordAccountLimits({ provider: "codex", account: await sessionAccount("codex", env), windows: limits.windows }, { env }).catch(() => null);
+    if (limits) await recordAccountLimits({ provider: "codex", account: await sessionAccount("codex", env), windows: limits.windows, source: "session-log" }, { env }).catch(() => null);
     const spent = exhaustedUntil(limits);
     if (spent) await recordSessionLimit(root, { provider: "codex", session_id: input.session_id, resets_at: spent }, { env });
     return codexRolloutUsage(text) ?? { unmeasured: "el transcript de Codex no trae ningún token_count: su formato no es el contrastado (0.159.0)" };

@@ -91,7 +91,8 @@ Uso:
     ese. Vale un nombre corto si no es ambiguo. Escribe el fichero que la carga al abrir una terminal (sin secretos) y
     dice la linea que hay que poner una vez en tu perfil. Lo que ya esta abierto termina con su cuenta.
   nilo account:list
-    Tus cuentas en esta maquina: cual es la principal, que proyectos la usan, cual usa esta terminal y cuando caduca.
+    Tus cuentas en esta maquina: cual es la principal, que proyectos la usan, cual usa esta terminal, cuando caduca y
+    cuanto cupo lleva gastado. A las de Claude se lo pregunta, sin gastar, si su lectura tiene mas de diez minutos.
   nilo account:remove NOMBRE [--provider claude|codex] [--dry-run]
     Olvida una cuenta que nadie usa. Su carpeta, si la tiene, no se borra.
   nilo autonomy:uninstall [--project PATH]

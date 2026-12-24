@@ -155,7 +155,7 @@ function sections(model, state, ui, width, now) {
     const short = window(300);
     const back = short?.resets_at && !short.renewed ? `vuelve ${renews(short.resets_at, now)}` : "";
     const name = clip(printable(account.account), names, symbols.clip).padEnd(names);
-    if (!account.limits) return `${account.principal ? paint("green", symbols.bullet) : " "} ${name}  ${paint("dim", "sin datos todavía")}`;
+    if (!account.limits) return `${account.principal ? paint("green", symbols.bullet) : " "} ${name}  ${paint("dim", clip(printable(account.limits_problem?.why ?? "sin datos todavía"), Math.max(0, width - names - 4), symbols.clip))}`;
     return `${account.principal ? paint("green", symbols.bullet) : " "} ${name}  5 h ${gauge(short, size, ui)}  semana ${gauge(window(10_080), size, ui)}  ${clip(back, Math.max(0, width - names - 2 * size - 31), symbols.clip)}`.trimEnd();
   }) });
   const step = model.next;

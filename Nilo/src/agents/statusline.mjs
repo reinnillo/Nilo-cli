@@ -164,7 +164,7 @@ export async function paintStatusline({ root, input = {}, env = {}, now = new Da
   }
   // Lo que queda de cupo en la cuenta (MC5, 1.7.3): lo enseñan la vista y `account:list`. No poder guardarlo no quita la barra.
   const limits = claudeRateLimits(input.rate_limits);
-  if (limits) await sessionAccount("claude", env).then((account) => recordAccountLimits({ provider: "claude", account, windows: limits.windows }, { env, now })).catch(() => null);
+  if (limits) await sessionAccount("claude", env).then((account) => recordAccountLimits({ provider: "claude", account, windows: limits.windows, source: "statusline" }, { env, now })).catch(() => null);
   const hook = safe ? await readJsonFile(join(harnessPaths(root).runtime, "context", `hook-${safe}.json`)) : null;
   const registry = safe ? await liveSubagents(root, input.session_id) : { agents: [], pending_review: [] };
   // Con un registro antiguo sin revisar, la lista puede estar incompleta: se dice, no se pinta vacía (C3, 21.0.0).

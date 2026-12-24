@@ -165,6 +165,27 @@ export function claudeRateLimits(limits) {
   return windows.length ? { windows } : null;
 }
 
+/** Las ventanas que nombra `/usage` y cuánto duran: la sesión son las 5 horas; la semanal, la de todos los modelos. */
+const REPORT_WINDOWS = Object.freeze({ session: 300, weekly_all: 10_080 });
+
+/**
+ * El cupo que da `claude -p "/usage" --output-format stream-json` (CU1, 1.7.4; contrastado con 2.1.355): la CLI la
+ * contesta sola, sin modelo, y el `usage_report` de su mensaje trae las ventanas. Devuelve `{ windows }` o `{ problem }`
+ * con el motivo. Una respuesta que gastó es que la orden llegó al modelo: no vale, y `spent` dice que no se repita.
+ */
+export function claudeUsageReport(stdout) {
+  const events = String(stdout ?? "").split(/\r?\n/).filter((line) => line.startsWith("{")).map(parseJson).filter(Boolean);
+  const result = events.find((event) => event.type === "result");
+  if (!result) return { problem: "Claude no contestó" };
+  if (count(result.num_turns) || count(result.total_cost_usd) || totalTokens(anthropicTokens(result.usage)) || Object.keys(result.modelUsage ?? {}).length) {
+    return { problem: "esta versión de Claude mandó la pregunta al modelo en vez de contestarla ella", spent: true };
+  }
+  const windows = (events.find((event) => event.usage_report)?.usage_report.rate_limits?.limits ?? [])
+    .filter((limit) => REPORT_WINDOWS[limit.kind] && Number.isFinite(limit.percent))
+    .map((limit) => ({ minutes: REPORT_WINDOWS[limit.kind], used_percent: limit.percent, resets_at: Number.isFinite(Date.parse(limit.resets_at)) ? new Date(limit.resets_at).toISOString() : null }));
+  return windows.length ? { windows } : { problem: "Claude no da el cupo con esta forma de entrar: su sesión no está iniciada, o su credencial no tiene permiso para verlo" };
+}
+
 /** Hasta cuándo no hay cupo según sus ventanas: la agotada que vuelve más tarde, o null si ninguna lo está. */
 export function exhaustedUntil(limits, now = Date.now()) {
   const spent = (limits?.windows ?? []).filter((window) => window.used_percent >= 100 && Date.parse(window.resets_at) > now).map((window) => Date.parse(window.resets_at));

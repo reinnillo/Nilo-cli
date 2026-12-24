@@ -41,7 +41,7 @@ test("la barra de estado guarda lo que queda de su cuenta y la vista y account:l
   await spend("a", 100); await spend("b", 7); await spend(null, 3);
   const { accounts } = await usageView(data.root, {}, { now: NOW, env: data.env });
   assert.deepEqual(accounts.map((entry) => [entry.account, entry.total, entry.known]), [["claude:a", 100, true], ["claude:b", 7, true], ["claude:sin-cuenta", 3, false]]);
-  assert.deepEqual(accounts[0].limits, { at: NOW.toISOString(), windows: [{ minutes: 300, used_percent: 42.4, resets_at: "2026-12-23T15:00:00.000Z", renewed: false },
+  assert.deepEqual(accounts[0].limits, { at: NOW.toISOString(), source: "statusline", windows: [{ minutes: 300, used_percent: 42.4, resets_at: "2026-12-23T15:00:00.000Z", renewed: false },
     { minutes: 10_080, used_percent: 91, resets_at: "2026-12-26T09:00:00.000Z", renewed: false }] });
   assert.deepEqual(accounts[1].limits.windows.map((window) => window.minutes), [300], "la semanal no llegó: no se inventa");
   assert.equal(accounts[2].limits, null);
@@ -60,11 +60,11 @@ test("sin dato no es cero, y una ventana que ya se renovó no enseña un porcent
   assert.equal((await readAccountLimits({ env: data.env, now: NOW })).size, 0, "sin lectura no hay fichero, y sin saber la cuenta no se le apunta a nadie");
   await paint(data, "a", RATES);
   const later = await readAccountLimits({ env: data.env, now: new Date("2026-12-23T16:00:00Z") });
-  assert.deepEqual(later.get("claude:a").windows.map((window) => [window.used_percent, window.renewed]), [[null, true], [91, false]]);
+  assert.deepEqual(later.get("claude:a").limits.windows.map((window) => [window.used_percent, window.renewed]), [[null, true], [91, false]]);
   assert.equal(claudeRateLimits({ five_hour: { used_percentage: null } }), null);
   // La barra se repinta cada pocos segundos: la misma lectura no se reescribe hasta pasados cinco minutos.
   const windows = claudeRateLimits(RATES).windows;
-  const at = async (minutes) => (await recordAccountLimits({ provider: "claude", account: "a", windows }, { env: data.env, now: new Date(NOW.getTime() + minutes * 60_000) })).at;
+  const at = async (minutes) => (await recordAccountLimits({ provider: "claude", account: "a", windows, source: "statusline" }, { env: data.env, now: new Date(NOW.getTime() + minutes * 60_000) })).at;
   assert.equal(await at(4), NOW.toISOString());
   assert.notEqual(await at(6), NOW.toISOString());
 });
@@ -75,7 +75,7 @@ test("en Codex sale del registro de la sesión, y con una sola cuenta en la máq
   await writeFile(transcript, `${JSON.stringify({ timestamp: NOW.toISOString(), type: "event_msg", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 10, output_tokens: 1 } },
     rate_limits: { primary: { used_percent: 12, window_minutes: 300, resets_at: epoch("2099-01-01T00:00:00Z") }, secondary: { used_percent: 30, window_minutes: 10_080, resets_at: epoch("2099-01-02T00:00:00Z") } } } })}\n`);
   await recordSessionUsage({ project: data.root, host: "codex", input: { session_id: "c-1", transcript_path: transcript }, env: data.env });
-  assert.deepEqual((await readAccountLimits({ env: data.env })).get("codex:default").windows.map((window) => window.used_percent), [12, 30]);
+  assert.deepEqual((await readAccountLimits({ env: data.env })).get("codex:default").limits.windows.map((window) => window.used_percent), [12, 30]);
   assert.deepEqual((await readUsage(data.root)).map((entry) => entry.account), ["default"]);
   // Con cuentas conectadas y sin marca no se sabe cuál es: no se le apunta a ninguna.
   const several = await machine(t);
