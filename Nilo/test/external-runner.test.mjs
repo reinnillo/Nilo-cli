@@ -212,6 +212,29 @@ test("un error de taskkill no se informa como árbol detenido", { skip: process.
   }
 });
 
+// RN1 (1.7.4): taskkill sale con 128 si el proceso ya no existe. Se leía como no haberlo podido terminar, y un agente que
+// el propietario cortó quedaba FAILED en vez de INTERRUPTED. La espera es síncrona: Node aún no recibió el cierre.
+test("RN1: cortar un proceso que acaba de terminar por su cuenta lo da por detenido e interrumpido", async () => {
+  for (let round = 0; round < 3; round += 1) {
+    const child = spawn(process.execPath, ["-e", "0"], { stdio: "ignore", detached: process.platform !== "win32" });
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+    assert.equal(child.exitCode, null, "Node no sabe todavía que terminó");
+    // El corte llega en el mismo turno, antes de que Node procese el cierre.
+    const killed = killTree(child);
+    killed.catch(() => {});
+    let ended;
+    const written = new Promise((resolve) => { ended = resolve; });
+    const supervisor = superviseProcess({ status: "RUNNING" }, {
+      beatMs: 5, onBeat: () => ({ by: "owner" }), terminate: () => killed,
+      persist: async (snapshot) => { if (snapshot.status !== "RUNNING" || snapshot.heartbeat_error) ended(); },
+    });
+    supervisor.attach(child);
+    await written;
+    const final = await supervisor.stop();
+    assert.deepEqual([final.status, final.heartbeat_error, final.interrupted.by], ["INTERRUPTED", undefined, "owner"]);
+  }
+});
+
 test("si falla la interrupción, el supervisor informa el error y no declara detenido el proceso vivo", async () => {
   const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
   const closed = new Promise((resolve) => child.once("close", resolve));

@@ -286,18 +286,23 @@ export function runCli(command, args, { cwd, env = process.env, input = "", time
 /** La máquina en que corre Nilo, de la que salen los hechos que diagnostican un sandbox que no arranca (#98). */
 const SYSTEM_HOST = systemHost({ run: runCli });
 
-/** Termina el árbol y espera el cierre del proceso; si el sistema lo rechaza, informa el error. */
+/**
+ * Termina el árbol y espera el cierre del proceso; si el sistema lo rechaza y el proceso sigue vivo, informa el error.
+ * Si ya había terminado por su cuenta no hay nada que rechazar (RN1, 1.7.4): `taskkill` sale con error y en POSIX es
+ * `ESRCH`. En Windows se pregunta por el proceso que Nilo arrancó, no por su número, que el sistema reutiliza.
+ */
 export async function killTree(child) {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
   const closed = new Promise((resolve) => child.once("close", resolve));
   if (process.platform === "win32") {
-    await new Promise((resolve, reject) => {
+    const rejected = await new Promise((resolve) => {
       let stderr = "";
       const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
       killer.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
-      killer.once("error", (error) => reject(new Error(`EXTERNAL-STOP-FAILED: taskkill: ${error.message}`)));
-      killer.once("close", (code) => code === 0 ? resolve() : reject(new Error(`EXTERNAL-STOP-FAILED: taskkill salió ${code}: ${stderr.trim()}`)));
+      killer.once("error", (error) => resolve(`taskkill: ${error.message}`));
+      killer.once("close", (code) => resolve(code === 0 ? null : `taskkill salió ${code}: ${stderr.trim()}`));
     });
+    if (rejected && child.kill(0)) throw new Error(`EXTERNAL-STOP-FAILED: ${rejected}`);
   } else {
     try { process.kill(-child.pid, "SIGKILL"); } catch (error) {
       if (error.code !== "ESRCH") throw error;
