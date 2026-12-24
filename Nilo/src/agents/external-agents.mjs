@@ -18,7 +18,7 @@ import { accountEnvironment } from "#autonomy/machine";
 import { describePause, liftAuthPause, roleConfinement, providerAccount, providerEnvironment, providerPause, recordProviderEnding, recordProviderPresence } from "#agents/external-providers";
 import { ensureExternalConsent, ensureUnconfinedConsent, externalConsentVerdict, readHumanGate, requireExternalConsent } from "#work/human-gate";
 import { getWorkItem } from "#work/work-items";
-import { codexRateLimits, exhaustedUntil, outputUsage } from "#runtime/usage-formats";
+import { codexRateLimits, exhaustedUntil, joinUsage, outputUsage } from "#runtime/usage-formats";
 import { readCodexRollout } from "#agents/codex-rollout";
 import { withLock } from "#core/lock";
 import { admitDelegation } from "#agents/admission";
@@ -961,10 +961,30 @@ export async function superviseExternalRun({ project = ".", runId, env = process
   const output = join(root, run.out);
   // Un run de rol (E2, 22.5.0) trabaja la unit como su subagente: su tarea es el launch_prompt y sus hooks lo reconocen por su agent_id.
   const roleEnv = run.role_run ? { [ROLE_AGENT_ENV]: run.role_run.agent_id } : {};
-  const result = await runCli(command, args, { cwd: join(root, run.cwd), env: { ...own.env, [EXTERNAL_ENV]: runId, ...roleEnv },
-    input: run.role_run ? run.task : externalPrompt({ provider: run.provider, initiative: run.initiative_id, root, access: run.access, output, task: run.task, unconfined: Boolean(run.unconfined) }),
-    timeoutMs: run.timeout_minutes * 60_000, onSpawn: (child) => supervisor.attach(child) });
-  return closeExternalRun(root, await supervisor.stop(), result, { env: own.env });
+  const started = Date.now();
+  const launch = (parameters, input) => runCli(command, parameters, { cwd: join(root, run.cwd), env: { ...own.env, [EXTERNAL_ENV]: runId, ...roleEnv }, input,
+    timeoutMs: Math.max(1_000, run.timeout_minutes * 60_000 - (Date.now() - started)), onSpawn: (child) => supervisor.attach(child) });
+  const result = await launch(args, run.role_run ? run.task : externalPrompt({ provider: run.provider, initiative: run.initiative_id, root, access: run.access, output, task: run.task, unconfined: Boolean(run.unconfined) }));
+  // Por aquí no pasa el hook que para a un subagente: al rol que acaba sin entregar se le reanuda, una sola vez (FE2, 1.7.4).
+  const reminder = await deliveryReminder(root, run, result);
+  const last = reminder ? await launch(reminder.args, reminder.message) : result;
+  return closeExternalRun(root, await supervisor.stop(), last, { env: own.env, ...(reminder ? { before: result } : {}) });
+}
+
+/** Con qué se reanuda un run de rol que terminó bien con su entrega escrita y sin registrar; null si no es el caso. */
+async function deliveryReminder(root, run, result) {
+  const agent = externalAgent(run.provider);
+  if (!run.role_run || !agent.roleRuns?.resume || result.code !== 0 || result.error || result.timedOut) return null;
+  const structured = parseStructured(agent.output?.format ?? null, result.stdout);
+  const session = structured?.session_id ?? run.provider_session;
+  if (!session || structured?.completed === false) return null;
+  const { pendingDelivery } = await import("#execution/pending-delivery");
+  // Mirarlo es una ayuda: si falla, el run termina como lo que es.
+  const pending = await pendingDelivery({ project: root, owner: run.role_run.agent_id }).catch(() => null);
+  if (!pending) return null;
+  const launch = profileLaunch(run.provider, { model: run.profile?.model, effort: run.profile?.effort });
+  return { message: pending.message, args: [...agent.roleRuns.resume({ session, settings: relativeToRoot(root, join(externalRunDirectory(root, run.run_id), "settings.json")),
+    restricted: run.confinement === "cli-sandbox", role: run.role_run.role }), ...launch.args] };
 }
 
 /** El tope de tiempo de un run de rol: lo que una unit puede tardar sin que nadie la vigile. */
@@ -1097,11 +1117,13 @@ const lastMessagePath = (root, run) => (externalAgent(run.provider).lastMessage 
  * en el registro y en su directorio: lo lee `externalRunReport`, en el proceso
  * que sea.
  */
-export async function closeExternalRun(root, run, result, { env = process.env } = {}) {
+export async function closeExternalRun(root, run, result, { env = process.env, before = null } = {}) {
   const agent = externalAgent(run.provider);
   const runDirectory = externalRunDirectory(root, run.run_id);
   await writeFile(join(runDirectory, "stdout.log"), result.stdout, "utf8");
   await writeFile(join(runDirectory, "stderr.log"), result.stderr, "utf8");
+  // Lo que dijo antes de recordarle que entregara (FE2, 1.7.4).
+  if (before) for (const stream of ["stdout", "stderr"]) await writeFile(join(runDirectory, `${stream}-before-reminder.log`), before[stream], "utf8");
   // Por qué terminó (K1, 21.3.0): la salida estructurada, el código de salida y, al final, los patrones del catálogo.
   const structured = parseStructured(agent.output?.format ?? null, result.stdout);
   const ownFile = lastMessagePath(root, run);
@@ -1116,7 +1138,8 @@ export async function closeExternalRun(root, run, result, { env = process.env } 
   const finished = { ...run, status: ending.status, exit_code: result.code, error: result.error ?? null, finished_at: new Date().toISOString(),
     provider_session: structured?.session_id ?? run.provider_session ?? null,
     ...(ending.message ? { ending_message: ending.message } : {}), ...(ending.resets_at !== undefined ? { resets_at: ending.resets_at } : {}),
-    last_message_file: messageFile ? relativeToRoot(root, messageFile) : null, produced, ...(!completed && produced.length ? { partial: true } : {}) };
+    last_message_file: messageFile ? relativeToRoot(root, messageFile) : null, produced, ...(!completed && produced.length ? { partial: true } : {}),
+    ...(before ? { delivery_reminded: true } : {}) };
   const paused = await recordProviderEnding(root, finished);
   const closed = await writeExternalRun(root, { ...finished, ...(paused ? { provider_paused: paused } : {}) });
   // Su uso va al registro de consumo (F2, 22.1.0), con el adaptador de su formato: el registro del run ya está escrito.
@@ -1124,13 +1147,14 @@ export async function closeExternalRun(root, run, result, { env = process.env } 
     orchestrator_session: run.session_id ?? null, initiative: run.initiative_id ?? null, unit: run.work_item_id ?? null, capability: run.capability ?? null,
     role: run.role_run?.role ?? null, ...(run.role_run ? { delegation_id: run.role_run.delegation_id, agent_id: run.role_run.agent_id } : {}),
     profile: run.profile?.name ?? null, effort: run.profile?.effort ?? null, executor: `${run.provider}:${run.role_run ? "external-cli" : "capability"}`,
-    ...runUsage(agent, run, closed, result.stdout) });
+    ...runUsage(agent, run, closed, [before?.stdout, result.stdout]) });
   return closed;
 }
 
 /** Lo que gastó un run según su salida, con su final y su duración (la que informa el proveedor o, sin ella, la del run). */
-function runUsage(agent, run, closed, stdout) {
-  const { duration_ms: reported, ...measured } = outputUsage(agent.output, agent.name, stdout);
+function runUsage(agent, run, closed, outputs) {
+  const { duration_ms: reported, ...measured } = outputs.filter((stdout) => stdout !== undefined)
+    .map((stdout) => outputUsage(agent.output, agent.name, stdout)).reduce(joinUsage);
   const elapsed = Date.parse(closed.finished_at) - Date.parse(run.started_at);
   return { ...measured, duration_ms: reported ?? (Number.isFinite(elapsed) ? elapsed : null), ending: closed.status, started_at: run.started_at ?? null,
     ...(run.resumed_from ? { resumed_from: run.resumed_from } : {}) };

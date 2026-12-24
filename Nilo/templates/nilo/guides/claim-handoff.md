@@ -14,6 +14,8 @@ El claim de una unit es único: el rol siguiente no puede reclamar mientras el a
 - El claim vive mientras su titular siga vivo en el registro de subagentes o en un run con latido, incluso
   pasado el TTL de 4 h. Un subagente `stale` no lo mantiene. Al terminar el titular (SubagentStop, run de rol,
   sesión desatendida o run de bloque), se suelta lo que no entregó y la unit vuelve a su estado anterior.
+  Si dejó escrito su fichero de entrega y no lo registró, antes de irse Nilo se lo recuerda una vez con la orden
+  exacta: complétalo si hace falta y entrégalo.
   Sin titular vivo, el vencimiento se anuncia en `next` y se recupera el claim. La delegación conserva
   `DISPATCHED` para las rondas siguientes: `agent_ended_at` indica que quedó parada y puede relanzarse.
 - La reserva de una unit (su write-set y lo que escribió fuera de él) sigue viva mientras tenga un claim de

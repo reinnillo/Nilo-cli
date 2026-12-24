@@ -1,6 +1,7 @@
 import { isDerivedView } from "#core/paths";
 import { SCM_STORE } from "#core/snapshot";
 import { isOwnerAuthorityPath } from "#governance/owner-profile";
+import { isDeliveryPath } from "#execution/delivery-input";
 import { WORK_STORE_DRAFTS, isStorePath, isWorkStorePath } from "#work/store-journal";
 
 /**
@@ -28,6 +29,8 @@ export const HARNESS_AREAS = Object.freeze([
   // Lo que redacta un agente.
   { id: "drafts", writer: "agent", match: under(WORK_STORE_DRAFTS), label: "borradores que lee un comando (--from, --answers)" },
   { id: "human-gate-answers", writer: "agent", match: under(".Nilo/runtime/human-gate-answers.json"), label: "respuestas del propietario para human-gate:answer" },
+  // El fichero que entrega el rol, en la ruta que le da su encargo. El run y el registro que lo rodean son de la CLI.
+  { id: "deliveries", writer: "agent", match: isDeliveryPath, label: "el fichero que entregas con code:run:develop, code:run:debug, code:block:audit o code:block:diagnose" },
   { id: "evidence", writer: "agent", match: under(".Nilo/runtime/evidence/"), label: "evidencia que citan los findings (--evidence)" },
   { id: "exploration-drafts", writer: "agent", match: under(".Nilo/exploration/drafts/"), label: "hallazgos que registra explore:finding --from" },
   { id: "docs", writer: "agent", match: under(".Nilo/docs/"), label: "la documentación del proyecto" },

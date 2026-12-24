@@ -330,6 +330,17 @@ export async function runCli(args) {
     for await (const chunk of process.stdin) raw += chunk;
     const input = JSON.parse(raw || "{}");
     const stopping = input.hook_event_name === "SubagentStop";
+    // Con su trabajo escrito y sin entregar no se va aún (FE2, 1.7.4): se le para una vez, con la orden, y conserva su claim.
+    // Un fallo al mirarlo no cambia su final: se registra como los demás.
+    let looked = null;
+    if (stopping && input.stop_hook_active !== true) {
+      const { pendingDelivery } = await import("#execution/pending-delivery");
+      [looked] = await Promise.allSettled([pendingDelivery({ project: options.project, agentId: input.agent_id })]);
+      if (looked.value) {
+        process.stdout.write(JSON.stringify({ decision: "block", reason: looked.value.message }));
+        return;
+      }
+    }
     // El registro de vivos, los claims y las métricas son independientes: uno que falla
     // no se lleva al otro, y el fallo queda en el log del hook (código distinto de 0).
     const results = await Promise.allSettled([trackSubagent({ project: options.project, input }),
@@ -339,9 +350,9 @@ export async function runCli(args) {
     const [tracked, claims] = results.map((result) => result.value);
     results.push(...await Promise.allSettled([stopping
       ? recordSubagentMetrics({ project: options.project, input, known: tracked?.seen === true || Boolean(claims?.released.length) }) : null]));
+    if (looked) results.push(looked);
     const failed = results.find((result) => result.status === "rejected");
     if (failed) throw failed.reason;
-    // Sólo registra, mide y suelta: la respuesta del hook nunca bloquea.
     process.stdout.write("{}");
     return;
   }

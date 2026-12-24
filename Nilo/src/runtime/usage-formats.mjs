@@ -111,6 +111,20 @@ export function outputUsage(output, providerName, stdout) {
   return measured ?? { tokens: null, unmeasured: `la salida de ${providerName} (${output.format}) no trajo su uso` };
 }
 
+/** Dos mediciones de la misma ejecución, una tras otra (FE2, 1.7.4): se suman; la que no se midió no borra a la otra. */
+export function joinUsage(first, second) {
+  if (!first?.tokens || !second?.tokens) return second?.tokens ? second : first?.tokens ? first : second;
+  const sum = (key) => (Number.isFinite(first[key]) || Number.isFinite(second[key]) ? (first[key] ?? 0) + (second[key] ?? 0) : null);
+  const models = first.models && second.models ? { ...first.models } : first.models ?? second.models ?? null;
+  if (first.models && second.models) for (const [name, entry] of Object.entries(second.models)) {
+    const before = models[name];
+    models[name] = before ? { tokens: addTokens(addTokens(emptyTokens(), before.tokens), entry.tokens),
+      cost_usd: Number.isFinite(before.cost_usd) || Number.isFinite(entry.cost_usd) ? (before.cost_usd ?? 0) + (entry.cost_usd ?? 0) : null } : entry;
+  }
+  return { tokens: addTokens(addTokens(emptyTokens(), first.tokens), second.tokens), model: first.model ?? second.model, models,
+    cost_usd: sum("cost_usd"), duration_ms: sum("duration_ms"), turns: sum("turns") };
+}
+
 /**
  * El transcript de una sesión de Codex (el rollout que su hook `Stop` nombra en
  * `transcript_path`), contrastado con Codex 0.159.0: cada evento `token_count`

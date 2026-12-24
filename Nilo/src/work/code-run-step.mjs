@@ -3,7 +3,7 @@ import { debugOpening, debugOutcomes } from "#execution/code-run-status";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
 import { placementFile } from "#work/unit-placement";
 import { fieldClass } from "#work/unit-fields";
-import { unitDeliveryPath } from "#execution/delivery-input";
+import { unitDeliveryCommand } from "#execution/delivery-input";
 
 /**
  * El paso exacto de un ciclo de código abierto: quién lo continúa y con qué
@@ -151,7 +151,7 @@ export function codeRunStep(run, unitId, claim, item = null, { amendment = null,
         why: `code:run está en DEVELOPING, ronda ${run.round}/${run.max_rounds}, y no hay claim vivo de ${codeRoleOf(item)}` };
     }
     return { do: `Delegar la ronda de ${codeRoleOf(item)} y registrarla`,
-      command: `nilo code:run:develop --id ${unitId} ${identity} --response ${unitDeliveryPath(unitId, "response", run.round)}`, ...claimActor(claim),
+      command: unitDeliveryCommand({ unit_id: unitId, round: run.round }, "response", identity), ...claimActor(claim),
       why: `code:run está en DEVELOPING, ronda ${run.round}/${run.max_rounds}` };
   }
   // Una entrega se audita con su bloque (`blockStep`, U1, 9.0.0): aquí sólo llega
@@ -193,7 +193,7 @@ export function codeRunStep(run, unitId, claim, item = null, { amendment = null,
     }
     const outcomes = debugOutcomes(run);
     return { do: "Delegar el diagnóstico y registrarlo",
-      command: `nilo code:run:debug --id ${unitId} ${identity} --diagnosis ${unitDeliveryPath(unitId, "diagnosis", run.round)} --outcome ${outcomes.join("|")}`, ...claimActor(claim),
+      command: unitDeliveryCommand({ unit_id: unitId, round: run.round }, "diagnosis", identity, outcomes), ...claimActor(claim),
       why: outcomes[0] === "DEVELOPING"
         ? "code:run está en DEBUGGING, pedido desde el desarrollo; el diagnóstico vuelve al developer en la misma ronda (DEVELOPING)"
         : "code:run está en DEBUGGING con la tarea abierta; lo que corrija vuelve al auditor (AUDITING)" };
