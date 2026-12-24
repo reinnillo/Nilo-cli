@@ -330,12 +330,16 @@ export async function runCli(args) {
     let raw = "";
     for await (const chunk of process.stdin) raw += chunk;
     const input = JSON.parse(raw || "{}");
-    // El registro de vivos y las métricas son independientes: uno que falla no
-    // se lleva al otro, y el fallo queda en el log del hook (código distinto de 0).
+    const stopping = input.hook_event_name === "SubagentStop";
+    // El registro de vivos, los claims y las métricas son independientes: uno que falla
+    // no se lleva al otro, y el fallo queda en el log del hook (código distinto de 0).
     const results = await Promise.allSettled([trackSubagent({ project: options.project, input }),
-      input.hook_event_name === "SubagentStop" ? recordSubagentMetrics({ project: options.project, input }) : null,
       // El subagente que termina suelta lo que no entregó (L3, 9.0.0).
-      input.hook_event_name === "SubagentStop" ? releaseAgentClaims({ project: options.project, agentId: input.agent_id }) : null]);
+      stopping ? releaseAgentClaims({ project: options.project, agentId: input.agent_id }) : null]);
+    // La medición va después: sin transcript, sólo cuenta un agente que Nilo conocía (MS1, 1.7.4).
+    const [tracked, claims] = results.map((result) => result.value);
+    results.push(...await Promise.allSettled([stopping
+      ? recordSubagentMetrics({ project: options.project, input, known: tracked?.seen === true || Boolean(claims?.released.length) }) : null]));
     const failed = results.find((result) => result.status === "rejected");
     if (failed) throw failed.reason;
     // Sólo registra, mide y suelta: la respuesta del hook nunca bloquea.

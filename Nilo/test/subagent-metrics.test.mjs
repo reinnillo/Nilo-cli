@@ -15,6 +15,8 @@ import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { handlerOf } from "./support/hook-entry.mjs";
 import { roleMatrixDoctor } from "#agents/agents";
 import { nextAction } from "#work/next";
+import { bindClaim, claimWorkItem } from "#work/claims";
+import { getWorkItem } from "#work/work-items";
 
 /**
  * Métricas de subagentes (S1, 6.0.0): cada subagente deja al terminar una línea
@@ -180,4 +182,49 @@ test("el modelo observado se contrasta con la delegación por familia, y next y 
   await measure("opus", "claude-opus-5-5");
   assert.deepEqual((await roleMatrixDoctor(data.root)).model_warnings, []);
   assert.equal((await nextAction({ project: data.root })).model_warnings, undefined);
+});
+
+test("MS1: sin transcript, un agente que Nilo no conoce no deja rastro; uno que conoce queda sin medir y suelta su claim; otro fallo sigue en el registro", async (t) => {
+  const data = await fixture("sin-transcript"); t.after(data.cleanup);
+  const errors = async () => readFile(join(data.root, ".Nilo", "runtime", "hooks", "errors.log"), "utf8").catch(() => "");
+  const missing = (id) => join(data.parent, `${id}.jsonl`);
+  const hook = (hook_event_name, agent_id, more = {}) => runHook(data.root, { hook_event_name, cwd: data.root, session_id: "S-1", agent_id, ...more });
+
+  await hook("SubagentStop", "del-host", { agent_transcript_path: missing("del-host") });
+  assert.deepEqual([await readSubagentMetrics(data.root), await errors()], [[], ""]);
+
+  // Lo vio arrancar.
+  await hook("SubagentStart", "visto", { agent_type: "nilo-auditor" });
+  await hook("SubagentStop", "visto", { agent_type: "nilo-auditor", agent_transcript_path: missing("visto") });
+  // No lo vio arrancar, pero tiene un claim.
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-SIN", goal: "Unit de un subagente sin transcript", risk: "low",
+    readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-SIN", owner: "dev-sin", role: "developer" });
+  await bindClaim({ project: data.root, claimId: claim.claim_id, agentId: "con-claim" });
+  await hook("SubagentStop", "con-claim", { agent_type: "nilo-developer", agent_transcript_path: missing("con-claim") });
+  // Consta en una delegación.
+  const id = "00000000-0000-4000-8000-0000000000d1";
+  await mkdir(agentPaths(data.root).delegations, { recursive: true });
+  await writeFile(join(agentPaths(data.root).delegations, `${id}.json`), JSON.stringify({ delegation_id: id, to_role: "architect", status: "DISPATCHED", runtime_agent_id: "delegado" }));
+  await hook("SubagentStop", "delegado", { agent_transcript_path: missing("delegado") });
+
+  const lines = await readSubagentMetrics(data.root);
+  assert.deepEqual(lines.map((entry) => [entry.agent_id, entry.role, entry.tokens]).sort(),
+    [["con-claim", null, null], ["delegado", "architect", null], ["visto", null, null]]);
+  for (const entry of lines) assert.match(entry.unmeasured, /transcript del subagente no existe/);
+  assert.equal((await getWorkItem(data.root, "UNIT-SIN")).item.status, "READY", "el claim se soltó");
+  assert.equal(await errors(), "");
+  const session = await subagentSessionTokens(data.root, "S-1");
+  assert.equal(session.total, 0);
+
+  // Una parada ya medida no se pierde porque la siguiente llegue sin transcript.
+  const measured = missing("medido");
+  await writeFile(measured, transcript("algo"), "utf8");
+  await recordSubagentMetrics({ project: data.root, known: true, input: { session_id: "S-1", agent_id: "medido", agent_transcript_path: measured } });
+  await recordSubagentMetrics({ project: data.root, known: true, input: { session_id: "S-1", agent_id: "medido", agent_transcript_path: missing("ya-no") } });
+  assert.equal((await readSubagentMetrics(data.root)).find((entry) => entry.agent_id === "medido").tokens.output, 350);
+
+  // No poder leerlo por otra causa sí es un error: aquí, la ruta es una carpeta.
+  await hook("SubagentStop", "ilegible", { agent_transcript_path: data.parent });
+  assert.match(await errors(), /SubagentStop S-1: .*(EISDIR|EPERM|EACCES)/);
 });

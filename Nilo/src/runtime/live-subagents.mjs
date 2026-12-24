@@ -72,6 +72,8 @@ async function writeRegistry(path, sessionId, agents) {
  * Aplica un evento de hook al registro de su sesión. Varios subagentes pueden
  * arrancar o terminar a la vez, cada uno en su proceso de hook: la lectura y la
  * escritura van bajo un lock por sesión para que ninguno pise al otro.
+ * `seen` dice si el registro ya tenía a ese agente (MS1, 1.7.4): el host termina
+ * también agentes propios que nunca anunció.
  */
 export async function trackSubagent({ project = ".", input = {}, now = new Date() } = {}) {
   const root = await resolveProject(project);
@@ -91,7 +93,7 @@ export async function trackSubagent({ project = ".", input = {}, now = new Date(
         transcript: input.agent_transcript_path ?? null, started_at: now.toISOString() }]
       : event === "SubagentStop" ? others : agents;
     await writeRegistry(path, input.session_id, next);
-    return { tracked: true, event, live: next.length };
+    return { tracked: true, event, live: next.length, seen: others.length < agents.length };
   });
 }
 

@@ -71,11 +71,39 @@ export function transcriptMetrics(text) {
     tokens: totals, peak_context: peak, model: lastModel(lines) };
 }
 
-/** `nilo metrics:subagent:hook`: registra el subagente que terminó. La respuesta del hook es siempre vacía. */
-export async function recordSubagentMetrics({ project = ".", input = {}, env = process.env } = {}) {
+/**
+ * El fin de un subagente cuyo transcript no existe (MS1, 1.7.4). Claude Code
+ * termina también agentes suyos, que ni anuncia al arrancar ni dejan transcript:
+ * de ésos no hay nada que medir. Uno que Nilo conoce (`known`, o el de una
+ * delegación) queda sin medir, con su motivo, y cuenta en la cobertura.
+ */
+async function recordWithoutTranscript(root, input, { known, env }) {
+  const agentId = input.agent_id ?? null;
+  const delegation = agentId ? (await listDelegations(root)).find((entry) => entry.runtime_agent_id === agentId) ?? null : null;
+  if (!known && !delegation) return { recorded: false, reason: "un agente del host que Nilo no lanzó, sin transcript" };
+  // Una parada anterior sí se midió: sus tokens son lo último que se sabe, y no se borran.
+  const previous = agentId ? (await readSubagentMetrics(root)).find((entry) => entry.agent_id === agentId) ?? null : null;
+  if (previous?.tokens) return { recorded: false, reason: "su última parada ya está medida" };
+  const line = await recordUsage(root, { source: "subagent", provider: "claude", account: await sessionAccount("claude", env), agent_id: agentId,
+    agent_type: input.agent_type ?? null, session_id: input.session_id ?? null, delegation_id: delegation?.delegation_id ?? null,
+    role: delegation?.to_role ?? null, unit: delegation?.work_item_id ?? null, stops: (previous?.stops ?? 0) + 1,
+    unmeasured: `el transcript del subagente no existe: ${input.agent_transcript_path}` });
+  return { recorded: true, line };
+}
+
+/**
+ * `nilo metrics:subagent:hook`: registra el subagente que terminó. La respuesta
+ * del hook es siempre vacía. `known` dice si Nilo lo vio arrancar o le soltó un claim.
+ */
+export async function recordSubagentMetrics({ project = ".", input = {}, known = false, env = process.env } = {}) {
   const root = await resolveProject(project);
   if (!input.agent_transcript_path) return { recorded: false, reason: "sin agent_transcript_path" };
-  const transcript = await readFile(input.agent_transcript_path, "utf8");
+  let transcript;
+  try { transcript = await readFile(input.agent_transcript_path, "utf8"); }
+  catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return recordWithoutTranscript(root, input, { known, env });
+  }
   const metrics = transcriptMetrics(transcript);
   const delegation = metrics.prompt ? delegationOfPrompt(await listDelegations(root), metrics.prompt) : null;
   const { prompt: _prompt, ...measured } = metrics;
