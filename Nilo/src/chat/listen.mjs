@@ -18,7 +18,7 @@ import { recoverTurns } from "#chat/turn";
  * Quien escucha los chats (CH3, 1.7.5): el único proceso de Nilo que se queda
  * encendido, y sólo mientras haya un canal conectado.
  *
- * Levantarlo no es cosa suya: el temporizador `nilo-chat` lo arranca cada minuto y, si
+ * Levantarlo no es cosa suya: el temporizador `nilo-chat-listen` lo arranca cada minuto y, si
  * ya hay uno, sale. Así vuelve solo tras una caída, un reinicio o una actualización:
  * al cambiar la versión instalada termina, y el minuto siguiente arranca la nueva. Los
  * turnos son procesos aparte (`#chat/turn`) y no se enteran.

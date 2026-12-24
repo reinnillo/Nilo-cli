@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { hostname, tmpdir } from "node:os";
 import { chatTimer } from "#autonomy/timer";
 import { chatPaths, createConversation, readConversation, updateConversation } from "#chat/conversation";
@@ -125,6 +125,23 @@ test("el temporizador arranca a quien escucha cada minuto, en los tres sistemas,
   assert.throws(() => chatTimer({ ...options, platform: "aix" }), /AUTONOMY-PLATFORM-UNSUPPORTED/);
 });
 
+test("un servicio de otro programa con el mismo nombre no se pisa, no se para y no cuenta como el de Nilo", async (t) => {
+  const { env, directory, channel } = await scene(t);
+  for (const platform of ["linux", "darwin"]) {
+    const ran = [];
+    const system = { env, platform, home: join(directory, platform), run: (command, args) => { ran.push([command, ...args].join(" ")); return { code: 0, stdout: "Linger=yes\n", stderr: "" }; } };
+    const [file] = chatTimer({ platform, home: system.home, niloHome: env.NILO_HOME }).files;
+    await mkdir(dirname(file.path), { recursive: true });
+    await writeFile(file.path, "de otro");
+    const status = await chatStatus({ ...system, channels: async () => [channel("uno")] });
+    assert.match(status.why, /es de otro programa y no lo he tocado/, platform);
+    assert.equal(status.timer, false);
+    await stopListening(system);
+    assert.equal(await readFile(file.path, "utf8"), "de otro");
+    assert.deepEqual(ran.filter((line) => !line.startsWith("loginctl")), [], platform);
+  }
+});
+
 test("con un canal y nadie escuchando, el estado repone el temporizador; quitarlo no deja nada", async (t) => {
   const { env, directory, channel } = await scene(t);
   for (const platform of ["linux", "darwin", "win32"]) {
@@ -134,7 +151,7 @@ test("con un canal y nadie escuchando, el estado repone el temporizador; quitarl
     const system = { env, platform, home: join(directory, platform), run };
     const status = await chatStatus({ ...system, channels: async () => [channel("uno")] });
     assert.deepEqual([status.listening, status.repaired], [false, true], platform);
-    assert.ok(ran.some((line) => /nilo-chat\.timer|dev\.nilo\.chat|Nilo\\chat/.test(line)), platform);
+    assert.ok(ran.some((line) => /nilo-chat-listen\.timer|dev\.nilo\.chat|Nilo\\chat/.test(line)), platform);
     assert.equal((await chatStatus({ ...system, channels: async () => [channel("uno")], env: { ...env, NILO_WAKE_DISABLED: "1" } })).disabled, true);
     const stopped = [];
     await writeFile(join(chatPaths(env).home, "listener.json"), JSON.stringify({ pid: process.pid, host: hostname(), heartbeat_at: new Date().toISOString(), channels: {} }));

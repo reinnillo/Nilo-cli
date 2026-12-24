@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,9 +29,10 @@ const LAUNCHD_PROBE = "dev.nilo.wake-probe";
 const RESUME_NAME = "nilo-resume";
 const WINDOWS_RESUME = "Nilo\\resume";
 const LAUNCHD_RESUME = "dev.nilo.resume";
-const CHAT_NAME = "nilo-chat";
+const CHAT_NAME = "nilo-chat-listen";
 const WINDOWS_CHAT = "Nilo\\chat";
 const LAUNCHD_CHAT = "dev.nilo.chat";
+const OWN_MARK = "Generado por nilo";
 const GENERATED = "# Generado por nilo autonomy:install. No editar: se reescribe al reinstalar.";
 
 export const NILO_CLI = fileURLToPath(new URL("../../bin/nilo.mjs", import.meta.url));
@@ -193,8 +194,21 @@ export function chatTimer({ platform = process.platform, home = homedir(), niloH
   throw new Error(`AUTONOMY-PLATFORM-UNSUPPORTED: no hay temporizador de Nilo para ${platform} (systemd en Linux, launchd en macOS, Programador de tareas en Windows)`);
 }
 
+/**
+ * El fichero que ocupa el sitio de uno de Nilo sin ser suyo, o null (1.7.5). El nombre de un servicio es de todo el
+ * sistema: otro programa puede usar el mismo, y no se pisa, ni se para, ni cuenta como el de Nilo.
+ */
+async function foreignFile(timer) {
+  for (const file of timer.files.filter((entry) => entry.content.includes(OWN_MARK))) {
+    if (await exists(file.path) && !(await readFile(file.path, "utf8")).includes(OWN_MARK)) return file.path;
+  }
+  return null;
+}
+
 /** Escribe el timer y lo activa. Reinstalar reescribe los mismos ficheros y la misma tarea: no duplica. */
 export async function installTimer(timer, { run = systemRun } = {}) {
+  const foreign = await foreignFile(timer);
+  if (foreign) throw new Error(`AUTONOMY-TIMER-TAKEN: ${foreign} es de otro programa y no lo he tocado: cámbiale el nombre y repite`);
   // El que se reprograma desde dentro de su propio trabajo se deja como está si ya existe (macOS, MC7).
   if (timer.files.some((file) => file.keep) && (await Promise.all(timer.files.map((file) => exists(file.path)))).every(Boolean)) return [];
   for (const file of timer.files) {
@@ -215,6 +229,7 @@ export async function installTimer(timer, { run = systemRun } = {}) {
 
 /** Desactiva el timer y borra sus ficheros: la máquina queda como estaba antes de instalarlo. */
 export async function uninstallTimer(timer, { run = systemRun } = {}) {
+  if (await foreignFile(timer)) return [];
   const commands = [];
   for (const [command, args] of timer.disable) commands.push({ command: [command, ...args].join(" "), code: run(command, args).code });
   for (const file of timer.files) await rm(file.path, { force: true });
@@ -225,7 +240,7 @@ export async function uninstallTimer(timer, { run = systemRun } = {}) {
 /** ¿Está instalado? Sus ficheros, o la tarea en Windows. */
 export async function timerInstalled(timer, { run = systemRun } = {}) {
   if (timer.query) return run(timer.query[0], timer.query[1]).code === 0;
-  return (await Promise.all(timer.files.map((file) => exists(file.path)))).every(Boolean);
+  return !(await foreignFile(timer)) && (await Promise.all(timer.files.map((file) => exists(file.path)))).every(Boolean);
 }
 
 /** El usuario de la sesión que instala: el linger es suyo. */
