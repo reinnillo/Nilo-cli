@@ -16,6 +16,7 @@ import { safeSessionName } from "#agents/session-context";
  */
 
 /** Por defecto: autonomía activa, y el propietario está presente si escribió hace menos de 10 minutos. */
+const LAST_MESSAGE_CHARS = 1_000;
 export const AUTONOMY_DEFAULTS = Object.freeze({ enabled: true, presence_minutes: 10 });
 
 export function relayPaths(root) {
@@ -56,17 +57,32 @@ export async function readPresence(root) {
 
 /**
  * Registra un mensaje del propietario en una sesión, con la foto del estado en
- * ese momento: de ahí cuenta el parte de ausencia.
+ * ese momento: de ahí cuenta el parte de ausencia. `chat`: escribió desde un chat, no
+ * desde la terminal (CH5, 1.7.5).
  */
-export async function recordPresence(root, sessionId, { now = new Date(), snapshot = null } = {}) {
+export async function recordPresence(root, sessionId, { now = new Date(), snapshot = null, chat = false } = {}) {
   if (!sessionId) return null;
   const sessions = await readPresence(root);
-  const entry = { last_prompt_at: now.toISOString(), ...(snapshot ? { snapshot } : {}) };
+  const entry = { last_prompt_at: now.toISOString(), ...(chat ? { chat: true } : {}), ...(snapshot ? { snapshot } : {}) };
   sessions[sessionId] = entry;
   await mkdir(relayPaths(root).directory, { recursive: true });
   await writeJsonAtomic(relayPaths(root).presence, { sessions });
   return entry;
 }
+
+/**
+ * El turno de una sesión de la terminal terminó y le toca a él (CH5, 1.7.5): cuándo y lo último
+ * que dijo. Dura hasta que vuelva a escribir en ella.
+ */
+export async function recordTurnEnd(root, sessionId, { now = new Date(), message = null } = {}) {
+  const sessions = await readPresence(root);
+  if (!sessions[sessionId] || sessions[sessionId].chat) return;
+  sessions[sessionId] = { ...sessions[sessionId], ended_at: now.toISOString(), last_message: typeof message === "string" ? message.slice(0, LAST_MESSAGE_CHARS) : null };
+  await writeJsonAtomic(relayPaths(root).presence, { sessions });
+}
+
+/** La última vez que escribió en una terminal de este proyecto, o null. */
+export const terminalPresence = (sessions) => lastPresence(Object.fromEntries(Object.entries(sessions).filter(([, entry]) => !entry.chat)));
 
 /** La última vez que el propietario escribió en cualquier sesión del proyecto, con su foto del estado. */
 export function lastPresence(sessions) {

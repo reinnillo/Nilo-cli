@@ -85,8 +85,15 @@ export class Desk {
   /**
    * `sí 12`, `no 12` o `12`: la pregunta que lleva ese número y la opción elegida. Un «sí» a una que ya se cerró
    * también se reconoce, para decirlo; un número suelto que no es de ninguna abierta es un mensaje para el agente.
+   * `otra 12: texto` es una respuesta propia, y `11, 13`, varias opciones de la que las admite.
    */
   numbered(text) {
+    const own = /^\s*otra\s+(\d{2})\s*[:.,-]?\s*(\S[\s\S]*)$/i.exec(text ?? "");
+    const free = own && this.outbox.openAsk((entry) => entry.other && entry.numbers.includes(Number(own[1])));
+    if (free) return { ask: free, option: { other: own[2].trim() } };
+    const several = /^\d{2}(?:(?:\s*[,y]\s*|\s+)\d{2})*$/.test(fold(text ?? "").trim()) ? [...new Set(text.match(/\d{2}/g).map(Number))] : [];
+    const multi = several.length ? this.outbox.openAsk((entry) => entry.multi && several.every((number) => entry.numbers.includes(number))) : null;
+    if (multi) return { ask: multi, option: several.map((number) => multi.numbers.indexOf(number)) };
     const match = /^(si|no)?\s*(\d{2})[.!]?$/.exec(fold(text ?? "").trim());
     if (!match) return null;
     const number = Number(match[2]);
@@ -119,7 +126,7 @@ export class Desk {
 
   /** Lo que contesta a una pregunta. Una que ya no espera nada se dice, y no contesta a otra. */
   async answer(ask, option, { thread, late, event }) {
-    if (!ask?.open || !ask.options[option]) return this.outbox.say(ask ? ask.thread : thread, `Esa pregunta ya no espera respuesta${ask?.outcome ? `: ${ask.outcome.toLowerCase()}` : ""}.`);
+    if (!ask?.open || !(typeof option === "object" || ask.options[option])) return this.outbox.say(ask ? ask.thread : thread, `Esa pregunta ya no espera respuesta${ask?.outcome ? `: ${ask.outcome.toLowerCase()}` : ""}.`);
     if (late && ask.kind !== "late") {
       const { id, kind, text, options, yesno, numbers, message, open, outcome, thread: where, ...extra } = ask;
       const again = "Contestaste con el equipo apagado y ha pasado más de una hora. ¿Sigue en pie?\n\n";
@@ -130,11 +137,11 @@ export class Desk {
       const { status } = await answerApproval(ask.conversation, ask.id, option === 0, this.options);
       return this.outbox.close(ask, status === "gone" ? "Ya no espera respuesta" : option === 0 ? "Permitido" : "No permitido");
     }
+    if (this.answers[ask.kind]) return this.answers[ask.kind](ask, option, { event, desk: this });
     this.outbox.close(ask, ask.kind === "late" ? (option === 0 ? "Voy con ello" : "Lo dejo") : ask.options[option].label);
     if (ask.kind === "late") { if (option === 0) for (const held of ask.events) await this.message(held); return undefined; }
     if (ask.kind === "project") return ask.event ? this.message(ask.event, { project: ask.projects[option] }) : this.start(thread, { project: ask.projects[option] });
-    if (ask.kind === "account") return this.useAccount(ask.accounts[option], ask.thread);
-    return this.answers[ask.kind]?.(ask, option, { thread, event, desk: this });
+    return this.useAccount(ask.accounts[option], ask.thread);
   }
 
   /** La conversación de un hilo, o la activa donde no los hay. */

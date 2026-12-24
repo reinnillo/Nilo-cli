@@ -2,6 +2,7 @@ import { nextcloud } from "#chat/channel-nextcloud";
 import { telegram } from "#chat/channel-telegram";
 import { cleanError, listConnections, readChannelState, readConnection, saveChannelState } from "#chat/connection";
 import { Desk } from "#chat/commands";
+import { Notices } from "#chat/notices";
 import { Outbox } from "#chat/outbox";
 
 /**
@@ -21,7 +22,7 @@ import { Outbox } from "#chat/outbox";
  *   Un evento: `{ key, at, sender: { id, name }, chat, direct, thread, text, images, foreign, unsupported, pressed, reaction }`.
  * - `send({ data, to: { chat, thread }, text, quiet })` → `{ id }`, con el texto en Markdown (`quiet`, sin avisar en el celular), y `revoke({ data })`.
  * - `ready({ data, owner, commands })`, si hay que preparar algo una vez emparejado: `{ data, capabilities, notes }`.
- * - Si sabe: `edit`, `ask` (con botones), `draft`, `thread` y `image`. Lo que falte lo suple la capa común.
+ * - Si sabe: `edit`, `ask` (con botones, y `quiet` como `send`), `draft`, `thread` y `image`. Lo que falte lo suple la capa común.
  *
  * Un fallo pasajero se reintenta (`retryAfterMs`, si el canal dice cuánto); con `permanent` no, con
  * `gone` es que el hilo ya no existe y con `taken`, que otro programa lee ese mismo canal.
@@ -44,11 +45,12 @@ export function channelProblems(channel) {
 async function factsOf(connection, env) {
   const state = await readChannelState(connection.id, env);
   return { account: connection.identity ?? null, owner: connection.owner.name ?? connection.owner.id, connected_at: connection.connected_at, ignored: state.strangers, waiting: state.queue.length,
-    ...(state.undelivered ? { undelivered: state.undelivered } : {}) };
+    ...(state.undelivered ? { undelivered: state.undelivered } : {}), ...(Object.keys(state.notices?.problems ?? {}).length ? { unread: state.notices.problems } : {}) };
 }
 
 /** Un canal conectado, como lo usa quien escucha: recibir lo que llega y mandar lo que haya que mandar. */
-export async function serveChannel(adapter, connection, { env = process.env, options = {}, answers = {}, notices = null, now = Date.now } = {}) {
+export async function serveChannel(adapter, connection, { env = process.env, options = {}, now = Date.now } = {}) {
+  const notices = new Notices({ env, now, options });
   let opened = null;
   const open = () => { opened ??= (async () => {
     const state = await readChannelState(connection.id, env);
@@ -56,7 +58,7 @@ export async function serveChannel(adapter, connection, { env = process.env, opt
     // Recibir y mandar van a la vez y guardan el mismo estado: de uno en uno, y nunca el de una conexión que ya se quitó.
     const save = () => { saving = saving.catch(() => {}).then(async () => { if ((await readConnection(connection.id, env))?.key === connection.key) await saveChannelState(connection.id, state, env); }); return saving; };
     const outbox = new Outbox({ adapter, connection, state, save, env });
-    return { state, save, outbox, desk: new Desk({ outbox, options, answers, now }) };
+    return { state, save, outbox, desk: new Desk({ outbox, options, answers: notices.answers, now }) };
   })(); return opened; };
   const heard = async (request) => {
     const { state, save, desk } = await open();
@@ -73,7 +75,7 @@ export async function serveChannel(adapter, connection, { env = process.env, opt
     receive: ({ signal }) => (push ? new Promise((done) => { signal.addEventListener("abort", () => done(false), { once: true }); }) : heard({ signal })),
     /** Lo que avisa un canal que no espera a que le pregunten. */
     arrive: (request) => heard({ request }),
-    deliver: async () => { const { outbox } = await open(); await notices?.(outbox); return outbox.deliver(); } };
+    deliver: async () => { const { outbox } = await open(); await notices.look(outbox); return outbox.deliver(); } };
 }
 
 /** Los canales conectados. Uno de una versión que ya no lo trae no se atiende. */

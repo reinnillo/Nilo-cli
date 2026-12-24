@@ -10,6 +10,7 @@ import { machinePaths, wakeSwitch } from "#autonomy/machine";
 import { chatTimer, ensureLinger, installTimer, timerInstalled, uninstallTimer } from "#autonomy/timer";
 import { connectedChannels } from "#chat/channels";
 import { chatPaths } from "#chat/conversation";
+import { noticeSettings } from "#chat/notices";
 import { openChatProjects } from "#chat/projects";
 import { recoverTurns } from "#chat/turn";
 
@@ -184,7 +185,7 @@ export async function chatStatus({ env = process.env, platform = process.platfor
   const listening = alive(record, now);
   const disabled = (await wakeSwitch(env)).disabled;
   const seen = connected.map((channel) => ({ id: channel.id, name: channel.name, ...(listening ? record.channels[channel.id] ?? {} : {}), ...channel.facts }));
-  const base = { connected: true, listening, ...(listening ? { since: record.started_at, version: record.version } : {}), channels: seen, projects: await openChatProjects(env) };
+  const base = { connected: true, listening, ...(listening ? { since: record.started_at, version: record.version } : {}), channels: seen, projects: await openChatProjects(env), notify: await noticeSettings(env) };
   if (disabled) return { ...base, disabled: true, why: "el administrador de este equipo apagó lo que Nilo hace solo (NILO_WAKE_DISABLED)" };
   if (listening) return base;
   const installed = await timerInstalled(timerOf({ env, platform, home }), { run });

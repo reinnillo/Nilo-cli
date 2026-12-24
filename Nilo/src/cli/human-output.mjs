@@ -29,6 +29,11 @@ export function when(iso, now = new Date()) {
 
 const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const some = (list) => (Array.isArray(list) && list.length ? list : null);
+const NOTICES = Object.freeze({ questions: "las preguntas que esperan tu decisión", endings: "lo que termina mientras no estás", accounts: "las cuentas sin cupo o sin sesión" });
+const noticeLine = (notify) => {
+  const chosen = Object.keys(NOTICES).filter((kind) => notify?.[kind]);
+  return !notify ? null : { status: "info", text: chosen.length ? `Nilo te escribe por ${chosen.map((kind) => NOTICES[kind]).join(", ")}${notify.brief ? ", sin enseñar el contenido en el aviso" : ""}` : "Nilo no te escribe si no le hablas" };
+};
 /** Los primeros de una lista, y cuántos quedan sin enseñar. */
 const first = (list, count = 10) => [...list.slice(0, count), ...(list.length > count ? [`y ${list.length - count} más`] : [])];
 
@@ -156,10 +161,12 @@ const FORMS = Object.freeze({
     value.next ? { next: value.next, text: "Falta abrir un proyecto. En su carpeta:" } : null],
   "chat:project": (value) => [value.open ? { status: "ok", text: `${value.project} está abierto al chat` } : { status: "info", text: `${value.project} no se alcanza desde el chat` },
     some(value.show) ? { title: "Además del proyecto, el agente ve" } : null, some(value.show) ? { list: value.show } : null, value.open ? null : { next: "nilo chat:project --allow", text: "Para abrirlo:" }],
+  "chat:notify": (value) => [noticeLine(value), { next: "nilo chat:notify --only questions", text: "Para elegir (questions, endings, accounts), por ejemplo sólo las preguntas:" }],
   "chat:status": (value) => (!value.connected ? [{ status: "info", text: "No hay ningún canal conectado" }, { next: value.next, text: "Para hablar con Nilo desde tu celular:" }]
     : [value.listening ? { status: "ok", text: `Nilo escucha desde ${when(value.since)}` } : { status: "warn", text: `Nilo no escucha: ${value.why}` },
       ...value.channels.flatMap((channel) => [{ title: channel.name }, channel.problem ? { status: "warn", text: `No contesta desde ${when(channel.problem.since)}: ${channel.problem.why}` } : null,
-        { pairs: [["te escribe", channel.account], ["obedece a", channel.owner], ["último contacto", channel.last_contact_at && when(channel.last_contact_at)], ["mensajes de otros, ignorados", channel.ignored || null], ["por enviar", channel.waiting || null], ["no se pudo enviar", channel.undelivered?.why]] }]),
+        { pairs: [["te escribe", channel.account], ["obedece a", channel.owner], ["último contacto", channel.last_contact_at && when(channel.last_contact_at)], ["mensajes de otros, ignorados", channel.ignored || null], ["por enviar", channel.waiting || null], ["no se pudo enviar", channel.undelivered?.why]] }, ...Object.entries(channel.unread ?? {}).map(([project, why]) => ({ status: "warn", text: `No pude mirar ${project} para avisarte: ${why}` }))]),
+      noticeLine(value.notify),
       { title: "Proyectos abiertos al chat" }, some(value.projects) ? { list: value.projects } : { next: "nilo chat:project --allow", text: "Ninguno. En la carpeta de uno:" }]),
   "human-gate:list": (value) => [value.pending ? { title: `${plural(value.pending, "pregunta")} esperan tu respuesta`.replace(/^1 pregunta esperan/, "1 pregunta espera") } : { status: "ok", text: "Ninguna pregunta espera tu respuesta" },
     ...(value.initiatives ?? []).flatMap((initiative) => [{ title: initiative.initiative_id },

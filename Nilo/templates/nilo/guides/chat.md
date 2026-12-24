@@ -31,6 +31,19 @@ Un agente no puede conectar, desconectar ni abrir proyectos: es del propietario.
 - Lo que escribió hace más de una hora con el equipo apagado no se ejecuta sin preguntarle.
 - Un mensaje reenviado es texto de otra persona: el agente lo recibe marcado como información, no como orden.
 
+## Cuando Nilo escribe primero
+
+- **Una pregunta del Human-Gate** llega con sus opciones, la recomendada y lo que retiene. Se contesta con su botón o su
+  número; `otra 11: …` manda una respuesta propia. Vale la primera respuesta, la dé en la terminal o en el chat.
+- Al contestarla sigue la conversación que la abrió o, si no fue una de ese chat, la lista desatendida del proyecto. Si
+  no sigue nadie, Nilo lo dice.
+- **Lo que termina:** una sesión desatendida, la sesión de la terminal que él dejó trabajando y los agentes cuyo trabajo
+  nadie recogió. **Las cuentas** que se quedan sin cupo o pierden la sesión.
+- No avisa de lo que pasa con él en la terminal: haber escrito ahí hace menos de `presence_minutes` (10 por defecto,
+  `nilo agents:autonomy`) es estar.
+- `nilo chat:notify --only questions` elige (`questions`, `endings`, `accounts`; `--all`, `--off`). Con `--brief` el
+  aviso no enseña el contenido, por si alguien ve la pantalla bloqueada: dice que hay una pregunta y él la abre.
+
 ## Telegram
 
 - Se conecta con un bot nuevo, creado en @BotFather. Cada equipo necesita el suyo: Telegram entrega cada mensaje a un

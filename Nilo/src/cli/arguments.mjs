@@ -17,7 +17,7 @@ export const BOOLEAN_FLAGS = Object.freeze({
   "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen", "--stop": "stop", "--foreground": "foreground",
   "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--compact-memory": "compactMemory", "--pin": "pin", "--probe": "probe", "--clear": "clear", "--local": "local", "--decline": "decline", "--later": "later", "--authorize": "authorize",
-  "--change": "change", "--check": "check", "--save": "save", "--resolved": "resolved", "--discarded": "discarded", "--all": "all", "--folder": "folder", "--allow": "allow", "--deny": "deny",
+  "--change": "change", "--check": "check", "--save": "save", "--resolved": "resolved", "--discarded": "discarded", "--all": "all", "--folder": "folder", "--allow": "allow", "--deny": "deny", "--brief": "brief",
 });
 
 /**
@@ -254,6 +254,7 @@ export function parseArgs(args) {
     else if (arg === "--executor") options.executor = args[++index];
     else if (arg === "--show") options.show = args[++index];
     else if (arg === "--hide") options.hide = args[++index];
+    else if (arg === "--only") options.only = args[++index];
     else if (arg === "--conversation") options.conversation = args[++index];
     else if (arg === "--wake-pid") options.wakePid = args[++index];
     else if (arg === "--after-ms") options.afterMs = args[++index];

@@ -6,8 +6,8 @@ import { withReadScope } from "#core/read-scope";
 import { nextAction } from "#work/next";
 import { listWorkItems } from "#work/work-items";
 import { listHumanGates } from "#work/human-gate";
-import { autonomySettings, lastPresence, readPresence, recordPresence, relayPaths, releaseLease, renewLeases, SESSION_END_LOCK_MS, takeLease } from "#agents/relay-state";
-import { UNATTENDED_ENV, tokenWarnings } from "#autonomy/machine";
+import { autonomySettings, lastPresence, readPresence, recordPresence, recordTurnEnd, relayPaths, releaseLease, renewLeases, SESSION_END_LOCK_MS, takeLease } from "#agents/relay-state";
+import { CHAT_ENV, UNATTENDED_ENV, tokenWarnings } from "#autonomy/machine";
 import { autonomyReport } from "#autonomy/report";
 import { unattendedAuthority } from "#autonomy/activation";
 import { inspectionNotice } from "#knowledge/inspection-triage";
@@ -165,7 +165,7 @@ async function runAutonomyHook({ project = ".", input = {}, env = process.env } 
   if (event === "UserPromptSubmit") {
     // La prompt de una sesión desatendida es la de `wake`, no un mensaje del propietario (W2, 21.6.0): no es presencia.
     if (!env[UNATTENDED_ENV]) {
-      await recordPresence(root, input.session_id, { snapshot: await stateSnapshot(root) });
+      await recordPresence(root, input.session_id, { snapshot: await stateSnapshot(root), chat: Boolean(env[CHAT_ENV]) });
       // Su mensaje renueva las initiatives que trabaja esta sesión; no le quita ninguna a la desatendida (AU4, 1.3.0).
       await renewLeases(root, input.session_id);
       // Lo que la inspección encontró y espera su decisión (AU2, 1.3.0): llega a su conversación una vez y por cambio, sin depender del modelo.
@@ -177,7 +177,11 @@ async function runAutonomyHook({ project = ".", input = {}, env = process.env } 
     }
     return {};
   }
-  if (event === "Stop") return evaluateTurnEnd({ root, input, env });
+  if (event === "Stop") {
+    const answer = await evaluateTurnEnd({ root, input, env });
+    if (!answer.decision && input.session_id && !pendingWork(input) && !env[UNATTENDED_ENV]) await recordTurnEnd(root, input.session_id, { message: input.last_assistant_message });
+    return answer;
+  }
   // La sesión que termina suelta el mando si lo tiene (U4, 22.4.1), dentro del plazo de su host (CX1, 1.7.1).
   if (event === "SessionEnd") { await releaseLease(root, { holder: input.session_id ?? null, lockMs: SESSION_END_LOCK_MS }); return {}; }
   return {};

@@ -11,6 +11,7 @@ import { requiresAudit } from "#work/unit-states";
 import { ROLE_ESCALATION } from "#agents/roles";
 import { describeFragments, technicalFragments } from "#core/plain-language";
 import { recordStages } from "#runtime/timing-ledger";
+import { CHAT_ENV } from "#autonomy/machine";
 
 /**
  * El Human-Gate de una initiative (8.0.0): lo único que Nilo pregunta al
@@ -193,8 +194,10 @@ function assertPlainLanguage(input, label) {
 }
 
 /** Añade preguntas al gate de la initiative y lo escribe. */
-export async function addQuestions(root, initiativeId, questions, { source, openedBy = null } = {}) {
+export async function addQuestions(root, initiativeId, questions, { source, openedBy = null, env = process.env } = {}) {
   if (!Array.isArray(questions) || !questions.length) throw invalid("no hay preguntas que añadir");
+  // La que nace en un turno de chat dice de qué conversación es (CH5, 1.7.5): allí se avisa y allí sigue el trabajo.
+  if (env[CHAT_ENV]) openedBy = { ...openedBy, conversation: env[CHAT_ENV] };
   questions.forEach((input, index) => assertPlainLanguage(input, `la pregunta ${index + 1}`));
   return withLock(harnessPaths(root).locks, "control", async () => {
     const { gate, added } = appendQuestions(await readHumanGate(root, initiativeId), questions,
@@ -252,7 +255,7 @@ export function unitHolds(gate, unitId, phases) {
     && (!question.affects.length || question.affects.includes(unitId)));
 }
 
-function answerFor(question, { choice, other, note }, via, now) {
+function answerFor(question, { choice, other, note }, { via, from }, now) {
   const labels = question.options.map((option) => option.label);
   const free = text(other);
   let value;
@@ -260,14 +263,15 @@ function answerFor(question, { choice, other, note }, via, now) {
   else if (question.multi_select && Array.isArray(choice) && choice.length && choice.every((entry) => labels.includes(entry))) value = [...new Set(choice)];
   else if (typeof choice === "string" && labels.includes(choice)) value = choice;
   else throw new Error(`HUMAN-GATE-CHOICE-INVALID: ${question.id} se responde con una de sus opciones (${labels.join(" / ")}) o con texto propio`);
-  return { choice: value, note: text(note) || null, answered_at: now, via };
+  return { choice: value, note: text(note) || null, answered_at: now, via, ...from };
 }
 
 /**
  * Registra respuestas, todas o ninguna. Una pregunta ya respondida no se
  * reescribe: la respuesta es la prueba de por qué el trabajo siguió como siguió.
+ * `from`, de una dada en un chat (CH5, 1.7.5): `{ channel, message }`.
  */
-export async function answerQuestions(root, initiativeId, answers, { via } = {}) {
+export async function answerQuestions(root, initiativeId, answers, { via = null, from = {} } = {}) {
   if (!Array.isArray(answers) || !answers.length) throw new Error("HUMAN-GATE-ANSWER-REQUIRED: no hay respuestas que registrar");
   return withLock(harnessPaths(root).locks, "control", async () => {
     const gate = await readHumanGate(root, initiativeId);
@@ -278,7 +282,7 @@ export async function answerQuestions(root, initiativeId, answers, { via } = {})
       const question = byId.get(entry?.question_id);
       if (!question) throw new Error(`HUMAN-GATE-QUESTION-UNKNOWN: ${initiativeId} no tiene la pregunta ${entry?.question_id}`);
       if (question.answer || answered.has(question.id)) throw new Error(`HUMAN-GATE-ALREADY-ANSWERED: ${question.id} ya tiene respuesta`);
-      answered.set(question.id, answerFor(question, entry, via ?? null, now));
+      answered.set(question.id, answerFor(question, entry, { via, from }, now));
     }
     const updated = await writeGate(root, { ...gate, questions: gate.questions.map((question) => (answered.has(question.id)
       ? { ...question, answer: answered.get(question.id) } : question)) });

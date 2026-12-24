@@ -248,6 +248,7 @@ async function whenFree(root, { id, env, pollMs, onWait, stopped }, operation) {
 const chatGuide = (walled) => [
   "[Nilo: este mensaje llega de un chat. El propietario te lee en el celular, sin terminal: contéstale corto y en palabras simples, y no le pidas que ejecute algo que puedas hacer tú.",
   "Nadie puede contestar a mitad del turno: si necesitas una decisión suya, termina preguntándosela.",
+  "Las preguntas del Human-Gate le llegan solas a este chat, con sus opciones, y al contestarlas sigues: no las repitas ni las contestes tú.",
   ...(walled ? [
     "Trabajas encerrado en la carpeta de este proyecto: dentro ejecuta lo que haga falta (pruebas, instalaciones, commits) sin pedir permiso. El resto del equipo, Docker y otros proyectos no se alcanzan; si algo los necesita, dilo y no busques otra vía.",
     "`git push`, `git fetch`, `git pull` y `gh` le enseñan la orden exacta y esperan su «sí». No se lo preguntes tú aparte: di en una frase qué vas a hacer y lanza la orden una vez, sola y en primer plano.",
@@ -274,7 +275,7 @@ export async function runTurn({ conversationId: id, env = process.env, beatMs = 
   const told = new Set();
   try {
     // Que él escriba es estar presente, use la CLI que use: `wake` no abre nada en este proyecto mientras tanto.
-    await recordPresence(root, id, { snapshot: await stateSnapshot(root) }).catch(() => null);
+    await recordPresence(root, id, { snapshot: await stateSnapshot(root), chat: true }).catch(() => null);
     const ran = await whenFree(root, { id, env, pollMs, stopped, onWait: async ({ key, text }) => {
       if (told.has(key)) return;
       told.add(key);

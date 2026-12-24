@@ -58,9 +58,10 @@ export class Outbox {
 
   /**
    * Pone una pregunta en la bandeja. `options`: `[{ label, description }]`; `yesno`, si la
-   * primera es que sí y la segunda que no. `extra` es de quien pregunta.
+   * primera es que sí y la segunda que no; `multi`, si valen varias; `other`, si vale algo que
+   * no está entre ellas; `quiet`, sin avisar en el celular. El resto es de quien pregunta.
    */
-  ask(thread, { id, kind, text, options, yesno = false, ...extra }) {
+  ask(thread, { id, kind, text, options, yesno = false, quiet = false, ...extra }) {
     const numbers = [];
     const taken = new Set(this.state.asks.filter((ask) => ask.open).flatMap((ask) => ask.numbers));
     while (numbers.length < (yesno ? 1 : options.length)) {
@@ -69,7 +70,7 @@ export class Outbox {
     }
     const asked = { id, kind, thread, text, options, yesno, numbers, message: null, open: true, ...extra };
     this.state.asks = [...this.state.asks.filter((entry) => entry.id !== id), asked].slice(-ASKS_KEPT);
-    this.state.queue.push({ thread, ask: id });
+    this.state.queue.push({ thread, ask: id, ...(quiet ? { quiet } : {}) });
     return asked;
   }
 
@@ -108,7 +109,7 @@ export class Outbox {
   /** Lo que se lee cuando la pregunta se contesta escribiendo. */
   written(ask) {
     if (ask.yesno) return `Responde **sí ${ask.numbers[0]}** para «${ask.options[0].label}» o **no ${ask.numbers[0]}** para «${ask.options[1].label}»${this.capabilities.reactions ? ", o reacciona a este mensaje con 👍 o 👎" : ""}.`;
-    return [...ask.options.map((option, index) => `**${ask.numbers[index]}** · ${option.label}${option.description ? ` — ${option.description}` : ""}`), "Responde con el número."].join("\n");
+    return [...ask.options.map((option, index) => `**${ask.numbers[index]}** · ${option.label}${option.description ? ` — ${option.description}` : ""}`), ask.multi ? `Responde con los números que quieras, por ejemplo «${ask.numbers.slice(0, 2).join(", ")}».` : "Responde con el número."].join("\n");
   }
 
   /** Manda lo primero de la bandeja, trozo a trozo. */
@@ -121,15 +122,17 @@ export class Outbox {
     }
     const ask = item.ask ? this.state.asks.find((entry) => entry.id === item.ask) : null;
     if (item.ask && !ask?.open) return;
-    const buttons = ask && adapter.ask && ask.options.length <= (this.capabilities.buttons ?? 0);
+    const buttons = ask && adapter.ask && !ask.multi && ask.options.length <= (this.capabilities.buttons ?? 0);
     const described = buttons && !ask.yesno ? ask.options.filter((option) => option.description).map((option) => `**${option.label}** — ${option.description}`).join("\n") : "";
-    const text = this.clean(ask ? [ask.text, buttons ? described : this.written(ask)].filter(Boolean).join("\n\n") : item.text);
+    const free = ask?.other ? `Para otra cosa, escribe «otra ${ask.numbers[0]}: lo que prefieras».` : "";
+    const text = this.clean(ask ? [ask.text, buttons ? described : this.written(ask), free].filter(Boolean).join("\n\n") : item.text);
+    const quiet = item.quiet === true;
     const parts = splitMessage(text, max);
     for (let index = item.sent ?? 0; index < parts.length; index += 1) {
       const last = index === parts.length - 1;
       const sent = await this.transmit(item.thread, (to) => (last && buttons
-        ? adapter.ask({ data, to, text: parts[index], options: ask.options.map((option, number) => ({ label: option.label, value: `${ask.id}:${number}` })) })
-        : adapter.send({ data, to, text: parts[index] })));
+        ? adapter.ask({ data, to, text: parts[index], quiet, options: ask.options.map((option, number) => ({ label: option.label, value: `${ask.id}:${number}` })) })
+        : adapter.send({ data, to, text: parts[index], quiet })));
       if (last && ask) ask.message = sent?.id ?? null;
       item.sent = index + 1;
       await this.save();

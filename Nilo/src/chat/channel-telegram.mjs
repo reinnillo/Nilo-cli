@@ -49,6 +49,7 @@ export function createTelegram({ base = API } = {}) {
   };
   const target = (to) => ({ chat_id: Number(to.chat), ...(to.thread ? { message_thread_id: Number(to.thread) } : {}) });
   /** Con formato; si Telegram no lo entiende, el mismo texto sin él, en trozos. */
+  const silent = (quiet) => (quiet ? { disable_notification: true } : {});
   const post = async (data, to, text, extra = {}) => {
     try { return await call(data, "sendRichMessage", { ...target(to), rich_message: { markdown: text }, ...extra }); } catch (error) {
       if (!error.permanent || error.gone) throw error;
@@ -117,8 +118,8 @@ export function createTelegram({ base = API } = {}) {
       return { events, ...(updates.length ? { cursor: updates.at(-1).update_id + 1 } : {}) };
     },
 
-    send: async ({ data, to, text }) => ({ id: (await post(data, to, text)).message_id }),
-    ask: async ({ data, to, text, options }) => ({ id: (await post(data, to, text, { reply_markup: markup(options) })).message_id }),
+    send: async ({ data, to, text, quiet = false }) => ({ id: (await post(data, to, text, silent(quiet))).message_id }),
+    ask: async ({ data, to, text, options, quiet = false }) => ({ id: (await post(data, to, text, { ...silent(quiet), reply_markup: markup(options) })).message_id }),
 
     /** Sin botones: al editarlo, Telegram los quita. */
     async edit({ data, to, id, text }) {

@@ -38,7 +38,7 @@ const INSTALLATION_OPTIONAL = new Set(["help", "completion", "guide", "doctor", 
   // Lo corre el temporizador del sistema, sin proyecto (MC7, 1.7.3).
   "resume:run",
   // Una conversación es de la máquina y ya lleva su proyecto (CH1, 1.7.5).
-  "chat:connect", "chat:disconnect", "chat:turn", "chat:project", "chat:listen", "chat:status",
+  "chat:connect", "chat:disconnect", "chat:turn", "chat:project", "chat:notify", "chat:listen", "chat:status",
   // Corre como validación en el árbol aislado de un bloque, que no es una instalación (E1, 22.8.0).
   "structure:check"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
@@ -575,6 +575,12 @@ export async function runCli(args) {
     const { configureChatProject } = await import("#chat/projects");
     if (options.allow && options.deny) throw new Error("CHAT-PROJECT: elige --allow o --deny");
     printJson(await configureChatProject({ project: options.project, open: options.allow ? true : options.deny ? false : null, show: options.show ?? null, hide: options.hide ?? null }));
+    return;
+  }
+  if (command === "chat:notify") {
+    const { NOTICE_KINDS, configureNotices } = await import("#chat/notices");
+    if ([options.only !== undefined, options.all, options.off].filter(Boolean).length > 1 || (options.brief && options.full)) throw new Error("CHAT-NOTIFY: elige uno de --only, --all y --off, y uno de --brief y --full");
+    printJson(await configureNotices({ only: options.all ? NOTICE_KINDS : options.off ? [] : options.only?.split(",").map((kind) => kind.trim()).filter(Boolean) ?? null, brief: options.brief ? true : options.full ? false : null }));
     return;
   }
   if (command === "chat:listen") {
