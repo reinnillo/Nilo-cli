@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { writeJsonAtomic } from "#core/json";
 import { redactUntrustedText } from "#core/untrusted-text";
 import { CHANNELS, channelProblems, connectedChannels, serveChannel } from "#chat/channels";
@@ -61,7 +61,7 @@ for (const [kind, make] of Object.entries(KINDS)) {
     await s.turn();
     const { id, project, messages } = await s.only();
     assert.deepEqual([project, messages[0].text, s.launched], [s.roots[0], "arregla el carrito", [id]]);
-    assert.ok(s.phone.texts().some((text) => /Conversación nueva en \*\*tienda\*\*/.test(text)));
+    assert.ok(s.phone.texts().some((text) => /Conversación nueva en \*\*tienda\*\*\. Te contesta Claude/.test(text)));
 
     await s.agent(id, (conversation) => { appendMessage(conversation, { role: "step", text: "Lee carrito.js" }); appendMessage(conversation, { role: "agent", text: "Ya lo encontré." }); });
     await s.asks(id, "P-uno", "git push origin main");
@@ -281,6 +281,7 @@ test("pasadas las horas en que el canal deja escribir, lo pendiente espera a que
   s.phone.write("/ayuda");
   await s.turn();
   assert.ok(s.phone.texts().includes("Terminé."));
+  assert.ok(s.phone.texts().some((text) => text.startsWith("Soy Nilo, en tu equipo") && text.includes("**tienda**") && text.includes("/parar")));
 });
 
 test("un mensaje largo se parte sin romper el código ni perder nada", () => {
@@ -325,7 +326,8 @@ test("conectar guía, prueba y no guarda nada hasta saber quién manda; desconec
   await assert.rejects(connectChannel(options), /CHAT-CHANNEL-CONNECTED/);
   const [service] = await connectedChannels({ env: s.env, channels: [s.channel] });
   await service.deliver();
-  assert.match(s.phone.last.text, /^Listo\. Puedo trabajar en \*\*tienda\*\*/);
+  // Dice quién es, en qué equipo y en qué proyecto.
+  assert.ok(s.phone.last.text.startsWith(`Soy Nilo, en tu equipo **${hostname()}**. Trabajo en **tienda**.`), s.phone.last.text);
   assert.equal(service.facts.owner, "Alex");
 
   // Si quien escucha no arranca, no queda a medias.

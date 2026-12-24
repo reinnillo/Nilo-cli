@@ -1,6 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { basename, join } from "node:path";
 import { exists } from "#core/paths";
+import { EXTERNAL_AGENTS } from "#agents/external-agents";
 import { freeAccounts } from "#agents/external-providers";
 import { listAccounts } from "#autonomy/accounts";
 import { parseAccount } from "#autonomy/machine";
@@ -20,6 +22,15 @@ import { accountLabel, answerApproval, changeAccount, openConversation, sendMess
  * Lo que se contesta no se manda aquí: queda en la bandeja (`#chat/outbox`), así un canal
  * que falla no deja nada a medias.
  */
+
+/** Quién contesta aquí, desde dónde y en qué puede trabajar: quien lo lee en el celular no tiene otra forma de saberlo. */
+export const introduction = (projects) => `Soy Nilo, en tu equipo **${hostname()}**. ${projects.length ? `Trabajo en ${projects.map((path) => `**${basename(path)}**`).join(", ")}.` : "Todavía no hay ningún proyecto abierto al chat: en ese equipo, en la carpeta del proyecto, nilo chat:project --allow"}`;
+
+/** La IA que contesta, y la cuenta si no es la de siempre. */
+const whoAnswers = (key) => {
+  const { provider, name } = parseAccount(key);
+  return `${EXTERNAL_AGENTS[provider].name}${name === "default" ? "" : `, con la cuenta ${name}`}`;
+};
 
 /** Lo escrito hace más de esto, con el equipo apagado, no se ejecuta sin preguntar. */
 export const LATE_MS = 60 * 60_000;
@@ -204,7 +215,7 @@ export class Desk {
     this.state.conversations[conversation.id] = { thread: own, shown: 0, progress: null };
     this.state.active = conversation.id;
     this.state.project = chosen;
-    this.outbox.say(own, `Conversación nueva en **${basename(chosen)}**, con la cuenta ${accountLabel(conversation.account)}.${event ? "" : " Escríbeme qué necesitas."}`);
+    this.outbox.say(own, `Conversación nueva en **${basename(chosen)}**. Te contesta ${whoAnswers(conversation.account)}.${event ? "" : " Escríbeme qué necesitas."}`);
     return conversation.id;
   }
 
@@ -214,7 +225,7 @@ export class Desk {
 
   async order({ name, rest }, event) {
     const thread = event.thread ?? null;
-    if (name === "/start" || name === "/ayuda" || name === "/help") return this.outbox.say(thread, this.help());
+    if (name === "/start" || name === "/ayuda" || name === "/help") return this.outbox.say(thread, `${introduction(await openChatProjects(this.env))}\n\n${this.help()}`);
     if (name === "/parar" || name === "/stop") {
       // Fuera de un hilo, lo último en lo que se trabajó.
       const id = this.bound(thread) ?? this.state.active;

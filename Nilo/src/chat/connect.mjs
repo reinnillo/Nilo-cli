@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import { containingProject } from "#core/paths";
 import { CHANNELS } from "#chat/channels";
-import { ORDERS } from "#chat/commands";
+import { ORDERS, introduction } from "#chat/commands";
 import { cleanError, listConnections, readConnection, removeConnection, saveChannelState, readChannelState, saveConnection } from "#chat/connection";
 import { startListening, stopListening } from "#chat/listen";
 import { PAIRING_MS, createCode, waitForOwner } from "#chat/pairing";
@@ -89,8 +89,7 @@ export async function connectChannel({ channel: id, project = ".", ui = null, en
     const root = await containingProject(project).catch(() => null);
     if (root && !(await openChatProjects(env)).includes(root) && await yes(ui, `¿Abrir ${basename(root)} al chat, para que puedas trabajar en él desde ahí?`)) await updateChatProject(root, (entry) => { entry.open = true; }, env);
     const projects = await openChatProjects(env);
-    state.queue.push({ thread: null, text: projects.length ? `Listo. Puedo trabajar en ${projects.map((path) => `**${basename(path)}**`).join(", ")}. Escríbeme lo que necesitas, o /ayuda.`
-      : "Listo. Falta abrir un proyecto al chat. En ese equipo, en la carpeta del proyecto: nilo chat:project --allow" });
+    state.queue.push({ thread: null, text: `${introduction(projects)}${projects.length ? " Escríbeme lo que necesitas, o /ayuda." : ""}` });
     await saveChannelState(channel.id, state, env);
     await start({ env });
     return { channel: channel.id, name: channel.name, status: "connected", account: base.identity, owner: owner.name ?? owner.id, projects, ...(projects.length ? {} : { next: "nilo chat:project --allow" }) };
