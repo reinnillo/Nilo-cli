@@ -42,6 +42,7 @@ test("se propone con el tipo detectado, la cuenta de la sesión y los comandos d
 
 test("no se propone a una desatendida, sin timer, con el proyecto registrado (también suspendido por off), sin trabajo, con un no o con un más tarde vigente (P1)", async (t) => {
   const data = await fixture(t);
+  assert.equal(await data.offer({ env: { ...data.env, NILO_CHAT: "chat-1" } }), null, "desde un chat no se puede contestar");
   assert.equal(await data.offer({ env: { ...data.env, NILO_UNATTENDED: "una-x" } }), null, "sesión desatendida");
   assert.equal(await data.offer({ platform: "aix" }), null, "plataforma sin timer");
   assert.equal(await data.offer({ openUnits: 0 }), null, "sin trabajo pendiente");

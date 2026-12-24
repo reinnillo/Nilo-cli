@@ -139,6 +139,8 @@ test("al actualizar con varias sin repartir lo pregunta, y contestar que no lo a
 test("la sesión lo propone una vez en cada caso, en tres líneas como mucho y con la orden exacta", async (t) => {
   const env = await machine(t);
   const say = (more = {}) => accountProposal({ env, now: NOW, ...more });
+  // Desde un chat no se puede contestar ni queda anotado que se dijo: ahí no se propone, y no gasta la vez.
+  for (const exhausted of [false, true]) assert.equal(await accountProposal({ env: { ...env, NILO_CHAT: "chat-1" }, now: NOW, exhausted }), null);
   assert.equal(await say({ env: { ...env, NILO_UNATTENDED: "x" } }), null);
   const first = await say();
   assert.match(first, /nilo account:connect\./); assert.match(first, /nilo account:offer --decline; .*nilo account:offer --later 30/);

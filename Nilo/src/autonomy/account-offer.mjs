@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists } from "#core/paths";
 import { EXTERNAL_ENV } from "#agents/roles";
-import { CLAUDE_LIMITS_NOTICE, DEFAULT_ACCOUNT, UNATTENDED_ENV, assertAttended, canonicalAccount, machinePaths, markedAccount, namedAccounts, readRegistry, sharedAccounts } from "#autonomy/machine";
+import { CHAT_ENV, CLAUDE_LIMITS_NOTICE, DEFAULT_ACCOUNT, UNATTENDED_ENV, assertAttended, canonicalAccount, machinePaths, markedAccount, namedAccounts, readRegistry, sharedAccounts } from "#autonomy/machine";
 
 /**
  * Si toca proponer algo sobre las cuentas y qué contestó el propietario (CU6 y
@@ -56,9 +56,11 @@ const PROPOSALS = Object.freeze({
  * Lo que la sesión que se abre le propone al propietario (CU5, 1.7.4), o null. Una
  * vez en cada caso, y se anota al decirlo; con el cupo agotado y una sola
  * cuenta (`exhausted`) es cuando más sirve, así que se dice aunque ya se propusiera.
+ * En un chat no: la respuesta es suya en la terminal, y el encierro no deja anotar
+ * que se dijo, así que cada conversación lo repetiría.
  */
 export async function accountProposal({ env = process.env, now = new Date(), exhausted = false } = {}) {
-  if (env[UNATTENDED_ENV] || env[EXTERNAL_ENV]) return null;
+  if (env[UNATTENDED_ENV] || env[EXTERNAL_ENV] || env[CHAT_ENV]) return null;
   const pending = await pendingOffer(env);
   if (!pending) return null;
   const offers = await readOffers(env);

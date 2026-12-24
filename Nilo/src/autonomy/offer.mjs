@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, resolveProject } from "#core/paths";
-import { UNATTENDED_ENV, assertAttended, machinePaths, machineProject, principalAccount, readRegistry } from "#autonomy/machine";
+import { CHAT_ENV, UNATTENDED_ENV, assertAttended, machinePaths, machineProject, principalAccount, readRegistry } from "#autonomy/machine";
 import { observeMachineType } from "#autonomy/probe";
 import { PROVIDER_IDS } from "#agents/roles";
 
@@ -37,10 +37,10 @@ async function standingAnswer(root, env, now) {
  * La propuesta, si toca: a la sesión de orchestrator del propietario, en una
  * plataforma con timer, con el proyecto sin registrar en esta máquina, con
  * trabajo pendiente y sin una respuesta vigente. Va junto al paso; no lo
- * sustituye. null si no toca.
+ * sustituye. null si no toca, y en un chat: ahí no se pueden correr sus comandos.
  */
 export async function autonomyOffer(root, { openUnits, provider = null, env = process.env, platform = process.platform, now = new Date(), observeType = observeMachineType } = {}) {
-  if (env[UNATTENDED_ENV] || !TIMER_PLATFORMS.includes(platform) || !openUnits) return null;
+  if (env[UNATTENDED_ENV] || env[CHAT_ENV] || !TIMER_PLATFORMS.includes(platform) || !openUnits) return null;
   if (await machineProject(root, env)) return null;
   if (await standingAnswer(root, env, now)) return null;
   const type = await observeType({ platform, env });
