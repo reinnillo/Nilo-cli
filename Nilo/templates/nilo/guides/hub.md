@@ -1,7 +1,7 @@
 # Guía: el hub y las initiatives compartidas
 
-Un solo Nilo en muchas máquinas. Cada máquina (un servidor, una PC) tiene su Nilo, su cuenta de IA y sus
-proyectos; el hub es la memoria común que todas leen. Ningún Nilo trabaja sobre otra máquina por ssh: lo que cruza
+Nilo se instala una vez en cada máquina (un servidor, una PC), y ahí trabaja en todos sus proyectos con la cuenta de IA
+de esa máquina; el hub es la memoria común que todas leen. Nilo no trabaja sobre otra máquina por ssh: lo que cruza
 máquinas es una initiative compartida que cada una hace con su propia cuenta.
 
 ## Crear el hub y unir cada máquina

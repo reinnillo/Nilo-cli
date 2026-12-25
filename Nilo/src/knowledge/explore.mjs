@@ -51,7 +51,7 @@ export function explorerAcceptance(group) {
         ? `Categorías de detección: ${definition.categories.join(", ")}; cada hallazgo de ellas lleva la evidencia que exige su clase.`
         : "Sin categoría de detección propia: registra lo vigente y las mejoras, cada uno con su evidencia."}`;
     }),
-    `Sondas: ${probes.join(", ")} (nilo explore:probe --type TIPO), sólo en esta máquina: otra se inspecciona con su propio Nilo y publica en el hub (nilo hub:show).`,
+    `Sondas: ${probes.join(", ")} (nilo explore:probe --type TIPO), sólo en esta máquina: otra se inspecciona con el Nilo instalado en ella y publica en el hub (nilo hub:show).`,
     "Sólo lectura: no escribe fuera de .Nilo/ ni corre comandos que cambien nada; la evidencia sólo admite sondas registradas y ruta:línea.",
     "Las sondas ven la máquina entera: lo que el proyecto no usa se registra con belongs_to: equipo y relation (qué miraste para saberlo), sin gravedad ni propuesta; en la duda es del proyecto y dices qué falta por comprobar.",
     "Cada conclusión es un hallazgo: nilo explore:finding --from FILE con su dimension; lo que no se pudo probar va como no-verificado con missing.",
@@ -414,7 +414,7 @@ export async function verifyExploration({ project = ".", findings: ids = [], exe
         const original = await readProbe(root, evidence.probe);
         // Una sonda tomada por ssh antes de 22.0.0 no se repite desde aquí: esa máquina la repite con su propio Nilo.
         if ((original.host ?? "local") !== "local") {
-          problems.push(`${original.params.file} se comparó en ${original.host} por ssh, que ya no se usa, y desde aquí no se repite: verifícalo con el Nilo de esa máquina`);
+          problems.push(`${original.params.file} se comparó en ${original.host} por ssh, que ya no se usa, y desde aquí no se repite: verifícalo con el Nilo instalado en esa máquina`);
           continue;
         }
         const again = await runProbe({ project: root, type: "compare", params: original.params, ...(executor ? { executor } : {}) });

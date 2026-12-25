@@ -6,7 +6,7 @@
 
 ### Your AI coding agents, working as a team. You say what you want; Nilo organizes it, checks it and shows you how it is going.
 
-Nilo installs into your project and works with **Claude Code** or **Codex**. It turns your requests into ordered work,
+Nilo is installed once on your computer and works on your projects with **Claude Code** or **Codex**. It turns your requests into ordered work,
 hands each part to the right agent, reviews what they deliver and remembers it all. You follow progress on one page
 instead of chasing conversations and files.
 
@@ -20,7 +20,8 @@ npx nilo-cli
 ```
 
 It checks what you have, shows what it is going to do and, once you say yes, installs it, connects your accounts if you
-have several, offers to connect your phone and gives you the line to start. With Nilo already installed it is `nilo setup`; for a script,
+have several, offers to connect your phone and gives you the line to start. The program stays once on your computer; each
+project only gets a folder, `.Nilo`. For another project, open its folder and run `nilo setup`; for a script,
 `npm install -g nilo-cli` and `nilo init`, which asks nothing (`--dry-run` shows what would change).
 
 Then open Claude Code or Codex in that folder and talk to it. In Codex, approve Nilo's hooks in `/hooks`.

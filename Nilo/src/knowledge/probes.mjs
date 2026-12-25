@@ -301,7 +301,7 @@ export function parseProbeParams(entries = []) {
  * por ssh (`--host`) se retiró. Cada máquina se inspecciona a sí misma y lo
  * publica en su ficha del hub.
  */
-export const PROBE_HOST_RETIRED = "PROBE-HOST-RETIRED: --host ya no existe: un Nilo no trabaja sobre otra máquina por ssh. "
+export const PROBE_HOST_RETIRED = "PROBE-HOST-RETIRED: --host ya no existe: Nilo no trabaja sobre otra máquina por ssh. "
   + "Esa máquina se inspecciona a sí misma: instala Nilo en ella, únela al hub (nilo hub:join --remote URL --project RUTA) y su ficha publica su inventario; "
   + "lo que necesites de ella es una initiative compartida (nilo initiative:share)";
 

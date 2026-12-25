@@ -125,12 +125,12 @@ const FORMS = Object.freeze({
   },
   update: (value) => {
     if (value.applied) {
-      return [{ status: "ok", text: `Nilo ${value.installed} instalado` }, ...(value.notes ? [{ title: "Qué trae" }, { list: first(headlines(value.notes)) }] : []),
-        ...(some(value.projects) ? [{ title: "Proyectos por poner al día" }, ...value.projects.map((project) => ({ status: "warn",
-          text: `${project.root} (Nilo ${project.version})`, command: project.apply }))] : [])];
+      return [{ status: "ok", text: `El programa ya es Nilo ${value.installed}` }, ...(value.notes ? [{ title: "Qué trae" }, { list: first(headlines(value.notes)) }] : []),
+        ...(some(value.projects) ? [{ title: "Tus proyectos, por poner al día" }, ...value.projects.map((project) => ({ status: "warn",
+          text: `${project.root}: sigue en la versión ${project.version}`, command: project.apply }))] : [])];
     }
-    return value.update_available ? [{ status: "warn", text: `Hay una versión nueva: ${value.latest} (tienes ${value.current})` }, { next: "nilo update --apply" }]
-      : [{ status: "ok", text: value.detail ?? `Nilo ${value.current ?? value.latest} es la última versión` }];
+    return value.update_available ? [{ status: "warn", text: `Hay una versión nueva del programa: ${value.latest} (tienes ${value.current})` }, { next: "nilo update --apply" }]
+      : [{ status: "ok", text: value.detail ?? `El programa está al día: Nilo ${value.current ?? value.latest} es la última versión` }];
   },
   "account:list": ({ accounts }) => {
     const shown = accounts.filter((account) => account.credential !== "session" || account.principal || account.this_terminal || account.projects.length);

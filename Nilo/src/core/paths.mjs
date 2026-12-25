@@ -79,7 +79,7 @@ export async function resolveInstallTarget(project = ".", scm = undefined) {
   if (repository === root) return { root, scm: "git" };
   if (repository) {
     const error = new Error(`NILO_REPOSITORY_ROOT_REQUIRED: ${root} está dentro del repositorio ${repository}, que no empieza en él. `
-      + `Instala Nilo en ${repository}, o mide ${root} sin git con --scm none`);
+      + `Prepara para Nilo ${repository}, o mide ${root} sin git con --scm none`);
     error.code = "NILO_REPOSITORY_ROOT_REQUIRED";
     throw error;
   }

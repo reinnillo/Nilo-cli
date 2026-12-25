@@ -1,6 +1,7 @@
 # Guía: hablar con Nilo desde el celular
 
-El propietario le escribe a Nilo desde un chat y un agente (Claude o Codex) trabaja en su proyecto, con su cuenta.
+El propietario le escribe a Nilo desde un chat y un agente (Claude o Codex) trabaja en su proyecto, con su cuenta. Nilo es
+un programa por equipo: un solo chat vale para todos los proyectos de ese equipo.
 Todo ocurre en su equipo: Nilo sale a buscar los mensajes y no abre ningún puerto hacia fuera.
 
 ## Ponerlo en marcha

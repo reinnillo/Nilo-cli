@@ -2,8 +2,8 @@
 
 # Nilo
 
-**Your AI coding agents, working as a team.** Nilo installs into your project and works with **Claude Code** or
-**Codex**: it turns your requests into ordered work, hands each part to the right agent, checks what they deliver and
+**Your AI coding agents, working as a team.** Nilo is installed once on your computer and works on your
+projects with **Claude Code** or **Codex**: it turns your requests into ordered work, hands each part to the right agent, checks what they deliver and
 shows you the progress on a local page.
 
 [![npm version](https://img.shields.io/npm/v/nilo-cli)](https://www.npmjs.com/package/nilo-cli)

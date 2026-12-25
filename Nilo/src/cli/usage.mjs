@@ -11,9 +11,9 @@ Uso:
   nilo help [COMANDO|GRUPO] [--all]
     La ayuda corta, la de un comando (tambien nilo COMANDO --help) o la de un grupo; --all, este texto.
   nilo setup [--project PATH]
-    Instala Nilo paso a paso delante de su propietario: mira que falta, enseña lo que va a hacer, lo hace tras un si
+    Prepara un proyecto para trabajar con Nilo, paso a paso delante de su propietario: mira que falta, enseña lo que va a hacer, lo hace tras un si
     (la orden nilo si se abrio con npx, un agente si no hay ninguno y Nilo en la carpeta), lo comprueba, conecta otras
-    cuentas y dice como empezar. Dejarlo antes del si no escribe nada. npx nilo-cli lleva aqui en una carpeta sin Nilo.
+    cuentas y dice como empezar. Dejarlo antes del si no escribe nada. npx nilo-cli lleva aqui en una carpeta sin preparar. El programa se instala una vez por equipo.
   nilo init [--project PATH] [--name NAME] [--scm git|none] [--dry-run]
     Sin --scm, git si la raiz es la de un repositorio y none (instantaneas de Nilo en .Nilo/scm/) si no hay
     ninguno; dentro de un repositorio que no empieza en la raiz, se instala en su raiz o se pide --scm none.
@@ -428,8 +428,8 @@ Uso:
     schema, storage, compare, usage, definitions, http, pm2env, db-read, browser) en esta maquina y la registra en .Nilo/exploration/probes/ con
     su id, hora, codigo de salida y el sha256 de su salida. Guarda un resumen y un extracto redactados: ningun secreto
     en claro. Sin Docker, sin permisos o sin logs queda unavailable con su motivo, y no prueba nada. --param
-    (repetible) da cada parametro del catalogo. --host ya no existe (PROBE-HOST-RETIRED): ningun Nilo trabaja
-    sobre otra maquina por ssh; esa maquina se inspecciona con su propio Nilo y lo publica en el hub.
+    (repetible) da cada parametro del catalogo. --host ya no existe (PROBE-HOST-RETIRED): Nilo no trabaja
+    sobre otra maquina por ssh; esa maquina se inspecciona con el Nilo instalado en ella y lo publica en el hub.
     http admite --param fields=RUTA,RUTA sólo en exploration.http_fields por URL exacta. pm2env requiere
     --param process=NOMBRE_O_ID: presencia de variables y booleanos sólo de exploration.flags; sin cuerpo ni entorno.
     db-read --query NOMBRE ejecuta sólo exploration.queries.NOMBRE.command, autorizado por huella en el gate del

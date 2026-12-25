@@ -23,7 +23,7 @@ const run = async (action) => {
   try { await action(); } catch (error) {
     const messages = {
       NILO_REPOSITORY_ROOT_REQUIRED: "Esta carpeta está dentro de otro proyecto con Git. Elige la carpeta principal de ese proyecto o selecciona «Instantáneas de Nilo (sin Git)».",
-      NILO_EXISTING_VERSION: "Este proyecto ya tiene una instalación de Nilo de otra versión o que no se puede verificar. Revísala y actualízala antes de continuar.",
+      NILO_EXISTING_VERSION: "A este proyecto lo preparó otra versión de Nilo, o no se puede verificar. Revísalo y ponlo al día antes de continuar.",
     };
     say(messages[error?.code] ?? error?.message ?? String(error));
   }
@@ -58,7 +58,7 @@ function render() {
     paragraph("Revisamos las herramientas de tu computador. Si instalas algo, vuelve a comprobarlo.");
     if (report) {
       content.append(row("Node.js", `Ejecuta Nilo (versión ${report.nodeRequirement})`, report.node.state, report.node.version));
-      content.append(row("npm", "Permite instalar Nilo y otras herramientas", report.npm.state, report.npm.version));
+      content.append(row("npm", "Permite instalar el programa Nilo y otras herramientas", report.npm.state, report.npm.version));
       content.append(row("Nilo", `Se necesita la versión ${report.requiredNiloVersion} para el agente${report.nilo.version ? `; detectada: ${report.nilo.version}` : ""}`, report.nilo.version === report.requiredNiloVersion ? "available" : report.nilo.state === "available" ? "unsupported" : "missing", report.nilo.version));
       content.append(row("Git", "Opcional; Nilo también puede guardar instantáneas", report.git.state, report.git.version));
     } else paragraph("Todavía no se ha completado la comprobación.");

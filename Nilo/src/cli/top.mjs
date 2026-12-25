@@ -328,5 +328,5 @@ export function homeBlocks(model, now = new Date()) {
 }
 
 /** Fuera de un proyecto: cómo empezar. */
-export const OUTSIDE = Object.freeze([{ text: "Esta carpeta no tiene Nilo." }, { title: "Para empezar" },
-  { pairs: [["nilo setup", "ponerlo en esta carpeta, paso a paso"], ["nilo help", "lo demás que puedes hacer"]] }]);
+export const OUTSIDE = Object.freeze([{ text: "Esta carpeta aún no está preparada para trabajar con Nilo." }, { title: "Para empezar" },
+  { pairs: [["nilo setup", "prepararla, paso a paso"], ["nilo help", "lo demás que puedes hacer"]] }]);

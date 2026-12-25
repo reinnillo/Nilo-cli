@@ -34,7 +34,7 @@ test("el control de versiones de la instalación: el que hay, el que se pide, o 
   await mkdir(join(repository, "apps", "web"), { recursive: true });
   assert.deepEqual(await resolveInstallTarget(repository), { root: repository, scm: "git" });
   const nested = join(repository, "apps", "web");
-  await assert.rejects(resolveInstallTarget(nested), /NILO_REPOSITORY_ROOT_REQUIRED: .*Instala Nilo en .*--scm none/);
+  await assert.rejects(resolveInstallTarget(nested), /NILO_REPOSITORY_ROOT_REQUIRED: .*Prepara para Nilo .*--scm none/);
   assert.deepEqual(await resolveInstallTarget(nested, "none"), { root: nested, scm: "none" });
 
   // Un proyecto instalado conserva el suyo: cambiarlo es scm:use.

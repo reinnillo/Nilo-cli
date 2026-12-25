@@ -229,9 +229,9 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
   // Lo que dejó un Nilo que murió con pruebas en marcha (RC1, 1.8.0): sólo se cuenta; lo cierra la siguiente orden que pruebe algo.
   const { commands, trees } = await abandonedWork();
   checks.push(commands.length || trees.length
-    ? { id: "abandoned-work", status: "WARN", detail: `quedan ${commands.length} comandos de prueba y ${trees.length} carpetas temporales de un Nilo que ya no vive; `
+    ? { id: "abandoned-work", status: "WARN", detail: `quedan ${commands.length} comandos de prueba y ${trees.length} carpetas temporales de un proceso de Nilo que ya no vive; `
       + `los que tienen ficha los cierra la siguiente orden que pruebe algo${trees.length ? `. Carpetas: ${trees.slice(0, 5).join(", ")}${trees.length > 5 ? "…" : ""}` : ""}` }
-    : { id: "abandoned-work", status: "PASS", detail: "no queda nada en marcha ni en la carpeta temporal de un Nilo que ya no vive" });
+    : { id: "abandoned-work", status: "PASS", detail: "no queda nada en marcha ni en la carpeta temporal de un proceso de Nilo que ya no vive" });
   // Si Linux no deja vigilar el estado (IW3, 1.8.0): la página y nilo top se enteran de los cambios más tarde.
   const unwatched = process.platform === "linux" && await exists(join(root, ".Nilo")) ? folderWatchProblem(join(root, ".Nilo")) : null;
   if (unwatched) checks.push({ id: "watch-limit", status: "WARN", detail: `el sistema no deja vigilar más ficheros (${unwatched}): nilo view y nilo top funcionan, pero ven los cambios cada pocos segundos y no al momento`,

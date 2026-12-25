@@ -29,7 +29,7 @@ const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one :
 async function projectFolder({ project, cwd, home, ui }) {
   if (project !== undefined) return resolveProject(project);
   if (await resolveProject(cwd) !== await resolveProject(home)) return cwd;
-  ui.say(["Estás en tu carpeta personal, y Nilo se pone en la de un proyecto."]);
+  ui.say(["Estás en tu carpeta personal, y Nilo trabaja en la de un proyecto."]);
   for (;;) {
     const answer = (await ui.ask("¿En qué carpeta está el tuyo? ")).replace(/^["']|["']$/g, "").replace(/^~(?=$|[\\/])/, home);
     const path = answer ? await resolveProject(answer).catch(() => null) : null;
@@ -68,7 +68,7 @@ export async function guidedSetup({ project, ui, env = process.env, cwd = proces
   const steps = [];
   // Desde npx, la orden nilo no queda instalada; una global posterior no se cambia por ésta.
   if (deps.location().kind === "npx" && (needs.nilo.state !== "available" || compareReleases({ version: needs.nilo.version, line: RELEASE_LINE }, { version: VERSION, line: RELEASE_LINE }) < 0)) {
-    steps.push({ text: `Instalar la orden nilo (versión ${VERSION}) para todo el equipo, con npm`, doing: "Instalo la orden nilo…", run: () => deps.installCli({ env }), retry: `npm install -g nilo-cli@${VERSION}` });
+    steps.push({ text: `Instalar el programa Nilo ${VERSION} en este equipo, una vez para todos tus proyectos, con npm`, doing: "Instalo el programa Nilo…", run: () => deps.installCli({ env }), retry: `npm install -g nilo-cli@${VERSION}` });
   }
   // Quien instala desde la terminal trabaja en ella; la app, si es lo único que hay.
   let agent = (agents.find((provider) => isAgentCli(provider.id)) ?? agents[0])?.id ?? null;
@@ -82,8 +82,8 @@ export async function guidedSetup({ project, ui, env = process.env, cwd = proces
   const present = plan.operation === "install" && await exists(join(plan.root, ".Nilo", "config.json"));
   if (!present) {
     const created = plan.actions.filter((action) => action.action === "create").length;
-    steps.push({ text: plan.operation === "upgrade" ? `Poner al día Nilo en ${plan.root}, con copia de seguridad` : `Poner Nilo en ${plan.root}: ${plural(created, "fichero nuevo", "ficheros nuevos")}`,
-      doing: plan.operation === "upgrade" ? "Pongo al día el proyecto…" : "Pongo Nilo en el proyecto…", run: () => installer.confirm() });
+    steps.push({ text: plan.operation === "upgrade" ? `Poner al día el proyecto ${plan.root}, con copia de seguridad` : `Preparar ${plan.root} para trabajar con Nilo: ${plural(created, "fichero nuevo", "ficheros nuevos")}`,
+      doing: plan.operation === "upgrade" ? "Pongo al día el proyecto…" : "Preparo el proyecto…", run: () => installer.confirm() });
   }
   if (steps.length) {
     ui.say([{ title: "Esto es lo que voy a hacer" }, { list: steps.map((step) => step.text) },
@@ -101,7 +101,7 @@ export async function guidedSetup({ project, ui, env = process.env, cwd = proces
       }
       done.push(step.text);
     }
-  } else ui.say([{ status: "ok", text: `Nilo ${VERSION} ya está en ${plan.root}` }]);
+  } else ui.say([{ status: "ok", text: `${plan.root} ya trabaja con Nilo ${VERSION}` }]);
 
   const report = await deps.doctor(plan.root);
   ui.print(humanOutput("doctor", { ...report, checks: report.checks.filter((check) => check.status !== "INFO") }, ui.terminal, { detail: false }));
@@ -115,7 +115,9 @@ export async function guidedSetup({ project, ui, env = process.env, cwd = proces
         : `Instala Claude Code (${AGENT_PROVIDERS.claude.guide}) o Codex (${AGENT_PROVIDERS.codex.guide}), ábrelo en ${plan.root} y pídele lo que necesites`,
     { text: `Si quieres que antes conozca tu proyecto, empieza por: «${FIRST_REQUEST}»`, color: "dim" },
     agent === "codex" ? "La primera vez, aprueba los hooks de Nilo en /hooks." : null,
-    { text: "nilo top te enseña cómo va, nilo help lo que puedes hacer y nilo completion activa el tabulador.", color: "dim" }]);
+    { text: "nilo top te enseña cómo va, nilo help lo que puedes hacer y nilo completion activa el tabulador.", color: "dim" },
+    // Nilo es uno por equipo: quien abre otro proyecto no lo instala otra vez (TX1, 1.8.0).
+    { text: "Nilo está una vez en este equipo. Para otro proyecto, abre su carpeta y repite nilo setup.", color: "dim" }]);
   return { status: "ready", root: plan.root, ok: report.ok, connected, chat };
 }
 
@@ -153,9 +155,9 @@ export async function guidedUpdate({ ui = null, yes = false, apply = false, proj
   const check = await deps.check({ env });
   let version = VERSION;
   const result = { ...check, applied: false, projects: [] };
-  if (!check.update_available) say([{ status: "ok", text: `Nilo ${VERSION} es la última versión` }]);
+  if (!check.update_available) say([{ status: "ok", text: `El programa está al día: Nilo ${VERSION} es la última versión` }]);
   else {
-    say([{ status: "info", text: `Hay una versión nueva: ${check.latest} (tienes ${check.current})` }]);
+    say([{ status: "info", text: `Hay una versión nueva del programa: ${check.latest} (tienes ${check.current})` }]);
     if (!apply && !yes && !await confirm(ui, "¿La instalo?")) { say(["No se ha cambiado nada."]); return result; }
     say([`Instalo Nilo ${check.latest}…`]);
     const installed = await deps.install({ env, project });
@@ -163,11 +165,11 @@ export async function guidedUpdate({ ui = null, yes = false, apply = false, proj
     Object.assign(result, { applied: true, installed: installed.installed });
     version = installed.installed;
     const news = headlines(installed.notes ?? "");
-    say([{ status: "ok", text: `Nilo ${version} instalado` }, ...(news.length ? [{ title: "Qué trae" }, { list: news.slice(0, 10) }] : [])]);
+    say([{ status: "ok", text: `El programa ya es Nilo ${version}` }, ...(news.length ? [{ title: "Qué trae" }, { list: news.slice(0, 10) }] : [])]);
   }
 
   const { behind, ahead } = await deps.around(version, { project, env });
-  for (const later of ahead) result.projects.push({ root: later.root, from: later.version, status: "skipped", detail: `usa Nilo ${later.version}, posterior a ${version}` });
+  for (const later of ahead) result.projects.push({ root: later.root, from: later.version, status: "skipped", detail: `lo preparó Nilo ${later.version}, posterior a ${version}` });
   const ready = [];
   for (const candidate of behind) {
     const working = await workers(candidate.root);
@@ -175,7 +177,7 @@ export async function guidedUpdate({ ui = null, yes = false, apply = false, proj
       detail: `${plural(working.length, "agente")} ${working.length === 1 ? "trabaja" : "trabajan"} ahora en él (${whoWorks(working)}). El programa ya es Nilo ${version}; el proyecto sigue en ${candidate.version} hasta que acaben y ejecutes ${candidate.apply}` });
     else ready.push(candidate);
   }
-  if (behind.length + ahead.length) say([{ title: "Tus proyectos" }, ...ready.map((candidate) => ({ status: "info", text: `${candidate.root}: Nilo ${candidate.version}, por poner al día` })),
+  if (behind.length + ahead.length) say([{ title: "Tus proyectos" }, ...ready.map((candidate) => ({ status: "info", text: `${candidate.root}: sigue en la versión ${candidate.version}, por poner al día` })),
     ...result.projects.map((done) => ({ status: "warn", text: `${done.root}: se salta, ${done.detail}` }))]);
   let mode = "all";
   if (!yes && ready.length === 1) mode = await confirm(ui, `¿Lo pongo al día, con copia de seguridad, y lo compruebo?`) ? "all" : "none";
@@ -185,7 +187,7 @@ export async function guidedUpdate({ ui = null, yes = false, apply = false, proj
     say([`Pongo al día ${candidate.root}…`]);
     const outcome = await deps.upgrade(candidate.root, { env });
     result.projects.push({ root: candidate.root, from: candidate.version, ...outcome });
-    say([outcome.status === "updated" ? { status: "ok", text: `${candidate.root} está en Nilo ${version} y comprobado` } : { status: "fail", text: `${candidate.root}: ${outcome.detail}`, command: outcome.command }]);
+    say([outcome.status === "updated" ? { status: "ok", text: `${candidate.root} ya trabaja con Nilo ${version}, comprobado` } : { status: "fail", text: `${candidate.root}: ${outcome.detail}`, command: outcome.command }]);
   }
   const count = (status) => result.projects.filter((done) => done.status === status).length;
   if (ready.length && mode !== "none") say([{ title: "Resumen" }, { pairs: [["al día", count("updated")], ["con fallos", count("failed") || null], ["sin tocar", count("declined") + count("skipped") || null]] }]);

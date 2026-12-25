@@ -2,6 +2,15 @@
 
 Nilo es un CLI portable de gobernanza de trabajo. Se instala como `nilo-cli`, monta estado local bajo `.Nilo/` y aplica contratos a units, reservas de rutas, pruebas, auditoría y commits. No es un agente autónomo, un sistema de publicación ni una fuente de autoridad fuera del proyecto indicado.
 
+### Cómo se nombran el programa y lo que deja en cada proyecto
+
+- **Nilo** es siempre el programa: uno por equipo. Se instala y se actualiza una vez.
+- Un proyecto **está preparado para Nilo** o **trabaja con Nilo**; no «tiene Nilo» ni «un Nilo». Se prepara y se pone al día.
+- Lo que hay dentro es **la carpeta `.Nilo` de ese proyecto**.
+- Donde alguien instala, actualiza o pregunta por un proyecto se dice cuál de los dos es. En lo demás, «Nilo» se entiende y basta.
+
+`test/product-words.test.mjs` lo comprueba en los textos del código, el instalador, las guías y las portadas (TX1, 1.8.0).
+
 ## Límites fundamentales
 
 El repositorio productor crea un tarball y lo publica en npm como `nilo-cli` (desde 1.0.22). El consumidor lo instala desde el registro, lo actualiza con `nilo update` y lo usa localmente. No existe una ruta integrada desde una instalación hacia el origen del producto, ni se distribuyen remotos, identidad, credenciales o automatizaciones del productor. Quien controla su disco puede modificar una copia local; esa modificación no se vuelve un release ni altera el origen.

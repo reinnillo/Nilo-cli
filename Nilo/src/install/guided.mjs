@@ -157,7 +157,7 @@ async function assertCompatibleInstallation(root) {
   catch (error) { if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error; }
   const product = manifest?.product;
   if (!product?.version) {
-    const error = new Error("El proyecto tiene una instalación de Nilo de otra versión o no verificable; debe revisarse y actualizarse antes de continuar");
+    const error = new Error("El proyecto lo preparó otra versión de Nilo o no se puede verificar; debe revisarse y actualizarse antes de continuar");
     error.code = "NILO_EXISTING_VERSION";
     throw error;
   }

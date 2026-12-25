@@ -30,13 +30,13 @@ const DAILY = Object.freeze({
   "autonomy:status": "Qué hace Nilo sin ti, y cuándo",
 });
 const SETUP = Object.freeze({
-  setup: "Poner Nilo en un proyecto, paso a paso",
+  setup: "Preparar un proyecto para trabajar con Nilo, paso a paso",
   init: "Lo mismo sin preguntas, para un script o un agente",
   "account:connect": "Conectar tus cuentas, con una guía paso a paso",
   "autonomy:setup": "Dejar que Nilo trabaje solo en lo que elijas",
   "chat:connect": "Hablar con Nilo desde tu celular",
   doctor: "Comprobar que todo está bien, y qué hacer si no",
-  update: "Actualizar Nilo y tus proyectos",
+  update: "Actualizar el programa y poner al día tus proyectos",
   upgrade: "Poner al día sólo este proyecto",
   completion: "Que el tabulador complete los comandos y tus nombres",
   uninstall: "Quitar Nilo de un proyecto",

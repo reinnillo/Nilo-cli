@@ -50,14 +50,15 @@ test("en una carpeta vacía y en un repositorio con sus instrucciones, acaba ins
     const result = await guidedSetup({ ui, env, cwd: root, home: join(root, ".."), ...deps(kind === "repo" ? { doctor: undefined } : {}) });
     assert.equal(result.status, "ready"); assert.equal(result.ok, true, ui.text());
     assert.ok(await exists(join(root, ".Nilo", "config.json")));
-    assert.match(ui.text(), /Poner Nilo en .*: \d+ ficheros nuevos/);
+    assert.match(ui.text(), /Preparar[\s\S]*para\s+trabajar\s+con\s+Nilo:\s+\d+\s+ficheros\s+nuevos/);
     assert.match(ui.text(), /pídele lo que necesites/);
     assert.match(ui.text(), /Si quieres que antes conozca tu proyecto, empieza por: «Explora este proyecto con Nilo/, "explorar es opcional");
+    assert.match(ui.text().replace(/\s+/g, " "), /Nilo está una vez en este equipo\. Para otro proyecto, abre su carpeta y repite nilo setup/);
     if (kind === "repo") assert.match(ui.text(), /CLAUDE\.md se conserva/);
     // Repetirlo no pregunta por nada que ya esté.
     const again = owner();
     assert.equal((await guidedSetup({ ui: again, env, cwd: root, home: join(root, ".."), ...deps() })).status, "ready");
-    assert.match(again.text(), /ya está en/); assert.equal(again.asked.length, 0);
+    assert.match(again.text(), /ya trabaja con Nilo/); assert.equal(again.asked.length, 0);
   }
 });
 
@@ -82,7 +83,7 @@ test("desde npx instala también la orden nilo y el agente que falte; si algo fa
     installCli: async () => installed.push("nilo"), installAgent: async (id) => installed.push(id), ...more });
   const failing = owner("2", "s");
   await assert.rejects(guidedSetup({ ui: failing, env, cwd: root, home: "/", ...bare({ installAgent: async () => { throw new Error("npm no pudo terminar"); } }) }),
-    (error) => error.code === "SETUP-INCOMPLETE" && /Ya está hecho: Instalar la orden nilo/.test(error.message) && /npm install -g @openai\/codex/.test(error.message));
+    (error) => error.code === "SETUP-INCOMPLETE" && /Ya está hecho: Instalar el programa Nilo/.test(error.message) && /npm install -g @openai\/codex/.test(error.message));
   assert.deepEqual(await readdir(root), []);
   const ui = owner("2", "s");
   const result = await guidedSetup({ ui, env, cwd: root, home: "/", ...bare({ accounts: async () => async () => ["claude:trabajo"] }) });
@@ -114,7 +115,7 @@ test("instalar y actualizar proponen conectar las cuentas, después de lo suyo; 
   const offered = [];
   const accounts = async () => async ({ ui }) => { offered.push(ui.text()); return ["claude:trabajo"]; };
   const result = await guidedSetup({ ui: owner("s"), env, cwd: root, home: "/", ...deps({ accounts }) });
-  assert.deepEqual(result.connected, ["claude:trabajo"]); assert.match(offered[0], /Pongo Nilo en el proyecto/);
+  assert.deepEqual(result.connected, ["claude:trabajo"]); assert.match(offered[0], /Preparo el proyecto/);
   // Con la de verdad, dejarla para luego queda anotado y no se repite.
   assert.deepEqual((await guidedSetup({ ui: owner(""), env, cwd: root, home: "/", ...deps() })).connected, []);
   const quiet = owner(); await guidedSetup({ ui: quiet, env, cwd: root, home: "/", ...deps() }); assert.equal(quiet.asked.length, 0);
@@ -135,7 +136,7 @@ test("nilo update instala, pone al día y comprueba todos los proyectos; el fall
   assert.deepEqual(run.calls, ["install", `around ${NEWER}`, "/a", "/b"]);
   assert.deepEqual(states(result), { "/a": "failed", "/b": "updated", "/ocupado": "skipped", "/nuevo": "skipped" });
   assert.equal(result.failed, true);
-  for (const expected of [/El tabulador completa/, /\/ocupado: se salta, 2 agentes trabajan ahora en él \(developer en pagos\/U-003 desde el .+; un agente\)\. El programa ya es Nilo .+ y ejecutes nilo upgrade --project \/ocupado --apply/, /\/nuevo: se salta, usa Nilo 9\.0\.0/, /no hay permiso/, /con fallos +1/]) assert.match(ui.text().replace(/\s+/g, " "), expected);
+  for (const expected of [/El tabulador completa/, /\/ocupado: se salta, 2 agentes trabajan ahora en él \(developer en pagos\/U-003 desde el .+; un agente\)\. El programa ya es Nilo .+ y ejecutes nilo upgrade --project \/ocupado --apply/, /\/nuevo: se salta, lo preparó Nilo 9\.0\.0/, /Hay una versión nueva del programa/, /Tus proyectos/, /no hay permiso/, /con fallos +1/]) assert.match(ui.text().replace(/\s+/g, " "), expected);
 
   const each = updates();
   assert.deepEqual(states(await guidedUpdate({ ui: owner("s", "2", "n", "s"), env: {}, ...each })), { "/a": "declined", "/b": "updated", "/ocupado": "skipped", "/nuevo": "skipped" });
