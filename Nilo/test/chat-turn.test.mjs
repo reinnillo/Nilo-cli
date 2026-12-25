@@ -12,8 +12,8 @@ import { ownerPresence } from "#agents/relay-state";
 import { providerPause } from "#agents/external-providers";
 import { readUsage } from "#runtime/usage-ledger";
 import { detachNilo } from "#agents/external-agents";
-import { chatPaths, conversationDirectory, listConversations, messagesSince, readConversation, updateConversation } from "#chat/conversation";
-import { changeAccount, openConversation, recoverTurns, runTurn, sendMessage, stopTurn, turnAlive } from "#chat/turn";
+import { chatPaths, conversationDirectory, listConversations, messagesSince, readConversation, receiveMessage, updateConversation } from "#chat/conversation";
+import { changeAccount, openConversation, recoverTurns, runTurn, sendMessage, stopConversation, stopTurn, turnAlive } from "#chat/turn";
 import { fakeClis } from "./support/fake-cli.mjs";
 
 /** CH1 (1.7.5): un mensaje se convierte en un turno que sigue la misma conversación, y el turno es suyo, no de quien escucha. */
@@ -139,7 +139,7 @@ test("con una sesión desatendida viva el chat espera, lo dice y se puede dejar"
   assert.equal(said(await data.read(waits.id), "notice").filter((text) => /trabajando solo/.test(text)).length, 1, "la espera se dice una vez");
 });
 
-test("parar mata a la CLI y a sus hijos, y lo que esperaba no se envía", async (t) => {
+test("parar mata a la CLI y a sus hijos, y lo escrito mientras trabajaba entra con el mensaje siguiente", async (t) => {
   const pids = join(await mkdtemp(join(tmpdir(), "nilo-hijo-")), "pid");
   const data = await scene(t, { FAKE_CLI_SLEEP_MS: "60000", FAKE_CLI_CHILD: pids });
   const { id } = await openConversation({ project: data.root, env: data.env });
@@ -152,9 +152,28 @@ test("parar mata a la CLI y a sus hijos, y lo que esperaba no se envía", async 
   await until(() => !alive(child) && !alive(cli), "que mueran los dos");
   const conversation = await data.read(id);
   assert.equal(conversation.last_turn.status, "STOPPED");
-  assert.match(said(conversation, "notice").at(-1), /aún esperaba no se ha enviado/);
+  assert.equal(said(conversation, "notice").at(-1), "Lo paraste. Lo leerá con tu próximo mensaje: «Y esto»");
   assert.equal((await data.calls()).length, 1);
   assert.deepEqual(await stopTurn(id, { env: data.env }), { stopped: false });
+
+  // Un permiso concedido que esperaba no corre después, y lo escrito entra una sola vez (ML1, 1.8.0).
+  delete data.env.FAKE_CLI_SLEEP_MS;
+  delete data.env.FAKE_CLI_CHILD;
+  await updateConversation(id, (current) => {
+    current.turn = { id: "t-dos", status: "RUNNING", started_at: new Date().toISOString() };
+    current.approvals = [{ id: "P-1", status: "allowed", command: "git push", order: {} }];
+    receiveMessage(current, { text: "Permitido: git push", granted: "P-1" });
+    stopConversation(current, "t-dos");
+  }, data.env);
+  assert.match(said(await data.read(id), "notice").at(-1), /ya no se ejecuta\. Lo leerá con tu próximo mensaje: «Y esto»/);
+  await data.send(id, "Ahora sí");
+  await data.settle();
+  await data.send(id, "Y otra");
+  await data.settle();
+  const heard = (await data.calls()).slice(1).map((call) => call.stdin);
+  assert.match(heard[0], /Y esto\n\nAhora sí$/);
+  assert.doesNotMatch(heard.join(), /git push/);
+  assert.doesNotMatch(heard[1], /Y esto/);
 });
 
 test("una sesión que la CLI no guardó se abre de nuevo, y una que quedó creada se retoma", async (t) => {

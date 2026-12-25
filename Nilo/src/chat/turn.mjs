@@ -54,6 +54,8 @@ const PERSIST_MS = 10_000;
 const STARTING_MS = 60_000;
 export const TURN_LIMIT_MS = 3 * 60 * 60_000;
 const ERROR_CHARS = 600;
+/** Lo que se repite de cada mensaje que queda guardado al parar. */
+const KEPT_CHARS = 200;
 
 const turnPath = (id, turnId, env) => join(conversationDirectory(id, env), `turn-${turnId}.json`);
 const stopPath = (id, turnId, env) => join(conversationDirectory(id, env), `stop-${turnId}`);
@@ -352,13 +354,21 @@ function watchStop({ id, turnId, env, beatMs }) {
   return { signal: stopping.signal, end: () => clearInterval(timer) };
 }
 
-/** Lo paró él: también lo que había escrito y ningún agente recibió. */
-function stopConversation(conversation, turnId) {
+/**
+ * Lo paró él. Lo que escribió con el trabajo ya en marcha se guarda para su mensaje
+ * siguiente (ML1, 1.8.0); si aún esperaba su sitio, lo que se para es justo ese mensaje.
+ * Un permiso concedido que no llegó a correr se retira siempre.
+ */
+export function stopConversation(conversation, turnId) {
   if (conversation.turn?.id !== turnId) return;
   withdrawApprovals(conversation);
+  const running = conversation.turn.status === "RUNNING";
   const waiting = pendingMessages(conversation);
-  for (const message of waiting) message.withdrawn = true;
-  finish(conversation, turnId, "STOPPED", waiting.length ? "Lo paraste. Lo que habías escrito y aún esperaba no se ha enviado." : "Lo paraste.");
+  const kept = waiting.filter((message) => running && !message.granted);
+  const dropped = waiting.filter((message) => !kept.includes(message));
+  for (const message of dropped) message.withdrawn = true;
+  finish(conversation, turnId, "STOPPED", ["Lo paraste.", ...(dropped.length ? [running ? "Lo que habías permitido y no llegó a ejecutarse ya no se ejecuta." : "Lo que habías escrito y aún esperaba no se ha enviado."] : []),
+    ...(kept.length ? [`Lo leerá con tu próximo mensaje: ${kept.map((message) => `«${message.text.length > KEPT_CHARS ? `${message.text.slice(0, KEPT_CHARS)}…` : message.text}»`).join(" ")}`] : [])].join(" "));
 }
 
 /**
@@ -374,6 +384,7 @@ async function converse(turn) {
     conversation.turn = { id: turn.turnId, status: "RUNNING", started_at: conversation.turn?.started_at ?? new Date().toISOString() };
     return { provider: conversation.provider, account: conversation.account, session: conversation.provider_session, started: conversation.session_started,
       spoken: conversation.messages.some((message) => message.role === "agent"),
+      seqs: waiting.map((message) => message.seq),
       // Lo permitido corre una vez: queda dicho antes de correrlo.
       parts: waiting.map((message) => ({ text: message.text, granted: message.granted ? conversation.approvals.find((approval) => approval.id === message.granted) : null })), images: waiting.flatMap((message) => message.images ?? []) };
   }, env);
@@ -388,7 +399,11 @@ async function converse(turn) {
     }
   } finally { stopping.end(); }
   if (stopping.signal.aborted) {
-    await updateConversation(id, (conversation) => stopConversation(conversation, turn.turnId), env);
+    // Lo que venía con la orden no lo ha leído ningún agente.
+    await updateConversation(id, (conversation) => {
+      for (const message of conversation.messages) if (batch.seqs.includes(message.seq) && !message.granted) delete message.turn;
+      stopConversation(conversation, turn.turnId);
+    }, env);
     return false;
   }
   batch.text = texts.join("\n\n");

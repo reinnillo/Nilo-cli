@@ -21,7 +21,7 @@ Un agente no puede conectar, desconectar ni abrir proyectos: es del propietario.
 | `/nueva`, `/nueva PROYECTO` | Empieza otra conversación. |
 | `/proyecto` | Cambia de proyecto. |
 | `/cuenta` | Cambia la cuenta. Si no puede seguir la conversación, abre otra. |
-| `/parar` | Detiene lo que hace. |
+| `/parar` | Detiene lo que hace. Lo que escribió mientras tanto se guarda y se lee con su mensaje siguiente. |
 | `/estado` | Quién trabaja, qué espera al propietario y qué sigue. No gasta cupo. |
 
 - En Linux el agente trabaja encerrado en la carpeta del proyecto, y `git push`, `git fetch`, `git pull` y `gh` le
