@@ -69,7 +69,9 @@ Una unit del orchestrator la trabajas tú, sin delegarla.
 - Si dos units de la initiative **se pasan datos** (una expone un endpoint, un evento o una función y otra la usa),
   escríbelo una vez con `nilo work:interface --initiative ID --from FILE`, después de crear las units: `{ id, provides,
   consumes[], request[], response[] }`, con `{ name, type, required, description }` por campo. `description` dice quién
-  lo calcula. Las dos lo reciben en su brief; no lo repitas en `inputs` ni `outputs`.
+  lo calcula. Las dos lo reciben en su brief; no lo repitas en `inputs` ni `outputs`. Añade `check`, el comando de una
+  prueba que mande lo que de verdad envía un lado a lo que de verdad acepta el otro, sin simular ninguno: quien la usa
+  espera entonces a quien la ofrece (no hace falta `depends_on`) y el bloque lo corre con los dos lados.
 - Cada deuda o follow-up tiene su unit; un hallazgo nunca amplía la activa.
 
 ## Units de código

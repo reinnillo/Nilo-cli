@@ -353,7 +353,8 @@ export function initiativeTreeErrors(tree, items = new Map()) {
   if (repeated.length) errors.push(`WORK-TREE-SHAPE: la initiative ${tree.id} repite números: ${repeated.join(", ")}`);
   const twice = [...refs].filter(([, times]) => times > 1).map(([ref]) => ref);
   if (twice.length) errors.push(`WORK-TREE-SHAPE: la initiative ${tree.id} tiene en más de un bloque: ${twice.join(", ")}`);
-  errors.push(...interfaceErrors(tree, { placed: new Set(refs.keys()), nextUnit: mergedSequences(tree).unit }));
+  errors.push(...interfaceErrors(tree, { placed: new Set(refs.keys()), nextUnit: mergedSequences(tree).unit, items,
+    phaseOf: (ref) => (tree.phases ?? []).findIndex((phase) => (phase.blocks ?? []).some((block) => (block.units ?? []).some((unit) => unit.work_item_id === ref))) }));
   return errors;
 }
 

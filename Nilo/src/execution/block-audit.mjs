@@ -4,6 +4,7 @@ import { readHarnessConfig } from "#install/install";
 import { appendBlockEntry, commitsApart, openFollowUps, pendingDiagnosis, readBlockRecord } from "#work/block-record";
 import { BLOCK_AUDIT_SCHEMA_VERSION, blockAuditState, blockAwaitsDiagnosis, separableUnits, unitsJudgedBy } from "#work/block-state";
 import { auditValidationPlan, missingValidationFollowUp, preexistingFailureFollowUp } from "#quality/audit-validations";
+import { parseBlockRef } from "#work/blocks";
 import { readUnitCodeRun } from "#work/candidate";
 import { candidateWritePaths, leftOutside, unitReservation } from "#work/reservations";
 import { blockClaimUnits, claimBlock, releaseBlockClaim } from "#work/claims";
@@ -20,6 +21,9 @@ import { openBlockFollowUps, preexistingCitations } from "#work/block-follow-ups
 import { declaredFailureClass } from "#execution/failure-taxonomy";
 import { openDirectFindings } from "#governance/findings";
 import { withArchitectureVerdicts } from "#execution/architecture-check";
+import { keepClosedContracts, withInterfaceVerdicts } from "#execution/interface-checks";
+import { dependencyRefs } from "#work/dependency-refs";
+import { contractValidationId } from "#quality/quality-validations";
 import { annotatePass, assertCheckCoverage, assertFindingChecks, passBlockers, splitFindingChecks, withCommitRejection, assertDiagnosis, auditTarget, failedCommandDrift, judgeDelivery,
   normalizeCheckResults, recordJudgement, requireRoundActor, runAuditSuite, withSuiteFailures } from "#execution/code-run";
 
@@ -342,7 +346,7 @@ async function closeUnits({ root, state, units, runs, judge, checksOf, runComman
   const judged = units.map((unit) => settled.find((entry) => entry.unit === unit));
   const every = (field) => passes.flatMap((pass) => pass[field]);
   return recordUnits({ root, state, units, runs, judge, judged, joint: passes.some((pass) => pass.joint), suite: every("suite"), followUps: every("followUps"),
-    diagnosis: passes.find((pass) => pass.diagnosis)?.diagnosis ?? null, skipped: every("skipped"), architectureChecks: every("architectureChecks"), failedCandidate });
+    diagnosis: passes.find((pass) => pass.diagnosis)?.diagnosis ?? null, skipped: every("skipped"), architectureChecks: every("architectureChecks"), interfaceChecks: every("interfaceChecks"), failedCandidate });
 }
 
 /**
@@ -399,6 +403,9 @@ async function judgeUnits({ root, state, units, runs, judge, checksOf, runComman
   // La arquitectura que eligió el propietario, en cada bloque que toca su app (A4, 22.8.0): una violación nueva reprueba sea cual sea el riesgo.
   const architectural = await withArchitectureVerdicts({ root, units, runs, judged, tree, runCommand, claimId, owner: agentId });
   judged.splice(0, judged.length, ...architectural.judged);
+  // Los dos lados reales de cada interfaz con prueba, en cuanto están los dos (CT2, 1.8.0).
+  const joined = await withInterfaceVerdicts({ root, block: state.block, units, runs, judged, tree, runCommand, claimId, owner: agentId });
+  judged.splice(0, judged.length, ...joined.judged);
   // La comprobación conjunta, una vez por bloque y sólo con todas en PASS: una
   // entrega que ya falla no la gasta, y su culpable no es ambiguo.
   const pending = pendingDiagnosis(await readBlockRecord(root, state.block));
@@ -418,7 +425,9 @@ async function judgeUnits({ root, state, units, runs, judge, checksOf, runComman
     { cause: "Nilo ejecutó el comando dos veces en el candidato y una en la base: las tres fallaron" }));
   }
   let suite = [];
-  const validations = joint ? [...await closedAcceptances(root, state, judged), ...plan.validations] : [];
+  // La que acaba de correr por su interfaz no corre dos veces.
+  const already = new Set(joined.checks.map((entry) => contractValidationId(entry.initiative, entry.interface)));
+  const validations = joint ? [...await closedAcceptances(root, state, judged), ...plan.validations.filter((entry) => !already.has(entry.id))] : [];
   if (judged.every((entry) => entry.judgement.result === "PASS") && validations.length) {
     suite = await runAuditSuite({ root, unitId: units[0] ?? state.judged[0], validations, runCommand, claimId, owner: agentId, tree });
     const failed = suite.filter((entry) => entry.exit_code !== 0);
@@ -437,7 +446,7 @@ async function judgeUnits({ root, state, units, runs, judge, checksOf, runComman
         `diagnóstico del debugger ${diagnosis.agent_id}: ${diagnosis.diagnosis.proposed_change}`);
     }
   }
-  return { judged, joint, suite, followUps, diagnosis, skipped: plan.skipped, architectureChecks: architectural.checks };
+  return { judged, joint, suite, followUps, diagnosis, skipped: plan.skipped, architectureChecks: architectural.checks, interfaceChecks: joined.checks };
 }
 
 /**
@@ -454,7 +463,7 @@ async function repeatedFailures(root) {
 }
 
 /** Con los veredictos: los commits, el registro de cada unit y del bloque, el despliegue y la memoria. */
-async function recordUnits({ root, state, units, runs, judge, judged, joint, suite, followUps, diagnosis, skipped = [], architectureChecks = [], failedCandidate = null }) {
+async function recordUnits({ root, state, units, runs, judge, judged, joint, suite, followUps, diagnosis, skipped = [], architectureChecks = [], interfaceChecks = [], failedCandidate = null }) {
   const omitted = skipped.map(({ id, scope, reason }) => ({ id, scope, reason }));
   const { agentId, claimId, delegationId, model } = judge;
   // Un PASS se retiene sólo si está atado a una hermana que no pasó (`tiedTo`) o si se rechaza el commit
@@ -471,7 +480,8 @@ async function recordUnits({ root, state, units, runs, judge, judged, joint, sui
   const uncommitted = (unit) => uncommittedCandidatePaths(root, unit, runs.get(unit).run);
   for (const unit of closing) pending.set(unit, await uncommitted(unit));
   if (closing.length) await assertCanCommit(root, state.block, [...pending.values()].flat());
-  const commits = await commitUnits(root, state.block, closing, new Map(closing.map((unit) => [unit, runs.get(unit).item])), agentId, pending, uncommitted);
+  const refs = await dependencyRefs(root, { initiatives: [parseBlockRef(state.block).initiative_id] });
+  const commits = await commitUnits(root, state.block, closing, new Map(closing.map((unit) => [unit, { ...runs.get(unit).item, depends_on: refs(runs.get(unit).item) }])), agentId, pending, uncommitted);
   // Lo que sigue sin commitear en la reserva de cada una, antes de que su cierre la suelte (FE1, 1.7.4).
   const leftOut = closing.length ? await leftOutside(root, await Promise.all(closing.map(async (unit) =>
     [unit, await unitReservation(root, unit, candidateWritePaths(runs.get(unit).run))]))) : new Map();
@@ -486,6 +496,8 @@ async function recordUnits({ root, state, units, runs, judge, judged, joint, sui
   const unstable = judged.some((entry) => entry.judgement.classification?.class === "INESTABLE");
   const verdict = culprits.length ? "FAIL" : unstable ? "BLOCKED" : "PASS";
   const held = (unit) => !closing.includes(unit) || Boolean(commits.get(unit)?.behind);
+  // Antes de escribir ningún cierre (CT2, 1.8.0): si algo se corta a medias, repetirlo deja la misma validación, no otra.
+  const contracts = await keepClosedContracts(root, state.block, judged.filter(({ unit, judgement }) => judgement.result === "PASS" && !held(unit)).map((entry) => entry.unit));
   const recorded = [];
   for (const { unit, judgement } of judged) {
     const document = await recordJudgement({ project: root, id: unit, agentId, claimId, delegationId, model, judgement,
@@ -526,6 +538,7 @@ async function recordUnits({ root, state, units, runs, judge, judged, joint, sui
     units: recorded.map(({ findings, ...entry }) => ({ ...entry, findings: findings.length })),
     findings: recorded.flatMap((entry) => entry.findings), suite: suiteSummary(suite),
     ...(architectureChecks.length ? { architecture_checks: architectureChecks } : {}),
+    ...(interfaceChecks.length ? { interface_checks: interfaceChecks } : {}), ...(contracts.length ? { contracts } : {}),
     ...(omitted.length ? { validations_skipped: omitted } : {}),
     ...(failedCandidate ? { failed_candidate: failedCandidate } : {}),
     ...(diagnosis ? { diagnosis_applied: diagnosis.at } : {}), ...(opened.length ? { follow_ups: opened.map((entry) => entry.id) } : {}),
@@ -537,6 +550,7 @@ async function recordUnits({ root, state, units, runs, judge, judged, joint, sui
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict, culprits, joint, units: recorded,
     ...(unstable ? { blocked_by: "instability" } : {}),
     findings: recorded.flatMap((entry) => entry.findings), suite: suiteSummary(suite), follow_ups: opened, ...(deploy ? { deploy } : {}),
+    ...(interfaceChecks.length ? { interface_checks: interfaceChecks } : {}), ...(contracts.length ? { contracts } : {}),
     ...(omitted.length ? { validations_skipped: omitted } : {}),
     ...(memoryStale.length ? { memory_stale: memoryStale } : {}),
     ...(notesStale.length ? { notes_stale: notesStale } : {}),

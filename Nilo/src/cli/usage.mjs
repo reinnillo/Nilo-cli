@@ -541,7 +541,9 @@ Uso:
   nilo work:interface --initiative ID --remove ID --session-id ID [--reason TEXT] [--project PATH]
     Escribe una sola vez lo que dos units se pasan, y sus briefs lo llevan. FILE: {id, provides (la unit que la ofrece),
     consumes [las que la usan], request [campos], response [campos]}; cada campo, {name, type, required, description}, y
-    description dice quién lo calcula. Primero las units y después la interfaz. Con el mismo id la cambia, y entonces
+    description dice quién lo calcula. check (opcional) es el comando de la prueba que junta el código real de los dos
+    lados: con él, quien la usa espera a quien la ofrece, la auditoría lo corre en cuanto están los dos y, al cerrarse,
+    queda como validación contrato del proyecto (sólo la retira quality:validation:remove). Primero las units y después la interfaz. Con el mismo id la cambia, y entonces
     --reason es obligatorio: lo que un lado haya entregado contra los campos de antes vuelve a desarrollo. Con un lado
     cerrado no cambia (INTERFACE-SIDE-CLOSED): una unit nueva toma ese lado.
   nilo work:split --initiative ID --units U-000,U-001 --title TEXT --initiative-purpose TEXT --initiative-release TEXT --session-id ID [--reason TEXT] [--project PATH]

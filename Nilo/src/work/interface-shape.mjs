@@ -1,4 +1,6 @@
 import { INITIATIVE_ID, UNIT_REF, canonicalJson, sha256 } from "#core/json";
+import { SHELL_SYNTAX } from "#execution/code-unit";
+import { isOpenStatus } from "#work/unit-states";
 
 /**
  * Lo que dos units se pasan entre sí (CT1, 1.8.0): la forma de una interfaz y su
@@ -9,11 +11,16 @@ import { INITIATIVE_ID, UNIT_REF, canonicalJson, sha256 } from "#core/json";
  * (`consumes`). Las units no guardan ninguna cita: cuál es su lado se deduce del
  * árbol. Hasta 1.7.5 cada unit describía la suya en texto libre
  * (`contract.inputs` y `contract.outputs`) y nada comprobaba que coincidieran.
+ *
+ * Con `check` (CT2, 1.8.0), el comando de una prueba que manda lo que de verdad
+ * envía un lado a lo que de verdad acepta el otro. Entonces quien la usa espera a
+ * quien la ofrece: esa dependencia se deduce de aquí (`interfaceDependencies`) y no
+ * se copia en `depends_on`, donde podría quedar vieja.
  */
 
 const DIRECTIONS = Object.freeze(["request", "response"]);
 /** Lo que declara quien planifica; `changes`, la constancia de cada cambio, la escribe Nilo. */
-export const INTERFACE_KEYS = Object.freeze(["id", "provides", "consumes", ...DIRECTIONS]);
+export const INTERFACE_KEYS = Object.freeze(["id", "provides", "consumes", ...DIRECTIONS, "check"]);
 const FIELD_KEYS = Object.freeze(["name", "type", "required", "description"]);
 const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const filled = (value) => typeof value === "string" && value.trim().length > 0;
@@ -30,7 +37,19 @@ export function unitInterfaces(tree, unitId) {
     .map((entry) => ({ entry, side: entry.provides === unitId ? "provides" : "consumes" }));
 }
 
-/** La huella de lo que se pasan: cambia si cambia un campo, y no si entra otro consumidor. */
+/** Las que llevan la prueba que junta sus dos lados. */
+export const checkedInterfaces = (tree) => interfacesOf(tree).filter((entry) => filled(entry.check));
+
+/** Quién espera a quién por las interfaces con prueba de estos árboles: cada unit que usa una, con las que se la ofrecen. */
+export function interfaceDependencies(trees) {
+  const providers = new Map();
+  for (const entry of trees.flatMap(checkedInterfaces)) {
+    for (const unit of entry.consumes) providers.set(unit, [...new Set([...(providers.get(unit) ?? []), entry.provides])]);
+  }
+  return providers;
+}
+
+/** La huella de lo que se pasan: cambia si cambia un campo, y no si entra otro consumidor ni si cambia su prueba. */
 export const interfaceHash = (entry) => sha256(Object.fromEntries(DIRECTIONS.map((direction) => [direction, entry[direction] ?? []])));
 
 /** ¿Son los mismos campos? */
@@ -82,11 +101,34 @@ function sideExists(ref, { initiative, placed, nextUnit }) {
 }
 
 /**
+ * Lo que incumple la prueba de una interfaz. Sus lados son units de código: es
+ * el juicio de su entrega el que la corre. Y quien la usa no va en una fase
+ * anterior a la de quien la ofrece, mientras las dos sigan abiertas: `next` no
+ * abre una fase hasta cerrar la anterior, así que no se lanzaría nunca.
+ */
+function checkErrors(entry, { items, phaseOf }) {
+  if (entry.check === undefined) return [];
+  if (!filled(entry.check) || SHELL_SYNTAX.test(entry.check)) {
+    return ["lleva en check el comando de la prueba que junta sus dos lados, desde la raíz del proyecto y sin shell (| & ; < > $ `)"];
+  }
+  const problems = interfaceSides(entry).filter((ref) => items.has(ref) && items.get(ref).kind !== "code")
+    .map((ref) => `lleva check y ${ref} no es una unit de código: nadie juzgaría su entrega con él`);
+  const open = (ref) => items.has(ref) && isOpenStatus(items.get(ref).status);
+  for (const unit of (Array.isArray(entry.consumes) ? entry.consumes : []).filter(open)) {
+    if (open(entry.provides) && phaseOf(unit) < phaseOf(entry.provides)) {
+      problems.push(`lleva check y ${unit}, que la usa, está en una fase anterior a la de ${entry.provides}, que la ofrece: no podría esperarla. Mueve una de las dos (nilo work:update)`);
+    }
+  }
+  return problems;
+}
+
+/**
  * Lo que incumplen las interfaces de un árbol, como mensajes del validador único
  * (`initiativeTreeErrors`). `placed` son las units que están en el árbol y
- * `nextUnit`, el siguiente número de unit que Nilo asignaría.
+ * `nextUnit`, el siguiente número de unit que Nilo asignaría; `items` y
+ * `phaseOf`, cada unit que se conoce y el número de su fase.
  */
-export function interfaceErrors(tree, { placed, nextUnit }) {
+export function interfaceErrors(tree, { placed, nextUnit, items = new Map(), phaseOf = () => 0 }) {
   if (tree.interfaces === undefined) return [];
   if (!Array.isArray(tree.interfaces)) return ["WORK-TREE-INTERFACE: interfaces es una lista"];
   const errors = [];
@@ -108,6 +150,7 @@ export function interfaceErrors(tree, { placed, nextUnit }) {
       if (!UNIT_REF.test(ref) || !sideExists(ref, { initiative: tree.id, placed, nextUnit })) problems.push(`nombra ${ref}, que no es una unit de ${tree.id}`);
     }
     for (const direction of DIRECTIONS) problems.push(...fieldErrors(entry, direction));
+    problems.push(...checkErrors(entry, { items, phaseOf }));
     if (Array.isArray(entry.request) && Array.isArray(entry.response) && !entry.request.length && !entry.response.length) problems.push("no lleva ningún campo");
     errors.push(...problems.map((problem) => `WORK-TREE-INTERFACE: ${label} ${problem}`));
   }

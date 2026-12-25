@@ -410,6 +410,7 @@
                   "harness",
                   "debugger",
                   "orchestration",
+                  "contrato",
                   "other"
                 ]
               },
@@ -422,6 +423,11 @@
                 "minLength": 1
               },
               "cwd": {
+                "type": "string",
+                "minLength": 1
+              },
+              "interface": {
+                "description": "INITIATIVE/ID de la interfaz de la que viene (1.8.0): la escribe Nilo al cerrarse sus dos lados y corre en toda auditoría de bloque.",
                 "type": "string",
                 "minLength": 1
               },

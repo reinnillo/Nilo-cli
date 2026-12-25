@@ -15,6 +15,7 @@ import { HUMAN_GATE_FILE } from "#work/human-gate";
 import { isClosed, isOpenStatus, treeStatus } from "#work/unit-states";
 import { unitFile } from "#work/unit-ref";
 import { detectCycles } from "#work/dependency-graph";
+import { dependencyRefs, withDependencies } from "#work/dependency-refs";
 import { archivedNoteLinks } from "#work/note-links";
 import { assertStoreIntegrity, driftRemedy, storeDrift } from "#work/store-journal";
 import { compareInitiatives, isPriority, PRIORITY_RANGE } from "#work/priority";
@@ -259,7 +260,8 @@ const edgesOf = (entries) => entries.flatMap(({ item }) => [...(item.depends_on 
  */
 export async function liveWorkView(project = ".", snapshot = null, { trees = null, archived = null } = {}) {
   const root = await resolveProject(project); const paths = harnessPaths(root); const queue = snapshot ?? await snapshotQueue(root);
-  detectCycles(queue.entries, new Map((archived ?? await archivedUnits(paths)).map((unit) => [unit.id, unit.status])));
+  const entries = withDependencies(queue.entries, await dependencyRefs(root, trees ? { trees: [...trees.values()].filter(Boolean) } : {}));
+  detectCycles(entries, new Map((archived ?? await archivedUnits(paths)).map((unit) => [unit.id, unit.status])));
   const planRows = new Map((await hierarchyRows(paths, queue.entries.map((x) => x.item), trees)).map((row) => [row.unit.work_item_id, row]));
   const streams = await streamTitles(root);
   const units = queue.entries.map((entry) => unitView(entry, hierarchyFor(entry, planRows, streams)));
@@ -275,7 +277,7 @@ export async function liveWorkView(project = ".", snapshot = null, { trees = nul
     add(hierarchyMaps.blocks, scoped(unit.block_id), unit.block_id, { title: unit.block_title, initiative_id: unit.initiative_id, phase_id: unit.phase_id }, "unit_ids", unit.id);
   }
   return { ...hierarchyMaps, units: Object.fromEntries(units.map((unit) => [unit.id, unit])),
-    orphans: units.filter((unit) => unit.orphan).map((unit) => unit.id), edges: edgesOf(queue.entries) };
+    orphans: units.filter((unit) => unit.orphan).map((unit) => unit.id), edges: edgesOf(entries) };
 }
 
 /** Lo archivado, para no abrir el historial entero en cada búsqueda: cada unit con su sitio, sus dependencias y las notas que cita (NT2, 1.4.0). */
@@ -448,7 +450,7 @@ export async function reconcileWorkTree({ project = ".", apply = false } = {}) {
     const tree = trees.get(id);
     if (tree) diagnostics.push(...initiativeTreeErrors(tree, new Map((byInitiative.get(id) ?? []).map((item) => [item.id, item]))));
   }
-  try { detectCycles(scan.entries.map((entry) => ({ id: entry.item.id, item: entry.item })), await archivedStatuses(paths)); }
+  try { detectCycles(withDependencies(scan.entries.map((entry) => ({ id: entry.item.id, item: entry.item })), await dependencyRefs(root, { trees: [...trees.values()].filter(Boolean), initiatives: [] })), await archivedStatuses(paths)); }
   catch (error) { diagnostics.push(`WORK-DEPENDENCY-INVALID: ${error.message}`); }
   if (diagnostics.length) return { ok: false, applied: false, diagnostics: diagnostics.sort(), actions: [] };
   const actions = [];

@@ -23,6 +23,7 @@ import { assertInitiativeTree, locateUnitInTree, normalizePlacement, readArchive
 import { prepareStream, saveStreams } from "#work/stream-registry";
 import { archivedStatuses, nodeNumber } from "#work/work-plan";
 import { dependencyResolver, detectCycles } from "#work/dependency-graph";
+import { dependencyRefs, withDependencies } from "#work/dependency-refs";
 import { isPartRef } from "#hub/part-state";
 import { assertNotesLinkable } from "#knowledge/notes";
 import { assertNoCrossInitiativeWait } from "#work/initiative-dependencies";
@@ -239,7 +240,7 @@ async function assertDependencies(root, { item, next, initiativeId }) {
   }
   if (!problems.length) {
     const entries = [...(await unitLocations(root)).values()].map((entry) => ({ id: entry.item.id, item: entry.item.id === next.id ? next : entry.item }));
-    try { detectCycles(entries, await archivedStatuses(harnessPaths(root))); }
+    try { detectCycles(withDependencies(entries, await dependencyRefs(root)), await archivedStatuses(harnessPaths(root))); }
     catch (error) {
       if (!String(error.message).startsWith("ciclo de dependencias")) throw error;
       problems.push(`${added.join(", ")}: cierra un ${error.message}`);

@@ -11,8 +11,13 @@ const VALIDATION_ID = describedPattern(/^[a-z0-9][a-z0-9._-]+$/,
 // an audit quietly never selects the validation.
 const CATEGORIES = Object.freeze([
   "developer", "auditor_analysis", "lint", "typecheck", "unit", "integration", "e2e",
-  "visual", "a11y", "build", "coverage", "security", "harness", "debugger", "orchestration", "other",
+  "visual", "a11y", "build", "coverage", "security", "harness", "debugger", "orchestration", "contrato", "other",
 ]);
+
+/** La de las pruebas que juntan los dos lados de una interfaz: la escribe Nilo al cerrarse los dos (CT2, 1.8.0). */
+export const CONTRACT_CATEGORY = "contrato";
+/** Su id sale de la initiative y la interfaz: registrarla otra vez es la misma. */
+export const contractValidationId = (initiative, id) => `${CONTRACT_CATEGORY}.${initiative}.${id}`.toLowerCase();
 
 /**
  * Entrypoint del CLI del Harness, invocado como binario o como script de node.
@@ -176,6 +181,26 @@ export async function addQualityValidation({ project = ".", id, category, scope,
     const validation = { id, category, scope, command, ...(provenBy ? { proven_by: provenBy } : {}) };
     const result = await writeValidations(root, config, [...validations, validation]);
     return { schema_version: "1.0.0", added: validation, ...result };
+  });
+}
+
+/**
+ * Deja la prueba de una interfaz como validación del proyecto (CT2, 1.8.0), con
+ * su origen. Repetirlo no la duplica y, si cambió el comando, actualiza la misma.
+ * Con `create: false` sólo la actualiza: la que el propietario retiró no vuelve.
+ */
+export async function saveContractValidation(project, { initiative, id, command, create = true }) {
+  const root = await resolveProject(project);
+  const paths = harnessPaths(root);
+  return withLock(paths.locks, "control", async () => {
+    const config = await readJson(paths.config);
+    const validations = readValidations(config);
+    const validation = { id: contractValidationId(initiative, id), category: CONTRACT_CATEGORY, scope: ".", command, interface: `${initiative}/${id}` };
+    const known = validations.find((entry) => entry.id === validation.id);
+    if (!known && !create) return null;
+    if (known?.command === command && known.interface === validation.interface) return known;
+    await writeValidations(root, config, [...validations.filter((entry) => entry !== known), validation]);
+    return validation;
   });
 }
 

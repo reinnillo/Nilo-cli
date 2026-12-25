@@ -2,6 +2,7 @@ import { getWorkItem } from "#work/work-items";
 import { awaitingDiagnosis, awaitingInstall, commitsApart, readBlockRecord } from "#work/block-record";
 import { dependencyDrift } from "#execution/dependency-drift";
 import { parseBlockRef, readBlock } from "#work/blocks";
+import { dependencyRefs } from "#work/dependency-refs";
 import { changedInterfaces, interfacesOfUnit } from "#work/interface-state";
 import { liveBlockRuns } from "#work/block-runs";
 import { codeRunDeliveries, readUnitCodeRun } from "#work/candidate";
@@ -91,14 +92,14 @@ function sharedGroup(shared, id) {
  * interfaz que cambió después (CT1, 1.8.0) no tiene nada que juzgar: vuelve a
  * desarrollo por la aceptación, sin gastar un auditor.
  */
-async function judgements(root, members) {
+async function judgements(root, members, refs) {
   const shared = await sharedWrites(root, members);
   const byId = new Map(members.map((member) => [member.item.id, member]));
   const closer = new Map(members.map(({ item, outdated }) => [item.id,
     !outdated?.length && [...sharedGroup(shared, item.id)].some((id) => auditedByAgent(byId.get(id).item)) ? "auditor" : "acceptance"]));
   // Las hermanas abiertas sin las que no se juzga: de las que depende y con las que comparte ficheros.
   const needs = new Map(members.map(({ item }) => [item.id,
-    [...new Set([...(item.depends_on ?? []).filter((ref) => byId.has(ref)), ...shared.get(item.id)])]]));
+    [...new Set([...refs(item).filter((ref) => byId.has(ref)), ...shared.get(item.id)])]]));
   const ready = new Set(members.filter((member) => member.phase === "awaiting").map(({ item }) => item.id));
   const waits = settle(ready, (id) => needs.get(id).filter((ref) => !ready.has(ref) || closer.get(ref) !== closer.get(id)));
   return { closer, needs, ready, waits };
@@ -163,7 +164,7 @@ export async function blockAuditState(root, ref) {
   }
   const of = (phase) => members.filter((entry) => entry.phase === phase).map((entry) => entry.item.id);
   const awaiting = of("awaiting");
-  const { closer, needs, ready: free, waits } = await judgements(root, members);
+  const { closer, needs, ready: free, waits } = await judgements(root, members, await dependencyRefs(root, { initiatives: [parseBlockRef(ref).initiative_id] }));
   const record = await readBlockRecord(root, block.ref);
   // Una suite que falló con el bloque junto espera al debugger antes de otro juicio en ese bloque (H2, 9.0.0).
   const blocked = awaiting.length ? awaitingDiagnosis(record) : null;

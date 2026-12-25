@@ -15,6 +15,9 @@ import { interfaceErrors, interfaceHash } from "#work/interface-shape";
 import { declareInterface, removeInterface } from "#work/interfaces";
 import { nextAction } from "#work/next";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
+import { showWorkItem } from "#work/work-show";
+import { projectChecks } from "#knowledge/inspection";
+import { listQualityValidations, removeQualityValidation } from "#quality/quality-validations";
 import { archiveDoneWork, readWorkPlan, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { readArchivedTree, readInitiativeTree } from "#work/unit-placement";
 import { removeWorkUnit } from "#work/work-remove";
@@ -30,7 +33,7 @@ const REQUEST = [field("card_id"), field("cut_date", { type: "date", description
 const RESPONSE = [field("status")];
 
 /** Dos units de código del mismo bloque, una que ofrece y otra que usa, en un repo con un commit. */
-async function fixture(t, { risk = "medium" } = {}) {
+async function fixture(t, { risk = "medium", phases = false } = {}) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-interfaces-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, "project");
@@ -46,8 +49,8 @@ async function fixture(t, { risk = "medium" } = {}) {
       implementation_guidance: { required: [], forbidden: [], references: [] }, acceptance: { checks: [`Responde ${side}`], test_command: "node --version" } };
     const item = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, goal: `Construir el servicio ${side} de forma verificable`, kind: "code", risk,
       readSet: codeUnit.scope.read_paths, writeSet: codeUnit.scope.write_paths, acceptance: codeUnit.acceptance.checks, tests: ["node --version"], codeUnit,
-      assignedRole: "developer", ...(index ? { phase: "P-000", block: "B-000" }
-        : { phaseTitle: "Desarrollo", phaseKind: "desarrollo", blockTitle: "Servicios", blockScope: ["src/**"] }) });
+      assignedRole: "developer", ...(index && !phases ? { phase: "P-000", block: "B-000" }
+        : { phaseTitle: index ? "Desarrollo del uso" : "Desarrollo", phaseKind: "desarrollo", blockTitle: index ? "Uso" : "Servicios", blockScope: ["src/**"] }) });
     units.push(item.id);
   }
   git(root, ["init"]); git(root, ["config", "user.email", "h@e.invalid"]); git(root, ["config", "user.name", "H"]);
@@ -59,13 +62,13 @@ async function fixture(t, { risk = "medium" } = {}) {
   return { root, provides, consumer, sessionId, spec, declare, tree: async () => (await readInitiativeTree(root, INITIATIVE)).tree };
 }
 
-async function deliver(root, unit, side, { extra = {}, content = 1 } = {}) {
+async function deliver(root, unit, side, { extra = {}, content = 1, text = `export const endpoint = ${content};\n` } = {}) {
   if (!(await readCodeRun(root, unit).catch(() => null))) await startCodeRun({ project: root, workItemId: unit });
   const owner = `dev-${side}`;
   const claim = await claimWorkItem({ project: root, id: unit, owner, role: "developer", ttlSeconds: 900 });
   const session = await startAgentSession({ project: root, provider: "claude", workItemId: unit });
   const delegation = await createDelegation({ project: root, sessionId: session.session_id, id: unit, role: "developer", agentId: owner, objective: "Construir su lado" });
-  await writeFile(join(root, "src", side, "endpoint.mjs"), `export const endpoint = ${content};\n`, "utf8");
+  await writeFile(join(root, "src", side, "endpoint.mjs"), text, "utf8");
   const send = (more = extra) => recordDeveloperRound({ project: root, id: unit, agentId: owner, claimId: claim.claim_id, delegationId: delegation.delegation_id,
     response: { summary: `Construido el lado ${side}`, files_changed: [`src/${side}/endpoint.mjs`], assumptions: [],
       direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }], ...more } });
@@ -193,4 +196,99 @@ test("CT1: archivar un lado y reescribir el árbol la conservan; con un lado cer
   assert.equal((await removeInterface({ project: root, initiative: INITIATIVE, id: "corte-tarjeta", sessionId })).status, "removed");
   assert.deepEqual((await data.tree()).interfaces, []);
   await assert.rejects(removeInterface({ project: root, initiative: INITIATIVE, id: "corte-tarjeta", sessionId }), /INTERFACE-UNKNOWN/);
+});
+
+// CT2: el caso de T4 en miniatura. Quien ofrece rechaza campos de más; quien usa envía uno que nadie le pidió.
+const CHECK = "node contract.mjs";
+const CONTRACT = `import { accept } from "./src/core/endpoint.mjs";
+import { payload } from "./src/cards/endpoint.mjs";
+const extra = Object.keys(payload).filter((key) => !accept.includes(key));
+if (extra.length) { console.error("422: campos de más " + extra.join(", ")); process.exit(1); }
+`;
+const SIDE = { core: 'export const accept = ["card_id", "cut_date"];\n', extra: 'export const payload = { card_id: "1", cut_date: "2026-12-06", source: "cards" };\n',
+  good: 'export const payload = { card_id: "1", cut_date: "2026-12-06" };\n' };
+
+async function withContract(t, options) {
+  const data = await fixture(t, options);
+  await writeFile(join(data.root, "contract.mjs"), CONTRACT, "utf8");
+  git(data.root, ["add", "contract.mjs"]); git(data.root, ["commit", "-m", "prueba de contrato"]);
+  const accept = (block = `${INITIATIVE}/B-000`) => acceptBlock({ project: data.root, block, sessionId: data.sessionId });
+  const contracts = async () => (await listQualityValidations(data.root)).validations.filter((entry) => entry.category === "contrato");
+  return { ...data, accept, contracts };
+}
+
+test("CT2: cada lado pasa por su cuenta, y la prueba de contrato reprueba a quien envía de más; sin ella, los dos se cerraban", async (t) => {
+  for (const check of [undefined, CHECK]) {
+    const data = await withContract(t);
+    const { root, provides, consumer, spec } = data;
+    await data.declare({ ...spec, ...(check ? { check } : {}) });
+    // Otra unit sigue abierta: la initiative no se archiva al cerrarse los dos lados.
+    await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, goal: "Escribir la guía del corte", kind: "general", assignedRole: "orchestrator",
+      risk: "low", readSet: ["docs/**"], writeSet: ["docs/corte.md"], acceptance: ["Queda escrita"], tests: ["node --version"],
+      phaseTitle: "Planeación", phaseKind: "planeacion", blockTitle: "Guía", blockScope: ["docs/**"] });
+    await (await deliver(root, provides, "core", { text: SIDE.core })).send();
+    await (await deliver(root, consumer, "cards", { text: SIDE.extra })).send();
+    const result = await data.accept();
+    if (!check) { assert.equal(result.verdict, "PASS"); assert.deepEqual(await data.contracts(), []); continue; }
+    assert.deepEqual([result.verdict, result.culprits], ["FAIL", [consumer]]);
+    assert.equal((await getWorkItem(root, provides)).item.status, "DONE");
+    assert.match(result.findings.map((entry) => JSON.stringify(entry)).join(" "), /422: campos de más source/, "la salida es la evidencia");
+    assert.deepEqual(await data.contracts(), [], "con un lado abierto no queda nada en el proyecto");
+    await (await deliver(root, consumer, "cards", { text: SIDE.good })).send();
+    const fixed = await data.accept();
+    assert.equal(fixed.verdict, "PASS");
+    const id = `contrato.${INITIATIVE}.corte-tarjeta`;
+    assert.deepEqual(fixed.contracts, [id]);
+    assert.deepEqual(await data.contracts(), [{ id, category: "contrato", scope: ".", command: CHECK, interface: `${INITIATIVE}/corte-tarjeta` }]);
+    assert.ok((await projectChecks(root)).some((entry) => entry.id === `validacion:${id}` && entry.command === CHECK), "inspect también la corre");
+    await verifyWorkTree({ project: root });
+
+    // Ya es del proyecto: cambiar la prueba cambia la misma, y retirarla sólo la retira el propietario.
+    await assert.rejects(data.declare({ ...spec, response: [], check: CHECK }, "La respuesta va vacía"), /INTERFACE-SIDE-CLOSED/);
+    const moved = await data.declare({ ...spec, check: `${CHECK} --todo` });
+    assert.equal(moved.validation, id);
+    assert.deepEqual((await data.contracts()).map((entry) => entry.command), [`${CHECK} --todo`]);
+    await removeQualityValidation({ project: root, id, apply: true });
+    await data.declare({ ...spec, check: CHECK });
+    assert.deepEqual(await data.contracts(), [], "la que se retiró no vuelve por cambiar la interfaz");
+  }
+});
+
+test("CT2: quien usa la interfaz espera a quien la ofrece sin copiarlo en depends_on, y ni un ciclo ni una fase anterior se declaran", async (t) => {
+  const data = await withContract(t, { phases: true });
+  const { root, provides, consumer, spec } = data;
+  await data.declare({ ...spec });
+  assert.deepEqual((await showWorkItem({ project: root, id: consumer })).dependencies, [], "sin prueba no espera");
+  await assert.rejects(data.declare({ ...spec, provides: consumer, consumes: [provides], check: CHECK }, "Al revés de como estaba"), /WORK-TREE-INTERFACE.*fase anterior/);
+  const planner = { sessionId: data.sessionId };
+  await updateWorkItem(root, provides, { depends_on: [consumer] }, planner);
+  await assert.rejects(data.declare({ ...spec, check: CHECK }), /INTERFACE-CYCLE: .*ciclo de dependencias/);
+  await updateWorkItem(root, provides, { depends_on: [] }, planner);
+  await assert.rejects(data.declare({ ...spec, check: "npm test && rm -rf ." }), /sin shell/);
+  await assert.rejects(data.declare({ ...spec, check: "nilo validate" }), /INTERFACE-INVALID/);
+  await data.declare({ ...spec, check: CHECK });
+  assert.deepEqual((await getWorkItem(root, consumer)).item.depends_on ?? [], []);
+  assert.deepEqual((await showWorkItem({ project: root, id: consumer })).dependencies.map((entry) => [entry.id, entry.through]), [[provides, "interface"]]);
+  assert.deepEqual((await showWorkItem({ project: root, id: provides })).dependents.map((entry) => entry.id), [consumer]);
+  await assert.rejects(claimWorkItem({ project: root, id: consumer, owner: "dev-x", role: "developer", ttlSeconds: 900 }), new RegExp(`depende de ${provides}`));
+  await removeInterface({ project: root, initiative: INITIATIVE, id: spec.id, sessionId: data.sessionId });
+  assert.deepEqual((await showWorkItem({ project: root, id: consumer })).dependencies, []);
+  assert.deepEqual(await data.contracts(), []);
+});
+
+test("CT2: si lo del otro lado no está en esta máquina, la prueba no se da por buena ni le gasta una ronda", async (t) => {
+  const data = await withContract(t);
+  const { root, provides, consumer, spec } = data;
+  await data.declare({ ...spec, check: CHECK });
+  await (await deliver(root, provides, "core", { text: SIDE.core })).send();
+  assert.equal((await data.accept()).verdict, "PASS");
+  await rm(join(root, "src", "core"), { recursive: true });
+  git(root, ["add", "-A"]); git(root, ["commit", "-m", "sin el otro lado"]);
+  await (await deliver(root, consumer, "cards", { text: SIDE.good })).send();
+  const result = await data.accept();
+  assert.notEqual(result.verdict, "PASS");
+  const run = await readCodeRun(root, consumer);
+  assert.equal(run.rounds[0].audit.failures[0].cause, "interface-side-missing");
+  assert.equal(run.rounds[0].audit.classification.class, "INFRASTRUCTURE");
+  assert.deepEqual(await data.contracts(), []);
 });

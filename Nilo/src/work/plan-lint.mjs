@@ -1,6 +1,7 @@
 import { buildWorkspaceGraph } from "#execution/workspace-graph";
 import { commandNames } from "#execution/operation-cwd";
 import { isWholeProjectPattern, patternsIntersect } from "#execution/code-unit";
+import { dependencyRefs } from "#work/dependency-refs";
 import { isOpenStatus } from "#work/unit-states";
 import { unitLocations } from "#work/unit-storage";
 import { resolveProject } from "#core/paths";
@@ -80,13 +81,13 @@ function writePackage(graph, item) {
 }
 
 /** ¿Ordena el plan las dos units? Una depende de la otra, directa o transitivamente. */
-function ordering(items) {
+function ordering(items, refs) {
   const byId = new Map(items.map((item) => [item.id, item]));
   const reach = new Map();
   const reachable = (id, seen = new Set()) => {
     if (reach.has(id)) return reach.get(id);
     const found = new Set();
-    for (const ref of byId.get(id)?.depends_on ?? []) {
+    for (const ref of byId.has(id) ? refs(byId.get(id)) : []) {
       if (seen.has(ref)) continue;
       found.add(ref);
       for (const next of reachable(ref, new Set([...seen, id]))) found.add(next);
@@ -104,7 +105,7 @@ function ordering(items) {
  */
 export async function planSignals(root, { units, items, graph = null }) {
   const open = items.filter((item) => isOpenStatus(item.status));
-  const ordered = ordering(open);
+  const ordered = ordering(open, await dependencyRefs(root));
   const workspace = graph ?? await buildWorkspaceGraph(root);
   const signals = [];
   const strict = (item) => PLAN_LINT_STRICT_RISKS.includes(item.risk);

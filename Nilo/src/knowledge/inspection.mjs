@@ -55,6 +55,7 @@ const EXAMPLE_FILE = /\.(?:example|sample|template|dist)$/i;
 const KINDS = Object.freeze({
   build: { title: "La compilación del proyecto falla", impact: "lo que se entregue no se puede construir", severity: "alta", dimension: "pruebas" },
   pruebas: { title: "Las pruebas del proyecto fallan", impact: "un cambio puede romper algo sin que nadie lo vea", severity: "media", dimension: "pruebas" },
+  contrato: { title: "Dos partes del proyecto ya no se entienden", impact: "lo que una envía no es lo que la otra acepta", severity: "alta", dimension: "pruebas" },
   calidad: { title: "Una revisión automática del código falla", impact: "el código no cumple las reglas que el proyecto se puso", severity: "baja", dimension: "practicas" },
   dependencias: { title: "Hay dependencias con fallos de seguridad conocidos", impact: "una librería del proyecto tiene un fallo publicado",
     severity: "alta", dimension: "seguridad", category: "seguridad" },
@@ -63,7 +64,7 @@ const KINDS = Object.freeze({
     severity: "critica", dimension: "seguridad", category: "seguridad" },
   salud: { title: "Un servicio de esta máquina no responde bien", impact: "lo que depende de ese servicio puede estar caído", severity: "alta", dimension: "operacion" },
 });
-const KIND_OF_CATEGORY = Object.freeze({ build: "build", unit: "pruebas", integration: "pruebas", e2e: "pruebas", coverage: "pruebas",
+const KIND_OF_CATEGORY = Object.freeze({ build: "build", unit: "pruebas", integration: "pruebas", contrato: "contrato", e2e: "pruebas", coverage: "pruebas",
   lint: "calidad", typecheck: "calidad", a11y: "calidad", visual: "calidad", security: "dependencias" });
 
 // El stack del proyecto lo publica la ficha del proyecto en el hub (H2, 22.0.0); su dueño es `#core/project-stack`.

@@ -51,7 +51,7 @@ export const DECLARABLE_FAILURE_CLASSES = Object.freeze([
 
 /** Qué falló. Un comando es lo que comprobaba, o `command` si no se reconoce. */
 export const FAILURE_CAUSES = Object.freeze(["scope", "criterion", "finding", "test", "typecheck", "lint", "build", "command", "command-unavailable", "command-timeout",
-  "architecture", "refactor-base", "visual-evidence", "commit-rejected", "commit-empty", "interface-changed"]);
+  "architecture", "refactor-base", "visual-evidence", "commit-rejected", "commit-empty", "interface-changed", "interface-check", "interface-side-missing"]);
 
 /** Las causas de una auditoría: las de sus fallos y las de sus comandos en rojo, salvo repeticiones, la base y un rojo que ya estaba. */
 function failureCauses(failures, commands, comparison) {

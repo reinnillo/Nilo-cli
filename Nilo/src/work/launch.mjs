@@ -3,6 +3,7 @@ import { readUnitCodeRun } from "#work/candidate";
 import { liveReservations, reservationOverlaps, retainingReservation } from "#work/reservations";
 import { isOpenStatus } from "#work/unit-states";
 import { dependencyResolver } from "#work/dependency-graph";
+import { dependencyRefs } from "#work/dependency-refs";
 import { blockSiblings } from "#work/blocks";
 import { sharesAcceptance } from "#work/plan-lint";
 import { externalCause, waitCause } from "#work/wait-cause";
@@ -51,6 +52,7 @@ export async function launchBatch(root, { initiative, items, order, initiativeOf
   if (!phase) return null;
 
   const dependency = dependencyResolver(root, { units: items });
+  const refs = await dependencyRefs(root, { initiatives: [initiative] });
   const claimed = new Set(claims.filter((claim) => !claim.expired).map((claim) => claim.work_item_id));
   // Las reservas vivas, si quien llama ya las leyó (la decisión de `next`).
   const reservations = known ?? await liveReservations(root);
@@ -65,7 +67,7 @@ export async function launchBatch(root, { initiative, items, order, initiativeOf
     // Una unit de código con su run en otro estado va por su propio camino (debugger, decisión, enmienda).
     if (run && run.state !== "DEVELOPING") continue;
     const open = [];
-    for (const ref of item.depends_on ?? []) if (!(await dependency(ref, item)).satisfied) open.push(ref);
+    for (const ref of refs(item)) if (!(await dependency(ref, item)).satisfied) open.push(ref);
     if (open.length) { waiting.push({ unit: item.id, reason: "depends_on", on: open, cause: waitCause("dependency-open", { on: open }) }); continue; }
     if (outside.has(item.id)) { waiting.push({ unit: item.id, reason: "write-outside-project", detail: outside.get(item.id), cause: waitCause("outside-writes") }); continue; }
     if (holds.has(item.id)) { waiting.push({ unit: item.id, reason: "human-gate", questions: holds.get(item.id),

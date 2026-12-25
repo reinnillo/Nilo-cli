@@ -22,6 +22,7 @@ import { expiredClaimNotice, readClaimState } from "#work/claim-liveness";
 import { readHistory } from "#work/history-store";
 import { blockDecided, isOpenStatus } from "#work/unit-states";
 import { dependencyResolver } from "#work/dependency-graph";
+import { dependencyRefs } from "#work/dependency-refs";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { readCodeRun } from "#execution/code-run-store";
 import { CONTRACT_AMEND_EVENT, ESCALATE_PLANNER_EVENT } from "#execution/run-events";
@@ -982,7 +983,7 @@ async function blockersFor(root, { repositories }) {
  * hasta que el propietario responda. Esperar no retiene claims ni para el resto.
  * `asked` dice desde cuándo espera cada pregunta.
  */
-async function humanGateHolds(root, items, initiativeOf, base = new Map()) {
+async function humanGateHolds(root, items, initiativeOf, refs, base = new Map()) {
   const gates = new Map();
   for (const initiative of new Set(items.map((item) => initiativeOf.get(item.id)).filter(Boolean))) {
     gates.set(initiative, await readHumanGate(root, initiative));
@@ -997,7 +998,7 @@ async function humanGateHolds(root, items, initiativeOf, base = new Map()) {
     changed = false;
     for (const item of items) {
       if (holds.has(item.id)) continue;
-      const blocking = (item.depends_on ?? []).flatMap((dependency) => holds.get(dependency) ?? []);
+      const blocking = refs(item).flatMap((dependency) => holds.get(dependency) ?? []);
       if (blocking.length) { holds.set(item.id, [...new Set(blocking)]); changed = true; }
     }
   }
@@ -1409,6 +1410,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     && (observer || !heldElsewhere[initiativeOf.get(item.id)]) && !paused.has(initiativeOf.get(item.id))).sort((left, right) => (rank(left) - rank(right)) || left.id.localeCompare(right.id));
   const restructure = await restructurePending(root);
   const dependency = dependencyResolver(root, { units: items });
+  const refs = await dependencyRefs(root, { initiatives: [...new Set(open.map((item) => initiativeOf.get(item.id)))] });
   // No adelantar una unit cuyo prerequisito sigue bloqueado: `claim` la va a
   // rechazar igual, pero `next` debe ahorrar esa ronda y ofrecer trabajo viable.
   const blockedDependencies = new Map();
@@ -1418,7 +1420,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   const openDependencies = new Map();
   for (const item of open) {
     const blocked = [], parts = [], unfinished = [];
-    for (const ref of item.depends_on ?? []) {
+    for (const ref of refs(item)) {
       const verdict = await dependency(ref, item);
       if (verdict.kind === "part") { if (!verdict.satisfied) parts.push(verdict); } else if (verdict.blocking) blocked.push(ref);
       else if (!verdict.satisfied) unfinished.push(ref);
@@ -1469,7 +1471,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   }
   checkpoint("insumos");
   const consentHolds = new Map([...external].filter(([, need]) => need.state === "consent").map(([id, need]) => [id, need.questions]));
-  const { holds, asked } = await humanGateHolds(root, startable, initiativeOf, consentHolds);
+  const { holds, asked } = await humanGateHolds(root, startable, initiativeOf, refs, consentHolds);
   // La auditoría del plan (AU1, 1.5.0): una initiative grande o de riesgo alto sin PASS no lanza lo que no empezó.
   const planGate = await planAuditGate(root, open, initiativeOf);
   const planHeld = new Set(startable.filter((item) => planGate.has(initiativeOf.get(item.id)) && item.status === "READY"

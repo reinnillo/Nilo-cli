@@ -769,13 +769,15 @@ function interfaceLines(interfaces) {
     "si algo no cuadra, dilo antes de entregar.",
     ...interfaces.flatMap((entry) => [`- ${entry.mark}: ${entry.side === "provides" ? `la ofreces tú y la usa ${entry.with.join(", ")}` : `la usas tú y la ofrece ${entry.with.join(", ")}`}`,
       ...["request", "response"].flatMap((direction) => [`  - ${direction === "request" ? "Petición" : "Respuesta"}: ${entry[direction].length ? "" : "(sin campos)"}`.trimEnd(),
-        ...entry[direction].map((line) => `    - ${line}`)])])];
+        ...entry[direction].map((line) => `    - ${line}`)]),
+      ...(entry.check ? [`  - Con los dos lados hechos, Nilo corre ${entry.check} contra el código real de ambos: si falla, la entrega vuelve`] : [])])];
 }
 
 /** Las interfaces de una unit para un brief: su marca, su lado, con quién y los campos. */
 export async function interfaceBrief(root, unitId) {
   return (await unitInterfacesNow(root, unitId)).map(({ entry, side, ...stamp }) => ({ mark: interfaceMark(stamp), side,
-    with: side === "provides" ? entry.consumes : [entry.provides], request: fieldLines(entry.request), response: fieldLines(entry.response) }));
+    with: side === "provides" ? entry.consumes : [entry.provides], request: fieldLines(entry.request), response: fieldLines(entry.response),
+    ...(entry.check ? { check: entry.check } : {}) }));
 }
 
 function renderPrompt(document, context) {
@@ -1579,6 +1581,15 @@ export function withArchitectureFailures(document, judgement, results, failures)
 }
 
 /**
+ * La prueba que junta los dos lados de una interfaz (CT2, 1.8.0) no pasó, o no se
+ * pudo correr porque el otro lado no está en esta máquina (`unjudgeable`): lo
+ * primero reprueba la entrega y lo segundo la deja sin juzgar, sin gastar ronda.
+ */
+export function withInterfaceCheck(document, judgement, results, failure, { unjudgeable = false } = {}) {
+  return withFailedCommands(document, judgement, results, [failure], { unjudgeable });
+}
+
+/**
  * Un PASS cuyo commit rechaza un hook de git (U2, 9.0.0): es un FAIL de la unit,
  * con la salida del hook como lo observado. Un commit sin nada que guardar no llega
  * aquí desde 1.8.0 (NV1); `commit-empty` queda para leer lo ya registrado.
@@ -1596,12 +1607,12 @@ export function withCommitRejection(document, judgement, result) {
  * y la clase y la recuperación se recalculan con las mismas reglas de
  * `judgeDelivery`.
  */
-function withFailedCommands(document, judgement, failed, added) {
+function withFailedCommands(document, judgement, failed, added, { unjudgeable = false } = {}) {
   if (!failed.length && !added.length) return judgement;
   const failures = [...judgement.failures, ...added];
   const commands = [...judgement.commands, ...failed];
   const drift = failedCommandDrift(commands);
-  const blocked = drift.length > 0 || judgement.acceptanceComparison?.status === "INESTABLE" || isInfrastructureOrBindingFailure(failures, commands);
+  const blocked = unjudgeable || drift.length > 0 || judgement.acceptanceComparison?.status === "INESTABLE" || isInfrastructureOrBindingFailure(failures, commands);
   const result = blocked ? "BLOCKED" : "FAIL";
   const classification = classifyAudit({ result, blocked, failures, commands, verification: judgement.verification,
     pendingScopeFailure: false, declared: null,

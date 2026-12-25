@@ -8,6 +8,7 @@ import { getWorkItem, outsideWriteRetention, unitWriteOutsideProblem, updateWork
 import { CLAIM_STARTS, blockDecided, claimRule, isClosed } from "#work/unit-states";
 import { readHistoryAt } from "#work/history-store";
 import { dependencyResolver } from "#work/dependency-graph";
+import { dependencyRefs } from "#work/dependency-refs";
 import { unitFile, unitKey } from "#work/unit-ref";
 import { auditorIndependence, runAwaitsAudit } from "#work/candidate";
 import { activeTestAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
@@ -285,7 +286,7 @@ async function admitClaim(root, paths, active, { id, owner, role, activeTest = n
     throw new Error(`${id} requiere rol ${item.assigned_role}; recibió ${role}${await openCycleStep(paths, item, active) ?? ""}`);
   }
   const dependency = dependencyResolver(root);
-  for (const ref of item.depends_on ?? []) {
+  for (const ref of (await dependencyRefs(root))(item)) {
     const { kind, status, satisfied } = await dependency(ref, item);
     if (status === null) throw new Error(kind === "request" ? `Petición inexistente: ${ref}` : `Work-item inexistente: ${ref}`);
     if (!satisfied) throw new Error(`${id} depende de ${ref} en estado ${status}`);

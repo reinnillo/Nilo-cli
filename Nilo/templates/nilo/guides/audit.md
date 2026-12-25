@@ -69,6 +69,10 @@ cierre aparte.
   Una violación nueva reprueba (`ARCHITECTURE-CHECK-FAILED`) sea cual sea el riesgo, igual sin auditor; lo que ya
   estaba en su registro de lo existente no. El veredicto no lo relaja ni lo discute: es la regla que eligió el
   propietario (guía `architecture`).
+- Si con lo que juzgas se completan los lados de una interfaz con `check`, Nilo lo corre con el código real de los dos
+  (`interface_checks`), sea cual sea el riesgo: si falla, reprueba quien la usa; si el otro lado no está en esta máquina,
+  la entrega queda sin juzgar, nunca en PASS. Al cerrarse todos queda como validación `contrato` del proyecto, que
+  corre en cada comprobación conjunta y en `nilo inspect`. Que un lado pase contra una simulación del otro no lo prueba.
 - Una prueba que necesita un servicio (p. ej. PostgreSQL) lo levanta en su propio comando.
 - Un finding `DIRECT-CANDIDATE` abierto reprueba su unit hasta que lo verificas corregido en la auditoría del
   bloque: un check más en PATH, `{"unit": "INITIATIVE/U-000", "finding": "ID", "status": "PASS", "observed": "...",

@@ -4,6 +4,7 @@ import { findCodeRun } from "#execution/code-run";
 import { liveReservation, liveUnitClaims } from "#work/reservations";
 import { locateUnitInTree, readArchivedTree, readInitiativeTree } from "#work/unit-placement";
 import { dependencyResolver } from "#work/dependency-graph";
+import { dependencyRefs } from "#work/dependency-refs";
 import { archivedUnitLocations, unitLocation, unitLocations } from "#work/unit-storage";
 import { getWorkItem } from "#work/work-items";
 
@@ -43,18 +44,19 @@ export async function showWorkItem({ project = ".", id } = {}) {
 async function dependencies(root, item) {
   const found = [];
   const dependency = dependencyResolver(root);
-  for (const ref of item.depends_on ?? []) {
+  for (const ref of (await dependencyRefs(root))(item)) {
     const { status, satisfied } = await dependency(ref, item);
     const location = await unitLocation(root, ref, { archived: true });
-    found.push({ id: ref, status, satisfied, archived: location?.archived === true });
+    found.push({ id: ref, status, satisfied, archived: location?.archived === true, ...((item.depends_on ?? []).includes(ref) ? {} : { through: "interface" }) });
   }
   return found;
 }
 
-/** Las units, vivas o archivadas, que declaran `id` en su `depends_on`. */
+/** Las units, vivas o archivadas, que esperan a `id`: por su `depends_on` o porque usan una interfaz suya con prueba. */
 async function dependents(root, id) {
+  const refs = await dependencyRefs(root);
   const all = [...(await unitLocations(root)).values(), ...(await archivedUnitLocations(root)).values()];
-  return all.filter((entry) => (entry.item.depends_on ?? []).includes(id))
+  return all.filter((entry) => refs(entry.item).includes(id))
     .map((entry) => ({ id: entry.item.id, initiative_id: entry.initiative_id, status: entry.item.status, archived: entry.archived === true }))
     .sort((left, right) => left.id.localeCompare(right.id));
 }

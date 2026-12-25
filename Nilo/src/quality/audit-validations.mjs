@@ -1,5 +1,6 @@
 import { affectedBy, buildWorkspaceGraph, scopeAffected } from "#execution/workspace-graph";
 import { resolveOperationCwd } from "#execution/operation-cwd";
+import { CONTRACT_CATEGORY } from "#quality/quality-validations";
 
 /**
  * Qué corre en una auditoría además de la aceptación de cada unit (H2, 9.0.0):
@@ -11,6 +12,8 @@ import { resolveOperationCwd } from "#execution/operation-cwd";
  * - `l5` añade el hack, que no es una categoría sino un rol.
  * - la que se probó contra fallos reales (`proven_by`, RF2 1.6.1), en cualquier
  *   riesgo: existe porque ese defecto ya se repitió y sólo lo veía un auditor.
+ * - la que junta los dos lados de una interfaz ya cerrada (`contrato`, CT2 1.8.0),
+ *   en cualquier riesgo: cada lado, por su cuenta, pasa contra su propia idea del otro.
  *
  * Una categoría exigida sin validación registrada no detiene nada: es un
  * seguimiento del bloque que encauza la sesión del orchestrator. Nilo no inventa comandos.
@@ -45,8 +48,8 @@ export async function auditValidationPlan(root, config, items, { paths = null } 
     for (const category of auditCategories(item.risk)) required.set(category, [...(required.get(category) ?? []), item.id]);
   }
   const registered = config?.quality?.validations ?? [];
-  const proven = registered.filter((entry) => entry.proven_by?.length);
-  const graph = registered.length && (required.size || proven.length) ? await buildWorkspaceGraph(root) : null;
+  const always = registered.filter((entry) => entry.proven_by?.length || entry.category === CONTRACT_CATEGORY);
+  const graph = registered.length && (required.size || always.length) ? await buildWorkspaceGraph(root) : null;
   const affected = affectedBy(graph, paths);
   const validations = [];
   const skipped = [];
@@ -64,7 +67,7 @@ export async function auditValidationPlan(root, config, items, { paths = null } 
     if (!own.length) { missing.push({ category, units }); continue; }
     for (const entry of own) await consider(entry, units);
   }
-  for (const entry of proven) await consider(entry, items.map((item) => item.id).sort());
+  for (const entry of always) await consider(entry, items.map((item) => item.id).sort());
   return { categories: [...required.keys()].sort(), validations, skipped, missing };
 }
 

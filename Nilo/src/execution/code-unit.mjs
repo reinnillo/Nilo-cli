@@ -26,7 +26,8 @@ export const CODE_UNIT_SCHEMA_VERSION = "1.0.0";
  * poder correr sin proyecto ni IO. Aquí se rechaza la sintaxis de shell por
  * patrón; la tokenización real la sigue haciendo el ejecutor.
  */
-const SHELL_SYNTAX = /[|&;<>$`\n\r\0]/;
+/** Lo que sólo entiende un shell: los comandos del proyecto corren sin él. */
+export const SHELL_SYNTAX = /[|&;<>$`\n\r\0]/;
 
 /**
  * Un write-set que abarca el repositorio entero no acota nada: no es alcance.

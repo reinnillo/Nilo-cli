@@ -19,6 +19,7 @@ import { allLiveSubagents } from "#runtime/live-subagents";
 import { EXTERNAL_PROVIDERS } from "#agents/external-catalog";
 import { accountKey } from "#agents/external-providers";
 import { externalRunSummary, listExternalRuns, undelivered } from "#agents/external-runs";
+import { dependencyRefs } from "#work/dependency-refs";
 import { readBlockRecord, recordedBlocks } from "#work/block-record";
 import { PROJECT_GATE, answerCommand, humanGatePath, listHumanGates, readHumanGate } from "#work/human-gate";
 import { nextAction } from "#work/next";
@@ -60,11 +61,11 @@ const shown = (root, path) => (path ? path.slice(root.length + 1).replaceAll("\\
  * El nodo de una unit: su estado real (el del fichero, no el del árbol), su
  * objetivo, su fichero y, si tiene run abierto, su estado, su ronda y sus transiciones.
  */
-async function unitNode(root, node, item, path) {
+async function unitNode(root, node, item, path, refs) {
   const status = item?.status ?? node.status;
   const run = item?.kind === "code" && isOpenStatus(status) ? await findCodeRun(root, item.id) : null;
   return { ref: node.work_item_id, id: node.id ?? null, title: node.title ?? item?.goal ?? node.work_item_id, goal: item?.goal ?? null, status,
-    kind: item?.kind ?? null, risk: item?.risk ?? null, role: item?.assigned_role ?? null, depends_on: item?.depends_on ?? [], source: shown(root, path),
+    kind: item?.kind ?? null, risk: item?.risk ?? null, role: item?.assigned_role ?? null, depends_on: item ? refs(item) : [], source: shown(root, path),
     // Las transiciones guardadas del run (S4, 22.4.0): el ciclo de código en 3D las recorre en su orden.
     code_run: run ? { state: run.state, round: run.round, max_rounds: run.max_rounds,
       transitions: (run.transitions ?? []).map((entry) => ({ from: entry.from ?? null, to: entry.to, event: entry.event ?? null, at: entry.at ?? null })) } : null };
@@ -84,6 +85,7 @@ async function work(root, { trees, items, paths }, audits) {
   const [contracts, graph] = await Promise.all([listArchitectureContracts(root), buildWorkspaceGraph(root)]);
   const apps = ecosystemApps(root);
   const checks = audits.flatMap((record) => record.entries.flatMap((entry) => (entry.architecture_checks ?? []).map((check) => ({ ...check, at: entry.at }))));
+  const refs = await dependencyRefs(root, { trees, initiatives: [] });
   for (const tree of trees) {
     const phases = [];
     for (const phase of tree.phases ?? []) {
@@ -91,7 +93,7 @@ async function work(root, { trees, items, paths }, audits) {
       for (const block of phase.blocks ?? []) {
         const units = [];
         for (const node of block.units ?? []) {
-          units.push(await unitNode(root, node, items.get(node.work_item_id), paths.get(node.work_item_id)));
+          units.push(await unitNode(root, node, items.get(node.work_item_id), paths.get(node.work_item_id), refs));
           initiativeOf.set(units.at(-1).ref, tree.id);
         }
         const ref = `${tree.id}/${block.id}`;
