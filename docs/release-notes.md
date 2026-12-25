@@ -1,5 +1,77 @@
 # Notas de release
 
+## 1.8.0
+
+Nilo habla inglés y español, trabaja contigo desde el celular casi como si estuvieras delante, y no da por terminada una
+entrega sin haber probado lo que se publicó.
+
+**En tu idioma**
+
+- **La terminal, la página, el chat y el instalador** salen en inglés o en español, según tu equipo. `nilo language` lo
+  cambia. Si ya usabas Nilo, sigue en español.
+- **Los agentes reciben sus instrucciones en inglés** y te contestan a ti en tu idioma.
+
+**Desde el celular**
+
+- **Te lo ofrece al instalar y al actualizar,** y conectas Telegram apuntando la cámara a un código QR. También desde la
+  página, sin terminal.
+- **Publicas y creas repositorios desde el chat,** y le das permiso para ejecutar en tu equipo la orden que antes te mandaba
+  copiar. Ves siempre la orden entera antes de decir que sí, y vale una sola vez.
+- **Sigues en la terminal lo que empezaste en el celular,** con `nilo chat:open`, y al revés, con `/seguir`.
+- **Lo que escribes mientras Claude trabaja** le llega en cuanto acaba el paso que está dando.
+- **En Windows, si tienes WSL preparado, también cambia código.** Antes sólo consultaba.
+- **Una página de chat tuya,** sin otra app, si ya tienes un acceso seguro a tu equipo. Y WhatsApp, en pruebas, con una cuenta
+  de empresa de Meta.
+- **No ve tus claves:** los `.env` están tapados salvo que lo permitas con `nilo chat:project --secrets`.
+- **Funciona también con miles de conversaciones de Claude guardadas.** Antes sólo podía leer.
+
+**La página**
+
+- **Contestas con un clic** lo que Nilo te pregunta, pausas trabajo, cambias de cuenta y ajustas Nilo. Sólo obedece al
+  navegador que tú autorizas con `nilo view:allow`.
+- **«Ahora» dice por qué espera cada cosa** y si te toca a ti. `nilo diagnose` cuenta en qué se fue el tiempo de una tarea.
+- **Abre en proyectos grandes y se deja ver por SSH.** Ya no lleva las escenas en 3D, y Nilo ocupa 24 MB menos.
+
+**Lo que se entrega funciona**
+
+- **Después de publicar, Nilo prueba tu sistema real** como lo usaría una persona, con una cuenta de prueba tuya que nadie ve,
+  y limpia lo que creó. Una entrega que se publica no se cierra sin esa prueba, salvo que tú lo digas.
+- **Lo que dos tareas se pasan entre sí** se escribe una vez, las dos trabajan contra ello y una prueba junta los dos lados.
+- **Si tu proyecto va en un contenedor,** Nilo comprueba que lo entregado arranca. En Linux, cada proyecto puede tener su
+  propio Docker.
+- **Te sugiere lo que tu proyecto va a necesitar** y quizá no sabes pedir, como copias de seguridad.
+- **Guarda tu proyecto entero,** con sus datos y cifrado, para llevarlo a otro servidor, y lo ensaya antes.
+
+**Más seguro**
+
+- **Lo que no tiene vuelta atrás espera tu permiso:** publicar un paquete, cambiar una base de datos real, borrar fuera del
+  proyecto. Un agente tampoco puede quitarse sus propias protecciones.
+- **Sin ti delante, lo delicado sólo lo aprueba un auditor aparte,** y el parte te dice qué se aprobó.
+
+**Menos esperas y menos restos**
+
+- **Nilo hace primero lo que le pides,** y tu sesión sólo sigue con el trabajo que ya llevaba.
+- **Cierra lo que dejó abierto:** pruebas, servicios y agentes que perdieron a quien los lanzó. No empieza otra tarea pesada si
+  al equipo no le queda memoria.
+- **`nilo runtime:clean`** enseña cuánto disco ocupa lo que Nilo guarda y borra lo que ya no sirve.
+- **Un trabajo aprobado ya no retrocede** porque otra tarea guardó antes el mismo archivo, y guardar en Windows no falla porque
+  otro programa tenga el fichero ocupado un instante.
+- **Al abrir una sesión, Nilo te dice si hay una versión nueva** y cómo ponerla.
+
+**In English:** Nilo now speaks English. Beyond that, it connects to your phone with a QR code, publishes and picks up terminal
+work from the chat, lets you answer its questions from the local page, tests what you published as a person would use it,
+and asks you before anything that cannot be undone.
+
+Lo que cambia en tu forma de trabajar: un proyecto recién creado necesita su primer commit antes de empezar; si publicas con
+`nilo deploy`, cerrar una entrega pide la prueba de lo publicado; y desde el chat, los `.env` están tapados hasta que lo
+permitas. `nilo upgrade` se lo explica a tus agentes.
+
+Límites: lo que ya estaba guardado conserva el idioma en que se escribió. WhatsApp está en pruebas y no se ha usado con una
+cuenta real. En macOS no se ha probado en un equipo real.
+
+Actualiza con `nilo update`, que pone al día tus proyectos. Esta versión no trae instalador nuevo: si empiezas de cero en
+Windows sin terminal, usa el de 1.3.0 y después `nilo update --apply`.
+
 ## 1.7.5
 
 Habla con Nilo desde el celular, por Telegram o por tu Nextcloud, y deja que te escriba él cuando te necesita.
