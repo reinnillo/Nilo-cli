@@ -34,3 +34,13 @@ que haría un usuario en lo que más importa. Vive en el repositorio y se escrib
 Tras cada `nilo deploy`, `next` te da `nilo verify:live`. Un `FAIL` se ve como `LIVE-FAILED`: mira `salida.txt` y las capturas
 en `evidence`, busca la causa y arréglala como una unit; cuando se publique, `next` vuelve a pedir el recorrido. No lo
 repitas sin haber cambiado nada, ni lo ablandes para que pase.
+
+## Lo que la prueba crea
+
+Un recorrido que escribe deja datos de verdad. Que los apunte según los crea, y no al final, en el fichero que nombra
+`NILO_LIVE_CREATED` (JSON, con lo que haga falta para quitarlos). `nilo verify:config --cleanup "…"` declara la orden que los
+quita: recibe ese fichero y la misma sesión, corre también si la prueba falló, y se puede repetir sin estropear nada. Sale
+con 0 sólo si no queda nada.
+
+Lo que no se pudo quitar se ve como `LIVE-LEFTOVERS`: corrige la limpieza y repítela con `nilo verify:clean`. No lo borres a
+mano ni con otra cuenta: el límite es que la de prueba sólo puede tocar lo suyo.

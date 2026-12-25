@@ -1044,7 +1044,7 @@ const COMMAND_GUIDES = Object.freeze([
   // Planificar es de la sesión desde 20.0.0 (I1): lo que sabía el prompt del planner llega cuando toca.
   [/^nilo (?:work:(?:add|update|remove|plan:write)|decision:record)\b/, "planning"],
   [/^nilo deploy\b/, "deploy"],
-  [/^nilo verify:live\b/, "live"],
+  [/^nilo verify:/, "live"],
   [/^nilo explore\b/, "explore"],
   [/^nilo memory:/, "knowledge-placement"],
   [/^nilo delegation:add\b/, "delegation-launch"],
@@ -1703,7 +1703,8 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   if (deploy?.blocker) blockers.push({ ...deploy.blocker, cause: deploy.blocker.code === "DEPLOY-FAILED" ? waitCause("deploy-failed") : waitCause("human-gate", { questions: ["deploy"] }) });
   // Lo publicado se prueba como un usuario antes de seguir (PP2, 1.8.0), y antes de publicar otra cosa encima no hace falta.
   const walk = deploy?.step ? null : await liveStep(root);
-  if (walk?.blocker) blockers.push({ ...walk.blocker, cause: walk.blocker.code === "LIVE-FAILED" ? waitCause("live-failed") : waitCause("human-gate", { questions: ["live"] }) });
+  const liveCause = { "LIVE-FAILED": () => waitCause("live-failed"), "LIVE-LEFTOVERS": () => waitCause("live-leftovers"), "LIVE-AUTHORIZATION-PENDING": () => waitCause("human-gate", { questions: ["live"] }) };
+  blockers.push(...(walk?.blockers ?? []).map((blocker) => ({ ...blocker, cause: liveCause[blocker.code]() })));
   const delivery = deploy?.step ?? walk?.step ?? null;
   if (delivery) step = delivery;
   // La memoria obsoleta, duplicada o que no cabe (M3, 17.0.0): se propone siempre y,

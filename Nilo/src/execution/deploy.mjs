@@ -139,6 +139,12 @@ export const recordLive = (root, { blocks, ...result }) => mutateState(root, (st
   state.live = { ...result, blocks };
 });
 
+/** Lo que el recorrido de `at` dejó sin limpiar, o null si no queda nada suyo (PP3, 1.8.0). */
+export const recordLeftovers = (root, at, entry) => mutateState(root, (state) => {
+  const others = (state.leftovers ?? []).filter((left) => left.at !== at);
+  state.leftovers = entry ? [...others, { at, ...entry }] : others;
+});
+
 async function mutateState(root, mutate) {
   return withLock(harnessPaths(root).locks, "deploy", async () => {
     const state = await readDeployState(root);

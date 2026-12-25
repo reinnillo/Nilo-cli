@@ -491,13 +491,17 @@ Uso:
     del proyecto; cambiar algo vuelve a pedirlo. Sin opciones, la que hay.
   nilo persona:check [--project PATH]
     Saca una sesion de esa cuenta, dice si funciono y la borra. Nunca la ensena.
-  nilo verify:config [--command TEXT] [--url URL] [--project PATH]
+  nilo verify:config [--command TEXT] [--url URL] [--cleanup TEXT] [--project PATH]
     La prueba del proyecto que recorre el sistema publicado como un usuario, y en que direccion. Recibe NILO_LIVE_URL,
     NILO_LIVE_EVIDENCE (carpeta para sus capturas) y NILO_PERSONA_SESSION (fichero con la sesion de la cuenta de prueba);
     sale con 0 si todo funciona. Pregunta el permiso una vez en el gate del proyecto; cambiar algo vuelve a pedirlo.
+    --cleanup: la orden que quita lo que la prueba creo, que recibe en NILO_LIVE_CREATED; un valor vacio la quita.
   nilo verify:live [--project PATH]
     Corre esa prueba una vez contra lo publicado (next lo propone tras cada despliegue) y guarda resultado, salida y
     capturas en el registro de los bloques publicados, sin la sesion. status FAIL sale con 1 y no se repite solo.
+    Despues limpia, tambien si fallo; left dice lo que no se pudo quitar.
+  nilo verify:clean [--project PATH]
+    Repite la limpieza de lo que quedo en el sistema real.
   nilo deploy [--project PATH]
     Despliega lo aprobado y commiteado que espera (next lo propone tras el PASS), una vez y desde la raiz. Sin la
     autorizacion del propietario no ejecuta nada (HUMAN-GATE-AUTHORIZATION-PENDING, DEPLOY-DENIED). El resultado y su

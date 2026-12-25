@@ -951,7 +951,14 @@ export async function runCli(args) {
 
   if (command === "verify:config") {
     const { configureLive } = await import("#execution/live-verification");
-    printJson(await configureLive({ project: options.project, command: options.command, url: options.url }));
+    printJson(await configureLive({ project: options.project, command: options.command, url: options.url, cleanup: options.cleanup }));
+    return;
+  }
+  if (command === "verify:clean") {
+    const { cleanLeftovers } = await import("#execution/live-verification");
+    const result = await cleanLeftovers({ project: options.project });
+    printJson(result);
+    if (result.left.length) process.exitCode = 1;
     return;
   }
   if (command === "verify:live") {

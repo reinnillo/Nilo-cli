@@ -548,6 +548,7 @@
       "properties": {
         "command": { "description": "Recibe NILO_LIVE_URL, NILO_LIVE_EVIDENCE (carpeta para capturas) y NILO_PERSONA_SESSION (fichero con la sesión de la cuenta de prueba). Sale con 0 si todo funciona.", "type": "string", "minLength": 1 },
         "base_url": { "type": "string", "pattern": "^https?://" },
+        "cleanup_command": { "description": "Quita lo que la prueba creó. Recibe lo mismo, y en NILO_LIVE_CREATED la lista que dejó la prueba. Corre también si la prueba falló; sale con 0 si no queda nada.", "type": "string", "minLength": 1 },
         "authorized_by": {
           "oneOf": [
             { "type": "null" },

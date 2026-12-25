@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { harnessPaths } from "#core/paths";
 import { configureDeploy, deployOutcome, readDeployState, runDeploy } from "#execution/deploy";
-import { configureLive, verifyLive } from "#execution/live-verification";
+import { cleanLeftovers, configureLive, verifyLive } from "#execution/live-verification";
 import { configurePersona } from "#execution/test-persona";
 import { validateProject } from "#validation/validate";
 import { projectActivity } from "#view/activity";
@@ -120,4 +120,49 @@ test("sin sesión no hay recorrido y se anota; se guardan sólo los últimos y l
   for (let count = 0; count < 6; count += 1) await verifyLive({ project: root });
   assert.equal((await readdir(join(harnessPaths(root).runtime, "live"))).length, 5);
   for (const change of [{ url: "ftp://x" }, { url: "https://ana:clave@x.com" }, { command: " " }, { command: "probar --token=abcdef123456" }]) await assert.rejects(configureLive({ project: root, ...change }), /LIVE-(CONFIG-INVALID|SECRET-WRITTEN)/, JSON.stringify(change));
+});
+
+/** PP3 (1.8.0): lo que la prueba crea en el sistema real se quita, también si falló, y lo que queda se dice. */
+test("la limpieza recibe lo creado, corre aunque la prueba falle, y lo que no se quitó se ve hasta quitarlo", async (t) => {
+  const { root, write, deploy } = await published(t, "limpieza", 'writeFileSync(process.env.NILO_LIVE_CREATED, JSON.stringify([{ factura: 7 }])); console.log("422"); process.exit(1);');
+  const system = join(root, "..", "sistema.json");
+  const cleaner = join(root, "..", "limpia.cjs");
+  const cleanup = `node "${cleaner}"`;
+  const cleans = (extra = "") => writeFile(cleaner, `const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(system)}, JSON.stringify({ quitado: fs.readFileSync(process.env.NILO_LIVE_CREATED, "utf8"), sesion: fs.readFileSync(process.env.NILO_PERSONA_SESSION, "utf8").length }));${extra}`);
+  await authorizeAll(root);
+  await deploy();
+
+  // Sin decir cómo se quita, lo creado queda a la vista.
+  assert.match((await verifyLive({ project: root })).left.reason, /no dice cómo quitarlo/);
+  const leftover = async () => (await nextAction({ project: root })).blockers.find((entry) => entry.code === "LIVE-LEFTOVERS");
+  assert.equal((await leftover()).command, "nilo verify:config --cleanup TEXT");
+  await assert.rejects(cleanLeftovers({ project: root }), /LIVE-CLEANUP-MISSING/);
+
+  assert.equal((await configureLive({ project: root, cleanup })).authorization.status, "pending", "la limpieza entra en lo que se autoriza");
+  await assert.rejects(cleanLeftovers({ project: root }), /HUMAN-GATE-AUTHORIZATION-PENDING/);
+  await authorizeAll(root);
+  await cleans(` console.error("no pude ${TOKEN}"); process.exit(1);`);
+  const failed = await cleanLeftovers({ project: root });
+  assert.equal(failed.status, "LEFTOVERS");
+  assert.match(failed.left[0].reason, /código 1.*\[SESIÓN\]/s);
+  assert.equal((await leftover()).command, "nilo verify:clean");
+  assert.equal((await leftover()).cause.code, "live-leftovers");
+  await cleans();
+  assert.deepEqual(await cleanLeftovers({ project: root }), { status: "CLEAN", cleaned: 1, left: [] });
+  assert.deepEqual(JSON.parse(await readFile(system, "utf8")), { quitado: '[{"factura":7}]', sesion: TOKEN.length });
+  assert.equal(await leftover(), undefined);
+
+  // Desde ahora se limpia solo tras la prueba, y también si se cortó sin apuntar nada.
+  const failedWalk = await verifyLive({ project: root });
+  assert.equal(failedWalk.status, "FAIL");
+  assert.equal(failedWalk.left, undefined);
+  assert.equal(await leftover(), undefined);
+  await write("process.exit(9)");
+  await verifyLive({ project: root });
+  assert.equal(JSON.parse(await readFile(system, "utf8")).quitado, "[]");
+  assert.deepEqual((await readDeployState(root)).leftovers, []);
+  // Si Nilo muere a medias, lo apuntado antes de empezar lo dice.
+  await writeFile(join(harnessPaths(root).runtime, "deploy.json"), JSON.stringify({ ...await readDeployState(root), leftovers: [{ at: "x", created: ".Nilo/runtime/live/x/creado.json", running: 999999999 }] }));
+  assert.match((await leftover()).detail, /se cortó antes de limpiar/);
+  assert.deepEqual((await validateProject(root)).errors.filter((line) => /config/.test(line)), []);
 });
