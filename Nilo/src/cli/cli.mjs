@@ -391,6 +391,11 @@ export async function runCli(args) {
     process.stdout.write("{}");
     return;
   }
+  if (command === "diagnose") {
+    const { diagnose } = await import("#runtime/diagnosis");
+    printJson(await diagnose({ project: options.project, id: options.id, initiative: options.initiative, since: options.since, until: options.until }));
+    return;
+  }
   if (command === "metrics:flow") {
     const { flowMetrics } = await import("#runtime/flow-metrics");
     printJson(await flowMetrics({ project: options.project, since: options.since, until: options.until, initiative: options.initiativeId }));

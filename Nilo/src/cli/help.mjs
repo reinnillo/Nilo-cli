@@ -47,7 +47,7 @@ const names = (text) => Object.freeze(text.trim().split(/\s+/));
 /** Cada comando de la ayuda, en un solo grupo. */
 export const COMMAND_GROUPS = Object.freeze({
   diario: Object.freeze([...Object.keys(DAILY), ...names(`help status note:search note:list note:show note:close note:reopen resume:off autonomy:on autonomy:off profile:set
-    profile:create profile:delete human-gate:answer initiative:priority stream:list stream:pause stream:resume stream:assign metrics metrics:flow metrics:subagents owner:show owner:set`)]),
+    profile:create profile:delete human-gate:answer initiative:priority stream:list stream:pause stream:resume stream:assign metrics diagnose metrics:flow metrics:subagents owner:show owner:set`)]),
   instalacion: Object.freeze([...Object.keys(SETUP), ...names(`mount scm:use scm:status validate agents:integration agents:hooks:sync agents:autonomy account:offer account:remove autonomy:install autonomy:uninstall
     autonomy:offer autonomy:takeover autonomy:inspect:on autonomy:inspect:off wake:runs hub:init hub:join hub:sync hub:show hub:report hub:part:deliver hub:contract:publish hub:contract:read initiative:share
     view:allow view:browsers view:revoke project:pack project:rehearse docker:on docker:off docker:status chat:project chat:notify chat:status chat:disconnect git:identity:show git:identity:apply git:identity:check git:hooks:install note:import note:import:list note:import:restore upgrade:verify upgrade:rollback harness:feedback harness:feedback:list harness:feedback:show

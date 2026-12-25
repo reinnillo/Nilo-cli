@@ -323,6 +323,9 @@ ul.plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; fon
 .parts-table { width: 100%; border-collapse: collapse; text-align: left; }
 .parts-table th, .parts-table td { padding: .75rem; border-bottom: 1px solid var(--border); vertical-align: top; }
 .parts-table p { margin: 0 0 .5rem; }
+.time-table { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; }
+.time-table th, .time-table td { padding: .4rem .5rem .4rem 0; border-bottom: 1px solid var(--border); }
+.time-table th + th, .time-table td + td { text-align: right; white-space: nowrap; }
 
 /* Cuentas (MC5, 1.7.3): lo que gasta cada una y lo que lleva de su cupo. El color acompaña al número, que siempre se lee. */
 .accounts > li { padding: 10px 0; border-top: 1px solid var(--border); }

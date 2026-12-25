@@ -214,6 +214,34 @@ function runMachine(machine, run) {
     <div class="legend"><span><i class="seg-active"></i>ahora</span><span><i class="seg-ready"></i>puede seguir</span></div>`;
 }
 
+/** El tiempo de la unit abierta, pedido una vez por cada estado de la unit; una respuesta tardía no pisa a la siguiente. */
+const unitTime = { key: null, data: null, error: null };
+
+function timeSection(ctx, unit) {
+  if (!ctx.source.time) return "";
+  const key = `${unit.ref}|${ctx.view.section_hash?.work ?? ""}`;
+  if (unitTime.key !== key) {
+    const kept = unitTime.key?.startsWith(`${unit.ref}|`) ? unitTime.data : null;
+    Object.assign(unitTime, { key, data: kept, error: null });
+    ctx.source.time(unit.ref).then((data) => ({ data }), (error) => ({ error: error.message })).then((result) => {
+      if (unitTime.key !== key) return;
+      Object.assign(unitTime, result);
+      ctx.repaint();
+    });
+  }
+  const { data, error } = unitTime;
+  const body = error ? `<p class="muted small">${icon("alert")} No se pudo leer: ${esc(error)}</p>`
+    : !data ? '<p class="muted small">Leyendo los tiempos…</p>'
+      : !data.measured ? '<p class="muted small">Nadie midió tiempos en esta tarea.</p>'
+        : `<p class="small">${duration(data.wall_ms)} desde que empezó; se explica el ${data.coverage.percent} %.${data.queued_ms ? ` Antes esperó ${duration(data.queued_ms)} en la cola.` : ""}</p>
+      <table class="time-table"><thead><tr><th scope="col">En qué</th><th scope="col">Tiempo</th><th scope="col">Del total</th></tr></thead><tbody>
+      ${Object.values(data.kinds).map((kind) => `<tr><td>${esc(sentence(kind.what))}${kind.failed ? ` <span class="muted small">(${plural(kind.failed, "falló", "fallaron")})</span>` : ""}</td><td>${duration(kind.ms)}</td><td>${kind.percent} %</td></tr>`).join("")}
+      <tr class="muted"><td>Sin medir</td><td>${duration(data.unknown.ms)}</td><td>${data.unknown.percent} %</td></tr></tbody></table>
+      <p class="muted small">Varias cosas pueden pasar a la vez, así que no suman el total.${data.account_pauses_ms ? ` La cuenta estuvo en pausa ${duration(data.account_pauses_ms)}.` : ""}</p>`;
+  return `<h3 class="drawer-section">En qué se fue el tiempo</h3>${body}`;
+}
+const sentence = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+
 function drawer(ctx, ref) {
   const unit = allUnits(ctx.view.work).find((entry) => entry.ref === ref);
   const close = new URLSearchParams(ctx.route.params);
@@ -238,6 +266,7 @@ function drawer(ctx, ref) {
     <dl class="facts">${facts.map(([key, value]) => `<dt>${esc(key)}</dt><dd>${value}</dd>`).join("")}</dl>
     ${unit.code_run ? `<h3 class="drawer-section">Ciclo de código</h3>${runMachine(ctx.view.work.run_machine, unit.code_run)}` : ""}
     ${audit ? `<h3 class="drawer-section">Última auditoría del bloque</h3><div class="row">${chip(VERDICT, audit.verdict)}<span class="muted small">${audit.actor ? `por ${esc(audit.actor)} · ` : ""}${timeTag(audit.at)}</span>${audit.culprits.length ? `<span class="small">señala a ${audit.culprits.map((culprit) => `<span class="mono">${esc(culprit)}</span>`).join(", ")}</span>` : ""}</div>` : ""}
+    ${timeSection(ctx, unit)}
     <h3 class="drawer-section">Lo que le pasó</h3>
     ${events.length ? `<ol class="mini-timeline">${events.map((entry) => `<li><span class="kind-dot kind-${entry.kind}">${icon(ACTIVITY_ICON[entry.kind] ?? "pulse")}</span><span>${esc(entry.title)}<br><span class="muted small">${entry.actor ? `${esc(entry.actor)} · ` : ""}${timeTag(entry.at)}</span></span></li>`).join("")}</ol>` : '<div class="empty">Sin actividad registrada</div>'}
   </aside>`;
