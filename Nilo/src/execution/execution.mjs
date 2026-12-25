@@ -19,7 +19,9 @@ import { resolveExecutable } from "#core/system";
 export { parseCommand };
 
 const NETWORK_POLICIES = new Set(["deny", "loopback", "allowlist", "unrestricted"]);
-const MINIMUM_ENVIRONMENT = new Set(["PATH", "PATHEXT", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "ComSpec"]);
+// Con HOME (GT2, 1.8.0): sin su carpeta personal, un programa guarda lo suyo en la actual, que es el árbol de la unit. En Windows
+// Node ya se la da a todo proceso que lanza.
+const MINIMUM_ENVIRONMENT = new Set(["PATH", "PATHEXT", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "ComSpec", ...(process.platform === "win32" ? [] : ["HOME"])]);
 
 export function executionPaths(root) {
   const base = join(harnessPaths(root).runtime, "execution");

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 
 export const NODE_REQUIREMENT = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).engines.node;
 const minimumNode = /^>=(\d+)\.(\d+)\.(\d+)$/.exec(NODE_REQUIREMENT)?.slice(1).map(Number);
@@ -11,8 +12,10 @@ if (!minimumNode) throw new Error(`Requisito de Node no compatible: ${NODE_REQUI
  * instalación; ahora `init` lo informa al instalar y no instala nada: lo que
  * falta se dice con lo que hace falta para tenerlo.
  *
- * Los detectores corren sin shell, con un PATH mínimo y sólo `--version`: no
- * disparan el comportamiento del proveedor (p. ej. `gh auth status`).
+ * Los detectores corren sin shell, con un entorno mínimo y sólo `--version`. Aun
+ * así un programa puede guardar algo suyo (`gh` escribe su identificador hasta con
+ * `--version`): por eso saben cuál es su carpeta personal y no corren en la del
+ * proyecto, donde lo dejaban (GT2, 1.8.0).
  */
 
 const TOOLS = Object.freeze({
@@ -26,16 +29,22 @@ const TOOLS = Object.freeze({
 
 export const ENVIRONMENT_TOOLS = Object.freeze(Object.keys(TOOLS));
 
-/** El entorno mínimo para los detectores: el PATH y, en Windows, lo que el sistema necesita para resolverlo. */
+/** Dónde guarda lo suyo un programa: su carpeta personal y las que se derivan de ella. */
+const PERSONAL = Object.freeze({ win32: ["USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "ProgramData", "TEMP", "TMP"],
+  other: ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "TMPDIR"] });
+
+/** El entorno mínimo para los detectores: el PATH, lo que el sistema necesita para resolverlo y la carpeta personal. */
 export function safeEnvironment(platform = process.platform, env = process.env) {
-  const keys = platform === "win32" ? ["SystemRoot", "WINDIR", "PATH", "PATHEXT"] : ["PATH"];
-  return Object.fromEntries(keys.filter((key) => typeof env[key] === "string").map((key) => [key, env[key]]));
+  const keys = platform === "win32" ? ["SystemRoot", "WINDIR", "PATH", "PATHEXT", ...PERSONAL.win32] : ["PATH", ...PERSONAL.other];
+  const safe = Object.fromEntries(keys.filter((key) => typeof env[key] === "string").map((key) => [key, env[key]]));
+  // Un servicio puede correr sin HOME: el sistema sabe cuál es.
+  return platform === "win32" ? safe : { ...safe, HOME: env.HOME || homedir() };
 }
 
 /** Ejecuta un detector fijo y devuelve si respondió y su versión, sin la salida. */
 export function fixedCommandRunner(executable, args, { platform = process.platform, env = process.env } = {}) {
   return new Promise((resolveRun) => {
-    const child = spawn(executable, args, { shell: false, windowsHide: true, stdio: ["ignore", "pipe", "ignore"], env: safeEnvironment(platform, env) });
+    const child = spawn(executable, args, { shell: false, windowsHide: true, stdio: ["ignore", "pipe", "ignore"], env: safeEnvironment(platform, env), cwd: tmpdir() });
     let stdout = "";
     child.stdout?.on("data", (chunk) => { if (stdout.length < 128) stdout += String(chunk).slice(0, 128 - stdout.length); });
     child.once("error", () => resolveRun({ available: false }));

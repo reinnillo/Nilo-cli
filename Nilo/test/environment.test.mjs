@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { ENVIRONMENT_TOOLS, inspectEnvironment } from "#install/environment";
+import { runProjectCommand } from "#execution/execution";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { ENVIRONMENT_TOOLS, fixedCommandRunner, inspectEnvironment, safeEnvironment } from "#install/environment";
 
 // R10 (13.0.0): setup se funde en init. Lo que falta del entorno lo dice init, cada cosa con para qué la usa
 // Nilo y cómo tenerla, y nada se instala.
@@ -39,6 +41,37 @@ test("GT1: que falte gh se dice con lo que hoy se hace con ella", async () => {
   const { why } = (await inspectEnvironment({ runner: respuestas({}) })).missing.find((entry) => entry.tool === "gh");
   assert.doesNotMatch(why, /harness:feedback|informes|git:identity/);
   assert.match(why, /cuenta de GitHub.*urgente.*lo demás funciona/);
+});
+
+// GT2 (1.8.0): con sólo el PATH, `gh --version` dejaba `.local/state/gh/device-id` en el proyecto que se instalaba.
+test("GT2: un programa que guarda lo suyo no deja nada en el proyecto, y no recibe el resto del entorno", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-detector-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const [home, project] = [join(parent, "home"), join(parent, "proyecto")];
+  await mkdir(home); await mkdir(project);
+  const tool = join(parent, "programa.mjs");
+  await writeFile(tool, `import { mkdirSync, writeFileSync } from "node:fs"; import { join } from "node:path";
+    const home = process.platform === "win32" ? process.env.USERPROFILE : process.env.HOME;
+    const state = join(home ?? "", ".local", "state"); mkdirSync(state, { recursive: true }); writeFileSync(join(state, "device-id"), String(process.env.UN_SECRETO));
+    writeFileSync("suelto-" + process.pid + ".txt", "x"); import("node:fs").then(({ rmSync }) => rmSync("suelto-" + process.pid + ".txt")); console.log("v1.2.3");`);
+  const env = { ...process.env, UN_SECRETO: "no", [process.platform === "win32" ? "USERPROFILE" : "HOME"]: home };
+  const before = process.cwd();
+  process.chdir(project);
+  t.after(() => process.chdir(before));
+  assert.deepEqual(await fixedCommandRunner(process.execPath, [tool], { env }), { available: true, version: "v1.2.3" });
+  process.chdir(before);
+  assert.deepEqual(await readdir(project), []);
+  assert.deepEqual(await readdir(join(home, ".local", "state")), ["device-id"]);
+  assert.equal(safeEnvironment(process.platform, env).UN_SECRETO, undefined);
+  assert.ok(safeEnvironment("linux", { PATH: "/bin" }).HOME, "sin HOME, la que dice el sistema");
+});
+
+test("GT2: el comando de una unit tampoco deja en el árbol lo que un programa guarda suyo", async (t) => {
+  const project = await mkdtemp(join(tmpdir(), "nilo-comando-"));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  await applyInstallPlan(await buildInstallPlan({ project, name: "Comando", scm: "none" }));
+  const { exit_code: code, stdout } = await runProjectCommand(project, { id: "casa", command: "node -p process.env.HOME||process.env.USERPROFILE", tree: project });
+  assert.deepEqual([code, stdout.trim()], [0, homedir()]);
 });
 
 test("sin git en un proyecto con --scm none, que falte git no es una carencia", async () => {
