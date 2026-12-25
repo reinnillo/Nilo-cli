@@ -32,7 +32,7 @@ const finish = ({ code, stdout, stderr }) => { process.stdout.write(stdout); pro
 /** Un remoto local o público no necesita la cuenta: git decide, y sólo si le falta la sesión se pide. */
 async function reach(words) {
   const alone = await run(words, { quiet: true });
-  const needsAccount = alone.code !== 0 && /could not read (?:username|password)|authentication failed|repository not found|permission denied|host key verification|cannot run ssh|terminal prompts disabled/i.test(alone.stderr);
+  const needsAccount = alone.code !== 0 && /could not read (?:username|password)|authentication failed|repository not found|permission denied|host key verification|cannot run ssh|ssh: (?:command )?not found|terminal prompts disabled/i.test(alone.stderr);
   return finish(needsAccount ? await ask(words) : alone);
 }
 

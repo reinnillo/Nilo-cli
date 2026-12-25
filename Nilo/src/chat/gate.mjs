@@ -147,7 +147,8 @@ const quoted = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 function substitute(name, root) {
   const ask = `exec ${quoted(process.execPath)} ${quoted(fileURLToPath(new URL("./ask.mjs", import.meta.url)))} ${name} "$@"`;
   if (name === "gh") return `#!/bin/sh\n${ask}\n`;
-  return ["#!/bin/sh", "skip= verb=", 'for word in "$@"; do', '  if [ -n "$skip" ]; then skip=; continue; fi', '  case "$word" in',
+  // En algunos sistemas `git-receive-pack` y demás son enlaces a git: su orden va en el nombre con que se le llama.
+  return ["#!/bin/sh", 'case "${0##*/}" in git-*) name=${0##*/}; set -- "${name#git-}" "$@" ;; esac', "skip= verb=", 'for word in "$@"; do', '  if [ -n "$skip" ]; then skip=; continue; fi', '  case "$word" in',
     "    -C|-c|--git-dir|--work-tree|--namespace|--config-env) skip=1 ;;", "    -*) ;;", '    *) verb=$word; break ;;', "  esac", "done",
     `case "$(pwd -P)/" in ${quoted(root)}/*) case "$verb" in push|pull|fetch|ls-remote) ${ask} ;; esac ;; esac`, `exec ${WALL_REAL}/git "$@"`, ""].join("\n");
 }
