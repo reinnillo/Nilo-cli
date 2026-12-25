@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { pidExists } from "#core/process-table";
 import { harnessPaths } from "#core/paths";
 import { blockRunStatus, launchBlockRun, launchDeliveredBlock, superviseBlockRun } from "#execution/block-run";
 import { settleStaleBlockRuns } from "#work/block-run-settle";
@@ -125,6 +126,8 @@ test("por la CLI, el supervisor vive fuera del comando: code:block:accept --wait
   assert.deepEqual([result.status, result.verdict], ["COMPLETED", "PASS"]);
   const record = await readBlockRunRecord(root, result.run_id);
   assert.notEqual(record.runner.pid, process.pid, "lo juzgó el supervisor, no quien lo pidió");
+  // El veredicto llega antes de que él termine: suelta lo suyo y mira si sigue otro.
+  while (pidExists(record.runner.pid)) await new Promise((done) => { setTimeout(done, 50); });
   assert.deepEqual(await blockClaims(root, block), []);
 });
 
