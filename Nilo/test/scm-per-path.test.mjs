@@ -124,10 +124,10 @@ test("none: una carpeta que pasa a repo después de la base no es de la raíz al
   const scm = scmFor(root);
   const directory = join(await realpath(await mkdtemp(join(tmpdir(), "nilo-scm-path-montaje-"))), "tree");
   t.after(() => rm(join(directory, ".."), { recursive: true, force: true }));
-  scm.materialize("HEAD", directory);
+  await scm.materialize("HEAD", directory);
   assert.equal(await readFile(join(directory, "svc", "a.js"), "utf8"), "a en su repo\n", "se monta desde su repo");
   assert.equal(await readFile(join(directory, "README.md"), "utf8"), "raíz\n");
-  scm.dematerialize(directory);
+  await scm.dematerialize(directory);
 
   const head = resolveSnapshot(root, "HEAD");
   assert.deepEqual(Object.keys(snapshotFiles(root, head)), ["README.md"], "la raíz no guarda lo de otro repo");

@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { availableParallelism } from "node:os";
 import { projectTree } from "#core/project-boundary";
 import { scopedRead } from "#core/read-scope";
-import { blobAt, candidate, changedPaths, git, gitPaths, gitResult, headOf, hashWorkingFile, isAncestor, knownRepositoryRoot, workingTreePaths } from "#core/git";
+import { blobAt, candidate, changedPaths, git, gitAsync, gitPaths, gitResultAsync, headOf, hashWorkingFile, isAncestor, knownRepositoryRoot, workingTreePaths } from "#core/git";
 import { assertSnapshotStore, commitSnapshot, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotDigest, snapshotFiles,
   snapshotEnvironment, snapshotLineage, storedContent, workingHash, workingManifest } from "#core/snapshot";
 
@@ -32,7 +32,7 @@ function requireRepository(root) {
   repositories.add(root);
 }
 
-function untrackedPaths(root) {
+async function untrackedPaths(root) {
   return gitPaths(root, ["ls-files", "--others", "--exclude-standard"], { optional: true });
 }
 
@@ -60,8 +60,8 @@ function gitProvider(root, { known = false } = {}) {
      * nada que montar. Sin repositorio no lo es: `headId` también da null, pero
      * medir ahí sigue fallando con `SCM-REPOSITORY-MISSING`.
      */
-    unborn: () => git(root, ["rev-parse", "--is-inside-work-tree"], { optional: true }) === "true"
-      && !git(root, ["rev-parse", "--verify", "--quiet", "HEAD"], { optional: true }),
+    unborn: async () => await gitAsync(root, ["rev-parse", "--is-inside-work-tree"], { optional: true }) === "true"
+      && !await gitAsync(root, ["rev-parse", "--verify", "--quiet", "HEAD"], { optional: true }),
     /** `{ commit_sha, tree_sha }` de una revisión; falla si no existe. */
     candidate: async (revision = "HEAD") => candidate(root, revision),
     /** `[{ status, path }]` entre dos revisiones. */
@@ -72,8 +72,8 @@ function gitProvider(root, { known = false } = {}) {
      * revisión (un repositorio sin historia) todo lo que hay es nuevo.
      */
     changedSince: async (revision) => {
-      const tracked = revision ? gitPaths(root, ["diff", "--name-only", "--no-renames", revision], { optional: true }) : [];
-      return [...new Set([...tracked, ...untrackedPaths(root)])];
+      const tracked = revision ? await gitPaths(root, ["diff", "--name-only", "--no-renames", revision], { optional: true }) : [];
+      return [...new Set([...tracked, ...await untrackedPaths(root)])];
     },
     /**
      * Lo que el árbol tiene sin trackear. Git no guarda su historia, así que
@@ -88,20 +88,20 @@ function gitProvider(root, { known = false } = {}) {
      * worktree sin rama, que comparte objetos con el repositorio y no lo toca.
      * Lo quita `dematerialize`.
      */
-    materialize: (revision, directory) => { git(root, ["worktree", "add", "--detach", "--force", directory, revision]); },
-    dematerialize: (directory) => {
-      git(root, ["worktree", "remove", "--force", directory], { optional: true });
+    materialize: async (revision, directory) => { await gitAsync(root, ["worktree", "add", "--detach", "--force", directory, revision]); },
+    dematerialize: async (directory) => {
+      await gitAsync(root, ["worktree", "remove", "--force", directory], { optional: true });
       rmSync(directory, { recursive: true, force: true });
-      git(root, ["worktree", "prune"], { optional: true });
+      await gitAsync(root, ["worktree", "prune"], { optional: true });
     },
     /** Lo instalado que la revisión no guarda: lo que git ignora (dependencias, builds, `.env`), un directorio entero en una línea. */
-    environmentPaths: async () => gitPaths(root, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"], { optional: true })
+    environmentPaths: async () => (await gitPaths(root, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"], { optional: true }))
       .map((path) => path.replace(/\/+$/, "")),
     /** El `--stat` de `paths` frente a `base`: lo trackeado y lo nuevo sin trackear. */
     diffStat: async (base, paths) => {
       if (!paths.length) return "";
-      const tracked = git(root, ["diff", "--stat", ...(base ? [base] : []), "--", ...paths], { optional: true }) ?? "";
-      const created = gitPaths(root, ["ls-files", "--others", "--exclude-standard", "--", ...paths], { optional: true })
+      const tracked = await gitAsync(root, ["diff", "--stat", ...(base ? [base] : []), "--", ...paths], { optional: true }) ?? "";
+      const created = (await gitPaths(root, ["ls-files", "--others", "--exclude-standard", "--", ...paths], { optional: true }))
         .map((path) => ` ${path} | nuevo`);
       return [tracked, ...created].filter(Boolean).join("\n");
     },
@@ -113,16 +113,16 @@ function gitProvider(root, { known = false } = {}) {
     /** Identidad del contenido de `path` en `revision`, o null si no está. */
     contentId: (revision, path) => git(root, ["rev-parse", `${revision}:${path}`], { optional: true }),
     /** Fecha de una revisión: determinista para la misma revisión. */
-    revisionDate: async (revision) => git(root, ["show", "-s", "--format=%cI", revision]),
+    revisionDate: async (revision) => gitAsync(root, ["show", "-s", "--format=%cI", revision]),
     /** ¿Existe esa revisión? Falla, como las demás, si la raíz no es la de su repositorio. */
-    hasRevision: async (ref) => git(root, ["cat-file", "-e", `${ref}^{commit}`], { optional: true }) !== null,
+    hasRevision: async (ref) => await gitAsync(root, ["cat-file", "-e", `${ref}^{commit}`], { optional: true }) !== null,
     /** Las revisiones de `from` (excluida) a `to`, una línea cada una. */
-    log: async (from, to) => (git(root, ["log", "--oneline", "--no-decorate", `${from}..${to}`], { optional: true }) ?? "").split("\n").filter(Boolean),
+    log: async (from, to) => (await gitAsync(root, ["log", "--oneline", "--no-decorate", `${from}..${to}`], { optional: true }) ?? "").split("\n").filter(Boolean),
     isIgnored: (path) => git(root, ["check-ignore", "-q", "--", path], { optional: true }) !== null,
     isTracked: (path) => git(root, ["ls-files", "--error-unmatch", "--", path], { optional: true }) !== null,
     /** ¿Se puede congelar algo? Sin identidad de git no hay commit posible. */
     canCommit: async () => {
-      const identity = gitResult(root, ["var", "GIT_COMMITTER_IDENT"]);
+      const identity = await gitResultAsync(root, ["var", "GIT_COMMITTER_IDENT"]);
       return identity.exit_code === 0 ? { ok: true } : { ok: false, detail: identity.stderr.trim().split("\n")[0] };
     },
     /**
@@ -131,12 +131,12 @@ function gitProvider(root, { known = false } = {}) {
      * salen del índice y se devuelve su salida entera.
      */
     commitPaths: async (paths, messages) => {
-      git(root, ["add", "--", ...paths]);
-      const result = gitResult(root, ["commit", "--only", ...messages.flatMap((message) => ["-m", message]), "--", ...paths]);
-      if (result.exit_code === 0) return { ...result, sha: git(root, ["rev-parse", "HEAD"]) };
+      await gitAsync(root, ["add", "--", ...paths]);
+      const result = await gitResultAsync(root, ["commit", "--only", ...messages.flatMap((message) => ["-m", message]), "--", ...paths]);
+      if (result.exit_code === 0) return { ...result, sha: await gitAsync(root, ["rev-parse", "HEAD"]) };
       // Sin nada preparado no hubo rechazo: no había qué commitear (FC1, 1.6.1). Se mira antes de vaciar el índice.
-      const empty = gitResult(root, ["diff", "--cached", "--quiet", "--", ...paths]).exit_code === 0;
-      git(root, ["reset", "-q", "--", ...paths]);
+      const empty = (await gitResultAsync(root, ["diff", "--cached", "--quiet", "--", ...paths])).exit_code === 0;
+      await gitAsync(root, ["reset", "-q", "--", ...paths]);
       return { ...result, sha: null, command: "git commit", ...(empty ? { empty: true } : {}) };
     },
     branch: () => git(root, ["rev-parse", "--abbrev-ref", "HEAD"]),
@@ -193,7 +193,7 @@ function noneProvider(root) {
     available: () => true,
     headId: async () => headId(root),
     /** Sin instantánea base no hay «repo sin historia»: montar o medir falla diciendo cómo crearla. */
-    unborn: () => false,
+    unborn: async () => false,
     candidate: async (revision = "HEAD") => {
       const found = snapshot(revision);
       return { commit_sha: found.id, tree_sha: found.tree };
@@ -209,7 +209,7 @@ function noneProvider(root) {
      * y sin congelar no se puede reconstruir, y montar falla nombrándolo. `skip`
      * son las rutas que quien monta va a escribir después.
      */
-    materialize: (revision, directory, { skip = () => false } = {}) => {
+    materialize: async (revision, directory, { skip = () => false } = {}) => {
       const found = snapshot(revision);
       const missing = [];
       for (const [path, digest] of Object.entries(snapshotFiles(root, found))) {
@@ -224,7 +224,7 @@ function noneProvider(root) {
           + `${missing.slice(0, 10).join(", ")}${missing.length > 10 ? ` y ${missing.length - 10} más` : ""}: cambió después y nadie lo congeló`);
       }
     },
-    dematerialize: (directory) => rmSync(directory, { recursive: true, force: true }),
+    dematerialize: async (directory) => rmSync(directory, { recursive: true, force: true }),
     /** Lo instalado que la instantánea no mide: dependencias, builds, cachés y credenciales. */
     environmentPaths: async () => snapshotEnvironment(root),
     diffStat: async (base, paths) => {
@@ -376,9 +376,9 @@ function workspaceProvider(root, repositories) {
    * `fallback` si no tiene), salvo HEAD en un repo sin historia, que no apunta
    * a nada. Una sola regla para el candidato y para montar.
    */
-  const presentRevisionOf = (revision, repository, { fallback = null } = {}) => {
+  const presentRevisionOf = async (revision, repository, { fallback = null } = {}) => {
     const id = revisionOf(revision, repository) ?? fallback;
-    return id === "HEAD" && repository.provider.unborn() ? null : id;
+    return id === "HEAD" && await repository.provider.unborn() ? null : id;
   };
   const compose = (ids) => {
     if (single) return ids[0] ?? null;
@@ -394,14 +394,16 @@ function workspaceProvider(root, repositories) {
     const id = revisionOf(revision, repository);
     return single || id ? operation(repository.provider, id, local) : fallback;
   });
-  /** `operation` en cada repo, uno detrás de otro y en su orden. */
-  const each = async (operation, among = repositories) => {
-    const results = [];
-    for (const repository of among) results.push(await operation(repository));
-    return results;
-  };
+  /** `operation` en cada repo, varios a la vez con tope (M1, 1.8.0), y los resultados en el orden de los repos. */
+  const each = (operation, among = repositories) => mapLimited(among, operation);
   /** Las rutas que lista `operation` en cada repo, relativas a la instalación y sólo las que son suyas. */
   const listedByEach = async (operation) => (await each(operation)).flatMap((paths, index) => listed(repositories[index], paths));
+  /** Los repos por profundidad, los de fuera primero: los de un mismo nivel no están unos dentro de otros. */
+  const levels = repositories.reduce((groups, repository) => {
+    const depth = repositories.filter(({ prefix }) => prefix !== repository.prefix && (!prefix || repository.prefix.startsWith(`${prefix}/`))).length;
+    (groups[depth] ??= []).push(repository);
+    return groups;
+  }, []);
   /** `paths` por repo, en el orden de los repos y con rutas relativas a cada uno. */
   const grouped = (paths) => repositories
     .map((repository) => [repository, paths.filter((path) => repositoryOf(path) === repository).map((path) => inner(repository, path))])
@@ -414,13 +416,12 @@ function workspaceProvider(root, repositories) {
     /** La ruta del repo que contiene `path` (`.` la raíz), como la nombra `repositories`. */
     repositoryOf: (path) => label(repositoryOf(path)),
     available: () => own.provider.available(),
-    verify: async () => { for (const { provider } of repositories) await provider.verify(); },
-    /** Las cabezas de cada repo, leídas a la vez con tope (N3, 1.0.24), en el orden de los repos. */
-    headId: async () => compose(await mapLimited(repositories, ({ provider }) => provider.headId())),
+    verify: async () => { await each(({ provider }) => provider.verify()); },
+    headId: async () => compose(await each(({ provider }) => provider.headId())),
     candidate: async (revision = "HEAD") => {
       if (single) return own.provider.candidate(revision);
-      const parts = await each((repository) => {
-        const id = presentRevisionOf(revision, repository);
+      const parts = await each(async (repository) => {
+        const id = await presentRevisionOf(revision, repository);
         return id ? repository.provider.candidate(id) : null;
       });
       return { commit_sha: compose(parts.map((part) => part?.commit_sha)), tree_sha: compose(parts.map((part) => part?.tree_sha)) };
@@ -436,29 +437,29 @@ function workspaceProvider(root, repositories) {
     untrackedPaths: async () => listedByEach(({ provider }) => provider.untrackedPaths()),
     trackedPaths: async () => listedByEach(({ provider }) => provider.trackedPaths()),
     /**
-     * Cada repo en su prefijo, la raíz primero; se quitan en orden inverso para
+     * Cada repo en su prefijo, primero los de fuera; se quitan en orden inverso para
      * que el de fuera no borre al anidado. Un repo sin revisión que montar deja su
      * carpeta vacía: no tiene contenido congelado.
      */
-    materialize: (revision, directory, { skip = () => false } = {}) => {
-      for (const repository of repositories) {
-        const target = repository.prefix ? join(directory, repository.prefix) : directory;
-        const id = presentRevisionOf(revision, repository, { fallback: "HEAD" });
-        if (!id) { mkdirSync(target, { recursive: true }); continue; }
-        repository.provider.materialize(id, target, { skip: (path) => skip(outer(repository, path)) });
+    materialize: async (revision, directory, { skip = () => false } = {}) => {
+      for (const level of levels) {
+        await each(async (repository) => {
+          const target = join(directory, repository.prefix);
+          const id = await presentRevisionOf(revision, repository, { fallback: "HEAD" });
+          if (!id) { mkdirSync(target, { recursive: true }); return; }
+          await repository.provider.materialize(id, target, { skip: (path) => skip(outer(repository, path)) });
+        }, level);
       }
     },
-    dematerialize: (directory) => {
-      for (const repository of [...repositories].reverse()) repository.provider.dematerialize(repository.prefix ? join(directory, repository.prefix) : directory);
+    dematerialize: async (directory) => {
+      for (const level of [...levels].reverse()) await each(({ prefix, provider }) => provider.dematerialize(join(directory, prefix)), level);
     },
     environmentPaths: async () => listedByEach(({ provider }) => provider.environmentPaths()),
     diffStat: async (base, paths) => (await each(async ([repository, local]) => {
       const stat = await repository.provider.diffStat(revisionOf(base, repository), local);
       return stat && repository.prefix ? `${repository.prefix}/:\n${stat}` : stat;
     }, grouped(paths))).filter(Boolean).join("\n"),
-    /** Cada repo en su proceso, varios a la vez con tope (N1, 1.0.24); en el orden de los repos. */
-    workingTreePaths: async (options = {}) => (await mapLimited(repositories, (repository) => repository.provider.workingTreePaths(options)))
-      .flatMap((paths, index) => listed(repositories[index], paths)),
+    workingTreePaths: async (options = {}) => listedByEach(({ provider }) => provider.workingTreePaths(options)),
     hashWorkingFile: (path) => routed(path, (repository, local) => repository.provider.hashWorkingFile(local)),
     isAncestor: async (ancestor, descendant) => {
       if (single) return own.provider.isAncestor(ancestor, descendant);

@@ -10,6 +10,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { installationRepositories, scmFor } from "#core/scm";
 import { nextAction } from "#work/next";
+import { openingBase, reservedChanges } from "#work/reservations";
 import { autonomyHook } from "#agents/relay";
 import { proyectoGrande } from "./support/large-project.mjs";
 
@@ -110,6 +111,37 @@ test("N1: con 20 repos anidados, medir lo sin dueño lanza un git por repo y nin
   assert.deepEqual(result.unowned?.paths, ["app07/src/nuevo.mjs"]);
   assert.deepEqual(launched.filter((args) => args.startsWith("rev-parse")), [], "los repos de la topología son raíces conocidas");
   assert.equal(launched.length, 21, `una lectura del estado por repo (20 y el de dentro de app00): ${launched.join(", ")}`);
+});
+
+test("M1: con 8 repos anidados, abrir un ciclo, medir, montar y congelar no bloquean con ningún proceso por repo y dan lo mismo en el orden de los repos", async (t) => {
+  const root = await raiz(t, 8);
+  const names = installationRepositories(root).map(({ prefix }) => prefix).filter(Boolean);
+  for (const [index, { prefix, path }] of installationRepositories(root).entries()) {
+    if (!prefix) continue;
+    git(path, ["config", "user.name", "Base"]); git(path, ["config", "user.email", "base@e.invalid"]);
+    await writeFile(join(path, "src", "base.mjs"), `export const base = ${index + 10};\n`, "utf8");
+  }
+  const changed = names.map((name) => `${name}/src/base.mjs`);
+  const reservation = { patterns: ["**"] };
+  const base = await scmFor(root).headId();
+  const directory = join(root, "..", "montaje");
+  const steps = {
+    abrir: () => openingBase(root, reservation).then((opened) => opened.open_changes),
+    medir: () => reservedChanges(root, reservation, base).then((measured) => measured.paths),
+    peso: () => scmFor(root).diffStat(base, changed).then((stat) => stat.split("\n").filter((line) => line.endsWith("/:")).map((line) => `${line.slice(0, -2)}/src/base.mjs`)),
+    montar: async () => { await scmFor(root).materialize(base, directory); return changed.filter((path) => fs.readFileSync(join(directory, path), "utf8") === "export const base = 1;\n"); },
+    desmontar: async () => { await scmFor(root).dematerialize(directory); return fs.existsSync(directory) ? [] : changed; },
+    congelar: async () => (await scmFor(root).commitPaths(changed, ["feat: varios repos"])).commits.flatMap((commit) => commit.paths),
+    comparar: async () => (await scmFor(root).changedPaths(base, "HEAD")).map((change) => change.path),
+    identidad: async () => ((await scmFor(root).canCommit(changed)).ok ? changed : []),
+    ascendencia: async () => (await scmFor(root).isAncestor(base, "HEAD") && await scmFor(root).hasRevision(base) && (await scmFor(root).log(base, "HEAD")).length === names.length ? changed : []),
+  };
+  for (const [name, step] of Object.entries(steps)) {
+    const { result, synchronous } = await gitProcessesOf(step);
+    assert.deepEqual(synchronous, [], `${name}: ningún proceso de git bloquea`);
+    // Abrir y medir dan sus rutas ordenadas; lo demás, en el orden de los repos.
+    assert.deepEqual(result, ["abrir", "medir"].includes(name) ? [...changed].sort() : changed, name);
+  }
 });
 
 test("N1: el conjunto sucio de un repo sale de un solo proceso y es el mismo en cada familia", async (t) => {

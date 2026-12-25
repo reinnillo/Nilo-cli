@@ -64,8 +64,8 @@ test("un proyecto en un subdirectorio del repositorio falla cerrado en toda oper
     blobAt: () => blobAt(project, base, "apps/x/index.css"),
     isAncestor: () => isAncestor(project, base, "HEAD"),
   };
-  for (const [name, operation] of Object.entries(operations)) assert.throws(operation, NESTED, name);
-  // Lo sucio del árbol es una promesa (N1, 1.0.24): falla igual, al esperarla.
+  // Lo que se pregunta a varios repos es una promesa (M1, 1.8.0): falla igual, al esperarla.
+  for (const [name, operation] of Object.entries(operations)) await assert.rejects(async () => operation(), NESTED, name);
   await assert.rejects(workingTreePaths(project), NESTED, "workingTreePaths");
   await assert.rejects(reservedChanges(project, reservation, base), NESTED, "reservedChanges");
 });
@@ -75,9 +75,9 @@ test("el mismo proyecto como raíz de su repositorio mide sólo lo suyo", async 
   t.after(() => rm(parent, { recursive: true, force: true }));
   const { project, base } = await layout(parent, { ownRepository: true });
   assert.deepEqual(await workingTreePaths(project), ["apps/x/index.css"]);
-  assert.deepEqual(changedPaths(project, base, "HEAD"), []);
+  assert.deepEqual(await changedPaths(project, base, "HEAD"), []);
   assert.equal(blobAt(project, base, "apps/x/index.css").toString(), "body {}\n");
-  assert.equal(isAncestor(project, base, "HEAD"), true);
+  assert.equal(await isAncestor(project, base, "HEAD"), true);
   const reservation = { patterns: ["apps/**"] };
   assert.deepEqual((await reservedChanges(project, reservation, base)).paths, ["apps/x/index.css"]);
 });
@@ -89,7 +89,7 @@ test("un worktree vinculado es la raíz de su propio árbol y sigue operando", a
   const linked = join(parent, "linked");
   git(project, ["worktree", "add", "--detach", linked, base]);
   assert.deepEqual(await workingTreePaths(await realpath(linked)), []);
-  assert.equal(isAncestor(await realpath(linked), base, "HEAD"), true);
+  assert.equal(await isAncestor(await realpath(linked), base, "HEAD"), true);
 });
 
 test("fuera de un repositorio la operación falla o devuelve null como siempre", async (t) => {

@@ -78,6 +78,17 @@ export function gitResult(root, args) {
   return { exit_code: result.status ?? 1, stdout: result.stdout ?? "", stderr: result.stderr || result.error?.message || "" };
 }
 
+/** `gitResult` sin bloquear (M1, 1.8.0): lo que se le pide a cada repo de una instalación. Mismo contrato. */
+export async function gitResultAsync(root, args) {
+  assertRepositoryRoot(root);
+  return new Promise((resolve) => {
+    execFile("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+      const exit_code = !error ? 0 : typeof error.code === "number" ? error.code : 1;
+      resolve({ exit_code, stdout: stdout ?? "", stderr: stderr || (typeof error?.code === "number" ? "" : error?.message) || "" });
+    });
+  });
+}
+
 /**
  * Los campos de una salida `-z` de git (G1, 1.0.24). Sin `-z`, git cita una
  * ruta con tildes, comillas, tabuladores o barras (`core.quotePath`, activo por
@@ -90,8 +101,8 @@ function nulFields(output) {
 }
 
 /** Una lista de rutas de git, enteras: `args` es el comando (`ls-files …`, `diff --name-only …`) sin `-z`. */
-export function gitPaths(root, args, { optional = false } = {}) {
-  return nulFields(git(root, [args[0], "-z", ...args.slice(1)], { optional }));
+export async function gitPaths(root, args, { optional = false } = {}) {
+  return nulFields(await gitAsync(root, [args[0], "-z", ...args.slice(1)], { optional }));
 }
 
 /**
@@ -111,15 +122,15 @@ export function porcelainEntries(output) {
   return { branch, entries };
 }
 
-export function candidate(root, head = "HEAD") {
-  const commit = git(root, ["rev-parse", "--verify", head]);
-  const tree = git(root, ["rev-parse", `${commit}^{tree}`]);
+export async function candidate(root, head = "HEAD") {
+  const commit = await gitAsync(root, ["rev-parse", "--verify", head]);
+  const tree = await gitAsync(root, ["rev-parse", `${commit}^{tree}`]);
   return { commit_sha: commit, tree_sha: tree };
 }
 
 /** `[{ status, path }]` entre dos revisiones; de un renombrado o una copia, la ruta nueva. */
-export function changedPaths(root, base, head = "HEAD") {
-  const fields = gitPaths(root, ["diff", "--name-status", "--find-renames", base, head]);
+export async function changedPaths(root, base, head = "HEAD") {
+  const fields = await gitPaths(root, ["diff", "--name-status", "--find-renames", base, head]);
   const changes = [];
   for (let index = 0; index < fields.length; index += 1) {
     const status = fields[index];
@@ -200,14 +211,9 @@ export function hashWorkingFile(root, path) {
  * Returns false when either revision is unknown to this repository, which is
  * the honest answer after a rebase or a squash rewrites the recorded commit.
  */
-export function isAncestor(root, ancestor, descendant) {
+export async function isAncestor(root, ancestor, descendant) {
   if (typeof ancestor !== "string" || !ancestor) return false;
-  assertRepositoryRoot(root);
-  try {
-    execFileSync("git", ["merge-base", "--is-ancestor", ancestor, descendant],
-      { cwd: root, stdio: "ignore", windowsHide: true });
-    return true;
-  } catch { return false; }
+  return (await gitResultAsync(root, ["merge-base", "--is-ancestor", ancestor, descendant])).exit_code === 0;
 }
 
 /**

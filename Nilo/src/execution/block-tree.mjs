@@ -71,11 +71,11 @@ async function mountTree(root, { revision, skip = () => false, fill, outputs = [
   const release = async () => {
     // Un enlace se quita como enlace: borrar el árbol con él dentro podría seguirlo hasta el proyecto.
     for (const link of links.reverse()) await rm(link, { force: true });
-    if (await exists(path)) scm.dematerialize(path);
+    if (await exists(path)) await scm.dematerialize(path);
     await rm(parent, { recursive: true, force: true });
   };
   try {
-    scm.materialize(revision, path, { skip });
+    await scm.materialize(revision, path, { skip });
     await fill(path);
     for (const entry of (await scm.environmentPaths()).filter((file) => file.split("/")[0] !== HARNESS_STATE)) {
       await placeEnvironment(root, path, entry, outputs, links);
