@@ -44,7 +44,7 @@ function entities(view) {
   for (const agent of view?.now?.live ?? []) {
     out.subagent.set(`${agent.session_id ?? ""}/${agent.agent_id}`, { label: agent.role ?? agent.agent_type ?? "subagente", state: agent.stale ? "STALE" : "LIVE" });
   }
-  const deploy = view?.deploy?.last?.status ?? null;
+  const deploy = view?.now?.signals?.deploy ?? null;
   if (deploy) out.deploy.set("deploy", { label: "despliegue", status: deploy });
   return out;
 }

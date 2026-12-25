@@ -7,7 +7,8 @@ import { CODE_RUN_STATES, LEGAL_TRANSITIONS, findCodeRun } from "#execution/code
 import { affectedBy, buildWorkspaceGraph, scopeAffected } from "#execution/workspace-graph";
 import { patternsIntersect } from "#execution/code-unit";
 import { ARCHITECTURES, ecosystemApps, listArchitectureContracts } from "#quality/architecture";
-import { readDeployState } from "#execution/deploy";
+import { deployOutcome, readDeployState } from "#execution/deploy";
+import { OWNER_WORDS, ownerWaits } from "#work/owner-words";
 import { explorationGate } from "#knowledge/exploration-gate";
 import { readRuns } from "#knowledge/exploration-runs";
 import { FINDINGS_DIRECTORY, FINDING_SEVERITIES, listExplorationFindings } from "#knowledge/findings-ledger";
@@ -307,10 +308,12 @@ export async function projectView(project = ".", { now = new Date() } = {}) {
   const external = await externalRuns(root);
   const workView = await work(root, tree, audits);
   const sections = {
-    now: { owner: (({ name, email, phone, organization, role, location, timezone, links }) => ({ name, email, phone, organization, role, location, timezone, links }))(owner.effective), next: next.next ?? null, active: next.active ?? null, in_flight: next.in_flight ?? [], blockers: next.blockers ?? [], elsewhere: next.held_elsewhere ?? [],
+    now: { owner: (({ name, email, phone, organization, role, location, timezone, links }) => ({ name, email, phone, organization, role, location, timezone, links }))(owner.effective), next: next.next ?? null, active: next.active ?? null, in_flight: next.in_flight ?? [], blockers: (next.blockers ?? []).map((blocker) => ({ ...blocker, ...(blocker.cause ? { words: OWNER_WORDS[blocker.cause.code] } : {}) })), elsewhere: next.held_elsewhere ?? [],
+      // Por qué espera cada cosa y lo que puede empezar a la vez (F1, 1.8.0): lo decide `next`; aquí sólo se junta para enseñarlo.
+      waits: ownerWaits(next.waits), together: (next.launch?.units ?? []).filter((entry) => !entry.actor && entry.unit !== next.active?.unit_id).map(({ unit, role = null }) => ({ unit, role })),
       blocks: next.blocks ?? [], live: registry.agents, live_pending_review: registry.pending_review,
       workers: workers(delegations, registry, await listExternalRuns(root, {}, { includeArchived: false })), signals: { blockers: (next.blockers ?? []).length, human_gate: gateView.pending,
-        deploy: deploy.last?.status ?? (deploy.pending.length ? "PENDING" : null) } },
+        deploy: deployOutcome(deploy) } },
     flow: flow(workView, next.active),
     work: workView,
     // El consumo vive en `usage` (X1, 22.2.0): una sola cifra para el mismo consumo, la del Observatorio.

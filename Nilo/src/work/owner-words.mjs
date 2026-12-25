@@ -49,6 +49,25 @@ export const OWNER_WORDS = Object.freeze({
   "no-work": "Cuéntale al agente qué quieres construir.",
 });
 
+/** Las causas que sólo se quitan si él hace algo: en la página van primero. */
+export const OWNER_TURN = Object.freeze(["human-gate", "stream-paused", "budget", "memory"]);
+
+/**
+ * Lo que espera, para enseñárselo (F1, 1.8.0): los `waits` de `next` juntos por
+ * causa, primero lo que depende de él y después lo que retiene más. Un plan
+ * grande tiene cientos de tareas esperando lo mismo: se nombran `limit` y se cuentan todas.
+ */
+export function ownerWaits(waits = [], { limit = 6 } = {}) {
+  const groups = new Map();
+  for (const { unit, cause } of waits) {
+    const group = groups.get(cause.code) ?? { code: cause.code, words: OWNER_WORDS[cause.code], yours: OWNER_TURN.includes(cause.code), total: 0, units: [] };
+    group.total += 1;
+    if (group.units.length < limit) group.units.push({ unit, ...(cause.since ? { since: cause.since } : {}), ...(cause.evidence ? { evidence: cause.evidence } : {}) });
+    groups.set(cause.code, group);
+  }
+  return [...groups.values()].sort((left, right) => right.yours - left.yours || right.total - left.total);
+}
+
 /** Lo que hace cada rol con una tarea. */
 const ROLE_DOES = Object.freeze({ developer: "construir", "ui-ux": "diseñar", auditor: "revisar", debugger: "buscar el fallo de", explorer: "estudiar",
   hack: "probar la seguridad de" });

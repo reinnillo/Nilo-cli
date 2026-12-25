@@ -120,6 +120,9 @@
 
 details > summary { cursor: pointer; list-style: none; }
 details > summary::-webkit-details-marker { display: none; }
+/* Sin su propio icono, un resumen lleva una flecha: si no, no se ve que se abre (F1, 1.8.0). */
+details > summary.small::before { content: "›"; display: inline-block; margin-right: 6px; transition: transform .15s; }
+details[open] > summary.small::before { transform: rotate(90deg); }
 .caret { transition: transform 0.15s ease; display: inline-block; color: var(--text-3); }
 details[open] > summary .caret { transform: rotate(90deg); }
 

@@ -105,7 +105,7 @@ test("con el trabajo en manos de otra sesión, la página dice quién y qué, y 
   assert.equal(view.now.elsewhere[0].initiative, initiative);
   const page = now(view);
   assert.equal(view.now.active.unit_id, UNIT, "quien mira ve en qué se trabaja, aunque lo lleve otra sesión");
-  assert.match(page, new RegExp(`<h1 class="hero-line">[^<]*${UNIT}`));
+  assert.ok(new RegExp('<h1 class="hero-line">([^<]*)').exec(page)[1].includes(view.now.active.goal), "dice en qué, con palabras y no con su número");
   assert.match(page, /En otras sesiones[\s\S]*Una sesión<\/b> trabaja en «[^»]+»: 1 tarea abierta/);
   await agreesWithCommands(root, view);
 });

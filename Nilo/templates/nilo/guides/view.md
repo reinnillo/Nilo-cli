@@ -21,10 +21,10 @@ flujo está, qué pasó y qué espera de él, sin leer ficheros. Tú sigues trab
 - Si la salida trae `remote`, el propietario está por SSH y esa dirección no abre en su navegador: pásale el texto tal
   cual, con la orden que trae la página a su equipo. Si trae `notice`, el sistema no deja vigilar más ficheros: la página
   funciona y ve los cambios cada pocos segundos; dile la orden que lo sube si quiere que vuelva a ser al momento.
-- Las secciones: «Ahora» (el paso actual, el siguiente y lo que bloquea), «Trabajo» (el árbol con su avance y el
+- Las secciones: «Ahora» (el paso actual, el siguiente, y qué espera, por qué y si le toca a él), «Trabajo» (el árbol con su avance y el
   ciclo de cada unit), «Agentes» (cada delegación en el tiempo y los runs de otro proveedor), «Observatorio» (el
   consumo de todos los proveedores), «Actividad», «Decisiones» (las preguntas del
-  Human-Gate con el comando de cada opción, los hallazgos, la memoria y las notas) y «Ficheros».
+  Human-Gate con el comando de cada opción, los hallazgos, la memoria y las notas), «Ficheros» y «Ajustes».
 - Para compartirla sin el repo: `nilo view --export FILE` deja un solo HTML con el estado de ese momento. Lleva
   lo que se ve en la página, sin ficheros sensibles y con los secretos redactados; aun así, revisa a quién se lo
   mandas.

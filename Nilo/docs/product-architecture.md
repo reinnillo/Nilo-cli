@@ -369,7 +369,7 @@ curso, no una unit:
   no la repite;
 - `cause`: en el paso que espera, en cada bloqueo, en lo que espera del lote y en
   `waits`, `{ code, unit, since, evidence }`. El código sale de un vocabulario
-  cerrado (`WAIT_CAUSES`, `#work/wait-cause`; `#work/owner-words` dice cada una y el paso para el propietario, `next.for_owner`) y se pone donde se toma la decisión;
+  cerrado (`WAIT_CAUSES`, `#work/wait-cause`; `#work/owner-words` dice cada una y el paso para el propietario, `next.for_owner`, y junta las esperas para «Ahora», `ownerWaits`, F1) y se pone donde se toma la decisión;
   `why` sigue siendo la frase para el agente, y nadie tiene que sacarla de ella.
   `values` lleva en campos lo que Nilo ya escribió en el comando;
 - `parallel` (VF6, 1.7.0): sin nada más que lanzar en la initiative de la sesión,

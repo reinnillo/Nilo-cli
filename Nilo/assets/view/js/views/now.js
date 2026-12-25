@@ -15,9 +15,12 @@ function headline(view) {
   const { active, next, elsewhere } = view.now;
   const busy = elsewhere.filter((entry) => entry.open_units);
   if (next?.owner_decision) return { tone: "waiting", icon: "question", text: "Nilo espera una decisión tuya" };
+  const doing = active ? `«${active.goal ?? active.unit_id}»` : null;
+  // Lo elegido y sin empezar no lo trabaja nadie (F1, 1.8.0).
+  if (active?.status === "READY") return { tone: "ready", icon: "clock", text: `Lo siguiente es ${doing}` };
   if (active) {
     const verb = ROLE_VERB[active.actor_role] ?? `El ${roleLabel(active.actor_role)} trabaja en`;
-    return { tone: active.status === "BLOCKED" ? "blocked" : "active", icon: meta(ROLE, active.actor_role).icon, text: `${verb} ${active.unit_id}` };
+    return { tone: active.status === "BLOCKED" ? "blocked" : "active", icon: meta(ROLE, active.actor_role).icon, text: `${verb} ${doing}` };
   }
   if (busy.length) return { tone: "active", icon: meta(ROLE, "orchestrator").icon, text: `${busy[0].unattended ? "La sesión desatendida" : "Otra sesión"} trabaja en ${busy.map((entry) => entry.title).join(", ")}` };
   if (!view.work.progress.total) return { tone: "ready", icon: "map", text: "Todavía no hay trabajo planificado" };
@@ -42,7 +45,7 @@ function hero(view) {
     <div class="hero-icon ${line.tone === "active" ? "pulsing" : ""}" data-depth="14">${icon(line.icon)}</div>
     <div class="hero-body" data-depth="5">
       <h1 class="hero-line">${esc(line.text)}</h1>
-      ${active?.goal ? `<p class="hero-goal">${esc(active.goal)}</p>` : ""}
+      ${active?.goal && !line.text.includes(active.goal) ? `<p class="hero-goal">${esc(active.goal)}</p>` : ""}
       <div class="row hero-meta">
         ${active ? chip(UNIT_STATUS, active.status, { spin: true, stateKey: `unit:${active.unit_id}` }) : ""}
         ${active?.code_run ? chip(RUN_STATE, active.code_run.state, { spin: true, stateKey: `run:${active.unit_id}` }) : ""}
@@ -53,15 +56,51 @@ function hero(view) {
   </section>`;
 }
 
-function nextStep(next) {
+/** Lo que puede hacer él para que siga, según la causa; las demás no le piden nada. */
+const OWNER_LINK = { "human-gate": ["#/decisiones", "Contestar"], "stream-paused": ["#/trabajo", "Ver lo que está en pausa"] };
+const ownerLink = (code, cls = "button primary") => (OWNER_LINK[code] ? `<p><a class="${cls}" href="${OWNER_LINK[code][0]}">${OWNER_LINK[code][1]}</a></p>` : "");
+
+function nextStep({ next, together = [] }, units) {
   if (!next) return "";
+  const beside = together.length ? `<p class="small muted">A la vez puede empezar ${together.slice(0, 3).map((entry) => unitName(entry.unit, units)).join(", ")}${together.length > 3 ? ` y ${together.length - 3} más` : ""}.</p>` : "";
   return `<section class="card next ${next.owner_decision ? "tone-waiting owner" : ""}" data-section="now">
     <div class="card-head"><h2>Siguiente paso</h2><span class="spacer"></span>${next.owner_decision ? `<span class="chip tone-waiting" data-pulse-key="now:owner">${icon("question")}Te toca a ti</span>` : ""}</div>
     <p class="next-do">${esc(next.for_owner ?? next.do)}</p>
-    ${next.owner_decision ? commandBox(next.command) : ""}
+    ${evidenceText(next.cause, units)}${ownerLink(next.cause?.code) || (next.owner_decision ? commandBox(next.command) : "")}${beside}
     ${next.for_owner ? `<details data-key="now:step"><summary class="small muted">Lo que Nilo le dice al agente</summary>
       <p class="small">${esc(next.do)}</p>${next.why ? `<p class="muted small next-why">${esc(next.why)}</p>` : ""}${next.owner_decision ? "" : commandBox(next.command)}</details>` : ""}
   </section>`;
+}
+
+/** Una tarea por lo que hace, con enlace a su detalle; si no está en el plan, su número. */
+const unitName = (ref, units) => (units.has(ref) ? `<a href="#/trabajo?unit=${encodeURIComponent(ref)}">${esc(units.get(ref).title)}</a>` : `<span class="mono">${esc(ref)}</span>`);
+
+/** Con qué se decidió una espera, en palabras y con enlace; lo que no se sabe no se dice. */
+function evidenceText(cause, units) {
+  const { on, with: other, questions, until, account, provider, phase, open, run } = cause?.evidence ?? {};
+  const parts = [on ? `espera a ${[on].flat().map((ref) => unitName(ref, units)).join(", ")}` : "", other ? `va después de ${[other].flat().map((ref) => unitName(ref, units)).join(", ")}` : "",
+    phase && open ? `es de la fase ${esc(phase)} y sigue abierta la ${esc(open)}` : "", questions && !OWNER_LINK[cause.code] ? '<a href="#/decisiones">ver la pregunta</a>' : "",
+    provider ? `cuenta de ${esc(provider === "codex" ? "Codex" : provider === "claude" ? "Claude" : provider)}${account && account !== "default" ? ` ${esc(account)}` : ""}` : "", run ? `en ${esc(run)}` : "",
+    until ? `hasta ${esc(fullDate(until))}` : "", cause?.since ? `desde ${timeTag(cause.since)}` : ""].filter(Boolean);
+  return parts.length ? `<p class="small muted">${parts.join(" · ").replace(/^./, (first) => first.toUpperCase())}</p>` : "";
+}
+
+/** Las tareas que esperan lo mismo: a la vista si son pocas, plegadas si son muchas. */
+function waitingUnits({ code, total, units: shown }, units) {
+  const list = `<ul class="plain waiting-units">${shown.map((entry) => `<li>${unitName(entry.unit, units)}${evidenceText({ code, ...entry }, units)}</li>`).join("")}
+    ${total > shown.length ? `<li class="muted small">y ${total - shown.length} más</li>` : ""}</ul>`;
+  return total <= 3 ? list : `<details data-key="wait:${esc(code)}:units"><summary class="small">${plural(total, "tarea", "tareas")}</summary>${list}</details>`;
+}
+
+/** Por qué no avanza lo que no avanza (F1, 1.8.0): primero lo que te toca, después lo que se resuelve solo. */
+function waitingCard({ waits = [], blockers = [] }, units) {
+  if (!waits.length && !blockers.length) return "";
+  const stops = blockers.map((blocker, index) => `<li class="wait tone-${blocker.owner_decision ? "waiting" : "blocked"}" data-key="blocker:${index}:${esc(blocker.code ?? "")}"><span class="wait-icon">${icon(blocker.owner_decision ? "question" : "alert")}</span><div class="min0">
+      <b>${esc(blocker.words ?? blocker.detail ?? blocker.code)}</b>${evidenceText(blocker.cause, units)}
+      <details data-key="blocker:${index}:detail"><summary class="small muted">Lo que Nilo le dice al agente</summary><p class="small">${esc(blocker.detail ?? blocker.message ?? blocker.code)}</p>${blocker.command ? commandBox(blocker.command) : ""}</details></div></li>`);
+  const groups = waits.map((group) => `<li class="wait tone-${group.yours ? "waiting" : "muted"}" data-key="wait:${esc(group.code)}"><span class="wait-icon">${icon(group.yours ? "question" : "clock")}</span><div class="min0">
+      <b>${esc(group.words)}</b>${waitingUnits(group, units)}${group.yours ? ownerLink(group.code, "button") : ""}</div></li>`);
+  return `<section class="card section" data-section="now"><div class="card-head"><h2>Qué está esperando</h2></div><ul class="plain waits">${[...stops, ...groups].join("")}</ul></section>`;
 }
 
 /** Lo que trabajan otras sesiones (EI3, 1.8.0): quién y con qué, para quien sólo mira. */
@@ -77,14 +116,14 @@ function elsewhereCard(elsewhere) {
 
 function signals(view) {
   const { blockers, human_gate: gate, deploy } = view.now.signals;
-  const deployTone = deploy === "FAILED" ? "blocked" : deploy === "DEPLOYED" ? "done" : deploy === "PENDING" ? "waiting" : "muted";
-  const deployText = { FAILED: "Falló el último", DEPLOYED: "Desplegado", PENDING: "Pendiente" }[deploy] ?? "Sin despliegues";
+  const published = DEPLOY_STATUS[deploy] ?? { label: "Nada publicado", tone: "muted" };
+  const deployText = deploy === "FAILED" && view.deploy.last?.restored ? "Falló; sigue la anterior" : published.label;
   const tile = (href, tone, glyph, value, label) => `<a class="card stat tone-${tone}" href="${href}" data-section="now" data-tilt>
     <span class="stat-icon">${icon(glyph)}</span><span class="stat-text"><span class="stat-value ${typeof value === "number" ? "" : "words"}"${typeof value === "number" ? ` data-count-key="now:${esc(label)}" data-count="${value}"` : ""}>${value}</span><span class="stat-label">${esc(label)}</span></span></a>`;
   return `<div class="grid grid-3 signals">
-    ${tile("#/trabajo?status=BLOCKED", blockers ? "blocked" : "done", blockers ? "block" : "check", blockers, blockers === 1 ? "bloqueo" : "bloqueos")}
+    ${tile(view.work.totals.BLOCKED ? "#/trabajo?status=BLOCKED" : "#/ahora", blockers ? "blocked" : "done", blockers ? "block" : "check", blockers, blockers === 1 ? "bloqueo" : "bloqueos")}
     ${tile("#/decisiones", gate ? "waiting" : "done", gate ? "question" : "check", gate, gate === 1 ? "pregunta para ti" : "preguntas para ti")}
-    ${tile("#/actividad?kind=deploy", deployTone, "rocket", esc(deployText), "despliegue")}
+    ${tile("#/actividad?kind=deploy", published.tone, "rocket", esc(deployText), "publicación")}
   </div>`;
 }
 
@@ -116,7 +155,7 @@ function stepper(flow) {
     </li>`;
   }).join("");
   return `<section class="card section" data-section="flow">
-    <div class="card-head"><h2>Flujo</h2><span class="muted small">${esc(initiative.title)}</span>${flow.initiatives.length > 1 ? `<span class="spacer"></span><span class="chip plain">${plural(flow.initiatives.length, "initiative", "initiatives")}</span>` : ""}</div>
+    <div class="card-head"><h2>Flujo</h2><span class="muted small">${esc(initiative.title)}</span>${flow.initiatives.length > 1 ? `<span class="spacer"></span><span class="chip plain">${plural(flow.initiatives.length, "parte", "partes")}</span>` : ""}</div>
     <ol class="stepper">${steps}</ol>
   </section>`;
 }
@@ -133,7 +172,7 @@ function overall(work) {
   return `<section class="card" data-section="work">
     <div class="card-head"><h2>Avance</h2></div>
     <div class="big-number"><span data-count-key="now:percent" data-count="${percent(progress.done, progress.total)}">${percent(progress.done, progress.total)}</span><small>%</small></div>
-    <p class="muted small">${progress.done} de ${plural(progress.total, "unit hecha", "units hechas")}</p>
+    <p class="muted small">${progress.done} de ${plural(progress.total, "tarea hecha", "tareas hechas")}</p>
     ${stackedBar(parts, progress.total, { size: "thick", key: "now:overall" })}
     <div class="legend">${parts.filter((part) => part.value).map((part) => `<span><i class="${part.cls}"></i>${esc(part.label)} ${part.value}</span>`).join("")}</div>
   </section>`;
@@ -142,11 +181,11 @@ function overall(work) {
 /** De qué cuenta gasta un agente vivo (CU3, 1.7.4); si no consta, se dice: no se supone la principal. */
 const spendsFrom = (worker) => `<span class="flight-account">${esc(worker?.account ?? "cuenta sin identificar")}</span>`;
 
-function inFlight(view) {
+function inFlight(view, units) {
   const workerOf = (entry) => (view.now.workers ?? []).find((worker) => worker.target === entry.unit && worker.role === entry.role);
   const rows = view.now.in_flight.map((entry) => `<li class="flight">
       <span class="flight-role tone-active">${icon(meta(ROLE, entry.role).icon)}</span>
-      <span class="flight-who"><span class="ellipsis"><a href="#/trabajo?unit=${encodeURIComponent(entry.unit)}">${esc(entry.unit)}</a> <span class="muted">· ${esc(roleLabel(entry.role))}${entry.agent ? ` ${esc(entry.agent)}` : ""}</span></span>${workerOf(entry) ? spendsFrom(workerOf(entry)) : ""}</span>
+      <span class="flight-who"><span class="ellipsis">${unitName(entry.unit, units)} <span class="muted">· ${esc(roleLabel(entry.role))}${entry.agent ? ` ${esc(entry.agent)}` : ""}</span></span>${workerOf(entry) ? spendsFrom(workerOf(entry)) : ""}</span>
       ${entry.run ? chip(RUN_STATE, entry.run, { spin: true, stateKey: `run:${entry.unit}` }) : chip(UNIT_STATUS, entry.status, { stateKey: `unit:${entry.unit}` })}
     </li>`);
   const live = view.now.live.map((agent) => `<li class="flight">
@@ -177,13 +216,15 @@ const NowView = {
     const details = [["Nombre", owner.name], ["Organización", owner.organization], ["Rol", owner.role],
       ["Ubicación", owner.location], ["Zona horaria", owner.timezone], ["Correo", owner.email], ["Teléfono", owner.phone],
       ...Object.entries(owner.links ?? {}).map(([network, value]) => [network, value])].filter(([, value]) => value);
-    const profile = details.length ? `<section class="card section" data-section="now"><div class="card-head"><h2>Propietario</h2></div><dl>${details.map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join("")}</dl></section>` : "";
+    const units = new Map(allUnits(view.work).map((unit) => [unit.ref, unit]));
+    const profile = details.length ? `<details class="card section" data-section="now" data-key="now:owner"><summary class="small">Lo que Nilo sabe de ti</summary><dl class="facts">${details.map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join("")}</dl></details>` : "";
     return `${hero(view)}
-      ${profile}
-      <div class="grid grid-2 section">${nextStep(view.now.next)}${overall(view.work)}</div>
+      <div class="grid grid-2 section">${nextStep(view.now, units)}${overall(view.work)}</div>
+      ${waitingCard(view.now, units)}
       ${elsewhereCard(view.now.elsewhere)}
       <div class="section">${signals(view)}</div>
       ${stepper(view.flow)}
-      <div class="grid grid-2 section">${inFlight(view)}${recent(ctx.activity)}</div>`;
+      <div class="grid grid-2 section">${inFlight(view, units)}${recent(ctx.activity)}</div>
+      ${profile}`;
   },
 };

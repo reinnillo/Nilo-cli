@@ -117,6 +117,12 @@ export async function readDeployState(root) {
   return (await exists(path)) ? readJson(path) : emptyState();
 }
 
+/** En qué quedó publicar, para quien lo enseña: `FAILED` si falló la última vez, `PENDING` si hay algo aprobado sin publicar, `DEPLOYED`, o null si no hubo nada. */
+export function deployOutcome({ last = null, pending = [] } = {}) {
+  if (last && !last.passed) return "FAILED";
+  return pending.length ? "PENDING" : last ? "DEPLOYED" : null;
+}
+
 async function mutateState(root, mutate) {
   return withLock(harnessPaths(root).locks, "deploy", async () => {
     const state = await readDeployState(root);

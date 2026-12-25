@@ -18,8 +18,7 @@ function model({ unit = "IN_PROGRESS", run = { state: "DEVELOPING", round: 1 }, 
     agents: { delegations: delegation ? [{ id: "D-1", role: "developer", unit: "ini/U-1", status: delegation }] : [],
       external_runs: external ? [{ run: "ext-1", provider: "codex", unit: "ini/U-1", status: external }] : [] },
     gate: { initiatives: question ? [{ initiative_id: "ini", questions: [{ id: "Q-1", header: "¿Publicar?" }] }] : [] },
-    now: { live: agent ? [{ session_id: "s", agent_id: "a-1", role: "developer", ...agent }] : [] },
-    deploy: { last: deploy ? { status: deploy } : null },
+    now: { live: agent ? [{ session_id: "s", agent_id: "a-1", role: "developer", ...agent }] : [], signals: { deploy } },
   };
 }
 
@@ -32,7 +31,7 @@ test("sin cambios no hay nada que avisar, ni con un modelo vacío", () => {
 test("cada entidad dice de qué estado pasó a cuál", () => {
   const before = model();
   const after = model({ unit: "DONE", run: { state: "COMPLETED", round: 2 }, block: "DONE", audit: "PASS", delegation: "COMPLETED", external: "EXHAUSTED",
-    agent: { stale: true }, deploy: "PASSED" });
+    agent: { stale: true }, deploy: "DEPLOYED" });
   const changes = workChanges(before, after);
   const of = (entity, field) => changes.find((change) => change.entity === entity && change.field === field);
   assert.deepEqual(of("unit", "status"), { entity: "unit", id: "ini/U-1", label: "Unidad uno", field: "status", from: "IN_PROGRESS", to: "DONE" });
@@ -42,7 +41,7 @@ test("cada entidad dice de qué estado pasó a cuál", () => {
   assert.equal(of("delegation", "status").to, "COMPLETED");
   assert.equal(of("external_run", "status").to, "EXHAUSTED");
   assert.deepEqual([of("subagent", "state").from, of("subagent", "state").to], ["LIVE", "STALE"]);
-  assert.deepEqual([of("deploy", "status").from, of("deploy", "status").to], [null, "PASSED"]);
+  assert.deepEqual([of("deploy", "status").from, of("deploy", "status").to], [null, "DEPLOYED"]);
   assert.ok(changes.every((change) => CHANGE_ENTITIES.includes(change.entity)));
   assert.deepEqual([...new Set(changes.map((change) => change.entity))], CHANGE_ENTITIES.filter((entity) => changes.some((change) => change.entity === entity)),
     "en el orden de las entidades");

@@ -157,7 +157,7 @@
 .lane.axis .lane-track { background: none; height: 22px; border-top: 1px solid var(--border); border-radius: 0; }
 .tick { position: absolute; top: 4px; transform: translateX(-50%); font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
 .tick:first-child { transform: none; }
-.tick:nth-last-child(2) { transform: translateX(-100%); }
+.tick:last-child { transform: translateX(-100%); }
 .now-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); opacity: 0.5; pointer-events: none; }
 .seg-muted { background: var(--muted); }
 .live-grid { display: grid; gap: 8px; }
@@ -361,3 +361,16 @@ ul.plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; fon
 .decisions { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
 .decisions .confirm { flex-basis: 100%; }
 .initiative-act { margin: 8px 0; }
+
+/* Por qué espera cada cosa (F1, 1.8.0): el color acompaña al icono y a la frase, que siempre se leen. */
+.waits { gap: 0; }
+.wait { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); font-size: 14px; }
+.wait:first-child { border-top: 0; padding-top: 0; }
+.wait-icon { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--tone-soft); color: var(--tone); }
+.wait b { overflow-wrap: anywhere; }
+.wait p { margin: 6px 0 0; }
+.wait details { margin-top: 6px; }
+.waiting-units { margin-top: 6px; gap: 8px; }
+.waiting-units p { margin: 0; }
+/* Los filtros que van detrás de una tarjeta, separados de ella. */
+.section + .filters { margin-top: var(--gutter); }

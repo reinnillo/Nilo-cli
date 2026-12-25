@@ -160,6 +160,7 @@ function pendingReview(paths = []) {
     + "Ejecuta <code>nilo upgrade --apply</code> y revisa los que no puedan verificarse.</div>";
 }
 
+const DEPLOY_STATUS = { DEPLOYED: { label: "Publicado", tone: "done", icon: "rocket" }, FAILED: { label: "Falló el último", tone: "blocked", icon: "rocket" }, PENDING: { label: "Por publicar", tone: "waiting", icon: "rocket" } };
 // Cambios de estado que trae cada aviso en vivo (E1, 22.2.0): qué entidad, de qué estado a cuál y adónde lleva.
 const CHANGE_ENTITY = {
   initiative: { label: "Initiative", route: "trabajo", table: UNIT_STATUS },
@@ -171,7 +172,7 @@ const CHANGE_ENTITY = {
   external_run: { label: "Run externo", route: "agentes", table: EXTERNAL_RUN_STATUS },
   question: { label: "Pregunta", route: "decisiones", table: { OPEN: { label: "Abierta", tone: "waiting", icon: "question" } } },
   subagent: { label: "Subagente", route: "agentes", table: { LIVE: { label: "Vivo", tone: "active", icon: "play" }, STALE: { label: "Caído", tone: "muted", icon: "minus" } } },
-  deploy: { label: "Despliegue", route: "ahora", table: {} },
+  deploy: { label: "Despliegue", route: "ahora", table: DEPLOY_STATUS },
 };
 // Lo que significa que una entidad aparezca o deje de estar.
 const CHANGE_GONE = { question: "Respondida", subagent: "Terminó", delegation: "Retirada", external_run: "Fuera de la lista" };
