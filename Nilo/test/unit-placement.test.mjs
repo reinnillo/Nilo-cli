@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { getWorkItem, listWorkItems, updateWorkItem } from "#work/work-items";
 import { archiveDoneWork, assignStream, listStreams, liveStreams } from "#work/work-plan";
-import { normalizePlacement, reviewUnitPlacement } from "#work/unit-placement";
+import { initiativeTreeErrors, normalizePlacement, reviewUnitPlacement } from "#work/unit-placement";
 import { addAuthorizedWorkItem, addWorkItemAsPlanner, placeAuthorizedUnit, writeAuthorizedWorkPlan, writeWorkPlanAsPlanner } from "./support/planning.mjs";
 
 const INITIATIVE = "aislamiento-tenants";
@@ -34,6 +34,18 @@ function unit(goal, extra = {}) {
 async function tree(root, initiative) {
   return JSON.parse(await readFile(join(root, ".Nilo", "work", "queue", initiative, "initiative.json"), "utf8"));
 }
+
+test("CT1: el árbol rechaza campos repetidos en una interfaz compartida", async (t) => {
+  const { parent, root } = await fixture(); t.after(() => rm(parent, { recursive: true, force: true }));
+  const first = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...unit("proveedor"), ...NEW_NODES });
+  const second = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...unit("consumidor"), ...FIRST });
+  const plan = await tree(root, INITIATIVE);
+  plan.interfaces = [{ id: "factura", provides: first.id, consumes: [second.id], request: [
+    { name: "fecha", type: "string", required: true }, { name: "fecha", type: "string", required: false },
+  ], response: [] }];
+  const items = new Map((await listWorkItems(root)).map((item) => [item.id, item]));
+  assert.ok(initiativeTreeErrors(plan, items).some((error) => /interfaz|interface/i.test(error)), "el campo repetido debe rechazarse");
+});
 
 test("las initiatives anteriores conservan frentes individuales hasta que se asignan", async (t) => {
   const { parent, root } = await fixture(); t.after(() => rm(parent, { recursive: true, force: true }));

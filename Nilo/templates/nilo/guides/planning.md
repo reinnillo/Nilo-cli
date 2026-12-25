@@ -66,6 +66,10 @@ Una unit del orchestrator la trabajas tú, sin delegarla.
   dentro de su `scope` (`WORK-TREE-SCOPE`). No hay tope ni mínimo: vale uno de una sola unit. Una cadena corta va en un bloque: dentro, la entrega cumple la dependencia. Si una unit
   del mismo propósito necesita otra ruta, amplía el bloque con `nilo work:block:scope --block INITIATIVE/B-000 --add
   PATH --reason TEXT` en vez de abrir otro; no se amplía con su auditoría en curso ni con units cerradas.
+- Si dos units de la initiative **se pasan datos** (una expone un endpoint, un evento o una función y otra la usa),
+  escríbelo una vez con `nilo work:interface --initiative ID --from FILE`, después de crear las units: `{ id, provides,
+  consumes[], request[], response[] }`, con `{ name, type, required, description }` por campo. `description` dice quién
+  lo calcula. Las dos lo reciben en su brief; no lo repitas en `inputs` ni `outputs`.
 - Cada deuda o follow-up tiene su unit; un hallazgo nunca amplía la activa.
 
 ## Units de código

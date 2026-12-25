@@ -1076,6 +1076,15 @@ export async function runCli(args) {
     return;
   }
 
+  if (command === "work:interface") {
+    const { declareInterface, removeInterface } = await import("#work/interfaces");
+    const shared = { project: options.project, initiative: options.initiativeId, reason: options.reason, sessionId: options.sessionId };
+    if (Boolean(options.remove) === (options.from !== undefined)) throw new Error("INTERFACE-INVALID: work:interface lleva --from FILE (declararla o cambiarla) o --remove ID (quitarla)");
+    printJson(options.remove ? await removeInterface({ ...shared, id: options.positional })
+      : await declareInterface({ ...shared, spec: await readProjectJson(options.project, options.from, "--from") }));
+    return;
+  }
+
   if (command === "work:split") {
     const { splitInitiative } = await import("#work/work-split");
     const { generateCurrent } = await import("#work/handoff");

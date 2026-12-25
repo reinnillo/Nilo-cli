@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { INITIATIVE_ID, NODE_SEQ_ID, UNIT_REF, describePattern } from "#core/json";
+import { INITIATIVE_ID, NODE_SEQ_ID, UNIT_REF, canonicalJson, describePattern } from "#core/json";
 import { harnessPaths } from "#core/paths";
 import { scopedText } from "#core/read-scope";
 import { NODE_DECLARATIONS, assertTreeWritable, declarationErrors, declarationFlag, declarationFlagName,
@@ -7,6 +7,7 @@ import { NODE_DECLARATIONS, assertTreeWritable, declarationErrors, declarationFl
 import { scopeFitsWorkSet } from "#execution/code-unit";
 import { TREE_STATUSES } from "#work/unit-states";
 import { PRIORITY_RANGE, isPriority } from "#work/priority";
+import { interfaceErrors } from "#work/interface-shape";
 
 /**
  * Ubicación semántica de una unit dentro de su iniciativa.
@@ -182,7 +183,7 @@ export function initiativeTreeFor(id, current, archived, placement) {
     }
     return current;
   }
-  const inherited = Object.fromEntries(Object.keys(NODE_DECLARATIONS.initiative).filter((field) => archived?.[field] !== undefined)
+  const inherited = Object.fromEntries([...Object.keys(NODE_DECLARATIONS.initiative), "interfaces"].filter((field) => archived?.[field] !== undefined)
     .map((field) => [field, archived[field]]));
   return { id, title: archived?.title ?? `Iniciativa ${id}`, ...inherited, ...(declared ?? {}),
     ...(archived?.stream || placement?.stream ? { stream: archived?.stream ?? placement.stream } : {}), status: "READY", sequences: emptySequences(), phases: [] };
@@ -275,7 +276,8 @@ const listOf = (value) => (Array.isArray(value) ? value.filter(isRecord) : []);
  *     título, estado, hijos, y units que existen y están en un solo bloque;
  *   - el tipo de cada fase y las units que admite (F1);
  *   - lo que declara cada nivel y el ámbito de cada bloque (F2), y desde
- *     19.0.0 el propósito y la publicación de la initiative.
+ *     19.0.0 el propósito y la publicación de la initiative;
+ *   - las interfaces entre sus units (CT1, 1.8.0): sus dos lados y sus campos.
  *
  * Un bloque de una sola unit es válido (F2, 15.0.0): un pedido suelto es un
  * bloque de una unit, que se lanza y se audita en cuanto entrega.
@@ -351,6 +353,7 @@ export function initiativeTreeErrors(tree, items = new Map()) {
   if (repeated.length) errors.push(`WORK-TREE-SHAPE: la initiative ${tree.id} repite números: ${repeated.join(", ")}`);
   const twice = [...refs].filter(([, times]) => times > 1).map(([ref]) => ref);
   if (twice.length) errors.push(`WORK-TREE-SHAPE: la initiative ${tree.id} tiene en más de un bloque: ${twice.join(", ")}`);
+  errors.push(...interfaceErrors(tree, { placed: new Set(refs.keys()), nextUnit: mergedSequences(tree).unit }));
   return errors;
 }
 
@@ -423,8 +426,14 @@ export function numberInitiativeTree(incoming, current = null, archived = null) 
     throw new Error(`INITIATIVE-PRIORITY-OWNER: la prioridad de ${incoming.id} la fija el propietario con nilo initiative:priority; `
       + "omítela del árbol: se conserva la que tenga. Si crees que debe cambiar, pregúntaselo en el Human-Gate");
   }
-  const { priority: _ignored, ...withoutPriority } = incoming ?? {};
-  incoming = current?.priority !== undefined ? { ...withoutPriority, priority: current.priority } : withoutPriority;
+  // Una interfaz se declara y se cambia con su comando, que mira sus dos lados (CT1, 1.8.0); aquí se conserva.
+  const interfaces = (current ?? archived)?.interfaces;
+  if (incoming?.interfaces !== undefined && canonicalJson(incoming.interfaces) !== canonicalJson(interfaces ?? [])) {
+    throw new Error(`INTERFACE-VIA-COMMAND: las interfaces de ${incoming.id} se declaran, cambian y quitan con nilo work:interface --initiative ${incoming.id}; `
+      + "omítelas del árbol: se conservan las que tenga");
+  }
+  const { priority: _ignored, interfaces: _declared, ...rest } = incoming ?? {};
+  incoming = { ...rest, ...(current?.priority !== undefined ? { priority: current.priority } : {}), ...(interfaces !== undefined ? { interfaces } : {}) };
   const assigned = { phase: new Set(listOf(current?.phases).map((phase) => phase.id)),
     block: new Set(treeBlocks(current).map(({ block }) => block.id)),
     unit: new Map(treeUnits(current).map(({ unit }) => [unit.work_item_id, unit.id])) };

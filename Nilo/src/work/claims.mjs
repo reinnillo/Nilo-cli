@@ -223,7 +223,8 @@ export async function claimBlock({ project = ".", block: ref, owner, role = "aud
     const admitted = [];
     const refused = [];
     for (const id of units) {
-      try { admitted.push({ id, ...await admitClaim(root, paths, active, { id, owner, role, blockDiagnosis: debugging }) }); }
+      try { admitted.push({ id, ...await admitClaim(root, paths, active, { id, owner, role, blockDiagnosis: debugging,
+        returning: role === "orchestrator" && Boolean(state.units.find((entry) => entry.unit === id)?.interfaces_changed) }) }); }
       catch (error) { refused.push(`${id}: ${error.message}`); }
     }
     if (refused.length) {
@@ -272,7 +273,7 @@ async function openCycleStep(paths, item, active) {
  * claims vivos. Devuelve la unit y lo que llevará el claim; sólo escribe la
  * reconciliación de la fase.
  */
-async function admitClaim(root, paths, active, { id, owner, role, activeTest = null, blockDiagnosis = false }) {
+async function admitClaim(root, paths, active, { id, owner, role, activeTest = null, blockDiagnosis = false, returning = false }) {
   const { item: current } = await getWorkItem(root, id);
   const reconciled = await reconcileCodeRunStatus(root, paths, current);
   const item = await reconcileLegacyAuditingRun(root, reconciled, role);
@@ -293,8 +294,9 @@ async function admitClaim(root, paths, active, { id, owner, role, activeTest = n
   const gate = (await phaseGate(root)).get(id);
   if (gate) throw phaseNotOpenError(id, gate);
   // El debugger de un bloque que espera diagnóstico entra en sus units que esperan auditoría.
-  const diagnosing = blockDiagnosis && item.status === "AWAITING_AUDIT";
-  if (!diagnosing && !(await allowedRole(root, item, role, owner))) {
+  // Y la sesión, en una entrega que se devuelve sin juzgar porque cambió una interfaz suya (CT1, 1.8.0), sea cual sea su riesgo.
+  const entering = (blockDiagnosis || returning) && item.status === "AWAITING_AUDIT";
+  if (!entering && !(await allowedRole(root, item, role, owner))) {
     // Por qué un auditor no puede juzgar: el código dice qué condición falló.
     const refusal = role === "auditor" && item.status === "AWAITING_AUDIT"
       ? await auditorIndependence(root, item, owner) : null;

@@ -22,6 +22,8 @@ import { phaseGate, phaseNotOpenError } from "#work/work-plan";
 import { contentFingerprint, finishBlockers, recordRunHistory, recordVerifiedRoundHistory } from "#work/history";
 import { readHistory } from "#work/history-store";
 import { auditedByAgent } from "#work/unit-states";
+import { fieldLines, interfaceMark } from "#work/interface-shape";
+import { changedInterfaces, deliveryStamps, interfaceStamps, interfacesOfUnit } from "#work/interface-state";
 import { ORCHESTRATOR_ACTOR } from "#work/planning-authority";
 import { unitFile, unitKey } from "#work/unit-ref";
 import { listFindings, openDirectFindings, resolveVerifiedFinding } from "#governance/findings";
@@ -357,10 +359,11 @@ export async function requireRoundActor(paths, { unitId, agentId, role, claimId,
 /**
  * La sesión que cierra un bloque por su aceptación (A1, 20.0.0): su claim de
  * bloque vivo sobre la unit, tomado como orchestrator, y una unit que no exige
- * auditor. No hay delegación: la sesión no es un subagente.
+ * auditor, o que se devuelve sin juzgar (`returned`) porque cambió una interfaz
+ * suya. No hay delegación: la sesión no es un subagente.
  */
-async function requireAcceptanceActor(paths, { unitId, claimId, sessionId, item }) {
-  if (auditedByAgent(item)) {
+async function requireAcceptanceActor(paths, { unitId, claimId, sessionId, item, returned = false }) {
+  if (auditedByAgent(item) && !returned) {
     throw new Error(`CODE-RUN-ACCEPTANCE-NEEDS-AUDITOR: ${unitId} es de riesgo ${item.risk} y la juzga un auditor (code:block:audit)`);
   }
   const claim = await readJson(unitFile(paths.claims, unitId)).catch(() => null);
@@ -396,10 +399,10 @@ async function mutateRun(project, id, mutator) {
 // un run en AUDITING mientras la unit seguía exigiendo developer. Estas
 // funciones escriben el evento de rol que habilita la fase siguiente, no una
 // interpretación del agente sobre `required_roles`.
-async function recordCodeRunHistory(root, document, role, outcome, agentId, evidence) {
+async function recordCodeRunHistory(root, document, role, outcome, agentId, evidence, { returned = false } = {}) {
   return recordRunHistory({ project: root, id: document.unit_id, role, outcome,
     runId: `code-run-${document.run_id}-${role}-${document.round}`,
-    agentId, evidence });
+    agentId, evidence, returned });
 }
 
 /**
@@ -758,6 +761,23 @@ function openingLines(document) {
     ...(outside.length ? [`- Se queda fuera si no lo cambias: ${outside.join(", ")}. Si tu código lo necesita, dilo antes de entregar.`] : [])];
 }
 
+/** Lo que la unit se pasa con otras (CT1, 1.8.0): los mismos campos que recibe el otro lado. */
+function interfaceLines(interfaces) {
+  if (!interfaces?.length) return [];
+  return ["", "## Lo que te pasas con otras units",
+    "Estos campos mandan sobre lo que digan las entradas y salidas de arriba, y el otro lado recibe los mismos. No los cambies ni los supongas:",
+    "si algo no cuadra, dilo antes de entregar.",
+    ...interfaces.flatMap((entry) => [`- ${entry.mark}: ${entry.side === "provides" ? `la ofreces tú y la usa ${entry.with.join(", ")}` : `la usas tú y la ofrece ${entry.with.join(", ")}`}`,
+      ...["request", "response"].flatMap((direction) => [`  - ${direction === "request" ? "Petición" : "Respuesta"}: ${entry[direction].length ? "" : "(sin campos)"}`.trimEnd(),
+        ...entry[direction].map((line) => `    - ${line}`)])])];
+}
+
+/** Las interfaces de una unit para un brief: su marca, su lado, con quién y los campos. */
+export async function interfaceBrief(root, unitId) {
+  return (await unitInterfacesNow(root, unitId)).map(({ entry, side, ...stamp }) => ({ mark: interfaceMark(stamp), side,
+    with: side === "provides" ? entry.consumes : [entry.provides], request: fieldLines(entry.request), response: fieldLines(entry.response) }));
+}
+
 function renderPrompt(document, context) {
   const { unit } = document;
   const read = context.allowed_read_files;
@@ -795,6 +815,7 @@ function renderPrompt(document, context) {
     `- Salidas: ${unit.contract.outputs.join("; ")}`,
     `- Invariantes: ${unit.contract.invariants.join("; ")}`,
     `- Casos borde: ${unit.contract.edge_cases.join("; ") || "(ninguno declarado)"}`,
+    ...interfaceLines(context.interfaces),
     "",
     "## Guía de implementación",
     `- Obligatorio: ${unit.implementation_guidance.required.join("; ") || "(nada adicional)"}`,
@@ -877,6 +898,7 @@ async function buildBrief(root, document) {
   // Lo que el debugger pedido en esta ronda le devolvió al developer.
   const debugged = document.debug_rounds.findLast((entry) => entry.outcome === "DEVELOPING" && entry.round === document.round);
   const block = await blockOf(root, document.unit_id);
+  const interfaces = await interfaceBrief(root, document.unit_id);
   const context = {
     unit: document.unit,
     allowed_read_files: read.files,
@@ -886,6 +908,7 @@ async function buildBrief(root, document) {
     previous,
     ...(debugged ? { diagnosis: debugged.diagnosis } : {}),
     ...(block ? { block: { ref: block.ref } } : {}),
+    ...(interfaces.length ? { interfaces } : {}),
   };
   return { prompt: renderPrompt(document, context), context };
 }
@@ -951,7 +974,17 @@ async function freezeBriefReads(root, document) {
   if (related.length) document.read_priority = related;
   else delete document.read_priority;
   document.read_files = await briefReads(root, document);
+  // Contra qué campos empezó la ronda (CT1, 1.8.0): si cambian antes de entregar, quien entrega lo dice.
+  document.interfaces = interfaceStamps(await unitInterfacesNow(root, document.unit_id));
 }
+
+/** Lo que la unit se pasa con otras de su initiative, como está ahora en su árbol. */
+async function unitInterfacesNow(root, unitId) {
+  return interfacesOfUnit(root, (await getWorkItem(root, unitId)).initiative_id, unitId);
+}
+
+/** Cómo se releen los campos de ahora: lo que da la marca que una entrega nombra. */
+const briefOf = (role, unitId) => `nilo brief --role ${role} --id ${unitId}`;
 
 /**
  * Lo que una entrega deja en el candidato (L2, 9.0.0): lo que cubre la reserva
@@ -1126,6 +1159,8 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
     const { prompt } = await buildBrief(root, document);
     const { diff, weight, verification } = await measureDelivery(root, document, document.unit.scope, inputPaths);
     const extensions = await explainedExtensions(root, document.unit_id, diff, normalized.extensions, agentId);
+    const interfaces = deliveryStamps(await unitInterfacesNow(root, document.unit_id), { opened: document.interfaces, acknowledged: response.interfaces,
+      briefCommand: briefOf(item.assigned_role, document.unit_id) });
     const deliveryCandidate = await developerCandidate(root, diff);
     // La aceptación que el developer corrió con Nilo sobre esta misma entrega es evidencia real (EF1, 1.3.0).
     const verified = verifiedTry(document, deliveryCandidate);
@@ -1152,6 +1187,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
         scope_paths: diff.changed_paths,
         weight,
         ...(extensions.length ? { extensions } : {}),
+        ...(interfaces.length ? { interfaces } : {}),
         scope_verification: verification,
         recorded_at: new Date().toISOString(),
         ...runtimeTiming(response.started_at ?? openedAt, response.finished_at ?? new Date().toISOString()),
@@ -1687,6 +1723,15 @@ function acceptanceChecks(unit, command, { preexisting = false } = {}) {
       recommendation: `corrige lo que hace fallar ${unit.acceptance.test_command} y vuelve a entregar` }) }));
 }
 
+/** Una entrega hecha contra los campos de antes de una interfaz: qué cambió y dónde está lo de ahora. */
+function interfaceFailure(entry, unitId) {
+  return { check: `interfaz ${entry.id}`, cause: "interface-changed", expected: `la entrega hecha contra ${interfaceMark(entry)}`,
+    observed: "se entregó contra otros campos: la interfaz se declaró o cambió después",
+    evidence: `interfaces del árbol de la initiative y de la entrega de ${unitId}`,
+    constraint: "los dos lados de una interfaz trabajan contra los mismos campos",
+    recommendation: `ajusta tu lado a los campos de ahora, que están en «Lo que te pasas con otras units» de tu brief, y vuelve a entregar` };
+}
+
 /**
  * El veredicto sobre la entrega que el run espera auditar, sin escribir nada:
  * alcance, checks del auditor, aceptación ejecutada, clase y recuperación.
@@ -1715,6 +1760,9 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   // contra la reserva de ahora, no contra lo que declare el auditor.
   const reservation = await unitReservation(root, id, scope.write_paths);
   const verification = verifyDiffScope(changes.paths, { ...scope, write_paths: reservation.patterns }, { created: createdPathsOf(delivery) });
+
+  // Lo que se pasa con otra unit cambió después de entregar (CT1, 1.8.0): no hay nada que juzgar.
+  const outdated = changedInterfaces(await unitInterfacesNow(root, id), delivery.interfaces);
 
   let checks = [];
   let failures = [];
@@ -1765,6 +1813,8 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   if (!verification.ok) {
     // El diff ya incumple el contrato: el veredicto no depende de la suite.
     failures = scopeFailures(verification, changes, scope, scmFor(root));
+  } else if (outdated.length) {
+    failures = outdated.map((entry) => interfaceFailure(entry, id));
   } else if (byAcceptance) {
     commands = await accept();
     checks = normalizeCheckResults(acceptanceChecks(unit, commands[0], { preexisting: preexisting() }));
@@ -1809,8 +1859,10 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
     pendingScopeFailure: !verification.ok, declared: declaredClass, dependencyDrift, acceptanceComparison });
   // El presupuesto cuenta los FAIL de auditoría (N1, 9.0.0): tras una vuelta del
   // debugger se sigue midiendo con la ronda del run.
-  const recovery = withRemedies(recoveryFor(classification, { round: document.round,
-    maxRounds: document.max_rounds, scopeOk: verification.ok }), dependencyDrift);
+  // Una entrega que venció el plan no gasta ronda: el presupuesto cuenta lo que el implementador hizo mal.
+  const returned = verification.ok && outdated.length > 0;
+  const maxRounds = document.max_rounds + (returned ? 1 : 0);
+  const recovery = withRemedies(recoveryFor(classification, { round: document.round, maxRounds, scopeOk: verification.ok }), dependencyDrift);
 
   // Una deuda con unit responsable no es un defecto de este candidato, y sin
   // embargo reprobar por ella consume una ronda y acerca la escalación sin que
@@ -1826,7 +1878,7 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   }
   // La suite del proyecto no es de la unit: corre una vez por bloque (`auditBlock`).
   return { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
-    dependencyDrift, verifiedFindings, acceptanceComparison,
+    dependencyDrift, verifiedFindings, acceptanceComparison, ...(returned ? { returned: { max_rounds: maxRounds } } : {}),
     // Una reorganización muestra lo que pesaba y pesa (F1, 22.8.0): la evidencia de que redujo.
     ...(unit.intent === "refactor" ? { weight: delivery.weight ?? [] } : {}) };
 }
@@ -1899,7 +1951,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
     const { item } = await getWorkItem(root, current.unit_id);
     // El juez es el auditor con su claim y su delegación, o la sesión con el claim
     // del bloque que tomó para cerrarlo por su aceptación (A1, 20.0.0).
-    const actor = role === "orchestrator" ? await requireAcceptanceActor(paths, { unitId: current.unit_id, claimId, sessionId, item })
+    const actor = role === "orchestrator" ? await requireAcceptanceActor(paths, { unitId: current.unit_id, claimId, sessionId, item, returned: Boolean(judgement.returned) })
       : await requireRoundActor(paths, { unitId: current.unit_id, agentId, role: "auditor", claimId, delegationId,
         assignedRole: item.assigned_role, claimRole: "auditor" });
     const entry = now.entry;
@@ -1942,6 +1994,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
       applyTransition(current, "audit-pass", { actor: agentId, reason: "aceptación verificada" });
     } else {
       const previousRound = current.round;
+      if (judgement.returned) current.max_rounds = judgement.returned.max_rounds;
       // La clase decide la transición. `audit-fail` sigue siendo el evento del
       // reintento y del agotamiento del presupuesto; `audit-escalate` es el de una
       // clase que no se arregla con otra ronda del developer aunque quede presupuesto.
@@ -1971,7 +2024,8 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
     }
   }
   await recordCodeRunHistory(rootAfterAudit, documentAfterAudit, role, result, agentId,
-    [`code-run ${documentAfterAudit.run_id}: auditoría de ronda ${documentAfterAudit.round} = ${result}${classification ? ` (${classification.class}, ${classification.origin})` : ""}`]);
+    [`code-run ${documentAfterAudit.run_id}: auditoría de ronda ${documentAfterAudit.round} = ${result}${classification ? ` (${classification.class}, ${classification.origin})` : ""}`],
+    { returned: Boolean(judgement.returned) });
   // El veredicto del auditor lo escribe `history` con su propia regla genérica;
   // en una unit con run abierto manda el run, que es quien conoce el presupuesto.
   await synchronizeUnitToRun(rootAfterAudit, documentAfterAudit);
@@ -2212,6 +2266,12 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
       if (!verification.ok) {
         const violation = verification.violations.find((entry_) => entry_.path) ?? verification.violations[0];
         throw new Error(`CODE-DEBUG-SCOPE-AUTHORIZATION-REQUIRED: ${violation.path ?? violation.observed}`);
+      }
+      // Al developer le devuelve la ronda; a la auditoría, una entrega que dice contra qué campos se hizo.
+      if (outcome === "AUDITING") {
+        const interfaces = deliveryStamps(await unitInterfacesNow(root, document.unit_id), { opened: document.interfaces, acknowledged: diagnosis.interfaces,
+          briefCommand: briefOf("debugger", document.unit_id) });
+        if (interfaces.length) entry.interfaces = interfaces;
       }
       const extensions = await explainedExtensions(root, document.unit_id, diff, provided, agentId);
       if (extensions.length) entry.extensions = extensions;

@@ -168,8 +168,8 @@ export async function recordHistory({ project = ".", id, role, outcome, runId = 
  * El evento que escribe el propio run al transicionar: el run ya decidió y
  * después sincroniza la unit con `synchronizeUnitToRun`.
  */
-export async function recordRunHistory({ project = ".", id, role, outcome, runId, agentId, evidence = [] }) {
-  return appendHistoryEvent({ project, id, role, outcome, runId, agentId, evidence, authorize: ownClaim(agentId, role) });
+export async function recordRunHistory({ project = ".", id, role, outcome, runId, agentId, evidence = [], returned = false }) {
+  return appendHistoryEvent({ project, id, role, outcome, runId, agentId, evidence, returned, authorize: ownClaim(agentId, role) });
 }
 
 /**
@@ -189,7 +189,7 @@ export async function recordVerifiedRoundHistory({ project = ".", id, role, outc
 }
 
 async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, reason = "", evidence = [], tokens = null, cost = null, authorize,
-  outsideRun = false }) {
+  outsideRun = false, returned = false }) {
   assertString(role, "role");
   assertString(outcome, "outcome");
   assertString(runId, "run-id");
@@ -207,7 +207,7 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
     };
     const duplicate = history.events.find((event) => event.run_id === runId && event.role === role && event.outcome === outcome);
     if (duplicate) return { duplicate: true, event: duplicate, history };
-    if (!recordRule(item, role)) throw new Error(`${role} no puede reportar desde ${item.status}`);
+    if (!recordRule(item, role, { returned: returned && outcome === "FAIL" })) throw new Error(`${role} no puede reportar desde ${item.status}`);
     const claimPath = unitFile(paths.claims, id);
     if (!(await exists(claimPath))) throw new Error(`${id} no tiene claim activo`);
     const claim = await readJson(claimPath);

@@ -1,7 +1,8 @@
 import { getWorkItem } from "#work/work-items";
 import { awaitingDiagnosis, awaitingInstall, commitsApart, readBlockRecord } from "#work/block-record";
 import { dependencyDrift } from "#execution/dependency-drift";
-import { readBlock } from "#work/blocks";
+import { parseBlockRef, readBlock } from "#work/blocks";
+import { changedInterfaces, interfacesOfUnit } from "#work/interface-state";
 import { liveBlockRuns } from "#work/block-runs";
 import { codeRunDeliveries, readUnitCodeRun } from "#work/candidate";
 import { candidateWritePaths, reservationOverlaps, unitReservation } from "#work/reservations";
@@ -86,13 +87,15 @@ function sharedGroup(shared, id) {
  *   - comparte ficheros con una hermana que aún los está escribiendo.
  *
  * La juzga un auditor sólo si es de riesgo alto (`auditedByAgent`) o si no se
- * puede separar de una que lo es; las demás, su aceptación.
+ * puede separar de una que lo es; las demás, su aceptación. Una hecha contra una
+ * interfaz que cambió después (CT1, 1.8.0) no tiene nada que juzgar: vuelve a
+ * desarrollo por la aceptación, sin gastar un auditor.
  */
 async function judgements(root, members) {
   const shared = await sharedWrites(root, members);
   const byId = new Map(members.map((member) => [member.item.id, member]));
-  const closer = new Map(members.map(({ item }) => [item.id,
-    [...sharedGroup(shared, item.id)].some((id) => auditedByAgent(byId.get(id).item)) ? "auditor" : "acceptance"]));
+  const closer = new Map(members.map(({ item, outdated }) => [item.id,
+    !outdated?.length && [...sharedGroup(shared, item.id)].some((id) => auditedByAgent(byId.get(id).item)) ? "auditor" : "acceptance"]));
   // Las hermanas abiertas sin las que no se juzga: de las que depende y con las que comparte ficheros.
   const needs = new Map(members.map(({ item }) => [item.id,
     [...new Set([...(item.depends_on ?? []).filter((ref) => byId.has(ref)), ...shared.get(item.id)])]]));
@@ -154,6 +157,10 @@ export async function blockAuditState(root, ref) {
     if (alreadyJudged(item, run)) judged.push(id);
     else members.push({ item, run, phase: phaseOf(run) });
   }
+  for (const member of members.filter((entry) => entry.phase === "awaiting")) {
+    const interfaces = await interfacesOfUnit(root, parseBlockRef(block.ref).initiative_id, member.item.id);
+    member.outdated = changedInterfaces(interfaces, codeRunDeliveries(member.run).at(-1)?.interfaces).map((entry) => entry.id);
+  }
   const of = (phase) => members.filter((entry) => entry.phase === phase).map((entry) => entry.item.id);
   const awaiting = of("awaiting");
   const { closer, needs, ready: free, waits } = await judgements(root, members);
@@ -173,8 +180,8 @@ export async function blockAuditState(root, ref) {
   // Lo que juzgan los runs vivos (BL2, 1.3.0): se espera su veredicto, no se lanza otro.
   const runs = (await liveBlockRuns(root)).filter((run) => run.block === block.ref);
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: block.ref, title: block.title,
-    units: members.map(({ item, run, phase }) => ({ unit: item.id, status: item.status, risk: item.risk, run_state: run?.state ?? null, phase,
-      closer: closer.get(item.id), ...(needs.get(item.id).length ? { needs: needs.get(item.id) } : {}), ...(waits.has(item.id) ? { waits_for: waits.get(item.id) } : {}) })),
+    units: members.map(({ item, run, phase, outdated }) => ({ unit: item.id, status: item.status, risk: item.risk, run_state: run?.state ?? null, phase,
+      closer: closer.get(item.id), ...(outdated?.length ? { interfaces_changed: outdated } : {}), ...(needs.get(item.id).length ? { needs: needs.get(item.id) } : {}), ...(waits.has(item.id) ? { waits_for: waits.get(item.id) } : {}) })),
     awaiting, working: of("working"), judged, judgeable: pending, ready,
     ...(instability.length ? { instability } : {}),
     ...(runs.length ? { runs: runs.map((run) => ({ run_id: run.run_id, kind: run.kind, units: run.units ?? [], started_at: run.started_at, heartbeat_at: run.heartbeat_at })) } : {}),

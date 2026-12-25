@@ -1,3 +1,4 @@
+import { interfaceHolds } from "#work/interfaces";
 import { isClaimLive } from "#work/claim-liveness";
 import { UNIT_REF, assertString, canonicalJson, readJson, sha256 } from "#core/json";
 import { withLock } from "#core/lock";
@@ -298,6 +299,8 @@ async function movedUnit(root, { item, next, initiativeId, value, sessionId }) {
   if (destination !== initiativeId) {
     await assertInitiativeAvailable(root, destination);
     if (origin) {
+      const [hold] = interfaceHolds(origin.tree, item.id);
+      if (hold) throw new Error(`UNIT-PLACE-INTERFACE: ${hold.detail} de la interfaz ${hold.id}, que vive en ${initiativeId}; ${hold.remedy}`);
       const left = structuredClone(origin.tree);
       removeUnitFromTree(left, item.id);
       const items = new Map([...(await unitLocations(root)).values()].filter((entry) => entry.initiative_id === initiativeId && entry.item.id !== item.id)

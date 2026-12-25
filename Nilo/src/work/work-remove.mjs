@@ -1,3 +1,4 @@
+import { interfaceHolds } from "#work/interfaces";
 import { UNIT_REF, assertString } from "#core/json";
 import { withLock } from "#core/lock";
 import { harnessPaths, resolveProject } from "#core/paths";
@@ -45,6 +46,7 @@ export async function openReferences(root, item, initiativeId, { leaving = new S
   const references = [];
   const add = (kind, ref, detail, remedy) => references.push({ kind, ref, detail, remedy });
   const live = [...(await unitLocations(root)).values()];
+  for (const hold of interfaceHolds((await readInitiativeTree(root, initiativeId))?.tree, item.id)) add("interfaz", hold.id, hold.detail, hold.remedy);
   for (const { item: dependent } of live.filter((entry) => isOpenStatus(entry.item.status) && (entry.item.depends_on ?? []).includes(item.id))) {
     const rest = dependent.depends_on.filter((dependency) => dependency !== item.id);
     add("dependiente", dependent.id, `está ${dependent.status} y depende de ${item.id}`,

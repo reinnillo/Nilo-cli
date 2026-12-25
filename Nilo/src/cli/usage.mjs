@@ -537,6 +537,13 @@ Uso:
     validador del árbol y deja constancia en el bloque (scope_changes). Se niega con su auditoría en curso
     (BLOCK-SCOPE-AUDITING), con units cerradas (BLOCK-SCOPE-CLOSED) o si lo añadido pisa la reserva viva de una unit
     de otro bloque (BLOCK-SCOPE-RESERVED).
+  nilo work:interface --initiative ID --from FILE --session-id ID [--reason TEXT] [--project PATH]
+  nilo work:interface --initiative ID --remove ID --session-id ID [--reason TEXT] [--project PATH]
+    Escribe una sola vez lo que dos units se pasan, y sus briefs lo llevan. FILE: {id, provides (la unit que la ofrece),
+    consumes [las que la usan], request [campos], response [campos]}; cada campo, {name, type, required, description}, y
+    description dice quién lo calcula. Primero las units y después la interfaz. Con el mismo id la cambia, y entonces
+    --reason es obligatorio: lo que un lado haya entregado contra los campos de antes vuelve a desarrollo. Con un lado
+    cerrado no cambia (INTERFACE-SIDE-CLOSED): una unit nueva toma ese lado.
   nilo work:split --initiative ID --units U-000,U-001 --title TEXT --initiative-purpose TEXT --initiative-release TEXT --session-id ID [--reason TEXT] [--project PATH]
     Parte una initiative que ya tiene trabajo hecho: las units nombradas, sin empezar (READY o BLOCKED), pasan a una
     initiative nueva (su id sale del título) con su contenido, su fase y su bloque equivalentes y moved_from; las

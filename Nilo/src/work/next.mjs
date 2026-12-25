@@ -307,6 +307,13 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
       return releaseFor(item.id, claim, `la sesión que cierra lo entregado de ${state.block}`, `toca juzgar la entrega y el claim vivo de ${claim.role} lo bloquea`);
     }
     const { identity, prerequisites } = sessionRoute(sessions);
+    if (own.interfaces_changed) {
+      return { do: `Devolver ${item.id} a desarrollo: cambió lo que se pasa con otra unit`,
+        command: `nilo code:block:accept --block ${state.block} ${identity}`,
+        ...(prerequisites.length ? { prerequisites } : {}),
+        why: `${item.id} entregó contra los campos de antes de ${own.interfaces_changed.join(", ")}; Nilo rechaza esa entrega sin correr su aceptación ni gastarle `
+          + "una ronda, y su developer recibe los de ahora en el brief" };
+    }
     return { do: `Cerrar lo entregado del bloque ${state.block} con su aceptación`,
       command: `nilo code:block:accept --block ${state.block} ${identity}`,
       ...(prerequisites.length ? { prerequisites } : {}),

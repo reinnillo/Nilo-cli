@@ -139,13 +139,17 @@ export function claimRule(item, role, { decided = false } = {}) {
   return false;
 }
 
-/** Quién puede registrar un resultado sobre la unit desde su estado. */
-export function recordRule(item, role) {
+/**
+ * Quién puede registrar un resultado sobre la unit desde su estado. `returned`: una
+ * entrega que Nilo devuelve sin juzgarla (CT1, 1.8.0), que la sesión puede devolver
+ * también en riesgo alto.
+ */
+export function recordRule(item, role, { returned = false } = {}) {
   const status = item.status;
   // Quien la ejecuta registra su entrega: su rol asignado (el explorer, E1 de 20.0.0) o un ejecutor general.
   if (status === "IN_PROGRESS") return executes(item, role) || UNASSIGNED_EXECUTORS.includes(role) || role === "debugger" || role === "hack"
     || (role === "auditor" && isAssignedGeneralAuditor(item));
-  if (status === "AWAITING_AUDIT") return role === "auditor" || (role === "orchestrator" && !auditedByAgent(item));
+  if (status === "AWAITING_AUDIT") return role === "auditor" || (role === "orchestrator" && (returned || !auditedByAgent(item)));
   if (status === "AWAITING_SECURITY_RETEST") return role === "hack";
   if (status === "BLOCKED") return role === "debugger" || role === "orchestrator";
   return false;

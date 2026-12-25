@@ -1,7 +1,7 @@
 import { resolveProject } from "#core/paths";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { readInitiativeTree, locateUnitInTree, treeBlocks } from "#work/unit-placement";
-import { auditTarget, developerBrief, readCodeRun } from "#execution/code-run";
+import { auditTarget, developerBrief, interfaceBrief, readCodeRun } from "#execution/code-run";
 import { needsVisualEvidence } from "#execution/visual-evidence";
 import { listFindings } from "#governance/findings";
 import { pathMatchesPattern } from "#execution/code-unit";
@@ -188,9 +188,11 @@ export async function roleBrief({ project = ".", role, id, budget } = {}) {
   const limit = Number.isInteger(budget) && budget > 0 ? budget : DEFAULT_BRIEF_BUDGETS[role];
   const built = await BUILDERS[role](root, item, run, scope, initiativeId);
   const external = await externalBriefSection(root, item);
+  // Lo que se pasa con otras units (CT1, 1.8.0) no se recorta: es contra lo que se escribe y se juzga. Quien implementa lo lee en su `prompt`.
+  const interfaces = built.sections.prompt ? [] : await interfaceBrief(root, item.id);
   // Las reglas de ejecución no se recortan por presupuesto: valen para todo rol (A2, 20.1.0).
   const brief = { role, role_prompt: `.Nilo/prompts/${role}.md`, unit: { id: item.id, status: item.status, goal: item.goal, kind: item.kind ?? null },
-    execution_rules: EXECUTION_RULES, ...(external ? { external } : {}), ...built.sections };
+    execution_rules: EXECUTION_RULES, ...(external ? { external } : {}), ...(interfaces.length ? { interfaces } : {}), ...built.sections };
   const omitted = [];
   for (const section of built.drop) {
     if (size(brief) <= limit) break;

@@ -34,9 +34,11 @@ export async function readUnitCodeRun(root, id) {
 export function codeRunDeliveries(run) {
   return [
     ...(run?.rounds ?? []).filter((round) => round.developer?.agent_id).map((round) => ({ agent_id: round.developer.agent_id,
-      run_id: `code-run-${run.run_id}-developer-${round.round}`, audit: round.audit, at: round.developer.recorded_at })),
+      run_id: `code-run-${run.run_id}-developer-${round.round}`, audit: round.audit, interfaces: round.developer.interfaces ?? [],
+      at: round.developer.recorded_at })),
     ...(run?.debug_rounds ?? []).filter((round) => round.agent_id && round.diff).map((round) => ({ agent_id: round.agent_id,
-      run_id: `code-run-${run.run_id}-debugger-${round.index}`, audit: round.audit, at: round.recorded_at })),
+      run_id: `code-run-${run.run_id}-debugger-${round.index}`, audit: round.audit, interfaces: round.interfaces ?? [],
+      at: round.recorded_at })),
   ].sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
 }
 
