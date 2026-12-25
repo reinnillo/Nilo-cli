@@ -26,6 +26,7 @@ const DAILY = Object.freeze({
   "account:use": "Cambiar de cuenta",
   "account:share": "Repartir los agentes entre tus cuentas",
   "resume:on": "Seguir solo cuando vuelva tu cupo",
+  "chat:open": "Seguir aquí lo que hablaste desde el celular",
   "autonomy:status": "Qué hace Nilo sin ti, y cuándo",
 });
 const SETUP = Object.freeze({

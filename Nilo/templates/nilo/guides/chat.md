@@ -21,6 +21,7 @@ Un agente no puede conectar, desconectar ni abrir proyectos: es del propietario.
 | `/nueva`, `/nueva PROYECTO` | Empieza otra conversación. |
 | `/proyecto` | Cambia de proyecto. |
 | `/cuenta` | Cambia la cuenta. Si no puede seguir la conversación, abre otra. |
+| `/terminal` | Cómo seguir esta conversación en el equipo: `nilo chat:open`, en una terminal, enseña las del proyecto y abre la que elija, con su cuenta y todo lo hablado. Mientras esté abierta ahí, el chat espera. Sus permisos son los de una sesión nueva, no los del chat. |
 | `/parar` | Detiene lo que hace. Lo que escribió mientras tanto se guarda y se lee con su mensaje siguiente. |
 | `/estado` | Quién trabaja, qué espera al propietario y qué sigue. No gasta cupo. |
 

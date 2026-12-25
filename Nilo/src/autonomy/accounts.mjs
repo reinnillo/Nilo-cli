@@ -194,11 +194,12 @@ async function probeToken(values, name, env) {
 }
 
 /** Abre una CLI en la terminal del propietario: lo que él escribe y lo que ella enseña no pasan por Nilo. */
-const openInteractive = (command, args, { env }) => new Promise((resolve) => {
-  // Sólo llegan constantes del catálogo de proveedores; en Windows las CLIs de npm son `.cmd` y necesitan el intérprete.
-  const child = process.platform === "win32" ? spawn([command, ...args].join(" "), { env, stdio: "inherit", shell: true }) : spawn(command, args, { env, stdio: "inherit" });
+export const openInteractive = (command, args, { env, cwd }) => new Promise((resolve) => {
+  // Sólo llegan constantes del catálogo de proveedores y códigos de sesión; en Windows las CLIs de npm son `.cmd` y necesitan el intérprete.
+  const child = process.platform === "win32" ? spawn([command, ...args].join(" "), { env, cwd, stdio: "inherit", shell: true }) : spawn(command, args, { env, cwd, stdio: "inherit" });
   child.once("error", () => resolve(null));
-  child.once("close", (code) => resolve(code));
+  // Una que alguien cerró no tiene código, y sí arrancó.
+  child.once("close", (code) => resolve(code ?? 1));
 });
 
 /** Abre un fichero en el editor del propietario y espera a que lo cierre, si su editor espera. */

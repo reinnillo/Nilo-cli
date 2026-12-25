@@ -106,7 +106,7 @@ test("OF1: una orden para el equipo enseña los ficheros del proyecto que nombra
 });
 
 test("lo que es del propietario no lo contesta un agente del chat", () => {
-  for (const command of ["human-gate:answer", "account:connect", "account:use", "account:remove", "autonomy", "autonomy:on", "autonomy:install", "deploy", "deploy:config", "chat:project", "chat:turn"]) {
+  for (const command of ["human-gate:answer", "account:connect", "account:use", "account:remove", "autonomy", "autonomy:on", "autonomy:install", "deploy", "deploy:config", "chat:project", "chat:turn", "chat:open"]) {
     assert.throws(() => assertOwnerCommand(command, { env: { NILO_CHAT: "chat-1" }, walled: false }), /CHAT-OWNER-ONLY/, command);
     // Publicar desde el encierro es pedirlo por la puerta (DC1).
     if (command !== "deploy") assert.throws(() => assertOwnerCommand(command, { env: {}, walled: true }), /CHAT-OWNER-ONLY/, `${command}, aunque se quite la marca`);

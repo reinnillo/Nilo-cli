@@ -22,11 +22,14 @@ const recordsDirectory = (env = process.env) => join(ownerHome(env), "processes"
 /** Lo que distingue un comando, y a todo lo que arranca, de cualquier otro. */
 export const newMark = () => randomUUID().replaceAll("-", "");
 
+/** Quién es este proceso, para que otro sepa después si sigue vivo (`ownerAlive`). */
+export const ownerRecord = () => ({ pid: process.pid, space: pidSpace(), identity: processIdentity(process.pid), started_at: performance.timeOrigin });
+
 /** Escribe la ficha de algo que dura. En una carpeta donde Nilo no puede escribir (el encierro de otra CLI) sigue sin ella y lo dice. */
 export async function track(record) {
   const path = join(recordsDirectory(), `${record.kind}-${record.mark}.json`);
   try {
-    await writeJsonAtomic(path, { schema_version: "1.0.0", owner: { pid: process.pid, space: pidSpace(), identity: processIdentity(process.pid), started_at: performance.timeOrigin }, ...record });
+    await writeJsonAtomic(path, { schema_version: "1.0.0", owner: ownerRecord(), ...record });
     return { release: () => rm(path, { force: true }) };
   } catch (error) {
     if (!["EACCES", "EPERM", "EROFS"].includes(error.code)) throw error;

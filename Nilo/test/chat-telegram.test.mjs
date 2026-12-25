@@ -37,7 +37,7 @@ test("conectar prueba la clave, rechaza sin tocarlo un bot ajeno y empareja con 
   assert.ok(!text.includes(TOKEN));
   assert.ok(!phone.calls.some(({ method }) => /Webhook$/.test(method)), "nunca le quita el aviso a nadie");
   assert.equal(phone.topics, true, "activa los temas del bot");
-  assert.deepEqual(phone.commands.map(({ command }) => command), ["nueva", "proyecto", "cuenta", "parar", "estado", "ayuda"]);
+  assert.deepEqual(phone.commands.map(({ command }) => command), ["nueva", "proyecto", "cuenta", "parar", "terminal", "estado", "ayuda"]);
   const connection = await readConnection("telegram", env);
   assert.deepEqual([connection.owner.id, connection.owner.chat, connection.capabilities], [OWNER.id, OWNER.chat, undefined]);
   assert.equal((await readChannelState("telegram", env)).cursor, 2, "lo que siga se lee desde el siguiente");

@@ -178,6 +178,8 @@ Uso:
     Habla con Nilo desde tu celular: conecta un canal en tu terminal, paso a paso. Sin CANAL ensena los que hay.
   nilo chat:disconnect [CANAL]
     Corta un canal: Nilo deja de leerlo en el acto y anula su acceso. Tus conversaciones siguen en este equipo.
+  nilo chat:open [ID] [--project PATH]
+    Sigue en tu terminal una conversacion que empezaste en el celular, con su cuenta y todo lo hablado. Sin ID ensena las del proyecto y eliges. Mientras la tengas abierta, el chat espera.
   nilo chat:project [--allow|--deny] [--secrets|--no-secrets] [--show RUTA] [--hide RUTA] [--project PATH]
     Abre este proyecto al chat (--allow) o lo cierra (--deny); ninguno se alcanza hasta que lo abres. Desde el chat el agente ve su proyecto y nada mas. --show le ensena otra carpeta de solo lectura (un gestor de paquetes en tu carpeta personal); --hide la quita.
     Los ficheros con claves del proyecto (.env, *.key...) estan tapados para el; --secrets los deja leer a sus programas, si por ejemplo las pruebas no arrancan sin ellos, y --no-secrets los vuelve a tapar.

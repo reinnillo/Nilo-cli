@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
-import { readJson } from "#core/json";
+import { readJson, sha256 } from "#core/json";
 import { machinePaths } from "#autonomy/machine";
 import { newUnattendedId, writeUnattended } from "#autonomy/unattended-store";
 import { ownerPresence } from "#agents/relay-state";
@@ -14,6 +14,7 @@ import { readUsage } from "#runtime/usage-ledger";
 import { detachNilo } from "#agents/external-agents";
 import { chatPaths, conversationDirectory, listConversations, messagesSince, readConversation, receiveMessage, updateConversation } from "#chat/conversation";
 import { CHAT_LINES } from "#chat/provider-lines";
+import { openInTerminal } from "#chat/open";
 import { changeAccount, openConversation, recoverTurns, runTurn, sendMessage, stopConversation, stopTurn, turnAlive } from "#chat/turn";
 import { fakeClis } from "./support/fake-cli.mjs";
 
@@ -227,6 +228,98 @@ test("parar mata a la CLI y a sus hijos, y lo escrito mientras trabajaba entra c
   assert.match(heard[0], /Y esto\n\nAhora sí$/);
   assert.doesNotMatch(heard.join(), /git push/);
   assert.doesNotMatch(heard[1], /Y esto/);
+});
+
+test("TQ1: una conversación se sigue en la terminal con su cuenta, su carpeta y permisos de sesión nueva, y el chat espera", async (t) => {
+  const data = await scene(t);
+  const omar = join(data.directory, "omar");
+  await mkdir(omar);
+  await data.connect("claude@omar", `CLAUDE_CONFIG_DIR=${omar}`);
+  const { id } = await openConversation({ project: data.root, account: "claude:omar", env: data.env });
+  const opened = [];
+  let during = async () => {};
+  const ui = { says: [], say(blocks) { this.says.push(...blocks); }, ask: async () => ui.answer };
+  const open = (options = {}) => openInTerminal({ project: data.root, env: data.env, ui, interactive: async (command, args, { env, cwd }) => { opened.push({ command, args, cwd, folder: env.CLAUDE_CONFIG_DIR ?? null }); await during(); return 0; }, ...options });
+  await assert.rejects(open({ conversation: id }), /CHAT-OPEN-EMPTY/);
+  await data.send(id, "Arregla el botón");
+  await assert.rejects(open({ conversation: id }), /CHAT-TURN-RUNNING/, "con un turno en marcha no se abre");
+  await data.settle();
+  const { provider_session: session } = await data.read(id);
+
+  // La lista: sin terminal, sólo se enseña; con ella, elige por número.
+  assert.deepEqual((await open({ ui: null })).conversations.map((entry) => [entry.id, entry.title, entry.status]), [[id, "Arregla el botón", "ready"]]);
+  await assert.rejects(open({ conversation: id, ui: null }), /CHAT-OPEN-TERMINAL/);
+  await assert.rejects(open({ conversation: id, env: { ...data.env, NILO_UNATTENDED: "u-1" } }), /CHAT-OWNER-ONLY/);
+  ui.answer = "";
+  assert.equal((await open()).opened, null);
+  ui.answer = "7";
+  await assert.rejects(open(), /CHAT-OPEN-UNKNOWN/);
+  ui.answer = "1";
+  // Lo que llega al chat mientras está abierta espera a que se cierre, y no se abre dos veces.
+  during = async () => {
+    await assert.rejects(open({ conversation: id }), /CHAT-OPEN-HELD/);
+    await data.send(id, "Y ahora desde el celular");
+    await until(async () => said(await data.read(id), "notice").some((text) => /abierta en la terminal/.test(text)), "el aviso de que espera");
+    assert.equal((await data.calls()).length, 1);
+  };
+  assert.equal((await open()).opened, id);
+  await data.settle();
+  assert.deepEqual(opened, [{ command: "claude", args: ["--resume", session, "--permission-mode", "default"], cwd: data.root, folder: omar }]);
+  assert.equal((await data.calls()).length, 2);
+  assert.ok(said(await data.read(id), "notice").some((text) => /La seguiste en la terminal/.test(text)));
+
+  // El modo es el que él tendría en una sesión nueva; nunca el que traía la del chat.
+  during = async () => {};
+  await writeFile(join(omar, "settings.json"), JSON.stringify({ permissions: { defaultMode: "plan" } }));
+  await open({ conversation: id });
+  assert.equal(opened.at(-1).args.at(-1), "plan");
+  // Una terminal que murió no retiene el chat.
+  await writeFile(join(conversationDirectory(id, data.env), "terminal.json"), JSON.stringify({ owner: { pid: 2 ** 22 - 3, started_at: 1 }, expires_at: Date.now() + 60_000 }));
+  await data.send(id, "¿Sigues?");
+  await data.settle();
+  assert.equal((await data.calls()).length, 3);
+  // Una CLI que no está se dice, y la conversación vuelve al chat.
+  await assert.rejects(open({ conversation: id, interactive: async () => null }), /CHAT-OPEN-CLI/);
+  await rm(join(machinePaths(data.env).accounts, "claude@omar.env"));
+  await assert.rejects(open({ conversation: id }), /CHAT-OPEN-ACCOUNT/);
+});
+
+test("TQ1: Codex se abre con el aislamiento de una sesión nueva, y su sesión va y vuelve entre el encierro y la terminal", async (t) => {
+  const data = await scene(t, { FAKE_CLI_THREAD: "0199bbbb-1111-7222-8333-444455556666" });
+  const home = join(data.directory, "codex");
+  await mkdir(home);
+  await data.connect("codex@omar", `CODEX_HOME=${home}`);
+  const { id } = await openConversation({ project: data.root, account: "codex:omar", env: data.env });
+  await data.send(id, "Hola");
+  await data.settle();
+  const { provider_session: session } = await data.read(id);
+  const opened = [];
+  // La del encierro sólo existe en Linux; en los demás la CLI la guarda en su sitio.
+  const own = join(chatPaths(data.env).home, "codex", sha256(data.root).slice(0, 16), "sessions/2026/12/25", `rollout-x-${session}.jsonl`);
+  const its = join(home, "sessions/2026/12/25", `rollout-x-${session}.jsonl`);
+  await mkdir(join(own, ".."), { recursive: true });
+  await writeFile(own, "uno\n");
+  const open = () => openInTerminal({ conversation: id, env: data.env, ui: { say() {} }, interactive: async (command, args) => {
+    opened.push([command, ...args]);
+    if (process.platform === "linux") { assert.equal(await readFile(its, "utf8"), "uno\n"); await writeFile(its, "uno\ndos\n"); }
+    return 0;
+  } });
+  await open();
+  assert.deepEqual(opened.at(-1), ["codex", "resume", session, "--sandbox", "workspace-write", "--ask-for-approval", "on-request"]);
+  if (process.platform === "linux") {
+    assert.equal(await readFile(own, "utf8"), "uno\ndos\n");
+    // Lo hablado en una terminal que murió también vuelve.
+    await writeFile(its, "uno\ndos\ntres\n");
+    await writeFile(join(conversationDirectory(id, data.env), "terminal.json"), JSON.stringify({ owner: { pid: 2 ** 22 - 3, started_at: 1 }, expires_at: 0 }));
+    await data.send(id, "Sigue");
+    await data.settle();
+    assert.equal(await readFile(own, "utf8"), "uno\ndos\ntres\n");
+    await writeFile(own, "uno\n");
+    await writeFile(its, "uno\n");
+  }
+  await writeFile(join(home, "config.toml"), 'sandbox_mode = "read-only"\napproval_policy = "never"\n[profiles.x]\nsandbox_mode = "danger-full-access"\n');
+  await open();
+  assert.deepEqual(opened.at(-1).slice(3), ["--sandbox", "read-only", "--ask-for-approval", "never"]);
 });
 
 test("una sesión que la CLI no guardó se abre de nuevo, y una que quedó creada se retoma", async (t) => {

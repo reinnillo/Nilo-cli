@@ -163,6 +163,8 @@ const FORMS = Object.freeze({
     some(value.show) ? { title: "Además del proyecto, el agente ve" } : null, some(value.show) ? { list: value.show } : null,
     value.secrets ? { status: "warn", text: "Los programas del proyecto leen ahí sus ficheros con claves. Para taparlos: nilo chat:project --no-secrets" } : null, value.open ? null : { next: "nilo chat:project --allow", text: "Para abrirlo:" }],
   "chat:notify": (value) => [noticeLine(value), { next: "nilo chat:notify --only questions", text: "Para elegir (questions, endings, accounts), por ejemplo sólo las preguntas:" }],
+  "chat:open": (value) => (value.opened ? [{ status: "ok", text: "La conversación vuelve al chat" }] : value.opened === null ? [{ status: "info", text: "No he abierto ninguna" }]
+    : [{ title: `Conversaciones del chat en ${value.project}` }, { list: (value.conversations ?? []).map((entry) => `${entry.id} · ${entry.title}`) }, { next: "nilo chat:open ID", text: "Abre una en tu terminal" }]),
   "chat:status": (value) => (!value.connected ? [{ status: "info", text: "No hay ningún canal conectado" }, { next: value.next, text: "Para hablar con Nilo desde tu celular:" }]
     : [value.listening ? { status: "ok", text: `Nilo escucha desde ${when(value.since)}` } : { status: "warn", text: `Nilo no escucha: ${value.why}` },
       ...value.channels.flatMap((channel) => [{ title: channel.name }, channel.problem ? { status: "warn", text: `No contesta desde ${when(channel.problem.since)}: ${channel.problem.why}` } : null,

@@ -132,13 +132,14 @@ const NAMES = Object.freeze({
     return root ? (await readdir(harnessPaths(root).queue, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort() : [];
   },
   async guides() { return [...(await import("#agents/guides")).GUIDE_TOPICS]; },
+  async conversations() { return (await (await import("#chat/conversation")).listConversations()).map((conversation) => conversation.id); },
   async channels() { return (await import("#chat/channels")).CHANNELS.map((channel) => channel.id); },
   async commands() { return [...offered(), ...Object.keys(COMMAND_GROUPS)]; },
   async shells() { return SHELLS; },
 });
 
 /** Los argumentos sin flag que son un nombre conocido. */
-const POSITIONAL = Object.freeze({ help: "commands", guide: "guides", completion: "shells", "account:use": "shortAccounts", "account:share": "shortAccounts", "account:remove": "shortAccounts", "account:connect": "shortAccounts", "chat:connect": "channels", "chat:disconnect": "channels" });
+const POSITIONAL = Object.freeze({ help: "commands", guide: "guides", completion: "shells", "account:use": "shortAccounts", "account:share": "shortAccounts", "account:remove": "shortAccounts", "account:connect": "shortAccounts", "chat:connect": "channels", "chat:disconnect": "channels", "chat:open": "conversations" });
 const VALUES = Object.freeze({ "--account": "accounts", "--initiative": "initiatives", "--initiatives": "initiatives", "--profile": "profiles", "--from": { "profile:create": "profiles" }, "--name": { "profile:set": "ownProfiles", "profile:delete": "ownProfiles" } });
 
 /** Los valores de una flag: los nombres que lleva o los que enumera la ayuda (`--scope global-health|integrity`). */

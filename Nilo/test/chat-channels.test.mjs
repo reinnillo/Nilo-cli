@@ -108,6 +108,9 @@ for (const [kind, make] of Object.entries(KINDS)) {
     await s.turn();
     assert.equal((await readConversation(id, s.env)).approvals[3].status, "denied");
 
+    s.phone.write("/terminal", { thread: s.phone.last.thread });
+    await s.turn();
+    assert.ok(s.phone.texts().some((text) => text.includes(`nilo chat:open ${id}`)));
     s.phone.write("/parar", { thread: s.phone.last.thread });
     await s.turn();
     const files = await readdir(conversationDirectory(id, s.env));

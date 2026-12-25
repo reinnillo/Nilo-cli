@@ -20,6 +20,7 @@ import { CHAT_LINES, CHAT_PROVIDERS, chatPermissions, parseLine } from "#chat/pr
 import { gatekeeper, grantedPrompt, pendingApprovals, pinRepository, runOrder, withdrawApprovals } from "#chat/approvals";
 import { openGate } from "#chat/gate";
 import { readChatProject } from "#chat/projects";
+import { heldInTerminal } from "#chat/terminal";
 import { openWall, wallEnvironment } from "#chat/wall";
 import { checkProtection } from "#governance/host-protection";
 import { joinUsage, outputUsage } from "#runtime/usage-formats";
@@ -231,14 +232,16 @@ async function occupant(root, id, env) {
 }
 
 /**
- * Corre `operation` cuando el proyecto está libre. Mientras no lo está, `onWait` lo
+ * Corre `operation` cuando el proyecto está libre y la conversación no está abierta en una terminal. Mientras no lo está, `onWait` lo
  * cuenta una vez por causa y `stopped` permite dejarlo. Devuelve si llegó a correr.
  */
 async function whenFree(root, { id, env, pollMs, onWait, stopped }, operation) {
   for (;;) {
     if (await stopped()) return false;
     const unattended = await liveUnattended(root);
-    if (unattended) {
+    if (await heldInTerminal(await readConversation(id, env), env)) {
+      await onWait({ key: "terminal", text: "Tienes esta conversación abierta en la terminal. Sigo desde aquí en cuanto la cierres." });
+    } else if (unattended) {
       await onWait({ key: unattended.session_id, text: "Nilo está trabajando solo en este proyecto. Empiezo en cuanto termine; no abrirá otra sesión mientras tanto." });
     } else {
       let entered = false;

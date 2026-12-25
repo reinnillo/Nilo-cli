@@ -38,7 +38,7 @@ const INSTALLATION_OPTIONAL = new Set(["help", "completion", "guide", "doctor", 
   // Lo corre el temporizador del sistema, sin proyecto (MC7, 1.7.3).
   "resume:run",
   // Una conversación es de la máquina y ya lleva su proyecto (CH1, 1.7.5).
-  "chat:connect", "chat:disconnect", "chat:turn", "chat:project", "chat:notify", "chat:listen", "chat:status",
+  "chat:connect", "chat:disconnect", "chat:open", "chat:turn", "chat:project", "chat:notify", "chat:listen", "chat:status",
   // Corre como validación en el árbol aislado de un bloque, que no es una instalación (E1, 22.8.0).
   "structure:check"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
@@ -580,6 +580,11 @@ export async function runCli(args) {
   if (command === "chat:disconnect") {
     const { disconnectChannel } = await import("#chat/connect");
     printJson(await disconnectChannel({ channel: options.positional }));
+    return;
+  }
+  if (command === "chat:open") {
+    const { openInTerminal } = await import("#chat/open");
+    printJson(await openInTerminal({ conversation: options.positional ?? null, project: options.project, ui: dialog() }));
     return;
   }
   if (command === "chat:project") {

@@ -40,7 +40,7 @@ const HANDLED_KEPT = 300;
 const IMAGE_TYPES = Object.freeze({ "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" });
 
 export const ORDERS = Object.freeze({ "/nueva": "empieza otra conversación; `/nueva PROYECTO`, en ese proyecto", "/proyecto": "cambia de proyecto", "/cuenta": "cambia la cuenta con que trabajo",
-  "/parar": "detiene lo que estoy haciendo", "/estado": "quién trabaja, qué te espera y qué sigue", "/ayuda": "esta lista" });
+  "/parar": "detiene lo que estoy haciendo", "/terminal": "cómo seguir esta conversación en tu equipo", "/estado": "quién trabaja, qué te espera y qué sigue", "/ayuda": "esta lista" });
 
 const plain = (error) => String(error.message).replace(/^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+: /, "");
 const fold = (text) => String(text).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -234,6 +234,10 @@ export class Desk {
       const id = this.bound(thread) ?? this.state.active;
       const { stopped } = id ? await stopTurn(id, { env: this.env }) : { stopped: false };
       return this.outbox.say(thread, stopped ? "Parando…" : "No hay nada en marcha aquí.");
+    }
+    if (name === "/terminal") {
+      const id = this.bound(thread) ?? this.state.active;
+      return this.outbox.say(thread, id ? `Para seguirla en **${hostname()}**, en una terminal:\n\`nilo chat:open ${id}\`\nMientras la tengas abierta ahí, aquí espero.` : "Aquí no hay ninguna conversación que seguir.");
     }
     if (name === "/estado") return this.outbox.say(thread, await this.status());
     if (name === "/nueva" || name === "/proyecto") {
