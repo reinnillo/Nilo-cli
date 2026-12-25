@@ -1,6 +1,7 @@
 import { mkdir, open, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { WINDOWS_BUSY } from "#core/json";
 
 /** Lo que el lock pide al sistema. Se inyecta para recorrer los intercalados con un modelo (`test/lock-interleaving`). */
 export const SYSTEM_IO = {
@@ -154,7 +155,7 @@ export async function withLock(lockRoot, name, operation, { timeoutMs = 5000, st
     let denied = null;
     // Windows niega el acceso un instante a lo que otro está renombrando: se espera, y si dura, el error es ése.
     try { holding = await attempt(io, lockPath, staleMs); } catch (error) {
-      if (process.platform !== "win32" || !["EPERM", "EACCES", "EBUSY"].includes(error.code)) throw error;
+      if (process.platform !== "win32" || !WINDOWS_BUSY.has(error.code)) throw error;
       denied = error;
     }
     if (holding) break;

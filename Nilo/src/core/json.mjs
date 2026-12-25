@@ -30,9 +30,10 @@ export async function writeJsonAtomic(path, value) {
  * reemplaza un destino con handles abiertos. Es la plataforma, no un fallo de
  * la escritura: la lectura dura milisegundos. Se reintenta con un tope
  * (`REPLACE_ATTEMPTS`, unos 2 s en total) y, pasado, el error sale. En POSIX el
- * rename reemplaza aunque haya lectores y no se reintenta nada.
+ * rename reemplaza aunque haya lectores y no se reintenta nada. `UNKNOWN` es un
+ * código de Windows que Node no traduce: sale también en el rename (1.8.0).
  */
-const REPLACE_BUSY = new Set(["EPERM", "EACCES", "EBUSY"]);
+export const WINDOWS_BUSY = new Set(["EPERM", "EACCES", "EBUSY", "UNKNOWN"]);
 const REPLACE_ATTEMPTS = 20;
 
 async function replaceFile(from, to) {
@@ -41,7 +42,7 @@ async function replaceFile(from, to) {
       await rename(from, to);
       return;
     } catch (error) {
-      if (process.platform !== "win32" || !REPLACE_BUSY.has(error.code) || attempt >= REPLACE_ATTEMPTS) throw error;
+      if (process.platform !== "win32" || !WINDOWS_BUSY.has(error.code) || attempt >= REPLACE_ATTEMPTS) throw error;
       await new Promise((done) => setTimeout(done, 10 * attempt));
     }
   }

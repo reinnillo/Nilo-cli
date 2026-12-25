@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { mkdir, mkdtemp, open, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -33,6 +35,33 @@ for (const [name, write, expected] of [
     assert.deepEqual(await readdir(directory), ["run.json"]);
   });
 }
+
+test("en Windows se insiste con todos los códigos de un fichero ocupado, y el que dura sale tal cual", { skip: process.platform !== "win32" }, async (t) => {
+  const directory = await scratch(t);
+  const path = join(directory, "run.json");
+  const real = fs.rename;
+  t.after(() => { fs.rename = real; syncBuiltinESMExports(); });
+  /** `rename` falla `times` veces con `code`, y después es el de verdad. */
+  const failing = (code, times) => {
+    let calls = 0;
+    fs.rename = async (...args) => { calls += 1; if (calls <= times) throw Object.assign(new Error(`${code}: rename`), { code }); return real(...args); };
+    syncBuiltinESMExports();
+    return () => calls;
+  };
+  for (const code of ["EPERM", "EACCES", "EBUSY", "UNKNOWN"]) {
+    const calls = failing(code, 2);
+    await writeTextAtomic(path, code);
+    assert.equal(calls(), 3, code);
+    assert.equal(await readFile(path, "utf8"), code);
+  }
+  failing("UNKNOWN", Infinity);
+  await assert.rejects(writeTextAtomic(path, "nunca"), { code: "UNKNOWN" });
+  const other = failing("ENOSPC", Infinity);
+  await assert.rejects(writeTextAtomic(path, "nunca"), { code: "ENOSPC" });
+  assert.equal(other(), 1, "lo que no es un fichero ocupado no se repite");
+  assert.equal(await readFile(path, "utf8"), "UNKNOWN");
+  assert.deepEqual(await readdir(directory), ["run.json"]);
+});
 
 test("si el destino no se puede reemplazar por otra causa, el error sale y no queda el temporal", async (t) => {
   const directory = await scratch(t);
