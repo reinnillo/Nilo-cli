@@ -74,7 +74,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
   } else {
     // Lo que el proyecto declara después de instalar, si lo declara: el despliegue, las rutas de interfaz y si su
     // exploración es obligatoria (18.0.0, que además los llena desde lo que prueba).
-    allowedKeys(config, configFields, [...configFields, "deploy", "ui", "exploration", "external"], "config-fields", errors);
+    allowedKeys(config, configFields, [...configFields, "deploy", "test_persona", "ui", "exploration", "external"], "config-fields", errors);
     // Los agentes externos (K3/K4, 21.3.0): la pausa por defecto de un proveedor agotado y el tope de intentos por unit.
     for (const problem of externalConfigProblems(config.external)) errors.push(`config-external: ${problem}`);
     allowedKeys(config.paths, CANONICAL_CONFIG.paths, CANONICAL_CONFIG.paths, "config-paths", errors);

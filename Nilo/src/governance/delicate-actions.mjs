@@ -205,7 +205,7 @@ const SECRET_FILE = /(^|[\\/])(\.env\.(production|prod|live)(\.[\w-]+)?|id_(rsa|
 const READERS = new Set(["cat", "less", "more", "head", "tail", "grep", "rg", "sed", "awk", "cp", "base64", "xxd", "strings", "type", "Get-Content", "gc", "bat", "nl", "tac"]);
 export const isSecretFile = (path) => SECRET_FILE.test(path);
 /** Lo mismo para las herramientas de lectura de Claude Code, que se niegan por patrón. */
-export const SECRET_READ_RULES = Object.freeze([".env.production", ".env.production.*", ".env.prod", ".env.live", "*.pem", "*.p12", "*.pfx", "id_rsa", "id_ed25519", "id_ecdsa"].map((name) => `Read(**/${name})`));
+export const SECRET_READ_RULES = Object.freeze([".env.production", ".env.production.*", ".env.prod", ".env.live", "*.pem", "*.p12", "*.pfx", "id_rsa", "id_ed25519", "id_ecdsa", "sesion.key"].map((name) => `Read(**/${name})`));
 
 const PREVIEW = new Set(["--dry-run", "--help", "-h", "--version"]);
 

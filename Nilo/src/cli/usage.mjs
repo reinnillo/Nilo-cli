@@ -485,6 +485,12 @@ Uso:
     (human-gate:list --initiative @proyecto). Un comando nuevo vuelve a pedirla. --verify: sale con 0 cuando lo publicado
     responde; --rollback: vuelve a lo anterior si no; --path: lo que git no guarda y hace falta al publicar desde el
     chat, que sale de una copia. Un valor vacio quita el suyo.
+  nilo persona:config [--label TEXT] [--scope TEXT] [--command TEXT] [--project PATH]
+    La cuenta de prueba con la que Nilo entra en el sistema real: como se llama (--label), para que sirve (--scope) y la
+    orden que escribe su sesion (--command), con la cuenta dentro. Pregunta el permiso al propietario una vez en el gate
+    del proyecto; cambiar algo vuelve a pedirlo. Sin opciones, la que hay.
+  nilo persona:check [--project PATH]
+    Saca una sesion de esa cuenta, dice si funciono y la borra. Nunca la ensena.
   nilo deploy [--project PATH]
     Despliega lo aprobado y commiteado que espera (next lo propone tras el PASS), una vez y desde la raiz. Sin la
     autorizacion del propietario no ejecuta nada (HUMAN-GATE-AUTHORIZATION-PENDING, DEPLOY-DENIED). El resultado y su

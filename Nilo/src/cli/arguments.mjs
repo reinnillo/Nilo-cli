@@ -227,6 +227,7 @@ export function parseArgs(args) {
     else if (arg === "--block") options.block = args[++index];
     else if (arg === "--block-title") options.blockTitle = args[++index];
     else if (arg === "--approved-by") options.approvedBy = args[++index];
+    else if (arg === "--label") options.label = args[++index];
     else if (arg === "--scope") options.scope = args[++index];
     else if (arg === "--issue") options.issue = args[++index];
     else if (arg === "--body") options.body = args[++index];

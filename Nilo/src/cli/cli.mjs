@@ -942,6 +942,13 @@ export async function runCli(args) {
     return;
   }
 
+  if (command === "persona:config" || command === "persona:check") {
+    const { checkPersona, configurePersona } = await import("#execution/test-persona");
+    printJson(command === "persona:check" ? await checkPersona({ project: options.project })
+      : await configurePersona({ project: options.project, label: options.label, scope: options.scope, command: options.command }));
+    return;
+  }
+
   if (command === "deploy:config") {
     const { configureDeploy } = await import("#execution/deploy");
     printJson(await configureDeploy({ project: options.project, command: options.command, verify: options.verify, rollback: options.rollback, files: options.paths.length ? options.paths : undefined }));

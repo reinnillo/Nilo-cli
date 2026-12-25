@@ -540,6 +540,25 @@
         }
       }
     },
+    "test_persona": {
+      "description": "La cuenta de prueba con la que Nilo entra en el sistema real (1.8.0) y la autorización del propietario, copiada del gate del proyecto. La sesión no se guarda aquí: la saca session_command.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "scope", "session_command"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1 },
+        "scope": { "description": "Para qué sirve la cuenta.", "type": "string", "minLength": 1 },
+        "session_command": { "description": "Comando que escribe la sesión en su salida. La cuenta va dentro y no se puede decir otra.", "type": "string", "minLength": 1 },
+        "authorized_by": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "object", "additionalProperties": false, "required": ["command_sha256", "question_id", "answered_at"],
+              "properties": { "command_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }, "question_id": { "type": "string" },
+                "answered_at": { "type": "string", "format": "date-time" } } }
+          ]
+        }
+      }
+    },
     "exploration": {
       "description": "Lo que las sondas de la exploración pueden leer o ejecutar en este proyecto.",
       "type": "object",

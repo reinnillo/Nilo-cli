@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { withLock } from "#core/lock";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
+import { UNATTENDED_ENV } from "#autonomy/machine";
 import { AUTHORIZE, PROJECT_GATE, addQuestions, readHumanGate } from "#work/human-gate";
 
 /**
@@ -61,6 +62,19 @@ export async function commandAuthorization(root, { scope, command, configPath })
   const authorizedBy = { command_sha256: fingerprint, question_id: question.id, answered_at: question.answer.answered_at };
   await writeJsonAtomic(file, withAuthorizedBy(config, configPath, authorizedBy));
   return { status: "authorized", ...authorizedBy };
+}
+
+/**
+ * Exige el permiso de `command` y, si falta, lo pregunta y falla diciendo dónde. Lo
+ * desatendido usa un permiso que ya existe; no lo pide.
+ */
+export async function requireCommandAuthorization(root, { scope, command, configPath, what, header, question, env = process.env }) {
+  const authorization = await commandAuthorization(root, { scope, command, configPath });
+  if (authorization.status === "authorized") return authorization;
+  if (authorization.status === "denied") throw new Error(`HUMAN-GATE-DENIED: el propietario no autorizó ${what} (${authorization.question_id}); no se ejecutó nada`);
+  if (env[UNATTENDED_ENV]) throw new Error(`HUMAN-GATE-AUTHORIZATION-PENDING: ${what} espera el permiso del propietario y una sesión desatendida no lo pide; no se ejecutó nada`);
+  const { id } = await askCommandAuthorization(root, { scope, command, header, question });
+  throw new Error(`HUMAN-GATE-AUTHORIZATION-PENDING: ${what} espera el permiso del propietario (${id} del gate del proyecto); no se ejecutó nada. Pregúntalo: nilo human-gate:list --initiative ${PROJECT_GATE}`);
 }
 
 /**
