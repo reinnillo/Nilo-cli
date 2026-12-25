@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { readJson, writeJsonAtomic, sha256 } from "#core/json";
 import { harnessPaths } from "#core/paths";
 import { withLock } from "#core/lock";
+import { describeTasks, heavyTasks, machineMemory, minFreeMemoryMb } from "#core/machine-load";
+import { noteDeadline } from "#core/operation-inputs";
 import { recordStage } from "#runtime/timing-ledger";
 import { readHarnessConfig } from "#install/install";
 import { DEFAULT_CLAIM_TTL_SECONDS } from "#work/claims";
@@ -37,13 +39,17 @@ import { budgetStatus, describeBudget } from "#runtime/usage-budget";
  *   capacidad, con latido reciente; una pausa del proveedor cierra su admisión hasta su vuelta;
  * - los procesos de CLI que Nilo arranca en la máquina, que no pasan de lo que
  *   ésta expone (`os.availableParallelism()`), con margen;
+ * - la memoria de la máquina (RC2, 1.8.0): por debajo de `min_free_memory_mb` no
+ *   entra otro agente mientras haya algo de Nilo en marcha, de cualquier proyecto;
+ *   sin nada en marcha entra uno;
  * - en una sesión desatendida, el presupuesto de consumo del proveedor
  *   (`agent_runtime.budget`, CO2 1.5.0): al llegar a su corte no entra nada más
  *   de ese proveedor hasta que lo antiguo sale de la ventana.
  *
  * Los límites son `agent_runtime.limits` (`<proveedor>.subagents`, 4 por
  * defecto; `<proveedor>.heavy`, 4; `<proveedor>.external_runs`, 2; y
- * `unattended_batch`, las units que una sesión desatendida lanza a la vez, 2;
+ * `unattended_batch`, las units que una sesión desatendida lanza a la vez, 2; y
+ * `min_free_memory_mb`, 1.024 o la octava parte de una máquina de menos de 8 GB;
  * 0 desactiva cada límite). Hasta
  * 22.4.x eran un solo `max_parallel_opus`; `upgrade` lo lleva a
  * `limits.claude.heavy` y deja de leerse. Lo que no se puede leer deja los
@@ -53,6 +59,8 @@ import { budgetStatus, describeBudget } from "#runtime/usage-budget";
 export const DEFAULT_LIMITS = Object.freeze({ subagents: 4, heavy: 4, external_runs: 2 });
 /** Las units que una sesión desatendida lanza a la vez (CO1, 1.5.0); 0, sin tope. */
 export const DEFAULT_UNATTENDED_BATCH = 2;
+/** Cuánto vale haber visto la máquina sin memoria. */
+const MEMORY_RECHECK_MS = 30_000;
 const PROVIDER_LIMIT_KEYS = Object.keys(DEFAULT_LIMITS);
 
 /** ¿Es `model` de clase pesada en `provider`? */
@@ -77,12 +85,16 @@ const countLimit = (value) => Number.isInteger(value) && value >= 0;
 /** Los problemas de `agent_runtime.limits` (vacío si es válido). */
 export function limitsProblems(limits) {
   if (limits === undefined) return [];
-  const shape = `limits es { unattended_batch?, <proveedor>: { ${PROVIDER_LIMIT_KEYS.map((key) => `${key}?`).join(", ")} } }`;
+  const shape = `limits es { unattended_batch?, min_free_memory_mb?, <proveedor>: { ${PROVIDER_LIMIT_KEYS.map((key) => `${key}?`).join(", ")} } }`;
   if (!limits || typeof limits !== "object" || Array.isArray(limits)) return [shape];
   const problems = [];
   for (const [provider, entry] of Object.entries(limits)) {
     if (provider === "unattended_batch") {
       if (!countLimit(entry)) problems.push("limits.unattended_batch es un entero mayor o igual que 0 (0 desactiva el tope)");
+      continue;
+    }
+    if (provider === "min_free_memory_mb") {
+      if (!countLimit(entry)) problems.push("limits.min_free_memory_mb es un entero mayor o igual que 0, en MB (0 desactiva el mínimo)");
       continue;
     }
     if (!PROVIDER_IDS.includes(provider) && provider !== "gemini") { problems.push(`limits.${provider}: no es un proveedor`); continue; }
@@ -102,7 +114,12 @@ async function projectLimits(root) {
   const problems = config ? limitsProblems(limits) : ["no se pudo leer .Nilo/config.json"];
   const of = (provider, key) => (!problems.length && Number.isInteger(limits?.[provider]?.[key]) ? limits[provider][key] : DEFAULT_LIMITS[key]);
   const unattendedBatch = !problems.length && countLimit(limits?.unattended_batch) ? limits.unattended_batch : DEFAULT_UNATTENDED_BATCH;
-  return { of, unattendedBatch, ...(problems.length ? { fallback: `límites seguros por defecto: ${problems.join("; ")}` } : {}) };
+  return { of, unattendedBatch, minFreeMemory: minFreeMemoryMb(problems.length ? undefined : limits?.min_free_memory_mb), ...(problems.length ? { fallback: `límites seguros por defecto: ${problems.join("; ")}` } : {}) };
+}
+
+/** El mínimo de memoria que un proyecto deja libre, en MB; 0 si lo desactivó. */
+export async function minimumFreeMemory(root) {
+  return (await projectLimits(root)).minFreeMemory;
 }
 
 /** Cuántos procesos de CLI deja correr la máquina a la vez: la mitad de lo que expone, al menos uno. */
@@ -156,6 +173,11 @@ export async function admissionCapacity(root, at = Date.now(), { parallelism = a
     return [provider, { limit, live, free: limit === 0 ? Infinity : Math.max(0, limit - live.length), pauses: pauses.filter((pause) => pause.provider === provider) }];
   }));
   const local = { limit: localProcessLimit(parallelism), live: runs.length };
+  // Con memoria de sobra no hace falta saber quién la usa. Sin ella, lo decidido vale un rato: la memoria no avisa cuando vuelve.
+  const memory = machineMemory();
+  const short = limits.minFreeMemory > 0 && memory.decides && memory.free_mb < limits.minFreeMemory;
+  if (short) noteDeadline(at + MEMORY_RECHECK_MS);
+  const machine = { ...memory, minimum: limits.minFreeMemory, short, running: short ? (await heavyTasks()).running : [] };
   // El presupuesto sólo gobierna lo desatendido: lo que lanza el propietario lo decide él.
   const budget = {};
   if (unattended) {
@@ -164,7 +186,7 @@ export async function admissionCapacity(root, at = Date.now(), { parallelism = a
       if (status) budget[provider] = status;
     }
   }
-  return { heavy, subagents, external, local, budget, unattended_batch: limits.unattendedBatch, ...(limits.fallback ? { fallback: limits.fallback } : {}) };
+  return { heavy, subagents, external, local, machine, budget, unattended_batch: limits.unattendedBatch, ...(limits.fallback ? { fallback: limits.fallback } : {}) };
 }
 
 /** Los subagentes pesados vivos de un proveedor, como se nombran en un rechazo o en la espera de `next`. */
@@ -172,6 +194,19 @@ export function describeLive(verdict) {
   return (verdict.live ?? []).map((entry) => entry.agent_id
     ? `${entry.agent_id} (${entry.role} de ${entry.target}${entry.status === "PREPARED" ? ", preparada" : ""}${entry.unknown_model ? ", modelo sin clase: cuenta como pesado" : ""})`
     : `${entry.run_id}${entry.role ? ` (${entry.role} de ${entry.unit})` : entry.unit ? ` (de ${entry.unit})` : ""}`).join(", ");
+}
+
+/** Por qué la máquina no tiene memoria para otro agente (RC2, 1.8.0), o `null`. Sin nada de Nilo en marcha, siempre cabe uno. */
+function memoryShort({ machine, subagents = {}, local }, reserved) {
+  if (!machine?.short) return null;
+  const agents = Object.values(subagents).reduce((sum, bucket) => sum + bucket.live.length, 0);
+  const proposed = typeof reserved === "number" ? reserved : (reserved.subagents ?? 0) + (reserved.external ?? 0);
+  // Un run de este proyecto ya está entre los turnos de la máquina: se cuenta por donde más haya.
+  const others = Math.max(machine.running.length, local?.live ?? 0);
+  if (!agents && !proposed && !others) return null;
+  const live = [...(agents ? [`${agents} subagentes de este proyecto`] : []), ...(proposed ? [`${proposed} que ya se proponen`] : []),
+    ...(machine.running.length ? [describeTasks(machine.running)] : others ? [`${others} runs externos`] : [])];
+  return `a la máquina le quedan ${machine.free_mb} MB de memoria y Nilo deja libres ${machine.minimum} (agent_runtime.limits.min_free_memory_mb). En marcha: ${live.join("; ")}`;
 }
 
 /**
@@ -190,6 +225,8 @@ export function admission(capacity, { kind = "subagent", provider, model = null,
   if (budget?.reached && !alreadyLive) {
     return { kind, heavy: false, cap: "budget", admitted: false, free: 0, budget, until: budget.reopens_at, live: [], why: describeBudget(budget), ...fallback };
   }
+  const short = alreadyLive ? null : memoryShort(capacity, reserved);
+  if (short) return { kind, heavy: false, cap: "memory", provider, account, admitted: false, free: 0, live: [], why: short, ...fallback };
   if (kind === "external-run") {
     const bucket = capacity.external[provider] ?? { limit: DEFAULT_LIMITS.external_runs, live: [], free: DEFAULT_LIMITS.external_runs, pauses: [] };
     const live = account ? bucket.live.filter((entry) => entry.account === account) : bucket.live;

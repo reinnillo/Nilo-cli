@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
+import { runHeavy } from "#core/machine-load";
 import { runOwned } from "#core/owned-command";
 import { scmFor } from "#core/scm";
 import { appendBlockEntry } from "#work/block-record";
@@ -42,9 +43,11 @@ const AUTHORIZATION = { scope: "deploy", configPath: ["deploy"] };
  * Ejecuta un comando del proyecto en el shell, con límite de tiempo. Nunca lanza.
  * Al vencer se cierra con todo lo que lanzó. Lo que deja en marcha al terminar a
  * tiempo también se cierra, salvo con `keep` y su `logFile` (ver `runOwned`).
+ * `heavy` (`{ root, minimum }`): pide antes turno a la máquina (RC2, 1.8.0).
  */
-export async function runShell(command, { cwd, timeoutMs = 10 * 60_000, keep = false, logFile = null } = {}) {
-  const result = await runOwned({ command, shell: true, cwd, timeoutMs, keep, logFile });
+export async function runShell(command, { cwd, timeoutMs = 10 * 60_000, keep = false, logFile = null, heavy = null } = {}) {
+  const options = { command, shell: true, cwd, timeoutMs, keep, logFile };
+  const result = await (heavy ? runHeavy({ ...options, ...heavy, program: command.slice(0, 80) }) : runOwned(options));
   return { exit_code: result.timedOut ? -1 : result.code ?? -1, started_at: result.started_at, finished_at: result.finished_at,
     output: result.error ?? (result.timedOut ? `${result.output}\ntimeout tras ${timeoutMs} ms` : result.output),
     ...(result.closed.length ? { closed: result.closed } : {}), ...(result.problems ? { problems: result.problems } : {}) };

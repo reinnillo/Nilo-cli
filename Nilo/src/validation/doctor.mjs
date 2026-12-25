@@ -1,11 +1,13 @@
 import { access, readFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { join, resolve } from "node:path";
+import { describeTasks, heavyTasks, machineMemory } from "#core/machine-load";
 import { abandonedWork } from "#core/owned-command";
 import { scmFor } from "#core/scm";
 import { headId as snapshotHead } from "#core/snapshot";
 import { instructionBlockRange, managedContentMatches } from "#install/install";
 import { agentIntegrationStatus } from "#agents/hooks";
+import { minimumFreeMemory } from "#agents/admission";
 import { agentAccounts } from "#agents/agent-accounts";
 import { observeHookTrust } from "#agents/hook-trust";
 import { indexBudget, memoryEntries } from "#knowledge/memory";
@@ -183,6 +185,14 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
     checks.push(!proof ? { id: "autonomy-probe", status: "WARN", detail: "la autonomía de esta máquina no tiene prueba de instalación: no se sabe si lo que lanza el timer trabajaría", command: "nilo doctor --probe" }
       : proof.ok ? { id: "autonomy-probe", status: "PASS", detail: `el ${proof.at}, a través del timer: lo lanzado sobrevive y la CLI de cada cuenta y nilo se encuentran` }
         : { id: "autonomy-probe", status: "WARN", detail: `la prueba del ${proof.at} falló: ${probeFailures(proof)}`, command: "nilo doctor --probe" });
+  }
+  // Lo que queda en la máquina y lo pesado que corre en ella (RC2, 1.8.0).
+  if (await exists(configPath)) {
+    const memory = machineMemory(); const minimum = await minimumFreeMemory(root); const { running, waiting } = await heavyTasks();
+    const short = minimum > 0 && memory.free_mb < minimum;
+    checks.push({ id: "machine", status: short ? "WARN" : "INFO", detail: `quedan ${memory.free_mb} de ${memory.total_mb} MB de memoria`
+      + `${memory.swap_free_mb === null ? "" : ` y ${memory.swap_free_mb} MB de swap`}; ${minimum ? `Nilo deja libres ${minimum}${memory.decides ? "" : ", pero en macOS sólo lo enseña: no está comprobado qué cuenta el sistema"}` : "sin mínimo (agent_runtime.limits.min_free_memory_mb es 0)"}. `
+      + `En marcha: ${running.length ? describeTasks(running) : "nada pesado de Nilo"}${waiting.length ? `; ${waiting.length} esperan su turno` : ""}` });
   }
   // Lo que dejó un Nilo que murió con pruebas en marcha (RC1, 1.8.0): sólo se cuenta; lo cierra la siguiente orden que pruebe algo.
   const { commands, trees } = await abandonedWork();

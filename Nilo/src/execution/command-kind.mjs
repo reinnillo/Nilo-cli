@@ -83,6 +83,14 @@ export async function commandKind(argv, cwd, depth = 0) {
   return null;
 }
 
+/**
+ * Si un comando no pesa en la máquina (RC2, 1.8.0): un linter, o preguntar una
+ * versión. Lo que Nilo no reconoce puede ser la suite entera, así que pesa.
+ */
+export async function lightCommand(argv, cwd) {
+  return argv.length === 2 && /^(--version|-v|-V)$/.test(argv[1]) || ["lint", "architecture"].includes(await commandKind(argv, cwd));
+}
+
 /** El tipo que declara la categoría de una validación del proyecto. */
 const CATEGORY_KIND = Object.freeze({ lint: "lint", typecheck: "typecheck", build: "build", unit: "test", integration: "test", e2e: "test", architecture: "architecture" });
 

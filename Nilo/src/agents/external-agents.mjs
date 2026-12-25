@@ -5,6 +5,7 @@ import { hostname } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJson } from "#core/json";
+import { takeTurn } from "#core/machine-load";
 import { detachedEnvironment } from "#core/process-table";
 import { killTree, superviseProcess } from "#core/processes";
 import { systemRun } from "#core/system";
@@ -871,6 +872,8 @@ export async function superviseExternalRun({ project = ".", runId, env = process
   const own = await accountEnvironment(run.provider, run.account ?? undefined, env);
   const record = { ...run, account: own.account, runner: runnerOf(env), heartbeat_at: new Date().toISOString() };
   await writeExternalRun(root, record);
+  // Ya pasó por la admisión: su turno sólo dice a los demás proyectos que está en marcha (RC2, 1.8.0).
+  const turn = await takeTurn({ work: "agent", program: `${run.provider}${run.role_run ? ` (${run.role_run.role})` : ""}`, root, wait: false });
   const supervisor = superviseProcess(record, { persist: (snapshot) => writeExternalRun(root, snapshot) });
   const [command, ...args] = run.command;
   const output = join(root, run.out);
@@ -883,6 +886,7 @@ export async function superviseExternalRun({ project = ".", runId, env = process
   // Por aquí no pasa el hook que para a un subagente: al rol que acaba sin entregar se le reanuda, una sola vez (FE2, 1.7.4).
   const reminder = await deliveryReminder(root, run, result);
   const last = reminder ? await launch(reminder.args, reminder.message) : result;
+  await turn.release();
   return closeExternalRun(root, await supervisor.stop(), last, { env: own.env, ...(reminder ? { before: result } : {}) });
 }
 

@@ -305,3 +305,18 @@ test("CO1: una sesión desatendida lanza como mucho unattended_batch units nueva
   const sinCorte = await proyectoLigero(t, { unattended_batch: 0 });
   assert.equal(delegaciones(await unattended(sinCorte)).length, 4);
 });
+
+test("RC2: sin memoria en la máquina, delegation:add rechaza otro agente y next lo deja esperando con su causa", async (t) => {
+  const data = await proyecto(t);
+  const free = process.env.NILO_FREE_MEMORY_MB;
+  t.after(() => { process.env.NILO_FREE_MEMORY_MB = free; });
+  await data.delegar("a"); await data.reclamar("a");
+  process.env.NILO_FREE_MEMORY_MB = "50";
+  await assert.rejects(data.delegar("b"), /DELEGATION-MEMORY: a la máquina le quedan 50 MB de memoria y Nilo deja libres \d+ .*1 subagentes de este proyecto/);
+  const payload = await nextAction({ project: data.root, sessionId: data.sessionId });
+  const waiting = payload.launch.waiting.filter((entry) => entry.reason === "memory");
+  assert.deepEqual(waiting.map((entry) => entry.unit), [data.units.b, data.units.c, data.units.d]);
+  assert.match(waiting[0].detail, /min_free_memory_mb/);
+  process.env.NILO_FREE_MEMORY_MB = "65536";
+  assert.ok((await data.delegar("b")).delegation_id, "en cuanto hay memoria, entra");
+});

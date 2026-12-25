@@ -51,6 +51,8 @@ Socket.prototype.connect = function guarded(...args) {
 
 // Lo que Nilo sabe de las cuentas y de la máquina vive en NILO_HOME: una prueba que no pone la suya escribía en la del propietario.
 process.env.NILO_HOME = join(directory, "home");
+// Y una máquina sin memoria en ese momento cambiaría lo que Nilo decide: la prueba que lo mira pone la suya (RC2, 1.8.0).
+process.env.NILO_FREE_MEMORY_MB ??= "65536";
 
 process.on("exit", () => {
   let calls;

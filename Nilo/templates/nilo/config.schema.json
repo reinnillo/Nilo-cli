@@ -201,9 +201,10 @@
         },
         "limits": {
           "type": "object",
-          "description": "Admisión (C1, 22.5.0; CO1, 1.5.0). Por proveedor: subagents, todos los subagentes vivos de cualquier modelo (4 por defecto); heavy, los de clase pesada (4); external_runs, runs externos vivos (2). unattended_batch: units que una sesión desatendida lanza a la vez (2). 0 desactiva cada límite.",
+          "description": "Admisión (C1, 22.5.0; CO1, 1.5.0). Por proveedor: subagents, todos los subagentes vivos de cualquier modelo (4 por defecto); heavy, los de clase pesada (4); external_runs, runs externos vivos (2). unattended_batch: units que una sesión desatendida lanza a la vez (2). min_free_memory_mb (RC2, 1.8.0): la memoria que la máquina conserva libre antes de empezar otro agente u otra suite (1024, o la octava parte en una de menos de 8 GB). 0 desactiva cada límite.",
           "properties": {
-            "unattended_batch": { "type": "integer", "minimum": 0 }
+            "unattended_batch": { "type": "integer", "minimum": 0 },
+            "min_free_memory_mb": { "type": "integer", "minimum": 0 }
           },
           "additionalProperties": {
             "type": "object",

@@ -5,6 +5,8 @@ import { harnessPaths, resolveProject, underRoot } from "#core/paths";
 import { scmFor } from "#core/scm";
 import { CREDENTIAL_NAMES, containsSensitiveMaterial } from "#core/untrusted-text";
 import { ecosystemDirectories, projectStack } from "#core/project-stack";
+import { minimumFreeMemory } from "#agents/admission";
+import { lightCommand } from "#execution/command-kind";
 import { runShell } from "#execution/deploy";
 import { buildWorkspaceGraph } from "#execution/workspace-graph";
 import { resolveOperationCwd } from "#execution/operation-cwd";
@@ -314,7 +316,9 @@ export async function runInspection({ project = ".", env = process.env, now = ()
     }
   };
   for (const check of await projectChecks(root)) {
-    const result = await run(check.command, { cwd: underRoot(root, check.cwd), timeoutMs });
+    const cwd = underRoot(root, check.cwd);
+    const heavy = await lightCommand(check.command.trim().split(/\s+/), cwd) ? {} : { heavy: { root, minimum: await minimumFreeMemory(root) } };
+    const result = await run(check.command, { cwd, timeoutMs, ...heavy });
     await record({ check: check.id, kind: check.kind, command: check.command, cwd: check.cwd, exit_code: result.exit_code }, checkFinding(check, result, inspection.id), result.exit_code === 0);
   }
   // Lo versionado: cada fichero sensible es un hallazgo; uno abierto que ya no lo lleva queda resuelto.

@@ -570,6 +570,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
       : await admitDelegation(root, { provider: session.provider, model: effective.model, agentId, ...timingScope });
     if (!verdict.admitted) {
       if (verdict.pause) throw new Error(`DELEGATION-ADMISSION: ${verdict.why}. ${executor.why}`);
+      if (verdict.cap === "memory") throw new Error(`DELEGATION-MEMORY: ${verdict.why}. Delega cuando algo termine; mientras, sigue lo que no lanza otro agente`);
       throw new Error(external && verdict.cap !== "budget" ? `DELEGATION-ADMISSION: ${verdict.why}. Delega cuando uno termine`
         : verdict.cap === "budget" ? `DELEGATION-BUDGET: ${verdict.why}. No se lanza otro agente desatendido hasta entonces`
         : verdict.cap === "subagents"

@@ -725,6 +725,10 @@ async function cappedDelegation(root, step, item, sessions, capacity, initiative
       ...(verdict.until ? { until: verdict.until } : {}),
       why: `${verdict.why}. Mientras, sigue lo que no lanza otro agente (agent_runtime.budget lo cambia)` };
   }
+  if (verdict.cap === "memory") {
+    return { do: `Esperar a que la máquina tenga memoria antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true,
+      why: `${verdict.why}. Mientras, sigue lo que no lanza otro agente` };
+  }
   if (verdict.pause) {
     return { do: `Esperar a que vuelva ${step.delegation.executor.provider}:${step.delegation.executor.account} antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true,
       ...(verdict.until ? { until: verdict.until } : {}),
@@ -763,7 +767,7 @@ async function launchPayload(root, { agents, capacity, unattended = false, reser
     }
     const verdict = await intentAdmission(root, step.delegation, agents.sessions, capacity, reserved);
     if (verdict && !verdict.admitted) {
-      waiting.push({ unit: entry.unit, reason: verdict.cap === "budget" ? "budget" : verdict.kind === "external-run" ? "admission" : verdict.cap === "heavy" ? "opus-cap" : "capacity",
+      waiting.push({ unit: entry.unit, reason: ["budget", "memory"].includes(verdict.cap) ? verdict.cap : verdict.kind === "external-run" ? "admission" : verdict.cap === "heavy" ? "opus-cap" : "capacity",
         detail: verdict.why, ...(verdict.until ? { until: verdict.until } : {}) });
       continue;
     }
@@ -826,7 +830,7 @@ async function parallelPayload(root, { candidates, chosen, launch, agents, capac
 }
 
 /** Los motivos de espera del lote que dicen que no cabe otro agente. */
-const ADMISSION_WAITS = new Set(["budget", "admission", "opus-cap", "capacity"]);
+const ADMISSION_WAITS = new Set(["budget", "memory", "admission", "opus-cap", "capacity"]);
 
 /**
  * Sustituye los marcadores por lo que el estado ya sabe: el claim vivo cuando

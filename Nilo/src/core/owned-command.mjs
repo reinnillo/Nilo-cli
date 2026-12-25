@@ -1,10 +1,9 @@
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { readJson, writeJsonAtomic } from "#core/json";
-import { exists, ownerHome } from "#core/paths";
+import { exists } from "#core/paths";
+import { newMark, ownerAlive, records, track } from "#core/process-records";
 import { RUN_MARK, familyWatch, pidExists, processIdentity, windowsFamily, windowsProcesses } from "#core/process-table";
 import { onTermination } from "#core/processes";
 import { scmFor } from "#core/scm";
@@ -29,8 +28,6 @@ const OUTPUT_TAIL = 65_536;
 const NOTICE_MS = 2_000;
 /** Lo que se espera a la última salida de un comando que ya terminó. */
 const DRAIN_MS = 1_000;
-/** Cuánto pueden diferir la hora en que un proceso dice que arrancó y la que da el sistema. */
-const OWNER_MARGIN_MS = 60_000;
 const START_MARGIN_MS = 2_000;
 const TREE_LIFE_MS = 24 * 60 * 60_000;
 /** Los directorios en que Nilo monta un árbol aislado: `mkdtemp` les pone seis caracteres. */
@@ -38,7 +35,6 @@ export const TREE_PREFIX = "nilo-block-";
 const TREE_NAME = /^nilo-block-[A-Za-z0-9]{6}$/;
 
 const delay = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
-const recordsDirectory = (env = process.env) => join(ownerHome(env), "processes");
 const isAlive = (pid) => (process.platform === "linux" ? processIdentity(pid) !== null : pidExists(pid));
 
 async function goneWithin(found, ms) {
@@ -75,41 +71,6 @@ async function closeFound(find) {
     await goneWithin(found, NOTICE_MS);
   }
   return [...closed.values()];
-}
-
-/** Escribe la ficha de algo que dura. En una carpeta donde Nilo no puede escribir (el encierro de otra CLI) sigue sin ella y lo dice. */
-async function track(record) {
-  const path = join(recordsDirectory(), `${record.mark}.json`);
-  try {
-    await writeJsonAtomic(path, { schema_version: "1.0.0", owner: { pid: process.pid, identity: processIdentity(process.pid), started_at: performance.timeOrigin }, ...record });
-    return { release: () => rm(path, { force: true }) };
-  } catch (error) {
-    if (!["EACCES", "EPERM", "EROFS"].includes(error.code)) throw error;
-    return { problem: `sin ficha en ${dirname(path)}: ${error.message}`, release: async () => {} };
-  }
-}
-
-async function records(env) {
-  const directory = recordsDirectory(env);
-  const names = await readdir(directory).catch((error) => { if (error.code === "ENOENT") return []; throw error; });
-  const found = [];
-  for (const name of names.filter((entry) => entry.endsWith(".json"))) {
-    const path = join(directory, name);
-    // La que otro Nilo acaba de quitar, y la que no se terminó de escribir, no dicen nada que se pueda cerrar.
-    const record = await readJson(path).catch((error) => { if (error.code === "ENOENT" || error instanceof SyntaxError) return null; throw error; });
-    if (record?.owner && record.mark) found.push({ ...record, path });
-  }
-  return found;
-}
-
-/** Si vive el Nilo que escribió la ficha: el mismo proceso, no otro con su número. */
-async function ownerAlive({ owner, expires_at: expires }, listing) {
-  if (!pidExists(owner.pid)) return false;
-  if (owner.identity) return processIdentity(owner.pid) === owner.identity;
-  // En Windows saber quién es cuesta un listado: antes de que venza lo que tenía entre manos, se le cree.
-  if (owner.pid === process.pid || Date.now() < expires) return true;
-  const entry = (await listing()).find(({ pid }) => pid === owner.pid);
-  return Boolean(entry) && Math.abs(entry.start - owner.started_at) < OWNER_MARGIN_MS;
 }
 
 /** Los enlaces de un árbol se quitan como enlaces, antes que nada: apuntan a las dependencias del proyecto de verdad. */
@@ -154,8 +115,8 @@ export function sweepAbandoned() {
       closed.push(...await closeFound(() => abandonedFamily(record, listing)));
       await rm(record.path, { force: true });
     }
-    for (const record of dead.filter(({ kind }) => kind === "tree")) {
-      await removeTree(record);
+    for (const record of dead.filter(({ kind }) => kind !== "command")) {
+      if (record.kind === "tree") await removeTree(record);
       await rm(record.path, { force: true });
     }
     return { closed, trees: dead.filter(({ kind }) => kind === "tree").map(({ tree }) => tree) };
@@ -171,7 +132,7 @@ export async function abandonedWork({ env = process.env } = {}) {
   for (const record of await records(env)) {
     const alive = await ownerAlive(record, listing);
     if (record.kind === "tree") (alive ? live : trees).add(record.tree);
-    else if (!alive) commands.push({ program: record.program, started_at: record.started_at, root: record.root });
+    else if (record.kind === "command" && !alive) commands.push({ program: record.program, started_at: record.started_at, root: record.root });
   }
   for (const name of (await readdir(tmpdir())).filter((entry) => TREE_NAME.test(entry))) {
     const path = join(tmpdir(), name);
@@ -189,7 +150,7 @@ export async function abandonedWork({ env = process.env } = {}) {
  */
 export async function ownTree({ root, tree, release }) {
   await sweepAbandoned();
-  const record = await track({ kind: "tree", mark: randomUUID().replaceAll("-", ""), root, tree, started_at: new Date().toISOString(), expires_at: Date.now() + TREE_LIFE_MS });
+  const record = await track({ kind: "tree", mark: newMark(), root, tree, started_at: new Date().toISOString(), expires_at: Date.now() + TREE_LIFE_MS });
   let removed = null;
   const remove = () => (removed ??= (async () => { await release(); await record.release(); })());
   const unwatch = onTermination(remove, { phase: 2 });
@@ -212,9 +173,8 @@ async function tailOf(path) {
  * despliegue arranca servicios) y no se cierra. Su salida va entonces a `logFile`,
  * que esos servicios pueden seguir usando cuando Nilo ya no está.
  */
-export async function runOwned({ command, args = [], shell = false, cwd, env = process.env, timeoutMs, root = null, tree = null, keep = false, logFile = null }) {
+export async function runOwned({ command, args = [], shell = false, cwd, env = process.env, timeoutMs, root = null, tree = null, keep = false, logFile = null, mark = newMark() }) {
   await sweepAbandoned();
-  const mark = randomUUID().replaceAll("-", "");
   const problems = [];
   const captured = { stdout: "", stderr: "", output: "" };
   let log = null;
