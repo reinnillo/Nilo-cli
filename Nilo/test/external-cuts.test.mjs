@@ -14,7 +14,6 @@ import { providerStatePath } from "#agents/external-providers";
 import { AUTHORIZE, DENY, addQuestions, answerQuestions, externalConsentKey } from "#work/human-gate";
 import { addWorkItemFromSpec, getWorkItem } from "#work/work-items";
 import { nextAction } from "#work/next";
-import { asExistingInstallation } from "./support/planning.mjs";
 import { fakeClis } from "./support/fake-cli.mjs";
 
 const IMAGE = { capability: "image-generation", required: true, purpose: "La imagen de portada de la pantalla de inicio, en PNG" };
@@ -27,7 +26,6 @@ async function project(t, needs = IMAGE) {
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Cuts" }));
   const root = await resolveProject(created);
-  await asExistingInstallation(root);
   await startAgentSession({ project: root, provider: "claude", sessionId: "S-claude" });
   await declareSubagentCapability({ project: root, sessionId: "S-claude", state: "reported_available", runtime: "claude-code", evidence: ["Agent disponible"] });
   const unit = (await addWorkItemFromSpec({ project: root, sessionId: "S-claude", spec: {

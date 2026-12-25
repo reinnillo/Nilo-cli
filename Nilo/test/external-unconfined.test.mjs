@@ -12,7 +12,6 @@ import { listExternalRuns, readExternalRun, writeExternalRun } from "#agents/ext
 import { AUTHORIZE, DENY, answerQuestions, readHumanGate } from "#work/human-gate";
 import { addWorkItemFromSpec } from "#work/work-items";
 import { technicalFragments } from "#core/plain-language";
-import { asExistingInstallation } from "./support/planning.mjs";
 import { fakeClis } from "./support/fake-cli.mjs";
 
 const IMAGE = { capability: "image-generation", required: true, purpose: "La imagen de portada de la pantalla de inicio, en PNG" };
@@ -25,7 +24,6 @@ async function project(t) {
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Unconfined" }));
   const root = await resolveProject(created);
-  await asExistingInstallation(root);
   await startAgentSession({ project: root, provider: "claude", sessionId: "S-claude" });
   const units = {};
   for (const initiative of ["portada", "logo"]) {

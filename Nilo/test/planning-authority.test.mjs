@@ -161,8 +161,6 @@ test("validate acepta un claim de planificación que dejó 19.x y sigue rechazan
 // `planning`, cuando `next` le da un paso de planificar, y no en su prompt.
 test("el paso de planificar trae la guía planning, que tiene el árbol, el code_unit, el perfil y cómo decidir", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  const { asExistingInstallation } = await import("./support/planning.mjs");
-  await asExistingInstallation(data.root);
   const { nextAction } = await import("#work/next");
   const { readGuide } = await import("#agents/guides");
   const step = (await nextAction({ project: data.root })).next;

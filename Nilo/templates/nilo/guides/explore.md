@@ -16,8 +16,10 @@ El hack cita los hallazgos y sondas del explorer sin repetir el inventario; lo d
 - `nilo explore` (el orchestrator, con su sesión) abre la initiative `exploracion-proyecto`: una unit del explorer
   por grupo de dimensiones (infraestructura, datos y seguridad, código) en un bloque, para lanzarlas en paralelo, y
   la unit de `planeacion` que clasificas tú.
-- En una instalación nueva es obligatoria: `next` sólo ofrece explorar hasta que haya informe. En una existente
-  `next` la propone sin parar lo que está en curso.
+- Se propone, no se impone: lo que el propietario pidió va antes. `next` trae `exploration_offer` una vez al terminar el
+  primer trabajo, y otra antes de lanzar un plan grande. Díselo en una frase, con lo que se pierde sin ella, y no la
+  empieces sin su sí. Con su respuesta corre tú el comando: `nilo explore` (ahora), `nilo explore:offer --later` (más
+  adelante) o `nilo explore:offer --decline` (no; no se vuelve a preguntar). Si no contesta, sigue con lo suyo.
 - Un ecosistema grande se acota: una corrida por host o por repo, citando en cada hallazgo de dónde sale.
 
 ## La inspección diaria: la exploración sobre lo que cambió

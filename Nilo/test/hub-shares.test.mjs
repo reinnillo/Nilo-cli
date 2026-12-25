@@ -20,7 +20,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { accountEnvironmentPath, machinePaths } from "#autonomy/machine";
 import { join } from "node:path";
 import { initRepository } from "./support/git-repo.mjs";
-import { addAuthorizedWorkItem, asExistingInstallation, planningSession } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, planningSession } from "./support/planning.mjs";
 import { twoMachines } from "./support/hub.mjs";
 import { provenInstall } from "./support/autonomy.mjs";
 
@@ -68,7 +68,6 @@ test("el coordinador deja en el hub el encargo de cada parte, con su autor; otra
 
 /** Una máquina con su autonomía instalada y un periodo activo; `launches` registra lo que su wake lanza (la CLI del host nunca arranca). */
 async function awake(data, env, root, account) {
-  await asExistingInstallation(root);
   initRepository(root);
   await installAutonomy({ prove: provenInstall, project: root, type: "server", account, env: { ...env, USER: "nilo-test" }, platform: "linux", home: join(data.directory, "home"), run: () => ({ code: 0, stdout: "", stderr: "" }) });
   // Una cuenta con nombre trabaja con lo que trae su fichero (MC2, 1.7.3).
@@ -126,7 +125,6 @@ async function asMachine(env, operation) {
 test("la entrega: las units de A quedan listas sólo con la parte entregada, y mientras tanto next dice en qué está B, con su pausa y su until (S3)", async (t) => {
   const data = await sharedFixture(t);
   const b = await awake(data, data.b, data.projectB, "claude:cuenta-b");
-  await asExistingInstallation(data.projectA);
   const shared = await data.share();
   const waiting = await asMachine(data.a, () => addAuthorizedWorkItem({ project: data.projectA, ...coordinatorUnit("inventario-equipos", "pintar el inventario que entrega Tactical"),
     dependsOn: [shared.dependency] }));
@@ -174,7 +172,6 @@ test("la entrega: las units de A quedan listas sólo con la parte entregada, y m
 test("una pregunta pendiente en B aparece en el parte que se pide desde A, con dónde se responde (S4)", async (t) => {
   const data = await sharedFixture(t);
   const sessionB = await planningSession(data.projectB);
-  await asExistingInstallation(data.projectB);
   await addAuthorizedWorkItem({ project: data.projectB, ...coordinatorUnit("agentes-tactical", "documentar los agentes") });
   await declareQuestions({ project: data.projectB, initiative: "agentes-tactical", sessionId: sessionB,
     questions: [{ header: "Ventana", question: "¿Se puede reiniciar el servicio de TacticalRMM esta noche?", options: [{ label: "Sí", description: "esta noche" }, { label: "No", description: "otro día" }] }] });

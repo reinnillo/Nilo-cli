@@ -18,7 +18,6 @@ import { PROJECT_GATE } from "#work/human-gate";
 import { quickRequest } from "#work/quick-request";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { ejecuta, gitIn } from "./support/code-cycle.mjs";
-import { asExistingInstallation } from "./support/planning.mjs";
 import { startAgentSession } from "./support/simulated-delegation.mjs";
 
 /**
@@ -35,7 +34,6 @@ async function proyecto(t, options = {}) {
   const created = join(parent, "proyecto");
   await mkdir(join(created, "src"), { recursive: true });
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Pedidos pequeños" }));
-  await asExistingInstallation(created);
   await writeFile(join(created, "src", "saludo.mjs"), "export const saludo = \"hola\";\n", "utf8");
   await writeFile(join(created, "package.json"), JSON.stringify({ name: "raiz", version: "1.0.0" }), "utf8");
   const configPath = join(created, ".Nilo", "config.json");

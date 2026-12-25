@@ -18,7 +18,7 @@ import { pendingAppointments, setResume } from "#autonomy/resume-store";
 import { resumeTimer } from "#autonomy/timer";
 import { launchUnattended, listUnattended, superviseUnattended } from "#autonomy/unattended";
 import { readUsage, recordUsage } from "#runtime/usage-ledger";
-import { addAuthorizedWorkItem, asExistingInstallation } from "./support/planning.mjs";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { fakeClis } from "./support/fake-cli.mjs";
 import { initRepository } from "./support/git-repo.mjs";
 
@@ -35,7 +35,6 @@ async function setup(t) {
   const root = await resolveProject(join(directory, "proyecto"));
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Reanudar" }));
   const git = initRepository(root);
-  await asExistingInstallation(root);
   await addAuthorizedWorkItem({ project: root, id: "UNIT-A", goal: "Documentar la puesta en marcha del servicio", risk: "low",
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
   const clis = await fakeClis(directory, ["claude", "codex"]);

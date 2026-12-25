@@ -83,8 +83,8 @@ coordinador que la esperaban quedan listas sólo entonces, y mientras tanto `nex
 
 ## Exploración: la verdad es lo que corre
 
-Una instalación nueva se explora antes de cualquier otro trabajo: `next` sólo ofrece `nilo explore` hasta que
-haya informe, y en una instalación anterior la propone sin parar lo que está en curso. La exploración es de sólo
+Nilo propone explorar el proyecto al terminar el primer trabajo que le pides, y no lo hace sin tu sí (`nilo explore`; desde
+1.8.0, antes una instalación nueva no ofrecía otra cosa). La exploración es de sólo
 lectura: detecta, prueba y propone, y nada se declara muerto por su nombre o su fecha.
 
 - **Inventario.** `init` registra cada repo bajo la raíz, con su estado y su último commit, y los restos que se

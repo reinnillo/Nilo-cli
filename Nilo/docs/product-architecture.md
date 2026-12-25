@@ -672,8 +672,7 @@ editarla con su motivo.
 
 La verdad es lo que corre, no lo que dicen los ficheros (18.0.0). Hasta 17.0.0 el análisis tras `init` leía manifiestos
 y afirmaba lo que decían, que es justo lo que puede mentir: un compose desactualizado, un README de un flujo anterior,
-una ruta del proxy hacia un puerto que ya ocupa otro servicio. Ahora la exploración es obligatoria en una instalación
-nueva y se demuestra contra el sistema vivo, en cinco pasos:
+una ruta del proxy hacia un puerto que ya ocupa otro servicio. Ahora la exploración se demuestra contra el sistema vivo, en cinco pasos:
 
 1. **Inventario** (`src/knowledge/exploration.mjs`, `inventoryProject`). Cada repo bajo la raíz con su estado y su
    último commit, y los restos que se prueban por fichero. `init` lo registra como la primera sonda.
@@ -702,9 +701,13 @@ nueva y se demuestra contra el sistema vivo, en cinco pasos:
 Las salidas llegan a donde el flujo las lee (`src/knowledge/exploration-outputs.mjs`): una entrada de memoria por
 dimensión con sus fuentes, el mapa del ecosistema, las validaciones, el despliegue y las rutas de interfaz probados.
 `EXPLORACION.md` (`src/knowledge/exploration-report.mjs`) se genera de los hallazgos, con lo urgente primero. Repetir la
-exploración lo compara con la anterior. `next` la exige mientras no haya informe en una instalación nueva
-(`exploration.mandatory`, que fija `init`), y en una anterior la propone. Con el informe escrito, la limpieza pendiente
-no retiene nada. 18.0.0 retiró `project:explore`, `docs:ensure` y las plantillas de documentos.
+exploración lo compara con la anterior.
+
+Explorar se propone y no retiene nada (`src/knowledge/exploration-offer.mjs`, 1.8.0): lo que el propietario pide sale
+siempre antes. `next` trae `exploration_offer` una vez, al terminar el primer trabajo, y la recuerda una vez por cada plan
+grande que espera su auditoría; la respuesta (`nilo explore:offer`) queda en `.Nilo/exploration/offer.json`. Hasta 1.7.5 una
+instalación nueva no ofrecía otro trabajo hasta tener informe (`exploration.mandatory`), y el fin de turno empujaba a
+hacerla después de un encargo pequeño. 18.0.0 retiró `project:explore`, `docs:ensure` y las plantillas de documentos.
 
 ## Notas
 

@@ -13,7 +13,6 @@ import { listExplorationFindings, readExplorationFinding } from "#knowledge/find
 import { inspectionRisk, projectChecks, runInspection } from "#knowledge/inspection";
 import { technicalFragments } from "#core/plain-language";
 import { composeContract, writeArchitectureContract } from "#quality/architecture";
-import { asExistingInstallation } from "./support/planning.mjs";
 import { initRepository } from "./support/git-repo.mjs";
 import { provenInstall } from "./support/autonomy.mjs";
 
@@ -26,7 +25,6 @@ async function project(t, files = {}) {
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Inspección" }));
   const root = await resolveProject(created);
   const git = initRepository(root);
-  await asExistingInstallation(root);
   for (const [path, content] of Object.entries(files)) {
     await mkdir(join(root, path, ".."), { recursive: true });
     await writeFile(join(root, path), content);

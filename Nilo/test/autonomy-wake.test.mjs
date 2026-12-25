@@ -13,7 +13,7 @@ import { projectInspectionStatus } from "#autonomy/inspection-schedule";
 import { wakeRuns } from "#autonomy/wake-records";
 import { recordPresence } from "#agents/relay-state";
 import { recordProviderEnding } from "#agents/external-providers";
-import { addAuthorizedWorkItem, asExistingInstallation } from "./support/planning.mjs";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { initRepository } from "./support/git-repo.mjs";
 import { provenInstall } from "./support/autonomy.mjs";
 import { writeMemory } from "#knowledge/memory";
@@ -40,7 +40,6 @@ async function machine(t, { type = "server", accounts = ["claude:cuenta-a", "cla
     await applyInstallPlan(await buildInstallPlan({ project: created, name: `Wake ${index}` }));
     const root = await resolveProject(created);
     initRepository(root);
-    await asExistingInstallation(root);
     // Sin units ejecutables, la lista necesita aun así una initiative abierta: una
     // unit tipada que espera al Human-Gate (una legada marcaría la initiative para
     // reestructurar y next nunca quedaría ocioso).

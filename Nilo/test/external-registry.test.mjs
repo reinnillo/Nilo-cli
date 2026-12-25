@@ -12,7 +12,6 @@ import { externalRunsDirectory, writeExternalRun } from "#agents/external-runs";
 import { AUTHORIZE, answerQuestions, ensureExternalConsent } from "#work/human-gate";
 import { addWorkItemFromSpec } from "#work/work-items";
 import { nextAction } from "#work/next";
-import { asExistingInstallation } from "./support/planning.mjs";
 import { fakeClis } from "./support/fake-cli.mjs";
 import { supervisorsGone } from "./support/supervisors.mjs";
 
@@ -36,7 +35,6 @@ async function project(t, { withNeed = true } = {}) {
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Registry" }));
   const root = await resolveProject(created);
   t.after(async () => { await supervisorsGone(root); await rm(directory, { recursive: true, force: true }); });
-  await asExistingInstallation(root);
   await startAgentSession({ project: root, provider: "claude", sessionId: "S-claude" });
   await declareSubagentCapability({ project: root, sessionId: "S-claude", state: "reported_available", runtime: "claude-code", evidence: ["Agent disponible"] });
   const plain = (await addWorkItemFromSpec({ project: root, sessionId: "S-claude", spec: spec("La guía de estilo de la pantalla de inicio") })).id;

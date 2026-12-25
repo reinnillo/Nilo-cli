@@ -19,7 +19,6 @@ import { updateWorkUnit } from "#work/work-update";
 import { UNIT_SCHEMA_VERSION } from "#work/unit-fields";
 import { AUTHORIZE, answerQuestions, readHumanGate, requireExternalConsent } from "#work/human-gate";
 import { applyUpgrade } from "#install/migrations";
-import { asExistingInstallation } from "./support/planning.mjs";
 import { fakeClis } from "./support/fake-cli.mjs";
 
 const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
@@ -33,7 +32,6 @@ async function project(t) {
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Need" }));
   const root = await resolveProject(created);
-  await asExistingInstallation(root);
   for (const provider of ["claude", "codex"]) await startAgentSession({ project: root, provider, sessionId: `S-${provider}` });
   await declareSubagentCapability({ project: root, sessionId: "S-claude", state: "reported_available", runtime: "claude-code", evidence: ["Agent disponible"] });
   return { root, ...(await fakeClis(directory, ["codex", "claude"])) };

@@ -518,11 +518,10 @@
       }
     },
     "exploration": {
-      "description": "La exploración del proyecto (18.0.0): obligatoria tras instalar (init la fija), o sólo propuesta en una instalación anterior.",
+      "description": "Lo que las sondas de la exploración pueden leer o ejecutar en este proyecto.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "mandatory": { "type": "boolean" },
         "http_fields": {
           "description": "Rutas JSON que http puede devolver, por URL exacta. No autoriza otros campos ni otras URLs.",
           "type": "object",

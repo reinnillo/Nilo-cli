@@ -100,6 +100,9 @@ test("AU1: más de min_units units abiertas pide la auditoría aunque todas sean
   const payload = await nextAction({ project: root });
   assert.deepEqual(payload.plan_audit.map((entry) => entry.reasons), [["9 units abiertas, más de 8"]]);
   assert.ok(payload.launch === undefined || payload.launch.units.length === 0, "el lote no lanza ninguna");
+  // Antes de lanzar algo grande se recuerda que el proyecto no se ha explorado (EI1, 1.8.0).
+  await startAgentSession({ project: root, provider: "claude", sessionId: SESSION });
+  assert.match((await nextAction({ project: root, sessionId: SESSION })).exploration_offer.why, /plan grande/);
 
   const configPath = join(root, ".Nilo", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));

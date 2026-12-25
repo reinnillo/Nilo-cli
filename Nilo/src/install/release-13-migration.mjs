@@ -98,6 +98,11 @@ function migratedLimits(runtime) {
   return { ...rest, limits: { ...(rest.limits ?? {}), claude: { heavy: legacy, ...(rest.limits?.claude ?? {}) } } };
 }
 
+/** Los permisos de las sondas, sin `mandatory` (EI1, 1.8.0): explorar se propone y ninguna instalación obliga. */
+function probeSettings({ mandatory: _mandatory, ...settings } = {}) {
+  return Object.keys(settings).length ? { exploration: settings } : {};
+}
+
 export function config13(config, canonical) {
   const validations = (config.quality?.validations ?? []).map((entry) => Object.fromEntries(
     VALIDATION_FIELDS.filter((field) => entry?.[field] !== undefined).map((field) => [field, entry[field]])));
@@ -124,9 +129,9 @@ export function config13(config, canonical) {
     ...(config.ui ? { ui: config.ui } : {}),
     // Y su despliegue (F3, 15.0.0).
     ...(config.deploy ? { deploy: config.deploy } : {}),
-    // Y si su exploración es obligatoria (F1, 18.0.0). `documentation`, el perfil de plantillas que
+    // Y lo que sus sondas pueden leer; que fuera obligatoria sale en 1.8.0 (EI1). `documentation`, el perfil de plantillas que
     // sembraba la instalación, sale (F2, 18.0.0): los documentos que haya se quedan donde están.
-    ...(config.exploration ? { exploration: config.exploration } : {}),
+    ...probeSettings(config.exploration),
   };
   const report = {
     ...(config.execution?.isolation === "docker" ? { isolation: { from: "docker", to: "host",

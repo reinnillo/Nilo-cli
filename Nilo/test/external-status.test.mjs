@@ -12,7 +12,6 @@ import { externalRunStatus, runExternalAgent } from "#agents/external-agents";
 import { readExternalRun, writeExternalRun } from "#agents/external-runs";
 import { AUTHORIZE, answerQuestions, requireExternalConsent } from "#work/human-gate";
 import { addWorkItemFromSpec } from "#work/work-items";
-import { asExistingInstallation } from "./support/planning.mjs";
 import { fakeClis } from "./support/fake-cli.mjs";
 import { supervisorsGone } from "./support/supervisors.mjs";
 
@@ -30,7 +29,6 @@ async function project(t) {
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Status" }));
   const root = await resolveProject(created);
   t.after(async () => { await supervisorsGone(root); await rm(directory, { recursive: true, force: true }); });
-  await asExistingInstallation(root);
   await startAgentSession({ project: root, provider: "claude", sessionId: "S-claude" });
   const unit = (await addWorkItemFromSpec({ project: root, sessionId: "S-claude", spec: {
     goal: "Los recursos visuales de la pantalla de inicio", kind: "general", risk: "low", deliverable: "report", assigned_role: "ui-ux",

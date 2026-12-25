@@ -206,8 +206,6 @@ function initialConfig({ projectName, docsRoot, scm, seedHarnessSelfTest = false
     agent_runtime: { ...CANONICAL_CONFIG.agentRuntime, profile: DEFAULT_MODEL_PROFILE },
     execution: CANONICAL_CONFIG.execution,
     quality: { validations: seedHarnessSelfTest ? [HARNESS_SELF_TEST] : [] },
-    // Una instalación nueva se explora antes de cualquier otro trabajo (F1, 18.0.0).
-    exploration: { mandatory: true },
     validation: CANONICAL_CONFIG.validation,
     security_adversary: CANONICAL_CONFIG.securityAdversary,
   };
@@ -421,7 +419,6 @@ export async function applyInstallPlan(plan, { dryRun = false, baseline = true }
   if (!dryRun) {
     const inventory = await runProbe({ project: plan.root, type: "inventory" });
     result.inventory = { probe: inventory.id, repositories: inventory.summary.repositories.length, leftovers: inventory.summary.leftovers.length };
-    result.exploration = { status: "pendiente", command: "nilo explore", guide: "nilo guide explore" };
   }
   return result;
 }

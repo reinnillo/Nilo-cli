@@ -18,27 +18,12 @@ import { adoptWorkStore } from "#work/store-journal";
 const authorities = new Map();
 
 /**
- * Los fixtures que planifican trabajo describen el flujo de después de explorar
- * (F1, 18.0.0): una instalación nueva sólo trabajaría su exploración. Se les da
- * la forma de una instalación existente, sin la exploración obligatoria; los
- * tests de la exploración instalan sin pasar por aquí.
- */
-export async function asExistingInstallation(project) {
-  const config = harnessPaths(await resolveProject(project)).config;
-  const value = await readJson(config);
-  if (value.exploration?.mandatory !== true) return;
-  const { exploration: _exploration, ...rest } = value;
-  await writeManagedJson(config, rest);
-}
-
-/**
  * La autoridad de planificación de los fixtures: la sesión del orchestrator
  * (P1, 20.0.0), una por proyecto.
  */
 async function authority(project) {
   if (!authorities.has(project)) {
     authorities.set(project, (async () => {
-      await asExistingInstallation(project);
       const session = await startAgentSession({ project, provider: "codex" });
       return { sessionId: session.session_id };
     })());
@@ -235,7 +220,6 @@ const PLACEMENT_FIELDS = ["phase", "phaseTitle", "phaseKind", "session", "sessio
 
 export async function addAuthorizedWorkItem(input) {
   const { placed = true, id: legacyId, ...raw } = input;
-  await asExistingInstallation(raw.project);
   const declared = PLACEMENT_FIELDS.some((key) => raw[key] !== undefined);
   // Sin kind, o general sin rol: la forma de una unit anterior a 7.0.0.
   const legacy = raw.kind === undefined || (raw.kind === "general" && !raw.assignedRole);

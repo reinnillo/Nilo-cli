@@ -49,7 +49,8 @@ test("en una carpeta vacía y en un repositorio con sus instrucciones, acaba ins
     assert.equal(result.status, "ready"); assert.equal(result.ok, true, ui.text());
     assert.ok(await exists(join(root, ".Nilo", "config.json")));
     assert.match(ui.text(), /Poner Nilo en .*: \d+ ficheros nuevos/);
-    assert.match(ui.text(), /claude "Explora este proyecto con Nilo/);
+    assert.match(ui.text(), /pídele lo que necesites/);
+    assert.match(ui.text(), /Si quieres que antes conozca tu proyecto, empieza por: «Explora este proyecto con Nilo/, "explorar es opcional");
     if (kind === "repo") assert.match(ui.text(), /CLAUDE\.md se conserva/);
     // Repetirlo no pregunta por nada que ya esté.
     const again = owner();
@@ -84,11 +85,11 @@ test("desde npx instala también la orden nilo y el agente que falte; si algo fa
   const ui = owner("2", "s");
   const result = await guidedSetup({ ui, env, cwd: root, home: "/", ...bare({ accounts: async () => async () => ["claude:trabajo"] }) });
   assert.deepEqual([installed, result.connected], [["nilo", "nilo", "codex"], ["claude:trabajo"]]);
-  assert.match(ui.text(), /codex "Explora/); assert.match(ui.text(), /te pedirá entrar con tu cuenta/);
+  assert.match(ui.text(), /codex\b/); assert.match(ui.text(), /te pedirá entrar con tu cuenta/);
   // Con la app y la terminal, se empieza en la terminal, que es donde está.
   const both = owner("");
   await guidedSetup({ ui: both, env, cwd: root, home: "/", ...deps({ inspect: machine({ providers: [{ id: "claudeApp", label: "App de Claude", kind: "app" }, ...PROVIDERS], claudeApp: { state: "available", version: null, session: "unverifiable" } }) }) });
-  assert.match(both.text(), /claude "Explora/);
+  assert.match(both.text(), /claude\b/);
   // Una orden nilo global más nueva no se cambia por la de npx, y dejar las cuentas a medias no deshace lo instalado.
   const newer = await guidedSetup({ ui: owner(), env, cwd: root, home: "/", ...bare({ inspect: machine({ nilo: { state: "available", version: NEWER } }), installCli: async () => assert.fail("no se baja de versión") }) });
   assert.equal(newer.status, "ready");

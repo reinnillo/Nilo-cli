@@ -17,7 +17,7 @@ import { autonomyHook, evaluateTurnEnd } from "#agents/relay";
 import { liveLeases, readPresence, takeLease } from "#agents/relay-state";
 import { sessionHook } from "#agents/agents";
 import { agentPaths } from "#agents/delegation-store";
-import { addAuthorizedWorkItem, asExistingInstallation } from "./support/planning.mjs";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { fakeClis } from "./support/fake-cli.mjs";
 import { readUsage } from "#runtime/usage-ledger";
 import { initRepository } from "./support/git-repo.mjs";
@@ -32,7 +32,6 @@ async function setup(t, { account = "claude:cuenta-a" } = {}) {
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Desatendida" }));
   const root = await resolveProject(created);
   const git = initRepository(root);
-  await asExistingInstallation(root);
   await addAuthorizedWorkItem({ project: root, id: "UNIT-A", goal: "Documentar la puesta en marcha del servicio", risk: "low",
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
   const clis = await fakeClis(directory, ["claude", "codex"]);
@@ -221,7 +220,6 @@ test("una sesión desatendida que agota el cupo pausa su cuenta hasta el reinici
   await applyInstallPlan(await buildInstallPlan({ project: other, name: "Otro" }));
   const otherRoot = await resolveProject(other);
   initRepository(otherRoot);
-  await asExistingInstallation(otherRoot);
   await addAuthorizedWorkItem({ project: otherRoot, id: "UNIT-B", goal: "Documentar el despliegue del servicio", risk: "low",
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
   await installAutonomy({ prove: provenInstall, project: otherRoot, type: "server", account: "claude:cuenta-b", env: data.env, platform: "linux", home: join(data.directory, "home"), run: () => ({ code: 0, stdout: "", stderr: "" }) });

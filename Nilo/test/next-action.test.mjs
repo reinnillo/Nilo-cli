@@ -16,7 +16,7 @@ import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { checkCliCommand } from "#cli/arguments";
 import { runCli } from "#cli/cli";
 import { qualityDoctor } from "#quality/quality-doctor";
-import { addAuthorizedWorkItem, asExistingInstallation, planningSession } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, planningSession } from "./support/planning.mjs";
 import { sessionHook } from "#agents/agents";
 import { setSessionPurpose } from "#agents/session-purpose";
 import { createDelegation, startAgentSession } from "./support/simulated-delegation.mjs";
@@ -49,7 +49,6 @@ test("next usa la sesión explícita de la conversación y no la última sesión
   const parent = await mkdtemp(join(tmpdir(), "nilo-next-session-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   await applyInstallPlan(await buildInstallPlan({ project: parent, name: "Next" }));
-  await asExistingInstallation(parent);
   await startAgentSession({ project: parent, provider: "codex", sessionId: "SESION-A" });
   await startAgentSession({ project: parent, provider: "codex", sessionId: "SESION-B" });
   const path = join(parent, ".Nilo", "runtime", "agents", "sessions", "SESION-B.json");
@@ -271,8 +270,6 @@ test("en un proyecto vacío, next da el work:add del orchestrator con su sesión
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Vacio" }));
   const root = await resolveProject(created);
-  // Una instalación existente: la nueva exploraría primero (explore.test lo prueba).
-  await asExistingInstallation(root);
   // Lo que escribe quien planifica: la unit en un fichero (W1).
   await writeFile(join(root, "primera-unit.json"), JSON.stringify({ goal: TEXTOS.goal, kind: "general", assigned_role: "orchestrator",
     placement: { initiative: CONTENIDO.INITIATIVE, stream: { id: "arranque", title: "Arrancar el proyecto" }, initiative_purpose: "Arrancar el proyecto con su primer análisis",
@@ -303,7 +300,6 @@ test("con sólo una sesión ligada a una unit, next planifica con ella y llega a
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Ligada" }));
   const root = await resolveProject(created);
-  await asExistingInstallation(root);
   await writeFile(join(root, "primera-unit.json"), JSON.stringify({ goal: TEXTOS.goal, kind: "general", assigned_role: "orchestrator",
     placement: { initiative: CONTENIDO.INITIATIVE, stream: { id: "arranque", title: "Arrancar el proyecto" }, initiative_purpose: "Arrancar el proyecto con su primer análisis",
       initiative_release: "El análisis inicial publicado", phase_title: TEXTOS["phase-title"], phase_kind: "planeacion", phase_deliverable: "El análisis inicial",

@@ -12,8 +12,8 @@
   `session` mide la ventana real; al compactar, Nilo te devuelve el estado con `next`.
 - Una instalación cubre los repos que hay bajo su raíz: una unit escribe en cualquiera de ellos, y el PASS hace un
   commit por repo con la cuenta de cada uno. Fuera de la instalación no se escribe, ni con Bash.
-- En una instalación nueva lo primero es explorar: `next` da `nilo explore`. Si el host permite delegar, lanza los exploradores; lo
-  que muta y las mejoras llegan al propietario en un solo lote, y queda `EXPLORACION.md` (guía `explore`).
+- Lo primero es lo que te piden. `exploration_offer` en `next`: al terminarlo, propón explorar el proyecto en una frase; sin su sí no
+  la empieces, y corre el comando de su respuesta (guía `explore`).
 - Un pedido pequeño (hasta 3 ficheros, sin riesgo alto) es una orden: `nilo work:quick --goal TEXTO --file FICHERO
   --test COMANDO`. Si lo rechaza, planifícalo.
 - Planificas tú, sin planner: cada unit con `nilo work:add --from PATH` (Nilo pone tu sesión), y decides lo que no

@@ -107,9 +107,10 @@ export async function guidedSetup({ project, ui, env = process.env, cwd = proces
   const command = isAgentCli(agent) ? AGENT_PROVIDERS[agent].command : null;
   const elsewhere = await resolveProject(cwd) !== plan.root;
   ui.say([{ title: "Listo. Ahora, a trabajar" },
-    command ? { next: `${command} "${FIRST_REQUEST}"`, text: `${elsewhere ? `En ${plan.root}, a` : "A"}bre tu agente con la primera petición${needs[agent].session === "credentials-present" ? "" : "; te pedirá entrar con tu cuenta"}:` }
-      : agent ? `Abre ${AGENT_PROVIDERS[agent].label}, entra en Code, elige ${plan.root} y pídele: ${FIRST_REQUEST}`
-        : `Instala Claude Code (${AGENT_PROVIDERS.claude.guide}) o Codex (${AGENT_PROVIDERS.codex.guide}), ábrelo en ${plan.root} y pídele: ${FIRST_REQUEST}`,
+    command ? { next: command, text: `${elsewhere ? `En ${plan.root}, a` : "A"}bre tu agente y pídele lo que necesites${needs[agent].session === "credentials-present" ? "" : "; te pedirá entrar con tu cuenta"}:` }
+      : agent ? `Abre ${AGENT_PROVIDERS[agent].label}, entra en Code, elige ${plan.root} y pídele lo que necesites`
+        : `Instala Claude Code (${AGENT_PROVIDERS.claude.guide}) o Codex (${AGENT_PROVIDERS.codex.guide}), ábrelo en ${plan.root} y pídele lo que necesites`,
+    { text: `Si quieres que antes conozca tu proyecto, empieza por: «${FIRST_REQUEST}»`, color: "dim" },
     agent === "codex" ? "La primera vez, aprueba los hooks de Nilo en /hooks." : null,
     { text: "nilo top te enseña cómo va, nilo help lo que puedes hacer y nilo completion activa el tabulador.", color: "dim" }]);
   return { status: "ready", root: plan.root, ok: report.ok, connected };

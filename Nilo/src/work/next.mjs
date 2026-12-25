@@ -25,7 +25,7 @@ import { requiredRoleStatus } from "#agents/role-requirements";
 import { readCodeRun } from "#execution/code-run-store";
 import { CONTRACT_AMEND_EVENT, ESCALATE_PLANNER_EVENT } from "#execution/run-events";
 import { openBlockFollowUps, preexistingCitations } from "#work/block-follow-ups";
-import { planAuditGate } from "#work/plan-audit";
+import { planAuditGate, planAuditMinUnits } from "#work/plan-audit";
 import { admission, admissionCapacity, preparationLive } from "#agents/admission";
 import { decidesContract, decisionRecorded } from "#execution/failure-taxonomy";
 import { listFindings } from "#governance/findings";
@@ -45,7 +45,8 @@ import { memoryCuration } from "#knowledge/memory";
 import { memoryMaintenanceStatus } from "#knowledge/memory-maintenance-status";
 import { notesReviewStatus } from "#knowledge/notes";
 import { memoryTransactionPending } from "#knowledge/memory-transaction";
-import { EXPLORATION_INITIATIVE, explorationGate } from "#knowledge/exploration-gate";
+import { explorationGate } from "#knowledge/exploration-gate";
+import { explorationOfferPayload, explorationOfferReason, recordExplorationOffered } from "#knowledge/exploration-offer";
 import { effectiveLaunch } from "#agents/launch-settings";
 import { detachedExecutor, roleExecutor } from "#agents/role-executor";
 import { listDelegations, readAgentSession, sessionInitiative } from "#agents/delegation-store";
@@ -551,23 +552,24 @@ function outOfBandStep(drift) {
 }
 
 /**
- * Abrir la exploración (F1, 18.0.0): el orchestrator con su sesión. Es el paso
- * de una instalación nueva y una alternativa en una anterior.
+ * Las initiatives con un plan grande que espera su auditoría: el momento de
+ * recordar que el proyecto no se ha explorado (EI1, 1.8.0).
  */
-function exploreStep(sessions) {
-  const { identity, prerequisites } = sessionRoute(sessions);
-  return { do: "Explorar el proyecto antes de cualquier otro trabajo",
-    command: `nilo explore ${identity}`,
-    ...(prerequisites.length ? { prerequisites } : {}), cause: waitCause("exploration-required"),
-    why: "la verdad de un proyecto es lo que corre: un explorador por dimensión lo prueba con sondas de sólo lectura, el propietario "
-      + "autoriza en un solo lote lo que muta y queda EXPLORACION.md con lo urgente primero; hasta entonces no se ofrece otro trabajo" };
+async function largePlans(root, planGate, open, initiativeOf) {
+  if (!planGate.size) return [];
+  const min = await planAuditMinUnits(root);
+  return [...planGate.keys()].filter((initiative) => open.filter((item) => initiativeOf.get(item.id) === initiative).length > min);
 }
 
-/** Lo que `next` dice de la exploración: obligatoria, propuesta, el informe, la limpieza por planificar y los pedidos aprobados. */
+/** ¿Se ha terminado ya algún trabajo en este proyecto? Lo cerrado, o su historial si ya se archivó. */
+async function workFinished(root, items) {
+  return items.some((item) => item.status === "DONE")
+    || (await scopedList(join(harnessPaths(root).work, "history"))).some((entry) => entry.isDirectory() && entry.name !== "events");
+}
+
+/** Lo que `next` dice de la exploración: el informe, la limpieza por planificar y los pedidos aprobados. */
 function explorationPayload(exploration) {
-  const value = pruneEmpty({ required: exploration.required || null,
-    proposed: !exploration.open && !exploration.report.exists ? "nilo explore" : null,
-    report: exploration.report.exists ? { file: "EXPLORACION.md", stale: exploration.report.stale || null } : null,
+  const value = pruneEmpty({ report: exploration.report.exists ? { file: "EXPLORACION.md", stale: exploration.report.stale || null } : null,
     apply: exploration.apply ? { unit: exploration.apply, command: "nilo explore:apply --session-id SESSION",
       why: `el propietario respondió el lote: con ${exploration.apply} reclamada, planificas la limpieza autorizada` } : null,
     requests: exploration.requests });
@@ -1218,7 +1220,7 @@ async function externalRunsInFlight(root) {
  * la sesión del propietario.
  */
 /** Los efectos de una decisión que no dejó nada que aplicar: el punto de partida de cada una. */
-export const noNextEffects = () => ({ stale: false, staleBlocks: false, proceeding: [], runs: [], unattended: [], streamNotice: false, notesImport: false, unowned: null });
+export const noNextEffects = () => ({ stale: false, staleBlocks: false, proceeding: [], runs: [], unattended: [], streamNotice: false, notesImport: false, explorationOffer: null, unowned: null });
 
 export async function nextDecision(options = {}, { onStage = null } = {}) {
   const effects = noNextEffects();
@@ -1276,6 +1278,7 @@ export async function applyNextEffects(project, effects, { unattended = false } 
   if (effects.unattended.length && !unattended) await markUnattendedAnnounced(root, effects.unattended);
   if (effects.streamNotice && !unattended) await acknowledgeStreamNotice(root);
   if (effects.notesImport && !unattended) await acknowledgeImportReview(root);
+  if (effects.explorationOffer && !unattended) await recordExplorationOffered(root, effects.explorationOffer);
   if (effects.unowned) await recordUnownedMeasure(root, effects.unowned);
 }
 
@@ -1397,13 +1400,9 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   // Una fase no se abre hasta cerrar la anterior (A2, 9.0.0): sus units READY
   // esperan, y lo que se elige o se lanza sale de las que se pueden abrir.
   const phases = await phaseGate(root, items);
-  // La exploración obligatoria (F1, 18.0.0): en una instalación nueva, hasta que
-  // haya informe, sólo se trabaja ella. Con el informe, su limpieza pendiente es
-  // trabajo como cualquier otro y no retiene nada.
+  // La exploración se propone y no retiene nada (EI1, 1.8.0): abierta, es trabajo como cualquier otro.
   const exploration = await explorationGate(root);
-  const exploring = exploration.required ? new Set([...(await unitLocations(root)).values()]
-    .filter((entry) => entry.initiative_id === EXPLORATION_INITIATIVE).map((entry) => entry.item.id)) : null;
-  let startable = eligible.filter((item) => !phases.has(item.id) && (!exploring || exploring.has(item.id)));
+  let startable = eligible.filter((item) => !phases.has(item.id));
 
   // El foco es la initiative que trabaja la sesión indicada del orchestrator (#79):
   // sin él, `next` ordenaba todo el proyecto y ofrecía una unit de backlog
@@ -1458,7 +1457,6 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     if (blockedDependencies.has(id)) return waitCause("dependency-blocked", { on: blockedDependencies.get(id) });
     if (waitingParts.has(id)) { const [part] = waitingParts.get(id); return waitCause("shared-part", { ref: part.ref, state: part.status }); }
     if (outsideWrites.has(id)) return waitCause("outside-writes");
-    if (exploring && !exploring.has(id)) return waitCause("exploration-required");
     if (phases.has(id)) { const { phase, open: current, pending } = phases.get(id); return waitCause("phase-order", { phase, open: current, pending: pending.length }); }
     if (holds.has(id)) return waitCause("human-gate", { questions: holds.get(id), since: holds.get(id).map((question) => asked.get(question)).filter(Boolean).sort()[0] });
     if (planHeld.has(id)) return waitCause("plan-audit", { initiative: initiativeOf.get(id), state: planGate.get(initiativeOf.get(id)).state });
@@ -1556,7 +1554,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   if (auditing) chosen = null;
 
   // Sólo a la sesión que coordina, y no a la que se ligó a una initiative: no podría delegar lo de otra.
-  const parallel = chosen && head && !focus && !agentId && !exploring && orchestrator ? await parallelPayload(root, { candidates: ready, chosen, launch,
+  const parallel = chosen && head && !focus && !agentId && orchestrator ? await parallelPayload(root, { candidates: ready, chosen, launch,
     initiative: initiativeOf.get(head.id), items, order, initiativeOf, claims, holds, planHeld, phases, outside: outsideWrites, external, agents, capacity,
     reservations: await reservations(), unattended, heldCause }) : null;
 
@@ -1614,8 +1612,6 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   } else if (restructure.length) {
     // Antes de planificar más: el árbol legado no admite units nuevas.
     step = restructureStep(agents.sessions, restructure[0]);
-  } else if (exploration.required && !exploration.open) {
-    step = exploreStep(agents.sessions);
   } else if (paused.size && !open.length) {
     // Lo que queda está en pausa: retomarlo o empezar otro pedido lo decide el propietario.
     const plan = firstUnitStep(agents.sessions);
@@ -1625,7 +1621,9 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
       why: `todo lo abierto está en frentes en pausa (${[...new Set([...paused.values()].map((stream) => stream.title))].join(", ")}): retomarlos es del propietario` };
   } else {
     step = firstUnitStep(agents.sessions);
-    if (!exploration.open && !exploration.report.exists) step = { ...step, alternatives: [...(step.alternatives ?? []), exploreStep(agents.sessions).command] };
+    if (!exploration.open && !exploration.report.exists && exploration.offer.answer?.choice !== "declined") {
+      step = { ...step, alternatives: [...(step.alternatives ?? []), `nilo explore ${sessionRoute(agents.sessions).identity}`] };
+    }
   }
   const idle = !chosen && !auditing && !blockedDependencies.size && !waitingParts.size && !outsideWrites.size && !restructure.length && !(paused.size && !open.length);
 
@@ -1672,9 +1670,14 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   // Lo escrito antes de las notas se revisa una vez tras actualizar (NT5, 1.4.0), con la sesión del propietario.
   const notesImport = orchestrator && !orchestrator.unattended && !agentId ? await importReviewNotice(root) : null;
   if (notesImport) effects.notesImport = true;
+  // Explorar se le propone al propietario una vez, al acabar lo que pidió, o antes de un plan grande (EI1, 1.8.0).
+  const offerReason = orchestrator && !orchestrator.unattended && !agentId ? explorationOfferReason(exploration,
+    { finished: !open.length && await workFinished(root, items), largePlans: await largePlans(root, planGate, open, initiativeOf) }) : null;
+  if (offerReason) effects.explorationOffer = offerReason;
   return { ...header,
     active, next: guided.step, blockers: guided.blockers,
     ...(notesImport ? { notes_import: notesImport } : {}),
+    ...(offerReason ? { exploration_offer: explorationOfferPayload(offerReason, orchestrator.session_id) } : {}),
     ...(streamNotice ? { stream_grouping: { message: "Propón cómo agrupar las initiatives anteriores por pedido y pide confirmación al propietario antes de usar stream:assign.", command: "nilo stream:list" } } : {}),
     open_units: open.length, blocked_dependencies: Object.fromEntries(blockedDependencies),
     ...(planGate.size ? { plan_audit: [...planGate].map(([initiative, gate]) => ({ initiative, ...gate })) } : {}),

@@ -18,7 +18,7 @@ Uso:
     Sin --scm, git si la raiz es la de un repositorio y none (instantaneas de Nilo en .Nilo/scm/) si no hay
     ninguno; dentro de un repositorio que no empieza en la raiz, se instala en su raiz o se pide --scm none.
     Al terminar dice lo que falta del entorno (Node 20, git, GitHub CLI), para que lo usa Nilo y como tenerlo;
-    no instala herramientas. Una instalación nueva se explora antes de cualquier otro trabajo (nilo explore).
+    no instala herramientas. Explorar el proyecto es opcional: Nilo lo propone al terminar el primer trabajo (nilo explore).
   nilo mount [mismas opciones que init]
     Es init con otro nombre.
   nilo scm:use --provider git|none [--project PATH]
@@ -369,6 +369,9 @@ Uso:
     codigo: arquitectura, pruebas, metodologia, practicas e interfaz) en un mismo bloque, para lanzarlas en paralelo,
     cada una con las categorias de deteccion de sus dimensiones, sus sondas y la regla de solo lectura (el gate de
     escritura no las deja escribir fuera de .Nilo/), y la unit de planeacion que clasifica la sesion. La corrida queda en .Nilo/exploration/runs.json. Metodo: nilo guide explore.
+  nilo explore:offer --decline|--later [--project PATH]
+    La respuesta del propietario a la propuesta de explorar que trae next (exploration_offer): --decline no la vuelve
+    a proponer; --later la recuerda solo antes de un plan grande. La corre la sesion. Si la quiere ahora: nilo explore.
   nilo explore:classify --session-id ID [--project PATH]
     La sesion del orchestrator lleva al Human-Gate, en un solo lote, cada hallazgo de la
     corrida que muta (una autorizacion) y cada mejora (una decision). Nilo compone cada pregunta de los campos del

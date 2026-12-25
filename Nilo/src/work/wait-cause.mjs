@@ -29,7 +29,6 @@ export const WAIT_CAUSES = Object.freeze({
   "delegation-unavailable": "el host no permite delegar",
   "shared-part": "espera la parte de otra máquina",
   "stream-paused": "su frente está en pausa",
-  "exploration-required": "falta explorar el proyecto",
   "legacy-tree": "su árbol es anterior al estándar vigente",
   "store-drift": "el almacén de trabajo cambió por fuera de sus comandos",
   "store-busy": "otro comando está escribiendo",

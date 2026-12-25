@@ -150,10 +150,8 @@ function printInstall(plan, result, environment, ready) {
     console.log(`Control de versiones: ninguno (scm.provider none). Nilo mide y congela con instantáneas propias en .Nilo/scm/`
       + (result.scm ? `; base ${result.scm.head.slice(0, 12)} con ${result.scm.files} ficheros` : "") + ".");
   }
-  // La exploración es el primer trabajo de una instalación nueva (F1, 18.0.0).
-  if (result.exploration) {
-    console.log(`EXPLORACIÓN: ${result.exploration.status}; next sólo ofrece explorar hasta que haya informe (${result.exploration.command}; método: ${result.exploration.guide})`);
-  }
+  // Se propone, no se impone (EI1, 1.8.0).
+  if (result.inventory) console.log("EXPLORACIÓN: opcional. Si quieres que Nilo conozca el proyecto antes de trabajar, pídesela a tu agente; si no, te la propone al terminar lo primero que le pidas");
   if (ready?.ok === false) console.log(`ANTES DE TRABAJAR: ${ready.detail}. ${ready.command}`);
   // Lo que falta del entorno lo dice init (R10, 13.0.0).
   if (!environment) return;
@@ -812,6 +810,10 @@ export async function runCli(args) {
     const { startExploration } = await import("#knowledge/explore");
     printJson(await startExploration({ project: options.project, sessionId: options.sessionId }));
     return;
+  }
+  if (command === "explore:offer") {
+    const { answerExplorationOffer } = await import("#knowledge/exploration-offer");
+    printJson(await answerExplorationOffer({ project: options.project, answer: options.decline ? "declined" : options.later ? "later" : null })); return;
   }
   if (command === "explore:classify") {
     const { classifyExploration } = await import("#knowledge/explore");
