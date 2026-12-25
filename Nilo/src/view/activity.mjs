@@ -32,7 +32,7 @@ import { initiativeTrees } from "#work/work-plan";
  * no existía. La máquina del tiempo de la vista lo deshace hacia atrás.
  */
 
-export const ACTIVITY_KINDS = Object.freeze(["plan", "run", "delegation", "audit", "diagnosis", "deploy", "question", "answer", "exploration"]);
+export const ACTIVITY_KINDS = Object.freeze(["plan", "run", "delegation", "audit", "diagnosis", "deploy", "live", "question", "answer", "exploration"]);
 
 const PLANNER_EVENTS = Object.freeze({
   "work-add": "Se planificó",
@@ -64,6 +64,7 @@ export const EFFECT_FIELDS = Object.freeze({
   audit: ["audit.verdict"],
   diagnosis: ["diagnosis.culprit"],
   deploy: ["deploy"],
+  live: ["live"],
   question: ["status"],
   answer: ["status"],
   exploration: ["stage"],
@@ -154,7 +155,7 @@ async function blockEvents(root) {
   for (const ref of await recordedBlocks(root)) {
     const source = shown(root, blockRecordPath(root, ref));
     // Cada registro guarda sus entradas en orden: el valor anterior de cada campo es el de la entrada previa de su tipo.
-    const last = { audit: null, diagnosis: null, deploy: null };
+    const last = { audit: null, diagnosis: null, deploy: null, live: null };
     for (const entry of (await readBlockRecord(root, ref)).entries) {
       if (entry.kind === "audit") {
         events.push(event(entry.at, "audit", entry.auditor, ref, `${entry.judged_by === "acceptance" ? "La aceptación" : "El auditor"} ${VERDICTS[entry.verdict] ?? entry.verdict} ${judgedPart(entry)} ${ref}`, source,
@@ -169,6 +170,11 @@ async function blockEvents(root) {
         events.push(event(entry.at, "deploy", null, ref, `${entry.passed ? "Desplegado" : "Falló el despliegue de"} el bloque ${ref}`, source,
           effectOf(ref, "deploy", last.deploy, outcome)));
         last.deploy = outcome;
+      } else if (entry.kind === "live") {
+        const outcome = entry.passed ? "PASS" : "FAIL";
+        events.push(event(entry.at, "live", null, ref, `${entry.passed ? "Funciona de verdad" : "No pasó la prueba real"} lo publicado del bloque ${ref}`, source,
+          effectOf(ref, "live", last.live, outcome)));
+        last.live = outcome;
       }
     }
   }

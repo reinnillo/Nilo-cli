@@ -44,6 +44,7 @@ import { RESTRUCTURE_MARK, RESTRUCTURE_REMEDY } from "#work/phase-kinds";
 import { installationRepositories, scmFor } from "#core/scm";
 import { scopedList, withReadScope } from "#core/read-scope";
 import { deployStep } from "#execution/deploy";
+import { liveStep } from "#execution/live-step";
 import { memoryCuration } from "#knowledge/memory";
 import { memoryMaintenanceStatus } from "#knowledge/memory-maintenance-status";
 import { notesReviewStatus } from "#knowledge/notes";
@@ -1043,6 +1044,7 @@ const COMMAND_GUIDES = Object.freeze([
   // Planificar es de la sesión desde 20.0.0 (I1): lo que sabía el prompt del planner llega cuando toca.
   [/^nilo (?:work:(?:add|update|remove|plan:write)|decision:record)\b/, "planning"],
   [/^nilo deploy\b/, "deploy"],
+  [/^nilo verify:live\b/, "live"],
   [/^nilo explore\b/, "explore"],
   [/^nilo memory:/, "knowledge-placement"],
   [/^nilo delegation:add\b/, "delegation-launch"],
@@ -1699,31 +1701,35 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   // del orchestrator, corto, y lo que espera la autorización o falló es un bloqueo.
   const deploy = await deployStep(root);
   if (deploy?.blocker) blockers.push({ ...deploy.blocker, cause: deploy.blocker.code === "DEPLOY-FAILED" ? waitCause("deploy-failed") : waitCause("human-gate", { questions: ["deploy"] }) });
-  if (deploy?.step) step = deploy.step;
+  // Lo publicado se prueba como un usuario antes de seguir (PP2, 1.8.0), y antes de publicar otra cosa encima no hace falta.
+  const walk = deploy?.step ? null : await liveStep(root);
+  if (walk?.blocker) blockers.push({ ...walk.blocker, cause: walk.blocker.code === "LIVE-FAILED" ? waitCause("live-failed") : waitCause("human-gate", { questions: ["live"] }) });
+  const delivery = deploy?.step ?? walk?.step ?? null;
+  if (delivery) step = delivery;
   // La memoria obsoleta, duplicada o que no cabe (M3, 17.0.0): se propone siempre y,
   // sin otro trabajo, es el paso. Nunca bloquea lo que está en curso.
   let memory = null;
   let memoryMaintenance = null;
   try {
     if (await memoryTransactionPending(root)) {
-      if (idle && !deploy?.step) memoryMaintenance = { due: true, reason: "interrupted", step: { do: "Recuperar la memoria", maintenance: "memory",
+      if (idle && !delivery) memoryMaintenance = { due: true, reason: "interrupted", step: { do: "Recuperar la memoria", maintenance: "memory",
         command: "nilo memory:recover", why: "hay una transacción de memoria sin terminar" } };
     } else {
       memory = await memoryCuration(root, { scanChanged: false, readOnly: true });
-      if (idle && !deploy?.step) memoryMaintenance = await memoryMaintenanceStatus(root, { readOnly: true, now: maintenanceNow });
+      if (idle && !delivery) memoryMaintenance = await memoryMaintenanceStatus(root, { readOnly: true, now: maintenanceNow });
     }
   } catch (error) {
     if (error.code !== "MEMORY-TRANSACTION-PENDING") throw error;
-    if (idle && !deploy?.step) memoryMaintenance = { due: true, reason: "interrupted", step: { do: "Recuperar la memoria", maintenance: "memory",
+    if (idle && !delivery) memoryMaintenance = { due: true, reason: "interrupted", step: { do: "Recuperar la memoria", maintenance: "memory",
       command: "nilo memory:recover", why: "la memoria cambió durante la consulta" } };
   }
-  if (memory && idle && !deploy?.step) step = memory.step;
-  if (memoryMaintenance && idle && !deploy?.step) step = memoryMaintenance.step;
+  if (memory && idle && !delivery) step = memory.step;
+  if (memoryMaintenance && idle && !delivery) step = memoryMaintenance.step;
   // Después de la memoria, las notas por comprobar, con su cadencia (NT3, 1.4.0).
-  const notesMaintenance = idle && !deploy?.step && !memory && !memoryMaintenance ? await notesReviewStatus(root, { now: maintenanceNow }) : null;
+  const notesMaintenance = idle && !delivery && !memory && !memoryMaintenance ? await notesReviewStatus(root, { now: maintenanceNow }) : null;
   if (notesMaintenance) step = notesMaintenance.step;
   // Un informe que ya no dice lo que prueba el registro se regenera cuando no hay otra cosa.
-  if (exploration.report.stale && idle && !deploy?.step && !memory && !memoryMaintenance && !notesMaintenance) {
+  if (exploration.report.stale && idle && !delivery && !memory && !memoryMaintenance && !notesMaintenance) {
     step = { do: "Regenerar el informe de la exploración", command: "nilo explore:report",
       why: "EXPLORACION.md ya no dice lo que prueba el registro de hallazgos (cambió un hallazgo, una respuesta o se editó a mano)" };
   }

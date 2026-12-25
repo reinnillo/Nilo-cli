@@ -40,6 +40,7 @@ export const OWNER_WORDS = Object.freeze({
   "dependencies-drift": `Falta instalar lo que el proyecto necesita: el agente se encarga. ${NOTHING}`,
   "follow-up": `Quedó algo por cerrar de un trabajo anterior: el agente se encarga. ${NOTHING}`,
   "deploy-failed": "La última publicación falló: el agente va a mirar por qué.",
+  "live-failed": "Lo publicado no pasó su prueba como usuario: el agente va a mirar por qué.",
   repository: "El proyecto todavía no puede guardar el trabajo: el agente te dirá qué falta.",
   "git-identity": "El nombre con el que se guardan los cambios no es el que esperabas: el agente te lo preguntará.",
   "owner-profile": "A tus datos en Nilo les falta algo: el agente te lo preguntará.",

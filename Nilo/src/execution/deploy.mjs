@@ -33,8 +33,8 @@ import { assertNotUnattended } from "#autonomy/unattended-store";
  * no guarda necesita (`files`). Todo entra en lo que se autoriza. Desde el chat se
  * publica un commit desde una copia (`#chat/deploy-order`) con esta misma vía.
  *
- * Este módulo es el dueño del estado (`.Nilo/runtime/deploy.json`: lo pendiente
- * y el último intento). La regla de la autorización es de
+ * Este módulo es el dueño del estado (`.Nilo/runtime/deploy.json`: lo pendiente,
+ * el último intento y lo publicado que espera su recorrido). La regla de la autorización es de
  * `#execution/authorized-command`; aquí sólo se dice su ámbito y su sitio.
  */
 
@@ -118,11 +118,26 @@ export async function readDeployState(root) {
   return (await exists(path)) ? readJson(path) : emptyState();
 }
 
-/** En qué quedó publicar, para quien lo enseña: `FAILED` si falló la última vez, `PENDING` si hay algo aprobado sin publicar, `DEPLOYED`, o null si no hubo nada. */
-export function deployOutcome({ last = null, pending = [] } = {}) {
+/**
+ * En qué quedó publicar, para quien lo enseña: `FAILED` si falló la última vez,
+ * `PENDING` si hay algo aprobado sin publicar, `LIVE_FAILED` si lo publicado no pasó su
+ * recorrido, `UNVERIFIED` si lo espera, `DEPLOYED`, o null si no hubo nada.
+ */
+export function deployOutcome({ last = null, pending = [], unverified = [], live = null } = {}) {
   if (last && !last.passed) return "FAILED";
-  return pending.length ? "PENDING" : last ? "DEPLOYED" : null;
+  if (pending.length) return "PENDING";
+  if (unverified.length) return live && !live.passed && Date.parse(live.at) >= Date.parse(last?.at) ? "LIVE_FAILED" : "UNVERIFIED";
+  return last ? "DEPLOYED" : null;
 }
+
+/** Los bloques cuyo recorrido (PP2, 1.8.0) falta; si ninguno, los de la última publicación que salió bien. */
+export const liveTargets = ({ unverified = [], last = null }) => (unverified.length ? unverified.map((entry) => entry.block) : last?.passed ? last.blocks : []);
+
+/** Guarda el resultado del recorrido de `blocks`. Pasado, ya no lo esperan, salvo que se publicaran de nuevo entretanto. */
+export const recordLive = (root, { blocks, ...result }) => mutateState(root, (state) => {
+  if (result.passed) state.unverified = (state.unverified ?? []).filter((entry) => !blocks.includes(entry.block) || Date.parse(entry.at) > Date.parse(result.at));
+  state.live = { ...result, blocks };
+});
 
 async function mutateState(root, mutate) {
   return withLock(harnessPaths(root).locks, "deploy", async () => {
@@ -266,6 +281,7 @@ async function attemptDeploy(root, { command, verify, rollback }, pending, { run
     }
   }
   const blocks = pending.map((entry) => entry.block);
+  const walked = Boolean((await readJson(harnessPaths(root).config)).live_verification);
   const attempt = { at: now(), command, exit_code: result.exit_code, passed, head, blocks,
     output: (steps.length === 1 ? String(result.output ?? "") : steps.join("\n")).slice(-OUTPUT_TAIL), ...(passed ? {} : { reason }), ...(rolledBack === null ? {} : { rolled_back: rolledBack, restored }) };
   for (const entry of pending) {
@@ -273,7 +289,10 @@ async function attemptDeploy(root, { command, verify, rollback }, pending, { run
       commits: entry.commits, head, output: attempt.output });
   }
   await mutateState(root, (state) => {
-    if (passed) state.pending = state.pending.filter((entry) => !blocks.includes(entry.block));
+    if (passed) {
+      state.pending = state.pending.filter((entry) => !blocks.includes(entry.block));
+      if (walked) state.unverified = [...(state.unverified ?? []).filter((entry) => !blocks.includes(entry.block)), ...blocks.map((block) => ({ block, at: attempt.at }))];
+    }
     state.last = attempt;
   });
   return { status: passed ? "DEPLOYED" : "FAILED", ...attempt,

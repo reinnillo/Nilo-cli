@@ -37,6 +37,7 @@ export const WAIT_CAUSES = Object.freeze({
   "dependencies-drift": "lo instalado no es lo del lockfile",
   "follow-up": "un bloque ya cerrado dejó algo por encauzar",
   "deploy-failed": "el último despliegue falló",
+  "live-failed": "el recorrido de lo publicado falló",
   repository: "el control de versiones no está listo para guardar trabajo",
   "git-identity": "la identidad de git no es la que espera el perfil",
   "owner-profile": "el perfil del propietario necesita atención",

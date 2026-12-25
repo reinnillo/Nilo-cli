@@ -540,6 +540,24 @@
         }
       }
     },
+    "live_verification": {
+      "description": "La prueba que recorre el sistema publicado como un usuario, tras cada despliegue (1.8.0), y la autorización del propietario, copiada del gate del proyecto.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "base_url"],
+      "properties": {
+        "command": { "description": "Recibe NILO_LIVE_URL, NILO_LIVE_EVIDENCE (carpeta para capturas) y NILO_PERSONA_SESSION (fichero con la sesión de la cuenta de prueba). Sale con 0 si todo funciona.", "type": "string", "minLength": 1 },
+        "base_url": { "type": "string", "pattern": "^https?://" },
+        "authorized_by": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "object", "additionalProperties": false, "required": ["command_sha256", "question_id", "answered_at"],
+              "properties": { "command_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }, "question_id": { "type": "string" },
+                "answered_at": { "type": "string", "format": "date-time" } } }
+          ]
+        }
+      }
+    },
     "test_persona": {
       "description": "La cuenta de prueba con la que Nilo entra en el sistema real (1.8.0) y la autorización del propietario, copiada del gate del proyecto. La sesión no se guarda aquí: la saca session_command.",
       "type": "object",

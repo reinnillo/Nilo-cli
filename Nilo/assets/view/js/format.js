@@ -103,8 +103,8 @@ const ROLE = {
 };
 const SEVERITY = { critica: "Crítica", alta: "Alta", media: "Media", baja: "Baja" };
 // Tipo de evento de la actividad: icono y nombre del filtro.
-const ACTIVITY_ICON = { plan: "map", run: "layers", delegation: "send", audit: "shield", diagnosis: "bug", deploy: "rocket", question: "question", answer: "check", exploration: "compass" };
-const ACTIVITY_LABEL = { plan: "Plan", run: "Código", delegation: "Delegaciones", audit: "Auditorías", diagnosis: "Diagnósticos", deploy: "Despliegues", question: "Preguntas", answer: "Respuestas", exploration: "Exploración" };
+const ACTIVITY_ICON = { plan: "map", run: "layers", delegation: "send", audit: "shield", diagnosis: "bug", deploy: "rocket", live: "check", question: "question", answer: "check", exploration: "compass" };
+const ACTIVITY_LABEL = { plan: "Plan", run: "Código", delegation: "Delegaciones", audit: "Auditorías", diagnosis: "Diagnósticos", deploy: "Despliegues", live: "Pruebas reales", question: "Preguntas", answer: "Respuestas", exploration: "Exploración" };
 
 const meta = (table, key) => table[key] ?? { label: String(key ?? "—"), tone: "muted", icon: "circle" };
 /** Un chip de estado; con `stateKey` (M3, 22.3.0), rebota cuando ese mismo chip cambia de estado. */
@@ -160,7 +160,8 @@ function pendingReview(paths = []) {
     + "Ejecuta <code>nilo upgrade --apply</code> y revisa los que no puedan verificarse.</div>";
 }
 
-const DEPLOY_STATUS = { DEPLOYED: { label: "Publicado", tone: "done", icon: "rocket" }, FAILED: { label: "Falló el último", tone: "blocked", icon: "rocket" }, PENDING: { label: "Por publicar", tone: "waiting", icon: "rocket" } };
+const DEPLOY_STATUS = { DEPLOYED: { label: "Publicado", tone: "done", icon: "rocket" }, FAILED: { label: "Falló el último", tone: "blocked", icon: "rocket" }, PENDING: { label: "Por publicar", tone: "waiting", icon: "rocket" },
+  UNVERIFIED: { label: "Publicado, sin probar", tone: "waiting", icon: "rocket" }, LIVE_FAILED: { label: "Publicado, y su prueba falló", tone: "blocked", icon: "rocket" } };
 // Cambios de estado que trae cada aviso en vivo (E1, 22.2.0): qué entidad, de qué estado a cuál y adónde lleva.
 const CHANGE_ENTITY = {
   initiative: { label: "Initiative", route: "trabajo", table: UNIT_STATUS },

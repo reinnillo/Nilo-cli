@@ -949,6 +949,19 @@ export async function runCli(args) {
     return;
   }
 
+  if (command === "verify:config") {
+    const { configureLive } = await import("#execution/live-verification");
+    printJson(await configureLive({ project: options.project, command: options.command, url: options.url }));
+    return;
+  }
+  if (command === "verify:live") {
+    const { verifyLive } = await import("#execution/live-verification");
+    const result = await verifyLive({ project: options.project });
+    printJson(result);
+    if (result.status !== "PASS") process.exitCode = 1;
+    return;
+  }
+
   if (command === "deploy:config") {
     const { configureDeploy } = await import("#execution/deploy");
     printJson(await configureDeploy({ project: options.project, command: options.command, verify: options.verify, rollback: options.rollback, files: options.paths.length ? options.paths : undefined }));

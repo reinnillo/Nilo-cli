@@ -167,7 +167,7 @@ async function auditRecords(root) {
     const entries = record.entries.map((entry) => ({ kind: entry.kind, at: entry.at ?? null, verdict: entry.verdict ?? null,
       actor: entry.auditor ?? entry.agent_id ?? null, culprits: entry.culprits ?? (entry.culprit ? [entry.culprit] : []),
       ...(entry.joint === false ? { units: (entry.units ?? []).map((unit) => unit.unit) } : {}),
-      ...(entry.kind === "deploy" ? { passed: entry.passed ?? null } : {}),
+      ...(["deploy", "live"].includes(entry.kind) ? { passed: entry.passed ?? null } : {}),
       ...(entry.architecture_checks ? { architecture_checks: entry.architecture_checks } : {}) }));
     records.push({ block: ref, last: entries.filter((entry) => entry.kind === "audit").at(-1) ?? null, entries,
       follow_ups: record.follow_ups.length });

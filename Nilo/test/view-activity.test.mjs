@@ -118,6 +118,8 @@ test("cada tipo de evento lleva su efecto estructurado y los de una misma cosa s
   await appendBlockEntry(root, block, { kind: "diagnosis", at: later(1), agent_id: "dbg-a", culprit: UNIT });
   await appendBlockEntry(root, block, { kind: "deploy", at: later(2), command: "npm run deploy", exit_code: 1, passed: false });
   await appendBlockEntry(root, block, { kind: "deploy", at: later(3), command: "npm run deploy", exit_code: 0, passed: true });
+  await appendBlockEntry(root, block, { kind: "live", at: later(4), exit_code: 1, passed: false });
+  await appendBlockEntry(root, block, { kind: "live", at: later(5), exit_code: 0, passed: true });
   const events = await projectActivity(root, { limit: null });
   assert.deepEqual(Object.keys(EFFECT_FIELDS).sort(), [...ACTIVITY_KINDS].sort(), "cada tipo declara los campos que cambia");
   for (const kind of ACTIVITY_KINDS.filter((entry) => entry !== "exploration")) assert.ok(events.some((entry) => entry.kind === kind), kind);
