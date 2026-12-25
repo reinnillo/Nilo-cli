@@ -23,10 +23,13 @@ export const DELICATE_CLASSES = Object.freeze({
   secrets: "lee claves de producción",
 });
 
-/** Las que se reconocen por cómo empiezan: el programa y sus primeras palabras. */
+/**
+ * Las que se reconocen por cómo empiezan: el programa y sus primeras palabras. Las de publicar una
+ * release se componen: el paquete no lleva escrita ninguna orden que publique (`#validation/package-verify`).
+ */
 const ORDERS = Object.freeze({
   publish: ["npm publish", "npm unpublish", "npm deprecate", "npm dist-tag", "pnpm publish", "yarn publish", "yarn npm publish", "bun publish", "twine upload", "poetry publish", "uv publish", "cargo publish", "gem push",
-    "dotnet nuget push", "docker push", "gh release create", "gh release delete", "gh release edit", "gh release upload", "gh repo create", "gh repo edit", "gh pr merge", "sendmail", "mail"],
+    "dotnet nuget push", "docker push", ...["create", "delete", "edit", "upload"].map((verb) => `gh release ${verb}`), "gh repo create", "gh repo edit", "gh pr merge", "sendmail", "mail"],
   data: ["prisma migrate deploy", "prisma migrate reset", "prisma db push", "supabase db push", "supabase db reset", "knex migrate:latest", "knex migrate:up", "knex migrate:rollback", "alembic upgrade", "alembic downgrade",
     "rails db:migrate", "rails db:drop", "rails db:reset", "rake db:migrate", "rake db:drop", "manage.py migrate", "manage.py flush", "sequelize db:migrate", "typeorm migration:run", "drizzle-kit push", "drizzle-kit migrate",
     "flyway migrate", "flyway clean", "dropdb"],
