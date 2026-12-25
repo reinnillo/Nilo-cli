@@ -491,8 +491,8 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     await writeJsonAtomic(join(paths.delegations, `${delegation.delegation_id}.json`), delegation);
     await recordDelegationTiming(root, delegation);
   });
-  // Delegar es empezar a trabajarla: el fin de turno sigue con ella (SS1, 1.8.0).
-  await carryInitiative(root, session, delegation.initiative_id);
+  // Delegar es empezar a trabajarla: el fin de turno sigue con ella (SS1, 1.8.0). Lo que lanza Nilo en nombre de una sesión no: puede estar cerrada.
+  if (!detached) await carryInitiative(root, session, delegation.initiative_id);
   // Admitida, y no antes: una delegación rechazada no deja un ciclo abierto ni congela su base.
   if (opensRun) {
     try {
