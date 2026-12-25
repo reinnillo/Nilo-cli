@@ -509,7 +509,7 @@ cualquier final se reducía al código de salida. Los dueños, por pregunta:
 | `AUTH` | la sesión de la cuenta en la CLI no está iniciada o caducó | pausa sin plazo hasta que una detección la ve iniciada; lo hace el propietario |
 | `UNAVAILABLE` | la CLI no arrancó o el servicio no respondió | se reanuda o se relanza, dentro del tope |
 | `TIMED_OUT` | Nilo lo detuvo al cumplirse `--timeout-min` | se reanuda, dentro del tope |
-| `INTERRUPTED` | murió su supervisor: señal (la registra él) o sin latido (la marca el lector, con `orphan_pid`) | se reanuda, dentro del tope |
+| `INTERRUPTED` | murió su supervisor: señal (la registra él) o sin latido (la marca el lector, que cierra a su agente si el supervisor ya no existe) | se reanuda, dentro del tope |
 | `FAILED` | cualquier otro error | se relanza de cero con los borradores en la tarea |
 
 Lo que deja un run que no terminó bien es `partial`. «Se reanuda» exige la
@@ -949,6 +949,12 @@ dejó. La marca dice de quién es, no que se pueda cerrar: lo que escucha un pue
 no se reconoce sólo se enseña, al abrir la siguiente sesión y en `nilo processes:list`,
 con la orden que lo cierra (`nilo processes:clean --pid N --apply`), y lo decide el
 propietario. Con la duda de si la sesión terminó, no se cierra nada.
+
+Los propios agentes (AG1, 1.8.0): el que lanzó Nilo y perdió a quien lo llevaba se
+cierra solo, al abrir una sesión, en cada despertar o al leer su run, y sólo si el
+supervisor ya no existe y el agente es el mismo proceso que se apuntó. Los demás
+(una sesión tuya olvidada, el servicio de fondo de Codex) salen en `agents` de
+`nilo processes:list` con su memoria y desde cuándo, y los cierras tú con `--pid`.
 
 Un contenedor lo arranca Docker y no hereda la marca: sólo es de prueba el que lleva
 la etiqueta `nilo.test=<sesión>`, como piden las reglas de cada encargo. Los demás se

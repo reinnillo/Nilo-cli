@@ -1,9 +1,14 @@
 import { spawn } from "node:child_process";
+import { newMark, track } from "#core/process-records";
+import { processIdentity } from "#core/process-table";
 
 /**
  * El dueño de la vida de un proceso que Nilo arranca (RC1, 1.8.0): cómo se
  * termina con todo lo que lanzó y cómo lo vigila quien lo arrancó mientras dura.
  */
+
+/** Cuánto dura como mucho la ficha de un agente antes de volver a preguntar quién la escribió: más que cualquier límite de un run. */
+const AGENT_LIFE_MS = 24 * 60 * 60_000;
 
 /** Cada cuánto late quien vigila un proceso. */
 export const HEARTBEAT_MS = 15_000;
@@ -77,8 +82,9 @@ function terminate(signal) {
  * Quien lanza un run lo vigila mientras dura (K2, 21.3.0): lo reescribe con un
  * latido, guarda el pid de la CLI y, si recibe una señal que lo mata, mata
  * antes el árbol de la CLI y registra `INTERRUPTED`. Si muere sin poder hacerlo
- * (`kill -9`, `taskkill /F`, un corte de luz), el latido deja de avanzar y el
- * primer lector lo marca (`markStaleRuns`). Las escrituras van en cola: el
+ * (`kill -9`, `taskkill /F`, un corte de luz), el latido deja de avanzar, el
+ * primer lector lo marca (`markStaleRuns`) y la ficha del agente deja cerrarlo a
+ * cualquier Nilo del equipo (`#core/lost-agents`; AG1, 1.8.0). Las escrituras van en cola: el
  * latido nunca pisa el final. Un latido que no se pudo escribir no detiene el
  * run: queda en el registro (`heartbeat_error`) y, si no vuelve a escribirse,
  * el lector lo trata como muerto, que es lo prudente.
@@ -91,7 +97,7 @@ function terminate(signal) {
  * Si el sistema lo rechaza, registra `heartbeat_error`, mantiene el latido y no
  * declara interrumpido el proceso que sigue vivo.
  */
-export function superviseProcess(record, { persist, onBeat = null, beatMs = HEARTBEAT_MS, terminate = killTree }) {
+export function superviseProcess(record, { root = null, persist, onBeat = null, beatMs = HEARTBEAT_MS, terminate = killTree }) {
   let current = record;
   let child = null;
   let queue = Promise.resolve();
@@ -99,6 +105,16 @@ export function superviseProcess(record, { persist, onBeat = null, beatMs = HEAR
   let interrupting = null;
   let terminationFailed = false;
   let beating = false;
+  // La ficha con que otro Nilo reconoce al agente si éste muere sin poder cerrarlo.
+  let card = Promise.resolve(null);
+  const uncard = () => (card = card.then(async (kept) => { await kept?.release(); return null; }));
+  const enlist = ({ pid }) => {
+    uncard();
+    const startedAt = Date.now();
+    const child = { pid, identity: processIdentity(pid), started_at: startedAt };
+    card = card.then(() => track({ kind: "agent", mark: newMark(), run: record.run_id ?? record.session_id ?? record.turn_id ?? null, provider: record.provider ?? null, root: record.project ?? root,
+      started_at: new Date(startedAt).toISOString(), child, expires_at: startedAt + AGENT_LIFE_MS }));
+  };
   const write = (patch) => {
     current = { ...current, ...patch };
     const snapshot = current;
@@ -110,6 +126,7 @@ export function superviseProcess(record, { persist, onBeat = null, beatMs = HEAR
     interrupting = (async () => {
       try {
         if (child) await terminate(child);
+        await uncard();
       } catch (error) {
         terminationFailed = true;
         await write({ heartbeat_error: error.message });
@@ -136,13 +153,14 @@ export function superviseProcess(record, { persist, onBeat = null, beatMs = HEAR
   // `false` si ya está escribiendo su final, que se deja acabar, o si no se pudo detener, que se sigue vigilando.
   const unwatch = onTermination(async (signal) => !stopped && await interrupt({ by: "signal", signal }) === true);
   return {
-    attach(spawned) { child = spawned; if (spawned.pid) write({ child_pid: spawned.pid }); },
+    attach(spawned) { child = spawned; if (spawned.pid) { enlist(spawned); write({ child_pid: spawned.pid }); } },
     async stop() {
       // Matar el árbol hace terminar a la CLI: el final lo escribe quien la interrumpió, no quien esperaba a la CLI.
       if (interrupting) await interrupting;
       stopped = true;
       clearInterval(timer);
       unwatch();
+      await uncard();
       await queue;
       return current;
     },

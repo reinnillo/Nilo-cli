@@ -1,9 +1,9 @@
 import { readdir, rm } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { ownerHome } from "#core/paths";
 import { pidSpace } from "#core/process-records";
-import { ancestors, pidExists, processIdentity } from "#core/process-table";
+import { agentProgram, ancestors, pidExists, processIdentity } from "#core/process-table";
 
 /**
  * De quién es lo que un agente deja en marcha (RC3, 1.8.0): cada sesión y cada run
@@ -20,8 +20,7 @@ const pathOf = (id, env) => join(directoryOf(env), `${id}.json`);
 
 /** El programa del proveedor que abrió este hook: el antepasado más cercano que lo es. `null` si no se reconoce. */
 export function hostProcess(provider, pid = process.pid) {
-  const is = (text) => new RegExp(`^${provider}(\\.js|\\.exe)?$`).test(basename(text ?? "")) || /\/(claude-code|@openai\/codex)\//.test(text ?? "");
-  const host = ancestors(pid).find(({ name, argv }) => is(name) || is(argv[0]) || is(argv[1]));
+  const host = ancestors(pid).find((entry) => agentProgram(entry) === provider);
   return host ? { pid: host.pid, identity: processIdentity(host.pid) } : null;
 }
 

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { readFileSync, readdirSync, readlinkSync } from "node:fs";
+import { basename } from "node:path";
 import { systemRun } from "#core/system";
 
 /**
@@ -64,6 +65,16 @@ export function processIdentity(pid) {
 
 /** Lo que tarda un tick del reloj con que `/proc` cuenta el arranque: 100 por segundo en todos los Linux que corre Node. */
 const TICKS_PER_SECOND = 100;
+
+/** El proveedor cuyo programa es este proceso (`claude`, `codex`), o `null`: por su nombre o por el paquete que corre, no por lo que nombre después. */
+export function agentProgram({ name, argv = [] }) {
+  const words = [name, ...argv.slice(0, 2)].map((word) => (word ?? "").replaceAll("\\", "/"));
+  // La aplicación de escritorio de Claude se llama igual y no es un agente: los suyos corren desde `claude-code/`.
+  if (words.some((word) => /\/(AnthropicClaude|WindowsApps\/Claude_[^/]*)\//i.test(word) && !/\/claude-code\//.test(word))) return null;
+  const is = (provider) => words.some((word) => new RegExp(`^${provider}(\\.js|\\.exe)?$`, "i").test(basename(word)));
+  if (is("claude") || words.some((word) => /\/claude-code\//.test(word))) return "claude";
+  return is("codex") || words.some((word) => /\/@openai\/codex\//.test(word)) ? "codex" : null;
+}
 
 /** Quién arrancó `pid`, quién a ése, y así hasta arriba. Sólo en Linux; fuera, vacío. */
 export function ancestors(pid) {
@@ -143,11 +154,11 @@ function groupFamily(group) {
     .map((match) => ({ pid: Number(match[1]), name: match[4].split("/").at(-1) }));
 }
 
-/** Lo que imprime una línea por proceso: pid, padre, arranque en milisegundos, nombre y línea de comandos. */
+/** Lo que imprime una línea por proceso: pid, padre, arranque en milisegundos, memoria en MB, nombre y línea de comandos. */
 const WINDOWS_LISTING = "[Console]::OutputEncoding=[Text.Encoding]::UTF8;$null=[Console]::In.ReadLine();"
-  + "foreach($p in ([wmisearcher]'Select ProcessId,ParentProcessId,CreationDate,Name,CommandLine from Win32_Process').Get()){"
+  + "foreach($p in ([wmisearcher]'Select ProcessId,ParentProcessId,CreationDate,WorkingSetSize,Name,CommandLine from Win32_Process').Get()){"
   + "if($p.CreationDate){$t=[Management.ManagementDateTimeConverter]::ToDateTime($p.CreationDate).ToUniversalTime();"
-  + "[Console]::Out.WriteLine(('{0}|{1}|{2}|{3}|{4}' -f $p.ProcessId,$p.ParentProcessId,[int64]($t-[datetime]'1970-01-01').TotalMilliseconds,$p.Name,($p.CommandLine -replace '[\\r\\n]',' ')))}}";
+  + "[Console]::Out.WriteLine(('{0}|{1}|{2}|{3}|{4}|{5}' -f $p.ProcessId,$p.ParentProcessId,[int64]($t-[datetime]'1970-01-01').TotalMilliseconds,[int64]($p.WorkingSetSize/1MB),$p.Name,($p.CommandLine -replace '[\\r\\n]',' ')))}}";
 
 /**
  * El listado de Windows, que cuesta alrededor de un segundo y casi todo es
@@ -169,8 +180,10 @@ function windowsListing() {
       const code = await closed;
       if (failure || code !== 0) throw new Error(`PROCESS-LIST-FAILED: no se pudieron listar los procesos: ${failure?.message ?? `powershell salió ${code}`}`);
       return text.split(/\r?\n/).filter(Boolean).map((line) => {
-        const [pid, ppid, start, name, ...command] = line.split("|");
-        return { pid: Number(pid), ppid: Number(ppid), start: Number(start), name, command: command.join("|") };
+        const [pid, ppid, start, memory, name, ...rest] = line.split("|");
+        const command = rest.join("|");
+        return { pid: Number(pid), ppid: Number(ppid), start: Number(start), memory_mb: Number(memory), name, command,
+          argv: (command.match(/"[^"]*"|\S+/g) ?? []).map((word) => word.replace(/^"|"$/g, "")) };
       }).filter((entry) => entry.pid !== child.pid);
     },
     cancel() { child.stdin.destroy(); child.kill(); },

@@ -823,10 +823,11 @@ Uso:
   nilo processes:list
     Lo que dejaron en marcha en este equipo las sesiones y los agentes: de quien es, lo que ocupa, los puertos que
     escucha y, si Nilo no lo cierra solo, por que y con que orden se cierra. Solo Linux deja saber de que sesion es un proceso.
+    En agents, los agentes de Claude y de Codex abiertos, los lanzara Nilo o no: memoria, desde cuando, carpeta y quien los lleva.
   nilo processes:clean [--pid PID,PID] [--session-id SESSION] [--apply]
     Cierra las pruebas, compilaciones y navegadores sin ventana que dejo una sesion ya terminada, y sus contenedores con
-    la etiqueta nilo.test. Sin --apply solo dice cuales. Lo que escucha un puerto o no se reconoce se cierra con --pid,
-    cuando el propietario lo diga; nunca se toca un contenedor sin etiqueta ni se borra un volumen.
+    la etiqueta nilo.test. Tambien los agentes que lanzo Nilo y perdieron a quien los llevaba. Sin --apply solo dice cuales. Lo que escucha un puerto o no se reconoce y un agente que Nilo no lanzo
+    se cierran con --pid, cuando el propietario lo diga; nunca se toca un contenedor sin etiqueta ni se borra un volumen.
   nilo filesystem:doctor [--project PATH]
     Prueba en el disco del proyecto lo que Nilo necesita para no corromper su estado (renombrar de una vez, bloqueos), y avisa si esta en una carpeta sincronizada.
   nilo metrics [--id ID] [--project PATH]

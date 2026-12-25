@@ -289,9 +289,13 @@ export async function listExternalAgents({ project = ".", sessionId, initiative,
   });
   return { agents, ...(session ? { session_provider: session.provider } : {}), ...(gate ? { initiative_id: initiative } : {}),
     ...(interrupted.length ? { interrupted: interrupted.map((run) => ({ run_id: run.run_id, provider: run.provider, work_item_id: run.work_item_id ?? null,
-      ...run.interrupted, why: "quien lo lanzó dejó de latir: el run quedó INTERRUPTED; si queda su CLI viva, su pid es orphan_pid" })) } : {}),
+      ...run.interrupted, why: `quien lo lanzó dejó de latir: el run quedó INTERRUPTED; ${LOST_AGENT[run.interrupted.agent] ?? LOST_AGENT.unknown}` })) } : {}),
     run: "nilo external:run --session-id ID --initiative ID --provider PROVEEDOR (--task TEXTO | --task-file FICHERO) [--write]" };
 }
+
+/** Qué fue del agente de un run cortado (AG1, 1.8.0). */
+const LOST_AGENT = { closed: "Nilo cerró su agente", gone: "su agente ya había terminado", supervised: "quien lo lleva sigue vivo aunque no responda, y no se toca",
+  unknown: "no consta quién era su agente, así que Nilo no lo cierra: si sigue abierto sale en nilo processes:list" };
 
 /** El proveedor de una sesión registrada, o null si no se nombra o no existe. */
 async function sessionProvider(root, sessionId) {
@@ -684,7 +688,7 @@ export async function superviseExternalRun({ project = ".", runId, env = process
   // Ya pasó por la admisión: su turno sólo dice a los demás proyectos que está en marcha (RC2, 1.8.0).
   const turn = await takeTurn({ work: "agent", program: `${run.provider}${run.role_run ? ` (${run.role_run.role})` : ""}`, root, wait: false });
   await openOwner({ id: runId, kind: "run", root, provider: run.provider, host: { pid: process.pid, identity: processIdentity(process.pid) }, env });
-  const supervisor = superviseProcess(record, { persist: (snapshot) => writeExternalRun(root, snapshot) });
+  const supervisor = superviseProcess(record, { root, persist: (snapshot) => writeExternalRun(root, snapshot) });
   const [command, ...args] = run.command;
   const output = join(root, run.out);
   // Un run de rol (E2, 22.5.0) trabaja la unit como su subagente: su tarea es el launch_prompt y sus hooks lo reconocen por su agent_id.

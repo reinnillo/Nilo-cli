@@ -18,7 +18,8 @@ import { INSPECT_MOTIVE } from "#autonomy/inspection-schedule";
 import { QUOTA_MOTIVE, unattendedAuthority } from "#autonomy/activation";
 import { resumePrompt } from "#autonomy/resume";
 import { scheduleResume } from "#autonomy/resume-store";
-import { liveUnattended, newUnattendedId, readUnattended, relativeToRoot, requestTakeover, requestedTakeover, sessionPath, unattendedSessionDirectory, writeUnattended } from "#autonomy/unattended-store";
+import { closeLostAgents } from "#core/lost-agents";
+import { isAlive, listUnattended, liveUnattended, newUnattendedId, readUnattended, relativeToRoot, requestTakeover, requestedTakeover, sessionPath, unattendedSessionDirectory, writeUnattended } from "#autonomy/unattended-store";
 import { outputUsage } from "#runtime/usage-formats";
 import { readUsage, recordUsage } from "#runtime/usage-ledger";
 import { agentPaths, completeDelegation, listDelegations, readDirectory } from "#agents/delegation-store";
@@ -212,7 +213,7 @@ export async function superviseUnattended({ project = ".", sessionId, env = proc
     throw new Error(`UNATTENDED-SESSION-SUPERVISED: la sesión ${sessionId} ${session.runner ? `ya tiene supervisor (pid ${session.runner.pid})` : `terminó ${session.status}`}`);
   }
   const record = await writeUnattended(root, { ...session, runner: runnerOf(env), heartbeat_at: now().toISOString() });
-  const supervisor = superviseProcess(record, { persist: (snapshot) => writeUnattended(root, snapshot), beatMs, onBeat: () => interruption(root, record, env, now()) });
+  const supervisor = superviseProcess(record, { root, persist: (snapshot) => writeUnattended(root, snapshot), beatMs, onBeat: () => interruption(root, record, env, now()) });
   const [command, ...args] = session.command;
   const { provider, name } = parseAccount(session.account);
   // Lo que lance es suyo: la sesión que la mandó no va en su entorno (RC3, 1.8.0).
@@ -264,6 +265,26 @@ export async function closeUnattended(root, session, result, { env = process.env
     started_at: session.started_at ?? null });
   await releaseLease(root, { unattended: session.session_id });
   return finished;
+}
+
+/**
+ * Las sesiones que perdieron a su supervisor (AG1, 1.8.0): nadie escribiría su final
+ * ni soltaría su trabajo. Se cierra a su agente, y con él fuera la sesión queda
+ * INTERRUPTED. Si el supervisor sigue vivo o no consta quién era el agente, no se toca.
+ */
+export async function closeLostUnattended(root, { env = process.env, now = new Date() } = {}) {
+  const closed = [];
+  for (const session of await listUnattended(root, { includeArchived: false })) {
+    if (session.status !== "RUNNING" || !session.child_pid || isAlive(session, now.getTime())) continue;
+    const [lost] = await closeLostAgents({ run: session.session_id, env });
+    if (!["closed", "gone"].includes(lost?.outcome)) continue;
+    const orphans = await releaseUnattendedWork(root, session.session_id, "INTERRUPTED");
+    await writeUnattended(root, { ...session, status: "INTERRUPTED", finished_at: now.toISOString(),
+      interrupted: { by: "heartbeat", last_heartbeat: session.heartbeat_at ?? null, agent: lost.outcome }, ...(orphans.units.length || orphans.delegations.length ? { released: orphans } : {}) });
+    await releaseLease(root, { unattended: session.session_id });
+    closed.push(session.session_id);
+  }
+  return closed;
 }
 
 /**

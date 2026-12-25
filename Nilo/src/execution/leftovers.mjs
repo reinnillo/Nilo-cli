@@ -1,5 +1,7 @@
 import { basename } from "node:path";
 import { EXTERNAL_ENV } from "#agents/roles";
+import { agentProcesses, closeAgents, showAgent } from "#execution/agent-processes";
+import { closeLostAgents } from "#core/lost-agents";
 import { abandonedWork, closeFound, sweepAbandoned } from "#core/owned-command";
 import { readOwners } from "#core/process-owners";
 import { RUN_MARK, processDetail, userProcesses } from "#core/process-table";
@@ -19,7 +21,7 @@ import { SESSION_ENV } from "#work/planning-authority";
  * enseña con lo que ocupa y con la orden que lo cierra.
  *
  * No entra lo que ya tiene dueño: lo que corre Nilo (`RUN_MARK`, `#core/owned-command`)
- * ni Nilo mismo. De un contenedor sólo es propio el que lleva la etiqueta `nilo.test`;
+ * ni Nilo mismo. Los agentes abiertos en el equipo salen aparte (`agents`, AG1). De un contenedor sólo es propio el que lleva la etiqueta `nilo.test`;
  * los demás se cuentan y no se tocan, y nunca se borra un volumen.
  */
 
@@ -134,10 +136,12 @@ export async function listLeftovers({ env = process.env, run = systemRun } = {})
   const processes = await leftoverProcesses({ env });
   const docker = await containers(env, run);
   const { commands, trees } = await abandonedWork({ env });
-  const unknown = [...(processes ? [] : [UNREADABLE[process.platform] ?? `en ${process.platform} no está comprobado`]), ...(docker.problem ? [docker.problem] : [])];
-  return { status: "PASS", processes: (processes ?? []).map(({ identity: _identity, ...entry }) => entry), containers: docker.own ?? [], other_containers: docker.others ?? 0,
+  const agents = await agentProcesses({ env });
+  const unknown = [...(processes ? [] : [UNREADABLE[process.platform] ?? `en ${process.platform} no está comprobado`]), ...(docker.problem ? [docker.problem] : []),
+    ...(agents ? [] : [`en ${process.platform} no está comprobado cómo encontrar los agentes abiertos`])];
+  return { status: "PASS", agents: (agents ?? []).map(showAgent), processes: (processes ?? []).map(({ identity: _identity, ...entry }) => entry), containers: docker.own ?? [], other_containers: docker.others ?? 0,
     interrupted: { commands, trees }, ...(unknown.length ? { unknown } : {}),
-    ...((processes ?? []).some((entry) => entry.close) ? { note: "Lo que Nilo no cierra solo puede ser un servicio: pregunta al propietario antes de cerrarlo con su orden." } : {}) };
+    ...([...(processes ?? []), ...(agents ?? [])].some((entry) => entry.close) ? { note: "Lo que Nilo no cierra solo puede ser un servicio o una sesión en uso: pregunta al propietario antes de cerrarlo con su orden." } : {}) };
 }
 
 /** Cierra las familias de `chosen` que sigan siendo las mismas, con todo lo que cuelgue de ellas. */
@@ -163,24 +167,31 @@ export async function closeOrphanTests({ env = process.env, owner = null } = {})
 /**
  * `nilo processes:clean [--pid N,N] [--session-id ID] [--apply]`: cierra las pruebas y los
  * contenedores de prueba de sesiones terminadas, y lo que dejó un Nilo que murió. Sin `--apply` sólo
- * dice qué cerraría. Con `--pid`, sólo esos de la lista: así se cierra lo que Nilo no cierra solo.
+ * dice qué cerraría. Con `--pid`, sólo esos de la lista: así se cierra lo que Nilo no cierra solo,
+ * también un agente que él no lanzó.
  */
 export async function cleanLeftovers({ apply = false, pids = null, session = null, env = process.env, run = systemRun } = {}) {
   // Al terminar una sesión, su programa aún se está cerrando, y con él lo que colgaba de él.
   for (const until = Date.now() + HOST_EXIT_MS; apply && session && Date.now() < until && (await readOwners(env)).get(session)?.host_alive;) await new Promise((resolve) => { setTimeout(resolve, 200); });
   const processes = (await leftoverProcesses({ env }) ?? []).filter((entry) => !session || entry.session === session);
+  const agents = pids || !session ? await agentProcesses({ env }) ?? [] : [];
   if (pids) {
-    const missing = pids.filter((pid) => !processes.some((entry) => entry.pid === pid));
-    if (missing.length) throw new Error(`PROCESS-UNKNOWN: ${missing.join(", ")} no está en nilo processes:list; Nilo sólo cierra lo que dejó una sesión suya`);
+    const missing = pids.filter((pid) => ![...processes, ...agents].some((entry) => entry.pid === pid));
+    if (missing.length) throw new Error(`PROCESS-UNKNOWN: ${missing.join(", ")} no está en nilo processes:list; Nilo sólo cierra lo que sale en esa lista`);
+    const busy = agents.filter((entry) => pids.includes(entry.pid) && !entry.close && !entry.closable);
+    if (busy.length) throw new Error(`PROCESS-AGENT-BUSY: ${busy.map((entry) => `${entry.pid}: ${entry.why}`).join("; ")}`);
     const live = processes.filter((entry) => pids.includes(entry.pid) && entry.session_state === "live");
     if (live.length) throw new Error(`PROCESS-SESSION-LIVE: ${live.map((entry) => `${entry.pid} (${entry.command})`).join(", ")}: su sesión sigue abierta y puede estar usándolo; ciérralo desde ella`);
   }
   const chosen = processes.filter((entry) => (pids ? pids.includes(entry.pid) : entry.closable));
+  const quitting = agents.filter((entry) => (pids ? pids.includes(entry.pid) : entry.closable));
   const docker = pids ? {} : await containers(env, run);
   const boxes = (docker.own ?? []).filter((entry) => entry.closable && (!session || entry.session === session));
   const show = ({ identity: _identity, closable: _closable, why: _why, close: _close, ...entry }) => entry;
-  const result = { processes: chosen.map(show), containers: boxes.map(({ name, status }) => ({ name, status })) };
+  const result = { agents: quitting.map(showAgent), processes: chosen.map(show), containers: boxes.map(({ name, status }) => ({ name, status })) };
   if (!apply) return { status: "DRY_RUN", ...result, note: "No se cerró nada: repite con --apply" };
+  if (!pids && quitting.length) await closeLostAgents({ env });
+  if (pids && quitting.length) await closeAgents(quitting);
   if (chosen.length) await closeFamilies(chosen);
   const problems = docker.problem ? [docker.problem] : [];
   for (const box of boxes) {
@@ -197,8 +208,10 @@ const describe = (entry) => `${entry.command.slice(0, 80)} (pid ${entry.pid}, ${
 
 /** Lo que se dice al abrir una sesión: lo que se acaba de cerrar de otra ya terminada y lo que espera una decisión. `null` si no hay nada. */
 export async function leftoversNotice({ env = process.env } = {}) {
+  const agents = (await closeLostAgents({ env })).filter(({ outcome }) => outcome === "closed");
+  const lost = agents.length ? `Nilo cerró ${agents.length} ${agents.length === 1 ? "agente que había perdido" : "agentes que habían perdido"} a quien lo lanzó y seguía gastando memoria: ${agents.slice(0, SHOWN).map(({ provider, run }) => `${provider} (${run})`).join(", ")}.` : null;
   const { closed, left } = await closeOrphanTests({ env });
-  if (!closed.length && !left.length) return null;
-  return `Nilo encontró procesos de sesiones que ya terminaron.${closed.length ? ` Cerró ${closed.length} de prueba: ${closed.slice(0, SHOWN).map((entry) => entry.command.slice(0, 80)).join("; ")}.` : ""}`
+  if (!closed.length && !left.length) return lost;
+  return `${lost ? `${lost} ` : ""}Nilo encontró procesos de sesiones que ya terminaron.${closed.length ? ` Cerró ${closed.length} de prueba: ${closed.slice(0, SHOWN).map((entry) => entry.command.slice(0, 80)).join("; ")}.` : ""}`
     + `${left.length ? ` Siguen abiertos ${left.length}, que pueden ser un servicio: ${left.slice(0, SHOWN).map(describe).join("; ")}${left.length > SHOWN ? "; …" : ""}. Díselo al propietario y cierra sólo lo que él diga: nilo processes:list da la orden de cada uno.` : ""}`;
 }

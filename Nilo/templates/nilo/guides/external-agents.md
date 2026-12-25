@@ -95,8 +95,9 @@ hooks sin confianza).
 - `EXHAUSTED` y `AUTH` dejan al proveedor en pausa: nadie lo lanza hasta que vuelva su cupo (o, sin hora, durante
   `external.pause_minutes`) o hasta que el propietario inicie su sesión (`codex login`, `claude auth login`); Nilo lo
   comprueba solo. `external:run` lo rechaza con `EXTERNAL-PROVIDER-PAUSED` y `next` lo dice en `external_paused`.
-- Un run cuyo supervisor murió sin poder registrarlo (deja de latir) lo marca `INTERRUPTED` el primer lector; si quedó su CLI viva, su
-  pid sale como `orphan_pid`. Nilo no mata un pid a ciegas.
+- Un run cuyo supervisor murió sin poder registrarlo (deja de latir) lo marca `INTERRUPTED` el primer lector, que cierra a
+  su agente si quien lo llevaba ya no existe: `interrupted.agent` dice `closed`, `gone` (ya había terminado) o `supervised`
+  (sigue vivo y no se toca). Si no consta quién era, su pid sale como `orphan_pid` y no se mata a ciegas: míralo en `nilo processes:list`.
 
 ## Qué hace `next` con un corte
 

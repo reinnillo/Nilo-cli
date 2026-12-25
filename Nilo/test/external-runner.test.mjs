@@ -143,7 +143,7 @@ test("con --background devuelve el run al instante y su final se lee del registr
   assert.equal(undelivered(finished), true);
 });
 
-test("si el supervisor muere sin poder registrarlo, el primer lector marca el run INTERRUPTED e informa la CLI huérfana sin matarla", async (t) => {
+test("si el supervisor muere sin poder registrarlo, el primer lector marca el run INTERRUPTED y cierra a su CLI, que perdió a quien la llevaba", async (t) => {
   const data = await project(t);
   const nilo = launcher(data, { inline: true });
   const run = await runWithChild(data.root);
@@ -161,11 +161,14 @@ test("si el supervisor muere sin poder registrarlo, el primer lector marca el ru
     await writeExternalRun(data.root, { ...(await readExternalRun(data.root, run.run_id)), heartbeat_at: stale });
     const listed = await listExternalAgents({ project: data.root, env: data.env });
     assert.deepEqual(listed.interrupted.map((entry) => [entry.run_id, entry.by, entry.detected_by, entry.orphan_pid]),
-      [[run.run_id, "heartbeat", "external:list", run.child_pid]]);
+      [[run.run_id, "heartbeat", "external:list", undefined]]);
     const after = await readExternalRun(data.root, run.run_id);
     assert.equal(after.status, "INTERRUPTED");
     assert.equal(after.interrupted.last_heartbeat, stale);
-    assert.equal(alive(fake), true, "no se mata un pid a ciegas: puede ser de otro proceso");
+    assert.equal(after.interrupted.agent, "closed");
+    assert.match(listed.interrupted[0].why, /Nilo cerró su agente/);
+    for (let attempt = 0; attempt < 50 && alive(fake); attempt += 1) await pause(100);
+    assert.equal(alive(fake), false);
     assert.deepEqual(await markStaleRuns(data.root, { detectedBy: "prueba" }), [], "una vez marcado no se vuelve a marcar");
   } finally {
     // La huérfana tiene su cwd en el run: muere antes de que se borre el proyecto.

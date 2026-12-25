@@ -407,7 +407,7 @@ async function launch(turn, batch) {
     // Se espera al terminar; mientras, un fallo de escritura no puede quedar sin dueño.
     queue.catch(() => {});
   };
-  const supervisor = superviseProcess({ ...turn.record, status: "RUNNING" }, { persist: (snapshot) => persistTurn(turn, snapshot), beatMs: turn.beatMs,
+  const supervisor = superviseProcess({ ...turn.record, provider: batch.provider, status: "RUNNING" }, { root, persist: (snapshot) => persistTurn(turn, snapshot), beatMs: turn.beatMs,
     onBeat: async () => ((await exists(stopPath(id, turn.turnId, env))) ? { by: "stop" } : null) });
   let result;
   let record;

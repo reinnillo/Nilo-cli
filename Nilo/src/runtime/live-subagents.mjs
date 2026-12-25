@@ -8,7 +8,7 @@ import { legacySessionName } from "#core/session-key";
 import { sessionAccount } from "#autonomy/machine";
 import { hostAlive, hostProcess, readOwner } from "#core/process-owners";
 import { pidSpace } from "#core/process-records";
-import { windowsProcesses } from "#core/process-table";
+import { agentProgram, windowsProcesses } from "#core/process-table";
 
 /**
  * Subagentes vivos de cada sesión (SL1, 7.0.0).
@@ -174,9 +174,6 @@ export async function allLiveSubagents(root, { env = process.env } = {}) {
   return { agents: out, pending_review: await pendingRegistryReview(root) };
 }
 
-/** El programa que puede llevar una sesión, en un listado de Windows. */
-const isHost = ({ name, command }) => new RegExp(`^${HOST}(\\.exe)?$`, "i").test(name) || /[\\/]claude-code[\\/]/i.test(command ?? "");
-
 /**
  * Retira del disco los que ya terminaron, y devuelve cuántos. Escribe, así que lo
  * piden quien abre una sesión y `nilo update`, no quien lee. Sabe además lo que
@@ -196,7 +193,7 @@ export async function retireSubagents(root, { closed = new Set(), env = process.
       const certain = agent.host && agent.space === pidSpace();
       let ended = life === "ended" || (!certain && closed.has(agent.agent_id));
       if (!ended && !certain && platform === "win32" && agent.space === pidSpace()) {
-        hosts ??= (await listing()).filter(isHost);
+        hosts ??= (await listing()).filter((entry) => agentProgram(entry) === HOST);
         ended = !hosts.some((host) => host.start <= Date.parse(agent.started_at) + CLOCK_MARGIN_MS);
       }
       if (ended) gone.add(`${agent.agent_id} ${agent.started_at}`);

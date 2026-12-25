@@ -15,6 +15,8 @@ import { launchWaitingAuditors } from "#execution/auditor-launch";
 import { nextAction } from "#work/next";
 import { initiativePriority } from "#work/work-plan";
 import { comparePriority } from "#work/priority";
+import { closeLostAgents } from "#core/lost-agents";
+import { closeLostUnattended } from "#autonomy/unattended";
 import { liveUnattended } from "#autonomy/unattended-store";
 import { wakeHub } from "#hub/commands";
 import { takeMailbox } from "#hub/shares";
@@ -55,6 +57,8 @@ async function decideProject(project, { now, scope, env, off = null, retryAudito
   const base = { root: project.root, account: project.account };
   const root = await containingProject(project.root).catch(() => null);
   if (!root || !sameRoot(root, project.root)) return { ...base, ...skip("missing", `${project.root} ya no es un proyecto de Nilo: quítalo con nilo autonomy:uninstall --project ${project.root}`) };
+  // La que perdió a su supervisor se cierra y suelta lo suyo, para que otra lo retome (AG1, 1.8.0).
+  await closeLostUnattended(root, { env, now });
   // Un chat del propietario abierto no detiene la autonomía (AU4, 1.3.0): `next` deja fuera las initiatives que trabaja otra sesión viva.
   const pause = await accountPause(project, now, env);
   if (pause) return { ...base, ...skip("account-paused", `la cuenta ${project.account} está en pausa: ${pause.why}`, { pause: { reason: pause.reason, until: pause.until } }) };
@@ -167,6 +171,8 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
   const machine = await readMachine(env).catch((error) => ({ invalid: error.message }));
   if (!machine) return record("skipped", "not-installed", "esta máquina no tiene proyectos registrados: nilo autonomy:install");
   if (machine.invalid) return record("failed", "machine-invalid", machine.invalid);
+  // Un agente que perdió a quien lo llevaba no espera a que alguien lo busque (AG1, 1.8.0). Es una limpieza: si falla, el despertar sigue y se reintenta.
+  await closeLostAgents({ env }).catch((error) => console.error(`No se pudo cerrar un agente huérfano: ${error.message}`));
   try {
     return await withLock(machinePaths(env).locks, "wake", async () => {
       const states = await Promise.all(machine.projects.map((project) => projectAutonomy(project.root, { env })));

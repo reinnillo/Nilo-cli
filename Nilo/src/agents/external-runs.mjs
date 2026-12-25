@@ -6,6 +6,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { forgetScopedRead, scopedList, scopedRead, scopedText } from "#core/read-scope";
 import { archivedIds, markArchived } from "#core/archive-marks";
+import { closeLostAgents } from "#core/lost-agents";
 import { recordStage } from "#runtime/timing-ledger";
 
 /**
@@ -101,9 +102,9 @@ export async function staleRuns(root, { now = Date.now() } = {}) {
  * Persiste el corte de cada `RUNNING` sin latido reciente y los devuelve. Lo
  * llaman los comandos que actúan sobre runs (`external:list`, `external:run`,
  * `external:status`) y los efectos de `next` (`applyNextEffects`), con su
- * nombre en `detected_by`. No mata nada: un pid se reutiliza y podría ser de
- * otro proceso; el de la CLI que quedó huérfana se informa (`orphan_pid`) para
- * que lo mire quien administra la máquina. Si el run seguía vivo, su próximo
+ * nombre en `detected_by`. Cierra a su agente si quien lo llevaba ya no existe y
+ * es el mismo proceso (AG1, 1.8.0): `interrupted.agent` dice qué fue de él. Sin
+ * poder probarlo no se mata nada, y su número queda en `orphan_pid`. Si el run seguía vivo, su próximo
  * latido o su final lo vuelven a escribir.
  */
 export async function markStaleRuns(root, { detectedBy, staleAfterMs = STALE_AFTER_MS, now = Date.now() } = {}) {
@@ -111,6 +112,11 @@ export async function markStaleRuns(root, { detectedBy, staleAfterMs = STALE_AFT
   for (const run of await recordedRuns(root, {}, { includeArchived: false })) {
     const cut = withStaleCut(run, { detectedBy: detectedBy ?? null, staleAfterMs, now });
     if (cut === run) continue;
+    if (run.child_pid) {
+      const [lost] = await closeLostAgents({ run: run.run_id });
+      cut.interrupted.agent = lost?.outcome ?? "unknown";
+      if (["closed", "gone"].includes(cut.interrupted.agent)) delete cut.interrupted.orphan_pid;
+    }
     await writeExternalRun(root, cut);
     marked.push(cut);
   }

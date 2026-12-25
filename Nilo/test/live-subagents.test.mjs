@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { release, tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { allLiveSubagents, liveSubagents, liveSubagentsPath, retireSubagents, subagentRole, trackSubagent } from "#runtime/live-subagents";
@@ -99,7 +99,9 @@ test("UP1: un subagente vive si vive su sesión; con la duda sigue vivo, y el de
   await endOwner("terminada");
   await endOwner("con-clear", process.env, { programOpen: true });
   await registrados(data.root, "anterior", { "a-anterior": { transcript: null }, "a-de-antes-de-arrancar": { started_at: "2020-01-01T00:00:00.000Z" } });
-  assert.deepEqual(await estados(data.root), ["a-anterior sin señal", "a-con-clear", "a-horas", "a-sigue", "a-vivo"]);
+  // En WSL sólo se sabe cuándo arrancó WSL, y el registro puede ser de una sesión de Windows: con la duda, sin señal.
+  const wsl = /microsoft/i.test(release()) ? ["a-de-antes-de-arrancar sin señal"] : [];
+  assert.deepEqual(await estados(data.root), ["a-anterior sin señal", "a-con-clear", ...wsl, "a-horas", "a-sigue", "a-vivo"]);
 });
 
 test("UP1: al abrir una sesión y al actualizar se retiran los que terminaron, y sólo ésos", async (t) => {
@@ -113,10 +115,10 @@ test("UP1: al abrir una sesión y al actualizar se retiran los que terminaron, y
 
   // Windows no dice quién abrió un proceso: si ninguno de los programas abiertos lo estaba cuando empezó, no hay quien lo lleve.
   await registrados(data.root, "de-windows", { "a-w": { host: null, space } });
-  const abierto = (start, name = "claude.exe", command = "claude") => async () => [{ pid: 4, start, name, command }];
+  const abierto = (start, name = "claude.exe", argv = ["claude"]) => async () => [{ pid: 4, start, name, argv }];
   const retirar = (listing) => retireSubagents(data.root, { platform: "win32", listing });
   assert.equal(await retirar(abierto(Date.now() - 3_600_000)), 0);
-  assert.equal(await retirar(abierto(Date.now() - 3_600_000, "node.exe", "node C:\\npm\\@anthropic-ai\\claude-code\\cli.js")), 0);
+  assert.equal(await retirar(abierto(Date.now() - 3_600_000, "node.exe", ["node", "C:\\npm\\@anthropic-ai\\claude-code\\cli.js"])), 0);
   assert.equal(await retirar(abierto(Date.now() + 3_600_000)), 1);
   assert.deepEqual(await estados(data.root), ["a-sin-saber sin señal", "a-vivo"]);
 });

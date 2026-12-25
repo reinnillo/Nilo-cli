@@ -10,7 +10,7 @@ import { pidExists, processIdentity } from "#core/process-table";
 /**
  * Las fichas de lo que Nilo tiene en marcha en esta máquina, en
  * `NILO_HOME/processes/`: un comando, un árbol temporal (RC1, 1.8.0) y el turno de
- * una tarea pesada (RC2). Cada una dice qué Nilo la escribió, con su pid y quién
+ * una tarea pesada (RC2) y un agente con su supervisor (AG1). Cada una dice qué Nilo la escribió, con su pid y quién
  * era ese pid: la de uno que ya no vive no cuenta y la quita `sweepAbandoned`.
  */
 

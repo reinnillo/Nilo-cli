@@ -89,8 +89,8 @@ async function removeTree({ root, tree }) {
   await rm(tree, { recursive: true, force: true });
 }
 
-/** Lo que sigue vivo de la ficha de un comando cuyo Nilo murió. */
-async function abandonedFamily({ mark, child, tree }, listing) {
+/** Lo que sigue vivo de la ficha de un comando, o de un agente (`#core/lost-agents`), cuyo Nilo murió. */
+export async function abandonedFamily({ mark, child, tree }, listing) {
   if (windows) {
     const processes = await listing();
     const same = processes.find(({ pid, start }) => pid === child.pid && Math.abs(start - child.started_at) < START_MARGIN_MS);
@@ -109,7 +109,7 @@ export function sweepAbandoned() {
     let listed = null;
     const listing = () => (listed ??= windowsProcesses());
     const dead = [];
-    for (const record of await records()) if (!await ownerAlive(record, listing)) dead.push(record);
+    for (const record of await records()) if (record.kind !== "agent" && !await ownerAlive(record, listing)) dead.push(record);
     const closed = [];
     for (const record of dead.filter(({ kind }) => kind === "command")) {
       closed.push(...await closeFound(() => abandonedFamily(record, listing)));
@@ -129,7 +129,7 @@ export async function abandonedWork({ env = process.env } = {}) {
   let listed = null;
   const listing = () => (listed ??= windowsProcesses());
   const commands = []; const trees = new Set(); const live = new Set();
-  for (const record of await records(env)) {
+  for (const record of (await records(env)).filter(({ kind }) => kind !== "agent")) {
     const alive = await ownerAlive(record, listing);
     if (record.kind === "tree") (alive ? live : trees).add(record.tree);
     else if (record.kind === "command" && !alive) commands.push({ program: record.program, started_at: record.started_at, root: record.root });
