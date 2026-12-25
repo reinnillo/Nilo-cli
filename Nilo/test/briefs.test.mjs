@@ -1,3 +1,4 @@
+import { ownFilesRule, unitFolder } from "#work/runtime-areas";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -197,6 +198,7 @@ test("A2 (20.1.0): las reglas de ejecución salen de una fuente: todo brief las 
     for (const role of roles) {
       const brief = await roleBrief({ project: data.root, role, id: UNIT, budget: 1 });
       assert.deepEqual(brief.execution_rules, EXECUTION_RULES, `${role}: aunque el presupuesto recorte el resto`);
+      assert.equal(brief.own_files, ownFilesRule(UNIT), role);
     }
   };
   await startCodeRun({ project: data.root, workItemId: UNIT });
@@ -209,7 +211,7 @@ test("A2 (20.1.0): las reglas de ejecución salen de una fuente: todo brief las 
   // Un rol sin brief (explorer, hack) las lleva en el prompt de su lanzamiento.
   const explorer = await createDelegation({ project: data.root, sessionId: data.session.session_id, id: UNIT, role: "explorer", agentId: "exp-reglas",
     objective: "Explorar el modulo base sin tocarlo" });
-  assert.ok(explorer.launch_prompt.endsWith(executionRulesLine()), explorer.launch_prompt);
+  assert.ok(explorer.launch_prompt.includes(executionRulesLine()) && explorer.launch_prompt.includes(unitFolder(explorer.work_item_id)), explorer.launch_prompt);
 });
 
 test("DL1 (1.4.1): todo launch_prompt dice que el objetivo dice qué lograr y el contrato del rol manda sobre cómo", async (t) => {

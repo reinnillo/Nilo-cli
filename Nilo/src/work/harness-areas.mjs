@@ -2,6 +2,7 @@ import { isDerivedView } from "#core/paths";
 import { SCM_STORE } from "#core/snapshot";
 import { isOwnerAuthorityPath } from "#governance/owner-profile";
 import { isDeliveryPath } from "#execution/delivery-input";
+import { runtimeArea } from "#work/runtime-areas";
 import { WORK_STORE_DRAFTS, isStorePath, isWorkStorePath } from "#work/store-journal";
 
 /**
@@ -21,6 +22,9 @@ import { WORK_STORE_DRAFTS, isStorePath, isWorkStorePath } from "#work/store-jou
  * proceso lo detecta la lectura (el diario de cada almacén), no esta tabla.
  */
 const under = (...prefixes) => (path) => prefixes.some((prefix) => (prefix.endsWith("/") ? path.startsWith(prefix) || `${path}/` === prefix : path === prefix));
+
+/** De `runtime/`, sólo lo que declara su tabla (RT1, 1.8.0): lo demás es de nadie. */
+const isRuntimeArea = (path) => { const [, name] = /^\.Nilo\/runtime(?:\/([^/]+))?/.exec(path) ?? [null, null]; return path === ".Nilo/runtime" || Boolean(name && runtimeArea(name)); };
 
 const DRAFTS_HINT = `Lo que redactas para un comando (--from) va en ${WORK_STORE_DRAFTS}.`;
 const cli = (label, commands) => (path) => `${path} es ${label}: sólo cambia con ${commands}. ${DRAFTS_HINT}`;
@@ -75,11 +79,11 @@ export const HARNESS_AREAS = Object.freeze([
   { id: "installation", writer: "cli", match: under(".Nilo/manifest.json", ".Nilo/prompts/", ".Nilo/guides/", ".Nilo/roles/", ".Nilo/schema/", ".Nilo/upgrades/", ".Nilo/.gitignore"),
     reason: cli("parte de la instalación", "nilo upgrade --apply o nilo agents:integration --apply") },
   { id: "current", writer: "cli", match: under(".Nilo/CURRENT.json", ".Nilo/HANDOFF.md", ".Nilo/context.lock.json"), reason: cli("el estado actual", "nilo generate") },
-  { id: "runtime", writer: "cli", match: under(".Nilo/runtime/", ".Nilo/sessions/"), reason: cli("estado que registran los comandos y los hooks de Nilo", "el comando que lo registra") },
+  { id: "runtime", writer: "cli", match: (path) => under(".Nilo/sessions/")(path) || isRuntimeArea(path), reason: cli("estado que registran los comandos y los hooks de Nilo", "el comando que lo registra") },
 ]);
 
 const UNDECLARED = Object.freeze({ id: "undeclared", writer: "cli",
-  reason: (path) => `${path} no es un área declarada de .Nilo/: lo que escribe un agente va en ${WORK_STORE_DRAFTS}, .Nilo/runtime/evidence/, `
+  reason: (path) => `${path} no es un área declarada de .Nilo/: lo que escribe un agente va en ${WORK_STORE_DRAFTS}, .Nilo/runtime/evidence/UNIT/, `
     + ".Nilo/exploration/drafts/ o .Nilo/docs/; la memoria, con nilo memory:add; lo que queda para después, con nilo note:add; lo demás lo escribe la CLI." });
 
 /**

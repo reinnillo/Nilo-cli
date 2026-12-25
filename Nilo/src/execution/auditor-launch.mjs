@@ -36,7 +36,7 @@ export async function launchAuditor({ root, block, sessionId, env = process.env,
     // Arranca la CLI para observarla, como mucho una vez al día; fuera del candado.
     await observeDetached(root, { role: "auditor", principal: session.provider, env, ...(observe ? { observe } : {}) });
     // De una en una por bloque: la segunda entrega ve lo que ya encargó la primera y no lanza otro auditor para lo mismo.
-    return await withLock(harnessPaths(root).runtime, `auditor-launch-${block.replaceAll("/", "-")}`, async () => {
+    return await withLock(harnessPaths(root).locks, `auditor-launch-${block.replaceAll("/", "-")}`, async () => {
       const units = await freeAuditorUnits(root, block);
       if (!units.length) return null;
       const delegation = await createDelegation({ project: root, sessionId, block, role: "auditor", detached: true, env, startRun,

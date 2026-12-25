@@ -1,3 +1,4 @@
+import { ownFilesRule } from "#work/runtime-areas";
 import { resolveProject } from "#core/paths";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { readInitiativeTree, locateUnitInTree, treeBlocks } from "#work/unit-placement";
@@ -192,7 +193,7 @@ export async function roleBrief({ project = ".", role, id, budget } = {}) {
   const interfaces = built.sections.prompt ? [] : await interfaceBrief(root, item.id);
   // Las reglas de ejecución no se recortan por presupuesto: valen para todo rol (A2, 20.1.0).
   const brief = { role, role_prompt: `.Nilo/prompts/${role}.md`, unit: { id: item.id, status: item.status, goal: item.goal, kind: item.kind ?? null },
-    execution_rules: EXECUTION_RULES, ...(external ? { external } : {}), ...(interfaces.length ? { interfaces } : {}), ...built.sections };
+    execution_rules: EXECUTION_RULES, own_files: ownFilesRule(item.id), ...(external ? { external } : {}), ...(interfaces.length ? { interfaces } : {}), ...built.sections };
   const omitted = [];
   for (const section of built.drop) {
     if (size(brief) <= limit) break;

@@ -352,7 +352,7 @@ test("I1 (21.1.0): el gate permite lo que redacta un agente en .Nilo/ y deniega 
     ".Nilo/config.json": /nilo scm:use/, ".Nilo/manifest.json": /nilo upgrade/, ".Nilo/prompts/developer.md": /nilo upgrade/, ".Nilo/guides/audit.md": /nilo upgrade/,
     ".Nilo/exploration/findings/H-001.json": /explore:/, ".Nilo/exploration/runs.json": /explore:/, ".Nilo/work/work-plan.json": /work:/,
     ".Nilo/work/queue/x/units/u.json": /almacén de trabajo/, ".Nilo/work/index.json": /vista derivada/, ".Nilo/OWNER.md": /owner:set/,
-    ".Nilo/CURRENT.json": /nilo generate/, ".Nilo/runtime/nota.json": /comando que lo registra/, ".Nilo/sessions/s.json": /comando que lo registra/,
+    ".Nilo/CURRENT.json": /nilo generate/, ".Nilo/runtime/deploy.json": /comando que lo registra/, ".Nilo/runtime/nota.json": /no es un área declarada.*evidence\/UNIT/s, ".Nilo/sessions/s.json": /comando que lo registra/,
     ".Nilo/area-nueva/x.json": /no es un área declarada/, ".Nilo/raro.txt": /no es un área declarada/,
     // MEM1 (1.4.0): la memoria la escribe un agente sólo por su comando, que comprueba secretos y repetidos y la deja buscable.
     ".Nilo/memory/MEMORY.md": /nilo memory:add/, ".Nilo/memory/proyecto.md": /nilo memory:add/,

@@ -28,6 +28,7 @@ import { gitIdentityBlockers } from "#install/git-identity";
 import { EXTERNAL_ENV, assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, isCodeRole, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
 import { highestRisk } from "#work/unit-definition";
 import { executionRulesLine } from "#agents/briefs";
+import { ownFilesRule } from "#work/runtime-areas";
 import { admitDelegation } from "#agents/admission";
 import { CHAT_ENV, UNATTENDED_ENV, sessionAccount } from "#autonomy/machine";
 import { takeLease } from "#agents/relay-state";
@@ -614,7 +615,7 @@ function subagentLaunchPrompt({ role, id, block = null, plan = null, briefComman
     ? ` Contexto: ${block.units.map((unit) => `\`nilo brief --role ${role} --id ${unit}\``).join(", ")}.`
     : briefCommand ? ` Contexto: \`${briefCommand}\`.` : "";
   // Un rol con brief lee ahí las reglas de ejecución; uno sin brief las lleva aquí (A2, 20.1.0).
-  const rules = block || briefCommand ? "" : ` ${executionRulesLine()}`;
+  const rules = block || briefCommand ? "" : ` ${executionRulesLine()} ${ownFilesRule(id)}`;
   const file = delivery ? ` Entrega en \`${delivery}\`.` : "";
   return `${opening} Prompt: \`.Nilo/prompts/${role}.md\`.${claim}${file}${context} Objetivo: ${objective.trim().replace(/\.?$/, ".")} ${OBJECTIVE_PRECEDENCE} No delegues.${memory ? `\n\n${memory}\n` : ""}${rules}`;
 }

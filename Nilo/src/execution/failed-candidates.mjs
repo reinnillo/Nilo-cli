@@ -76,7 +76,7 @@ async function prune(root, now) {
  * Devuelve el registro.
  */
 export async function storeFailedCandidate(root, { block, base, captured, units, at = new Date().toISOString() }) {
-  return withLock(harnessPaths(root).runtime, "failed-candidates", async () => {
+  return withLock(harnessPaths(root).locks, "failed-candidates", async () => {
     await mkdir(join(failuresPath(root), "objects"), { recursive: true });
     for (const file of captured.files) {
       if (file.bytes !== null && !(await exists(objectPath(root, file.sha256)))) await writeFile(objectPath(root, file.sha256), file.bytes);
@@ -104,7 +104,7 @@ export async function failureReviews(root) {
 
 /** Marca `failures` como revisados; olvida los de registros que ya se borraron. */
 export async function reviewFailures(root, failures, review) {
-  return withLock(harnessPaths(root).runtime, "failed-candidates", async () => {
+  return withLock(harnessPaths(root).locks, "failed-candidates", async () => {
     const known = new Set((await auditorFailures(root)).map((entry) => entry.failure));
     const kept = Object.entries(await failureReviews(root)).filter(([failure]) => known.has(failure));
     await writeJsonAtomic(reviewsPath(root), { schema_version: "1.0.0", reviews: { ...Object.fromEntries(kept), ...Object.fromEntries(failures.map((failure) => [failure, review])) } });

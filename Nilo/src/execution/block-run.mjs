@@ -56,7 +56,7 @@ export async function launchBlockRun({ project = ".", kind, block, sessionId, ag
   const prepared = kind === "accept" ? await prepareAccept({ project: root, block, sessionId })
     : await prepareAudit({ project: root, block, agentId, claimId, delegationId, checkResults });
   const ref = prepared.state.block;
-  const { run, launched } = await withLock(harnessPaths(root).runtime, `block-run-${ref.replaceAll("/", "-")}`, async () => {
+  const { run, launched } = await withLock(harnessPaths(root).locks, `block-run-${ref.replaceAll("/", "-")}`, async () => {
     // La aceptación toma todo lo que esté listo: una basta. Cada auditor juzga lo suyo.
     const live = (await liveBlockRuns(root, { now })).find((run) => run.block === ref && run.kind === kind && (kind === "accept" || run.claim_id === claimId));
     if (live) return { run: live, launched: false };
