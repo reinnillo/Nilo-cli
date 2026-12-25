@@ -367,7 +367,7 @@ curso, no una unit:
   no la repite;
 - `cause`: en el paso que espera, en cada bloqueo, en lo que espera del lote y en
   `waits`, `{ code, unit, since, evidence }`. El código sale de un vocabulario
-  cerrado (`WAIT_CAUSES`, `#work/wait-cause`) y se pone donde se toma la decisión;
+  cerrado (`WAIT_CAUSES`, `#work/wait-cause`; `#work/owner-words` dice cada una y el paso para el propietario, `next.for_owner`) y se pone donde se toma la decisión;
   `why` sigue siendo la frase para el agente, y nadie tiene que sacarla de ella.
   `values` lleva en campos lo que Nilo ya escribió en el comando;
 - `parallel` (VF6, 1.7.0): sin nada más que lanzar en la initiative de la sesión,
@@ -532,7 +532,7 @@ esa confianza es del propietario y la salida lo dice.
 Ningún hook recibe la ventana de contexto; la statusline sí. La de Nilo guarda
 por sesión la ventana y el uso del último turno que le da Claude Code en
 `.Nilo/runtime/context/session-<id>.json`. La traducción de esa entrada y el
-render son de `src/agents/statusline.mjs`; la plantilla instalada sólo lee stdin
+render son de `src/agents/statusline.mjs` (el fin de turno le deja el paso de ahora o le calla el de una unit cerrada, `settleStatusline`); la plantilla instalada sólo lee stdin
 y lo importa del CLI. Pinta dos líneas: quién tiene el trabajo (los roles de los
 subagentes vivos, o el `actor_role` de `next`), la initiative y la ruta
 `P/B/U` de la unit, y el paso; y la barra de contexto sobre la ventana entera

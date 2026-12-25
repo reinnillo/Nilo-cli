@@ -24,7 +24,8 @@ import { currentRun, readRuns, updateRun } from "#knowledge/exploration-runs";
 export const REPORT_FILE = "EXPLORACION.md";
 
 const PROBLEM_CLASSES = new Set(["caida-o-exposicion", "duplicado"]);
-const isProblem = (finding) => PROBLEM_CLASSES.has(finding.class) || (finding.category === "seguridad" && finding.class !== "falsa-alarma");
+/** Lo que nadie comprobó no es un problema, tampoco si es de seguridad (EI3, 1.8.0): va en su sección con lo que faltó. */
+const isProblem = (finding) => PROBLEM_CLASSES.has(finding.class) || (finding.category === "seguridad" && !["falsa-alarma", "no-verificado"].includes(finding.class));
 const bySeverity = (left, right) => FINDING_SEVERITIES.indexOf(left.severity) - FINDING_SEVERITIES.indexOf(right.severity)
   || left.id.localeCompare(right.id);
 const SEVERITY = Object.freeze({ critica: "crítica", alta: "alta", media: "media", baja: "baja" });

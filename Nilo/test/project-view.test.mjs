@@ -10,7 +10,8 @@ import { listDelegations } from "#agents/delegation-store";
 import { writeExternalRun } from "#agents/external-runs";
 import { listHumanGates, readHumanGate } from "#work/human-gate";
 import { runCli } from "#cli/cli";
-import { listWorkItems } from "#work/work-items";
+import { getWorkItem, listWorkItems } from "#work/work-items";
+import { takeLease } from "#agents/relay-state";
 import { nextAction } from "#work/next";
 import { setInitiativePriority } from "#work/work-plan";
 import { appendBlockEntry } from "#work/block-record";
@@ -19,6 +20,9 @@ import { VIEW_SECTIONS, projectView } from "#view/project-view";
 import { FIXTURE_PLACEMENT, addAuthorizedWorkItem, declareHumanGateAsPlanner, withClosedSibling } from "./support/planning.mjs";
 import { UNIT, auditar, entregar, proyecto } from "./support/code-cycle.mjs";
 import { classifiedFixture } from "./support/exploration.mjs";
+import { pageView } from "./support/view-page.mjs";
+
+const now = await pageView("now.js", "NowView");
 
 /**
  * La vista del proyecto (M1, 18.1.0) es un solo modelo compuesto con los
@@ -88,6 +92,21 @@ test("un proyecto sin trabajo: la vista no tiene initiatives, ni preguntas, ni a
   assert.deepEqual(view.flow.kinds.map((entry) => entry.kind), ["exploracion", "planeacion", "diseno", "desarrollo", "verificacion", "entrega"]);
   assert.ok(view.now.next.do);
   await agreesWithCommands(root, view);
+  const page = now(view);
+  assert.match(page, /<p class="next-do">Cuéntale al agente qué quieres construir\.<\/p>/, "«Siguiente paso» le habla al propietario");
+  assert.doesNotMatch(page, /En otras sesiones/);
+});
+
+test("con el trabajo en manos de otra sesión, la página dice quién y qué, y no que esté todo hecho (EI3, 1.8.0)", async (t) => {
+  const root = await developing(t);
+  const { initiative_id: initiative } = await getWorkItem(root, UNIT);
+  await takeLease(root, "S-otra", { initiative });
+  const view = await projectView(root);
+  assert.equal(view.now.elsewhere[0].initiative, initiative);
+  const page = now(view);
+  assert.match(page, /<h1 class="hero-line">Otra sesión trabaja en /);
+  assert.match(page, /En otras sesiones[\s\S]*tarea abierta/);
+  assert.match(page, /<p class="next-do">Hay otra sesión trabajando\. No tienes que hacer nada\.<\/p>/);
 });
 
 test("las partes siguen la prioridad y muestran el contrato y el último check de las apps afectadas", async (t) => {

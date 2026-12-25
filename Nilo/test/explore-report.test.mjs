@@ -84,3 +84,12 @@ test("lo del equipo va en su sección, y no cuenta como problema, pregunta, memo
   const later = renderReport({ id: "R-002", previous: "R-001" }, { findings: [], previous: [finding] });
   assert.doesNotMatch(later, /base de datos/);
 });
+
+test("un hallazgo de seguridad que nadie comprobó sale en lo no verificado, con lo que faltó, y no como problema (EI3, 1.8.0)", () => {
+  const finding = (id, fields) => ({ id, subject: id, dimension: "seguridad", category: "seguridad", severity: "alta", title: `Hallazgo ${id}`, proof: "Visto", impact: "x", action: "y", mutates: false, evidence: [], ...fields });
+  const text = renderReport({ id: "R-001", previous: null }, { findings: [{ finding: finding("H-001", { class: "no-verificado", missing: "no se pudo entrar al servidor" }), state: "noted" },
+    { finding: finding("H-002", { class: "vigente" }), state: "noted" }], previous: null });
+  assert.match(sectionOf(text, "Lo no verificado"), /Hallazgo H-001.*Faltó: no se pudo entrar al servidor\./);
+  assert.match(sectionOf(text, "Problemas reales"), /Hallazgo H-002/);
+  assert.doesNotMatch(sectionOf(text, "Problemas reales"), /H-001/);
+});

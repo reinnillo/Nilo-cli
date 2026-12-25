@@ -142,6 +142,29 @@ export function renderStatusline(state = {}, { columns = Infinity, color = true 
   return `${first}\n${second}`;
 }
 
+/** Lo que el hook de contexto dejó de esta sesión, que es lo que pinta la barra. */
+const barPath = (root, sessionId) => { const safe = safeSessionName(sessionId); return safe ? join(harnessPaths(root).runtime, "context", `hook-${safe}.json`) : null; };
+
+/**
+ * El paso de la barra al terminar el turno (EI3, 1.8.0). El hook de contexto
+ * sólo corre al empezarlo, así que una unit cerrada en él se quedaba pintada.
+ * Con la decisión que el fin de turno ya calculó se pone ésa; si no la calculó,
+ * se calla el paso de una unit que ya no está abierta (`isOpen`). Sin foto del
+ * hook no hay barra que corregir.
+ */
+export async function settleStatusline(root, sessionId, { payload = null, isOpen }) {
+  const path = barPath(root, sessionId);
+  const seen = path ? await readJsonFile(path) : null;
+  if (!seen) return false;
+  if (!payload && (!seen.unit || await isOpen(seen.unit))) return false;
+  const active = payload?.active ?? null;
+  const next = { ...seen, unit: active?.unit_id ?? null, step: payload?.next?.for_owner ?? payload?.next?.do ?? null, placement: active?.placement ?? null,
+    initiative_size: active?.initiative_size ?? null, actor_role: active?.actor_role ?? null };
+  await writeFile(`${path}.${process.pid}.tmp`, JSON.stringify(next), "utf8");
+  await rename(`${path}.${process.pid}.tmp`, path);
+  return true;
+}
+
 async function readJsonFile(path) {
   try { return JSON.parse(await readFile(path, "utf8")); } catch { return null; }
 }
@@ -165,7 +188,7 @@ export async function paintStatusline({ root, input = {}, env = {}, now = new Da
   // Lo que queda de cupo en la cuenta (MC5, 1.7.3): lo enseñan la vista y `account:list`. No poder guardarlo no quita la barra.
   const limits = claudeRateLimits(input.rate_limits);
   if (limits) await sessionAccount("claude", env).then((account) => recordAccountLimits({ provider: "claude", account, windows: limits.windows, source: "statusline" }, { env, now })).catch(() => null);
-  const hook = safe ? await readJsonFile(join(harnessPaths(root).runtime, "context", `hook-${safe}.json`)) : null;
+  const hook = safe ? await readJsonFile(barPath(root, input.session_id)) : null;
   const registry = safe ? await liveSubagents(root, input.session_id) : { agents: [], pending_review: [] };
   // Con un registro antiguo sin revisar, la lista puede estar incompleta: se dice, no se pinta vacía (C3, 21.0.0).
   const live = [...registry.agents.filter((agent) => !agent.stale), ...registry.pending_review.map(() => ({ role: "registro por revisar" }))];

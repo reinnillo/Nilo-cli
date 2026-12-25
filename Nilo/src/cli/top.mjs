@@ -163,7 +163,7 @@ function sections(model, state, ui, width, now) {
     return `${account.principal ? paint("green", symbols.bullet) : " "} ${name}  5 h ${gauge(short, size, ui)}  semana ${gauge(window(10_080), size, ui)}  ${clip(back, Math.max(0, width - names - 2 * size - 31), symbols.clip)}`.trimEnd();
   }) });
   const step = model.next;
-  if (step) list.push({ title: "Lo siguiente", rows: [...wrap(step.do ?? step.why ?? "", width - 2).map((text) => `  ${text}`), ...(step.command ? [`  ${paint("cyan", clip(printable(step.command), width - 2, symbols.clip))}`] : [])] });
+  if (step) list.push({ title: "Lo siguiente", rows: [...wrap(step.for_owner ?? step.do ?? step.why ?? "", width - 2).map((text) => `  ${text}`), ...(step.command && (step.owner_decision || !step.for_owner) ? [`  ${paint("cyan", clip(printable(step.command), width - 2, symbols.clip))}`] : [])] });
   if (model.blockers.length) list.push({ title: "Lo que bloquea", rows: model.blockers.map((text) => `${paint("yellow", symbols.warn)} ${clip(printable(text), width - 2, symbols.clip)}`) });
   return list;
 }
@@ -322,7 +322,7 @@ export function homeBlocks(model, now = new Date()) {
   return [{ title: model.project },
     { pairs: [["avance", progress.total ? `${progress.closed} de ${progress.total} units` : "todavía sin trabajo planificado"],
       ["trabajando ahora", agents.length ? agents.slice(0, 3).map((agent) => [agent.role, agent.target, lasting(agent.since, now)].filter(Boolean).join(" ")).join(", ") + (agents.length > 3 ? ` y ${agents.length - 3} más` : "") : "nadie"],
-      ["lo siguiente", next?.do]] },
+      ["lo siguiente", next?.for_owner ?? next?.do]] },
     gate.pending ? { status: "warn", text: waiting(gate.pending), command: "nilo top" } : null,
     { title: "Para seguir" }, { pairs: [["nilo top", "todo esto en vivo, y contestar desde aquí"], ["nilo view", "lo mismo en el navegador"], ["nilo help", "lo demás que puedes hacer"]] }];
 }

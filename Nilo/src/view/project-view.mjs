@@ -304,7 +304,7 @@ export async function projectView(project = ".", { now = new Date() } = {}) {
   const external = await externalRuns(root);
   const workView = await work(root, tree, audits);
   const sections = {
-    now: { owner: (({ name, email, phone, organization, role, location, timezone, links }) => ({ name, email, phone, organization, role, location, timezone, links }))(owner.effective), next: next.next ?? null, active: next.active ?? null, in_flight: next.in_flight ?? [], blockers: next.blockers ?? [],
+    now: { owner: (({ name, email, phone, organization, role, location, timezone, links }) => ({ name, email, phone, organization, role, location, timezone, links }))(owner.effective), next: next.next ?? null, active: next.active ?? null, in_flight: next.in_flight ?? [], blockers: next.blockers ?? [], elsewhere: next.held_elsewhere ?? [],
       blocks: next.blocks ?? [], live: registry.agents, live_pending_review: registry.pending_review,
       workers: workers(delegations, registry, await listExternalRuns(root, {}, { includeArchived: false })), signals: { blockers: (next.blockers ?? []).length, human_gate: gateView.pending,
         deploy: deploy.last?.status ?? (deploy.pending.length ? "PENDING" : null) } },

@@ -12,12 +12,14 @@ const ROLE_VERB = {
 
 /** La frase grande: quién hace qué ahora mismo, o por qué no se mueve nada. */
 function headline(view) {
-  const { active, next } = view.now;
+  const { active, next, elsewhere } = view.now;
+  const busy = elsewhere.filter((entry) => entry.open_units);
   if (next?.owner_decision) return { tone: "waiting", icon: "question", text: "Nilo espera una decisión tuya" };
   if (active) {
     const verb = ROLE_VERB[active.actor_role] ?? `El ${roleLabel(active.actor_role)} trabaja en`;
     return { tone: active.status === "BLOCKED" ? "blocked" : "active", icon: meta(ROLE, active.actor_role).icon, text: `${verb} ${active.unit_id}` };
   }
+  if (busy.length) return { tone: "active", icon: meta(ROLE, "orchestrator").icon, text: `${busy[0].unattended ? "La sesión desatendida" : "Otra sesión"} trabaja en ${busy.map((entry) => entry.title).join(", ")}` };
   if (!view.work.progress.total) return { tone: "ready", icon: "map", text: "Todavía no hay trabajo planificado" };
   if (view.work.progress.closed === view.work.progress.total) return { tone: "done", icon: "check", text: "Todo el trabajo planificado está hecho" };
   return { tone: "ready", icon: "clock", text: "Nilo está esperando el siguiente paso" };
@@ -55,9 +57,21 @@ function nextStep(next) {
   if (!next) return "";
   return `<section class="card next ${next.owner_decision ? "tone-waiting owner" : ""}" data-section="now">
     <div class="card-head"><h2>Siguiente paso</h2><span class="spacer"></span>${next.owner_decision ? `<span class="chip tone-waiting" data-pulse-key="now:owner">${icon("question")}Te toca a ti</span>` : ""}</div>
-    <p class="next-do">${esc(next.do)}</p>
-    ${next.why ? `<p class="muted next-why">${esc(next.why)}</p>` : ""}
-    ${commandBox(next.command)}
+    <p class="next-do">${esc(next.for_owner ?? next.do)}</p>
+    ${next.owner_decision ? commandBox(next.command) : ""}
+    ${next.for_owner ? `<details data-key="now:step"><summary class="small muted">Lo que Nilo le dice al agente</summary>
+      <p class="small">${esc(next.do)}</p>${next.why ? `<p class="muted small next-why">${esc(next.why)}</p>` : ""}${next.owner_decision ? "" : commandBox(next.command)}</details>` : ""}
+  </section>`;
+}
+
+/** Lo que trabajan otras sesiones (EI3, 1.8.0): quién y con qué, para quien sólo mira. */
+function elsewhereCard(elsewhere) {
+  const busy = elsewhere.filter((entry) => entry.open_units);
+  if (!busy.length) return "";
+  const who = (entry) => `${entry.unattended ? "La sesión desatendida" : "Una sesión"}${entry.provider ? ` de ${entry.provider === "codex" ? "Codex" : "Claude"}` : ""}`;
+  return `<section class="card section" data-section="now"><div class="card-head"><h2>En otras sesiones</h2><span class="badge soft">${busy.length}</span></div>
+    <ul class="findings">${busy.map((entry) => `<li><b>${esc(who(entry))}</b> trabaja en «${esc(entry.title)}»: ${plural(entry.open_units, "tarea abierta", "tareas abiertas")}.
+      ${entry.working.map((unit) => `<div class="small"><a class="mono" href="#/trabajo?unit=${encodeURIComponent(unit.unit)}">${esc(unit.unit)}</a> <span class="muted">${esc(unit.goal)}</span></div>`).join("")}</li>`).join("")}</ul>
   </section>`;
 }
 
@@ -167,6 +181,7 @@ const NowView = {
     return `${hero(view)}
       ${profile}
       <div class="grid grid-2 section">${nextStep(view.now.next)}${overall(view.work)}</div>
+      ${elsewhereCard(view.now.elsewhere)}
       <div class="section">${signals(view)}</div>
       ${stepper(view.flow)}
       <div class="grid grid-2 section">${inFlight(view)}${recent(ctx.activity)}</div>`;

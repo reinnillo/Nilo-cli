@@ -16,6 +16,7 @@ import { measureUnownedChanges, readUnownedMeasure, recordUnownedMeasure, unowne
 import { SUMMARIZED_SECTIONS, refInitiative, sessionScope } from "#work/next-relevance";
 import { launchBatch } from "#work/launch";
 import { admissionCause, externalCause, waitCause, waitStep } from "#work/wait-cause";
+import { ownerStep } from "#work/owner-words";
 import { recoverClaims } from "#work/claims";
 import { expiredClaimNotice, readClaimState } from "#work/claim-liveness";
 import { readHistory } from "#work/history-store";
@@ -488,17 +489,41 @@ function unitStep(item, roles, run, claim, context = {}) {
  * Sin units abiertas, lo que sigue es escribir las del pedido con la sesión
  * (F1, 15.0.0; desde 20.0.0, también un pedido de varias units: no hay planner).
  */
-function firstUnitStep(sessions) {
+function firstUnitStep(sessions, elsewhere = 0) {
   const { identity, prerequisites } = sessionRoute(sessions);
   // W1: la unit en un fichero, validada entera de una vez.
   return { do: "Planificar el pedido: escribir sus units",
     command: `nilo work:add --from PATH ${identity}`,
     ...(prerequisites.length ? { prerequisites } : {}),
     alternatives: [`nilo work:quick ${identity} --goal TEXT --file FILE --test COMMAND`], cause: waitCause("no-work"),
-    why: "no hay units abiertas. Un pedido pequeño (hasta 3 ficheros con nombre, sin riesgo alto) se crea y se lanza con work:quick, en una orden. Las units de los demás las escribes tú con tu sesión, una por work:add: PATH es un JSON (goal, kind, "
+    why: `${elsewhere ? `las units abiertas (${elsewhere}) las trabaja otra sesión; ésta puede empezar otro pedido` : "no hay units abiertas"}. Un pedido pequeño (hasta 3 ficheros con nombre, sin riesgo alto) se crea y se lanza con work:quick, en una orden. Las units de los demás las escribes tú con tu sesión, una por work:add: PATH es un JSON (goal, kind, `
       + "placement y, con kind=code, code_unit y execution_profile; el resto se deriva), en una initiative existente o nueva "
       + "(placement.initiative, un slug; una nueva declara el frente de su pedido, placement.stream { id, title }). --dry-run valida sin escribir y work:add devuelve todos los errores juntos; Nilo asigna la "
       + "referencia de la unit (<initiative>/U-000)" };
+}
+
+/**
+ * Lo que trabajan otras sesiones vivas (AU4, 1.3.0), con qué y con cuántas units
+ * abiertas (EI3, 1.8.0): quien sólo mira lo lee para saber que hay trabajo en marcha.
+ */
+async function elsewherePayload(root, held, { items, initiativeOf, claims, sessionId }) {
+  return Promise.all(Object.entries(held).map(async ([initiative, lease]) => {
+    const open = items.filter((item) => isOpenStatus(item.status) && initiativeOf.get(item.id) === initiative);
+    const working = open.filter((item) => claimFor(claims, item.id));
+    return { initiative, holder: lease.holder,
+      ...(lease.unattended ? { unattended: lease.unattended, takeover: `nilo autonomy:takeover --session-id ${sessionId ?? "ID"}` } : {}), until: lease.expires_at,
+      title: (await readInitiativeTree(root, initiative))?.tree.title ?? initiative, provider: (await readAgentSession(root, lease.holder))?.provider ?? null,
+      open_units: open.length, working: working.map((item) => ({ unit: item.id, goal: item.goal, role: claimFor(claims, item.id).role })) };
+  }));
+}
+
+/** Lo que ve quien mira sin sesión cuando todo lo abierto es de otras: se dice quién lo lleva, no que haya que planificar. */
+function elsewhereStep(busy) {
+  const titles = busy.map((entry) => entry.title).join(", ");
+  return waitStep(waitCause("other-session", { initiatives: busy.map((entry) => entry.initiative), holders: [...new Set(busy.map((entry) => entry.holder))] }), {
+    do: `Esperar a la sesión que trabaja ${titles}`,
+    why: `todo lo abierto lo trabaja otra sesión viva (${busy.map((entry) => `${entry.initiative}: ${entry.holder}, hasta ${entry.until}`).join("; ")}). `
+      + "Para empezar otro pedido, pide next con el id de tu sesión (--session-id)" });
 }
 
 /**
@@ -1065,12 +1090,15 @@ function pruneEmpty(value) {
  * cada turno. Lo que no es de ninguna (la instalación, la identidad) va entero.
  */
 export function compactNext(payload) {
-  const { generated_at: _generated, project: _project, authority: _authority, waits: _waits, session = {}, restructure, ...state } = payload;
+  const { generated_at: _generated, project: _project, authority: _authority, waits: _waits, session = {}, restructure, next, held_elsewhere: held, ...state } = payload;
   const verdict = session.measured
     ? { measured: true, used_pct: session.used_pct, window: session.window, source: session.source, window_source: session.window_source }
     : { measured: false };
   const pending = restructure?.map(({ errors = [], ...entry }) => ({ ...entry, missing: errors.length }));
-  return pruneEmpty({ ...state, ...ownInitiative(payload), ...(pending ? { restructure: pending } : {}), session: verdict });
+  // La frase para el propietario y el detalle de lo ajeno son de quien mira: el agente ya tiene `do` y la initiative (EI3, 1.8.0).
+  const step = next ? (({ for_owner: _owner, ...rest }) => rest)(next) : next;
+  const others = held?.map(({ initiative, holder, unattended, takeover, until }) => ({ initiative, holder, unattended, takeover, until }));
+  return pruneEmpty({ ...state, next: step, ...(others ? { held_elsewhere: others } : {}), ...ownInitiative(payload), ...(pending ? { restructure: pending } : {}), session: verdict });
 }
 
 
@@ -1345,7 +1373,8 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   checkpoint("contexto");
   const drift = await storeDrift(root, { initiatives: await liveInitiativeIds(root) });
   if (drift.length) {
-    return { ...header, active: null, next: outOfBandStep(drift), blockers: [], work_store: { out_of_band: drift },
+    const step = outOfBandStep(drift);
+    return { ...header, active: null, next: { ...step, for_owner: ownerStep(step) }, blockers: [], work_store: { out_of_band: drift },
       session: contextVerdict(context), ...await write() };
   }
   checkpoint("integridad");
@@ -1567,6 +1596,9 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     if (cause) waits.push({ unit: item.id, cause });
   }
 
+  const elsewhere = await elsewherePayload(root, heldElsewhere, { items, initiativeOf, claims, sessionId });
+  const busy = open.length ? [] : elsewhere.filter((entry) => entry.open_units);
+
   checkpoint("elección");
   let active = null;
   let step = null;
@@ -1609,6 +1641,8 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   } else if (outsideWrites.size) {
     const [unit, problem] = outsideWrites.entries().next().value;
     step = outsideWriteStep(agents.sessions, unit, problem);
+  } else if (busy.length && !sessionId) {
+    step = elsewhereStep(busy);
   } else if (restructure.length) {
     // Antes de planificar más: el árbol legado no admite units nuevas.
     step = restructureStep(agents.sessions, restructure[0]);
@@ -1620,12 +1654,12 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
       alternatives: [...new Set([...paused.values()].map((stream) => `nilo stream:resume --stream ${stream.id}`))],
       why: `todo lo abierto está en frentes en pausa (${[...new Set([...paused.values()].map((stream) => stream.title))].join(", ")}): retomarlos es del propietario` };
   } else {
-    step = firstUnitStep(agents.sessions);
+    step = firstUnitStep(agents.sessions, busy.reduce((sum, entry) => sum + entry.open_units, 0));
     if (!exploration.open && !exploration.report.exists && exploration.offer.answer?.choice !== "declined") {
       step = { ...step, alternatives: [...(step.alternatives ?? []), `nilo explore ${sessionRoute(agents.sessions).identity}`] };
     }
   }
-  const idle = !chosen && !auditing && !blockedDependencies.size && !waitingParts.size && !outsideWrites.size && !restructure.length && !(paused.size && !open.length);
+  const idle = !chosen && !auditing && !blockedDependencies.size && !waitingParts.size && !outsideWrites.size && !restructure.length && !(paused.size && !open.length) && !(busy.length && !sessionId);
 
   // Lo aprobado y commiteado se despliega antes de seguir (F3, 15.0.0): es un paso
   // del orchestrator, corto, y lo que espera la autorización o falló es un bloqueo.
@@ -1675,7 +1709,8 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     { finished: !open.length && await workFinished(root, items), largePlans: await largePlans(root, planGate, open, initiativeOf) }) : null;
   if (offerReason) effects.explorationOffer = offerReason;
   return { ...header,
-    active, next: guided.step, blockers: guided.blockers,
+    // La frase para el propietario se pone aquí, donde se decide el paso (EI3, 1.8.0): quien la enseña no la deduce.
+    active, next: guided.step ? { ...guided.step, for_owner: ownerStep(guided.step, active) } : guided.step, blockers: guided.blockers,
     ...(notesImport ? { notes_import: notesImport } : {}),
     ...(offerReason ? { exploration_offer: explorationOfferPayload(offerReason, orchestrator.session_id) } : {}),
     ...(streamNotice ? { stream_grouping: { message: "Propón cómo agrupar las initiatives anteriores por pedido y pide confirmación al propietario antes de usar stream:assign.", command: "nilo stream:list" } } : {}),
@@ -1698,8 +1733,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     ...(orchestrator && !orchestrator.unattended ? await unattendedFinishedPayload(root, effects) : {}),
     ...(orchestrator && !orchestrator.unattended ? await inspectionPendingPayload(root) : {}),
     ...(paused.size ? { paused_streams: await pausedPayload(root, paused, claims, initiativeOf) } : {}),
-    ...(Object.keys(heldElsewhere).length ? { held_elsewhere: Object.entries(heldElsewhere).map(([initiative, lease]) => ({ initiative, holder: lease.holder,
-      ...(lease.unattended ? { unattended: lease.unattended, takeover: `nilo autonomy:takeover --session-id ${sessionId ?? "ID"}` } : {}), until: lease.expires_at })) } : {}),
+    ...(elsewhere.length ? { held_elsewhere: elsewhere } : {}),
     // La autonomía se propone una vez a la sesión del propietario (P1, 22.7.0): ni a una desatendida ni a un subagente; leerla no la consume.
     ...(orchestrator && !orchestrator.unattended && !agentId ? await autonomyOfferPayload(root, open.length, orchestrator.provider ?? null) : {}),
     // La arquitectura de cada app se le pregunta al propietario (A2, 22.8.0): sin contrato la app trabaja como hoy, y nada se retiene.

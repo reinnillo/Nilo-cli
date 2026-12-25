@@ -15,6 +15,8 @@ import { unattendedAuthority } from "#autonomy/activation";
 import { inspectionNotice } from "#knowledge/inspection-triage";
 import { recallForPrompt } from "#agents/memory-delivery";
 import { worksTheQueue } from "#agents/session-purpose";
+import { settleStatusline } from "#agents/statusline";
+import { isOpenStatus } from "#work/unit-states";
 
 /**
  * Autonomía de la sesión (A2 y A3, 6.0.0): seguir sin el propietario y el parte
@@ -101,9 +103,20 @@ async function continueSession(root, input, payload) {
 
 /**
  * Qué hacer al terminar un turno. Devuelve la respuesta del hook: `{}` deja
- * parar.
+ * parar. La barra queda con el paso de ahora, no con el del principio del turno (EI3, 1.8.0).
  */
-export async function evaluateTurnEnd({ root, input, env = process.env }) {
+export async function evaluateTurnEnd(options) {
+  const { root, input } = options;
+  let payload = null;
+  const answer = await decideTurnEnd({ ...options, decided: (value) => { payload = value; } });
+  if (input.session_id) {
+    await settleStatusline(root, input.session_id, { payload,
+      isOpen: async (unit) => (await listWorkItems(root)).some((item) => item.id === unit && isOpenStatus(item.status)) });
+  }
+  return answer;
+}
+
+async function decideTurnEnd({ root, input, env = process.env, decided }) {
   if (!input.session_id || pendingWork(input)) return {};
   const unattended = env[UNATTENDED_ENV] || null;
   // Sólo una sesión de trabajo sigue y toma leases (SES1, 1.4.0): una consulta o una sin propósito terminan su turno.
@@ -118,6 +131,7 @@ export async function evaluateTurnEnd({ root, input, env = process.env }) {
   // `next` deja fuera las initiatives que trabaja otra sesión viva (AU4, 1.3.0); la que elige, esta sesión la toma o la renueva.
   // El propietario escribiendo en su chat ya no detiene a la desatendida: sólo `autonomy:off` o el relevo.
   const payload = await nextAction({ project: root, sessionId: input.session_id, transcriptPath: input.transcript_path, unowned, ...(authority ? { scope: authority.scope } : {}) });
+  decided(payload);
   if (!executableStep(payload).ok) return {};
   const initiative = payload.active?.initiative_id ?? null;
   if (initiative && !(await takeLease(root, input.session_id, { initiative, unattended })).held) return {};

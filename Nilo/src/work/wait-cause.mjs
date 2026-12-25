@@ -20,6 +20,7 @@ export const WAIT_CAUSES = Object.freeze({
   "outside-writes": "escribe fuera de la instalación",
   "unit-blocked": "quien la trabajaba la devolvió y falta una decisión",
   "agent-working": "la tiene un subagente, que es quien da el siguiente paso",
+  "other-session": "la trabaja otra sesión viva",
   "external-running": "corre en un proceso externo que sigue vivo",
   "external-input": "necesita algo de otro proveedor",
   "provider-paused": "el proveedor o la cuenta que la haría está en pausa",

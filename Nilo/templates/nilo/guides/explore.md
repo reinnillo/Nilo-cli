@@ -165,7 +165,7 @@ ambiguo, usa su id. Ni el entorno ni un extracto se guardan: sólo el resumen y 
 | `caida-o-exposicion` | la ruta en `proxy` y la sonda de su puerto (`ports`, o `http` para ver quién responde) |
 | `falsa-alarma` | la sonda que lo desmiente |
 | `vigente`, `mejora` | una evidencia, sonda o `ruta:línea` |
-| `no-verificado` | `missing`: qué prueba faltó |
+| `no-verificado` | `missing`: qué prueba faltó; en el informe va en «Lo no verificado», nunca como problema |
 
 Una sonda `unavailable` no prueba nada. Si los logs no cubren 7 días, «muerto» y «duplicado» son no verificados.
 Lo que se borra exige una sonda `usage` de la ruta o del volumen.

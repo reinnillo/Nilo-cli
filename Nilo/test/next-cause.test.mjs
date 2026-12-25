@@ -11,6 +11,8 @@ import { addQuestions } from "#work/human-gate";
 import { updateWorkItem } from "#work/work-items";
 import { compactNext, nextDetail } from "#work/next";
 import { WAIT_CAUSES, admissionCause, waitCause } from "#work/wait-cause";
+import { OWNER_WORDS, ownerStep } from "#work/owner-words";
+import { takeLease } from "#agents/relay-state";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { initRepository } from "./support/git-repo.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -110,4 +112,36 @@ test("el vocabulario es cerrado: un código desconocido no se puede escribir y n
   const sources = (await Promise.all((await readdir(work)).filter((name) => name.endsWith(".mjs")).map((name) => readFile(new URL(name, work), "utf8")))).join("\n");
   const unused = Object.keys(WAIT_CAUSES).filter((code) => !new RegExp(`[cC]ause\\((?:[^;]*? \\? waitCause\\()?"${code}"`).test(sources));
   assert.deepEqual(unused, []);
+});
+
+/** EI3 (1.8.0): la página copiaba el texto del agente, y quien mira sin sesión leía «planificar» con todo en manos de otra. */
+test("cada causa tiene su frase para el propietario, sin órdenes ni jerga, y la salida del agente no la lleva", async (t) => {
+  assert.deepEqual(Object.keys(OWNER_WORDS).sort(), Object.keys(WAIT_CAUSES).sort());
+  for (const [code, words] of Object.entries(OWNER_WORDS)) assert.doesNotMatch(words, /\bnilo [a-z]|`|--|\bunit\b|claim|initiative|lease/, code);
+  const root = await proyecto(t);
+  const empty = await nextAction({ project: root });
+  assert.equal(empty.next.for_owner, "Cuéntale al agente qué quieres construir.");
+  assert.equal(compactNext(empty).next.for_owner, undefined);
+  await units(root, [{}]);
+  assert.match((await nextAction({ project: root })).next.for_owner, /«Objetivo verificable número 0»\. No tienes que hacer nada\./);
+  assert.match(ownerStep({ do: "x", maintenance: "memory" }), /lo que recuerda del proyecto/);
+  assert.match(ownerStep({ do: "x", owner_decision: true }), /decides tú/);
+});
+
+test("quien mira sin sesión ve quién trabaja lo abierto, y la sesión que llega puede empezar otro pedido", async (t) => {
+  const root = await proyecto(t);
+  const [first] = await units(root, [{}, { file: "docs/otro.md" }]);
+  await claimWorkItem({ project: root, id: first, owner: "alguien", role: "orchestrator" });
+  await takeLease(root, "S-otra", { initiative: INITIATIVE });
+  const seen = await nextAction({ project: root });
+  assert.equal(seen.next.cause.code, "other-session");
+  assert.deepEqual(seen.next.cause.evidence, { initiatives: [INITIATIVE], holders: ["S-otra"] });
+  assert.equal(seen.next.command, undefined, "no es trabajo de quien mira");
+  assert.equal(seen.next.for_owner, "Hay otra sesión trabajando. No tienes que hacer nada.");
+  const [held] = seen.held_elsewhere;
+  assert.deepEqual([held.initiative, held.open_units, held.working.map((entry) => entry.unit)], [INITIATIVE, 2, [first]]);
+  assert.deepEqual(Object.keys(compactNext(seen).held_elsewhere[0]).sort(), ["holder", "initiative", "until"]);
+  const other = await nextAction({ project: root, sessionId: "S-nueva" });
+  assert.match(other.next.why, /^las units abiertas \(2\) las trabaja otra sesión; ésta puede empezar otro pedido\./);
+  assert.match((await nextAction({ project: root, sessionId: "S-otra" })).next.command, new RegExp(first), "la suya sigue con lo suyo");
 });

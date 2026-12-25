@@ -10,6 +10,8 @@ import { syncAgentIntegration } from "#agents/hooks";
 import { sessionContextPath } from "#agents/session-context";
 import { absenceReport, executableStep, autonomyHook } from "#agents/relay";
 import { updateWorkItem } from "#work/work-items";
+import { paintStatusline } from "#agents/statusline";
+import { safeSessionName } from "#core/session-key";
 import { claimWorkItem } from "#work/claims";
 import { addQuestions } from "#work/human-gate";
 import { configureAutonomy, readPresence, recordPresence, relayPaths } from "#agents/relay-state";
@@ -227,4 +229,29 @@ test("la sesión que termina suelta sus initiatives: sólo el titular, por su se
   assert.deepEqual(await liveLeases(data.root), {});
   assert.deepEqual(await releaseLease(data.root, { holder: OWNER }), []);
   assert.equal((await takeLease(data.root, "otra-sesion", { initiative: "vieja" })).held, true);
+});
+
+/** EI3 (1.8.0): el hook de contexto sólo corre al empezar el turno, y la barra seguía con el paso de una unit ya cerrada. */
+test("al terminar el turno la barra deja de nombrar una unit cerrada, también si no se calculó el paso, y conserva lo demás", async (t) => {
+  const data = await fixture("barra"); t.after(data.cleanup);
+  const path = join(data.root, ".Nilo", "runtime", "context", `hook-${safeSessionName(OWNER)}.json`);
+  const seen = { hash: "h", view: { next: "x" }, unit: "UNIT-RELEVO", step: "Reclamar la unit con el rol que va a trabajarla", placement: { initiative: "fixture", phase: "P-000", block: "B-000", unit: "U-000" }, actor_role: "developer" };
+  const paint = async () => (await paintStatusline({ root: data.root, input: { session_id: OWNER }, env: { NO_COLOR: "1" } })).split("\n")[0];
+  await stop(data.root, OWNER);
+  await assert.rejects(readFile(path, "utf8"), { code: "ENOENT" }, "sin foto del hook no se inventa una");
+  await mkdir(join(path, ".."), { recursive: true });
+  await writeFile(path, JSON.stringify(seen), "utf8");
+  await stop(data.root, OWNER, {}, { background_tasks: [{ id: "agente-1" }] });
+  assert.match(await paint(), /U-000 · Reclamar la unit/, "abierta y sin paso nuevo, se queda");
+  await stop(data.root, OWNER);
+  assert.match(await paint(), /Lo siguiente es seguir con «Unit para probar el relevo autonomo»/, "el paso que calculó el fin de turno");
+  await updateWorkItem(data.root, "UNIT-RELEVO", { status: "DONE" });
+  await writeFile(path, JSON.stringify(seen), "utf8");
+  await stop(data.root, OWNER, {}, { background_tasks: [{ id: "agente-1" }] });
+  assert.equal(await paint(), "Nilo {orchestrator}");
+  await writeFile(path, JSON.stringify(seen), "utf8");
+  await stop(data.root, OWNER);
+  assert.match(await paint(), /^Nilo \{orchestrator\} · (?!.*U-000).*agente/, "el paso de ahora, dicho para el propietario");
+  const left = JSON.parse(await readFile(path, "utf8"));
+  assert.deepEqual([left.hash, left.view], [seen.hash, seen.view], "lo que el hook usa para callar lo que no cambió sigue igual");
 });
