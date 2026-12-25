@@ -9,6 +9,7 @@ import { isDerivedView } from "#core/paths";
 import { PRODUCT_NAME, installedProduct } from "#core/version";
 import { DEFAULT_MODEL_PROFILE, ownershipDocument, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
 import { renderRolesDocument } from "#agents/roles-document";
+import { rememberProject } from "#autonomy/installed-projects";
 import { runProbe } from "#knowledge/probes";
 import { projectProfileTemplate } from "#governance/owner-profile";
 import { syncAgentIntegration } from "#agents/hooks";
@@ -419,6 +420,7 @@ export async function applyInstallPlan(plan, { dryRun = false, baseline = true }
   if (!dryRun) {
     const inventory = await runProbe({ project: plan.root, type: "inventory" });
     result.inventory = { probe: inventory.id, repositories: inventory.summary.repositories.length, leftovers: inventory.summary.leftovers.length };
+    await rememberProject(plan.root);
   }
   return result;
 }

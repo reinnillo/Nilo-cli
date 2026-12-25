@@ -8,6 +8,8 @@ import { containingProject, harnessPaths } from "#core/paths";
 import { compareReleases, releaseOfProduct } from "#core/release-order";
 import { resolveExecutable, systemRun } from "#core/system";
 import { PRODUCT_NAME, RELEASE_LINE, VERSION } from "#core/version";
+import { installedProjects } from "#autonomy/installed-projects";
+import { sameRoot } from "#autonomy/machine";
 import { hubProjects } from "#hub/hub";
 import { newerThanInstalled, readUpdateRecord, updateCheckDue, writeUpdateRecord } from "#runtime/update-record";
 
@@ -82,12 +84,14 @@ async function notesSince(packageRoot, previous) {
   return start < 0 ? null : text.slice(start, end > start ? end : undefined).trim();
 }
 
-/** Los proyectos de esta máquina (el actual y los del hub) que siguen en una versión anterior a `version`, y los que ya van por una posterior. */
+/** Los proyectos de esta máquina (el actual, los apuntados y los del hub) que siguen en una versión anterior a `version`, y los que ya van por una posterior. */
 export async function projectsAround(version, { project = null, env = process.env } = {}) {
   const current = project ? await containingProject(project).catch(() => null) : null;
-  const roots = [...(current ? [current] : []), ...await hubProjects(env).catch(() => [])];
+  const roots = await installedProjects({ others: [...(current ? [current] : []), ...await hubProjects(env).catch(() => [])], env });
+  // El de la carpeta donde se lanza, primero.
+  if (current) roots.sort((left, right) => Number(sameRoot(right, current)) - Number(sameRoot(left, current)));
   const behind = [], ahead = [];
-  for (const root of roots.filter((root, index) => roots.indexOf(root) === index)) {
+  for (const root of roots) {
     const manifest = await readJson(harnessPaths(root).manifest).catch(() => null);
     if (!manifest) continue;
     const installed = releaseOfProduct(manifest.product);

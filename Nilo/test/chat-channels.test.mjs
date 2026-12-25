@@ -15,7 +15,8 @@ import { readChannelState, readConnection, saveChannelState, saveConnection } fr
 import { appendMessage, conversationDirectory, listConversations, readConversation, updateConversation } from "#chat/conversation";
 import { splitMessage } from "#chat/outbox";
 import { createCode, ownerFrom, waitForOwner } from "#chat/pairing";
-import { configureChatProject, openChatProjects } from "#chat/projects";
+import { configureChatProject, openAllProjects, openChatProjects, projectName } from "#chat/projects";
+import { installedProjects, rememberProject } from "#autonomy/installed-projects";
 import { OWNER, bareChannel, fullChannel, pushChannel } from "./support/fake-channels.mjs";
 import { nextcloudChannel } from "./support/fake-nextcloud.mjs";
 import { telegramChannel } from "./support/fake-telegram.mjs";
@@ -300,6 +301,46 @@ test("TQ2: /seguir enseña las sesiones de la terminal de los proyectos abiertos
   await s.turn();
   const copied = await s.only();
   assert.deepEqual([copied.provider_session, copied.adopted], ["sesion-viva", "copy"]);
+});
+
+test("CP1: los proyectos del equipo se abren al chat de una vez, menos los que quite", async (t) => {
+  const s = await scene(t, fullChannel, { projects: ["tienda", "web", "blog", "borrado"] });
+  const [tienda, web, blog, borrado] = s.roots;
+  for (const root of [web, blog, borrado]) await configureChatProject({ project: root, open: false, env: s.env });
+  for (const root of [...s.roots, web]) await rememberProject(root, s.env);
+  await rm(borrado, { recursive: true });
+  const worktree = join(s.directory, "copia");
+  await mkdir(join(worktree, ".Nilo"), { recursive: true });
+  await writeJsonAtomic(join(worktree, ".Nilo", "config.json"), {});
+  await writeFile(join(worktree, ".git"), `gitdir: ${join(web, ".git", "worktrees", "copia")}\n`);
+  await rememberProject(worktree, s.env);
+  assert.deepEqual(await installedProjects({ env: s.env }), [blog, tienda, web].sort());
+
+  // Sin nadie delante, sólo enseña cuáles serían.
+  const shown = await openAllProjects({ project: s.directory, env: s.env });
+  assert.deepEqual([shown.opened, shown.would_open, await openChatProjects(s.env)], [[], [blog, web], [tienda]]);
+  const said = [];
+  const answers = ["9", "1"];
+  const ui = { say: (blocks) => said.push(...blocks), ask: async () => answers.shift() };
+  const opened = await openAllProjects({ project: s.directory, ui, env: s.env });
+  assert.deepEqual([opened.opened, opened.projects], [[web], [tienda, web]]);
+  assert.ok(said.includes(`  1. ${blog}`) && said.includes("Son números del 1 al 2."));
+  assert.deepEqual((await openAllProjects({ project: s.directory, yes: true, env: s.env })).opened, [blog]);
+  assert.deepEqual((await openAllProjects({ project: s.directory, yes: true, env: s.env })).opened, []);
+});
+
+test("CP1: dos proyectos que se llaman igual se distinguen en el chat", async (t) => {
+  const s = await scene(t, fullChannel, { projects: ["cliente/web", "propia/web", "blog"] });
+  assert.deepEqual(s.roots.map((root) => projectName(root, s.roots)), ["cliente/web", "propia/web", "blog"]);
+  s.phone.write("/proyecto");
+  await s.turn();
+  assert.deepEqual(s.phone.questions().at(-1).options.map((option) => option.label).sort(), ["blog", "cliente/web", "propia/web"]);
+  s.phone.write("/proyecto web");
+  await s.turn();
+  assert.ok(s.phone.texts().some((text) => text.includes("cliente/web, propia/web")));
+  s.phone.write("/proyecto propia/web");
+  await s.turn();
+  assert.equal((await s.only()).project, s.roots[1]);
 });
 
 test("lo escrito con el equipo apagado se pregunta antes de hacerlo, y un permiso de entonces se confirma", async (t) => {

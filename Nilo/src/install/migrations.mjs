@@ -33,6 +33,7 @@ import { providerAccountMigration } from "#install/release-21-6-migration";
 import { release22Migration } from "#install/release-22-migration";
 import { usageLedgerMigration } from "#install/release-22-1-migration";
 import { machineIdentity } from "#autonomy/identity";
+import { rememberProject } from "#autonomy/installed-projects";
 import { retiredWatchFiles } from "#install/release-12-migration";
 import { isRetiredPath } from "#install/retired-paths";
 import { scmMigration } from "#install/release-12-1-migration";
@@ -775,7 +776,7 @@ async function applyPreparedUpgrade(plan, { publicPlan, integration, env }) {
     const history = await migrateHistoryEvents(plan.project); const archive = await archiveDoneWork({ project: plan.project });
     const synced = integrationSummary(await syncAgentIntegration({ project: plan.project, apply: true }));
     const memory = await rebuildMemoryViews(plan.project);
-    return { ...publicPlan, applied: true, idempotent: true, memory, backup: null, history_events: history, archive, agent_integration: synced, machine: await registeredMachine(env) };
+    return { ...publicPlan, applied: true, idempotent: true, memory, backup: null, history_events: history, archive, agent_integration: synced, machine: await registeredMachine(plan.project, env) };
   }
   await assertQueueSnapshot(plan);
   const { backupRoot } = await createBackup(plan);
@@ -821,14 +822,16 @@ async function applyPreparedUpgrade(plan, { publicPlan, integration, env }) {
   // La memoria no tiene tope desde 1.4.0 (MEM2): su vista, su catálogo y su índice se rehacen con la forma nueva.
   const memory = await rebuildMemoryViews(plan.project);
   return { ...publicPlan, applied: true, idempotent: false, memory, backup: backupRoot, receipt, agent_integration: synced,
-    machine: await registeredMachine(env) };
+    machine: await registeredMachine(plan.project, env) };
 }
 
 /**
  * La máquina queda registrada al subir (U1, 22.0.0): su identidad estable vive
  * en `NILO_HOME`, fuera del proyecto y de su backup, y se crea una sola vez.
+ * El proyecto se apunta entre los de este equipo (CP1, 1.8.0).
  */
-async function registeredMachine(env) {
+async function registeredMachine(project, env) {
+  await rememberProject(project, env);
   const { machine_id: id, name } = await machineIdentity(env);
   return { machine_id: id, name };
 }

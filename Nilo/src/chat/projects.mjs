@@ -1,7 +1,8 @@
-import { join } from "node:path";
+import { basename, join, sep } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
-import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { containingProject, exists, harnessPaths, resolveProject } from "#core/paths";
+import { installedProjects } from "#autonomy/installed-projects";
 import { chatPaths } from "#chat/conversation";
 import { shownPath } from "#chat/wall";
 
@@ -36,6 +37,42 @@ export async function openChatProjects(env = process.env) {
   const open = Object.entries(await readAll(env)).filter(([, project]) => project.open === true).map(([root]) => root);
   const present = await Promise.all(open.map((root) => exists(harnessPaths(root).config)));
   return open.filter((_, index) => present[index]).sort();
+}
+
+/** Cómo se nombra un proyecto en el chat: por su carpeta, y con las de encima si otro de `all` se llama igual (CP1, 1.8.0). */
+export function projectName(root, all = []) {
+  const parts = root.split(sep).filter(Boolean);
+  const tail = (path, size) => path.split(sep).filter(Boolean).slice(-size).join("/").toLowerCase();
+  let size = 1;
+  while (size < parts.length && all.some((other) => other !== root && tail(other, size) === tail(root, size))) size += 1;
+  return size === 1 ? basename(root) : parts.slice(-size).join("/");
+}
+
+/**
+ * `nilo chat:project --allow --all` (CP1, 1.8.0): abre los de este equipo, menos los que
+ * él quite. Sin una persona delante sólo enseña cuáles serían, salvo con `yes`.
+ * Los que se instalen después no se abren solos.
+ */
+export async function openAllProjects({ project = ".", ui = null, yes = false, env = process.env } = {}) {
+  const here = await containingProject(project).catch(() => null);
+  const open = await openChatProjects(env);
+  const found = (await installedProjects({ others: [...open, ...(here ? [here] : [])], env })).sort();
+  const missing = found.filter((root) => !open.includes(root));
+  const missed = "Si falta alguno, abre una sesión en él o ponlo al día con nilo upgrade, y repite";
+  if (!missing.length) return { all: true, projects: open, opened: [], would_open: [], note: missed };
+  let chosen = missing;
+  if (ui && !yes) {
+    ui.say([...(open.length ? [{ title: "Ya están abiertos al chat" }, { list: open }] : []), { title: "Proyectos que puedo abrir al chat" }, ...missing.map((root, index) => `  ${index + 1}. ${root}`), { text: `${missed}.`, color: "dim" }]);
+    for (;;) {
+      const answer = (await ui.ask("¿Cuáles no? Escribe sus números separados por comas, o Intro para abrirlos todos: ")).trim();
+      const numbers = answer.split(/[\s,]+/).filter(Boolean).map(Number);
+      if (numbers.some((number) => !missing[number - 1])) { ui.say([`Son números del 1 al ${missing.length}.`]); continue; }
+      chosen = missing.filter((_, index) => !numbers.includes(index + 1));
+      break;
+    }
+  } else if (!yes) return { all: true, projects: open, opened: [], would_open: missing, next: "nilo chat:project --allow --all --yes", note: missed };
+  for (const root of chosen) await updateChatProject(root, (current) => { current.open = true; }, env);
+  return { all: true, projects: await openChatProjects(env), opened: chosen, would_open: [], note: missed };
 }
 
 /** `nilo chat:project [--allow|--deny] [--secrets|--no-secrets] [--show RUTA] [--hide RUTA]`: si se alcanza desde el chat y lo que el agente ve, además del proyecto, cuando trabaja desde ahí. */

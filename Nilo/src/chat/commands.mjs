@@ -10,7 +10,7 @@ import { livePlan, liveNow } from "#view/project-view";
 import { cleanError } from "#chat/connection";
 import { conversationDirectory, readConversation } from "#chat/conversation";
 import { fromOwner } from "#chat/pairing";
-import { openChatProjects } from "#chat/projects";
+import { openChatProjects, projectName } from "#chat/projects";
 import { terminalSessions } from "#chat/pick-up";
 import { CHAT_LINES, CHAT_PROVIDERS } from "#chat/provider-lines";
 import { accountLabel, answerApproval, changeAccount, openConversation, sendMessage, stopTurn, turnAlive } from "#chat/turn";
@@ -25,7 +25,7 @@ import { accountLabel, answerApproval, changeAccount, openConversation, sendMess
  */
 
 /** Quién contesta aquí, desde dónde y en qué puede trabajar: quien lo lee en el celular no tiene otra forma de saberlo. */
-export const introduction = (projects) => `Soy Nilo, en tu equipo **${hostname()}**. ${projects.length ? `Trabajo en ${projects.map((path) => `**${basename(path)}**`).join(", ")}.` : "Todavía no hay ningún proyecto abierto al chat: en ese equipo, en la carpeta del proyecto, nilo chat:project --allow"}`;
+export const introduction = (projects) => `Soy Nilo, en tu equipo **${hostname()}**. ${projects.length ? `Trabajo en ${projects.map((path) => `**${projectName(path, projects)}**`).join(", ")}.` : "Todavía no hay ningún proyecto abierto al chat: en ese equipo, en la carpeta del proyecto, nilo chat:project --allow"}`;
 
 /** La IA que contesta, y la cuenta si no es la de siempre. */
 const whoAnswers = (key) => {
@@ -246,7 +246,7 @@ export class Desk {
   }
 
   chooseProject(thread, projects, event = null) {
-    this.outbox.ask(thread, { id: `project-${this.now().toString(36)}-${this.state.next_number}`, kind: "project", text: "¿En qué proyecto?", options: projects.map((path) => ({ label: basename(path) })), projects, event });
+    this.outbox.ask(thread, { id: `project-${this.now().toString(36)}-${this.state.next_number}`, kind: "project", text: "¿En qué proyecto?", options: projects.map((path) => ({ label: projectName(path, projects) })), projects, event });
   }
 
   async order({ name, rest }, event) {
@@ -270,10 +270,10 @@ export class Desk {
         if (name === "/nueva" || projects.length < 2) return this.start(thread);
         return this.chooseProject(thread, projects);
       }
-      const named = projects.filter((path) => fold(basename(path)) === fold(rest));
+      const named = projects.filter((path) => [basename(path), projectName(path, projects)].some((name) => fold(name) === fold(rest)));
       const found = named.length ? named : projects.filter((path) => fold(basename(path)).startsWith(fold(rest)));
       if (found.length === 1) return this.start(thread, { project: found[0] });
-      return this.outbox.say(thread, found.length ? `Hay varios que empiezan así: ${found.map((path) => basename(path)).join(", ")}.` : `No hay ningún proyecto «${rest}» abierto al chat${projects.length ? `; están ${projects.map((path) => basename(path)).join(", ")}` : ""}.`);
+      return this.outbox.say(thread, found.length ? `Hay varios que empiezan así: ${found.map((path) => projectName(path, projects)).join(", ")}.` : `No hay ningún proyecto «${rest}» abierto al chat${projects.length ? `; están ${projects.map((path) => projectName(path, projects)).join(", ")}` : ""}.`);
     }
     if (name === "/cuenta") {
       const { accounts } = await listAccounts({ env: this.env });
@@ -305,8 +305,9 @@ export class Desk {
   /** `/estado`: lo que ya se sabe, sin gastar cupo. */
   async status() {
     const lines = [];
-    for (const project of await openChatProjects(this.env)) {
-      lines.push(`**${basename(project)}**`);
+    const projects = await openChatProjects(this.env);
+    for (const project of projects) {
+      lines.push(`**${projectName(project, projects)}**`);
       try {
         const [now, plan] = await Promise.all([liveNow(project), livePlan(project)]);
         const chats = [];

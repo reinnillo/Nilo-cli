@@ -588,9 +588,14 @@ export async function runCli(args) {
     return;
   }
   if (command === "chat:project") {
-    const { configureChatProject } = await import("#chat/projects");
+    const { configureChatProject, openAllProjects } = await import("#chat/projects");
     if (options.allow && options.deny) throw new Error("CHAT-PROJECT: elige --allow o --deny");
     if (options.secrets && options.noSecrets) throw new Error("CHAT-PROJECT: elige --secrets o --no-secrets");
+    if (options.all) {
+      if (!options.allow || options.secrets || options.noSecrets || options.show || options.hide) throw new Error("CHAT-PROJECT: --all abre todos los de este equipo y sólo va con --allow; lo demás se decide en cada uno");
+      printJson(await openAllProjects({ project: options.project, ui: dialog(), yes: options.yes === true }));
+      return;
+    }
     printJson(await configureChatProject({ project: options.project, open: options.allow ? true : options.deny ? false : null, secrets: options.secrets ? true : options.noSecrets ? false : null, show: options.show ?? null, hide: options.hide ?? null }));
     return;
   }

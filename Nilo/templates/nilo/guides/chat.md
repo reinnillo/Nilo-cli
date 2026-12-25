@@ -8,7 +8,8 @@ Todo ocurre en su equipo: Nilo sale a buscar los mensajes y no abre ningún puer
 1. `nilo chat:connect`, en una terminal: enseña los canales que hay y guía paso a paso. Termina con un código de un
    solo uso, que caduca en 10 minutos: quien lo manda por ese canal es el propietario, y nadie más.
 2. `nilo chat:project --allow`, en la carpeta de cada proyecto que quiera alcanzar desde el chat. Ninguno lo está hasta
-   que él lo abre; `nilo chat:project --deny` lo cierra.
+   que él lo abre; `nilo chat:project --deny` lo cierra. `nilo chat:project --allow --all` enseña los de ese equipo, deja
+   quitar los que no quiera y abre los demás de una vez; los que se instalen después no se abren solos.
 3. `nilo chat:status` dice si Nilo escucha, desde cuándo, cuándo contestó cada canal y qué hacer si no.
 
 Un agente no puede conectar, desconectar ni abrir proyectos: es del propietario.

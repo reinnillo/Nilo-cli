@@ -76,7 +76,8 @@ Para completar con el tabulador las órdenes, sus opciones y los nombres de tus 
 ## Háblale desde el celular
 
 `nilo chat:connect` te guía para conectar Telegram, con un bot tuyo, o tu Nextcloud, donde Nilo entra en Talk como un
-usuario más. Después, en la carpeta de cada proyecto que quieras alcanzar desde ahí, `nilo chat:project --allow`. Cada
+usuario más. Después, en la carpeta de cada proyecto que quieras alcanzar desde ahí, `nilo chat:project --allow`, o
+`nilo chat:project --allow --all` para elegir entre todos los del equipo. Cada
 conversación va en su propio tema, ves lo que hace el agente mientras trabaja, y puedes pararlo, cambiar de cuenta o
 preguntar cómo va todo.
 

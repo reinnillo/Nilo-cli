@@ -39,6 +39,7 @@ import { detachedExecutor, observeDetached, roleExecutor } from "#agents/role-ex
 import { startRoleRun } from "#agents/external-agents";
 import { profileLaunch } from "#agents/external-catalog";
 import { checkProtection, protectionNotice } from "#governance/host-protection";
+import { rememberProject } from "#autonomy/installed-projects";
 import { hostProcess, openOwner } from "#core/process-owners";
 import { leftoversNotice } from "#execution/leftovers";
 import { hubIndex } from "#hub/hub-index";
@@ -258,6 +259,7 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   }
   // Quién la lleva, para que otra sepa si terminó (RC3, 1.8.0), y lo que dejaron abierto las que ya terminaron.
   await openOwner({ id: session.session_id, kind: "session", root, provider: host, host: hostProcess(host), env });
+  if (!env[EXTERNAL_ENV]) await rememberProject(root, env);
   const leftovers = env[EXTERNAL_ENV] ? null : await leftoversNotice({ env })
     .catch((error) => `Nilo no pudo mirar lo que dejaron abierto otras sesiones: ${error.message}. Repítelo con nilo processes:list.`);
   // Los subagentes de las que murieron sin despedirse dejan de contar, y su reserva vencida se recupera (UP1, 1.8.0).

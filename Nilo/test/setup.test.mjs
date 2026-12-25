@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { installedProjects } from "#autonomy/installed-projects";
 import { exists, resolveProject } from "#core/paths";
 import { render, terminal } from "#core/terminal";
 import { VERSION } from "#core/version";
@@ -155,6 +156,10 @@ test("un proyecto atrasado de verdad queda al día y comprobado por otro proceso
   assert.deepEqual((await projectsAround(VERSION, { project: root, env })).behind.map((entry) => entry.root), [root]);
   assert.deepEqual(await upgradeProject(root, { env }), { status: "updated" });
   assert.deepEqual(await projectsAround(VERSION, { project: root, env }), { behind: [], ahead: [] });
+  // Al ponerlo al día queda apuntado: desde otra carpeta y sin hub también se ofrece (CP1, 1.8.0).
+  await writeFile(path, JSON.stringify({ ...manifest, product: { ...manifest.product, version: "1.7.0" } }, null, 2));
+  assert.deepEqual((await projectsAround(VERSION, { env })).behind.map((entry) => entry.root), [root]);
+  assert.ok((await installedProjects()).includes(root), "instalar también lo apunta");
   await writeFile(path, "{ roto");
   const broken = await upgradeProject(root, { env });
   assert.equal(broken.status, "failed"); assert.ok(broken.detail.length > 5); assert.match(broken.command, /nilo upgrade --project/);
