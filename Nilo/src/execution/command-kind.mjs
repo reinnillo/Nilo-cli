@@ -86,8 +86,9 @@ export async function commandKind(argv, cwd, depth = 0) {
 /** El tipo que declara la categoría de una validación del proyecto. */
 const CATEGORY_KIND = Object.freeze({ lint: "lint", typecheck: "typecheck", build: "build", unit: "test", integration: "test", e2e: "test", architecture: "architecture" });
 
-/** La causa de un comando que falló: no llegó a correr, o qué comprobaba. */
-export async function commandCause({ argv, exit_code: exitCode, started = true }, { cwd, category = null }) {
+/** La causa de un comando que falló: no llegó a correr, no terminó a tiempo, o qué comprobaba. */
+export async function commandCause({ argv, exit_code: exitCode, started = true, timed_out: timedOut = false }, { cwd, category = null }) {
+  if (timedOut) return "command-timeout";
   if (!started || exitCode === 126 || exitCode === 127) return "command-unavailable";
   return CATEGORY_KIND[category] ?? await commandKind(argv, cwd) ?? "command";
 }

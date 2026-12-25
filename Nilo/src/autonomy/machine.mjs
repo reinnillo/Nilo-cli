@@ -1,9 +1,8 @@
 import { readFile, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
-import { exists } from "#core/paths";
+import { exists, ownerHome } from "#core/paths";
 import { insideWall } from "#core/wall";
-import { ownerHome } from "#governance/owner-profile";
 import { PROVIDER_IDS } from "#agents/roles";
 import { shellRules } from "#agents/shell-tools";
 

@@ -1,10 +1,9 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
-import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { exists, harnessPaths, ownerHome, resolveProject } from "#core/paths";
 import { scopedText } from "#core/read-scope";
 
 /**
@@ -102,10 +101,6 @@ const FIELD_VALIDATORS = new Map([
   ["user:accounts", validateGitAccounts],
   ["user:rules", validateGitRules],
 ]);
-
-export function ownerHome(environment = process.env) {
-  return resolve(environment.NILO_HOME?.trim() || join(homedir(), ".nilo"));
-}
 
 export function userProfilePath(environment = process.env) {
   return join(ownerHome(environment), PROFILE_FILE);

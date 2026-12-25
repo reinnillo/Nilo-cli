@@ -2,7 +2,13 @@ import { access, readFile, realpath } from "node:fs/promises";
 import { readJson, sha256, writeJsonAtomic, writeTextAtomic } from "#core/json";
 import { scopedRead } from "#core/read-scope";
 import { constants } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+
+/** La carpeta de Nilo en esta máquina: lo que es del propietario o de la máquina, y no de un proyecto. */
+export function ownerHome(environment = process.env) {
+  return resolve(environment.NILO_HOME?.trim() || join(homedir(), ".nilo"));
+}
 
 export async function exists(path) {
   try {

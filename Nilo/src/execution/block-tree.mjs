@@ -1,6 +1,7 @@
 import { copyFile, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { TREE_PREFIX, ownTree } from "#core/owned-command";
 import { exists } from "#core/paths";
 import { scmFor } from "#core/scm";
 import { candidateWritePaths, reservedChanges, unitReservation } from "#work/reservations";
@@ -65,15 +66,16 @@ async function placeEnvironment(root, tree, entry, outputs, links) {
  */
 async function mountTree(root, { revision, skip = () => false, fill, outputs = [] }) {
   const scm = scmFor(root);
-  const parent = await mkdtemp(join(tmpdir(), "nilo-block-"));
+  const parent = await mkdtemp(join(tmpdir(), TREE_PREFIX));
   const path = join(parent, "tree");
   const links = [];
-  const release = async () => {
+  // Si Nilo muere con el árbol montado, no queda: lo quita su señal o la siguiente orden (RC1, 1.8.0).
+  const release = await ownTree({ root, tree: parent, release: async () => {
     // Un enlace se quita como enlace: borrar el árbol con él dentro podría seguirlo hasta el proyecto.
     for (const link of links.reverse()) await rm(link, { force: true });
     if (await exists(path)) await scm.dematerialize(path);
     await rm(parent, { recursive: true, force: true });
-  };
+  } });
   try {
     await scm.materialize(revision, path, { skip });
     await fill(path);

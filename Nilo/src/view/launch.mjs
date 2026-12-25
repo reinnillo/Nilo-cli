@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { detachedEnvironment } from "#core/process-table";
 import { clearView, openView, processAlive, registerView } from "#runtime/view-registry";
 import { startViewServer } from "#view/server";
 
@@ -59,7 +60,7 @@ export async function launchView(root, { port = null, open, bin = BIN } = {}) {
   const existing = await openView(root);
   if (existing) return { url: existing.url, reused: true, pid: existing.pid, browser: await open(existing.url) };
   const args = [bin, "view", "--foreground", "--no-open", "--project", root, ...(Number.isInteger(port) ? ["--port", String(port)] : [])];
-  const child = spawn(process.execPath, args, { detached: true, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  const child = spawn(process.execPath, args, { detached: true, env: detachedEnvironment(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   const started = await firstReport(child);
   child.removeAllListeners("exit");
   child.stdout.destroy();

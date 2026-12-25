@@ -1,10 +1,10 @@
-import { spawn } from "node:child_process";
 import { access, readFile, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { harnessPaths, resolveProject, safeRelativePath, underRoot, confinedPath } from "#core/paths";
+import { runOwned } from "#core/owned-command";
 import { bindingDrift, bindingFor, bindingMatches, gitBinding, workingTreeEntries } from "#execution/candidate-binding";
 
 export { bindingDrift, bindingFor, bindingMatches, gitBinding, workingTreeEntries };
@@ -166,25 +166,33 @@ function localInvocation(operation) {
   return { executable: operation.executable, args: [operation.npm_cli.path, ...operation.args] };
 }
 
+/** Lo que un comando de prueba puede tardar si el proyecto no dice otra cosa (RC1, 1.8.0). */
+export const COMMAND_TIMEOUT_MINUTES = 60;
+
+async function commandTimeoutMinutes(root) {
+  const config = await readJson(harnessPaths(root).config).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
+  return config?.execution?.command_timeout_minutes ?? COMMAND_TIMEOUT_MINUTES;
+}
+
 /**
  * Corre la operación en el host, sin shell, en su cwd y con el entorno mínimo.
- * La red queda declarada pero no se verifica: el registro lo dice.
+ * La red queda declarada pero no se verifica: el registro lo dice. El comando
+ * tiene dueño (`runOwned`, RC1, 1.8.0): se corta a su límite y no deja nada suyo
+ * en marcha; `closed` dice qué hubo que cerrar.
  */
-function spawnCaptured(operation, root) {
+async function spawnCaptured(operation, { root, tree = null }) {
   const enforcement = { network_enforced: false, network_policy: operation.network_policy, status: "UNVERIFIED",
     warning: "network enforcement was not verified: the unit runs in the host lane" };
-  return new Promise((resolvePromise) => {
-    const startedAt = new Date().toISOString();
-    const invocation = localInvocation(operation);
-    const child = spawn(invocation.executable, invocation.args, { cwd: underRoot(root, operation.cwd), shell: false,
-      windowsHide: true, env: sanitizedEnvironment(operation.environment_allowlist) });
-    let stdout = "";
-    let stderr = "";
-    child.stdout?.on("data", (chunk) => { stdout = `${stdout}${chunk}`.slice(-65_536); });
-    child.stderr?.on("data", (chunk) => { stderr = `${stderr}${chunk}`.slice(-65_536); });
-    child.on("error", (error) => resolvePromise({ exit_code: -1, started: false, stdout, stderr: error.message, started_at: startedAt, finished_at: new Date().toISOString(), enforcement }));
-    child.on("close", (code) => resolvePromise({ exit_code: code ?? -1, stdout, stderr, started_at: startedAt, finished_at: new Date().toISOString(), enforcement }));
-  });
+  const minutes = await commandTimeoutMinutes(root);
+  const { executable, args } = localInvocation(operation);
+  const result = await runOwned({ command: executable, args, cwd: underRoot(tree ?? root, operation.cwd), env: sanitizedEnvironment(operation.environment_allowlist),
+    timeoutMs: minutes * 60_000, root, tree });
+  const times = { started_at: result.started_at, finished_at: result.finished_at, enforcement };
+  if (!result.started) return { exit_code: -1, started: false, stdout: result.stdout, stderr: result.error, ...times };
+  const cut = `COMMAND-TIMEOUT: Nilo cortó el comando a los ${minutes} min sin que terminara (config.execution.command_timeout_minutes)`;
+  return { exit_code: result.timedOut ? -1 : result.code ?? -1, ...(result.timedOut ? { timed_out: true } : {}), stdout: result.stdout,
+    stderr: result.timedOut ? `${result.stderr}${result.stderr && !result.stderr.endsWith("\n") ? "\n" : ""}${cut}\n` : result.stderr,
+    ...(result.closed.length ? { closed: result.closed } : {}), ...(result.problems ? { problems: result.problems } : {}), ...times };
 }
 
 /**
@@ -195,7 +203,7 @@ function spawnCaptured(operation, root) {
 export async function runProjectCommand(root, { id, command, cwd = ".", tree }) {
   const operation = await operationFromCommand(root, id, command, { cwd, network_policy: "deny", execution_root: tree });
   await verifyExecutable(operation, root);
-  return spawnCaptured(operation, tree);
+  return spawnCaptured(operation, { root, tree });
 }
 
 /**
@@ -214,7 +222,7 @@ export async function runUnitLocalOperation({ project = ".", workItemId, command
   await verifyExecutable(operation, root);
   // La operación se autoriza contra el proyecto y corre en `tree` si se le da: el
   // árbol aislado de un bloque, con el mismo `cwd` relativo (S1, 20.1.0).
-  const result = await spawnCaptured(operation, tree ?? root);
+  const result = await spawnCaptured(operation, { root, tree });
   // La operación y el candidato se conservan enteros: son lo que permite reconocer
   // qué se ejecutó y sobre qué árbol.
   const run = { schema_version: "2.1.0", run_id: randomUUID(), lane: "unit-policy", work_item_id: workItemId,

@@ -5,6 +5,7 @@ import { hostname } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJson } from "#core/json";
+import { detachedEnvironment } from "#core/process-table";
 import { killTree, superviseProcess } from "#core/processes";
 import { systemRun } from "#core/system";
 import { insideWall } from "#core/wall";
@@ -246,6 +247,9 @@ export function externalInvocation(provider, access, { root, runDirectory, provi
     confinement: enclosed ? CHAT_WALL : unconfined ? "none" : agent.access[access].confinement, providerSession: session };
 }
 
+/** Lo que se espera a la última salida de una CLI que ya terminó. */
+const DRAIN_MS = 2_000;
+
 /**
  * Arranca una CLI: con shell sólo en Windows, donde las de npm son shims `.cmd`
  * que CreateProcess no ejecuta. Los argumentos son fijos y seguros
@@ -292,6 +296,8 @@ export function runCli(command, args, { cwd, env = process.env, input = "", time
     });
     child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
     child.on("error", (error) => finish({ code: null, stdout, stderr, error: error.message, timedOut }));
+    // El final es el de la CLI, no el de un servidor que dejó en marcha con su salida heredada (RC1, 1.8.0).
+    child.once("exit", () => { setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); }, DRAIN_MS).unref(); });
     child.on("close", async (code) => {
       // La última línea puede no llevar salto.
       if (onLine && stdout) { onLine(stdout); stdout = ""; }
@@ -826,7 +832,7 @@ export function detachPlan({ platform, userManager, unit, log, node = process.ex
  * motivo y no se intenta por otro camino. Resuelve cuando quedó arrancado.
  */
 export function detachNilo(niloArgs, log, env = process.env, { unit = null, platform = process.platform, run = systemRun } = {}) {
-  const { [DETACHED_UNIT_ENV]: inherited, ...base } = env;
+  const { [DETACHED_UNIT_ENV]: inherited, ...base } = detachedEnvironment(env);
   const plan = detachPlan({ platform, userManager: Boolean(unit) && userManagerAvailable({ platform, env: base, run }), unit, log,
     args: [NILO_BIN, ...niloArgs], env: { ...base, [DETACHED_UNIT_ENV]: unit } });
   if (plan.kind === "systemd") {

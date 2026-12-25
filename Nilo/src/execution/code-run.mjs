@@ -1460,7 +1460,10 @@ async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "a
     argv,
     exit_code: exitCode,
     // Por qué falló, dicho por quien lo corrió (FC1, 1.6.1): no arrancó, o qué comprobaba.
-    ...(exitCode === 0 ? {} : { cause: await commandCause({ argv, exit_code: exitCode, started: result?.started }, { cwd: join(tree ?? root, cwd), category }) }),
+    ...(exitCode === 0 ? {} : { cause: await commandCause({ argv, exit_code: exitCode, started: result?.started, timed_out: result?.timed_out }, { cwd: join(tree ?? root, cwd), category }) }),
+    ...(result?.timed_out ? { timed_out: true } : {}),
+    // Lo que el comando dejó en marcha y Nilo cerró al terminar (RC1, 1.8.0).
+    ...(result?.closed?.length ? { closed: result.closed } : {}),
     stdout: clip(redactSecrets(result?.stdout ?? "")),
     stderr: clip(redactSecrets(result?.stderr ?? "")),
     ...runtimeTiming(startedAt, finishedAt),
@@ -1777,6 +1780,11 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
     if (missing) {
       acceptanceComparison = { status: "UNAVAILABLE", reason: `la base ${String(changes.base).slice(0, 12)} no guarda el contenido de ${missing}; no se compara el fallo con ella` };
       return [candidate];
+    }
+    // Uno que no termina no se repite dos veces más: costaría otras tantas esperas enteras, y ya dice qué pasa (RC1, 1.8.0).
+    if (candidate.timed_out) {
+      acceptanceComparison = { status: "UNAVAILABLE", reason: "el comando no terminó en su tiempo máximo; no se repite para compararlo con la base" };
+      return onBase ? [candidate, { ...onBase, against: "base" }] : [candidate];
     }
     if (candidate.exit_code !== 0 && tree) {
       const repeated = await run({ label: "acceptance:repeat" });

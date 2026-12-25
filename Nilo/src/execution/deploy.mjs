@@ -1,8 +1,9 @@
-import { spawn } from "node:child_process";
+import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
+import { runOwned } from "#core/owned-command";
 import { scmFor } from "#core/scm";
 import { appendBlockEntry } from "#work/block-record";
 import { PROJECT_GATE } from "#work/human-gate";
@@ -37,19 +38,30 @@ const now = () => new Date().toISOString();
 const statePath = (root) => join(harnessPaths(root).runtime, "deploy.json");
 const AUTHORIZATION = { scope: "deploy", configPath: ["deploy"] };
 
-/** Ejecuta un comando del proyecto en el shell, con límite de tiempo. Nunca lanza. */
-export function runShell(command, { cwd, timeoutMs = 10 * 60_000 } = {}) {
-  return new Promise((resolve) => {
-    const startedAt = now();
-    const child = spawn(command, { cwd, shell: true, windowsHide: true });
-    let output = "";
-    const keep = (chunk) => { output = `${output}${chunk}`.slice(-65_536); };
-    child.stdout?.on("data", keep); child.stderr?.on("data", keep);
-    const timer = setTimeout(() => { child.kill(); resolve({ exit_code: -1, output: `${output}\ntimeout tras ${timeoutMs} ms`, started_at: startedAt, finished_at: now() }); }, timeoutMs);
-    timer.unref?.();
-    child.on("error", (error) => { clearTimeout(timer); resolve({ exit_code: -1, output: error.message, started_at: startedAt, finished_at: now() }); });
-    child.on("close", (code) => { clearTimeout(timer); resolve({ exit_code: code ?? -1, output, started_at: startedAt, finished_at: now() }); });
-  });
+/**
+ * Ejecuta un comando del proyecto en el shell, con límite de tiempo. Nunca lanza.
+ * Al vencer se cierra con todo lo que lanzó. Lo que deja en marcha al terminar a
+ * tiempo también se cierra, salvo con `keep` y su `logFile` (ver `runOwned`).
+ */
+export async function runShell(command, { cwd, timeoutMs = 10 * 60_000, keep = false, logFile = null } = {}) {
+  const result = await runOwned({ command, shell: true, cwd, timeoutMs, keep, logFile });
+  return { exit_code: result.timedOut ? -1 : result.code ?? -1, started_at: result.started_at, finished_at: result.finished_at,
+    output: result.error ?? (result.timedOut ? `${result.output}\ntimeout tras ${timeoutMs} ms` : result.output),
+    ...(result.closed.length ? { closed: result.closed } : {}), ...(result.problems ? { problems: result.problems } : {}) };
+}
+
+/**
+ * Un despliegue: los servicios que arranca siguen, y su salida va a un fichero
+ * propio que pueden seguir usando. Se borra el de los anteriores que ya nadie usa.
+ */
+async function deployShell(root, command) {
+  const directory = join(harnessPaths(root).runtime, "deploy");
+  const logFile = join(directory, `${now().replaceAll(/[:.]/g, "-")}.log`);
+  for (const name of await readdir(directory).catch((error) => { if (error.code === "ENOENT") return []; throw error; })) {
+    // En Windows, el que un servicio tiene abierto no se deja borrar: sigue siendo suyo.
+    await rm(join(directory, name), { force: true }).catch((error) => { if (!["EBUSY", "EPERM", "EACCES"].includes(error.code)) throw error; });
+  }
+  return runShell(command, { cwd: root, keep: true, logFile });
 }
 
 /** El comando de despliegue del proyecto, o null si no declara ninguno. */
@@ -143,7 +155,7 @@ export async function deployAfterPass(root, block, commits) {
  * resultado va al registro de cada bloque desplegado; un fallo deja lo
  * pendiente como estaba.
  */
-export async function runDeploy({ project = ".", runCommand = runShell, env = process.env } = {}) {
+export async function runDeploy({ project = ".", runCommand = null, env = process.env } = {}) {
   const root = await resolveProject(project);
   // Lo desatendido no despliega (L1, 21.6.0): espera a que entre el propietario.
   await assertNotUnattended(root, "desplegar", { env });
@@ -162,7 +174,7 @@ export async function runDeploy({ project = ".", runCommand = runShell, env = pr
   }
   const scm = scmFor(root);
   const head = await scm.headId();
-  const result = await runCommand(command, { cwd: root });
+  const result = await (runCommand ? runCommand(command, { cwd: root }) : deployShell(root, command));
   const passed = result.exit_code === 0;
   const blocks = pending.map((entry) => entry.block);
   const attempt = { at: result.finished_at ?? now(), command, exit_code: result.exit_code, passed, head, blocks,

@@ -38,6 +38,41 @@ export async function killTree(child) {
 /** Las señales con que muere quien lanza un run: Ctrl+C, la terminación, la consola o la sesión que se cierra (y Ctrl+Break en Windows). */
 const RUNNER_SIGNALS = Object.freeze(["SIGINT", "SIGTERM", "SIGHUP", ...(process.platform === "win32" ? ["SIGBREAK"] : [])]);
 
+const terminations = new Set();
+let ending = null;
+
+/**
+ * Lo que hay que cerrar si una señal mata a Nilo. Hay un solo gestor para todo el
+ * proceso (RC1, 1.8.0): con uno por cada cosa abierta, el primero que terminaba
+ * salía y dejaba a medias a los demás. Corren a la vez los de cada fase (primero
+ * los procesos, después las carpetas donde trabajaban) y Nilo sale al acabar,
+ * salvo que alguno diga `false`: lo suyo sigue vivo y él sigue vigilándolo.
+ * Devuelve cómo darlo de baja.
+ */
+export function onTermination(close, { phase = 1 } = {}) {
+  const entry = { close, phase };
+  if (!terminations.size) for (const signal of RUNNER_SIGNALS) process.on(signal, terminate);
+  terminations.add(entry);
+  return () => {
+    if (terminations.delete(entry) && !terminations.size) for (const signal of RUNNER_SIGNALS) process.off(signal, terminate);
+  };
+}
+
+function terminate(signal) {
+  ending ??= (async () => {
+    let done = true;
+    for (const phase of [...new Set([...terminations].map((entry) => entry.phase))].sort()) {
+      const results = await Promise.allSettled([...terminations].filter((entry) => entry.phase === phase).map((entry) => entry.close(signal)));
+      for (const result of results) {
+        if (result.status === "rejected") process.stderr.write(`${result.reason?.message ?? result.reason}\n`);
+        if (result.value === false) done = false;
+      }
+    }
+    if (done) process.exit(signal === "SIGINT" ? 130 : 143);
+    ending = null;
+  })();
+}
+
 /**
  * Quien lanza un run lo vigila mientras dura (K2, 21.3.0): lo reescribe con un
  * latido, guarda el pid de la CLI y, si recibe una señal que lo mata, mata
@@ -98,11 +133,8 @@ export function superviseProcess(record, { persist, onBeat = null, beatMs = HEAR
   };
   const timer = setInterval(beat, beatMs);
   timer.unref?.();
-  const onSignal = (signal) => {
-    if (stopped) return;
-    interrupt({ by: "signal", signal })?.then((terminated) => { if (terminated) process.exit(signal === "SIGINT" ? 130 : 143); });
-  };
-  for (const signal of RUNNER_SIGNALS) process.on(signal, onSignal);
+  // `false` si ya está escribiendo su final, que se deja acabar, o si no se pudo detener, que se sigue vigilando.
+  const unwatch = onTermination(async (signal) => !stopped && await interrupt({ by: "signal", signal }) === true);
   return {
     attach(spawned) { child = spawned; if (spawned.pid) write({ child_pid: spawned.pid }); },
     async stop() {
@@ -110,7 +142,7 @@ export function superviseProcess(record, { persist, onBeat = null, beatMs = HEAR
       if (interrupting) await interrupting;
       stopped = true;
       clearInterval(timer);
-      for (const signal of RUNNER_SIGNALS) process.off(signal, onSignal);
+      unwatch();
       await queue;
       return current;
     },

@@ -2,8 +2,7 @@ import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import { basename, join } from "node:path";
 import { readJson, writeJsonAtomic, IDENTITY_ID } from "#core/json";
-import { exists } from "#core/paths";
-import { ownerHome } from "#governance/owner-profile";
+import { exists, ownerHome } from "#core/paths";
 
 /**
  * La identidad estable de la máquina y del proyecto (R1, 22.0.0).

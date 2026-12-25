@@ -22,12 +22,12 @@ import { readdir, readFile, realpath } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { randomUUID } from "node:crypto";
 import { readJson, sha256, writeTextAtomic } from "#core/json";
-import { exists, harnessPaths, resolveProject, underRoot } from "#core/paths";
+import { exists, harnessPaths, ownerHome, resolveProject, underRoot } from "#core/paths";
 import { redactUntrustedText } from "#core/untrusted-text";
 import { getWorkItem } from "#work/work-items";
 import { unitRoleStatus } from "#agents/role-requirements";
 import { VERSION } from "#core/version";
-import { isOwnerAuthorityPath, ownerHome, readProfileLevel } from "#governance/owner-profile";
+import { isOwnerAuthorityPath, readProfileLevel } from "#governance/owner-profile";
 
 const KINDS = new Set(["bug", "regression", "proposal", "question"]);
 /** Suficiente para un stack trace o una salida de `validate`; no para un log entero. */

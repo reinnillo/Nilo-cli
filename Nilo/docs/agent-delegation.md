@@ -978,7 +978,8 @@ con la que se abrió el run; los runs anteriores a 5.5.0 quedan en `unknown`).
 La clase dice quién debe actuar; la causa (FC1, 1.6.1), qué falló. Cada fallo lleva
 `cause`, puesta por quien lo escribe: `scope`, `criterion` (lo juzgó el auditor),
 `finding`, `test`, `typecheck`, `lint`, `build`, `command` (un comando que Nilo no
-reconoce), `command-unavailable` (no llegó a correr), `architecture`, `refactor-base`,
+reconoce), `command-unavailable` (no llegó a correr), `command-timeout` (Nilo lo cortó
+a su tiempo máximo), `architecture`, `refactor-base`,
 `visual-evidence`, `commit-rejected` y `commit-empty`. El tipo de un comando sale de su
 programa o del script de `package.json` que nombra (`#execution/command-kind`), nunca de
 su salida. La clasificación las junta en `causes` y `routing` las cuenta en

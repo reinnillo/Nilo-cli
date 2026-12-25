@@ -87,6 +87,7 @@ async function proveWith(root, entry, { id, command, cwd, files }) {
   if (!approved) return { failure, problem: `${unit.unit} todavía no tiene una entrega aprobada con la que comparar` };
   const contents = await Promise.all(record.files.map(async (file) => ({ path: file.path, bytes: await failedContent(root, file) })));
   const detected = await runIn(root, { revision: record.base, contents, current: files }, { id, command, cwd });
+  if (detected.timed_out) return { failure, problem: `no terminó a tiempo sobre lo que reprobó: ${tail(detected)}` };
   if (neverRan(detected)) return { failure, problem: `no llegó a correr sobre lo que reprobó: ${tail(detected)}` };
   if (detected.exit_code === 0) return { failure, problem: "no detecta lo que reprobó: termina en verde" };
   const passed = await runIn(root, { revision: approved, current: files }, { id, command, cwd });

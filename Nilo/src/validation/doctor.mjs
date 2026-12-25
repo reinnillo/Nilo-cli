@@ -1,6 +1,7 @@
 import { access, readFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { join, resolve } from "node:path";
+import { abandonedWork } from "#core/owned-command";
 import { scmFor } from "#core/scm";
 import { headId as snapshotHead } from "#core/snapshot";
 import { instructionBlockRange, managedContentMatches } from "#install/install";
@@ -183,6 +184,12 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
       : proof.ok ? { id: "autonomy-probe", status: "PASS", detail: `el ${proof.at}, a través del timer: lo lanzado sobrevive y la CLI de cada cuenta y nilo se encuentran` }
         : { id: "autonomy-probe", status: "WARN", detail: `la prueba del ${proof.at} falló: ${probeFailures(proof)}`, command: "nilo doctor --probe" });
   }
+  // Lo que dejó un Nilo que murió con pruebas en marcha (RC1, 1.8.0): sólo se cuenta; lo cierra la siguiente orden que pruebe algo.
+  const { commands, trees } = await abandonedWork();
+  checks.push(commands.length || trees.length
+    ? { id: "abandoned-work", status: "WARN", detail: `quedan ${commands.length} comandos de prueba y ${trees.length} carpetas temporales de un Nilo que ya no vive; `
+      + `los que tienen ficha los cierra la siguiente orden que pruebe algo${trees.length ? `. Carpetas: ${trees.slice(0, 5).join(", ")}${trees.length > 5 ? "…" : ""}` : ""}` }
+    : { id: "abandoned-work", status: "PASS", detail: "no queda nada en marcha ni en la carpeta temporal de un Nilo que ya no vive" });
   // Quien escucha los chats (CH3, 1.7.5), sólo si hay alguno conectado.
   const chat = await chatStatus({ repair: false });
   if (chat.connected) {

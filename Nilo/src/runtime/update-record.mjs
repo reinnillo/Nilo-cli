@@ -1,8 +1,8 @@
+import { ownerHome } from "#core/paths";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { compareReleases } from "#core/release-order";
 import { RELEASE_LINE, VERSION } from "#core/version";
-import { ownerHome } from "#governance/owner-profile";
 
 /**
  * Lo último que se supo del registro (U3, 1.0.22): `NILO_HOME/update.json`, con

@@ -2,10 +2,9 @@ import { spawnSync } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
-import { containingProject, exists } from "#core/paths";
+import { containingProject, exists, ownerHome } from "#core/paths";
 import { withLock } from "#core/lock";
 import { sensitiveMaterial } from "#core/untrusted-text";
-import { ownerHome } from "#governance/owner-profile";
 import { assertAttended, readMachine, sameRoot } from "#autonomy/machine";
 import { machineIdentity, projectIdentity } from "#autonomy/identity";
 

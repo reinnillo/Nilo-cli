@@ -43,6 +43,7 @@ test("la causa de un comando distingue no arrancar de fallar, y la categoría de
   assert.equal(await cause("pytest", { exit_code: 127 }), "command-unavailable");
   assert.equal(await cause("pytest", { exit_code: -1, started: false }), "command-unavailable");
   assert.equal(await cause("pytest", { exit_code: -1 }), "test", "un proceso interrumpido sí arrancó");
+  assert.equal(await cause("pytest", { exit_code: -1, timed_out: true }, "unit"), "command-timeout", "lo que cortó Nilo no dice qué falló (RC1, 1.8.0)");
   assert.equal(await cause("bash comprobar.sh", {}), "command");
   assert.equal(await cause("bash comprobar.sh", {}, "typecheck"), "typecheck");
 });
