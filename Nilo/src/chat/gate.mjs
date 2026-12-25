@@ -25,8 +25,11 @@ const WITH_VALUE = new Set(["-o", "--push-option", "--depth", "--deepen", "--sha
 const ORDER_MS = 10 * 60_000;
 const OUTPUT_CHARS = 200_000;
 
+/** Los programas que dentro del encierro piden aquí en vez de correr: los sustitutos de git y gh, y el que saca una orden al equipo (OF1, 1.8.0). */
+const PROGRAMS = ["git", "gh", "ejecutar"];
+
 /** Una petición bien formada; lo demás no se mira siquiera. */
-export const wellFormed = ({ program, args, cwd } = {}) => ["git", "gh"].includes(program) && typeof cwd === "string"
+export const wellFormed = ({ program, args, cwd } = {}) => PROGRAMS.includes(program) && typeof cwd === "string"
   && Array.isArray(args) && args.length > 0 && args.every((word) => typeof word === "string" && !word.includes("\0")) && args.join(" ").length <= 8_000;
 
 /** La orden como se escribiría en una terminal: es lo que lee el propietario. */
@@ -176,10 +179,10 @@ export const githubOrder = Object.freeze({
 
 const quoted = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 
-/** El sustituto de `git` o `gh` dentro del encierro: lo que habla con GitHub desde el proyecto va a la puerta; lo demás es git tal cual. */
+/** El sustituto de uno de esos programas dentro del encierro: lo que habla con GitHub desde el proyecto va a la puerta; lo demás es git tal cual. */
 function substitute(name, root) {
   const ask = `exec ${quoted(process.execPath)} ${quoted(fileURLToPath(new URL("./ask.mjs", import.meta.url)))} ${name} "$@"`;
-  if (name === "gh") return `#!/bin/sh\n${ask}\n`;
+  if (name !== "git") return `#!/bin/sh\n${ask}\n`;
   // En algunos sistemas `git-receive-pack` y demás son enlaces a git: su orden va en el nombre con que se le llama.
   return ["#!/bin/sh", 'case "${0##*/}" in git-*) name=${0##*/}; set -- "${name#git-}" "$@" ;; esac', "skip= verb=", 'for word in "$@"; do', '  if [ -n "$skip" ]; then skip=; continue; fi', '  case "$word" in',
     "    -C|-c|--git-dir|--work-tree|--namespace|--config-env) skip=1 ;;", "    -*) ;;", '    *) verb=$word; break ;;', "  esac", "done",
@@ -208,7 +211,7 @@ export async function openGate({ root, handle }) {
       if (!socket.destroyed) socket.end(JSON.stringify(reply));
     });
   });
-  for (const name of ["git", "gh"]) { await writeFile(join(directory, name), substitute(name, root)); await chmod(join(directory, name), 0o755); }
+  for (const name of PROGRAMS) { await writeFile(join(directory, name), substitute(name, root)); await chmod(join(directory, name), 0o755); }
   await new Promise((done, fail) => { server.once("error", fail); server.listen(join(directory, "gate.sock"), done); });
   await chmod(join(directory, "gate.sock"), 0o600);
   return { directory, close: async () => { for (const socket of sockets) socket.destroy(); await new Promise((done) => { server.close(done); }); await rm(directory, { recursive: true, force: true }); } };

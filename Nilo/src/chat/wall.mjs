@@ -237,7 +237,7 @@ export async function openWall({ root, env = process.env, door = null, shown = [
     const prefix = (mounts) => (cwd = root) => ({ command: "bwrap", args: [...mounts, "--chdir", cwd] });
     const probe = await runCli("true", [], { cwd: root, env: wallEnvironment(env), timeoutMs: 20_000, prefix: prefix(agent)() });
     if (probe.code !== 0) { await close(); return await explainFailure(env, probe.stderr || probe.error); }
-    return { available: true, agent: prefix(agent), order: prefix(order), environment: { CODEX_SQLITE_HOME: "/run/nilo/codex" }, close };
+    return { available: true, agent: prefix(agent), order: prefix(order), environment: { CODEX_SQLITE_HOME: "/run/nilo/codex", ...(door ? { PATH: [env.PATH, WALL_DOOR].filter(Boolean).join(delimiter) } : {}) }, close };
   } catch (error) {
     await close();
     throw error;

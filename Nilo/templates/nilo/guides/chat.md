@@ -26,6 +26,10 @@ Un agente no puede conectar, desconectar ni abrir proyectos: es del propietario.
 
 - En Linux el agente trabaja encerrado en la carpeta del proyecto, y `git push`, `git fetch`, `git pull` y `gh` le
   enseñan al propietario la orden exacta y esperan su «sí». Donde el encierro no arranca, sólo consulta y lo dice.
+- Lo que necesita el resto del equipo (reiniciar un servicio, Docker) se pide con `ejecutar 'ORDEN'`: el propietario lee
+  la orden y los ficheros del proyecto que nombra y, si la permite, Nilo la ejecuta en su equipo con todos sus permisos
+  y enseña el resultado a los dos. Si un fichero cambia después, no corre. Lo que esos ficheros llamen a su vez no se
+  enseña. De la salida se tapan las claves de los `.env` del proyecto; una de otro sitio podría verse. Sin `sudo`.
 - Lo que lee es lo que se ejecuta, palabra por palabra. Una orden que no se le puede enseñar entera (con algo que parece
   una clave, caracteres que no se ven o un hueco muy largo) se rechaza sin preguntarle, con lo que hay que cambiar.
 - Un permiso se contesta con su botón o, si el canal no tiene, con el número que lleva (`sí 12`). Contestar a uno

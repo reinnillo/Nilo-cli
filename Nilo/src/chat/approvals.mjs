@@ -3,6 +3,7 @@ import { listConnections, withoutSecrets } from "#chat/connection";
 import { appendMessage, readConversation, updateConversation } from "#chat/conversation";
 import { destination, githubOrder, noAnswer as no, wellFormed } from "#chat/gate";
 import { readChatProject, updateChatProject } from "#chat/projects";
+import { hostOrder } from "#chat/host-order";
 import { unreadable } from "#chat/readable";
 import { redactUntrustedText } from "#core/untrusted-text";
 
@@ -43,27 +44,31 @@ export async function pinRepository({ root, wall, env }) {
  *
  * - `programs`: los que piden una así desde el encierro;
  * - `prepare(petición, contexto)`: `{ refuse }`, o la `order` que correría, su `command`
- *   tal como se enseña, su `title` y sus `details`; con `free`, corre sin preguntar;
- * - `run(order, contexto)`: vuelve a comprobar que es lo que se enseñó, y la corre.
+ *   tal como se enseña, su `title`, sus `details` y los `files` (`{ name, text }`) que
+ *   también hay que leer; con `free`, corre sin preguntar;
+ * - `run(order, contexto)`: vuelve a comprobar que es lo que se enseñó, y la corre;
+ * - `report(resultado)`, si el propietario también lee cómo salió.
  *
- * El contexto es `{ root, env, wall }`, y `run`, con lo que se llama a otra CLI.
+ * El contexto es `{ id, root, env, wall }`; `signal`, que se aborta si él lo para, y
+ * `run`, con lo que se llama a otra CLI.
  */
-const KINDS = Object.freeze({ github: githubOrder });
+const KINDS = Object.freeze({ github: githubOrder, host: hostOrder });
 
 /** Quien atiende la puerta de un turno: juzga la orden, pregunta si hace falta y la corre. */
 export function gatekeeper({ id, turnId, root, env, wall, waitMs = WAIT_MS, pollMs = 500, run = undefined }) {
   return async (asked, gone) => {
     const [kind, { prepare }] = Object.entries(KINDS).find(([, { programs }]) => programs.includes(asked?.program)) ?? [null, {}];
     if (!kind || !wellFormed(asked)) return no("Esa orden no se puede pedir desde el chat.");
-    const context = { root, env, wall: wall(), run };
+    const context = { id, root, env, wall: wall(), run, signal: gone };
     const asking = await prepare(asked, context);
     if (asking.refuse) return no(asking.refuse);
-    const { command, title, details } = asking;
+    const { command, title, details, files = [] } = asking;
     const order = { kind, ...asking.order };
     if (asking.free) return runOrder(order, context);
     // Por cualquiera de los canales por los que se le puede enseñar.
     const connections = await listConnections(env);
-    const hidden = unreadable(command, (text) => connections.reduce(withoutSecrets, redactUntrustedText(text)));
+    const clean = (text) => connections.reduce(withoutSecrets, redactUntrustedText(text));
+    const hidden = unreadable(command, clean) ?? unreadable(details.join("\n"), clean, "La carpeta desde la que la pides") ?? files.map(({ name, text }) => unreadable(text, clean, `El fichero ${name}`)).find(Boolean);
     if (hidden) return no(hidden);
     const now = Date.now();
     const approval = { id: `P-${randomBytes(4).toString("hex")}`, status: "pending", title, command, order, waiting: turnId, details,
@@ -72,7 +77,7 @@ export function gatekeeper({ id, turnId, root, env, wall, waitMs = WAIT_MS, poll
       // La misma orden pedida otra vez es el mismo permiso: el de antes ya no hace falta.
       for (const other of pendingApprovals(conversation)) if (other.command === command) other.status = "replaced";
       conversation.approvals = [...(conversation.approvals ?? []).slice(-49), approval];
-      appendMessage(conversation, { role: "approval", approval: approval.id, title: approval.title, text: command, details: approval.details });
+      appendMessage(conversation, { role: "approval", approval: approval.id, title: approval.title, text: command, details, ...(files.length ? { files } : {}) });
     }, env);
     const read = (conversation) => conversation.approvals.find((entry) => entry.id === approval.id)?.status ?? "withdrawn";
     let status = "pending";
@@ -94,7 +99,12 @@ export function gatekeeper({ id, turnId, root, env, wall, waitMs = WAIT_MS, poll
 }
 
 /** Corre lo permitido, si sigue siendo lo que el propietario leyó. */
-export const runOrder = (order, context) => KINDS[order.kind ?? "github"].run(order, context);
+export async function runOrder(order, context) {
+  const { run, report } = KINDS[order.kind ?? "github"];
+  const result = await run(order, context);
+  if (report) await updateConversation(context.id, (conversation) => { appendMessage(conversation, { role: "notice", kind: "output", text: report(result) }); }, context.env);
+  return result;
+}
 
 /** Lo que el agente lee de una orden que se permitió cuando él ya había terminado. */
 export const grantedPrompt = (approval, { code, stdout, stderr }) => ["El propietario permitió esta orden y Nilo ya la ejecutó; no la repitas.", `$ ${approval.command}`, `Código de salida: ${code}`,

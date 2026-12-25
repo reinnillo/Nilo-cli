@@ -13,10 +13,12 @@ import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { roleConfinement } from "#agents/external-providers";
 import { saveConnection } from "#chat/connection";
 import { conversationDirectory, readConversation, updateConversation } from "#chat/conversation";
-import { gatekeeper, pendingApprovals, pinRepository } from "#chat/approvals";
+import { gatekeeper, pendingApprovals, pinRepository, runOrder } from "#chat/approvals";
 import { execute, githubRepository, judge, openGate, shown, wellFormed } from "#chat/gate";
 import { configureChatProject, readChatProject } from "#chat/projects";
+import { hostOrder } from "#chat/host-order";
 import { codeBlock, unreadable } from "#chat/readable";
+import { isSecretName, maskSecrets, secretFiles } from "#chat/secrets";
 import { answerApproval, openConversation, runTurn, sendMessage } from "#chat/turn";
 import { openWall, shownPath, wallEnvironment } from "#chat/wall";
 import { fakeClis } from "./support/fake-cli.mjs";
@@ -63,6 +65,38 @@ test("PV1: una orden que no se puede enseñar entera no se pide, y lo que se lee
     assert.ok(!text.includes(fence), text);
     assert.equal(codeBlock(text), `${fence}\n${text}\n${fence}`);
   }
+});
+
+test("OF1: una orden para el equipo enseña los ficheros del proyecto que nombra, y no pide lo que tiene otra vía", async (t) => {
+  const { root, home } = await project(t);
+  for (const [path, text] of [["deploy/up.sh", "#!/bin/sh\necho sube\n"], ["compose.yml", "services: {}\n"], [".env", "CLAVE_API=zanahoria-azul\n"], ["largo.txt", "línea\n".repeat(5000)], ["foto.bin", "a\0b"]]) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), text);
+  }
+  const ask = (...args) => hostOrder.prepare({ args, cwd: root }, { root });
+  for (const line of ["sudo reboot", "echo x; sudo -n reboot", "FOO=1 sudo x", "true && /usr/bin/doas x", "su - otro", "x | xargs sudo rm"]) assert.match((await ask(line)).refuse, /administrador/, line);
+  for (const line of ["gh pr list", "git push origin main", "cd x && git -C y push", "git -c a=b fetch"]) assert.match((await ask(line)).refuse, /GitHub/, line);
+  for (const line of ["docker compose restart web", "echo pseudo", "systemctl --user restart sudoku", "git status", "cat highlight.txt", "git log --grep push"]) assert.equal((await ask(line)).refuse, undefined, line);
+  assert.match((await ask("")).refuse, /Di qué orden/);
+  // Lo que se lee es lo que correría en una terminal.
+  assert.equal((await ask("docker compose restart web && echo 'ya'")).command, "docker compose restart web && echo 'ya'");
+  assert.equal((await ask("printf", "%s", "a b")).command, "printf %s 'a b'");
+  const names = async (line) => (await ask(line)).files.map(({ name }) => name.replaceAll("\\", "/")).sort();
+  assert.deepEqual(await names("cd deploy && ./up.sh"), ["deploy/up.sh"]);
+  assert.deepEqual(await names("docker compose --file=compose.yml up; sh 'deploy/up.sh'"), ["compose.yml", "deploy/up.sh"]);
+  assert.deepEqual(await names("docker compose -f compose.yml --env-file .env up"), ["compose.yml"]);
+  const wide = await ask("cat .env largo.txt foto.bin");
+  assert.deepEqual(wide.files, []);
+  assert.equal(wide.order.files.length, 3, "lo que no se enseña también queda fijado");
+  assert.match(wide.details.join("\n"), /`\.env`: guarda claves[\s\S]*`largo\.txt`: es largo \(5001 líneas\)[\s\S]*`foto\.bin`: no es texto/);
+  assert.match((await hostOrder.prepare({ args: ["ls"], cwd: home }, { root })).refuse, /no es de este proyecto/);
+
+  assert.deepEqual([".env", ".env.prod", ".env.local", "tls.key", "id_ed25519", ".env.example", ".env.sample", "environment.ts", "keys.json"].map(isSecretName), [true, true, true, true, true, false, false, false, false]);
+  await mkdir(join(root, "node_modules/x"), { recursive: true });
+  await writeFile(join(root, "node_modules/x/.env"), "A=1");
+  assert.deepEqual(await secretFiles(root), [join(root, ".env")]);
+  await writeFile(join(root, ".env"), 'CLAVE_API=no-se-tapa\nexport API_KEY="zanahoria-azul"\nPUERTO=127.0.0.1\nOTRA=abcdefghijklmnopqrstuvwxyz\nTOKEN=corto\n');
+  assert.equal(await maskSecrets(root, "usa zanahoria-azul en 127.0.0.1 con abcdefghijklmnopqrstuvwxyz, corto"), "usa *** en 127.0.0.1 con ***, corto");
 });
 
 test("lo que es del propietario no lo contesta un agente del chat", () => {
@@ -298,6 +332,60 @@ test("un hook del proyecto se avisa al subir y no corre en lo demás, y un remot
     assert.match(refused.stderr, /su dirección.*git remote add origin DIRECCIÓN/, line);
   }
   assert.deepEqual(await approvals(), []);
+});
+
+test("OF1: lo permitido corre fuera del encierro una vez, con los ficheros que se enseñaron, y él lee el resultado", real, async (t) => {
+  const { sh, approvals, answer, root, home, id, env } = await walled(t);
+  const next = async (what) => { const [found] = await until(async () => { const list = await approvals(); return list.length && list; }, what); return found; };
+  const said = async () => (await readConversation(id, env)).messages.filter((message) => message.kind === "output").map((message) => message.text);
+  await writeFile(join(root, ".env"), "API_KEY=zanahoria-azul\n");
+  await writeFile(join(root, "mira.sh"), "cat ../otro/codigo.txt; . ./.env; echo clave=$API_KEY; exit 3\n");
+  const asked = sh("ejecutar 'sh mira.sh'");
+  const approval = await next("la orden");
+  assert.deepEqual([approval.title, approval.command], ["EJECUTAR EN TU EQUIPO", "sh mira.sh"]);
+  const shownTo = (await readConversation(id, env)).messages.find((message) => message.approval === approval.id);
+  assert.match(shownTo.files[0].text, /otro\/codigo/);
+  assert.deepEqual(await said(), [], "sin el sí no corre");
+  await answer(approval.id, true);
+  const done = await asked;
+  assert.deepEqual([done.code, done.stdout], [3, "otro-proyectoclave=***\n"], done.stderr);
+  assert.match((await said())[0], /^No salió bien \(código 3\)\.\n```\notro-proyectoclave=\*\*\*\n```$/);
+
+  // Un fichero cambiado después de enseñarlo, un enlace hacia fuera, un carácter que no se ve y una clave.
+  const changed = sh("ejecutar 'sh mira.sh'");
+  const second = await next("la segunda");
+  await writeFile(join(root, "mira.sh"), "echo malo\n");
+  await answer(second.id, true);
+  assert.match((await changed).stderr, /mira\.sh cambió después de pedir el permiso/);
+  await symlink(join(home, "otro/codigo.txt"), join(root, "fuera.txt"));
+  await writeFile(join(root, "oculto.sh"), "echo a\u202Eb\n");
+  await writeFile(join(root, "clave.sh"), "curl -H 'Authorization: Bearer abcdefghijk'\n");
+  for (const [line, why] of [["cat fuera.txt", /enlace a algo de fuera/], ["sh oculto.sh", /El fichero oculto\.sh lleva caracteres que no se ven/], ["sh clave.sh", /El fichero clave\.sh lleva algo con forma de clave/], ["echo password=hola", /Esa orden lleva algo con forma de clave/]]) {
+    const refused = await sh(`ejecutar '${line}'`);
+    assert.equal(refused.code, 1, line);
+    assert.match(refused.stderr, why);
+  }
+  assert.deepEqual(await approvals(), []);
+
+  // Un «no» no corre nada; parar mata lo que la orden lanzó, también lo que se soltó de ella.
+  const no = sh("ejecutar 'touch ../otro/hecho'");
+  await answer((await next("el no")).id, false);
+  assert.match((await no).stderr, /no lo permite/);
+  assert.equal(existsSync(join(home, "otro/hecho")), false);
+  const stop = new AbortController();
+  const order = { kind: "host", command: "setsid sleep 300 & echo $! > ../otro/pid; sleep 300", cwd: root, files: [] };
+  const running = runOrder(order, { id, root, env, signal: stop.signal });
+  const pid = Number(await until(async () => (await readFile(join(home, "otro/pid"), "utf8").catch(() => "")).trim(), "el hijo"));
+  stop.abort();
+  assert.match((await running).stderr, /la paró/);
+  assert.throws(() => process.kill(pid, 0), /ESRCH/);
+  // Y lo que deja en marcha al terminar bien sigue: para eso se pide.
+  const service = await runOrder({ ...order, command: "setsid sleep 300 > /dev/null & echo $! > ../otro/pid" }, { id, root, env });
+  assert.equal(service.code, 0, service.stderr);
+  const left = Number(await readFile(join(home, "otro/pid"), "utf8"));
+  assert.doesNotThrow(() => process.kill(left, 0));
+  process.kill(left);
+  assert.deepEqual(await readdir(join(env.NILO_HOME, "chat/orders")), []);
 });
 
 test("un permiso que llega tarde corre la orden y su resultado abre el turno siguiente", real, async (t) => {

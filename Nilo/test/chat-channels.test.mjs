@@ -87,15 +87,26 @@ for (const [kind, make] of Object.entries(KINDS)) {
     s.phone.reply(false, wide);
     await s.turn();
 
+    // Y los ficheros que nombra una orden para el equipo, cada uno en su bloque (OF1, 1.8.0).
+    await s.agent(id, (conversation) => {
+      conversation.approvals.push({ id: "P-equipo", status: "pending", title: "EJECUTAR EN TU EQUIPO", command: "sh up.sh", order: {}, waiting: null, expires_at: new Date(Date.now() + HOUR).toISOString() });
+      appendMessage(conversation, { role: "approval", approval: "P-equipo", title: "EJECUTAR EN TU EQUIPO", text: "sh up.sh", details: ["Con todos tus permisos."], files: [{ name: "up.sh", text: "echo '```'" }] });
+    });
+    await s.turn();
+    const host = s.phone.questions().findLast((entry) => entry.text.includes("up.sh"));
+    assert.match(host.text, /```\nsh up\.sh\n```\nCon todos tus permisos\.\n\n`up\.sh`:\n````\necho '```'\n````/);
+    s.phone.reply(false, host);
+    await s.turn();
+
     // Contestar otra vez a la vieja no contesta la nueva.
     await s.asks(id, "P-dos", "git push --force");
     await s.turn();
     s.phone.reply(true, question);
     await s.turn();
-    assert.equal((await readConversation(id, s.env)).approvals[2].status, "pending");
+    assert.equal((await readConversation(id, s.env)).approvals[3].status, "pending");
     s.phone.reply(false, s.phone.questions().findLast((entry) => entry.text.includes("--force")));
     await s.turn();
-    assert.equal((await readConversation(id, s.env)).approvals[2].status, "denied");
+    assert.equal((await readConversation(id, s.env)).approvals[3].status, "denied");
 
     s.phone.write("/parar", { thread: s.phone.last.thread });
     await s.turn();

@@ -222,7 +222,7 @@ export class Outbox {
       } else if (message.role === "approval" && approvals.get(message.approval)?.status === "pending") {
         speak();
         this.ask(seen.thread, { id: message.approval, kind: "approval", conversation: conversation.id, yesno: true, options: [{ label: "Permitir" }, { label: "No permitir" }],
-          text: `${from}**${message.title}**\n${codeBlock(message.text)}\n${(message.details ?? []).join("\n")}`.trim() });
+          text: `${from}**${message.title}**\n${codeBlock(message.text)}\n${(message.details ?? []).join("\n")}${(message.files ?? []).map((file) => `\n\n\`${file.name}\`:\n${codeBlock(file.text)}`).join("")}`.trim() });
       }
       seen.shown = message.seq;
     }

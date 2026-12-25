@@ -172,8 +172,10 @@ async function tailOf(path) {
  * `keep`: lo que deja en marcha un comando que termina a tiempo es a propósito (un
  * despliegue arranca servicios) y no se cierra. Su salida va entonces a `logFile`,
  * que esos servicios pueden seguir usando cuando Nilo ya no está.
+ *
+ * `signal`: al abortarla se cierra todo, también con `keep`, y devuelve `aborted`.
  */
-export async function runOwned({ command, args = [], shell = false, cwd, env = process.env, timeoutMs, root = null, tree = null, keep = false, logFile = null, mark = newMark() }) {
+export async function runOwned({ command, args = [], shell = false, cwd, env = process.env, timeoutMs, root = null, tree = null, keep = false, logFile = null, mark = newMark(), signal = null }) {
   await sweepAbandoned();
   const problems = [];
   const captured = { stdout: "", stderr: "", output: "" };
@@ -211,10 +213,14 @@ export async function runOwned({ command, args = [], shell = false, cwd, env = p
   const unwatch = onTermination(async () => { await stop(); await record?.release(); });
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; stop().catch((error) => problems.push(error.message)); }, timeoutMs);
+  let aborted = false;
+  const abort = () => { aborted = true; stop().catch((error) => problems.push(error.message)); };
+  if (signal?.aborted) abort(); else signal?.addEventListener("abort", abort, { once: true });
   const result = await ended;
   clearTimeout(timer);
+  signal?.removeEventListener("abort", abort);
   try {
-    if (child.pid && (!keep || timedOut)) await closeFamily();
+    if (child.pid && (!keep || timedOut || aborted)) await closeFamily();
   } catch (error) { problems.push(error.message); }
   finally {
     watch?.cancel();
@@ -226,6 +232,6 @@ export async function runOwned({ command, args = [], shell = false, cwd, env = p
   else if (child.pid) {
     await Promise.race([drained, delay(DRAIN_MS).then(() => { child.stdout.destroy(); child.stderr.destroy(); })]);
   }
-  return { code: result.code, started: Boolean(child.pid), ...(result.error ? { error: result.error.message } : {}), ...(result.signal ? { signal: result.signal } : {}), timedOut,
+  return { code: result.code, started: Boolean(child.pid), ...(result.error ? { error: result.error.message } : {}), ...(result.signal ? { signal: result.signal } : {}), timedOut, ...(aborted ? { aborted } : {}),
     ...captured, closed: [...closed.values()], ...(problems.length ? { problems } : {}), started_at: new Date(startedAt).toISOString(), finished_at: new Date().toISOString() };
 }

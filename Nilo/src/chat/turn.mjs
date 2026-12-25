@@ -253,7 +253,8 @@ const chatGuide = (walled) => [
   "Nadie puede contestar a mitad del turno: si necesitas una decisión suya, termina preguntándosela.",
   "Las preguntas del Human-Gate le llegan solas a este chat, con sus opciones, y al contestarlas sigues: no las repitas ni las contestes tú.",
   ...(walled ? [
-    "Trabajas encerrado en la carpeta de este proyecto: dentro ejecuta lo que haga falta (pruebas, instalaciones, commits) sin pedir permiso. El resto del equipo, Docker y otros proyectos no se alcanzan; si algo los necesita, dilo y no busques otra vía.",
+    "Trabajas encerrado en la carpeta de este proyecto: dentro ejecuta lo que haga falta (pruebas, instalaciones, commits) sin pedir permiso. El resto del equipo, Docker y otros proyectos no se alcanzan.",
+    "Si algo necesita salir de ahí (reiniciar un servicio, Docker), no le des una orden para copiar: no tiene dónde pegarla. Pídela con `ejecutar 'ORDEN'` (está en /run/nilo/door): se la enseña entera, con los ficheros del proyecto que nombra, y con su «sí» Nilo la ejecuta en su equipo y te devuelve el resultado, que él también ve. Sin `sudo`. No busques otra vía.",
     "`git push`, `git fetch`, `git pull` y `gh` le enseñan la orden exacta y esperan su «sí». No se lo preguntes tú aparte: di en una frase qué vas a hacer y lanza la orden una vez, sola y en primer plano.",
     "No puedes crear repositorios en GitHub, así que no lo ofrezcas: si el proyecto no tiene remoto, pídele que lo cree vacío en github.com/new y te mande su dirección.",
     "No leas ni enseñes los ficheros .env: los programas del proyecto sí los usan.]",
@@ -330,6 +331,13 @@ async function enclosed(turn, operation) {
   }
 }
 
+/** Una señal que se aborta si él pide parar mientras corre una orden suya: la CLI aún no late. */
+function watchStop({ id, turnId, env, beatMs }) {
+  const stopping = new AbortController();
+  const timer = setInterval(async () => { if (await exists(stopPath(id, turnId, env))) stopping.abort(); }, beatMs);
+  return { signal: stopping.signal, end: () => clearInterval(timer) };
+}
+
 /** Lo paró él: también lo que había escrito y ningún agente recibió. */
 function stopConversation(conversation, turnId) {
   if (conversation.turn?.id !== turnId) return;
@@ -357,9 +365,17 @@ async function converse(turn) {
   }, env);
   if (!batch) return false;
   const texts = [];
-  for (const { text, granted } of batch.parts) {
-    texts.push(!granted ? text : grantedPrompt(granted, turn.wall.available ? await runOrder(granted.order, { root: turn.root, env, wall: turn.wall })
-      : { code: 1, stdout: "", stderr: "Nilo no pudo ejecutarla: el encierro no arranca en este equipo." }));
+  const stopping = watchStop(turn);
+  try {
+    for (const { text, granted } of batch.parts) {
+      if (stopping.signal.aborted) break;
+      texts.push(!granted ? text : grantedPrompt(granted, turn.wall.available ? await runOrder(granted.order, { id, root: turn.root, env, wall: turn.wall, signal: stopping.signal })
+        : { code: 1, stdout: "", stderr: "Nilo no pudo ejecutarla: el encierro no arranca en este equipo." }));
+    }
+  } finally { stopping.end(); }
+  if (stopping.signal.aborted) {
+    await updateConversation(id, (conversation) => stopConversation(conversation, turn.turnId), env);
+    return false;
   }
   batch.text = texts.join("\n\n");
   const lines = CHAT_LINES[batch.provider];

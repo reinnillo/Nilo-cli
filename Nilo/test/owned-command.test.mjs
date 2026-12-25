@@ -96,6 +96,20 @@ test("RC1: un despliegue deja en marcha lo que arrancó, y su salida queda en un
   assert.deepEqual(await data.records(), []);
 });
 
+test("OF1: al parar un comando se cierra con todo lo suyo, aunque lo que deje en marcha fuera a quedarse", async (t) => {
+  const data = await bench(t);
+  const path = await data.script("parado", { then: "setInterval(() => {}, 1000)" });
+  const stop = new AbortController();
+  const running = runOwned({ command: process.execPath, args: [path], cwd: data.directory, timeoutMs: 60_000, keep: true, logFile: join(data.directory, "salida.log"), signal: stop.signal });
+  const pid = await data.child();
+  stop.abort();
+  const result = await running;
+  assert.deepEqual([result.aborted, result.timedOut], [true, false]);
+  await until(() => !alive(pid), "su hijo se cerró");
+  const late = await runOwned({ command: process.execPath, args: ["-e", "setInterval(() => {}, 1000)"], cwd: data.directory, timeoutMs: 60_000, signal: stop.signal });
+  assert.equal(late.aborted, true, "parado antes de empezar tampoco sigue");
+});
+
 test("RC1: lo que no arranca lo dice, y no toca nada ajeno con el mismo nombre", async (t) => {
   const data = await bench(t);
   const foreign = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", detached: true, windowsHide: true });
