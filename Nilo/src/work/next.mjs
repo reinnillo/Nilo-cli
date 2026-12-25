@@ -1770,6 +1770,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     // La arquitectura de cada app se le pregunta al propietario (A2, 22.8.0): sin contrato la app trabaja como hoy, y nada se retiene.
     ...(orchestrator && !orchestrator.unattended && !agentId ? await architectureQuestionPayload(root, orchestrator) : {}),
     // Una versión nueva de Nilo se avisa a la sesión del propietario (U3, 1.0.22): next sólo lee lo que guardó update --save, nunca la red.
+    // Al abrir ya se lo dice Nilo a él (AV1, 1.8.0); esto sigue para donde su programa no enseñe ese mensaje.
     ...(orchestrator && !orchestrator.unattended && !agentId ? await updateAvailablePayload() : {}),
     ...(interruptedRuns.length ? { external_interrupted: interruptedRuns.map((run) => pruneEmpty({ run: run.run_id, provider: run.provider,
       unit: run.work_item_id, orphan_pid: run.interrupted.orphan_pid })) } : {}),

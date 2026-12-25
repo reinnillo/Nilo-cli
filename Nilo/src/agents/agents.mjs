@@ -17,6 +17,7 @@ import { blockAuditState, blockAwaitsDiagnosis, separableUnits, unitsJudgedBy } 
 import { isOpenStatus } from "#work/unit-states";
 import { unitLocations } from "#work/unit-storage";
 import { retireSubagents } from "#runtime/live-subagents";
+import { updateMessage } from "#runtime/update-record";
 import { agentPaths, listDelegations, memoryContextPath, readDirectory, readMemoryContextRecord, sessionInitiative, recordDelegationTiming, settledAgents } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
 import { installedNativeProfile, nativeProfileName } from "#agents/native-profiles";
@@ -27,7 +28,7 @@ import { EXTERNAL_ENV, assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, isCodeR
 import { highestRisk } from "#work/unit-definition";
 import { executionRulesLine } from "#agents/briefs";
 import { admitDelegation } from "#agents/admission";
-import { UNATTENDED_ENV, sessionAccount } from "#autonomy/machine";
+import { CHAT_ENV, UNATTENDED_ENV, sessionAccount } from "#autonomy/machine";
 import { takeLease } from "#agents/relay-state";
 import { carryInitiative, purposeOf } from "#agents/session-carry";
 import { readUnattended } from "#autonomy/unattended-store";
@@ -227,7 +228,18 @@ async function takeUnattendedLease(root, sessionId, unattendedId) {
   if (initiative) await takeLease(root, sessionId, { initiative, unattended: unattendedId });
 }
 
-export async function sessionHook({ project = ".", host = "claude", input = {}, env = process.env } = {}) {
+/**
+ * La versión nueva, para la persona y no para el agente (AV1, 1.8.0): cada vez que abre,
+ * reanuda o limpia una sesión, en los dos programas. Tras compactar no, que es la misma
+ * a medias; ni donde no hay nadie delante.
+ */
+async function updateForOwner(root, { input, env, checkUpdates }) {
+  if (input.source === "compact" || env[UNATTENDED_ENV] || env[CHAT_ENV] || env[EXTERNAL_ENV]) return null;
+  await (checkUpdates ?? (await import("#runtime/self-update")).launchUpdateCheck)({ env });
+  return updateMessage(root, env);
+}
+
+export async function sessionHook({ project = ".", host = "claude", input = {}, env = process.env, checkUpdates = null } = {}) {
   if (!PROVIDER_IDS.includes(host)) throw new Error(`--host debe ser ${PROVIDER_IDS.join(" o ")}`);
   if ((input.hook_event_name ?? "SessionStart") !== "SessionStart" || !input.session_id) return {};
   const root = await resolveProject(project);
@@ -261,12 +273,13 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   try { memory = await prepareSessionMemory(root, session.session_id, input.source, snapshot); }
   catch (error) { return memoryDeliveryFailure(error); }
   const purpose = await purposeOf(root, session);
+  const update = await updateForOwner(root, { input, env, checkUpdates });
   // Sin propósito o en consulta, la sesión no recibe trabajo (SES1, 1.4.0): lo dice al abrir, igual en Claude y en Codex.
   const opening = purpose === "work" ? `Nilo abrió tu sesión de orchestrator: --session-id ${session.session_id} (delegation:add la usa).`
     : purpose === "consult" ? `Nilo reabrió tu sesión de consulta: --session-id ${session.session_id}. No recibe trabajo; para trabajar la cola, nilo session:purpose work --session-id ${session.session_id} [--stream FRENTE].`
       : `Nilo abrió tu sesión: --session-id ${session.session_id}. Aún no dice a qué viene: con el primer mensaje del propietario fija si trabaja la cola `
         + `(nilo session:purpose work --session-id ${session.session_id} [--stream FRENTE]) o consulta (consult); si dudas, pregúntale. Hasta entonces no recibe trabajo.`;
-  return { hookSpecificOutput: { hookEventName: "SessionStart",
+  return { ...(update ? { systemMessage: update } : {}), hookSpecificOutput: { hookEventName: "SessionStart",
     additionalContext: `${opening}${protection ? `\n\n${protection}` : ""}${limit ? `\n\n${limit}` : ""}${accounts ? `\n\n${accounts}` : ""}${leftovers ? `\n\n${leftovers}` : ""}${hub ? `\n\n${hub}` : ""}${memory ? `\n\n${memory}` : ""}` } };
 }
 

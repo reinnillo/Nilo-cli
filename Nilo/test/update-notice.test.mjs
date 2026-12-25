@@ -5,16 +5,17 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { resolveProject } from "#core/paths";
+import { harnessPaths, resolveProject } from "#core/paths";
 import { VERSION } from "#core/version";
-import { startAgentSession } from "#agents/agents";
+import { sessionHook, startAgentSession } from "#agents/agents";
 import { nextAction } from "#work/next";
-import { saveUpdateCheck } from "#runtime/self-update";
+import { launchUpdateCheck, saveUpdateCheck } from "#runtime/self-update";
 import { UPDATE_CHECK_INTERVAL_MS, updateRecordPath } from "#runtime/update-record";
 
 /**
- * U3 (1.0.22): el hook lanza `nilo update --check --save` al abrir sesión; esa
- * consulta sale a npm como mucho una vez cada 24 h y deja `NILO_HOME/update.json`.
+ * U3 (1.0.22): abrir una sesión lanza `nilo update --check --save`; esa consulta sale
+ * a npm como mucho una vez cada 6 h y deja `NILO_HOME/update.json`. La sesión se lo
+ * dice a la persona (AV1, 1.8.0).
  * `next` sólo lee ese archivo y avisa a la sesión del propietario, no a un subagente
  * ni a una desatendida, sin abrir ninguna conexión.
  */
@@ -54,7 +55,7 @@ test("--save consulta y guarda la última versión con su fecha, con su propio l
   assert.ok(calls[0].options.timeout > 0, "la consulta separada no puede quedarse colgada");
 });
 
-test("con una consulta de menos de 24 h no se vuelve a consultar; pasadas 24 h, o con fecha futura, sí", async (t) => {
+test("con una consulta reciente no se vuelve a consultar; pasadas 6 h, o con fecha futura, sí", async (t) => {
   const env = await home(t);
   const now = new Date("2026-11-26T10:00:00.000Z");
   const at = (ms) => new Date(now.getTime() - ms).toISOString();
@@ -130,4 +131,54 @@ test("next no abre ninguna conexión: lee lo guardado aunque la red esté cortad
     assert.equal((await nextAction({ project: root, sessionId: owner.session_id })).update_available.version, NEWER);
   } finally { net.Socket.prototype.connect = connect; }
   assert.deepEqual(attempts, []);
+});
+
+test("AV1: al abrir la sesión, en Claude y en Codex, la persona ve la versión nueva, la orden y que reinicie", async (t) => {
+  const { root, env } = await project(t);
+  let sesion = 0;
+  const checks = [];
+  const open = async (host, source, extra = {}) => sessionHook({ project: root, host, env: { ...env, ...extra }, input: { hook_event_name: "SessionStart", session_id: `S-${sesion += 1}`, source },
+    checkUpdates: async () => { checks.push(`${host} ${source}`); } });
+  assert.equal((await open("claude", "startup")).systemMessage, undefined, "sin saber nada no dice nada");
+  await writeRecord(env, { latest: VERSION, checked_at: new Date().toISOString() });
+  assert.equal((await open("claude", "startup")).systemMessage, undefined, "al día");
+
+  await writeRecord(env, { latest: NEWER, checked_at: new Date().toISOString() });
+  const expected = `Hay una versión nueva de Nilo: ${NEWER} (tienes ${VERSION}).\nEn la terminal, en la carpeta del proyecto: nilo update\nDespués cierra esta sesión y ábrela de nuevo.`;
+  for (const host of ["claude", "codex"]) for (const source of ["startup", "resume", "clear"]) {
+    const opened = await open(host, source);
+    assert.equal(opened.systemMessage, expected, `${host} ${source}`);
+    assert.doesNotMatch(opened.hookSpecificOutput.additionalContext, /versión nueva/, "no gasta contexto del agente");
+  }
+  assert.ok(checks.includes("codex startup"), "con sólo Codex también se consulta");
+  const before = checks.length;
+  assert.equal((await open("claude", "compact")).systemMessage, undefined, "la misma sesión a medias");
+  for (const extra of [{ NILO_UNATTENDED: "una-x-abcdef" }, { NILO_CHAT: "c-1" }, { NILO_EXTERNAL_RUN: "ext-x-abcdef" }]) {
+    assert.equal((await open("claude", "startup", extra)).systemMessage, undefined, Object.keys(extra)[0]);
+  }
+  assert.equal(checks.length, before, "donde no hay nadie delante tampoco se consulta");
+
+  // El programa al día y el proyecto en una versión anterior: el mismo mensaje, con la misma orden.
+  await writeRecord(env, { latest: VERSION, checked_at: new Date().toISOString() });
+  const path = harnessPaths(root).manifest;
+  const manifest = JSON.parse(await readFile(path, "utf8"));
+  await writeFile(path, JSON.stringify({ ...manifest, product: { ...manifest.product, version: "1.0.22" } }));
+  assert.match((await open("claude", "startup")).systemMessage, new RegExp(`^Tu Nilo es ${VERSION}, pero este proyecto sigue en 1\\.0\\.22\\.\nEn la terminal.*nilo update\n`));
+  // Un registro ilegible no impide abrir.
+  await writeFile(updateRecordPath(env), "{roto");
+  assert.ok((await open("claude", "startup")).hookSpecificOutput);
+});
+
+test("AV1: la consulta se lanza aparte sólo si toca y si hay una instalación que actualizar", async (t) => {
+  const env = await home(t);
+  const started = [];
+  const child = { on() { return this; }, unref() {} };
+  const launch = (entry = GLOBAL_ENTRY) => launchUpdateCheck({ env, entry, start: (...args) => { started.push(args); return child; } });
+  assert.equal(await launch("/src/HARNESS/Nilo/bin/nilo.mjs"), false);
+  assert.equal(await launch(), true);
+  assert.deepEqual(started[0][1], [GLOBAL_ENTRY, "update", "--check", "--save"]);
+  assert.deepEqual([started[0][2].detached, started[0][2].stdio], [true, "ignore"]);
+  await writeRecord(env, { latest: VERSION, checked_at: new Date().toISOString() });
+  assert.equal(await launch(), false, "acaba de consultarse");
+  assert.equal(started.length, 1);
 });

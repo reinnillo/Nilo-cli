@@ -1,20 +1,21 @@
-import { ownerHome } from "#core/paths";
+import { harnessPaths, ownerHome } from "#core/paths";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
-import { compareReleases } from "#core/release-order";
+import { compareReleases, releaseOfProduct } from "#core/release-order";
 import { RELEASE_LINE, VERSION } from "#core/version";
 
 /**
  * Lo último que se supo del registro (U3, 1.0.22): `NILO_HOME/update.json`, con
- * `{ latest, checked_at }`. Lo escribe `nilo update --check --save`, que el hook de
- * contexto lanza separado al abrir sesión y que consulta npm como mucho una vez cada
- * 24 h; `next` sólo lo lee, así que nunca sale a la red.
+ * `{ latest, checked_at }`. Lo escribe `nilo update --check --save`, que abrir una
+ * sesión lanza separado (`launchUpdateCheck`) y que consulta npm como mucho una vez
+ * cada 6 h. La apertura (`updateMessage`, a la persona) y `next` sólo lo leen, así que
+ * nunca salen a la red.
  *
  * El registro sólo tiene releases de la línea en que empezó el canal, así que lo que
  * publica se compara con esta versión dentro de esa línea.
  */
 
-export const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+export const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const SEMVER = /^\d+\.\d+\.\d+$/;
 
 export const updateRecordPath = (env = process.env) => join(ownerHome(env), "update.json");
@@ -27,7 +28,7 @@ export async function writeUpdateRecord(record, env = process.env) {
   await writeJsonAtomic(updateRecordPath(env), record);
 }
 
-/** Si toca volver a consultar: sin registro, con una fecha ilegible o futura, o pasadas 24 h. */
+/** Si toca volver a consultar: sin registro, con una fecha ilegible o futura, o pasadas 6 h. */
 export function updateCheckDue(record, now = new Date()) {
   const at = Date.parse(record?.checked_at ?? "");
   return !Number.isFinite(at) || at > now.getTime() || now.getTime() - at >= UPDATE_CHECK_INTERVAL_MS;
@@ -42,4 +43,21 @@ export function newerThanInstalled(latest) {
 export async function updateNotice(env = process.env) {
   const record = await readUpdateRecord(env);
   return newerThanInstalled(record?.latest) ? { version: record.latest, command: "nilo update --apply" } : null;
+}
+
+/** La orden de una persona: pregunta antes de cada paso y pone al día también el proyecto. */
+const HOW = "En la terminal, en la carpeta del proyecto: nilo update\nDespués cierra esta sesión y ábrela de nuevo.";
+
+/**
+ * Lo que ve la persona al abrir una sesión (AV1, 1.8.0): que hay una versión nueva,
+ * o que su proyecto se quedó en una anterior a la de su programa, y qué hacer. `null`
+ * si está al día o si no se sabe.
+ */
+export async function updateMessage(root, env = process.env) {
+  const record = await readUpdateRecord(env);
+  if (newerThanInstalled(record?.latest)) return `Hay una versión nueva de Nilo: ${record.latest} (tienes ${VERSION}).\n${HOW}`;
+  const manifest = await readJson(harnessPaths(root).manifest).catch(() => null);
+  const project = manifest?.product ? releaseOfProduct(manifest.product) : null;
+  return project && compareReleases(project, { version: VERSION, line: RELEASE_LINE }) < 0
+    ? `Tu Nilo es ${VERSION}, pero este proyecto sigue en ${project.version}.\n${HOW}` : null;
 }

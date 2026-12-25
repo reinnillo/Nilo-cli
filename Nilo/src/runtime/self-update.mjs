@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { dirname, join, posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -163,9 +164,9 @@ export async function applyUpdate({ env = process.env, project = null, entry = C
 const SAVE_TIMEOUT_MS = 20_000;
 
 /**
- * `nilo update --check --save` (U3, 1.0.22): lo lanza separado el hook de contexto al
+ * `nilo update --check --save` (U3, 1.0.22): lo lanza separado `launchUpdateCheck` al
  * abrir sesión, y deja en `NILO_HOME/update.json` la última versión del registro para
- * que `next` la lea sin salir a la red. Consulta como mucho una vez cada 24 h, y sólo
+ * que se lea sin salir a la red. Consulta como mucho una vez cada 6 h, y sólo
  * si este CLI es una instalación global, la única que `update --apply` puede
  * actualizar: un checkout o npx no tienen aviso que dar. Un fallo también se guarda,
  * con su fecha, para no reintentar en cada sesión de una máquina sin red.
@@ -174,7 +175,7 @@ export async function saveUpdateCheck({ env = process.env, entry = CLI_ENTRY, pl
   const location = installLocation(entry, platform);
   if (location.kind !== "global") return { saved: false, why: `este CLI no es una instalación global (${location.kind}): no hay aviso que dar` };
   const previous = await readUpdateRecord(env);
-  if (!updateCheckDue(previous, now)) return { saved: false, why: `ya se consultó en las últimas 24 h (${previous.checked_at})`, latest: previous.latest ?? null };
+  if (!updateCheckDue(previous, now)) return { saved: false, why: `ya se consultó en las últimas 6 h (${previous.checked_at})`, latest: previous.latest ?? null };
   let record;
   try {
     record = { latest: await registryLatest({ npm, env, timeout: SAVE_TIMEOUT_MS }), checked_at: now.toISOString() };
@@ -183,6 +184,18 @@ export async function saveUpdateCheck({ env = process.env, entry = CLI_ENTRY, pl
   }
   await writeUpdateRecord(record, env);
   return { saved: true, ...record };
+}
+
+/**
+ * Lanza esa consulta al abrir una sesión, en Claude y en Codex (AV1, 1.8.0), sin
+ * esperarla: lo que sepa lo dirá la sesión siguiente. No arranca nada si no toca o si
+ * este CLI no es una instalación que actualizar. Devuelve si la lanzó.
+ */
+export async function launchUpdateCheck({ env = process.env, entry = CLI_ENTRY, platform = process.platform, start = spawn } = {}) {
+  if (installLocation(entry, platform).kind !== "global" || !updateCheckDue(await readUpdateRecord(env))) return false;
+  // Sin poder arrancarla no hay aviso, y la sesión abre igual.
+  start(process.execPath, [entry, "update", "--check", "--save"], { shell: false, windowsHide: true, detached: true, stdio: "ignore", env: { ...env, NILO_AGENT: "1" } }).on("error", () => {}).unref();
+  return true;
 }
 
 /** `nilo update [--check] [--save] [--apply]`: sin `--apply` sólo consulta. */

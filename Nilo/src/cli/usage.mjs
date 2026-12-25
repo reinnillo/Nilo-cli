@@ -801,8 +801,8 @@ Uso:
     Consulta en npm la última versión de nilo-cli (--check, lo que hace sin flags) y, con --apply, la instala en el
     mismo prefijo que este CLI y dice qué proyectos necesitan nilo upgrade (el actual y los del hub). No corre upgrade.
     Desde npx dice npx nilo-cli@latest; en una sesión desatendida --apply se niega: instalar es del propietario.
-    --save (lo lanza el hook al abrir sesión) guarda la consulta en NILO_HOME/update.json, como mucho una vez al día,
-    y next avisa a la sesión del propietario con update_available si hay una versión nueva.
+    --save (lo lanza el hook al abrir sesión) guarda la consulta en NILO_HOME/update.json, como mucho cada 6 horas.
+    Si hay una versión nueva, la sesión se lo dice al propietario al abrirse, y next lo repite en update_available.
   nilo upgrade [--project PATH] [--apply]
     Lleva .Nilo a la version instalada de Nilo. Sin --apply enseña que cambiaria; con el, guarda antes una copia.
   nilo upgrade:verify --backup ABSOLUTE

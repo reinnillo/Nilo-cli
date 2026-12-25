@@ -31,8 +31,9 @@ Para cambiar un `.Nilo/` ya montado, usa `upgrade`; no esperes que `init` haga e
 
 ## Actualizar
 
-Al abrir sesión, el hook de Nilo consulta el registro como mucho una vez al día, y `next` avisa a la sesión del
-propietario con `update_available` cuando hay una versión nueva. En tu terminal,
+Al abrir una sesión de Claude o de Codex, Nilo consulta el registro como mucho cada 6 horas, sin hacerte esperar. Si hay
+una versión nueva, o si tu proyecto se quedó en una anterior a la de tu programa, la sesión te lo dice al abrirse, con la
+orden que la pone y el recordatorio de cerrarla y volver a abrirla. En tu terminal,
 `nilo update` lo hace todo seguido, preguntando antes de cada cosa: instala la versión nueva, pone al día con ella los
 proyectos de la máquina, con copia de seguridad, y los comprueba. Con `--yes` no pregunta. Un proyecto con agentes
 trabajando o en una versión posterior se salta, y si uno falla los demás siguen y el resumen lo dice.

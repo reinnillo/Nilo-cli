@@ -145,22 +145,6 @@ const args = [CLI, "next", "--project", ROOT, "--compact"];
 if (input.session_id) args.push("--session-id", String(input.session_id));
 if (input.transcript_path) args.push("--transcript", String(input.transcript_path));
 
-// Al abrir sesión, la consulta de versiones nuevas (U3, 1.0.22) corre separada y sin
-// esperarla: `update --save` decide si toca (como mucho una vez al día) y deja lo que
-// sepa para el `next` de una sesión siguiente. Nunca retrasa ni bloquea este turno.
-// Si toca lo pregunta aquí, a su dueño, antes de lanzar nada (N1, 1.0.25): un CLI
-// entero que arranca para no hacer nada compite con `next` por la máquina.
-async function updateCheckDue() {
-  const record = await import(pathToFileURL(join(dirname(dirname(CLI)), "src", "runtime", "update-record.mjs")).href).catch(() => null);
-  return !record || record.updateCheckDue(await record.readUpdateRecord());
-}
-if (event === "SessionStart" && await updateCheckDue()) {
-  try {
-    spawn(process.execPath, [CLI, "update", "--check", "--save"], { cwd: ROOT, shell: false, windowsHide: true, detached: true,
-      stdio: "ignore", env: { ...process.env, NILO_AGENT: "1" } }).on("error", () => {}).unref();
-  } catch {}
-}
-
 // Un subagente recién lanzado con una delegación (VF3, 1.7.0): su arranque consta antes de calcular
 // `next`, que si no pediría resolver una delegación que ya corre. Cualquier otro agente no arranca nada.
 // Si no se pudo registrar, el paso de `next` lo dice y el comando de siempre sigue valiendo.
