@@ -500,10 +500,8 @@ export async function runCli(args) {
     printJson(await useAccount({ name: options.positional, provider: options.provider, project: options.givenProject, dryRun: options.dryRun === true })); return;
   }
   if (command === "account:share") {
-    const { shareAccounts } = await import("#autonomy/accounts");
-    const shared = await shareAccounts({ names: options.positionals ?? [], all: options.all === true, off: options.off === true, project: options.project });
-    const checked = shared.changed && shared.project ? await (await import("#agents/agent-accounts")).checkAgentAccounts(shared.project) : null;
-    printJson({ ...shared, ...(checked ? { checked } : {}) }); return;
+    const { shareAndCheckAccounts } = await import("#agents/agent-accounts");
+    printJson(await shareAndCheckAccounts({ names: options.positionals ?? [], all: options.all === true, off: options.off === true, project: options.project })); return;
   }
   if (command === "account:remove") {
     const { removeAccount } = await import("#autonomy/accounts");

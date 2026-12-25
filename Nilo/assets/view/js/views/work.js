@@ -84,7 +84,22 @@ function pausedChip(paused) {
   return `<span class="chip plain tone-waiting" title="${esc(why)}">En pausa</span>`;
 }
 
-function initiativeCard(initiative, keep, params) {
+/**
+ * Pausar o retomar el frente de una initiative (IW4, 1.8.0). Un frente puede
+ * llevar varias: se nombran todas antes de confirmar.
+ */
+function streamDecision(initiative, ctx) {
+  if (!acting.able(ctx) || !initiative.stream || (initiative.status === "DONE" && !initiative.paused)) return "";
+  const all = ctx.view.work.initiatives.filter((entry) => entry.stream === initiative.stream);
+  const named = all.map((entry) => `«${esc(entry.title)}»`).join(", ");
+  const key = `stream:${initiative.stream}/${initiative.id}`;
+  return `<div class="initiative-act">${initiative.paused
+    ? decision(key, { label: "Retomar", name: "stream:resume", data: () => ({ stream: initiative.stream }), done: "Retomado", effect: () => [`Nilo volverá a trabajar en ${named}, por donde se quedó.`] })
+    : decision(key, { label: "Pausar", name: "stream:pause", data: () => ({ stream: initiative.stream }), done: "En pausa",
+      effect: () => [`Nilo dejará de trabajar en ${named} hasta que lo retomes. Lo que alguien esté haciendo ahora mismo termina su paso, y no se pierde nada.`] })}</div>`;
+}
+
+function initiativeCard(initiative, keep, params, ctx) {
   const phases = initiative.phases.map((phase) => {
     const blocks = phase.blocks.map((block) => ({ block, units: block.units.filter(keep) })).filter((entry) => entry.units.length);
     if (!blocks.length) return "";
@@ -111,6 +126,7 @@ function initiativeCard(initiative, keep, params) {
       <span class="spacer"></span>${initiative.paused ? pausedChip(initiative.paused) : ""}${chip(UNIT_STATUS, initiative.status)}
       <span class="initiative-progress"><span class="small muted">${percent(initiative.progress.done, initiative.progress.total)}% · ${initiative.progress.done}/${initiative.progress.total}</span>${doneBar(initiative.progress, { size: "", key: `initiative:${initiative.id}` })}</span>
     </div>
+    ${streamDecision(initiative, ctx)}
     ${initiativeScope(initiative)}
     ${phases}
   </section>`;
@@ -228,6 +244,7 @@ function drawer(ctx, ref) {
 }
 
 const WorkView = {
+  act: decide,
   render(ctx) {
     const work = ctx.view.work;
     const params = ctx.route.params;
@@ -241,7 +258,7 @@ const WorkView = {
       if (entry.id) query.set("status", entry.id); else query.delete("status");
       return `<a class="filter ${entry.tone ? `tone-${entry.tone}` : ""}" href="#/trabajo${query.toString() ? `?${query}` : ""}" aria-pressed="${entry === group}">${esc(entry.label)} <span class="badge soft">${count}</span></a>`;
     }).join("");
-    const cards = work.initiatives.map((initiative) => initiativeCard(initiative, keep, base)).join("");
+    const cards = work.initiatives.map((initiative) => initiativeCard(initiative, keep, base, ctx)).join("");
     return `<div class="view-title"><h1>Trabajo</h1><p>${plural(work.progress.total, "unit", "units")} · ${percent(work.progress.done, work.progress.total)}% hecho</p></div>
       ${partsTable(work.parts, ctx.view.past)}
       <div class="filters" data-keyed>${filters}<span class="spacer"></span><input class="search" type="search" placeholder="Buscar unit (/)" aria-label="Buscar unit"></div>

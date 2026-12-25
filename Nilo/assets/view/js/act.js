@@ -2,6 +2,7 @@
 // La clave se guarda para esta dirección; la cookie que la acompaña no la puede leer este código.
 
 const ACT_KEY = "act-key";
+const SETTINGS_FRESH_MS = 9_000;
 
 async function postAction(name, data = {}) {
   let response;
@@ -25,6 +26,8 @@ const acting = {
   authorized: null,
   pairing: { code: "", busy: false, error: null },
   drafts: new Map(),
+  /** Cómo está lo que se decide en «Ajustes»: es de la máquina, así que sólo lo recibe un navegador autorizado, y no llega en vivo. */
+  settings: { value: null, error: null, at: 0, loading: false },
   /** ¿Se puede actuar sobre lo que se ve? Ni en la copia ni mirando el pasado. */
   able(ctx) { return this.live && this.authorized === true && !ctx.past; },
   draft(key) { return this.drafts.get(key) ?? {}; },
@@ -47,6 +50,19 @@ const acting = {
     memory.set(ACT_KEY, "");
     this.authorized = false;
     this.drafts.clear();
+  },
+  /** Los ajustes, pedidos otra vez si llevan un rato; al llegar, repinta sólo si cambiaron. */
+  wantSettings(ctx) {
+    const { settings } = this;
+    if (this.able(ctx) && !settings.loading && Date.now() - settings.at > SETTINGS_FRESH_MS) {
+      settings.loading = true;
+      const before = JSON.stringify([settings.value, settings.error]);
+      postAction("settings").then(({ result }) => { settings.value = result; settings.error = null; }, (error) => {
+        settings.error = error.message;
+        if (error.code === "VIEW-BROWSER-NOT-ALLOWED") this.authorized = false;
+      }).then(() => { settings.loading = false; settings.at = Date.now(); if (JSON.stringify([settings.value, settings.error]) !== before) ctx.repaint(); });
+    }
+    return settings;
   },
   /** Manda la acción de `key`. Si el permiso ya no vale, la página vuelve a ofrecer autorizarse. */
   async send(key, name, data) {
@@ -80,4 +96,72 @@ function pairingCard(what) {
 
 /** Que este navegador puede actuar, y cómo dejar de autorizarlo. */
 const allowedLine = () => (acting.live && acting.authorized
-  ? `<p class="muted small allowed">${icon("check")} Este navegador puede contestar por ti en este proyecto. <button class="link-button small" type="button" data-action="forget">Dejar de autorizarlo</button></p>` : "");
+  ? `<p class="muted small allowed">${icon("check")} Este navegador puede contestar y decidir por ti en este proyecto. <button class="link-button small" type="button" data-action="forget">Dejar de autorizarlo</button></p>` : "");
+
+/** Leer lo que se va a hacer y confirmarlo: la misma caja en una pregunta y en un ajuste. */
+const confirmBox = (key, text, { busy = false, label = "Confirmar", back = "Cambiar" } = {}) => `<div class="confirm" role="group" aria-label="${esc(label)}">${text}
+      <div class="row"><button class="button primary" type="button" data-do="send" data-act="${esc(key)}" data-focus ${busy ? "disabled" : ""}>${busy ? "Guardando…" : esc(label)}</button>
+      <button class="button" type="button" data-do="back" data-act="${esc(key)}" ${busy ? "disabled" : ""}>${esc(back)}</button></div></div>`;
+
+/**
+ * Las decisiones que se ven ahora (IW4, 1.8.0), por su clave: qué acción mandan,
+ * con qué datos y qué se lee antes de confirmar. Las declara la vista al
+ * pintarse, así que lo que se confirma es siempre lo que está a la vista.
+ */
+const decisions = new Map();
+
+/**
+ * Un ajuste que se cambia: su botón y, al pulsarlo, lo que va a pasar con
+ * «Confirmar». `data(borrador)` son los datos de la acción, `problem(borrador)`
+ * lo que falta elegir y, con `preview`, `effect` recibe además lo que contesta
+ * la acción sin cambiar nada. `after(resultado)` son los avisos que deja.
+ */
+function decision(key, { label, name, data = () => ({}), effect, problem = () => null, preview = false, after = () => [], done = "Hecho", primary = false }) {
+  decisions.set(key, { name, data, problem, preview, after, done });
+  const draft = acting.draft(key);
+  if (draft.confirm || draft.busy) return confirmBox(key, effect(draft, draft.preview).map((line) => `<p>${line}</p>`).join(""), { busy: draft.busy, label, back: "Cancelar" });
+  const notes = (draft.notes ?? []).map((note) => `<p class="small muted" role="status">${icon("alert")} ${esc(note)}</p>`).join("");
+  return `${draft.error ? `<p class="small problem" role="alert">${icon("alert")} ${esc(draft.error)}</p>` : ""}${notes}
+    <button class="button ${primary ? "primary" : ""}" type="button" data-do="ask" data-act="${esc(key)}" ${draft.asking ? "disabled" : ""}>${draft.asking ? "Mirando…" : esc(label)}</button>`;
+}
+
+/** Una casilla del borrador de `key`: lo marcado, o lo que ya estaba si aún no se tocó. */
+const markedIn = (key, now) => acting.draft(key).choice ?? now;
+const checkbox = (key, value, text, now) => `<label class="row check"><input type="checkbox" data-do="mark" data-act="${esc(key)}" value="${esc(value)}" data-now="${esc(JSON.stringify(now))}" ${markedIn(key, now).includes(value) ? "checked" : ""}> <span>${text}</span></label>`;
+
+/** Lo que hace un botón o una casilla de un ajuste. */
+async function decide(kind, key, value, ctx, { now = [] } = {}) {
+  const entry = decisions.get(key);
+  if (!entry) return;
+  if (kind === "mark") { const marked = markedIn(key, now); acting.update(key, { choice: marked.includes(value) ? marked.filter((other) => other !== value) : [...marked, value], error: null, notes: [] }); return; }
+  if (kind === "back") { acting.update(key, { confirm: false }); ctx.repaint(); return; }
+  if (kind === "ask") {
+    const missing = entry.problem(acting.draft(key));
+    if (missing) { acting.update(key, { error: missing }); ctx.repaint(); return; }
+    acting.update(key, { asking: entry.preview, confirm: !entry.preview, error: null, notes: [], preview: null });
+    ctx.repaint();
+    if (!entry.preview) return;
+    try { acting.update(key, { preview: (await postAction(entry.name, { ...entry.data(acting.draft(key)), preview: true })).result, asking: false, confirm: true }); } catch (error) {
+      if (error.code === "VIEW-BROWSER-NOT-ALLOWED") acting.authorized = false;
+      acting.update(key, { asking: false, error: error.message });
+    }
+    ctx.repaint();
+    focusDecision();
+    return;
+  }
+  if (kind !== "send") return;
+  const sending = acting.send(key, entry.name, entry.data(acting.draft(key)));
+  ctx.repaint();
+  const result = await sending;
+  if (acting.draft(key).done) {
+    acting.drafts.delete(key);
+    const notes = entry.after(result).filter(Boolean);
+    if (notes.length) acting.update(key, { notes });
+    toast(entry.done);
+  }
+  acting.settings.at = 0;
+  ctx.repaint();
+}
+
+/** El foco, en lo que toca decidir: el botón que se pulsó ya no está. */
+const focusDecision = () => $("main [data-focus]")?.focus();

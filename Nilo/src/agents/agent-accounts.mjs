@@ -2,6 +2,7 @@ import { refreshProjectLimits } from "#agents/account-quota";
 import { observeProvider, runCli } from "#agents/external-agents";
 import { EXTERNAL_AGENTS, EXTERNAL_PROVIDERS } from "#agents/external-catalog";
 import { accountUnavailability, receivingAccounts, refreshObservations } from "#agents/role-executor";
+import { shareAccounts } from "#autonomy/accounts";
 import { DEFAULT_ACCOUNT, parseAccount } from "#autonomy/machine";
 
 /**
@@ -47,4 +48,10 @@ export async function refreshAgentAccounts(root, { env = process.env, observe = 
 export async function checkAgentAccounts(root, { role = null, env = process.env, ...probes } = {}) {
   await refreshAgentAccounts(root, { env, ...probes });
   return agentAccounts(root, { role, env });
+}
+
+/** `account:share` entero: reparte los agentes y, si cambió algo en un proyecto, mira ahora si esas cuentas pueden trabajar. */
+export async function shareAndCheckAccounts(options = {}) {
+  const shared = await shareAccounts(options);
+  return shared.changed && shared.project ? { ...shared, checked: await checkAgentAccounts(shared.project, options.env ? { env: options.env } : {}) } : shared;
 }

@@ -31,9 +31,7 @@ function answerPanel(question, key) {
   const draft = acting.draft(key);
   if (draft.done) return `<p class="small" role="status">${icon("check")} Respuesta guardada: ${esc(answerText(draft))}</p>`;
   const problem = draft.error ? `<p class="small problem" role="alert">${icon("alert")} ${esc(draft.error)}</p>` : "";
-  if (draft.confirm || draft.busy) return `<div class="confirm" role="group" aria-label="Confirmar la respuesta"><p>Vas a contestar: <b>${esc(answerText(draft))}</b></p>
-      <div class="row"><button class="button primary" type="button" data-do="send" data-act="${esc(key)}" data-focus ${draft.busy ? "disabled" : ""}>${draft.busy ? "Guardando…" : "Confirmar"}</button>
-      <button class="button" type="button" data-do="back" data-act="${esc(key)}" ${draft.busy ? "disabled" : ""}>Cambiar</button></div></div>`;
+  if (draft.confirm || draft.busy) return confirmBox(key, `<p>Vas a contestar: <b>${esc(answerText(draft))}</b></p>`, { busy: draft.busy });
   const multiple = question.multi_select ? `<button class="button primary" type="button" data-do="review" data-act="${esc(key)}">Contestar con lo marcado</button>` : "";
   return `${problem}${multiple ? `<div class="row">${multiple}</div>` : ""}
     <details class="other" data-key="other:${esc(key)}" ${draft.other ? "open" : ""}><summary class="small">Responder con otra cosa</summary>

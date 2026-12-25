@@ -1133,6 +1133,12 @@ sólo mostraba el árbol de units, y ningún paso del flujo la ofrecía.
   se guarda en la carpeta de Nilo del equipo (sólo huellas) y se quita con `nilo view:revoke`. Evita que otra web, otro
   usuario o un agente encerrado conteste por el propietario; no a un agente sin encierro que se lo proponga, que corre con
   su mismo usuario. Sin permiso, la página enseña cada acción como su comando; la copia exportada nunca actúa.
+- **Decidir (IW4, 1.8.0).** «Ajustes» y el botón de pausar de «Trabajo» son más acciones de esa lista: frentes, autonomía,
+  reanudación, inspección, chat y cuentas. Cada una deja lo mismo que su comando (`test/view-settings.test.mjs` los
+  compara) y dice antes a qué afecta; las que mueven a otros proyectos lo preguntan con `preview`, que no cambia nada. Cómo
+  están esos ajustes (`#view/settings`) es de la máquina, así que no va en el modelo de la vista: sólo lo recibe un navegador
+  autorizado, con los otros proyectos por su nombre. Quien decide es ese navegador, no el programa que dejó abierta la
+  página. Publicar, conectar una cuenta o un canal y dejar leer secretos siguen en la terminal.
 
 ## Garantías y no garantías
 

@@ -1,6 +1,16 @@
 import { createHash } from "node:crypto";
+import { shareAndCheckAccounts } from "#agents/agent-accounts";
+import { activateAutonomy, deactivateAutonomy } from "#autonomy/activation";
+import { useAccount } from "#autonomy/accounts";
+import { setInspection } from "#autonomy/autonomy";
+import { UNATTENDED_ENV, parseAccount } from "#autonomy/machine";
+import { setResume } from "#autonomy/resume-store";
+import { configureNotices } from "#chat/notices";
+import { configureChatProject } from "#chat/projects";
 import { answerHumanGate } from "#work/human-gate";
+import { pauseStreams, resumeStream } from "#work/stream-pause";
 import { BROWSER_DAYS, pairBrowser, pairedBrowser, revokeBrowsers } from "#view/browsers";
+import { ownerSettings } from "#view/settings";
 
 /**
  * Lo que la página puede hacer, además de enseñar (IW1, 1.8.0). Es una lista
@@ -24,7 +34,37 @@ const required = (value, what) => {
   return value;
 };
 
+const choice = (value, what) => {
+  if (typeof value !== "boolean") throw refused(400, "VIEW-ACTION-INVALID", `Falta decir ${what}.`);
+  return value;
+};
+const names = (value, what) => {
+  if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string" || !entry.trim())) throw refused(400, "VIEW-ACTION-INVALID", `Falta ${what}.`);
+  return value;
+};
+
+/**
+ * Cada una con los datos que manda la página, nunca una ruta: actúan en el
+ * proyecto que la sirve. `preview` no cambia nada: dice lo que pasaría, para
+ * leerlo antes de confirmar. Publicar no está: se empieza por lo que se deshace
+ * con otro clic.
+ */
 export const ACTIONS = Object.freeze({
+  /** Cómo está lo que se decide en «Ajustes» (IW4, 1.8.0). No cambia nada; se pide por aquí porque habla de la máquina, no sólo del proyecto. */
+  settings: ({ root, env }) => ownerSettings(root, { env }),
+  "stream:pause": ({ root, env }, { stream }) => pauseStreams({ project: root, streams: [required(stream, "qué pausar")], env }),
+  "stream:resume": ({ root, env }, { stream }) => resumeStream({ project: root, stream: required(stream, "qué retomar"), env }),
+  "autonomy:on": ({ root, env }, { initiatives, preview }) => activateAutonomy({ project: root, initiatives: names(initiatives, "elegir en qué trabaja"), dryRun: preview === true, env }),
+  "autonomy:off": ({ root, env }) => deactivateAutonomy({ project: root, env }),
+  "autonomy:inspect": ({ root, env }, { on }) => setInspection({ project: root, enabled: choice(on, "si se enciende o se apaga"), env }),
+  resume: ({ root, env, system }, { on }) => setResume({ project: root, enabled: choice(on, "si se enciende o se apaga"), env, ...system }),
+  "chat:project": ({ root, env }, { open }) => configureChatProject({ project: root, open: choice(open, "si se abre o se cierra"), env }),
+  "chat:notify": ({ env }, { only, brief }) => configureNotices({ only: names(only, "elegir los avisos"), brief: choice(brief, "si van resumidos"), env }),
+  "account:use": ({ root, env }, { account, everywhere, preview }) => {
+    const { provider, name } = parseAccount(required(account, "la cuenta"));
+    return useAccount({ name, provider, project: choice(everywhere, "dónde se usa") ? undefined : root, dryRun: preview === true, env });
+  },
+  "account:share": ({ root, env }, { accounts, preview }) => shareAndCheckAccounts({ names: names(accounts, "elegir las cuentas"), off: accounts.length === 0, project: root, dryRun: preview === true, env }),
   /** Contestar una pregunta del Human-Gate: una opción, varias o texto propio, como `human-gate:answer` y `nilo top`. */
   "gate:answer": async ({ root, browser }, { initiative, question, choice, other, note }) => {
     if (other === undefined && !(typeof choice === "string" || Array.isArray(choice) && choice.length && choice.every((entry) => typeof entry === "string"))) {
@@ -79,7 +119,9 @@ export const isAction = (url) => url.pathname.startsWith(PREFIX);
  * navegador; lo demás, una acción de la lista. `send(status, valor, cabeceras)`
  * responde y `changed()` avisa de que el estado pudo cambiar.
  */
-export function actionHandler(root, { env = process.env, changed = () => {} } = {}) {
+export function actionHandler(root, { env = process.env, changed = () => {}, system = {} } = {}) {
+  // Quien decide es el navegador que autorizó una persona, no el programa que dejó la página abierta: su marca no cuenta.
+  const { [UNATTENDED_ENV]: _unattended, NILO_EXTERNAL_RUN: _run, ...owner } = env;
   return async (request, url, send) => {
     try {
       if (request.method !== "POST") throw refused(405, "VIEW-ACTION-FORMAT", "Una acción se manda con POST.");
@@ -99,8 +141,8 @@ export function actionHandler(root, { env = process.env, changed = () => {} } = 
         return send(200, { ok: true }, { "Set-Cookie": cookieHeader(root, "", 0) });
       }
       if (!Object.hasOwn(ACTIONS, name)) throw refused(404, "VIEW-ACTION-UNKNOWN", "La página no puede hacer eso.");
-      const result = await ACTIONS[name]({ root, browser, env }, input);
-      changed();
+      const result = await ACTIONS[name]({ root, browser, env: owner, system }, input);
+      if (name !== "settings" && input.preview !== true) changed();
       return send(200, { ok: true, result });
     } catch (error) {
       const code = error.code ?? /^([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+):/.exec(error.message)?.[1] ?? "VIEW-ACTION-FAILED";

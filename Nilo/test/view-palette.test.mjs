@@ -8,7 +8,7 @@ import { loadScripts } from "./support/browser.mjs";
  * o fichero desde el modelo cargado, y se maneja entera con teclado.
  */
 
-const { paletteEntries, paletteMatches, partsTable } = await loadScripts(["format.js", "dom.js", "views/work.js", "palette.js"], ["paletteEntries", "paletteMatches", "partsTable"]);
+const { paletteEntries, paletteMatches, partsTable } = await loadScripts(["format.js", "dom.js", "source.js", "act.js", "views/work.js", "palette.js"], ["paletteEntries", "paletteMatches", "partsTable"]);
 
 test("la tabla de partes muestra las respuestas literales y distingue los checks sin interpretar HTML", () => {
   const html = partsTable([{ title: "Parte <uno>", purpose: "Resolver", status: "READY", progress: { done: 0, total: 1 },

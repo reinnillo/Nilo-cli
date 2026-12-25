@@ -13,12 +13,13 @@ import { accountsMachine, seen, spend } from "./support/accounts-machine.mjs";
 
 /** CU4 (1.7.4): las cuentas que reciben agentes las dice el reparto, y se miran al elegirlas, no en la primera delegación. */
 const OLD = "2020-01-01T00:00:00.000Z";
-/** Una CLI de mentira: apunta a quién se miró y a la vez de cuántas, y deja la observación que diga `states`. */
-function observer(states = {}) {
-  const looked = []; let live = 0; const together = { most: 0 };
+/** Una CLI de mentira: apunta a quién se miró y a la vez de cuántas, y deja la observación que diga `states`. Ninguna contesta hasta que hay `expected` a la vez. */
+function observer(states = {}, expected = 1) {
+  const looked = []; let live = 0; let arrived; const all = new Promise((resolve) => { arrived = resolve; }); const together = { most: 0 };
   const observe = async (root, provider, { account = "default" } = {}) => {
     looked.push(`${provider}:${account}`); live += 1; together.most = Math.max(together.most, live);
-    await new Promise((resolve) => { setTimeout(resolve, 20); });
+    if (live === expected) arrived();
+    await Promise.race([all, new Promise((resolve) => { setTimeout(resolve, 30_000).unref(); })]);
     live -= 1;
     await seen(root, provider, account, states[`${provider}:${account}`]);
   };
@@ -77,7 +78,7 @@ test("se vuelve a mirar la que no podía, aunque se mirara hace poco, y todas va
   const { root } = await accountsMachine(t, ["a", "b", "c"]);
   await shareAccounts({ names: ["a", "b", "c"], project: root });
   for (const name of ["a", "b", "c"]) await seen(root, "claude", name, { logged_in: false });
-  const { observe, looked, together, run } = observer();
+  const { observe, looked, together, run } = observer({}, 4);
   await refreshAgentAccounts(root, { observe, run });
   assert.deepEqual(looked.sort(), ["claude:a", "claude:b", "claude:c", "claude:default"], "y la que usa el proyecto");
   assert.equal(together.most, 4);

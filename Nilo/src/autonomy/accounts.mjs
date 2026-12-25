@@ -395,9 +395,9 @@ export async function workingAccounts(env = process.env) {
  * `nilo account:share NOMBRE… | --all | --off`: las cuentas entre las que Nilo
  * reparte los agentes (CU2, 1.7.4). Son de la máquina, no del proyecto, que se
  * comparte. `codex` o `claude` es la principal de ese proveedor. Sin nada, dice cómo está. Los roles que el proyecto dejó fijados no
- * se mueven: los nombra, con la orden que los suelta.
+ * se mueven: los nombra, con la orden que los suelta. Con `dryRun`, lo que quedaría y sus avisos, sin guardarlo.
  */
-export async function shareAccounts({ names = [], all = false, off = false, project = null, env = process.env } = {}) {
+export async function shareAccounts({ names = [], all = false, off = false, project = null, dryRun = false, env = process.env } = {}) {
   if ([names.length > 0, all, off].filter(Boolean).length > 1) throw failure("ACCOUNT-SHARE-OPTIONS", "di los nombres de las cuentas, --all o --off, sólo uno de los tres");
   const changes = names.length > 0 || all || off;
   if (changes) assertOwner(env, "repartir los agentes entre tus cuentas");
@@ -406,7 +406,8 @@ export async function shareAccounts({ names = [], all = false, off = false, proj
     const chosen = off ? [] : all ? await workingAccounts(env) : (await Promise.all(names.map((name) => (PROVIDER_IDS.includes(name) ? { key: `${name}:${principalOf(registry, name)}` } : findAccount(name, { env }))))).map((account) => account.key);
     if (!off && !chosen.length) throw failure("ACCOUNT-SHARE-EMPTY", "no hay ninguna cuenta con la que trabajar en esta máquina: conecta una con nilo account:connect");
     const accounts = [...new Set(chosen.map((key) => canonicalAccount(registry, key)))];
-    registry = await changeRegistry(env, ({ share: _, ...current }) => (accounts.length ? { ...current, share: { accounts } } : current));
+    const change = ({ share: _, ...current }) => (accounts.length ? { ...current, share: { accounts } } : current);
+    registry = dryRun ? change(registry ?? { projects: [] }) : await changeRegistry(env, change);
   }
   const accounts = sharedAccounts(registry);
   const root = accounts.length ? await containingProject(project ?? ".").catch(() => null) : null;
@@ -417,7 +418,7 @@ export async function shareAccounts({ names = [], all = false, off = false, proj
   const warnings = [...(several("claude") ? [`Si una de tus cuentas de Claude se agota, Nilo sigue en las demás. ${CLAUDE_LIMITS_NOTICE} Se quita con nilo account:share --off`] : []),
     ...(several("codex") ? ["Si una de tus cuentas de Codex se agota, Nilo no sigue en otra de Codex, porque las condiciones de OpenAI prohíben eludir sus límites: espera, o sigue en Claude si está en el reparto"] : []),
     ...(doubtful ? [`${doubtful} es la sesión que tu CLI tiene iniciada. Si es la misma cuenta que otra de la lista, repite la orden nombrando sólo las demás: contaría dos veces`] : [])];
-  return { status: accounts.length ? "shared" : "off", accounts, ...(changes ? { changed: true } : {}), ...(root ? { project: root } : {}), ...(fixed.length ? { fixed } : {}), ...(changes && warnings.length ? { warnings } : {}) };
+  return { status: accounts.length ? "shared" : "off", accounts, ...(changes ? { changed: !dryRun } : {}), ...(root ? { project: root } : {}), ...(fixed.length ? { fixed } : {}), ...(changes && warnings.length ? { warnings } : {}) };
 }
 
 /** `nilo account:remove NOMBRE [--dry-run]`: olvida una cuenta que nadie usa. Su carpeta, con sus conversaciones, no se borra. */

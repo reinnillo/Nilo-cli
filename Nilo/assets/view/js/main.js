@@ -8,6 +8,7 @@ const ROUTES = [
   { id: "actividad", label: "Actividad", icon: "pulse", view: () => ActivityView },
   { id: "decisiones", label: "Decisiones", icon: "scale", view: () => DecisionsView },
   { id: "ficheros", label: "Ficheros", icon: "folder", view: () => FilesView },
+  { id: "ajustes", label: "Ajustes", icon: "gear", view: () => SettingsView },
 ];
 
 const app = document.getElementById("app");
@@ -288,9 +289,9 @@ function toggleTheme() {
 }
 
 /** Una acción de la vista (IW1, 1.8.0). El foco pasa a lo que toca decidir: el botón que se pulsó ya no está. */
-async function act(kind, key, value) {
-  const working = route().view().act?.(kind, key, value, context());
-  $("main [data-focus]")?.focus();
+async function act(kind, key, value, options) {
+  const working = route().view().act?.(kind, key, value, context(), options);
+  focusDecision();
   await working;
 }
 
@@ -300,7 +301,7 @@ function bindGlobal() {
     if (copy) { event.preventDefault(); await copyText(copy.dataset.copy, copy.parentElement.querySelector("code")); return; }
     const action = event.target.closest("[data-action]")?.dataset.action;
     if (action === "theme") toggleTheme();
-    if (action === "refresh") { await load(); render(); }
+    if (action === "refresh") { acting.settings.at = 0; await load(); render(); }
     if (action === "dismiss-changes") { state.changes = []; renderChanges(); }
     if (action === "travel") { state.travelling = !state.travelling; if (!state.travelling) state.at = null; render(); if (state.travelling) $("#timebar input")?.focus(); }
     if (action === "now") { state.at = null; render(); }
@@ -313,7 +314,7 @@ function bindGlobal() {
     if (event.target.matches?.("main .search")) route().view().search?.($("#main"), searchTerm());
   });
   document.addEventListener("change", (event) => {
-    if (event.target.matches?.("input[data-do]")) { act(event.target.dataset.do, event.target.dataset.act, event.target.value); return; }
+    if (event.target.matches?.("input[data-do]")) { act(event.target.dataset.do, event.target.dataset.act, event.target.value, { now: JSON.parse(event.target.dataset.now ?? "[]") }); return; }
     if (event.target.closest?.("main")) route().view().change?.(event.target, context());
   });
   document.addEventListener("submit", async (event) => {
@@ -335,7 +336,7 @@ function bindGlobal() {
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? "");
     if (event.key === "Escape") { document.activeElement?.blur?.(); route().view().escape?.(context()); return; }
     if (typing) return;
-    if (/^[1-7]$/.test(event.key)) { navigate(ROUTES[Number(event.key) - 1].id); event.preventDefault(); }
+    if (Number(event.key) >= 1 && Number(event.key) <= ROUTES.length) { navigate(ROUTES[Number(event.key) - 1].id); event.preventDefault(); }
     if (event.key === "/") { const search = $("main .search"); if (search) { search.focus(); event.preventDefault(); } }
   });
   addEventListener("hashchange", async () => {

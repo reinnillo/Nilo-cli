@@ -64,7 +64,7 @@ nilo view
 
 ![Vista local de Nilo con el observatorio de consumo](https://unpkg.com/nilo-cli@latest/docs/img/nilo-view.png)
 
-Ahí mismo puedes contestar con un clic lo que Nilo te pregunta. La página sólo obedece al navegador que tú autorizas:
+Ahí mismo contestas con un clic lo que Nilo te pregunta, pausas trabajo, cambias de cuenta o lo dejas trabajando sin ti. La página sólo obedece al navegador que tú autorizas:
 `nilo view:allow` te da en la terminal un código de un solo uso y lo escribes en la página. Para cerrarla,
 `nilo view --stop`.
 

@@ -108,6 +108,7 @@ async function work(root, { trees, items, paths }, audits) {
     const declared = Object.fromEntries(Object.keys(NODE_DECLARATIONS.initiative).map((field) => [field, typeof tree[field] === "string" ? tree[field] : null]));
     const stream = paused.get(tree.id);
     initiatives.push({ id: tree.id, title: tree.title ?? tree.id, ...declared, declared: !declarationErrors("initiative", tree).length, status: tree.status,
+      ...(tree.stream ? { stream: tree.stream } : {}),
       ...(stream ? { paused: { stream: stream.id, stream_title: stream.title, since: stream.paused.since, reason: stream.paused.reason ?? null } } : {}),
       ...(researched.has(tree.stream) ? { origin: researched.get(tree.stream) } : {}),
       progress: progressOf(units), phases });
