@@ -32,7 +32,7 @@ import { dirname, join } from "node:path";
  * es lo que contestan de una sesión: `missing` (no la guardaron) o `taken` (ya existe), una sola vez. `FAKE_CLI_CHILD` arranca
  * un hijo que dura y deja su pid en ese fichero. Con `--input-format stream-json` empieza con el primer mensaje y lee los
  * demás como Claude 2.1.355 (ML2, 1.8.0): al acabar el paso o, si ya terminó, como otro encargo; cada uno deja una línea en
- * `heard.jsonl`. `FAKE_CLI_DEAF` no lee ninguno.
+ * `heard.jsonl`. `FAKE_CLI_DEAF` no lee ninguno. `FAKE_CLI_HOLD` es un fichero: no acaba mientras exista.
  */
 const PROGRAM = String.raw`
 import { spawn } from "node:child_process";
@@ -106,6 +106,7 @@ async function work({ uuid: first, text: stdin }) {
   if (process.env.FAKE_CLI_CHILD) writeFileSync(process.env.FAKE_CLI_CHILD, String(spawn(process.execPath, ["-e", "setTimeout(() => {}, 120000)"], { stdio: "ignore" }).pid));
   const sleep = Number(process.env.FAKE_CLI_SLEEP_MS ?? 0);
   if (sleep) await new Promise((done) => setTimeout(done, sleep));
+  while (process.env.FAKE_CLI_HOLD && existsSync(process.env.FAKE_CLI_HOLD)) await new Promise((done) => setTimeout(done, 20));
   if (live) hear();
   if (process.env.FAKE_CLI_WRITE) writeFileSync(resolve(process.env.FAKE_CLI_WRITE), "producido por " + name);
   const badToken = process.env.FAKE_CLI_BAD_TOKEN && (process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "").includes(process.env.FAKE_CLI_BAD_TOKEN);

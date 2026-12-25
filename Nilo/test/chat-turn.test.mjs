@@ -154,7 +154,10 @@ test("ML2: el gasto de varios encargos en un proceso no se suma dos veces, y lo 
 });
 
 test("en un proyecto trabaja una conversación a la vez, y dos proyectos a la vez", async (t) => {
-  const data = await scene(t, { FAKE_CLI_SLEEP_MS: "900" });
+  const data = await scene(t);
+  // Las CLI no acaban hasta que se quita el fichero: cuánto tarde el equipo en ver la espera no cambia nada.
+  data.env.FAKE_CLI_HOLD = join(data.directory, "sigue-trabajando");
+  await writeFile(data.env.FAKE_CLI_HOLD, "");
   const other = await data.install("otro");
   const [first, second, third] = [await openConversation({ project: data.root, env: data.env }), await openConversation({ project: data.root, env: data.env }), await openConversation({ project: other, env: data.env })];
   await data.send(first.id, "Uno");
@@ -164,10 +167,12 @@ test("en un proyecto trabaja una conversación a la vez, y dos proyectos a la ve
   await until(async () => (await data.calls()).length === 2, "la del otro proyecto");
   assert.match((await data.calls())[1].stdin, /Tres/, "el otro proyecto no espera");
   await until(async () => (await data.read(second.id)).turn?.status === "WAITING", "la espera");
+  const released = Date.now();
+  await rm(data.env.FAKE_CLI_HOLD);
   await data.settle();
   assert.match(said(await data.read(second.id), "notice").join(), /otra conversación de este proyecto: «Uno»/);
   const same = (await data.calls()).filter((call) => call.cwd.toLowerCase() === data.root.toLowerCase());
-  assert.ok(same[1].at - same[0].at >= 900, "la segunda empezó cuando la primera terminó");
+  assert.ok(same[1].at >= released, "la segunda empezó cuando la primera terminó");
 });
 
 test("con una sesión desatendida viva el chat espera, lo dice y se puede dejar", async (t) => {
