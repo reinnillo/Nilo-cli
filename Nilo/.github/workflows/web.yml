@@ -1,0 +1,33 @@
+# Publica la página (web/README.md). Sólo cuando alguien lo pide: nada de esto corre solo.
+name: Web
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+concurrency: web
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: node web/build.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web/dist
+      - id: pages
+        uses: actions/deploy-pages@v5
