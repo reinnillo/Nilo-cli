@@ -26,6 +26,8 @@ Un agente no puede conectar, desconectar ni abrir proyectos: es del propietario.
 
 - En Linux el agente trabaja encerrado en la carpeta del proyecto, y `git push`, `git fetch`, `git pull` y `gh` le
   enseñan al propietario la orden exacta y esperan su «sí». Donde el encierro no arranca, sólo consulta y lo dice.
+- Lo que lee es lo que se ejecuta, palabra por palabra. Una orden que no se le puede enseñar entera (con algo que parece
+  una clave, caracteres que no se ven o un hueco muy largo) se rechaza sin preguntarle, con lo que hay que cambiar.
 - Un permiso se contesta con su botón o, si el canal no tiene, con el número que lleva (`sí 12`). Contestar a uno
   viejo nunca permite otro nuevo.
 - Lo que escribió hace más de una hora con el equipo apagado no se ejecuta sin preguntarle.

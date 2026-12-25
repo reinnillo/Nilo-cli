@@ -11,10 +11,12 @@ import { assertOwnerCommand, machinePaths } from "#autonomy/machine";
 import { externalInvocation } from "#agents/external-agents";
 import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { roleConfinement } from "#agents/external-providers";
+import { saveConnection } from "#chat/connection";
 import { conversationDirectory, readConversation, updateConversation } from "#chat/conversation";
 import { gatekeeper, pendingApprovals, pinRepository } from "#chat/approvals";
 import { execute, githubRepository, judge, openGate, shown, wellFormed } from "#chat/gate";
 import { configureChatProject, readChatProject } from "#chat/projects";
+import { codeBlock, unreadable } from "#chat/readable";
 import { answerApproval, openConversation, runTurn, sendMessage } from "#chat/turn";
 import { openWall, shownPath, wallEnvironment } from "#chat/wall";
 import { fakeClis } from "./support/fake-cli.mjs";
@@ -45,6 +47,22 @@ test("el propietario lee la orden exacta, y el destino sale de la dirección", (
   assert.equal(wellFormed({ program: "rm", args: ["-rf", "/"], cwd: "/" }), false);
   assert.equal(wellFormed({ program: "git", args: ["push\0"], cwd: "/" }), false);
   for (const [url, repository] of [["https://github.com/a/b.git", "a/b"], ["https://yo@github.com/a/b", "a/b"], ["https://github.com.malo.com/a/b", null], ["https://malo.com/github.com/a", null], ["http://github.com/a/b", null], ["/srv/otro.git", null]]) assert.equal(githubRepository(url), repository, url);
+});
+
+test("PV1: una orden que no se puede enseñar entera no se pide, y lo que se lee no puede salirse de su bloque", () => {
+  const pr = (body) => shown({ program: "gh", args: ["pr", "create", "--body", body, "--draft"] });
+  for (const [body, why] of [["token: algo", /clave/], ["usa Bearer abcdef", /clave/], [`ghp_${"a".repeat(36)}`, /clave/], ["https://yo:llave@example.com", /clave/], ["x\u202Etfard--", /no se ven/], ["a\u200Bb", /no se ven/], ["a\rb", /no se ven/], ["a\u001b[2Kb", /no se ven/],
+    ["\u2800", /no se ven/], ["a\u3164", /no se ven/], ["a\uDB40\uDC41", /no se ven/], ["a\u2028b", /no se ven/], [`a${" ".repeat(60)}b`, /hueco/], [`a${"\u00A0".repeat(60)}b`, /hueco/], [`a${"\n".repeat(12)}b`, /hueco/], [`a${"\n \t".repeat(12)}b`, /hueco/], ["`".repeat(50), /hueco/]]) {
+    assert.match(unreadable(pr(body)) ?? "", why, JSON.stringify(body));
+  }
+  // Lo tapado podría empezar en la orden y seguir en lo que Nilo escribe detrás.
+  assert.match(unreadable("gh x --password="), /clave/);
+  for (const body of ["Arregla el carrito\n\n- uno\n- dos\n\n    código\n", "```js\nconst a = 1;\n```", "Listo 👍🏽 👩‍💻 ❤️ 1️⃣ ñ á", "Cierra #3: quita la clave vieja; dos,tres"]) assert.equal(unreadable(pr(body)), null, body);
+  for (const text of ["git push", "a\n```\nb", "````\n"]) {
+    const [fence] = codeBlock(text).split("\n");
+    assert.ok(!text.includes(fence), text);
+    assert.equal(codeBlock(text), `${fence}\n${text}\n${fence}`);
+  }
 });
 
 test("lo que es del propietario no lo contesta un agente del chat", () => {
@@ -245,6 +263,21 @@ test("lo permitido corre palabra por palabra y una vez, un no se respeta, y cons
   assert.match((await other).stderr, /escribió otra cosa/);
   assert.match((await readConversation(id, env)).messages.filter((message) => message.kind === "withdrawn").at(-1).text, /Ya no espero tu permiso para: gh run list/);
   assert.equal((await readChatProject(root, env)).repository, "dueno/proyecto");
+});
+
+test("PV1: en la puerta, lo que no se puede leer entero se niega sin preguntar", real, async (t) => {
+  const { sh, approvals, answer, env } = await walled(t);
+  await saveConnection({ id: "falso", data: { clave: "zanahoria-azul" }, secret: ["clave"], owner: { chat: "1" } }, env);
+  for (const [body, why] of [["token: algo --draft", /clave/], ["la zanahoria-azul", /clave/], ["a\u200Bb", /no se ven/]]) {
+    const refused = await sh(`gh pr create --body '${body}'`);
+    assert.equal(refused.code, 1, refused.stderr);
+    assert.match(refused.stderr, why);
+  }
+  assert.deepEqual(await approvals(), []);
+  const asked = sh("gh pr create --body 'uno\n```\ndos\n```'");
+  const [approval] = await until(async () => { const list = await approvals(); return list.length && list; }, "el permiso");
+  await answer(approval.id, true);
+  assert.equal((await asked).stdout.split(" repo=")[0], "gh pr create --body uno\n```\ndos\n```");
 });
 
 test("un hook del proyecto se avisa al subir y no corre en lo demás, y un remoto local no pasa por la puerta", real, async (t) => {

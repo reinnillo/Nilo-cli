@@ -78,15 +78,24 @@ for (const [kind, make] of Object.entries(KINDS)) {
     await s.turn();
     assert.equal((await readConversation(id, s.env)).approvals[0].status, "allowed");
 
+    // Lo que se lee es la orden entera, aunque lleve marcas de código y varias líneas (PV1, 1.8.0).
+    const long = "gh pr create --body 'uno\n```\nrm -rf x\n```\n\n\ndos' --draft";
+    await s.asks(id, "P-largo", long);
+    await s.turn();
+    const wide = s.phone.questions().findLast((entry) => entry.text.includes("--draft"));
+    assert.ok(wide.text.includes(`\n\`\`\`\`\n${long}\n\`\`\`\`\n`), wide.text);
+    s.phone.reply(false, wide);
+    await s.turn();
+
     // Contestar otra vez a la vieja no contesta la nueva.
     await s.asks(id, "P-dos", "git push --force");
     await s.turn();
     s.phone.reply(true, question);
     await s.turn();
-    assert.equal((await readConversation(id, s.env)).approvals[1].status, "pending");
+    assert.equal((await readConversation(id, s.env)).approvals[2].status, "pending");
     s.phone.reply(false, s.phone.questions().findLast((entry) => entry.text.includes("--force")));
     await s.turn();
-    assert.equal((await readConversation(id, s.env)).approvals[1].status, "denied");
+    assert.equal((await readConversation(id, s.env)).approvals[2].status, "denied");
 
     s.phone.write("/parar", { thread: s.phone.last.thread });
     await s.turn();
@@ -314,6 +323,11 @@ test("un mensaje largo se parte sin romper el código ni perder nada", () => {
   assert.ok(parts.slice(1, -1).every((part) => part.startsWith("```js\n")));
   assert.equal(splitMessage("👍".repeat(1000), 501).join(""), "👍".repeat(1000));
   assert.deepEqual(splitMessage("corto", 600), ["corto"]);
+  // Un bloque que enseña otro dentro no se da por cerrado, y sus líneas vacías siguen (PV1, 1.8.0).
+  const inner = Array.from({ length: 40 }, (_, index) => `\`\`\`js\nvalor${index}\n\`\`\`\n\n`).join("\n");
+  const nested = splitMessage(`Permiso\n\`\`\`\`\n${inner}\n\`\`\`\`\nfin`, 300);
+  assert.ok(nested.length > 2 && nested.every((part) => part.length <= 300 && [...part.matchAll(/^````$/gm)].length === 2), nested.join("\n=====\n"));
+  assert.equal(nested.map((part) => /````\n([\s\S]*)\n````/.exec(part)[1]).join("\n"), inner);
 });
 
 test("el código sólo empareja entero, a solas, a tiempo y una vez", async () => {

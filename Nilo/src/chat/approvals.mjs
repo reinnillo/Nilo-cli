@@ -1,7 +1,10 @@
 import { randomBytes } from "node:crypto";
+import { listConnections, withoutSecrets } from "#chat/connection";
 import { appendMessage, readConversation, updateConversation } from "#chat/conversation";
 import { destination, insideProject, judge, perform, shown, wellFormed } from "#chat/gate";
 import { readChatProject, updateChatProject } from "#chat/projects";
+import { unreadable } from "#chat/readable";
+import { redactUntrustedText } from "#core/untrusted-text";
 
 /**
  * Los permisos de una conversación (CH2, 1.7.5): la orden exacta que pidió el agente y
@@ -50,6 +53,10 @@ export function gatekeeper({ id, turnId, root, env, wall, waitMs = WAIT_MS, poll
     const pinned = await readChatProject(root, env);
     if (verdict.reads && pinned.repository === to.repository && (pinned.login ?? null) === (to.login ?? null)) return perform({ order: { ...order, pinned: to.repository }, wall: wall(), env, run });
     const command = shown(order);
+    // Por cualquiera de los canales por los que se le puede enseñar.
+    const connections = await listConnections(env);
+    const hidden = unreadable(command, (text) => connections.reduce(withoutSecrets, redactUntrustedText(text)));
+    if (hidden) return no(hidden);
     const now = Date.now();
     const approval = { id: `P-${randomBytes(4).toString("hex")}`, status: "pending", title: verdict.title, command, order, waiting: turnId,
       details: [`${verdict.reads || verdict.verb === "fetch" || verdict.verb === "ls-remote" ? "De" : "En"} github.com/${to.repository}${to.login ? `, con la cuenta ${to.login}` : ""}.`,

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { exists } from "#core/paths";
 import { cleanError, withoutSecrets } from "#chat/connection";
 import { chatPaths, messagesSince, readConversation } from "#chat/conversation";
+import { codeBlock } from "#chat/readable";
 
 /**
  * Lo que Nilo manda por un canal (CH4, 1.7.5). Todo pasa por aquí: el ritmo, los
@@ -21,6 +22,16 @@ const PROGRESS_MS = 3_000;
 const STEPS_SHOWN = 3;
 const STEP_CHARS = 120;
 
+/** La línea que abrió el bloque de código en el que acaba el texto, o null: sólo lo cierra una marca igual de larga. */
+function openFence(text) {
+  let open = null;
+  for (const [, marks, rest] of text.matchAll(/^(`{3,30})([^`\n]*)$/gm)) {
+    if (!open) open = { marks, line: `${marks}${rest.slice(0, 40)}` };
+    else if (marks.length >= open.marks.length && !rest.trim()) open = null;
+  }
+  return open;
+}
+
 /**
  * Parte un texto en trozos de `max` caracteres, por párrafos o líneas si puede. Un bloque
  * de código que queda a medias se cierra y se vuelve a abrir en el trozo siguiente.
@@ -29,17 +40,17 @@ export function splitMessage(text, max) {
   const parts = [];
   let rest = String(text);
   while (rest.length > max) {
-    const room = max - 4;
+    const room = max - 31;
     const window = rest.slice(0, room);
     let cut = [window.lastIndexOf("\n\n"), window.lastIndexOf("\n"), window.lastIndexOf(" ")].find((at) => at > room / 2) ?? room;
     // Nunca por la mitad de un emoji.
     if (/[\uD800-\uDBFF]/.test(rest[cut - 1])) cut -= 1;
     const piece = rest.slice(0, cut);
-    const fences = [...piece.matchAll(/^```.*$/gm)];
-    const open = fences.length % 2 ? fences.at(-1)[0].slice(0, 40) : null;
-    rest = rest.slice(cut).replace(/^\n+/, "");
-    parts.push(open ? `${piece}\n\`\`\`` : piece);
-    if (open) rest = `${open}\n${rest}`;
+    const open = openFence(piece);
+    // Dentro de un bloque las líneas vacías son suyas.
+    rest = rest.slice(cut).replace(open ? /^\n/ : /^\n+/, "");
+    parts.push(open ? `${piece}\n${open.marks}` : piece);
+    if (open) rest = `${open.line}\n${rest}`;
   }
   return rest.trim() || !parts.length ? [...parts, rest] : parts;
 }
@@ -116,7 +127,8 @@ export class Outbox {
   async item(item) {
     const { adapter, connection: { data }, capabilities: { max_text: max } } = this;
     if (item.edit) {
-      const [text] = splitMessage(this.clean(item.text), max);
+      // Lo que se edita es el último trozo, el que llevaba los botones: ahí queda cómo acabó.
+      const text = splitMessage(this.clean(item.text), max).at(-1);
       await this.transmit(item.thread, (to) => adapter.edit({ data, to, id: item.edit, text }));
       return;
     }
@@ -210,7 +222,7 @@ export class Outbox {
       } else if (message.role === "approval" && approvals.get(message.approval)?.status === "pending") {
         speak();
         this.ask(seen.thread, { id: message.approval, kind: "approval", conversation: conversation.id, yesno: true, options: [{ label: "Permitir" }, { label: "No permitir" }],
-          text: `${from}**${message.title}**\n\`\`\`\n${message.text}\n\`\`\`\n${(message.details ?? []).join("\n")}`.trim() });
+          text: `${from}**${message.title}**\n${codeBlock(message.text)}\n${(message.details ?? []).join("\n")}`.trim() });
       }
       seen.shown = message.seq;
     }
