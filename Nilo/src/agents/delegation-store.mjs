@@ -129,6 +129,13 @@ export async function listDelegations(project = ".", { includeArchived = true } 
   return readDirectory(agentPaths(root).delegations, { includeArchived });
 }
 
+/** Los agentes del host cuyos encargos están todos cerrados: ya no trabajan (UP1, 1.8.0). */
+export async function settledAgents(root) {
+  const delegations = (await listDelegations(root)).filter((entry) => entry.runtime_agent_id);
+  const open = new Set(delegations.filter((entry) => !SETTLED_DELEGATION.has(entry.status)).map((entry) => entry.runtime_agent_id));
+  return new Set(delegations.map((entry) => entry.runtime_agent_id).filter((id) => !open.has(id)));
+}
+
 const SETTLED_DELEGATION = new Set(["COMPLETED", "BLOCKED", "FAILED"]);
 
 /** El agente terminó, no su encargo: las rondas futuras necesitan DISPATCHED. */

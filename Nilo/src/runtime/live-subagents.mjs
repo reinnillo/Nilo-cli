@@ -1,10 +1,14 @@
 import { readdir, readFile, rename, writeFile, mkdir } from "node:fs/promises";
+import { release, uptime } from "node:os";
 import { join } from "node:path";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { safeSessionName } from "#agents/session-context";
 import { legacySessionName } from "#core/session-key";
 import { sessionAccount } from "#autonomy/machine";
+import { hostAlive, hostProcess, readOwner } from "#core/process-owners";
+import { pidSpace } from "#core/process-records";
+import { windowsProcesses } from "#core/process-table";
 
 /**
  * Subagentes vivos de cada sesión (SL1, 7.0.0).
@@ -15,6 +19,11 @@ import { sessionAccount } from "#autonomy/machine";
  * terminar (`SubagentStop`). Aquí `SubagentStart` lo añade, `SubagentStop` lo
  * retira y `SessionStart` conserva el registro de su sesión, en
  * `.Nilo/runtime/context/agents-<session>.json`.
+ *
+ * `SubagentStop` no llega si la sesión muere, y de este registro se fían la
+ * actualización, `nilo top` y las reservas: por eso un subagente vive si vive su
+ * sesión (UP1, 1.8.0). Aquí se decide, y nadie más lo decide. Con la duda sigue
+ * vivo: darlo por muerto soltaría su reserva a mitad del trabajo.
  */
 
 /** El único host que anuncia sus subagentes con hooks. */
@@ -64,6 +73,31 @@ async function readRegistry(path, expectedSessionId) {
   return value.agents;
 }
 
+/** Cuánto pueden separarse la hora de un registro y la que el sistema da a un arranque. */
+const CLOCK_MARGIN_MS = 60_000;
+/** Cuándo arrancó este equipo. En WSL lo que se sabe es cuándo arrancó WSL, y el registro puede ser de una sesión de Windows. */
+const bootedAt = () => (/microsoft/i.test(release()) ? null : Date.now() - uptime() * 1000);
+
+/**
+ * `ended` si su sesión ya no puede llevarlo; `live` si sigue o hay duda; `unknown`
+ * si lo apuntó un Nilo anterior a 1.8.0, que no guardaba quién lo llevaba.
+ */
+function lifeOf(agent, owner) {
+  if (agent.host && agent.space === pidSpace()) return hostAlive(agent.host) ? "live" : "ended";
+  const started = Date.parse(agent.started_at);
+  if (started < bootedAt() - CLOCK_MARGIN_MS) return "ended";
+  if (owner?.ended_at && !owner.program_open && Date.parse(owner.ended_at) >= started) return "ended";
+  return "host" in agent || owner ? "live" : "unknown";
+}
+
+/** Los de una sesión que no han terminado; los que no se sabe, con `stale`: se enseñan «sin señal». */
+async function standing(agents, sessionId, env) {
+  if (!agents.length) return agents;
+  const owner = await readOwner(sessionId, env);
+  return agents.map((agent) => [agent, lifeOf(agent, owner)]).filter(([, life]) => life !== "ended")
+    .map(([agent, life]) => (life === "unknown" ? { ...agent, stale: true } : agent));
+}
+
 async function writeRegistry(path, sessionId, agents) {
   await mkdir(join(path, ".."), { recursive: true });
   // Atómica: la statusline lee mientras un hook escribe.
@@ -78,7 +112,8 @@ async function writeRegistry(path, sessionId, agents) {
  * escritura van bajo un lock por sesión para que ninguno pise al otro.
  * `seen` dice si el registro ya tenía a ese agente (MS1, 1.7.4): el host termina
  * también agentes propios que nunca anunció. Un subagente gasta de la cuenta de su
- * sesión, y sólo el entorno del hook sabe cuál es: se guarda al arrancar (CU3, 1.7.4).
+ * sesión, y sólo el entorno del hook sabe cuál es: se guarda al arrancar (CU3, 1.7.4),
+ * con el programa que lo lleva, sin el que no puede seguir (UP1, 1.8.0).
  */
 export async function trackSubagent({ project = ".", input = {}, now = new Date(), env = process.env } = {}) {
   const root = await resolveProject(project);
@@ -98,7 +133,7 @@ export async function trackSubagent({ project = ".", input = {}, now = new Date(
       ? [...others, { agent_id: input.agent_id, agent_type: input.agent_type ?? null, role: subagentRole(input.agent_type),
         provider: HOST, account,
         background: typeof input.background === "boolean" ? input.background : null,
-        transcript: input.agent_transcript_path ?? null, started_at: now.toISOString() }]
+        host: hostProcess(HOST), space: pidSpace(), started_at: now.toISOString() }]
       : event === "SubagentStop" ? others : agents;
     await writeRegistry(path, input.session_id, next);
     return { tracked: true, event, live: next.length, seen: others.length < agents.length };
@@ -106,19 +141,26 @@ export async function trackSubagent({ project = ".", input = {}, now = new Date(
 }
 
 /**
- * Los subagentes que siguen vivos en la sesión. Uno cuyo transcript declarado
- * ya no existe se cayó sin `SubagentStop`: se marca `stale`, no se esconde.
+ * Los subagentes que siguen vivos en la sesión.
  * `pending_review` nombra el registro antiguo que podría ser de esta sesión:
  * mientras exista, la lista no se presenta como completa.
  */
-export async function liveSubagents(root, sessionId) {
+export async function liveSubagents(root, sessionId, { env = process.env } = {}) {
   const legacy = await legacyRegistryOf(root, sessionId);
-  return { agents: await withStaleness(await readRegistry(liveSubagentsPath(root, sessionId), sessionId)), pending_review: legacy ? [legacy] : [] };
+  return { agents: await standing(await readRegistry(liveSubagentsPath(root, sessionId), sessionId), sessionId, env), pending_review: legacy ? [legacy] : [] };
 }
 
-async function withStaleness(agents) {
+/** Los registros de todas las sesiones, con su sesión, tal como están escritos. */
+async function registries(root) {
+  const directory = join(harnessPaths(root).runtime, "context");
+  const names = await exists(directory) ? await readdir(directory) : [];
   const out = [];
-  for (const agent of agents) out.push(agent.transcript && !(await exists(agent.transcript)) ? { ...agent, stale: true } : agent);
+  for (const name of names.filter((entry) => entry.startsWith("agents-") && entry.endsWith(".json") && !isLegacyRegistryName(entry)).sort()) {
+    const path = join(directory, name);
+    const sessionId = JSON.parse(await readFile(path, "utf8"))?.session_id;
+    if (typeof sessionId !== "string" || liveSubagentsPath(root, sessionId) !== path) throw new Error(`Identidad de registro inválida: ${path}`);
+    out.push({ sessionId, agents: await readRegistry(path, sessionId) });
+  }
   return out;
 }
 
@@ -126,16 +168,54 @@ async function withStaleness(agents) {
  * Los subagentes vivos de todas las sesiones del proyecto, cada uno con su
  * `session_id`: lo que ve quien sigue el proyecto, no una sesión concreta.
  */
-export async function allLiveSubagents(root) {
-  const directory = join(harnessPaths(root).runtime, "context");
-  if (!(await exists(directory))) return { agents: [], pending_review: [] };
+export async function allLiveSubagents(root, { env = process.env } = {}) {
   const out = [];
-  const names = await readdir(directory);
-  for (const name of names.filter((entry) => entry.startsWith("agents-") && entry.endsWith(".json") && !isLegacyRegistryName(entry)).sort()) {
-    const path = join(directory, name);
-    const sessionId = JSON.parse(await readFile(path, "utf8"))?.session_id;
-    if (typeof sessionId !== "string" || liveSubagentsPath(root, sessionId) !== path) throw new Error(`Identidad de registro inválida: ${path}`);
-    for (const agent of await withStaleness(await readRegistry(path, sessionId))) out.push({ session_id: sessionId, ...agent });
-  }
+  for (const { sessionId, agents } of await registries(root)) for (const agent of await standing(agents, sessionId, env)) out.push({ session_id: sessionId, ...agent });
   return { agents: out, pending_review: await pendingRegistryReview(root) };
+}
+
+/** El programa que puede llevar una sesión, en un listado de Windows. */
+const isHost = ({ name, command }) => new RegExp(`^${HOST}(\\.exe)?$`, "i").test(name) || /[\\/]claude-code[\\/]/i.test(command ?? "");
+
+/**
+ * Retira del disco los que ya terminaron, y devuelve cuántos. Escribe, así que lo
+ * piden quien abre una sesión y `nilo update`, no quien lee. Sabe además lo que
+ * leyendo no se puede: `closed`, los agentes cuyo encargo ya se cerró, y en Windows,
+ * donde un proceso no dice quién lo abrió, si queda abierto algún programa que ya lo
+ * estaba cuando empezó el agente. Ese listado tarda un segundo: sólo si hay duda.
+ */
+export async function retireSubagents(root, { closed = new Set(), env = process.env, listing = windowsProcesses, platform = process.platform } = {}) {
+  let hosts = null;
+  let retired = 0;
+  for (const { sessionId, agents: listed } of await registries(root)) {
+    if (!listed.length) continue;
+    const owner = await readOwner(sessionId, env);
+    const gone = new Set();
+    for (const agent of listed) {
+      const life = lifeOf(agent, owner);
+      const certain = agent.host && agent.space === pidSpace();
+      let ended = life === "ended" || (!certain && closed.has(agent.agent_id));
+      if (!ended && !certain && platform === "win32" && agent.space === pidSpace()) {
+        hosts ??= (await listing()).filter(isHost);
+        ended = !hosts.some((host) => host.start <= Date.parse(agent.started_at) + CLOCK_MARGIN_MS);
+      }
+      if (ended) gone.add(`${agent.agent_id} ${agent.started_at}`);
+    }
+    if (!gone.size) continue;
+    const path = liveSubagentsPath(root, sessionId);
+    await withLock(harnessPaths(root).locks, `subagents-${safeSessionName(sessionId)}`, async () => {
+      const now = await readRegistry(path, sessionId);
+      const left = now.filter((agent) => !gone.has(`${agent.agent_id} ${agent.started_at}`));
+      await writeRegistry(path, sessionId, left);
+      retired += now.length - left.length;
+    });
+  }
+  return retired;
+}
+
+/** La sesión dijo que terminó: sus subagentes acaban con ella. */
+export async function endSubagents(root, sessionId) {
+  const path = liveSubagentsPath(root, sessionId);
+  if (!path || !(await exists(path))) return;
+  await withLock(harnessPaths(root).locks, `subagents-${safeSessionName(sessionId)}`, () => writeRegistry(path, sessionId, []));
 }

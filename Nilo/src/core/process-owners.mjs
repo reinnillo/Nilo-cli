@@ -37,13 +37,20 @@ export async function openOwner({ id, kind, root, provider, host, env = process.
   await write(id, { schema_version: "1.0.0", id, kind, root, provider, host, space: pidSpace(), opened_at: new Date().toISOString(), ended_at: null }, env);
 }
 
-export async function endOwner(id, env = process.env) {
-  if (!OWNER_ID.test(id)) return;
-  const record = await readJson(pathOf(id, env)).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
-  if (record) await write(id, { ...record, ended_at: new Date().toISOString() }, env);
+/** La ficha de una sesión o de un run, o `null` si no consta. */
+export async function readOwner(id, env = process.env) {
+  if (!OWNER_ID.test(id ?? "")) return null;
+  return readJson(pathOf(id, env)).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
 }
 
-const hostAlive = ({ pid, identity }) => pidExists(pid) && (!identity || processIdentity(pid) === identity);
+/** Apunta que `id` terminó. `programOpen`: acaba la conversación (`/clear`), no el programa que la llevaba. */
+export async function endOwner(id, env = process.env, { programOpen = false } = {}) {
+  const record = await readOwner(id, env);
+  if (record) await write(id, { ...record, ended_at: new Date().toISOString(), ...(programOpen ? { program_open: true } : {}) }, env);
+}
+
+/** Si sigue en marcha el mismo programa, y no otro con su número. */
+export const hostAlive = ({ pid, identity }) => pidExists(pid) && (!identity || processIdentity(pid) === identity);
 
 /** `live`, `ended` o `unknown`: sólo termina la que dijo que terminaba o la que ya no tiene su programa. */
 function stateOf(record) {

@@ -16,7 +16,8 @@ import { placeCommand } from "#work/unit-placement";
 import { blockAuditState, blockAwaitsDiagnosis, separableUnits, unitsJudgedBy } from "#work/block-state";
 import { isOpenStatus } from "#work/unit-states";
 import { unitLocations } from "#work/unit-storage";
-import { agentPaths, listDelegations, memoryContextPath, readDirectory, readMemoryContextRecord, sessionInitiative, recordDelegationTiming } from "#agents/delegation-store";
+import { retireSubagents } from "#runtime/live-subagents";
+import { agentPaths, listDelegations, memoryContextPath, readDirectory, readMemoryContextRecord, sessionInitiative, recordDelegationTiming, settledAgents } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
 import { installedNativeProfile, nativeProfileName } from "#agents/native-profiles";
 import { providerGuarantees } from "#agents/hooks";
@@ -247,6 +248,8 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   await openOwner({ id: session.session_id, kind: "session", root, provider: host, host: hostProcess(host), env });
   const leftovers = env[EXTERNAL_ENV] ? null : await leftoversNotice({ env })
     .catch((error) => `Nilo no pudo mirar lo que dejaron abierto otras sesiones: ${error.message}. Repítelo con nilo processes:list.`);
+  // Los subagentes de las que murieron sin despedirse dejan de contar, y su reserva vencida se recupera (UP1, 1.8.0).
+  if (!env[EXTERNAL_ENV]) await retireSubagents(root, { closed: await settledAgents(root), env });
   await checkProtection(root, { seen: "al abrir una sesión", env });
   const protection = env[EXTERNAL_ENV] ? null : await protectionNotice(root, { env });
   // Lo que la sesión sabe de las demás máquinas sin que nadie lo explique (H4, 22.0.0): el índice del hub, dentro de su presupuesto.

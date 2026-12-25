@@ -6,7 +6,11 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { allLiveSubagents, liveSubagents, subagentRole, trackSubagent } from "#runtime/live-subagents";
+import { allLiveSubagents, liveSubagents, liveSubagentsPath, retireSubagents, subagentRole, trackSubagent } from "#runtime/live-subagents";
+import { autonomyHook } from "#agents/relay";
+import { endOwner, openOwner, readOwner } from "#core/process-owners";
+import { pidSpace } from "#core/process-records";
+import { processIdentity } from "#core/process-table";
 import { handlerOf } from "./support/hook-entry.mjs";
 
 async function fixture(name) {
@@ -68,14 +72,65 @@ test("SessionStart conserva los agentes de su sesión y no toca los de otra", as
   assert.deepEqual((await liveSubagents(data.root, "otra")).agents.map((agent) => agent.role), ["Plan"]);
 });
 
-test("un subagente cuyo transcript desapareció sin SubagentStop se marca caído, no se esconde", async (t) => {
-  const data = await fixture("caido"); t.after(data.cleanup);
-  const transcript = join(data.parent, "agente.jsonl");
-  await writeFile(transcript, "{}\n");
-  await event(data.root, "SubagentStart", { agent_id: "a-vivo", agent_type: "nilo-developer", agent_transcript_path: transcript });
-  await event(data.root, "SubagentStart", { agent_id: "a-caido", agent_type: "nilo-auditor", agent_transcript_path: join(data.parent, "no-existe.jsonl") });
-  const { agents } = await liveSubagents(data.root, SESSION);
-  assert.deepEqual(agents.map((agent) => [agent.agent_id, agent.stale ?? false]), [["a-vivo", false], ["a-caido", true]]);
+/** Escribe el registro de una sesión con agentes como los guardaría su Nilo: `campos` por id. */
+async function registrados(root, sessionId, campos) {
+  const path = liveSubagentsPath(root, sessionId);
+  await mkdir(join(path, ".."), { recursive: true });
+  await writeFile(path, JSON.stringify({ session_id: sessionId, agents: Object.entries(campos).map(([agent_id, fields]) => ({ agent_id, agent_type: "nilo-developer", role: "developer",
+    provider: "claude", account: "default", started_at: new Date(Date.now() - 60_000).toISOString(), ...fields })) }));
+}
+const estados = async (root) => (await allLiveSubagents(root)).agents.map((agent) => `${agent.agent_id}${agent.stale ? " sin señal" : ""}`).sort();
+/** Un proceso que ya no existe: el pid de uno que terminó, y con otra identidad por si se reutiliza. */
+async function muerto() {
+  const child = execFile(process.execPath, ["-e", ""]);
+  await new Promise((resolve) => { child.once("close", resolve); });
+  return { pid: child.pid, identity: "otro-arranque" };
+}
+const yo = () => ({ pid: process.pid, identity: processIdentity(process.pid) });
+
+test("UP1: un subagente vive si vive su sesión; con la duda sigue vivo, y el de un Nilo anterior queda sin señal", async (t) => {
+  const data = await fixture("de-su-sesion"); t.after(data.cleanup);
+  const space = pidSpace();
+  const antes = new Date(Date.now() - 30 * 60 * 60_000).toISOString();
+  await registrados(data.root, "con-programa", { "a-vivo": { host: yo(), space }, "a-horas": { host: yo(), space, started_at: antes }, "a-muerto": { host: await muerto(), space } });
+  // Sin saber quién lo lleva: manda lo que la sesión dijo al terminar.
+  for (const id of ["sigue", "terminada", "con-clear"]) await openOwner({ id, kind: "session", root: data.root, provider: "claude", host: null });
+  for (const id of ["sigue", "terminada", "con-clear"]) await registrados(data.root, id, { [`a-${id}`]: { host: null, space } });
+  await endOwner("terminada");
+  await endOwner("con-clear", process.env, { programOpen: true });
+  await registrados(data.root, "anterior", { "a-anterior": { transcript: null }, "a-de-antes-de-arrancar": { started_at: "2020-01-01T00:00:00.000Z" } });
+  assert.deepEqual(await estados(data.root), ["a-anterior sin señal", "a-con-clear", "a-horas", "a-sigue", "a-vivo"]);
+});
+
+test("UP1: al abrir una sesión y al actualizar se retiran los que terminaron, y sólo ésos", async (t) => {
+  const data = await fixture("retirados"); t.after(data.cleanup);
+  const space = pidSpace();
+  await registrados(data.root, "vieja", { "a-encargo-cerrado": {}, "a-sin-saber": {} });
+  await registrados(data.root, "con-programa", { "a-muerto": { host: await muerto(), space }, "a-vivo": { host: yo(), space } });
+  assert.equal(await retireSubagents(data.root, { closed: new Set(["a-encargo-cerrado", "a-vivo"]), platform: "linux" }), 2);
+  assert.deepEqual(await estados(data.root), ["a-sin-saber sin señal", "a-vivo"], "un encargo cerrado no da por muerto al que sigue en marcha");
+  assert.equal(await retireSubagents(data.root, { platform: "linux" }), 0);
+
+  // Windows no dice quién abrió un proceso: si ninguno de los programas abiertos lo estaba cuando empezó, no hay quien lo lleve.
+  await registrados(data.root, "de-windows", { "a-w": { host: null, space } });
+  const abierto = (start, name = "claude.exe", command = "claude") => async () => [{ pid: 4, start, name, command }];
+  const retirar = (listing) => retireSubagents(data.root, { platform: "win32", listing });
+  assert.equal(await retirar(abierto(Date.now() - 3_600_000)), 0);
+  assert.equal(await retirar(abierto(Date.now() - 3_600_000, "node.exe", "node C:\\npm\\@anthropic-ai\\claude-code\\cli.js")), 0);
+  assert.equal(await retirar(abierto(Date.now() + 3_600_000)), 1);
+  assert.deepEqual(await estados(data.root), ["a-sin-saber sin señal", "a-vivo"]);
+});
+
+test("UP1: el fin de la sesión se lleva a sus subagentes; con /clear siguen, porque su programa sigue", async (t) => {
+  const data = await fixture("fin-de-sesion"); t.after(data.cleanup);
+  const fin = (reason) => autonomyHook({ project: data.root, input: { hook_event_name: "SessionEnd", session_id: SESSION, cwd: data.root, reason }, detach: async () => {} });
+  await openOwner({ id: SESSION, kind: "session", root: data.root, provider: "claude", host: null });
+  await event(data.root, "SubagentStart", { agent_id: "a-1", agent_type: "nilo-developer" });
+  await fin("clear");
+  assert.equal((await readOwner(SESSION)).program_open, true);
+  assert.deepEqual(await alive(data.root), ["a-1:developer"]);
+  await fin("prompt_input_exit");
+  assert.deepEqual(JSON.parse(await readFile(liveSubagentsPath(data.root, SESSION), "utf8")).agents, []);
 });
 
 test("la integración registra SubagentStart, SubagentStop y SessionStart en el mismo hook, que nunca bloquea", async (t) => {
@@ -94,12 +149,11 @@ test("la integración registra SubagentStart, SubagentStop y SessionStart en el 
   assert.deepEqual(await alive(data.root), []);
 });
 
-test("allLiveSubagents junta los vivos de todas las sesiones, cada uno con la suya, y marca los caídos", async (t) => {
+test("allLiveSubagents junta los vivos de todas las sesiones, cada uno con la suya", async (t) => {
   const data = await fixture("todas"); t.after(data.cleanup);
   await event(data.root, "SubagentStart", { agent_id: "a-1", agent_type: "nilo-developer" });
-  await trackSubagent({ project: data.root, input: { hook_event_name: "SubagentStart", session_id: "otra", cwd: data.root, agent_id: "a-2", agent_type: "nilo-auditor",
-    agent_transcript_path: join(data.parent, "no-existe.jsonl") } });
+  await trackSubagent({ project: data.root, input: { hook_event_name: "SubagentStart", session_id: "otra", cwd: data.root, agent_id: "a-2", agent_type: "nilo-auditor" } });
   const { agents } = await allLiveSubagents(data.root);
   assert.deepEqual(agents.map((agent) => [agent.session_id, agent.agent_id, agent.role, agent.stale ?? false]).sort(),
-    [["otra", "a-2", "auditor", true], [SESSION, "a-1", "developer", false]]);
+    [["otra", "a-2", "auditor", false], [SESSION, "a-1", "developer", false]]);
 });

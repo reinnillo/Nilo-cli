@@ -119,11 +119,22 @@ export async function guidedSetup({ project, ui, env = process.env, cwd = proces
 /* ---------- Actualizar ---------- */
 
 const systemUpdate = { check: checkUpdate, install: applyUpdate, around: projectsAround, upgrade: upgradeProject, accounts: guideLoader,
-  /** Cuántos agentes trabajan en un proyecto. Uno que esta versión no sabe leer no lo dice: lo juzgará su `upgrade`. */
+  /** Quién trabaja en un proyecto. Uno que esta versión no sabe leer no lo dice: lo juzgará su `upgrade`. */
   async workers() {
-    const { liveNow } = await import("#view/project-view");
-    return async (root) => (await liveNow(root).catch(() => ({ agents: [] }))).agents.filter((agent) => !agent.stale).length;
+    const [{ liveNow }, { retireSubagents }, { settledAgents }] = await Promise.all([import("#view/project-view"), import("#runtime/live-subagents"), import("#agents/delegation-store")]);
+    return async (root) => {
+      // Sin poder retirar los que terminaron se cuentan todos: se salta de más, nunca de menos.
+      try { await retireSubagents(root, { closed: await settledAgents(root) }); } catch { /* se cuentan todos */ }
+      try {
+        return (await liveNow(root)).agents.filter((agent) => !agent.stale);
+      } catch { return []; }
+    };
   } };
+
+const since = (iso) => new Date(iso).toLocaleString("es", { dateStyle: "short", timeStyle: "short" });
+/** Quiénes son, en pocas palabras: su papel, en qué y desde cuándo. */
+const whoWorks = (agents) => agents.slice(0, 3).map((agent) => [agent.role ?? "un agente", agent.target ? `en ${agent.target}` : null, agent.since ? `desde el ${since(agent.since)}` : null].filter(Boolean).join(" ")).join("; ")
+  + (agents.length > 3 ? ` y ${agents.length - 3} más` : "");
 
 /**
  * `nilo update` de una vez: la versión, y con ella los proyectos. Cada proyecto lo
@@ -157,7 +168,8 @@ export async function guidedUpdate({ ui = null, yes = false, apply = false, proj
   const ready = [];
   for (const candidate of behind) {
     const working = await workers(candidate.root);
-    if (working) result.projects.push({ root: candidate.root, from: candidate.version, status: "skipped", detail: `${plural(working, "agente")} ${working === 1 ? "trabaja" : "trabajan"} ahora en él: repite nilo update cuando acaben` });
+    if (working.length) result.projects.push({ root: candidate.root, from: candidate.version, status: "skipped", command: candidate.apply,
+      detail: `${plural(working.length, "agente")} ${working.length === 1 ? "trabaja" : "trabajan"} ahora en él (${whoWorks(working)}). El programa ya es Nilo ${version}; el proyecto sigue en ${candidate.version} hasta que acaben y ejecutes ${candidate.apply}` });
     else ready.push(candidate);
   }
   if (behind.length + ahead.length) say([{ title: "Tus proyectos" }, ...ready.map((candidate) => ({ status: "info", text: `${candidate.root}: Nilo ${candidate.version}, por poner al día` })),

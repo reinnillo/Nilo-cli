@@ -14,7 +14,7 @@ import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { bindClaim, requireExecutionClaim } from "#work/claims";
 import { readLiveClaims } from "#work/claim-liveness";
-import { trackSubagent } from "#runtime/live-subagents";
+import { liveSubagentsPath, trackSubagent } from "#runtime/live-subagents";
 import { newExternalRunId, writeExternalRun } from "#agents/external-runs";
 import { unitFile } from "#work/unit-ref";
 import { writeJsonAtomic } from "#core/json";
@@ -71,7 +71,7 @@ test("CL1: el cierre de cada run de rol libera al titular y permite el siguiente
   }
 });
 
-test("CL1: la vida del titular mantiene el claim después del TTL; stale deja de mantenerlo", async (t) => {
+test("CL1: la vida del titular mantiene el claim después del TTL; al terminar su sesión deja de mantenerlo", async (t) => {
   const data = await fixture("titular-vivo"); t.after(data.cleanup);
   await addDeveloperUnit(data.root, "CLAIM-001", "low");
   const claim = await claimWorkItem({ project: data.root, id: "CLAIM-001", owner: "developer-1", role: "developer" });
@@ -82,8 +82,10 @@ test("CL1: la vida del titular mantiene el claim después del TTL; stale deja de
   assert.equal((await listClaims(data.root)).length, 1);
   assert.equal((await readLiveClaims(data.root)).length, 1);
   await requireExecutionClaim(data.root, "CLAIM-001", { claimId: claim.claim_id, owner: claim.owner, role: claim.role });
-  await trackSubagent({ project: data.root, input: { session_id: "sesion", agent_id: "host-1", hook_event_name: "SubagentStart",
-    agent_transcript_path: join(data.root, "desaparecido.jsonl") } });
+  // La sesión muere de golpe: ningún SubagentStop, y lo que queda escrito es de un programa que ya no existe (UP1, 1.8.0).
+  const registry = liveSubagentsPath(data.root, "sesion");
+  const saved = JSON.parse(await readFile(registry, "utf8"));
+  await writeJsonAtomic(registry, { ...saved, agents: [{ ...saved.agents[0], host: { pid: 2 ** 22 + 1, identity: null } }] });
   assert.equal((await recoverClaims(data.root)).length, 1);
   assert.equal((await listClaims(data.root)).length, 0);
   assert.equal((await getWorkItem(data.root, "CLAIM-001")).item.status, "READY");

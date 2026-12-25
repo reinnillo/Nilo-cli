@@ -9,7 +9,7 @@ import { liveBlockRunClaims } from "#work/block-runs";
 
 /**
  * Cuándo vive un claim (CL1, 1.5.0): mientras no venza su TTL o mientras viva
- * su titular (un subagente que no está stale, un run de rol que corre o el run
+ * su titular (un subagente cuya sesión no consta terminada, un run de rol que corre o el run
  * de bloque que lo tomó). Es la única regla, y sólo lee: el gate, la historia,
  * las preguntas, los hallazgos, la validación y `next` la consultan, y
  * `#work/claims` la usa para recuperar los vencidos. Vive aparte de `claims`
@@ -17,11 +17,11 @@ import { liveBlockRunClaims } from "#work/block-runs";
  * ciclo de imports (human-gate -> claims -> work-items -> … -> human-gate).
  */
 
-/** La vida del titular prevalece sobre el reloj; stale nunca mantiene autoridad. */
+/** La vida del titular prevalece sobre el reloj. Con la duda (`stale`) sigue vivo: soltar su reserva a mitad del trabajo es peor (UP1, 1.8.0). */
 async function liveHolders(root, at) {
   const [subagents, runs, blocks] = await Promise.all([allLiveSubagents(root),
     listExternalRuns(root, {}, { now: at, includeArchived: false }), liveBlockRunClaims(root, { now: at })]);
-  return { agents: new Set(subagents.agents.filter((agent) => !agent.stale).map((agent) => agent.agent_id)),
+  return { agents: new Set(subagents.agents.map((agent) => agent.agent_id)),
     owners: new Set(runs.filter((run) => run.status === "RUNNING").map((run) => run.role_run?.agent_id).filter(Boolean)), blocks };
 }
 

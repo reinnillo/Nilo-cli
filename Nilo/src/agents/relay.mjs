@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { scmFor } from "#core/scm";
+import { endSubagents } from "#runtime/live-subagents";
 import { riskyApprovals } from "#work/risky-approvals";
 import { measureUnownedChanges, recordUnownedMeasure } from "#work/unowned-changes";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
@@ -203,8 +204,12 @@ export function autonomyHook(options = {}) {
  * La sesión dice que terminó, y un proceso aparte cierra lo que dejó de prueba
  * (RC3, 1.8.0): cerrarlo no cabe en los 3 s que deja Codex. Sólo Linux dice qué era suyo.
  */
-async function closeSessionLeftovers(sessionId, { env, detach }) {
-  await endOwner(sessionId, env);
+async function closeSessionLeftovers(root, { session_id: id, reason }, { env, detach }) {
+  const sessionId = String(id);
+  // Con `/clear` y `/resume` acaba la conversación, no su programa: lo que dejó trabajando de fondo puede seguir.
+  const programOpen = ["clear", "resume"].includes(reason);
+  await endOwner(sessionId, env, { programOpen });
+  if (!programOpen) await endSubagents(root, sessionId);
   if (process.platform !== "linux") return;
   const start = detach ?? (await import("#agents/external-agents")).detachNilo;
   await start(["processes:clean", "--session-id", sessionId, "--apply"], join(ownerHome(env), "processes-clean.log"), env);
@@ -236,7 +241,7 @@ async function runAutonomyHook({ project = ".", input = {}, env = process.env, d
   // La sesión que termina suelta el mando si lo tiene (U4, 22.4.1), dentro del plazo de su host (CX1, 1.7.1).
   if (event === "SessionEnd") {
     await releaseLease(root, { holder: input.session_id ?? null, lockMs: SESSION_END_LOCK_MS });
-    if (input.session_id) await closeSessionLeftovers(String(input.session_id), { env, detach });
+    if (input.session_id) await closeSessionLeftovers(root, input, { env, detach });
     return {};
   }
   return {};

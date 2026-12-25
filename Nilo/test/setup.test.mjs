@@ -102,7 +102,7 @@ function updates({ available = true, broken = null } = {}) {
   return { calls, accounts: async () => async () => [], check: async () => ({ current: VERSION, latest: available ? NEWER : VERSION, update_available: available }),
     install: async () => { calls.push("install"); return { applied: true, installed: NEWER, notes: "## X\n- **El tabulador completa.** Sí.\n" }; },
     around: async (version) => { calls.push(`around ${version}`); return { behind: ["/a", "/b", "/ocupado"].map((root) => ({ root, version: OLDER, apply: `nilo upgrade --project ${root} --apply` })), ahead: [{ root: "/nuevo", version: "9.0.0" }] }; },
-    workers: async () => async (root) => (root === "/ocupado" ? 2 : 0),
+    workers: async () => async (root) => (root === "/ocupado" ? [{ role: "developer", target: "pagos/U-003", since: "2026-12-24T10:00:00.000Z" }, { role: null, target: null, since: null }] : []),
     upgrade: async (root) => { calls.push(root); return root === broken ? { status: "failed", detail: "no hay permiso", command: "nilo upgrade" } : { status: "updated" }; } };
 }
 const states = (result) => Object.fromEntries(result.projects.map((entry) => [entry.root, entry.status]));
@@ -133,7 +133,7 @@ test("nilo update instala, pone al día y comprueba todos los proyectos; el fall
   assert.deepEqual(run.calls, ["install", `around ${NEWER}`, "/a", "/b"]);
   assert.deepEqual(states(result), { "/a": "failed", "/b": "updated", "/ocupado": "skipped", "/nuevo": "skipped" });
   assert.equal(result.failed, true);
-  for (const expected of [/El tabulador completa/, /\/ocupado: se salta, 2 agentes trabajan ahora/, /\/nuevo: se salta, usa Nilo 9\.0\.0/, /no hay permiso/, /con fallos +1/]) assert.match(ui.text(), expected);
+  for (const expected of [/El tabulador completa/, /\/ocupado: se salta, 2 agentes trabajan ahora en él \(developer en pagos\/U-003 desde el .+; un agente\)\. El programa ya es Nilo .+ y ejecutes nilo upgrade --project \/ocupado --apply/, /\/nuevo: se salta, usa Nilo 9\.0\.0/, /no hay permiso/, /con fallos +1/]) assert.match(ui.text().replace(/\s+/g, " "), expected);
 
   const each = updates();
   assert.deepEqual(states(await guidedUpdate({ ui: owner("s", "2", "n", "s"), env: {}, ...each })), { "/a": "declined", "/b": "updated", "/ocupado": "skipped", "/nuevo": "skipped" });
