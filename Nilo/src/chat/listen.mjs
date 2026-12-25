@@ -162,6 +162,9 @@ const alive = (record, now) => {
   try { process.kill(record.pid, 0); return true; } catch (error) { return error.code !== "ESRCH"; }
 };
 
+/** ¿Hay alguien atendiendo los chats de este equipo? Sólo lee su registro. */
+export const isListening = async (env = process.env) => alive(await readListener(env), Date.now());
+
 /**
  * Lo quita: sin canales, Nilo no deja nada encendido. Al que escucha se le para aparte,
  * porque terminar la tarea de Windows sólo cierra la consola que lo lanzó.

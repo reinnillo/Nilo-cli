@@ -77,7 +77,7 @@ you the line to add once to your bash, zsh, fish or PowerShell profile.
 ## Talk to it from your phone
 
 `nilo chat:connect` walks you through connecting Telegram, with a bot of your own, or your Nextcloud, where Nilo joins Talk
-as one more user. Then, in the folder of each project you want to reach from there, `nilo chat:project --allow`,
+as one more user. You can do it without a terminal too: the page `nilo view` opens guides you from “Ajustes”. Then, in the folder of each project you want to reach from there, `nilo chat:project --allow`,
 or `nilo chat:project --allow --all` to choose among all the ones on the computer. Each
 conversation gets its own topic, you see what the agent is doing while it works, and you can stop it, switch accounts or
 ask how things are going.

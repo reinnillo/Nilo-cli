@@ -52,15 +52,78 @@ function unattendedSection(settings, view) {
 
 const NOTICE_LABEL = { questions: "Cuando algo espera tu respuesta", endings: "Cuando termina una tanda de trabajo sin ti", accounts: "Cuando una cuenta se agota o hay que renovarla" };
 
-function chatSection({ chat }) {
+/** Lo que dice el recorrido de conectar, el mismo de la terminal: títulos, listas, frases, y un enlace si la línea entera lo es. */
+const spoken = (blocks) => blocks.map((block) => {
+  if (block.list) return `<ol class="steps">${block.list.map((item) => `<li>${esc(item)}</li>`).join("")}</ol>`;
+  if (block.title) return `<h3>${esc(block.title)}</h3>`;
+  const text = block.text ?? String(block);
+  if (/^https:\/\/\S+$/.test(text)) return `<p><a class="button" href="${esc(text)}" target="_blank" rel="noreferrer noopener">Abrir el enlace</a> <span class="muted small break">${esc(text)}</span></p>`;
+  return `<p class="${block.status === "fail" ? "problem" : block.color === "dim" ? "muted small" : ""}">${block.status === "fail" ? `${icon("alert")} ` : block.status === "ok" ? `${icon("check")} ` : ""}${esc(text)}</p>`;
+}).join("");
+
+/** El código QR como dibujo: tinta sobre papel también en el tema oscuro, que muchas cámaras no lo leen al revés. */
+const qrDrawing = (rows) => `<svg class="qr" viewBox="0 0 ${rows.length} ${rows.length}" role="img" aria-label="Código QR del enlace" shape-rendering="crispEdges"><path class="paper" d="M0 0h${rows.length}v${rows.length}H0z"/><path class="ink" d="${rows
+  .map((row, y) => [...row.matchAll(/1+/g)].map((run) => `M${run.index} ${y}h${run[0].length}v1h-${run[0].length}z`).join("")).join("")}"/></svg>`;
+
+function pairingStep({ name, identity, link, code, qr, expires_at }) {
+  const left = Math.max(1, Math.ceil((Date.parse(expires_at) - Date.now()) / 60_000));
+  return `<div class="pair-step">${qr ? qrDrawing(qr) : ""}<div><h3>Falta saber que eres tú</h3>
+    <p>${link ? `Apunta con la cámara de tu celular, o <a href="${esc(link)}" target="_blank" rel="noreferrer noopener">abre el enlace</a> si ${esc(name)} está en este equipo, y pulsa el botón de empezar.` : `Desde tu celular, escríbele este código a <b>${esc(identity ?? name)}</b>.`}</p>
+    <p>${link ? "O mándale este código: " : ""}<code class="big-code">${esc(code)}</code></p>
+    <p class="muted small">Vale ${plural(left, "minuto", "minutos")} más. En cuanto llegue, sigo solo.</p></div></div>`;
+}
+
+/** La pregunta que espera respuesta; `turn` dice cuál es, para no contestar a la siguiente. */
+function connectingAsk({ turn, kind, label }) {
+  if (kind === "confirm") return `<p><b>${esc(label)}</b></p><div class="row"><button class="button primary" type="button" data-do="say" data-act="${turn}" value="yes" data-focus>Sí</button><button class="button" type="button" data-do="say" data-act="${turn}" value="no">No</button></div>`;
+  return `<form data-form="say" data-act="${turn}" class="say"><label for="say">${esc(label)}</label>
+    <div class="row"><input id="say" name="say" class="field" type="${kind === "secret" ? "password" : "text"}" autocomplete="off" spellcheck="false" data-focus required><button class="button primary" type="submit">Seguir</button></div></form>`;
+}
+
+function connectingCard({ value, busy }) {
+  const { intro, said, ask, pairing } = value;
+  return `<div class="connecting" role="group" aria-label="Conectar el chat">${spoken(intro)}<div aria-live="polite">${spoken(said)}</div>${pairing && !ask ? pairingStep(pairing) : ""}
+    ${busy ? '<p class="muted">Un momento…</p>' : ask ? connectingAsk(ask) : pairing ? "" : '<p class="muted">Esperando…</p>'}
+    <p class="muted small">Si cierras esta página, se cancela y no se guarda nada. <button class="link-button small" type="button" data-do="leave" data-act="connecting">Cancelar</button></p></div>`;
+}
+
+/** Cada canal que se puede conectar, con lo que hay que saber antes. */
+const connectButtons = (chat) => chat.available.map(({ id, name }) => decision(`chat:connect/${id}`, { label: `Conectar ${name}`, name: "chat:connect", data: () => ({ channel: id }), done: "Vamos paso a paso",
+  effect: () => ["Te guío paso a paso; son unos minutos. Nilo sólo te hará caso a ti.", "El chat es de todo tu equipo: en cada proyecto decides si se puede trabajar desde ahí.", ...(chat.limit ? [`Por ahora, ${esc(chat.limit)}.`] : [])],
+  after: (result, ctx) => { acting.connecting.error = null; acting.connectingIs(result, ctx); return []; } })).join("");
+
+/** Contestar a la conexión a medias, o dejarla. */
+async function talk(kind, turn, value, ctx) {
+  const { connecting } = acting;
+  if (!connecting.value || connecting.busy) return;
+  const answer = connecting.value.ask?.kind === "confirm" ? value === "yes" : value;
+  connecting.busy = kind === "say";
+  connecting.error = null;
+  ctx.repaint();
+  await acting.connectingAsk(kind === "say" ? "chat:answer" : "chat:cancel", kind === "say" ? { turn: Number(turn), value: answer } : {}, ctx, { quiet: true });
+  connecting.busy = false;
+  ctx.repaint();
+  focusDecision();
+}
+
+function chatSection({ chat, unattended }) {
+  const connecting = acting.connecting.value ? connectingCard(acting.connecting) : "";
+  const failed = acting.connecting.error && !connecting ? `<p class="small problem" role="alert">${icon("alert")} ${esc(acting.connecting.error)}</p>` : "";
+  const more = connecting || (chat.available.length ? `${failed}<div class="decisions">${connectButtons(chat)}</div>` : failed);
   if (!chat.channels.length) return `<section class="card section" data-section="settings-chat"><div class="card-head"><h2>Desde el celular</h2></div>
-    <p>Puedes hablar con Nilo desde una app de mensajes. Se conecta una vez y pide datos tuyos, así que se hace en tu terminal:</p>${commandBox("nilo chat:connect")}</section>`;
+    ${connecting ? "" : "<p>Habla con Nilo desde una app de mensajes: le preguntas cómo va, contestas sus dudas y te avisa cuando termina.</p>"}${more}</section>`;
   const now = [...Object.keys(NOTICE_LABEL).filter((kind) => chat.notify[kind]), ...(chat.notify.brief ? ["brief"] : [])];
   const key = "chat:notify";
   const chosen = (draft) => draft.choice ?? now;
   const kinds = (draft) => Object.keys(NOTICE_LABEL).filter((kind) => chosen(draft).includes(kind));
-  return `<section class="card section" data-section="settings-chat"><div class="card-head"><h2>Desde el celular</h2><span class="muted small">por ${esc(chat.channels.join(" y "))}</span></div>
+  return `<section class="card section" data-section="settings-chat"><div class="card-head"><h2>Desde el celular</h2><span class="muted small">por ${esc(chat.channels.map((channel) => channel.name).join(" y "))}</span></div>
     <ul class="plain settings">
+    ${chat.channels.map(({ id, name, account, owner }) => setting(`chat-${id}`, { title: name, state: chat.listening ? "Conectado" : "Sin escuchar", on: chat.listening,
+      text: [account ? `Nilo es <b>${esc(account)}</b>.` : "", owner ? `Sólo le hace caso a <b>${esc(owner)}</b>.` : "", chat.listening ? "" : unattended.disabled ? "El administrador de este equipo apagó lo que Nilo hace solo." : "Recién conectado tarda hasta un minuto. Si sigue así, escribe <code>nilo chat:status</code> en tu terminal: lo vuelve a poner."].filter(Boolean).join(" "),
+      control: decision(`chat:disconnect/${id}`, { label: "Desconectar", name: "chat:disconnect", data: () => ({ channel: id }), done: `${name} desconectado`,
+        effect: () => [`Nilo dejará de leer y de escribir por ${esc(name)}, en todos tus proyectos de este equipo.`, "Tus conversaciones siguen guardadas. Para volver, se conecta otra vez."],
+        // Su línea ya no está: si no se pudo anular el acceso allí, se dice en la sección.
+        after: (result) => { acting.connecting.error = result.warnings?.join(" ") || null; return []; } }) })).join("")}
     ${setting("chat-open", { title: "Este proyecto en el chat", state: chat.open ? "Abierto" : "Cerrado", on: chat.open, text: chat.others.length ? `También abres desde el chat: ${chat.others.map(esc).join(", ")}.` : "",
       control: chat.open
         ? decision("chat:project", { label: "Cerrar", name: "chat:project", data: () => ({ open: false }), done: "Cerrado al chat", effect: () => ["Desde el chat ya no se podrá trabajar en este proyecto. Tus conversaciones siguen guardadas."] })
@@ -69,7 +132,7 @@ function chatSection({ chat }) {
       control: `<div class="checks">${Object.entries(NOTICE_LABEL).map(([kind, label]) => checkbox(key, kind, label, now)).join("")}${checkbox(key, "brief", "Avisos cortos, sin detalles del proyecto", now)}</div>
       ${decision(key, { label: "Guardar avisos", name: "chat:notify", done: "Avisos guardados", data: (draft) => ({ only: kinds(draft), brief: chosen(draft).includes("brief") }),
         effect: (draft) => [kinds(draft).length ? `Nilo te escribirá: ${kinds(draft).map((kind) => `<b>${NOTICE_LABEL[kind].toLowerCase()}</b>`).join(", ")}.` : "Nilo no te avisará de nada por el chat.", "Afecta a todos tus proyectos de este equipo."] })}` })}
-    </ul></section>`;
+    </ul>${more ? `<details class="other" data-key="chat:more" ${connecting || failed ? "open" : ""}><summary class="small">Conectar otro canal</summary>${more}</details>` : ""}</section>`;
 }
 
 /** Lo que cambia al usar una cuenta: qué proyectos la toman y qué no se toca. */
@@ -111,7 +174,7 @@ function accountsSection({ accounts, share }) {
 }
 
 const SettingsView = {
-  act: decide,
+  act: (kind, key, value, ctx, options) => (kind === "say" || kind === "leave" ? talk(kind, key, value, ctx) : decide(kind, key, value, ctx, options)),
   ticking: (ctx) => acting.able(ctx),
   render(ctx) {
     const title = '<div class="view-title"><h1>Ajustes</h1><p>Lo que decides tú. Antes de cambiar nada te digo a qué afecta.</p></div>';

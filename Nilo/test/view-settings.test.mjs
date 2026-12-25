@@ -52,7 +52,7 @@ async function scene(t) {
     assert.equal(run.status, 0, `${args.join(" ")}: ${run.stderr}${run.stdout}`);
     return JSON.parse(run.stdout);
   };
-  return { parent, env, root, other, nilo, act: (name, data = {}) => ACTIONS[name]({ root, env, system, browser: { id: "b" } }, data) };
+  return { parent, env, root, other, nilo, act: (name, data = {}) => ACTIONS[name]({ root, env, system, chat: { session: null }, browser: { id: "b" } }, data) };
 }
 
 /** Lo que queda guardado en el proyecto y en el equipo, sin la hora ni lo que sólo es registro. */
@@ -146,7 +146,7 @@ test("la página dice a qué afecta antes de cambiar nada, y sin permiso o en la
   await settings();
   assert.match(page(view, { past: true }), /Estás viendo el pasado/);
   let shown = page(view);
-  for (const text of [/Elige en qué/, /nilo chat:connect/, /Claude · trabajo/, /También en almacen/, /Usar en todo/]) assert.match(shown, text);
+  for (const text of [/Elige en qué/, /Conectar Telegram/, /Claude · trabajo/, /También en almacen/, /Usar en todo/]) assert.match(shown, text);
   assert.doesNotMatch(shown, /undefined|null|\[object/);
   // Lo que manda la página, contestado por la acción de verdad.
   const sent = [];

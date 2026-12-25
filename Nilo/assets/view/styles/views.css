@@ -362,6 +362,22 @@ ul.plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; fon
 .decisions .confirm { flex-basis: 100%; }
 .initiative-act { margin: 8px 0; }
 
+/* Conectar el chat paso a paso (CV1, 1.8.0). El código QR lleva sus colores en los dos temas: al revés, muchas cámaras no lo leen. */
+.connecting { display: grid; gap: 10px; padding: 14px; border-radius: var(--radius); background: var(--accent-soft); font-size: 14px; }
+.connecting h3 { margin: 0; font-size: 15px; }
+.connecting p { margin: 0; max-width: 90ch; }
+.connecting [aria-live]:empty { display: none; }
+.connecting [aria-live] { display: grid; gap: 8px; }
+.steps { margin: 6px 0; padding-left: 22px; display: grid; gap: 6px; }
+.say { display: grid; gap: 6px; max-width: 560px; }
+.say .row { flex-wrap: nowrap; }
+.break { overflow-wrap: anywhere; }
+.pair-step { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+.pair-step > div { flex: 1 1 260px; display: grid; gap: 8px; }
+.qr { width: 200px; height: 200px; border-radius: var(--radius-sm); }
+.qr .paper { fill: #fff; } .qr .ink { fill: #000; }
+.big-code { font-size: 18px; letter-spacing: .12em; }
+
 /* Por qué espera cada cosa (F1, 1.8.0): el color acompaña al icono y a la frase, que siempre se leen. */
 .waits { gap: 0; }
 .wait { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); font-size: 14px; }

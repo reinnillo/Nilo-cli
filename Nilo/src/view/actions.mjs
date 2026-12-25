@@ -5,6 +5,9 @@ import { useAccount } from "#autonomy/accounts";
 import { setInspection } from "#autonomy/autonomy";
 import { UNATTENDED_ENV, parseAccount } from "#autonomy/machine";
 import { setResume } from "#autonomy/resume-store";
+import { plainReason } from "#core/dialog";
+import { disconnectChannel } from "#chat/connect";
+import { ConnectSession } from "#chat/connect-session";
 import { configureNotices } from "#chat/notices";
 import { configureChatProject } from "#chat/projects";
 import { answerHumanGate } from "#work/human-gate";
@@ -27,6 +30,8 @@ import { ownerSettings } from "#view/settings";
 const PREFIX = "/api/act/";
 const MAX_BODY = 64 * 1024;
 const KEY_HEADER = "x-nilo-key";
+/** Lo que se espera, al cerrar la página, a que el canal que se estaba conectando anule lo suyo. */
+const CLOSE_MS = 3_000;
 
 const refused = (status, code, message) => Object.assign(new Error(message), { status, code });
 const required = (value, what) => {
@@ -43,6 +48,12 @@ const names = (value, what) => {
   return value;
 };
 
+/** La conexión que se está haciendo en esta página; otra que ya no es la suya no contesta por ella. */
+function connecting(chat, session) {
+  if (!chat.session || chat.session.id !== session) throw refused(409, "VIEW-CONNECT-GONE", "Esa conexión se dejó a medias y no se guardó nada: empieza otra vez.");
+  return chat.session;
+}
+
 /**
  * Cada una con los datos que manda la página, nunca una ruta: actúan en el
  * proyecto que la sirve. `preview` no cambia nada: dice lo que pasaría, para
@@ -51,13 +62,30 @@ const names = (value, what) => {
  */
 export const ACTIONS = Object.freeze({
   /** Cómo está lo que se decide en «Ajustes» (IW4, 1.8.0). No cambia nada; se pide por aquí porque habla de la máquina, no sólo del proyecto. */
-  settings: ({ root, env }) => ownerSettings(root, { env }),
+  settings: async ({ root, env, chat }) => ({ ...await ownerSettings(root, { env, ...chat.settings }), connecting: chat.session?.working ? chat.session.state() : null }),
   "stream:pause": ({ root, env }, { stream }) => pauseStreams({ project: root, streams: [required(stream, "qué pausar")], env }),
   "stream:resume": ({ root, env }, { stream }) => resumeStream({ project: root, stream: required(stream, "qué retomar"), env }),
   "autonomy:on": ({ root, env }, { initiatives, preview }) => activateAutonomy({ project: root, initiatives: names(initiatives, "elegir en qué trabaja"), dryRun: preview === true, env }),
   "autonomy:off": ({ root, env }) => deactivateAutonomy({ project: root, env }),
   "autonomy:inspect": ({ root, env }, { on }) => setInspection({ project: root, enabled: choice(on, "si se enciende o se apaga"), env }),
   resume: ({ root, env, system }, { on }) => setResume({ project: root, enabled: choice(on, "si se enciende o se apaga"), env, ...system }),
+  /**
+   * Conectar el chat paso a paso (CV1, 1.8.0): el mismo recorrido que `nilo chat:connect`,
+   * que aquí espera a la página. Lo que se contesta va en el cuerpo y no se devuelve.
+   */
+  "chat:connect": ({ root, env, chat }, { channel }) => {
+    required(channel, "por dónde quieres hablar");
+    if (chat.session?.working) throw refused(409, "VIEW-CONNECT-BUSY", "Ya estás conectando el chat en esta página: termina o cancela antes.");
+    chat.session = new ConnectSession({ ...chat.connect, channel, project: root, env });
+    return chat.session.state();
+  },
+  "chat:connecting": ({ chat }, { session }) => connecting(chat, session).state(),
+  "chat:answer": ({ chat }, { session, turn, value }) => {
+    if (typeof value !== "boolean" && typeof value !== "string") throw refused(400, "VIEW-ACTION-INVALID", "Falta tu respuesta.");
+    return connecting(chat, session).answer({ turn, value });
+  },
+  "chat:cancel": ({ chat }, { session }) => { connecting(chat, session).cancel(); chat.session = null; return { cancelled: true }; },
+  "chat:disconnect": ({ env, chat }, { channel }) => disconnectChannel({ ...chat.disconnect, channel: required(channel, "qué desconectar"), env }),
   "chat:project": ({ root, env }, { open }) => configureChatProject({ project: root, open: choice(open, "si se abre o se cierra"), env }),
   "chat:notify": ({ env }, { only, brief }) => configureNotices({ only: names(only, "elegir los avisos"), brief: choice(brief, "si van resumidos"), env }),
   "account:use": ({ root, env }, { account, everywhere, preview }) => {
@@ -74,6 +102,8 @@ export const ACTIONS = Object.freeze({
       ...(other === undefined ? { choice } : { other: required(other, "tu respuesta") }), note, via: "view", from: { browser: browser.id } });
   },
 });
+/** Las que sólo miran: el estado no cambió por pedirlas. */
+const READ_ONLY = new Set(["settings", "chat:connecting"]);
 
 /** La cookie de la página de un proyecto: cada uno la suya, y sólo viaja a lo que actúa. */
 const cookieName = (root) => `nilo_${createHash("sha256").update(root).digest("hex").slice(0, 10)}`;
@@ -109,20 +139,20 @@ export function browserName(agent = "") {
   return system ? `${browser} en ${system}` : browser;
 }
 
-/** El motivo, sin el código con que lo guardan los registros. */
-const plain = (message) => { const text = String(message).replace(/^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+: /, ""); return text.charAt(0).toUpperCase() + text.slice(1); };
-
 export const isAction = (url) => url.pathname.startsWith(PREFIX);
 
 /**
  * Atiende lo que se pide bajo `/api/act/`: `status`, `pair` y `forget` son del
  * navegador; lo demás, una acción de la lista. `send(status, valor, cabeceras)`
- * responde y `changed()` avisa de que el estado pudo cambiar.
+ * responde y `changed()` avisa de que el estado pudo cambiar. `close()`, al cerrar
+ * la página, cancela lo que estuviera a medias.
  */
 export function actionHandler(root, { env = process.env, changed = () => {}, system = {} } = {}) {
   // Quien decide es el navegador que autorizó una persona, no el programa que dejó la página abierta: su marca no cuenta.
   const { [UNATTENDED_ENV]: _unattended, NILO_EXTERNAL_RUN: _run, ...owner } = env;
-  return async (request, url, send) => {
+  const { chat = {}, ...machine } = system;
+  const talking = { ...chat, session: null };
+  const handler = async (request, url, send) => {
     try {
       if (request.method !== "POST") throw refused(405, "VIEW-ACTION-FORMAT", "Una acción se manda con POST.");
       // Otra página, aunque sea de este equipo, tiene otro origen; quien no es un navegador no lo manda.
@@ -141,12 +171,13 @@ export function actionHandler(root, { env = process.env, changed = () => {}, sys
         return send(200, { ok: true }, { "Set-Cookie": cookieHeader(root, "", 0) });
       }
       if (!Object.hasOwn(ACTIONS, name)) throw refused(404, "VIEW-ACTION-UNKNOWN", "La página no puede hacer eso.");
-      const result = await ACTIONS[name]({ root, browser, env: owner, system }, input);
-      if (name !== "settings" && input.preview !== true) changed();
+      const result = await ACTIONS[name]({ root, browser, env: owner, system: machine, chat: talking }, input);
+      if (!READ_ONLY.has(name) && input.preview !== true) changed();
       return send(200, { ok: true, result });
     } catch (error) {
       const code = error.code ?? /^([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+):/.exec(error.message)?.[1] ?? "VIEW-ACTION-FAILED";
-      return send(error.status ?? (code === "VIEW-CODE-INVALID" ? 401 : 409), { error: { code, message: plain(error.message) } });
+      return send(error.status ?? (code === "VIEW-CODE-INVALID" ? 401 : 409), { error: { code, message: plainReason(error.message) } });
     }
   };
+  return Object.assign(handler, { close: async () => { await Promise.race([talking.session?.cancel(), new Promise((done) => { setTimeout(done, CLOSE_MS).unref(); })]); } });
 }

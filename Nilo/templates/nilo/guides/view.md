@@ -16,7 +16,7 @@ flujo está, qué pasó y qué espera de él, sin leer ficheros. Tú sigues trab
   `nilo view:allow` en su terminal. Es sólo suyo: a ti te lo niega (`VIEW-NEEDS-TERMINAL`), y no intentes autorizar uno. Si
   te pregunta cómo contestar desde la página, dale esa orden. La respuesta llega a `next` como cualquier otra.
 - Con ese permiso también decide ahí, sin órdenes: en «Trabajo» pausa o retoma un frente, y en «Ajustes» enciende o apaga
-  el trabajo sin él, la reanudación tras el cupo y la inspección, abre el proyecto al chat, elige los avisos y cambia o
+  el trabajo sin él, la reanudación tras el cupo y la inspección, conecta su chat, le abre el proyecto, elige los avisos y cambia o
   reparte sus cuentas. Preparar la autonomía la primera vez sigue siendo tuyo: `nilo guide autonomy`.
 - Si la salida trae `remote`, el propietario está por SSH y esa dirección no abre en su navegador: pásale el texto tal
   cual, con la orden que trae la página a su equipo. Si trae `notice`, el sistema no deja vigilar más ficheros: la página

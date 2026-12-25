@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { assertAttending, confirm } from "#core/dialog";
 
 /**
  * El chat de Nextcloud, Talk (NC1, 1.7.5). Nilo entra como un usuario más, con una
@@ -120,6 +121,7 @@ export function createNextcloud({ secure = true, loginEveryMs = 2_000, roomsEver
       const limit = Date.now() + LOGIN_MS;
       while (Date.now() < limit) {
         await pause(loginEveryMs);
+        assertAttending(ui.signal);
         const answer = await request(endpoint, { method: "POST", body: new URLSearchParams({ token: flow.poll.token }) });
         if (answer.status === 404) continue;
         if (!answer.ok) throw refusal(answer);
@@ -127,7 +129,9 @@ export function createNextcloud({ secure = true, loginEveryMs = 2_000, roomsEver
         const entered = { server, login: loginName, password: appPassword };
         const { data: me } = await call(entered, "GET", "/cloud/user");
         const signed = { ...entered, user: me.id };
-        if (/^n/i.test(await ui.ask(`Nilo entrará como «${me["display-name"] ?? me.displayname ?? me.id}». ¿Es el usuario que creaste para él? (S/n) `))) {
+        // Desde aquí la llave ya existe: si no es ese usuario, o lo deja a medias, se anula.
+        const his = await confirm(ui, `Nilo entrará como «${me["display-name"] ?? me.displayname ?? me.id}». ¿Es el usuario que creaste para él?`).catch(async (error) => { await this.revoke({ data: signed }).catch(() => {}); throw error; });
+        if (!his) {
           await this.revoke({ data: signed });
           throw failure("Entonces repite: abre el enlace nuevo en una ventana privada y entra con el usuario de Nilo", { again: true });
         }

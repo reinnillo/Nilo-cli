@@ -1138,7 +1138,11 @@ sólo mostraba el árbol de units, y ningún paso del flujo la ofrecía.
   compara) y dice antes a qué afecta; las que mueven a otros proyectos lo preguntan con `preview`, que no cambia nada. Cómo
   están esos ajustes (`#view/settings`) es de la máquina, así que no va en el modelo de la vista: sólo lo recibe un navegador
   autorizado, con los otros proyectos por su nombre. Quien decide es ese navegador, no el programa que dejó abierta la
-  página. Publicar, conectar una cuenta o un canal y dejar leer secretos siguen en la terminal.
+  página. Publicar, conectar una cuenta y dejar leer secretos siguen en la terminal.
+- **Conectar el chat (CV1, 1.8.0).** Es el recorrido de `nilo chat:connect`, `connectChannel`, con otra cara: habla con un
+  `ui`, y `ConnectSession` (`#chat/connect-session`) es uno cuyas preguntas esperan a la página. Ella pinta lo que declara el
+  canal, así que uno nuevo aparece solo. Vive en la memoria de quien sirve la página: lo que se contesta va en el cuerpo de la
+  petición y no se devuelve, y cancelar, cerrar la página (deja de preguntar cómo va) o que caduque el código no dejan nada.
 
 ## Garantías y no garantías
 

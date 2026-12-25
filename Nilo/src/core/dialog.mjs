@@ -1,13 +1,23 @@
 /**
  * Preguntar al propietario en su terminal (TR6, 1.7.3): sí o no, y una de varias.
  * `ui` es cómo se habla con él: `say` enseña bloques, `print` un texto ya hecho y
- * `ask` espera una línea, o falla con `CANCELLED` si lo deja con Ctrl+C.
+ * `ask` espera una línea, o falla con `CANCELLED` si lo deja con Ctrl+C. Una cara con botones
+ * (la página, CV1, 1.8.0) trae su `confirm`, y `signal` si se puede dejar a medias.
  */
 
 export const cancelled = (error) => error?.code === "CANCELLED";
 
+/** El motivo de un fallo para quien no lee registros: sin el código con que se guarda. */
+export const plainReason = (message) => { const text = String(message).replace(/^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+: /, ""); return text.charAt(0).toUpperCase() + text.slice(1); };
+
+/** Falla si quien contestaba lo dejó a medias: entre una espera y otra, nadie más se lo diría. */
+export function assertAttending(signal) {
+  if (signal?.aborted) throw Object.assign(new Error("CANCELLED"), { code: "CANCELLED" });
+}
+
 /** Sí o no; Intro es lo que va en mayúscula. */
 export async function confirm(ui, question, byDefault = true) {
+  if (ui.confirm) return ui.confirm(question);
   for (;;) {
     const answer = (await ui.ask(`${question} (${byDefault ? "S/n" : "s/N"}) `)).toLowerCase();
     if (!answer) return byDefault;

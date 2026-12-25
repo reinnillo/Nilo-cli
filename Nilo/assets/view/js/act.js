@@ -3,6 +3,7 @@
 
 const ACT_KEY = "act-key";
 const SETTINGS_FRESH_MS = 9_000;
+const CONNECTING_EVERY_MS = 1_200;
 
 async function postAction(name, data = {}) {
   let response;
@@ -28,6 +29,8 @@ const acting = {
   drafts: new Map(),
   /** Cómo está lo que se decide en «Ajustes»: es de la máquina, así que sólo lo recibe un navegador autorizado, y no llega en vivo. */
   settings: { value: null, error: null, at: 0, loading: false },
+  /** Conectar el chat paso a paso (CV1, 1.8.0): lo que dice Nilo de la conexión a medias. Lo que se escribe en ella no se guarda aquí. */
+  connecting: { value: null, error: null, busy: false, timer: null },
   /** ¿Se puede actuar sobre lo que se ve? Ni en la copia ni mirando el pasado. */
   able(ctx) { return this.live && this.authorized === true && !ctx.past; },
   draft(key) { return this.drafts.get(key) ?? {}; },
@@ -57,12 +60,41 @@ const acting = {
     if (this.able(ctx) && !settings.loading && Date.now() - settings.at > SETTINGS_FRESH_MS) {
       settings.loading = true;
       const before = JSON.stringify([settings.value, settings.error]);
-      postAction("settings").then(({ result }) => { settings.value = result; settings.error = null; }, (error) => {
+      postAction("settings").then(({ result }) => { settings.value = result; settings.error = null; if (result.connecting && !this.connecting.value) this.connectingIs(result.connecting, ctx); }, (error) => {
         settings.error = error.message;
         if (error.code === "VIEW-BROWSER-NOT-ALLOWED") this.authorized = false;
       }).then(() => { settings.loading = false; settings.at = Date.now(); if (JSON.stringify([settings.value, settings.error]) !== before) ctx.repaint(); });
     }
     return settings;
+  },
+  /** Lo nuevo de la conexión a medias; mientras siga, se vuelve a preguntar, y eso la mantiene viva. */
+  connectingIs(value, ctx, { quiet = false } = {}) {
+    const { connecting } = this;
+    clearTimeout(connecting.timer);
+    const before = JSON.stringify(connecting.value);
+    const turn = connecting.value?.ask?.turn;
+    const going = ["working", "asking"].includes(value?.status);
+    if (going) connecting.timer = setTimeout(() => this.connectingAsk("chat:connecting", {}, ctx, { quiet: true }), CONNECTING_EVERY_MS);
+    connecting.value = going ? value : null;
+    if (value?.status === "failed") connecting.error = value.error;
+    if (value?.status === "connected") { this.settings.at = 0; toast(`${value.result.name} está conectado: ya puedes escribirle a Nilo`); }
+    if (!quiet || JSON.stringify(connecting.value) !== before) ctx.repaint();
+    // Una pregunta nueva llega sola: el foco va a ella, una vez.
+    if (value?.ask && value.ask.turn !== turn) focusDecision();
+  },
+  async connectingAsk(name, data, ctx, { quiet = false } = {}) {
+    const { connecting } = this;
+    const session = connecting.value?.session;
+    try {
+      const { result } = await postAction(name, { session, ...data });
+      if (connecting.value?.session !== session) return;
+      this.connectingIs(name === "chat:cancel" ? null : result, ctx, { quiet });
+    } catch (error) {
+      if (connecting.value?.session !== session) return;
+      connecting.error = error.message;
+      if (error.code === "VIEW-BROWSER-NOT-ALLOWED") this.authorized = false;
+      this.connectingIs(null, ctx);
+    }
   },
   /** Manda la acción de `key`. Si el permiso ya no vale, la página vuelve a ofrecer autorizarse. */
   async send(key, name, data) {
@@ -114,7 +146,7 @@ const decisions = new Map();
  * Un ajuste que se cambia: su botón y, al pulsarlo, lo que va a pasar con
  * «Confirmar». `data(borrador)` son los datos de la acción, `problem(borrador)`
  * lo que falta elegir y, con `preview`, `effect` recibe además lo que contesta
- * la acción sin cambiar nada. `after(resultado)` son los avisos que deja.
+ * la acción sin cambiar nada. `after(resultado, ctx)` son los avisos que deja.
  */
 function decision(key, { label, name, data = () => ({}), effect, problem = () => null, preview = false, after = () => [], done = "Hecho", primary = false }) {
   decisions.set(key, { name, data, problem, preview, after, done });
@@ -155,7 +187,7 @@ async function decide(kind, key, value, ctx, { now = [] } = {}) {
   const result = await sending;
   if (acting.draft(key).done) {
     acting.drafts.delete(key);
-    const notes = entry.after(result).filter(Boolean);
+    const notes = entry.after(result, ctx).filter(Boolean);
     if (notes.length) acting.update(key, { notes });
     toast(entry.done);
   }

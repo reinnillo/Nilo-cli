@@ -115,10 +115,11 @@ export async function startViewServer({ project = ".", host = "127.0.0.1", port 
   const root = await resolveProject(project);
   // Primero se escucha y después se construye el modelo (IW3, 1.8.0): en un proyecto grande, la página abre y dice que carga.
   let channel = null;
+  const act = actionHandler(root, { env, system, changed: () => channel?.rebuild() });
   const { handler, listening } = viewHandler(root, { routes: live ? {
     "/api/events": (request, response) => channel.connect(request, response),
     "/api/view": async (_, response) => sendJson(response, 200, await channel.view()),
-  } : {}, act: actionHandler(root, { env, system, changed: () => channel?.rebuild() }) });
+  } : {}, act });
   const server = createServer(handler);
   // Si ya se autorizó un navegador para esta página, vale para aquella dirección.
   const known = port === null ? await pairedPort(root, { env }) : null;
@@ -132,6 +133,7 @@ export async function startViewServer({ project = ".", host = "127.0.0.1", port 
   if (live) channel = startLive(root, { onRebuild, ...watching });
   listening(host, bound);
   const close = async () => {
+    await act.close();
     await channel?.close();
     await new Promise((resolve, reject) => {
       server.closeAllConnections?.();

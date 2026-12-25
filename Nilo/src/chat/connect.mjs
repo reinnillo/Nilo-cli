@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { assertAttending, confirm } from "#core/dialog";
 import { containingProject } from "#core/paths";
 import { qrLines } from "#core/qr";
 import { CHANNELS } from "#chat/channels";
@@ -9,13 +10,11 @@ import { PAIRING_MS, createCode, waitForOwner } from "#chat/pairing";
 import { openChatProjects, updateChatProject } from "#chat/projects";
 
 /**
- * `nilo chat:connect` y `chat:disconnect` (CH4, 1.7.5). Conectar es del propietario y en
- * su terminal: pide lo que declara el canal, lo prueba y espera el código que dice quién
+ * `nilo chat:connect` y `chat:disconnect` (CH4, 1.7.5). Conectar es del propietario, en su
+ * terminal o en la página que autorizó (`#chat/connect-session`): pide lo que declara el canal, lo prueba y espera el código que dice quién
  * manda. Hasta ese momento no se guarda nada.
  */
 const failure = (code, message) => Object.assign(new Error(`${code}: ${message}`), { code });
-
-const yes = async (ui, question) => /^s/i.test((await ui.ask(`${question} (s/N) `)) ?? "");
 
 async function pick(id, { ui, channels, env }) {
   if (id === undefined) {
@@ -60,6 +59,15 @@ async function credentials(channel, ui) {
   }
 }
 
+/** El código en la terminal: con el enlace dibujado, si se puede, y siempre también escrito. */
+async function showCode(ui, { link, code, minutes, to }) {
+  const drawn = link ? await qrLines(link, ui.terminal) : null;
+  ui.say([{ title: "Falta saber que eres tú" },
+    `${link ? `${drawn ? "Apunta con la cámara de tu celular, o abre este enlace en él," : "Abre este enlace en tu celular"} y pulsa el botón de empezar` : `Escribe este código a ${to}`}, en los próximos ${minutes} minutos:`]);
+  if (drawn) ui.print(drawn.join("\n"));
+  ui.print(link ? `  ${link}\n  (o mándale el código ${code})` : `  ${code}`);
+}
+
 export async function connectChannel({ channel: id, project = ".", ui = null, env = process.env, channels = CHANNELS, now = Date.now, pairingMs = PAIRING_MS, code = createCode(), start = startListening } = {}) {
   if (!ui) throw failure("CHAT-CONNECT-TERMINAL", "conectar un canal es del propietario: escribe nilo chat:connect en tu terminal");
   const channel = await pick(id, { ui, channels, env });
@@ -72,18 +80,17 @@ export async function connectChannel({ channel: id, project = ".", ui = null, en
   let saved = false;
   try {
     const link = checked.link?.(code) ?? null;
-    const drawn = link ? await qrLines(link, ui.terminal) : null;
-    ui.say([{ status: "ok", text: `${channel.name} responde${checked.identity ? `: ${checked.identity}` : ""}.` }, ...(checked.notes ?? []), { title: "Falta saber que eres tú" },
-      `${link ? `${drawn ? "Apunta con la cámara de tu celular, o abre este enlace en él," : "Abre este enlace en tu celular"} y pulsa el botón de empezar` : `Escribe este código a ${checked.identity ?? channel.name}`}, en los próximos ${Math.round(pairingMs / 60_000)} minutos:`]);
-    if (drawn) ui.print(drawn.join("\n"));
-    ui.print(link ? `  ${link}\n  (o mándale el código ${code})` : `  ${code}`);
+    ui.say([{ status: "ok", text: `${channel.name} responde${checked.identity ? `: ${checked.identity}` : ""}.` }, ...(checked.notes ?? [])]);
+    if (ui.pairing) await ui.pairing({ name: channel.name, identity: checked.identity ?? null, link, code, expires_at: new Date(now() + pairingMs).toISOString() });
+    else await showCode(ui, { link, code, minutes: Math.round(pairingMs / 60_000), to: checked.identity ?? channel.name });
     let cursor = checked.cursor ?? null;
     const next = async ({ signal }) => { const batch = await channel.receive({ data, cursor, signal }); cursor = batch.cursor ?? cursor; return batch; };
-    const { owner } = await waitForOwner({ next, code, expiresAt: now() + pairingMs, now });
+    const { owner } = await waitForOwner({ next, code, expiresAt: now() + pairingMs, now, signal: ui.signal });
     const prepared = await channel.ready?.({ data, owner, commands: Object.entries(ORDERS).map(([name, text]) => ({ name, text })) }) ?? {};
     if (prepared.notes?.length) ui.say(prepared.notes);
     if (prepared.capabilities) base.capabilities = { ...base.capabilities, ...prepared.capabilities };
     base.data = { ...base.data, ...prepared.data };
+    assertAttending(ui.signal);
     await saveConnection({ ...base, owner, connected_at: new Date(now()).toISOString() }, env);
     saved = true;
     const state = await readChannelState(channel.id, env);
@@ -91,7 +98,7 @@ export async function connectChannel({ channel: id, project = ".", ui = null, en
     state.last_inbound_at = new Date(now()).toISOString();
     ui.say([{ status: "ok", text: `Eres ${owner.name ?? owner.id}. Nilo sólo le hará caso a esa cuenta.` }]);
     const root = await containingProject(project).catch(() => null);
-    if (root && !(await openChatProjects(env)).includes(root) && await yes(ui, `¿Abrir ${basename(root)} al chat, para que puedas trabajar en él desde ahí?`)) await updateChatProject(root, (entry) => { entry.open = true; }, env);
+    if (root && !(await openChatProjects(env)).includes(root) && await confirm(ui, `¿Abrir ${basename(root)} al chat, para que puedas trabajar en él desde ahí?`, false)) await updateChatProject(root, (entry) => { entry.open = true; }, env);
     const projects = await openChatProjects(env);
     state.queue.push({ thread: null, text: `${introduction(projects)}${projects.length ? " Escríbeme lo que necesitas, o /ayuda." : ""}` });
     await saveChannelState(channel.id, state, env);

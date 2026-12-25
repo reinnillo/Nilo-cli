@@ -1,4 +1,5 @@
 import { randomInt } from "node:crypto";
+import { assertAttending } from "#core/dialog";
 
 /**
  * Saber que quien escribe es el propietario (CH4, 1.7.5). La terminal enseña un código
@@ -23,12 +24,16 @@ export const fromOwner = (event, owner) => Boolean(owner) && event.direct === tr
 /**
  * Espera a que llegue el código. `next` da lo siguiente que se recibe: `{ events, cursor }`.
  * Un fallo pasajero se reintenta; pasado el plazo, el código ya no vale y no queda nada guardado.
+ * `signal` la corta si quien lo pedía lo dejó a medias.
  */
-export async function waitForOwner({ next, code, expiresAt, now = Date.now, retryMs = 2_000 }) {
+export async function waitForOwner({ next, code, expiresAt, now = Date.now, retryMs = 2_000, signal = null }) {
   while (now() < expiresAt) {
-    const left = AbortSignal.timeout(Math.max(1, expiresAt - now()));
+    assertAttending(signal);
+    const timeout = AbortSignal.timeout(Math.max(1, expiresAt - now()));
+    const left = signal ? AbortSignal.any([signal, timeout]) : timeout;
     let batch;
     try { batch = await next({ signal: left }); } catch (error) {
+      assertAttending(signal);
       if (left.aborted) break;
       if (error.permanent || error.taken) throw error;
       await new Promise((done) => { setTimeout(done, error.retryAfterMs ?? retryMs); });
