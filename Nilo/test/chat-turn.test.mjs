@@ -230,6 +230,29 @@ test("parar mata a la CLI y a sus hijos, y lo escrito mientras trabajaba entra c
   assert.doesNotMatch(heard[1], /Y esto/);
 });
 
+test("TQ2: una sesión de la terminal se retoma por su código, o en una copia que estrena el suyo; la que no está se dice", async (t) => {
+  const data = await scene(t);
+  const terminal = "11111111-2222-4333-8444-555555555555";
+  const turns = async (copy) => {
+    const { id } = await openConversation({ project: data.root, session: { id: terminal, copy }, env: data.env });
+    for (const text of ["Sigue", "Y ahora"]) { await data.send(id, text); await data.settle(); }
+    return { id, args: (await data.calls()).slice(-2).map((call) => call.args) };
+  };
+  const same = await turns(false);
+  assert.ok(same.args.every((args) => args[args.indexOf("--resume") + 1] === terminal && !args.includes("--fork-session")));
+  const copy = await turns(true);
+  assert.deepEqual(copy.args.map((args) => args.includes("--fork-session")), [true, false], "la copia se hace una vez");
+  assert.equal(copy.args[0][copy.args[0].indexOf("--resume") + 1], terminal);
+  const { provider_session: own } = await data.read(copy.id);
+  assert.notEqual(own, terminal);
+  assert.equal(copy.args[1][copy.args[1].indexOf("--resume") + 1], own);
+  data.env.FAKE_CLI_FACT = "missing";
+  const { id } = await openConversation({ project: data.root, session: { id: terminal, copy: false }, env: data.env });
+  await data.send(id, "Sigue");
+  await data.settle();
+  assert.ok(said(await data.read(id), "notice").some((text) => /ya no guarda esta conversación/.test(text)));
+});
+
 test("TQ1: una conversación se sigue en la terminal con su cuenta, su carpeta y permisos de sesión nueva, y el chat espera", async (t) => {
   const data = await scene(t);
   const omar = join(data.directory, "omar");

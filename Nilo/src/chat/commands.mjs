@@ -11,7 +11,8 @@ import { cleanError } from "#chat/connection";
 import { conversationDirectory, readConversation } from "#chat/conversation";
 import { fromOwner } from "#chat/pairing";
 import { openChatProjects } from "#chat/projects";
-import { CHAT_PROVIDERS } from "#chat/provider-lines";
+import { terminalSessions } from "#chat/pick-up";
+import { CHAT_LINES, CHAT_PROVIDERS } from "#chat/provider-lines";
 import { accountLabel, answerApproval, changeAccount, openConversation, sendMessage, stopTurn, turnAlive } from "#chat/turn";
 
 /**
@@ -37,10 +38,11 @@ export const LATE_MS = 60 * 60_000;
 /** Dos mensajes sueltos seguidos son de la misma conversación. */
 const TOGETHER_MS = 2 * 60_000;
 const HANDLED_KEPT = 300;
+const SAID_CHARS = 160;
 const IMAGE_TYPES = Object.freeze({ "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" });
 
 export const ORDERS = Object.freeze({ "/nueva": "empieza otra conversación; `/nueva PROYECTO`, en ese proyecto", "/proyecto": "cambia de proyecto", "/cuenta": "cambia la cuenta con que trabajo",
-  "/parar": "detiene lo que estoy haciendo", "/terminal": "cómo seguir esta conversación en tu equipo", "/estado": "quién trabaja, qué te espera y qué sigue", "/ayuda": "esta lista" });
+  "/parar": "detiene lo que estoy haciendo", "/seguir": "sigue aquí lo que dejaste en la terminal", "/terminal": "cómo seguir esta conversación en tu equipo", "/estado": "quién trabaja, qué te espera y qué sigue", "/ayuda": "esta lista" });
 
 const plain = (error) => String(error.message).replace(/^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+: /, "");
 const fold = (text) => String(text).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -152,7 +154,27 @@ export class Desk {
     this.outbox.close(ask, ask.kind === "late" ? (option === 0 ? "Voy con ello" : "Lo dejo") : ask.options[option].label);
     if (ask.kind === "late") { if (option === 0) for (const held of ask.events) await this.message(held); return undefined; }
     if (ask.kind === "project") return ask.event ? this.message(ask.event, { project: ask.projects[option] }) : this.start(thread, { project: ask.projects[option] });
+    if (ask.kind === "pickup") return this.pickUp(ask.sessions[option], ask.thread);
+    if (ask.kind === "pickup-how") return ask.ways[option] ? this.start(ask.thread, { ...ask.session, session: { id: ask.session.session, copy: ask.ways[option] === "copy" } }) : undefined;
     return this.useAccount(ask.accounts[option], ask.thread);
+  }
+
+  /** `/seguir`: las sesiones de la terminal que puede seguir aquí. */
+  async offerSessions(thread) {
+    const sessions = await terminalSessions(await openChatProjects(this.env), { env: this.env, now: this.now() });
+    if (!sessions.length) return this.outbox.say(thread, "No veo ninguna sesión tuya en la terminal estos días, en los proyectos abiertos al chat.");
+    const when = ({ at }) => { const ms = this.now() - Date.parse(at); return ms < 3_600_000 ? "hace un rato" : `hace ${ago(ms)}`; };
+    const said = (text) => { const clean = String(text ?? "").replace(/\s+/g, " ").trim(); return clean ? `«${clean.slice(0, SAID_CHARS)}${clean.length > SAID_CHARS ? "…" : ""}»` : "sin respuesta todavía"; };
+    return this.outbox.ask(thread, { id: `pickup-${this.now().toString(36)}-${this.state.next_number}`, kind: "pickup", sessions, options: sessions.map((entry) => ({ label: `${basename(entry.project)}, ${when(entry)}` })),
+      text: `¿Cuál sigo aquí? Lo último que te dijo cada una:\n\n${sessions.map((entry) => `**${basename(entry.project)}**, ${when(entry)}, con ${whoAnswers(entry.account)}: ${said(entry.said)}`).join("\n\n")}` });
+  }
+
+  /** Sigue una. Si su terminal puede estar abierta, dos a la vez en la misma pierden mensajes: decide él. */
+  pickUp(session, thread) {
+    if (session.state === "ended") return this.start(thread, { ...session, session: { id: session.session, copy: false } });
+    const ways = [...(CHAT_LINES[session.provider].forks ? [["copy", "Sigue una copia"]] : []), ["same", "Sigue la misma"], [null, "Déjalo"]];
+    return this.outbox.ask(thread, { id: `how-${this.now().toString(36)}-${this.state.next_number}`, kind: "pickup-how", session, ways: ways.map(([way]) => way), options: ways.map(([, label]) => ({ label })),
+      text: `${session.state === "live" ? "Esa sesión sigue abierta en la terminal." : "No sé si esa sesión sigue abierta en la terminal."} Si escribes en las dos a la vez se pueden perder mensajes.${ways[0][0] === "copy" ? " Con una copia, la de allí se queda como está y ésta sigue por su cuenta." : ""}` });
   }
 
   /** La conversación de un hilo, o la activa donde no los hay. */
@@ -203,13 +225,13 @@ export class Desk {
   }
 
   /** Abre una conversación. Si hay que elegir proyecto lo pregunta, y lo escrito espera a esa respuesta: devuelve null. */
-  async start(thread, { project = null, account = null, event = null } = {}) {
+  async start(thread, { project = null, account = null, event = null, session = null } = {}) {
     const projects = await openChatProjects(this.env);
     if (!projects.length) { this.outbox.say(thread, "Todavía no hay ningún proyecto abierto al chat. En ese equipo, en la carpeta del proyecto: nilo chat:project --allow"); return null; }
     const chosen = project ?? (projects.includes(this.state.project) ? this.state.project : projects.length === 1 ? projects[0] : null);
     if (!chosen) { this.chooseProject(thread, projects, event); return null; }
     if (!projects.includes(chosen)) throw new Error(`${basename(chosen)} ya no está abierto al chat`);
-    const conversation = await openConversation({ project: chosen, ...(account ? { account } : await this.account(chosen)), channel: { id: this.adapter.id, key: this.connection.key }, env: this.env });
+    const conversation = await openConversation({ project: chosen, ...(account ? { account } : await this.account(chosen)), channel: { id: this.adapter.id, key: this.connection.key }, session, env: this.env });
     const title = `${basename(chosen)}${event?.text ? ` · ${String(event.text).replace(/\s+/g, " ").trim().slice(0, 60)}` : ""}`;
     let own = thread;
     // Un hilo que ya tiene conversación, o ninguno: la nueva estrena el suyo.
@@ -218,7 +240,8 @@ export class Desk {
     this.state.conversations[conversation.id] = { thread: own, shown: 0, progress: null };
     this.state.active = conversation.id;
     this.state.project = chosen;
-    this.outbox.say(own, `Conversación nueva en **${basename(chosen)}**. Te contesta ${whoAnswers(conversation.account)}.${event ? "" : " Escríbeme qué necesitas."}`);
+    if (session) this.outbox.say(own, `Sigo en **${basename(chosen)}** ${session.copy ? "una copia de lo" : "lo"} que tenías en la terminal, con ${whoAnswers(conversation.account)}. Desde aquí sólo alcanzo ese proyecto. Dime cómo seguimos.`);
+    else this.outbox.say(own, `Conversación nueva en **${basename(chosen)}**. Te contesta ${whoAnswers(conversation.account)}.${event ? "" : " Escríbeme qué necesitas."}`);
     return conversation.id;
   }
 
@@ -235,6 +258,7 @@ export class Desk {
       const { stopped } = id ? await stopTurn(id, { env: this.env }) : { stopped: false };
       return this.outbox.say(thread, stopped ? "Parando…" : "No hay nada en marcha aquí.");
     }
+    if (name === "/seguir") return this.offerSessions(thread);
     if (name === "/terminal") {
       const id = this.bound(thread) ?? this.state.active;
       return this.outbox.say(thread, id ? `Para seguirla en **${hostname()}**, en una terminal:\n\`nilo chat:open ${id}\`\nMientras la tengas abierta ahí, aquí espero.` : "Aquí no hay ninguna conversación que seguir.");

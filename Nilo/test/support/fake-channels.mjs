@@ -15,6 +15,8 @@ export class Phone {
   write(text, change = {}) { this.inbox.push(this.event({ text, ...change })); }
 
   /** Contesta a la última pregunta que ve, como lo haría una persona: con el botón o escribiendo su número. */
+  press(question, index) { this.inbox.push(this.event({ pressed: question.options[index].value })); }
+
   reply(yes, question = this.questions().at(-1), change = {}) {
     if (question.options) this.inbox.push(this.event({ pressed: question.options[yes ? 0 : 1].value, ...change }));
     else this.write(`${yes ? "sí" : "no"} ${/sí (\d+)/.exec(question.text)[1]}`, change);

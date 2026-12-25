@@ -57,11 +57,12 @@ export async function listConversations(env = process.env) {
   return read.filter(Boolean).sort((left, right) => String(right.updated_at).localeCompare(String(left.updated_at)));
 }
 
-export async function createConversation({ project, provider, account, channel = null, env = process.env, now = new Date() }) {
+export async function createConversation({ project, provider, account, channel = null, session = null, env = process.env, now = new Date() }) {
   const at = now.toISOString();
   const conversation = { schema_version: "1.0.0", id: `chat-${now.getTime().toString(36)}-${randomBytes(3).toString("hex")}`, title: null, project, provider, account,
     // La sesión del proveedor, y si ya existe en él: la de un turno que falló después de crearla se retoma.
-    provider_session: null, session_started: false, ...(channel ? { channel } : {}),
+    // `adopted`: empezó en la terminal, y se sigue ésa (`same`) o una copia suya (`copy`) hasta que la CLI le da su código (TQ2, 1.8.0).
+    provider_session: session?.id ?? null, session_started: Boolean(session), ...(session ? { adopted: session.copy ? "copy" : "same" } : {}), ...(channel ? { channel } : {}),
     messages: [], last_seq: 0, seen: [], turn: null, created_at: at, updated_at: at };
   await writeJsonAtomic(conversationPath(conversation.id, env), conversation);
   return conversation;

@@ -7,6 +7,7 @@ import { SECRET_RULES } from "#chat/secrets";
  *
  * - `args`: la línea de un turno. `walled` es que Nilo lo encierra (CH2): dentro
  *   trabaja sin preguntar; sin encierro sólo consulta. La tarea va por stdin.
+ *   `copies`: sigue una copia de la sesión, y la CLI le da otro código. Sólo si `forks`.
  * - `read`: lo que un evento dice al propietario, en el vocabulario común:
  *   `session` (la sesión existe), `text` (habla) y `step` (hace algo). Un evento
  *   que no se conoce no dice nada, y el final lo decide el código de salida.
@@ -55,8 +56,9 @@ export const chatPermissions = (walled) => (walled ? {
 
 export const CHAT_LINES = Object.freeze({
   claude: Object.freeze({
-    args: ({ session, started, settings, walled }) => ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--replay-user-messages", "--permission-mode", walled ? "acceptEdits" : "dontAsk",
-      "--settings", settings, started ? "--resume" : "--session-id", session],
+    args: ({ session, started, copies, settings, walled }) => ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--replay-user-messages", "--permission-mode", walled ? "acceptEdits" : "dontAsk",
+      "--settings", settings, started ? "--resume" : "--session-id", session, ...(started && copies ? ["--fork-session"] : [])],
+    forks: true,
     input: attached,
     read(event) {
       if (event.type === "system" && event.subtype === "init") return [{ kind: "session", id: event.session_id }];

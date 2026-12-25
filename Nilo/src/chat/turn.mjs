@@ -20,7 +20,7 @@ import { CHAT_LINES, CHAT_PROVIDERS, chatPermissions, parseLine } from "#chat/pr
 import { gatekeeper, grantedPrompt, pendingApprovals, pinRepository, runOrder, withdrawApprovals } from "#chat/approvals";
 import { openGate } from "#chat/gate";
 import { readChatProject } from "#chat/projects";
-import { heldInTerminal } from "#chat/terminal";
+import { heldInTerminal, matchCodexSession } from "#chat/terminal";
 import { openWall, wallEnvironment } from "#chat/wall";
 import { checkProtection } from "#governance/host-protection";
 import { joinUsage, outputUsage } from "#runtime/usage-formats";
@@ -94,12 +94,14 @@ async function sessionsFolder(account, env) {
   return (await accountEnvironment(provider, name, env)).env[ACCOUNT_CREDENTIALS[provider].folder] ?? null;
 }
 
-/** Abre una conversación en un proyecto: con la cuenta dada, o la que ese proyecto usa de `provider`. */
-export async function openConversation({ project, provider = "claude", account = null, channel = null, env = process.env, now = new Date() }) {
+/** Abre una conversación en un proyecto: con la cuenta dada, o la que ese proyecto usa de `provider`. `session` sigue una que ya existe: `{ id, copy }`. */
+export async function openConversation({ project, provider = "claude", account = null, channel = null, session = null, env = process.env, now = new Date() }) {
   const root = await resolveProject(project);
   if (account === null && !CHAT_PROVIDERS.includes(provider)) throw new Error(`CHAT-PROVIDER: el chat habla con ${CHAT_PROVIDERS.join(" o ")}, no con ${provider}`);
   const chosen = account === null ? `${provider}:${await providerAccount(root, provider, { env })}` : (await findAccount(account, { env })).key;
-  return createConversation({ project: root, provider: parseAccount(chosen).provider, account: chosen, channel, env, now });
+  const own = parseAccount(chosen).provider;
+  if (session && !await matchCodexSession({ project: root, provider: own, account: chosen, session: session.id }, env)) throw new Error("CHAT-SESSION-GONE: Codex ya no guarda esa sesión en este equipo");
+  return createConversation({ project: root, provider: own, account: chosen, channel, session, env, now });
 }
 
 /** Cambia la cuenta de una conversación empezada, si la nueva puede seguir su sesión. */
@@ -392,8 +394,8 @@ async function converse(turn) {
     if (!waiting.length) { finish(conversation, turn.turnId, "COMPLETED"); return null; }
     for (const message of waiting) message.turn = turn.turnId;
     conversation.turn = { id: turn.turnId, status: "RUNNING", started_at: conversation.turn?.started_at ?? new Date().toISOString() };
-    return { provider: conversation.provider, account: conversation.account, session: conversation.provider_session, started: conversation.session_started,
-      spoken: conversation.messages.some((message) => message.role === "agent"),
+    return { provider: conversation.provider, account: conversation.account, session: conversation.provider_session, started: conversation.session_started, copies: conversation.adopted === "copy",
+      spoken: Boolean(conversation.adopted) || conversation.messages.some((message) => message.role === "agent"),
       seqs: waiting.map((message) => message.seq),
       // Lo permitido corre una vez: queda dicho antes de correrlo.
       parts: waiting.map((message) => ({ text: message.text, granted: message.granted ? conversation.approvals.find((approval) => approval.id === message.granted) : null })), images: waiting.flatMap((message) => message.images ?? []) };
@@ -511,7 +513,7 @@ async function launch(turn, batch) {
     if (!heard.length) return;
     queue = queue.then(() => updateConversation(id, (conversation) => {
       for (const entry of heard) {
-        if (entry.kind === "session") { conversation.provider_session = entry.id; conversation.session_started = true; }
+        if (entry.kind === "session") { conversation.provider_session = entry.id; conversation.session_started = true; if (conversation.adopted) conversation.adopted = "same"; }
         else appendMessage(conversation, { role: entry.kind === "text" ? "agent" : "step", text: entry.text.replaceAll(`${root}${sep}`, "").replaceAll(root, ".") });
       }
     }, env));
@@ -528,7 +530,7 @@ async function launch(turn, batch) {
   let result;
   let record;
   try {
-    result = await runCli(agent.command, lines.args({ session, started: batch.started, settings: relativeTo(root, settings), images, walled }), {
+    result = await runCli(agent.command, lines.args({ session, started: batch.started, copies: batch.copies, settings: relativeTo(root, settings), images, walled }), {
       cwd: root, env: { ...(walled ? { ...wallEnvironment(own.env), ...turn.wall.environment } : own.env), [CHAT_ENV]: id }, ...(walled ? { prefix: turn.wall.agent() } : {}),
       input: talk ? talk.first(lines.input(prompt, images)) : lines.input(prompt, images), keepInput: Boolean(talk), timeoutMs: turn.limitMs, onSpawn: (child) => { supervisor.attach(child); talk?.open(child); }, onLine });
   } finally {

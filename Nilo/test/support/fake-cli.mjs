@@ -37,6 +37,7 @@ import { dirname, join } from "node:path";
 const PROGRAM = String.raw`
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 const [name, ...args] = process.argv.slice(2);
 if (args[0] === "sandbox") {
@@ -90,6 +91,8 @@ async function work({ uuid: first, text: stdin }) {
     account: { claude: process.env.NILO_ACCOUNT_CLAUDE ?? null, codex: process.env.NILO_ACCOUNT_CODEX ?? null } })); }
   if (log) appendFileSync(join(log, "calls.jsonl"), JSON.stringify({ name, args, cwd: process.cwd(), stdin, chat: process.env.NILO_CHAT ?? null, at: Date.now() }) + "\n");
   const streams = after("--output-format") === "stream-json";
+  // Una copia estrena código (contrastado con 2.1.355 el 2026-12-25).
+  const session = args.includes("--fork-session") ? randomUUID() : after("--session-id") ?? resumed;
   const say = (event) => console.log(JSON.stringify(event));
   const fact = process.env.FAKE_CLI_FACT;
   if (fact && !existsSync(join(log, "fact"))) {
@@ -99,7 +102,7 @@ async function work({ uuid: first, text: stdin }) {
     else { say({ type: "result", subtype: "error_during_execution", is_error: true, session_id: resumed, num_turns: 0 }); console.error("No conversation found with session ID: " + resumed); }
     process.exit(1);
   }
-  if (streams) say({ type: "system", subtype: "init", session_id: after("--session-id") ?? resumed });
+  if (streams) say({ type: "system", subtype: "init", session_id: session });
   const replay = ({ uuid, text }) => say({ type: "user", isReplay: true, uuid, message: { role: "user", content: [{ type: "text", text }] } });
   const hear = () => { if (!process.env.FAKE_CLI_DEAF) for (const message of inbox.splice(0)) { replay(message); if (log) appendFileSync(join(log, "heard.jsonl"), JSON.stringify({ pid: process.pid, text: message.text, at: Date.now() }) + "\n"); } };
   if (live) replay({ uuid: first, text: stdin });
@@ -142,7 +145,7 @@ async function work({ uuid: first, text: stdin }) {
       else say({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: process.env.FAKE_CLI_SAYS ?? text }] } });
     }
     const result = () => console.log(JSON.stringify({ type: "result", subtype: failure ? "error_during_execution" : "success", is_error: Boolean(failure),
-      api_error_status: status, result: text, session_id: after("--session-id") ?? resumed, num_turns: 2, duration_ms: 4200, total_cost_usd: 0.05,
+      api_error_status: status, result: text, session_id: session ?? null, num_turns: 2, duration_ms: 4200, total_cost_usd: 0.05,
       usage: { input_tokens: 5, cache_creation_input_tokens: 300, cache_read_input_tokens: 700, output_tokens: 40 },
       modelUsage: { "claude-opus-5-5": { inputTokens: 5, outputTokens: 40, cacheReadInputTokens: 700, cacheCreationInputTokens: 300, thinkingTokens: 0, costUSD: 0.049 },
         "claude-haiku-5-5": { inputTokens: 100, outputTokens: 2, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, thinkingTokens: 0, costUSD: 0.001 } } }));

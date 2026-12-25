@@ -4,8 +4,10 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { basename, join } from "node:path";
 import { hostname, tmpdir } from "node:os";
 import { recordProviderEnding } from "#agents/external-providers";
+import { recordPresence, recordTurnEnd } from "#agents/relay-state";
 import { machinePaths } from "#autonomy/machine";
 import { writeJsonAtomic } from "#core/json";
+import { openOwner } from "#core/process-owners";
 import { redactUntrustedText } from "#core/untrusted-text";
 import { CHANNELS, channelProblems, connectedChannels, serveChannel } from "#chat/channels";
 import { connectChannel, disconnectChannel } from "#chat/connect";
@@ -253,6 +255,51 @@ test("con varios proyectos pregunta en cuál, guarda lo escrito y no llega a uno
   assert.match(s.phone.last.text, /blog ya no está abierto al chat/);
   await configureChatProject({ project: s.roots[0], open: false, env: s.env });
   assert.deepEqual(await openChatProjects(s.env), []);
+});
+
+test("TQ2: /seguir enseña las sesiones de la terminal de los proyectos abiertos y sigue la elegida con su cuenta", async (t) => {
+  const s = await scene(t, fullChannel, { projects: ["tienda", "cerrado"] });
+  await configureChatProject({ project: s.roots[1], open: false, env: s.env });
+  const session = async (root, id, { provider = "claude", said = null, ended = false, chat = false } = {}) => {
+    await recordPresence(root, id, { chat });
+    if (said) await recordTurnEnd(root, id, { message: said });
+    if (!chat) await openOwner({ id, kind: "session", root, provider, host: ended ? { pid: 2 ** 22 - 3, identity: null } : { pid: process.pid, identity: null }, env: s.env });
+  };
+  s.phone.write("/seguir");
+  await s.turn();
+  assert.ok(s.phone.texts().some((text) => /No veo ninguna sesión tuya/.test(text)));
+  await session(s.roots[0], "sesion-viva", { said: "¿Pongo el botón en verde?" });
+  await session(s.roots[0], "sesion-cerrada", { said: "Quedó el carrito.", ended: true });
+  await session(s.roots[0], "sesion-codex", { provider: "codex", said: "Listo lo de Codex.", ended: true });
+  await session(s.roots[0], "sesion-chat", { chat: true });
+  await session(s.roots[1], "sesion-ajena", { said: "De un proyecto cerrado." });
+  s.phone.write("/seguir");
+  await s.turn();
+  const asked = s.phone.questions().at(-1);
+  assert.match(asked.text, /Pongo el botón/);
+  assert.match(asked.text, /Quedó el carrito/);
+  assert.match(asked.text, /con Codex: «Listo lo de Codex/);
+  assert.doesNotMatch(asked.text, /proyecto cerrado/);
+  const { sessions } = (await s.state()).asks.at(-1);
+  assert.deepEqual(sessions.map((entry) => entry.session).sort(), ["sesion-cerrada", "sesion-codex", "sesion-viva"]);
+  // La que terminó se sigue sin más.
+  s.phone.press(asked, sessions.findIndex((entry) => entry.session === "sesion-cerrada"));
+  await s.turn();
+  const first = await s.only();
+  assert.deepEqual([first.provider_session, first.adopted, first.account, first.project], ["sesion-cerrada", "same", "claude:default", s.roots[0]]);
+  assert.ok(s.phone.texts().some((text) => /Sigo en \*\*tienda\*\* lo que tenías en la terminal/.test(text)));
+  // La abierta pregunta cómo, y la que ya se sigue no vuelve a salir.
+  s.phone.write("/seguir");
+  await s.turn();
+  assert.deepEqual((await s.state()).asks.at(-1).sessions.map((entry) => entry.session).sort(), ["sesion-codex", "sesion-viva"]);
+  s.phone.press(s.phone.questions().at(-1), (await s.state()).asks.at(-1).sessions.findIndex((entry) => entry.session === "sesion-viva"));
+  await s.turn();
+  const how = s.phone.questions().at(-1);
+  assert.match(how.text, /sigue abierta en la terminal[\s\S]*copia/);
+  s.phone.press(how, 0);
+  await s.turn();
+  const copied = await s.only();
+  assert.deepEqual([copied.provider_session, copied.adopted], ["sesion-viva", "copy"]);
 });
 
 test("lo escrito con el equipo apagado se pregunta antes de hacerlo, y un permiso de entonces se confirma", async (t) => {
