@@ -3,14 +3,14 @@ import { readJson } from "#core/json";
 import { readStructureSettings } from "#quality/structure";
 import { addQualityValidation } from "#quality/quality-validations";
 import { UNATTENDED_ENV } from "#autonomy/machine";
-import { PROJECT_GATE, addQuestions, readHumanGate } from "#work/human-gate";
-import { ORCHESTRATOR_ACTOR, creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
+import { PROJECT_GATE, readHumanGate } from "#work/human-gate";
+import { creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { createComposedUnit, listWorkItems } from "#work/work-items";
 import { isClosed } from "#work/unit-states";
 import { architectureAlternatives, baselineSummary, declaredBy, detectAppArchitecture, ecosystemCrossings } from "#quality/architecture-detection";
 import { ARCHITECTURES, ECOSYSTEM_CONTRACT, appKey, architectureOfChoice, architectureQuestionKey, composeContract, resolveContractTool, composeEcosystemContract, contractHistory, contractProblems, ecosystemApps, recordAdoptionUnit, revertArchitectureContract,
   listArchitectureContracts, readArchitectureContract, writeArchitectureContract } from "#quality/architecture";
-import { answeredInOwnWords } from "#work/architecture-question";
+import { answeredInOwnWords, askProjectOwner } from "#work/project-questions";
 
 /**
  * Del Human-Gate al contrato de arquitectura (A1, 22.8.0). La pregunta la
@@ -327,7 +327,6 @@ export async function proposeArchitecture({ project = ".", sessionId, app = null
     throw new Error(`ARCHITECTURE-APP-UNKNOWN: ${app} no es una app del proyecto (${apps.map((entry) => entry.directory).join(", ") || "no hay ninguna con manifiesto"})`);
   }
   const gate = await readHumanGate(root, PROJECT_GATE);
-  const pending = new Set(gate.questions.filter((question) => !question.answer).map((question) => question.key));
   const contracts = await listArchitectureContracts(root);
   const planned = await plannedByApp(root, apps);
   const detect = (entry) => detectAppArchitecture(root, entry, apps, { planned: planned.byApp.get(entry.directory) ?? [] });
@@ -338,7 +337,7 @@ export async function proposeArchitecture({ project = ".", sessionId, app = null
     if (!current) throw new Error(`ARCHITECTURE-NOT-CHOSEN: ${app} no tiene arquitectura elegida que cambiar; su pregunta es la de elegir: nilo architecture:propose --app ${app}`);
     const detection = detect(apps.find((entry) => entry.directory === app));
     detections.push(detection);
-    if (!pending.has(architectureQuestionKey(app, { change: true }))) questions.push(changeArchitectureQuestion(detection, current));
+    questions.push(changeArchitectureQuestion(detection, current));
   }
   for (const entry of change ? [] : apps.filter((candidate) => (app === null ? !contracts.some((contract) => contract.app === candidate.directory) : candidate.directory === app))) {
     if (contracts.some((contract) => contract.app === entry.directory)) {
@@ -347,21 +346,20 @@ export async function proposeArchitecture({ project = ".", sessionId, app = null
     }
     const detection = detect(entry);
     detections.push(detection);
-    if (!pending.has(architectureQuestionKey(entry.directory))) questions.push(appArchitectureQuestion(detection));
+    questions.push(appArchitectureQuestion(detection));
   }
   const crossings = apps.length > 1 && !change ? ecosystemCrossings(root) : [];
-  if (app === null && apps.length > 1 && !(await readArchitectureContract(root, ECOSYSTEM_CONTRACT)) && !pending.has(architectureQuestionKey(ECOSYSTEM_CONTRACT))) {
+  if (app === null && apps.length > 1 && !(await readArchitectureContract(root, ECOSYSTEM_CONTRACT))) {
     questions.push(ecosystemQuestion(apps, crossings));
   }
   // El límite de tamaño, en el mismo lote (E1): vale para toda app, con o sin contrato. Se pregunta una vez.
   if (!change && app === null && apps.length && !(await structureValidation(root)) && !gate.questions.some((question) => question.key === STRUCTURE_QUESTION_KEY)) {
     questions.push(structureQuestion((await readStructureSettings(root)).max_file_lines));
   }
-  const written = questions.length ? await addQuestions(root, PROJECT_GATE, questions,
-    { source: "nilo", openedBy: { role: "orchestrator", agent_id: ORCHESTRATOR_ACTOR, session_id: session.session_id } }) : null;
-  return { asked: written ? written.questions.slice(-questions.length).map((question) => ({ question: question.id, key: question.key, header: question.header })) : [],
+  const asked = await askProjectOwner(root, questions, { sessionId: session.session_id });
+  return { asked,
     detections, crossings, ...(planned.without.length ? { planned_without_app: planned.without } : {}),
-    then: questions.length ? "pregúntalo al propietario en el lote del Human-Gate (nilo human-gate:list); con sus respuestas, nilo architecture:apply" : "no hay nada nuevo que preguntar" };
+    then: asked.length ? "pregúntalo al propietario en el lote del Human-Gate (nilo human-gate:list); con sus respuestas, nilo architecture:apply" : "no hay nada nuevo que preguntar" };
 }
 
 /** `nilo architecture:show [--app DIR]`: el contrato de una app, o de cada app y del ecosistema, y qué apps no lo tienen. */
