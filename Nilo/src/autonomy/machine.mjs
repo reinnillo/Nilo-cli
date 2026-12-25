@@ -1,6 +1,7 @@
 import { readFile, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
+import { fromHost } from "#core/host-paths";
 import { exists, ownerHome } from "#core/paths";
 import { insideWall } from "#core/wall";
 import { PROVIDER_IDS } from "#agents/roles";
@@ -163,6 +164,8 @@ export async function accountFile(provider, name, env = process.env) {
   if (name === DEFAULT_ACCOUNT || !ACCOUNT_CREDENTIALS[provider]) return { path: null, values: {}, credential: null };
   const path = accountEnvironmentPath(`${provider}:${name}`, env);
   const values = await readEnvironmentFile(path);
+  const { folder } = ACCOUNT_CREDENTIALS[provider];
+  if (values[folder]) values[folder] = fromHost(values[folder], env);
   return { path, values, credential: credentialOf(provider, values) };
 }
 

@@ -3,6 +3,7 @@ import { copyFile, mkdir, rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, join, relative, sep } from "node:path";
 import { WINDOWS_BUSY, readJson, sha256, writeJsonAtomic, writeTextAtomic } from "#core/json";
+import { fromHost, insideHost, placeOf } from "#core/host-paths";
 import { withLock } from "#core/lock";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { detachNilo, runCli, runEnding, runnerOf } from "#agents/external-agents";
@@ -22,6 +23,7 @@ import { openGate } from "#chat/gate";
 import { readChatProject } from "#chat/projects";
 import { heldInTerminal, matchCodexSession } from "#chat/terminal";
 import { openWall, wallEnvironment } from "#chat/wall";
+import { workInWsl } from "#chat/wsl";
 import { checkProtection } from "#governance/host-protection";
 import { joinUsage, outputUsage } from "#runtime/usage-formats";
 import { readUsage, recordUsage } from "#runtime/usage-ledger";
@@ -48,7 +50,8 @@ import { readUsage, recordUsage } from "#runtime/usage-ledger";
  * CLI lo confirma: lo que no llegó a leer sigue pendiente.
  *
  * En Linux trabaja encerrado en su proyecto (`#chat/wall`), y lo que sale de él pasa
- * por el propietario (`#chat/approvals`). Donde el encierro no arranca, sólo consulta.
+ * por el propietario (`#chat/approvals`). En Windows, ese trabajo corre dentro de WSL
+ * (`#chat/wsl`, que ahí llama a `workTurn`). Donde el encierro no arranca, sólo consulta.
  */
 
 const BEAT_MS = 1_000;
@@ -261,7 +264,7 @@ async function whenFree(root, { id, env, pollMs, onWait, stopped }, operation) {
 }
 
 /** Lo que el agente tiene que saber de este turno y no puede ver: que le leen en un chat, y hasta dónde llega. */
-const chatGuide = ({ available: walled, covered = [], exposed = [] }) => [
+const chatGuide = ({ available: walled, covered = [], exposed = [] }, env) => [
   "[Nilo: este mensaje llega de un chat. El propietario te lee en el celular, sin terminal: contéstale corto y en palabras simples, y no le pidas que ejecute algo que puedas hacer tú.",
   "Nadie puede contestar a mitad del turno: si necesitas una decisión suya, termina preguntándosela.",
   "Las preguntas del Human-Gate le llegan solas a este chat, con sus opciones, y al contestarlas sigues: no las repitas ni las contestes tú.",
@@ -271,6 +274,7 @@ const chatGuide = ({ available: walled, covered = [], exposed = [] }) => [
     "`git push`, `git fetch`, `git pull` y `gh` le enseñan la orden exacta y esperan su «sí». No se lo preguntes tú aparte: di en una frase qué vas a hacer y lanza la orden una vez, sola y en primer plano.",
     "Publicar el proyecto se pide igual, con `nilo deploy`: él ve qué versión sale y qué cambió, y lo que no esté guardado en git no sale.",
     "Si el proyecto no está en GitHub y quiere subirlo, propónselo con `gh repo create NOMBRE --private` (o --public si lo pide él, y --description): ve la cuenta y el nombre antes de permitirlo. Después añade el remoto y sube.",
+    ...(insideHost(env) ? ["Estás en Linux sobre una carpeta de Windows. Lo que ya está instalado en el proyecto (`node_modules` y parecidos) puede ser de Windows: no lo reinstales ni lo borres, porque rompería el suyo. Si unas pruebas no corren por eso, dilo."] : []),
     ...(covered.length ? [`Los ficheros con claves están tapados y no se pueden leer: ${covered.slice(0, 20).join(", ")}. Si unas pruebas fallan por eso, no lo rodees: dile que puede permitirlo en ese equipo, en la carpeta del proyecto, con \`nilo chat:project --secrets\`.`] : []),
     `No leas ni enseñes ${exposed.length ? exposed.slice(0, 20).join(", ") : "los ficheros .env"}${covered.length && !exposed.length ? "" : ": los programas del proyecto sí los usan"}.]`,
   ] : ["En este turno sólo puedes consultar: no cambies archivos ni hagas commits. Si te pide un cambio, dile qué harías.]"]),
@@ -283,12 +287,12 @@ const relativeTo = (root, path) => relative(root, path).split(sep).join("/");
  * sitio en el proyecto, le da al agente lo que el propietario escribió, cuenta lo
  * que hace y sigue mientras queden mensajes sin recibir.
  */
-export async function runTurn({ conversationId: id, env = process.env, beatMs = BEAT_MS, pollMs = POLL_MS, limitMs = TURN_LIMIT_MS, waitMs = undefined, unreadMs = UNREAD_MS, enclose = openWall } = {}) {
+export async function runTurn({ conversationId: id, env = process.env, beatMs = BEAT_MS, pollMs = POLL_MS, limitMs = TURN_LIMIT_MS, waitMs = undefined, unreadMs = UNREAD_MS, enclose = openWall, beyond = process.platform === "win32" ? workInWsl : null } = {}) {
   const opened = await readConversation(id, env);
   const queued = opened.turn ? await readTurn(id, opened.turn.id, env) : null;
   if (!queued || queued.runner) throw new Error(`CHAT-TURN-TAKEN: el turno de ${id} ya tiene quien lo lleve o ya terminó`);
   const root = opened.project;
-  const turn = { id, turnId: opened.turn.id, root, env, beatMs, limitMs, record: { ...queued, runner: runnerOf(env), heartbeat_at: new Date().toISOString() }, written: 0, waitMs, unreadMs, enclose };
+  const turn = { id, turnId: opened.turn.id, root, env, beatMs, limitMs, record: { ...queued, runner: runnerOf(env), heartbeat_at: new Date().toISOString() }, written: 0, waitMs, unreadMs, enclose, beyond };
   await persistTurn(turn, turn.record, { force: true });
   const beating = setInterval(() => { persistTurn(turn, { ...turn.record, heartbeat_at: new Date().toISOString() }).catch(() => {}); }, PERSIST_MS);
   const stopped = () => exists(stopPath(id, turn.turnId, env));
@@ -300,7 +304,7 @@ export async function runTurn({ conversationId: id, env = process.env, beatMs = 
       if (told.has(key)) return;
       told.add(key);
       await updateConversation(id, (conversation) => { if (conversation.turn) conversation.turn.status = "WAITING"; appendMessage(conversation, { role: "notice", kind: "waiting", text }); }, env);
-    } }, () => enclosed(turn, async () => { while (await converse(turn)) { /* queda algo que escribió mientras trabajaba */ } }));
+    } }, () => enclosed(turn));
     if (!ran) await updateConversation(id, (conversation) => stopConversation(conversation, turn.turnId), env);
   } catch (error) {
     await updateConversation(id, (conversation) => { finish(conversation, turn.turnId, "FAILED", `No pude terminar este turno: ${error.message.slice(0, ERROR_CHARS)}`); }, env);
@@ -315,7 +319,8 @@ export async function runTurn({ conversationId: id, env = process.env, beatMs = 
 
 /** El registro del proceso del turno: sólo lo escribe él. Un latido sin nada nuevo se escribe de tarde en tarde. */
 async function persistTurn(turn, snapshot, { force = false } = {}) {
-  if (turn.ended) return;
+  // El de un turno que trabaja dentro de WSL lo lleva quien lo lanzó.
+  if (turn.ended || turn.guest) return;
   const changed = ["child_pid", "heartbeat_error"].some((key) => snapshot[key] !== turn.record[key]);
   turn.record = snapshot;
   if (!force && !changed && Date.now() - turn.written < PERSIST_MS) return;
@@ -324,28 +329,48 @@ async function persistTurn(turn, snapshot, { force = false } = {}) {
 }
 
 /** Corre el turno con su encierro y su puerta. Donde no arranca sólo se consulta, y se dice una vez por conversación con lo que lo arregla. */
-async function enclosed(turn, operation) {
-  const { id, turnId, root, env, waitMs } = turn;
+async function enclosed(turn) {
+  const { id, turnId, root, env, limitMs } = turn;
   const { show, secrets = false } = await readChatProject(root, env);
+  try {
+    const { provider, session_started: started, place = null, consults = null } = await readConversation(id, env);
+    // La sesión de la CLI vive donde empezó: una que empezó fuera no se puede seguir dentro.
+    const outside = started && !place && turn.beyond ? { available: false, cause: consults ?? "started-outside", why: "esta conversación ya empezó en Windows, donde sólo puedo consultar. Abre otra con /nueva", steps: [] } : null;
+    const wall = outside ?? await turn.beyond?.({ id, turnId, root, env, show, secrets, provider, limitMs });
+    if (wall !== null) await work(turn, { show, secrets, wall });
+  } finally { await checkProtection(root, { seen: "al terminar un turno del chat", env }); }
+}
+
+/** El trabajo de un turno al otro lado de `#chat/wsl`. `ready(encierro)` dice si se pudo poner; si no, aquí no se hace nada. */
+export async function workTurn({ id, turnId, root, env, limitMs = TURN_LIMIT_MS, ready, ...rest }) {
+  const turn = { id, turnId, root, env, beatMs: BEAT_MS, limitMs, unreadMs: UNREAD_MS, enclose: openWall, guest: true, record: { turn_id: turnId } };
+  await work(turn, { ...rest, ready });
+}
+
+async function work(turn, { show, secrets, homes, git, wall = null, ready = null }) {
+  const { id, turnId, root, env, waitMs } = turn;
   const gate = process.platform === "linux" ? await openGate({ root, handle: gatekeeper({ id, turnId, root, env, wall: () => turn.wall, ...(waitMs ? { waitMs } : {}) }) }) : null;
   try {
-    turn.wall = await turn.enclose({ root, env, door: gate?.directory ?? null, shown: show, secrets });
+    turn.wall = wall ?? await turn.enclose({ root, env, door: gate?.directory ?? null, shown: show, secrets, homes, git });
+    await ready?.(turn.wall);
+    if (ready && !turn.wall.available) return;
+    if (ready) await updateConversation(id, (conversation) => { conversation.place = "wsl"; }, env);
     if (turn.wall.available) {
       await pinRepository({ root, wall: turn.wall, env });
       await tellExposed(turn);
     }
     else {
       await updateConversation(id, (conversation) => {
+        delete conversation.place;
         if (conversation.consults === turn.wall.cause) return;
         conversation.consults = turn.wall.cause;
         appendMessage(conversation, { role: "notice", kind: "consult", text: [`Aquí puedo mirar y contestarte, pero no cambiar código: ${turn.wall.why}.`, ...(turn.wall.steps.length ? ["Para que pueda, en ese equipo:", ...turn.wall.steps] : [])].join("\n") });
       }, env);
     }
-    return await operation();
+    while (await converse(turn)) { /* queda algo que escribió mientras trabajaba */ }
   } finally {
     await turn.wall?.close?.();
     await gate?.close();
-    await checkProtection(root, { seen: "al terminar un turno del chat", env });
   }
 }
 
@@ -496,8 +521,9 @@ async function launch(turn, batch) {
   const walled = turn.wall.available;
   await writeJsonAtomic(settings, { permissions: chatPermissions(walled) });
   const bring = async (paths) => {
-    for (const image of paths) await copyFile(image, join(directory, basename(image)));
-    return paths.map((image) => relativeTo(root, join(directory, basename(image))));
+    const here = paths.map((path) => fromHost(path, env));
+    for (const image of here) await copyFile(image, join(directory, basename(image)));
+    return here.map((image) => relativeTo(root, join(directory, basename(image))));
   };
   const images = await bring(batch.images);
   const own = await accountEnvironment(batch.provider, parseAccount(batch.account).name, env);
@@ -526,7 +552,7 @@ async function launch(turn, batch) {
       await talk?.feed();
       return null;
     } });
-  const prompt = `${chatGuide(turn.wall)}\n\n${batch.text}`;
+  const prompt = `${chatGuide(turn.wall, env)}\n\n${batch.text}`;
   let result;
   let record;
   try {
@@ -555,7 +581,7 @@ async function endingNotice(turn, batch, ending, run) {
   }
   if (ending.status === "AUTH") {
     const { name } = parseAccount(batch.account);
-    return `La cuenta ${account}${name === "default" ? "" : ` de ${agent.name}`} no tiene la sesión iniciada. En ese equipo: ${name === "default" ? agent.auth.login : `nilo account:connect ${name}${batch.provider === "claude" ? "" : ` --provider ${batch.provider}`}`}${free ? `\nO sigue con otra: ${free}. Se cambia con /cuenta.` : ""}`;
+    return `La cuenta ${account}${name === "default" ? "" : ` de ${agent.name}`} no tiene la sesión iniciada. En ese equipo${name === "default" ? placeOf(turn.env) : ""}: ${name === "default" ? agent.auth.login : `nilo account:connect ${name}${batch.provider === "claude" ? "" : ` --provider ${batch.provider}`}`}${free ? `\nO sigue con otra: ${free}. Se cambia con /cuenta.` : ""}`;
   }
   if (ending.status === "TIMED_OUT") return `Llevaba ${Math.round(turn.limitMs / 60_000)} minutos y lo paré. Escribe para continuar.`;
   const detail = String(ending.message ?? run.result.stderr ?? "").trim().split(/\r?\n/).filter(Boolean).slice(-3).join("\n").slice(-ERROR_CHARS);
@@ -570,7 +596,8 @@ async function closeRun(turn, batch, run) {
   const session = run.structured?.session_id ?? run.session;
   const ending = run.record.status === "INTERRUPTED" ? { status: "INTERRUPTED" } : await runEnding(agent, { access: "read", result: run.result, structured: run.structured, env: run.own.env });
   // Un cupo agotado o una sesión caída es de la cuenta, y lo sabe todo Nilo; una que funcionó levanta su pausa.
-  await recordProviderEnding(root, { session_id: session ?? id, provider: batch.provider, account: run.own.account, status: ending.status, resets_at: ending.resets_at ?? null }, { env });
+  // La de la CLI de dentro de WSL no es la de Windows: que le falte la sesión no dice nada de la otra.
+  if (!(turn.guest && ending.status === "AUTH" && run.own.account === "default")) await recordProviderEnding(root, { session_id: session ?? id, provider: batch.provider, account: run.own.account, status: ending.status, resets_at: ending.resets_at ?? null }, { env });
   await recordTurnUsage(root, { session, agent, run, batch, ending });
   if (ending.status === "COMPLETED") return true;
   const notice = ending.status === "INTERRUPTED" ? null : await endingNotice(turn, batch, ending, run);

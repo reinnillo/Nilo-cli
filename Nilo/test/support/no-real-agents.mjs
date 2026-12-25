@@ -53,6 +53,8 @@ Socket.prototype.connect = function guarded(...args) {
 process.env.NILO_HOME = join(directory, "home");
 // Y una máquina sin memoria en ese momento cambiaría lo que Nilo decide: la prueba que lo mira pone la suya (RC2, 1.8.0).
 process.env.NILO_FREE_MEMORY_MB ??= "65536";
+// En Windows un turno de chat entraría en el WSL del propietario (CH6, 1.8.0): la prueba que lo mira pone el suyo.
+process.env.NILO_CHAT_WSL = "off";
 
 process.on("exit", () => {
   let calls;

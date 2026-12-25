@@ -1,6 +1,7 @@
 import { basename, join, sep } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
+import { storedRoot } from "#core/host-paths";
 import { containingProject, exists, harnessPaths, resolveProject } from "#core/paths";
 import { installedProjects } from "#autonomy/installed-projects";
 import { chatPaths } from "#chat/conversation";
@@ -19,15 +20,16 @@ const projectsPath = (env) => join(chatPaths(env).home, "projects.json");
 const readAll = async (env) => ((await exists(projectsPath(env))) ? (await readJson(projectsPath(env))).projects ?? {} : {});
 
 export async function readChatProject(root, env = process.env) {
-  return { show: [], ...(await readAll(env))[root] };
+  return { show: [], ...(await readAll(env))[storedRoot(root, env)] };
 }
 
 export function updateChatProject(root, change, env = process.env) {
   return withLock(chatPaths(env).locks, "projects", async () => {
     const projects = await readAll(env);
-    const project = { show: [], ...projects[root] };
+    const key = storedRoot(root, env);
+    const project = { show: [], ...projects[key] };
     change(project);
-    await writeJsonAtomic(projectsPath(env), { schema_version: "1.0.0", projects: { ...projects, [root]: project } });
+    await writeJsonAtomic(projectsPath(env), { schema_version: "1.0.0", projects: { ...projects, [key]: project } });
     return project;
   });
 }

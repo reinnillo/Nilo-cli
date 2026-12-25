@@ -83,7 +83,8 @@ export async function openInTerminal({ project = ".", conversation = null, env =
   const id = await choose({ project, conversation, env, ui });
   if (typeof id !== "string") return id;
   if (!ui) throw failure("CHAT-OPEN-TERMINAL", "una conversación se abre desde tu terminal");
-  const { project: root, provider, account, provider_session: session, title } = await readConversation(id, env);
+  const { project: root, provider, account, provider_session: session, title, place = null } = await readConversation(id, env);
+  if (place) throw failure("CHAT-OPEN-WSL", "esa conversación trabaja dentro de WSL, y en esta terminal no está. Síguela en el chat");
   const own = await accountEnvironment(provider, parseAccount(account).name, env);
   if (own.account !== parseAccount(account).name) throw failure("CHAT-OPEN-ACCOUNT", `iba con la cuenta ${accountLabel(account)}, que ya no está en este equipo. Conéctala con nilo account:connect ${parseAccount(account).name}, o cambia de cuenta en el chat con /cuenta`);
   await updateConversation(id, async (current) => {

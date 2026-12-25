@@ -12,6 +12,7 @@ import { confinementRemedy, diagnoseConfinement, systemHost } from "#agents/exte
 import { ACCOUNT_CREDENTIALS, accountFile, machinePaths, namedAccounts } from "#autonomy/machine";
 import { chatPaths } from "#chat/conversation";
 import { secretFiles } from "#chat/secrets";
+import { wallFilter } from "#chat/wall-filter";
 
 /**
  * El encierro de un turno de chat (CH2, 1.7.5): dentro, el agente ve y cambia su
@@ -27,7 +28,7 @@ import { secretFiles } from "#chat/secrets";
  * Lo que una sesión sin encierro ejecutaría después (ajustes, hooks, skills, plugins)
  * entra de sólo lectura: si no, lo escrito aquí saldría de aquí.
  *
- * Hoy sólo en Linux, con bubblewrap. Donde no arranca, el turno sólo consulta.
+ * Sólo en Linux, con bubblewrap; en Windows, dentro de WSL (`#chat/wsl`). Donde no arranca, el turno sólo consulta.
  */
 
 /** Lo del sistema que se enseña. `/var`, `/srv`, `/mnt` y los demás no: ahí también viven proyectos. */
@@ -130,7 +131,7 @@ async function cliFolder(provider, folder, { root, home, own, scratch, blank }) 
 }
 
 /** La configuración de git del usuario sin lo que lleva cuentas, llaves o desvíos: quién firma los commits y sus gustos. */
-async function gitSettings(scratch, env) {
+async function gitSettings(scratch, env, extra = []) {
   const { code, stdout } = await runCli("git", ["config", "--global", "--includes", "--list", "-z"], { env, timeoutMs: 10_000 });
   const file = join(scratch, "gitconfig");
   const lines = [];
@@ -141,12 +142,14 @@ async function gitSettings(scratch, env) {
     if (!section || /^(credential|url|http|https|include|includeif|gpg|ssh)$/i.test(section) || /^(gpgsign|signingkey|sshcommand|askpass|hookspath|fsmonitor)$/i.test(name)) continue;
     lines.push(`[${section}${sub ? ` ${JSON.stringify(sub)}` : ""}]\n\t${name} = ${cut < 0 ? "true" : JSON.stringify(entry.slice(cut + 1))}`);
   }
-  await writeFile(file, `${lines.join("\n")}\n`);
+  // Lo que traiga de otro sitio va delante: lo de aquí manda.
+  const brought = extra.map(([key, value]) => `[${key.slice(0, key.indexOf("."))}]\n\t${key.slice(key.indexOf(".") + 1)} = ${JSON.stringify(value)}`);
+  await writeFile(file, `${[...brought, ...lines].join("\n")}\n`);
   return file;
 }
 
 /** Lo que el agente recibe del entorno: lo suyo y su cuenta, nada de lo que lleve a otra sesión de este equipo. */
-const PASSED = /^(HOME|USER|LOGNAME|LANG|LANGUAGE|LC_.*|TZ|PATH|NILO_HOME|NILO_CHAT|NILO_ACCOUNT_.*|NILO_WAKE_DISABLED|(?:https?|no|all)_proxy|NODE_EXTRA_CA_CERTS|SSL_CERT_(?:FILE|DIR))$/i;
+const PASSED = /^(HOME|USER|LOGNAME|LANG|LANGUAGE|LC_.*|TZ|PATH|NILO_HOME|NILO_CHAT|NILO_ACCOUNT_.*|NILO_WAKE_DISABLED|NILO_HOST|(?:https?|no|all)_proxy|NODE_EXTRA_CA_CERTS|SSL_CERT_(?:FILE|DIR))$/i;
 const ACCOUNT_VARIABLES = Object.values(ACCOUNT_CREDENTIALS).flatMap(({ tokens, folder }) => [...tokens, folder]);
 
 export function wallEnvironment(env, { account = true } = {}) {
@@ -162,6 +165,8 @@ const placesOf = (name, path) => [...new Set(String(path ?? "").split(delimiter)
 /** Lo que el sistema no deja hacer desde el chat, sin mirar nada más; null si ahí puede trabajar. */
 export const platformLimit = (platform = process.platform) => (platform === "linux" ? null
   : `desde el chat, en ${platform === "win32" ? "Windows" : platform === "darwin" ? "Mac" : "este sistema"} Nilo sólo puede consultar`);
+/** Lo mismo, para quien aún no lo ha conectado: en Windows depende de lo que tenga instalado, y se mira al trabajar. */
+export const chatLimit = (platform = process.platform) => (platform === "win32" ? "en Windows, desde el chat Nilo cambia código sólo si tienes WSL preparado; si no, consulta, y al escribirle te dice qué falta" : platformLimit(platform));
 
 const unavailable = (cause, why, steps = []) => ({ available: false, cause, why, steps });
 
@@ -186,13 +191,14 @@ async function explainFailure(env, output) {
  * - `order(cwd)`: lo que va delante de una orden que el propietario permitió: el proyecto, sin las CLIs ni la puerta;
  * - `environment`, lo que el entorno del agente lleva de más, y `close()`;
  * - `covered` y `exposed`, los ficheros con claves que tapó y los que no puede tapar, porque los guarda git.
+ * `homes`, otras carpetas personales que el proyecto no puede contener, y `git`, ajustes de git de fuera, `[clave, valor]`.
  */
-export async function openWall({ root, env = process.env, door = null, shown = [], secrets = false, platform = process.platform } = {}) {
+export async function openWall({ root, env = process.env, door = null, shown = [], secrets = false, homes = [], git: settings = [], platform = process.platform } = {}) {
   const limit = platformLimit(platform);
   if (limit) return unavailable("platform", limit);
   const home = real(env.HOME || homedir()) ?? homedir();
   const nilo = machinePaths(env).home;
-  if ([home, nilo].some((folder) => inside(folder, root)) || inside(root, nilo)) return unavailable("project-too-wide", "la carpeta del proyecto contiene tu carpeta personal, y encerrar al agente en ella no protegería nada");
+  if ([home, nilo, ...homes].some((folder) => inside(folder, root)) || inside(root, nilo)) return unavailable("project-too-wide", "la carpeta del proyecto contiene tu carpeta personal, y encerrar al agente en ella no protegería nada");
   const chat = chatPaths(env).home;
   const scratch = join(chat, "walls", randomBytes(6).toString("hex"));
   await mkdir(join(scratch, "blank"), { recursive: true, mode: 0o700 });
@@ -210,7 +216,9 @@ export async function openWall({ root, env = process.env, door = null, shown = [
     const fact = join(scratch, "wall");
     await writeFile(fact, "nilo\n");
     await chmod(fact, 0o444);
-    const git = await gitSettings(scratch, env);
+    const git = await gitSettings(scratch, env, settings);
+    const filter = wallFilter();
+    if (filter) await writeFile(join(scratch, "filtro"), filter);
     // La base: los programas, y vacíos `/run`, `/tmp` y la carpeta personal.
     const base = [...system, "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/var/tmp", "--tmpfs", "/run",
       ...(resolver && !SYSTEM.some((folder) => inside(resolver, folder)) ? show(resolver) : []),
@@ -243,7 +251,7 @@ export async function openWall({ root, env = process.env, door = null, shown = [
     const keys = secrets ? { mounts: [], covered: [], exposed: [] } : await coverSecrets(root, scratch, env);
     const agent = [...base, ...caches, ...clis, ...state, ...bind(root), ...await protections(root), ...keys.mounts, ...gate, ...last];
     const order = [...base, ...bind(root), ...keys.mounts, ...last];
-    const prefix = (mounts) => (cwd = root) => ({ command: "bwrap", args: [...mounts, "--chdir", cwd] });
+    const prefix = (mounts) => (cwd = root) => (filter ? { command: "sh", args: ["-c", 'exec 9<"$0"; exec bwrap --seccomp 9 "$@"', join(scratch, "filtro"), ...mounts, "--chdir", cwd] } : { command: "bwrap", args: [...mounts, "--chdir", cwd] });
     const probe = await runCli("true", [], { cwd: root, env: wallEnvironment(env), timeoutMs: 20_000, prefix: prefix(agent)() });
     if (probe.code !== 0) { await close(); return await explainFailure(env, probe.stderr || probe.error); }
     return { available: true, agent: prefix(agent), order: prefix(order), environment: { CODEX_SQLITE_HOME: "/run/nilo/codex", ...(door ? { PATH: [env.PATH, WALL_DOOR].filter(Boolean).join(delimiter) } : {}) }, covered: keys.covered, exposed: keys.exposed, close };

@@ -3,7 +3,7 @@ import { nobodyToAsk, readOffers, writeOffers } from "#autonomy/offers";
 import { CHANNELS } from "#chat/channels";
 import { connectChannel } from "#chat/connect";
 import { listConnections } from "#chat/connection";
-import { platformLimit } from "#chat/wall";
+import { chatLimit } from "#chat/wall";
 
 const NAMES = new Intl.ListFormat("es", { type: "disjunction" });
 
@@ -16,7 +16,7 @@ const NAMES = new Intl.ListFormat("es", { type: "disjunction" });
 export async function offerChat({ ui, project = ".", env = process.env, now = new Date(), platform = process.platform, connect = connectChannel }) {
   try {
     if (nobodyToAsk(env) || (await listConnections(env)).length || (await readOffers(env)).chat?.answer === "declined") return null;
-    const limit = platformLimit(platform);
+    const limit = chatLimit(platform);
     ui.say([{ title: "Desde tu celular" }, `Puedes hablarle a Nilo por ${NAMES.format(CHANNELS.filter((channel) => !channel.needs).map((channel) => channel.name))}: le preguntas cómo va, contestas sus dudas y te avisa cuando termina.`,
       ...(limit ? [{ status: "info", text: `Por ahora, ${limit}.` }] : [])]);
     if (await confirm(ui, "¿Lo conectamos ahora? Son unos minutos. Si dices que no, no te lo vuelvo a preguntar en este equipo", false)) {

@@ -4,6 +4,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { placeOf } from "#core/host-paths";
 import { runCli } from "#agents/external-agents";
 import { readChatProject, updateChatProject } from "#chat/projects";
 import { WALL_REAL, wallEnvironment } from "#chat/wall";
@@ -159,7 +160,7 @@ export async function destination({ verdict, cwd, wall, env }) {
 async function perform({ order, wall, env, run = runCli }) {
   const { code, stdout } = await run("gh", ["auth", "token", "--hostname", "github.com", ...(order.login ? ["--user", order.login] : [])], { env, timeoutMs: 20_000 });
   const token = stdout.trim();
-  if (code !== 0 || !token) return { code: 1, stdout: "", stderr: `En este equipo no hay sesión de GitHub${order.login ? ` de ${order.login}` : ""}: el propietario la abre ahí con \`gh auth login\`.\n` };
+  if (code !== 0 || !token) return { code: 1, stdout: "", stderr: `En este equipo no hay sesión de GitHub${order.login ? ` de ${order.login}` : ""}: el propietario la abre ahí${placeOf(env)} con \`gh auth login\`.\n` };
   const environment = orderEnvironment(env, token, { hooks: order.args[0] === "push" });
   const result = await execute(wall.order(order.cwd), [order.program, ...order.args], { cwd: order.cwd, env: { ...environment, ...(order.pinned ? { GH_REPO: order.pinned } : {}) } });
   // La clave no vuelve al agente ni aunque la orden la escriba.
@@ -265,7 +266,9 @@ export async function openGate({ root, handle }) {
       if (!socket.destroyed) socket.end(JSON.stringify(reply));
     });
   });
-  for (const name of SUBSTITUTES) { await writeFile(join(directory, name), substitute(name, root)); await chmod(join(directory, name), 0o755); }
+  // El Nilo de siempre, por si en el PATH de dentro no hay ninguno: va el último.
+  const own = `#!/bin/sh\nexec ${quoted(process.execPath)} ${quoted(fileURLToPath(new URL("../../bin/nilo.mjs", import.meta.url)))} "$@"\n`;
+  for (const name of [...SUBSTITUTES, "nilo"]) { await writeFile(join(directory, name), name === "nilo" ? own : substitute(name, root)); await chmod(join(directory, name), 0o755); }
   await new Promise((done, fail) => { server.once("error", fail); server.listen(join(directory, "gate.sock"), done); });
   await chmod(join(directory, "gate.sock"), 0o600);
   return { directory, close: async () => { for (const socket of sockets) socket.destroy(); await new Promise((done) => { server.close(done); }); await Promise.allSettled(running); await rm(directory, { recursive: true, force: true }); } };

@@ -92,7 +92,8 @@ trabajo sin ti delante; y cuando una cuenta se queda sin cupo o pierde la sesió
   te da una página de chat propia, sin otra app.
 - Nilo sólo obedece a la cuenta que emparejas con un código de un solo uso.
 - En Linux el agente trabaja encerrado en la carpeta del proyecto, y te enseña la orden exacta antes de que algo salga a
-  GitHub. En Windows y macOS, por ahora, puede mirar y contestar, pero no cambiar código.
+  GitHub. En Windows hace lo mismo si tienes WSL con Claude Code o Codex dentro; sin él, y en macOS, puede mirar y
+  contestar, pero no cambiar código.
 - `nilo chat:status` dice si está escuchando; `nilo chat:disconnect` lo corta en el acto.
 
 ## Ya usas Nilo

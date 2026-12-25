@@ -526,8 +526,8 @@ test("CI1: el chat se ofrece una vez por equipo; un no se recuerda, y dejarlo a 
   for (const mark of ["NILO_UNATTENDED", "NILO_EXTERNAL_RUN"]) assert.equal((await offer(["s"], { env: { ...s.env, [mark]: "x" } })).asked, 0);
   assert.match((await offer([])).text, /Para seguir otro día: nilo chat:connect/);
   assert.match((await offer(["s"], { connect: async () => { throw new Error("el canal no responde"); } })).text, /el canal no responde. Para intentarlo otra vez/);
-  assert.match((await offer([], { platform: "win32" })).text, /en Windows Nilo sólo puede consultar/);
-  assert.doesNotMatch((await offer([], { platform: "linux" })).text, /sólo puede consultar/);
+  assert.match((await offer([], { platform: "win32" })).text, /en Windows, desde el chat Nilo cambia código sólo si tienes WSL preparado/);
+  assert.doesNotMatch((await offer([], { platform: "linux" })).text, /WSL|consultar/);
   // El sí conecta y deja abierto el proyecto que eligió.
   s.phone.write("ABCD2345");
   assert.equal((await offer(["s", "s"])).channel, "basico");

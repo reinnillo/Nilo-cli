@@ -46,10 +46,16 @@ Un agente no puede conectar, desconectar ni abrir proyectos: es del propietario.
 - Los ficheros con claves del proyecto (`.env`, `*.key`…) están tapados para el agente y para lo que ejecuta en el
   encierro; las plantillas (`.env.example`) no. Si unas pruebas no arrancan sin ellos, el propietario lo permite, en la
   carpeta de ese proyecto, con `nilo chat:project --secrets`. No se tapa una clave guardada en git, con otro nombre o en
-  su historial. En Windows y Mac, donde no hay encierro, sólo queda la regla de no leerlos.
+  su historial. Donde no hay encierro, sólo queda la regla de no leerlos.
 - Un permiso se contesta con su botón o, si el canal no tiene, con el número que lleva (`sí 12`). Contestar a uno
   viejo nunca permite otro nuevo.
 - Lo que escribió hace más de una hora con el equipo apagado no se ejecuta sin preguntarle.
+- **En Windows** el agente trabaja dentro de WSL, con ese mismo encierro. Hace falta WSL 2 y, dentro de la distribución
+  predeterminada, `git`, Node.js 20.19, `bubblewrap` y la CLI (`claude` o `codex`) con su sesión iniciada: la de Windows no
+  sirve ahí, aunque las cuentas conectadas a Nilo sí. Lo que falte lo dice al escribirle. Una conversación que empezó
+  consultando sigue así: con `/nueva` empieza dentro. Las órdenes de `ejecutar`, `gh` y `nilo deploy` corren también en WSL,
+  y lo ya instalado en el proyecto (`node_modules`) puede ser de Windows y no servir ahí.
+- **En Mac** sólo consulta: ese encierro no se ha podido probar.
 - Un mensaje reenviado es texto de otra persona: el agente lo recibe marcado como información, no como orden.
 
 ## Cuando Nilo escribe primero

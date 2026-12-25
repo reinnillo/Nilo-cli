@@ -1150,6 +1150,13 @@ sólo mostraba el árbol de units, y ningún paso del flujo la ofrecía.
 - **WhatsApp, en pruebas (WA1, 1.8.0).** Usa la misma puerta y sólo atiende avisos con la firma de la aplicación del
   propietario, comparada en tiempo constante; el id de cada mensaje evita atenderlo dos veces, y si no se pudo guardar se
   falla para que Meta lo repita. `trial` lo deja fuera de toda lista hasta que alguien lo recorra con un número real.
+- **Windows trabaja dentro de WSL (CH6, 1.8.0).** El turno es de Windows (cola, latido, final) y su trabajo corre en Linux:
+  `#chat/wsl` arranca `wsl-turn.mjs`, del mismo Nilo, que llama a `workTurn` con el encierro de siempre. Los dos lados
+  comparten `NILO_HOME`, cuyos candados son del sistema de ficheros y no de un proceso; las rutas guardadas son las de Windows
+  y `#core/host-paths` las traduce. La sesión de la CLI vive donde empezó (`place`).
+- **Lo que el encierro no cierra tapando carpetas (CH6, 1.8.0).** Una máquina virtual habla con su anfitrión por `AF_VSOCK`,
+  que no es red ni carpeta: en WSL, Windows sirve por ahí el disco entero. `#chat/wall-filter` lo niega en el núcleo, en
+  cualquier Linux.
 
 ## Garantías y no garantías
 

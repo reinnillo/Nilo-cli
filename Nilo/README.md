@@ -91,7 +91,8 @@ while you are away; and when an account runs out of quota or signs out. `nilo ch
   gives you a chat page of your own, with no other app.
 - Nilo only obeys the account you pair with a one-time code.
 - On Linux the agent works locked inside the project folder, and shows you the exact command before anything goes out to
-  GitHub. On Windows and macOS it can look and answer, but not change code, for now.
+  GitHub. On Windows it does the same if you have WSL with Claude Code or Codex inside; without it, and on macOS, it can
+  look and answer, but not change code.
 - `nilo chat:status` says whether it is listening; `nilo chat:disconnect` cuts it off at once.
 
 ## Updating
