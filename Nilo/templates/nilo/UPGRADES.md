@@ -1,5 +1,50 @@
 # {{PROJECT_NAME}} — Harness upgrades
 
+## Nilo 1.8.0
+
+**What stops you now, and did not before**
+
+- **A delivery that publishes is not closed without testing what was published.** In a project with `nilo deploy`, closing
+  the initiative asks for a `nilo verify:live` in PASS after its last publication. `next` says so beforehand
+  (`before_close`); if it cannot be tested, `nilo verify:skip` asks the owner.
+- **No commit, no cycle.** A code cycle does not open in a repository without a first commit or without `user.name` and
+  `user.email`. `next`, `init` and `doctor` give the command that fixes it.
+- **What cannot be undone asks first:** publishing a package, migrating a real database, deleting outside the project.
+  Claude Code asks on the spot; in Codex and in the chat it goes to the Human-Gate with the exact command, and the yes
+  is good once. Reading production keys is always denied, and so is any role changing the settings, permissions, or
+  hooks that watch it.
+- **From the chat, the `.env` files are covered.** The owner allows them per project with `nilo chat:project --secrets`.
+- **A test command has a limit** of 60 minutes (`execution.command_timeout_minutes`, cause `command-timeout`), and what it
+  left running is closed. Below `agent_runtime.limits.min_free_memory_mb` no other agent is delegated
+  (`DELEGATION-MEMORY`) and another suite waits its turn.
+- **With nobody watching, only a separate auditor judges high risk.** If it does not fit, the delivery waits
+  (`auditor-unavailable`); do not judge it in your session.
+
+**How you work**
+
+- **At the end of a turn you go on only with your own initiatives.** You take one on by claiming, delegating, or planning
+  in it. The others are named once.
+- **Exploring is offered, not required** (`exploration_offer`, `nilo explore:offer`). `exploration.required`,
+  `exploration.proposed` and `exploration.mandatory` are gone.
+- **What two units pass to each other is written once,** with `nilo work:interface`, and comes in the brief of both. If it
+  changes, the delivery made against the old one goes back to development without spending a round
+  (`interface-changed`). With `check`, a test joins both real sides.
+- **Every wait has a cause as data:** `cause` and `waits` in `next`, never deduced from the sentence. The `timing` guide
+  says how to read them, and `nilo diagnose` where the time of a unit went.
+- **Your unit has its own folder** for screenshots and files: `own_files` in the brief. `.Nilo/runtime/` does not accept
+  others. `nilo runtime:clean` shows what is no longer needed and, with `--apply`, deletes it.
+- **`since_previous` in a brief** names what changed since the previous one of the same role on the same unit.
+- **Listing claims no longer releases the expired ones.** Whoever claims does it, and `released_claims` says which.
+- `nilo processes:list` shows the tests and agents left open on the computer; `processes:clean` closes them.
+- If the project runs in a container, `nilo quality:container` checks when closing each block that what is delivered
+  starts. On Linux, `nilo docker:on` gives the project its own Docker.
+
+**Language**
+
+- What you read from Nilo is in English; what the owner reads, in the language of their computer (`nilo language`). Answer
+  each person in theirs, and write in it what they will read, such as a Human-Gate question.
+- States, error codes, categories, and the names of contract folders have not changed.
+
 ## Nilo 1.7.0
 
 - **Each delivery is judged as it arrives.** `nilo code:block:accept` and `nilo code:block:audit` judge the deliveries
