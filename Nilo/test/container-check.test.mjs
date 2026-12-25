@@ -61,7 +61,8 @@ const IMAGE = "alpine:latest";
 const docker = (() => { try { execFileSync("docker", ["image", "inspect", IMAGE], { stdio: "ignore", timeout: 20_000 }); return true; } catch { return false; } })();
 const real = { skip: docker ? false : `necesita Docker con la imagen ${IMAGE}`, timeout: 600_000 };
 const run = (...args) => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-const nothingLeft = () => { for (const kind of [["ps", "-a"], ["network", "ls"], ["volume", "ls"], ["image", "ls"]]) assert.equal(run(...kind, "-q", "--filter", "label=nilo.check"), "", `queda algo: ${kind[0]}`); };
+/** Lo de otra prueba de contenedores que corra a la vez no es de ésta. */
+const nothingLeft = () => { for (const kind of [["ps", "-a"], ["network", "ls"], ["volume", "ls"], ["image", "ls"]]) assert.equal(run(...kind, "-q", "--filter", `label=nilo.check.pid=${process.pid}`), "", `queda algo: ${kind[0]}`); };
 const SERVE = "while true; do echo hola | nc -l -p 8080; done";
 
 test("de verdad: el fichero que no se guarda, el programa que se cae y el que no contesta, cada uno con su causa", real, async (t) => {
