@@ -1,3 +1,4 @@
+import { usageError } from "#core/error-class";
 import { cleanExpired } from "#work/runtime-cleanup";
 import { copyFile, mkdir, open, readFile, readdir, realpath, rename, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -853,7 +854,7 @@ async function registeredMachine(project, env) {
 }
 
 function resolveBackupRoot(project, backup) {
-  if (!backup || !isAbsolute(backup)) throw new Error("upgrade:rollback requiere --backup absoluto");
+  if (!backup || !isAbsolute(backup)) throw usageError("upgrade:rollback requiere --backup absoluto");
   backupBase(project, backup);
   return resolve(backup);
 }

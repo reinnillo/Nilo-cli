@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { usageError } from "#core/error-class";
 import { INITIATIVE_ID, NOTE_ID, UNIT_REF, UPPER_ID, assertObject, describePattern, assertString, assertStringArray } from "#core/json";
 import { exists, harnessPaths, resolveProject, scopedRelativePath } from "#core/paths";
 import { withLock } from "#core/lock";
@@ -307,7 +308,7 @@ export async function validatePathScope(root, item, { writing = false } = {}) {
 }
 
 function normalizeRelations(relations = []) {
-  if (!Array.isArray(relations)) throw new Error("work-item.relations debe ser una lista");
+  if (!Array.isArray(relations)) throw usageError("work-item.relations debe ser una lista");
   return relations.map((relation, index) => {
     const value = assertObject(relation, `work-item.relations[${index}]`);
     if (value.type !== "RELATED-FOLLOW-UP") throw new Error(`Relacion desconocida: ${value.type}`);
@@ -365,7 +366,7 @@ export function validateWorkItem(value) {
   normalizeRelations(item.relations ?? []);
   if (item.assigned_role !== undefined && item.assigned_role !== null && !ASSIGNABLE_ROLES.has(item.assigned_role)) throw retiredRoleError(item.assigned_role) ?? new Error(`work-item.assigned_role desconocido: ${item.assigned_role}`);
   const dependencies = item.depends_on ?? [];
-  if (!Array.isArray(dependencies)) throw new Error("work-item.depends_on debe ser una lista");
+  if (!Array.isArray(dependencies)) throw usageError("work-item.depends_on debe ser una lista");
   for (const dependency of dependencies) {
     // Las peticiones entre servicios salen en 16.0.0 (U4): la que quedó la quita upgrade.
     if (typeof dependency === "string" && dependency.startsWith("request:")) {
@@ -386,7 +387,7 @@ export function validateWorkItem(value) {
   }
   // Las notas que resuelve (NT2, 1.4.0): que existan y sigan abiertas lo comprueba quien escribe (`assertNotesLinkable`).
   if (item.notes !== undefined) {
-    if (!Array.isArray(item.notes)) throw new Error("work-item.notes debe ser una lista de números de nota (N-NNN)");
+    if (!Array.isArray(item.notes)) throw usageError("work-item.notes debe ser una lista de números de nota (N-NNN)");
     for (const note of item.notes) assertString(note, "work-item.notes", { pattern: NOTE_ID });
     if (new Set(item.notes).size !== item.notes.length) throw new Error("work-item.notes repite una nota");
   }
@@ -405,7 +406,7 @@ export function validateWorkItem(value) {
   if (item.decisions !== undefined && !(Array.isArray(item.decisions) && item.decisions.every((entry) => entry && typeof entry === "object"
     && typeof entry.role === "string" && typeof entry.agent_id === "string" && typeof entry.decision === "string"
     && Number.isFinite(Date.parse(entry.decided_at))))) {
-    throw new Error("work-item.decisions debe ser una lista de { role, agent_id, decision, decided_at }");
+    throw usageError("work-item.decisions debe ser una lista de { role, agent_id, decision, decided_at }");
   }
   // Quién creó la unit (10.0.0): null en las anteriores, que no lo guardaban. El
   // planner la crea con su delegación; el orchestrator, con su sesión (F1, 15.0.0).
@@ -451,7 +452,7 @@ export function validateWorkItem(value) {
   }
   // La constancia de work:update (10.0.0): una entrada por cambio, y sólo crece.
   // Sustituye a `risk_corrections` y `contract_amendments`, que upgrade trae aquí.
-  if (!Array.isArray(item.changes)) throw new Error("work-item.changes debe ser una lista");
+  if (!Array.isArray(item.changes)) throw usageError("work-item.changes debe ser una lista");
   return { ...item, ...codeContract };
 }
 
@@ -501,7 +502,7 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
   if (!initiativeId) throw new Error("UNIT-PLACEMENT-INITIATIVE-REQUIRED: una fase y un bloque viven dentro de una initiative; declara --initiative");
   // El kind decide qué fase admite la unit: sin él no cabe en ninguna. Una unit
   // sin kind sólo existe en un proyecto anterior a los contratos de código.
-  if (kind === undefined || kind === null) throw new Error("WORK-ITEM-KIND-REQUIRED: work:add exige --kind general|code");
+  if (kind === undefined || kind === null) throw usageError("WORK-ITEM-KIND-REQUIRED: work:add exige --kind general|code");
   // Una initiative nueva se nombra con un slug y no puede chocar con otra: se
   // comprueba antes de validar nada más, también en --dry-run.
   await assertInitiativeAvailable(root, initiativeId);
@@ -926,7 +927,7 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
 
 export function workAddSpecError(errors, source, code = "WORK-ADD-INVALID") {
   const lines = errors.map((entry) => `  - ${entry.field}: ${entry.problem}${entry.example ? ` (ejemplo: ${entry.example})` : ""}`);
-  const error = new Error(`${code}: ${errors.length} error(es) en ${source}; no se escribió nada:\n${lines.join("\n")}`);
+  const error = usageError(`${code}: ${errors.length} error(es) en ${source}; no se escribió nada:\n${lines.join("\n")}`);
   error.code = code;
   error.errors = errors;
   return error;

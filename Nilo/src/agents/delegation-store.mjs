@@ -1,5 +1,6 @@
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { usageError } from "#core/error-class";
 import { assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
@@ -56,7 +57,7 @@ export async function readMemoryContextRecord(root, sessionId) {
       || (record.kinds !== undefined && (!record.kinds || typeof record.kinds !== "object" || Array.isArray(record.kinds)
         || Object.values(record.kinds).some((kind) => kind !== "line" && kind !== "title")))
       || (record.recalled !== undefined && (!record.recalled || typeof record.recalled !== "object" || Array.isArray(record.recalled)
-        || Object.values(record.recalled).some((value) => typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value))))) throw new Error("formato inválido");
+        || Object.values(record.recalled).some((value) => typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value))))) throw usageError("formato inválido");
     return record;
   } catch (error) {
     if (error.code === "ENOENT") return null;
@@ -239,7 +240,7 @@ export async function confirmDelegationLaunch({ project = ".", delegationId, ses
 export async function completeDelegation({ project = ".", delegationId, outcome, evidence = [] } = {}) {
   assertString(delegationId, "delegation-id");
   if (!SETTLED_DELEGATION.has(outcome)) throw new Error("outcome debe ser COMPLETED, BLOCKED o FAILED");
-  if (!Array.isArray(evidence) || evidence.some((entry) => typeof entry !== "string")) throw new Error("evidence debe ser una lista");
+  if (!Array.isArray(evidence) || evidence.some((entry) => typeof entry !== "string")) throw usageError("evidence debe ser una lista");
   const root = await resolveProject(project);
   if (!/^[A-Za-z0-9._-]+$/.test(delegationId)) throw new Error("delegation-id inválido");
   return withLock(harnessPaths(root).locks, "control", async () => {

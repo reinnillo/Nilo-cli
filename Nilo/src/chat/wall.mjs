@@ -227,7 +227,8 @@ async function explainFailure(env, output, loose) {
     await mkdir(dirname(profileFile), { recursive: true });
     await writeFile(profileFile, diagnosis.profile.text);
   }
-  return unavailable(diagnosis.cause, diagnosis.why, confinementRemedy(diagnosis, { profileFile }).steps.filter((step) => step.startsWith("sudo") || step.includes("revísalo")));
+  const { steps } = confinementRemedy(diagnosis, { profileFile });
+  return unavailable(diagnosis.cause, diagnosis.why, diagnosis.target_present ? steps.slice(0, 1) : steps.filter((step) => step.startsWith("sudo")));
 }
 
 /**

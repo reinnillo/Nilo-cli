@@ -6,11 +6,14 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { resolveProject } from "#core/paths";
+import { resolveProject, safeRelativePath } from "#core/paths";
 import { claimWorkItem } from "#work/claims";
 import { syncAgentIntegration } from "#agents/hooks";
 import { startAgentSession } from "#agents/agents";
 import { describeCliError, EXIT_CODES } from "#cli/errors";
+import { unknownCommand } from "#cli/help";
+import { git, gitAsync } from "#core/git";
+import { assertObject, assertString, assertStringArray } from "#core/json";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import "./support/without-agents.mjs";
 
@@ -95,9 +98,22 @@ test("DELEGATION-BLOCKED dice qué hacer sin pedir una decisión del propietario
   assert.match(data.run(["session:start", "--provider", "claude"]).stderr, /session:start ya no existe: .*hook de SessionStart/);
 });
 
+test("la clase de un error la dice quien lo lanza, y su frase puede ir en cualquier idioma", async () => {
+  const raised = async (run) => { try { await run(); } catch (error) { return error; } throw new Error("no falló"); };
+  const outside = tmpdir();
+  const errors = [[unknownCommand("reclamar"), "usage"], [await raised(() => assertString("", "goal")), "usage"], [await raised(() => assertString("a", "goal", { min: 3 })), "usage"],
+    [await raised(() => assertString("a", "id", { pattern: /^b$/ })), "usage"], [await raised(() => assertStringArray("a", "tests")), "usage"], [await raised(() => assertObject([], "spec")), "usage"],
+    [await raised(() => safeRelativePath("", "write_set")), "usage"], [await raised(() => git(outside, ["rev-parse", "--verify", "no-existe"])), "infrastructure"],
+    [await raised(() => gitAsync(outside, ["rev-parse", "--verify", "no-existe"])), "infrastructure"]];
+  for (const [error, expected] of errors) {
+    error.message = "translated";
+    assert.deepEqual([describeCliError(error).class, describeCliError(error).exit_code], [expected, EXIT_CODES[expected]]);
+  }
+  assert.equal(describeCliError(new Error("falta algo sin valor, que debe ser texto")).class, "other", "una frase no decide");
+});
+
 test("la clase se deriva del mensaje: infraestructura y el resto", () => {
   assert.equal(describeCliError(new Error("spawn node ENOENT")).exit_code, EXIT_CODES.infrastructure);
-  assert.equal(describeCliError(new Error("git rev-parse fallo: not a git repository")).exit_code, EXIT_CODES.infrastructure);
   const otro = describeCliError(new Error("algo que ninguna clase reconoce"));
   assert.deepEqual([otro.code, otro.exit_code], ["ERROR", EXIT_CODES.other]);
   const conCodigo = Object.assign(new Error("mensaje"), { code: "UNIT-PLACEMENT-REQUIRED" });

@@ -1,3 +1,4 @@
+import { usageError } from "#core/error-class";
 import { isClaimLive } from "#work/claim-liveness";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -353,7 +354,7 @@ export async function acceptFindingLimitation({
   assertString(id, "id", { pattern: UNIT_REF });
   assertString(findingId, "finding-id", { pattern: FINDING_ID });
   assertString(reason, "reason", { min: 12 });
-  if (!apply) throw new Error("finding:accept-limitation requiere --apply");
+  if (!apply) throw usageError("finding:accept-limitation requiere --apply");
   if (!evidence.length) throw new Error("finding:accept-limitation requiere evidencia");
   const root = await resolveProject(project);
   const approver = await requireApprover(root, approvedBy, "approved-by debe ser texto no vacío");

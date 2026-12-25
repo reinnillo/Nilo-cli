@@ -1,3 +1,4 @@
+import { claimError, usageError } from "#core/error-class";
 import { isClaimLive } from "#work/claim-liveness";
 import { mkdir, readFile, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
@@ -140,7 +141,7 @@ export async function finishBlockers(root, item, history, role, { resolving = []
 
 function ownClaim(agentId, role) {
   return (claim) => {
-    if (claim.owner !== agentId || claim.role !== role) throw new Error(`El resultado no pertenece al claim activo de ${claim.owner}/${claim.role}`);
+    if (claim.owner !== agentId || claim.role !== role) throw claimError(`El resultado no pertenece al claim activo de ${claim.owner}/${claim.role}`);
   };
 }
 
@@ -192,7 +193,7 @@ export async function recordVerifiedRoundHistory({ project = ".", id, role, outc
   assertString(claimId, "claim-id");
   return appendHistoryEvent({ project, id, role, outcome, runId, agentId, evidence,
     authorize: (claim) => {
-      if (claim.claim_id !== claimId || claim.role !== claimRole) throw new Error(`El resultado no pertenece al claim activo ${claim.claim_id}/${claim.role}`);
+      if (claim.claim_id !== claimId || claim.role !== claimRole) throw claimError(`El resultado no pertenece al claim activo ${claim.claim_id}/${claim.role}`);
     } });
 }
 
@@ -204,7 +205,7 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
   assertString(agentId, "agent-id");
   if (!ROLES.has(role)) throw retiredRoleError(role) ?? new Error(`Rol desconocido: ${role}`);
   if (!OUTCOMES.has(outcome)) throw new Error(`Outcome desconocido: ${outcome}`);
-  if (!Array.isArray(evidence) || evidence.some((entry) => typeof entry !== "string")) throw new Error("evidence debe ser una lista de textos");
+  if (!Array.isArray(evidence) || evidence.some((entry) => typeof entry !== "string")) throw usageError("evidence debe ser una lista de textos");
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   const recorded = await withLock(paths.locks, "control", async () => {
@@ -217,7 +218,7 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
     if (duplicate) return { duplicate: true, event: duplicate, history };
     if (!recordRule(item, role, { returned: returned && outcome === "FAIL" })) throw new Error(`${role} no puede reportar desde ${item.status}`);
     const claimPath = unitFile(paths.claims, id);
-    if (!(await exists(claimPath))) throw new Error(`${id} no tiene claim activo`);
+    if (!(await exists(claimPath))) throw claimError(`${id} no tiene claim activo`);
     const claim = await readJson(claimPath);
     authorize(claim);
     if (!await isClaimLive(root, claim)) throw new Error("El claim expiro antes de registrar el resultado");

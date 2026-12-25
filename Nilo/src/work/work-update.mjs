@@ -1,3 +1,4 @@
+import { usageError } from "#core/error-class";
 import { interfaceHolds } from "#work/interfaces";
 import { isClaimLive } from "#work/claim-liveness";
 import { UNIT_REF, assertString, canonicalJson, readJson, sha256 } from "#core/json";
@@ -8,6 +9,7 @@ import { join } from "node:path";
 import { assertTreeAdmits, getWorkItem, normalizePaths, placementOptions, placementWhere, reviewDefinition, reviewPlacementNodes, specErrors,
   validatePathScope, validateWorkItem, withDerivedProfile, withObservedWeight, workAddSpecError, assertArchitectureAdmits, assertHotspotsAddressed, normalizeStructureDecision } from "#work/work-items";
 import { plannedWeight } from "#quality/structure";
+import { riskBelowScope } from "#work/unit-definition";
 import { DERIVED_IN_CODE, TREE_FIELDS, UNIT_FIELDS, admitsField, fieldClass, writableContract } from "#work/unit-fields";
 import { unitFile } from "#work/unit-ref";
 import { endRunByPlanning, readCodeRun, widenRunContract } from "#execution/code-run";
@@ -62,7 +64,7 @@ const CLASS_REASON = Object.freeze({
   legacy: "es heredado y de sólo lectura",
 });
 
-const invalid = (detail) => new Error(`WORK-UPDATE-INVALID: ${detail}`);
+const invalid = (detail) => usageError(`WORK-UPDATE-INVALID: ${detail}`);
 const differs = (left, right) => sha256(left ?? null) !== sha256(right ?? null);
 
 async function runOf(root, id) {
@@ -168,10 +170,8 @@ async function assertClassRules(root, { item, next, fields, run, initiativeId, p
       + "el contrato vigente ya pasó su auditoría y cambiarlo no cambia lo que se aprobó. Lo que falte va en otra unit");
   }
   const { blocking } = reviewDefinition(next, { created: (await plannedWeight(root, next.write_set ?? [])).created });
-  if (fields.includes("risk")) {
-    const below = blocking.find((entry) => entry.includes("por debajo"));
-    if (below) throw new Error(`WORK-UPDATE-RISK-BELOW-SCOPE: ${below}`);
-  }
+  const below = fields.includes("risk") ? riskBelowScope(next) : null;
+  if (below) throw new Error(`WORK-UPDATE-RISK-BELOW-SCOPE: ${below}`);
   if (contract.length && blocking.length) throw invalid(blocking.join("; "));
   // Con `placement`, el árbol de destino ya se validó con la unit cambiada dentro (`movedUnit`).
   if (!placed && fields.some((name) => TREE_FIELDS.includes(name))) await assertTreeAdmits(root, initiativeId, next);
@@ -242,7 +242,7 @@ async function assertDependencies(root, { item, next, initiativeId }) {
     const entries = [...(await unitLocations(root)).values()].map((entry) => ({ id: entry.item.id, item: entry.item.id === next.id ? next : entry.item }));
     try { detectCycles(withDependencies(entries, await dependencyRefs(root)), await archivedStatuses(harnessPaths(root))); }
     catch (error) {
-      if (!String(error.message).startsWith("ciclo de dependencias")) throw error;
+      if (!error.cycle) throw error;
       problems.push(`${added.join(", ")}: cierra un ${error.message}`);
     }
   }
@@ -341,7 +341,7 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
     }
     const errors = fieldErrors(item, spec);
     if (errors.length) {
-      const error = new Error(`WORK-UPDATE-FIELD: ${errors.length} campo(s) que work:update no cambia en ${id}; no se escribió nada:\n`
+      const error = usageError(`WORK-UPDATE-FIELD: ${errors.length} campo(s) que work:update no cambia en ${id}; no se escribió nada:\n`
         + errors.map((entry) => `  - ${entry}`).join("\n"));
       error.errors = errors;
       throw error;

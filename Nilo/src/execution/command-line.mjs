@@ -1,3 +1,4 @@
+import { usageError } from "#core/error-class";
 /**
  * Un comando declarado como texto, partido en ejecutable y argumentos sin
  * shell: comillas simples y dobles, y nada de redirecciones, tuberías ni
@@ -5,7 +6,7 @@
  * (`#execution/operation-cwd`), y la ejecución importa esa regla.
  */
 export function parseCommand(command) {
-  if (typeof command !== "string" || !command.trim()) throw new Error("command debe ser texto no vacío");
+  if (typeof command !== "string" || !command.trim()) throw usageError("command debe ser texto no vacío");
   if (/\r|\n|\0/.test(command)) throw new Error("command contiene controles no permitidos");
   const tokens = [];
   const pattern = /"((?:\\.|[^"\\])*)"|'([^']*)'|([^\s]+)/g;

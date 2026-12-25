@@ -1,4 +1,5 @@
 import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { infrastructureError } from "#core/error-class";
 import { scopedPeek, scopedRead } from "#core/read-scope";
 
 const repositoryRoots = new Set();
@@ -48,7 +49,7 @@ export function git(root, args, { optional = false } = {}) {
   } catch (error) {
     if (optional) return null;
     const detail = error?.stderr?.toString().trim() || error.message;
-    throw new Error(`git ${args.join(" ")} fallo: ${detail}`);
+    throw infrastructureError(`git ${args.join(" ")} fallo: ${detail}`);
   }
 }
 
@@ -63,7 +64,7 @@ export async function gitAsync(root, args, { optional = false } = {}) {
     execFile("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (!error) resolve(stdout.trimEnd());
       else if (optional) resolve(null);
-      else reject(new Error(`git ${args.join(" ")} fallo: ${String(stderr ?? "").trim() || error.message}`));
+      else reject(infrastructureError(`git ${args.join(" ")} fallo: ${String(stderr ?? "").trim() || error.message}`));
     });
   });
 }

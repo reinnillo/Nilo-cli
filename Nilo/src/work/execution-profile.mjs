@@ -26,6 +26,7 @@
  * del rol y la ruta sólo dice cuánto control pide la unit.
  */
 
+import { usageError } from "#core/error-class";
 import { canonicalJson } from "#core/json";
 
 /**
@@ -174,7 +175,7 @@ function controlSignals({ scope, acceptance, ambiguity, architecture_dependency:
 /** Los archivos pesados medidos al planificar, en orden y sólo con ruta y líneas. */
 function normalizeHeavyFiles(files) {
   if (!Array.isArray(files) || files.some((file) => typeof file?.path !== "string" || !Number.isInteger(file?.lines))) {
-    throw new Error("EXECUTION-PROFILE-INVALID: scope.heavy_files debe ser una lista de { path, lines }");
+    throw usageError("EXECUTION-PROFILE-INVALID: scope.heavy_files debe ser una lista de { path, lines }");
   }
   return files.map(({ path, lines }) => ({ path, lines })).sort((left, right) => left.path.localeCompare(right.path));
 }
@@ -237,7 +238,7 @@ export function deriveExecutionProfile(codeUnit, semantic, { version = EXECUTION
  */
 export function assertExecutionProfile(profile, codeUnit) {
   if (!profile || typeof profile !== "object" || Array.isArray(profile)) {
-    throw new Error("EXECUTION-PROFILE-INVALID: execution_profile debe ser un objeto");
+    throw usageError("EXECUTION-PROFILE-INVALID: execution_profile debe ser un objeto");
   }
   // La regla es la de la versión con la que se declaró el perfil.
   const expected = deriveExecutionProfile(codeUnit, semanticOf(profile), { version: profile.schema_version, heavyFiles: profile.scope?.heavy_files ?? [] });

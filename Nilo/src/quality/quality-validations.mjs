@@ -1,3 +1,4 @@
+import { usageError } from "#core/error-class";
 import { parseCommand } from "#execution/execution";
 import { assertString, describedPattern, readJson } from "#core/json";
 import { harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
@@ -174,7 +175,7 @@ export async function assertQualityValidation(root, { id, category, scope, comma
 export async function addQualityValidation({ project = ".", id, category, scope, command, provenBy = null, apply = false }) {
   const root = await resolveProject(project);
   await assertQualityValidation(root, { id, category, scope, command });
-  if (!apply) throw new Error("quality:validation:add requiere --apply");
+  if (!apply) throw usageError("quality:validation:add requiere --apply");
 
   const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
@@ -225,7 +226,7 @@ export async function saveContainerValidation(project, { id, container }) {
 
 export async function removeQualityValidation({ project = ".", id, apply = false }) {
   assertString(id, "id", { pattern: VALIDATION_ID });
-  if (!apply) throw new Error("quality:validation:remove requiere --apply");
+  if (!apply) throw usageError("quality:validation:remove requiere --apply");
 
   const root = await resolveProject(project);
   const paths = harnessPaths(root);

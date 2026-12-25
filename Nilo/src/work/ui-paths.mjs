@@ -1,3 +1,4 @@
+import { usageError } from "#core/error-class";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { pathMatchesPattern, patternsIntersect } from "#execution/code-unit";
@@ -14,7 +15,7 @@ export async function readUiPaths(root) {
   const config = await readJson(harnessPaths(root).config).catch(() => null);
   const paths = config?.ui?.paths ?? [];
   if (!Array.isArray(paths) || paths.some((entry) => typeof entry !== "string" || !entry.trim())) {
-    throw new Error("UI-PATHS-INVALID: config.ui.paths debe ser una lista de patrones de ruta (nilo ui:paths --path PATTERN)");
+    throw usageError("UI-PATHS-INVALID: config.ui.paths debe ser una lista de patrones de ruta (nilo ui:paths --path PATTERN)");
   }
   return paths;
 }
@@ -32,7 +33,7 @@ async function visualSignals(root) {
   const config = await readJson(harnessPaths(root).config);
   const signals = config.ui?.visual_signals ?? [];
   if (!Array.isArray(signals) || signals.some((entry) => typeof entry !== "string" || !entry.trim())) {
-    throw new Error("UI-VISUAL-SIGNALS-INVALID: config.ui.visual_signals debe ser una lista de patrones de ruta");
+    throw usageError("UI-VISUAL-SIGNALS-INVALID: config.ui.visual_signals debe ser una lista de patrones de ruta");
   }
   return [...VISUAL_SIGNALS, ...signals];
 }

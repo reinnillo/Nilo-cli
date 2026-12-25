@@ -1,3 +1,4 @@
+import { usageError } from "#core/error-class";
 import { enclosingRepository, harnessPaths, resolveProject, safeRelativePath, writeManagedJson } from "#core/paths";
 import { readJson } from "#core/json";
 import { scmFor, scmProviderName } from "#core/scm";
@@ -25,7 +26,7 @@ export async function pendingWork(root) {
 
 /** Pasa a `none` (con su base) o a git (si la raíz es la de un repositorio). */
 export async function useScmProvider({ project = ".", provider } = {}) {
-  if (!["git", "none"].includes(provider)) throw new Error(`scm:use requiere --provider git o none, no ${provider}`);
+  if (!["git", "none"].includes(provider)) throw usageError(`scm:use requiere --provider git o none, no ${provider}`);
   const root = await resolveProject(project);
   const previous = scmProviderName(root);
   if (provider === "git") {
@@ -75,7 +76,7 @@ const describeCommits = (commits) => commits.map(({ repository, sha, paths }) =>
  */
 export async function scmCommit({ project = ".", paths = [], summary } = {}) {
   if (!paths.length) throw new Error("scm:commit requiere al menos un --path");
-  if (typeof summary !== "string" || !summary.trim()) throw new Error("scm:commit requiere --summary con el mensaje");
+  if (typeof summary !== "string" || !summary.trim()) throw usageError("scm:commit requiere --summary con el mensaje");
   const root = await resolveProject(project);
   const scm = scmFor(root);
   const frozen = await scm.commitPaths(paths.map((path) => safeRelativePath(path, "--path")), [summary.trim()]);

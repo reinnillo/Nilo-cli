@@ -37,13 +37,13 @@ export function createTelegram({ base = API } = {}) {
   const request = async (url, options, waitMs, signal) => {
     const late = AbortSignal.timeout(waitMs);
     try { return await fetch(url, { ...options, signal: signal ? AbortSignal.any([signal, late]) : late }); } catch (error) {
-      throw failure(late.aborted ? "Telegram no contestó a tiempo" : `sin conexión con Telegram${error.cause?.code ? ` (${error.cause.code})` : ""}`, { cause: undefined });
+      throw failure(late.aborted ? "Telegram no contestó a tiempo" : `sin conexión con Telegram${error.cause?.code ? ` (${error.cause.code})` : ""}`, { cause: undefined, unreachable: true });
     }
   };
   const call = async (data, method, body = {}, { signal, waitMs = ANSWER_MS } = {}) => {
     const response = await request(`${base}/bot${data.token}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, waitMs, signal);
     const answer = await response.json().catch(() => null);
-    if (!answer) throw failure(`Telegram contestó algo que no se entiende (${response.status})`);
+    if (!answer) throw failure(`Telegram contestó algo que no se entiende (${response.status})`, { unreachable: true });
     if (!answer.ok) throw refusal(method, answer);
     return answer.result;
   };
@@ -95,7 +95,7 @@ export function createTelegram({ base = API } = {}) {
 
     async check({ data }) {
       let me;
-      try { me = await call(data, "getMe"); } catch (error) { throw error.retryAfterMs || /conexión|contestó/.test(error.message) ? error : failure("Telegram no acepta esa clave. Comprueba que la copiaste entera", { again: true }); }
+      try { me = await call(data, "getMe"); } catch (error) { throw error.retryAfterMs || error.unreachable ? error : failure("Telegram no acepta esa clave. Comprueba que la copiaste entera", { again: true }); }
       const { url } = await call(data, "getWebhookInfo");
       if (url) throw failure(`@${me.username} ya trabaja para otro programa y no lo he tocado. Crea uno nuevo en @BotFather y pega su clave`, { again: true });
       return { identity: `@${me.username}`, link: (code) => `https://t.me/${me.username}?start=${code}` };

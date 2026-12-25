@@ -1,3 +1,4 @@
+import { usageError } from "#core/error-class";
 import { sha256 } from "#core/json";
 import { changesSinceBrief, rememberBrief, stampBrief } from "#agents/brief-freshness";
 import { ownFilesRule } from "#work/runtime-areas";
@@ -205,7 +206,7 @@ async function citedBy(root, item, run, sections, scope) {
 
 async function composeBrief({ project = ".", role, id, budget } = {}) {
   if (!BRIEF_ROLES.includes(role)) throw retiredRoleError(role) ?? new Error(`--role debe ser ${BRIEF_ROLES.join(", ")}`);
-  if (typeof id !== "string" || !id) throw new Error("brief requiere --id UNIT");
+  if (typeof id !== "string" || !id) throw usageError("brief requiere --id UNIT");
   const root = await resolveProject(project);
   const { item, initiative_id: initiativeId } = await getWorkItem(root, id);
   const run = await readCodeRun(root, id).catch(() => null);

@@ -1,5 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { usageError } from "#core/error-class";
 import { containingProject, harnessPaths } from "#core/paths";
 import { readJson } from "#core/json";
 import { clip } from "#core/terminal";
@@ -93,7 +94,7 @@ export const SHELLS = Object.freeze(Object.keys(SCRIPTS));
 export function completionScript(shell) {
   if (shell === undefined) return ["Pon una de estas líneas, una sola vez, en el perfil de tu terminal y ábrela de nuevo:", "",
     ...SHELLS.flatMap((name) => [`${name} (${INSTALL[name][0]})`, `  ${INSTALL[name][1]}`, ""])].join("\n");
-  if (!SHELLS.includes(shell)) throw new Error(`Argumento desconocido: ${shell}; los intérpretes de nilo completion son ${SHELLS.join(", ")}`);
+  if (!SHELLS.includes(shell)) throw usageError(`Argumento desconocido: ${shell}; los intérpretes de nilo completion son ${SHELLS.join(", ")}`);
   return SCRIPTS[shell];
 }
 

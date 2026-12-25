@@ -53,7 +53,7 @@ async function assertNoCycle(root, tree, interfaces) {
   const entries = [...(await unitLocations(root)).values()].map((entry) => ({ id: entry.item.id, item: entry.item }));
   try { detectCycles(withDependencies(entries, refs), await archivedStatuses(harnessPaths(root))); }
   catch (error) {
-    if (!String(error.message).startsWith("ciclo de dependencias")) throw error;
+    if (!error.cycle) throw error;
     throw new Error(`INTERFACE-CYCLE: con check, quien usa la interfaz espera a quien la ofrece, y eso cierra un ${error.message}. No se escribió nada`);
   }
 }

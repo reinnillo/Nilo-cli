@@ -1,3 +1,4 @@
+import { usageError } from "#core/error-class";
 import { cleanExpired } from "#work/runtime-cleanup";
 import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -160,7 +161,7 @@ function validateInitiative(value, items) {
 export function validateWorkPlan(value, items = []) {
   const plan = assertObject(value, "work-plan");
   if (plan.schema_version !== "2.0.0" || plan.$schema !== "../schema/work-plan.schema.json") throw new Error("work-plan debe ser schema 2.0.0 en .Nilo/work/work-plan.json");
-  if (!Array.isArray(plan.initiatives)) throw new Error("work-plan.initiatives debe ser una lista");
+  if (!Array.isArray(plan.initiatives)) throw usageError("work-plan.initiatives debe ser una lista");
   const map = new Map(items.map((x) => [x.id, x])); const initiatives = plan.initiatives.map((x) => validateInitiative(x, map));
   if (new Set(initiatives.map((x) => x.id)).size !== initiatives.length) throw new Error("work-plan.initiatives contiene ids duplicados");
   const allRows = rows({ initiatives });
@@ -667,7 +668,7 @@ async function resolveInitiativeEntry(paths, entry) {
 async function loadManifestPlan(paths, items, trees = null) {
   const manifest = assertObject(JSON.parse(await readFile(paths.workPlan, "utf8")), "work-plan");
   if (!MANIFEST_VERSIONS.has(manifest.schema_version) || manifest.$schema !== "../schema/work-plan.schema.json") throw new Error("work-plan debe ser schema 2.0.0 o schema 3.0.0 en .Nilo/work/work-plan.json");
-  if (!Array.isArray(manifest.initiatives)) throw new Error("work-plan.initiatives debe ser una lista");
+  if (!Array.isArray(manifest.initiatives)) throw usageError("work-plan.initiatives debe ser una lista");
   const initiatives = await Promise.all(manifest.initiatives.map((entry) => (typeof entry === "string" && trees?.has(entry) ? trees.get(entry) : resolveInitiativeEntry(paths, entry))));
   return validateWorkPlan({ $schema: manifest.$schema, schema_version: "2.0.0", initiatives }, items);
 }

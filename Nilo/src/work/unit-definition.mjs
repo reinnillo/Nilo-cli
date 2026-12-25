@@ -102,6 +102,15 @@ export function undeclaredRisk(writeSet = []) {
   return level !== null && LEVEL[level] > LEVEL[DEFAULT_RISK] ? level : DEFAULT_RISK;
 }
 
+/** Por qué el riesgo declarado no vale para lo que la unit toca, o null. */
+export function riskBelowScope(item) {
+  const declared = item?.risk ?? "medium";
+  const derived = deriveRiskFromScope(item?.write_set);
+  if (derived.level === null || LEVEL[declared] >= LEVEL[derived.level]) return null;
+  return `riesgo declarado ${declared} por debajo de ${derived.level}, el mínimo que exige el alcance: ${derived.reason}. `
+    + `Declara risk "${derived.level}" (u omítelo y la unit lo toma) o acota el write-set.`;
+}
+
 /**
  * Revisa una unit y separa lo que impide crearla de lo que sólo se advierte.
  * Nunca lanza: quien la use decide qué hacer con cada lista.
@@ -112,10 +121,9 @@ export function reviewUnitDefinition(item) {
   const blocking = [];
   const advisory = [];
 
-  if (derived.level !== null && LEVEL[declared] < LEVEL[derived.level]) {
-    blocking.push(`riesgo declarado ${declared} por debajo de ${derived.level}, el mínimo que exige el alcance: ${derived.reason}. `
-      + `Declara risk "${derived.level}" (u omítelo y la unit lo toma) o acota el write-set.`);
-  } else if (derived.level !== null && LEVEL[declared] > LEVEL[derived.level]) {
+  const below = riskBelowScope(item);
+  if (below) blocking.push(below);
+  else if (derived.level !== null && LEVEL[declared] > LEVEL[derived.level]) {
     advisory.push(`riesgo declarado ${declared} por encima de ${derived.level}, que es lo que justifica el alcance: ${derived.reason}`);
   }
 

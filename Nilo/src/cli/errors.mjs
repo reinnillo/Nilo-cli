@@ -13,10 +13,10 @@ import { humanReads, render, terminal } from "#core/terminal";
  */
 export const EXIT_CODES = Object.freeze({ usage: 2, gate: 3, claim: 4, infrastructure: 5, other: 1 });
 
-const USAGE_ERROR = /Argumento desconocido|Comando desconocido|sin valor|requiere --|debe ser texto|debe ser relativa|debe ser una ruta|debe ser una lista|debe ser un objeto|formato inválido|necesita al menos|WORK-ITEM-KIND-REQUIRED/;
-const CLAIM_ERROR = /Conflicto con claim activo|CLAIM-CONFLICT|ACTOR-CLAIM-(?:MISMATCH|INACTIVE)|EXECUTION-CLAIM-IDENTITY-MISMATCH|no tiene claim activo|no pertenece al claim activo/;
-const INFRASTRUCTURE_ERROR = /git .* fallo|\b(?:ENOENT|EACCES|EPERM|ECONNREFUSED|EADDRINUSE|ENOSPC)\b|INFRASTRUCTURE/;
-const GATE_ERROR = /AUTHORITY|GRANT-|APPROVAL|AUTHORIZ|FORBIDDEN|OWNER-|AUDITOR-|AUDIT-NO-CANDIDATE|EXECUTION-CLAIM-|HISTORY-AUDITOR|CONFIGURATION-REQUIRED|RELEASE-|SENSITIVE-|DRIFT|no espera auditoria|Human gate|requiere --apply/;
+// Sólo códigos, que no se traducen: la clase de una frase la dice quien lanza el error (`core/error-class.mjs`).
+const CLAIM_ERROR = /CLAIM-CONFLICT|ACTOR-CLAIM-(?:MISMATCH|INACTIVE)|EXECUTION-CLAIM-IDENTITY-MISMATCH/;
+const INFRASTRUCTURE_ERROR = /\b(?:ENOENT|EACCES|EPERM|ECONNREFUSED|EADDRINUSE|ENOSPC)\b|INFRASTRUCTURE/;
+const GATE_ERROR = /AUTHORITY|GRANT-|APPROVAL|AUTHORIZ|FORBIDDEN|OWNER-|AUDITOR-|AUDIT-NO-CANDIDATE|EXECUTION-CLAIM-|HISTORY-AUDITOR|CONFIGURATION-REQUIRED|RELEASE-|SENSITIVE-|DRIFT/;
 
 function missingFlags(args) {
   const [name, ...rest] = args.filter((arg) => arg !== "--json-errors");
@@ -47,10 +47,10 @@ function fixFrom(message) {
 export function describeCliError(error, args = []) {
   const message = error instanceof Error ? error.message : String(error);
   const missing = missingFlags(args);
-  const klass = USAGE_ERROR.test(message) || (missing.length && !GATE_ERROR.test(message)) ? "usage"
-    : CLAIM_ERROR.test(message) ? "claim"
+  const klass = error?.errorClass === "usage" || (missing.length && !GATE_ERROR.test(message)) ? "usage"
+    : error?.errorClass ?? (CLAIM_ERROR.test(message) ? "claim"
       : INFRASTRUCTURE_ERROR.test(message) ? "infrastructure"
-        : GATE_ERROR.test(message) ? "gate" : "other";
+        : GATE_ERROR.test(message) ? "gate" : "other");
   const code = error?.code && typeof error.code === "string" && !/^E[A-Z]+$/.test(error.code) ? error.code
     : /^([A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+)(?::|$)/.exec(message)?.[1]
       ?? { usage: "CLI-USAGE", claim: "CLAIM-CONFLICT", infrastructure: "INFRASTRUCTURE", gate: "GATE", other: "ERROR" }[klass];

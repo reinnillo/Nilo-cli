@@ -99,7 +99,7 @@ export async function guidedSetup({ project, ui, env = process.env, cwd = proces
     for (const step of steps) {
       ui.say([step.doing]);
       try { await step.run(); } catch (error) {
-        throw Object.assign(new Error(`SETUP-INCOMPLETE: ${error.message}. ${done.length ? `Ya está hecho: ${done.join("; ")}` : "No se ha cambiado nada en el proyecto"}. ${step.retry ? `Para ver qué pasó, prueba ${step.retry}; después` : "Cuando lo arregles"}, repite la instalación y seguirá por donde iba`), { code: "SETUP-INCOMPLETE", cause: error });
+        throw Object.assign(new Error(`SETUP-INCOMPLETE: ${error.message}. ${done.length ? `Ya está hecho: ${done.join("; ")}` : "No se ha cambiado nada en el proyecto"}. ${step.retry ? `Para ver qué pasó, prueba ${step.retry}; después` : "Cuando lo arregles"}, repite la instalación y seguirá por donde iba`), { code: "SETUP-INCOMPLETE", cause: error, errorClass: error.errorClass });
       }
       done.push(step.text);
     }

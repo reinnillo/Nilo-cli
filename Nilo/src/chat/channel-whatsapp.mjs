@@ -30,7 +30,7 @@ const failure = (message, extra = {}) => Object.assign(new Error(message), extra
 
 /** Un error de Meta, con lo que dice cómo seguir. Se lee su código: el estado HTTP no está documentado. */
 function refusal({ code = 0, message = "", error_data: { details = "" } = {} } = {}, status = 0) {
-  if (code === 190) return failure("Meta ya no acepta la clave de WhatsApp: caducó o la anularon. Crea otra y vuelve a conectarlo: nilo chat:disconnect y nilo chat:connect whatsapp", { retryAfterMs: 60_000 });
+  if (code === 190) return failure("Meta ya no acepta la clave de WhatsApp: caducó o la anularon. Crea otra y vuelve a conectarlo: nilo chat:disconnect y nilo chat:connect whatsapp", { revoked: true, retryAfterMs: 60_000 });
   if ([4, 80007, 130429, 131048, 131056].includes(code) || status === 429) return failure("WhatsApp pide ir más despacio", { retryAfterMs: 30_000 });
   if (code === 131047) return failure("han pasado más de 24 horas desde tu último mensaje, y WhatsApp no deja escribirte hasta que hables", { retryAfterMs: 5 * 60_000 });
   return failure(`WhatsApp lo rechazó (${code || status}): ${details || message}`, { permanent: code !== 0 && status < 500, code: String(code) });
@@ -110,7 +110,7 @@ export function createWhatsapp({ base = API, mediaHost = MEDIA_HOST, port: prefe
     async check({ data }) {
       let number;
       try { number = await call(data, `${data.phone}?fields=display_phone_number,verified_name`); } catch (error) {
-        throw error.permanent || /ya no acepta/.test(error.message) ? failure("Meta no acepta esa clave para ese número. Revisa los dos", { again: true }) : error;
+        throw error.permanent || error.revoked ? failure("Meta no acepta esa clave para ese número. Revisa los dos", { again: true }) : error;
       }
       const port = await freePort(preferred);
       const address = new URL(data.address).origin;

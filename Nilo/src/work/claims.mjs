@@ -1,6 +1,7 @@
 import { mkdir, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { claimError } from "#core/error-class";
 import { assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
@@ -325,7 +326,7 @@ async function admitClaim(root, paths, active, { id, owner, role, activeTest = n
   const conflict = active.find((claim) => claim.work_item_id === id);
   // Sin el claim_id: es la credencial del titular y este mensaje lo lee quien choca con él.
   if (conflict) {
-    throw new Error(`Conflicto con claim activo de ${conflict.work_item_id} por ${conflict.owner} (${conflict.role}); `
+    throw claimError(`Conflicto con claim activo de ${conflict.work_item_id} por ${conflict.owner} (${conflict.role}); `
       + `su titular debe soltarlo antes: nilo release --id ${conflict.work_item_id ?? conflict.planning_context} --claim-id UUID --owner ${conflict.owner}`);
   }
   // Quien va a escribir no puede pisar la reserva viva de otra unit (L1, 9.0.0):

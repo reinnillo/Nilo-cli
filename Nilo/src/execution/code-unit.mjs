@@ -1,3 +1,4 @@
+import { usageError } from "#core/error-class";
 import { UNIT_REF, UPPER_ID, describePattern } from "#core/json";
 import { safeRelativePath, scopedRelativePath } from "#core/paths";
 
@@ -581,7 +582,7 @@ export function reviewCodeUnit(value) {
 
 export function validateCodeUnit(value) {
   const review = reviewCodeUnit(value);
-  if (!review.ok) throw new Error(`CODE-UNIT-INVALID: ${review.errors.join("; ")}`);
+  if (!review.ok) throw usageError(`CODE-UNIT-INVALID: ${review.errors.join("; ")}`);
   return review.unit;
 }
 

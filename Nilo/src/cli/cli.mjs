@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { usageError } from "#core/error-class";
 import { VERSION } from "#core/version";
 import { readJson } from "#core/json";
 import { cliInputPath, containingProject, exists, resolveInstallTarget, resolveProject } from "#core/paths";
@@ -1260,12 +1261,12 @@ export async function runCli(args) {
   }
   if (command === "work:archive") {
     const { archiveDoneWork } = await import("#work/work-plan");
-    if (!options.apply) throw new Error("work:archive requiere --apply"); printJson(await archiveDoneWork(options));
+    if (!options.apply) throw usageError("work:archive requiere --apply"); printJson(await archiveDoneWork(options));
     return;
   }
   if (command === "work:index:rebuild") {
     const { rebuildWorkIndex } = await import("#work/work-plan");
-    if (!options.apply) throw new Error("work:index:rebuild requiere --apply"); printJson(await rebuildWorkIndex(options.project));
+    if (!options.apply) throw usageError("work:index:rebuild requiere --apply"); printJson(await rebuildWorkIndex(options.project));
     return;
   }
 
@@ -1694,7 +1695,7 @@ export async function runCli(args) {
     const { reviewCodeUnit } = await import("#execution/code-unit");
     const { validateExternalContractsForUnit } = await import("#knowledge/external-service-contracts");
     const review = reviewCodeUnit(await readProjectJson(options.project, options.unit, "unit"));
-    if (!review.ok) throw new Error(`CODE-UNIT-INVALID: ${review.errors.join("; ")}`);
+    if (!review.ok) throw usageError(`CODE-UNIT-INVALID: ${review.errors.join("; ")}`);
     await validateExternalContractsForUnit({ project: options.project, unit: review.unit });
     // La advertencia se imprime con la unit, no en vez de ella: una unit que
     // nadie puede satisfacer se ve antes de delegarla, no al chocar el

@@ -2,6 +2,7 @@ import { access, readFile, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { usageError } from "#core/error-class";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { harnessPaths, resolveProject, safeRelativePath, underRoot, confinedPath } from "#core/paths";
 import { runHeavy } from "#core/machine-load";
@@ -105,7 +106,7 @@ export async function operationFromCommand(root, id, command, options = {}) {
   await useProjectDocker(root);
   const environment = sanitizedEnvironment(root, options.environment_allowlist ?? []);
   const cwd = options.cwd ?? ".";
-  if (typeof cwd !== "string" || !cwd.trim() || isAbsolute(cwd) || /\0/.test(cwd)) throw new Error("cwd debe ser relativa y no vacía");
+  if (typeof cwd !== "string" || !cwd.trim() || isAbsolute(cwd) || /\0/.test(cwd)) throw usageError("cwd debe ser relativa y no vacía");
   const projectBinding = await projectNiloBinding(root, parsed.executable, environment);
   const resolvedExecutable = projectBinding?.executable ?? await resolveExecutable(parsed.executable, environment, underRoot(options.execution_root ?? root, cwd));
   const binding = projectBinding ?? await executableBinding(parsed.executable, resolvedExecutable, environment);

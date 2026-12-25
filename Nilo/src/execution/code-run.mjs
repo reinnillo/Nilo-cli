@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { usageError } from "#core/error-class";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath } from "#core/paths";
 import { noteForImprove } from "#core/improve-ledger";
@@ -947,7 +948,7 @@ export async function developerBrief({ project = ".", id } = {}) {
  * qué artefactos se apartaron. Todo archivo no declarado sigue contando.
  */
 function cliInputPaths(paths = []) {
-  if (!Array.isArray(paths)) throw new Error("CODE-RUN-CLI-INPUTS-INVALID: cliInputPaths debe ser una lista");
+  if (!Array.isArray(paths)) throw usageError("CODE-RUN-CLI-INPUTS-INVALID: cliInputPaths debe ser una lista");
   return [...new Set(paths.map((path) => safeRelativePath(path, "cliInputPaths")))].sort();
 }
 
@@ -1121,7 +1122,7 @@ function assertDeveloperResponse(response) {
  */
 function deliveryExtensions(value) {
   if (value === undefined || value === null) return [];
-  if (!Array.isArray(value)) throw new Error("CODE-DELIVERY-EXTENSIONS-INVALID: extensions debe ser una lista de { path, reason }");
+  if (!Array.isArray(value)) throw usageError("CODE-DELIVERY-EXTENSIONS-INVALID: extensions debe ser una lista de { path, reason }");
   return value.map((entry, index) => {
     if (!entry || typeof entry !== "object" || !usefulText(entry.path, 1) || !usefulText(entry.reason, 12)) {
       throw new Error(`CODE-DELIVERY-EXTENSIONS-INVALID: extensions[${index}] requiere path y reason (por qué la unit necesitaba esa ruta)`);
@@ -2132,7 +2133,7 @@ export function assertDiagnosis(diagnosis) {
 function assertScopeAuthorization(authorization) {
   if (authorization === undefined || authorization === null) return null;
   if (typeof authorization !== "object" || Array.isArray(authorization)) {
-    throw new Error("CODE-DEBUG-SCOPE-AUTHORIZATION-INVALID: debe ser un objeto");
+    throw usageError("CODE-DEBUG-SCOPE-AUTHORIZATION-INVALID: debe ser un objeto");
   }
   if (!usefulText(authorization.authorized_by, 1)) throw new Error("CODE-DEBUG-SCOPE-AUTHORIZATION-INVALID: falta authorized_by");
   if (!usefulText(authorization.reason, 12)) throw new Error("CODE-DEBUG-SCOPE-AUTHORIZATION-INVALID: falta reason");

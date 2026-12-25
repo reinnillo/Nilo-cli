@@ -1,6 +1,7 @@
 import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
+import { usageError } from "#core/error-class";
 import { forgetScopedText } from "#core/read-scope";
 
 export function canonicalJson(value) {
@@ -67,7 +68,7 @@ export async function writeTextAtomic(path, text) {
 }
 
 export function assertObject(value, label) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${label} debe ser un objeto`);
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw usageError(`${label} debe ser un objeto`);
   return value;
 }
 
@@ -142,17 +143,17 @@ export const UNIT_KEY = describedPattern(new RegExp(UNIT_REF.source.replace("\\/
 
 export function assertString(value, label, { min = 1, pattern, format = FORMATS.get(pattern) } = {}) {
   const length = typeof value === "string" ? value.trim().length : 0;
-  if (!length) throw new Error(`${label} debe ser texto no vacío${min > 1 ? ` (mínimo ${min} caracteres)` : ""}`);
-  if (length < min) throw new Error(`${label} necesita al menos ${min} caracteres (tiene ${length})`);
+  if (!length) throw usageError(`${label} debe ser texto no vacío${min > 1 ? ` (mínimo ${min} caracteres)` : ""}`);
+  if (length < min) throw usageError(`${label} necesita al menos ${min} caracteres (tiene ${length})`);
   if (pattern && !pattern.test(value)) {
-    throw new Error(`${label} tiene formato inválido: ${value} (esperado: ${format ?? `el patrón ${pattern.source}`})`);
+    throw usageError(`${label} tiene formato inválido: ${value} (esperado: ${format ?? `el patrón ${pattern.source}`})`);
   }
   return value;
 }
 
 export function assertStringArray(value, label) {
   if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string" || !entry.trim())) {
-    throw new Error(`${label} debe ser una lista de textos no vacios`);
+    throw usageError(`${label} debe ser una lista de textos no vacios`);
   }
   return value;
 }

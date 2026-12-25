@@ -44,7 +44,7 @@ export function createNextcloud({ secure = true, loginEveryMs = 2_000, roomsEver
   const refusal = (response, detail) => {
     const { status } = response;
     if (status >= 300 && status < 400) return failure(`esa dirección lleva a otra (${response.headers.get("location") ?? "sin decir cuál"}): usa la definitiva`, { again: true });
-    if (status === 401) return failure("Nextcloud ya no acepta la contraseña de Nilo: alguien la anuló. Vuelve a conectarlo: nilo chat:disconnect y nilo chat:connect", { retryAfterMs: 60_000 });
+    if (status === 401) return failure("Nextcloud ya no acepta la contraseña de Nilo: alguien la anuló. Vuelve a conectarlo: nilo chat:disconnect y nilo chat:connect", { revoked: true, retryAfterMs: 60_000 });
     if (status === 429 || status === 503) return failure(status === 429 ? "Nextcloud pide ir más despacio" : "Nextcloud está en mantenimiento", { retryAfterMs: (Number(response.headers.get("retry-after")) || 30) * 1000 });
     if (status === 404 && detail === "thread") return failure("ese hilo ya no existe", { gone: true, permanent: true });
     return failure(`Nextcloud contestó ${status}${detail ? ` (${detail})` : ""}`, { permanent: status >= 400 && status < 500 && status !== 404 && status !== 403, status });
@@ -193,7 +193,7 @@ export function createNextcloud({ secure = true, loginEveryMs = 2_000, roomsEver
     /** Anula en el servidor la contraseña de Nilo. Si ya no valía, es lo que se quería. */
     async revoke({ data }) {
       if (!data.password) return {};
-      try { await call(data, "DELETE", "/core/apppassword"); } catch (error) { if (!/ya no acepta/.test(error.message)) throw error; }
+      try { await call(data, "DELETE", "/core/apppassword"); } catch (error) { if (!error.revoked) throw error; }
       return { note: "La contraseña de Nilo en Nextcloud ya no vale." };
     },
   });

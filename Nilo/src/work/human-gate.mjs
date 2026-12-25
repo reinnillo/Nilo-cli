@@ -1,3 +1,4 @@
+import { usageError } from "#core/error-class";
 import { isClaimLive } from "#work/claim-liveness";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -78,7 +79,7 @@ export async function readHumanGate(root, initiativeId) {
   return (await exists(path)) ? readJson(path) : emptyGate(initiativeId);
 }
 
-const invalid = (detail) => new Error(`HUMAN-GATE-QUESTION-INVALID: ${detail}`);
+const invalid = (detail) => usageError(`HUMAN-GATE-QUESTION-INVALID: ${detail}`);
 const text = (value) => (typeof value === "string" ? value.trim() : "");
 
 function normalizeOptions(input, kind, label) {

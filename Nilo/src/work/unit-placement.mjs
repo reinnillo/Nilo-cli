@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { usageError } from "#core/error-class";
 import { INITIATIVE_ID, NODE_SEQ_ID, UNIT_REF, canonicalJson, describePattern } from "#core/json";
 import { harnessPaths } from "#core/paths";
 import { scopedText } from "#core/read-scope";
@@ -376,7 +377,7 @@ function assertTreeTraversable(tree) {
 
 function throwTreeErrors(tree, errors) {
   if (!errors.length) return tree;
-  const error = new Error(`WORK-TREE-INVALID: ${errors.length} error(es) en ${tree.id}; no se escribió nada:\n${errors.map((entry) => `  - ${entry}`).join("\n")}`);
+  const error = usageError(`WORK-TREE-INVALID: ${errors.length} error(es) en ${tree.id}; no se escribió nada:\n${errors.map((entry) => `  - ${entry}`).join("\n")}`);
   error.code = "WORK-TREE-INVALID";
   error.errors = errors;
   throw error;

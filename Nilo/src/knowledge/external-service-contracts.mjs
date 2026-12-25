@@ -1,6 +1,7 @@
 import { access, readFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { usageError } from "#core/error-class";
 import { UPPER_ID, assertObject, assertString, canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, resolveProject } from "#core/paths";
 import { scmFor } from "#core/scm";
@@ -8,7 +9,7 @@ import { scmFor } from "#core/scm";
 const ID = UPPER_ID;
 const REVISION = /^[0-9a-f]{40,64}$/i;
 
-function fail(message) { throw new Error(`EXTERNAL-SERVICE-CONTRACT-INVALID: ${message}`); }
+function fail(message) { throw usageError(`EXTERNAL-SERVICE-CONTRACT-INVALID: ${message}`); }
 function strings(value, label, { min = 0 } = {}) {
   if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string" || !entry.trim())) fail(`${label} debe ser una lista de textos no vacíos`);
   const result = [...new Set(value.map((entry) => entry.trim()))].sort();

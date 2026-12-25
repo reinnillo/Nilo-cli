@@ -1,6 +1,7 @@
 import { access, readFile, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { usageError } from "#core/error-class";
 import { createFileSafely, mergeGitignore } from "#core/files";
 import { renderRolePrompt, harnessSchemas, renderTemplate } from "#install/templates";
 import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
@@ -40,7 +41,7 @@ function repoPath(root, path) {
 
 function safeProjectPath(root, configuredPath, label) {
   if (typeof configuredPath !== "string" || !configuredPath.trim()) {
-    throw new Error(`${label} debe ser una ruta relativa no vacia`);
+    throw usageError(`${label} debe ser una ruta relativa no vacia`);
   }
   const absolute = resolve(root, configuredPath);
   const child = relative(root, absolute);

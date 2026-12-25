@@ -1,4 +1,5 @@
 import { access, readFile, realpath } from "node:fs/promises";
+import { usageError } from "#core/error-class";
 import { readJson, sha256, writeJsonAtomic, writeTextAtomic } from "#core/json";
 import { scopedRead } from "#core/read-scope";
 import { constants } from "node:fs";
@@ -90,13 +91,13 @@ export async function resolveInstallTarget(project = ".", scm = undefined) {
 }
 
 export function safeRelativePath(path, label = "ruta") {
-  if (typeof path !== "string" || !path.trim()) throw new Error(`${label} debe ser una ruta relativa no vacia`);
+  if (typeof path !== "string" || !path.trim()) throw usageError(`${label} debe ser una ruta relativa no vacia`);
   const normalized = path.replaceAll("\\", "/");
   if (normalized.includes("\0") || normalized.startsWith("/") || /^[A-Za-z]:\//.test(normalized)) {
     // La ruta absoluta puede estar perfectamente dentro del proyecto: lo que se
     // rechaza es la forma, no la ubicación. Decir "fuera del proyecto" mandaba a
     // buscar un problema que no existe.
-    throw new Error(`${label} debe ser relativa a la raíz del proyecto, no absoluta: ${path}`);
+    throw usageError(`${label} debe ser relativa a la raíz del proyecto, no absoluta: ${path}`);
   }
   const resolved = resolve("/project", normalized);
   const child = relative("/project", resolved);
@@ -105,10 +106,10 @@ export function safeRelativePath(path, label = "ruta") {
 }
 
 export function scopedRelativePath(path, label = "ruta") {
-  if (typeof path !== "string" || !path.trim()) throw new Error(`${label} debe ser una ruta relativa no vacia`);
+  if (typeof path !== "string" || !path.trim()) throw usageError(`${label} debe ser una ruta relativa no vacia`);
   const normalized = path.replaceAll("\\", "/");
   if (normalized.includes("\0") || normalized.startsWith("/") || /^[A-Za-z]:\//.test(normalized)) {
-    throw new Error(`${label} debe ser relativa al proyecto o a su ecosistema, no absoluta: ${path}`);
+    throw usageError(`${label} debe ser relativa al proyecto o a su ecosistema, no absoluta: ${path}`);
   }
   return normalized;
 }
@@ -143,7 +144,7 @@ export async function confinedPath(root, path) {
  * (write-set, forbidden…) no son ficheros de entrada y siguen relativas a la raíz.
  */
 export async function cliInputPath(root, path, label = "ruta", { base = process.cwd() } = {}) {
-  if (typeof path !== "string" || !path.trim() || path.includes("\0")) throw new Error(`${label} debe ser una ruta no vacía`);
+  if (typeof path !== "string" || !path.trim() || path.includes("\0")) throw usageError(`${label} debe ser una ruta no vacía`);
   const canonicalRoot = await realpath(root);
   const lexical = resolve(base, path);
   const outside = (child) => child === ".." || child.startsWith(`..${sep}`) || isAbsolute(child);

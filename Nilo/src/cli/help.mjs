@@ -1,3 +1,4 @@
+import { usageError } from "#core/error-class";
 import { VERSION } from "#core/version";
 import { acceptedFlags, usageEntries, help } from "#cli/usage";
 
@@ -131,19 +132,19 @@ function closest(word, known) {
 export function unknownCommand(command) {
   const commands = [...new Set(usageEntries().map((entry) => entry.name))];
   const near = closest(command, commands);
-  if (near) return new Error(`Comando desconocido: ${command}; quizá es \`nilo ${near}\``);
+  if (near) return usageError(`Comando desconocido: ${command}; quizá es \`nilo ${near}\``);
   let family = command;
   while (family.includes(":")) {
     family = family.slice(0, family.lastIndexOf(":"));
     const siblings = commands.filter((name) => name.startsWith(`${family}:`));
-    if (siblings.length) return new Error(`Comando desconocido: ${command}; los de ${family} son ${siblings.join(", ")}: \`nilo help ${family}\``);
+    if (siblings.length) return usageError(`Comando desconocido: ${command}; los de ${family} son ${siblings.join(", ")}: \`nilo help ${family}\``);
   }
-  return new Error(`Comando desconocido: ${command}; los que hay los da \`nilo help\``);
+  return usageError(`Comando desconocido: ${command}; los que hay los da \`nilo help\``);
 }
 
 /** El de un argumento que el comando no conoce: la flag suya que más se le parece, o dónde ver las que admite. */
 export function unknownArgument(command, arg) {
   if (!usageEntries().some((entry) => entry.name === command)) return unknownCommand(command);
   const near = arg.startsWith("--") ? closest(arg, acceptedFlags(command)) : null;
-  return new Error(`Argumento desconocido: ${arg}; ${near ? `quizá es ${near}` : `los de ${command} los da \`nilo help ${command}\``}`);
+  return usageError(`Argumento desconocido: ${arg}; ${near ? `quizá es ${near}` : `los de ${command} los da \`nilo help ${command}\``}`);
 }

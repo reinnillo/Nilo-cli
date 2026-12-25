@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { usageError } from "#core/error-class";
 import { INITIATIVE_SLUG, NOTE_ID, describePattern, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
@@ -42,7 +43,7 @@ export async function prepareStream(project, declaration, { summary = null, sess
     throw new Error("STREAM-REQUIRED: placement.stream necesita un slug o { id, title }");
   }
   if (Object.keys(value).some((key) => !DECLARATION_KEYS.includes(key))) throw new Error(`STREAM-INVALID: placement.stream sólo admite ${DECLARATION_KEYS.join(", ")}`);
-  if (value.summary !== undefined && (typeof value.summary !== "string" || !value.summary.trim())) throw new Error("STREAM-INVALID: summary debe ser texto no vacío");
+  if (value.summary !== undefined && (typeof value.summary !== "string" || !value.summary.trim())) throw usageError("STREAM-INVALID: summary debe ser texto no vacío");
   const registry = givenRegistry ?? await readStreams(project);
   const existing = registry.streams.find((stream) => stream.id === value.id);
   if (existing) {

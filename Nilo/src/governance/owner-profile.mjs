@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { usageError } from "#core/error-class";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, ownerHome, resolveProject } from "#core/paths";
 import { scopedText } from "#core/read-scope";
@@ -64,7 +65,7 @@ export function validateGitAccounts(value) {
   for (const [alias, account] of Object.entries(value)) {
     const at = `accounts.${alias}`;
     if (!ACCOUNT_ALIAS.test(alias)) throw new Error(`OWNER-GIT-ACCOUNT-INVALID: el alias ${alias} debe ser 2-32 caracteres en minúsculas`);
-    if (!account || typeof account !== "object" || Array.isArray(account)) throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at} debe ser un objeto`);
+    if (!account || typeof account !== "object" || Array.isArray(account)) throw usageError(`OWNER-GIT-ACCOUNT-INVALID: ${at} debe ser un objeto`);
     for (const key of Object.keys(account)) if (!ACCOUNT_FIELDS.has(key)) throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at}.${key} no existe`);
     if (typeof account.login !== "string" || !GITHUB_LOGIN.test(account.login)) throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at}.login debe ser un login de GitHub`);
     if (typeof account.name !== "string" || !account.name.trim()) throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at}.name es el autor de los commits`);
@@ -83,7 +84,7 @@ export function validateGitRules(value, frontmatter = {}) {
   if (!Array.isArray(value)) throw new Error("OWNER-GIT-RULE-INVALID: rules es una lista ordenada; gana la primera que coincide");
   value.forEach((rule, index) => {
     const at = `rules[${index}]`;
-    if (!rule || typeof rule !== "object" || Array.isArray(rule)) throw new Error(`OWNER-GIT-RULE-INVALID: ${at} debe ser un objeto`);
+    if (!rule || typeof rule !== "object" || Array.isArray(rule)) throw usageError(`OWNER-GIT-RULE-INVALID: ${at} debe ser un objeto`);
     for (const key of Object.keys(rule)) if (!["account", "remote", "path", "default"].includes(key)) throw new Error(`OWNER-GIT-RULE-INVALID: ${at}.${key} no existe`);
     if (!Object.hasOwn(frontmatter.accounts ?? {}, rule.account)) throw new Error(`OWNER-GIT-RULE-INVALID: ${at}.account ${JSON.stringify(rule.account)} no está en accounts`);
     const selectors = ["remote", "path", "default"].filter((key) => rule[key] !== undefined);
@@ -308,7 +309,7 @@ export function validateProfileFrontmatter(scope, frontmatter) {
     if (frontmatter.name != null && !isOwnerName(frontmatter.name)) throw new Error("OWNER-PROFILE-FIELD-INVALID: name debe ser un nombre sin datos de contacto");
     for (const key of ["name", "email", "phone", "organization", "role", "location", "timezone"]) {
       const value = frontmatter[key];
-      if (value != null && (typeof value !== "string" || !value.trim() || /[\r\n]/.test(value))) throw new Error(`OWNER-PROFILE-FIELD-INVALID: ${key} debe ser texto no vacío`);
+      if (value != null && (typeof value !== "string" || !value.trim() || /[\r\n]/.test(value))) throw usageError(`OWNER-PROFILE-FIELD-INVALID: ${key} debe ser texto no vacío`);
     }
     if (frontmatter.email != null && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(frontmatter.email)) throw new Error("OWNER-PROFILE-EMAIL-INVALID: correo inválido");
     if (frontmatter.phone != null && !/^\+?[0-9 ()-]{7,25}$/.test(frontmatter.phone)) throw new Error("OWNER-PROFILE-PHONE-INVALID: teléfono inválido");
@@ -316,7 +317,7 @@ export function validateProfileFrontmatter(scope, frontmatter) {
       try { new Intl.DateTimeFormat("en", { timeZone: frontmatter.timezone }); } catch { throw new Error("OWNER-PROFILE-TIMEZONE-INVALID: zona horaria IANA inválida"); }
     }
     if (frontmatter.links != null) {
-      if (typeof frontmatter.links !== "object" || Array.isArray(frontmatter.links)) throw new Error("OWNER-PROFILE-LINKS-INVALID: links debe ser un objeto");
+      if (typeof frontmatter.links !== "object" || Array.isArray(frontmatter.links)) throw usageError("OWNER-PROFILE-LINKS-INVALID: links debe ser un objeto");
       for (const [network, value] of Object.entries(frontmatter.links)) {
         if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(network) || typeof value !== "string" || !value.trim() || /\s/.test(value) || (!/^https:\/\/[^\s]+$/.test(value) && !/^@?[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(value))) throw new Error(`OWNER-PROFILE-LINKS-INVALID: ${network}`);
       }
