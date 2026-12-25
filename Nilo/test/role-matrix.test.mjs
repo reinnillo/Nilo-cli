@@ -212,7 +212,7 @@ test("doctor informa del tamaño de la memoria y distingue la entrega no observa
   await writeFile(memoryPaths(data.root).index, "# Desactualizado\n");
   check = (await doctor(data.root)).checks.find((item) => item.id === "memory-delivery");
   assert.equal(check.status, "INFO");
-  assert.match(check.detail, /la memoria tiene 1 entradas en 1 temas; la vista mide \d+ de 200 líneas/);
+  assert.match(check.detail, /la memoria tiene 1 entradas en 1 temas; la vista que recibe cada sesión lleva la memoria entera/);
   assert.equal(check.combinations.length, 4);
 });
 

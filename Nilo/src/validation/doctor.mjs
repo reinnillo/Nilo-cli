@@ -125,8 +125,7 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
     let memoryIssue; let size = "";
     try {
       const view = indexBudget(await memoryEntries(root, { readOnly: true }));
-      size = `la memoria tiene ${view.entries} entradas en ${view.topics} temas; la vista mide ${view.lines} de ${view.max_lines} líneas y `
-        + `${view.bytes} de ${view.max_bytes} bytes, con ${view.core.delivered} de ${view.core.total} entradas del núcleo`;
+      size = `la memoria tiene ${view.entries} entradas en ${view.topics} temas; ${view.means}`;
     } catch (error) { memoryIssue = error; }
     let evidence;
     let evidenceIssue;

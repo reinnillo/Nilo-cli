@@ -245,6 +245,7 @@ const FORMS = Object.freeze({
   "memory:list": (value) => [some(value.entries) ? { title: plural(value.entries.length, "entrada") + " en la memoria" } : { status: "info", text: "La memoria del proyecto está vacía" },
     { table: { columns: ["nombre", "tema", "qué dice"], rows: (value.entries ?? []).map((entry) => [entry.name, entry.topic, entry.description]) } },
     ...(value.entries ?? []).filter((entry) => entry.stale || entry.changed).map((entry) => ({ status: "warn", text: `${entry.name}: ${entry.stale ? "obsoleta" : `cambió lo que cita (${entry.changed.map((source) => source.path ?? source).join(", ")})`}` })),
+    value.budget?.state === "core-omitted" ? { status: "warn", text: value.budget.means } : null,
     some(value.duplicates) ? { status: "warn", text: `Entradas que se repiten: ${value.duplicates.map((group) => (Array.isArray(group) ? group.join(" y ") : sentence(group))).join("; ")}` } : null],
   validate: (value) => [{ status: value.ok ? "ok" : "fail", text: value.ok ? `El proyecto es válido${value.counts?.work_items ? `: ${plural(value.counts.work_items, "unit")}` : ""}` : `El proyecto tiene ${plural(value.errors?.length ?? 0, "error", "errores")}` }],
   // Sus fallos y avisos están en los propios checks.

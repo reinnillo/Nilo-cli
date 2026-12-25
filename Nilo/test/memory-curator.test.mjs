@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { MEMORY_INDEX_BUDGET, markStaleMemory, memoryCuration, memoryStatus, parseMemoryEntry, readMemory, removeMemory, renderMemoryEntry, writeMemory } from "#knowledge/memory";
+import { MEMORY_INDEX_BUDGET, indexBudget, markStaleMemory, memoryCuration, memoryStatus, parseMemoryEntry, readMemory, removeMemory, renderMemoryEntry, writeMemory } from "#knowledge/memory";
 import { memoryMaintenanceStatus } from "#knowledge/memory-maintenance";
 import { scanChangedSources } from "#knowledge/entry-files";
 import { getWorkItem } from "#work/work-items";
@@ -141,7 +141,21 @@ test("memory:add rechaza secretos, fuentes sensibles o ajenas y descripciones re
   assert.equal(status.budget.within, true);
   assert.ok(status.budget.lines <= MEMORY_INDEX_BUDGET.lines && status.budget.bytes <= MEMORY_INDEX_BUDGET.bytes);
   assert.ok(status.budget.omitted.entries > 0, "lo que no cabe se cuenta, no se pierde");
+  // LM1 (1.8.0): llena es lo normal, y el dato lo dice en vez de parecer una cuota al límite.
+  assert.deepEqual([status.budget.state, /es lo normal.*No hay que hacer nada/.test(status.budget.means)], ["full", true]);
   assert.match(await readFile(join(memoryDir(root), "MEMORY.md"), "utf8"), /Fuera de esta vista: \d+ entradas más/);
+});
+
+test("LM1: la medida de la vista dice si cabe entera, si está llena o si el núcleo no cabe, y sólo lo último pide algo", () => {
+  const entries = (count, core) => Array.from({ length: count }, (_, index) => ({ name: `e-${index}`, file: `e-${index}.md`, topic: "tema", type: core ? "feedback" : "project",
+    description: `Entrada ${index} ${"x".repeat(120)}`, sources: [], core }));
+  for (const [list, state, means] of [[entries(3, false), "whole", /lleva la memoria entera/], [entries(300, false), "full", /es lo normal/], [entries(300, true), "core-omitted", /\d+ de las 300 entradas del núcleo.*junta o reescribe/]]) {
+    const budget = indexBudget(list);
+    assert.equal(budget.state, state);
+    assert.match(budget.means, means);
+    assert.equal(budget.within, true, "por esto no bastaba: es verdad en los tres");
+    assert.equal(/junta o reescribe/.test(budget.means), state === "core-omitted");
+  }
 });
 
 test("memory:list dice qué fuentes cambiaron, las entradas duplicadas y el presupuesto; el CLI escribe y lista", async (t) => {

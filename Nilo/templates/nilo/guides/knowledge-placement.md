@@ -55,7 +55,8 @@
   Si dos entradas tienen la misma descripción, contrasta su contenido y sus fuentes antes de considerarlas equivalentes.
   La memoria no tiene tope. `MEMORY.md` es su vista, y cabe siempre en 200 líneas y 25.000 bytes: el núcleo (lo
   fijado con `memory:add --core`, las preferencias `feedback` y lo del propietario `user`), el mapa de temas y, si
-  sobra sitio, las demás entradas; lo que no cabe se cuenta al final y se busca. La sesión abre con el núcleo y sólo
+  sobra sitio, las demás entradas; lo que no cabe se cuenta al final y se busca. Que esté llena es lo normal: di lo que
+  dice `means` en el informe, no el porcentaje. La sesión abre con el núcleo y sólo
   el nombre de lo demás, y el encargo de cada rol lleva las entradas que citan lo que va a escribir y nombra las
   demás; la vista entera en cada encargo es `nilo profile:set --launch-memory full`.
   Fija con `--core` sólo lo que toda sesión debe saber sin buscarlo. Si `next` propone consolidar el núcleo, junta

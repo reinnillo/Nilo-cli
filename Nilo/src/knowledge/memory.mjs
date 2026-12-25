@@ -349,7 +349,19 @@ export async function compactMemorySnapshot(root, { cited = null } = {}) {
 /** La vista de la memoria para el contexto de un agente. */
 export async function memoryContext(root) { return (await memorySnapshot(root)).context; }
 
-/** Cuánto ocupa la vista frente al presupuesto común y qué deja fuera. Cabe siempre: la memoria no tiene tope. */
+/**
+ * Cuánto ocupa la vista y qué deja fuera, con su conclusión (LM1, 1.8.0): `state` y la
+ * frase que la dice. La vista se llena a propósito, así que estar al 98 % es lo normal
+ * en una memoria grande, y las medidas solas parecían una cuota a punto de agotarse.
+ * Lo único que pide hacer algo es que no quepa el núcleo.
+ */
+const VIEW_STATES = Object.freeze({
+  whole: () => "la vista que recibe cada sesión lleva la memoria entera",
+  full: () => "la vista que recibe cada sesión está llena, y es lo normal: lo demás se busca. No hay que hacer nada",
+  "core-omitted": (view) => `${view.omitted.core} de las ${view.core.total} entradas del núcleo, lo que toda sesión debe saber, no caben en la vista: junta o reescribe las que se repiten`,
+});
+const viewState = (view) => (view.omitted.core ? "core-omitted" : view.omitted.topics || view.omitted.entries ? "full" : "whole");
+
 export function indexBudget(entries) { return viewBudget(memoryView(entries)); }
 
 function viewBudget(view) {
@@ -357,7 +369,8 @@ function viewBudget(view) {
   const bytes = Buffer.byteLength(view.text, "utf8");
   return { lines, bytes, max_lines: MEMORY_INDEX_BUDGET.lines, max_bytes: MEMORY_INDEX_BUDGET.bytes,
     within: lines <= MEMORY_INDEX_BUDGET.lines && bytes <= MEMORY_INDEX_BUDGET.bytes,
-    entries: view.entries, topics: view.topics, core: view.core, omitted: view.omitted };
+    entries: view.entries, topics: view.topics, core: view.core, omitted: view.omitted,
+    state: viewState(view), means: VIEW_STATES[viewState(view)](view) };
 }
 
 /** Reescribe `MEMORY.md` desde los ficheros: la vista es derivada, nunca una segunda fuente. */
