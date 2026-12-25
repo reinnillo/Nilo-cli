@@ -16,7 +16,7 @@ export const BOOLEAN_FLAGS = Object.freeze({
   "--renew-claim": "renewClaim",
   "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen", "--stop": "stop", "--foreground": "foreground",
-  "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--compact-memory": "compactMemory", "--pin": "pin", "--probe": "probe", "--clear": "clear", "--local": "local", "--decline": "decline", "--later": "later", "--authorize": "authorize",
+  "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--compact-memory": "compactMemory", "--pin": "pin", "--probe": "probe", "--clear": "clear", "--local": "local", "--decline": "decline", "--already": "already", "--later": "later", "--authorize": "authorize",
   "--change": "change", "--check": "check", "--save": "save", "--resolved": "resolved", "--discarded": "discarded", "--all": "all", "--folder": "folder", "--allow": "allow", "--secrets": "secrets", "--no-secrets": "noSecrets", "--deny": "deny", "--brief": "brief",
 });
 
@@ -211,6 +211,7 @@ export function parseArgs(args) {
     else if (arg === "--except") options.except = args[++index];
     else if (arg === "--initiative-purpose") options.initiativePurpose = args[++index];
     else if (arg === "--initiative-release") options.initiativeRelease = args[++index];
+    else if (arg === "--initiative-signals") options.initiativeSignals = String(args[++index] ?? "").split(",").map((signal) => signal.trim()).filter(Boolean);
     else if (arg === "--phase") options.phase = args[++index];
     else if (arg === "--phase-title") options.phaseTitle = args[++index];
     else if (arg === "--phase-kind") options.phaseKind = args[++index];

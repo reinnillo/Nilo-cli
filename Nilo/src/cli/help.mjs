@@ -54,7 +54,7 @@ export const COMMAND_GROUPS = Object.freeze({
     harness:feedback:comment processes:list processes:clean filesystem:doctor agents:doctor roles:doctor quality:doctor`)]),
   trabajo: names(`scm:commit context generate deploy deploy:config ui:paths work:add work:quick work:list work:show work:review work:definition-report work:update work:block:scope work:interface work:split work:remove work:plan
     work:plan:write work:reconcile work:verify work:archive work:index:rebuild work:search plan:audit plan:lint claim release claims human-gate:add decision:record history history:record
-    quality:validation:list quality:validation:add quality:validation:remove failures:list failures:check failures:dismiss structure:check architecture:show architecture:propose architecture:apply
+    quality:validation:list quality:validation:add quality:validation:remove failures:list failures:check failures:dismiss structure:check architecture:show architecture:propose architecture:apply suggest:list suggest:propose suggest:apply
     explore explore:offer explore:classify explore:apply explore:verify explore:report explore:probe explore:finding explore:findings inspect inspect:explore inspect:triage inspect:decide
     finding:add finding:list finding:verify finding:resolve finding:accept-limitation code:unit:validate external:contract:record external:contract:show`),
   agentes: names(`guide brief memory:add memory:list memory:search memory:show memory:sync memory:recover memory:remove memory:review memory:review:check memory:review:finish memory:review:restore memory:review:cancel

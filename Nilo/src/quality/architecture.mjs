@@ -239,9 +239,9 @@ const contractFile = (root, key) => join(root, ARCHITECTURE_DIRECTORY, `${key ==
 const historyDirectory = (root) => join(root, ARCHITECTURE_DIRECTORY, "history");
 
 /** Las apps del ecosistema: los directorios más altos con un manifiesto (`#core/project-stack`), en orden. */
-export function ecosystemApps(root) {
+export function ecosystemApps(root, tree) {
   const seen = new Map();
-  for (const { ecosystem, directory, files } of ecosystemDirectories(root)) if (!seen.has(directory)) seen.set(directory, { directory, ecosystem, files });
+  for (const { ecosystem, directory, files } of ecosystemDirectories(root, tree)) if (!seen.has(directory)) seen.set(directory, { directory, ecosystem, files });
   return [...seen.values()].sort((left, right) => left.directory.localeCompare(right.directory));
 }
 

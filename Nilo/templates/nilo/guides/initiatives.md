@@ -42,7 +42,10 @@ Léela al convertir en trabajo una investigación, un pedido grande o las mejora
   propietario. Si necesitas una «y» para unir dos problemas, son dos initiatives.
 - `release` (`--initiative-release`, o `initiative_release`): qué ve el propietario en producción cuando termina,
   sin las demás.
-- Nilo las exige al abrir la initiative (`nilo work:add`, `nilo work:plan:write`) y las muestra en
+- `signals` (`--initiative-signals`, o `initiative_signals`), si se cumple alguna y aún no se ve en el código:
+  `guarda-datos`, `tiene-usuarios`, `se-publica`, `varios-servicios`. Con ellas Nilo sugiere al propietario lo que ese
+  proyecto va a necesitar (guía `suggestions`). Declara lo que se va a construir, no lo que podría llegar a ser.
+- Nilo exige las dos primeras al abrir la initiative (`nilo work:add`, `nilo work:plan:write`) y las muestra en
   `nilo work:review` y en `nilo view`, para que el propietario vea de un vistazo si una mezcla cosas.
 
 ## Dependencias entre initiatives

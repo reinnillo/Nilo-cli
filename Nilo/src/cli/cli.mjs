@@ -1339,6 +1339,14 @@ export async function runCli(args) {
     return;
   }
 
+  if (command === "suggest:list" || command === "suggest:propose" || command === "suggest:apply") {
+    const { applySuggestion, listSuggestions, proposeSuggestion } = await import("#work/suggestions");
+    const { project, sessionId, id, initiativeId: initiative, already, decline } = options;
+    printJson(command === "suggest:list" ? await listSuggestions({ project }) : command === "suggest:propose" ? await proposeSuggestion({ project, sessionId, id })
+      : await applySuggestion({ project, sessionId, id, initiative, already, decline }));
+    return;
+  }
+
   if (command === "quality:validation:add") {
     const { addQualityValidation } = await import("#quality/quality-validations");
     printJson(await addQualityValidation({ project: options.project, id: options.id, category: options.category, scope: options.scope,

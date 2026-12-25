@@ -12,8 +12,7 @@ import { projectTree } from "#core/project-boundary";
 const MANIFESTS = Object.freeze({ npm: "package.json", go: "go.mod", cargo: "Cargo.toml", python: "pyproject.toml" });
 
 /** Cada ecosistema detectado con su directorio y los archivos que caen dentro. */
-export function ecosystemDirectories(root) {
-  const files = projectTree(root).files;
+export function ecosystemDirectories(root, { files } = projectTree(root)) {
   const found = [];
   for (const [ecosystem, manifest] of Object.entries(MANIFESTS)) {
     const directories = files.filter((path) => basename(path) === manifest).map((path) => path.slice(0, -manifest.length).replace(/\/$/, "") || ".")

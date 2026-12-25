@@ -456,7 +456,7 @@ export function validateWorkItem(value) {
 }
 
 export async function addWorkItem({ project = ".", id, goal, risk, readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
-  initiativePurpose, initiativeRelease, stream, streamTitle, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, visual, deliverable = null, executionProfile, needsExternal = null, structureDecision = null, notes = [],
+  initiativePurpose, initiativeRelease, initiativeSignals, stream, streamTitle, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, visual, deliverable = null, executionProfile, needsExternal = null, structureDecision = null, notes = [],
   phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false,
   agentId, claimId, delegationId, planningContext, sessionId }) {
   const root = await resolveProject(project);
@@ -467,7 +467,7 @@ export async function addWorkItem({ project = ".", id, goal, risk, readSet = [],
   const authority = await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, sessionId, touches: [initiativeId],
     adds: initiativeId });
   const declaration = streamTitle === undefined ? stream : { id: stream, title: streamTitle };
-  const created = await createWorkItem(root, { id, goal, risk, readSet, writeSet, acceptance, tests, initiativeId, initiativePurpose, initiativeRelease, stream: declaration, requireStream: true, securityMode, securityPhase,
+  const created = await createWorkItem(root, { id, goal, risk, readSet, writeSet, acceptance, tests, initiativeId, initiativePurpose, initiativeRelease, initiativeSignals, stream: declaration, requireStream: true, securityMode, securityPhase,
     securitySurfaces, rollback, safeTest, assignedRole, dependsOn, kind, codeUnit, visual, deliverable, executionProfile, needsExternal, structureDecision, notes, phase, phaseTitle,
     phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun,
     createdBy: creatorOf(planningActor(authority)) });
@@ -482,7 +482,7 @@ export async function addWorkItem({ project = ".", id, goal, risk, readSet = [],
  * orchestrator.
  */
 async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
-  initiativePurpose, initiativeRelease, stream, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, visual, deliverable = null, executionProfile, needsExternal = null, structureDecision = null, notes = [],
+  initiativePurpose, initiativeRelease, initiativeSignals, stream, securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, visual, deliverable = null, executionProfile, needsExternal = null, structureDecision = null, notes = [],
   phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false, createdBy, requireStream = false }) {
   const paths = harnessPaths(root);
   // 7.0.0: la referencia de la unit la asigna Nilo (`<initiative>/U-000`). Un id
@@ -491,7 +491,7 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
   if (codeUnit && typeof codeUnit === "object" && codeUnit.id !== undefined) {
     throw new Error("WORK-ADD-ID-ASSIGNED: code_unit.id es la referencia de la unit y la asigna Nilo; quítalo del code_unit");
   }
-  const placement = normalizePlacement({ initiativePurpose, initiativeRelease, phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope });
+  const placement = normalizePlacement({ initiativePurpose, initiativeRelease, initiativeSignals, phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope });
   // 5.0.0: la ubicacion dejo de ser una advertencia. 4.2.0 la admitia omitida
   // durante una ventana de migracion y sus notas anunciaron que la siguiente
   // major la rechazaria; esta es. Una unit que nace sin fase y bloque
@@ -715,7 +715,7 @@ const FLAT_DECLARATIONS = Object.entries(NODE_DECLARATIONS).flatMap(([level, fie
   .map((field) => [`${level}_${field}`, level, field]));
 /** La sesión salió del árbol (9.0.0): sus claves se leen sólo para rechazarlas con la forma nueva. */
 const RETIRED_PLACEMENT_KEYS = Object.freeze(["session", "session_title", "session_goal"]);
-const PLACEMENT_KEYS = ["initiative", "stream", "phase", "phase_title", "block", "block_title", ...FLAT_DECLARATIONS.map(([key]) => key), ...RETIRED_PLACEMENT_KEYS];
+const PLACEMENT_KEYS = ["initiative", "initiative_signals", "stream", "phase", "phase_title", "block", "block_title", ...FLAT_DECLARATIONS.map(([key]) => key), ...RETIRED_PLACEMENT_KEYS];
 const SPEC_KEYS = new Set(["id", "goal", "kind", "visual", "risk", "deliverable", "placement", ...PLACEMENT_KEYS, "execution_profile", "code_unit", "depends_on",
   "read_set", "write_set", "acceptance", "tests", "assigned_role", "security", "needs_external", "structure_decision", "notes"]);
 const DECLARATION_EXAMPLES = Object.freeze({ kind: '"desarrollo"', deliverable: '"El helper de rutas normalizado y probado"',
@@ -792,7 +792,7 @@ export function reviewPlacementNodes(where, fail) {
 
 /** La ubicación de `where` con la forma de `normalizePlacement`, y su initiative. */
 export const placementOptions = (where) => ({ initiativeId: where.initiative, initiativePurpose: where.initiative_purpose,
-  initiativeRelease: where.initiative_release, stream: where.stream, phase: where.phase, phaseTitle: where.phase_title,
+  initiativeRelease: where.initiative_release, initiativeSignals: where.initiative_signals, stream: where.stream, phase: where.phase, phaseTitle: where.phase_title,
   phaseKind: where.phase_kind, phaseDeliverable: where.phase_deliverable, phaseExitCriteria: where.phase_exit_criteria,
   block: where.block, blockTitle: where.block_title, blockScope: where.block_scope });
 

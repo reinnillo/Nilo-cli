@@ -51,18 +51,20 @@ async function lecturas(root, args) {
 const decision = (payload) => ({ next: payload.next?.do, in_flight: payload.in_flight?.length, blocks: payload.blocks?.length,
   out_of_band: payload.work_store?.out_of_band?.length ?? 0 });
 
+/** La misma sesión en los dos proyectos que se comparan, y puede delegar: el paso de la unit libre es delegarla (VF3, 1.7.0). */
+async function mismaSesion(root) {
+  const sessions = join(harnessPaths(root).runtime, "agents", "sessions");
+  await mkdir(sessions, { recursive: true });
+  await writeFile(join(sessions, `${SESION_HISTORICA}.json`), JSON.stringify({ session_id: SESION_HISTORICA, default_role: "orchestrator", provider: "claude",
+    started_at: new Date().toISOString(), purpose: "work", subagent_capability: { state: "reported_available", runtime: "claude-code" } }));
+}
+
 test("N1: las lecturas de next no crecen con la historia asentada del proyecto", async (t) => {
   const vivo = await proyectoGrande(t, { units: UNITS });
   const historico = await proyectoGrande(t, { units: UNITS, history: HISTORY });
   // El archivado marca lo asentado: corre al cerrar cada unit y en `upgrade`.
   await archiveDoneWork({ project: historico });
-  // La misma sesión en los dos, y puede delegar: el paso de la unit libre es delegarla (VF3, 1.7.0).
-  for (const root of [vivo, historico]) {
-    const sessions = join(harnessPaths(root).runtime, "agents", "sessions");
-    await mkdir(sessions, { recursive: true });
-    await writeFile(join(sessions, `${SESION_HISTORICA}.json`), JSON.stringify({ session_id: SESION_HISTORICA, default_role: "orchestrator", provider: "claude",
-      started_at: new Date().toISOString(), purpose: "work", subagent_capability: { state: "reported_available", runtime: "claude-code" } }));
-  }
+  for (const root of [vivo, historico]) await mismaSesion(root);
   const args = ["next", "--compact", "--session-id", SESION_HISTORICA];
   const base = await lecturas(vivo, args);
   const conHistoria = await lecturas(historico, args);
@@ -80,6 +82,7 @@ test("N1: con un frente en pausa, next tampoco lee la historia del frente (FRE2)
   // El frente de lo vivo, con su historia archivada, queda en pausa en los dos. La propuesta de explorar ya está contestada:
   // se anota una sola vez, donde hay trabajo terminado, y esa escritura no es de cada decisión (EI1, 1.8.0).
   for (const root of [vivo, historico]) {
+    await mismaSesion(root);
     await answerExplorationOffer({ project: root, answer: "later", env: {} });
     const [stream] = (await readStreams(root)).streams;
     await pauseStreams({ project: root, streams: stream.id, env: {} });

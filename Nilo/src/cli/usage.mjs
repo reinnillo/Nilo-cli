@@ -501,7 +501,7 @@ Uso:
     FILE cae dentro de la instalación. Devuelve todos los errores juntos (WORK-ADD-INVALID), cada uno con su campo y
     un ejemplo; --dry-run valida sin escribir. Qué va en cada campo y cómo partir el trabajo: nilo guide planning.
   nilo work:add --goal TEXT --kind general|code --session-id ID --initiative SLUG [--stream ID --stream-title TEXT]
-    [--initiative-purpose TEXT --initiative-release TEXT]
+    [--initiative-purpose TEXT --initiative-release TEXT] [--initiative-signals SIGNALS]
     [--phase P-000|--phase-title TEXT --phase-kind KIND --phase-deliverable TEXT --phase-exit-criteria TEXT]
     [--block B-000|--block-title TEXT --block-scope PATH...] [--risk LEVEL] [--read PATH] [--write PATH]
     La misma unit con flags. La ubicación es obligatoria (UNIT-PLACEMENT-REQUIRED): la initiative y, por nivel, un
@@ -690,6 +690,15 @@ Uso:
     La sesion convierte en contrato (.Nilo/architecture/) cada respuesta del propietario a una pregunta de
     arquitectura del Human-Gate. Sin respuesta, o en una sesion desatendida, se niega (ARCHITECTURE-OWNER-REQUIRED):
     ningun agente escribe el contrato, y el gate de escritura deniega .Nilo/architecture/.
+  nilo suggest:list [--project PATH]
+    Lo que un proyecto asi suele necesitar (copias de seguridad, un entorno de pruebas): si conviene aqui, por que se
+    sabe (el fichero que lo muestra, o la initiative que lo declaro en signals) y que dijo el propietario.
+  nilo suggest:propose --session-id ID [--id PIEZA] [--project PATH]
+    Escribe en el Human-Gate la pregunta de la siguiente pieza que conviene, una a la vez y una sola vez, con «Seguir
+    como hoy» siempre. Con --id, la de esa pieza aunque ya la contestara. No retiene nada. next la propone (suggestion).
+  nilo suggest:apply --session-id ID --id PIEZA --initiative ID|--already|--decline [--project PATH]
+    Lo que se hizo con ella: que initiative la construye (tambien si la pidio desde el principio, y asi no se sugiere),
+    que el proyecto ya la tiene, o que con sus palabras dijo que no. Aceptarla no instala nada: hay que planificarla.
   nilo tool:gate --host claude|codex [--project PATH]
     Uso interno del PreToolUse de Codex (y de cualquier host): lee la entrada de la herramienta por stdin y decide con una
     sola politica, la de todos los proveedores: las rutas que escribe (Edit, Write, apply_patch) por el gate de reservas

@@ -43,7 +43,8 @@ Cada unit con `nilo work:add --from UNIT.json`; reescribir el árbol es `nilo wo
 
 `UNIT.json`: `goal`, `kind`, `deliverable`, `assigned_role`, `placement { initiative, phase, block }` y, en código,
 `code_unit` y `execution_profile`. Cada nivel es el número de un nodo existente (`"P-000"`) o uno nuevo: initiative
-con `initiative_purpose` e `initiative_release`; fase `{ title, kind, deliverable, exit_criteria }`; bloque
+con `initiative_purpose`, `initiative_release` y, si guarda datos, tiene usuarios o se publica, `initiative_signals` (guía
+`initiatives`); fase `{ title, kind, deliverable, exit_criteria }`; bloque
 `{ title, scope[] }`. Una initiative nueva lleva un slug que dice qué es (`creacion-componente-boton`). El fichero cae
 dentro de la instalación; la ruta de un `code_unit` que nombre es relativa a la raíz. `created_by` guarda tu sesión, que
 es la autoridad: `--agent-id`, `--claim-id`, `--delegation-id` y `--planning-context` ya no planifican, y no hay nivel de

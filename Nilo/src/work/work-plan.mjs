@@ -510,7 +510,7 @@ function mergeArchivedTree(existing, incoming) {
   output.sequences = mergedSequences(existing, incoming);
   // Lo que la initiative declara (19.0.0) es lo último que publicó: una reabierta pudo declararlo de nuevo.
   // Y sus interfaces (CT1, 1.8.0): una unit archivada sigue siendo un lado.
-  for (const field of [...Object.keys(NODE_DECLARATIONS.initiative), "interfaces"]) if (incoming[field] !== undefined) output[field] = incoming[field];
+  for (const field of [...Object.keys(NODE_DECLARATIONS.initiative), "interfaces", "signals"]) if (incoming[field] !== undefined) output[field] = incoming[field];
   for (const phase of incoming.phases ?? []) {
     let targetPhase = (output.phases ?? []).find((candidate) => candidate.id === phase.id);
     if (!targetPhase) { output.phases.push(phase); continue; }

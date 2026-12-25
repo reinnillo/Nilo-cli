@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { recordStage } from "#runtime/timing-ledger";
 import { readJson } from "#core/json";
+import { projectTree } from "#core/project-boundary";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { unitKey } from "#work/unit-ref";
 import { getWorkItem, listWorkItems, outsideWriteRetention, unitWriteOutsideProblem } from "#work/work-items";
@@ -76,6 +77,7 @@ import { UNATTENDED_ENV } from "#autonomy/machine";
 import { autonomyOffer } from "#autonomy/offer";
 import { updateNotice } from "#runtime/update-record";
 import { architectureQuestionDue } from "#work/architecture-question";
+import { suggestionDue } from "#work/suggestions";
 import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { blockDeliveryCommand } from "#execution/delivery-input";
 import { amendStep, claimActor, claimOf, codeRoleOf, codeRunStep, contractAmended, cycleClaim, decisionStep, latestOrchestratorSession, OPEN_SESSION, releaseFor, sessionRoute } from "#work/code-run-step";
@@ -1050,6 +1052,7 @@ const COMMAND_GUIDES = Object.freeze([
   [/^nilo history:record\b/, "closing"],
   [/^nilo harness:feedback\b/, "harness-feedback"],
   [/^nilo architecture:/, "architecture"],
+  [/^nilo suggest:/, "suggestions"],
 ]);
 
 /** Toda guía que `next` puede nombrar: `roles:doctor` comprueba que exista. */
@@ -1739,6 +1742,9 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   const offerReason = orchestrator && !orchestrator.unattended && !agentId ? explorationOfferReason(exploration,
     { finished: !open.length && await workFinished(root, items), largePlans: await largePlans(root, planGate, open, initiativeOf) }) : null;
   if (offerReason) effects.explorationOffer = offerReason;
+  // Lo recorren la pregunta de arquitectura y las sugerencias: una vez, y sólo si alguna lo pide.
+  let seenTree = null;
+  const tree = () => (seenTree ??= projectTree(root));
   return { ...header,
     // La frase para el propietario se pone aquí, donde se decide el paso (EI3, 1.8.0): quien la enseña no la deduce.
     active, next: guided.step ? { ...guided.step, for_owner: ownerStep(guided.step, active) } : guided.step, blockers: guided.blockers,
@@ -1768,7 +1774,9 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     // La autonomía se propone una vez a la sesión del propietario (P1, 22.7.0): ni a una desatendida ni a un subagente; leerla no la consume.
     ...(orchestrator && !orchestrator.unattended && !agentId ? await autonomyOfferPayload(root, open.length, orchestrator.provider ?? null) : {}),
     // La arquitectura de cada app se le pregunta al propietario (A2, 22.8.0): sin contrato la app trabaja como hoy, y nada se retiene.
-    ...(orchestrator && !orchestrator.unattended && !agentId ? await architectureQuestionPayload(root, orchestrator) : {}),
+    ...(orchestrator && !orchestrator.unattended && !agentId ? await architectureQuestionPayload(root, orchestrator, tree()) : {}),
+    // Lo que el proyecto va a necesitar se le sugiere al propietario (SG1, 1.8.0): una pieza, y nunca con alguien trabajando o algo esperándole.
+    ...(orchestrator && !orchestrator.unattended && !agentId ? await suggestionPayload(root, orchestrator, { quiet: !claims.length && !blockers.length && !gates.pending, tree }) : {}),
     // Una versión nueva de Nilo se avisa a la sesión del propietario (U3, 1.0.22): next sólo lee lo que guardó update --save, nunca la red.
     // Al abrir ya se lo dice Nilo a él (AV1, 1.8.0); esto sigue para donde su programa no enseñe ese mensaje.
     ...(orchestrator && !orchestrator.unattended && !agentId ? await updateAvailablePayload() : {}),
@@ -1840,10 +1848,24 @@ async function unattendedFinishedPayload(root, effects) {
 }
 
 /** Las apps sin arquitectura elegida ni pregunta pendiente, con el comando que compone su pregunta. */
-async function architectureQuestionPayload(root, orchestrator) {
-  const due = await architectureQuestionDue(root);
+async function architectureQuestionPayload(root, orchestrator, tree) {
+  const due = await architectureQuestionDue(root, tree);
   return due ? { architecture_question: { apps: due.apps, command: `nilo architecture:propose --session-id ${orchestrator.session_id}`, guide: "architecture",
     why: "estas apps no tienen una arquitectura elegida por el propietario: compón su pregunta y házsela en el lote del Human-Gate; mientras no responda, trabajan como hoy" } } : {};
+}
+
+/** Una pieza que sugerirle al propietario, o que ya contestó y falta atender: qué hacer con ella en cada caso. */
+async function suggestionPayload(root, orchestrator, options) {
+  const due = await suggestionDue(root, options);
+  if (!due) return {};
+  const { status, ...suggestion } = due;
+  const apply = `nilo suggest:apply --id ${due.id} --session-id ${orchestrator.session_id}`;
+  const [command, why] = {
+    due: [`nilo suggest:propose --session-id ${orchestrator.session_id}`, `si ya te lo pidió, anótalo en vez de preguntar: ${apply} --initiative ID; si no, compón su pregunta y házsela en el lote del Human-Gate`],
+    accepted: [`${apply} --initiative ID`, "el propietario la aceptó y aún no la construye nadie: planifícala con su guía y anota qué initiative la lleva"],
+    said: [`${apply} --initiative ID | --already | --decline`, "el propietario contestó con sus palabras: haz lo que dijo y anótalo"],
+  }[status];
+  return { suggestion: { ...suggestion, command, guide: "suggestions", why } };
 }
 
 /** La versión nueva que guardó `nilo update --check --save`, si la hay; instalarla es del propietario. */

@@ -8,6 +8,7 @@ import { scopeFitsWorkSet } from "#execution/code-unit";
 import { TREE_STATUSES } from "#work/unit-states";
 import { PRIORITY_RANGE, isPriority } from "#work/priority";
 import { interfaceErrors } from "#work/interface-shape";
+import { signalsProblem } from "#quality/suggestion-catalog";
 
 /**
  * Ubicación semántica de una unit dentro de su iniciativa.
@@ -114,7 +115,7 @@ const FLAG_NAMES = Object.freeze({ phase: "--phase", block: "--block" });
  * asignado se rechaza: el planner ya no elige ids. Fallar aquí, antes de tocar
  * disco, impide una unit persistida con media ubicación.
  */
-export function normalizePlacement({ initiativePurpose, initiativeRelease, phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria,
+export function normalizePlacement({ initiativePurpose, initiativeRelease, initiativeSignals, phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria,
   session, sessionTitle, sessionGoal, block, blockTitle, blockScope } = {}) {
   const present = (value) => value !== undefined && value !== null;
   // La sesión salió del árbol (9.0.0). Se lee sólo para rechazarla: ignorarla
@@ -161,7 +162,7 @@ export function normalizePlacement({ initiativePurpose, initiativeRelease, phase
     throw new Error(`UNIT-PLACEMENT-PARENT-NEW: el bloque ${placement.block.id} ya existe bajo otra fase; una fase nueva sólo admite un bloque nuevo`);
   }
   // Lo que declara una initiative nueva (19.0.0). Si existe o no lo sabe quien lee el árbol (`initiativeTreeFor`).
-  const initiative = Object.fromEntries(Object.entries({ purpose: initiativePurpose, release: initiativeRelease }).filter(([, value]) => present(value))
+  const initiative = Object.fromEntries(Object.entries({ purpose: initiativePurpose, release: initiativeRelease, signals: initiativeSignals }).filter(([, value]) => present(value))
     .map(([field, value]) => [field, typeof value === "string" ? value.trim() : value]));
   return Object.keys(initiative).length ? { ...placement, initiative } : placement;
 }
@@ -178,12 +179,12 @@ export function initiativeTreeFor(id, current, archived, placement) {
   if (current) {
     if (declared) {
       throw new Error(`UNIT-PLACEMENT-AMBIGUOUS: la initiative ${id} ya existe y declara su propósito y su publicación; `
-        + `${Object.keys(declared).map((field) => declarationFlagName("initiative", field)).join(", ")} sólo declara una nueva. `
+        + `${Object.keys(declared).map((field) => declarationFlagName("initiative", field) ?? `--initiative-${field}`).join(", ")} sólo declara una nueva. `
         + "Para cambiarlas, reescribe su árbol con nilo work:plan:write");
     }
     return current;
   }
-  const inherited = Object.fromEntries([...Object.keys(NODE_DECLARATIONS.initiative), "interfaces"].filter((field) => archived?.[field] !== undefined)
+  const inherited = Object.fromEntries([...Object.keys(NODE_DECLARATIONS.initiative), "interfaces", "signals"].filter((field) => archived?.[field] !== undefined)
     .map((field) => [field, archived[field]]));
   return { id, title: archived?.title ?? `Iniciativa ${id}`, ...inherited, ...(declared ?? {}),
     ...(archived?.stream || placement?.stream ? { stream: archived?.stream ?? placement.stream } : {}), status: "READY", sequences: emptySequences(), phases: [] };
@@ -304,6 +305,7 @@ export function initiativeTreeErrors(tree, items = new Map()) {
     if (plural && Array.isArray(node[plural]) && listOf(node[plural]).length !== node[plural].length) errors.push(`WORK-TREE-SHAPE: ${label} tiene ${plural} que no son objetos`);
   };
   if (tree.priority !== undefined && !isPriority(tree.priority)) errors.push(`WORK-TREE-SHAPE: la prioridad de la initiative ${tree.id} es un entero de ${PRIORITY_RANGE.min} a ${PRIORITY_RANGE.max}`);
+  if (tree.signals !== undefined && signalsProblem(tree.signals)) errors.push(`WORK-TREE-SHAPE: en la initiative ${tree.id}, ${signalsProblem(tree.signals)}`);
   if (tree.stream !== undefined && (typeof tree.stream !== "string" || !INITIATIVE_ID.test(tree.stream))) errors.push(`WORK-TREE-SHAPE: el frente de ${tree.id} no tiene un id válido`);
   if (typeof tree.id !== "string" || !INITIATIVE_ID.test(tree.id)) errors.push(`WORK-TREE-SHAPE: la initiative ${JSON.stringify(tree.id ?? null)} no tiene un id válido (${describePattern(INITIATIVE_ID)})`);
   shape("initiative", tree, `la initiative ${tree.id}`, "phases");

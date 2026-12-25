@@ -7,8 +7,8 @@ import { askedKeys } from "#work/project-questions";
  * contrato y sin pregunta pendiente. Lo lee `next` para proponerlo a la sesión
  * del propietario; mientras tanto la app trabaja como hoy.
  */
-export async function architectureQuestionDue(root) {
-  const apps = ecosystemApps(root);
+export async function architectureQuestionDue(root, tree) {
+  const apps = ecosystemApps(root, tree);
   if (!apps.length) return null;
   const contracts = await listArchitectureContracts(root);
   const keys = askedKeys(await readHumanGate(root, PROJECT_GATE));
