@@ -234,7 +234,7 @@ function matrixView(usage, metricKey, cellHref = () => null) {
   const byKey = new Map(cells.map((cell) => [JSON.stringify([cell.role, cell.model]), cell]));
   const body = roles.map((role) => `<tr><th scope="row">${icon(meta(ROLE, role).icon)} ${esc(roleLabel(role))}</th>${models.map((model) => {
     const cell = byKey.get(JSON.stringify([role, model]));
-    if (!cell) return '<td class="empty-cell"><span aria-label="sin ejecuciones">—</span></td>';
+    if (!cell) return `<td class="empty-cell"><span aria-label="${t("sin ejecuciones")}">—</span></td>`;
     const value = metric.value(cell);
     const support = plural(cell.executions, t("ejecución"), t("ejecuciones"));
     const tip = t`${support} (${cell.measured} medidas) · ${compact(cell.total)} tok

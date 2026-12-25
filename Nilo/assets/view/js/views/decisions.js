@@ -203,7 +203,7 @@ function notesSection(notes, ctx) {
   const results = !query ? "" : !live ? t('<p class="muted small">En la copia no se busca: ábrela con <code>nilo view</code>.</p>')
     : found?.error ? `<p class="muted small">${t`${icon("alert")} No se pudo buscar: ${esc(found.error)}`}</p>`
       : found?.data?.value === query ? `<h3 class="moment-title">${t`Resultados de «${esc(query)}»`}</h3>${list(found.data.results, found.data.results.length, t("Ninguna nota responde a esa búsqueda"))}`
-        : '<div class="empty">Buscando…</div>';
+        : `<div class="empty">${t("Buscando…")}</div>`;
   return `<section class="card section" data-section="notes" id="notas">
     <div class="card-head"><h2>${t("Lo que queda para después")}</h2><span class="badge soft">${notes.open_total}</span><span class="spacer"></span>
       <span class="muted small">${plural(notes.counts["en trabajo"], t("en trabajo"), t("en trabajo"))} · ${plural(notes.counts.to_check, t("por comprobar"), t("por comprobar"))} · ${plural(notes.closed_total, t`cerrada en ${notes.closed_days} días`, t`cerradas en ${notes.closed_days} días`)}</span></div>

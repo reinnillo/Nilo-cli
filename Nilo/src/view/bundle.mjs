@@ -30,11 +30,11 @@ async function concatenated(directory, names) {
   return parts.join("\n");
 }
 
-/** Cómo escribe la página sus textos: lo mismo que el programa (`core/text-format.mjs`) con las traducciones de la página, si no va en español. */
-export async function pageTexts() {
+/** Cómo escribe una página sus textos: lo mismo que el programa (`core/text-format.mjs`) con las traducciones de esa página (`area`), si no va en español. */
+export async function pageTexts(area) {
   const format = (await readFile(new URL("../core/text-format.mjs", import.meta.url), "utf8")).replace(/^export /gm, "");
   const language = locale().slice(0, 2);
-  const entries = language === "es" ? null : embeddableJson([...catalog(language, "view")]);
+  const entries = language === "es" ? null : embeddableJson([...catalog(language, area)]);
   return `/* texts */\n${format}
 const translations = ${entries ? `new Map(${entries})` : "null"};
 const t = (...args) => written(args, translations);
@@ -45,7 +45,7 @@ const pageLocale = globalThis.navigator?.language?.startsWith("${language}") ? u
 export async function uiBundle() {
   const [styles, scripts, vendor] = await Promise.all([concatenated("styles", UI_STYLES), concatenated("js", UI_SCRIPTS),
     Promise.all(UI_VENDOR.map(async (file) => ({ file, content: await vendorFile(file) })))]);
-  return { styles, script: `(() => {\n"use strict";\n${await pageTexts()}\n${scripts}\n})();\n`, vendor };
+  return { styles, script: `(() => {\n"use strict";\n${await pageTexts("view")}\n${scripts}\n})();\n`, vendor };
 }
 
 /** Un script incrustado: un `</script` del código no lo cierra antes de tiempo. */

@@ -13,12 +13,14 @@ const files = (folder, extension) => readdirSync(join(ROOT, folder), { recursive
   .filter((entry) => entry.isFile() && extension.test(entry.name)).map((entry) => relative(ROOT, join(entry.parentPath, entry.name)).replaceAll("\\", "/"));
 const read = (file) => readFileSync(join(ROOT, file), "utf8").replaceAll("\r\n", "\n");
 
-/** Cada catálogo con lo que habla: el del programa, el de la página y el de la ventana del instalador. */
+/** Cada catálogo con lo que habla: el del programa, el de la página, el de la ventana del instalador y el de la página de chat. */
 const WINDOW = ["desktop/renderer.js", "desktop/texts.js"];
+const PAGES = { desktop: "desktop/index.html", webchat: "assets/chat/index.html" };
 const SPEAKERS = {
   "": [...files("src", /\.mjs$/), ...files("desktop", /\.m?js$/).filter((file) => !WINDOW.includes(file))],
   view: files("assets/view/js", /\.js$/),
   desktop: WINDOW,
+  webchat: ["assets/chat/chat.js"],
 };
 
 function said(area) {
@@ -27,13 +29,13 @@ function said(area) {
     for (const block of helpBlocks()) if (/[a-z]/i.test(block) && !block.startsWith("Nilo ")) texts.set(block, "src/cli/usage.mjs");
     for (const file of files("src/execution/move", /\.sh$/)) for (const [, , text] of read(file).matchAll(SPOKEN)) texts.set(text, file);
   }
-  if (area === "desktop") {
-    const html = read("desktop/index.html").replace(/<(script|style)[\s\S]*?<\/\1>/g, "");
-    for (const [, inside, label] of html.matchAll(/>([^<>]*[A-Za-zÁ-ú][^<>]*)<|aria-label="([^"]+)"/g)) {
+  if (PAGES[area]) {
+    const html = read(PAGES[area]).replace(/<(script|style)[\s\S]*?<\/\1>/g, "");
+    for (const [, inside, label] of html.matchAll(/>([^<>]*[A-Za-zÁ-ú][^<>]*)<|\b(?:aria-label|title|placeholder)="([^"]*[A-Za-zÁ-ú][^"]*)"/g)) {
       const text = (inside ?? label).trim().replaceAll("&amp;", "&");
-      // La ventana busca el texto ya leído por el navegador: con otra entidad no lo encontraría en el catálogo.
+      // La página busca el texto ya leído por el navegador: con otra entidad no lo encontraría en el catálogo.
       assert.doesNotMatch(text, /&#?\w+;/, "escríbelo sin entidades");
-      texts.set(text, "desktop/index.html");
+      texts.set(text, PAGES[area]);
     }
   }
   return texts;
@@ -66,9 +68,9 @@ function problems(spanish, english) {
 }
 
 for (const area of Object.keys(SPEAKERS)) {
-  test(`cada texto ${{ "": "del programa", view: "de la página", desktop: "del instalador" }[area]} tiene su traducción, y no sobra ninguna`, () => {
+  test(`cada texto ${{ "": "del programa", view: "de la página", desktop: "del instalador", webchat: "de la página de chat" }[area]} tiene su traducción, y no sobra ninguna`, () => {
     const [spoken, catalog] = [said(area), translated(area)];
-    assert.ok(spoken.size > 50, `sólo se encontraron ${spoken.size} textos`);
+    assert.ok(spoken.size > 30, `sólo se encontraron ${spoken.size} textos`);
     const missing = [...spoken].filter(([text]) => !catalog.has(text)).map(([text, file]) => `${file}: ${JSON.stringify(text)}`);
     assert.deepEqual(missing, [], "sin traducción en src/core/locales/en/");
     assert.deepEqual([...catalog.keys()].filter((text) => !spoken.has(text)), [], "nadie los dice ya");

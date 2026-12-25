@@ -53,7 +53,12 @@ export const RUN_TITLES = Object.freeze({
   FAILED: (unit) => t`${unit} espera una decisión`,
 });
 
-const VERDICTS = Object.freeze({ PASS: t("dio PASS a"), FAIL: t("dio FAIL a"), BLOCKED: t("no pudo juzgar") });
+/** Cada resultado es una frase entera: por trozos, «a» y «el bloque» quedaban en «a el bloque» y cada idioma los ordena a su modo. */
+const VERDICTS = Object.freeze({
+  PASS: (who, what) => t`${who} dio por bueno ${what}`,
+  FAIL: (who, what) => t`${who} pidió corregir ${what}`,
+  BLOCKED: (who, what) => t`${who} no pudo juzgar ${what}`,
+});
 /** Qué juzgó: parte de un bloque que sigue en marcha (VF2, 1.7.0) o el bloque. */
 const judgedPart = (entry) => (entry.joint === false && entry.units?.length ? t`${entry.units.map((unit) => unit.unit).join(", ")} del bloque` : t("el bloque"));
 
@@ -159,7 +164,7 @@ async function blockEvents(root) {
     const last = { audit: null, diagnosis: null, deploy: null, live: null };
     for (const entry of (await readBlockRecord(root, ref)).entries) {
       if (entry.kind === "audit") {
-        events.push(event(entry.at, "audit", entry.auditor, ref, `${entry.judged_by === "acceptance" ? t("La aceptación") : t("El auditor")} ${VERDICTS[entry.verdict] ?? entry.verdict} ${judgedPart(entry)} ${ref}`, source,
+        events.push(event(entry.at, "audit", entry.auditor, ref, VERDICTS[entry.verdict](entry.judged_by === "acceptance" ? t("La aceptación") : t("El auditor"), `${judgedPart(entry)} ${ref}`), source,
           effectOf(ref, "audit.verdict", last.audit, entry.verdict)));
         last.audit = entry.verdict;
       } else if (entry.kind === "diagnosis") {

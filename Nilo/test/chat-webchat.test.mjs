@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { listBrowsers } from "#autonomy/browsers";
 import { writeJsonAtomic } from "#core/json";
 import { exists } from "#core/paths";
+import { speakTo } from "#core/texts";
 import { createWebchat } from "#chat/channel-webchat";
 import { serveChannel } from "#chat/channels";
 import { connectChannel, disconnectChannel } from "#chat/connect";
@@ -103,6 +104,27 @@ test("sólo pasa el navegador autorizado, desde esa página y por esa dirección
   // Salir de ese navegador lo deja fuera.
   assert.equal((await phone.post("forget")).status, 200);
   assert.equal((await phone.post("state")).status, 401);
+});
+
+// EN1 (1.8.0): la página la abre una persona, en el idioma de su equipo, y también lo que dice su programa.
+test("la página sale en el idioma del equipo, con sus nombres para un lector de pantalla", async (t) => {
+  const s = await home(t);
+  const { channel } = await connect(t, s);
+  await listening(t, s, channel);
+  const { port } = (await readConnection("webchat", s.env)).data;
+  const served = async (path) => (await fetch(`http://127.0.0.1:${port}${path}`)).text();
+  const spanish = await served("/");
+  assert.match(spanish, /<html lang="es">[\s\S]*Habla con Nilo/);
+  const before = process.env.NILO_LANG;
+  t.after(() => { process.env.NILO_LANG = before; speakTo(null); });
+  process.env.NILO_LANG = "en"; speakTo("owner");
+  const english = await served("/");
+  assert.match(english, /<html lang="en">[\s\S]*Talk to Nilo[\s\S]*aria-label="Conversations"[\s\S]*placeholder="Write to Nilo"/);
+  assert.doesNotMatch(english, /[¿¡áéíóúñ]/i);
+  assert.equal(english.replace(/<[^>]*>|[^<>]+/g, (part) => (part.startsWith("<") ? /^<\/?\w+/.exec(part)?.[0] ?? "" : "")), spanish.replace(/<[^>]*>|[^<>]+/g, (part) => (part.startsWith("<") ? /^<\/?\w+/.exec(part)?.[0] ?? "" : "")), "sólo cambian los textos");
+  const script = await served("/chat.js");
+  assert.match(script, /"Trabajando…","Working…"/);
+  assert.doesNotThrow(() => new Function(script));
 });
 
 test("lo hablado se ve en su conversación, escapado, y lo que se contesta con un botón llega una vez", async (t) => {

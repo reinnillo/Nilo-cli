@@ -46,7 +46,7 @@ test("cada momento del ciclo de una unit sale una vez, con su tipo, su fuente y 
   assert.deepEqual(events.map((entry) => entry.at), events.map((entry) => entry.at).sort().reverse());
   const kinds = new Set(events.map((entry) => entry.kind));
   for (const kind of ["plan", "run", "delegation", "audit", "question", "answer"]) assert.ok(kinds.has(kind), kind);
-  assert.ok(events.some((entry) => entry.kind === "audit" && /dio FAIL a el bloque/.test(entry.title)));
+  assert.ok(events.some((entry) => entry.kind === "audit" && /^El auditor pidió corregir el bloque /.test(entry.title)));
   assert.ok(events.every((entry) => !/null|undefined|→/.test(entry.title)), "cada título es una frase, no estados en crudo");
   const opened = events.findIndex((entry) => entry.title === `Se abrió el ciclo de código de ${UNIT}`);
   const first = events.findIndex((entry) => entry.title === `El developer trabaja en ${UNIT} (ronda 1)`);

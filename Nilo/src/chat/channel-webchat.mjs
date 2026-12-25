@@ -9,7 +9,8 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { exists } from "#core/paths";
 import { chatPaths } from "#chat/conversation";
 import { answer, freePort } from "#chat/door";
-import { t } from "#core/texts";
+import { catalog, locale, t } from "#core/texts";
+import { pageTexts } from "#view/bundle";
 import { renderMessage } from "#view/markdown";
 
 /**
@@ -47,7 +48,27 @@ const LOCAL = /^(?:127\.0\.0\.1|localhost)$/;
 
 const ASSETS = fileURLToPath(new URL("../../assets/chat/", import.meta.url));
 const TOKENS = fileURLToPath(new URL("../../assets/view/styles/tokens.css", import.meta.url));
-const FILES = Object.freeze({ "/": ["index.html", "text/html; charset=utf-8"], "/chat.js": ["chat.js", "text/javascript; charset=utf-8"], "/chat.css": ["chat.css", "text/css; charset=utf-8"] });
+const asset = (file) => readFile(join(ASSETS, file), "utf8");
+const AREA = "webchat";
+/** Lo que `index.html` trae escrito: sus textos y los nombres que lee un lector de pantalla. */
+const WRITTEN = />([^<>]*\p{L}[^<>]*)<|\b(aria-label|title|placeholder)="([^"]+)"/gu;
+
+/** La página, en el idioma del equipo; sin traducción se queda como está escrita. */
+async function pageHtml() {
+  const html = await asset("index.html");
+  const language = locale().slice(0, 2);
+  if (language === "es") return html;
+  const texts = catalog(language, AREA);
+  const said = (text) => text.replace(text.trim(), (spanish) => texts.get(spanish) ?? spanish);
+  return html.replace('<html lang="es">', `<html lang="${language}">`)
+    .replace(WRITTEN, (_all, inside, name, value) => (name ? `${name}="${said(value)}"` : `>${said(inside)}<`));
+}
+
+const FILES = Object.freeze({
+  "/": ["text/html; charset=utf-8", pageHtml],
+  "/chat.js": ["text/javascript; charset=utf-8", async () => `(() => {\n"use strict";\n${await pageTexts(AREA)}\n${await asset("chat.js")}\n})();\n`],
+  "/chat.css": ["text/css; charset=utf-8", async () => await readFile(TOKENS, "utf8") + await asset("chat.css")],
+});
 
 const failure = (message, extra = {}) => Object.assign(new Error(message), extra);
 
@@ -218,9 +239,8 @@ export function createWebchat({ waitMs = WAIT_MS, port: preferred = PORT } = {})
 
       return async (request, response, url) => {
         if (request.method === "GET" && FILES[url.pathname]) {
-          const [file, type] = FILES[url.pathname];
-          const styles = file === "chat.css" ? await readFile(TOKENS, "utf8") : "";
-          return answer(response, 200, Buffer.from(styles + await readFile(join(ASSETS, file), "utf8")), { "Content-Type": type });
+          const [type, content] = FILES[url.pathname];
+          return answer(response, 200, Buffer.from(await content()), { "Content-Type": type });
         }
         if (request.method !== "POST" || !url.pathname.startsWith(API)) throw httpFailure(404, "CHAT-NOT-FOUND", t("Aquí no hay nada."));
         if (!origins.has(request.headers.origin)) throw httpFailure(403, "CHAT-ORIGIN-REJECTED", t("Esa petición no salió de esta página."));
