@@ -85,6 +85,45 @@ test("autorizado una vez, next propone desplegar; un fallo no cierra lo pendient
   assert.equal((await configureDeploy({ project: root, command: "node -e \"process.exit(2)\"" })).authorization.status, "pending");
 });
 
+test("DC1: el proyecto dice cómo se comprueba y cómo se vuelve atrás, y todo entra en lo que se autoriza", async (t) => {
+  const { root, block } = await aprobado(t, "comprobado", { command: "publica" });
+  const autoriza = async () => answerHumanGate({ project: root, initiative: PROJECT_GATE, questionId: (await pregunta(root)).id, choice: AUTHORIZE });
+  await autoriza();
+  for (const change of [{ verify: "responde" }, { rollback: "vuelve" }, { files: ["./.env.prod"] }]) {
+    assert.equal((await configureDeploy({ project: root, ...change })).authorization.status, "pending", JSON.stringify(change));
+    await autoriza();
+  }
+  const { command, verify, rollback, files, authorization } = await configureDeploy({ project: root });
+  assert.deepEqual({ command, verify, rollback, files, status: authorization.status }, { command: "publica", verify: "responde", rollback: "vuelve", files: [".env.prod"], status: "authorized" });
+  for (const path of ["../fuera", "/etc/passwd", "C:\\x", "a/../../b", "a//b"]) await assert.rejects(configureDeploy({ project: root, files: [path] }), /DEPLOY-CONFIG-INVALID/, path);
+  await entregar(root);
+  await auditar(root);
+
+  // Lo que contesta cada comando, por turno; el último se repite.
+  const intento = async (answers) => {
+    const ran = [];
+    const runCommand = async (text) => { ran.push(text); const codes = answers[text]; const code = codes.length > 1 ? codes.shift() : codes[0]; return ejecuta(code, `${text} dijo ${code}`)(); };
+    return { ran, ...await runDeploy({ project: root, runCommand, answerMs: 40, everyMs: 5 }) };
+  };
+  const broken = await intento({ publica: [0], responde: [1], vuelve: [0] });
+  assert.deepEqual([broken.status, broken.rolled_back, broken.restored, broken.reason], ["FAILED", true, false, "responde dijo 1"]);
+  assert.deepEqual([...new Set(broken.ran)], ["publica", "responde", "vuelve"]);
+  assert.match((await nextAction({ project: root })).blockers.find((entry) => entry.code === "DEPLOY-FAILED").detail, /responde dijo 1/);
+  assert.deepEqual((await readDeployState(root)).pending.map((entry) => entry.block), [block]);
+  const failed = await intento({ publica: [1], responde: [0], vuelve: [0] });
+  assert.deepEqual([failed.ran, failed.restored], [["publica", "vuelve", "responde"], true], "lo que no se publicó no se comprueba, y lo anterior sí");
+  assert.deepEqual([(await intento({ publica: [1], responde: [0], vuelve: [1] })).rolled_back], [false]);
+
+  // De uno en uno, y un servicio que tarda en arrancar tiene su plazo.
+  let sigue;
+  const lento = runDeploy({ project: root, answerMs: 2000, everyMs: 5, runCommand: (() => { let asked = 0; return async (text) => { if (text === "publica") await new Promise((done) => { sigue = done; }); return ejecuta(text === "responde" && (asked += 1) < 3 ? 1 : 0)(); }; })() });
+  while (!sigue) await new Promise((done) => { setTimeout(done, 5); });
+  await assert.rejects(runDeploy({ project: root, runCommand: ejecuta(0) }), /DEPLOY-RUNNING/);
+  sigue();
+  assert.equal((await lento).status, "DEPLOYED");
+  assert.equal((await configureDeploy({ project: root, verify: "", rollback: "", files: [""] })).authorization.status, "authorized", "sin lo añadido vuelve a ser el comando ya autorizado");
+});
+
 test("si el propietario no lo autoriza, el PASS no deja nada pendiente y deploy no ejecuta", async (t) => {
   const { root, block } = await aprobado(t, "negado");
   await answerHumanGate({ project: root, initiative: PROJECT_GATE, questionId: (await pregunta(root)).id, choice: DENY });

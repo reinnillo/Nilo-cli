@@ -26,7 +26,9 @@ const ORDER_MS = 10 * 60_000;
 const OUTPUT_CHARS = 200_000;
 
 /** Los programas que dentro del encierro piden aquí en vez de correr: los sustitutos de git y gh, y el que saca una orden al equipo (OF1, 1.8.0). */
-const PROGRAMS = ["git", "gh", "ejecutar"];
+const SUBSTITUTES = ["git", "gh", "ejecutar"];
+/** Quien puede pedir: también Nilo, para publicar (DC1, 1.8.0), que ahí dentro es el de siempre. */
+const PROGRAMS = [...SUBSTITUTES, "nilo"];
 
 /** Una petición bien formada; lo demás no se mira siquiera. */
 export const wellFormed = ({ program, args, cwd } = {}) => PROGRAMS.includes(program) && typeof cwd === "string"
@@ -118,7 +120,7 @@ export function execute({ command, args }, words, { cwd, env, timeoutMs = ORDER_
  * configuración del proyecto, que el agente escribe, pudiera ejecutar o desviar. Los
  * hooks sólo corren en `push`, donde se avisa.
  */
-function orderEnvironment(env, token, { hooks = false } = {}) {
+export function orderEnvironment(env, token, { hooks = false } = {}) {
   const settings = [["core.fsmonitor", "false"], ["core.sshCommand", "false"], ["core.askPass", ""], ["credential.helper", ""], ["credential.https://github.com.helper", ""],
     ["credential.https://github.com.helper", '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'],
     ["url.https://github.com/.insteadOf", "git@github.com:"], ["url.https://github.com/.insteadOf", "ssh://git@github.com/"],
@@ -224,7 +226,7 @@ export const githubOrder = Object.freeze({
   },
 });
 
-const quoted = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+export const quoted = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 
 /** El sustituto de uno de esos programas dentro del encierro: lo que habla con GitHub desde el proyecto va a la puerta; lo demás es git tal cual. */
 function substitute(name, root) {
@@ -236,10 +238,11 @@ function substitute(name, root) {
     `case "$(pwd -P)/" in ${quoted(root)}/*) case "$verb" in push|pull|fetch|ls-remote) ${ask} ;; esac ;; esac`, `exec ${WALL_REAL}/git "$@"`, ""].join("\n");
 }
 
-/** Abre la puerta de un turno. `handle(petición, seFue)` devuelve `{ code, stdout, stderr }`; `directory` es lo que se monta en el encierro. */
+/** Abre la puerta de un turno; cerrarla espera a lo que ya corría, que puede ser una publicación. `handle(petición, seFue)` devuelve `{ code, stdout, stderr }`; `directory` es lo que se monta en el encierro. */
 export async function openGate({ root, handle }) {
   const directory = await mkdtemp(join(tmpdir(), "nilo-gate-"));
   const sockets = new Set();
+  const running = new Set();
   const server = createServer({ allowHalfOpen: true }, (socket) => {
     let text = "";
     let asked = false;
@@ -254,12 +257,16 @@ export async function openGate({ root, handle }) {
       if (!text.includes("\n")) return;
       asked = true;
       let reply;
-      try { reply = await handle(JSON.parse(text.slice(0, text.indexOf("\n"))), gone.signal); } catch (error) { reply = { code: 1, stdout: "", stderr: `Nilo no pudo atender la orden: ${error.message}\n` }; }
+      try {
+        const work = Promise.resolve(handle(JSON.parse(text.slice(0, text.indexOf("\n"))), gone.signal));
+        running.add(work);
+        reply = await work.finally(() => running.delete(work));
+      } catch (error) { reply = { code: 1, stdout: "", stderr: `Nilo no pudo atender la orden: ${error.message}\n` }; }
       if (!socket.destroyed) socket.end(JSON.stringify(reply));
     });
   });
-  for (const name of PROGRAMS) { await writeFile(join(directory, name), substitute(name, root)); await chmod(join(directory, name), 0o755); }
+  for (const name of SUBSTITUTES) { await writeFile(join(directory, name), substitute(name, root)); await chmod(join(directory, name), 0o755); }
   await new Promise((done, fail) => { server.once("error", fail); server.listen(join(directory, "gate.sock"), done); });
   await chmod(join(directory, "gate.sock"), 0o600);
-  return { directory, close: async () => { for (const socket of sockets) socket.destroy(); await new Promise((done) => { server.close(done); }); await rm(directory, { recursive: true, force: true }); } };
+  return { directory, close: async () => { for (const socket of sockets) socket.destroy(); await new Promise((done) => { server.close(done); }); await Promise.allSettled(running); await rm(directory, { recursive: true, force: true }); } };
 }

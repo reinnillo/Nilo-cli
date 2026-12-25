@@ -21,7 +21,8 @@ import { isSecretName, maskSecrets } from "#chat/secrets";
  * llamen a su vez no se ve, y se dice.
  */
 const ORDER_MS = 10 * 60_000;
-const FILE_CHARS = 12_000;
+/** Lo más largo que se le enseña de un fichero. */
+export const FILE_CHARS = 12_000;
 const FILES_MAX = 8;
 const SHOWN_CHARS = 3_000;
 
@@ -66,6 +67,26 @@ function hostEnvironment(env, id) {
   return { ...(existsSync(runtime) ? { XDG_RUNTIME_DIR: runtime } : {}), ...kept, [CHAT_ENV]: id };
 }
 
+/** Corre algo en el equipo, fuera del encierro. En su propia unidad, lo que deja en marcha no muere con el turno. */
+export async function runOnHost(words, { cwd, env, id, extra = {}, timeoutMs = ORDER_MS, signal }) {
+  const mark = randomBytes(4).toString("hex");
+  const directory = join(chatPaths(env).home, "orders", `salida-${mark}`);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  try {
+    const environment = { ...hostEnvironment(env, id), ...extra };
+    const [command, ...args] = userManagerAvailable({ env: environment }) ? ["systemd-run", "--user", "--scope", "--quiet", "--collect", `--unit=nilo-orden-${mark}`, "--", ...words] : words;
+    const result = await runOwned({ command, args, cwd, env: environment, timeoutMs, keep: true, logFile: join(directory, "salida"), signal });
+    const ending = result.aborted ? "\nEl propietario la paró.\n" : result.timedOut ? "\nTardó demasiado y se paró.\n" : result.error ? `${result.error}\n` : "";
+    return { code: result.code ?? 1, output: stripVTControlCharacters(result.output), ending };
+  } finally { await rm(directory, { recursive: true, force: true }); }
+}
+
+/** Una salida como la lee el propietario: su final, en un bloque. */
+export function saidOutput(text) {
+  const output = text.trim();
+  return output && codeBlock(output.length > SHOWN_CHARS ? `…\n${output.slice(-SHOWN_CHARS)}` : output);
+}
+
 /** Ver `KINDS` en `#chat/approvals`. */
 export const hostOrder = Object.freeze({
   programs: ["ejecutar"],
@@ -90,8 +111,7 @@ export const hostOrder = Object.freeze({
 
   async run(order, { root, env, id, signal }) {
     if (!existsSync(order.cwd) || await insideProject(root, order.cwd) !== order.cwd) return noAnswer("La carpeta cambió después de pedir el permiso. Pídelo otra vez.");
-    const mark = randomBytes(4).toString("hex");
-    const directory = join(chatPaths(env).home, "orders", mark);
+    const directory = join(chatPaths(env).home, "orders", randomBytes(4).toString("hex"));
     await mkdir(directory, { recursive: true, mode: 0o700 });
     try {
       const mounts = [];
@@ -104,18 +124,11 @@ export const hostOrder = Object.freeze({
       }
       // Entre comprobar un fichero y usarlo aún podría cambiar: la orden ve en su sitio la copia comprobada.
       const words = [...(mounts.length ? ["bwrap", "--dev-bind", "/", "/", ...mounts, "--chdir", order.cwd, "--"] : []), "bash", "-c", order.command];
-      const environment = hostEnvironment(env, id);
-      // En su propia unidad, lo que deja en marcha no muere con el turno.
-      const [command, ...args] = userManagerAvailable({ env: environment }) ? ["systemd-run", "--user", "--scope", "--quiet", "--collect", `--unit=nilo-orden-${mark}`, "--", ...words] : words;
-      const result = await runOwned({ command, args, cwd: order.cwd, env: environment, timeoutMs: ORDER_MS, keep: true, logFile: join(directory, "salida"), signal });
-      const ending = result.aborted ? "\nEl propietario la paró.\n" : result.timedOut ? "\nTardó demasiado y se paró.\n" : result.error ? `${result.error}\n` : "";
-      return { code: result.code ?? 1, stdout: await maskSecrets(root, stripVTControlCharacters(result.output)), stderr: ending };
+      const { code, output, ending } = await runOnHost(words, { cwd: order.cwd, env, id, signal });
+      return { code, stdout: await maskSecrets(root, output), stderr: ending };
     } finally { await rm(directory, { recursive: true, force: true }); }
   },
 
   /** El resultado, tal como lo lee el propietario. */
-  report({ code, stdout, stderr }) {
-    const output = `${stdout}${stderr}`.trim();
-    return [code === 0 ? "Hecho." : `No salió bien (código ${code}).`, ...(output ? [codeBlock(output.length > SHOWN_CHARS ? `…\n${output.slice(-SHOWN_CHARS)}` : output)] : [])].join("\n");
-  },
+  report: ({ code, stdout, stderr }) => [code === 0 ? "Hecho." : `No salió bien (código ${code}).`, saidOutput(`${stdout}${stderr}`)].filter(Boolean).join("\n"),
 });

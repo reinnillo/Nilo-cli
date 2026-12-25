@@ -513,6 +513,9 @@
       "additionalProperties": false,
       "properties": {
         "command": { "type": ["string", "null"], "minLength": 1 },
+        "verify": { "description": "Comando que sale con 0 cuando lo publicado responde (1.8.0).", "type": "string", "minLength": 1 },
+        "rollback": { "description": "Comando que vuelve a lo anterior si publicar o la comprobación fallan (1.8.0).", "type": "string", "minLength": 1 },
+        "files": { "description": "Ficheros que git no guarda y la copia que se publica desde el chat necesita (1.8.0).", "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
         "authorized_by": {
           "oneOf": [
             { "type": "null" },

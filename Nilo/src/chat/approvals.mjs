@@ -3,6 +3,7 @@ import { listConnections, withoutSecrets } from "#chat/connection";
 import { appendMessage, readConversation, updateConversation } from "#chat/conversation";
 import { destination, githubOrder, noAnswer as no, wellFormed } from "#chat/gate";
 import { readChatProject, updateChatProject } from "#chat/projects";
+import { deployOrder } from "#chat/deploy-order";
 import { hostOrder } from "#chat/host-order";
 import { unreadable } from "#chat/readable";
 import { redactUntrustedText } from "#core/untrusted-text";
@@ -50,16 +51,16 @@ export async function pinRepository({ root, wall, env }) {
  * - `report(resultado)`, si el propietario también lee cómo salió.
  *
  * El contexto es `{ id, root, env, wall }`; `signal`, que se aborta si él lo para, y
- * `run`, con lo que se llama a otra CLI.
+ * `run`, con lo que se llama a otra CLI, y `answerMs`, lo que se espera a que responda lo publicado.
  */
-const KINDS = Object.freeze({ github: githubOrder, host: hostOrder });
+const KINDS = Object.freeze({ github: githubOrder, host: hostOrder, deploy: deployOrder });
 
 /** Quien atiende la puerta de un turno: juzga la orden, pregunta si hace falta y la corre. */
-export function gatekeeper({ id, turnId, root, env, wall, waitMs = WAIT_MS, pollMs = 500, run = undefined }) {
+export function gatekeeper({ id, turnId, root, env, wall, waitMs = WAIT_MS, pollMs = 500, run = undefined, answerMs = undefined }) {
   return async (asked, gone) => {
     const [kind, { prepare }] = Object.entries(KINDS).find(([, { programs }]) => programs.includes(asked?.program)) ?? [null, {}];
     if (!kind || !wellFormed(asked)) return no("Esa orden no se puede pedir desde el chat.");
-    const context = { id, root, env, wall: wall(), run, signal: gone };
+    const context = { id, root, env, wall: wall(), run, signal: gone, answerMs };
     const asking = await prepare(asked, context);
     if (asking.refuse) return no(asking.refuse);
     const { command, title, details, files = [] } = asking;
@@ -68,7 +69,7 @@ export function gatekeeper({ id, turnId, root, env, wall, waitMs = WAIT_MS, poll
     // Por cualquiera de los canales por los que se le puede enseñar.
     const connections = await listConnections(env);
     const clean = (text) => connections.reduce(withoutSecrets, redactUntrustedText(text));
-    const hidden = unreadable(command, clean) ?? unreadable(details.join("\n"), clean, "La carpeta desde la que la pides") ?? files.map(({ name, text }) => unreadable(text, clean, `El fichero ${name}`)).find(Boolean);
+    const hidden = unreadable(command, clean) ?? unreadable(details.join("\n"), clean, "Lo que acompaña a esa orden") ?? files.map(({ name, text }) => unreadable(text, clean, `El fichero ${name}`)).find(Boolean);
     if (hidden) return no(hidden);
     const now = Date.now();
     const approval = { id: `P-${randomBytes(4).toString("hex")}`, status: "pending", title, command, order, waiting: turnId, details,

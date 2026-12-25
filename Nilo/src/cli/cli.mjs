@@ -897,10 +897,12 @@ export async function runCli(args) {
   }
   if (command === "deploy:config") {
     const { configureDeploy } = await import("#execution/deploy");
-    printJson(await configureDeploy({ project: options.project, command: options.command }));
+    printJson(await configureDeploy({ project: options.project, command: options.command, verify: options.verify, rollback: options.rollback, files: options.paths.length ? options.paths : undefined }));
     return;
   }
   if (command === "deploy") {
+    // Dentro del encierro del chat no hay con qué publicar: se le pide al propietario por la puerta.
+    if (insideWall()) { process.exitCode = (await import("#chat/ask-door")).askDoor("nilo", ["deploy"], options.project); return; }
     const { runDeploy } = await import("#execution/deploy");
     const result = await runDeploy({ project: options.project });
     printJson(result);

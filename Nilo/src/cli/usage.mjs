@@ -469,14 +469,17 @@ Uso:
     El handoff del estado actual (unit, Human-Gate, objetivo, alcance, aceptacion y pruebas), calculado al pedirlo.
   nilo generate [--handoff] [--project PATH]
     Deja CURRENT.json al dia; con --handoff escribe ademas .Nilo/HANDOFF.md, que ya no se escribe en cada comando.
-  nilo deploy:config [--command TEXT] [--project PATH]
+  nilo deploy:config [--command TEXT] [--verify TEXT] [--rollback TEXT] [--path FILE ...] [--project PATH]
     Como se despliega el proyecto tras el PASS de un bloque (config.deploy.command). Sin --command, el comando, su
     autorizacion y lo pendiente; con el, lo fija y pregunta su autorizacion una vez en el gate del proyecto
-    (human-gate:list --initiative @proyecto). Un comando nuevo vuelve a pedirla.
+    (human-gate:list --initiative @proyecto). Un comando nuevo vuelve a pedirla. --verify: sale con 0 cuando lo publicado
+    responde; --rollback: vuelve a lo anterior si no; --path: lo que git no guarda y hace falta al publicar desde el
+    chat, que sale de una copia. Un valor vacio quita el suyo.
   nilo deploy [--project PATH]
     Despliega lo aprobado y commiteado que espera (next lo propone tras el PASS), una vez y desde la raiz. Sin la
     autorizacion del propietario no ejecuta nada (HUMAN-GATE-AUTHORIZATION-PENDING, DEPLOY-DENIED). El resultado y su
-    salida van al registro de cada bloque; un fallo (status FAILED, exit 1) deja lo pendiente como estaba.
+    salida van al registro de cada bloque; un fallo (status FAILED, exit 1) deja lo pendiente como estaba. Desde el chat
+    se le ensena al propietario que commit sale, y publica ese con su «si».
   nilo ui:paths [--path PATTERN ...] [--project PATH]
     Rutas de interfaz (config.ui.paths): sin --path las lee; con --path las fija. Se reservan al UI/UX salvo una
     unit developer visual:false sin señales visuales (config.ui.visual_signals amplía las predeterminadas).

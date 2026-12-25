@@ -32,6 +32,9 @@ Un agente no puede conectar, desconectar ni abrir proyectos: es del propietario.
   enseña. De la salida se tapan las claves de los `.env` del proyecto; una de otro sitio podría verse. Sin `sudo`.
 - Un proyecto que aún no está en GitHub se crea desde el chat: el agente lo pide con `gh repo create`, y el permiso enseña
   la cuenta, el nombre y si es privado, que es lo que será si no se dice. Subirlo se permite aparte.
+- `nilo deploy` publica desde el chat lo aprobado: el propietario ve qué versión sale, qué cambió desde la última y las
+  órdenes que la publican, y con su «sí» sale justo esa, desde una copia. Lo que no esté guardado en git no sale. Una
+  publicación empezada no se corta. Ver `nilo guide deploy`.
 - Lo que lee es lo que se ejecuta, palabra por palabra. Una orden que no se le puede enseñar entera (con algo que parece
   una clave, caracteres que no se ven o un hueco muy largo) se rechaza sin preguntarle, con lo que hay que cambiar.
 - Los ficheros con claves del proyecto (`.env`, `*.key`…) están tapados para el agente y para lo que ejecuta en el

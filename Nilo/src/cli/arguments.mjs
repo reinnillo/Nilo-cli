@@ -336,6 +336,7 @@ export function parseArgs(args) {
     else if (arg === "--security-mode") options.securityMode = args[++index];
     else if (arg === "--security-phase") options.securityPhase = args[++index];
     else if (arg === "--surface") options.securitySurfaces.push(args[++index]);
+    else if (arg === "--verify") options.verify = args[++index];
     else if (arg === "--rollback") options.rollback = args[++index];
     else if (arg === "--safe-test") options.safeTest = args[++index];
     else if (["--security-authorization", "--authorized-by", "--environment", "--expires-at", "--target",

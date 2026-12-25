@@ -392,6 +392,8 @@ const OWNER_COMMAND = /^(?:human-gate:answer|deploy|account(?!:list$)|autonomy(?
  * no lo hay, la marca del turno.
  */
 export function assertOwnerCommand(command, { env = process.env, walled = insideWall() } = {}) {
+  // Publicar desde el encierro es pedírselo por la puerta (DC1, 1.8.0): lo decide él.
+  if (walled && command === "deploy") return;
   if ((walled || env?.[CHAT_ENV]) && OWNER_COMMAND.test(command)) {
     throw new Error(`CHAT-OWNER-ONLY: nilo ${command} es del propietario, y lo está pidiendo un agente desde el chat; pregúntaselo en tu respuesta`);
   }

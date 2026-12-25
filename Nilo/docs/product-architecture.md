@@ -647,6 +647,13 @@ comando nuevo la vuelve a pedir y un «No autorizar» deja los PASS sin desplieg
 pendiente. Sin la autorización, `nilo deploy` no ejecuta nada y `next` lo dice
 como `DEPLOY-AUTHORIZATION-PENDING`. El dueño es `#execution/deploy`.
 
+El plan puede llevar además `verify`, `rollback` y `files` (1.8.0): se comprueba que
+lo publicado responde y, si no, se vuelve a lo anterior. Todo entra en la huella que
+se autoriza. Desde el chat, `nilo deploy` va a la puerta del encierro
+(`src/chat/deploy-order.mjs`): el propietario ve el commit, lo que cambió y las
+órdenes, y se publica ese commit desde una copia fuera del alcance del agente
+(`NILO_HOME/chat/deploy/`), por la misma vía (`publish`) que en la terminal.
+
 
 ## Contexto justo a tiempo
 

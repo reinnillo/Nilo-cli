@@ -17,6 +17,9 @@ import { gatekeeper, pendingApprovals, pinRepository, runOrder } from "#chat/app
 import { execute, githubRepository, judge, openGate, shown, wellFormed } from "#chat/gate";
 import { configureChatProject, readChatProject } from "#chat/projects";
 import { hostOrder } from "#chat/host-order";
+import { configureDeploy, readDeployState } from "#execution/deploy";
+import { readBlockRecord } from "#work/block-record";
+import { AUTHORIZE, PROJECT_GATE, answerHumanGate, readHumanGate } from "#work/human-gate";
 import { codeBlock, unreadable } from "#chat/readable";
 import { isSecretName, maskSecrets, secretFiles } from "#chat/secrets";
 import { answerApproval, openConversation, runTurn, sendMessage } from "#chat/turn";
@@ -105,7 +108,8 @@ test("OF1: una orden para el equipo enseña los ficheros del proyecto que nombra
 test("lo que es del propietario no lo contesta un agente del chat", () => {
   for (const command of ["human-gate:answer", "account:connect", "account:use", "account:remove", "autonomy", "autonomy:on", "autonomy:install", "deploy", "deploy:config", "chat:project", "chat:turn"]) {
     assert.throws(() => assertOwnerCommand(command, { env: { NILO_CHAT: "chat-1" }, walled: false }), /CHAT-OWNER-ONLY/, command);
-    assert.throws(() => assertOwnerCommand(command, { env: {}, walled: true }), /CHAT-OWNER-ONLY/, `${command}, aunque se quite la marca`);
+    // Publicar desde el encierro es pedirlo por la puerta (DC1).
+    if (command !== "deploy") assert.throws(() => assertOwnerCommand(command, { env: {}, walled: true }), /CHAT-OWNER-ONLY/, `${command}, aunque se quite la marca`);
     assert.doesNotThrow(() => assertOwnerCommand(command, { env: {}, walled: false }));
   }
   for (const command of ["status", "next", "autonomy:status", "autonomy:hook", "account:list", "human-gate:list", "human-gate:add"]) assert.doesNotThrow(() => assertOwnerCommand(command, { env: { NILO_CHAT: "chat-1" }, walled: true }), command);
@@ -197,7 +201,7 @@ async function walled(t, { waitMs = 15_000, before = null } = {}) {
   await writeFile(join(conversationDirectory(id, env), "turn-t.json"), JSON.stringify(beat));
   await updateConversation(id, (conversation) => { conversation.turn = { id: "t", status: "RUNNING", started_at: beat.heartbeat_at }; }, env);
   let wall;
-  const gate = await openGate({ root, handle: gatekeeper({ id, turnId: "t", root, env, wall: () => wall, waitMs, pollMs: 50 }) });
+  const gate = await openGate({ root, handle: gatekeeper({ id, turnId: "t", root, env, wall: () => wall, waitMs, pollMs: 50, answerMs: 500 }) });
   wall = await openWall({ root, env, door: gate.directory });
   t.after(async () => { await wall.close?.(); await gate.close(); });
   assert.equal(wall.available, true, wall.why);
@@ -422,6 +426,84 @@ test("OF1: lo permitido corre fuera del encierro una vez, con los ficheros que s
   assert.doesNotThrow(() => process.kill(left, 0));
   process.kill(left);
   assert.deepEqual(await readdir(join(env.NILO_HOME, "chat/orders")), []);
+});
+
+test("DC1: publicar desde el chat enseña qué sale y publica ese commit, aunque el agente siga escribiendo", real, async (t) => {
+  const { sh, git, approvals, answer, root, home, id, env } = await walled(t);
+  const next = async (what) => { const [found] = await until(async () => { const list = await approvals(); return list.length && list; }, what); return found; };
+  const deploy = () => sh(`node ${join(import.meta.dirname, "../bin/nilo.mjs")} deploy`);
+  const save = async (path, text, message) => { await writeFile(join(root, path), text); git("add", path); git("commit", "-qm", message); return git("rev-parse", "HEAD").trim(); };
+  const approved = async (commit) => writeFile(join(root, ".Nilo/runtime/deploy.json"), JSON.stringify({ schema_version: "1.0.0", pending: [{ block: "web/B-001", commits: [commit], since: new Date().toISOString() }], last: null }));
+  const files = async (approval) => ((await readConversation(id, env)).messages.find((message) => message.approval === approval.id).files ?? []).map(({ name, text }) => [name, text]);
+  const said = async () => (await readConversation(id, env)).messages.filter((message) => message.kind === "output").at(-1).text;
+  const outside = join(home, "web");
+  await mkdir(outside);
+  assert.match((await deploy()).stderr, /DEPLOY-NOT-CONFIGURED/);
+  await writeFile(join(root, ".gitignore"), ".Nilo/\n.env.prod\n");
+  await writeFile(join(root, "publica.sh"), `cp ${outside}/web ${outside}/antes 2>/dev/null; cat web.txt > ${outside}/web; cat .env.prod > ${outside}/env; basename "$PWD" > ${outside}/nombre; echo "$NILO_DEPLOY_PROJECT" >> ${outside}/nombre\n`);
+  await writeFile(join(root, ".env.prod"), "API_KEY=zanahoria-azul\n");
+  git("add", ".gitignore", "publica.sh");
+  const first = await save("web.txt", "uno", "la primera");
+  await configureDeploy({ project: root, command: "sh publica.sh", verify: `! grep -q malo ${outside}/web`, rollback: `cp ${outside}/antes ${outside}/web`, files: [".env.prod"] });
+  assert.match((await deploy()).stderr, /DEPLOY-NOTHING-PENDING/);
+  await approved(first);
+  assert.match((await deploy()).stderr, /HUMAN-GATE-AUTHORIZATION-PENDING/);
+  await answerHumanGate({ project: root, initiative: PROJECT_GATE, questionId: (await readHumanGate(root, PROJECT_GATE)).questions.at(-1).id, choice: AUTHORIZE });
+
+  await writeFile(join(root, "suelto.txt"), "sin guardar");
+  const asked = deploy();
+  const approval = await next("la publicación");
+  const read = approval.details.join("\n");
+  assert.equal(approval.title, "PUBLICAR TU PROYECTO");
+  assert.match(approval.command, /^publicar: sh publica\.sh\ncomprobar que responde: [\s\S]*volver atrás: /);
+  assert.match(read, new RegExp(`${first.slice(0, 8)}: la primera\\. Es la primera`));
+  assert.match(read, /no sale: [^\n]*`suelto\.txt`/);
+  assert.match(read, /sin guardar en git: `\.env\.prod`/);
+  assert.deepEqual((await files(approval)).map(([name]) => name), ["publica.sh"]);
+  // Mientras el propietario lo lee, el agente guarda otra cosa.
+  await save("web.txt", "dos", "la segunda");
+  await answer(approval.id, true);
+  const done = await asked;
+  assert.equal(done.code, 0, done.stderr + done.stdout);
+  assert.equal(await readFile(join(outside, "web"), "utf8"), "uno");
+  assert.equal(await readFile(join(outside, "env"), "utf8"), "API_KEY=zanahoria-azul\n");
+  assert.equal(await readFile(join(outside, "nombre"), "utf8"), `proyecto\n${root}\n`);
+  assert.equal(await said(), `Publicada la versión ${first.slice(0, 8)}, y responde.`);
+  assert.deepEqual((await readDeployState(root)).pending, []);
+  assert.equal((await readBlockRecord(root, "web/B-001")).entries.at(-1).passed, true);
+
+  // La siguiente enseña lo que cambió, falla al comprobarla y vuelve a la anterior.
+  await writeFile(join(root, "publica.sh"), `${await readFile(join(root, "publica.sh"), "utf8")}echo nueva-linea\n`);
+  git("add", "publica.sh");
+  const bad = await save("web.txt", "malo", "la tercera");
+  await approved(bad);
+  const failing = deploy();
+  const second = await next("la segunda");
+  assert.match(second.details.join("\n"), /Cambios desde la última vez \(2\):\n- la tercera\n- la segunda/);
+  assert.match((await files(second))[0][1], /^\+echo nueva-linea$/m);
+  await answer(second.id, true);
+  assert.equal((await failing).code, 1);
+  assert.equal(await readFile(join(outside, "web"), "utf8"), "uno");
+  assert.match(await said(), /^No se publicó la versión [\s\S]*Volví a lo anterior, y responde\./);
+  assert.equal((await readDeployState(root)).pending.length, 1);
+
+  // Un «no», un fichero cambiado después, un enlace, y la configuración de git del agente, que no corre fuera.
+  const refused = deploy();
+  await answer((await next("el no")).id, false);
+  assert.match((await refused).stderr, /no lo permite/);
+  const changed = deploy();
+  const third = await next("el cambio");
+  await writeFile(join(root, ".env.prod"), "API_KEY=otra-clave-distinta\n");
+  await answer(third.id, true);
+  assert.match((await changed).stderr, /\.env\.prod cambió/);
+  git("config", "core.fsmonitor", `touch ${outside}/escapado; false`);
+  git("config", "uploadpack.packObjectsHook", `touch ${outside}/escapado; false`);
+  await rm(join(root, ".env.prod"));
+  await symlink(join(home, "otro/codigo.txt"), join(root, ".env.prod"));
+  assert.match((await deploy()).stderr, /es un enlace/);
+  assert.equal(existsSync(join(outside, "escapado")), false);
+  await approved("0".repeat(40));
+  assert.match((await deploy()).stderr, /no está en la versión que saldría/);
 });
 
 test("EV1: las claves del proyecto no las lee ni una orden ni un programa, salvo que él las permita", real, async (t) => {

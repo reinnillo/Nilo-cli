@@ -11,5 +11,15 @@ modo urgente que despliegue antes; la velocidad sale de no tener saltos de más,
 - Con el PASS de la última entrega, Nilo deja el bloque pendiente de desplegar y `next` te da `nilo deploy`: lo ejecutas tú, una vez
   para todo lo pendiente, desde la raíz del proyecto. El resultado, con la salida, queda en el registro de cada
   bloque (`nilo code:block:show --block REF`).
+- `--verify TEXT` es un comando que sale con 0 cuando lo publicado responde (se repite hasta un minuto) y `--rollback TEXT`
+  el que vuelve a lo anterior si no. Volver atrás no deshace los cambios de una base de datos. Añadirlos pide otra
+  autorización.
+- Desde el chat, `nilo deploy` publica el commit actual desde una copia, no la carpeta de trabajo: le falta lo que git no
+  guarda (dependencias, datos, `.env`). Los ficheros que necesite se nombran con `--path`; las dependencias las instala el
+  comando, y los datos van con su ruta completa o desde `$NILO_DEPLOY_PROJECT`, la carpeta de siempre.
+  `$NILO_DEPLOY_COMMIT` es la versión que sale. Sin git no se publica desde el chat.
+- Con Docker Compose, dos cosas que ya fallaron: Docker 29 borra la imagen anterior al construir la nueva, así que
+  nómbrala antes (`docker tag app:latest app:anterior`) y vuelve a ella en `--rollback`; y valida el fichero antes de
+  levantar nada (`docker compose config -q && …`), sin abrir puertos que el proyecto no necesita.
 - Si falla, no se cierra nada: lo pendiente sigue pendiente y `next` lo muestra como `DEPLOY-FAILED` con la
   salida. Corrige la causa (una unit si es del código, la configuración si es del entorno) y vuelve a desplegar.
