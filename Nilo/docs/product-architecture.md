@@ -1116,6 +1116,10 @@ sólo mostraba el árbol de units, y ningún paso del flujo la ofrecía.
   final. Las vistas sólo declaran qué es cada cosa (`data-count-key`, `data-bar-key`, `data-state-key`,
   `data-pulse-key`, `data-tilt`, `data-depth`) y `micro.js` y `depth.js` animan lo que entró al repintar desde su
   valor anterior.
+- **Enterarse de los cambios.** `#view/watch` (`watchState`) es el único que observa el estado, para la página y para
+  `nilo top`. En Linux pone un vigilante por carpeta (`#core/watch-folders`), porque el recursivo de Node pone uno por
+  fichero y calla los que no caben; si el sistema no deja vigilar, al arrancar o después, compara el estado cada 5 segundos
+  y lo dice. El servidor escucha antes de construir el primer modelo, y un error al construirlo se ve en la página.
 - **El flujo la ofrece.** `.Nilo/runtime/view.json` registra la URL, la raíz y el pid de la vista abierta.
   `openView` (`#runtime/view-registry`) la da sólo si es de esta raíz y su proceso vive: con ella, el siguiente
   `nilo view` reutiliza el servidor y `next` trae `view.url`. `#view/launch` es dueño de su ciclo de vida: `nilo view`

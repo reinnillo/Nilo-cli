@@ -12,6 +12,9 @@ flujo está, qué pasó y qué espera de él, sin leer ficheros. Tú sigues trab
   (`TOP-NEEDS-TERMINAL`). Ofrécesela; no la ejecutes.
 - `--no-open` no abre el navegador (un servidor sin escritorio) y `--port N` fija el puerto. Sólo escucha en
   127.0.0.1 y sólo sirve lecturas: la página no cambia nada del proyecto.
+- Si la salida trae `remote`, el propietario está por SSH y esa dirección no abre en su navegador: pásale el texto tal
+  cual, con la orden que trae la página a su equipo. Si trae `notice`, el sistema no deja vigilar más ficheros: la página
+  funciona y ve los cambios cada pocos segundos; dile la orden que lo sube si quiere que vuelva a ser al momento.
 - Las secciones: «Ahora» (el paso actual, el siguiente y lo que bloquea), «Trabajo» (el árbol con su avance y el
   ciclo de cada unit), «Agentes» (cada delegación en el tiempo y los runs de otro proveedor), «Observatorio» (el
   consumo de todos los proveedores), «Actividad», «Decisiones» (las preguntas del

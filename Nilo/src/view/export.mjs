@@ -4,7 +4,7 @@ import { resolveProject } from "#core/paths";
 import { redactSecrets } from "#execution/code-run";
 import { projectActivity } from "#view/activity";
 import { renderShell, uiBundle } from "#view/bundle";
-import { niloFiles, readNiloFile } from "#view/files";
+import { niloFiles, readListed } from "#view/files";
 import { projectView } from "#view/project-view";
 
 /**
@@ -39,7 +39,7 @@ export async function exportView({ project = ".", out, now = new Date() } = {}) 
   let total = 0;
   for (const file of files) {
     if (file.size > MAX_FILE_BYTES || total + file.size > MAX_TOTAL_BYTES) continue;
-    contents[file.path] = await readNiloFile(root, file.path);
+    contents[file.path] = await readListed(root, file);
     total += file.size;
   }
   const data = { exported_at: now.toISOString(), view: redactValues(shareable(view)), activity: redactValues(activity), files, contents };

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -75,4 +75,21 @@ test("nilo view --export escribe la copia y dice dónde", async (t) => {
   assert.equal(run.status, 0, run.stderr);
   assert.equal(JSON.parse(run.stdout).file, out);
   assert.match(await readFile(out, "utf8"), /^<!doctype html>/);
+});
+
+test("guardar la copia cuesta en proporción a los ficheros: el inventario se recorre una vez, no una por fichero (IW3, 1.8.0)", async (t) => {
+  const { root, out } = await exported(t);
+  const reads = new URL("./support/fs-reads.mjs", import.meta.url).href;
+  const cost = async (files) => {
+    const directory = join(root, ".Nilo", "exploration", "relleno");
+    await mkdir(directory, { recursive: true });
+    for (let index = 0; index < files; index += 1) await writeFile(join(directory, `${index}.json`), `{"n":${index}}`);
+    const run = spawnSync(process.execPath, ["--import", reads, bin, "view", "--project", root, "--export", out], { encoding: "utf8", timeout: 120_000 });
+    assert.equal(run.status, 0, run.stderr);
+    const data = embedded(await readFile(out, "utf8"));
+    assert.equal(Object.keys(data.contents).filter((path) => path.includes("/relleno/")).length, files, "van todos los ficheros");
+    return Number(/NILO_FS_READS=(\d+)/.exec(run.stderr)[1]);
+  };
+  const [few, many] = [await cost(10), await cost(60)];
+  assert.ok((many - few) / 50 <= 5, `cada fichero de más cuesta ${(many - few) / 50} lecturas`);
 });

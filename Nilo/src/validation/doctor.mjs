@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { join, resolve } from "node:path";
 import { describeTasks, heavyTasks, machineMemory } from "#core/machine-load";
 import { abandonedWork } from "#core/owned-command";
+import { RAISE_WATCH_LIMIT, folderWatchProblem } from "#core/watch-folders";
 import { scmFor } from "#core/scm";
 import { headId as snapshotHead } from "#core/snapshot";
 import { instructionBlockRange, managedContentMatches } from "#install/install";
@@ -217,6 +218,10 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
     ? { id: "abandoned-work", status: "WARN", detail: `quedan ${commands.length} comandos de prueba y ${trees.length} carpetas temporales de un Nilo que ya no vive; `
       + `los que tienen ficha los cierra la siguiente orden que pruebe algo${trees.length ? `. Carpetas: ${trees.slice(0, 5).join(", ")}${trees.length > 5 ? "…" : ""}` : ""}` }
     : { id: "abandoned-work", status: "PASS", detail: "no queda nada en marcha ni en la carpeta temporal de un Nilo que ya no vive" });
+  // Si Linux no deja vigilar el estado (IW3, 1.8.0): la página y nilo top se enteran de los cambios más tarde.
+  const unwatched = process.platform === "linux" && await exists(join(root, ".Nilo")) ? folderWatchProblem(join(root, ".Nilo")) : null;
+  if (unwatched) checks.push({ id: "watch-limit", status: "WARN", detail: `el sistema no deja vigilar más ficheros (${unwatched}): nilo view y nilo top funcionan, pero ven los cambios cada pocos segundos y no al momento`,
+    command: unwatched === "ENOSPC" ? RAISE_WATCH_LIMIT : undefined });
   // Quien escucha los chats (CH3, 1.7.5), sólo si hay alguno conectado.
   const chat = await chatStatus({ repair: false });
   if (chat.connected) {

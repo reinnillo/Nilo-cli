@@ -1,7 +1,7 @@
 import { clip, printable, wrap } from "#core/terminal";
 import { listAccounts } from "#autonomy/accounts";
 import { liveNow, livePlan } from "#view/project-view";
-import { watchState } from "#view/live";
+import { describePolling, watchState } from "#view/watch";
 import { answerHumanGate } from "#work/human-gate";
 
 /**
@@ -304,8 +304,8 @@ export function runTop(root, { ui, input = process.stdin, output = process.stdou
       input.on("data", onData); input.once("end", onEnd); input.resume?.();
       output.on("resize", onResize);
       stopWatching = watchState(root, { onChange: () => { read().catch(finish); }, debounceMs: DEBOUNCE_MS, ...(observe ? { observe } : {}),
-        // Sin observador se sigue releyendo cada minuto: se dice, y no se cierra la pantalla por eso.
-        onError: (error) => { state = { ...state, notice: { ok: false, text: `No me entero de los cambios al momento, sólo cada minuto: ${error.message}` } }; paint(); } });
+        // Sin observador se compara cada pocos segundos: se dice, y no se cierra la pantalla por eso.
+        onPolling: (problem) => { state = { ...state, notice: { ok: false, text: describePolling(problem) } }; paint(); } });
       timer = setInterval(guarded(() => { ticks += 1; if (ticks % REREAD_TICKS === 0) read().catch(finish); else paint(); }), tickMs);
       read().catch(finish);
     } catch (error) { finish(error); }

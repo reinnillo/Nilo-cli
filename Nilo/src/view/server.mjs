@@ -104,13 +104,17 @@ async function listen(server, host, port) {
 
 /**
  * Levanta la vista. Sin `port`, prueba desde el preferido y, si están ocupados,
- * toma uno libre; con `port`, ése o falla.
+ * toma uno libre; con `port`, ése o falla. `watching` ajusta el observador (`startLive`).
  */
-export async function startViewServer({ project = ".", host = "127.0.0.1", port = null, live = true, onRebuild } = {}) {
+export async function startViewServer({ project = ".", host = "127.0.0.1", port = null, live = true, onRebuild, watching = {} } = {}) {
   if (!LOOPBACK_HOSTS.has(host)) throw new Error(`VIEW-LOOPBACK-REQUIRED: la vista sólo escucha en 127.0.0.1 o ::1, no en ${host}`);
   const root = await resolveProject(project);
-  const channel = live ? await startLive(root, { onRebuild }) : null;
-  const { handler, listening } = viewHandler(root, { routes: channel ? { "/api/events": channel.connect } : {} });
+  // Primero se escucha y después se construye el modelo (IW3, 1.8.0): en un proyecto grande, la página abre y dice que carga.
+  let channel = null;
+  const { handler, listening } = viewHandler(root, { routes: live ? {
+    "/api/events": (request, response) => channel.connect(request, response),
+    "/api/view": async (_, response) => sendJson(response, 200, await channel.view()),
+  } : {} });
   const server = createServer(handler);
   const candidates = port !== null ? [port] : [...Array.from({ length: PORT_ATTEMPTS }, (_, index) => PREFERRED_PORT + index), 0];
   for (const [index, candidate] of candidates.entries()) {
@@ -119,6 +123,7 @@ export async function startViewServer({ project = ".", host = "127.0.0.1", port 
     }
   }
   const { port: bound } = server.address();
+  if (live) channel = startLive(root, { onRebuild, ...watching });
   listening(host, bound);
   const close = async () => {
     await channel?.close();

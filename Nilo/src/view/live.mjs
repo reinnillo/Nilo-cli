@@ -1,19 +1,15 @@
-import { watch } from "node:fs";
-import { join } from "node:path";
 import { sha256 } from "#core/json";
-import { snapshotPaths } from "#core/snapshot";
-import { REPORT_FILE } from "#knowledge/exploration-report";
-import { viewRegistryPath } from "#runtime/view-registry";
 import { projectActivity } from "#view/activity";
 import { workChanges } from "#view/changes";
 import { VIEW_SECTIONS, projectView } from "#view/project-view";
+import { describePolling, watchState } from "#view/watch";
 
 /**
- * La vista en vivo (S2, 18.1.0): observa `.Nilo/` y los `.md` que Nilo escribe
- * en la raíz, agrupa las ráfagas de cambios, reconstruye el modelo en cola y
- * avisa por Server-Sent Events sólo de las secciones cuya huella cambió (y de la
- * actividad, si cambió su cabeza). Un cambio que no mueve el modelo, como el
- * contexto de sesión que escriben los hooks en cada turno, no avisa a nadie.
+ * La vista en vivo (S2, 18.1.0): observa el estado (`#view/watch`), agrupa las
+ * ráfagas de cambios, reconstruye el modelo en cola y avisa por Server-Sent
+ * Events sólo de las secciones cuya huella cambió (y de la actividad, si cambió su
+ * cabeza). Un cambio que no mueve el modelo, como el contexto de sesión que
+ * escriben los hooks en cada turno, no avisa a nadie.
  *
  * Cada aviso lleva lo que se calculó, no sólo qué cambió (E1, 22.2.0): hasta
  * 22.1.0 la página volvía a pedir `/api/view`, que reconstruía otro modelo, y
@@ -22,46 +18,14 @@ import { VIEW_SECTIONS, projectView } from "#view/project-view";
  * `update` su número de orden (`seq`), el contenido de las secciones que
  * cambiaron y los cambios de estado del trabajo (`#view/changes`).
  *
- * Lo que la propia vista escribe o refresca no se observa: su registro y la
- * caché de stat de las instantáneas sin git.
+ * El primer modelo se construye en la misma cola, sin que nadie lo espere para
+ * escuchar (IW3, 1.8.0): en un proyecto grande tarda, y la página ya está abierta
+ * diciendo que carga. Si no se puede construir, dice por qué, y el siguiente
+ * cambio lo intenta otra vez.
  */
 
 const HEARTBEAT_MS = 25_000;
 const ACTIVITY_HEAD = 50;
-
-const normalized = (path) => path.replaceAll("\\", "/");
-
-/** Los cambios que no son del estado: el registro de la vista, la caché de instantáneas, locks y temporales. */
-function ignored(root) {
-  const own = new Set([viewRegistryPath(root), snapshotPaths(root).index].map((path) => normalized(path).toLowerCase()));
-  const locks = normalized(join(root, ".Nilo", "runtime", "locks")).toLowerCase();
-  return (path) => {
-    const value = normalized(path).toLowerCase();
-    return own.has(value) || value.startsWith(`${locks}/`) || /\.tmp$|\.next$|~$/.test(value);
-  };
-}
-
-/**
- * Llama a `onChange(paths)` tras cada ráfaga de cambios del estado. Devuelve la
- * función que deja de observar. Un error del observador se entrega a `onError`,
- * salvo que algo desaparezca mientras lo mira (en Linux, una carpeta de bloqueo
- * que otro proceso ya soltó): eso es un cambio más, y sigue observando.
- */
-export function watchState(root, { onChange, onError = () => {}, debounceMs = 250, observe = watch }) {
-  const skip = ignored(root);
-  const pending = new Set();
-  let timer = null;
-  const queue = (path) => {
-    if (skip(path)) return;
-    pending.add(path);
-    clearTimeout(timer);
-    timer = setTimeout(() => { const paths = [...pending]; pending.clear(); onChange(paths); }, debounceMs);
-  };
-  const state = observe(join(root, ".Nilo"), { recursive: true }, (_, name) => { if (name) queue(join(root, ".Nilo", name.toString())); });
-  const report = observe(root, (_, name) => { if (name?.toString() === REPORT_FILE) queue(join(root, REPORT_FILE)); });
-  for (const watcher of [state, report]) watcher.on("error", (error) => (error?.code === "ENOENT" ? queue(error.path ?? join(root, ".Nilo")) : onError(error)));
-  return () => { clearTimeout(timer); state.close(); report.close(); };
-}
 
 /** Lo que la página muestra: el modelo, y las huellas de cada sección y de la cabeza de la actividad. */
 async function fingerprint(root) {
@@ -73,17 +37,20 @@ async function fingerprint(root) {
  * El canal en vivo: `connect` atiende `/api/events`; `close` corta el
  * observador y las conexiones. Las reconstrucciones van en cola: una ráfaga
  * durante otra espera a que acabe y compara contra lo último que se avisó.
+ * `watching()` es `null` mientras se vigila, o por qué se compara cada tanto.
  */
-export async function startLive(root, { debounceMs = 250, onRebuild = () => {} } = {}) {
+export function startLive(root, { debounceMs = 250, onRebuild = () => {}, build = fingerprint, observe, pollMs } = {}) {
   const clients = new Set();
-  let last = await fingerprint(root);
+  let last = null;
+  let failure = null;
+  let polling = null;
   let seq = 0;
   let queue = Promise.resolve();
   let heartbeat = null;
-  const broadcast = (event, data) => {
-    const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-    for (const client of clients) client.write(payload);
-  };
+  const frame = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  const broadcast = (event, data) => { for (const client of clients) client.write(frame(event, data)); };
+  // El modelo entero con el último número de orden: al conectar o reconectar, la página parte de lo mismo que el canal.
+  const ready = () => ({ seq, generated_at: last.generated_at, view: last.view, polling });
   // Como mucho una reconstrucción en curso y otra pendiente: lo que llega mientras tanto se suma a la pendiente.
   let pending = null;
   const rebuild = (changed) => {
@@ -94,10 +61,13 @@ export async function startLive(root, { debounceMs = 250, onRebuild = () => {} }
       pending = null;
       const started = Date.now();
       try {
-        const next = await fingerprint(root);
-        const sections = [...VIEW_SECTIONS, "activity"].filter((section) => next.hashes[section] !== last.hashes[section]);
-        const changes = sections.length ? workChanges(last.view, next.view) : [];
+        const next = await build(root);
+        const previous = last;
         last = next;
+        failure = null;
+        if (!previous) { broadcast("ready", ready()); return; }
+        const sections = [...VIEW_SECTIONS, "activity"].filter((section) => next.hashes[section] !== previous.hashes[section]);
+        const changes = sections.length ? workChanges(previous.view, next.view) : [];
         if (sections.length) {
           seq += 1;
           const content = Object.fromEntries(sections.filter((section) => section !== "activity").map((section) => [section, next.view[section]]));
@@ -105,17 +75,25 @@ export async function startLive(root, { debounceMs = 250, onRebuild = () => {} }
         }
         onRebuild({ paths, sections, changes, ms: Date.now() - started });
       } catch (error) {
-        broadcast("build-error", { message: error.message });
+        failure = { message: error.message };
+        broadcast("build-error", failure);
         onRebuild({ paths, error, ms: Date.now() - started });
       }
     });
   };
-  const stop = watchState(root, { onChange: rebuild, onError: (error) => broadcast("build-error", { message: error.message }), debounceMs });
+  // Se vigila antes de construir el primer modelo: lo que cambie mientras tanto lo pone al día.
+  const stop = watchState(root, { onChange: rebuild, debounceMs, ...(observe ? { observe } : {}), ...(pollMs ? { pollMs } : {}),
+    onPolling: (problem) => { polling = { ...problem, message: describePolling(problem) }; broadcast("polling", polling); } });
+  rebuild([]);
+  const first = queue;
+  let built = false;
+  first.then(() => { built = true; });
   const connect = (request, response) => {
     response.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", Connection: "keep-alive",
       "X-Content-Type-Options": "nosniff" });
-    // El modelo entero con el último número de orden: al conectar o reconectar, la página parte de lo mismo que el canal.
-    response.write(`retry: 2000\nevent: ready\ndata: ${JSON.stringify({ seq, generated_at: last.generated_at, view: last.view })}\n\n`);
+    response.write("retry: 2000\n\n");
+    if (last) response.write(frame("ready", ready()));
+    if (failure) response.write(frame("build-error", failure));
     clients.add(response);
     heartbeat ??= setInterval(() => { for (const client of clients) client.write(": ping\n\n"); }, HEARTBEAT_MS);
     heartbeat.unref?.();
@@ -124,6 +102,11 @@ export async function startLive(root, { debounceMs = 250, onRebuild = () => {} }
       if (!clients.size) { clearInterval(heartbeat); heartbeat = null; }
     });
   };
+  /** El modelo que pide la página: el primero, si aún se está construyendo, sin construir otro a la vez; después, uno del momento. */
+  const view = async () => {
+    if (!built) { await first; if (last) return last.view; }
+    return projectView(root);
+  };
   const close = async () => {
     stop();
     clearInterval(heartbeat);
@@ -131,5 +114,5 @@ export async function startLive(root, { debounceMs = 250, onRebuild = () => {} }
     clients.clear();
     await queue;
   };
-  return { connect, close, rebuild: () => rebuild([]), idle: () => queue };
+  return { connect, close, view, watching: () => polling, rebuild: () => rebuild([]), idle: () => queue };
 }

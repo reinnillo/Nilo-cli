@@ -22,13 +22,24 @@ import { startViewServer } from "#view/server";
 
 const BIN = fileURLToPath(new URL("../../bin/nilo.mjs", import.meta.url));
 
+/**
+ * Por SSH, la dirección es del servidor y no abre en el navegador de quien mira:
+ * cómo traerla a su equipo. No se adivina el destino: es el que escribe para conectarse.
+ */
+export function remoteHelp(url, env = process.env) {
+  if (!env.SSH_CONNECTION && !env.SSH_TTY) return {};
+  const { port } = new URL(url);
+  return { remote: `Estás conectado por SSH y esta dirección es del servidor. En tu equipo, en otra terminal: ssh -N -L ${port}:127.0.0.1:${port} USUARIO@SERVIDOR (lo mismo que escribes para conectarte), y abre http://127.0.0.1:${port}/. En VS Code o Cursor conectados por SSH, basta con reenviar el puerto ${port} en la pestaña «Puertos».` };
+}
+
 /** Sirve la vista en este proceso. `report` recibe una vez lo que se imprime; vuelve cuando la vista se cierra. */
 export async function foregroundView(root, { port = null, open, report }) {
   const existing = await openView(root);
-  if (existing) { report({ url: existing.url, reused: true, pid: existing.pid, browser: await open(existing.url) }); return; }
+  if (existing) { report({ url: existing.url, reused: true, pid: existing.pid, ...remoteHelp(existing.url), browser: await open(existing.url) }); return; }
   const view = await startViewServer({ project: root, port });
   await registerView(root, { url: view.url });
-  report({ url: view.url, reused: false, pid: process.pid, stop: "Ctrl+C o nilo view --stop la cierran", browser: await open(view.url) });
+  const slow = view.live.watching();
+  report({ url: view.url, reused: false, pid: process.pid, stop: "Ctrl+C o nilo view --stop la cierran", ...(slow ? { notice: slow.message } : {}), ...remoteHelp(view.url), browser: await open(view.url) });
   await new Promise((resolve) => { process.once("SIGINT", resolve); process.once("SIGTERM", resolve); });
   await view.close();
   await clearView(root);
@@ -58,7 +69,7 @@ function firstReport(child) {
  */
 export async function launchView(root, { port = null, open, bin = BIN } = {}) {
   const existing = await openView(root);
-  if (existing) return { url: existing.url, reused: true, pid: existing.pid, browser: await open(existing.url) };
+  if (existing) return { url: existing.url, reused: true, pid: existing.pid, ...remoteHelp(existing.url), browser: await open(existing.url) };
   const args = [bin, "view", "--foreground", "--no-open", "--project", root, ...(Number.isInteger(port) ? ["--port", String(port)] : [])];
   const child = spawn(process.execPath, args, { detached: true, env: detachedEnvironment(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   const started = await firstReport(child);
@@ -66,7 +77,7 @@ export async function launchView(root, { port = null, open, bin = BIN } = {}) {
   child.stdout.destroy();
   child.stderr.destroy();
   child.unref();
-  return { url: started.url, reused: started.reused === true, pid: started.pid ?? child.pid, stop: "nilo view --stop la cierra", browser: await open(started.url) };
+  return { url: started.url, reused: started.reused === true, pid: started.pid ?? child.pid, stop: "nilo view --stop la cierra", ...(started.notice ? { notice: started.notice } : {}), ...remoteHelp(started.url), browser: await open(started.url) };
 }
 
 const STOP_POLL_MS = 50;

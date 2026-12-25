@@ -77,7 +77,12 @@ export async function readNiloFile(project = ".", path) {
   const root = await resolveProject(project);
   const entry = (await niloFiles(root)).find((file) => file.path === path);
   if (!entry) throw Object.assign(new Error(`VIEW-FILE-NOT-LISTED: ${path} no es un fichero de Nilo que la vista muestre`), { code: "VIEW-FILE-NOT-LISTED" });
-  const text = redactSecrets(await readFile(join(root, ...path.split("/")), "utf8"));
+  return readListed(root, entry);
+}
+
+/** El contenido de una entrada del inventario, para quien ya lo tiene: releerlo por cada fichero hacía la copia cuadrática (IW3, 1.8.0). */
+export async function readListed(root, entry) {
+  const text = redactSecrets(await readFile(join(root, ...entry.path.split("/")), "utf8"));
   if (entry.format === "markdown") return { ...entry, html: renderMarkdown(text) };
   if (entry.format === "jsonl") {
     const lines = text.split(/\r?\n/).filter((line) => line.trim());

@@ -85,6 +85,8 @@ function shell() {
       }).join("")}</nav>
       ${past ? `<div class="past-banner">${icon("clock")}<span>Así estaba el proyecto el <b>${esc(fullDate(state.at))}</b>: las units, las delegaciones y las preguntas, como entonces; el siguiente paso y los totales son los de ahora.</span>
         <button class="button" type="button" data-action="now">Volver a ahora</button></div>` : ""}
+      ${view && state.error ? `<div class="past-banner" data-notice="error">${icon("alert")}<span>No se pudo leer el estado nuevo, y ves el anterior: ${esc(state.error)}</span></div>` : ""}
+      ${view && state.polling ? `<div class="past-banner" data-notice="polling">${icon("clock")}<span>${esc(state.polling.message)}</span></div>` : ""}
     </div></header>
     <main id="main" data-key="main" tabindex="-1"></main>`;
 }
@@ -241,12 +243,20 @@ async function refreshActivity() {
 function connect() {
   const events = source.events();
   if (!events) return;
-  events.addEventListener("ready", (event) => {
+  events.addEventListener("ready", async (event) => {
     const data = JSON.parse(event.data);
-    if (data.view) { state.view = data.view; state.seq = data.seq ?? 0; state.error = null; }
+    const first = !state.view;
+    state.view = data.view;
+    state.seq = data.seq ?? 0;
+    state.error = null;
+    state.polling = data.polling ?? null;
     state.liveState = "live";
+    // El primer modelo no se pudo leer al abrir y ahora sí: la actividad tampoco se leyó.
+    if (first) await refreshActivity();
     render();
   });
+  // Sin vigilancia del sistema, los cambios llegan cada pocos segundos: se dice (IW3, 1.8.0).
+  events.addEventListener("polling", (event) => { state.polling = JSON.parse(event.data); render(); });
   events.addEventListener("update", async (event) => {
     const data = JSON.parse(event.data);
     if (!state.view || data.seq <= state.seq) return;

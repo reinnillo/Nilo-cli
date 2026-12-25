@@ -164,7 +164,7 @@ test("la terminal queda como estaba también con Ctrl+C, con una señal, si se c
   const open = runTop(root, { ui: ui(), env, ...watched, tickMs: 60_000, observe });
   await until(() => /Lo siguiente/.test(watched.screen()));
   watchers[0].emit("error", Object.assign(new Error("ENOSPC: sin vigilantes"), { code: "ENOSPC" }));
-  await until(() => /No me entero de los cambios al momento/.test(watched.screen()));
+  await until(() => /los cambios se ven cada 5 segundos/.test(watched.screen()));
   watched.input.emit("data", "q"); await open;
   // Un proyecto que no se puede leer dice por qué, en la terminal de siempre.
   const fake = fakeTerminal();
