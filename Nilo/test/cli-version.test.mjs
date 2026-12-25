@@ -24,8 +24,8 @@ test("la ayuda de work:add describe la ubicación como obligatoria y que Nilo as
   const result = spawnSync(process.execPath, [join(root, "bin", "nilo.mjs"), "help", "--all"], { cwd: root, encoding: "utf8" });
   assert.equal(result.status, 0);
   assert.doesNotMatch(result.stdout, /se admite con advertencia UNIT-PLACEMENT-REQUIRED/);
-  assert.match(result.stdout, /se rechaza con UNIT-PLACEMENT-REQUIRED/);
-  assert.match(result.stdout, /Nilo numera los nodos nuevos y asigna la referencia de la\s+unit \(<initiative>\/U-000\); no hay --id/);
+  assert.match(result.stdout, /La ubicación es obligatoria \(UNIT-PLACEMENT-REQUIRED\)/);
+  assert.match(result.stdout, /Nilo numera los nodos y la unit, y los devuelve/);
 });
 
 test("help ya no expone lo retirado en 13.0.0 ni las clases de ejecución", () => {

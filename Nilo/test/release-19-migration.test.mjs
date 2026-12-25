@@ -47,13 +47,13 @@ test("upgrade marca la initiative que no declara propósito y publicación y no 
   const applied = await applyUpgrade({ project: root, apply: true });
   assert.equal(applied.applied, true);
   const marked = await readTree(root, ANTERIOR);
-  assert.equal(marked.restructure_required.reason, "declarar propósito y publicación (19.0.0)");
+  assert.equal(marked.restructure_required.reason, "declarar propósito y publicación");
   assert.deepEqual(await readTree(root, DECLARADA), declaredTree);
 
   // Sus units se siguen leyendo; planificar más pide reescribir el árbol declarado.
   assert.equal((await getWorkItem(root, before.id)).item.status, "READY");
   await assert.rejects(unit(ANTERIOR, "conciliar el pago", { phase: "P-000", block: "B-000" }),
-    /WORK-TREE-RESTRUCTURE-REQUIRED: anterior es un árbol anterior al estándar vigente \(declarar propósito y publicación \(19\.0\.0\)\).*propósito y la publicación de la initiative \(purpose, release\)/);
+    /WORK-TREE-RESTRUCTURE-REQUIRED: anterior es un árbol anterior al estándar vigente \(declarar propósito y publicación\).*propósito y la publicación de la initiative \(purpose, release\)/);
 
   await rollbackUpgrade({ project: root, backup: applied.backup, apply: true });
   assert.equal(Object.hasOwn(await readTree(root, ANTERIOR), "restructure_required"), false, "el rollback devuelve el árbol como estaba");
