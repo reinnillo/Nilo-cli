@@ -297,7 +297,7 @@ export function initiativeTreeErrors(tree, items = new Map()) {
     if (level !== "initiative" && !isNodeNumber(node.id, level)) {
       // Un árbol anterior a 7.0.0 nombra sus nodos a mano; el upgrade los numera.
       errors.push(`WORK-TREE-UNNUMBERED: ${level} ${JSON.stringify(node.id ?? null)} no es un número asignado por Nilo (${NODE_LEVELS[level]}-000); `
-        + "un árbol anterior a 7.0.0 se renumera con nilo upgrade --apply");
+        + "un árbol de una versión vieja se renumera con nilo upgrade --apply");
     } else if (level !== "initiative") count(numbers, node.id);
     if (typeof node.title !== "string" || node.title.trim().length < 3) errors.push(`WORK-TREE-SHAPE: ${label} no tiene título (al menos 3 caracteres)`);
     if (!TREE_STATUS_SET.has(node.status)) errors.push(`WORK-TREE-SHAPE: ${label} tiene un status desconocido: ${JSON.stringify(node.status ?? null)}`);
@@ -318,8 +318,8 @@ export function initiativeTreeErrors(tree, items = new Map()) {
     // Un árbol anterior a 9.0.0 cuelga sus bloques de sesiones: se aplana con el
     // upgrade, y leerlo a medias daría una lista de errores que no dice por qué.
     if (Object.hasOwn(phase, "sessions")) {
-      errors.push(`WORK-TREE-SESSION-RETIRED: ${nodeLabel("phase", phase)} tiene sesiones; desde 9.0.0 los bloques cuelgan de su fase. `
-        + "Un árbol anterior se aplana con nilo upgrade --apply; uno que escribes declara phases[].blocks[]");
+      errors.push(`WORK-TREE-SESSION-RETIRED: ${nodeLabel("phase", phase)} tiene sesiones, y los bloques cuelgan de su fase. `
+        + "Un árbol de una versión vieja se aplana con nilo upgrade --apply; uno que escribes declara phases[].blocks[]");
       continue;
     }
     shape("phase", phase, nodeLabel("phase", phase), "blocks");
@@ -571,7 +571,7 @@ export const NEW_NODE_FLAGS = KINDS.map(newNodeFlags).join(" ");
 export const NODE_FLAGS_BY_LEVEL = Object.freeze(Object.fromEntries(KINDS.map((level) =>
   [level, `${FLAG_NAMES[level]} ${NODE_LEVELS[level]}-000|${newNodeFlags(level)}`])));
 
-export const SESSION_RETIRED_ERROR = "UNIT-PLACEMENT-SESSION-RETIRED: la sesión ya no es un nivel del árbol (9.0.0): un bloque cuelga de su fase. "
+export const SESSION_RETIRED_ERROR = "UNIT-PLACEMENT-SESSION-RETIRED: la sesión ya no es un nivel del árbol: un bloque cuelga de su fase. "
   + "Quita --session, --session-title y --session-goal (session, session_title y session_goal en --from) y declara, por nivel, "
   + `el número de un nodo existente (${EXISTING_NODE_FLAGS}) o uno nuevo con lo que declara (${NEW_NODE_FLAGS})`;
 

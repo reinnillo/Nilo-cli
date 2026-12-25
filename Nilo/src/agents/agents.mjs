@@ -84,7 +84,7 @@ export async function startAgentSession({ project = ".", provider = "generic", s
   assertProviderId(provider);
   assertString(sessionId, "session-id");
   if (supportsSubagents !== undefined) {
-    throw new Error("supportsSubagents se retiró en 21.0.0: declara la capacidad con session:capability, su superficie y su evidencia");
+    throw new Error("supportsSubagents ya no existe: declara la capacidad con session:capability, su superficie y su evidencia");
   }
   const root = await resolveProject(project);
   const items = await listWorkItems(root);

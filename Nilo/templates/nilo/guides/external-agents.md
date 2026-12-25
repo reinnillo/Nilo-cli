@@ -2,12 +2,12 @@
 
 Tus subagentes son de tu proveedor (`delegation:add`). Si en la máquina hay instalada la CLI de otro (Claude,
 Codex, Gemini), puede hacer para una unit lo que tu proveedor no hace: imágenes y trabajo visual (Codex), contexto
-muy largo para leer muchos documentos a la vez (Gemini). Usa la cuenta del propietario en ese proveedor: desde 22.5.0
+muy largo para leer muchos documentos a la vez (Gemini). Usa la cuenta del propietario en ese proveedor:
 lo cubre su decisión permanente, así que no se pregunta por initiative; un «no» que ya dio en una initiative se
 respeta en ella. Con varias cuentas, es la de este proyecto o la principal (`nilo account:list`); conectarlas y cambiar de
 una a otra es del propietario (guía `autonomy`).
 
-## Roles en la otra CLI (22.5.0; Codex desde 22.8.0)
+## Roles en la otra CLI
 
 Qué roles ejecuta cada CLI lo decide el propietario por rol (`ROLES.md`, `nilo profile:set --role ROL --executor`);
 por defecto, el developer y el explorer los ejecuta la que no es la tuya, cuando puede. No lo decides tú: `next` y `delegation:add` traen `executor`. Con `external-cli`, `delegation:add`

@@ -24,7 +24,7 @@ export async function recordDecision({ project = ".", id, sessionId, decision, r
   assertString(id, "id", { pattern: UNIT_REF });
   if (role !== undefined && role !== null && role !== ORCHESTRATOR_ACTOR) {
     throw retiredRoleError(role)
-      ?? new Error(`ROLE-DECISION-SESSION: la decisión la registra la sesión del orchestrator con --session-id; --role ${role} ya no decide (20.0.0)`);
+      ?? new Error(`ROLE-DECISION-SESSION: la decisión la registra la sesión del orchestrator con --session-id; --role ${role} ya no decide`);
   }
   if (typeof decision !== "string" || decision.trim().length < 12) throw new Error("ROLE-DECISION-REQUIRED: --decision dice qué se decidió y por qué");
   const root = await resolveProject(project);

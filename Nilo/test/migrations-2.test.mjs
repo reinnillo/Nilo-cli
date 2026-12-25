@@ -119,7 +119,7 @@ test("rollback liga manifest y backupRoot al proyecto invocante", async (t) => {
   const config = JSON.parse(await readFile(configPath, "utf8")); config.schema_version = "2.0.0";
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
   const applied = await applyUpgrade({ project: first.root, apply: true });
-  await assert.rejects(rollbackUpgrade({ project: second.root, backup: applied.backup }), /fuera del directorio|otro proyecto/);
+  await assert.rejects(rollbackUpgrade({ project: second.root, backup: applied.backup }), /backup fuera de|otro proyecto/);
 });
 
 test("rollback rechaza escape físico mediante symlink", async (t) => {

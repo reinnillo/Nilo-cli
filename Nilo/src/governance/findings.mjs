@@ -253,8 +253,8 @@ function copyWarning(findingId, label, ref, pinned) {
  * Cola de los mensajes de evidencia irrecuperable: dónde se buscó la copia y cuál es la salida (#66). Desde
  * 13.0.0 una pérdida ya no se atesta: lo fijado antes de 5.20.1 lo atestó, si hacía falta, un proyecto en 12.x.
  */
-const NO_COPY = "; su contenido fijado tampoco está en .Nilo/runtime/finding-evidence (lo fijado antes de 5.20.1 no tiene copia). "
-  + "Restaura el fichero con el contenido que se fijó: una pérdida ya no se atesta (13.0.0)";
+const NO_COPY = "; su contenido fijado tampoco está en .Nilo/runtime/finding-evidence (lo que se fijó con versiones viejas no tiene copia). "
+  + "Restaura el fichero con el contenido que se fijó: una pérdida ya no se atesta";
 
 /**
  * `finding:resolve` (9.0.0): el auditor independiente de una unit que juzga sola

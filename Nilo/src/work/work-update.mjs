@@ -59,7 +59,7 @@ const NOT_PLANNED_FIELDS = Object.freeze({
 const CLASS_REASON = Object.freeze({
   identity: "es identidad de la unit: se fija al crearla y nadie la cambia",
   runtime: "lo escribe Nilo con sus comandos, no la planificación",
-  legacy: "es heredado de 7.x y de sólo lectura",
+  legacy: "es heredado y de sólo lectura",
 });
 
 const invalid = (detail) => new Error(`WORK-UPDATE-INVALID: ${detail}`);

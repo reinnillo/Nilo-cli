@@ -412,7 +412,7 @@ test("#66: lo fijado que se perdió no se atesta desde 13.0.0: el error dice có
   const perdido = await verifyFindings(root, "WORK-001");
   assert.equal(perdido.ok, false);
   assert.ok(deFinding(perdido, "DIRECT-001").length >= 2 && deFinding(perdido, "DIRECT-002").length >= 2, perdido.errors.join("\n"));
-  assert.match(perdido.errors.join("\n"), /Restaura el fichero con el contenido que se fijó: una pérdida ya no se atesta \(13\.0\.0\)/, "el error nombra la salida");
+  assert.match(perdido.errors.join("\n"), /Restaura el fichero con el contenido que se fijó: una pérdida ya no se atesta/, "el error nombra la salida");
   assert.doesNotMatch(perdido.errors.join("\n"), /finding:attest-evidence/);
 
   await atestacionPrevia(root, "DIRECT-001");

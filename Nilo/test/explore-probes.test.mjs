@@ -326,7 +326,7 @@ test("--host se retiró: explore:probe lo rechaza nombrando la vía nueva y ning
   const cli = spawnSync(process.execPath, [fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url)), "explore:probe", "--type", "ports", "--host", "prod", "--project", root],
     { encoding: "utf8" });
   assert.notEqual(cli.status, 0);
-  assert.match(cli.stderr, /PROBE-HOST-RETIRED: --host se retiró en 22\.0\.0[\s\S]*hub:join[\s\S]*initiative:share/);
+  assert.match(cli.stderr, /PROBE-HOST-RETIRED: --host ya no existe[\s\S]*hub:join[\s\S]*initiative:share/);
   // Cada tipo corre en esta máquina: ningún argv empieza por ssh, scp ni rsync.
   const { executor, calls } = fakeExecutor({});
   for (const type of PROBE_TYPE_IDS) {

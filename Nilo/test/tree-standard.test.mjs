@@ -219,7 +219,7 @@ test("el mismo árbol inválido lo rechazan work:add, work:update (contrato y pl
 test("la sesión salió del árbol: ningún camino la declara y un árbol con sesiones se rechaza con el upgrade como salida", async (t) => {
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
-  const retired = /UNIT-PLACEMENT-SESSION-RETIRED: la sesión ya no es un nivel del árbol \(9\.0\.0\).*--phase P-000 --block B-000/;
+  const retired = /UNIT-PLACEMENT-SESSION-RETIRED: la sesión ya no es un nivel del árbol: .*--phase P-000 --block B-000/;
   for (const session of [{ session: "S-000" }, { sessionTitle: "Sesión" }, { sessionGoal: "Analizar una parte" }]) {
     await assert.rejects(addWorkItemAsPlanner({ ...unit("con sesión"), project: root, ...PHASE, ...BLOCK, ...session }), retired, JSON.stringify(session));
   }
@@ -230,8 +230,8 @@ test("la sesión salió del árbol: ningún camino la declara y un árbol con se
   // El validador: una fase con sesiones da un solo error que dice la forma nueva y la salida.
   const { tree: flat, items } = built({ blocks: 2, units: 2 });
   assert.deepEqual(initiativeTreeErrors(withSession(flat), items), [
-    "WORK-TREE-SESSION-RETIRED: la fase P-000 «Fase» tiene sesiones; desde 9.0.0 los bloques cuelgan de su fase. "
-      + "Un árbol anterior se aplana con nilo upgrade --apply; uno que escribes declara phases[].blocks[]"]);
+    "WORK-TREE-SESSION-RETIRED: la fase P-000 «Fase» tiene sesiones, y los bloques cuelgan de su fase. "
+      + "Un árbol de una versión vieja se aplana con nilo upgrade --apply; uno que escribes declara phases[].blocks[]"]);
 
   // work:plan:write con sesiones, y un árbol en disco con sesiones: lo rechazan escritura, lectura y reconciliación.
   const path = join(root, ".Nilo", "work", "queue", INITIATIVE, "initiative.json");

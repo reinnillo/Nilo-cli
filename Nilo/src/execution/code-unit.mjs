@@ -434,7 +434,7 @@ function reviewAcceptance(acceptance, errors) {
   if (value.runner === undefined) return { checks, test_command: command, ...visual };
   // Desde 13.0.0 todo corre en el host: `runner: host`, que pedían las units que
   // necesitaban el host con Docker, se lee y no cambia nada.
-  if (value.runner !== "host") errors.push("acceptance.runner sólo admite host: desde 13.0.0 la prueba corre siempre en el host y el campo no cambia nada");
+  if (value.runner !== "host") errors.push("acceptance.runner sólo admite host: la prueba corre siempre en el host y el campo no cambia nada");
   return { checks, test_command: command, runner: "host", ...visual };
 }
 

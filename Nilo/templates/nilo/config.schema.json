@@ -148,7 +148,7 @@
         "profile": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
-          "description": "Perfil de modelos del proyecto (P1, 22.5.0): economico, equilibrado, maxima-calidad, adaptativo (según el riesgo de cada tarea) o uno propio (nilo profile:create, 1.7.3). nilo profile:show y nilo profile:set."
+          "description": "Perfil de modelos del proyecto: economico, equilibrado, maxima-calidad, adaptativo (según el riesgo de cada tarea) o uno propio (nilo profile:create, 1.7.3). nilo profile:show y nilo profile:set."
         },
         "launch_memory": {
           "enum": ["full", "compact"],
@@ -156,7 +156,7 @@
         },
         "roles": {
           "$ref": "#/$defs/roleSettings",
-          "description": "Ajustes del propietario por rol, que ganan al perfil y sobreviven a un cambio de perfil (P1, 22.5.0)."
+          "description": "Ajustes del propietario por rol, que ganan al perfil y sobreviven a un cambio de perfil."
         },
         "profile_base": {
           "enum": ["economico", "equilibrado", "maxima-calidad", "adaptativo"],
@@ -201,7 +201,7 @@
         },
         "limits": {
           "type": "object",
-          "description": "Admisión (C1, 22.5.0; CO1, 1.5.0). Por proveedor: subagents, todos los subagentes vivos de cualquier modelo (4 por defecto); heavy, los de clase pesada (4); external_runs, runs externos vivos (2). unattended_batch: units que una sesión desatendida lanza a la vez (2). min_free_memory_mb (RC2, 1.8.0): la memoria que la máquina conserva libre antes de empezar otro agente u otra suite (1024, o la octava parte en una de menos de 8 GB). 0 desactiva cada límite.",
+          "description": "Admisión. Por proveedor: subagents, todos los subagentes vivos de cualquier modelo (4 por defecto); heavy, los de clase pesada (4); external_runs, runs externos vivos (2). unattended_batch: units que una sesión desatendida lanza a la vez (2). min_free_memory_mb (RC2, 1.8.0): la memoria que la máquina conserva libre antes de empezar otro agente u otra suite (1024, o la octava parte en una de menos de 8 GB). 0 desactiva cada límite.",
           "properties": {
             "unattended_batch": { "type": "integer", "minimum": 0 },
             "min_free_memory_mb": { "type": "integer", "minimum": 0 }
@@ -464,7 +464,7 @@
           }
         },
         "structure": {
-          "description": "Umbrales de estructura del código (22.8.0): cuándo un archivo pesa, cuándo uno acumula y qué no se mide. Sin la sección, 400 líneas, 5 units en 30 días y nada excluido.",
+          "description": "Umbrales de estructura del código: cuándo un archivo pesa, cuándo uno acumula y qué no se mide. Sin la sección, 400 líneas, 5 units en 30 días y nada excluido.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -522,7 +522,7 @@
       }
     },
     "deploy": {
-      "description": "Cómo se despliega el proyecto tras el PASS de un bloque (15.0.0) y la autorización del propietario para ese comando, copiada del gate del proyecto.",
+      "description": "Cómo se despliega el proyecto tras el PASS de un bloque y la autorización del propietario para ese comando, copiada del gate del proyecto.",
       "type": "object",
       "additionalProperties": false,
       "properties": {

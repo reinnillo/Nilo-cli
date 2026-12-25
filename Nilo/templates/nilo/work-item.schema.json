@@ -56,19 +56,19 @@
         }
       ]
     },
-    "human_gate": { "type": ["string", "null"], "description": "Heredado de 7.x y de sólo lectura: nadie lo lee ni lo escribe desde 8.0.0; upgrade lo convierte en las units abiertas y lo conserva en las cerradas" },
+    "human_gate": { "type": ["string", "null"], "description": "Heredado y de sólo lectura: ya nadie lo lee ni lo escribe; upgrade lo convierte en las units abiertas y lo conserva en las cerradas" },
     "deliverable": { "enum": ["code", "report", null] },
     "notes": {
       "description": "Las notas que la unit resuelve (1.4.0): la nota pasa a en trabajo y queda resuelta cuando todas las units que la citan están DONE.",
       "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^N-[0-9]{3,}$" }
     },
     "structure_decision": {
-      "description": "Por qué no se reorganiza antes el archivo que acumula (hallazgo de estructura abierto) que la unit toca (22.8.0): lo decide y registra la sesión del orchestrator al planificar, sin firma del propietario.",
+      "description": "Por qué no se reorganiza antes el archivo que acumula (hallazgo de estructura abierto) que la unit toca: lo decide y registra la sesión del orchestrator al planificar, sin firma del propietario.",
       "type": "object", "additionalProperties": false, "required": ["decision", "decided_at"],
       "properties": { "decision": { "type": "string", "minLength": 12 }, "decided_at": { "type": "string", "minLength": 1 } }
     },
     "needs_external": {
-      "description": "Lo que la unit necesita de otro proveedor (21.3.0): next propone el run antes de delegar su rol.",
+      "description": "Lo que la unit necesita de otro proveedor: next propone el run antes de delegar su rol.",
       "oneOf": [
         { "type": "null" },
         {
@@ -111,7 +111,7 @@
       }
     },
     "awaiting_owner": {
-      "description": "Heredado de 7.x y de sólo lectura: nadie lo lee ni lo escribe desde 8.0.0; upgrade lo convierte en las units abiertas y lo conserva en las cerradas",
+      "description": "Heredado y de sólo lectura: ya nadie lo lee ni lo escribe; upgrade lo convierte en las units abiertas y lo conserva en las cerradas",
       "oneOf": [
         { "type": "null" },
         { "type": "object", "additionalProperties": false,
@@ -121,16 +121,16 @@
             "human_gate": { "type": "string" } } }
       ]
     },
-    "owner_decisions": { "type": "array", "items": { "type": "object" }, "description": "Heredado de 7.x y de sólo lectura: nadie lo lee ni lo escribe desde 8.0.0; upgrade lo convierte en las units abiertas y lo conserva en las cerradas" },
+    "owner_decisions": { "type": "array", "items": { "type": "object" }, "description": "Heredado y de sólo lectura: ya nadie lo lee ni lo escribe; upgrade lo convierte en las units abiertas y lo conserva en las cerradas" },
     "decisions": { "type": "array", "items": { "type": "object", "required": ["role", "agent_id", "decision", "decided_at"],
-      "properties": { "role": { "enum": ["orchestrator", "planner", "architect", "owner"], "description": "orchestrator desde 20.0.0, con session_id; planner, de 9.0.0 a 19.x, con delegation_id; owner sólo en las decisiones que upgrade trajo de 7.x; architect, en las anteriores a 9.0.0" },
+      "properties": { "role": { "enum": ["orchestrator", "planner", "architect", "owner"], "description": "orchestrator, con session_id; en decisiones viejas, planner con delegation_id, architect, y owner en las que convirtió upgrade" },
         "session_id": { "type": "string" },
         "agent_id": { "type": "string" }, "delegation_id": { "type": "string" }, "decision": { "type": "string", "minLength": 12 },
         "migrated_from": { "const": "owner_decisions" },
         "decided_at": { "type": "string", "format": "date-time" } } } },
     "changes": {
       "type": "array",
-      "description": "Constancia de work:update (10.0.0), una entrada por cambio y sólo crece: los campos que cambiaron, sus valores anteriores, la razón, quien planifica (la sesión del orchestrator desde 20.0.0; antes, el planner) y el run al que afectó. upgrade trae aquí las de work:amend (contract_amendments) y work:risk (risk_corrections) anteriores a 10.0.0, con su registro original en migrated_from.",
+      "description": "Constancia de work:update, una entrada por cambio y sólo crece: los campos que cambiaron, sus valores anteriores, la razón, quien planifica (la sesión del orchestrator; en las viejas, el planner) y el run al que afectó. upgrade trae aquí las de work:amend (contract_amendments) y work:risk (risk_corrections) viejas, con su registro original en migrated_from.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -143,11 +143,11 @@
           "reason": { "type": "string", "minLength": 12 },
           "agent_id": { "type": "string", "minLength": 1 },
           "delegation_id": { "type": ["string", "null"], "minLength": 1, "description": "null en una entrada migrada que no la guardaba (work:risk nunca la guardó) o en la del orchestrator, que firma con session_id" },
-          "session_id": { "type": "string", "minLength": 1, "description": "La sesión del orchestrator que cambió una unit que escribió él (15.0.0)" },
+          "session_id": { "type": "string", "minLength": 1, "description": "La sesión del orchestrator que cambió una unit que escribió él" },
           "changed_at": { "type": "string", "format": "date-time" },
           "status_when_changed": { "type": "string" },
           "migrated_from": {
-            "description": "Sólo en una entrada que upgrade trajo de 9.x: de qué constancia venía y su registro tal cual. Sus hashes son los de ese registro: los de work:amend cubren el contrato entero, el que guardó el run que cerró.",
+            "description": "Sólo en una entrada que convirtió upgrade: de qué constancia venía y su registro tal cual. Sus hashes son los de ese registro: los de work:amend cubren el contrato entero, el que guardó el run que cerró.",
             "type": "object", "additionalProperties": false, "required": ["record", "entry"],
             "properties": { "record": { "enum": ["contract_amendments", "risk_corrections"] }, "entry": { "type": "object" } }
           },
@@ -162,7 +162,7 @@
       }
     },
     "removal": {
-      "description": "Constancia de work:remove (10.0.0): por qué y quién retiró la unit, desde qué estado, el run que cerró y las rutas de su reserva con cambios sin commitear. Sólo en una unit REMOVED.",
+      "description": "Constancia de work:remove: por qué y quién retiró la unit, desde qué estado, el run que cerró y las rutas de su reserva con cambios sin commitear. Sólo en una unit REMOVED.",
       "type": "object",
       "additionalProperties": false,
       "required": ["reason", "agent_id", "removed_at", "status_when_removed", "run", "working_tree_changes"],
@@ -170,8 +170,8 @@
       "properties": {
         "reason": { "type": "string", "minLength": 12 },
         "agent_id": { "type": "string", "minLength": 1 },
-        "delegation_id": { "type": "string", "minLength": 1, "description": "La delegación del planner que la retiró (hasta 19.x); desde 20.0.0 la retira la sesión y queda session_id" },
-        "session_id": { "type": "string", "minLength": 1, "description": "La sesión del orchestrator que retiró una unit que escribió él (15.0.0)" },
+        "delegation_id": { "type": "string", "minLength": 1, "description": "La delegación del planner que la retiró, en registros viejos; ahora la retira la sesión y queda session_id" },
+        "session_id": { "type": "string", "minLength": 1, "description": "La sesión del orchestrator que retiró una unit que escribió él" },
         "removed_at": { "type": "string", "format": "date-time" },
         "status_when_removed": { "enum": ["READY", "IN_PROGRESS", "BLOCKED"] },
         "run": {
@@ -198,7 +198,7 @@
       }
     },
     "created_by": {
-      "description": "Quién creó la unit, de la autoridad que work:add comprobó: desde 20.0.0, la sesión del orchestrator; hasta 19.x, el planner con su delegación o, desde 15.0.0, el orchestrator con su sesión (una unit suelta). null: no se sabe (anterior a 10.0.0 o sembrada sin planner). El instante es created_at.",
+      "description": "Quién creó la unit, de la autoridad que work:add comprobó: la sesión del orchestrator; en las viejas, el planner con su delegación. null: no se sabe. El instante es created_at.",
       "oneOf": [
         { "type": "null" },
         { "type": "object", "additionalProperties": false, "required": ["agent_id", "delegation_id", "planning_context"],

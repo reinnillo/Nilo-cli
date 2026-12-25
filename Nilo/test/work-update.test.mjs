@@ -170,6 +170,6 @@ test("work:amend, work:risk y work:profile se retiraron en 10.0.0 y nombran work
     assert.doesNotMatch(help, new RegExp(`nilo ${command}\\b`), `${command} sigue en la ayuda`);
     const result = spawnSync(process.execPath, [cli, command], { encoding: "utf8" });
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, new RegExp(`${command} se retiró en 10\\.0\\.0: .*nilo work:update --id ID --from FILE --reason TEXT`), command);
+    assert.match(result.stderr, new RegExp(`${command} ya no existe: .*nilo work:update --id ID --from FILE --reason TEXT`), command);
   }
 });

@@ -28,7 +28,7 @@ export async function release22Migration(root, { env = process.env } = {}) {
     ...(remote.length ? { remote_probes: {
       probes: remote.map((probe) => ({ id: probe.id, type: probe.type, host: probe.host, finished_at: probe.finished_at ?? null })),
       findings: findings.map((finding) => finding.id),
-      detail: "se tomaron por ssh antes de 22.0.0 y se conservan como evidencia; desde aquí ya no se repiten (explore:probe --host se retiró). "
+      detail: "se tomaron por ssh, que ya no se usa, y se conservan como evidencia; desde aquí ya no se repiten (explore:probe --host ya no existe). "
         + "Instala Nilo en cada una de esas máquinas, únela al hub (nilo hub:join --remote URL --project RUTA) y lo que necesites de ella pídelo con nilo initiative:share",
     } } : {}),
     hub: joined ? { status: "joined" } : { status: "not-joined",

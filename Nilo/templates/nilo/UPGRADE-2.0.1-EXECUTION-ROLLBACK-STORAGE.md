@@ -1,4 +1,4 @@
-# Upgrade 2.0.1 — Execution, rollback y storage
+# Upgrade 2.0.1, de la numeración anterior — Execution, rollback y storage
 
 Patch de seguridad compatible con instalaciones `standalone` y `ecosystem`.
 

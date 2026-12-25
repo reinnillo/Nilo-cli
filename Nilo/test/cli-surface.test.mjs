@@ -104,7 +104,7 @@ test("los comandos de propuestas y aprobaciones se retiraron en 9.0.0 y dicen su
     assert.doesNotMatch(help, new RegExp(`nilo ${command}\b`), `${command} sigue en la ayuda`);
     const result = spawnSync(process.execPath, [fileURLToPath(cli), command], { encoding: "utf8" });
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, new RegExp(`${command} se retiró en 9\.0\.0: .*`), command);
+    assert.match(result.stderr, new RegExp(`${command} ya no existe: .*`), command);
     assert.match(result.stderr, use, command);
   }
 });
@@ -116,7 +116,7 @@ test("--diff-project se retiró en 11.0.0 y dice que la auditoría juzga el diff
   assert.doesNotMatch(help, /--diff-project/);
   const result = spawnSync(process.execPath, [cli, "next", "--diff-project", "../otro"], { encoding: "utf8" });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /--diff-project se retiró en 11\.0\.0: .*diff de la instalación/);
+  assert.match(result.stderr, /--diff-project ya no existe: .*diff de la instalación/);
 });
 
 // C2 (12.0.0) y 15.0.0: el relevo y sus comandos se retiraron; el parte es nilo report.
@@ -127,14 +127,14 @@ test("relay:watch, relay:status, relay:stop, relay:hook, relay:report y agents:s
   assert.match(help, /nilo report \[--project PATH\]/);
   assert.match(help, /nilo autonomy:hook \[--project PATH\]/);
   const retired = (command) => spawnSync(process.execPath, [cli, command], { encoding: "utf8" });
-  assert.match(retired("relay:watch").stderr, /relay:watch se retiró en 12\.0\.0: .*no hay relevo/);
+  assert.match(retired("relay:watch").stderr, /relay:watch ya no existe: .*no hay relevo/);
   for (const command of ["relay:status", "relay:stop", "agents:sessions"]) {
     const result = retired(command);
     assert.notEqual(result.status, 0, command);
-    assert.match(result.stderr, new RegExp(`${command} se retiró en 15\\.0\\.0: no hay relevo`), command);
+    assert.match(result.stderr, new RegExp(`${command} ya no existe: no hay relevo`), command);
   }
-  assert.match(retired("relay:report").stderr, /relay:report se retiró en 15\.0\.0: el parte de ausencia es nilo report/);
-  assert.match(retired("relay:hook").stderr, /relay:hook se retiró en 15\.0\.0: .*nilo autonomy:hook/);
+  assert.match(retired("relay:report").stderr, /relay:report ya no existe: el parte de ausencia es nilo report/);
+  assert.match(retired("relay:hook").stderr, /relay:hook ya no existe: .*nilo autonomy:hook/);
 });
 
 // M4 (17.0.0): el índice del proyecto y el servidor MCP salen; la memoria del proyecto los sustituye.
@@ -146,7 +146,7 @@ test("index, find, outline, related, where, mcp y sus flags se retiraron en 17.0
     ["next", "--rebuild"], ["next", "--max-files", "1"], ["next", "--max-file-bytes", "1"], ["next", "--limit", "1"]]) {
     const result = spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
     assert.notEqual(result.status, 0, args.join(" "));
-    assert.match(result.stderr, /se retiró en 17\.0\.0: .*memoria del proyecto .*nilo memory:add/, args.join(" "));
+    assert.match(result.stderr, /ya no existe: .*memoria del proyecto .*nilo memory:add/, args.join(" "));
   }
 });
 
@@ -158,7 +158,7 @@ test("knowledge:init, ecosystem:services y sus flags se retiraron en 16.0.0 y di
   for (const args of [["knowledge:init"], ["ecosystem:services"], ["next", "--ecosystem-id", "x"], ["next", "--governance-root", "x"]]) {
     const result = spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
     assert.notEqual(result.status, 0, args.join(" "));
-    assert.match(result.stderr, /se retiró en 16\.0\.0: hay un solo modo: una instalación por raíz de trabajo/, args.join(" "));
+    assert.match(result.stderr, /ya no existe: hay un solo modo: una instalación por raíz de trabajo/, args.join(" "));
   }
 });
 
@@ -171,7 +171,7 @@ test("las peticiones entre servicios se retiraron en 16.0.0 y dicen que lo de ot
     "request:cancel", "request:wait", "request:verify", "request:hook"]) {
     const result = spawnSync(process.execPath, [cli, command], { encoding: "utf8" });
     assert.notEqual(result.status, 0, command);
-    assert.match(result.stderr, new RegExp(`${command} se retiró en 16\\.0\\.0: .*unit de la misma instalación.*nilo work:add`), command);
+    assert.match(result.stderr, new RegExp(`${command} ya no existe: .*unit de la misma instalación.*nilo work:add`), command);
   }
 });
 
@@ -183,9 +183,9 @@ test("quality:waive se retiró en 9.0.0 y owner:waive deja de apuntar a él", ()
   assert.doesNotMatch(help, /quality:waive/);
   const waive = spawnSync(process.execPath, [cli, "quality:waive"], { encoding: "utf8" });
   assert.notEqual(waive.status, 0);
-  assert.match(waive.stderr, /quality:waive se retiró en 9\.0\.0: .*no detiene la unit.*seguimiento/);
+  assert.match(waive.stderr, /quality:waive ya no existe: .*no detiene la unit.*seguimiento/);
   const owner = spawnSync(process.execPath, [cli, "owner:waive"], { encoding: "utf8" });
-  assert.match(owner.stderr, /owner:waive se retiró en 8\.0\.0: /);
+  assert.match(owner.stderr, /owner:waive ya no existe: /);
   assert.doesNotMatch(owner.stderr, /quality:waive/);
 });
 
@@ -217,7 +217,7 @@ test("cada comando retirado en 13.0.0 sale de la ayuda y responde con la versió
     assert.doesNotMatch(help, new RegExp(`nilo ${command}(\\s|$)`, "m"), `${command} sigue en la ayuda`);
     const result = spawnSync(process.execPath, [cli, command], { encoding: "utf8" });
     assert.notEqual(result.status, 0, command);
-    assert.match(result.stderr, new RegExp(`${command} se retiró en 13\\.0\\.0: `), command);
+    assert.match(result.stderr, new RegExp(`${command} ya no existe: `), command);
     assert.match(result.stderr, use, command);
   }
 });
@@ -230,6 +230,6 @@ test("project:explore, docs:ensure y --docs-profile se retiraron en 18.0.0 y dic
     if (!args[0].startsWith("init")) assert.doesNotMatch(help, new RegExp(`nilo ${args[0]}\b`), `${args[0]} sigue en la ayuda`);
     const result = spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
     assert.notEqual(result.status, 0, args.join(" "));
-    assert.match(result.stderr, /se retiró en 18\.0\.0: .*nilo explore/, args.join(" "));
+    assert.match(result.stderr, /ya no existe: .*nilo explore/, args.join(" "));
   }
 });

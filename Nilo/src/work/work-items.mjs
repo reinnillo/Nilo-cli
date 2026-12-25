@@ -369,7 +369,7 @@ export function validateWorkItem(value) {
   for (const dependency of dependencies) {
     // Las peticiones entre servicios salen en 16.0.0 (U4): la que quedó la quita upgrade.
     if (typeof dependency === "string" && dependency.startsWith("request:")) {
-      throw new Error(`REQUEST-DEPENDENCY-RETIRED: ${item.id ?? "work-item"} espera ${dependency}, una petición a otro servicio; las peticiones se retiraron en 16.0.0 `
+      throw new Error(`REQUEST-DEPENDENCY-RETIRED: ${item.id ?? "work-item"} espera ${dependency}, una petición a otro servicio; las peticiones ya no existen `
         + "y nilo upgrade --apply quita esa dependencia y la lista para replanificarla");
     }
     // Una parte de una initiative compartida (S3, 22.0.0): part:<compartida>/<proyecto>.
@@ -811,7 +811,7 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
   }
   for (const key of Object.keys(spec)) {
     if (key === "human_gate") {
-      fail(key, "se retiró en 8.0.0: lo que sólo decide el propietario es una pregunta del Human-Gate de la initiative "
+      fail(key, "ya no existe: lo que sólo decide el propietario es una pregunta del Human-Gate de la initiative "
         + "(nilo human-gate:add --initiative ID --from FILE)", null);
     } else if (!SPEC_KEYS.has(key)) fail(key, "no es un campo de work:add --from", null);
   }

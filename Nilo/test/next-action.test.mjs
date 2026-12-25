@@ -159,7 +159,7 @@ test("un claim por vencer no manda renovarlo: next sigue con el paso de la unit"
   assert.equal(report.active.claim.claim_id, claim.claim_id);
   assert.doesNotMatch(report.next.command, /heartbeat/);
   await assert.rejects(() => runCli(["heartbeat", "--id", "UNIT-NEXT", "--claim-id", claim.claim_id, "--owner", "dev"]),
-    /heartbeat se retiró en 9\.0\.0: un claim no se renueva/);
+    /heartbeat ya no existe: un claim no se renueva/);
 });
 
 // El gate de escritura (L1, 9.0.0) decide con el agente que escribe: el suyo

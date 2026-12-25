@@ -130,8 +130,8 @@ test("upgrade rechaza un proyecto anterior a 11.0.0, sin escribir nada, y nombra
   for (const version of ["8.1.0", "9.0.0", "10.1.0", undefined]) {
     await writeFile(manifestPath, `${JSON.stringify({ ...manifest, product: { name: manifest.product.name, version } }, null, 2)}\n`, "utf8");
     await assert.rejects(applyUpgrade({ project: root, apply: true }), (error) => {
-      assert.match(error.message, new RegExp(`^UPGRADE-FROM-TOO-OLD: el proyecto está en Nilo ${version ?? "anterior a 11\.0\.0"} .*sólo sube desde 11\.0\.0`));
-      assert.match(error.message, /tarball 12\.x .*upgrade --apply/);
+      assert.match(error.message, new RegExp(`^UPGRADE-FROM-TOO-OLD: el proyecto está en ${version ? `una versión de la numeración anterior \\(${version}\\)` : "una versión sin número"} .*sólo sube desde una versión de la numeración anterior \\(11\.0\.0\\)`));
+      assert.match(error.message, /tarball de la numeración anterior \(12\.x\) .*upgrade --apply/);
       return true;
     }, String(version));
     assert.equal(await readFile(configPath, "utf8"), legacyBytes, `${version}: nada se escribe`);

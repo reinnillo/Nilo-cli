@@ -161,7 +161,7 @@ test("los comandos de firma del propietario se retiraron y dicen la vía nueva",
     ["code:block:audit", "--block", "x/B-000", "--without-runner"]]) {
     const result = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8" });
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /se retiró en 8\.0\.0/, args.join(" "));
+    assert.match(result.stderr, /ya no existe/, args.join(" "));
   }
   assert.match(spawnSync(process.execPath, [CLI, "owner:sign", "--id", ID], { encoding: "utf8" }).stderr, /las pruebas corren en el host/);
 });

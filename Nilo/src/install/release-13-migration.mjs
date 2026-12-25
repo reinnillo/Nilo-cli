@@ -135,7 +135,7 @@ export function config13(config, canonical) {
   };
   const report = {
     ...(config.execution?.isolation === "docker" ? { isolation: { from: "docker", to: "host",
-      detail: "13.0.0 retira el runner Docker: las pruebas corren en el host; la configuración del runner queda archivada en .Nilo/runtime/legacy-13/config.json" } } : {}),
+      detail: "el runner Docker ya no existe: las pruebas corren en el host; la configuración del runner queda archivada en .Nilo/runtime/legacy-13/config.json" } } : {}),
     ...(trimmed.length ? { validations_trimmed: trimmed } : {}),
     ...(config.agent_runtime?.max_parallel_opus !== undefined ? { limits: { from: { max_parallel_opus: config.agent_runtime.max_parallel_opus },
       to: { limits: { claude: { heavy: config.agent_runtime.max_parallel_opus } } },

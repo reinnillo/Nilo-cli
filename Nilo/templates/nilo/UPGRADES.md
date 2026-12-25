@@ -29,7 +29,23 @@
   el run late. El claim del bloque es del run hasta que se cierra; un run cuyo supervisor murió se lee
   `INTERRUPTED` y suelta el bloque.
 
-## Nilo 22.0.0
+# La numeración anterior
+
+Lo que sigue es historia y va de lo más nuevo a lo más viejo. Nilo llegó a la 22.8.0, de la numeración anterior,
+y después volvió a empezar por la 1.0.22: todo lo de esta parte es anterior a ella, aunque su número sea mayor.
+
+## 22.5.0, de la numeración anterior
+
+- Perfil de modelos del proyecto: `upgrade` escribe `agent_runtime.profile: equilibrado` si falta, que es la matriz de
+  antes con el auditor en esfuerzo medium (en Codex, `gpt-6.2-sol` high para toda la sesión). `nilo profile:show` lo
+  muestra y `nilo profile:set --profile economico|equilibrado|maxima-calidad` lo cambia.
+- `max_parallel_opus` pasa a `agent_runtime.limits.claude.heavy` y deja de leerse; los runs externos tienen su límite
+  (`limits.<proveedor>.external_runs`, 2).
+- Con dos CLIs, developer y explorer los ejecuta la que no es la principal cuando puede (hoy Claude, con Codex de
+  principal). Usar otro proveedor ya no se pregunta por initiative: lo cubre la decisión del propietario; un «no» que
+  ya diste en una initiative se respeta en ella.
+
+## 22.0.0, de la numeración anterior
 
 - **De `--host` a un Nilo por máquina.** `nilo explore:probe --host` se retiró (`PROBE-HOST-RETIRED`) y las sesiones
   llevan reglas de denegación de `ssh`, `scp` y `rsync`: ningún Nilo trabaja sobre otra máquina. Para un servidor
@@ -46,7 +62,7 @@
   que esa parte se entrega en el hub, y `next` dice en qué está (`shared_parts`).
 - Guía `hub`.
 
-## Nilo 20.1.0
+## 20.1.0, de la numeración anterior
 
 - Los ficheros de entrada de la CLI (`--from`, `--response`, `--diagnosis`, `--check-results`…) son absolutos o
   relativos al directorio actual, y tienen que caer dentro de la instalación. La ruta del `code_unit` que nombra un
@@ -60,10 +76,10 @@
   `BLOCK-TREE-UNAVAILABLE`.
 - Un fallo `preexisting` de la suite se cita desde otro bloque (`code:block:diagnose --cite`) mientras su seguimiento
   siga abierto, sin otro debugger.
-- UI/UX con riesgo `low` se lanza en Sonnet 5.5 medium. Desde 22.5.0 el tope es `agent_runtime.limits.claude.heavy`.
+- UI/UX con riesgo `low` se lanza en Sonnet 5.5 medium. El tope es `agent_runtime.limits.claude.heavy`.
 - `metrics:subagents` y la statusline cuentan cada subagente una vez aunque se detenga y se reanude.
 
-## Nilo 20.0.0
+## 20.0.0, de la numeración anterior
 
 - Se retira el planner. La sesión del orchestrator planifica con su `--session-id` (que el hook completa): cualquier
   unit y árbol (`work:add`, `work:update`, `work:remove`, `work:plan:write`), las preguntas del Human-Gate
@@ -89,7 +105,7 @@
   `.Nilo/runtime/legacy-20/` y regenera los perfiles nativos con la matriz nueva. Lo que el planner dejó a medias lo
   retoma la sesión con `next`.
 
-## Nilo 19.0.0
+## 19.0.0, de la numeración anterior
 
 - Una initiative resuelve un solo problema y se publica sola: una nueva declara `purpose` y `release`
   (`--initiative-purpose`, `--initiative-release`, o `initiative_purpose` e `initiative_release` en `--from`), y
@@ -99,12 +115,12 @@
   planificar más pide reescribir su árbol con `work:plan:write`. Las dependencias cruzadas que ya había se avisan
   en `validate`.
 
-## Nilo 18.1.0
+## 18.1.0, de la numeración anterior
 
 - `nilo view` abre una página local y en vivo con el estado del proyecto para el propietario; `next` trae su URL si
   hay una abierta y la guía es `nilo guide view`. No cambia nada del flujo: es de sólo lectura.
 
-## Nilo 17.0.0
+## 17.0.0, de la numeración anterior
 
 - Una sola fuente de instrucciones: `AGENTS.md` lleva el adaptador y `CLAUDE.md` sólo lo importa (`@AGENTS.md`).
 - Una sola memoria: la automática del proveedor, en `.Nilo/memory/` (la integración fija `autoMemoryDirectory`), con
@@ -115,7 +131,7 @@
   quita el hook y el índice derivado, y la integración quita el servidor `nilo` de `.mcp.json`.
 - `OWNER.md` es identidad y cuentas Git; las preferencias de trabajo van en la memoria (`--type feedback`).
 
-## Nilo 16.0.0
+## 16.0.0, de la numeración anterior
 
 - Un solo modo: una instalación por raíz de trabajo cubre los repos que hay bajo ella. Una unit escribe en
   cualquiera de ellos, y el PASS hace un commit por unit y por repo con la cuenta Git de cada uno. Fuera de la
@@ -125,7 +141,7 @@
   config. `upgrade` archiva el buzón y el localizador en `.Nilo/runtime/legacy-16/` y dice las peticiones abiertas;
   en la raíz de un ecosistema de antes, instalada con `nilo init`, archiva la instalación de cada servicio.
 
-## Nilo 13.0.0
+## 13.0.0, de la numeración anterior
 
 - Se retira lo que el flujo no llamaba: el Quality Plan (las validaciones registradas las corre la auditoría del
   bloque), los conectores, el registro de skills y el rol `skill-curator`, el storage de señales y los logs, el
@@ -133,9 +149,10 @@
   y `setup`. Las secciones de abajo describen versiones anteriores.
 - Las pruebas corren en el host. `init` dice lo que falta del entorno y no instala herramientas.
 - `upgrade` archiva byte a byte el estado de lo retirado y el `config.json` de antes en `.Nilo/runtime/legacy-13/`,
-  y deja el config en su forma 3.0.0. Un proyecto anterior a 11.0.0 sube primero con 12.x.
+  y deja el config en su forma nueva. Un proyecto en una versión más vieja que la 11.0.0, de la numeración anterior, sube
+  primero con una de la numeración anterior (12.x).
 
-## Nilo 9.0.0
+## 9.0.0, de la numeración anterior
 
 - Sin certificación, recibos, propuestas, aprobaciones de ejecución ni exenciones: el PASS del auditor del bloque
   lleva sus units a `DONE` con un commit por unit. Lo que las secciones de abajo dicen de recibos, close receipts
@@ -143,12 +160,11 @@
 - Las pruebas corren en el host por defecto; `nilo isolation docker --apply` activa el runner aislado.
 - El write-set es una reserva: fuera de él se escribe si nadie lo tiene reservado, y la reserva de otra unit se
   deniega. `next` da el lote que se puede lanzar en paralelo y todo lo que está en curso.
-- Árbol Initiative → Fase → Bloque → Unit, con fases que se abren en orden; desde 15.0.0 un bloque puede tener una
-  sola unit.
+- Árbol Initiative → Fase → Bloque → Unit, con fases que se abren en orden; un bloque puede tener una sola unit.
 - Un solo planner, dueño del Human-Gate; el architect se retiró. El debugger se pide cuando hace falta.
 - `.Nilo/sessions/` guarda las sesiones de agente.
 
-## Knowledge Registry 1.5
+## Knowledge Registry 1.5, de la numeración anterior
 
 - Modos exclusivos: `standalone` para un repositorio y `ecosystem` para una raíz con múltiples proyectos.
 - En `ecosystem`, la raíz conserva un locator y la autoridad puede vivir en `_governance`; los proyectos
@@ -163,10 +179,10 @@
 La adopción segura es: inicializar autoridad, importar fuentes heredadas, ejecutar `knowledge:doctor`,
 compilar contexto, sincronizar adapters y sólo entonces purgar cada ruta externa exacta.
 
-En 1.5.1, `agents:sync --dynamic` genera el archivo principal de una IA instalada globalmente. Resuelve el
+`agents:sync --dynamic` genera el archivo principal de una IA instalada globalmente. Resuelve el
 proyecto en cada sesión y evita que el contexto global quede fijado accidentalmente a un subproyecto.
 
-## Control adaptativo de calidad 1.4
+## Control adaptativo de calidad 1.4, de la numeración anterior
 
 - Detecta workspaces pnpm/Turbo/Nx y propaga impacto por dependencias transitivas.
 - Invalida evidencia con hashes de archivos relevantes, manifests, lockfiles, toolchain, entorno permitido,
@@ -177,7 +193,7 @@ proyecto en cada sesión y evita que el contexto global quede fijado accidentalm
 - `quality:doctor` revisa grafo, scopes y capacidad antes de ejecutar; `metrics` publica percentiles y SLO.
 - El presupuesto usa p50/p90/p95 históricos y declara cold-start cuando aún no hay muestra suficiente.
 
-La migración es compatible con config 1.0–1.3. Para activar límites explícitos agregue `quality.scheduler`
+La migración es compatible con los config de entonces. Para activar límites explícitos agregue `quality.scheduler`
 y `quality.evidence`; el runtime conserva artefactos detallados por los días declarados sin borrar receipts.
 
 ## L5 hack
@@ -186,7 +202,7 @@ y `quality.evidence`; el runtime conserva artefactos detallados por los días de
 validación y rollback; no concede permisos automáticos ni bloquea por sí mismo.
 
 - Modo predeterminado: lectura sobre código local, fixtures o entornos locales controlados.
-- Pruebas activas: las autoriza el propietario en el Human-Gate de la initiative (desde 14.0.0 no hay recibo de 24 h).
+- Pruebas activas: las autoriza el propietario en el Human-Gate de la initiative; no hay recibo de 24 h.
 - Prohibido por iniciativa propia: producción, terceros, DNS, pagos, secretos, datos reales e
   infraestructura externa.
 - No implementa fixes, no hace commits y no altera producto.
@@ -195,9 +211,9 @@ validación y rollback; no concede permisos automáticos ni bloquea por sí mism
 
 Los upgrades de producto y los upgrades del Harness mantienen units y ownership separados.
 
-## Quality Plan V2 y telemetría 1.3
+## Quality Plan V2 y telemetría 1.3, de la numeración anterior
 
-- Historial 1.0–1.2 sigue siendo legible; eventos nuevos añaden tiempos runtime, ciclo y operation type.
+- El historial anterior sigue siendo legible; eventos nuevos añaden tiempos runtime, ciclo y operation type.
 - `quality.commands` sigue soportado. `quality.validations` permite IDs, categorías, scopes, dependencias,
   recursos mutables, fixtures y servicios compartidos sin inventar comandos.
 - Planes nuevos separan `required`, `recommended` y `prohibited_unless_justified`.
@@ -206,16 +222,5 @@ Los upgrades de producto y los upgrades del Harness mantienen units y ownership 
 - Evidencia se deduplica por candidato lógico/superficie, comando, scope, configuración, entorno y fixture.
 - `sessions/` contiene exclusivamente close receipts; artefactos auxiliares viven en `runtime/evidence/`.
 
-La migración no reescribe historiales, config ni documentación existente. Los proyectos 1.2 pueden usar
+La migración no reescribe historiales, config ni documentación existente. Los proyectos de entonces pueden usar
 Quality Plan V2 con sus listas `quality.commands`; adopte `quality.validations` cuando necesite DAG explícito.
-
-## Nilo 22.5.0
-
-- Perfil de modelos del proyecto: `upgrade` escribe `agent_runtime.profile: equilibrado` si falta, que es la matriz de
-  antes con el auditor en esfuerzo medium (en Codex, `gpt-6.2-sol` high para toda la sesión). `nilo profile:show` lo
-  muestra y `nilo profile:set --profile economico|equilibrado|maxima-calidad` lo cambia.
-- `max_parallel_opus` pasa a `agent_runtime.limits.claude.heavy` y deja de leerse; los runs externos tienen su límite
-  (`limits.<proveedor>.external_runs`, 2).
-- Con dos CLIs, developer y explorer los ejecuta la que no es la principal cuando puede (hoy Claude, con Codex de
-  principal). Usar otro proveedor ya no se pregunta por initiative: lo cubre la decisión del propietario; un «no» que
-  ya diste en una initiative se respeta en ella.

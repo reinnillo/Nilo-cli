@@ -45,7 +45,7 @@ async function missingSessionMessage(root, env) {
 export async function requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, sessionId, unitId = null, touches = null,
   adds = null, env = process.env } = {}) {
   if ([agentId, claimId, delegationId, planningContext].some((value) => value !== undefined && value !== null)) {
-    throw new Error("PLANNING-AUTHORITY-PLANNER-RETIRED: el planner se retiró en 20.0.0 y --agent-id, --claim-id, --delegation-id y "
+    throw new Error("PLANNING-AUTHORITY-PLANNER-RETIRED: el planner ya no existe y --agent-id, --claim-id, --delegation-id y "
       + "--planning-context ya no planifican; planifica la sesión del orchestrator con --session-id");
   }
   if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error(await missingSessionMessage(root, env));

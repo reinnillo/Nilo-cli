@@ -30,13 +30,13 @@ const POSITIONAL_COMMANDS = new Set(["help", "guide", "work:interface", "memory:
 const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on", "autonomy:setup", "memory:show", "note:show", "account:share"]);
 
 /**
- * Lo que cada versión retiró y su sustituto. Un script o un prompt viejo recibe la vía
+ * Lo que se retiró, por la versión que lo hizo, y su sustituto. Un script o un prompt viejo recibe la vía
  * nueva en el error, no un "desconocido" que obligue a adivinar.
  */
 const UNIT_LANE = "corren sin propuesta ni aprobación, por el carril de la unit: el host";
 
 const HOST_DEFAULT = "las pruebas corren en el host, sin firma ni aprobación";
-const HOST_ONLY = "las pruebas corren en el host desde 13.0.0: no hay runner Docker que configurar, aprovisionar ni diagnosticar";
+const HOST_ONLY = "las pruebas corren en el host: no hay runner Docker que configurar, aprovisionar ni diagnosticar";
 const CATEGORY_GAP = "una categoría sin validación no se exime: no detiene la unit, y la auditoría del bloque abre un seguimiento para que la sesión la registre con nilo quality:validation:add";
 const PROJECT_VALIDATIONS = "las validaciones que el proyecto registró (nilo quality:validation:add) las corre la auditoría del bloque, una vez y según el riesgo de sus units: nilo code:block:audit";
 const NATIVE_SKILLS = "las skills son del proveedor (las de Claude Code o Codex, en sus carpetas) y Nilo no las registra, aprueba ni instala";
@@ -44,7 +44,8 @@ const NATIVE_MEMORY = "el catálogo de conocimiento era un registro paralelo a l
   + "lo durable del proyecto va en su documentación (.Nilo/docs) y en la memoria del proveedor";
 const WORK_UPDATE = "una unit se cambia, campo a campo y con una sola constancia, con nilo work:update --id ID --from FILE --reason TEXT --session-id ID";
 
-const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
+const RETIRED_USES = Object.freeze({
+  // 8.0.0
   "await:owner": "lo que sólo decide el propietario es una pregunta del Human-Gate de la initiative: nilo human-gate:add --initiative ID --from FILE",
   "await:owner:resolve": "la respuesta del propietario se registra con nilo human-gate:answer --initiative ID --answers FILE",
   "--human-gate": "las decisiones del propietario van al Human-Gate de la initiative: nilo human-gate:add --initiative ID --from FILE",
@@ -55,7 +56,7 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "--without-runner": HOST_DEFAULT,
   "owner:waive": CATEGORY_GAP,
   "owner:attest-evidence": "una pérdida ya no se atesta: restaura el fichero con el contenido que se fijó (nilo finding:verify la nombra)",
-}, "9.0.0": {
+  // 9.0.0
   "execution:plan": `la aceptación (code:run:develop, code:block:audit) y las validaciones del proyecto (code:block:audit) ${UNIT_LANE}`,
   "execution:approve": `no hay aprobaciones de ejecución: la aceptación y las validaciones ${UNIT_LANE}`,
   "execution:rebind": `no hay aprobaciones de ejecución que reatar: la aceptación y las validaciones ${UNIT_LANE}`,
@@ -75,18 +76,18 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "code:run:audit": "una unit de código se audita con su bloque: nilo code:block:audit --block INITIATIVE/B-000 --agent-id ID --claim-id UUID --delegation-id UUID --check-results PATH",
   "--block-audit": "cada entrega se juzga al llegar y el bloque junto con la última: no hay nada que declarar al crearlo",
   "code:run:reopen": "no hay rondas que devolver: lo que entrega una unit es lo que cubre su reserva, así que ninguna reprueba por lo que escribe otra",
-}, "10.0.0": {
+  // 10.0.0
   "work:amend": `${WORK_UPDATE}; FILE trae el contrato nuevo ({"code_unit": ...} o, en kind=general, goal, read_set, write_set, acceptance o tests)`,
   "work:risk": `${WORK_UPDATE}; FILE trae {"risk": "LEVEL"} y la constancia queda en changes[]`,
   "work:profile": `${WORK_UPDATE}; FILE trae {"execution_profile": {"deterministic", "ambiguity", "architecture_dependency", "justification"}}`,
   "work:place": `${WORK_UPDATE}; FILE trae {"placement": {"initiative": "SLUG", "phase": "P-000", "block": "B-000"}}, con la forma de work:add --from`,
   "work:plan:status": "el estado de una unit no lo escribe la planificación: lo mueven su run (nilo code:run:*), sus claims (nilo claim, nilo release) "
     + "y su historia (nilo history:record), y el de una fase, un bloque o una initiative se deriva del de sus units",
-}, "11.0.0": {
+  // 11.0.0
   "--diff-project": "la auditoría juzga el diff de la instalación, con los repos que hay bajo ella",
-}, "12.0.0": {
-  "relay:watch": "no queda presencia que vigilar: desde 15.0.0 no hay relevo, y la sesión sigue con la compactación del proveedor",
-}, "13.0.0": {
+  // 12.0.0
+  "relay:watch": "no queda presencia que vigilar: no hay relevo, y la sesión sigue con la compactación del proveedor",
+  // 13.0.0
   "quality:plan": `no hay plan de calidad aparte: ${PROJECT_VALIDATIONS}`,
   "quality:run": `no hay ejecución de calidad aparte: ${PROJECT_VALIDATIONS}`,
   ...Object.fromEntries(["connectors:register", "connectors:approve", "connectors:revoke", "connectors:list", "connectors:doctor"]
@@ -119,13 +120,13 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "--skill-decision": `${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
   "--skill-reason": `${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
   "--skill-id": `${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
-}, "14.0.0": {
+  // 14.0.0
   ...Object.fromEntries(["session:start", "--supports-subagents", "--without-subagents", "--work-item-id"].map((name) => [name,
     "la sesión del orchestrator la abre el hook de SessionStart con su session_id y su proveedor, sin preflight ni HARNESS-READY; nilo session:list las muestra"])),
   "agents:profiles:sync": "los perfiles nativos .claude/agents/nilo-<rol>.md los instalan init y nilo upgrade --apply, y los repone nilo agents:integration --apply",
   ...Object.fromEntries(["security:authorize", "security:verify", "--security-authorization", "--authorized-by", "--environment", "--expires-at", "--target"].map((name) => [name,
     "la prueba activa del agente hack la autoriza el propietario en el Human-Gate de la initiative, sin recibo: su claim (nilo claim --role hack) la exige y, si falta, Nilo añade la pregunta y la unit espera"])),
-}, "15.0.0": {
+  // 15.0.0
   ...Object.fromEntries(["flash:start", "flash:brief", "flash:deliver", "flash:deploy", "flash:verify", "flash:audit", "flash:commit", "flash:show",
     "flash:list"].map((command) => [command, "hay un solo flujo: un pedido de una unit lo escribe el orchestrator (nilo work:add --from PATH) y va "
       + "al developer y al auditor sin planner, y lo aprobado se despliega después del juez (nilo deploy:config, nilo deploy); los flashes "
@@ -134,7 +135,7 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
     + "con la compactación del proveedor y next se reinyecta al compactar"])),
   "relay:report": "el parte de ausencia es nilo report",
   "relay:hook": "el hook de autonomía es nilo autonomy:hook; nilo agents:integration --apply reescribe los hooks",
-}, "16.0.0": {
+  // 16.0.0
   ...Object.fromEntries(["request:send", "request:show", "request:list", "request:accept", "request:reject", "request:complete", "request:cancel",
     "request:wait", "request:verify", "request:hook"].map((command) => [command, "hay una instalación por raíz de trabajo y una unit escribe en "
       + "cualquier repo bajo ella, así que no hay otro servicio al que pedir: lo que se construye en otro repo es una unit de la misma instalación "
@@ -142,29 +143,27 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   ...Object.fromEntries(["knowledge:init", "ecosystem:services", "--ecosystem-id", "--governance-root"].map((name) => [name,
     "hay un solo modo: una instalación por raíz de trabajo (nilo init en esa raíz) cubre los repos que hay bajo ella, y no hay "
       + "localizador de ecosistema ni servicios que listar; un ecosistema de antes lo convierte nilo upgrade --apply en su raíz"])),
-}, "17.0.0": {
+  // 17.0.0
   ...Object.fromEntries(["index", "find", "outline", "related", "where", "mcp", "--rebuild", "--max-files", "--max-file-bytes", "--limit"].map((name) => [name,
     "el índice del proyecto sólo respondía si el modelo lo llamaba: lo que toda sesión debe saber va en la memoria del proyecto "
       + "(.Nilo/memory, que Nilo entrega al iniciar agentes; nilo memory:add y nilo memory:list), y el código se busca con las "
       + "herramientas del proveedor"])),
-}, "18.0.0": {
+  // 18.0.0
   ...Object.fromEntries(["project:explore", "docs:ensure", "--docs-profile", "--record"].map((name) => [name,
     "leer manifiestos y sembrar plantillas de documentos afirmaba lo que dicen los ficheros: la exploración prueba lo que corre "
       + "(nilo explore, con sondas de sólo lectura y hallazgos con evidencia) y deja EXPLORACION.md generado de lo probado"])),
-}, "20.0.0": {
+  // 20.0.0
   ...Object.fromEntries(["claim:planning", "--planning-context"].map((name) => [name,
     "el planner se retiró: planifica la sesión del orchestrator con su --session-id (work:add, work:update, work:remove, "
       + "work:plan:write, human-gate:add), sin claim de contexto ni delegación"])),
-} });
+});
 
-const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
-  .flatMap(([version, entries]) => Object.entries(entries).map(([name, use]) => [name, { version, use }])));
+const RETIRED = new Map(Object.entries(RETIRED_USES));
 
 export const isRetired = (name) => RETIRED.has(name);
 
 export function retired(name) {
-  const { version, use } = RETIRED.get(name);
-  return new Error(`${name} se retiró en ${version}: ${use}`);
+  return new Error(`${name} ya no existe: ${RETIRED.get(name)}`);
 }
 
 export function parseArgs(args) {

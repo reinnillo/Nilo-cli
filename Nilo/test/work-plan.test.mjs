@@ -230,7 +230,7 @@ test("work:plan:status se retiró en 10.0.0 y dice quién mueve el estado; work:
   assert.doesNotMatch(help, /work:plan:status/);
   const retired = spawnSync(process.execPath, [cli, "work:plan:status", "--id", "UNIT-ONE", "--status", "DONE"], { encoding: "utf8" });
   assert.notEqual(retired.status, 0);
-  assert.match(retired.stderr, /work:plan:status se retiró en 10\.0\.0: .*nilo code:run:\*.*nilo claim, nilo release.*nilo history:record.*se deriva del de sus units/);
+  assert.match(retired.stderr, /work:plan:status ya no existe: .*nilo code:run:\*.*nilo claim, nilo release.*nilo history:record.*se deriva del de sus units/);
   const data = await fixture(); t.after(data.cleanup);
   const before = await readFile((await getWorkItem(data.root, "UNIT-ONE")).path, "utf8");
   await assert.rejects(updateAuthorizedUnit({ project: data.root, id: "UNIT-ONE", spec: { status: "DONE" }, reason: "Cerrar la unit desde la planificación" }),

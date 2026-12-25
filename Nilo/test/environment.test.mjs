@@ -91,6 +91,6 @@ test("init informa el entorno al terminar, y setup:plan y setup:apply responden 
   for (const command of ["setup:plan", "setup:apply"]) {
     const result = spawnSync(process.execPath, [cli, command], { encoding: "utf8" });
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, new RegExp(`${command} se retiró en 13\.0\.0: nilo init .*no instala herramientas`));
+    assert.match(result.stderr, new RegExp(`${command} ya no existe: nilo init .*no instala herramientas`));
   }
 });

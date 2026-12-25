@@ -414,7 +414,7 @@ export async function verifyExploration({ project = ".", findings: ids = [], exe
         const original = await readProbe(root, evidence.probe);
         // Una sonda tomada por ssh antes de 22.0.0 no se repite desde aquí: esa máquina la repite con su propio Nilo.
         if ((original.host ?? "local") !== "local") {
-          problems.push(`${original.params.file} se comparó en ${original.host} por ssh (antes de 22.0.0) y desde aquí no se repite: verifícalo con el Nilo de esa máquina`);
+          problems.push(`${original.params.file} se comparó en ${original.host} por ssh, que ya no se usa, y desde aquí no se repite: verifícalo con el Nilo de esa máquina`);
           continue;
         }
         const again = await runProbe({ project: root, type: "compare", params: original.params, ...(executor ? { executor } : {}) });

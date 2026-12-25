@@ -44,7 +44,7 @@ export async function evidenceAttestations(root, id, finding) {
   for (const name of names) {
     const record = await readJson(join(directory, name)).catch(() => null);
     if (record?.grant?.issuer === LEGACY_ATTESTATION_ISSUER) {
-      rejected.push({ attestation_id: record.grant.id ?? name, reason: "ATTESTATION-LEGACY-SIGNED: firmada en 7.x; nilo upgrade --apply la convierte" });
+      rejected.push({ attestation_id: record.grant.id ?? name, reason: "ATTESTATION-LEGACY-SIGNED: firmada con una versión vieja; nilo upgrade --apply la convierte" });
       continue;
     }
     const attestation = record?.attestation;

@@ -112,5 +112,5 @@ test("work:place se retiró en 10.0.0 y nombra work:update con placement", () =>
   assert.doesNotMatch(help, /nilo work:place\b(?!ment)/);
   const result = spawnSync(process.execPath, [cli, "work:place"], { encoding: "utf8" });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /work:place se retiró en 10\.0\.0: .*nilo work:update --id ID --from FILE .*"placement"/);
+  assert.match(result.stderr, /work:place ya no existe: .*nilo work:update --id ID --from FILE .*"placement"/);
 });

@@ -44,7 +44,7 @@ Uso:
     comun de .Nilo/memory al iniciar agentes; la statusline que mide el contexto real; los comandos de
     Nilo autorizados con una regla por shell, Bash(nilo:*) y PowerShell(nilo *); y el env de los agentes. Todo va a
     .claude/settings.local.json, que lleva rutas de esta maquina y no se comparte; de .claude/settings.json se
-    quitan las entradas de Nilo y se conserva lo ajeno, y de .mcp.json el servidor nilo de antes de 17.0.0. Una
+    quitan las entradas de Nilo y se conserva lo ajeno, y de .mcp.json el servidor nilo de versiones viejas. Una
     statusline previa se guarda y --remove la restaura; la ruta de memoria que escribio Nilo se retira al actualizar.
     Para Codex escribe .codex/hooks.json (autonomia y apertura de sesion; va al .gitignore) y, en
     .codex/config.toml, [features] default_mode_request_user_input = true y [shell_environment_policy.set]
@@ -428,7 +428,7 @@ Uso:
     schema, storage, compare, usage, definitions, http, pm2env, db-read, browser) en esta maquina y la registra en .Nilo/exploration/probes/ con
     su id, hora, codigo de salida y el sha256 de su salida. Guarda un resumen y un extracto redactados: ningun secreto
     en claro. Sin Docker, sin permisos o sin logs queda unavailable con su motivo, y no prueba nada. --param
-    (repetible) da cada parametro del catalogo. --host se retiro en 22.0.0 (PROBE-HOST-RETIRED): ningun Nilo trabaja
+    (repetible) da cada parametro del catalogo. --host ya no existe (PROBE-HOST-RETIRED): ningun Nilo trabaja
     sobre otra maquina por ssh; esa maquina se inspecciona con su propio Nilo y lo publica en el hub.
     http admite --param fields=RUTA,RUTA sólo en exploration.http_fields por URL exacta. pm2env requiere
     --param process=NOMBRE_O_ID: presencia de variables y booleanos sólo de exploration.flags; sin cuerpo ni entorno.
@@ -618,7 +618,7 @@ Uso:
   nilo work:plan [--project PATH]
     El arbol de initiatives, fases, bloques y units, en un solo documento.
   nilo work:plan:write --plan FILE --session-id ID [--project PATH]
-    FILE es un manifiesto work-plan 2.0.0 completo, con initiatives[] y el árbol inline; Nilo escribe initiative.json y deja work-plan.json 3.0.0 con IDs.
+    FILE es un manifiesto work-plan de schema 2.0.0 completo, con initiatives[] y el árbol inline; Nilo escribe initiative.json y deja work-plan.json de schema 3.0.0 con IDs.
     plan_lint trae la revisión del plan de las initiatives escritas, como nilo plan:lint.
   nilo plan:audit --initiative ID --agent-id ID --delegation-id UUID --verdict PASS|FAIL [--finding TEXTO]... [--project PATH]
     El veredicto del auditor del plan (AU1): lo deja el auditor delegado con delegation:add --plan ID --role auditor, y

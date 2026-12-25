@@ -38,7 +38,7 @@ test("la de un comando es todo su uso, dice qué hace y no trae lo de otro", () 
   assert.match(helpFor("work:add"), /nilo guide planning/);
   for (const args of [["next", "--help"], ["help", "next"], ["next", "help"]]) assert.equal(run(...args).stdout, helpFor("next").trimEnd(), args.join(" "));
   assert.match(run("help", "code:run").stdout, /code:run:show/);
-  assert.match(run("help", "relay:stop").stderr, /relay:stop se retiró en 15\.0\.0/);
+  assert.match(run("help", "relay:stop").stderr, /relay:stop ya no existe/);
 });
 
 test("un error de una o dos letras sugiere el comando o la flag, y conserva su código de salida", () => {

@@ -130,7 +130,7 @@ test("owner:set rechaza secretos, campos inválidos y la clave pública", async 
   await assert.rejects(setOwnerProfile({ project: data.root, scope: "user", field: "signing_public_key", value: "x", apply: true }),
     /OWNER-SET-FIELD-RESERVED: signing_public_key .*Nilo ya no usa clave del propietario/);
   await assert.rejects(setOwnerProfile({ project: data.root, scope: "project", field: "standing_approvals", value: [], apply: true }),
-    /OWNER-SET-FIELD-RESERVED: standing_approvals .*9.0.0 retiró las aprobaciones/);
+    /OWNER-SET-FIELD-RESERVED: standing_approvals .*las aprobaciones de ejecución ya no existen/);
   await assert.rejects(setOwnerProfile({ project: data.root, scope: "global", field: "id", value: "x", apply: true }),
     /OWNER-SET-SCOPE-REQUIRED/);
   // Un rechazo no deja nada escrito.

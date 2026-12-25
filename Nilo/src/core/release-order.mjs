@@ -48,6 +48,16 @@ export function releaseAtLeast(release, minimum) {
   return compareReleases(release, minimum) >= 0;
 }
 
+/**
+ * Cómo se le nombra a alguien una versión de antes de 1.0.22 (MT2, 1.8.0): «de la numeración
+ * anterior (16.0.0)». Un texto de Nilo no escribe ese número de otra manera: suelto, parece
+ * posterior a la versión que se tiene. Donde el número no ayuda a reconocer nada, no se dice.
+ */
+export const olderNumbering = (version) => `de la numeración anterior (${version})`;
+
+/** Una release dicha para leerla: la de esta línea, su número; una de antes, con su numeración. */
+export const releaseName = ({ version, line }) => (version ? (line ? version : `una versión ${olderNumbering(version)}`) : "una versión sin número");
+
 /** La release que dice el `product` de un manifest (`version` y `release_line`). */
 export function releaseOfProduct(product) {
   return { version: product?.version ?? null, line: product?.release_line ?? null };

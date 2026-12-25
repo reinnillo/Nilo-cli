@@ -390,7 +390,7 @@ export async function setOwnerProfile({ project = ".", scope, field, value, fiel
   for (const [path, entry] of updates) {
     const topLevel = path.split(".")[0];
     if (RESERVED_FIELDS.has(topLevel) && !internal) {
-      const why = { signing_public_key: ": Nilo ya no usa clave del propietario", standing_approvals: ": 9.0.0 retiró las aprobaciones de ejecución; los comandos de la unit corren por su carril sin aprobación",
+      const why = { signing_public_key: ": Nilo ya no usa clave del propietario", standing_approvals: ": las aprobaciones de ejecución ya no existen; los comandos de la unit corren por su carril sin aprobación",
         defaults: ": el perfil es identidad y cuentas Git; una preferencia de trabajo va en la memoria del proyecto con nilo memory:add --type feedback" }[topLevel] ?? "";
       throw new Error(`OWNER-SET-FIELD-RESERVED: ${topLevel} no se escribe con owner:set${why}`);
     }

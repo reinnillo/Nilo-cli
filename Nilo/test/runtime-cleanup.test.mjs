@@ -143,7 +143,9 @@ test("el consumo se lee igual tras limpiar y los tiempos antiguos quedan resumid
   for (const turns of [1, 2, 3]) await recordUsage(root, { source: "session", provider: "claude", session_id: "s1", tokens: { input: turns * 10 }, turns });
   await recordUsage(root, { source: "subagent", provider: "claude", agent_id: "a1", tokens: { input: 5 } });
   const read = await readUsage(root);
-  const at = (days, ms = 0) => new Date(Date.now() - days * DAY + ms).toISOString();
+  // Un solo instante: con dos lecturas del reloj, una etapa duraba a veces un milisegundo más.
+  const now = Date.now();
+  const at = (days, ms = 0) => new Date(now - days * DAY + ms).toISOString();
   await recordStages(root, [{ id: "v1", kind: "coordination", source: "next", stage: "turno", bytes: 100, started_at: at(200), ended_at: at(200, 1000) },
     { id: "v2", kind: "coordination", source: "next", stage: "turno", bytes: 300, started_at: at(200), ended_at: at(200, 3000) },
     { id: "n1", kind: "coordination", source: "next", stage: "turno", bytes: 50, started_at: at(1), ended_at: at(1, 500) }]);

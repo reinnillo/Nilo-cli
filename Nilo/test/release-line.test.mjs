@@ -73,7 +73,7 @@ test("upgrade rechaza un manifest sin versión o de antes de 11.0.0, también un
     await assert.rejects(applyUpgrade({ project: root, apply: true }), (error) => {
       assert.match(error.message, /^UPGRADE-FROM-TOO-OLD: /);
       assert.doesNotMatch(error.message, /npx -y nilo-cli@12/, "npm no tiene la 12.x");
-      assert.match(error.message, /tarball 12\.x/);
+      assert.match(error.message, /tarball de la numeración anterior \(12\.x\)/);
       return true;
     }, JSON.stringify(product));
   }

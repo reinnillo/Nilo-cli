@@ -1,13 +1,13 @@
 import { cleanExpired } from "#work/runtime-cleanup";
 import { copyFile, mkdir, open, readFile, readdir, realpath, rename, rm } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, isDerivedView, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { renderRolePrompt, harnessSchemas, renderTemplate } from "#install/templates";
 import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
 import { VERSION, installedProduct } from "#core/version";
-import { releaseAtLeast, releaseOfProduct } from "#core/release-order";
+import { olderNumbering, releaseAtLeast, releaseName, releaseOfProduct } from "#core/release-order";
 import { NOTES_IMPORT_REVIEW_FILE, looseNotesCandidates } from "#knowledge/note-import";
 import { isGeneratedProfile, ownershipDocument, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
 import { archiveDoneWork, archiveIndexContent, buildArchiveIndex, generateWorkIndex, liveWorkView, snapshotQueue } from "#work/work-plan";
@@ -43,7 +43,8 @@ import { isOpenStatus } from "#work/unit-states";
 import { rebuildMemoryViews } from "#knowledge/memory";
 import { PREVIOUS_UNIT_SCHEMA_VERSIONS, UNIT_SCHEMA_VERSION } from "#work/unit-fields";
 
-const TARGET_VERSION = "2.1.0";
+/** El formato del plan, de la copia y de sus recibos. No es una versión de Nilo: no se enseña como tal (MT2, 1.8.0). */
+const BACKUP_FORMAT = "2.1.0";
 // El modo del plan y del backup: desde 16.0.0 hay uno solo, la instalación con los repos que hay bajo ella.
 // Un backup de antes dice standalone o ecosystem, y se sigue verificando.
 const INSTALLATION_MODE = "installation";
@@ -281,8 +282,8 @@ async function treeStandardMigration(root) {
     const renumber = Object.values(files).some(({ tree }) => unnumbered(tree));
     const unmarked = Boolean(files.active) && !isMarkedForRestructure(files.active.tree);
     const reasons = [
-      ...(unmarked && (files.active.tree.phases ?? []).some((phase) => !isPhaseKind(phase?.kind)) ? ["árbol anterior al estándar de fases de 7.0.0"] : []),
-      ...(unmarked && declarationErrors("initiative", files.active.tree).length ? ["declarar propósito y publicación (19.0.0)"] : []),
+      ...(unmarked && (files.active.tree.phases ?? []).some((phase) => !isPhaseKind(phase?.kind)) ? ["árbol sin fases con tipo"] : []),
+      ...(unmarked && declarationErrors("initiative", files.active.tree).length ? ["declarar propósito y publicación"] : []),
     ];
     const mark = reasons.length > 0;
     const updated = Object.values(files).some((file) => file.updated);
@@ -449,8 +450,8 @@ async function assertUpgradableVersion(project) {
   const manifest = await readJson(join(project, ".Nilo", "manifest.json")).catch(() => null);
   const installed = releaseOfProduct(manifest?.product);
   if (releaseAtLeast(installed, { version: UPGRADE_FROM })) return installed;
-  throw new Error(`UPGRADE-FROM-TOO-OLD: el proyecto está en Nilo ${installed.version ?? "anterior a 11.0.0"} y ${VERSION} sólo sube desde ${UPGRADE_FROM}. `
-    + "Súbelo primero con el tarball 12.x que te dio quien te entregó Nilo (npx -y ./nilo-cli-12.x.y.tgz upgrade --apply --project RUTA) y después con esta versión");
+  throw new Error(`UPGRADE-FROM-TOO-OLD: el proyecto está en ${releaseName(installed)} y Nilo ${VERSION} sólo sube desde una versión ${olderNumbering(UPGRADE_FROM)} o posterior. `
+    + `Súbelo primero con el tarball ${olderNumbering("12.x")} que te dio quien te entregó Nilo (npx -y ./nilo-cli-12.x.y.tgz upgrade --apply --project RUTA) y después con esta versión`);
 }
 
 /**
@@ -462,12 +463,12 @@ async function assertUpgradableVersion(project) {
 async function assertEcosystemRoot(root, config) {
   if (!config) {
     if (!(await exists(join(root, ECOSYSTEM_LOCATOR)))) return;
-    throw new Error(`UPGRADE-ECOSYSTEM-ROOT-INSTALL: ${root} es la raíz de un ecosistema de antes de 16.0.0 y desde 16.0.0 es la instalación de todos sus servicios. `
+    throw new Error(`UPGRADE-ECOSYSTEM-ROOT-INSTALL: ${root} es la raíz de un ecosistema de una versión vieja, y ahora es la instalación de todos sus servicios. `
       + `Instálala con nilo init --project ${root} y después sube con nilo upgrade --apply --project ${root}`);
   }
   if (config.knowledge?.mode !== "ecosystem" || await exists(join(root, ECOSYSTEM_LOCATOR))) return;
   const ecosystem = await legacyEcosystemRoot(dirname(root));
-  throw new Error(`UPGRADE-ECOSYSTEM-SERVICE: ${root} es un servicio del ecosistema${ecosystem ? ` de ${ecosystem}` : ""}; desde 16.0.0 hay una instalación por raíz `
+  throw new Error(`UPGRADE-ECOSYSTEM-SERVICE: ${root} es un servicio del ecosistema${ecosystem ? ` de ${ecosystem}` : ""}; ahora hay una instalación por raíz `
     + `y se sube la raíz, que archiva la de cada servicio: nilo upgrade --apply --project ${ecosystem ?? "RAÍZ"}`);
 }
 
@@ -598,8 +599,9 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
   }
   // 11.0.0 (G1): las units abiertas que escriben fuera, que esperan al planner.
   const writingOutside = await openUnitsWritingOutside(root, queueSnapshot.entries);
-  const planBody = { schema_version: TARGET_VERSION, migration: "universal-to-2.1.0", project: root,
-    mode: INSTALLATION_MODE, from: config.schema_version, to: TARGET_VERSION, actions, created_at: new Date().toISOString() };
+  const planBody = { schema_version: BACKUP_FORMAT, migration: "universal", project: root,
+    mode: INSTALLATION_MODE, // De qué Nilo a cuál va; el formato del config va aparte, con su nombre.
+    from: releaseName(installedRelease), to: VERSION, config_schema: { from: config.schema_version, to: CANONICAL_CONFIG.version }, actions, created_at: new Date().toISOString() };
   return { ...planBody,
     ...(sessionRegistry.unverified.length ? { unverified_session_records: sessionRegistry.unverified } : {}),
     ...(treeRenumbering.length ? { tree_renumbering: treeRenumbering } : {}),
@@ -633,7 +635,7 @@ async function assertQueueSnapshot(plan) {
 
 async function createBackup(plan) {
   const backupId = `${new Date().toISOString().replace(/[:.]/g, "-")}-${plan.plan_sha256.slice(0, 12)}`;
-  const backupRoot = join(plan.project, ".Nilo", "runtime", "upgrades", TARGET_VERSION, backupId);
+  const backupRoot = join(plan.project, ".Nilo", "runtime", "upgrades", VERSION, backupId);
   const entries = [];
   const covered = new Set();
   for (const item of [...plan._targets, ...(plan._retirements ?? []), ...(plan._preserved ?? [])]) {
@@ -654,7 +656,7 @@ async function createBackup(plan) {
     entries.push({ label: item.label, target_root: item.root, relative_path: item.relative_path, existed,
       source_sha256: existed ? digest : null, backup_path: existed ? normalized(relative(backupRoot, backupPath)) : null, backup_sha256: digest });
   }
-  const body = { schema_version: TARGET_VERSION, backup_id: backupId, project: plan.project, mode: plan.mode,
+  const body = { schema_version: BACKUP_FORMAT, backup_id: backupId, project: plan.project, mode: plan.mode,
     authority_roots: [...new Set([...plan._targets, ...(plan._retirements ?? [])].map((item) => resolve(item.root)))].sort(),
     migration_plan_sha256: plan.plan_sha256, created_at: new Date().toISOString(), entries };
   const manifest = { ...body, manifest_sha256: sha256(body) };
@@ -690,18 +692,29 @@ async function assertPhysicalContainment(root, path, label) {
   return lexical;
 }
 
+/**
+ * La carpeta de la que cuelga una copia: `upgrades/<versión de Nilo que la hizo>/<copia>` desde 1.8.0. Las de antes están
+ * todas en `upgrades/2.1.0`, el formato, y valen igual. Nada fuera de `upgrades/` es una copia.
+ */
+function backupBase(project, backupRoot) {
+  const upgrades = join(resolve(project), ".Nilo", "runtime", "upgrades");
+  const [version, id, ...rest] = relative(upgrades, resolve(backupRoot)).split(sep);
+  if (!/^\d+\.\d+\.\d+$/.test(version) || !id || rest.length) throw new Error("backup fuera de .Nilo/runtime/upgrades/VERSION/COPIA");
+  return join(upgrades, version);
+}
+
 async function validateBackupManifest(manifest, backupRoot, { project = null } = {}) {
   if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) throw new Error("backup manifest inválido");
   for (const field of ["schema_version", "backup_id", "project", "mode", "migration_plan_sha256", "created_at", "entries", "authority_roots", "manifest_sha256"]) {
     if (!(field in manifest)) throw new Error(`backup manifest sin ${field}`);
   }
-  if (manifest.schema_version !== TARGET_VERSION || !isAbsolute(manifest.project)) throw new Error("backup manifest schema/project inválido");
+  if (manifest.schema_version !== BACKUP_FORMAT || !isAbsolute(manifest.project)) throw new Error("backup manifest schema/project inválido");
   if (!BACKUP_MODES.has(manifest.mode)) throw new Error("backup manifest mode inválido");
   if (!Array.isArray(manifest.authority_roots) || !manifest.authority_roots.length || manifest.authority_roots.some((root) => !isAbsolute(root))) {
     throw new Error("backup manifest authority_roots inválido");
   }
   if (!Array.isArray(manifest.entries)) throw new Error("backup manifest entries inválido");
-  const expectedBackupBase = join(resolve(manifest.project), ".Nilo", "runtime", "upgrades", TARGET_VERSION);
+  const expectedBackupBase = backupBase(manifest.project, backupRoot);
   await assertPhysicalContainment(expectedBackupBase, backupRoot, "backupRoot");
   if (project && !samePath(manifest.project, project)) throw new Error("backup pertenece a otro proyecto");
   const manifestRoots = manifest.authority_roots.map((root) => resolve(root));
@@ -813,7 +826,7 @@ async function applyPreparedUpgrade(plan, { publicPlan, integration, env }) {
     await restoreBackup(backupRoot);
     throw new Error(`${error.message}; rollback automático verificado`);
   }
-  const receipt = { schema_version: TARGET_VERSION, migration: plan.migration, plan_sha256: plan.plan_sha256,
+  const receipt = { schema_version: BACKUP_FORMAT, migration: plan.migration, plan_sha256: plan.plan_sha256,
     backup: backupRoot, applied_at: new Date().toISOString(),
     actions: plan.actions.filter((entry) => entry.action !== "noop") };
   await writeJsonAtomic(join(backupRoot, "apply-receipt.json"), receipt);
@@ -841,11 +854,8 @@ async function registeredMachine(project, env) {
 
 function resolveBackupRoot(project, backup) {
   if (!backup || !isAbsolute(backup)) throw new Error("upgrade:rollback requiere --backup absoluto");
-  const allowed = join(project, ".Nilo", "runtime", "upgrades", TARGET_VERSION);
-  const resolved = resolve(backup);
-  const child = relative(allowed, resolved);
-  if (child.startsWith("..") || isAbsolute(child)) throw new Error("backup fuera del directorio de upgrades 2.1");
-  return resolved;
+  backupBase(project, backup);
+  return resolve(backup);
 }
 
 export async function rollbackUpgrade({ project = ".", backup, apply = false } = {}) {
@@ -857,7 +867,7 @@ export async function rollbackUpgrade({ project = ".", backup, apply = false } =
     expected_sha256: entry.backup_sha256 }));
   if (!apply) return { applied: false, backup: backupRoot, actions };
   await restoreBackup(backupRoot, { project: root });
-  const receipt = { schema_version: TARGET_VERSION, backup: backupRoot, rolled_back_at: new Date().toISOString(), actions };
+  const receipt = { schema_version: BACKUP_FORMAT, backup: backupRoot, rolled_back_at: new Date().toISOString(), actions };
   await writeJsonAtomic(join(backupRoot, "rollback-receipt.json"), receipt);
   return { applied: true, backup: backupRoot, actions, receipt };
 }

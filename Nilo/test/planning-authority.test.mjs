@@ -120,7 +120,7 @@ test("la CLI retira claim:planning y --planning-context con su sustituto", () =>
   for (const args of [["claim:planning", "--owner", "planner-1"], ["work:plan:write", "--plan", "plan.json", "--planning-context", "init-a"]]) {
     const result = spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /se retiró en 20\.0\.0: el planner se retiró: planifica la sesión del orchestrator con su --session-id/);
+    assert.match(result.stderr, /ya no existe: el planner se retiró: planifica la sesión del orchestrator con su --session-id/);
   }
 });
 

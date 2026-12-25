@@ -34,7 +34,7 @@ export const FIELD_CLASSES = Object.freeze({
   planning: "del planner: cómo se gobierna y se ordena la unit",
   placement: "del planner: la posición en el árbol, que vive en initiative.json y no en la unit",
   runtime: "sólo de Nilo: la escriben sus comandos (estado, hallazgos, decisiones, constancias), no el planner",
-  legacy: "heredada de 7.x y de sólo lectura: nadie la escribe desde 8.0.0",
+  legacy: "heredada y de sólo lectura: ya nadie la escribe",
 });
 
 /**

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:nilo:schema:architecture-contract-1.0.0",
   "title": "Nilo architecture contract",
-  "description": "La arquitectura que eligió el propietario para una app o para el ecosistema (22.8.0). Sólo la escribe nilo architecture:apply con su respuesta del Human-Gate; manda sobre cualquier unit y se comprueba ejecutando.",
+  "description": "La arquitectura que eligió el propietario para una app o para el ecosistema. Sólo la escribe nilo architecture:apply con su respuesta del Human-Gate; manda sobre cualquier unit y se comprueba ejecutando.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "scope", "architecture", "version", "rules", "check", "baseline", "protected_paths", "decided_by", "recorded_at"],

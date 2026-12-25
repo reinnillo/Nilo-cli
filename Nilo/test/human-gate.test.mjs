@@ -306,9 +306,9 @@ test("una pregunta de cierre deja trabajar una unit auditada y sólo retiene el 
 test("los comandos retirados nombran a su sustituto", () => {
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
   const run = (args) => { try { execFileSync(process.execPath, [cli, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); return ""; } catch (error) { return error.stderr; } };
-  assert.match(run(["await:owner", "--id", "U"]), /await:owner se retiró en 8\.0\.0.*nilo human-gate:add/);
-  assert.match(run(["await:owner:resolve", "--id", "U"]), /await:owner:resolve se retiró en 8\.0\.0.*nilo human-gate:answer/);
-  assert.match(run(["work:add", "--human-gate", "texto"]), /--human-gate se retiró en 8\.0\.0.*nilo human-gate:add/);
+  assert.match(run(["await:owner", "--id", "U"]), /await:owner ya no existe.*nilo human-gate:add/);
+  assert.match(run(["await:owner:resolve", "--id", "U"]), /await:owner:resolve ya no existe.*nilo human-gate:answer/);
+  assert.match(run(["work:add", "--human-gate", "texto"]), /--human-gate ya no existe.*nilo human-gate:add/);
 });
 
 test("el hook de contexto ya no pide renovar claims mientras se espera", async () => {
