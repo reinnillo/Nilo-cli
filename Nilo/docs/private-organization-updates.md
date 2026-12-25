@@ -66,6 +66,9 @@ preview y el recibo identifican:
 nilo upgrade:rollback --project C:\ruta\del\proyecto --backup RUTA_ABSOLUTA --apply
 ```
 
+Cada actualización deja su copia en `.Nilo/runtime/upgrades/`. `nilo runtime:clean` enseña lo que ocupan y con `--apply`
+conserva sólo la última; desde entonces, cada actualización quita las anteriores a la suya.
+
 No borres `.Nilo/`, no ejecutes una restauración genérica de Git y no sustituyas un backup por otro proyecto: esas
 acciones destruyen la relación verificable entre proyecto, plan y recibo.
 

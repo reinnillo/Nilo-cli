@@ -938,6 +938,7 @@ export async function externalRunReport(root, run) {
     ...(completed ? { integrate: run.access === "write"
       ? `Lo que produjo está en ${out}. Revísalo; llevarlo al proyecto es trabajo de una unit (claim, reserva y auditoría), no lo copies desde la sesión.`
       : "Es una respuesta de lectura: úsala como insumo; lo que cambie el proyecto lo hace una unit." } : {}),
+    ...(run.contents_removed_at ? { contents_removed: `lo que produjo y sus salidas se borraron el ${run.contents_removed_at} por antiguas; queda este registro` } : {}),
     ...(run.unconfined ? { note: `${agent.name} corrió sin aislamiento, con la autorización ${run.unconfined.question_id}: revisa que no cambió nada fuera de lo pedido.` } : {}),
     ...(run.confinement === "instructed" ? { note: `${agent.name} no confina la escritura por sí mismo: se le instruyó; revisa que no cambió nada fuera de lo pedido.` } : {}),
   };

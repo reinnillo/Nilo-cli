@@ -4,7 +4,7 @@ import { listUnattended } from "#autonomy/unattended-store";
 import { INSPECT_MOTIVE } from "#autonomy/inspection-schedule";
 import { readRunDocuments } from "#execution/routing-trace";
 import { readOutcomes, unitMeasures } from "#runtime/outcomes";
-import { readStages } from "#runtime/timing-ledger";
+import { readStageSummary, readStages } from "#runtime/timing-ledger";
 import { readUsage } from "#runtime/usage-ledger";
 import { totalTokens } from "#runtime/usage-formats";
 import { lintPlan } from "#work/plan-lint";
@@ -191,8 +191,12 @@ export async function flowMetrics({ project = ".", since = null, until = null, i
     };
   })();
 
+  // Lo que la limpieza ya resumió (RT2, 1.8.0) no está en el registro de tiempos: un periodo que lo toca lo dice.
+  const { through } = await readStageSummary(root);
+  const partial = through && (!since || Date.parse(since) < Date.parse(through)) ? { detail_since: through } : {};
   return {
     schema_version: "1.0.0",
+    ...(partial.detail_since ? { notes: [`next_per_turn y expired_claims sólo cuentan desde ${through}: lo anterior está resumido por mes en .Nilo/runtime/metrics/stages-by-month.json`] } : {}),
     filters: { since: since ?? null, until: until ?? null, initiative: initiative ?? null },
     measures: {
       tokens_per_done_unit: tokensPerUnit,

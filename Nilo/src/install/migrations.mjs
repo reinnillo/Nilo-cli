@@ -1,3 +1,4 @@
+import { cleanExpired } from "#work/runtime-cleanup";
 import { copyFile, mkdir, open, readFile, readdir, realpath, rename, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -821,7 +822,9 @@ async function applyPreparedUpgrade(plan, { publicPlan, integration, env }) {
   const synced = integrationSummary(await syncAgentIntegration({ project: plan.project, apply: true }));
   // La memoria no tiene tope desde 1.4.0 (MEM2): su vista, su catálogo y su índice se rehacen con la forma nueva.
   const memory = await rebuildMemoryViews(plan.project);
-  return { ...publicPlan, applied: true, idempotent: false, memory, backup: backupRoot, receipt, agent_integration: synced,
+  // Las copias que esta deja viejas (RT2, 1.8.0), si el propietario ya limpió alguna vez.
+  const cleaned = await cleanExpired(plan.project, { upgraded: true }).catch((error) => ({ error: error.message }));
+  return { ...publicPlan, applied: true, idempotent: false, memory, backup: backupRoot, receipt, agent_integration: synced, ...(cleaned ? { cleaned } : {}),
     machine: await registeredMachine(plan.project, env) };
 }
 

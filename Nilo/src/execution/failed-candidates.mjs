@@ -4,6 +4,7 @@ import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { withLock } from "#core/lock";
 import { CREDENTIAL_NAMES } from "#core/untrusted-text";
+import { RETENTION_MS } from "#work/runtime-areas";
 
 /**
  * Lo que reprobó un bloque, guardado (RF1, 1.6.1). Una entrega reprobada se
@@ -19,7 +20,6 @@ import { CREDENTIAL_NAMES } from "#core/untrusted-text";
  */
 
 const MAX_FILE_BYTES = 1024 * 1024;
-const RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 const RECORD_NAME = /^F-[\w-]+\.json$/;
 
 const failuresPath = (root) => harnessPaths(root).failures;

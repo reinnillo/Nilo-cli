@@ -897,6 +897,10 @@ Uso:
     Cierra las pruebas, compilaciones y navegadores sin ventana que dejo una sesion ya terminada, y sus contenedores con
     la etiqueta nilo.test. Tambien los agentes que lanzo Nilo y perdieron a quien los llevaba. Sin --apply solo dice cuales. Lo que escucha un puerto o no se reconoce y un agente que Nilo no lanzo
     se cierran con --pid, cuando el propietario lo diga; nunca se toca un contenedor sin etiqueta ni se borra un volumen.
+  nilo runtime:clean [--delete NAME,NAME] [--apply] [--project PATH]
+    Cuanto ocupa cada cosa que Nilo guarda en .Nilo/runtime/ y que sobra: copias de actualizaciones viejas y lo de trabajos
+    cerrados hace mas de 90 dias. Sin --apply no cambia nada. Lo que puede ser la unica copia solo se borra nombrandolo con --delete.
+    Tras la primera vez con --apply, Nilo repite solo la limpieza de lo vencido al cerrar trabajo.
   nilo filesystem:doctor [--project PATH]
     Prueba en el disco del proyecto lo que Nilo necesita para no corromper su estado (renombrar de una vez, bloqueos), y avisa si esta en una carpeta sincronizada.
   nilo metrics [--id ID] [--project PATH]

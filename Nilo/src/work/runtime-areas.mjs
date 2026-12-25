@@ -17,57 +17,70 @@ import { unitKey } from "#work/unit-ref";
  *
  * `unit`: lo de dentro es de una unit, por su clave. Un módulo que escriba en un sitio
  * nuevo de `runtime/` lo declara aquí: una prueba compara esta tabla con el código.
+ *
+ * Y hasta cuándo se guarda (RT2, 1.8.0), que aplica `#work/runtime-cleanup`:
+ *
+ *   - `own`: lo quita quien lo usa.
+ *   - `always`: otras órdenes lo leen; no caduca.
+ *   - `days`: `RETENTION_DAYS` desde que no se toca y, si es de una unit, desde que se cerró.
+ *   - `last`: sólo sirve lo último.
+ *   - `summary`: lo antiguo se resume.
+ *   - `named`: puede ser la única copia: sólo se borra si se nombra.
  */
-const area = (type, label, { unit = false } = {}) => Object.freeze({ type, label, unit });
+export const KEEP_RULES = Object.freeze({ own: "lo quita Nilo al terminar", always: "se conserva", days: "90 días", last: "la última copia", summary: "lo antiguo se resume", named: "sólo si lo nombras" });
+export const RETENTION_DAYS = 90;
+export const RETENTION_MS = RETENTION_DAYS * 24 * 60 * 60 * 1000;
+const area = (type, label, keep, { unit = false } = {}) => Object.freeze({ type, label, keep, unit });
 
 export const RUNTIME_AREAS = Object.freeze({
-  claims: area("live", "claims de las units", { unit: true }),
-  reservations: area("live", "reservas de rutas", { unit: true }),
-  locks: area("live", "candados"),
-  "block-runs": area("live", "auditorías en marcha"),
-  chat: area("live", "copias donde trabaja el chat"),
-  persona: area("live", "la sesión de la cuenta de prueba mientras se usa"),
-  "filesystem-probe": area("live", "la prueba del disco mientras corre"),
-  planning: area("live", "borradores que lee un comando"),
-  "human-gate-answers.json": area("live", "respuestas del propietario por registrar"),
-  "deploy.json": area("live", "lo publicado y lo que falta por publicar"),
-  "view.json": area("live", "la vista abierta"),
-  relay: area("live", "el turno de cada sesión"),
-  "session-limits": area("live", "límites de uso de cada sesión"),
-  "memory-maintenance": area("live", "el mantenimiento de la memoria"),
-  "delicate-orders.json": area("record", "permisos de una sola vez ya gastados"),
-  "owner-profile.json": area("record", "la confirmación del perfil del propietario"),
-  agents: area("record", "delegaciones y sesiones"),
-  "code-runs": area("record", "el ciclo de cada unit", { unit: true }),
-  "block-audits": area("record", "lo que le pasó a cada bloque"),
-  "plan-audits": area("record", "auditorías de los planes"),
-  findings: area("record", "hallazgos", { unit: true }),
-  external: area("record", "trabajos de otros agentes de IA"),
-  unattended: area("record", "sesiones desatendidas"),
-  recovery: area("record", "claims soltados"),
-  metrics: area("record", "tiempos y consumo"),
-  hub: area("record", "partes compartidas con otros equipos"),
-  notes: area("record", "importación, revisión y búsqueda de las notas"),
-  evidence: area("evidence", "los archivos de quien trabaja cada unit", { unit: true }),
-  "visual-evidence": area("evidence", "capturas de cada aceptación", { unit: true }),
-  "finding-evidence": area("evidence", "copias de lo que prueba un hallazgo", { unit: true }),
-  execution: area("evidence", "salida de cada comprobación"),
-  failures: area("evidence", "lo que reprobó un bloque"),
-  live: area("evidence", "pruebas del sistema publicado"),
-  deploy: area("evidence", "salida de cada publicación"),
-  upgrades: area("archive", "copias para volver a la versión anterior"),
-  "replaced-instructions": area("archive", "instrucciones que sustituyó la instalación"),
-  history: area("archive", "eventos de versiones anteriores", { unit: true }),
-  quality: area("archive", "evidencia de versiones anteriores"),
-  security: area("archive", "recibos de versiones anteriores"),
-  usage: area("archive", "consumo de versiones anteriores"),
-  context: area("derived", "cuánto contexto lleva cada sesión"),
-  memory: area("derived", "búsqueda de la memoria"),
-  next: area("derived", "la última decisión de next"),
-  index: area("derived", "índice del código de versiones anteriores"),
-  "unowned.json": area("derived", "cambios sin dueño, la última medida"),
+  claims: area("live", "claims de las units", "own", { unit: true }),
+  reservations: area("live", "reservas de rutas", "own", { unit: true }),
+  locks: area("live", "candados", "own"),
+  "block-runs": area("live", "auditorías en marcha", "own"),
+  chat: area("live", "copias donde trabaja el chat", "own"),
+  persona: area("live", "la sesión de la cuenta de prueba mientras se usa", "own"),
+  "filesystem-probe": area("live", "la prueba del disco mientras corre", "own"),
+  planning: area("live", "borradores que lee un comando", "days"),
+  "human-gate-answers.json": area("live", "respuestas del propietario por registrar", "own"),
+  "deploy.json": area("live", "lo publicado y lo que falta por publicar", "own"),
+  "view.json": area("live", "la vista abierta", "own"),
+  relay: area("live", "el turno de cada sesión", "days"),
+  "session-limits": area("live", "límites de uso de cada sesión", "days"),
+  "memory-maintenance": area("live", "el mantenimiento de la memoria", "own"),
+  "delicate-orders.json": area("record", "permisos de una sola vez ya gastados", "always"),
+  "cleanup.json": area("record", "la última limpieza", "always"),
+  "owner-profile.json": area("record", "la confirmación del perfil del propietario", "always"),
+  agents: area("record", "delegaciones y sesiones", "always"),
+  "code-runs": area("record", "el ciclo de cada unit", "always", { unit: true }),
+  "block-audits": area("record", "lo que le pasó a cada bloque", "always"),
+  "plan-audits": area("record", "auditorías de los planes", "always"),
+  findings: area("record", "hallazgos", "always", { unit: true }),
+  external: area("record", "trabajos de otros agentes de IA", "days"),
+  unattended: area("record", "sesiones desatendidas", "always"),
+  recovery: area("record", "claims soltados", "days"),
+  metrics: area("record", "tiempos y consumo", "summary"),
+  hub: area("record", "partes compartidas con otros equipos", "always"),
+  notes: area("record", "importación, revisión y búsqueda de las notas", "always"),
+  evidence: area("evidence", "los archivos de quien trabaja cada unit", "days", { unit: true }),
+  "visual-evidence": area("evidence", "capturas de cada aceptación", "days", { unit: true }),
+  "finding-evidence": area("evidence", "copias de lo que prueba un hallazgo", "always", { unit: true }),
+  execution: area("evidence", "salida de cada comprobación", "days"),
+  failures: area("evidence", "lo que reprobó un bloque", "own"),
+  live: area("evidence", "pruebas del sistema publicado", "own"),
+  deploy: area("evidence", "salida de cada publicación", "own"),
+  upgrades: area("archive", "copias para volver a la versión anterior", "last"),
+  "replaced-instructions": area("archive", "instrucciones que sustituyó la instalación", "named"),
+  history: area("archive", "eventos de versiones anteriores", "always", { unit: true }),
+  quality: area("archive", "evidencia de versiones anteriores", "named"),
+  security: area("archive", "recibos de versiones anteriores", "named"),
+  usage: area("archive", "consumo de versiones anteriores", "named"),
+  context: area("derived", "cuánto contexto lleva cada sesión", "days"),
+  memory: area("derived", "búsqueda de la memoria", "own"),
+  next: area("derived", "la última decisión de next de cada sesión", "days"),
+  index: area("derived", "índice del código de versiones anteriores", "days"),
+  "unowned.json": area("derived", "cambios sin dueño, la última medida", "own"),
 });
-const LEGACY = area("archive", "lo que retiró una actualización");
+const LEGACY = area("archive", "lo que retiró una actualización", "named");
 
 /** El área de una entrada del primer nivel, `{ name, type, label, unit }`, o null. Lo que sigue a su nombre tras un punto es suyo: su candado o su escritura a medias. */
 export function runtimeArea(entry) {
@@ -89,6 +102,12 @@ export async function sizeOf(path) {
   let total = 0;
   for (const name of await readdir(path).catch(() => [])) total += await sizeOf(join(path, name));
   return total;
+}
+
+/** Un tamaño como se lee. */
+export function sizeText(bytes) {
+  if (bytes < 100_000) return `${Math.ceil(bytes / 1024)} KB`;
+  return bytes < 1000 * 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
 
 /** Lo que hay en el primer nivel de `runtime/` y nadie declara, lo más grande primero. */

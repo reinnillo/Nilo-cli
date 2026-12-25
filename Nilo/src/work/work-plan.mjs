@@ -1,3 +1,4 @@
+import { cleanExpired } from "#work/runtime-cleanup";
 import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { INITIATIVE_ID, UNIT_REF, assertObject, assertString, canonicalJson, sha256, writeJsonAtomic, writeTextAtomic } from "#core/json";
@@ -586,7 +587,9 @@ export async function archiveDoneWork({ project = "." } = {}) {
   if (actions.length) await synchronizeQueue(root);
   if (settled.size) await saveStreams(root, addSettled(await readStreams(root), settled));
   const records = await archiveSettledRecords(root);
-  return { archived: actions, pending, ok: pending.length === 0, records };
+  // Lo vencido (RT2, 1.8.0): un fallo al limpiar se dice, pero no deja sin archivar lo archivado.
+  const cleaned = await cleanExpired(root).catch((error) => ({ error: error.message }));
+  return { archived: actions, pending, ok: pending.length === 0, records, ...(cleaned ? { cleaned } : {}) };
 }
 
 /**

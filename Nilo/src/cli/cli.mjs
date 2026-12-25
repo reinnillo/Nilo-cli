@@ -1513,6 +1513,13 @@ export async function runCli(args) {
     printJson(await listLeftovers());
     return;
   }
+  if (command === "runtime:clean") {
+    const { cleanRuntime } = await import("#work/runtime-cleanup");
+    const result = await cleanRuntime({ project: options.project, apply: Boolean(options.apply), names: options.delete ? listOption(options.delete) : [] });
+    printJson(result);
+    if (result.failed) process.exitCode = 1;
+    return;
+  }
   if (command === "processes:clean") {
     const { cleanLeftovers } = await import("#execution/leftovers");
     const pids = options.pid ? listOption(options.pid).map(Number) : null;

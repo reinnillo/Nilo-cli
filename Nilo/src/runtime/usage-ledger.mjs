@@ -1,5 +1,6 @@
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { writeTextAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { exists, harnessPaths } from "#core/paths";
 import { addTokens, emptyTokens, totalTokens } from "#runtime/usage-formats";
@@ -163,4 +164,22 @@ export async function legacySubagentImport(root) {
   const current = (await exists(usageLedgerPath(root))) ? await readFile(usageLedgerPath(root), "utf8") : "";
   const content = `${[...imported, ...current.split("\n").filter(Boolean)].join("\n")}${imported.length || current ? "\n" : ""}`;
   return { target: { relative_path: ".Nilo/runtime/metrics/usage.jsonl", content }, retirement: { relative_path: LEGACY_SUBAGENTS, path }, imported: imported.length };
+}
+
+/**
+ * El registro sin las mediciones que otra posterior de la misma ejecución sustituye
+ * (RT2, 1.8.0): `readUsage` ya sólo usaba la última, así que nada cambia al leerlo. Una
+ * sesión deja una por turno. Sin `apply` sólo dice cuánto sobra.
+ */
+export async function compactUsage(root, { apply = false } = {}) {
+  const path = usageLedgerPath(root);
+  const work = async () => {
+    if (!(await exists(path))) return { lines: 0, bytes: 0 };
+    const text = await readFile(path, "utf8"); const lines = text.split("\n").filter(Boolean);
+    const kept = (await readUsage(root)).map((entry) => `${JSON.stringify(entry)}\n`).join("");
+    const result = { lines: lines.length - kept.split("\n").length + 1, bytes: Buffer.byteLength(text) - Buffer.byteLength(kept) };
+    if (apply && result.lines) await writeTextAtomic(path, kept);
+    return result;
+  };
+  return apply ? withLock(harnessPaths(root).locks, "usage-ledger", work) : work();
 }

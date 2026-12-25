@@ -1,4 +1,5 @@
-import { looseRuntime } from "#work/runtime-areas";
+import { looseRuntime, sizeText } from "#work/runtime-areas";
+import { backupCopies } from "#work/runtime-cleanup";
 import { access, readFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { join, resolve } from "node:path";
@@ -213,9 +214,11 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
   }
   // Lo que alguien dejó suelto en la carpeta interna (RT1, 1.8.0): se enseña, no se toca.
   const loose = await looseRuntime(root);
-  const mb = (bytes) => (bytes < 100_000 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
-  if (loose.length) checks.push({ id: "loose-files", status: "WARN", detail: `en .Nilo/runtime/ hay ${loose.length === 1 ? "una cosa que no es" : `${loose.length} cosas que no son`} de Nilo (${mb(loose.reduce((sum, entry) => sum + entry.bytes, 0))}): `
-    + `${loose.slice(0, 10).map((entry) => `${entry.name}, ${mb(entry.bytes)}`).join("; ")}${loose.length > 10 ? "…" : ""}. Lo que un agente produce al trabajar va en .Nilo/runtime/evidence/UNIT/ y lo que redacta para un comando en .Nilo/runtime/planning/` });
+  if (loose.length) checks.push({ id: "loose-files", status: "WARN", detail: `en .Nilo/runtime/ hay ${loose.length === 1 ? "una cosa que no es" : `${loose.length} cosas que no son`} de Nilo (${sizeText(loose.reduce((sum, entry) => sum + entry.bytes, 0))}): `
+    + `${loose.slice(0, 10).map((entry) => `${entry.name}, ${sizeText(entry.bytes)}`).join("; ")}${loose.length > 10 ? "…" : ""}. Lo que un agente produce al trabajar va en .Nilo/runtime/evidence/UNIT/ y lo que redacta para un comando en .Nilo/runtime/planning/` });
+  // Lo que se guarda de más (RT2, 1.8.0): medirlo entero tarda, así que lo delatan las copias de actualización.
+  const copies = await backupCopies(root);
+  if (copies > 1) checks.push({ id: "runtime-size", status: "INFO", detail: `se guardan ${copies} copias de actualizaciones y sólo sirve la última; la orden enseña cuánto ocupa lo que Nilo guarda y qué sobra, sin borrarlo`, command: "nilo runtime:clean" });
   // El Docker del proyecto (DK1, 1.8.0), sólo si tiene.
   const docker = readProjectDocker(root) ? await projectDockerStatus({ project: root }) : null;
   if (docker) checks.push({ id: "project-docker", status: "INFO", detail: `este proyecto tiene su propio Docker, ${docker.running ? `encendido (${docker.using}), con ${docker.containers.length} contenedores` : docker.why}`, command: "nilo docker:status" });
