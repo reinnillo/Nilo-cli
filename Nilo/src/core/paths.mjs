@@ -166,7 +166,21 @@ export function isDerivedView(relativePath) {
   return DERIVED_VIEW_PATHS.includes(String(relativePath).replaceAll("\\", "/"));
 }
 
+const pathsByRoot = new Map();
+
+/**
+ * Las rutas de una instalación. Dependen sólo de su raíz, así que se montan una
+ * vez por proceso (CE1, 1.8.0): cerrar un turno las pide más de mil veces.
+ */
 export function harnessPaths(root) {
+  const known = pathsByRoot.get(root);
+  if (known) return known;
+  const paths = Object.freeze(installationPaths(root));
+  pathsByRoot.set(root, paths);
+  return paths;
+}
+
+function installationPaths(root) {
   const harness = join(root, ".Nilo");
   return {
     root,

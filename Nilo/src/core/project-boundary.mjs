@@ -68,11 +68,14 @@ const UNLISTABLE = new Set(["EACCES", "EPERM", "ENOENT"]);
  * mide Nilo —el grafo de paquetes, la instantánea sin git, los repos anidados—:
  * salta `SKIP_DIRECTORIES`, no entra en un directorio con alguno de los
  * marcadores de `stopAt` (por defecto, otra instalación, que mide lo suyo) y
- * salta lo que no se puede listar.
+ * salta lo que no se puede listar. En `repositories` van los directorios con su
+ * propio `.git`. Los marcadores salen del listado que ya se hizo (CE1, 1.8.0):
+ * preguntarlos al disco costaba dos consultas más por directorio.
  */
 export function projectTree(root, { stopAt = [INSTALLATION_MARKER] } = {}) {
   const files = [];
   const directories = [];
+  const repositories = [];
   // Lo que no es contenido (`SKIP_DIRECTORIES`): dependencias, builds y cachés que hay instalados.
   const skipped = [];
   const queue = [""];
@@ -82,21 +85,24 @@ export function projectTree(root, { stopAt = [INSTALLATION_MARKER] } = {}) {
     try {
       entries = readdirSync(current ? join(root, current) : root, { withFileTypes: true });
     } catch (error) {
-      if (UNLISTABLE.has(error.code)) continue;
-      throw error;
+      if (!UNLISTABLE.has(error.code)) throw error;
+      if (current) directories.push(current);
+      continue;
+    }
+    if (current) {
+      const names = new Set(entries.map((entry) => entry.name));
+      if (stopAt.some((marker) => names.has(marker.split(sep, 1)[0]) && (!marker.includes(sep) || existsSync(join(root, current, marker))))) continue;
+      directories.push(current);
+      if (names.has(".git")) repositories.push(current);
     }
     for (const entry of entries) {
       const path = current ? `${current}/${entry.name}` : entry.name;
       if (entry.isFile()) files.push(path);
       else if (entry.isDirectory() && SKIP_DIRECTORIES.has(entry.name)) skipped.push(path);
-      else if (entry.isDirectory()
-        && !stopAt.some((marker) => existsSync(join(root, path, marker)))) {
-        directories.push(path);
-        queue.push(path);
-      }
+      else if (entry.isDirectory()) queue.push(path);
     }
   }
-  return { files: files.sort(), directories: directories.sort(), skipped: skipped.sort() };
+  return { files: files.sort(), directories: directories.sort(), repositories: repositories.sort(), skipped: skipped.sort() };
 }
 
 /**

@@ -46,12 +46,12 @@ async function raiz(t, count) {
   return resolveProject(created);
 }
 
-/** Cuántas veces se lista el directorio del primer repo anidado: sólo el recorrido de la topología entra en él. */
+/** Cuántas veces se entra en el primer repo anidado: se cuenta en una carpeta suya, porque para saber que es un repo basta listar la de fuera (CE1, 1.8.0). */
 async function walksOf(run, repository = "app00") {
   const original = fs.readdirSync;
   let walks = 0;
   fs.readdirSync = function counted(path, ...rest) {
-    if (String(path).endsWith(`${sep}${repository}`)) walks += 1;
+    if (String(path).endsWith(`${sep}${join(repository, "src")}`)) walks += 1;
     return original.call(this, path, ...rest);
   };
   syncBuiltinESMExports();

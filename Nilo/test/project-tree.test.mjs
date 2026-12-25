@@ -8,6 +8,8 @@ import { buildWorkspaceGraph } from "#execution/workspace-graph";
 import { auditValidationPlan } from "#quality/audit-validations";
 import { workingManifest } from "#core/snapshot";
 import { scmFor } from "#core/scm";
+import { harnessPaths } from "#core/paths";
+import { projectTree } from "#core/project-boundary";
 
 /**
  * Un directorio que Nilo no puede leer (#89, 18.0.1): el volumen de datos de un
@@ -77,4 +79,21 @@ test("la instantánea sin git mide lo legible y salta lo ilegible", { skip: root
 test("los repos anidados se encuentran aunque haya directorios ilegibles", { skip: root && "root lee todo" }, async (t) => {
   const project = await fixture(t);
   assert.deepEqual(scmFor(project).repositories().map((entry) => entry.path), [".", "svc", "svc/inner"]);
+});
+
+test("CE1: qué carpeta es otra instalación o un repo sale del listado, y las rutas de una raíz se montan una vez", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-tree-markers-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  for (const path of ["app/.git", "app/lib/.git", "otra/.Nilo", "otra/src", "a-medias/.Nilo", "a-medias/src", "suelta"]) await mkdir(join(parent, path), { recursive: true });
+  await writeFile(join(parent, "otra", ".Nilo", "config.json"), "{}\n");
+  // Un repo cuyo `.git` es un fichero (un submódulo o un worktree) también es un repo.
+  await writeFile(join(parent, "suelta", ".git"), "gitdir: ../x\n");
+  const tree = projectTree(parent);
+  assert.deepEqual(tree.repositories, ["app", "app/lib", "suelta"]);
+  assert.deepEqual(tree.directories, ["a-medias", "a-medias/src", "app", "app/lib", "suelta"], "otra instalación mide lo suyo; un .Nilo sin configuración no lo es");
+  assert.deepEqual(projectTree(parent, { stopAt: [".git"] }).directories, ["a-medias", "a-medias/src", "otra", "otra/src"]);
+
+  assert.equal(harnessPaths(parent), harnessPaths(parent));
+  assert.notEqual(harnessPaths(parent), harnessPaths(join(parent, "app")));
+  assert.throws(() => { harnessPaths(parent).config = "otra"; }, TypeError, "nadie cambia las rutas de los demás");
 });

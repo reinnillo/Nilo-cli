@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { availableParallelism } from "node:os";
 import { projectTree } from "#core/project-boundary";
@@ -301,7 +301,7 @@ function rootProvider(root) {
  * instalación anidada, que mide la suya.
  */
 function nestedRepositories(root) {
-  return projectTree(root).directories.filter((path) => existsSync(join(root, path, ".git")));
+  return projectTree(root).repositories;
 }
 
 /**
