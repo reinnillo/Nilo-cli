@@ -1,7 +1,7 @@
 import { rm, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { readJson, writeJsonAtomic } from "#core/json";
+import { readJson, writeTextAtomic } from "#core/json";
 import { harnessPaths } from "#core/paths";
 
 /**
@@ -78,6 +78,8 @@ export function shardsFor(documents) {
 }
 
 const shardOf = (key, shards) => createHash("sha1").update(key).digest().readUInt32BE(0) % shards;
+/** El índice va sin sangrar: nadie lo lee a mano, y sangrado pesa casi el doble. */
+const writeDerived = (path, value) => writeTextAtomic(path, `${JSON.stringify(value)}\n`);
 const shardName = (prefix, shard) => `${prefix}-${String(shard).padStart(4, "0")}.json`;
 
 /**
@@ -90,6 +92,8 @@ export function searchIndex({ collection, fields, display, facets }) {
   const directory = (root) => join(harnessPaths(root).runtime, collection, "search");
   const metaPath = (root) => join(directory(root), "meta.json");
   const tablePath = (root) => join(directory(root), "docs.json");
+  /** La última tabla que escribió este proceso, con el tamaño y la fecha de su fichero. */
+  let written = null;
 
   async function readOptional(path) {
     try { return await readJson(path); }
@@ -118,9 +122,20 @@ export function searchIndex({ collection, fields, display, facets }) {
   /** La tabla de entradas: por número, `[fichero, longitud, tema, tipo, estado]`, o `null` si el número está libre. */
   async function readTable(root, cache = null) {
     if (cache?.table) return cache.table;
-    const table = (await readOptional(tablePath(root))) ?? [];
+    const path = tablePath(root);
+    // Quien acaba de escribir una entrada busca sus vecinas con la misma tabla (AL1, 1.8.0): si nadie la cambió, no se relee.
+    const info = await stat(path).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
+    const same = info && written?.path === path && written.size === info.size && written.mtimeMs === info.mtimeMs;
+    const table = same ? written.table : (await readOptional(path)) ?? [];
     if (cache) cache.table = table;
     return table;
+  }
+
+  async function writeTable(root, table) {
+    const path = tablePath(root);
+    await writeDerived(path, table);
+    const { size, mtimeMs } = await stat(path);
+    written = { path, size, mtimeMs, table };
   }
 
   /**
@@ -152,7 +167,7 @@ export function searchIndex({ collection, fields, display, facets }) {
         for (const shard of dirty) {
           const data = loaded.get(shard);
           const path = join(directory(root), shardName(prefix, shard));
-          if (Object.keys(data).length) await writeJsonAtomic(path, data); else await rm(path, { force: true });
+          if (Object.keys(data).length) await writeDerived(path, data); else await rm(path, { force: true });
         }
       },
     };
@@ -169,6 +184,8 @@ export function searchIndex({ collection, fields, display, facets }) {
     const docs = shardSet(root, "d", current.shards);
     const postings = shardSet(root, "t", current.shards);
     const table = await readTable(root);
+    // Se va a cambiar en el sitio: hasta escribirla, no es la del disco.
+    written = null;
     // Los números libres, del menor al mayor: una entrada nueva toma el primero.
     const free = [];
     for (let id = table.length - 1; id >= 0; id -= 1) if (!table[id]) free.push(id);
@@ -212,10 +229,10 @@ export function searchIndex({ collection, fields, display, facets }) {
     await postings.save();
     await docs.save();
     while (table.length && !table.at(-1)) table.pop();
-    await writeJsonAtomic(tablePath(root), table);
+    await writeTable(root, table);
     const { building: _building, ...finished } = current;
     current = { ...finished, documents, total_length: totalLength };
-    await writeJsonAtomic(metaPath(root), current);
+    await writeDerived(metaPath(root), current);
     return true;
   }
 
@@ -223,7 +240,7 @@ export function searchIndex({ collection, fields, display, facets }) {
   async function rebuild(root, documents) {
     await rm(directory(root), { recursive: true, force: true });
     const shards = shardsFor(documents.length);
-    await writeJsonAtomic(metaPath(root), { version: INDEX_VERSION, collection, shards, documents: 0, total_length: 0, building: true });
+    await writeDerived(metaPath(root), { version: INDEX_VERSION, collection, shards, documents: 0, total_length: 0, building: true });
     await apply(root, { updated: documents }, { building: true });
   }
 
@@ -343,8 +360,8 @@ export function searchIndex({ collection, fields, display, facets }) {
  * de la colección): si falta, es de otra versión o su reparto ya no sirve, se
  * rehace desde los ficheros, salvo con `build: false`, que entonces devuelve
  * `false`; si no, el catálogo concilia (lo que entró, salió o cambió fuera de
- * Nilo, con su tanda de comprobaciones) y le pasa el cambio. Devuelve las
- * entradas del catálogo, ya conciliadas, para no leerlo otra vez.
+ * Nilo, con su tanda de comprobaciones) y le pasa el cambio. Devuelve la
+ * colección abierta y ya conciliada, para no leerla otra vez.
  */
 export async function freshIndex(index, catalog, root, { build = true } = {}) {
   const current = await index.meta(root);
@@ -352,5 +369,5 @@ export async function freshIndex(index, catalog, root, { build = true } = {}) {
     if (!build) return false;
     return catalog.rebuild(root);
   }
-  return catalog.read(root, { persist: true });
+  return catalog.open(root, { persist: true });
 }

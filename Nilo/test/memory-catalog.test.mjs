@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fsp, { mkdtemp, mkdir, readFile, rm, unlink, utimes, writeFile } from "node:fs/promises";
+import fsp, { mkdtemp, mkdir, readdir, readFile, rm, unlink, utimes, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { join, sep } from "node:path";
 import { tmpdir } from "node:os";
@@ -84,7 +84,7 @@ test("lo que cambia fuera de Nilo se ve en la siguiente lectura, y un catálogo 
   assert.equal((await memoryStatus({ project: root })).entries.length, 20);
   await rm(catalogFile(root));
   assert.equal((await memoryEntries(root)).length, 20);
-  assert.equal(JSON.parse(await readFile(catalogFile(root), "utf8")).entries.length, 20);
+  assert.equal(JSON.parse(await readFile(catalogFile(root), "utf8")).files.length, 20);
 
   // La decisión de `next` no escribe (V1, 22.4.1): sin catálogo concilia en memoria y no lo guarda; con él no abre las entradas.
   await rm(catalogFile(root));
@@ -92,4 +92,62 @@ test("lo que cambia fuera de Nilo se ve en la siguiente lectura, y un catálogo 
   assert.equal(await exists(catalogFile(root)), false);
   await memoryEntries(root);
   assert.deepEqual(await entryReads(root, () => nextAction({ project: root })), []);
+});
+
+/** Los ficheros de la memoria (entradas, catálogo e índice) que se leen o escriben mientras dura `operation`. */
+async function touchedFiles(root, operation) {
+  const prefixes = [memoryDir(root), join(root, ".Nilo", "runtime", "memory")].map((path) => `${path}${sep}`);
+  const originals = { readFile: fsp.readFile, open: fsp.open };
+  const touched = new Set();
+  for (const [name, original] of Object.entries(originals)) {
+    fsp[name] = function counted(path, ...rest) {
+      if (prefixes.some((prefix) => String(path).startsWith(prefix))) touched.add(String(path).replace(/\.nilo-[\w-]+\.tmp$/, ""));
+      return original.call(this, path, ...rest);
+    };
+  }
+  syncBuiltinESMExports();
+  try { await operation(); } finally { Object.assign(fsp, originals); syncBuiltinESMExports(); }
+  return [...touched].map((path) => path.slice(root.length + 1).split(sep).join("/")).sort();
+}
+
+test("AL1: añadir un recuerdo toca los mismos ficheros con cien entradas que con miles, y la vista y los repetidos cuentan con todas", async (t) => {
+  const add = (root, name, description = `Descripción de ${name}`) => writeMemory({ project: root, name, description, body: "Algo que se sabe." });
+  const kinds = {};
+  for (const count of [100, 2000]) {
+    const root = await fixture(t, count);
+    const touched = await touchedFiles(root, () => add(root, "nuevo"));
+    // Los términos de la entrada van a unos cuantos ficheros del índice: cuántos coinciden en uno depende del reparto, no de la colección.
+    kinds[count] = [...new Set(touched.filter((path) => !path.includes("/search/t-")).map((path) => path.replace(/\d{4}(?=\.json$)/, "N")))];
+    assert.ok(touched.length <= 20, `${count}: ${touched.join(", ")}`);
+    // De la lista de entradas, su grupo y el que toca comprobar en ese segundo: crece la cabecera, que lleva lo mínimo de cada una.
+    const groups = touched.filter((path) => path.includes("/memory/catalog/"));
+    assert.ok(groups.length >= 1 && groups.length <= 2, groups.join(", "));
+    for (const group of groups) assert.ok(JSON.parse(await readFile(join(root, group), "utf8")).entries.length <= 400, `${count}: el grupo no crece con la colección`);
+    assert.equal((await memoryEntries(root)).length, count + 1);
+    assert.match(await readFile(join(memoryDir(root), "MEMORY.md"), "utf8"), new RegExp(`^${count + 1} entradas en 1 tema`, "m"));
+    await assert.rejects(add(root, "otro", "¡HECHO 7!"), /MEMORY-DUPLICATE: la descripción coincide con hecho-007/);
+  }
+  assert.deepEqual(kinds[2000], kinds[100]);
+});
+
+test("AL1: un catálogo cortado a medias se rehace, y lo que cambia fuera de Nilo en una colección repartida se ve", async (t) => {
+  const root = await fixture(t, 600);
+  const groups = join(root, ".Nilo", "runtime", "memory", "catalog");
+  const [first, second] = (await readdir(groups)).sort();
+  const cut = JSON.parse(await readFile(join(groups, first), "utf8"));
+  await writeFile(join(groups, first), JSON.stringify({ ...cut, seal: "otro", entries: [] }), "utf8");
+  await rm(join(groups, second));
+  assert.equal((await memoryEntries(root)).length, 600, "las entradas de los dos grupos se vuelven a leer de sus ficheros");
+
+  const edited = join(memoryDir(root), "hecho-300.md");
+  await writeFile(edited, renderMemoryEntry({ name: "hecho-300", description: "Editado a mano", type: "feedback", sources: [], stale: null, body: "Otro." }), "utf8");
+  await unlink(join(memoryDir(root), "hecho-301.md"));
+  assert.ok(!(await memoryEntries(root)).some((entry) => entry.name === "hecho-301"), "lo borrado se ve en la lectura siguiente");
+  // Una edición en el sitio se ve cuando a su grupo le toca la comprobación: uno por segundo.
+  const total = (await readdir(groups)).length;
+  const seen = async () => (await memoryEntries(root)).find((entry) => entry.name === "hecho-300").description === "Editado a mano";
+  const now = Date.now; const start = now();
+  try { let found = false; for (let step = 0; step < total && !found; step += 1) { Date.now = () => start + step * 1000; found = await seen(); } assert.ok(found); } finally { Date.now = now; }
+  assert.match(await readFile(join(memoryDir(root), "MEMORY.md"), "utf8"), /hecho-\d{3}/);
+  assert.match((await memorySnapshot(root)).context, /## Núcleo\n\n- \[hecho-300\]\(hecho-300\.md\) — Editado a mano/);
 });

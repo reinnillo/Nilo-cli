@@ -113,11 +113,18 @@ export function describeMemoryEntry(root, text, file) {
   return { ...described, topic: memoryTopic(root, described) };
 }
 
+const normalizedText = (text) => String(text ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+/** La huella de una descripción: dos entradas con la misma dicen que tratan de lo mismo. */
+const descriptionDigest = (description) => sha256(normalizedText(description)).slice(0, 16);
+
 const memoryCatalog = entryCatalog({
   collection: "memory",
   directory: (root) => memoryPaths(root).directory,
   accepts: isEntryFile,
   describe: (text, file, root) => describeMemoryEntry(root, text, file),
+  // Lo que hace falta de cada entrada para rehacer `MEMORY.md` y ver una descripción repetida sin abrir las demás (AL1, 1.8.0).
+  brief: (record) => [record.name, record.topic, coreRank(record), record.updated ?? null, record.stale ? 1 : 0, descriptionDigest(record.description)],
+  highlights: (briefs) => { const { core, others } = viewCandidates([...briefs].map(briefEntry)); return [...core, ...others].map((entry) => entry.file); },
   onChange: async (root, { updated, removed }) => {
     await memorySearch.apply(root, { updated: updated.map(indexDocument), removed });
   },
@@ -173,15 +180,16 @@ export async function readMemory(root, { locked = false, readOnly = false } = {}
   return entries.sort(byName);
 }
 
-/** El único escritor de los ficheros de entrada: escribe o borra y deja el catálogo al día. Requiere el lock. */
-async function writeEntryFile(root, file, text) {
-  await writeTextAtomic(join(memoryPaths(root).directory, file), text);
-  await memoryCatalog.refresh(root, [file]);
-}
-
-async function removeEntryFile(root, file) {
-  await rm(join(memoryPaths(root).directory, file), { force: true });
-  await memoryCatalog.refresh(root, [file]);
+/**
+ * El único escritor de los ficheros de entrada: escribe (o borra, con `text: null`) y deja el catálogo al día de una
+ * vez. `view` es la colección ya conciliada en esta operación; devuelve la que queda. Requiere el lock.
+ */
+async function writeEntryFiles(root, files, view = null) {
+  for (const { file, text } of files) {
+    const path = join(memoryPaths(root).directory, file);
+    if (text === null) await rm(path, { force: true }); else await writeTextAtomic(path, text);
+  }
+  return memoryCatalog.refresh(root, files.map(({ file }) => file), { view });
 }
 
 /** La línea del índice: el nombre enlazado a su fichero, de qué trata y si sus fuentes cambiaron. */
@@ -196,10 +204,39 @@ const titleLine = (entry) => `- ${entry.name}${entry.stale ? " · OBSOLETA" : ""
 /** El orden del núcleo: las fijadas con `--core`, luego las preferencias (`feedback`) y lo que se sabe del propietario (`user`). */
 const coreRank = (entry) => (entry.core ? 0 : entry.type === "feedback" ? 1 : entry.type === "user" ? 2 : null);
 /** Las más recientes primero (`metadata.updated`, que escribe `memory:add`); sin fecha, al final y por nombre. */
-const byRecency = (left, right) => (right.updated ?? "").localeCompare(left.updated ?? "") || left.name.localeCompare(right.name);
+const byRecency = (left, right) => {
+  const [one, other] = [left.updated ?? "", right.updated ?? ""];
+  return one === other ? left.name.localeCompare(right.name) : one < other ? 1 : -1;
+};
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 const TOPIC_RESERVE = 40;
 const FOOTER_RESERVE = Object.freeze({ lines: 2, bytes: 400 });
+/** Los `count` primeros de `items` según `compare`, sin ordenar los demás. */
+function first(items, compare, count) {
+  const chosen = [];
+  for (const item of items) {
+    if (chosen.length === count && compare(item, chosen.at(-1)) >= 0) continue;
+    let at = chosen.length;
+    while (at > 0 && compare(item, chosen[at - 1]) < 0) at -= 1;
+    chosen.splice(at, 0, item);
+    if (chosen.length > count) chosen.pop();
+  }
+  return chosen;
+}
+/** Las entradas que pueden salir en la vista, en su orden: no caben más que las líneas de su presupuesto. */
+function viewCandidates(entries) {
+  const core = entries.filter((entry) => coreRank(entry) !== null);
+  const others = entries.filter((entry) => coreRank(entry) === null);
+  return { core: first(core, (left, right) => coreRank(left) - coreRank(right) || byRecency(left, right), MEMORY_INDEX_BUDGET.lines),
+    others: first(others, byRecency, MEMORY_INDEX_BUDGET.lines), total: { core: core.length, others: others.length } };
+}
+/** Una entrada de la vista desde lo mínimo que guarda la cabecera del catálogo; sin descripción, que sólo hace falta si sale. */
+const briefEntry = ([file, [name, topic, rank, updated, stale]]) => ({ file, name, topic, updated, stale: Boolean(stale), ...(rank === 0 ? { core: true } : { type: ["feedback", "user"][rank - 1] }) });
+/** Las entradas de la colección abierta, con lo que la vista usa de ellas. */
+async function viewEntries(view) {
+  const shown = await view.highlighted();
+  return [...view.briefs].map((entry) => shown.get(entry[0]) ?? briefEntry(entry));
+}
 const lineCost = (items) => ({ lines: items.length, bytes: items.reduce((sum, item) => sum + Buffer.byteLength(item.line, "utf8") + 1, 0) });
 
 /**
@@ -217,19 +254,17 @@ const lineCost = (items) => ({ lines: items.length, bytes: items.reduce((sum, it
  * o `memory:show`.
  */
 function memoryView(entries, { titles = false } = {}) {
-  const sorted = [...entries].sort((left, right) => left.name.localeCompare(right.name));
   const topics = new Map();
-  for (const entry of sorted) {
+  for (const entry of entries) {
     const topic = topics.get(entry.topic ?? "general") ?? { count: 0, stale: 0 };
     topic.count += 1; if (entry.stale) topic.stale += 1;
     topics.set(entry.topic ?? "general", topic);
   }
   const topicLines = [...topics].sort((left, right) => right[1].count - left[1].count || left[0].localeCompare(right[0]))
     .map(([topic, { count, stale }]) => ({ key: `tema:${topic}`, line: `- ${topic}: ${plural(count, "entrada", "entradas")}${stale ? ` (${plural(stale, "obsoleta", "obsoletas")})` : ""}` }));
-  const core = sorted.filter((entry) => coreRank(entry) !== null).sort((left, right) => coreRank(left) - coreRank(right) || byRecency(left, right));
-  const others = sorted.filter((entry) => coreRank(entry) === null).sort(byRecency);
+  const { core, others, total } = viewCandidates(entries);
   const lines = [{ key: "cabecera", line: "# Memoria del proyecto" }, { key: "cabecera:1", line: "" },
-    { key: "cabecera:2", line: `${plural(sorted.length, "entrada", "entradas")} en ${plural(topics.size, "tema", "temas")}. Esta vista trae el núcleo (lo que toda sesión debe recordar) y el mapa de temas${titles ? "; de lo demás, sólo el nombre" : ""};` },
+    { key: "cabecera:2", line: `${plural(entries.length, "entrada", "entradas")} en ${plural(topics.size, "tema", "temas")}. Esta vista trae el núcleo (lo que toda sesión debe recordar) y el mapa de temas${titles ? "; de lo demás, sólo el nombre" : ""};` },
     { key: "cabecera:3", line: "lo demás se busca con `nilo memory:search \"consulta\" [--topic TEMA]` y se lee entero con `nilo memory:show NOMBRE`. La escribe `nilo memory:add`." }];
   const size = lineCost(lines);
   const topicReserve = lineCost([{ line: "" }, { line: "## Temas" }, { line: "" }, ...topicLines.slice(0, TOPIC_RESERVE)]);
@@ -239,28 +274,28 @@ function memoryView(entries, { titles = false } = {}) {
       && size.bytes + extra.bytes + reserve.bytes + FOOTER_RESERVE.bytes <= MEMORY_INDEX_BUDGET.bytes;
   };
   const push = (items) => { lines.push(...items); const extra = lineCost(items); size.lines += extra.lines; size.bytes += extra.bytes; };
-  /** Una sección con las líneas que caben, en su orden; devuelve cuántas quedaron fuera. */
-  const section = (title, items, reserve) => {
+  /** Una sección con las líneas que caben, en su orden; devuelve cuántas de `count` quedaron fuera. */
+  const section = (title, items, count, reserve) => {
     if (!items.length) return 0;
     const heading = [{ key: `${title}:0`, line: "" }, { key: title, line: `## ${title}` }, { key: `${title}:1`, line: "" }];
-    if (!fits([...heading, items[0]], reserve)) return items.length;
+    if (!fits([...heading, items[0]], reserve)) return count;
     push(heading);
     let placed = 0;
     for (const item of items) { if (!fits([item], reserve)) break; push([item]); placed += 1; }
-    return items.length - placed;
+    return count - placed;
   };
   // `entry` dice qué trae la línea de una entrada: la entera (`line`) o sólo su nombre (`title`, RD5).
   const entryLine = (entry) => ({ key: entry.file, line: indexLine(entry), entry: "line" });
-  const omittedCore = section("Núcleo", core.map(entryLine), topicReserve);
-  const omittedTopics = section("Temas", topicLines);
-  const omittedOthers = section("Otras entradas", others.map(titles ? (entry) => ({ key: entry.file, line: titleLine(entry), entry: "title" }) : entryLine));
+  const omittedCore = section("Núcleo", core.map(entryLine), total.core, topicReserve);
+  const omittedTopics = section("Temas", topicLines, topicLines.length);
+  const omittedOthers = section("Otras entradas", others.map(titles ? (entry) => ({ key: entry.file, line: titleLine(entry), entry: "title" }) : entryLine), total.others);
   if (omittedCore || omittedTopics || omittedOthers) {
     const parts = [...(omittedCore ? [`${plural(omittedCore, "entrada", "entradas")} del núcleo (no cabe entero: consolídalo)`] : []),
       ...(omittedTopics ? [plural(omittedTopics, "tema", "temas")] : []), ...(omittedOthers ? [plural(omittedOthers, "entrada más", "entradas más")] : [])];
     push([{ key: "pie:0", line: "" }, { key: "pie", line: `Fuera de esta vista: ${parts.join(", ")}. Búscalas con \`nilo memory:search "consulta"\`.` }]);
   }
-  return { text: `${lines.map((item) => item.line).join("\n")}\n`, lines, entries: sorted.length, topics: topics.size,
-    core: { total: core.length, delivered: core.length - omittedCore }, omitted: { core: omittedCore, topics: omittedTopics, entries: omittedOthers } };
+  return { text: `${lines.map((item) => item.line).join("\n")}\n`, lines, entries: entries.length, topics: topics.size,
+    core: { total: total.core, delivered: total.core - omittedCore }, omitted: { core: omittedCore, topics: omittedTopics, entries: omittedOthers } };
 }
 
 /** El texto de `MEMORY.md` para unas entradas (con su tema). */
@@ -315,8 +350,9 @@ export async function compactMemorySnapshot(root, { cited = null } = {}) {
 export async function memoryContext(root) { return (await memorySnapshot(root)).context; }
 
 /** Cuánto ocupa la vista frente al presupuesto común y qué deja fuera. Cabe siempre: la memoria no tiene tope. */
-export function indexBudget(entries) {
-  const view = memoryView(entries);
+export function indexBudget(entries) { return viewBudget(memoryView(entries)); }
+
+function viewBudget(view) {
   const lines = view.text.split("\n").length - 1;
   const bytes = Buffer.byteLength(view.text, "utf8");
   return { lines, bytes, max_lines: MEMORY_INDEX_BUDGET.lines, max_bytes: MEMORY_INDEX_BUDGET.bytes,
@@ -326,9 +362,9 @@ export function indexBudget(entries) {
 
 /** Reescribe `MEMORY.md` desde los ficheros: la vista es derivada, nunca una segunda fuente. */
 export async function writeMemoryIndex(root, entries = null) {
-  const current = entries ?? await memoryEntries(root);
-  await writeTextAtomic(memoryPaths(root).index, renderMemoryIndex(current));
-  return indexBudget(current);
+  const view = memoryView(entries ?? await memoryEntries(root));
+  await writeTextAtomic(memoryPaths(root).index, view.text);
+  return viewBudget(view);
 }
 
 /** Reconstruye la vista derivada sin alterar ni truncar las entradas. */
@@ -340,8 +376,6 @@ export async function syncMemoryIndex({ project = "." } = {}) {
     return { status: "synced", index: `${MEMORY_DIRECTORY}/${MEMORY_INDEX}`, budget };
   });
 }
-
-const normalizedText = (text) => String(text ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 
 /** Descripciones iguales sin mayúsculas, acentos ni puntuación; no prueban equivalencia. */
 function duplicateGroups(entries) {
@@ -387,20 +421,20 @@ export async function writeMemory({ project = ".", name, description, type = "pr
     validEntry({ name, description, type, body, topic });
     const sources = await citeSources(root, paths, { own: MEMORY_DIRECTORY, ownLabel: "la propia memoria",
       fail: (code, detail) => memoryError(`MEMORY-${code}`, detail) });
-    const existing = await memoryEntries(root, { locked: true });
-    const others = existing.filter((entry) => entry.name !== name);
-    const duplicate = others.find((entry) => normalizedText(entry.description) === normalizedText(description));
+    // Se concilia aquí una vez, con el índice al día, y lo demás parte de esto (AL1, 1.8.0).
+    const existing = await freshMemorySearch(root);
+    const digest = descriptionDigest(description);
+    const listed = [...existing.briefs].map(([file, [entryName, , , , , described]]) => ({ file, name: entryName, digest: described }));
+    const duplicate = listed.find((entry) => entry.name !== name && entry.digest === digest);
     if (duplicate) {
       throw memoryError("MEMORY-DUPLICATE", `la descripción coincide con ${duplicate.name}: distingue las entradas o actualiza la existente si realmente son equivalentes`);
     }
-    const previous = existing.find((entry) => entry.name === name);
+    const previous = listed.find((entry) => entry.name === name);
     const entry = { file: previous?.file ?? `${name}.md`, name, description: description.trim(), type, body: body.trim(), sources, stale: null, ...(topic ? { topic } : {}),
       ...(core ? { core: true } : {}), updated: now().toISOString().slice(0, 10) };
-    const next = [...others, entry].sort((left, right) => left.name.localeCompare(right.name));
-    await writeEntryFile(root, entry.file, renderMemoryEntry(entry));
-    const budget = await writeMemoryIndex(root, next);
-    await freshMemorySearch(root);
-    const similar = (await memoryNeighbors(root, { ...entry, sources }, new Map(others.map((record) => [record.file, record])), { max: 3 }))
+    const view = await writeEntryFiles(root, [{ file: entry.file, text: renderMemoryEntry(entry) }], existing);
+    const budget = await writeMemoryIndex(root, await viewEntries(view));
+    const similar = (await memoryNeighbors(root, { ...entry, sources }, view.record, { max: 3 }))
       .map(({ name: other, similarity, shared_sources: shared }) => ({ name: other, similarity, ...(shared.length ? { shared_sources: shared } : {}) }));
     return { status: previous ? "updated" : "created", entry: { name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type, topic: memoryTopic(root, entry), sources }, index: budget,
       similar, ...(similar.length ? { similar_hint: "si una de estas dice lo mismo, actualiza esa con memory:add y su nombre y borra esta con memory:remove" } : {}) };
@@ -413,14 +447,14 @@ export const MEMORY_SIMILARITY = 0.35;
 /**
  * Las vecinas de una entrada (MEM4, 1.4.0): las más parecidas por texto en el
  * índice de búsqueda, con las fuentes que comparten. Sale una vecina con
- * `MEMORY_SIMILARITY`, o con la mitad si comparten una fuente. `byFile` son
- * las entradas del catálogo por fichero. Requiere el lock y el índice al día.
+ * `MEMORY_SIMILARITY`, o con la mitad si comparten una fuente. `recordOf` da
+ * la entrada del catálogo de un fichero. Requiere el lock y el índice al día.
  */
-async function memoryNeighbors(root, entry, byFile, { max = 5, cache = null } = {}) {
+async function memoryNeighbors(root, entry, recordOf, { max = 5, cache = null } = {}) {
   const own = new Set(entry.sources.map((source) => source.path));
   const neighbors = [];
   for (const found of await memorySearch.similar(root, entry.file, { max: max * 4, min: MEMORY_SIMILARITY / 2, cache })) {
-    const record = byFile.get(found.file);
+    const record = await recordOf(found.file);
     if (!record || record.file === entry.file) continue;
     const shared = record.sources.map((source) => source.path).filter((path) => own.has(path)).sort();
     if (found.similarity >= MEMORY_SIMILARITY || shared.length) neighbors.push({ name: record.name, file: record.file, similarity: found.similarity, shared_sources: shared });
@@ -436,10 +470,9 @@ async function memoryNeighbors(root, entry, byFile, { max = 5, cache = null } = 
  */
 export async function withMemoryNeighbors(root, use, { max = 5 } = {}) {
   return withMemoryLock(root, async () => {
-    await freshMemorySearch(root);
-    const byFile = new Map((await memoryEntries(root, { locked: true })).map((record) => [record.file, record]));
+    const view = await freshMemorySearch(root);
     const cache = memorySearch.readCache();
-    return use((entry) => memoryNeighbors(root, entry, byFile, { max, cache }));
+    return use((entry) => memoryNeighbors(root, entry, view.record, { max, cache }));
   });
 }
 
@@ -464,10 +497,11 @@ export async function recallMemory(root, { text = "", cited = null, exclude = {}
   if (!names.some(isEntryFile)) return { status: "empty", entries: [], context: "" };
   try {
     return await withMemoryLock(root, async () => {
-      if (!(await freshMemorySearch(root, { build: false }))) {
+      const view = await freshMemorySearch(root, { build: false });
+      if (!view) {
         return { status: "unavailable", reason: "falta el índice de búsqueda de la memoria: nilo memory:sync lo construye", entries: [], context: "" };
       }
-      const records = await memoryEntries(root, { locked: true });
+      const records = (await view.all()).sort(byName);
       const byFile = new Map(records.map((record) => [record.file, record]));
       const chosen = [];
       const take = (record) => {
@@ -527,12 +561,10 @@ export async function memoryReadPriority(root, written) {
 export async function removeMemory({ project = ".", name } = {}) {
   const root = await resolveProject(project);
   return withMemoryLock(root, async () => {
-    const entries = await memoryEntries(root, { locked: true });
-    const entry = entries.find((candidate) => candidate.name === name);
-    if (!entry) throw memoryError("MEMORY-NOT-FOUND", `no hay entrada ${name}; nilo memory:list da las que hay`);
-    await removeEntryFile(root, entry.file);
-    const rest = entries.filter((candidate) => candidate !== entry);
-    return { status: "removed", name, index: await writeMemoryIndex(root, rest) };
+    const existing = await memoryCatalog.open(root, { persist: true });
+    const [file] = [...existing.briefs].find(([, [entryName]]) => entryName === name) ?? [];
+    if (!file) throw memoryError("MEMORY-NOT-FOUND", `no hay entrada ${name}; nilo memory:list da las que hay`);
+    return { status: "removed", name, index: await writeMemoryIndex(root, await viewEntries(await writeEntryFiles(root, [{ file, text: null }], existing))) };
   });
 }
 
@@ -547,9 +579,9 @@ export async function markStaleMemory(root, paths, at = new Date().toISOString()
   const touched = new Set(paths.map((path) => path.replaceAll("\\", "/")));
   if (!touched.size) return [];
   return withMemoryLock(root, async () => {
-    const entries = await memoryEntries(root, { locked: true });
-    const marked = [];
-    for (const [index, listed] of entries.entries()) {
+    const existing = await memoryCatalog.open(root, { persist: true });
+    const marked = []; const written = [];
+    for (const listed of (await existing.all()).sort(byName)) {
       const cited = listed.sources.filter((source) => touched.has(source.path));
       if (!cited.length) continue;
       const changed = await changedSources(root, { ...listed, sources: cited });
@@ -557,11 +589,10 @@ export async function markStaleMemory(root, paths, at = new Date().toISOString()
       // Sólo se abre el fichero de la entrada que se marca: su cuerpo se reescribe igual.
       const entry = parseMemoryEntry(await readFile(join(memoryPaths(root).directory, listed.file), "utf8"), listed.file);
       entry.stale = { since: entry.stale?.since ?? at, sources: [...new Set([...(entry.stale?.sources ?? []), ...changed])].sort() };
-      await writeEntryFile(root, entry.file, renderMemoryEntry({ ...entry, type: entry.type ?? "project" }));
-      entries[index] = { ...listed, stale: entry.stale };
+      written.push({ file: entry.file, text: renderMemoryEntry({ ...entry, type: entry.type ?? "project" }) });
       marked.push(entry.name);
     }
-    if (marked.length) await writeMemoryIndex(root, entries);
+    if (written.length) await writeMemoryIndex(root, await viewEntries(await writeEntryFiles(root, written, existing)));
     return marked;
   });
 }

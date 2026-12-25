@@ -122,6 +122,8 @@ const notesCatalog = entryCatalog({
   directory: notesDirectory,
   accepts: (name) => FILE.test(name),
   describe: (text, file, root) => describeNote(root, text, file),
+  // El número de cada nota: con él se abre la siguiente o se encuentra una sin leer las demás (AL1, 1.8.0).
+  brief: (record) => record.id ?? null,
   onChange: async (root, { updated, removed }) => {
     await notesSearch.apply(root, { updated: updated.map(indexDocument), removed });
   },
@@ -139,8 +141,8 @@ function byId(records) {
   return keyed.map(([, record]) => record);
 }
 
-/** El índice de las notas al día antes de consultarlo (requiere el lock), y las notas del catálogo: ver `freshIndex`. */
-const freshNotesSearch = (root, options) => freshIndex(notesSearch, notesCatalog, root, options);
+/** Las notas al día, con su índice (requiere el lock): la colección abierta, ver `freshIndex`. */
+const openNotes = (root, options) => freshIndex(notesSearch, notesCatalog, root, options);
 
 /**
  * Las notas por número (requiere el lock). El catálogo y el índice se derivan
@@ -149,25 +151,28 @@ const freshNotesSearch = (root, options) => freshIndex(notesSearch, notesCatalog
  * (el recuerdo, que no construye, lo necesita).
  */
 async function noteRecords(root) {
-  return byId(await freshNotesSearch(root));
+  return byId(await (await openNotes(root)).all());
 }
 
-/** Escribe una nota y la pone al día en el catálogo y el índice; devuelve las notas del catálogo. */
-async function writeNoteFile(root, file, note) {
-  await writeTextAtomic(join(notesDirectory(root), file), renderNote(note));
-  return notesCatalog.refresh(root, [file]);
+/**
+ * Escribe las notas y las pone al día en el catálogo y el índice, de una vez;
+ * `view` es la colección ya conciliada en esta operación. Devuelve la que queda.
+ */
+async function writeNotes(root, notes, view) {
+  for (const note of notes) await writeTextAtomic(join(notesDirectory(root), note.file), renderNote(note));
+  return notesCatalog.refresh(root, notes.map((note) => note.file), { view });
 }
 
 async function readNote(root, record) {
   return parseNote(await readFile(join(notesDirectory(root), record.file), "utf8"), record.file);
 }
 
-function findRecord(records, id) {
+async function findRecord(view, id) {
   if (typeof id !== "string" || !ID.test(id.toUpperCase())) throw noteError("NOTE-ID-INVALID", `${id ?? "(nada)"} no es un número de nota: N-NNN`);
-  const matches = records.filter((record) => record.id === id.toUpperCase());
+  const matches = [...view.briefs].filter(([, number]) => number === id.toUpperCase()).map(([file]) => file);
   if (!matches.length) throw noteError("NOTE-NOT-FOUND", `no hay nota ${id}; nilo note:search o nilo note:list las encuentran`);
-  if (matches.length > 1) throw noteError("NOTE-ID-AMBIGUOUS", `${id} lo llevan ${matches.map((record) => record.file).join(" y ")}: renombra una a mano con otro número`);
-  return matches[0];
+  if (matches.length > 1) throw noteError("NOTE-ID-AMBIGUOUS", `${id} lo llevan ${matches.join(" y ")}: renombra una a mano con otro número`);
+  return view.record(matches[0]);
 }
 
 const output = (root, note) => ({ id: note.id, file: `${NOTES_DIRECTORY}/${note.file}`, title: note.title, kind: note.kind,
@@ -186,12 +191,11 @@ function withObservation(body, text, { at, origin }) {
 }
 
 /** Las notas abiertas más parecidas a una ya indexada, por texto o por fuentes compartidas (el motor de MEM4). */
-async function similarOpen(root, note, records, { max = 3 } = {}) {
-  const byFile = new Map(records.map((record) => [record.file, record]));
+async function similarOpen(root, note, view, { max = 3 } = {}) {
   const own = new Set(note.sources.map((source) => source.path));
   const found = [];
   for (const candidate of await notesSearch.similar(root, note.file, { max: max * 4, min: NOTE_SIMILARITY / 2, state: "abierta" })) {
-    const record = byFile.get(candidate.file);
+    const record = await view.record(candidate.file);
     if (!record || record.file === note.file) continue;
     const shared = record.sources.map((source) => source.path).filter((path) => own.has(path));
     if (candidate.similarity < NOTE_SIMILARITY && !shared.length) continue;
@@ -212,18 +216,18 @@ export async function addNote({ project = ".", title, body, kind = "idea", topic
   if (typeof origin !== "string" || !origin.trim()) throw noteError("NOTE-ORIGIN-INVALID", "--origin dice de dónde sale la nota");
   const root = await resolveProject(project);
   return withNotesLock(root, async () => {
-    const records = await freshNotesSearch(root);
+    const view = await openNotes(root);
     const sources = await cite(root, paths);
-    if (to) return observeNote(root, findRecord(records, to), { body, sources, origin, now });
-    const created = await createNote(root, records, { title, body, kind, topic, sources, origin, now });
-    const similar = await similarOpen(root, created.note, created.records);
+    if (to) return observeNote(root, view, await findRecord(view, to), { body, sources, origin, now });
+    const created = await createNote(root, view, { title, body, kind, topic, sources, origin, now });
+    const similar = await similarOpen(root, created.note, created.view);
     return { status: "created", note: output(root, created.note), similar,
       ...(similar.length ? { similar_hint: "si una de estas trata lo mismo, añade lo nuevo con nilo note:add --to N-NNN --body TEXTO y descarta esta con nilo note:close N-NNN --duplicate-of N-MMM" } : {}) };
   });
 }
 
 /** Añade una observación a una nota (requiere el lock): lo añadido es lo comprobado, así que renueva sus fuentes y le quita la marca. */
-async function observeNote(root, record, { body, sources, origin, now }) {
+async function observeNote(root, view, record, { body, sources, origin, now }) {
   checkText(body);
   const note = await readNote(root, record);
   const renewed = [];
@@ -233,21 +237,21 @@ async function observeNote(root, record, { body, sources, origin, now }) {
   }
   const merged = new Map([...renewed, ...sources].map((source) => [source.path, source]));
   const next = { ...note, sources: [...merged.values()], stale: null, body: withObservation(note.body, body, { at: today(now), origin }) };
-  await writeNoteFile(root, record.file, next);
+  await writeNotes(root, [next], view);
   return { status: "observed", note: output(root, next) };
 }
 
-/** Abre una nota con el número siguiente al mayor (requiere el lock); devuelve la nota y las del catálogo. */
-async function createNote(root, records, { title, body, kind, topic, sources, origin, now }) {
+/** Abre una nota con el número siguiente al mayor (requiere el lock); devuelve la nota y la colección. */
+async function createNote(root, view, { title, body, kind, topic, sources, origin, now }) {
   if (typeof title !== "string" || title.trim().length < 3 || title.length > 200) throw noteError("NOTE-TITLE-INVALID", "--title dice de qué trata la nota, entre 3 y 200 caracteres");
   if (!NOTE_KINDS.includes(kind)) throw noteError("NOTE-KIND-INVALID", `--kind debe ser ${NOTE_KINDS.join(", ")}`);
   if (topic !== null && topic !== undefined && (typeof topic !== "string" || !TOPIC.test(topic))) throw noteError("NOTE-TOPIC-INVALID", `--topic no es un tema: ${topic}`);
   checkText(title, body);
-  const last = records.reduce((max, record) => Math.max(max, Number(ID.exec(record.id ?? "")?.[1] ?? 0)), 0);
+  const last = [...view.briefs.values()].reduce((max, number) => Math.max(max, Number(ID.exec(number ?? "")?.[1] ?? 0)), 0);
   const id = `N-${String(last + 1).padStart(3, "0")}`;
   const file = `${id}-${slugOf(title)}.md`;
   const note = { file, id, title: title.trim(), kind, ...(topic ? { topic } : {}), created: today(now), origin: origin.trim(), status: "abierta", closure: null, sources, body: body.trim() };
-  return { note, records: await writeNoteFile(root, file, note) };
+  return { note, view: await writeNotes(root, [note], view) };
 }
 
 /**
@@ -258,7 +262,7 @@ async function createNote(root, records, { title, body, kind, topic, sources, or
  */
 export async function importedNote(root, { title, body, kind, topic = null, sources = [], created, origin }) {
   return withNotesLock(root, async () => {
-    const created_ = await createNote(root, await freshNotesSearch(root), { title, body, kind, topic, sources, origin, now: () => new Date(`${created}T12:00:00Z`) });
+    const created_ = await createNote(root, await openNotes(root), { title, body, kind, topic, sources, origin, now: () => new Date(`${created}T12:00:00Z`) });
     return output(root, created_.note);
   });
 }
@@ -276,13 +280,13 @@ export async function deferToNote(project, { title, body, kind = "error", paths 
   if (typeof origin !== "string" || !origin.trim()) throw noteError("NOTE-ORIGIN-INVALID", "lo aplazado dice de dónde sale");
   const root = await resolveProject(project);
   return withNotesLock(root, async () => {
-    const records = await freshNotesSearch(root);
+    const view = await openNotes(root);
     const sources = await citeSources(root, paths, { own: NOTES_DIRECTORY, ownLabel: "una nota", fail: (code, detail) => noteError(`NOTE-${code}`, detail), skipUncitable: true });
     const links = await noteLinks(root);
-    const open = records.filter((record) => workState(record, links).state === "abierta");
+    const open = (await view.all()).filter((record) => workState(record, links).state === "abierta");
     const [same] = await openRelated(root, open, { text: title, max: 1 });
-    if (same) return observeNote(root, findRecord(records, same.id), { body: `${title.trim()}. ${body.trim()}`, sources, origin, now });
-    const created = await createNote(root, records, { title: title.length > 200 ? `${title.slice(0, 199)}…` : title, body, kind, topic: null, sources, origin, now });
+    if (same) return observeNote(root, view, await findRecord(view, same.id), { body: `${title.trim()}. ${body.trim()}`, sources, origin, now });
+    const created = await createNote(root, view, { title: title.length > 200 ? `${title.slice(0, 199)}…` : title, body, kind, topic: null, sources, origin, now });
     return { status: "created", note: output(root, created.note) };
   });
 }
@@ -316,7 +320,7 @@ export async function searchNotes({ project = ".", query, topic = null, kind = n
   validStatus(status);
   const root = await resolveProject(project);
   return withNotesLock(root, async () => {
-    const records = await freshNotesSearch(root);
+    const records = await (await openNotes(root)).all();
     const links = await noteLinks(root);
     const states = new Map(records.map((record) => [record.file, workState(record, links)]));
     // Abiertas: el índice filtra por el estado del fichero, y salen las resueltas por sus units.
@@ -405,11 +409,11 @@ export async function showNotes({ project = ".", ids = [] } = {}) {
   if (!ids.length) throw noteError("NOTE-ID-REQUIRED", "nilo note:show N-NNN…: di qué notas quieres leer");
   const root = await resolveProject(project);
   return withNotesLock(root, async () => {
-    const records = await noteRecords(root);
+    const view = await openNotes(root);
     const links = await noteLinks(root);
     const notes = [];
     for (const id of [...new Set(ids)]) {
-      const note = await readNote(root, findRecord(records, id));
+      const note = await readNote(root, await findRecord(view, id));
       notes.push({ ...note, ...workState(note, links), file: `${NOTES_DIRECTORY}/${note.file}`, topic: entryTopic(root, note) });
     }
     return { notes };
@@ -428,14 +432,14 @@ export async function closeNote({ project = ".", id, as, evidence = null, reason
   checkText(evidence ?? "", reason ?? "");
   const root = await resolveProject(project);
   return withNotesLock(root, async () => {
-    const records = await noteRecords(root);
-    const record = findRecord(records, id);
+    const view = await openNotes(root);
+    const record = await findRecord(view, id);
     const note = await readNote(root, record);
     if (note.status === "cerrada") throw noteError("NOTE-CLOSED", `${note.id} ya está cerrada (${note.closure.as}); nilo note:reopen ${note.id} la reabre`);
     const at = now().toISOString();
     let target = null;
     if (as === "duplicada") {
-      const other = findRecord(records, duplicateOf);
+      const other = await findRecord(view, duplicateOf);
       if (other.file === record.file) throw noteError("NOTE-DUPLICATE-SELF", "una nota no es duplicada de sí misma");
       target = await readNote(root, other);
       const merged = new Map([...target.sources, ...note.sources].map((source) => [source.path, source]));
@@ -445,8 +449,7 @@ export async function closeNote({ project = ".", id, as, evidence = null, reason
     const closure = { as, by, at, ...(evidence ? { evidence: evidence.trim() } : {}), ...(reason ? { reason: reason.trim() } : {}),
       ...(target ? { duplicate_of: target.id } : {}), sources: as === "resuelta" ? await cite(root, paths) : [] };
     const closed = { ...note, status: "cerrada", closure, stale: null };
-    if (target) await writeNoteFile(root, `${target.file}`, target);
-    await writeNoteFile(root, record.file, closed);
+    await writeNotes(root, [...(target ? [target] : []), closed], view);
     return { status: "closed", note: output(root, closed), ...(target ? { duplicate_of: output(root, target) } : {}) };
   });
 }
@@ -455,13 +458,13 @@ export async function closeNote({ project = ".", id, as, evidence = null, reason
 export async function reopenNote({ project = ".", id, by = "propietario", now = () => new Date() } = {}) {
   const root = await resolveProject(project);
   return withNotesLock(root, async () => {
-    const record = findRecord(await noteRecords(root), id);
-    const note = await readNote(root, record);
+    const view = await openNotes(root);
+    const note = await readNote(root, await findRecord(view, id));
     if (note.status !== "cerrada") throw noteError("NOTE-OPEN", `${note.id} ya está abierta`);
     const said = note.closure.evidence ?? note.closure.reason ?? (note.closure.duplicate_of ? `duplicada de ${note.closure.duplicate_of}` : "");
     const reopened = { ...note, status: "abierta", closure: null,
       body: withObservation(note.body, `Reabierta; estaba cerrada como ${note.closure.as}${said ? `: ${said}` : ""}`, { at: today(now), origin: by }) };
-    await writeNoteFile(root, record.file, reopened);
+    await writeNotes(root, [reopened], view);
     return { status: "reopened", note: output(root, reopened) };
   });
 }
@@ -516,7 +519,7 @@ export async function relatedNotes(project, units, { max = 5 } = {}) {
   const root = await resolveProject(project);
   if (!units.length || !(await hasNotes(root))) return { notes: [] };
   return withNotesLock(root, async () => {
-    const records = await freshNotesSearch(root);
+    const records = await (await openNotes(root)).all();
     const links = await noteLinks(root);
     const notes = [];
     for (const unit of units) {
@@ -541,7 +544,7 @@ export async function notesToCheck(project, { paths = [], units = [] }, { max = 
   const root = await resolveProject(project);
   if (!(await hasNotes(root))) return { notes: [] };
   return withNotesLock(root, async () => {
-    const records = await freshNotesSearch(root);
+    const records = await (await openNotes(root)).all();
     const links = await noteLinks(root);
     const committed = new Set(paths.map((path) => String(path).replaceAll("\\", "/")));
     const open = records.filter((record) => workState(record, links).state === "abierta");
@@ -559,9 +562,9 @@ export async function assertNotesLinkable(project, ids = []) {
   if (!ids.length) return;
   const root = await resolveProject(project);
   await withNotesLock(root, async () => {
-    const records = await noteRecords(root);
+    const view = await openNotes(root);
     for (const id of ids) {
-      const record = findRecord(records, id);
+      const record = await findRecord(view, id);
       if (record.status === "cerrada") throw noteError("NOTE-CLOSED", `${record.id} está cerrada: una unit sólo cita notas abiertas (nilo note:reopen ${record.id} la reabre)`);
     }
   });
@@ -579,28 +582,29 @@ export async function markStaleNotes(project, paths, at = new Date().toISOString
   if (!touched.size || !(await hasNotes(root))) return [];
   return withNotesLock(root, async () => {
     const changes = [];
-    for (const record of await noteRecords(root)) {
+    const view = await openNotes(root);
+    for (const record of byId(await view.all())) {
       if (record.status !== "abierta") continue;
       const cited = record.sources.filter((source) => touched.has(source.path));
       if (!cited.length) continue;
       const changed = await changedSources(root, { ...record, sources: cited });
       if (changed.length) changes.push({ record, changed });
     }
-    return markNotes(root, changes, at);
+    return (await markNotes(root, changes, at, view)).marked;
   });
 }
 
-/** Escribe la marca en cada nota que cambió (requiere el lock). */
-async function markNotes(root, changes, at) {
-  const marked = [];
+/** Escribe la marca en cada nota que cambió (requiere el lock); devuelve sus números y la colección. */
+async function markNotes(root, changes, at, view) {
+  const marked = []; const written = [];
   for (const { record, changed } of changes) {
     const note = await readNote(root, record);
     const sources = [...new Set([...(note.stale?.sources ?? []), ...changed])].sort();
     if (note.stale && sources.length === note.stale.sources.length) continue;
-    await writeNoteFile(root, record.file, { ...note, stale: { since: note.stale?.since ?? at, sources } });
+    written.push({ ...note, stale: { since: note.stale?.since ?? at, sources } });
     marked.push(record.id);
   }
-  return marked;
+  return { marked, view: written.length ? await writeNotes(root, written, view) : view };
 }
 
 /** Cuánto esperan la revisión de notas y su pasada de fuentes entre una y otra: como la de memoria, una diaria. */
@@ -629,12 +633,13 @@ export async function reviewNotes({ project = ".", max = NOTES_REVIEW.notes, now
   return withNotesLock(root, async () => {
     const at = now().toISOString();
     const state = await readReviewState(root);
-    let records = await freshNotesSearch(root);
+    const view = await openNotes(root);
+    let records = await view.all();
     const withSources = records.filter((record) => record.status === "abierta" && record.sources.some((source) => source.sha256));
     const scan = await scanChangedSources(root, withSources.map((record) => ({ name: record.file, sources: record.sources })), { cursor: state.source_cursor ?? 0 });
     const byFile = new Map(records.map((record) => [record.file, record]));
-    const marked = await markNotes(root, scan.changed.map(({ name, sources }) => ({ record: byFile.get(name), changed: sources })), at);
-    if (marked.length) records = await noteRecords(root);
+    const { marked, view: after } = await markNotes(root, scan.changed.map(({ name, sources }) => ({ record: byFile.get(name), changed: sources })), at, view);
+    records = await after.all();
     const stale = byId(records.filter((record) => record.status === "abierta" && record.stale));
     const notes = [];
     for (const record of stale.slice(0, max)) {
@@ -702,11 +707,11 @@ export async function recallNotes(project, { text = "", cited = null, exclude = 
   if (!(await hasNotes(root))) return { status: "empty", entries: [], context: "" };
   try {
     return await withNotesLock(root, async () => {
-      const records = await freshNotesSearch(root, { build: false });
-      if (!records) return { status: "unavailable", reason: "falta el índice de las notas: nilo note:list lo construye", entries: [], context: "" };
+      const view = await openNotes(root, { build: false });
+      if (!view) return { status: "unavailable", reason: "falta el índice de las notas: nilo note:list lo construye", entries: [], context: "" };
       const links = await noteLinks(root);
       const keyOf = (record) => `${NOTES_DIRECTORY}/${record.file}`;
-      const open = records.filter((record) => record.status === "abierta" && workState(record, links).state !== "resuelta" && exclude[keyOf(record)] !== record.sha256);
+      const open = (await view.all()).filter((record) => record.status === "abierta" && workState(record, links).state !== "resuelta" && exclude[keyOf(record)] !== record.sha256);
       const found = await openRelated(root, open, { text, touches: cited, max: NOTES_RECALL.notes });
       const byNumber = new Map(open.map((record) => [record.id, record]));
       const entries = found.map(({ id }) => byNumber.get(id)).map((record) => {

@@ -828,9 +828,11 @@ Nilo gestiona la memoria común:
   `upgrade` hace lo mismo.
 - **Catálogo.** Las listas de la memoria (`next`, la apertura de sesión, el
   lanzamiento de roles, `memory:list`, la vista) no abren cada fichero: leen un
-  catálogo derivado en `.Nilo/runtime/memory/catalog.json` con el nombre, la
+  catálogo derivado en `.Nilo/runtime/memory/` con el nombre, la
   descripción, el tipo, las fuentes, la obsolescencia, el tamaño, la fecha y el
-  sha256 de cada entrada. Lo mantiene al día el único escritor de entradas
+  sha256 de cada entrada: `catalog.json` es la cabecera, con lo mínimo de cada
+  una, y las entradas van repartidas en grupos (`catalog/`), así que escribir una
+  no toca las demás. Lo mantiene al día el único escritor de entradas
   (`memory:add`, `memory:remove`, el curador y la transacción de la revisión);
   cada lectura lista el directorio y comprueba tamaño y fecha de una tanda de
   ficheros, así que lo que se añade, borra o edita fuera de Nilo también entra.
