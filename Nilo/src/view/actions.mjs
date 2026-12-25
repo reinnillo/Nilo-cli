@@ -6,13 +6,14 @@ import { setInspection } from "#autonomy/autonomy";
 import { UNATTENDED_ENV, parseAccount } from "#autonomy/machine";
 import { setResume } from "#autonomy/resume-store";
 import { plainReason } from "#core/dialog";
+import { browserName, cookieOf, httpFailure, jsonBody } from "#core/http";
 import { disconnectChannel } from "#chat/connect";
 import { ConnectSession } from "#chat/connect-session";
 import { configureNotices } from "#chat/notices";
 import { configureChatProject } from "#chat/projects";
 import { answerHumanGate } from "#work/human-gate";
 import { pauseStreams, resumeStream } from "#work/stream-pause";
-import { BROWSER_DAYS, pairBrowser, pairedBrowser, revokeBrowsers } from "#view/browsers";
+import { BROWSER_DAYS, pairBrowser, pairedBrowser, revokeBrowsers } from "#autonomy/browsers";
 import { ownerSettings } from "#view/settings";
 
 /**
@@ -23,7 +24,7 @@ import { ownerSettings } from "#view/settings";
  *
  * Toda escritura entra por aquí y sólo así: `POST` con JSON, desde la propia
  * página (`Origin`), y con un navegador que el propietario autorizó
- * (`#view/browsers`). Lo que falle no cambia ningún fichero y dice por qué en
+ * (`#autonomy/browsers`). Lo que falle no cambia ningún fichero y dice por qué en
  * palabras simples.
  */
 
@@ -33,7 +34,7 @@ const KEY_HEADER = "x-nilo-key";
 /** Lo que se espera, al cerrar la página, a que el canal que se estaba conectando anule lo suyo. */
 const CLOSE_MS = 3_000;
 
-const refused = (status, code, message) => Object.assign(new Error(message), { status, code });
+const refused = httpFailure;
 const required = (value, what) => {
   if (typeof value !== "string" || !value.trim()) throw refused(400, "VIEW-ACTION-INVALID", `Falta ${what}.`);
   return value;
@@ -109,36 +110,6 @@ const READ_ONLY = new Set(["settings", "chat:connecting"]);
 const cookieName = (root) => `nilo_${createHash("sha256").update(root).digest("hex").slice(0, 10)}`;
 const cookieHeader = (root, value, days) => `${cookieName(root)}=${value}; Path=${PREFIX}; HttpOnly; SameSite=Strict; Max-Age=${days * 86_400}`;
 
-function cookieOf(request, name) {
-  for (const part of String(request.headers.cookie ?? "").split(";")) {
-    const [key, value] = part.trim().split("=");
-    if (key === name) return value;
-  }
-  return null;
-}
-
-async function jsonBody(request) {
-  if (!/^application\/json\b/i.test(request.headers["content-type"] ?? "")) throw refused(415, "VIEW-ACTION-FORMAT", "Una acción se manda como JSON.");
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of request) {
-    size += chunk.length;
-    if (size > MAX_BODY) throw refused(413, "VIEW-ACTION-TOO-BIG", "Lo que mandas es demasiado largo.");
-    chunks.push(chunk);
-  }
-  let value;
-  try { value = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { value = null; }
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw refused(400, "VIEW-ACTION-FORMAT", "Una acción se manda como JSON.");
-  return value;
-}
-
-/** Cómo se llama ese navegador en la lista de autorizados. */
-export function browserName(agent = "") {
-  const browser = [["Edg/", "Edge"], ["OPR/", "Opera"], ["Firefox/", "Firefox"], ["Chrome/", "Chrome"], ["Safari/", "Safari"]].find(([mark]) => agent.includes(mark))?.[1] ?? "Navegador";
-  const system = [["Windows", "Windows"], ["Android", "Android"], ["iPhone", "iPhone"], ["iPad", "iPad"], ["Mac OS", "Mac"], ["Linux", "Linux"]].find(([mark]) => agent.includes(mark))?.[1];
-  return system ? `${browser} en ${system}` : browser;
-}
-
 export const isAction = (url) => url.pathname.startsWith(PREFIX);
 
 /**
@@ -157,7 +128,7 @@ export function actionHandler(root, { env = process.env, changed = () => {}, sys
       if (request.method !== "POST") throw refused(405, "VIEW-ACTION-FORMAT", "Una acción se manda con POST.");
       // Otra página, aunque sea de este equipo, tiene otro origen; quien no es un navegador no lo manda.
       if (request.headers.origin !== `http://${request.headers.host}`) throw refused(403, "VIEW-ORIGIN-REJECTED", "Esa petición no salió de esta página.");
-      const input = await jsonBody(request);
+      const input = await jsonBody(request, MAX_BODY);
       const name = url.pathname.slice(PREFIX.length);
       if (name === "pair") {
         const paired = await pairBrowser(root, { code: input.code, name: browserName(request.headers["user-agent"]), port: request.socket.localPort, env });

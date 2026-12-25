@@ -17,7 +17,7 @@ import { assertAttended, machinePaths } from "#autonomy/machine";
  * - una clave que la página guarda para su propia dirección: una cookie la reciben
  *   todos los puertos del equipo, también el de una aplicación que escribe un agente.
  *
- * Vale para la página de un proyecto. Se guarda en la carpeta de Nilo del equipo,
+ * Vale para una página: la de un proyecto (`root`) o la que se nombre en su lugar. Se guarda en la carpeta de Nilo del equipo,
  * que el encierro del chat tapa, y sólo las huellas de cada cosa. Un agente sin
  * encierro corre con el mismo usuario que el propietario: esto evita que actúe por
  * descuido, no a quien se lo proponga.
@@ -71,18 +71,18 @@ export async function issueCode(root, { env = process.env, now = new Date() } = 
 }
 
 /** Cambia un código por la cookie y la clave de ese navegador. Un código gastado, caducado o fallado cinco veces no vale. */
-export async function pairBrowser(root, { code, name, port, env = process.env, now = new Date() }) {
+export async function pairBrowser(root, { code, name, port, order = "nilo view:allow", env = process.env, now = new Date() }) {
   const typed = String(code ?? "").replace(/\D/g, "");
   const cookie = randomBytes(32).toString("base64url");
   const key = randomBytes(32).toString("base64url");
   const outcome = await change(env, now, (store) => {
     const pending = store.codes.find((entry) => entry.root === root);
-    if (!pending) return { reason: "ese código ya se usó o caducó: pide otro con nilo view:allow" };
+    if (!pending) return { reason: `ese código ya se usó o caducó: pide otro con ${order}` };
     if (!same(slowDigest(typed, pending.salt), pending.hash)) {
       pending.attempts += 1;
       if (pending.attempts < CODE_ATTEMPTS) return { reason: "ese no es el código que salió en tu terminal" };
       store.codes = store.codes.filter((entry) => entry !== pending);
-      return { reason: "demasiados intentos: pide otro código con nilo view:allow" };
+      return { reason: `demasiados intentos: pide otro código con ${order}` };
     }
     store.codes = store.codes.filter((entry) => entry !== pending);
     const browser = { id: randomBytes(4).toString("hex"), root, name, port, cookie: digest(cookie), key: digest(key), paired_at: now.toISOString(), seen_at: now.toISOString() };

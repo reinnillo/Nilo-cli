@@ -1127,7 +1127,7 @@ sólo mostraba el árbol de units, y ningún paso del flujo la ofrecía.
   guía es `nilo guide view`.
 - **Actuar.** Leer es `GET` y no cambia nada. Lo que cambia algo entra sólo por `/api/act/` (`#view/actions`): una lista
   cerrada de acciones que llaman a la misma función que su comando, con `POST` de JSON, el `Origin` de la propia página y
-  un navegador autorizado (`#view/browsers`). Autorizarlo pide un código de un solo uso que sólo sale en una terminal
+  un navegador autorizado (`#autonomy/browsers`). Autorizarlo pide un código de un solo uso que sólo sale en una terminal
   con una persona (`nilo view:allow`); desde ahí presenta una cookie que la página no puede leer y una clave guardada
   para esa dirección, porque la cookie la reciben todos los puertos del equipo. El permiso es de la página de un proyecto,
   se guarda en la carpeta de Nilo del equipo (sólo huellas) y se quita con `nilo view:revoke`. Evita que otra web, otro

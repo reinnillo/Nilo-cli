@@ -11,7 +11,7 @@ import { listConnections, readConnection } from "#chat/connection";
 import { openChatProjects } from "#chat/projects";
 import { ACTIONS } from "#view/actions";
 import { projectView } from "#view/project-view";
-import { issueCode } from "#view/browsers";
+import { issueCode } from "#autonomy/browsers";
 import { startViewServer } from "#view/server";
 import { ownerSettings } from "#view/settings";
 import { bareChannel, pushChannel } from "./support/fake-channels.mjs";

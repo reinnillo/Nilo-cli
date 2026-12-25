@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { renderShell } from "#view/bundle";
-import { SECURITY_HEADERS, viewHandler } from "#view/server";
+import { SECURITY_HEADERS } from "#core/http";
+import { viewHandler } from "#view/server";
 import { VENDOR_DIRECTORY, vendorFile, vendorManifest, vendorProblems } from "#view/vendor";
 
 /**

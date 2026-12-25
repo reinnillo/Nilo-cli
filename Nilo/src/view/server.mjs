@@ -1,7 +1,8 @@
 import { createServer } from "node:http";
+import { SECURITY_HEADERS } from "#core/http";
 import { resolveProject } from "#core/paths";
 import { actionHandler, isAction } from "#view/actions";
-import { pairedPort } from "#view/browsers";
+import { pairedPort } from "#autonomy/browsers";
 import { projectActivity } from "#view/activity";
 import { renderShell, uiBundle } from "#view/bundle";
 import { niloFiles, readNiloFile } from "#view/files";
@@ -23,14 +24,6 @@ import { vendorFile } from "#view/vendor";
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1"]);
 const PREFERRED_PORT = 4317;
 const PORT_ATTEMPTS = 10;
-
-export const SECURITY_HEADERS = Object.freeze({
-  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
-    + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-  "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "no-referrer",
-  "Cache-Control": "no-store",
-});
 
 const TYPES = Object.freeze({ html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8",
   json: "application/json; charset=utf-8" });
